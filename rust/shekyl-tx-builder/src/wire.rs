@@ -10,7 +10,7 @@ use shekyl_oxide::fcmp::{
 };
 use shekyl_oxide::primitives::keccak256;
 use shekyl_oxide::transaction::{
-    Input, NotPruned, Output, Timelock, Transaction, TransactionPrefix,
+    Input, NotPruned, Output, Timelock, Transaction, TransactionPrefix, TxProofs,
 };
 
 use crate::error::TxBuilderError;
@@ -206,7 +206,7 @@ pub fn encode_final_tx(input: &WireEncodeInput) -> Result<Vec<u8>, TxBuilderErro
 
     let tx: Transaction<NotPruned> = Transaction::V3 {
         prefix,
-        proofs: Some(proofs),
+        proofs: TxProofs::Spend(proofs),
     };
 
     Ok(tx.serialize())

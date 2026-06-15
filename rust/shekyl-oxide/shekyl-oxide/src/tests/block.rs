@@ -1,6 +1,7 @@
 use crate::block::{Block, BlockHeader};
+use crate::fcmp::{CoinbaseBase, EncryptedAmount, EncryptedLabel};
 use crate::io::CompressedPoint;
-use crate::transaction::{Input, Output, Timelock, Transaction, TransactionPrefix};
+use crate::transaction::{Input, Output, Timelock, Transaction, TransactionPrefix, TxProofs};
 
 // CT-5 pre-0: the consensus `block_header` serializes `curve_tree_root` after
 // `nonce` (C++ `src/cryptonote_basic/cryptonote_basic.h`, `FIELD(curve_tree_root)`
@@ -84,7 +85,17 @@ fn block_round_trip_does_not_misalign_miner_tx() {
             }],
             extra: vec![1, 2, 3],
         },
-        proofs: None,
+        proofs: TxProofs::Coinbase(CoinbaseBase {
+            encrypted_amounts: vec![EncryptedAmount {
+                amount: [0u8; 8],
+                amount_tag: 0,
+            }],
+            encrypted_labels: vec![EncryptedLabel {
+                label: [0u8; 8],
+                label_tag: 0,
+            }],
+            commitments: vec![CompressedPoint([0u8; 32])],
+        }),
     };
 
     let block = Block::new(sample_header(), miner_transaction, vec![[0xCD; 32]])

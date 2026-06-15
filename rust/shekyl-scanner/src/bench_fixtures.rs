@@ -95,9 +95,9 @@ use shekyl_crypto_pq::{
 };
 use shekyl_oxide::{
     block::{Block, BlockHeader},
-    fcmp::{EncryptedAmount, EncryptedLabel, ProofBase, PrunedProofs},
+    fcmp::{CoinbaseBase, EncryptedAmount, EncryptedLabel, ProofBase, PrunedProofs},
     io::CompressedPoint,
-    transaction::{Input, Output, Pruned, Timelock, Transaction, TransactionPrefix},
+    transaction::{Input, Output, Pruned, Timelock, Transaction, TransactionPrefix, TxProofs},
 };
 use shekyl_rpc::ScannableBlock;
 
@@ -342,7 +342,7 @@ fn assemble_scannable_block(n_outputs: usize, recipient_pk: &HybridKemPublicKey)
 
     let tx: Transaction<Pruned> = Transaction::V3 {
         prefix: tx_prefix,
-        proofs: Some(PrunedProofs {
+        proofs: TxProofs::Spend(PrunedProofs {
             base: ProofBase {
                 fee: 0,
                 encrypted_amounts,
@@ -382,7 +382,11 @@ fn assemble_scannable_block(n_outputs: usize, recipient_pk: &HybridKemPublicKey)
             outputs: vec![],
             extra: vec![],
         },
-        proofs: None,
+        proofs: TxProofs::Coinbase(CoinbaseBase {
+            encrypted_amounts: vec![],
+            encrypted_labels: vec![],
+            commitments: vec![],
+        }),
     };
 
     let block = Block::new(header, miner_tx, vec![placeholder_tx_hash])

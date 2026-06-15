@@ -468,8 +468,12 @@ impl InternalScanner {
 
             let (enc_amount, amount_tag_on_chain, enc_label, label_tag_on_chain, commitment_bytes) =
                 match &tx {
+                    // Spend (RCTTypeFcmpPlusPlusPqc): per-output base data is
+                    // present. Coinbase (RCTTypeNull) falls through to the `_`
+                    // arm below, exactly as the pre-`TxProofs` `None` case did
+                    // (coinbase output scanning is a separate follow-up).
                     Transaction::V3 {
-                        proofs: Some(ref proofs),
+                        proofs: shekyl_oxide::transaction::TxProofs::Spend(ref proofs),
                         ..
                     } => match proofs.base.encrypted_amounts.get(o) {
                         Some(ea) => {
@@ -976,7 +980,15 @@ mod gate_tests {
                 outputs,
                 extra: vec![],
             },
-            proofs: None,
+            // Scanner fixture: never serialized/re-read, only scanned
+            // structurally (routes through the `_` arm of the proofs match).
+            proofs: shekyl_oxide::transaction::TxProofs::Coinbase(
+                shekyl_oxide::fcmp::CoinbaseBase {
+                    encrypted_amounts: vec![],
+                    encrypted_labels: vec![],
+                    commitments: vec![],
+                },
+            ),
         }
     }
 
@@ -1150,7 +1162,13 @@ mod cancel_tests {
                 outputs,
                 extra: vec![],
             },
-            proofs: None,
+            proofs: shekyl_oxide::transaction::TxProofs::Coinbase(
+                shekyl_oxide::fcmp::CoinbaseBase {
+                    encrypted_amounts: vec![],
+                    encrypted_labels: vec![],
+                    commitments: vec![],
+                },
+            ),
         }
     }
 
@@ -1319,7 +1337,13 @@ mod cancel_tests {
                 outputs: vec![],
                 extra: vec![],
             },
-            proofs: None,
+            proofs: shekyl_oxide::transaction::TxProofs::Coinbase(
+                shekyl_oxide::fcmp::CoinbaseBase {
+                    encrypted_amounts: vec![],
+                    encrypted_labels: vec![],
+                    commitments: vec![],
+                },
+            ),
         };
         let block = Block::new(header, miner_tx, vec![])
             .expect("Block::new accepts a v3 miner-tx + zero additional tx hashes");

@@ -168,15 +168,25 @@ The proof size scales with the number of inputs and the tree depth:
 
 Shekyl's only non-coinbase transaction type. Defined in `rctTypes.h`.
 
+> **Terminology.** `RCT*` / `rctSig*` are inherited Monero symbol names.
+> Shekyl uses no ring signatures — FCMP++ replaces RingCT from genesis
+> (`60-no-monero-legacy`) — so "RingCT" is a misnomer; the names persist only
+> as C++ symbols pending a rename (tracked in `FOLLOWUPS.md`). Read
+> `rctSigBase` as "the per-output commitment + encrypted amount/label base"
+> and `RCTTypeNull` as "coinbase: base-only, no prunable proof." The Rust
+> port (`shekyl-oxide`) already drops the term: the equivalent types are
+> `ProofBase`, `PrunableProof`, and `Proofs` in `fcmp.rs`.
+
 ```text
 TransactionV3 {
   prefix: TransactionPrefixV3
   rct_signatures: rctSig {
     type: RCTTypeFcmpPlusPlusPqc   // = 7
     txnFee: u64
-    ecdhInfo: [EcdhTuple]
-    outPk: [key]
     referenceBlock: hash            // block hash anchoring curve tree snapshot
+    enc_amounts: [9 bytes]          // per output: 8-byte enc_amount + 1-byte amount_tag
+    enc_labels:  [9 bytes]          // per output: 8-byte enc_label  + 1-byte label_tag
+    outPk: [key]                    // per output: 32-byte Pedersen commitment (mask)
     pseudoOuts: [key]               // in rctSigPrunable
     bp_plus: [BulletproofPlus]      // range proofs (unchanged)
     curve_trees_tree_depth: u8      // tree depth at referenceBlock
@@ -185,6 +195,48 @@ TransactionV3 {
   pqc_auths: [PqcAuthentication]    // one per input; hybrid Ed25519 + ML-DSA-65
 }
 ```
+
+`enc_amounts` / `enc_labels` replaced the legacy Monero `ecdhInfo`
+(`EcdhTuple`) vector. Each entry is a 9-byte blob: bytes `[0..8)` are the
+XOR-encrypted amount/label and byte `[8]` is an HKDF-derived `amount_tag` /
+`label_tag` (cheap probabilistic tamper detection — see
+`FA-6_VIEW_TAG_ML_KEM.md` and `SUBADDRESS_UNDER_PQC.md` §5.7.11). The vectors
+are **not** length-prefixed on the wire; their length is fixed by the output
+count carried in the prefix.
+
+#### `rctSigBase` wire order (binary consensus serialization)
+
+The base is serialized by `serialize_rctsig_base` (`rctTypes.h`), which is
+the consensus wire form (distinct from the Boost/JSON `BEGIN_SERIALIZE_OBJECT`
+path). For `type = RCTTypeFcmpPlusPlusPqc` (7):
+
+```text
+type            : 1 byte (= 7)
+txnFee          : varint
+referenceBlock  : 32 bytes
+enc_amounts     : outputs × 9 bytes
+enc_labels      : outputs × 9 bytes
+outPk[i].mask   : outputs × 32 bytes
+```
+
+#### Coinbase base (`type = RCTTypeNull`, 0)
+
+A coinbase has a `txin_gen` input and no prunable proof, but **still carries
+a full base**: every coinbase output is a curve-tree leaf and needs a real
+Pedersen commitment so `check_commitment_mask_valid` can reject trivial
+(`mask = 1`) commitments uniformly across all outputs. The Null base omits
+`txnFee` and `referenceBlock`:
+
+```text
+type            : 1 byte (= 0)
+enc_amounts     : outputs × 9 bytes
+enc_labels      : outputs × 9 bytes
+outPk[i].mask   : outputs × 32 bytes
+```
+
+`serialize_rctsig_prunable` is a no-op for `RCTTypeNull`, so a coinbase has no
+prunable section. (Genesis mainnet coinbase, 1 output: `1 + 9 + 9 + 32 = 51`
+base bytes.)
 
 **Only two RCT type values exist.** The `rctTypes.h` enum contains
 `RCTTypeNull = 0` (coinbase only) and `RCTTypeFcmpPlusPlusPqc = 7` (all
@@ -953,7 +1005,7 @@ this tx-data pass at startup.
 | Pseudo outputs | 32 B | 64 B |
 | BP+ range proofs | — | ~1.5 KB |
 | `pqc_auths[i]` (single-signer, per input) | ~5.3 KB | ~10.6 KB |
-| `ecdhInfo` + `outPk` | — | ~256 B |
+| `enc_amounts` + `enc_labels` + `outPk` | — | ~292 B |
 | Prefix (vin, vout, extra) | — | ~0.5 KB |
 | **Total typical** | | **~17-18 KB** |
 

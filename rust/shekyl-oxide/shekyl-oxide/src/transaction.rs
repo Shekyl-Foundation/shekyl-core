@@ -10,7 +10,7 @@ use shekyl_archival_retention::{
 };
 
 use crate::{
-    fcmp::{bulletproofs::Bulletproof, PrunedProofs},
+    fcmp::{bulletproofs::Bulletproof, CoinbaseBase, PrunedProofs},
     io::*,
     primitives::keccak256,
 };
@@ -395,15 +395,18 @@ mod sealed {
 
     pub(crate) trait PotentiallyPrunedProofs: Clone + PartialEq + Eq + Debug {
         fn write(&self, w: &mut impl Write) -> io::Result<()>;
-        fn read(inputs: usize, outputs: usize, r: &mut impl Read) -> io::Result<Option<Self>>;
+        /// Read the spend-proof body. The `RCTTypeFcmpPlusPlusPqc` type byte has
+        /// already been consumed and validated by the caller (`TxProofs::read`);
+        /// the coinbase (`RCTTypeNull`) base is handled separately.
+        fn read_body(inputs: usize, outputs: usize, r: &mut impl Read) -> io::Result<Self>;
     }
 
     impl PotentiallyPrunedProofs for Proofs {
         fn write(&self, w: &mut impl Write) -> io::Result<()> {
             self.write(w)
         }
-        fn read(inputs: usize, outputs: usize, r: &mut impl Read) -> io::Result<Option<Self>> {
-            Proofs::read(inputs, outputs, r)
+        fn read_body(inputs: usize, outputs: usize, r: &mut impl Read) -> io::Result<Self> {
+            Proofs::read_body(inputs, outputs, r)
         }
     }
 
@@ -411,8 +414,10 @@ mod sealed {
         fn write(&self, w: &mut impl Write) -> io::Result<()> {
             self.base.write(w, crate::fcmp::ProofType::FcmpPlusPlusPqc)
         }
-        fn read(_inputs: usize, outputs: usize, r: &mut impl Read) -> io::Result<Option<Self>> {
-            Ok(ProofBase::read(outputs, r)?.map(|(_proof_type, base)| Self { base }))
+        fn read_body(_inputs: usize, outputs: usize, r: &mut impl Read) -> io::Result<Self> {
+            Ok(Self {
+                base: ProofBase::read_body(outputs, r)?,
+            })
         }
     }
 
@@ -440,23 +445,76 @@ mod sealed {
 }
 pub use sealed::*;
 
+/// The proof section of a transaction.
+///
+/// Every Shekyl transaction is wire-version 3, but its proof section takes one
+/// of two shapes, distinguished by the leading type byte (the inherited C++
+/// `rct` type — Shekyl uses no ring signatures, see `docs/FCMP_PLUS_PLUS.md`
+/// §4):
+///
+/// - [`TxProofs::Coinbase`] — type `0` (C++ `RCTTypeNull`): a per-output base
+///   only (commitment + encrypted amount/label), with no prunable proof. Every
+///   coinbase output carries a real Pedersen commitment because it is a
+///   curve-tree leaf.
+/// - [`TxProofs::Spend`] — type `7` (C++ `RCTTypeFcmpPlusPlusPqc`): a base plus
+///   a (possibly-pruned) prunable FCMP++ proof.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TxProofs<P: PotentiallyPruned = NotPruned> {
+    /// A coinbase's base-only proof data (`RCTTypeNull`).
+    Coinbase(CoinbaseBase),
+    /// A spend's base + (possibly-pruned) prunable proof (`RCTTypeFcmpPlusPlusPqc`).
+    Spend(P::Proofs),
+}
+
+#[allow(private_bounds)]
+impl<P: PotentiallyPruned> TxProofs<P> {
+    /// Whether these proofs belong to a coinbase transaction.
+    pub fn is_coinbase(&self) -> bool {
+        matches!(self, TxProofs::Coinbase(_))
+    }
+
+    /// Write the proof section (leading type byte + body).
+    pub fn write<W: Write>(&self, w: &mut W) -> io::Result<()> {
+        match self {
+            TxProofs::Coinbase(base) => base.write(w),
+            TxProofs::Spend(proofs) => proofs.write(w),
+        }
+    }
+
+    /// Read the proof section, dispatching on the leading type byte. `outputs`
+    /// (from the prefix) drives the non-length-prefixed per-output base vectors.
+    pub fn read<R: Read>(inputs: usize, outputs: usize, r: &mut R) -> io::Result<Self> {
+        let proof_type = read_byte(r)?;
+        match proof_type {
+            // RCTTypeNull: coinbase, base-only, no prunable proof.
+            0 => Ok(TxProofs::Coinbase(CoinbaseBase::read_body(outputs, r)?)),
+            // RCTTypeFcmpPlusPlusPqc: spend, base + prunable proof.
+            7 => Ok(TxProofs::Spend(P::Proofs::read_body(inputs, outputs, r)?)),
+            _ => Err(io::Error::other(
+                "invalid transaction proof type (expected RCTTypeNull=0 or RCTTypeFcmpPlusPlusPqc=7)",
+            )),
+        }
+    }
+}
+
 /// A Shekyl transaction (always version 3).
 ///
 /// Shekyl does not support v1 (CryptoNote) or v2 (Monero RingCT) transactions.
-/// Every transaction is version 3 with FCMP++ proofs from genesis
-/// (`CURRENT_TRANSACTION_VERSION` in `src/cryptonote_config.h`; the daemon
-/// rejects `tx.version < 3`). The single enum variant reflects that there is
-/// exactly one admissible wire version.
+/// Every transaction is version 3 from genesis (`CURRENT_TRANSACTION_VERSION` in
+/// `src/cryptonote_config.h`; the daemon rejects `tx.version < 3`). The single
+/// enum variant reflects that there is exactly one admissible wire version; the
+/// coinbase-vs-spend distinction lives in [`TxProofs`], where the wire type byte
+/// is.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Transaction<P: PotentiallyPruned = NotPruned> {
-    /// The Shekyl transaction (version 3) with FCMP++ proofs (or a coinbase with
-    /// no proofs).
+    /// The Shekyl transaction (version 3).
     V3 {
         /// The transaction's prefix.
         prefix: TransactionPrefix,
-        /// The transaction's proofs (None for coinbase).
-        proofs: Option<P::Proofs>,
+        /// The transaction's proof section (coinbase base, or spend proofs).
+        proofs: TxProofs<P>,
     },
 }
 
@@ -486,11 +544,7 @@ impl<P: PotentiallyPruned> Transaction<P> {
         write_varint(&3u8, w)?;
         let Transaction::V3 { prefix, proofs } = self;
         prefix.write(w)?;
-        match proofs {
-            None => w.write_all(&[0])?,
-            Some(proofs) => proofs.write(w)?,
-        }
-        Ok(())
+        proofs.write(w)
     }
 
     /// Write the Transaction to a `Vec<u8>`.
@@ -511,7 +565,7 @@ impl<P: PotentiallyPruned> Transaction<P> {
         }
         let prefix = TransactionPrefix::read(r)?;
 
-        let proofs = P::Proofs::read(prefix.inputs.len(), prefix.outputs.len(), r)?;
+        let proofs = TxProofs::<P>::read(prefix.inputs.len(), prefix.outputs.len(), r)?;
         Ok(Transaction::V3 { prefix, proofs })
     }
 }
@@ -524,23 +578,31 @@ impl Transaction<NotPruned> {
 
         hashes.extend(prefix.hash());
 
-        if let Some(proofs) = proofs {
-            let mut buf = Vec::with_capacity(512);
-            proofs
-                .base
-                .write(&mut buf, proofs.proof_type())
-                .expect("write failed but <Vec as io::Write> doesn't fail");
-            hashes.extend(keccak256(&buf));
+        match proofs {
+            // Coinbase (RCTTypeNull): the base hash covers the full serialized
+            // Null base (`serialize_rctsig_base`: type byte 0, then enc_amounts,
+            // enc_labels, commitments), and the prunable hash is the null hash
+            // (`serialize_rctsig_prunable` is a no-op for RCTTypeNull). This is
+            // the 3-component coinbase variant of `get_transaction_hash`.
+            TxProofs::Coinbase(base) => {
+                hashes.extend(keccak256(base.serialize()));
+                hashes.extend([0; 32]);
+            }
+            TxProofs::Spend(proofs) => {
+                let mut buf = Vec::with_capacity(512);
+                proofs
+                    .base
+                    .write(&mut buf, proofs.proof_type())
+                    .expect("write failed but <Vec as io::Write> doesn't fail");
+                hashes.extend(keccak256(&buf));
 
-            let mut prunable_buf = Vec::with_capacity(1024);
-            proofs
-                .prunable
-                .write(&mut prunable_buf)
-                .expect("write failed but <Vec as io::Write> doesn't fail");
-            hashes.extend(keccak256(prunable_buf));
-        } else {
-            hashes.extend(keccak256([0]));
-            hashes.extend([0; 32]);
+                let mut prunable_buf = Vec::with_capacity(1024);
+                proofs
+                    .prunable
+                    .write(&mut prunable_buf)
+                    .expect("write failed but <Vec as io::Write> doesn't fail");
+                hashes.extend(keccak256(prunable_buf));
+            }
         }
 
         keccak256(hashes)
@@ -551,7 +613,9 @@ impl Transaction<NotPruned> {
     /// Returns None if the transaction is a coinbase (without proofs).
     pub fn signature_hash(&self) -> Option<[u8; 32]> {
         let Transaction::V3 { prefix, proofs } = self;
-        let proofs = proofs.as_ref()?;
+        let TxProofs::Spend(proofs) = proofs else {
+            return None;
+        };
 
         let mut hashes = Vec::with_capacity(96);
         hashes.extend(prefix.hash());
@@ -577,7 +641,7 @@ impl Transaction<NotPruned> {
     pub fn weight(&self) -> usize {
         let blob_size = self.serialize().len();
         let Transaction::V3 { prefix, proofs } = self;
-        if proofs.is_none() {
+        if proofs.is_coinbase() {
             return blob_size;
         }
         blob_size + Bulletproof::calculate_clawback(true, prefix.outputs.len()).0
@@ -587,9 +651,10 @@ impl Transaction<NotPruned> {
 impl From<Transaction<NotPruned>> for Transaction<Pruned> {
     fn from(tx: Transaction<NotPruned>) -> Transaction<Pruned> {
         let Transaction::V3 { prefix, proofs } = tx;
-        Transaction::V3 {
-            prefix,
-            proofs: proofs.map(|proofs| PrunedProofs { base: proofs.base }),
-        }
+        let proofs = match proofs {
+            TxProofs::Coinbase(base) => TxProofs::Coinbase(base),
+            TxProofs::Spend(proofs) => TxProofs::Spend(PrunedProofs { base: proofs.base }),
+        };
+        Transaction::V3 { prefix, proofs }
     }
 }

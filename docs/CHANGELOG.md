@@ -417,6 +417,34 @@
 
 ### Fixed
 
+- **oxide: v3 coinbase transactions now parse, serialize, and hash their full
+  Null base (2026-06-15).** `shekyl-oxide`'s `Transaction::read` consumed only
+  the leading `0x00` `RCTTypeNull` type byte for coinbase transactions and
+  returned no proofs, silently dropping the per-output coinbase base
+  (`enc_amounts` ‖ `enc_labels` ‖ `outPk` commitments — ~50 bytes for the
+  single-output mainnet genesis). The dropped tail meant a coinbase tx could
+  never re-serialize byte-identically, its `hash` was computed over a truncated
+  preimage, and its output commitments were invisible to downstream consumers —
+  which blocks the CT-5a genesis-seed facility (curve-tree leaves are built from
+  coinbase commitments). Introduced `CoinbaseBase` (`fcmp.rs`) to carry the
+  Null-base per-output data and a `TxProofs` enum (`transaction.rs`) on
+  `Transaction::V3` that is either `Coinbase(CoinbaseBase)` or `Spend(P::Proofs)`,
+  replacing the prior `Option<P::Proofs>`. `read`/`write`/`hash`/`weight`/
+  `signature_hash` and the `NotPruned → Pruned` conversion all dispatch on the
+  leading type byte; `signature_hash` is `None` for coinbase (no spend to sign).
+  `Transaction::hash` for coinbase now hashes the full Null base with a
+  `null_hash` prunable section, matching the daemon's
+  `get_transaction_hash`/`serialize_rctsig_base` for `RCTTypeNull`. The
+  `real_mainnet_genesis_tx_parses_as_v3` KAT now asserts a byte-for-byte
+  read→write round-trip of the verbatim mainnet `GENESIS_TX` and exposure of the
+  per-output commitment; `v3_coinbase_round_trip` carries non-zero base fields.
+  Consumer construction/match sites (scanner, engine-core, tx-builder, oxide
+  tests) updated to the `TxProofs` shape; scanner behavior is unchanged (coinbase
+  still falls through its non-owned arm). Aligned `docs/FCMP_PLUS_PLUS.md` §4/§11
+  to the current `enc_amounts`/`enc_labels` naming and added the explicit type-7
+  and type-0 (coinbase) wire orders. No consensus or wire-format change — the
+  wire always carried the coinbase base; the Rust reader was incomplete.
+
 - **oxide: transaction wire version corrected from 2 to 3 (2026-06-14).**
   `shekyl-oxide`'s `Transaction` hardcoded wire version 2, but Shekyl's sole
   admissible transaction version is 3 (`CURRENT_TRANSACTION_VERSION`,

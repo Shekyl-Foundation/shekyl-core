@@ -101,6 +101,20 @@ sustainability is unaffected by the recalibration.
   `proof=FcmpPlusPlusPqc`. The `V2`/`ringct` naming is a clarity wart, not a
   protocol-version defect.
 
+- **Testnet/Stagenet `GENESIS_TX` constants are stale vs. the genesis builder
+  (surfaced in CT-5a pre-1, 2026-06-15).** The `config::testnet::GENESIS_TX` and
+  `config::stagenet::GENESIS_TX` blobs in `src/cryptonote_config.h` are truncated
+  relics that do not match what the genesis builder produces for the current
+  coinbase format (testnet `GENESIS_TX` is 481 hex chars vs. the builder's
+  ~6263 B; stagenet 482 vs. ~1290 B). Mainnet's `GENESIS_TX` is current and is
+  the one exercised by the `shekyl-oxide` round-trip KAT; testnet/stagenet are
+  not yet covered precisely because their constants are wrong. This is a **C++
+  data fix** (regenerate the two constants from the builder and update any
+  derived genesis-hash constants in lockstep), and it blocks the
+  testnet/stagenet value-sentinel tests in the CT-5a genesis facility. Must land
+  before genesis because the testnet/stagenet genesis blocks are consensus-fixed
+  at their respective cuts. Target: V3.0.
+
 - **~~Pin the consensus `g(age)` age normalization, then map the sealed `g`
   band onto `archival_reward_age_weight_milli` (spawned Layer-2 band run,
   2026-06-11).~~** **CLOSED 2026-06-11** (same day, pre-genesis discount):
@@ -4741,6 +4755,23 @@ sustainability is unaffected by the recalibration.
 ---
 
 ## V3.1+ — Legacy C++ → Rust rewrite scope
+
+- **C++ `rct`/`RCTType*`/`rctSig*` Monero-legacy naming migration (surfaced in
+  CT-5a pre-1, 2026-06-15; requires a design round).** Shekyl no longer uses
+  RingCT — confidential outputs are FCMP++ — yet the C++ tree still carries the
+  inherited `rct`/`RingCT` vocabulary throughout (`src/fcmp/rctTypes.h`,
+  `rctSigBase`, `serialize_rctsig_base`, `RCTTypeNull`/`RCTTypeFcmpPlusPlusPqc`,
+  `tx.rct_signatures`, …). The continued use of "RCT" is an active source of
+  interpretation errors during cross-language work. New Rust code already avoids
+  it (`shekyl-oxide` uses `ProofBase`/`Proofs`/`TxProofs`/`CoinbaseBase`; the
+  type byte stays `RCTTypeNull`/`RCTTypeFcmpPlusPlusPqc` only where it names a
+  wire constant the daemon also emits). A full C++ rename is a wide, mechanical
+  but high-blast-radius change that touches consensus-adjacent serialization
+  symbols, so it needs its own design round and PR rather than riding along with
+  feature work (`20-rust-vs-cpp-policy.mdc` "migration is a planning activity").
+  Naming-only — no wire-format or consensus change. Target: V3.1+ (fold into the
+  daemon/wallet C++ → Rust rewrite scope where these symbols are being deleted
+  anyway, so the rename is not wasted churn on doomed code).
 
 - **archival: port remaining bond-post kinds to Rust delegation (gate-4).**
   JoinMarket verify and `E_first` eligibility delegate to `shekyl-archival-retention`

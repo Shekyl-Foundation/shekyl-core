@@ -130,32 +130,28 @@ impl ProofBase {
         write_raw_vec(CompressedPoint::write, &self.commitments, w)
     }
 
-    /// Read a ProofBase.
-    pub fn read<R: Read>(outputs: usize, r: &mut R) -> io::Result<Option<(ProofType, ProofBase)>> {
-        let proof_type = read_byte(r)?;
-        if proof_type == 0 {
-            return Ok(None);
-        }
-        let proof_type =
-            ProofType::try_from(proof_type).map_err(|()| io::Error::other("invalid proof type"))?;
-
+    /// Read a ProofBase body.
+    ///
+    /// The leading `RCTTypeFcmpPlusPlusPqc` type byte (legacy C++ symbol name —
+    /// Shekyl uses no ring signatures, see `docs/FCMP_PLUS_PLUS.md` §4) is
+    /// consumed and validated by the caller (`TxProofs::read`); this reads the
+    /// body that follows. The coinbase (`RCTTypeNull`) base is read by
+    /// [`CoinbaseBase::read_body`] instead.
+    pub fn read_body<R: Read>(outputs: usize, r: &mut R) -> io::Result<ProofBase> {
         if outputs == 0 {
             Err(io::Error::other("FCMP++ transaction had 0 outputs"))?;
         }
 
-        Ok(Some((
-            proof_type,
-            ProofBase {
-                fee: read_varint(r)?,
-                encrypted_amounts: (0..outputs)
-                    .map(|_| EncryptedAmount::read(r))
-                    .collect::<Result<_, _>>()?,
-                encrypted_labels: (0..outputs)
-                    .map(|_| EncryptedLabel::read(r))
-                    .collect::<Result<_, _>>()?,
-                commitments: read_raw_vec(CompressedPoint::read, outputs, r)?,
-            },
-        )))
+        Ok(ProofBase {
+            fee: read_varint(r)?,
+            encrypted_amounts: (0..outputs)
+                .map(|_| EncryptedAmount::read(r))
+                .collect::<Result<_, _>>()?,
+            encrypted_labels: (0..outputs)
+                .map(|_| EncryptedLabel::read(r))
+                .collect::<Result<_, _>>()?,
+            commitments: read_raw_vec(CompressedPoint::read, outputs, r)?,
+        })
     }
 }
 
@@ -296,15 +292,13 @@ impl Proofs {
         serialized
     }
 
-    /// Read a Proofs.
-    pub fn read<R: Read>(inputs: usize, outputs: usize, r: &mut R) -> io::Result<Option<Proofs>> {
-        let Some((_proof_type, base)) = ProofBase::read(outputs, r)? else {
-            return Ok(None);
-        };
-        Ok(Some(Proofs {
-            base,
+    /// Read a Proofs body (the `RCTTypeFcmpPlusPlusPqc` type byte has already
+    /// been consumed and validated by the caller, `TxProofs::read`).
+    pub fn read_body<R: Read>(inputs: usize, outputs: usize, r: &mut R) -> io::Result<Proofs> {
+        Ok(Proofs {
+            base: ProofBase::read_body(outputs, r)?,
             prunable: PrunableProof::read(inputs, r)?,
-        }))
+        })
     }
 }
 
@@ -313,4 +307,97 @@ impl Proofs {
 pub struct PrunedProofs {
     /// The data necessary for handling this transaction.
     pub base: ProofBase,
+}
+
+/// The base data of a coinbase transaction (wire type `0`).
+///
+/// Inherited C++ code calls type `0` `RCTTypeNull`, but Shekyl uses no ring
+/// signatures — FCMP++ replaces RingCT from genesis, so "RingCT" is a misnomer
+/// (see `docs/FCMP_PLUS_PLUS.md` §4). A coinbase carries **no fee**, **no
+/// `referenceBlock`**, and **no prunable proof**, but it does carry a full
+/// per-output base: a Pedersen commitment plus an encrypted amount and label for
+/// every output. Every coinbase output is a curve-tree leaf and needs a real
+/// commitment, so the consensus rule `check_commitment_mask_valid` can reject
+/// trivial (`mask = 1`) commitments uniformly across all outputs.
+///
+/// The per-output vectors are **not** length-prefixed on the wire; their length
+/// is fixed by the output count carried in the transaction prefix.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CoinbaseBase {
+    /// Per-output encrypted amounts (9 bytes each).
+    pub encrypted_amounts: Vec<EncryptedAmount>,
+    /// Per-output encrypted logical labels (9 bytes each).
+    pub encrypted_labels: Vec<EncryptedLabel>,
+    /// Per-output Pedersen commitments (`outPk[i].mask`, 32 bytes each).
+    pub commitments: Vec<CompressedPoint>,
+}
+
+impl CoinbaseBase {
+    /// Construct a coinbase base, validating that all three per-output vectors
+    /// share the same non-zero length.
+    pub fn new(
+        encrypted_amounts: Vec<EncryptedAmount>,
+        encrypted_labels: Vec<EncryptedLabel>,
+        commitments: Vec<CompressedPoint>,
+    ) -> io::Result<CoinbaseBase> {
+        let n = commitments.len();
+        if n == 0 {
+            Err(io::Error::other("coinbase base had 0 outputs"))?;
+        }
+        if encrypted_amounts.len() != n || encrypted_labels.len() != n {
+            Err(io::Error::other("coinbase base per-output vector length mismatch"))?;
+        }
+        Ok(CoinbaseBase {
+            encrypted_amounts,
+            encrypted_labels,
+            commitments,
+        })
+    }
+
+    /// The number of coinbase outputs.
+    pub fn outputs(&self) -> usize {
+        self.commitments.len()
+    }
+
+    /// Write the coinbase base: the type byte (`0`) followed by `enc_amounts`,
+    /// then `enc_labels`, then the per-output commitments. This matches the C++
+    /// `serialize_rctsig_base` output for `type == RCTTypeNull`.
+    pub fn write<W: Write>(&self, w: &mut W) -> io::Result<()> {
+        w.write_all(&[0])?;
+        for encrypted_amount in &self.encrypted_amounts {
+            encrypted_amount.write(w)?;
+        }
+        for encrypted_label in &self.encrypted_labels {
+            encrypted_label.write(w)?;
+        }
+        write_raw_vec(CompressedPoint::write, &self.commitments, w)
+    }
+
+    /// Serialize the coinbase base to a `Vec<u8>` (including the leading type byte).
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut serialized = vec![];
+        self.write(&mut serialized)
+            .expect("write failed but <Vec as io::Write> doesn't fail");
+        serialized
+    }
+
+    /// Read a coinbase base body. The leading type byte (`0`) has already been
+    /// consumed by the caller (`TxProofs::read`); `outputs` is taken from the
+    /// prefix and drives the (non-length-prefixed) per-output vector lengths.
+    ///
+    /// The codec reads exactly what the prefix dictates and does not enforce the
+    /// "a coinbase has at least one output" consensus rule — that is a
+    /// validation-layer concern, and a `0`-output prefix faithfully round-trips
+    /// to a bare type byte.
+    pub fn read_body<R: Read>(outputs: usize, r: &mut R) -> io::Result<CoinbaseBase> {
+        Ok(CoinbaseBase {
+            encrypted_amounts: (0..outputs)
+                .map(|_| EncryptedAmount::read(r))
+                .collect::<Result<_, _>>()?,
+            encrypted_labels: (0..outputs)
+                .map(|_| EncryptedLabel::read(r))
+                .collect::<Result<_, _>>()?,
+            commitments: read_raw_vec(CompressedPoint::read, outputs, r)?,
+        })
+    }
 }

@@ -72,7 +72,8 @@ use rand_chacha::ChaCha20Rng;
 use sha2::Sha256;
 
 use shekyl_oxide::block::{Block, BlockHeader};
-use shekyl_oxide::transaction::{Input, Timelock, Transaction, TransactionPrefix};
+use shekyl_oxide::fcmp::CoinbaseBase;
+use shekyl_oxide::transaction::{Input, Timelock, Transaction, TransactionPrefix, TxProofs};
 use shekyl_rpc::{FeeRate, Rpc, RpcError, ScannableBlock};
 
 use crate::engine::pending::TxHash;
@@ -612,7 +613,11 @@ pub(crate) fn make_synthetic_block(height: u64, parent_hash: [u8; 32]) -> Scanna
 
     let miner_tx = Transaction::V3 {
         prefix: miner_prefix,
-        proofs: None,
+        proofs: TxProofs::Coinbase(CoinbaseBase {
+            encrypted_amounts: vec![],
+            encrypted_labels: vec![],
+            commitments: vec![],
+        }),
     };
 
     let block = Block::new(header, miner_tx, vec![]).expect(
