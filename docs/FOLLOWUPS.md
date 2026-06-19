@@ -993,10 +993,18 @@ sustainability is unaffected by the recalibration.
   **before genesis**. Belongs in [`docs/AUDIT_SCOPE.md`](AUDIT_SCOPE.md) and the
   **Phase-9 gate**, not only here. Past the primitives we now bring in *concepts*
   rather than code, so upstream audit findings / errata are also a primary
-  staying-current channel. Audit-landscape detail (who audited what, at which
-  version, open findings) is pending a cited research pass (in flight). **Target:
-  V3.0 (genesis gate — the one place a catastrophic, irreversible break
-  originates).**
+  staying-current channel. The cited audit-landscape pass **landed (2026-06-19)** —
+  full per-component status + the gate requirement now live in
+  [`AUDIT_SCOPE.md`](AUDIT_SCOPE.md) §"Vendored FCMP++ primitive soundness" and the
+  Phase-9 item in [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md). **Load-bearing
+  residual:** the **divisor-based EC-membership argument** (Eagen, ePrint 2022/596)
+  is the weakest-vetted primitive — un-peer-reviewed preprint, Veridise flagged its
+  Schwartz–Zippel optimization step, and its repair (SLVer Bullet, ePrint 2025/1345)
+  is also a preprint. Curve Trees (peer-reviewed, USENIX Sec '23) and GBP (Cypher
+  Stack proof) are solid; the Veridise FCMP++ audit (June 2025) was **not**
+  zero-findings; **CARROT is addressing-only and must not be counted** toward
+  proof-system soundness. **Target: V3.0 (genesis gate — the one place a
+  catastrophic, irreversible break originates).**
 
 - **View-tag anonymity-cost validation, pre-genesis (2026-06-19).** The output
   format **already carries** a view tag (`view_tag_prefilter` +
@@ -1005,8 +1013,14 @@ sustainability is unaffected by the recalibration.
   decision to add one. A view tag is a frozen, anonymity-shrinking byte traded for
   ~2× scan speed; confirm our two-tag design's anonymity cost against the Monero
   precedent and any published analysis, and — because we are still **pre-genesis**
-  — revise the format if a problem surfaces. Pending the same cited research pass
-  as the FCMP++ gate above. **Target: V3.0 (format-frozen at genesis).**
+  — revise the format if a problem surfaces. Research finding (2026-06-19): the
+  1-byte tag's *performance* is well-understood (~1/256 match, ~2× scan; Monero MRL
+  #73, PR #8061), but the original proposal framed it **purely as performance and
+  discussed no anonymity cost**, and **no quantified, peer-reviewed measurement** of
+  its anonymity-set narrowing was located. The tradeoff is real but unquantified, so
+  **complete a quantified anonymity-cost analysis of our two-tag design before
+  freeze** (the format already carries the tag; pre-genesis is the last window to
+  revise size/scheme). **Target: V3.0 (format-frozen at genesis).**
 
 - **Dandelion++ for the Bond-PR 2d-2 bond broadcast — deliberate decision
   (2026-06-19).** The firewall decorrelates a bond's *timing* (standoff

@@ -51,12 +51,74 @@ extension preserves the zero-knowledge proof system's security properties.
 
 ### Out-of-Scope
 
-- Full FCMP++ proof system re-audit (covered by Veridise audit of upstream)
+- Full FCMP++ proof system re-audit (broadly covered by the Veridise audit of
+  upstream — but see the **"Vendored FCMP++ primitive soundness — genesis gate"**
+  section below: coverage is uneven and the divisor argument carries a residual
+  that must clear before the genesis format freeze)
 - KEM implementation (standard FIPS 203 ML-KEM-768)
 - ML-DSA signing (standard FIPS 204 ML-DSA-65)
 - Classical cryptography (Ed25519, Bulletproofs+)
 - Networking, consensus, database, or RPC code
 - Economic model (staking, fee burn, emission)
+
+---
+
+## Vendored FCMP++ primitive soundness — genesis gate (existential)
+
+> **Added 2026-06-19** from a cited, adversarially-verified audit-landscape
+> review. Refines the "Full FCMP++ proof system re-audit (covered by Veridise
+> audit of upstream)" out-of-scope line above: it is *broadly* covered, but the
+> coverage is **uneven**, and one component carries residual soundness risk that
+> must be reconciled **before the transaction format freezes at genesis**.
+
+**Why a genesis gate, not a standing item.** The FCMP++ proof primitives are
+vendored (from `monero-oxide` upstream). A soundness break in any component is
+**proof forgery** — monetary inflation or an unlinkability break — inherited
+directly and **unfixable after the format freezes** without the hard fork the
+project abhors. The gate: the vendored primitives **at the pinned commit** must
+have their audit status confirmed and any residual reconciled into the threat
+model before genesis.
+
+### Audit-landscape status (as of mid–late 2025 — re-check immediately before freeze)
+
+| Component | Strongest independent review | Status for the gate |
+| --- | --- | --- |
+| **Curve Trees** (set-membership accumulator) | Peer-reviewed: USENIX Security 2023 (ePrint 2022/756); "Curve Forests" FC 2025 (ePrint 2024/1647) strengthens to adversarial commitments | **Solid.** Transparent; DLOG + ROM. Covers the *accumulator base*, **not** the full FCMP++ stack. |
+| **Generalized Bulletproofs** | Cypher Stack soundness proof (Feickert, Monero CCS; repo 2025-01-12): completeness, SHVZK, witness-extended emulation | **Good**, but a *commissioned technical note*, not independent academic peer review. The proof succeeded only after correcting the authors' informal proving relation. |
+| **FCMP++ integration** (algorithm + arithmetization + impl) | **Veridise** assessment Apr 7–May 2 2025, completed 2025-06-03 (MAGIC Grants / MRL); separate "Gadgets & Circuit" review 2025-08-05 | **Most direct review.** **NOT zero-findings** — minor findings (≥1 Warning, ≥1 Info) addressed. Do not represent it as clean. |
+| **Divisor-based EC membership** (Eagen, ePrint 2022/596) | Sole-author 2022 **preprint**, no peer-reviewed venue, single-digit citations. Repair: Cypher Stack "SLVer Bullet" (ePrint 2025/1345) — also a preprint | **THE LOAD-BEARING GAP.** Veridise flagged that a practical optimization made the final Schwartz–Zippel step potentially unsound, needing a dedicated soundness proof; the Bassa formalization in this line itself had a soundness flaw (assumed nonexistent rational solutions), repaired only in SLVer Bullet (2025). |
+| **CARROT** (Cypher Stack, 2024-11-22) | Audited the FCMP++ **addressing** protocol | **Does NOT count** toward proof-system soundness — addressing only. The title invites conflation; exclude it from the freeze calculus. |
+
+### Gate requirement (must clear before the genesis format freeze)
+
+1. **Divisor argument — independent review *as instantiated*.** Obtain (ideally
+   peer-reviewed) cryptographic review of Eagen's divisor argument as actually
+   used in our vendored FCMP++ — specifically the Schwartz–Zippel/optimization
+   step Veridise flagged — plus the SLVer Bullet soundness proof it relies on.
+   This is the one component whose foundational paper *and* its 2025 repair are
+   both un-peer-reviewed preprints.
+2. **Provenance — vendored commit == audited spec.** Pin the exact
+   `monero-oxide` / `kayabaNerve` FCMP++ commit we vendor and confirm it matches
+   the Veridise-audited spec/commit. No dedicated independent audit of the Rust
+   implementation specifically is confirmed beyond Veridise's "the implementation"
+   coverage.
+3. **No over-counting.** CARROT (addressing) and the Curve Trees peer review (the
+   accumulator base) do **not**, by themselves, cover the divisor argument or the
+   deployed FCMP++ integration. Keep them separate in the freeze record.
+4. **Freshness.** Re-check Veridise / Cypher Stack / MRL for newer reviews
+   immediately before freeze; this landscape is mid–late 2025 and FCMP++ is in
+   active development.
+
+**Sources** (cited research pass, 2026-06-19): Veridise FCMP++ audit
+(`veridise.com/.../magic-grants-monero-fcmp-2025-06-03`, `VAR_Monero_250407_fcmp`
+PDF); Curve Trees (`eprint 2022/756`, USENIX Sec '23); Curve Forests
+(`eprint 2024/1647`, FC '25); GBP proof
+(`ccs.getmonero.org/proposals/cypherstack-gbp-security-proofs`,
+`cypherstack/generalized-bulletproofs`); Eagen divisors (`eprint 2022/596`);
+SLVer Bullet (`eprint 2025/1345`); CARROT (`cypherstack/carrot-audit`). **Two
+claims were adversarially refuted and must not be restated:** the Veridise audit
+was *not* "zero findings"; and do **not** claim the divisor argument "lacked a
+fully rigorous published soundness proof until 2025."
 
 ---
 

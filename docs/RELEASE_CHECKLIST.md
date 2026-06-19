@@ -11,6 +11,11 @@
   - [ ] All findings remediated and re-verified
   - [ ] Written security assessment report archived (see `docs/AUDIT_SCOPE.md`)
   - [ ] Audit artifact links recorded in release notes (report URL or digest, remediation PRs)
+- [ ] **Vendored FCMP++ primitive soundness confirmed** (Phase 9 — genesis gate; see `docs/AUDIT_SCOPE.md` §"Vendored FCMP++ primitive soundness")
+  - [ ] Divisor argument (Eagen, ePrint 2022/596) independently reviewed *as instantiated*, incl. the Veridise-flagged Schwartz–Zippel step + the SLVer Bullet (ePrint 2025/1345) soundness proof it relies on
+  - [ ] Vendored `monero-oxide`/`kayabaNerve` FCMP++ commit pinned and confirmed == Veridise-audited spec
+  - [ ] Curve Trees / GBP / FCMP++-integration review status recorded; CARROT (addressing) explicitly **not** counted toward proof-system soundness; Veridise non-zero findings reconciled
+  - [ ] Audit landscape re-checked for newer Veridise/Cypher Stack/MRL reviews immediately before freeze
 - [ ] Security audit
 - [ ] Code audit
 - [ ] PQC specification frozen
