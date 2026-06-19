@@ -980,6 +980,43 @@ sustainability is unaffected by the recalibration.
     or security bearing. **Reopen if** open latency for high-`union` stakers is
     measured as user-visible. **Target: V3.x.**
 
+- **FCMP++ vendored-primitive soundness — genesis gate (existential, 2026-06-19).**
+  The privacy core (Curve Trees, Generalized Bulletproofs, the divisor-based
+  EC-membership argument, the curve-tree set-membership construction) is vendored
+  from `monero-oxide` upstream. A soundness break in any component is **proof
+  forgery** — monetary inflation or an unlinkability break — inherited directly
+  and **unfixable after the transaction format freezes** without the hard fork the
+  project abhors. A standing audit-tracking process is necessary but **not
+  sufficient**: the stronger requirement is a **pre-genesis gate** — the vendored
+  FCMP++ primitives **at the pinned version** must have their independent-audit
+  status confirmed and any upstream findings reconciled into our threat model
+  **before genesis**. Belongs in [`docs/AUDIT_SCOPE.md`](AUDIT_SCOPE.md) and the
+  **Phase-9 gate**, not only here. Past the primitives we now bring in *concepts*
+  rather than code, so upstream audit findings / errata are also a primary
+  staying-current channel. Audit-landscape detail (who audited what, at which
+  version, open findings) is pending a cited research pass (in flight). **Target:
+  V3.0 (genesis gate — the one place a catastrophic, irreversible break
+  originates).**
+
+- **View-tag anonymity-cost validation, pre-genesis (2026-06-19).** The output
+  format **already carries** a view tag (`view_tag_prefilter` +
+  `view_tag_combined`/`view_tag_on_chain` in `shekyl-crypto-pq::derivation` /
+  FFI), so the genesis-format decision is *made* — this is validation, not a
+  decision to add one. A view tag is a frozen, anonymity-shrinking byte traded for
+  ~2× scan speed; confirm our two-tag design's anonymity cost against the Monero
+  precedent and any published analysis, and — because we are still **pre-genesis**
+  — revise the format if a problem surfaces. Pending the same cited research pass
+  as the FCMP++ gate above. **Target: V3.0 (format-frozen at genesis).**
+
+- **Dandelion++ for the Bond-PR 2d-2 bond broadcast — deliberate decision
+  (2026-06-19).** The firewall decorrelates a bond's *timing* (standoff
+  `draw_entry_gap`) and its *transport* (`P`-isolated Arti circuit). A third axis
+  is **propagation-layer origin privacy**: Dandelion++ obscures the originating
+  node in the gossip graph against a flooding-peer first-spy adversary — a
+  *different* adversary than Tor circuit isolation defeats. Decide in 2d-2 whether
+  guard-isolated Arti makes it redundant or whether to provide it as well (current
+  lean: provide it); don't omit it silently. **Target: V3.0 (Bond-PR 2d-2).**
+
 - **Archival "RCT" naming review (deferred from PR 1, 2026-06-18).** The bond
   balance surface introduced in PR 1 carries the inherited "RCT" name
   (`shekyl-rct-balance`, `verify_rct_balance`, `bond_rct_balance`,
@@ -8914,6 +8951,20 @@ one place to confirm each item's relationship to the wallet stack.
 
 ## V4+ — horizontal scaling
 
+- **HQC-vs-lattice-only V4 PQC: deliberate diversity decision (2026-06-19).**
+  The V4 lattice-only transition is a **concentration risk** — every PQC primitive
+  in one mathematical basket, so a single lattice break is *total*. HQC (NIST's
+  2025-selected code-based KEM backup) has unremarkable parameters, but its value
+  is **mathematical diversity**, squarely the priority-1 "designed to last"
+  commitment. Because V4's PQC is externally gated on NIST timing, there is time to
+  make this call **with the code-based alternative explicitly on the table** — don't
+  let lattice-only win by inertia. Track alongside: **FN-DSA/Falcon (FIPS 206)** —
+  smaller signatures than ML-DSA-65 (relevant when V4 signature bloat dominates)
+  but a floating-point Gaussian-sampler side-channel hazard; and **lattice-based
+  synchronized aggregate signatures** (Squirrel/Chipmunk line) — the per-epoch
+  staking-attestation footprint is where aggregation would pay off most.
+  *Target:* V4+ (NIST-timing-gated; deliberate decision, not inertia).
+
 - **Horizontal scaling via stateless actor pools.** Once the
   actor architecture is settled and Stage 5 has shipped, scale
   stateless components (subaddress derivation, scan workers,
@@ -9028,6 +9079,21 @@ one place to confirm each item's relationship to the wallet stack.
 ---
 
 ## TBD — vendor- or standardization-dependent
+
+- **General-wallet light-client scan privacy (FMD / OMR / PIR) — 2026-06-19.**
+  **Not a staking blocker:** archival stakers run their own node by definition
+  (running a node is the pay-for-service), so `P` scans against its own node —
+  local full-chain scan, leaking nothing — and the firewall's data-availability
+  hole closes operationally. The live question is the **general (non-node-running)
+  principal wallet**: can it scan for its outputs without revealing which are its
+  own to a remote node? Candidates: **Fuzzy Message Detection** (cheap, but its
+  detection ambiguity *degrades under sustained observation* — bad for a long-lived
+  recipient), **Oblivious Message Retrieval** (oblivious, no decay, but FHE-class
+  heavy), and **PIR**. **Pre-genesis sub-question that *is* freeze-urgent:** does
+  any candidate require a **frozen output-format field** (a fuzzy-detection
+  key/flag)? If yes, reserving that hook is a **V3.0** decision even though the
+  mechanism itself is post-genesis. Research-maturity-dependent.
+  *Target:* TBD (general-wallet; pre-genesis only for the format-hook reservation).
 
 - **PQC Multisig V3.1: hardware wallet integration.**
   Current hardware wallets (Coldcard, Trezor, Ledger, Jade) cannot

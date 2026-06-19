@@ -188,6 +188,24 @@ If you add a new persisted field whose type is not natively
 mirror struct the same way — add a matching field of wire-native type
 — rather than patching the derive.
 
+## Persist-before-action seams name their GC reader
+
+A record persisted **ahead of an irreversible external action** — commit the
+record, *then* sign / broadcast / spend (persist-before-use) — buys crash
+atomicity at the cost of a **phantom**: a crash in the window leaves a persisted
+record with no corresponding action (a cursor ahead of reality). Every such seam
+must name, **at design time**, the **GC reader** that reconciles its phantoms —
+the later scan or check that drops records with no real action — and must choose
+a persisted shape that lets that reconciliation run **without a second version
+bump**: a reconcilable *hint*, not a value an aggregator treats as truth.
+
+Worked case: `StakingBlock.bonded_slots` persists before the bond signs and
+broadcasts; its GC reader is the Bond-PR 2d-1 `P`-scan + 2d-2 reconcile, and the
+flat `Vec<u32>` "hint, reconciled against bond state" semantics were chosen so the
+GC needs no `STAKING_BLOCK_VERSION` re-bump (the format decision this rule
+otherwise governs). Naming the reader at design time is what stops the next
+persist-before-action seam from shipping a phantom with no collector.
+
 ## Escape hatch
 
 None. There is no allowlist and no override. A persisted block that
