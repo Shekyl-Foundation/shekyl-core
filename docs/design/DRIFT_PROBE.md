@@ -1,3 +1,3 @@
 # Drift probe
 
-PROBE_SED_5
+PROBE_SED_7
