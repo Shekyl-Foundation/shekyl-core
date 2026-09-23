@@ -1,0 +1,13 @@
+[package]
+name = "shekyl-peerlist"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The peerlist as data: gray holds hypotheses, white holds observations, and only a dial moves an entry between them (P2P-3 slice 1)"
+
+[dependencies]
+
+[lints]
+workspace = true

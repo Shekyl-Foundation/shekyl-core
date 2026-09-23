@@ -172,6 +172,15 @@ jobs:
           # verdict left open, made mechanical rather than remembered.
           run_one "PWD-B7: double-spend rejections classify themselves" \
             python3 scripts/ci/check_drop_verdict_classification.py
+          # P2P-3 slice 1's falsifier 2. The membership oracle is a RUNTIME
+          # check and passes over a permissive type right up until a lane
+          # writes the unearned promotion; this one is a property of the
+          # source. Selftest first, so a gate that cannot fail is visible
+          # before its verdict is trusted.
+          run_one "P2P-3 slice 1: promotion-gate selftest" \
+            python3 scripts/ci/check_peerlist_promotion_gate.py --selftest
+          run_one "P2P-3 slice 1: white is reachable only from a dial result" \
+            python3 scripts/ci/check_peerlist_promotion_gate.py
           run_one "PoW test-seam containment (CEN-D2)" \
             scripts/ci/check_pow_test_seam.sh
           run_one "RandomX symbol-isolation negatives (rule 50)" \

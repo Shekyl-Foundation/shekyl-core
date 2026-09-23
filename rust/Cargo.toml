@@ -9,6 +9,12 @@ members = [
     # MS-1). Wired to the wallet ledger by shekyl-engine-core.
     "shekyl-multisig",
 
+    # The peerlist as data (P2P-3 slice 1): gray holds hypotheses, white holds
+    # observations, they are different types, and the only constructor of the
+    # observed type takes a completed dial result. Dependency-free by design —
+    # no sockets, no connection object, no FFI until slice 1's increment 3.
+    "shekyl-peerlist",
+
     "shekyl-chacha",
     "shekyl-crypto-pq",
     "shekyl-crypto-hash",
