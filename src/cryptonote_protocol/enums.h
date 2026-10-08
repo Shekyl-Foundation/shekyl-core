@@ -63,9 +63,10 @@ namespace cryptonote
   /* Relay-method bytes are the FFI contract with `shekyl-relay::zone`
      (the `RelayMethod` pins). NetZone bytes below are the contract with
      `shekyl_types::relay::NetZone`. Neither compiler observes the other,
-     so each side pins its own literals. A hidden-address origin stays
-     `local` because the relay returns `SHEKYL_RELAY_PLAN_OWN_EDGE` and
-     the shim records that plan as `local`. */
+     so each side pins its own literals. A mixed node's hidden stem slot
+     stays `local` because the relay returns `SHEKYL_RELAY_PLAN_OWN_EDGE`
+     and the shim records that plan as `local`. No hidden session, or
+     every session hidden, is a stem. */
   static_assert(unsigned(relay_method::none) == 0 && unsigned(relay_method::local) == 1
              && unsigned(relay_method::stem) == 2 && unsigned(relay_method::fluff) == 3
              && unsigned(relay_method::block) == 4,

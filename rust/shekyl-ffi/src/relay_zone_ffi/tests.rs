@@ -729,12 +729,11 @@ fn an_outbound_handshake_fills_the_map_across_the_boundary() {
 /// The dispatch crossing is additive: same plan as `plan_relay_with_refresh`,
 /// plus a carrier.
 ///
-/// A hidden-address origin is [`SHEKYL_RELAY_PLAN_OWN_EDGE`] even while the
-/// carrier is on (RD-4). No cover on Tor by ruling, so that plan leaves on
-/// the ordinary connection and the epoch cannot hide it. A forwarded stem
-/// on the open link, once the epoch is a stem epoch, names the slot's
-/// channel: that is the cover-bearing link, and the own-edge there is the
-/// slot.
+/// A hidden-address origin whose sessions are all hidden is the paper's
+/// stem, even while the carrier is on (RD-4). No cover on Tor by ruling,
+/// so that plan leaves on the ordinary connection. A forwarded stem on
+/// the open link, once the epoch is a stem epoch, names the slot's
+/// channel.
 #[test]
 fn dispatch_with_refresh_attaches_a_carrier_without_redeciding_the_plan() {
     reset();
@@ -781,13 +780,13 @@ fn dispatch_with_refresh_attaches_a_carrier_without_redeciding_the_plan() {
             "dispatch must not re-decide the phase"
         );
         assert_eq!(
-            via_dispatch, SHEKYL_RELAY_PLAN_OWN_EDGE,
-            "a hidden-address origin is the own-edge, not a stem slot"
+            via_dispatch, SHEKYL_RELAY_PLAN_STEM,
+            "every session hides the address, so the local origin is a stem"
         );
         assert_ne!(dest_dispatch, NIL, "the own-edge names its peer");
         assert_eq!(
             carrier, SHEKYL_RELAY_CARRIER_ORDINARY,
-            "no cover on Tor by ruling: the own-edge leaves immediately"
+            "no cover on Tor by ruling: the stem leaves immediately"
         );
         shekyl_relay_zone_free(h);
 

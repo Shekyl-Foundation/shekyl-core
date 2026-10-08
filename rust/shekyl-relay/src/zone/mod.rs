@@ -77,13 +77,6 @@ pub fn address_hidden_from_peer(connector: ConnectorId) -> bool {
     declaration(connector.column()).address_hidden_from_peer() == Assessment::Assessed(YesNo::Yes)
 }
 
-/// True when any configured connector declares that the peer does not learn
-/// this node's address. Computed once, at construction.
-#[must_use]
-pub fn any_hides_address_from_peer(configured: &[ConnectorId]) -> bool {
-    configured.iter().copied().any(address_hidden_from_peer)
-}
-
 /// This connector's native encryption cell says a network observer cannot
 /// read the byte stream.
 ///
@@ -187,13 +180,11 @@ pub enum NodeSync {
 ///   the node has not caught up. Nothing is sent and nothing is recorded, so
 ///   the pool retries after sync. A refresh cannot make it routable, and
 ///   falling through to fluff would publish it early.
-/// - [`RelayPlan::OwnEdge`] is the first hop of a local origin whose address
-///   a peer must not learn. One ordinary send. A failed write is terminal:
-///   no stem-map refresh, no second plan, no fluff. Success records
-///   `relay_method::local`.
-/// - [`RelayPlan::NoOwnEdge`] is that draw with an empty pool. Send nothing
-///   and record nothing. Refreshing the stem map cannot manufacture an
-///   edge that hides this node's address.
+/// - [`RelayPlan::OwnEdge`] is a local origin on its hidden stem slot.
+///   One ordinary send. A failed write is terminal: no stem-map refresh,
+///   no second plan, no fluff. Success records `relay_method::local`.
+/// - [`RelayPlan::NoOwnEdge`] is that pin exhausted. Send nothing and
+///   record nothing. Refreshing would walk the origin onto a clear link.
 ///
 /// The daemon also reports the routable outcomes differently: the inherited
 /// `dandelionpp_notify` emits `relay_method::stem` on *entering* the
@@ -219,19 +210,19 @@ pub enum RelayPlan {
     /// carrier so the match stays total, and the caller must not read it:
     /// there is no send.
     AwaitSync,
-    /// First hop of a local origin whose address a peer must not learn.
+    /// A local origin on its hidden stem slot.
     ///
-    /// Not a stem-map slot. The caller sends once, on the ordinary
-    /// connection, and records `relay_method::local`. A failed write returns
-    /// without a refresh and without a fluff. No cover on Tor by ruling; on
-    /// a cover-bearing link the own-edge is [`RelayPlan::Stem`], and that
-    /// slot is the channel.
+    /// The peer occupies a stem-map slot. This arm exists so a failed write
+    /// is not published on a clear link and the pool records
+    /// `relay_method::local`. No cover on Tor by ruling, so the send leaves
+    /// immediately. With no hidden session, or with every session hidden,
+    /// the local origin is [`RelayPlan::Stem`].
     OwnEdge(ConnectionId),
-    /// The hidden-address pool is empty.
+    /// The hidden stem slot's pin is exhausted.
     ///
-    /// Send nothing and record nothing. Not a stem-map refresh, and not a
-    /// fluff: either would publish the origin on a link whose peer learns
-    /// this node's address.
+    /// Send nothing and record nothing. Not a refresh and not a fluff:
+    /// either would publish the origin on a clear link. The pin does not
+    /// walk onto the other slot.
     NoOwnEdge,
 }
 
@@ -400,13 +391,12 @@ pub struct Relay {
     /// When noise is enabled this is also the noise channel count (channel
     /// `i` ↔ slot `i`). Production pins it to [`inherited::NOISE_CHANNELS`].
     stems: usize,
-    /// A configured connector hides this node's address, so a local origin
-    /// draws [`RelayPlan::OwnEdge`] rather than a stem slot.
-    origin_address_hidden: bool,
-    /// This epoch's own-edge, once a non-empty hidden-address pool has been
-    /// drawn. Not a stem-map slot. Kept while that peer is live; a dead peer
-    /// is replaced on the next origination. Cleared by [`Relay::rebuild_stems`].
-    hop0_edge: Option<ConnectionId>,
+    /// The hidden stem slot this epoch, once mixed sessions have been drawn.
+    ///
+    /// `None` is the paper's map: no hidden session, or every session
+    /// hidden. Set by [`Relay::install_epoch_stems`]. A dead peer is not
+    /// replaced until the next epoch; the local pin exhausts instead.
+    hidden_slot: Option<ConnectionId>,
     /// Noise schedule (enable + cadence + per-channel deadlines), or off.
     ///
     /// **Single owner of the enable fact** (§20.4). Before RP-3b it lived only
@@ -516,8 +506,7 @@ impl Relay {
             epoch_ends_at: epoch.ends_at,
             params,
             stems,
-            origin_address_hidden: any_hides_address_from_peer(configured),
-            hop0_edge: None,
+            hidden_slot: None,
             noise,
         })
     }
@@ -817,6 +806,15 @@ impl Relay {
     /// nothing about the merged result looks wrong when it happens. A close
     /// does not call this. The dead slot stays until the next merge.
     pub fn update_stems<R: RelayRng + ?Sized>(&mut self, rng: &mut R) {
+        // The handshake that first mixes a hidden session with any other
+        // outbound session draws the hidden slot immediately. Waiting for
+        // the epoch boundary would stem a local origin on clearnet in the
+        // meantime. Once drawn, churn is `StemMap::update`: W3c does not
+        // re-pick the local pin until the epoch.
+        if self.needs_hidden_slot_draw() {
+            self.install_epoch_stems(rng);
+            return;
+        }
         // `StemMap::update` still returns `StemSetChange` for its own callers
         // and tests; the zone no longer surfaces it — nothing re-points on push.
         // Named bind: the value is `Copy + must_use`, so neither `drop` nor
@@ -837,11 +835,7 @@ impl Relay {
     /// channel picks up its new peer at the next send, and a channel the redraw
     /// leaves unbound clears at its next due tick, both read from the map itself.
     pub fn rebuild_stems<R: RelayRng + ?Sized>(&mut self, rng: &mut R) {
-        // Class-blind. A hidden-address peer is one outbound candidate among
-        // the rest, not a reserved slot. The own-edge is drawn separately,
-        // on the next local origin, from the hidden-address pool.
-        self.map = StemMap::new(self.outbound_ids(), self.stems, rng);
-        self.hop0_edge = None;
+        self.install_epoch_stems(rng);
     }
 
     /// Begin a new epoch at `now`: re-draw the fluff/stem role and the end time.
@@ -921,17 +915,22 @@ impl Relay {
         if local_origin && node_sync == NodeSync::Unsynchronised {
             return RelayPlan::AwaitSync;
         }
-        if local_origin && self.origin_address_hidden {
-            return self.own_edge(rng);
-        }
-        // No hidden-address connector: the own-edge is this stem slot. On a
-        // cover-bearing link that is the channel's cadence. Tor does not
-        // take this path.
         // The inherited predicate, transcribed rather than restated:
         // `if (!zone_->fluffing || tx_relay == relay_method::local)`.
         if !self.fluffing || local_origin {
+            if local_origin {
+                if let Some(slot) = self.hidden_slot {
+                    if !self.hidden_outbound_ids().contains(&slot) {
+                        return RelayPlan::NoOwnEdge;
+                    }
+                }
+            }
             return match self.map.stem_for(source, rng) {
+                Some(destination) if local_origin && self.hidden_slot == Some(destination) => {
+                    RelayPlan::OwnEdge(destination)
+                }
                 Some(destination) => RelayPlan::Stem(destination),
+                None if local_origin && self.hidden_slot.is_some() => RelayPlan::NoOwnEdge,
                 None => RelayPlan::NoRoute,
             };
         }
@@ -948,9 +947,9 @@ impl Relay {
     ///
     /// A settled [`RelayPlan::FluffEpoch`] does not refresh: retrying cannot
     /// change an epoch decision. [`RelayPlan::AwaitSync`] does not either.
-    /// [`RelayPlan::NoOwnEdge`] and [`RelayPlan::OwnEdge`] do not: the stem
-    /// map is not the pool those plans draw from, and a second plan would
-    /// let an empty own-edge fall through to fluff.
+    /// [`RelayPlan::NoOwnEdge`] and [`RelayPlan::OwnEdge`] do not: a second
+    /// plan would let the hidden slot's pin fall through to fluff, which
+    /// publishes the origin on a clear link.
     pub fn plan_relay_with_refresh<R: RelayRng + ?Sized>(
         &mut self,
         source: Option<ConnectionId>,

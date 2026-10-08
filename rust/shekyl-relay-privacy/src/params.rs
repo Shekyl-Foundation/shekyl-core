@@ -79,9 +79,10 @@ pub const EMBARGO_FULL_TRAVEL_PROBABILITY: f64 = 0.90;
 /// for `local`, `fluff` and `block`. §15.4 cleared it from the embargo's
 /// neighbourhood on the ground that it *"governs an already-fluffed
 /// transaction, a different state from the embargo"* — true when written, and
-/// **vacated** by the own-edge plan, which keeps a hidden-address origin
-/// at `Local` for its whole life, so that class is never fluffed and lives
-/// on that branch until the stem is observed.
+/// **vacated** for a mixed node's hidden stem slot, which is recorded
+/// `local` for its whole life, so that class is never fluffed and lives
+/// on that branch until the stem is observed. An all-hidden node uses
+/// the paper's stem instead, and that origin is recorded `stem`.
 ///
 /// At 300 s that origin re-emits **below the anonymity embargo's median**
 /// (346 s): more than half the embargoes along its own stem are still running,
@@ -196,12 +197,14 @@ pub const MIN_PROVISIONED_OUT_PEERS: u32 = 12;
 
 /// How many hidden-address outbound connections a restricted node opens.
 ///
-/// The own-edge is one peer drawn uniformly from that pool, once per epoch.
-/// The paper's anonymity graph is 4-regular; a pool smaller than that does
-/// not rotate the way the epoch model assumes, and a pool of one never
-/// rotates. This is not [`MIN_PROVISIONED_OUT_PEERS`]: that floor is the
-/// fluff measurement's degree, and relayed stems draw over every outbound
-/// session rather than over this pool.
+/// One stem slot is drawn uniformly from that pool, once per epoch, when
+/// the outbound sessions are mixed. The paper's anonymity graph is
+/// 4-regular; a pool smaller than that does not rotate the way the epoch
+/// model assumes, and a pool of one never rotates — the node reports
+/// `hop-0 edge cannot rotate` and still sends on that slot. This is not
+/// [`MIN_PROVISIONED_OUT_PEERS`]: that floor is the fluff measurement's
+/// degree. With no hidden session, or with every session hidden, the
+/// stem map is the paper's draw over every outbound session.
 pub const HOP0_OUTBOUND_TARGET: u32 = 4;
 
 const _: () = {

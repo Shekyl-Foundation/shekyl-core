@@ -34,15 +34,19 @@ Three consequences follow immediately:
 
 - **Stems go out over the ordinary connection, immediately.** No fixed slots, no
   waiting for the next cadence tick.
-- **Two draws.** Relayed stems draw uniformly over every outbound session.
-  The own-edge draws uniformly over the hidden-address outbound sessions.
-  Both re-draw per epoch. A hidden-address pool of one is a degraded state
-  the node reports (`hop-0 edge cannot rotate`), not a configuration it
-  accepts quietly. The managed Tor zone opens `HOP0_OUTBOUND_TARGET` (4)
-  outbound connections so that pool has the paper's degree to rotate over.
-  `--out-peers` does not change that cap. A live own-edge is not
-  re-pointed; a dead one is replaced from the peers still up. No cover
-  on Tor by ruling; on cover-bearing links the own-edge is slot-aligned.
+- **One stem map.** When outbound sessions are mixed, one slot is drawn
+  uniformly from the hidden-address sessions and the other from the
+  remaining outbound sessions. The local source is mapped to the hidden
+  slot. Both slots take the stem map's churn and W3c rules, and the local
+  pin does not walk onto a clear link. A hidden-address pool of one cannot
+  rotate that slot. The node reports it (`hop-0 edge cannot rotate`): the
+  report is that degraded pool, and the transaction still leaves on the
+  slot. The managed Tor zone opens `HOP0_OUTBOUND_TARGET` (4) outbound
+  connections so that pool has the paper's degree to rotate over.
+  `--out-peers` does not change that cap. With no hidden session, or with
+  every session hidden, the map is the paper's draw and the local source
+  is an ordinary stem. No cover on Tor by ruling; on cover-bearing links
+  a clearnet stem is slot-aligned.
 - **Every fixed-slot artifact stops having a subject on this zone** —
   fragmentation, `MAX_FRAGMENTS`, epoch-miss arithmetic, the in-flight
   remainder, the length leak, the empty-message wedge.

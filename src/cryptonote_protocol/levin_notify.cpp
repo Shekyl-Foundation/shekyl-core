@@ -1259,19 +1259,19 @@ namespace levin
         }
         if (plan == SHEKYL_RELAY_PLAN_NO_OWN_EDGE)
         {
-          // No outbound edge hides this node's address. Nothing is sent and
+          // The hidden stem slot's pin is exhausted. Nothing is sent and
           // nothing is recorded, so the pool retries on the short grid.
-          // Refreshing the stem map cannot manufacture that edge, and a fluff
-          // would publish the origin on a clear link.
-          MDEBUG("no outbound edge hides this node's address; originating nothing");
+          // A refresh or a fluff would publish the origin on a clear link.
+          MDEBUG("hidden stem slot exhausted; originating nothing");
           return;
         }
         if (plan == SHEKYL_RELAY_PLAN_OWN_EDGE)
         {
-          // One ordinary send. Success records local — the plan is that
-          // record — and arms the stem observation. Failure returns. No
-          // refresh, no second plan, no fluff: a still-live own-edge that
-          // failed to write must not be published on a clear link.
+          // The local source's hidden stem slot. Success records local — the
+          // plan is that record — and arms the stem observation. Failure
+          // returns. No refresh, no second plan, no fluff: a failed write
+          // must not be published on a clear link. No hidden session, or
+          // every session hidden, is SHEKYL_RELAY_PLAN_STEM instead.
           const auto held = zone_->session_of(destination);
           if (held && make_payload_send_txs(*held->registry, std::vector<blobdata>{txs_}, destination, zone_->pad_txs, false))
           {

@@ -145,15 +145,20 @@ this lane.
    except the source.
 
    - **Hop 0.** The relay is told at construction which connectors are
-     configured. The bit is whether any of them declares
-     `address_hidden_from_peer` as yes. A local origin on a node with
-     that bit is `OwnEdge`, drawn only from sessions whose own connector
-     declares the same, or `NoOwnEdge` when that pool is empty.
-     `NoOwnEdge` does not refresh the stem map and does not fluff.
-     A local origin with no hidden-address connector uses the stem map,
-     so the first hop is a slot. After hop 0 the draw is uniform over
-     every outbound edge. The clearnet route byte is retired with the
-     one relay.
+     configured. A local origin on mixed outbound sessions — some hide
+     this node's address, some do not — is `OwnEdge`: one stem slot drawn
+     uniformly from the hidden-address sessions, the other from the
+     remaining outbound sessions, and the local source mapped to the
+     hidden slot. Both slots take the stem map's churn and W3c rules. The
+     local pin does not walk onto a clear link; an exhausted pin is
+     `NoOwnEdge`, which does not refresh and does not fluff. With no
+     hidden session, or with every session hidden, the map is the paper's
+     draw and the local origin is `Stem`. A hidden pool of one cannot
+     rotate that slot; the node reports it and still sends. After hop 0
+     the draw is uniform over every outbound edge. The clearnet route
+     byte is retired with the one relay. This draw is §96 item 1's
+     carrier (`Relay::install_epoch_stems`). The item stays open until
+     the draw is on `dev`. #1004 (`a4987e8e`) confirmed the posterior.
    - **Embargo.** The stem watch records the connector the stem was
      forwarded on, and the observation window is that connector's
      measured transit, matched on `ConnectorId`: clearnet is
@@ -165,8 +170,8 @@ this lane.
      substitution carrier when it is requested. Tor is volume cover: no
      envelope, and a stem or an own-edge leaves immediately. On an open
      link the unrestricted origin is a stem slot, so it is slot-aligned
-     with that channel. No cover on Tor by ruling; on cover-bearing
-     links the own-edge is slot-aligned.
+     with that channel. The mixed hidden slot is `OwnEdge` and leaves
+     immediately, including when that slot's connector is Tor.
 
    UPDATE 2026-10-02. Role, epoch, fluff, and ingress do not read the
    connector. Stem selection reads it twice: hop 0 reads the

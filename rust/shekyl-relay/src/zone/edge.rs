@@ -116,7 +116,8 @@ fn a_hidden_connector_origin_does_not_draw_a_clear_edge() {
     );
     assert_eq!(
         z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
-        RelayPlan::NoOwnEdge,
+        RelayPlan::Stem(id(1)),
+        "no hidden session is the paper's stem"
     );
     z.on_session_established(id(2), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     assert_eq!(
@@ -199,9 +200,9 @@ fn eight_clearnet_and_one_tor_originates_every_epoch() {
         assert_eq!(first, RelayPlan::OwnEdge(tor));
         assert_eq!(second, first);
     }
-    assert!(
-        tor_unslotted > 100,
-        "the Tor peer was absent from the stem map in only {tor_unslotted} of 200 epochs"
+    assert_eq!(
+        tor_unslotted, 0,
+        "the hidden session is a stem slot every epoch, absent in {tor_unslotted}"
     );
 }
 
@@ -276,7 +277,7 @@ fn four_hidden_peers_share_the_own_edge() {
 }
 
 #[test]
-fn a_dead_own_edge_is_replaced_and_a_live_one_is_not() {
+fn a_dead_hidden_slot_is_not_repointed_until_the_epoch() {
     let mut rng = SplitMix64::new(11);
     let mut z = Relay::new(
         DandelionParams::inherited(),
@@ -289,47 +290,43 @@ fn a_dead_own_edge_is_replaced_and_a_live_one_is_not() {
     .unwrap();
     z.on_session_established(id(1), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     z.on_session_established(id(2), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
+    z.on_session_established(
+        id(3),
+        PeerDirection::Outbound,
+        ConnectorId::Clearnet,
+        &mut rng,
+    );
     let RelayPlan::OwnEdge(dest) = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
     else {
-        panic!("hop 0 had two hidden peers");
+        panic!("a mixed node had a hidden slot");
     };
-    z.on_session_established(id(3), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
+    assert!(dest == id(1) || dest == id(2));
+    z.on_session_established(id(4), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     assert_eq!(
         z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
         RelayPlan::OwnEdge(dest),
-        "a live own-edge is not re-pointed when another hidden peer connects"
+        "a live hidden slot is not re-pointed when another hidden peer connects"
     );
     z.on_connection_close(&dest);
-    let RelayPlan::OwnEdge(replaced) = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
-    else {
-        panic!("a dead own-edge with peers still up returned no route");
-    };
-    assert_ne!(replaced, dest);
-    assert!(
-        replaced == id(1) || replaced == id(2) || replaced == id(3),
-        "replacement {replaced:?} is not in the remaining pool"
-    );
-    assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
-        RelayPlan::OwnEdge(replaced),
-        "the replacement stays while it is live"
-    );
-    z.on_connection_close(&replaced);
-    for byte in 1..=3 {
-        let peer = id(byte);
-        if peer != dest && peer != replaced {
-            z.on_connection_close(&peer);
-        }
-    }
     assert_eq!(
         z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
         RelayPlan::NoOwnEdge,
-        "an empty hidden-address pool has nothing to draw"
+        "W3c does not walk the local source onto the clearnet slot"
+    );
+    z.rebuild_stems(&mut rng);
+    let RelayPlan::OwnEdge(redrawn) = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
+    else {
+        panic!("the next epoch had hidden peers and returned no hidden slot");
+    };
+    assert_ne!(redrawn, dest);
+    assert!(
+        redrawn == id(1) || redrawn == id(2) || redrawn == id(4),
+        "the new epoch drew {redrawn:?} from outside the hidden pool"
     );
 }
 
 #[test]
-fn an_unslotted_own_edge_uses_the_ordinary_carrier() {
+fn a_hidden_stem_slot_uses_the_ordinary_carrier() {
     let mut rng = SplitMix64::new(5);
     let mut z = Relay::new(
         DandelionParams::inherited(),
@@ -356,14 +353,14 @@ fn an_unslotted_own_edge_uses_the_ordinary_carrier() {
     let dispatch = z.plan_dispatch(None, true, NodeSync::Synchronised, &mut rng);
     assert_eq!(dispatch.plan, RelayPlan::OwnEdge(id(2)));
     assert!(
-        !z.stem_slots().contains(&Some(id(2))),
-        "the two clearnet peers already fill the stem map"
+        z.stem_slots().contains(&Some(id(2))),
+        "the hidden session is one of the two stem slots"
     );
     assert_eq!(dispatch.carrier, RelayCarrier::Ordinary);
 }
 
 #[test]
-fn a_slotted_tor_own_edge_still_leaves_immediately() {
+fn a_tor_stem_leaves_immediately() {
     let mut rng = SplitMix64::new(6);
     let mut z = Relay::new(
         DandelionParams::inherited(),
@@ -377,8 +374,11 @@ fn a_slotted_tor_own_edge_still_leaves_immediately() {
     z.on_session_established(id(1), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     z.on_session_established(id(2), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     let dispatch = z.plan_dispatch(None, true, NodeSync::Synchronised, &mut rng);
-    let RelayPlan::OwnEdge(dest) = dispatch.plan else {
-        panic!("hop 0 returned {:?}", dispatch.plan);
+    let RelayPlan::Stem(dest) = dispatch.plan else {
+        panic!(
+            "an all-hidden node returned {:?}, not the paper's stem",
+            dispatch.plan
+        );
     };
     assert!(
         z.stem_slots().contains(&Some(dest)),
@@ -387,7 +387,7 @@ fn a_slotted_tor_own_edge_still_leaves_immediately() {
     assert_eq!(
         dispatch.carrier,
         RelayCarrier::Ordinary,
-        "no cover on Tor, even when the own-edge occupies a stem slot"
+        "no cover on Tor, so a stem leaves immediately"
     );
 }
 
@@ -426,10 +426,9 @@ fn a_clearnet_slot_rides_the_cover_channel() {
     );
 }
 
-/// No hidden-address session: the plan is terminal, and the spare clearnet
-/// peer stays out of the dead slot. A refresh would have bound it.
+/// No hidden session: the local origin is the paper's stem, not a refusal.
 #[test]
-fn an_empty_hidden_pool_does_not_refresh_the_stem_map() {
+fn an_empty_hidden_pool_uses_the_paper_rule() {
     let mut rng = SplitMix64::new(12);
     let mut z = Relay::new(
         DandelionParams::inherited(),
@@ -450,24 +449,111 @@ fn an_empty_hidden_pool_does_not_refresh_the_stem_map() {
     }
     let slotted: Vec<_> = z.stem_slots().iter().copied().flatten().collect();
     assert_eq!(slotted.len(), 2, "width 2 with three outbound peers");
-    let spare = [id(1), id(2), id(3)]
-        .into_iter()
-        .find(|peer| !slotted.contains(peer))
-        .expect("one peer is unslotted");
-    z.on_connection_close(&slotted[0]);
-    let before = z.stem_slots().to_vec();
+    let plan = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng);
+    let RelayPlan::Stem(dest) = plan else {
+        panic!("no hidden session returned {plan:?}, not the paper's stem");
+    };
     assert!(
-        !before.contains(&Some(spare)),
-        "the spare peer is the one a refresh would bind"
+        slotted.contains(&dest),
+        "the paper's stem {dest:?} is not one of the slotted clearnet peers"
     );
-    assert_eq!(
-        z.plan_relay_with_refresh(None, true, NodeSync::Synchronised, &mut rng),
-        RelayPlan::NoOwnEdge,
+}
+
+/// Inbound sources load-balance across both slots. The local source stays
+/// on the hidden one.
+#[test]
+fn inbound_sources_map_across_both_slots() {
+    let mut rng = SplitMix64::new(21);
+    let mut z = Relay::new(
+        DandelionParams::inherited(),
+        2,
+        false,
+        &[ConnectorId::Clearnet, ConnectorId::Tor],
+        0,
+        &mut rng,
+    )
+    .unwrap();
+    for byte in 1..=2 {
+        z.on_session_established(
+            id(byte),
+            PeerDirection::Outbound,
+            ConnectorId::Tor,
+            &mut rng,
+        );
+    }
+    for byte in 3..=4 {
+        z.on_session_established(
+            id(byte),
+            PeerDirection::Outbound,
+            ConnectorId::Clearnet,
+            &mut rng,
+        );
+    }
+    z.rebuild_stems(&mut rng);
+    let RelayPlan::OwnEdge(local) = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
+    else {
+        panic!("a mixed node did not map the local source to the hidden slot");
+    };
+    assert!(
+        local == id(1) || local == id(2),
+        "local source {local:?} is not a hidden session"
     );
+    let mut seen = std::collections::BTreeSet::new();
+    for byte in 10..30 {
+        let RelayPlan::Stem(dest) =
+            z.plan_relay(Some(id(byte)), false, NodeSync::Synchronised, &mut rng)
+        else {
+            panic!("an inbound source did not stem");
+        };
+        seen.insert(dest);
+    }
     assert_eq!(
-        z.stem_slots(),
-        before.as_slice(),
-        "NoOwnEdge does not refresh the stem map"
+        seen.len(),
+        2,
+        "inbound sources landed on {seen:?}, not both stem slots"
+    );
+    assert!(seen.contains(&local), "one inbound slot is the hidden slot");
+    assert!(
+        seen.iter().any(|dest| *dest != local),
+        "the other inbound slot is the non-hidden slot"
+    );
+}
+
+/// Every session hidden: the local source is an ordinary stem, and over
+/// epochs it is not pinned to one peer.
+#[test]
+fn an_all_hidden_node_reduces_to_the_paper_rule() {
+    let mut rng = SplitMix64::new(22);
+    let mut z = Relay::new(
+        DandelionParams::inherited(),
+        2,
+        false,
+        &[ConnectorId::Tor],
+        0,
+        &mut rng,
+    )
+    .unwrap();
+    for byte in 1..=4 {
+        z.on_session_established(
+            id(byte),
+            PeerDirection::Outbound,
+            ConnectorId::Tor,
+            &mut rng,
+        );
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        z.rebuild_stems(&mut rng);
+        let RelayPlan::Stem(dest) = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
+        else {
+            panic!("an all-hidden node did not use the paper's stem");
+        };
+        assert!((1..=4).contains(&dest.as_bytes()[0]));
+        seen.insert(dest);
+    }
+    assert!(
+        seen.len() > 1,
+        "the paper's local source was frozen on one peer: {seen:?}"
     );
 }
 

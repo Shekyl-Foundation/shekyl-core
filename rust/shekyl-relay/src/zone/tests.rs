@@ -843,9 +843,8 @@ fn dispatch_does_not_re_decide_the_phase() {
 /// how the C++ `noise_stem` test came to flake at ~40%.
 #[test]
 fn a_noise_carrier_does_not_change_the_phase() {
-    // Clearnet is configured so the noise arm can build. The sessions are
-    // Tor, so the local origin is the own-edge in both arms. Noise must
-    // not demote that plan to a fluff.
+    // The sessions are all Tor, so the local origin is the paper's stem in
+    // both arms. Noise must not demote that plan to a fluff.
     let plan_with_noise = |noise: bool| {
         let mut rng = SplitMix64::new(0x0819);
         let mut z = Relay::new(
@@ -861,17 +860,17 @@ fn a_noise_carrier_does_not_change_the_phase() {
         assert_eq!(z.noise_enabled(), noise, "fixture did not take");
         matches!(
             z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
-            RelayPlan::OwnEdge(_)
+            RelayPlan::Stem(_)
         )
     };
 
     assert!(
         plan_with_noise(false),
-        "control: a hidden-address origin takes the own-edge"
+        "control: an all-hidden origin is a stem"
     );
     assert!(
         plan_with_noise(true),
-        "the noise carrier must not demote the own-edge — this is the assertion \
+        "the noise carrier must not demote the stem — this is the assertion \
          the deleted C++ covert branch would have failed"
     );
 }

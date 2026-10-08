@@ -1151,9 +1151,9 @@ pub extern "C" fn shekyl_p2p_default_out_peers() -> u32 {
 
 /// Hidden-address outbound connections a restricted node opens.
 ///
-/// The own-edge rotates over that pool. Not
-/// [`shekyl_relay_privacy::params::MIN_PROVISIONED_OUT_PEERS`]: that floor
-/// is the fluff measurement's degree.
+/// One stem slot is drawn from that pool when outbound sessions are mixed.
+/// Not [`shekyl_relay_privacy::params::MIN_PROVISIONED_OUT_PEERS`]: that
+/// floor is the fluff measurement's degree.
 #[no_mangle]
 pub extern "C" fn shekyl_hop0_outbound_target() -> u32 {
     shekyl_relay_privacy::params::HOP0_OUTBOUND_TARGET
