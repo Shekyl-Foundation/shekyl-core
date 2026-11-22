@@ -253,8 +253,23 @@ async fn a_forged_chain_loads_through_acceptance_and_its_coinbases_spend() {
         .primary_address()
         .encode()
         .expect("encode address");
+    // A forged chain pays the harness wallet hundreds of small coinbases, and
+    // one transaction spends at most `MAX_INPUTS` of them: a send of a quarter
+    // of the balance selects hundreds and is refused. A five-hundredth is about
+    // two coinbases under largest-first selection, which is what this proves:
+    // a forged coinbase spends.
+    let amount = shekyl_units::AtomicUnits::from_raw(spendable.to_raw() / 500);
+    assert!(amount.to_raw() > 0, "the spend is not empty");
     let before = daemon.height().await;
-    submit_tier_b_spend(&daemon, &arc, &address, 1, 8).await;
+    transfer_to(
+        &daemon,
+        &arc,
+        super::super::pending::TxDestination::Address(address),
+        amount,
+        1,
+        8,
+    )
+    .await;
     assert!(
         daemon.height().await > before,
         "the node mined the block holding the spend"
