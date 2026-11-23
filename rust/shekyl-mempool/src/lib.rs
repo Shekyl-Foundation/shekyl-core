@@ -47,6 +47,8 @@ mod block;
 mod door;
 #[cfg(feature = "pool")]
 mod evict;
+#[cfg(feature = "pool")]
+pub mod owner;
 pub mod policy;
 #[cfg(feature = "pool")]
 mod pool;
