@@ -8,6 +8,11 @@
 //! One thread holds the pool's state and file. Every door sends it messages
 //! and a small set of workers runs proofs for it.
 
+mod core;
 pub mod lanes;
 
+pub use core::{
+    spawn, Answer, Carriage, EventSink, Offer, OfferReply, OwnerParts, OwnerThread, PoolEvent,
+    PoolHandle, Reading, RulesAt, TipDone, Wall,
+};
 pub use lanes::{Capacity, RelayedLane, Source, WorkClass, PROOF_WORKERS};

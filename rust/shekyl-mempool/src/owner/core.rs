@@ -1,0 +1,892 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The owner's thread and its proof workers.
+//!
+//! One thread holds the [`Pool`] and its file, and never runs a proof
+//! (RV-3: the pool's writes are synchronous and durable, and this is the
+//! one place an outsider could stop the daemon). Workers run step 1 of the
+//! door and hand the result back as a message.
+//!
+//! **Every offer, from every source, in this order** (Step 0 rulings A to
+//! D):
+//!
+//! 1. The owner reads the facts: keyed lookups only, nothing that scans.
+//! 2. In chain: answered.
+//! 3. In the pool and the caller may know it: answered. A duplicate this
+//!    node holds unpublished, asked by someone who may not know, falls
+//!    through and costs what a fresh offer costs.
+//! 4. The policy step, over floors read once per tip.
+//! 5. A worker runs step 1.
+//! 6. The owner reads the facts again, applies step 2, re-checks policy,
+//!    and sends the proof back to a worker only if its claim moved.
+//!
+//! Before the proofs, nothing runs whose answer or cost depends on what
+//! this node holds unpublished.
+
+use std::collections::{HashMap, VecDeque};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+
+use shekyl_chain_rules::{
+    policy_form, relay_floor_window, AdmissionPolicy, AtHeight, HeaderView, InvalidBlock,
+    ReferenceClaims, RuleSet, StatelessPass, Tip,
+};
+use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
+use shekyl_network::NetworkId;
+use shekyl_types::{BlockHeight, TxHash, UnixSeconds};
+use shekyl_wire::Transaction;
+
+use super::lanes::{Capacity, RelayedLane, Source, WorkClass};
+use crate::door::{stateless, Judged};
+use crate::pool::{Admission, Arrival, Duplicate, Pool, PoolFault, Step1};
+use crate::reconcile::Reconciled;
+use crate::relay::{shown, RelayView};
+
+/// How many refused broadcasts' proof results the owner keeps (RV-8).
+/// **Provisional:** a bound on memory, not a measured figure. When it is
+/// full, new results are not kept.
+const KEPT_PROOF_RESULTS_MAX: usize = 1024;
+
+/// The rule set in force at a connecting height. The schedule is the
+/// chain's; this crate holds no rule.
+pub type RulesAt = Arc<dyn Fn(BlockHeight) -> RuleSet + Send + Sync>;
+
+/// The wall clock admission stamps arrivals with.
+pub type Wall = Arc<dyn Fn() -> UnixSeconds + Send + Sync>;
+
+/// How an offer arrived. A kept proof result is only ever for a broadcast:
+/// a free resend of a stem would show this node had seen it (A3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carriage {
+    /// On a stem.
+    Stem,
+    /// Broadcast.
+    Broadcast,
+}
+
+/// What the owner read, for a reply that names its verdict from facts.
+pub struct Reading<'a, 's> {
+    /// The pool, as the relay and the submit engine read it.
+    pub pool: RelayView<'a>,
+    /// The chain at this reading.
+    pub view: &'a SnapshotView<'s>,
+    /// The rule set at the connecting height.
+    pub rule_set: &'a RuleSet,
+}
+
+/// What became of an offer.
+#[derive(Debug)]
+pub enum Answer {
+    /// The door's answer, or the pool's.
+    Settled(Admission),
+    /// Past its source's own bound; the newest offer is the one ignored.
+    Ignored,
+    /// Its source closed, or was refused as malformed, while it waited.
+    Dropped,
+    /// The owner could not judge it. Never a judgement about the
+    /// transaction, so it releases nothing.
+    Fault,
+}
+
+/// Where an offer's verdict goes.
+pub trait OfferReply: Send {
+    /// The first reading, when the owner takes the offer. Keyed lookups
+    /// only (ruling D): this runs on the owner's thread for a caller who
+    /// has proved nothing yet.
+    fn first_reading(&mut self, _reading: &Reading<'_, '_>) {}
+
+    /// The verdict, with the reading made when it was applied. `None` when
+    /// the chain or the pool could not be read.
+    fn answered(self: Box<Self>, answer: Answer, reading: Option<&Reading<'_, '_>>);
+}
+
+/// One transaction offered to the pool.
+pub struct Offer {
+    /// The transaction.
+    pub tx: Transaction,
+    /// Who asked.
+    pub source: Source,
+    /// How it arrived.
+    pub carriage: Carriage,
+    /// What it is charged against its source's bound.
+    pub charge: usize,
+    /// Where the verdict goes.
+    pub reply: Box<dyn OfferReply>,
+}
+
+/// What the owner tells the rest of the node. One sender for each fact, so
+/// no caller has to remember to report it.
+#[derive(Debug)]
+pub enum PoolEvent {
+    /// A transaction was admitted.
+    Admitted {
+        /// The transaction.
+        txid: TxHash,
+        /// Who offered it.
+        source: Source,
+        /// How it arrived.
+        carriage: Carriage,
+    },
+    /// These left the pool.
+    Departed(Vec<TxHash>),
+    /// The set of shown transactions changed.
+    ShownChanged,
+    /// The pool file faulted. The pool is retired until a restart; block
+    /// ingest continues.
+    Retired(StoreError),
+}
+
+/// Told every [`PoolEvent`].
+pub type EventSink = Arc<dyn Fn(PoolEvent) + Send + Sync>;
+
+/// What a reconcile at the tip came to.
+pub type TipDone = Result<Reconciled, PoolFault<StoreError>>;
+
+/// What the owner needs to start.
+pub struct OwnerParts {
+    /// The pool it now owns.
+    pub pool: Pool,
+    /// The chain it judges against.
+    pub store: Arc<ChainStore>,
+    /// The rule schedule.
+    pub rules: RulesAt,
+    /// The admission policy.
+    pub policy: AdmissionPolicy,
+    /// The wall clock.
+    pub wall: Wall,
+    /// Told what happens.
+    pub events: EventSink,
+    /// What one source may hold: one message's worth.
+    pub source_budget: usize,
+    /// The proof workers. At least two.
+    pub workers: Capacity,
+    /// The same count, for the threads to start.
+    pub worker_count: usize,
+}
+
+enum Msg {
+    Offer(Offer),
+    Behind(bool),
+    SourceClosed(Source),
+    Shown(TxHash),
+    TipMoved(Sender<TipDone>),
+    ProofDone(ProofDone),
+    Stop,
+}
+
+/// A step 1 a worker finished.
+#[derive(Clone, Copy)]
+struct ProofDone {
+    job: u64,
+    /// `None`: the worker could not judge it (a view fault or a panic).
+    step1: Option<Result<StatelessPass, InvalidBlock>>,
+}
+
+struct Job {
+    id: u64,
+    tx: Arc<Transaction>,
+}
+
+/// An offer a worker holds.
+struct InFlight {
+    tx: Arc<Transaction>,
+    source: Source,
+    carriage: Carriage,
+    charge: usize,
+    reply: Box<dyn OfferReply>,
+}
+
+/// What a worker's job belongs to.
+enum Holder {
+    Relayed(InFlight),
+    Reconcile(TxHash),
+}
+
+/// The reconcile in progress: its proofs are with the workers.
+struct ReconcileRound {
+    remaining: usize,
+    staged: Vec<(TxHash, Result<StatelessPass, InvalidBlock>)>,
+    replies: Vec<Sender<TipDone>>,
+    failed: bool,
+}
+
+/// A handle to the owner. Every door holds one of these and nothing else.
+#[derive(Clone)]
+pub struct PoolHandle {
+    inbox: Sender<Msg>,
+}
+
+impl PoolHandle {
+    /// Offer a transaction. Its verdict goes to its reply. If the owner has
+    /// stopped, the reply is told so.
+    pub fn offer(&self, offer: Offer) {
+        if let Err(mpsc::SendError(Msg::Offer(offer))) = self.inbox.send(Msg::Offer(offer)) {
+            offer.reply.answered(Answer::Fault, None);
+        }
+    }
+
+    /// The node is behind the chain it knows of, or is synchronised again
+    /// (A4). While behind, relayed offers wait and are not judged.
+    pub fn set_behind(&self, behind: bool) {
+        let _stopped = self.inbox.send(Msg::Behind(behind));
+    }
+
+    /// `source` is gone: its waiting offers go with it (A5).
+    pub fn source_closed(&self, source: Source) {
+        let _stopped = self.inbox.send(Msg::SourceClosed(source));
+    }
+
+    /// The relay showed `txid`.
+    pub fn shown(&self, txid: TxHash) {
+        let _stopped = self.inbox.send(Msg::Shown(txid));
+    }
+
+    /// The tip moved: reconcile, and answer when done. `None` if the owner
+    /// has stopped.
+    #[must_use]
+    pub fn tip_moved(&self) -> Option<Receiver<TipDone>> {
+        let (done, wait) = mpsc::channel();
+        self.inbox.send(Msg::TipMoved(done)).ok()?;
+        Some(wait)
+    }
+}
+
+/// The running owner: stop it to get its threads back.
+pub struct OwnerThread {
+    handle: PoolHandle,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl OwnerThread {
+    /// A handle for a door.
+    #[must_use]
+    pub fn handle(&self) -> PoolHandle {
+        self.handle.clone()
+    }
+
+    /// Stop the owner and wait for it and its workers.
+    pub fn stop(mut self) {
+        self.join();
+    }
+
+    fn join(&mut self) {
+        let _stopped = self.handle.inbox.send(Msg::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ended = thread.join();
+        }
+    }
+}
+
+impl Drop for OwnerThread {
+    fn drop(&mut self) {
+        self.join();
+    }
+}
+
+/// Start the owner on its own thread, with its workers.
+///
+/// # Errors
+///
+/// The operating system's, if a thread could not be started.
+pub fn spawn(parts: OwnerParts) -> std::io::Result<OwnerThread> {
+    let (inbox, receive) = mpsc::channel();
+    let (jobs, job_queue) = mpsc::channel::<Job>();
+    let job_queue = Arc::new(Mutex::new(job_queue));
+    let network = *parts.pool.network();
+    let mut workers = Vec::with_capacity(parts.worker_count);
+    for index in 0..parts.worker_count {
+        let queue = Arc::clone(&job_queue);
+        let done = inbox.clone();
+        let store = Arc::clone(&parts.store);
+        let rules = Arc::clone(&parts.rules);
+        workers.push(
+            thread::Builder::new()
+                .name(format!("pool-proof-{index}"))
+                .spawn(move || work(&queue, &done, &store, &rules, &network))?,
+        );
+    }
+    let owner = Owner {
+        pool: parts.pool,
+        store: parts.store,
+        rules: parts.rules,
+        policy: parts.policy,
+        wall: parts.wall,
+        events: parts.events,
+        lane: RelayedLane::new(parts.source_budget),
+        capacity: parts.workers,
+        jobs,
+        next_job: 0,
+        holders: HashMap::new(),
+        chain_queue: VecDeque::new(),
+        rerun: VecDeque::new(),
+        reconcile: None,
+        tip_waiting: Vec::new(),
+        floors: None,
+        kept: HashMap::new(),
+        behind: false,
+        retired: false,
+    };
+    let thread = thread::Builder::new()
+        .name("pool-owner".to_string())
+        .spawn(move || {
+            owner.run(&receive);
+            for worker in workers {
+                let _ended = worker.join();
+            }
+        })?;
+    Ok(OwnerThread {
+        handle: PoolHandle { inbox },
+        thread: Some(thread),
+    })
+}
+
+/// One proof worker: step 1 of the door, and nothing else. A worker that
+/// cannot judge, a panic included, reports a fault for that transaction,
+/// never a refusal.
+fn work(
+    queue: &Mutex<Receiver<Job>>,
+    done: &Sender<Msg>,
+    store: &ChainStore,
+    rules: &RulesAt,
+    network: &NetworkId,
+) {
+    loop {
+        let job = {
+            let queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+            queue.recv()
+        };
+        let Ok(Job { id, tx }) = job else {
+            return;
+        };
+        let step1 = catch_unwind(AssertUnwindSafe(|| {
+            let snap = store.begin_read().ok()?;
+            let view = SnapshotView::new(&snap);
+            let tip = HeaderView::tip(&view).ok()?;
+            let rule_set = rules(Tip::connecting_height(tip.as_ref()));
+            stateless(&tx, &view, &rule_set, network, None).ok()
+        }))
+        .unwrap_or(None);
+        drop(tx);
+        if done
+            .send(Msg::ProofDone(ProofDone { job: id, step1 }))
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+struct Owner {
+    pool: Pool,
+    store: Arc<ChainStore>,
+    rules: RulesAt,
+    policy: AdmissionPolicy,
+    wall: Wall,
+    events: EventSink,
+    lane: RelayedLane<Offer>,
+    capacity: Capacity,
+    jobs: Sender<Job>,
+    next_job: u64,
+    holders: HashMap<u64, Holder>,
+    /// The reconcile's proofs, waiting for a worker. The chain's lane.
+    chain_queue: VecDeque<(TxHash, Arc<Transaction>)>,
+    /// Offers whose claim moved while a worker held them.
+    rerun: VecDeque<InFlight>,
+    reconcile: Option<ReconcileRound>,
+    /// Asked for a reconcile while one was running: one more round answers
+    /// them, at the tip it reads.
+    tip_waiting: Vec<Sender<TipDone>>,
+    /// The relay floors, read once per tip.
+    floors: Option<(Option<Tip>, Arc<[u64]>)>,
+    /// Proof results of refused broadcasts (RV-8, A3).
+    kept: HashMap<TxHash, StatelessPass>,
+    behind: bool,
+    retired: bool,
+}
+
+impl Owner {
+    fn run(mut self, inbox: &Receiver<Msg>) {
+        while let Ok(first) = inbox.recv() {
+            let mut message = first;
+            loop {
+                if matches!(message, Msg::Stop) {
+                    self.drain_on_stop();
+                    return;
+                }
+                self.handle(message);
+                match inbox.try_recv() {
+                    Ok(next) => message = next,
+                    Err(_) => break,
+                }
+            }
+            self.serve();
+        }
+    }
+
+    fn handle(&mut self, message: Msg) {
+        match message {
+            Msg::Offer(offer) => self.take_in(offer),
+            Msg::Behind(behind) => self.behind = behind,
+            Msg::SourceClosed(source) => self.drop_waiting(source),
+            Msg::Shown(txid) => self.note_shown(&txid),
+            Msg::TipMoved(reply) => self.tip_moved(reply),
+            Msg::ProofDone(done) => self.proof_done(done),
+            Msg::Stop => {}
+        }
+    }
+
+    /// Into the relayed lane, or ignored at the source's own bound.
+    fn take_in(&mut self, offer: Offer) {
+        if self.retired {
+            offer.reply.answered(Answer::Fault, None);
+            return;
+        }
+        let (source, charge) = (offer.source, offer.charge);
+        if let Err(offer) = self.lane.offer(source, charge, offer) {
+            offer.reply.answered(Answer::Ignored, None);
+        }
+    }
+
+    fn drop_waiting(&mut self, source: Source) {
+        for offer in self.lane.close(source) {
+            offer.reply.answered(Answer::Dropped, None);
+        }
+    }
+
+    fn note_shown(&mut self, txid: &TxHash) {
+        if self.retired {
+            return;
+        }
+        match self.pool.fluffed(txid) {
+            Ok(true) => (self.events)(PoolEvent::ShownChanged),
+            Ok(false) => {}
+            Err(fault) => self.retire(fault),
+        }
+    }
+
+    fn retire(&mut self, fault: StoreError) {
+        self.retired = true;
+        (self.events)(PoolEvent::Retired(fault));
+        // Nothing waiting can be judged now, and an offer told nothing
+        // would wait for ever.
+        while let Some((_, offer, _)) = self.lane.take_next() {
+            offer.reply.answered(Answer::Fault, None);
+        }
+        for held in self.rerun.drain(..) {
+            held.reply.answered(Answer::Fault, None);
+        }
+    }
+
+    /// Give free workers their next job: the chain's first.
+    fn serve(&mut self) {
+        while self.capacity.can_take(WorkClass::Chain) {
+            let Some((txid, tx)) = self.chain_queue.pop_front() else {
+                break;
+            };
+            self.capacity.take(WorkClass::Chain);
+            self.dispatch(Holder::Reconcile(txid), tx);
+        }
+        if self.behind || self.retired {
+            return;
+        }
+        while self.capacity.can_take(WorkClass::Relayed) {
+            if let Some(again) = self.rerun.pop_front() {
+                self.capacity.take(WorkClass::Relayed);
+                let tx = Arc::clone(&again.tx);
+                self.dispatch(Holder::Relayed(again), tx);
+                continue;
+            }
+            let Some((source, offer, charge)) = self.lane.take_next() else {
+                break;
+            };
+            self.take_offer(source, offer, charge);
+        }
+    }
+
+    fn dispatch(&mut self, holder: Holder, tx: Arc<Transaction>) {
+        let id = self.next_job;
+        self.next_job += 1;
+        self.holders.insert(id, holder);
+        // The workers end only after the owner drops this sender.
+        let _sent = self.jobs.send(Job { id, tx });
+    }
+
+    /// The floors at `tip`, read once per tip.
+    fn floors_at(&mut self, view: &SnapshotView<'_>, tip: Option<Tip>) -> Option<Arc<[u64]>> {
+        if let Some((at, floors)) = &self.floors {
+            if *at == tip {
+                return Some(Arc::clone(floors));
+            }
+        }
+        let connecting = Tip::connecting_height(tip.as_ref());
+        let AtHeight::Recorded(floors) = relay_floor_window(view, connecting).ok()? else {
+            return None;
+        };
+        let floors: Arc<[u64]> = floors.into();
+        self.floors = Some((tip, Arc::clone(&floors)));
+        Some(floors)
+    }
+
+    /// Steps 1 to 5 for an offer whose turn it is.
+    fn take_offer(&mut self, source: Source, mut offer: Offer, charge: usize) {
+        let store = Arc::clone(&self.store);
+        let Ok(snap) = store.begin_read() else {
+            self.lane.finished(source, charge);
+            offer.reply.answered(Answer::Fault, None);
+            return;
+        };
+        let view = SnapshotView::new(&snap);
+        let Ok(tip) = HeaderView::tip(&view) else {
+            self.lane.finished(source, charge);
+            offer.reply.answered(Answer::Fault, None);
+            return;
+        };
+        let rule_set = (self.rules)(Tip::connecting_height(tip.as_ref()));
+        offer.reply.first_reading(&Reading {
+            pool: self.pool.relay_view(),
+            view: &view,
+            rule_set: &rule_set,
+        });
+        let txid = offer.tx.txid_parts().hash;
+        let Ok(duplicate) = self.pool.duplicate(&txid, &view) else {
+            self.lane.finished(source, charge);
+            offer.reply.answered(Answer::Fault, None);
+            return;
+        };
+        let may_know = match duplicate {
+            Some(Duplicate::OnChain) => true,
+            Some(Duplicate::InPool) => {
+                source == Source::Operator
+                    || self
+                        .pool
+                        .relay_view()
+                        .record(&txid)
+                        .is_some_and(|record| shown(&record))
+            }
+            None => false,
+        };
+        if let (true, Some(duplicate)) = (may_know, duplicate) {
+            self.lane.finished(source, charge);
+            let reading = Reading {
+                pool: self.pool.relay_view(),
+                view: &view,
+                rule_set: &rule_set,
+            };
+            offer.reply.answered(
+                Answer::Settled(Admission::Duplicate(duplicate)),
+                Some(&reading),
+            );
+            return;
+        }
+        let Some(floors) = self.floors_at(&view, tip) else {
+            self.lane.finished(source, charge);
+            offer.reply.answered(Answer::Fault, None);
+            return;
+        };
+        if let Err(refused) = policy_form(&offer.tx, &self.policy, &floors) {
+            self.lane.finished(source, charge);
+            let reading = Reading {
+                pool: self.pool.relay_view(),
+                view: &view,
+                rule_set: &rule_set,
+            };
+            offer.reply.answered(
+                Answer::Settled(Admission::Refused(Judged::Policy(refused))),
+                Some(&reading),
+            );
+            return;
+        }
+        drop(snap);
+        let Offer {
+            tx,
+            source,
+            carriage,
+            charge,
+            reply,
+        } = offer;
+        let held = InFlight {
+            tx: Arc::new(tx),
+            source,
+            carriage,
+            charge,
+            reply,
+        };
+        // A resent broadcast whose proofs already passed is judged again
+        // against the state as it is now, without paying for them (RV-8).
+        // A stem never takes this path (A3), and neither does the RPC.
+        if matches!(source, Source::Peer(_)) && carriage == Carriage::Broadcast {
+            if let Some(pass) = self.kept.get(&txid).copied() {
+                self.apply(held, Some(Ok(pass)));
+                return;
+            }
+        }
+        self.capacity.take(WorkClass::Relayed);
+        let tx = Arc::clone(&held.tx);
+        self.dispatch(Holder::Relayed(held), tx);
+    }
+
+    fn proof_done(&mut self, done: ProofDone) {
+        let Some(holder) = self.holders.remove(&done.job) else {
+            return;
+        };
+        match holder {
+            Holder::Relayed(held) => {
+                self.capacity.free(WorkClass::Relayed);
+                self.apply(held, done.step1);
+            }
+            Holder::Reconcile(txid) => {
+                self.capacity.free(WorkClass::Chain);
+                self.reconcile_proof(txid, done.step1);
+            }
+        }
+    }
+
+    /// Step 6: read again and apply.
+    fn apply(&mut self, held: InFlight, step1: Option<Result<StatelessPass, InvalidBlock>>) {
+        let InFlight {
+            tx,
+            source,
+            carriage,
+            charge,
+            reply,
+        } = held;
+        let Some(step1) = step1 else {
+            self.lane.finished(source, charge);
+            reply.answered(Answer::Fault, None);
+            return;
+        };
+        let store = Arc::clone(&self.store);
+        let Ok(snap) = store.begin_read() else {
+            self.lane.finished(source, charge);
+            reply.answered(Answer::Fault, None);
+            return;
+        };
+        let view = SnapshotView::new(&snap);
+        let Ok(tip) = HeaderView::tip(&view) else {
+            self.lane.finished(source, charge);
+            reply.answered(Answer::Fault, None);
+            return;
+        };
+        let connecting = Tip::connecting_height(tip.as_ref());
+        let rule_set = (self.rules)(connecting);
+        if let Ok(pass) = &step1 {
+            let Ok(claims) = ReferenceClaims::for_transaction(&view, connecting, &tx) else {
+                self.lane.finished(source, charge);
+                reply.answered(Answer::Fault, None);
+                return;
+            };
+            if !pass.holds_under(&tx, &rule_set, self.pool.network(), &claims) {
+                // The owner never runs a proof: the claim moved, so it goes
+                // back to a worker.
+                self.kept.remove(&tx.txid_parts().hash);
+                self.rerun.push_back(InFlight {
+                    tx,
+                    source,
+                    carriage,
+                    charge,
+                    reply,
+                });
+                return;
+            }
+        }
+        let txid = tx.txid_parts().hash;
+        let kept_candidate = step1.ok();
+        let body = Arc::try_unwrap(tx).unwrap_or_else(|shared| (*shared).clone());
+        let admitted = self.pool.admit_from(
+            body,
+            Step1::Prepared(step1),
+            Arrival::Relayed,
+            (self.wall)(),
+            &view,
+            &rule_set,
+            &self.policy,
+        );
+        self.lane.finished(source, charge);
+        let admission = match admitted {
+            Ok(admission) => admission,
+            Err(PoolFault::Store(fault)) => {
+                reply.answered(Answer::Fault, None);
+                self.retire(fault);
+                return;
+            }
+            Err(PoolFault::Chain(_) | PoolFault::TipMoved { .. }) => {
+                reply.answered(Answer::Fault, None);
+                return;
+            }
+        };
+        match &admission {
+            Admission::Admitted { evicted } => {
+                self.kept.remove(&txid);
+                (self.events)(PoolEvent::Admitted {
+                    txid,
+                    source,
+                    carriage,
+                });
+                if !evicted.is_empty() {
+                    (self.events)(PoolEvent::Departed(evicted.clone()));
+                }
+            }
+            Admission::Refused(Judged::Stateless(_)) => {
+                if matches!(source, Source::Peer(_)) {
+                    // The relay closes the session on this verdict; its
+                    // other offers go now (A5).
+                    for offer in self.lane.close(source) {
+                        offer.reply.answered(Answer::Dropped, None);
+                    }
+                }
+            }
+            Admission::Refused(_) | Admission::PoolFull => {
+                if matches!(source, Source::Peer(_))
+                    && carriage == Carriage::Broadcast
+                    && self.kept.len() < KEPT_PROOF_RESULTS_MAX
+                {
+                    if let Some(pass) = kept_candidate {
+                        self.kept.insert(txid, pass);
+                    }
+                }
+            }
+            Admission::Duplicate(_) => {}
+        }
+        let reading = Reading {
+            pool: self.pool.relay_view(),
+            view: &view,
+            rule_set: &rule_set,
+        };
+        reply.answered(Answer::Settled(admission), Some(&reading));
+    }
+
+    /// The tip moved: kept proof results go, and one reconcile round runs.
+    fn tip_moved(&mut self, reply: Sender<TipDone>) {
+        self.kept.clear();
+        if self.reconcile.is_some() {
+            self.tip_waiting.push(reply);
+            return;
+        }
+        self.start_reconcile(vec![reply]);
+    }
+
+    fn start_reconcile(&mut self, replies: Vec<Sender<TipDone>>) {
+        if self.retired {
+            return;
+        }
+        let store = Arc::clone(&self.store);
+        let needing = (|| {
+            let snap = store.begin_read()?;
+            let view = SnapshotView::new(&snap);
+            let tip = HeaderView::tip(&view)?;
+            let rule_set = (self.rules)(Tip::connecting_height(tip.as_ref()));
+            self.pool.needing_step1(&view, &rule_set)
+        })();
+        let needing = match needing {
+            Ok(needing) => needing,
+            Err(fault) => {
+                let mut replies = replies.into_iter();
+                if let Some(first) = replies.next() {
+                    let _gone = first.send(Err(PoolFault::Store(fault)));
+                }
+                return;
+            }
+        };
+        if needing.is_empty() {
+            self.finish_reconcile(Vec::new(), replies);
+            return;
+        }
+        self.reconcile = Some(ReconcileRound {
+            remaining: needing.len(),
+            staged: Vec::with_capacity(needing.len()),
+            replies,
+            failed: false,
+        });
+        for (txid, tx) in needing {
+            self.chain_queue.push_back((txid, Arc::new(tx)));
+        }
+    }
+
+    fn reconcile_proof(
+        &mut self,
+        txid: TxHash,
+        step1: Option<Result<StatelessPass, InvalidBlock>>,
+    ) {
+        let Some(round) = &mut self.reconcile else {
+            return;
+        };
+        round.remaining -= 1;
+        match step1 {
+            Some(step1) => round.staged.push((txid, step1)),
+            None => round.failed = true,
+        }
+        if round.remaining > 0 {
+            return;
+        }
+        let round = self.reconcile.take().expect("checked above");
+        if round.failed {
+            // An entry the workers could not judge stays unjudged: the next
+            // tip asks again, and the reply says this reconcile did not run.
+            for reply in round.replies {
+                let _gone = reply.send(Ok(Reconciled::default()));
+            }
+        } else {
+            self.finish_reconcile(round.staged, round.replies);
+        }
+        let waiting = std::mem::take(&mut self.tip_waiting);
+        if !waiting.is_empty() {
+            self.start_reconcile(waiting);
+        }
+    }
+
+    fn finish_reconcile(
+        &mut self,
+        staged: Vec<(TxHash, Result<StatelessPass, InvalidBlock>)>,
+        replies: Vec<Sender<TipDone>>,
+    ) {
+        for (txid, step1) in staged {
+            self.pool.stage_step1(txid, step1);
+        }
+        let store = Arc::clone(&self.store);
+        let done: TipDone = (|| {
+            let snap = store.begin_read().map_err(PoolFault::Store)?;
+            let view = SnapshotView::new(&snap);
+            let tip = HeaderView::tip(&view).map_err(PoolFault::Store)?;
+            let rule_set = (self.rules)(Tip::connecting_height(tip.as_ref()));
+            self.pool.reconcile(&view, &rule_set, &self.policy)
+        })();
+        match done {
+            Ok(reconciled) => {
+                let left: Vec<TxHash> = reconciled.removed.iter().map(|(id, _)| *id).collect();
+                if !left.is_empty() {
+                    (self.events)(PoolEvent::Departed(left));
+                }
+                for reply in replies {
+                    let _gone = reply.send(Ok(reconciled.clone()));
+                }
+            }
+            // A retired pool's waiters are told by their channel closing.
+            Err(PoolFault::Store(fault)) => self.retire(fault),
+            Err(other) => {
+                if let Some(first) = replies.into_iter().next() {
+                    let _gone = first.send(Err(other));
+                }
+            }
+        }
+    }
+
+    /// Stopping: everything still waiting is told so.
+    fn drain_on_stop(&mut self) {
+        while let Some((_, offer, _)) = self.lane.take_next() {
+            offer.reply.answered(Answer::Fault, None);
+        }
+        for held in self.rerun.drain(..) {
+            held.reply.answered(Answer::Fault, None);
+        }
+        for (_, holder) in self.holders.drain() {
+            if let Holder::Relayed(held) = holder {
+                held.reply.answered(Answer::Fault, None);
+            }
+        }
+    }
+}

@@ -151,8 +151,8 @@ impl<T> RelayedLane<T> {
     }
 
     /// `source` is gone, or refused as malformed: what it has waiting is
-    /// dropped and handed back. What a worker already holds finishes and
-    /// is not admitted by this lane's say.
+    /// dropped and handed back. What a worker already holds finishes on
+    /// its own, and its charge goes with the source.
     pub fn close(&mut self, source: Source) -> Vec<T> {
         self.turns.retain(|turn| *turn != source);
         self.sources
