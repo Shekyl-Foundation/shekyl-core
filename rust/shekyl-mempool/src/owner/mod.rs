@@ -12,7 +12,8 @@ mod core;
 pub mod lanes;
 
 pub use core::{
-    spawn, Answer, Carriage, EventSink, Offer, OfferReply, OwnerParts, OwnerThread, PoolEvent,
-    PoolHandle, Reading, RulesAt, TipDone, Wall,
+    spawn, Answer, Carriage, EventSink, EvictAnswer, Offer, OfferReply, OwnerParts, OwnerThread,
+    PoolEvent, PoolHandle, PoolRead, PoolRow, ReadScope, Reading, RulesAt, ShownAnswer, TipDone,
+    Wall,
 };
 pub use lanes::{Capacity, RelayedLane, Source, WorkClass, PROOF_WORKERS};

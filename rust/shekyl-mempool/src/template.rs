@@ -96,7 +96,7 @@ pub struct Selected {
 #[derive(Clone, Debug)]
 pub struct ShownBody {
     id: TxHash,
-    tx: Transaction,
+    tx: std::sync::Arc<Transaction>,
     weight: u64,
     fee: AtomicUnits,
     received: ReceivedHour,
@@ -113,7 +113,7 @@ impl Pool {
             .filter(|(_, held)| shown(&held.record))
             .map(|(id, held)| ShownBody {
                 id: *id,
-                tx: held.tx.clone(),
+                tx: std::sync::Arc::clone(&held.tx),
                 weight: held.weight,
                 fee: held.fee,
                 received: held.record.received,

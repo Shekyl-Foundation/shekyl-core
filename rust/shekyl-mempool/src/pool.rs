@@ -19,6 +19,7 @@
 use shekyl_network::NetworkId;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 use shekyl_chain_rules::{
     AdmissionPolicy, AtHeight, ChainView, Fault, HeaderView, InvalidBlock, RuleSet, StatelessPass,
@@ -144,7 +145,7 @@ impl<F> From<StoreError> for PoolFault<F> {
 /// (`codec/pool.rs`).
 #[derive(Clone, Debug)]
 pub(crate) struct Held {
-    pub(crate) tx: Transaction,
+    pub(crate) tx: Arc<Transaction>,
     pub(crate) record: PoolRecord,
     pub(crate) weight: u64,
     pub(crate) fee: AtomicUnits,
@@ -160,7 +161,7 @@ impl Held {
         Self {
             weight: u64::try_from(tx.weight()).unwrap_or(u64::MAX),
             fee: AtomicUnits::from_raw(fee_paid(&tx)),
-            tx,
+            tx: Arc::new(tx),
             record,
             pass,
         }
@@ -501,7 +502,7 @@ impl Pool {
         &self,
         chain: &V,
         rule_set: &RuleSet,
-    ) -> Result<Vec<(TxHash, Transaction)>, V::Fault> {
+    ) -> Result<Vec<(TxHash, Arc<Transaction>)>, V::Fault> {
         let connecting = shekyl_chain_rules::Tip::connecting_height(chain.tip()?.as_ref());
         let mut needing = Vec::new();
         for (txid, held) in &self.held {
@@ -515,7 +516,7 @@ impl Pool {
                 }
             };
             if !holds {
-                needing.push((*txid, held.tx.clone()));
+                needing.push((*txid, Arc::clone(&held.tx)));
             }
         }
         Ok(needing)

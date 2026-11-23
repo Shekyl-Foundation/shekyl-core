@@ -38,14 +38,24 @@ use shekyl_chain_rules::{
 };
 use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
 use shekyl_network::NetworkId;
-use shekyl_types::{BlockHeight, TxHash, UnixSeconds};
+use shekyl_types::{BlockHash, BlockHeight, KeyImage, TxHash, UnixSeconds};
+use shekyl_units::AtomicUnits;
 use shekyl_wire::Transaction;
 
 use super::lanes::{Capacity, RelayedLane, Source, WorkClass};
+use crate::block::Offers;
 use crate::door::{stateless, Judged};
+use crate::evict::Evicted;
 use crate::pool::{Admission, Arrival, Duplicate, Pool, PoolFault, Step1};
 use crate::reconcile::Reconciled;
 use crate::relay::{shown, RelayView};
+use crate::template::ShownBody;
+
+/// A body with its step 1, once a worker has run it.
+type Awaiting = (
+    Arc<Transaction>,
+    Option<Result<StatelessPass, InvalidBlock>>,
+);
 
 /// How many refused broadcasts' proof results the owner keeps (RV-8).
 /// **Provisional:** a bound on memory, not a measured figure. When it is
@@ -147,6 +157,70 @@ pub type EventSink = Arc<dyn Fn(PoolEvent) + Send + Sync>;
 /// What a reconcile at the tip came to.
 pub type TipDone = Result<Reconciled, PoolFault<StoreError>>;
 
+/// Which transactions a read may see. **The lane decides, not the caller's
+/// wish** (RV-5): anything answering a peer or a foreign RPC caller asks for
+/// [`ReadScope::Shown`]. Only the chain and the operator read held entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadScope {
+    /// What this node shows.
+    Shown,
+    /// Everything it holds, the stem phase included.
+    Held,
+}
+
+/// One pool entry as a read hands it back: shared, so the copy and the
+/// serialisation are the asker's, on the asker's task.
+#[derive(Clone, Debug)]
+pub struct PoolRow {
+    /// Its id.
+    pub id: TxHash,
+    /// The transaction.
+    pub tx: Arc<Transaction>,
+    /// Its weight.
+    pub weight: u64,
+    /// The fee it pays.
+    pub fee: AtomicUnits,
+    /// Whether the node shows it.
+    pub shown: bool,
+    /// The key images it spends.
+    pub key_images: Arc<[KeyImage]>,
+}
+
+/// The answer to a read.
+#[derive(Clone, Debug)]
+pub enum PoolRead {
+    /// The entries in scope.
+    Live(Arc<[PoolRow]>),
+    /// The pool file faulted; a restart opens it afresh.
+    Retired,
+}
+
+/// The template's first question: the shown bodies, if the pool was judged
+/// at this parent.
+#[derive(Debug)]
+pub enum ShownAnswer {
+    /// The shown bodies.
+    Bodies(Vec<ShownBody>),
+    /// The pool was not judged at the parent.
+    OnAnotherTip,
+    /// The pool file faulted.
+    Retired,
+}
+
+/// The template's second question: evict what its selection refused, if
+/// the pool is still judged at this parent and still holds what it listed.
+#[derive(Debug)]
+pub enum EvictAnswer {
+    /// Done, with what left.
+    Evicted(Vec<(TxHash, Evicted)>),
+    /// The pool is no longer judged at the parent.
+    OnAnotherTip,
+    /// A listed body has left the pool.
+    BodyGone,
+    /// The pool file faulted.
+    Retired,
+}
+
 /// What the owner needs to start.
 pub struct OwnerParts {
     /// The pool it now owns.
@@ -176,6 +250,28 @@ enum Msg {
     Shown(TxHash),
     TipMoved(Sender<TipDone>),
     ProofDone(ProofDone),
+    Read {
+        scope: ReadScope,
+        reply: Sender<PoolRead>,
+    },
+    TakeShown {
+        parent: BlockHash,
+        reply: Sender<ShownAnswer>,
+    },
+    EvictSelected {
+        parent: BlockHash,
+        refused: Vec<TxHash>,
+        listed: Vec<TxHash>,
+        reply: Sender<EvictAnswer>,
+    },
+    Carried {
+        bodies: Vec<Transaction>,
+        reply: Sender<Offers<StoreError>>,
+    },
+    Flush {
+        ids: Option<Vec<TxHash>>,
+        reply: Sender<Option<Vec<TxHash>>>,
+    },
     Stop,
 }
 
@@ -205,6 +301,13 @@ struct InFlight {
 enum Holder {
     Relayed(InFlight),
     Reconcile(TxHash),
+    /// A body a moved tip parked, judged again with this reconcile.
+    Parked(usize),
+    /// One body of a [`CarriedRound`], by its place.
+    Carried {
+        round: u64,
+        index: usize,
+    },
 }
 
 /// The reconcile in progress: its proofs are with the workers.
@@ -213,6 +316,15 @@ struct ReconcileRound {
     staged: Vec<(TxHash, Result<StatelessPass, InvalidBlock>)>,
     replies: Vec<Sender<TipDone>>,
     failed: bool,
+    /// Bodies a moved tip parked, with their step 1 once it has run.
+    parked: Vec<Awaiting>,
+}
+
+/// Bodies a block returned, their proofs with the workers: the chain's lane.
+struct CarriedRound {
+    remaining: usize,
+    bodies: Vec<Awaiting>,
+    reply: Sender<Offers<StoreError>>,
 }
 
 /// A handle to the owner. Every door holds one of these and nothing else.
@@ -244,6 +356,60 @@ impl PoolHandle {
     /// The relay showed `txid`.
     pub fn shown(&self, txid: TxHash) {
         let _stopped = self.inbox.send(Msg::Shown(txid));
+    }
+
+    /// The entries in `scope`. `None` if the owner has stopped.
+    #[must_use]
+    pub fn read(&self, scope: ReadScope) -> Option<Receiver<PoolRead>> {
+        let (reply, wait) = mpsc::channel();
+        self.inbox.send(Msg::Read { scope, reply }).ok()?;
+        Some(wait)
+    }
+
+    /// The shown bodies, if the pool was judged at `parent`.
+    #[must_use]
+    pub fn take_shown(&self, parent: BlockHash) -> Option<Receiver<ShownAnswer>> {
+        let (reply, wait) = mpsc::channel();
+        self.inbox.send(Msg::TakeShown { parent, reply }).ok()?;
+        Some(wait)
+    }
+
+    /// Evict what a template refused, if the pool is still judged at
+    /// `parent` and still shows everything in `listed`.
+    #[must_use]
+    pub fn evict_selected(
+        &self,
+        parent: BlockHash,
+        refused: Vec<TxHash>,
+        listed: Vec<TxHash>,
+    ) -> Option<Receiver<EvictAnswer>> {
+        let (reply, wait) = mpsc::channel();
+        self.inbox
+            .send(Msg::EvictSelected {
+                parent,
+                refused,
+                listed,
+                reply,
+            })
+            .ok()?;
+        Some(wait)
+    }
+
+    /// Bodies a block returned or listed, on the chain's lane.
+    #[must_use]
+    pub fn carried(&self, bodies: Vec<Transaction>) -> Option<Receiver<Offers<StoreError>>> {
+        let (reply, wait) = mpsc::channel();
+        self.inbox.send(Msg::Carried { bodies, reply }).ok()?;
+        Some(wait)
+    }
+
+    /// Remove `ids`, or everything for `None`. The answer is what left, or
+    /// `None` when the pool file faulted.
+    #[must_use]
+    pub fn flush(&self, ids: Option<Vec<TxHash>>) -> Option<Receiver<Option<Vec<TxHash>>>> {
+        let (reply, wait) = mpsc::channel();
+        self.inbox.send(Msg::Flush { ids, reply }).ok()?;
+        Some(wait)
     }
 
     /// The tip moved: reconcile, and answer when done. `None` if the owner
@@ -328,6 +494,11 @@ pub fn spawn(parts: OwnerParts) -> std::io::Result<OwnerThread> {
         tip_waiting: Vec::new(),
         floors: None,
         kept: HashMap::new(),
+        carried: HashMap::new(),
+        next_round: 0,
+        parked: Vec::new(),
+        rows: None,
+        shown_rows: None,
         behind: false,
         retired: false,
     };
@@ -394,7 +565,7 @@ struct Owner {
     next_job: u64,
     holders: HashMap<u64, Holder>,
     /// The reconcile's proofs, waiting for a worker. The chain's lane.
-    chain_queue: VecDeque<(TxHash, Arc<Transaction>)>,
+    chain_queue: VecDeque<(Holder, Arc<Transaction>)>,
     /// Offers whose claim moved while a worker held them.
     rerun: VecDeque<InFlight>,
     reconcile: Option<ReconcileRound>,
@@ -405,6 +576,13 @@ struct Owner {
     floors: Option<(Option<Tip>, Arc<[u64]>)>,
     /// Proof results of refused broadcasts (RV-8, A3).
     kept: HashMap<TxHash, StatelessPass>,
+    carried: HashMap<u64, CarriedRound>,
+    next_round: u64,
+    /// Bodies whose tip moved under them: the next reconcile takes them.
+    parked: Vec<Arc<Transaction>>,
+    /// What a read hands back, built when asked after a change.
+    rows: Option<Arc<[PoolRow]>>,
+    shown_rows: Option<Arc<[PoolRow]>>,
     behind: bool,
     retired: bool,
 }
@@ -436,6 +614,26 @@ impl Owner {
             Msg::Shown(txid) => self.note_shown(&txid),
             Msg::TipMoved(reply) => self.tip_moved(reply),
             Msg::ProofDone(done) => self.proof_done(done),
+            Msg::Read { scope, reply } => {
+                let _gone = reply.send(self.read(scope));
+            }
+            Msg::TakeShown { parent, reply } => {
+                let _gone = reply.send(self.take_shown(parent));
+            }
+            Msg::EvictSelected {
+                parent,
+                refused,
+                listed,
+                reply,
+            } => {
+                let answer = self.evict_selected(parent, &refused, &listed);
+                let _gone = reply.send(answer);
+            }
+            Msg::Carried { bodies, reply } => self.start_carried(bodies, reply),
+            Msg::Flush { ids, reply } => {
+                let answer = self.flush(ids);
+                let _gone = reply.send(answer);
+            }
             Msg::Stop => {}
         }
     }
@@ -463,7 +661,10 @@ impl Owner {
             return;
         }
         match self.pool.fluffed(txid) {
-            Ok(true) => (self.events)(PoolEvent::ShownChanged),
+            Ok(true) => {
+                self.touched();
+                (self.events)(PoolEvent::ShownChanged);
+            }
             Ok(false) => {}
             Err(fault) => self.retire(fault),
         }
@@ -482,14 +683,252 @@ impl Owner {
         }
     }
 
+    /// The pool changed: what a read hands back is built again when asked.
+    fn touched(&mut self) {
+        self.rows = None;
+        self.shown_rows = None;
+    }
+
+    fn read(&mut self, scope: ReadScope) -> PoolRead {
+        if self.retired {
+            return PoolRead::Retired;
+        }
+        if self.rows.is_none() {
+            let rows: Arc<[PoolRow]> = self
+                .pool
+                .held()
+                .iter()
+                .map(|(id, held)| PoolRow {
+                    id: *id,
+                    tx: Arc::clone(&held.tx),
+                    weight: held.weight,
+                    fee: held.fee,
+                    shown: shown(&held.record),
+                    key_images: held.key_images().into(),
+                })
+                .collect();
+            self.shown_rows = Some(rows.iter().filter(|row| row.shown).cloned().collect());
+            self.rows = Some(rows);
+        }
+        let rows = match scope {
+            ReadScope::Held => &self.rows,
+            ReadScope::Shown => &self.shown_rows,
+        };
+        PoolRead::Live(Arc::clone(rows.as_ref().expect("built above")))
+    }
+
+    fn judged_at(&self, parent: BlockHash) -> bool {
+        self.pool.judged_at().is_some_and(|tip| tip.hash == parent)
+    }
+
+    fn take_shown(&self, parent: BlockHash) -> ShownAnswer {
+        if self.retired {
+            ShownAnswer::Retired
+        } else if self.judged_at(parent) {
+            ShownAnswer::Bodies(self.pool.shown_bodies())
+        } else {
+            ShownAnswer::OnAnotherTip
+        }
+    }
+
+    fn evict_selected(
+        &mut self,
+        parent: BlockHash,
+        refused: &[TxHash],
+        listed: &[TxHash],
+    ) -> EvictAnswer {
+        if self.retired {
+            return EvictAnswer::Retired;
+        }
+        if !self.judged_at(parent) {
+            return EvictAnswer::OnAnotherTip;
+        }
+        let view = self.pool.relay_view();
+        if !listed
+            .iter()
+            .all(|id| view.record(id).is_some_and(|record| shown(&record)))
+        {
+            return EvictAnswer::BodyGone;
+        }
+        match self.pool.evict(refused, listed) {
+            Ok(evicted) => {
+                if !evicted.is_empty() {
+                    self.touched();
+                    (self.events)(PoolEvent::Departed(
+                        evicted.iter().map(|(id, _)| *id).collect(),
+                    ));
+                }
+                EvictAnswer::Evicted(evicted)
+            }
+            Err(fault) => {
+                self.retire(fault);
+                EvictAnswer::Retired
+            }
+        }
+    }
+
+    fn flush(&mut self, ids: Option<Vec<TxHash>>) -> Option<Vec<TxHash>> {
+        if self.retired {
+            return None;
+        }
+        let ids = ids.unwrap_or_else(|| self.pool.held().keys().copied().collect());
+        match self.pool.flush(&ids) {
+            Ok(flushed) => {
+                let gone: Vec<TxHash> = flushed.into_iter().map(|(id, _)| id).collect();
+                if !gone.is_empty() {
+                    self.touched();
+                    (self.events)(PoolEvent::Departed(gone.clone()));
+                }
+                Some(gone)
+            }
+            Err(fault) => {
+                self.retire(fault);
+                None
+            }
+        }
+    }
+
+    /// Bodies a block returned or listed: their proofs go to the workers on
+    /// the chain's lane, and the pool offers them when all are back.
+    fn start_carried(&mut self, bodies: Vec<Transaction>, reply: Sender<Offers<StoreError>>) {
+        if self.retired {
+            return;
+        }
+        if bodies.is_empty() {
+            let _gone = reply.send(Offers {
+                admissions: Vec::new(),
+                faults: Vec::new(),
+            });
+            return;
+        }
+        let round = self.next_round;
+        self.next_round += 1;
+        let bodies: Vec<_> = bodies.into_iter().map(|tx| (Arc::new(tx), None)).collect();
+        for (index, (tx, _)) in bodies.iter().enumerate() {
+            self.chain_queue
+                .push_back((Holder::Carried { round, index }, Arc::clone(tx)));
+        }
+        self.carried.insert(
+            round,
+            CarriedRound {
+                remaining: bodies.len(),
+                bodies,
+                reply,
+            },
+        );
+    }
+
+    fn carried_proof(
+        &mut self,
+        round: u64,
+        index: usize,
+        step1: Option<Result<StatelessPass, InvalidBlock>>,
+    ) {
+        let Some(carried) = self.carried.get_mut(&round) else {
+            return;
+        };
+        carried.bodies[index].1 = step1;
+        carried.remaining -= 1;
+        if carried.remaining > 0 {
+            return;
+        }
+        let carried = self.carried.remove(&round).expect("found above");
+        let prepared: Vec<(Transaction, Result<StatelessPass, InvalidBlock>)> = carried
+            .bodies
+            .into_iter()
+            .filter_map(|(tx, step1)| {
+                // A body no worker could judge is not offered: the next
+                // reconcile cannot take it either, and it is not a refusal.
+                step1.map(|step1| ((*tx).clone(), step1))
+            })
+            .collect();
+        let offers = self.offer_prepared(prepared);
+        let _gone = carried.reply.send(offers);
+    }
+
+    /// Offer judged bodies to the pool. A file fault retires it, and a
+    /// tip that moved under a body parks it for the next reconcile.
+    fn offer_prepared(
+        &mut self,
+        prepared: Vec<(Transaction, Result<StatelessPass, InvalidBlock>)>,
+    ) -> Offers<StoreError> {
+        let bodies: HashMap<TxHash, Arc<Transaction>> = prepared
+            .iter()
+            .map(|(tx, _)| (tx.txid_parts().hash, Arc::new(tx.clone())))
+            .collect();
+        let store = Arc::clone(&self.store);
+        let offered = (|| {
+            let snap = store.begin_read()?;
+            let view = SnapshotView::new(&snap);
+            let tip = HeaderView::tip(&view)?;
+            let rule_set = (self.rules)(Tip::connecting_height(tip.as_ref()));
+            Ok::<_, StoreError>(self.pool.offer_prepared(
+                prepared,
+                (self.wall)(),
+                &view,
+                &rule_set,
+                &self.policy,
+            ))
+        })();
+        let offers = match offered {
+            Ok(offers) => offers,
+            Err(fault) => {
+                self.retire(fault);
+                return Offers {
+                    admissions: Vec::new(),
+                    faults: Vec::new(),
+                };
+            }
+        };
+        self.touched();
+        let mut left = Vec::new();
+        let mut shown_changed = false;
+        for (_, admission) in &offers.admissions {
+            match admission {
+                Admission::Admitted { evicted } => {
+                    left.extend(evicted.iter().copied());
+                    shown_changed = true;
+                }
+                Admission::Duplicate(Duplicate::InPool) => shown_changed = true,
+                _ => {}
+            }
+        }
+        if !left.is_empty() {
+            (self.events)(PoolEvent::Departed(left));
+        }
+        if shown_changed {
+            (self.events)(PoolEvent::ShownChanged);
+        }
+        let mut kept = Vec::new();
+        let mut file = None;
+        for (txid, fault) in offers.faults {
+            match fault {
+                PoolFault::TipMoved { .. } => {
+                    if let Some(body) = bodies.get(&txid) {
+                        self.parked.push(Arc::clone(body));
+                    }
+                }
+                PoolFault::Store(store) => file = file.or(Some(store)),
+                chain @ PoolFault::Chain(_) => kept.push((txid, chain)),
+            }
+        }
+        if let Some(fault) = file {
+            self.retire(fault);
+        }
+        Offers {
+            admissions: offers.admissions,
+            faults: kept,
+        }
+    }
+
     /// Give free workers their next job: the chain's first.
     fn serve(&mut self) {
         while self.capacity.can_take(WorkClass::Chain) {
-            let Some((txid, tx)) = self.chain_queue.pop_front() else {
+            let Some((holder, tx)) = self.chain_queue.pop_front() else {
                 break;
             };
             self.capacity.take(WorkClass::Chain);
-            self.dispatch(Holder::Reconcile(txid), tx);
+            self.dispatch(holder, tx);
         }
         if self.behind || self.retired {
             return;
@@ -641,7 +1080,15 @@ impl Owner {
             }
             Holder::Reconcile(txid) => {
                 self.capacity.free(WorkClass::Chain);
-                self.reconcile_proof(txid, done.step1);
+                self.reconcile_proof(Some(txid), None, done.step1);
+            }
+            Holder::Parked(index) => {
+                self.capacity.free(WorkClass::Chain);
+                self.reconcile_proof(None, Some(index), done.step1);
+            }
+            Holder::Carried { round, index } => {
+                self.capacity.free(WorkClass::Chain);
+                self.carried_proof(round, index, done.step1);
             }
         }
     }
@@ -721,6 +1168,7 @@ impl Owner {
         };
         match &admission {
             Admission::Admitted { evicted } => {
+                self.touched();
                 self.kept.remove(&txid);
                 (self.events)(PoolEvent::Admitted {
                     txid,
@@ -792,46 +1240,65 @@ impl Owner {
                 return;
             }
         };
-        if needing.is_empty() {
-            self.finish_reconcile(Vec::new(), replies);
+        let parked: Vec<Awaiting> = std::mem::take(&mut self.parked)
+            .into_iter()
+            .map(|tx| (tx, None))
+            .collect();
+        if needing.is_empty() && parked.is_empty() {
+            self.finish_reconcile(Vec::new(), Vec::new(), replies);
             return;
         }
+        for (index, (tx, _)) in parked.iter().enumerate() {
+            self.chain_queue
+                .push_back((Holder::Parked(index), Arc::clone(tx)));
+        }
         self.reconcile = Some(ReconcileRound {
-            remaining: needing.len(),
+            remaining: needing.len() + parked.len(),
             staged: Vec::with_capacity(needing.len()),
             replies,
             failed: false,
+            parked,
         });
         for (txid, tx) in needing {
-            self.chain_queue.push_back((txid, Arc::new(tx)));
+            self.chain_queue.push_back((Holder::Reconcile(txid), tx));
         }
     }
 
     fn reconcile_proof(
         &mut self,
-        txid: TxHash,
+        txid: Option<TxHash>,
+        parked: Option<usize>,
         step1: Option<Result<StatelessPass, InvalidBlock>>,
     ) {
         let Some(round) = &mut self.reconcile else {
             return;
         };
         round.remaining -= 1;
-        match step1 {
-            Some(step1) => round.staged.push((txid, step1)),
-            None => round.failed = true,
+        match (txid, parked, step1) {
+            (Some(txid), _, Some(step1)) => round.staged.push((txid, step1)),
+            (_, Some(index), Some(step1)) => round.parked[index].1 = Some(step1),
+            _ => round.failed = true,
         }
         if round.remaining > 0 {
             return;
         }
         let round = self.reconcile.take().expect("checked above");
         if round.failed {
-            // An entry the workers could not judge stays unjudged: the next
-            // tip asks again, and the reply says this reconcile did not run.
+            // An entry the workers could not judge stays unjudged, and the
+            // pool's judged-at tip does not move, so no template reads it as
+            // judged here. The next tip asks again.
+            self.parked
+                .extend(round.parked.into_iter().map(|(tx, _)| tx));
             for reply in round.replies {
                 let _gone = reply.send(Ok(Reconciled::default()));
             }
         } else {
-            self.finish_reconcile(round.staged, round.replies);
+            let parked = round
+                .parked
+                .into_iter()
+                .filter_map(|(tx, step1)| step1.map(|step1| ((*tx).clone(), step1)))
+                .collect();
+            self.finish_reconcile(round.staged, parked, round.replies);
         }
         let waiting = std::mem::take(&mut self.tip_waiting);
         if !waiting.is_empty() {
@@ -842,10 +1309,17 @@ impl Owner {
     fn finish_reconcile(
         &mut self,
         staged: Vec<(TxHash, Result<StatelessPass, InvalidBlock>)>,
+        parked: Vec<(Transaction, Result<StatelessPass, InvalidBlock>)>,
         replies: Vec<Sender<TipDone>>,
     ) {
         for (txid, step1) in staged {
             self.pool.stage_step1(txid, step1);
+        }
+        if !parked.is_empty() {
+            let _offered = self.offer_prepared(parked);
+            if self.retired {
+                return;
+            }
         }
         let store = Arc::clone(&self.store);
         let done: TipDone = (|| {
@@ -855,6 +1329,7 @@ impl Owner {
             let rule_set = (self.rules)(Tip::connecting_height(tip.as_ref()));
             self.pool.reconcile(&view, &rule_set, &self.policy)
         })();
+        self.touched();
         match done {
             Ok(reconciled) => {
                 let left: Vec<TxHash> = reconciled.removed.iter().map(|(id, _)| *id).collect();

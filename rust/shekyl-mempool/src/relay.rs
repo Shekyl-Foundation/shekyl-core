@@ -209,7 +209,7 @@ impl Pool {
         self.held()
             .iter()
             .filter(|(_, held)| shown(&held.record))
-            .map(|(txid, held)| (*txid, &held.tx))
+            .map(|(txid, held)| (*txid, &*held.tx))
     }
 
     /// The body of `txid` if the node shows it: what a compact block's
@@ -222,7 +222,7 @@ impl Pool {
         self.held()
             .get(txid)
             .filter(|held| shown(&held.record))
-            .map(|held| &held.tx)
+            .map(|held| &*held.tx)
     }
 
     /// What the relay still holds back: entries not yet public — what it
@@ -231,6 +231,6 @@ impl Pool {
         self.held()
             .iter()
             .filter(|(_, held)| !held.record.public)
-            .map(|(txid, held)| (*txid, &held.tx))
+            .map(|(txid, held)| (*txid, &*held.tx))
     }
 }
