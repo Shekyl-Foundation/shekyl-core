@@ -90,7 +90,9 @@ pub use shekyl_address::{format_payment_uri, parse_payment_uri, PaymentUri, Paym
 ///     alarms.board().condition(AlarmCondition::TransportLiveness).arming(),
 ///     Arming::Disarmed(DisarmedReason::Unreported),
 /// );
-/// let _reachable_from_this_root = spawn_tor_posture_translator;
+/// // The stop signal is generic; any future with the right bounds names it.
+/// let _reachable_from_this_root: fn(_, _, std::future::Pending<()>) -> _ =
+///     spawn_tor_posture_translator;
 /// ```
 pub use shekyl_operator_alarm::tor_posture;
 /// The OA-1 operator alarm channel: the surface a human reads when a guarantee
