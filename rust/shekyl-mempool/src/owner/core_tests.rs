@@ -8,18 +8,20 @@
 //! The doors are tested against a bare inbox: what reaches the owner, and
 //! what is answered where it is offered. The owner is tested running, over
 //! an empty chain store and a pool with planted entries, with the lone
-//! check replaced by one that refuses, faults on the chain read, or panics,
-//! named by transaction. Admitting real spends needs a chain that carries
+//! check replaced by one that refuses or faults on the chain read, named
+//! by transaction. A panic is not tested: the daemon is built with
+//! `panic = "abort"`, and a test that caught one would prove a behaviour
+//! the daemon does not have. Admitting real spends needs a chain that carries
 //! them, and is the callers' conversion's to test.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_chain_rules::harness::fixture::{listed_on, spendable_chain};
 use shekyl_chain_rules::{AdmissionPolicy, CenRow, InvalidBlock, Locus, RuleSet, TxSlot};
-use shekyl_chain_store::pool::{PoolRecord, PoolStore, ReceivedHour};
+use shekyl_chain_store::pool::{PoolRecord, ReceivedHour};
 use shekyl_chain_store::store::ChainStore;
 use shekyl_types::archival::SettlementEpochBlocks;
 use shekyl_types::{KeyImage, TxHash, UnixSeconds};
@@ -27,8 +29,7 @@ use shekyl_wire::Transaction;
 
 use super::{
     spawn_judged, Answer, Carriage, CarriedAnswer, Facts, FirstReading, Judge, Msg, NotRead,
-    NotReconciled, OfferReply, OutsideDoor, OwnerParts, OwnerThread, PoolEvent, PoolRead,
-    ReadScope,
+    NotReconciled, OfferReply, OutsideDoor, OwnerParts, OwnerThread, PoolRead, ReadScope,
 };
 use crate::owner::lanes::{Capacity, Outside, Source, SourceBound, PROOF_WORKERS};
 use crate::pool::Pool;
@@ -68,19 +69,6 @@ impl OfferReply for Told {
     }
 }
 
-/// A reply whose first reading panics, and which sends back its answer.
-struct PanicsAtFirstReading(mpsc::Sender<&'static str>);
-
-impl OfferReply for PanicsAtFirstReading {
-    fn first_reading(&mut self, _reading: &FirstReading<'_, '_>) {
-        panic!("the caller's first reading panics");
-    }
-
-    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
-        let _gone = self.0.send(name(&answer));
-    }
-}
-
 /// A door over a bare inbox, for `source` with a bound of `budget`.
 fn door(source: Source, budget: usize) -> (OutsideDoor, mpsc::Receiver<Msg>) {
     let (inbox, received) = mpsc::channel();
@@ -93,12 +81,11 @@ fn door(source: Source, budget: usize) -> (OutsideDoor, mpsc::Receiver<Msg>) {
     (door, received)
 }
 
-/// The lone check, replaced: a panic for the ids in `panics`, a chain-read
-/// fault for those in `faults`, a refusal for everything else.
-fn judge(panics: Vec<TxHash>, faults: Vec<TxHash>) -> Judge {
+/// The lone check, replaced: a chain-read fault for the ids in `faults`, a
+/// refusal for everything else.
+fn judge(faults: Vec<TxHash>) -> Judge {
     Arc::new(move |tx: &Transaction, _view, _rules, _network| {
         let txid = tx.txid_parts().hash;
-        assert!(!panics.contains(&txid), "the check panics on this one");
         if faults.contains(&txid) {
             return Err(());
         }
@@ -109,28 +96,20 @@ fn judge(panics: Vec<TxHash>, faults: Vec<TxHash>) -> Judge {
     })
 }
 
-/// A running owner over an empty chain, its pool holding `planted`. The
-/// sink records every event; `sink_panics` makes it panic after recording
-/// a [`PoolEvent::ReplyPanicked`]. Fields drop in order: the owner stops
-/// before its files go.
+/// A running owner over an empty chain, its pool holding `planted`. Fields
+/// drop in order: the owner stops before its files go.
 struct Rig {
     owner: OwnerThread,
-    events: Arc<Mutex<Vec<PoolEvent>>>,
-    pool_path: TestPath,
+    _pool_path: TestPath,
     _chain_path: TestPath,
 }
 
-fn rig(name: &str, planted: Vec<Transaction>, judge: &Judge, sink_panics: bool) -> Rig {
+fn rig(name: &str, planted: Vec<Transaction>, judge: &Judge) -> Rig {
     let planted = planted.into_iter().map(|tx| (tx, ADMITTED)).collect();
-    rig_planting(name, planted, judge, sink_panics)
+    rig_planting(name, planted, judge)
 }
 
-fn rig_planting(
-    name: &str,
-    planted: Vec<(Transaction, PoolRecord)>,
-    judge: &Judge,
-    sink_panics: bool,
-) -> Rig {
+fn rig_planting(name: &str, planted: Vec<(Transaction, PoolRecord)>, judge: &Judge) -> Rig {
     let chain_path = tmp(&format!("{name}-chain"));
     let pool_path = tmp(&format!("{name}-pool"));
     let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
@@ -146,8 +125,6 @@ fn rig_planting(
     for (tx, record) in planted {
         let _txid = pool.plant(tx, record);
     }
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let recorded = Arc::clone(&events);
     let owner = spawn_judged(
         OwnerParts {
             pool,
@@ -155,11 +132,7 @@ fn rig_planting(
             rules: Arc::new(|_| RuleSet::GENESIS),
             policy: AdmissionPolicy::GENESIS,
             wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
-            events: Arc::new(move |event| {
-                let panics = sink_panics && matches!(event, PoolEvent::ReplyPanicked(_));
-                recorded.lock().expect("not poisoned").push(event);
-                assert!(!panics, "the node's sink panics");
-            }),
+            events: Arc::new(|_| {}),
             source_budget: 1 << 20,
             workers: Capacity::new(PROOF_WORKERS).expect("two"),
             worker_count: PROOF_WORKERS,
@@ -169,8 +142,7 @@ fn rig_planting(
     .expect("the owner starts");
     Rig {
         owner,
-        events,
-        pool_path,
+        _pool_path: pool_path,
         _chain_path: chain_path,
     }
 }
@@ -183,31 +155,6 @@ impl Rig {
             panic!("the pool is not retired");
         };
         rows.iter().map(|row| row.id).collect()
-    }
-
-    /// Whether the sink was told the check panicked on `txid`.
-    fn told_panicked(&self, txid: TxHash) -> bool {
-        self.events
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .any(|event| matches!(event, PoolEvent::ProofPanicked(id) if *id == txid))
-    }
-
-    /// Stop the owner and list what the pool file holds.
-    fn stop_and_read_the_file(self) -> Vec<TxHash> {
-        let Self {
-            owner, pool_path, ..
-        } = self;
-        owner.stop();
-        let (store, _) = PoolStore::create(&pool_path).expect("the file opens");
-        let snapshot = store.begin_read().expect("readable");
-        let filed = snapshot
-            .entries()
-            .expect("entries")
-            .map(|entry| entry.expect("an entry").txid)
-            .collect();
-        filed
     }
 }
 
@@ -275,54 +222,15 @@ fn an_outside_door_reads_shown_one_at_a_time_and_closes_its_own_source() {
     ));
 }
 
-/// F4: the check panics on one entry at a reconcile. That entry leaves the
-/// pool and its file, the sink is told, and the round goes on for the
-/// rest: one entry does not leave the whole pool unjudged.
-/// Red edit: treat a panic as a view fault (the round fails, the entry
-/// stays).
-#[test]
-fn an_entry_the_check_panics_on_leaves_the_pool_and_the_round_goes_on() {
-    let chain = spendable_chain();
-    let (a, b) = (listed_on(&chain, [0x61; 32]), listed_on(&chain, [0x62; 32]));
-    let (id_a, id_b) = (a.txid_parts().hash, b.txid_parts().hash);
-    let rig = rig(
-        "reconcile-panic",
-        vec![a, b],
-        &judge(vec![id_a], Vec::new()),
-        false,
-    );
-    let done = rig
-        .owner
-        .node()
-        .tip_moved()
-        .expect("running")
-        .recv_timeout(WAIT)
-        .expect("every waiter is answered");
-    assert_ne!(done, Err(NotReconciled::Unjudged), "the round went on");
-    assert!(rig.told_panicked(id_a));
-    assert!(!rig.told_panicked(id_b));
-    assert!(!rig.held().contains(&id_a), "gone from the pool");
-    assert!(
-        !rig.stop_and_read_the_file().contains(&id_a),
-        "and from its file, so a reload cannot bring it back"
-    );
-}
-
 /// F4: a worker cannot read the chain for one entry. The round does not
-/// happen and says so; the entry stays, to be judged at the next tip, and
-/// nothing is told as a panic.
+/// happen and says so, and the entry stays, to be judged at the next tip.
 /// Red edit: answer the waiters `Ok(Reconciled::default())`.
 #[test]
 fn an_entry_the_chain_cannot_be_read_for_leaves_the_round_unreconciled_and_says_so() {
     let chain = spendable_chain();
     let a = listed_on(&chain, [0x63; 32]);
     let id_a = a.txid_parts().hash;
-    let rig = rig(
-        "reconcile-fault",
-        vec![a],
-        &judge(Vec::new(), vec![id_a]),
-        false,
-    );
+    let rig = rig("reconcile-fault", vec![a], &judge(vec![id_a]));
     let done = rig
         .owner
         .node()
@@ -331,20 +239,19 @@ fn an_entry_the_chain_cannot_be_read_for_leaves_the_round_unreconciled_and_says_
         .recv_timeout(WAIT)
         .expect("every waiter is answered");
     assert_eq!(done, Err(NotReconciled::Unjudged));
-    assert!(!rig.told_panicked(id_a));
     assert!(rig.held().contains(&id_a), "kept for the next tip");
 }
 
-/// Item 3: carried bodies. One the check panics on is named and told, never
-/// skipped silently; one the chain cannot be read for is parked for the
-/// next reconcile and named.
+/// Item 3: a carried body the chain cannot be read for is parked for the
+/// next reconcile and named, never skipped silently; a body the check
+/// judged is offered.
 /// Red edit: drop the bodies no worker could judge, as before.
 #[test]
-fn a_carried_body_that_panics_is_told_and_one_unread_is_parked() {
+fn a_carried_body_the_chain_cannot_be_read_for_is_parked_and_named() {
     let chain = spendable_chain();
     let (c, d) = (listed_on(&chain, [0x64; 32]), listed_on(&chain, [0x65; 32]));
     let (id_c, id_d) = (c.txid_parts().hash, d.txid_parts().hash);
-    let rig = rig("carried", Vec::new(), &judge(vec![id_c], vec![id_d]), false);
+    let rig = rig("carried", Vec::new(), &judge(vec![id_d]));
     let answer = rig
         .owner
         .node()
@@ -352,45 +259,11 @@ fn a_carried_body_that_panics_is_told_and_one_unread_is_parked() {
         .expect("running")
         .recv_timeout(WAIT)
         .expect("answered");
-    let CarriedAnswer::Offered {
-        parked, panicked, ..
-    } = answer
-    else {
+    let CarriedAnswer::Offered { offers, parked } = answer else {
         panic!("the pool is not retired");
     };
-    assert_eq!(panicked, vec![id_c]);
     assert_eq!(parked, vec![id_d]);
-    assert!(rig.told_panicked(id_c));
-}
-
-/// F3: a reply whose code panics on the owner's thread is answered as a
-/// fault, the sink is told, and a sink that panics on that event loses only
-/// the event: the owner keeps serving.
-/// Red edit: call the reply and the sink without catching.
-#[test]
-fn a_panicking_reply_or_sink_cannot_take_the_owner_down() {
-    let tx = listed_on(&spendable_chain(), [0x66; 32]);
-    let rig = rig(
-        "reply-panic",
-        Vec::new(),
-        &judge(Vec::new(), Vec::new()),
-        true,
-    );
-    let door = rig.owner.outside(Outside::Peer(3));
-    let (told, answers) = mpsc::channel();
-    door.offer(
-        tx,
-        Carriage::Broadcast,
-        Box::new(PanicsAtFirstReading(told)),
-    );
-    assert_eq!(answers.recv_timeout(WAIT), Ok("fault"));
-    assert!(rig
-        .events
-        .lock()
-        .expect("not poisoned")
-        .iter()
-        .any(|event| matches!(event, PoolEvent::ReplyPanicked(Source::Peer(3)))));
-    assert!(rig.held().is_empty(), "the owner still answers");
+    assert!(offers.admissions.iter().any(|(id, _)| *id == id_c));
 }
 
 /// A reply that reports, at its first reading, whether it could see one
@@ -426,12 +299,7 @@ fn an_outside_caller_never_sees_an_entry_held_unpublished() {
     let image = *crate::pool::key_images_of(&held)
         .first()
         .expect("a spend has a key image");
-    let rig = rig_planting(
-        "scope",
-        vec![(held, UNPUBLISHED)],
-        &judge(Vec::new(), Vec::new()),
-        false,
-    );
+    let rig = rig_planting("scope", vec![(held, UNPUBLISHED)], &judge(Vec::new()));
     let outside = rig.owner.outside(Outside::Peer(9));
     let shown = outside
         .read_shown()

@@ -34,13 +34,15 @@
 //! most the sum of the sources' bounds and nothing between a door and the
 //! owner is charged to no one.
 //!
-//! **Callers' code that runs here cannot take the owner down.** A reply that
-//! panics is that offer's fault; an event sink that panics loses that event.
-//! The first reading is handed keyed lookups only ([`FirstReading`]), so
-//! ruling D is held by the type.
+//! **The first reading is handed keyed lookups only** ([`FirstReading`]),
+//! so ruling D is held by the type, and an answer given before the proofs
+//! carries no more ([`Facts::Keyed`]).
+//!
+//! A panic anywhere here, in a proof, a reply or the event sink, ends the
+//! process: the daemon is built with `panic = "abort"`, so nothing here
+//! tries to catch one.
 
 use std::collections::{HashMap, VecDeque};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -88,7 +90,7 @@ pub type Wall = Arc<dyn Fn() -> UnixSeconds + Send + Sync>;
 
 /// Step 1 for one body, as a worker runs it: `Err` when the chain could not
 /// be read. The door's [`stateless`] in production; a test puts in a check
-/// that faults or panics.
+/// that faults.
 type Judge = Arc<
     dyn Fn(
             &Transaction,
@@ -100,18 +102,13 @@ type Judge = Arc<
         + Sync,
 >;
 
-/// Why a worker could not judge a body. The two are handled apart: a view
-/// fault is tried again, a panic is a defect and is told.
+/// A worker could not read the chain for a body: tried again, never a
+/// verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Unjudged {
-    /// The chain could not be read.
-    View,
-    /// The check panicked.
-    Panicked,
-}
+struct ViewFault;
 
 /// Step 1 as a worker hands it back.
-type Proved = Result<Result<StatelessPass, InvalidBlock>, Unjudged>;
+type Proved = Result<Result<StatelessPass, InvalidBlock>, ViewFault>;
 
 /// A body with its step 1, once a worker has run it.
 type Awaiting = (Arc<Transaction>, Option<Proved>);
@@ -291,8 +288,7 @@ pub enum Answer {
     Fault,
 }
 
-/// Where an offer's verdict goes. Both calls run on the owner's thread; a
-/// panic in either is caught and is that offer's fault.
+/// Where an offer's verdict goes. Both calls run on the owner's thread.
 pub trait OfferReply: Send {
     /// The first reading, when the owner takes the offer.
     fn first_reading(&mut self, _reading: &FirstReading<'_, '_>) {}
@@ -322,13 +318,6 @@ pub enum PoolEvent {
     /// The pool file faulted. The pool is retired until a restart; block
     /// ingest continues.
     Retired(StoreError),
-    /// The lone check panicked on this transaction: a defect, never a
-    /// verdict. A pool entry it panicked on has left the pool and its file;
-    /// a body from a block was not offered.
-    ProofPanicked(TxHash),
-    /// A reply's code panicked on the owner's thread. The offer was
-    /// answered as a fault.
-    ReplyPanicked(Source),
 }
 
 /// Told every [`PoolEvent`].
@@ -364,9 +353,6 @@ pub enum CarriedAnswer {
         /// Bodies kept for the next reconcile: the chain could not be read
         /// for them, or the tip moved under them.
         parked: Vec<TxHash>,
-        /// Bodies the lone check panicked on, not offered (each also told
-        /// as [`PoolEvent::ProofPanicked`]).
-        panicked: Vec<TxHash>,
     },
     /// The pool file faulted; a restart opens it afresh.
     Retired,
@@ -541,8 +527,6 @@ struct ReconcileRound {
     replies: Vec<Sender<TipDone>>,
     /// A worker could not read the chain for a pool entry.
     unreadable: bool,
-    /// Pool entries the lone check panicked on.
-    panicked: Vec<TxHash>,
     /// Bodies a moved tip parked, with their step 1 once it has run.
     parked: Vec<Awaiting>,
 }
@@ -851,19 +835,13 @@ fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<OwnerThread
                 .spawn(move || work(&queue, &done, &store, &rules, &network, &judge))?,
         );
     }
-    // The sink is the node's code: a panic there loses that event and
-    // nothing else.
-    let sink = parts.events;
-    let events: EventSink = Arc::new(move |event| {
-        let _lost = catch_unwind(AssertUnwindSafe(|| sink(event)));
-    });
     let owner = Owner {
         pool: parts.pool,
         store: parts.store,
         rules: parts.rules,
         policy: parts.policy,
         wall: parts.wall,
-        events,
+        events: parts.events,
         lane: RelayedLane::new(),
         capacity: parts.workers,
         jobs,
@@ -900,8 +878,7 @@ fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<OwnerThread
 }
 
 /// One proof worker: step 1 of the door, and nothing else. A worker that
-/// cannot judge reports why, a view fault apart from a panic, and never a
-/// refusal.
+/// cannot read the chain says so, and never reports a refusal.
 fn work(
     queue: &Mutex<Receiver<Job>>,
     done: &Sender<Msg>,
@@ -918,18 +895,13 @@ fn work(
         let Ok(Job { id, tx }) = job else {
             return;
         };
-        let judged = catch_unwind(AssertUnwindSafe(|| {
-            let snap = store.begin_read().map_err(|_| ())?;
+        let step1 = (|| {
+            let snap = store.begin_read().map_err(|_| ViewFault)?;
             let view = SnapshotView::new(&snap);
-            let tip = HeaderView::tip(&view).map_err(|_| ())?;
+            let tip = HeaderView::tip(&view).map_err(|_| ViewFault)?;
             let rule_set = rules(Tip::connecting_height(tip.as_ref()));
-            judge(&tx, &view, &rule_set, network)
-        }));
-        let step1 = match judged {
-            Ok(Ok(step1)) => Ok(step1),
-            Ok(Err(())) => Err(Unjudged::View),
-            Err(_) => Err(Unjudged::Panicked),
-        };
+            judge(&tx, &view, &rule_set, network).map_err(|()| ViewFault)
+        })();
         drop(tx);
         if done
             .send(Msg::ProofDone(ProofDone { job: id, step1 }))
@@ -938,17 +910,6 @@ fn work(
             return;
         }
     }
-}
-
-/// Give `reply` its first reading. `false` when the caller's code panicked.
-fn first_reading(reply: &mut Box<dyn OfferReply>, reading: &FirstReading<'_, '_>) -> bool {
-    catch_unwind(AssertUnwindSafe(|| reply.first_reading(reading))).is_ok()
-}
-
-/// Answer `reply`. A panic in the caller's code is caught: it can only lose
-/// that answer.
-fn answer(reply: Box<dyn OfferReply>, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
-    let _lost = catch_unwind(AssertUnwindSafe(move || reply.answered(answer, facts)));
 }
 
 /// Tell every waiter the same answer.
@@ -1062,7 +1023,7 @@ impl Owner {
     /// Into the relayed lane. Its bound was charged where it was offered.
     fn take_in(&mut self, offer: Offer) {
         if self.retired {
-            answer(offer.reply, Answer::Fault, None);
+            offer.reply.answered(Answer::Fault, None);
             return;
         }
         self.lane.offer(offer.source, offer);
@@ -1070,7 +1031,7 @@ impl Owner {
 
     fn drop_waiting(&mut self, source: Source) {
         for offer in self.lane.close(source) {
-            answer(offer.reply, Answer::Dropped, None);
+            offer.reply.answered(Answer::Dropped, None);
         }
     }
 
@@ -1094,10 +1055,10 @@ impl Owner {
         // Nothing waiting can be judged now, and an offer told nothing
         // would wait for ever.
         while let Some((_, offer)) = self.lane.take_next() {
-            answer(offer.reply, Answer::Fault, None);
+            offer.reply.answered(Answer::Fault, None);
         }
         for held in self.rerun.drain(..) {
-            answer(held.reply, Answer::Fault, None);
+            held.reply.answered(Answer::Fault, None);
         }
         tell(
             std::mem::take(&mut self.tip_waiting),
@@ -1224,7 +1185,6 @@ impl Owner {
                     faults: Vec::new(),
                 },
                 parked: Vec::new(),
-                panicked: Vec::new(),
             });
             return;
         }
@@ -1246,10 +1206,8 @@ impl Owner {
     }
 
     /// A carried body's step 1 is back. When the round's last is, the
-    /// judged bodies are offered; one the chain could not be read for is
-    /// parked for the next reconcile; one the check panicked on is told,
-    /// never skipped silently: block validation accepted something the lone
-    /// check cannot judge.
+    /// judged bodies are offered, and one the chain could not be read for is
+    /// parked for the next reconcile and named, never skipped silently.
     fn carried_proof(&mut self, round: u64, index: usize, step1: Proved) {
         let Some(carried) = self.carried.get_mut(&round) else {
             return;
@@ -1266,16 +1224,10 @@ impl Owner {
         }
         let mut prepared = Vec::with_capacity(carried.bodies.len());
         let mut parked = Vec::new();
-        let mut panicked = Vec::new();
         for (tx, step1) in carried.bodies {
             match step1 {
                 Some(Ok(step1)) => prepared.push((tx, step1)),
-                Some(Err(Unjudged::Panicked)) => {
-                    let txid = tx.txid_parts().hash;
-                    (self.events)(PoolEvent::ProofPanicked(txid));
-                    panicked.push(txid);
-                }
-                Some(Err(Unjudged::View)) | None => {
+                Some(Err(ViewFault)) | None => {
                     parked.push(tx.txid_parts().hash);
                     self.parked.push(tx);
                 }
@@ -1284,11 +1236,7 @@ impl Owner {
         let answer = match self.offer_prepared(prepared) {
             Some((offers, moved)) => {
                 parked.extend(moved);
-                CarriedAnswer::Offered {
-                    offers,
-                    parked,
-                    panicked,
-                }
+                CarriedAnswer::Offered { offers, parked }
             }
             None => CarriedAnswer::Retired,
         };
@@ -1466,12 +1414,12 @@ impl Owner {
         } = offer;
         let store = Arc::clone(&self.store);
         let Ok(snap) = store.begin_read() else {
-            answer(reply, Answer::Fault, None);
+            reply.answered(Answer::Fault, None);
             return;
         };
         let view = SnapshotView::new(&snap);
         let Ok(tip) = HeaderView::tip(&view) else {
-            answer(reply, Answer::Fault, None);
+            reply.answered(Answer::Fault, None);
             return;
         };
         let rule_set = (self.rules)(Tip::connecting_height(tip.as_ref()));
@@ -1480,15 +1428,10 @@ impl Owner {
         } else {
             ReadScope::Shown
         };
-        let read_first = first_reading(&mut reply, &self.keyed(&snap, &view, &rule_set, scope));
-        if !read_first {
-            (self.events)(PoolEvent::ReplyPanicked(source));
-            answer(reply, Answer::Fault, None);
-            return;
-        }
+        reply.first_reading(&self.keyed(&snap, &view, &rule_set, scope));
         let txid = tx.txid_parts().hash;
         let Ok(duplicate) = self.pool.duplicate(&txid, &view) else {
-            answer(reply, Answer::Fault, None);
+            reply.answered(Answer::Fault, None);
             return;
         };
         let may_know = match duplicate {
@@ -1504,20 +1447,18 @@ impl Owner {
             None => false,
         };
         if let (true, Some(duplicate)) = (may_know, duplicate) {
-            answer(
-                reply,
+            reply.answered(
                 Answer::Settled(Admission::Duplicate(duplicate)),
                 Some(Facts::Keyed(&self.keyed(&snap, &view, &rule_set, scope))),
             );
             return;
         }
         let Some(floors) = self.floors_at(&view, tip) else {
-            answer(reply, Answer::Fault, None);
+            reply.answered(Answer::Fault, None);
             return;
         };
         if let Err(refused) = policy_form(&tx, &self.policy, &floors) {
-            answer(
-                reply,
+            reply.answered(
                 Answer::Settled(Admission::Refused(Judged::Policy(refused))),
                 Some(Facts::Keyed(&self.keyed(&snap, &view, &rule_set, scope))),
             );
@@ -1581,34 +1522,31 @@ impl Owner {
         if self.retired {
             // The pool retired while a worker held this: nothing is offered
             // to a retired pool's file.
-            answer(reply, Answer::Fault, None);
+            reply.answered(Answer::Fault, None);
             return;
         }
         let step1 = match step1 {
             Ok(step1) => step1,
-            Err(unjudged) => {
-                if unjudged == Unjudged::Panicked {
-                    (self.events)(PoolEvent::ProofPanicked(tx.txid_parts().hash));
-                }
-                answer(reply, Answer::Fault, None);
+            Err(ViewFault) => {
+                reply.answered(Answer::Fault, None);
                 return;
             }
         };
         let store = Arc::clone(&self.store);
         let Ok(snap) = store.begin_read() else {
-            answer(reply, Answer::Fault, None);
+            reply.answered(Answer::Fault, None);
             return;
         };
         let view = SnapshotView::new(&snap);
         let Ok(tip) = HeaderView::tip(&view) else {
-            answer(reply, Answer::Fault, None);
+            reply.answered(Answer::Fault, None);
             return;
         };
         let connecting = Tip::connecting_height(tip.as_ref());
         let rule_set = (self.rules)(connecting);
         if let Ok(pass) = &step1 {
             let Ok(claims) = ReferenceClaims::for_transaction(&view, connecting, &tx) else {
-                answer(reply, Answer::Fault, None);
+                reply.answered(Answer::Fault, None);
                 return;
             };
             if !pass.holds_under(&tx, &rule_set, self.pool.network(), &claims) {
@@ -1640,12 +1578,12 @@ impl Owner {
         let admission = match admitted {
             Ok(admission) => admission,
             Err(PoolFault::Store(fault)) => {
-                answer(reply, Answer::Fault, None);
+                reply.answered(Answer::Fault, None);
                 self.retire(fault);
                 return;
             }
             Err(PoolFault::Chain(_) | PoolFault::TipMoved { .. }) => {
-                answer(reply, Answer::Fault, None);
+                reply.answered(Answer::Fault, None);
                 return;
             }
         };
@@ -1667,7 +1605,7 @@ impl Owner {
                     // The relay closes the session on this verdict; its
                     // other offers go now (A5).
                     for offer in self.lane.close(source) {
-                        answer(offer.reply, Answer::Dropped, None);
+                        offer.reply.answered(Answer::Dropped, None);
                     }
                 }
             }
@@ -1688,11 +1626,7 @@ impl Owner {
             view: &view,
             rule_set: &rule_set,
         };
-        answer(
-            reply,
-            Answer::Settled(admission),
-            Some(Facts::Proved(&reading)),
-        );
+        reply.answered(Answer::Settled(admission), Some(Facts::Proved(&reading)));
     }
 
     /// The tip moved: kept proof results go, and one reconcile round runs.
@@ -1739,7 +1673,6 @@ impl Owner {
             staged: Vec::with_capacity(needing.len()),
             replies,
             unreadable: false,
-            panicked: Vec::new(),
             parked,
         });
         for (txid, tx) in needing {
@@ -1755,8 +1688,7 @@ impl Owner {
         match (txid, parked) {
             (Some(txid), _) => match step1 {
                 Ok(step1) => round.staged.push((txid, step1)),
-                Err(Unjudged::Panicked) => round.panicked.push(txid),
-                Err(Unjudged::View) => round.unreadable = true,
+                Err(ViewFault) => round.unreadable = true,
             },
             (None, Some(index)) => round.parked[index].1 = Some(step1),
             (None, None) => {}
@@ -1765,20 +1697,11 @@ impl Owner {
             return;
         }
         let round = self.reconcile.take().expect("checked above");
-        // An entry the check panicked on leaves the pool and its file,
-        // loudly, whatever else the round comes to: kept, it would panic at
-        // every tip, and a reload from the file would bring it back.
-        if !round.panicked.is_empty() {
-            self.drop_panicked(&round.panicked);
-        }
         let mut offered = Vec::with_capacity(round.parked.len());
         for (tx, step1) in round.parked {
             match step1 {
                 Some(Ok(step1)) => offered.push((tx, step1)),
-                Some(Err(Unjudged::Panicked)) => {
-                    (self.events)(PoolEvent::ProofPanicked(tx.txid_parts().hash));
-                }
-                Some(Err(Unjudged::View)) | None => self.parked.push(tx),
+                Some(Err(ViewFault)) | None => self.parked.push(tx),
             }
         }
         if round.unreadable {
@@ -1794,27 +1717,6 @@ impl Owner {
         let waiting = std::mem::take(&mut self.tip_waiting);
         if !waiting.is_empty() {
             self.start_reconcile(waiting);
-        }
-    }
-
-    /// Remove the entries the check panicked on, from the pool and its
-    /// file, and tell each.
-    fn drop_panicked(&mut self, ids: &[TxHash]) {
-        if self.retired {
-            return;
-        }
-        match self.pool.flush(ids) {
-            Ok(flushed) => {
-                let gone: Vec<TxHash> = flushed.into_iter().map(|(id, _)| id).collect();
-                if !gone.is_empty() {
-                    self.touched();
-                    (self.events)(PoolEvent::Departed(gone));
-                }
-                for id in ids {
-                    (self.events)(PoolEvent::ProofPanicked(*id));
-                }
-            }
-            Err(fault) => self.retire(fault),
         }
     }
 
@@ -1865,14 +1767,14 @@ impl Owner {
     /// Stopping: everything still waiting is told so.
     fn drain_on_stop(&mut self) {
         while let Some((_, offer)) = self.lane.take_next() {
-            answer(offer.reply, Answer::Fault, None);
+            offer.reply.answered(Answer::Fault, None);
         }
         for held in self.rerun.drain(..) {
-            answer(held.reply, Answer::Fault, None);
+            held.reply.answered(Answer::Fault, None);
         }
         for (_, holder) in self.holders.drain() {
             if let Holder::Relayed(held) = holder {
-                answer(held.reply, Answer::Fault, None);
+                held.reply.answered(Answer::Fault, None);
             }
         }
     }
