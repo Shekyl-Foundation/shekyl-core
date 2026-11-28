@@ -605,7 +605,7 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   tx; `shekyl-pow-randomx` consumes the blob. Rename the crate (it's more than
   "tx-wire"); see §1/§4.
 - **Q6 — proof / Bp+ canonical-serialization coverage.** *(RESOLVED → freeze by
-  reference; **re-vetted 2026-11-28 on pin `19d86fd5ba`** (fork PR #12, six of upstream's
+  reference; **re-vetted 2026-11-28 on pin `dcde0df05c`** (fork PR #12, six of upstream's
   2026-11-26 commits and the divisor calculator's off-curve evaluation points, the live pin), on 2026-11-23 on `c753b3475f` (the merge of fork PR #10,
   after #9), on 2026-11-21 on `4ea2c03215` (fork PR #8), and before it on 2026-09-29 on `2485a176` (merged into the fork as
   `3378433c`, with an identical crypto tree), earlier that day on `a08001f14c` and
@@ -694,7 +694,7 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   inputs/depth. #10 makes the constraint evaluator's row sum statically dispatched,
   the same values in the same order. The freeze **holds** at `c753b3475f`.
 
-  **Re-vet (2026-11-28, pin `c753b3475f` → `19d86fd5ba`, fork PR #12).** The
+  **Re-vet (2026-11-28, pin `c753b3475f` → `dcde0df05c`, fork PR #12).** The
   fork takes six of upstream `fcmp++`'s eight commits of 2026-11-26: the blind
   constructors return `Option`, blinds are single-use, `Poly` is rewritten and
   the SAL multisig zeroizes. It keeps the evaluation-form divisor calculator,
@@ -704,7 +704,7 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   degree bounds. The verifier computes none, and the circuit, its gadgets and
   the transcript are unchanged. Proof bytes are pinned, and
   `a_seeded_proof_is_pinned_byte_for_byte` (shekyl-fcmp) passes unchanged at the
-  new pin. The freeze **holds** at `19d86fd5ba`.
+  new pin. The freeze **holds** at `dcde0df05c`.
 - **Q7 — tag-numbering decision.** *(RESOLVED → clean dense renumber)* Monero is a
   proven *pattern*, not a *basis*: tags renumbered to the §2.0 dense scheme
   (inputs `0x00`–`0x04`, outputs `0x00`–`0x01`, ct `Null=0x00`/`Fcmp=0x01`); dead

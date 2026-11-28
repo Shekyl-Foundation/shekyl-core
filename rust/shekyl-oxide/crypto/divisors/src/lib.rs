@@ -315,10 +315,15 @@ fn divisor_to_poly<C: DivisorCurve>(
 /// If the arguments were valid, this function executes in an amount of time constant to the amount
 /// of points.
 ///
-/// Every division this performs is by the evaluations of `(x - x_1)(x - x_2)`, for `x_1, x_2` the
-/// `x` coordinates of points on the curve, at the interpolator's points. As none of those is the
-/// `x` coordinate of a point on the curve, no such evaluation is zero and every division is
-/// defined, for every set of points.
+/// Every division of evaluations this performs is by the evaluations of `(x - x_1)(x - x_2)`, for
+/// `x_1, x_2` the `x` coordinates of points on the curve, at the interpolator's points. As none of
+/// those is the `x` coordinate of a point on the curve, no such evaluation is zero and every such
+/// division is defined, for every set of points.
+///
+/// The other inversions are of the difference in `x` between the two points a line is drawn
+/// through, and of points' `z` coordinates. Where two points share an `x`, or one is the point at
+/// infinity, a stand-in point is used and the line calculated with it is discarded for the line
+/// specific to that case.
 #[allow(clippy::new_ret_no_self)]
 pub fn new_divisor<C: DivisorCurve>(
     points: &[C::XyPoint],

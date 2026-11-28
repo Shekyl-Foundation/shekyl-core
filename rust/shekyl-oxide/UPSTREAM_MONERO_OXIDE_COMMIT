@@ -1,4 +1,4 @@
 upstream_repo=https://github.com/Shekyl-Foundation/monero-oxide
 upstream_branch=chore/oxide-upstream-2026-11-26
-upstream_commit=19d86fd5ba8a28b95427804f3dd15ddb7eef6c14
+upstream_commit=dcde0df05c08cc7853b13ce4724291e5d73965c3
 sync_date=2026-11-28

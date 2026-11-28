@@ -27,7 +27,7 @@ Upstream tracking reference (the single source of truth for "where fixes go"):
 Vendored snapshot metadata + integrity:
 
 - `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT` — pinned commit
-  (`19d86fd5ba8a28b95427804f3dd15ddb7eef6c14`, the head of fork PR #12. It takes
+  (`dcde0df05c08cc7853b13ce4724291e5d73965c3`, the head of fork PR #12. It takes
   six of upstream `fcmp++`'s eight commits of 2026-11-26: the SAL multisig
   zeroizes, blinds are single-use, the blind constructors return `Option`, `Poly`
   is rewritten over zeroizing storage, `ec-divisors` drops `std-shims`, and tests
