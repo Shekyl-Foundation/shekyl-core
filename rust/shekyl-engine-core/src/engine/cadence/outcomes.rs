@@ -111,8 +111,8 @@ where
         "pending-outcomes"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        Some(AlarmCondition::PendingFundsIntegrity)
+    fn park_conditions(&self) -> &'static [AlarmCondition] {
+        &shekyl_operator_alarm::cadence::OUTCOME_CONDITIONS
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

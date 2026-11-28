@@ -75,11 +75,11 @@ where
         "serving-liveness"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
+    fn park_conditions(&self) -> &'static [AlarmCondition] {
         // The serving rows are the serving task's to report, on the
-        // engine's board, under the task's own guard; this leg only restarts
-        // the task, so it watches no condition to park.
-        None
+        // engine's board, under the task's own guard and its probes'; this
+        // leg only restarts the task, so it watches no row to park.
+        &[]
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

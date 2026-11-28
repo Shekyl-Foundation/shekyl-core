@@ -314,13 +314,16 @@ acknowledgment naming an incident could not say which board it meant; and
 a restarted host would start an empty board, losing a latched fault before
 anyone read it.
 
-Each producer holds a `CheckGuard` over the rows it watches — the driver
-loop over its four, the serving task over its three, each probe over its
-own, the persona's tor translator over its two — so a producer that panics
-or is aborted leaves its rows `CheckStopped`, never armed and quiet. A clean
-exit gives its own reason first: the serving task's rows read `NotServing`
-before the host starts and once it is gone; the driver's armed rows read
-`Unreported` when it stops, and a parked leg keeps `DriverLegParked`.
+Each row has one `CheckGuard`, held by the task that reports it: the driver
+loop over its four, the serving task over the serve-set row, each probe over
+its own row, the persona's tor translator over its two. A panic or an abort
+drops the guard and the row reads `CheckStopped`. A clean exit writes its
+reason and defuses the guard, so the drop does not relabel it. The probes
+and the translator are awaited, not aborted: on the serving task's cancel
+they disarm `NotServing` themselves. The driver's armed rows read
+`Unreported` when it stops, and a parked leg keeps `DriverLegParked`. A leg
+parks every row it evaluates — the claim leg parks the backlog and the
+forfeit floor — so a panic cannot leave the second row looking checked.
 
 The reader is the wallet RPC's `operator_alarm` (and the CLI's
 `operator alarm`); see §5.
@@ -524,10 +527,10 @@ as `DisarmedReason::Unreported` until the condition's producer first
 reports, so a non-staker's serving rows and the persona onion's
 `OnionReachability` row (armed by `TSR-W3`) read "not checked", never as a
 missing row. `DisarmedReason::CheckStopped` is the guard's reading for a
-producer that ended without saying so (§3, "one board"). The claim leg's
-reading arms `ClaimForfeiture` beside `EpochClaim`: it evaluates the
-forfeit floor on the same fire, so a forfeit row with nothing on it means
-checked.
+producer that ended without saying so (§3, "one board"). `ClaimForfeiture`
+is armed when a completed evaluation sweeps the forfeit floor, including
+a sweep that finds nothing to forfeit. A faulted fire arms `EpochClaim`
+only: it did not sweep, and the forfeit row stays unreported until one does.
 
 **The reader** (OA-1; Rick's brief 2026-11-28). `operator_alarm` returns
 every row and the acknowledgment queue; `operator_alarm_acknowledge

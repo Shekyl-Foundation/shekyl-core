@@ -230,8 +230,8 @@ impl CadenceLeg for BodyStoreLeg {
         "body-store"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        None
+    fn park_conditions(&self) -> &'static [AlarmCondition] {
+        &[]
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

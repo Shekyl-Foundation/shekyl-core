@@ -61,10 +61,10 @@ where
         "submit-lifecycle"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
+    fn park_conditions(&self) -> &'static [AlarmCondition] {
         // The tick raises its own per-tx alarms through the watchdog host's
-        // diagnostic sink; the driver has no condition to park for it.
-        None
+        // diagnostic sink; the driver has no operator-alarm row to park.
+        &[]
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

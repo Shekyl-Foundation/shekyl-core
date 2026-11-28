@@ -190,6 +190,10 @@ pub(crate) fn claim_complete(
     s.held = new_held;
     s.evaluated_at_epoch = Some(settled);
     s.consecutive_faults = 0;
+    // The sweep above is the forfeit floor. Arm the row even when nothing
+    // was forfeited, so "checked, nothing forfeited" is a reading this
+    // evaluation earned. A faulted fire does not reach here.
+    shekyl_operator_alarm::cadence::report_forfeit_evaluated(alarms);
     shekyl_operator_alarm::cadence::apply_claim(
         alarms,
         shekyl_operator_alarm::cadence::ClaimObservation::Current,
@@ -242,8 +246,8 @@ where
         "epoch-claim"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        Some(AlarmCondition::EpochClaim)
+    fn park_conditions(&self) -> &'static [AlarmCondition] {
+        &shekyl_operator_alarm::cadence::CLAIM_CONDITIONS
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

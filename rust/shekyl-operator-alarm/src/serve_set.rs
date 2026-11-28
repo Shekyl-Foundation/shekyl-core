@@ -63,15 +63,16 @@ pub enum ServeSetObservation {
     },
 }
 
+/// The condition this producer watches, for its [`CheckGuard`](crate::CheckGuard).
+/// The serving task holds that guard: the serve-set readings are its own,
+/// not a probe's.
+pub const CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::ServeSetIntegrity];
+
 /// Map one serving observation onto the board.
 ///
 /// Total and side-effect-free apart from the board writes — the same contract
 /// [`tor_posture::apply`](crate::tor_posture) keeps, and for the same reason:
 /// the state machine is then testable by calling it.
-/// The conditions this producer watches, for its
-/// [`CheckGuard`](crate::CheckGuard).
-pub const CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::ServeSetIntegrity];
-
 pub fn apply(alarms: &OperatorAlarms, observation: ServeSetObservation) {
     match observation {
         ServeSetObservation::CatchingUp => {

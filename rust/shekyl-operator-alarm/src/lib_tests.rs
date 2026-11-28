@@ -238,7 +238,53 @@ fn every_condition_is_listed_once() {
             at,
             "{condition:?} is listed at its own place"
         );
+        assert_eq!(
+            condition.index(),
+            at,
+            "{condition:?} indexes the row ALL gives it"
+        );
     }
+}
+
+/// A clean exit that defuses keeps an armed row armed, and one that settles
+/// disarms only rows still armed. Red edit: have `defuse` write
+/// `CheckStopped`, or have `settle` overwrite a reason already given.
+#[test]
+fn a_clean_exit_does_not_read_check_stopped() {
+    let alarms = Arc::new(OperatorAlarms::new());
+    {
+        let guard =
+            alarms.check_guard(&[AlarmCondition::ChainProgress, AlarmCondition::EpochClaim]);
+        alarms.arm(AlarmCondition::ChainProgress);
+        alarms.disarm(AlarmCondition::EpochClaim, DisarmedReason::DriverLegParked);
+        guard.settle(DisarmedReason::Unreported);
+    }
+    assert_eq!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ChainProgress)
+            .arming(),
+        Arming::Disarmed(DisarmedReason::Unreported),
+    );
+    assert_eq!(
+        alarms
+            .board()
+            .condition(AlarmCondition::EpochClaim)
+            .arming(),
+        Arming::Disarmed(DisarmedReason::DriverLegParked),
+        "a parked leg keeps its reason",
+    );
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    {
+        let guard = alarms.check_guard(&[AlarmCondition::ServeSetIntegrity]);
+        alarms.arm(AlarmCondition::ServeSetIntegrity);
+        alarms.raise(OperatorAlarm::ServeSetRefreshFailing { consecutive: 1 });
+        guard.defuse();
+    }
+    let row = alarms.board().condition(AlarmCondition::ServeSetIntegrity);
+    assert_eq!(row.arming(), Arming::Armed);
+    assert!(row.live().is_some(), "a reported fault stays reported");
 }
 
 /// The onion's reachability has a row, unreported, before anything checks

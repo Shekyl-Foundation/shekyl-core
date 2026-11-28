@@ -138,7 +138,7 @@ async fn every_producers_condition_reaches_the_reply() {
     let (posture, rx) = tokio::sync::watch::channel(TorPosture::Degraded {
         last: ServiceFailure::NoSocksListener,
     });
-    let translator = spawn_tor_posture_translator(rx, Arc::clone(&alarms));
+    let translator = spawn_tor_posture_translator(rx, Arc::clone(&alarms), std::future::pending());
 
     let reply = settle(&alarms, |r| {
         alarm_key(row(r, "transport-liveness")).is_some()

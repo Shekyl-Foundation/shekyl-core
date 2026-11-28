@@ -44,15 +44,15 @@ pub enum DiskObservation {
     NotServing,
 }
 
+/// The condition this producer watches, for its [`CheckGuard`](crate::CheckGuard).
+/// The serving task's disk probe holds that guard; nothing else does.
+pub const CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::ServingDiskHeadroom];
+
 /// Map one disk reading onto the board.
 ///
 /// Total and side-effect-free apart from the board writes — the contract
 /// every producer in this crate keeps, so the state machine is testable by
 /// calling it.
-/// The conditions this producer watches, for its
-/// [`CheckGuard`](crate::CheckGuard).
-pub const CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::ServingDiskHeadroom];
-
 pub fn apply(alarms: &OperatorAlarms, observation: DiskObservation) {
     match observation {
         DiskObservation::NotServing => {

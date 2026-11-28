@@ -133,7 +133,7 @@ pub(crate) enum TipPoll {
 /// predicate holds. `fire` returns a `'static` boxed future because the
 /// driver runs each fire inside [`tokio::spawn`] — the panic isolation
 /// boundary: a panicking leg parks (with
-/// [`DisarmedReason::DriverLegParked`] on its condition when it has one)
+/// [`DisarmedReason::DriverLegParked`] on every row it evaluates)
 /// and the other legs keep firing.
 ///
 /// [`DisarmedReason::DriverLegParked`]: shekyl_operator_alarm::DisarmedReason::DriverLegParked
@@ -141,9 +141,9 @@ pub(crate) trait CadenceLeg: Send + 'static {
     /// Stable name for logs and park records.
     fn name(&self) -> &'static str;
 
-    /// The alarm condition parked when this leg panics; `None` for legs
-    /// with no condition of their own yet.
-    fn park_condition(&self) -> Option<AlarmCondition>;
+    /// The rows parked when this leg panics. Empty for a leg that watches
+    /// no operator-alarm condition.
+    fn park_conditions(&self) -> &'static [AlarmCondition];
 
     /// One fire at the given observed tip height.
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
@@ -191,8 +191,8 @@ impl CadenceLeg for TerminalRejectSlot {
         "terminal-reject"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        None
+    fn park_conditions(&self) -> &'static [AlarmCondition] {
+        &[]
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -632,14 +632,13 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
     }
     // Nothing watches the driver's conditions now. Said after the teardown so
     // no leg reports over it.
-    shekyl_operator_alarm::cadence::report_driver_stopped(&alarms);
-    drop(guard);
+    shekyl_operator_alarm::cadence::report_driver_stopped(guard);
 }
 
 /// Fire every non-parked leg, in registration order, isolated: each fire
 /// runs inside its own [`tokio::spawn`] so a panic is contained to the
-/// leg — the leg parks (disarming its condition with
-/// `DriverLegParked` when it has one) and the rest of the tick proceeds.
+/// leg — the leg parks (disarming its rows with
+/// `DriverLegParked`) and the rest of the tick proceeds.
 async fn fire_legs(slots: &mut [LegSlot], tip: u64, alarms: &OperatorAlarms) {
     for slot in slots.iter_mut().filter(|s| !s.parked) {
         let fut = slot.leg.fire(tip);
@@ -656,8 +655,8 @@ async fn fire_legs(slots: &mut [LegSlot], tip: u64, alarms: &OperatorAlarms) {
                      (other legs unaffected)"
                 );
                 slot.parked = true;
-                if let Some(condition) = slot.leg.park_condition() {
-                    shekyl_operator_alarm::cadence::park_condition(alarms, condition);
+                for condition in slot.leg.park_conditions() {
+                    shekyl_operator_alarm::cadence::park_condition(alarms, *condition);
                 }
             }
         }

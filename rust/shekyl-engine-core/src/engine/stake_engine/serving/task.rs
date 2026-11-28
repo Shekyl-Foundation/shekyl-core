@@ -394,25 +394,31 @@ async fn run_serving_task<P>(
         priority_failures,
         synced_height,
     } = setup;
-    // All three conditions are watched from the moment the task exists, so
-    // a wallet sitting in the launch standoff reads "not serving yet"
-    // rather than reading nothing at all — including when start fails
-    // or cancel fires before the host is up.
-    // A task that panics cannot disarm these on its way out; the guard does
-    // it for it. Its tor rows have their own guard, in the translator.
-    let _guard = alarms.check_guard(&SERVING_CONDITIONS);
+    // The serve-set row is this task's. Disk, health and tor each have
+    // their own guard, held by the task that reports them. From the moment
+    // this task exists the rows read "not serving yet" rather than nothing
+    // — including when start fails or cancel fires before the host is up.
+    // A panic drops the guard as check-stopped. A clean exit defuses it
+    // after the real reason, so a reported start failure stays a failure.
+    let guard = alarms.check_guard(&shekyl_operator_alarm::serve_set::CONDITIONS);
     report_not_serving(&alarms);
 
     let delay = draw_serving_launch_delay(config.launch_window, &mut OsRngGapAdapter);
     tokio::select! {
         biased;
-        () = cancel.cancelled() => return,
+        () = cancel.cancelled() => {
+            guard.defuse();
+            return;
+        }
         () = tokio::time::sleep(delay) => {}
     }
 
     // `start_host` has already reported why it failed, and every reason it
     // gives up on is one this task cannot retry (its inputs are consumed).
+    // Defuse: that report is the reason, and the guard must not relabel it
+    // check-stopped.
     let Some(host) = start_host(tor, serving, pinner, &alarms, &priority_failures).await else {
+        guard.defuse();
         return;
     };
     // The one warning per host when the OS refused to lower a serving
@@ -432,6 +438,7 @@ async fn run_serving_task<P>(
     let posture = shekyl_operator_alarm::tor_posture::spawn_tor_posture_translator(
         host.posture(),
         Arc::clone(&alarms),
+        cancel.clone().cancelled_owned(),
     );
 
     let bound = config.staleness_bound;
@@ -529,10 +536,12 @@ async fn run_serving_task<P>(
     // Ordered teardown: tor first, then the listener (§9.7 item 4).
     // Reached whether the post-start read finished or cancel won it.
     host.shutdown().await;
-    posture.abort();
-    // Awaited, so the translator cannot write after the rows below say the
-    // host is gone. An aborted task's `JoinError` is the expected outcome.
-    let _posture = posture.await;
+    // Awaited, not aborted. Cancel has fired, so a clean translator settles
+    // not-serving and defuses its guard. Abort would drop that guard as
+    // check-stopped and skip the reason. A panicked translator has already
+    // said check-stopped; the join error is that panic, and teardown still
+    // finishes.
+    let _translator = posture.await;
     // Drain the probes that were spawned, and the priority warning, before
     // disarming. A late measured reading must not overwrite `NotServing`
     // after the host is gone, and a warning already woken must be said
@@ -551,6 +560,7 @@ async fn run_serving_task<P>(
     // closed wallet is not a healthy serve-set, and a live pruned-bytes report
     // stays live because nothing observed it fixed.
     report_not_serving(&alarms);
+    guard.defuse();
     // The posture, by contrast, IS cleared: it is a statement about what is
     // being served, and after teardown nothing is. Leaving the last value
     // would have `staking_info` report a posture for a host that has
@@ -561,18 +571,12 @@ async fn run_serving_task<P>(
     let _sent = serving_posture.send(None);
 }
 
-/// The conditions the serving task watches itself. Its probes and its tor
-/// translator guard their own rows too.
-const SERVING_CONDITIONS: [shekyl_operator_alarm::AlarmCondition; 3] = [
-    shekyl_operator_alarm::AlarmCondition::ServeSetIntegrity,
-    shekyl_operator_alarm::AlarmCondition::ServingDiskHeadroom,
-    shekyl_operator_alarm::AlarmCondition::ServeHealth,
-];
-
 /// Every serving row reads "not serving": before the host starts, and once it
 /// is gone. Disarm rather than clear: a host that is not running is not a
 /// healthy one, and a live pruned-bytes report stays live because nothing
-/// observed it fixed.
+/// observed it fixed. The probes and the tor translator write the same
+/// reason on their own rows as they exit; this covers the serve-set row,
+/// which is this task's, and repeats theirs.
 fn report_not_serving(alarms: &OperatorAlarms) {
     report(alarms, ServeSetObservation::NotServing);
     report_disk(alarms, DiskObservation::NotServing);

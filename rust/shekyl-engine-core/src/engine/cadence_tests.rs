@@ -38,7 +38,7 @@ impl ScanSchedule for EagerSchedule {
 struct RecordingLeg {
     name: &'static str,
     log: Arc<Mutex<Vec<(&'static str, u64)>>>,
-    condition: Option<AlarmCondition>,
+    conditions: &'static [AlarmCondition],
     panic_on_fire: bool,
 }
 
@@ -50,7 +50,7 @@ impl RecordingLeg {
         Box::new(Self {
             name,
             log: Arc::clone(log),
-            condition: None,
+            conditions: &[],
             panic_on_fire: false,
         })
     }
@@ -61,8 +61,8 @@ impl CadenceLeg for RecordingLeg {
         self.name
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        self.condition
+    fn park_conditions(&self) -> &'static [AlarmCondition] {
+        self.conditions
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -91,8 +91,8 @@ impl CadenceLeg for Witness {
         self.inner.name()
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        self.inner.park_condition()
+    fn park_conditions(&self) -> &'static [AlarmCondition] {
+        self.inner.park_conditions()
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -257,7 +257,7 @@ async fn panicking_leg_parks_with_condition_and_others_keep_firing() {
     let panicker = Box::new(RecordingLeg {
         name: "panicker",
         log: Arc::clone(&log),
-        condition: Some(AlarmCondition::EpochClaim),
+        conditions: &[AlarmCondition::EpochClaim],
         panic_on_fire: true,
     });
     let alarms = Arc::new(OperatorAlarms::new());
@@ -399,8 +399,8 @@ impl CadenceLeg for TeardownProbe {
         "teardown-probe"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        None
+    fn park_conditions(&self) -> &'static [AlarmCondition] {
+        &[]
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -706,6 +706,14 @@ fn claim_fault_threshold_raises_and_complete_clears() {
         }
         other => panic!("expected EpochUnclaimed at the threshold, got {other:?}"),
     }
+    assert_eq!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ClaimForfeiture)
+            .arming(),
+        shekyl_operator_alarm::Arming::Disarmed(shekyl_operator_alarm::DisarmedReason::Unreported),
+        "a fault does not sweep the forfeit floor, so that row stays unreported"
+    );
 
     claim_complete(&state, &alarms, settled, &[], Vec::new());
     assert!(
@@ -720,6 +728,16 @@ fn claim_fault_threshold_raises_and_complete_clears() {
         state.lock().expect("state").consecutive_faults,
         0,
         "and the streak"
+    );
+    let forfeited = alarms.board().condition(AlarmCondition::ClaimForfeiture);
+    assert_eq!(
+        forfeited.arming(),
+        shekyl_operator_alarm::Arming::Armed,
+        "the completed evaluation swept the floor"
+    );
+    assert!(
+        forfeited.live().is_none(),
+        "nothing was held, so nothing was forfeited"
     );
 }
 

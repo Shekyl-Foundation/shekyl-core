@@ -57,16 +57,24 @@ use super::{AlarmCondition, DegradedCause, DisarmedReason, OperatorAlarm, Operat
 /// state, deliberately"). On the way out it disarms both conditions rather than
 /// clearing them: a supervisor that is gone is not a transport that is well.
 ///
+/// `stop` is the serving task saying the host is going away. It is preferred
+/// over the sender dropping: the rows then read not-serving, which is the
+/// host, not a transport that failed. The caller awaits this task. Aborting
+/// it would drop the guard as [`DisarmedReason::CheckStopped`] and skip the
+/// reason.
+///
 /// It holds a [`CheckGuard`](super::CheckGuard) over both conditions for its
-/// whole run, so a translator that panics or is aborted leaves them reading
-/// [`DisarmedReason::CheckStopped`] instead of armed and quiet.
+/// whole run. A panic leaves them reading [`DisarmedReason::CheckStopped`].
+/// A clean exit writes its reason and defuses the guard.
 pub fn spawn_tor_posture_translator(
     posture: watch::Receiver<TorPosture>,
     alarms: Arc<OperatorAlarms>,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let _guard = alarms.check_guard(&CONDITIONS);
-        translate(posture, &alarms).await;
+        let guard = alarms.check_guard(&CONDITIONS);
+        let stop = std::pin::pin!(stop);
+        translate(posture, &alarms, stop, guard).await;
     })
 }
 
@@ -87,18 +95,36 @@ pub fn report_not_serving(alarms: &OperatorAlarms) {
     }
 }
 
-async fn translate(mut posture: watch::Receiver<TorPosture>, alarms: &OperatorAlarms) {
+async fn translate(
+    mut posture: watch::Receiver<TorPosture>,
+    alarms: &OperatorAlarms,
+    mut stop: std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
+    guard: super::CheckGuard,
+) {
     loop {
         // Scoped so the watch borrow is released before the await below.
         let current = posture.borrow_and_update().clone();
         apply(alarms, &current);
-        if posture.changed().await.is_err() {
-            break;
+        tokio::select! {
+            biased;
+            () = &mut stop => {
+                // The host is stopping. Not-serving, not a failed transport,
+                // and not CheckStopped: this exit is the caller's.
+                report_not_serving(alarms);
+                guard.defuse();
+                return;
+            }
+            changed = posture.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
         }
     }
     for condition in CONDITIONS {
         alarms.disarm(condition, DisarmedReason::TransportStopped);
     }
+    guard.defuse();
 }
 
 /// Map one published posture onto the board.
@@ -501,7 +527,7 @@ mod tests {
         ));
         let alarms = Arc::new(OperatorAlarms::new());
         let mut board = alarms.subscribe();
-        let task = spawn_tor_posture_translator(rx, Arc::clone(&alarms));
+        let task = spawn_tor_posture_translator(rx, Arc::clone(&alarms), std::future::pending());
 
         // The supervisor shuts down cleanly: §3c's sender-drop signal.
         drop(tx);

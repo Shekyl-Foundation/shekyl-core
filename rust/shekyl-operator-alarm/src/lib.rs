@@ -42,13 +42,13 @@
 //!
 //! # A check that stops must say so, even when it cannot
 //!
-//! A producer that stops cleanly disarms its rows on the way out. One that
-//! panics or is aborted cannot, and its rows would stay armed and quiet, which
-//! reads as healthy for as long as the board lives. A [`CheckGuard`] closes
-//! that: the producer holds one for its lifetime, and when it drops, every row
-//! it watches that is still armed is disarmed as
-//! [`DisarmedReason::CheckStopped`]. A clean exit has already disarmed its rows
-//! with the real reason, so the guard leaves those alone.
+//! A producer that stops cleanly says why, then [`CheckGuard::defuse`]s its
+//! guard (or [`CheckGuard::settle`]s it, which writes the reason and defuses).
+//! One that panics or is aborted cannot, and its rows would stay armed and
+//! quiet, which reads as healthy for as long as the board lives. The guard
+//! closes that: when it drops still armed, every row it watches that is still
+//! armed is disarmed as [`DisarmedReason::CheckStopped`]. One guard owns a
+//! row. A second guard on the same row would speak over the first.
 //!
 //! # Latching is what makes a *coalescing* channel safe
 //!
@@ -101,7 +101,6 @@ pub mod serve_health;
 pub mod serve_set;
 pub mod tor_posture;
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -228,6 +227,19 @@ impl AlarmCondition {
         Self::ClaimForfeiture,
         Self::PendingFundsIntegrity,
     ];
+
+    /// How many conditions there are: the length of [`Self::ALL`], and the
+    /// length of the board's row array.
+    pub const COUNT: usize = Self::ALL.len();
+
+    /// This condition's row index: its discriminant, which is its place in
+    /// [`Self::ALL`]. Declaration order is the board's order.
+    /// `every_condition_is_listed_once` pins the two together, and its match
+    /// does not compile until a new variant is given that place.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// Whether a condition's tripwire can currently fire.
@@ -813,7 +825,10 @@ impl ConditionState {
 /// queue to be acknowledged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlarmBoard {
-    conditions: BTreeMap<AlarmCondition, ConditionState>,
+    /// One slot per [`AlarmCondition`], in [`AlarmCondition::ALL`]'s order.
+    /// The length is the condition count, so a row cannot be absent and a
+    /// reader cannot be handed a stand-in for one.
+    rows: [ConditionState; AlarmCondition::COUNT],
     unacknowledged: Vec<RaisedAlarm>,
 }
 
@@ -826,24 +841,18 @@ const NOT_REPORTED: ConditionState = ConditionState {
 impl Default for AlarmBoard {
     fn default() -> Self {
         Self {
-            conditions: AlarmCondition::ALL
-                .into_iter()
-                .map(|condition| (condition, NOT_REPORTED))
-                .collect(),
+            rows: [NOT_REPORTED; AlarmCondition::COUNT],
             unacknowledged: Vec::new(),
         }
     }
 }
 
 impl AlarmBoard {
-    /// One condition's row. Always a row: one no producer has reported on
-    /// reads [`DisarmedReason::Unreported`].
+    /// One condition's row. Every condition has one from construction,
+    /// disarmed as [`DisarmedReason::Unreported`] until its producer reports.
     #[must_use]
     pub fn condition(&self, condition: AlarmCondition) -> ConditionState {
-        self.conditions
-            .get(&condition)
-            .copied()
-            .unwrap_or(NOT_REPORTED)
+        self.rows[condition.index()]
     }
 
     /// Every condition's row, in [`AlarmCondition::ALL`]'s order.
@@ -855,9 +864,8 @@ impl AlarmBoard {
 
     /// Every currently-live alarm, in a stable order.
     pub fn live(&self) -> impl Iterator<Item = (AlarmCondition, RaisedAlarm)> + '_ {
-        self.conditions
-            .iter()
-            .filter_map(|(c, s)| s.live.map(|r| (*c, r)))
+        self.conditions()
+            .filter_map(|(condition, state)| state.live.map(|raised| (condition, raised)))
     }
 
     /// Faults whose condition has cleared but which have not been acknowledged.
@@ -875,12 +883,12 @@ impl AlarmBoard {
     /// disarmed row is quiet too — see the type docs.
     #[must_use]
     pub fn is_quiet(&self) -> bool {
-        self.unacknowledged.is_empty() && self.conditions.values().all(|s| s.live.is_none())
+        self.unacknowledged.is_empty() && self.rows.iter().all(|row| row.live.is_none())
     }
 
     /// This condition's row, for writing.
     fn entry(&mut self, condition: AlarmCondition) -> &mut ConditionState {
-        self.conditions.entry(condition).or_insert(NOT_REPORTED)
+        &mut self.rows[condition.index()]
     }
 }
 
@@ -984,6 +992,7 @@ impl OperatorAlarms {
         CheckGuard {
             alarms: Arc::clone(self),
             conditions,
+            settled: false,
         }
     }
 
@@ -1072,9 +1081,7 @@ impl OperatorAlarms {
     /// report would be safe.
     pub(crate) fn clear(&self, condition: AlarmCondition) {
         self.board.send_if_modified(|board| {
-            let Some(state) = board.conditions.get_mut(&condition) else {
-                return false;
-            };
+            let state = board.entry(condition);
             let Some(live) = state.live.take() else {
                 return false;
             };
@@ -1105,22 +1112,54 @@ impl OperatorAlarms {
 /// Disarms the conditions one check watches when that check ends without
 /// saying so — see the module docs, "A check that stops must say so".
 ///
-/// Made by [`OperatorAlarms::check_guard`]. Leaves a disarmed row alone, so a
-/// check that stopped cleanly keeps the reason it gave; and leaves a live
-/// alarm in place, because a check that stopped observed nothing being fixed.
-#[must_use = "the guard disarms its conditions when it drops, so dropping it at once disarms them at once"]
+/// Made by [`OperatorAlarms::check_guard`]. One guard owns its rows: the task
+/// that reports them holds it, and no other guard lists them.
+///
+/// A clean exit calls [`Self::defuse`] after it has written the real reason,
+/// or [`Self::settle`] when the reason is "still armed means this". A row
+/// already disarmed keeps its reason, and a live alarm stays, because a check
+/// that stopped observed nothing being fixed. Dropping a guard that was
+/// neither settled nor defused writes [`DisarmedReason::CheckStopped`] on
+/// every row of its that is still armed — the panic and abort path.
+#[must_use = "defuse or settle a clean exit; dropping the guard writes CheckStopped"]
 #[derive(Debug)]
 pub struct CheckGuard {
     alarms: Arc<OperatorAlarms>,
     conditions: &'static [AlarmCondition],
+    /// Set by [`Self::defuse`] and [`Self::settle`]. Drop then leaves the
+    /// rows alone.
+    settled: bool,
+}
+
+impl CheckGuard {
+    /// The check ended cleanly. Each row still armed takes `reason`; a row
+    /// already disarmed keeps the reason it was given. Drop then writes
+    /// nothing.
+    pub(crate) fn settle(mut self, reason: DisarmedReason) {
+        self.disarm_armed(reason);
+        self.settled = true;
+    }
+
+    /// The check ended cleanly and the rows already say why. Drop then
+    /// writes nothing, so a reason written by the producer is not replaced
+    /// with [`DisarmedReason::CheckStopped`].
+    pub fn defuse(mut self) {
+        self.settled = true;
+    }
+
+    fn disarm_armed(&self, reason: DisarmedReason) {
+        for condition in self.conditions {
+            self.alarms.disarm_if_armed(*condition, reason);
+        }
+    }
 }
 
 impl Drop for CheckGuard {
     fn drop(&mut self) {
-        for condition in self.conditions {
-            self.alarms
-                .disarm_if_armed(*condition, DisarmedReason::CheckStopped);
+        if self.settled {
+            return;
         }
+        self.disarm_armed(DisarmedReason::CheckStopped);
     }
 }
 

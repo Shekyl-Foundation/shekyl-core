@@ -96,15 +96,15 @@ impl TickWindow {
     }
 }
 
+/// The condition this producer watches, for its [`CheckGuard`](crate::CheckGuard).
+/// The serving task's health probe holds that guard; nothing else does.
+pub const CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::ServeHealth];
+
 /// Map one serve-health observation onto the board.
 ///
 /// Total and side-effect-free apart from the board writes — the contract
 /// every producer in this crate keeps, so the state machine is testable by
 /// calling it.
-/// The conditions this producer watches, for its
-/// [`CheckGuard`](crate::CheckGuard).
-pub const CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::ServeHealth];
-
 pub fn apply(alarms: &OperatorAlarms, observation: ServeHealthObservation) {
     match observation {
         ServeHealthObservation::NotServing => {
