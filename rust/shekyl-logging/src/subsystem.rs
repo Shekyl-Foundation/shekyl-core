@@ -17,7 +17,10 @@
 //! subsystem ([`Subsystem::of_target`]); the audit of the workspace's source
 //! holds the map to the code. Each binary's `log-category` row names its own
 //! list of subsystems, the ones its code and its dependencies log under, and
-//! the same audit holds each list to what that binary logs.
+//! the same audit holds each list to what that binary logs. Every subsystem
+//! has at least one workspace crate logging under it: a part of a binary
+//! that writes no line has no key, and gets one when its crates start
+//! logging, because their targets then belong to no subsystem.
 
 use std::io::Write;
 
@@ -36,8 +39,6 @@ pub enum Subsystem {
     Sync,
     /// Block and transaction validation.
     Chain,
-    /// The chain store.
-    Store,
     /// The transaction pool.
     Txpool,
     /// Transaction relay and its privacy mechanisms.
@@ -50,27 +51,23 @@ pub enum Subsystem {
     Miner,
     /// The notify runner.
     Notify,
-    /// Archival serving and fetching.
-    Archival,
     /// The wallet: its engine, files, scanner, transaction building and RPC.
     Wallet,
 }
 
 impl Subsystem {
     /// Every subsystem, in the order `log-category` lists them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 11] = [
         Self::Daemon,
         Self::P2p,
         Self::Sync,
         Self::Chain,
-        Self::Store,
         Self::Txpool,
         Self::Relay,
         Self::Rpc,
         Self::Tor,
         Self::Miner,
         Self::Notify,
-        Self::Archival,
         Self::Wallet,
     ];
 
@@ -82,14 +79,12 @@ impl Subsystem {
             Self::P2p => "p2p",
             Self::Sync => "sync",
             Self::Chain => "chain",
-            Self::Store => "store",
             Self::Txpool => "txpool",
             Self::Relay => "relay",
             Self::Rpc => "rpc",
             Self::Tor => "tor",
             Self::Miner => "miner",
             Self::Notify => "notify",
-            Self::Archival => "archival",
             Self::Wallet => "wallet",
         }
     }
@@ -140,7 +135,6 @@ impl Subsystem {
                 "shekyl_difficulty",
                 "shekyl_fcmp",
             ],
-            Self::Store => &["shekyl_chain_store"],
             // The node's pool lines (`shekyl-node`'s pool door and the pool
             // file's opening) name this target.
             Self::Txpool => &["txpool"],
@@ -166,15 +160,6 @@ impl Subsystem {
                 "shekyl_pow_randomx",
             ],
             Self::Notify => &["notify"],
-            Self::Archival => &[
-                "shekyl_p_serve",
-                "shekyl_p_fetch",
-                "shekyl_p_store",
-                "shekyl_p_host",
-                "shekyl_archival_fetch_sched",
-                "shekyl_archival_retention",
-                "shekyl_archival_bond_builder",
-            ],
             Self::Wallet => &[
                 "shekyl_engine_core",
                 "shekyl_engine_file",
@@ -432,6 +417,28 @@ mod tests {
             "targets no subsystem covers: {unmapped:?}"
         );
         assert!(logging.contains_key("shekyl-node"), "{:?}", logging.keys());
+    }
+
+    /// The reverse: every subsystem has at least one workspace crate that
+    /// logs under it. A key whose crates write no line fails here; when
+    /// they start logging, the converse above asks for it back.
+    #[test]
+    fn every_subsystem_has_a_crate_that_logs_under_it() {
+        let logging = crate::audit::workspace_logging().expect("the audit reads the workspace");
+        let logged: std::collections::BTreeSet<Subsystem> = logging
+            .values()
+            .flat_map(|l| l.targets.iter())
+            .filter_map(|t| Subsystem::of_target(t))
+            .collect();
+        let silent: Vec<&str> = Subsystem::ALL
+            .into_iter()
+            .filter(|s| !logged.contains(s))
+            .map(Subsystem::name)
+            .collect();
+        assert!(
+            silent.is_empty(),
+            "subsystems no workspace crate logs under: {silent:?}"
+        );
     }
 
     /// Every Rust target names a crate of this workspace: a renamed or

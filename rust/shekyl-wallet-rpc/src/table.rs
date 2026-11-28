@@ -135,7 +135,7 @@ mod tests {
         }
         let refusal = row
             .kind
-            .parse_cli(&["store=debug".into()])
+            .parse_cli(&["p2p=debug".into()])
             .unwrap_err()
             .at("log-category", shekyl_options::Source::Cli);
         assert_eq!(refusal.code, shekyl_options::Code::ValueKeyNotTaken);

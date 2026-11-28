@@ -568,7 +568,7 @@ mod tests {
             .join(", ");
         for (key, code) in [
             ("wallet", shekyl_options::Code::ValueKeyNotTaken),
-            ("store", shekyl_options::Code::ValueKeyNotTaken),
+            ("store", shekyl_options::Code::ValueWord),
             ("net", shekyl_options::Code::ValueWord),
         ] {
             let refusal = row
