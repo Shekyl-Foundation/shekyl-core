@@ -6886,6 +6886,27 @@ async fn e2e_release_accepted_and_connected() {
         receipt.release.funding_gindexes.len(),
         receipt.submit,
     );
+    // The exit paid the economy rate on its own weight (the P-lane fee
+    // ruling, 2026-11-23). Nothing has been mined since it was priced.
+    {
+        use super::traits::DaemonEngine;
+        let mut cursor: &[u8] = receipt.release.bound_tx.bytes();
+        let exit_tx = shekyl_wire::Transaction::read(&mut cursor).expect("the exit parses");
+        let shekyl_wire::Ct::Fcmp { fee: exit_fee, .. } = exit_tx.ct else {
+            panic!("the exit is an FCMP++ spend")
+        };
+        let economy = { fixture.arc.read().await.daemon().clone() }
+            .get_fee_estimates()
+            .await
+            .expect("daemon fee estimates")
+            .economy;
+        assert_eq!(
+            exit_fee,
+            shekyl_economics::quantized_fee(exit_tx.weight() as u64, economy.per_weight())
+                .expect("the exit's fee fits"),
+            "the exit pays the economy rate on its own weight"
+        );
+    }
 
     // Block-connect: mine the accepted exit out of the pool, then read the
     // terminal fact back from the daemon. Pool-drain alone proves only that
