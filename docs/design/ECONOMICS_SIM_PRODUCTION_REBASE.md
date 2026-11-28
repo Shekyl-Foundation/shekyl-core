@@ -5824,6 +5824,51 @@ So the fees sit at the floor's integer grain, not where `C` puts them. In the ta
 
 **What this does not measure** (brief §5): a share that rises over time (production code, Rick first), a falling or redirected burn (EUP-4 arms if this supports them), and any other zone, `w_ref`, scenario or seed.
 
+### 5.39 The derived input cap and S = 2: what they move in the sim, predicted before the regeneration (2026-11-28)
+
+**The two changes, which land together in #1543.**
+- **S = 2.** Rick ruled on 2026-11-28 that `block_weight_short_term_surge_factor` goes from 3 to 2 (C2-R2 Q3, re-signed). It is an Assumption: the integer below the conservative `surge_max` at the deepest legal tree, 2.02 at depth 14, from the floor sweep of CEN-I4's shapes ([`CEN_I4_INPUT_CAP_DERIVATION.md`](CEN_I4_INPUT_CAP_DERIVATION.md)).
+- **The derived input cap.** A spend's inputs are capped at the legal maximum for its tree depth. The sim prices the stuffer's shapes through `all_shapes(spend_layers(depth))`, so they are now limited to that maximum at each depth, and the stuffer-shape tripwire expects it.
+
+One regeneration carries both, so the attribution below separates them.
+
+**The mechanism.**
+- **S.** The effective median is the short-term median clamped between the long-term median (LTEM) and S times it (CEN-G6b), and the block limit is twice the effective median. S caps how far a burst can lift the room above the LTEM.
+  - §5.31 recorded the last move, from 4 to 3. Where demand never pressed past S·LTEM, nothing moved. A6's figures scaled by S exactly: each was ×0.750.
+  - At S = 2 the ceiling is two times the LTEM, so a smaller burst reaches it than at three.
+- **The cap.** It reaches only the shapes the sim prices at a given depth. Honest bodies are far below it, so in the sim it acts on the stuffer.
+
+**Predictions** (the sim agent's, registered before the regeneration). Figures are from the committed fixtures at `dev`.
+
+| # | Measure | At S = 3 and the old shapes | Predicted |
+| --- | --- | --- | --- |
+| S39-1 | A6's ceiling line, on `--stage2` production and the flat control | "300000 B/block floor x3 surge = 900000 B, reached after ~102 blocks" | "x2 surge = 600000 B", reached in about 51 blocks (#1543 reads saturation at S = 2 as one 51-block crossing). The verdict line reads "at S = 2". This is the subject assertion: S = 2 reached the fold. |
+| S39-2 | A6's slew, both arms | worst penalty-free 0.7326 points an epoch; 1.4705 at the legal 2× limit; reorg down-swing 0.0525; Δn 2,818 an epoch | ×2/3 within 1 %: 0.488 to 0.492; 0.980 to 0.987; 0.0350; about 1,880. The verdict stays under the 1.0 gate. The ramp is half as long, so each figure sits a few tenths of a percent above 2/3. |
+| S39-3 | Cells where demand never presses past 2·LTEM | | Unmoved: honest traffic at N = 90, and the inherited-zone baseline up to its first burst. ESR-10's re-derived arm did not move at 4 → 3, and I predict it does not move now. Low confidence: 2·LTEM is a lower bar than 3·LTEM. |
+| S39-4 | Cells where a burst presses past it (`--stage2` sustained growth, boom-bust, chain bootstrap, high history; `--esr10` inherited arm) | §5.31's figures, moved again since | §5.31's direction again: the burst year carries less, more is dropped (expired and refused), fewer fees are burned, fewer shards close, and the stuffer's ROI (OQ-4) and `Δpool` fall. More lines move than §5.31's 54 on `--stage2`'s production arm, because smaller bursts reach the ceiling. |
+| S39-5 | `--economies`, inherited zone: A-honest gross's transition (y19) and B's (y11). Over each, the LTEM climbs from 324 KB to 953 KB and carried bodies go from 22 to 50. | the slice's transition years; archive at y135 20,592 GB (A-honest gross) | At S = 2 the effective median can lead the LTEM by at most two times instead of three. Where the transition's demand presses past 2·LTEM, the climb is slower: the transition takes longer, and the archive at y135 is equal or lower. Low confidence on the size, and on whether the demand presses past 2·LTEM at all. |
+| S39-6 | A-stuffed (it fills to the clamp) | the slice's archive and GB a day | Lower. While it is at the ceiling its blocks are 2/3 of the S = 3 size, so the archive at y135 falls, but by less than a third, because not every block is at the ceiling. |
+| S39-7 | The cap alone | | Moves only rows the stuffer prices, at depths where its cheapest shape was above the legal maximum. Honest-only cells do not move from the cap. Low confidence on which depths. |
+| S39-8 | `--growth-trace`: the share of blocks judged at the surge ceiling | the committed trace | Higher in every period where the effective median is above the LTEM. |
+
+**A6's band member is not decided here.** Rick ruled on 2026-11-13 that the GF-7 band's steepest member stays excluded until BA-T10 sets S. #1543's floor sweep closes BA-T10's surge cell, while its AES and zone rows are still owed. The line states the slew at S = 2 and the gate's result; band membership is a ruling and is not printed.
+
+**Attribution.** The three PR-tier narration pins are run at `bf1d0bfdea`'s parent (the cap at S = 3) and at `bf1d0bfdea` (the cap at S = 2). A pin that fails at the parent moved from the cap; a line that moves only between the two moved from S. The full `--economies` table is folded once, at the head, so its moves are attributed through the slice's lines.
+
+**Regenerated** under `SHEKYL_PINNED_REGEN_DECISION="2026-11-28 §5.39: S = 2 and the derived input cap (#1543)"`, through:
+- `record::tests::regen_baseline_fixture`;
+- `stage2::tests::regen_stage2_narration_fixtures`;
+- `esr10::tests::regen_esr10_narration_fixtures`;
+- `eup4::tests::regen_eup4_narration_fixtures`;
+- `jg_grid::tests::regen_jg_grid_narration_fixtures`;
+- `growth_trace::tests::regen_growth_trace_narration_fixture`;
+- `whole_economy::tests::regen_economies_nightly_fixtures`;
+- `whole_economy::tests::regen_economies_full_fixtures`. The full table's narration and JSON summary are not committed and not hosted. Their SHA-256s are in `economies_full_digests.txt`.
+
+#### 5.39.1 What moved
+
+Written from the regenerated fixtures' diffs, with the regeneration commit.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
