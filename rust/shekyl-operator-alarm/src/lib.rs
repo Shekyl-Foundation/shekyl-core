@@ -886,7 +886,7 @@ impl AlarmBoard {
 
 /// The alarm channel: producers write, the embedder subscribes.
 ///
-/// Held behind an [`Arc`](std::sync::Arc) by whoever spawns producers. Writes
+/// Held behind an [`Arc`] by whoever spawns producers. Writes
 /// are `pub(crate)` — the vocabulary is public so an embedder can render and
 /// match on it, but raising an alarm is a statement about a condition the
 /// wallet observed, and the observation sites are in this crate.
@@ -906,7 +906,7 @@ impl Default for OperatorAlarms {
 }
 
 impl OperatorAlarms {
-    /// A channel with an empty board.
+    /// A channel whose board has every condition unreported.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

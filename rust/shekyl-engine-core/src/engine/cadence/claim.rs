@@ -141,7 +141,8 @@ where
     /// computer, or a loopback address) — the same embedder-supplied target
     /// leg 2 serves over.
     pub(crate) daemon: shekyl_rpc_transport::DaemonTarget,
-    /// The driver's shared board ([`super::CadenceHandle::alarms`]).
+    /// The wallet's board ([`Engine::operator_alarms`](crate::engine::Engine::operator_alarms)),
+    /// which the driver and every serving start share.
     pub(crate) alarms: Arc<OperatorAlarms>,
     pub(crate) state: Arc<std::sync::Mutex<ClaimLegState>>,
 }

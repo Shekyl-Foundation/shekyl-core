@@ -76,8 +76,9 @@ where
     }
 
     fn park_condition(&self) -> Option<AlarmCondition> {
-        // Each serving lifecycle carries its own alarm board on its handle
-        // (`ServingHandle::alarms`); the driver has no condition to park.
+        // The serving rows are the serving task's to report, on the
+        // engine's board, under the task's own guard; this leg only restarts
+        // the task, so it watches no condition to park.
         None
     }
 
@@ -118,9 +119,10 @@ where
                 Ok(None) | Err(ServingStartError::AlreadyRunning) => {}
                 Err(e) => {
                     // Named rather than silent (rule 82); the leg retries on
-                    // the next chain advance, and repeated failure alarms
-                    // through the serving lifecycle's own board once a task
-                    // does start and then faults.
+                    // the next chain advance. Until a task starts, the
+                    // serving rows on the engine's board stay as they were
+                    // last reported, never armed: a task that never started
+                    // never armed them.
                     tracing::warn!(
                         error = %e,
                         "serving-liveness leg: start attempt failed; \
