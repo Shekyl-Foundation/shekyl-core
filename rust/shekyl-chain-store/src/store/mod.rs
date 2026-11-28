@@ -15,8 +15,7 @@
 //!
 //! # The write handle is a possession type, and that is the point
 //!
-//! `BlockchainLMDB` keeps its write transaction in a raw member pointer
-//! and dereferences `*m_write_txn` at **129** sites with no guard at the
+//! A write transaction held as a raw pointer must be checked at every
 //! dereference (DRS-W3). [`WriteBatch`] makes the precondition
 //! unrepresentable: it cannot be null, table access goes through it (never
 //! a raw `WriteTransaction`), and it exists only inside a
@@ -39,12 +38,8 @@
 //!
 //! A second live batch is a typed [`StoreCannot::WriteInProgress`], not
 //! redb's blocking `begin_write`. Same-thread re-entry would otherwise
-//! deadlock. The C++ is **not** the same shape, and saying so precisely is
-//! the point: `BlockchainLMDB::batch_start` **returns `false`** for a
-//! second batch (`m_batch_active` or `m_write_batch_txn` set,
-//! `db_lmdb.cpp:4103`/`:4105`) and two core callers *spin* on that; it
-//! **throws** only when a non-batch `m_write_txn` is live (`:4108`). This
-//! store refuses with a typed error and never spins — DRS-W17.
+//! deadlock. This store refuses with a typed error and never spins —
+//! DRS-W17.
 //!
 //! # Four verbs, and a violation poisons the batch (C2-R8 §7.3, Q2)
 //!
@@ -156,7 +151,7 @@ pub use undo::{RawRows, Restorable};
 pub use view::BatchView;
 pub use write::{invariant_of, WriteBatch};
 
-pub use crate::creation::CutShort;
+pub use crate::creation::{CutShort, StoreCheck};
 
 use std::path::Path;
 
@@ -434,7 +429,7 @@ impl ChainStore {
     /// chains with synthetic block ids open there. A node passes its
     /// network's pin ([`GenesisPin::for_network`], regtest included). The
     /// store does not know which networks exist: the pin is the data, and
-    /// nettype does not select a branch here (rule 71).
+    /// nettype does not select a branch here (rule 171).
     ///
     /// An existing file is admitted on a read-only open, before any
     /// writable one, so another network's store is refused with nothing
@@ -474,6 +469,30 @@ impl ChainStore {
         )?;
         store.admit(genesis)?;
         Ok((store, cut))
+    }
+
+    /// The read-only check of the store at `path` under `genesis`: what
+    /// [`with_genesis`](Self::with_genesis) would decide on the file's
+    /// header, and whether it could claim the file, with nothing written
+    /// and no lock held past the return.
+    ///
+    /// A daemon checks every store this way before it opens any of them
+    /// writable, so a start one store refuses leaves the others as it found
+    /// them (a writable open rewrites redb's header even when it changes
+    /// nothing else). The open looks again under its lock: the file can
+    /// change between the check and the open.
+    ///
+    /// # Errors
+    ///
+    /// The refusals [`with_genesis`](Self::with_genesis) makes on the file's
+    /// header: the engine's, a foreign file, another layout or schedule, and
+    /// [`StoreCannot::ForeignGenesis`].
+    pub fn check_with_genesis(
+        path: impl AsRef<Path>,
+        horizons: Horizons,
+        genesis: &GenesisPin,
+    ) -> Result<StoreCheck, StoreError> {
+        open::check_at(path.as_ref(), horizons, GenesisAdmission::Pinned(genesis))
     }
 
     /// Open an existing store read-only and admit `genesis`.
@@ -776,6 +795,10 @@ mod archival_write_tests;
 #[cfg(test)]
 #[path = "slash_scan_bench_tests.rs"]
 mod slash_scan_bench_tests;
+
+/// The stores' read-only checks: nothing written, the open's refusals.
+#[cfg(test)]
+mod check_tests;
 
 #[cfg(test)]
 #[path = "alt_tests.rs"]

@@ -36,8 +36,7 @@ const CHILD_DIR: &str = "SHEKYL_TEST_INTERRUPT_CHILD_DIR";
 const CHILD_PORT: &str = "SHEKYL_TEST_INTERRUPT_CHILD_PORT";
 
 /// The line the start announces when `SIGINT` was `SIG_IGN`.
-const IGNORED_LINE: &str =
-    "Ctrl-C is off because the program that started this node asked for it. \
+const IGNORED_LINE: &str = "Ctrl-C is off because the program that started shekyld asked for it. \
      Stop it with SIGTERM or the service stop.";
 
 /// How long the RPC may take to listen.
@@ -112,7 +111,7 @@ fn run_child_if_requested() {
 /// A daemon child, its directory and its port.
 struct Node {
     child: Child,
-    dir: tempfile::TempDir,
+    dir: shekyl_os_account::test_fixture::FixtureDir,
     port: u16,
 }
 
@@ -121,7 +120,7 @@ impl Node {
     /// `SIG_IGN` when `ignored` and to `SIG_DFL` otherwise. Returns once
     /// the RPC accepts a connection.
     fn start(test_name: &str, ignored: bool) -> Self {
-        let dir = tempfile::tempdir().expect("a directory");
+        let dir = shekyl_os_account::test_fixture::tempdir().expect("a directory");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

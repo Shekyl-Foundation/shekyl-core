@@ -5,7 +5,13 @@ birth in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2). `CA-1` is
 ignored in `cargo audit` by ruling (Rick, 2026-10-24); its long-term fix is
 not yet designed. `CA-2` opened 2026-10-24 from CA-1's dynamic measurement:
 operand-dependent timing in the vendored `HelioseleneField` on x86_64,
-mechanism open (§2).
+mechanism open (§2). `CA-3` opened 2026-11-21 by Rick's ruling: no
+registered timing evidence then covered any of Shekyl's post-quantum signers (§3).
+All three signers have since passed their registered runs. CA-3 closed on
+2026-11-25 (§3.1–§3.3). `CA-4` was split from CA-2 by Rick's ruling of
+2026-11-22: ML-KEM-768 decapsulates invalid ciphertexts slower than valid
+ones on one Tiger Lake laptop, accepted under `RPC_CHANNEL.md` §4.3's
+bounds (§4).
 
 One row per advisory or audit finding that touches a cryptographic
 dependency or primitive and cannot be closed by a routine lockfile bump. A
@@ -19,6 +25,8 @@ bump's commit is its record.
 | --- | --- | --- |
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
 | `CA-2` | Operand-dependent timing in the vendored `HelioseleneField` on x86_64, outside BINSEC's model | **OPEN 2026-10-24** — mechanism open (§2) |
+| `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
+| `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
 ## 1. `CA-1` — crypto-bigint 0.5.5, RUSTSEC-2026-0387
 
@@ -394,3 +402,541 @@ blinded operands, as `Field25519`'s flat rows suggest) fixed in the
 vendored crate or upstream and re-measured flat with this harness on the
 direct path on both x86_64 hosts, with a note in the wallet's threat model
 for the release that predates it.
+
+### 2.1 Localisation (registered 2026-11-21)
+
+The [original registration](../formal/checkct/results/2026-11-21/ca2-localisation-registration.md)
+tests the inlined halves and sparse Montgomery `Field25519` rows.
+The [desktop amendment](../formal/checkct/results/2026-11-21/ca2-desktop-amendment.md)
+records the changed host and omits the suspect workstation's CPU-control
+follow-up from this PR. The [desktop results](../formal/checkct/results/2026-11-25/ca2-desktop-localisation.md)
+are flat: ordinary-release halves ≤2.50, fat-LTO halves ≤1.95,
+Montgomery-sparse square 3.16 and mul 1.18. The nulls and positive
+controls met their lines. These results do not localise the previously
+observed field timing effect, and CA-2 remains open.
+
+The ML-KEM-768 validity gap this registration also covered is its own row
+since 2026-11-22: `CA-4` (§4).
+
+## 3. `CA-3` — no constant-time evidence for post-quantum signing
+
+**Opened 2026-11-21 by Rick's ruling**, from shekyl-core #1494's review of
+fips203/204/205 0.5.0. Owner: the crypto-audit lane. It is not part of
+#1494: that pull request did not create the gap, and the 0.4 crates had it.
+
+**The question.** Is each post-quantum signer's signing constant-time with
+respect to its secret key, on the floor device (Raspberry Pi 4, rule 176)
+and on x86?
+
+**Coverage when CA-3 opened.** checkct's drivers and its dynamic
+harness (`docs/formal/checkct/`) cover crypto-bigint 0.5.5,
+`dalek_ff_group::FieldElement` and `HelioseleneField`, and nothing in
+fips203, fips204, fips205 or fn-dsa. RT-P4
+([`RPC_CHANNEL.md`](RPC_CHANNEL.md) §9) times ML-KEM-768 decapsulation
+only. At opening, no registered run covered signing.
+
+**The signers, by exposure.**
+
+| Signing | Code path | Who can trigger it | Exposure |
+| --- | --- | --- | --- |
+| FN-DSA hybrid receipt countersignature (`fn-dsa` 0.4.0) | The host's `PassKey::sign_pass` (`shekyl-p-host/src/signer.rs:155`, `HostSigner`) → the persona's `ResidentReceiptKey::sign_pass` (`shekyl-engine-core/src/engine/stake_engine/serving/receipt_key.rs:152`) → `persona.rs:229` → `types.rs:166` → `sign_receipt_transcript` (`shekyl-p-serve/src/countersign.rs:184`); signing in `shekyl-crypto-pq/src/fn_dsa_hybrid.rs:416` (`sign`), `:382` (`sign_with_rng`) and `:513` (`sign_decoded_key`) | Anyone fetching a shard from a persona's public onion: each served pass is signed with the persona's long-lived receipt key | Remote and repeatable, rate-limited only by the onion's proof-of-work. FN-DSA is also the scheme whose timing is hardest to get right, because of its Gaussian sampling |
+| ML-DSA-65, transaction signing (`fips204` 0.5.0) | `shekyl-tx-builder/src/sign.rs:418` (`sign_pqc_auths`) → `shekyl-crypto-pq/src/output.rs:1182` (`sign_pqc_auth_for_output`) → `shekyl-crypto-pq/src/signature.rs:450` (`HybridEd25519MlDsa::sign`, `try_sign` at `:458`) | The wallet's own user, or an enrolled wallet-RPC client | Local or already-authorised callers |
+| SLH-DSA-SHA2-192s, message signing (`fips205` 0.5.0) | `shekyl-crypto-pq/src/message_signing.rs:385` (`sign_message_pq_half`, `try_sign` at `:399`), reached from `sign_message` (`:436`) | The same | Local or already-authorised callers |
+
+**Method.** Per signer, one or both of: classes in the checkct dynamic
+harness, or an RT-P4-style timing run (dudect's method, a planted control,
+null comparisons), each registered before any run with its classes, lines
+and devices; and a source read of each signing path for branches, memory
+accesses or divisions that depend on the secret key. The registered runs
+share the floor device's quiet-claim schedule with RT-P4.
+
+**Reopen / close.** Open while any of the three signers has no passing
+registered run. Each signer's row closes on its own passing run on both
+devices, with its source read recorded here.
+
+
+### 3.1 FN-DSA, the receipt countersignature
+
+**Status: CLOSED 2026-11-22: all three registered runs PASS.** The
+registration and its results are in
+[`ca3_fn_dsa_receipt_sign_timing_20261121.md`](../benchmarks/ca3_fn_dsa_receipt_sign_timing_20261121.md).
+| Run | Fixed pair | Nulls | Control |
+| --- | --- | --- | --- |
+| 4 GB Pi 4, 500,000 samples | 2.90 | 2.77, 1.77 | 200.07 |
+| Laptop, AVX2 path | 1.71 | 2.28, 2.49 | 159.34 |
+| Laptop, SSE2 path | 1.85 | 2.25, 1.99 | 162.04 |
+
+Each pass excludes a key-value dependence of 0.5 % of a signature or more on
+its path: 10.19 µs on the floor device, about 2 µs on x86. The record
+discloses one coverage difference. On the SSE2 path, which runs only on x86
+without AVX2, the wallet inlines `sign_inner` where the harness does not.
+The sampler and the LDL decomposition it calls are instruction-identical.
+
+`sign_inner` (`fn-dsa-sign` 0.4.0, `lib.rs:482`) does key-derived
+floating-point work of its own:
+- the Gram matrix from the basis (`poly_mulownadj_fft`, `poly_muladj_fft`,
+  `lib.rs:590-604`);
+- the target and lattice-point products (`poly_mul_fft`, `lib.rs:632-635`
+  and `:680-686`);
+- the inverse FFT (`lib.rs:688-689`);
+- `rint` (`lib.rs:700`, `:715`), which on x86_64 is `cvtsd2si`
+  (`_mm_cvtsd_si64`, `flr_native.rs:373-384`).
+
+All of it is multiplies, adds, subtractions and conversions, whose latency
+on x86_64 does not depend on operand values for normal inputs. Every
+division and square root on key-derived values in signing is in the two
+functions the comparison found identical between the harness and the
+wallet:
+- `poly_LDL_fft`, whose divisions on x86_64 are `_mm_div_pd` and
+  `_mm_div_sd` (`poly.rs:1130`, `:1148`; the AVX2 path's `_mm256_div_pd`
+  at `poly_avx2.rs:393`; `poly.rs:1215` is the same division on targets
+  without SIMD);
+- `ffsamp_fft_inner`, whose leaf divides once (`sampler.rs:512`) and takes
+  two square roots (`:532`, `:553`); on the AVX2 path
+  `sampler_avx2.rs:280`, `:300` and `:321`.
+
+So the differently compiled `sign_inner` contains no operation whose time
+can vary with the key's values.
+It covers three runs: the laptop's AVX2 path, the laptop's baseline (SSE2)
+path, and the floor device. The row closes when all three pass.
+- **The pass line** is the fixed pair, key A against key B (the
+  maintainer's ruling, 2026-11-21).
+- **`fixed-vs-varied` is information.** It shows dependence on a key being
+  repeated, and the receipt key is repeated in production.
+- **The evidence** for FN-DSA is the timing runs and the source read below.
+  There is no static row: BINSEC cannot model the SSE2 floating-point
+  instructions the signer is built from (item 8).
+
+**Threat model.** Written before anything was measured.
+
+- **Adversary.** Anyone who can reach a persona's onion. A read and a
+  challenge are the same request, and `P` cannot tell them apart
+  (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §1, *Indistinguishability*). So `P` serves
+  every read and countersigns every pass.
+- **Capability.**
+  - The adversary triggers one countersignature per pass. Each is signed
+    with the persona's receipt key, through the held signer
+    (`shekyl-p-serve/src/countersign.rs:184`, `sign_receipt_transcript`).
+  - They observe the response's latency through Tor. Circuit jitter is
+    milliseconds and a signature is 0.46 ms on x86 (2.24 ms on the floor
+    device), so a difference of nanoseconds needs very many samples.
+  - The number of samples is bounded only by the onion's proof-of-work and
+    the serve endpoint's concurrency (`MAX_INFLIGHT` = 64,
+    `shekyl-p-serve/src/serve.rs:180`). The key does not rotate: a bond
+    record is immutable, and its receipt key with it (§17.1, `SCS-P19`). So
+    the samples accumulate over the bond's whole life.
+- **Harm, from the design.**
+  - *Forged receipts.* Someone holding the whole receipt key, both halves,
+    can sign receipts as `P`. A receipt counts only as a pass inside a
+    producer's bundle, for a draw that producer issued (§9.1, §9.2). A
+    forged pass makes `P`'s pair settle Served without serving, which pays
+    `P` from the epoch's reward. It benefits `P` alone.
+  - *What a stolen key cannot do.* It cannot cause a miss: a miss is the
+    absence of a receipt, and nobody asserts one (§1, *Derived, never
+    asserted*). So it cannot push `P` toward a slash. A forged pass also
+    gives an outsider nothing that a producer colluding with `P` could not
+    already arrange with `P`'s own key.
+  - *The FN-DSA half alone.* Recovering only the FN-DSA half forges
+    nothing, because the hybrid is nested and every signature needs the
+    Ed25519 half too. It matters only to an adversary who can also break
+    Ed25519. A receipt's value expires within an epoch (§6.3).
+  - *Other keys.* The receipt key is derived from the wallet seed under its
+    own labels and shares no seed with the identity key (§6.3). Recovering
+    it reveals neither the seed nor any other key.
+  - *Linking.* A per-key timing fingerprint links nothing the persona's
+    onion address does not already link.
+- **Severity.** Low. The worst outcome is that a recovered key lets `P` be
+  paid for passes it did not serve, which `P` and a colluding producer can
+  already arrange. The run is still owed: `CA-3`'s ruling closes the row on
+  measurement, not on this argument.
+- **The other FN-DSA signer.** The block producer's per-block witness key
+  signs one bundle with a fresh key (`shekyl-bundle-producer/src/ring.rs`),
+  and only its producer can trigger that. It gives an observer no repeated
+  samples.
+
+**Source read** (`fn-dsa-sign` 0.4.0, at source). Scope: the signing path
+from `SigningKey::sign`, and the operations on it that could make time
+depend on the key. It is not a line-by-line audit of the crate's 10,000
+lines.
+
+1. **Arithmetic.**
+   - x86_64 and aarch64 use the hardware's `f64` (`flr.rs:66-80`). Every
+     operation is strict IEEE-754 with no fused multiply-add (the comment at `flr.rs:41-63`).
+   - The crate's emulated backend (`flr_emu.rs`) is chosen by architecture
+     only. No feature selects it on x86_64 or aarch64.
+2. **Divisions and square roots: every signature, every operand derived
+   from the key alone.**
+   - The expanded key holds the secret basis in FFT form. Every signature
+     recomputes its Gram matrix (`lib.rs:575-600`) and decomposes it into
+     the LDL tree inside fast-Fourier sampling.
+   - At each node, `poly_LDL_fft` divides by the node's `g00` coefficients
+     (`sampler.rs:565`; `sampler_avx2.rs:333`). It calls the hardware
+     instructions directly:
+     - `_mm_div_pd` / `_mm_div_sd` on x86_64 SSE2 (`poly.rs:1130`, `:1148`);
+     - `_mm256_div_pd` on AVX2 (`poly_avx2.rs:393`);
+     - `vdivq_f64` / `vdiv_f64` on aarch64 (`poly.rs:1176`, `:1192`).
+   - Each leaf divides once (`FLR::ONE / g00_re`, `sampler.rs:512`;
+     `sampler_avx2.rs:280`) and takes two square roots (`.sqrt()`,
+     `sampler.rs:532`, `:553`; `sampler_avx2.rs:300`, `:321`).
+   - At n = 1024 that is about 4,600 tree divisions, 512 leaf divisions
+     and 1,024 square roots per signature.
+   - The message enters only the target vector, never these operands. So
+     an operand-dependent latency in them adds the same time to every
+     signature one key makes: a per-key constant. Averaging estimates it,
+     but it is one number per key. What it can carry about the key is
+     bounded by how finely that one number can be resolved, not by the
+     number of signatures. The registration's `fixed-a-vs-fixed-b` pass line is
+     the measurement that sees such a constant.
+   **What the devices promise about those instructions: nothing.**
+   - **Cortex-A72** (the floor device). Arm's optimisation guide (UAN 0016A)
+     gives FDIV double precision 6 to 18 cycles and FSQRT 6 to 32 (§3.10),
+     and vector FDIV F64 12 to 36 (§3.15). It calls each "performed using an
+     iterative algorithm". The guide does not say the range depends on the
+     operands, but it gives a range rather than one figure. The A72 is
+     Armv8.0 and has no `FEAT_DIT` (its ID_AA64PFR0_EL1 DIT field is
+     RES0). In Arm's A64 instruction descriptions, FDIV and FSQRT are not
+     among the instructions PSTATE.DIT affects in any case.
+   - **Tiger Lake** (the laptop). Intel's data-operand-independent-timing
+     list (document 768547) has no division or square root, integer or
+     floating point. Intel's guidance says that outside that subset "the
+     data values operated on could potentially affect the timing". The
+     published per-core latencies (uops.info, "≤ 13" cycles for DIVSD on
+     Ice Lake and Tiger Lake) are measured on fixed operands, so they say
+     nothing about operand dependence.
+   - **Falcon's own literature.** Pornin's "New Efficient, Constant-Time
+     Implementations of Falcon" (2019, §3.2) reports division and square
+     root on recent x86 as "mostly constant-time". The exceptions are a
+     divisor that is a power of two and a square-root operand that is a
+     power of four, a difference of under 10 cycles. The paper places
+     these operations in building the Falcon tree. This crate builds the
+     tree on every signature (`sampler.rs:565` inside `ffsamp_fft_inner`),
+     so for it they are on the signing path.
+   - So whether the floor device's divider shows these operands in its
+     timing is a question only the floor run answers.
+3. **`div_emu` and `sqrt_emu`.** They replace hardware division and square
+   root with integer emulation.
+   - The crate's README documents them for riscv64. In the code, neither is
+     gated by architecture (`flr_native.rs:512-525`, `:538-586`), so either
+     takes effect on x86_64 and aarch64.
+   - They reach only what goes through `FLR`: the leaf divisions (`Div`
+     calls `set_div`, `flr.rs:150-157`) and the square roots.
+   - The tree divisions in `poly_LDL_fft` call the intrinsics directly, so
+     `div_emu` does not reach them on any shipped target.
+4. **Work that depends on both the key and the message: the sampler.**
+   - The base sampler (`gaussian0`, `sampler.rs:241`) scans its whole
+     table, comparing arithmetically, with no branch on the sample.
+   - `Sampler::next` (`sampler.rs:132`) is a rejection loop with a scaled
+     Bernoulli trial (`ber_exp`, `sampler.rs:264`), so its iteration count
+     varies. The crate's argument is that the scaling decorrelates the
+     rejection rate from the centre and the deviation (the comment at
+     `sampler.rs:178-183`). The registered run tests that argument in
+     aggregate, over every coefficient of a signature.
+5. **The signing loop restarts** when a candidate is too long or does not
+   encode (`lib.rs:503`, `:729`, `:737`; up to 27 attempts). The seed it
+   uses is hedged with the hashed signing key (`lib.rs:289-296`).
+   - The crate's comment gives the failure rate as about 1 in 820 at
+     n = 1024 (`lib.rs:499`). The harness's development runs measured about
+     1 in 430: 464 restarts in 200,000 signatures.
+   - Whether the rate depends on the key is one of the registration's
+     lines.
+6. **AVX2.** It is chosen at decode, by a CPUID test at run time
+   (`lib.rs:248`; dispatch at `:209` and `:298`). It is the same algorithm on different code, so
+   both paths are registered.
+7. **Decoding.** The serve path decodes the key once, when the persona
+   first signs, and holds it (`HeldReceiptKey`,
+   `shekyl-engine-core/src/engine/stake_engine/types.rs`). Decoding is not
+   on the per-signature path. It refuses invalid keys on checks that depend
+   on the secret (`decode_inner`, `lib.rs:343-450`), but it runs once per
+   valid key and an outsider cannot repeat it.
+8. **Static verification is not available.** BINSEC 0.11.3, in the
+   checkct container this register uses, cannot model `mulsd`, `divsd`,
+   `sqrtsd` or `cvtsd2si`: each one ends the path, with verdict `unknown`.
+   - Shown by a probe with one instruction per entrypoint on secret
+     operands, beside a positive control that came back `insecure`
+     (`docs/formal/checkct/drivers/fpprobe.rs`; the record and disassembly
+     are in `results/2026-11-21/`).
+   - FN-DSA signing is built from those instructions, so no driver for it
+     can get a verdict from this tool on x86_64. BINSEC does not decode
+     aarch64 at all.
+   - A static check of the signer would need a tool that models SSE2
+     floating point. Even then, floating-point latency is outside what
+     BINSEC checks. The timing runs are the instrument.
+
+**If a run fails.** The options go to the maintainer with the threat model
+above. None is chosen before then.
+- **Emulated division and square root on the affected target.** It is not
+  enough as the crate stands: `div_emu` does not reach the tree divisions,
+  so `poly_LDL_fft` would need to route through `FLR`. That is a change
+  upstream, or in a fork. The README puts the cost of both features at
+  about 25 % of signing time on the core it names.
+- **Full floating-point emulation** (the crate's `flr_emu.rs`). No feature
+  selects it on x86_64 or aarch64, so it is also an upstream change or a
+  fork.
+- **Blinding the key's Gram matrix**, or **a different implementation**.
+- **Accepting the result within bounds**, given the severity above.
+
+### 3.2 ML-DSA-65, transaction authorisation
+
+**CLOSED 2026-11-25.** Post-fork revision 3 passed the registered signing
+line on both devices. The floor recorded pair 3.57, null 2.16, control
+160.82 and delta10 657 ns. The physical Windows desktop recorded pair
+3.33, null 2.04, control 96.68 and delta10 139 ns. Both used 50,000
+samples per comparison with key decode timed. All signature checks held.
+The two earlier VM preflights missed their controls and contributed no
+registered result. This closes the final signer under CA-3's criterion.
+
+Core #1545 pins fips204's fork at `54b76cf714`, removing the secret-coefficient
+branches and hardening the inverse NTT range; the source and guard evidence
+are in [`ca3_pq_branch_sweep_20261123.md`](../benchmarks/ca3_pq_branch_sweep_20261123.md).
+The maintainer ordered the same registered line at 50,000 per comparison,
+on a fresh seed, after merging dev: signing alone with decode timed, floor
+on the performance governor, Windows behind its quiet gate. The maintainer
+substituted a fleet Windows VM for the unavailable laptop on 2026-11-24,
+before its run; the timing record states the conditions and limits. The revision-3
+registration is in the timing record below. Neither earlier device result
+closes the post-fork run.
+
+**Revision 2 record, published fips204 0.5.0 (2026-11-23):**
+- **The laptop PASSES:** attempt 2, sign pair 1.32, null 3.38, control
+  65.73, δ₁₀ 415 ns. Attempt 1 was void: its control was not detected,
+  under load on the measured core's sibling.
+- **The floor device is INCONCLUSIVE:** attempt 1, sign pair 7.55, null
+  3.15, control 118.00, δ₁₀ 1,145 ns. Key A is about 0.4 µs faster in the
+  single-attempt signatures, about 0.03 %.
+- **Observed, not established:** on all three floor pairs the key with
+  more hints per signature is the slower. The hint count is public.
+- **The attempt is not made again.** Diagnostics follow it, and none of them
+  is a pass or a second attempt (2026-11-23):
+  - **The public hint count is not the carrier.** The slope is tens of ns per
+    hint (14 and 55), and adjusting for it moves the fastest signatures'
+    difference only from −277 to −266 ns.
+  - **Not yet attributed to layout.** The registered binary read 10.50 and then
+    4.05 on identical code, so the figure moves between runs of one binary.
+    Two verified layout-only builds read 2.75 and 1.90, one run each. This is
+    with the maintainer.
+
+The record is
+[`ca3_ml_dsa_tx_auth_timing_20261122.md`](../benchmarks/ca3_ml_dsa_tx_auth_timing_20261122.md).
+- **The line:** signing alone from one working slot, with the key's
+  decode timed as the shipped call decodes on every call
+  (`shekyl-crypto-pq/src/signature.rs:354`). The pass line is the pair
+  matched on the work key generation does by design (ExpandS bytes,
+  ExpandA rejections). The composed call (`sign_pqc_auth_for_output`,
+  `output.rs:1182`, through its seeded twin at `:1224`) and key generation
+  alone are information.
+- **The size:** 50,000 samples per comparison on each device. It comes from
+  the threat model below (about one sample per key), the rule ruled for
+  SLH-DSA, and each attempt states its sensitivity as δ₁₀.
+- **The harness:** `rust/shekyl-crypto-pq/examples/ca3_pq_sign_timing.rs`,
+  mode `ml-dsa-registered`.
+- **fips204 0.5.0 has no architecture-specific code,** and its keccak
+  dispatches only on aarch64 behind a feature the workspace does not
+  enable. So one run covers each device.
+
+**Disclosed:**
+- **The size and the line were set after the runs that informed them:**
+  the floor device's shake-down (composed pair 10.44), two localisations,
+  and the shake-down's own binary run again (7.12).
+- **That rerun's crossing follows the build.** The second localisation's
+  build read 3.52 on the same mode, pair, seed and device. So the composed
+  call carries a per-key effect whose size follows the code layout. Its
+  likely carrier is the test repeating each key, which production does
+  not do (about one signature per output key). It is not a reliable line.
+- **Every localisation pair sat above its null** at 50,000: 2.6 to 3.7,
+  against 1.2 to 2.2. That is probably a per-key difference of about
+  0.3 µs, about 0.01 % of the call. Its likely carrier is the same
+  repetition, but it is not identified. A run at 500,000 might cross on it.
+- **The hint count differs per key**, as ML-DSA's design implies, and is
+  public. Within equal hint counts the pairs read as they do overall.
+
+**Threat model.**
+- **Adversary.** A co-resident process on the wallet's host, or an
+  enrolled wallet-RPC client.
+- **Capability: about one sample per key.** Each output's hybrid key is
+  derived from the transaction's combined shared secret and the output
+  index. It signs when that output is spent, and is wiped
+  (`sign_derived_output_auth`, `output.rs:1247`). So a timing observer
+  sees about one signature per key, more only if the user rebuilds the
+  same spend. An enrolled RPC client can request signatures, but it can
+  already spend.
+- **Harm.** Recovering the ML-DSA half forges nothing alone: the hybrid is
+  nested, so an attacker also needs the Ed25519 half. What leaking the
+  ML-DSA half costs is that spend's protection against a future quantum
+  adversary, who could then break Ed25519 too. The key signs one spend, so
+  the exposure ends when the output is spent.
+- **Severity.** Very low. The measurement is owed by `CA-3`'s ruling.
+
+**Source read** (`fips204` 0.5.0).
+1. **The signing loop.** It is bounded at 814 attempts
+   (`ml_dsa.rs:24`). An attempt rejected by the `z` or `r0` check
+   (`ml_dsa.rs:309`) skips the `c·t0` product and the hint (steps 25 to
+   28) that an attempt rejected by the hint check (`:341`) computes. So
+   the attempt count and the check that rejected are both visible in the
+   time, by construction.
+2. **The crate's own constant-time harness bypasses its rejection
+   samplers.** Its `CTEST` parameter replaces them with fixed work, "used
+   only for `dudect` measurements": `coeff_from_three_bytes`
+   (`conversion.rs:40-46`, under ExpandA), `coeff_from_half_byte`
+   (`:80-87`, under ExpandS), `sample_in_ball` (`hashing.rs:85`, `:105`)
+   and `hint_bit_pack` (`conversion.rs:277-307`). The crate's
+   constant-time claim therefore excludes those loops.
+3. **Shekyl derives the key on every call, so key generation's ExpandS is
+   in the timed operation.**
+   - ExpandS rejection-samples the secret coefficients from the secret seed
+     ρ′. The number of rejected nibbles varies per key. Rejected nibbles are
+     discarded, so the count carries no information about the coefficients
+     kept.
+   - ExpandA runs in every signature (`ml_dsa.rs:212`) on the public ρ.
+   - `infinity_norm` takes a `max` the crate says "might be non-CT on some
+     targets" (`helpers.rs:139-147`). The crate's comment covers the
+     accepted `z`, which the signature reveals; `r0` and a rejected `z` are
+     not revealed.
+   - No division or variable shift touches a secret-derived value.
+     `decompose` (`high_low.rs:74-90`) splits a coefficient by
+     multiplication and shifts by constants. The crate's other divisions
+     are of constants (`helpers.rs:34`, `:48`), and the `%` at
+     `helpers.rs:177-178` builds the zeta table in a `const fn`, at
+     compile time.
+4. **The harness's development run.** It used a seed that is not
+   registered, 20,000 samples per comparison, on the development machine.
+   It is not a result.
+   - `fixed-a-vs-varied` read `|t|` 8.16 at the lowest cut-off: the fixed
+     key was 4.1 µs faster among mostly single-attempt signatures.
+   - `fixed-a-vs-fixed-b` read 1.67, the nulls 1.76 and 1.83, and the
+     control 22.49.
+   - Fixed-against-fresh differing while the fixed pair does not is the
+     familiarity pattern `CA-2` met: a key derived and used again and again
+     trains the branch predictor on its own rejection pattern.
+   - It is also why the registration's lines must separate three things
+     before any registered run: variation by design (the rejection counts,
+     ExpandA on ρ), familiarity, and a time that depends on the secret.
+
+### 3.3 SLH-DSA-SHA2-192s, message signing
+
+**Status: CLOSED 2026-11-22. Both registered runs PASS: the floor device's
+and the laptop's.** The registration and its results are in
+[`ca3_slh_dsa_msg_sign_timing_20261122.md`](../benchmarks/ca3_slh_dsa_msg_sign_timing_20261122.md).
+On the 4 GB Pi 4 the fixed pair read 1.40, the null 2.21, and the control
+22.89 at δ = 1.22 ms, which excludes a key-value dependence of 1.22 ms
+(0.023 % of a signature) or more there. On the laptop (x86_64, Windows) the
+fixed pair read 2.43, the null 2.15, and the control 66.60 at its own
+δ = 9.61 ms (1.66 %): a coarser bound, from that machine's larger noise.
+It has three comparisons (the fixed pair, the a/a null, and the control on
+it) at 1,000 signatures per class, and its control is sized from each
+device's measured noise (the maintainer's rulings, 2026-11-21). The harness
+is the same example, mode `slh-dsa`. It times `sign_message_pq_half`
+(`shekyl-crypto-pq/src/message_signing.rs:385`) as the wallet calls it:
+hedged with the OS's randomness (`try_sign(..., true)`), on one fixed
+message.
+
+**Threat model.**
+- **Adversary.** The same callers as §3.2.
+- **Capability.** The key is one per wallet and network, re-derived from
+  the master seed on every call. It is long-lived, but each signature
+  costs about 0.59 s on the development machine and 4.3 s on the floor
+  device, and the user or an enrolled client must ask for each one.
+- **Harm.** Recovering the SLH-DSA key does not reveal the master seed,
+  because the derivation is one-way (HKDF). Forging a message signature
+  also needs the spend key's outer Schnorr half
+  (`sign_outer_with_spend_scalar`).
+- **Severity.** Very low.
+
+**Source read** (`fips205` 0.5.0, against 0.4.1).
+1. **0.5.0 makes every signature's hash count the same.**
+   - In 0.4.1, the hypertree signer skipped `xmss_pk_from_sig` on its top
+     layer (`hypertree.rs:76`, `if j < (d32 - 1)`).
+   - That layer's WOTS chains then run for as many steps as the digits of
+     the message they sign, which is the root of the layer below at the
+     signature's tree index.
+   - In 0.5.0 the top layer is completed as well (`hypertree.rs:90`), so a
+     signature's WOTS chains and their completions sum to a constant.
+2. **What 0.4.1's variation leaked: nothing the signature does not
+   disclose.** The varying count was a function of that root and of the
+   tree index. The tree index comes from the message digest over `R`, and
+   `R` is in the signature. Every verifier recomputes the root from the
+   signature.
+3. **Addresses and indices.** The digest is split into the FORS message
+   and the tree and leaf indices (`slh.rs:190-207`). The FORS indices are
+   read from it (`base_2b`, `fors.rs:123-125`). So every index that selects
+   a secret key element or an authentication path in signing is a function
+   of the digest, which a verifier recomputes from the signature's `R`.
+4. **The harness's development run.** 100 samples per comparison, seed not
+   registered; not a result. Every signature verified. The lines read 0.77
+   and 1.68, and the nulls 1.52 and 0.51. The planted 0.5 % (2.9 ms) read
+   1.27 and was not detected. At this signature's cost, the registered run
+   needs a sample count and control size chosen together, and on the floor
+   device each thousand samples is over an hour per comparison.
+
+## 4. `CA-4` — ML-KEM-768 decapsulation: valid versus invalid ciphertexts on one Tiger Lake laptop
+
+**Opened 2026-11-22 by Rick's ruling**, which moved this out of `CA-2`'s
+§2.1 into its own row. Owner: the crypto-audit lane.
+
+**Status: ACCEPTED**, by Rick's rulings of 2026-10-25 and 2026-11-21,
+under [`RPC_CHANNEL.md`](RPC_CHANNEL.md) §4.3's bounds:
+- only a bundle holder reaches decapsulation, because mac1 is checked
+  before the static key is used;
+- the handshake budget caps the rate;
+- the key is hybrid, so the ML-KEM-768 key alone breaks only the
+  post-quantum half.
+
+**The finding.** RT-P4's harness, on Rick's Tiger Lake laptop (Core
+i9-11950H, Windows, MSVC), reads invalid ML-KEM-768 ciphertexts as
+decapsulating slower than valid ones. On `fips203` 0.4.3 the gap was 16
+to 18 ns (2026-10-23,
+[record](../benchmarks/rt_p4_mlkem_decaps_timing_20261023.md)). On 0.5.0
+it roughly doubled between two runs whose decapsulation code has identical
+instruction counts:
+- the `6b89c4862e` build read `valid-vs-invalid` 9.64 and
+  `fixed-vs-invalid` 20.38, 13 to 14 ns
+  ([record](../benchmarks/rt_p4_mlkem_decaps_timing_20261121.md));
+- the `d4917e9f79` build read 45.41 (35.6 ns) and 29.55 (27.0 ns)
+  ([record](../benchmarks/rt_p4_mlkem_decaps_timing_20261121_message.md)).
+
+That is under 0.06 % of a decapsulation. The `d4917e9f79` figure is the
+accepted one.
+
+| Host | `valid-vs-invalid` | `fixed-vs-bitflip` | Record |
+| --- | --- | --- | --- |
+| Tiger Lake laptop (i9-11950H) | **45.41** (35.6 ns) | **10.98** (10.3 ns) | [RT-P4, 2026-11-21](../benchmarks/rt_p4_mlkem_decaps_timing_20261121_message.md) |
+| Floor device (Pi 4, Cortex-A72) | 2.26 | 1.66 | [RT-P4 floor](../benchmarks/rt_p4_mlkem_decaps_timing_20261121_message.md#the-floor-device--pass) (nulls 2.29 and 1.82, control 1331.37) |
+| Desktop (i9-13900K, Windows, MSVC) | 1.53 | 2.96 | [desktop RT-P4](../formal/checkct/results/2026-11-25/ca2-desktop-rt-p4.md) (nulls 1.91 and 1.55, control 409.94) |
+
+The figures are `|t|`; RT-P4 reads above 10 as a crossing and below 4.5
+as flat.
+
+**The compare alone.** `ct_ne` over 1,088 bytes, equal against random and
+equal against one bit flipped (the `ct_ne 1088` rows of
+`docs/formal/checkct/dynamic/`), is flat on the desktop at 1.42 and 1.99,
+with 100,000 batches per class
+([capture](../formal/checkct/results/2026-11-25/ca2-desktop-compare-1088.txt)).
+It has no registered run on Tiger Lake. A development check on the
+workstation, at 200,000 samples under shared load, read `|t|` ≤ 2.03,
+and it is not a result.
+
+**The source.** There is no branch on validity. `fips203` 0.5.0 computes
+`J(z‖c)` unconditionally (`ml_kem.rs:128`) and selects the key with
+`conditional_assign` over `subtle`'s `ct_ne` (`ml_kem.rs:144`).
+
+**The cause.** Unexplained. The hypothesis that was registered (a
+valid ciphertext's compare folds equal bytes, and this core runs
+low-activity operands in fewer cycles) is untested on the machine that
+shows the gap. The desktop's flat compare does not test it there.
+
+**Shared with `CA-2`.** Neither row has shown up on the floor device.
+`CA-4` is flat on the desktop and has shown up only on the Tiger Lake
+laptop. `CA-2`'s direct rows were not run on the desktop: its
+localisation run there timed only their nulls, beside the halves and the
+sparse Montgomery rows. `CA-2` has shown up on a Tiger Lake workstation
+and on a fleet VM whose physical CPU is not recorded (QEMU's generic
+model). The
+before-measurement of the `CA-1`/`CA-2` Round 0 runs RT-P4's
+two validity comparisons in the same session as `CA-2`'s direct rows, on
+a Tiger Lake host, and is the next observation of this row.
+
+**Reopen when any of:**
+1. the gap appears on other silicon;
+2. it grows past the accepted figure (`valid-vs-invalid` about 36 ns, `|t|`
+   45.41, on the laptop);
+3. `RPC_CHANNEL.md` §4.3's bounds change, mac1 or the handshake budget
+   among them.

@@ -51,7 +51,7 @@
 //! # Coverage boundary, stated rather than implied
 //!
 //! `predict_weight`'s `tree_depth` is the FCMP++ **layer count** `L`; the wire
-//! field is the LMDB depth `L - 1`. `build_wire_tx` rejects `L < 2`, so a
+//! field is the consensus depth `L - 1`. `build_wire_tx` rejects `L < 2`, so a
 //! spend at `L = 1` is unbuildable and the gate covers `2..=MAX_TREE_DEPTH`.
 //! The `L = 1` column of the proof-size table is covered by the KATs above,
 //! which measure the prover directly and are not bound by the builder's floor.
@@ -95,9 +95,15 @@ fn enc_field() -> EncryptedOutputField {
         .compress()
         .to_bytes();
     let tx_key = shekyl_crypto_pq::TxKey::random().expect("the OS draws a key");
-    shekyl_crypto_pq::output::construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend, 1, 0)
-        .expect("an output constructs")
-        .enc_amount_wire()
+    shekyl_crypto_pq::output::construct_output(
+        tx_key.output_positions(1).at(0).unwrap(),
+        &pk.x25519,
+        &pk.ml_kem,
+        &spend,
+        1,
+    )
+    .expect("an output constructs")
+    .enc_amount_wire()
 }
 
 /// A real Bp+ over `n_out` commitments. Proving is the one genuinely slow part

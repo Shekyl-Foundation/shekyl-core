@@ -16,8 +16,9 @@ That trade is sound only while the feature stays on dev-dependency edges:
 
   * `resolver = "2"` (pinned in `rust/Cargo.toml`) unifies a dev-dependency's
     features only when dev-dependency targets are actually being built, and
-  * the release path never builds test targets (`cmake/BuildRust.cmake` invokes
-    cargo with no `--all-targets` / `--tests`),
+  * the release path never builds test targets (`cargo xtask` invokes cargo
+    with `rust/xtask/matrix.toml`'s arguments, no `--all-targets` / `--tests`;
+    check_rt_p4_standing.py holds every argument),
 
 so a shipped binary cannot contain the arm. One normal-dependency edge enabling
 the feature dissolves both of those, silently: the code still compiles, the
@@ -43,10 +44,10 @@ For every `(package, feature)` in `TEST_ONLY`, over `cargo metadata`:
 # The second limb — consumer-owned features (`CONSUMER_OWNED`)
 
 A different class with the same file as its subject. Some code exists for
-exactly one consumer and must not outlive it — the canonical case is a field
-the DRS-E2 comparator needs for column-completeness of its LMDB parity diff
-and nothing else ever should (`DRS_E1_STX.md` STX-9: `TxHeader.unlock_time`
-behind `shekyl-chain-store/comparator-parity`). Putting such code behind a
+exactly one consumer and must not outlive it — the canonical case is a
+function one bench needs and nothing else ever should (`shekyl-noise`'s
+`rekey-timing`, enabled by `shekyl-p2p-transport` alone so its C5 bench can
+time one rekey). Putting such code behind a
 cfg feature that the consumer alone enables makes its *expiry a consequence
 of the event*: retire the consumer, delete the feature, and the code cannot
 compile. What that construction still rests on is one link — someone
@@ -173,6 +174,12 @@ from pathlib import Path
 # feature without a row leaves it ungated, so add both in the same commit.
 TEST_ONLY: dict[tuple[str, str], str] = {
     (
+        "shekyl-os-account",
+        "test-fixture",
+    ): "where a test keeps a daemon's data directory: ~/.shekyl-test/<pid>-<name>, "
+    "which passes the daemon's real ancestor check (Rick, 2026-11-23). Enabled "
+    "from the dev edges of the crates whose tests start or lock a daemon",
+    (
         "shekyl-win-sec",
         "test-utils",
     ): "the probe helpers (SID readers, the label reader) and the scratch "
@@ -187,8 +194,8 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "Production names \"this computer\" by its network alone "
     "(LocalTarget::this_computer, DaemonTarget::ThisComputer), so no client "
     "can name a wrong directory or leave the service's out (Rick, "
-    "2026-11-18). Enabled from the transport's own, the CLI's, the tunnel's "
-    "and the daemon's dev edges",
+    "2026-11-18). Enabled from the transport's own, the CLI's, the tunnel's, "
+    "the engine's and the daemon's dev edges",
     (
         "shekyl-curve-tree",
         "test-tamper",
@@ -449,10 +456,7 @@ TEST_ONLY: dict[tuple[str, str], str] = {
 
 # (owning crate, feature) → (the one crate that may enable it, why it exists).
 # A row is the declaration that the feature dies with its enabler; the feature
-# and its row land together. The shape this class was written for remains
-# `("shekyl-chain-store", "comparator-parity") → ("<the DRS-E2 comparator
-# crate>", "TxHeader.unlock_time for the LMDB txindex parity diff")`, which
-# lands only if E2 asks for the column (DRS_E1_STX.md STX-9 / STX-Q3).
+# and its row land together.
 CONSUMER_OWNED: dict[tuple[str, str], tuple[str, str]] = {
     (
         "shekyl-noise",
@@ -599,6 +603,9 @@ PERMANENT: dict[tuple[str, str], str] = {
 # `shekyl-p-store` joined 2026-11-20, the commit that declared `test-tamper`
 # for shekyl-engine-core's serve-fault walk. That is its only feature, and
 # it is test-only.
+# `shekyl-os-account` joined 2026-11-23, the commit that declared `test-fixture`
+# for the tests that start or lock a daemon. That is its only feature, and it
+# is test-only.
 #
 # This set is opt-in — the crates named below, out of a workspace approaching
 # seventy — so exhaustiveness holds *within* governance. The rule for joining: **a crate
@@ -639,6 +646,7 @@ GOVERNED_OWNERS: frozenset[str] = frozenset(
         "shekyl-harness-wallet",
         "shekyl-ct-balance",
         "shekyl-p-store",
+        "shekyl-os-account",
     }
 )
 

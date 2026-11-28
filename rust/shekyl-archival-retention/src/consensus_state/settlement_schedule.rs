@@ -31,7 +31,7 @@ use shekyl_types::{BlockHeight, SettlementEpoch};
 /// schedule off the rule set in force
 /// (`shekyl_chain_rules::RuleSet::settlement_schedule`) — the genesis
 /// constant on every issued set, a regtest lever's value on a levered set
-/// — and so never reads a process's environment (rule 71; DRS-E4 `ARW-15`).
+/// — and so never reads a process's environment (rule 171; DRS-E4 `ARW-15`).
 /// The C++ daemon, the FFI shims and the wallet, which hold no rule set,
 /// read [`Self::effective`]: the process-latched schedule the daemon arms
 /// at startup on FAKECHAIN only (`constants::arm_settlement_epoch_override_for_regtest`).
@@ -108,9 +108,7 @@ impl SettlementSchedule {
     /// the parent block** (`H − 1`).
     ///
     /// While the parent sits in epoch `P`, every epoch **strictly below** `P`
-    /// has closed. Returns `0` before the first close (no rows exist yet;
-    /// LMDB NOTFOUND must still marshal as `0` — see admission's
-    /// applicant-counts-itself term).
+    /// has closed. Returns `0` before the first close (no rows exist yet).
     ///
     /// Single source for the admission gather's epoch key — C++ must not
     /// re-derive `epoch_at_height(parent) − 1` by hand.

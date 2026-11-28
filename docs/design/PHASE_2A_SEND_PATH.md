@@ -26,14 +26,14 @@ folded into §3.10.3 / §3.2 — **PF1**: `FeeEstimationContext` must carry the 
 `FeeEstimates` snapshot (not only `output_count`) so the frozen *synchronous*
 `estimate_fee` produces a non-stub fee; **PF2**: the fee-source handle is a
 separate narrowed capability beside `fee_estimator: F`, not a stateful
-`DaemonFeeEstimator`. Neither is a frozen-signature reopen (rule-26 A1), so **no
+`DaemonFeeEstimator`. Neither is a frozen-signature reopen (rule-126 A1), so **no
 design round is required**. Full trail: `PHASE_2A_SEND_PATH_AUDIT.md`.  
 **Scope:** Land a **real** transfer on `Engine<S>`: daemon-backed fees, signed
 `tx_bytes`, daemon broadcast. Excludes Phase **2b** (stake), **2c**
 (addresses/proofs), **2d** (cold bundles), and Phase **6** regtest e2e (tracked
 separately; 2a unit/hybrid tests use `TestDaemon`).
 
-**Process:** Per `26-sub-pr-design-discipline.mdc`, adversarial review on this
+**Process:** Per `126-sub-pr-design-discipline.mdc`, adversarial review on this
 doc before the first implementation commit. Sub-PRs stay within
 `06-branching.mdc` size guidance (~5 files / ~200 lines each where possible).
 
@@ -990,7 +990,7 @@ with-change fee and a change of at least one unit), so `InsufficientFunds` at
 the build is a **defensive** outcome (an input locked/spent between select and
 sign), not the normal re-selection driver.
 
-**Denominated in spend cost, not nominal SKL (rule 05 + rule 75).** An output is
+**Denominated in spend cost, not nominal SKL (rule 05 + rule 175).** An output is
 dust iff it is worth less than `k×` **the cost to spend it later** — the Bitcoin
 Core `dustRelayFee` model (`k ≈ 3`), measured against `MARGINAL_INPUT_WEIGHT`
 (the weight one input adds when *spent*), **not** the output's own
@@ -998,7 +998,7 @@ inclusion weight. (Prose and formula must agree on this: the threshold is the
 *spend* cost.) Reachable for free because the per-weight `FeeRate` primitive
 (`shekyl-oxide` rpc `calculate_fee_from_weight`) already exists and §3.8.2 already
 holds the rate. Properties: (a) **self-scaling** with the adaptive fee market
-(`shekyl-economics::burn`, rule 75's "no hard-coded thresholds" model);
+(`shekyl-economics::burn`, rule 175's "no hard-coded thresholds" model);
 (b) **immune to nominal drift** — if SKL appreciates, the per-weight fee falls in
 SKL terms and the threshold falls with it, so the satoshi-in-2009 problem (a
 *nominal* problem) cannot recur; (c) **wallet policy only** — see the consensus
@@ -1343,6 +1343,19 @@ Gated on the 2a-3 encoder existing (it needs a serializable tx); until then the
 predictor is validated component-wise (`fcmp_proof_size` KAT + BP+ size +
 `varint_len` + fixed fields).
 
+**A payment to a multisig group** (R-37, 2026-11-21) carries a `0x0D` entry of
+one KEM ciphertext and one encrypted key hash per member, so its weight is the
+shape's, not the counts'. The send path prices it with
+`predict_spend_weight(SpendShape)`, whose `group_payees` lists the size of each
+group the request pays: the fee estimate and both directive variants
+(`converge_fee`, `build_fee_directive`) take them, and the change output is the
+wallet's own, never a group's. The fee loop is one loop over a shape
+(`converge_spend_fee_by`); the count form calls it with a solo shape paying no
+group. `a_solo_wallet_pays_a_three_of_five_group` holds the gate for a group
+payee: the group-aware weight equals the built transaction's and exceeds the
+solo shape's. The fee quote (`fee_query`) names counts only and stays a solo
+payment's while no caller can name a group.
+
 #### 3.10.2 D — canonical `dust()` + `K_DUST` + `MARGINAL_INPUT_WEIGHT` (§9 #4)
 
 §3.8.5 pinned the *form* (`amount < K_DUST · fee_rate.calculate_fee_from_weight(
@@ -1469,6 +1482,23 @@ stream of the key under `shekyl/tx-output-order-v1`, with pinned vectors
   is unchanged. The single-output builder is private to that crate
   (a `compile_fail` holds it). A caller that needs one recipient's output
   asks for it by recipient.
+- **A position is a type** (R-34, amended 2026-11-21). The
+  `shekyl-crypto-pq` output constructors take an `OutputPosition`, which
+  carries the transaction key and the index together. Production code
+  gets positions only from `TxKey::place`, which takes the whole set of
+  outputs and returns each paired with its position in the key's order.
+  Reading one chosen position (`TxKey::output_positions(n).at(i)`), or
+  naming an index no order can draw (`TxKey::position_at_any_index`, for a
+  derivation test at `u64::MAX`), exists only under the TEST_ONLY
+  `test-utils` feature. The block
+  producers below name their fixed position with
+  `OutputPosition::for_block_producer`, and
+  `scripts/ci/check_fixed_output_position_callers.py` allows only their
+  three files. The type stops a bare or made-up index, two outputs on one
+  index, and a position used with another key. It does not stop a caller
+  that holds the key, computes its order and arranges its outputs to suit;
+  no type can, and the guarantee it gives is that no wallet code path
+  places an output except by the key's order.
 - **Solo.** The key is drawn from the OS, so the change lands at each
   position with equal probability (a seeded chi-square test holds it).
 - **Multisig.** The key comes from the intent, so every member derives the
@@ -1489,7 +1519,10 @@ stream of the key under `shekyl/tx-output-order-v1`, with pinned vectors
   forged chain's spends are the transactions a wallet makes, `R` in
   `tx_extra` included.
 - **Not wallet-built.** The coinbase and the genesis transaction, whose
-  outputs are public by construction, take no order.
+  outputs are public by construction, take no order. Their producers
+  (the genesis builder, the coinbase template and the harness coinbase)
+  name each output's fixed position with
+  `OutputPosition::for_block_producer`.
 - **An exact spend** (two outputs, no change) pads nothing here; that
   question is the wallet lane's.
 
@@ -1526,7 +1559,7 @@ upstream **primitives** (dalek, generators, bulletproofs); its
 transaction/FCMP++/PQC-auth/fee layer (`transaction.rs`, `fcmp.rs`,
 `CTTypeFcmpPlusPlusPqc`, `pqc_auths`, sentinel `encrypted_labels`) is Shekyl's
 own divergence. So `shekyl-tx-builder → shekyl-oxide` is a first-party in-tree
-edge, **not** a `10-shekyl-first.mdc` "depend on the fork" violation — that rule
+edge, **not** a `110-shekyl-first.mdc` "depend on the fork" violation — that rule
 governs the separate `monero-oxide` repo, not this vendored-but-owned copy.
 
 - **Reject a dedicated `shekyl-tx-wire` crate** (the §4-Round-0 alternative):

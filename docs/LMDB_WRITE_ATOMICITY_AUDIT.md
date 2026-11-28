@@ -25,12 +25,15 @@ code they did not describe (fixed 2026-09-08, and the reason this line now
 names shas per row-set rather than one).
 **Scope:** every `BlockchainLMDB` write path at the pin: block connect, block
 pop, the transaction pool, alt blocks, the three prunes, and the store
-lifecycle (`open()`, `reset()`, `migrate()`). One coverage row per `SHEKYL_LMDB_TABLES` entry. Counts here
-are **gate-checked, not free-standing**: where a figure is stated (§10's
-row count) the schema-coverage gate compares it against the macro's
-length in the same run that checks the rows both ways, so a drifted
-literal fails CI rather than misleading a reader. Derived figures that
-no gate can check are written as descriptions rather than numbers.
+lifecycle (`open()`, `reset()`, `migrate()`). One coverage row per `SHEKYL_LMDB_TABLES` entry at the pin.
+The schema-coverage gate that checked §10's row count against the macro
+is retired with the C++ store (`DAEMON_REDB_STORE.md` §12.1), so the
+figures here are the record at their pins. Two readers still bind the
+document: the `accumulator/class.rs` tests hold every table that survives
+in the Rust store to its §10 class and read §12's falsifier table, and
+`check_drs_p0d_digest_coverage.py` requires §6's "Digest v0 read set" to
+name the three v0 families. Derived figures that no gate can check are
+written as descriptions rather than numbers.
 **Goal:** confirm each logical mutation is fully contained in a single LMDB
 transaction with no partial-commit risk — and record, for the redb store's
 specification, every convention this layer keeps only in code (DRS-P0b
@@ -517,7 +520,7 @@ own `db_wtxn_guard` (a no-op under a batch, its own transaction
 otherwise) around a single `set_archival_serve_credit_bit`, so it is
 atomic by construction, and it is **nettype-fenced**: the first thing it
 does is refuse unless `m_nettype == FAKECHAIN` (`:5242`), which is
-rule 71's shape — the divergence is named, loud, and confined to the
+rule 171's shape — the divergence is named, loud, and confined to the
 test network rather than branching consensus behaviour. **Verdict: PASS.**
 
 **Two test-support writers** complete the write-path census and are named
@@ -1660,19 +1663,19 @@ value, no padding slack, no platform-dependent integer width, no float.
 **A late encoding change is consensus-visible, not a refactor.**
 
 **That last sentence has mechanical enforcement behind it since DRS-E1
-increment 2 (2026-09-14).** Rule 42's `schema-snapshot.yml` runs the chain
+increment 2 (2026-09-14).** Rule 142's `schema-snapshot.yml` runs the chain
 store's `codec::snapshot_tests`: every `codec::Canonical` impl's fixture
 encodings, the table catalogue (`schemas/tables.snap`), and the
 property-cell catalogue (`schemas/properties.snap`) are pinned, and any
 snapshot change requires `SCHEMA_VERSION` (`src/codec/schema_version.rs`) to
 be numerically greater at the PR head than at its base. *Superseded text,
-retained:* at the freeze (`ba4b3c73a`) rule 42 was scoped by globs to the
+retained:* at the freeze (`ba4b3c73a`) rule 142 was scoped by globs to the
 wallet crates and `rust/shekyl-chain-store` was outside them, so the codec
 stability this section depends on was a convention, not a gate; DRS-0 slice
 C's §11.1 stated the matching store-side rule with the same gap, and
-extending rule 42 to the crate was escalated as a rules change rather than
+extending rule 142 to the crate was escalated as a rules change rather than
 assumed. That escalation is discharged; the gate is described in
-[`42-serialization-policy.mdc`](../.cursor/rules/42-serialization-policy.mdc)
+[`142-serialization-policy.mdc`](../.cursor/rules/142-serialization-policy.mdc)
 §"Chain-store codec snapshot".
 
 **§6.3 independence, made checkable per value type:** *can the canonical

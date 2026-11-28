@@ -18,12 +18,15 @@
 use crate::outcome::{failed, refusal, CommandFailed, CommandResult, Presentation};
 use serde_json::{json, Value};
 use shekyl_wallet_rpc::types::{
-    CollectUnstakedResult, DrainResult, DrainVerdictView, InFlightEntry, StakingOutcomeEntry,
-    UnstakeResult,
+    CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, UnstakeResult,
 };
 
 use super::{format_amount, opt_amount, require_open, transfers};
 use crate::rpc_client::{params, RpcSession};
+
+#[path = "staking_lines.rs"]
+mod staking_lines;
+use staking_lines::{kind_word, print_staking_work};
 
 /// The exact phrase a foundation stake requires, typed by the operator.
 ///
@@ -41,14 +44,14 @@ pub const FOUNDATION_PHRASE: &str = "serve without reward";
 /// The operator has accepted the Foundation terms.
 ///
 /// A terminal run types [`FOUNDATION_PHRASE`] after the warning. A script
-/// passes the same phrase as `--acknowledge`. Either way this returns before
+/// passes the same phrase as `--archival-acknowledge`. Either way this returns before
 /// the wallet is opened, so a refusal writes nothing.
 pub fn accept_foundation_terms(
     presentation: &Presentation,
     acknowledge: Option<&str>,
 ) -> Result<(), CommandFailed> {
     // The terms print before either check, and before the wallet opens.
-    // A script that already passed `--acknowledge` still has to say them.
+    // A script that already passed `--archival-acknowledge` still has to say them.
     // JSON stdout is the command transcript, so the disclosure is not an
     // envelope line.
     presentation.disclose(shekyl_wallet_rpc::FOUNDATION_POSTURE_WARNING);
@@ -57,12 +60,12 @@ pub fn accept_foundation_terms(
             Ok(())
         } else {
             Err(refusal(format!(
-                "A script must pass --acknowledge \"{FOUNDATION_PHRASE}\" with \
-                 --complete-tree-foundation. Nothing was written."
+                "A script must pass --archival-acknowledge \"{FOUNDATION_PHRASE}\" with \
+                 --archival-complete-tree. Nothing was written."
             )))
         };
     }
-    eprint!("Type exactly: {FOUNDATION_PHRASE}\n> ");
+    crate::err_inline!("Type exactly: {FOUNDATION_PHRASE}\n> ");
     let _flushed = std::io::Write::flush(&mut std::io::stderr());
     let mut typed = String::new();
     if std::io::stdin().read_line(&mut typed).is_err() || typed.trim() != FOUNDATION_PHRASE {
@@ -90,8 +93,8 @@ pub fn post_foundation_stake(rpc: &RpcSession, password: &str) -> CommandResult 
 }
 
 pub(crate) fn show_foundation(_val: &Value) {
-    println!("Foundation CompleteTree stake sealed.");
-    println!("This node owes the whole frozen corpus and earns nothing for it.");
+    crate::out_line!("Foundation CompleteTree stake sealed.");
+    crate::out_line!("This node owes the whole frozen corpus and earns nothing for it.");
 }
 
 /// `stake_in <amount>` — fund the staking balance with an ordinary principal
@@ -179,13 +182,15 @@ pub fn cmd_drain_balance(rpc: &RpcSession) -> CommandResult {
 
 pub(crate) fn show_drain_balance(val: &Value) {
     match val.get("status").and_then(Value::as_str) {
-        Some("ready") => println!(
+        Some("ready") => crate::out_line!(
             "Staking funds available to move back to this wallet: {} SKL",
             opt_amount(val, "spendable")
         ),
         Some("syncing") => {
-            println!("The drainable amount is not known yet — the wallet is still syncing.");
-            println!("Run \"wallet refresh\" and try again.");
+            crate::out_line!(
+                "The drainable amount is not known yet — the wallet is still syncing."
+            );
+            crate::out_line!("Run \"wallet refresh\" and try again.");
         }
         _ => {}
     }
@@ -231,19 +236,19 @@ pub(crate) fn show_drain(val: &Value) {
     match serde_json::from_value::<DrainResult>(val.clone()) {
         Ok(result) => match result.verdict {
             DrainVerdictView::Broadcast => {
-                println!("Return sent: {}", result.tx_hash);
-                println!(
+                crate::out_line!("Return sent: {}", result.tx_hash);
+                crate::out_line!(
                     "The funds arrive in this wallet's balance after the network \
                      confirms the transaction."
                 );
             }
             DrainVerdictView::AlreadyInChain => match result.confirmed_height {
-                Some(h) => println!(
+                Some(h) => crate::out_line!(
                     "An identical earlier return is already confirmed on chain \
                      (at block {h}): {}",
                     result.tx_hash
                 ),
-                None => println!(
+                None => crate::out_line!(
                     "An identical earlier return is already confirmed on chain: {}",
                     result.tx_hash
                 ),
@@ -251,7 +256,7 @@ pub(crate) fn show_drain(val: &Value) {
         },
         Err(_) => {
             let tx_hash = val.get("tx_hash").and_then(|v| v.as_str()).unwrap_or("?");
-            println!("Return sent (verdict not recognized): {tx_hash}");
+            crate::out_line!("Return sent (verdict not recognized): {tx_hash}");
         }
     }
 }
@@ -270,15 +275,15 @@ pub(crate) fn show_staked_balance(val: &Value) {
 
 fn print_staked_balance(balance: &Value, indent: &str) {
     let field = |name: &str| opt_amount(balance, name);
-    println!(
+    crate::out_line!(
         "{indent}Bonded principal (confirmed): {} SKL",
         field("bonded_principal_confirmed")
     );
-    println!(
+    crate::out_line!(
         "{indent}Bonded principal (pending):   {} SKL",
         field("bonded_principal_pending")
     );
-    println!(
+    crate::out_line!(
         "{indent}Rewards received, unspent:    {} SKL",
         field("rewards_received_unspent")
     );
@@ -295,19 +300,22 @@ pub fn cmd_staked_outputs(rpc: &RpcSession) -> CommandResult {
 pub(crate) fn show_staked_outputs(val: &Value) {
     let outputs = val.get("staked_outputs").and_then(|v| v.as_array());
     let Some(outputs) = outputs.filter(|a| !a.is_empty()) else {
-        println!("No staked outputs.");
+        crate::out_line!("No staked outputs.");
         return;
     };
-    println!(
+    crate::out_line!(
         "{:<14} {:>18} {:>6} {:>16}",
-        "Output", "Amount (SKL)", "Slot", "Unlocks at block"
+        "Output",
+        "Amount (SKL)",
+        "Slot",
+        "Unlocks at block"
     );
     for o in outputs {
         let gindex = o.get("gindex").and_then(|v| v.as_str()).unwrap_or("?");
         let amount = opt_amount(o, "amount");
         let slot = o.get("p_slot").and_then(Value::as_i64).unwrap_or(-1);
         let unlock = o.get("unlock_height").and_then(Value::as_i64).unwrap_or(0);
-        println!("{gindex:<14} {amount:>18} {slot:>6} {unlock:>16}");
+        crate::out_line!("{gindex:<14} {amount:>18} {slot:>6} {unlock:>16}");
     }
 }
 
@@ -341,181 +349,34 @@ pub(crate) fn show_staking_info(val: &Value) {
         .get("staking_enabled")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    println!("Staking enabled: {}", if enabled { "yes" } else { "no" });
+    crate::out_line!("Staking enabled: {}", if enabled { "yes" } else { "no" });
     if !enabled {
-        println!("Use \"stake\" to make this wallet a staker.");
+        crate::out_line!("Use \"stake\" to make this wallet a staker.");
         print_serving_posture(val);
         print_staking_work(val);
         return;
     }
     if let Some(balance) = val.get("balance") {
-        println!("Staked balance:");
+        crate::out_line!("Staked balance:");
         print_staked_balance(balance, "  ");
     }
     let count = val
         .get("staked_output_count")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    println!("Staked outputs:  {count}");
+    crate::out_line!("Staked outputs:  {count}");
     // `pscan_synced_height` is the scan's exclusive frontier, the first
     // block it has not covered (`wallet_rpc.yaml`): it has scanned through
     // the block before it.
     match val.get("pscan_synced_height").and_then(Value::as_u64) {
-        Some(frontier) => println!(
+        Some(frontier) => crate::out_line!(
             "Staking scan:    through block {}",
             crate::display::block_of_count_text(frontier, "none (nothing scanned yet)")
         ),
-        None => println!("Staking scan:    not yet scanned"),
+        None => crate::out_line!("Staking scan:    not yet scanned"),
     }
     print_serving_posture(val);
     print_staking_work(val);
-}
-
-/// The word a person types for each wire kind (`stake add`, `stake return`,
-/// `stake release`; claims are the wallet's own). An unknown kind is a newer
-/// server: echo it.
-fn kind_word(kind: &str) -> &str {
-    match kind {
-        "drain" => "return",
-        "exit" => "release",
-        other => other,
-    }
-}
-
-/// `in_flight` and `outcomes` (WR-Q1, WR-Q2), one line each. Nothing is
-/// printed when both are empty. An unknown state or outcome is echoed, never
-/// hidden.
-fn print_staking_work(val: &Value) {
-    let in_flight: Vec<InFlightEntry> = val
-        .get("in_flight")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
-    let outcomes: Vec<StakingOutcomeEntry> = val
-        .get("outcomes")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
-    if !in_flight.is_empty() {
-        println!("In progress:");
-        for entry in &in_flight {
-            println!("  {}", in_flight_line(entry));
-        }
-    }
-    if !outcomes.is_empty() {
-        println!("Ended without completing:");
-        for entry in &outcomes {
-            println!(
-                "  {} {} at block {}: {}",
-                kind_word(&entry.kind),
-                entry.outcome.replace('_', " "),
-                entry.at_height,
-                entry.reason
-            );
-        }
-        println!(
-            "Use \"stake acknowledge <{}>\" to clear an ending once you have read it.",
-            outcomes
-                .iter()
-                .map(|e| kind_word(&e.kind))
-                .collect::<Vec<_>>()
-                .join("|")
-        );
-    }
-}
-
-fn in_flight_line(entry: &InFlightEntry) -> String {
-    let line = in_flight_state_line(entry);
-    match funds_sentence(entry) {
-        Some(funds) => {
-            let line = line.trim_end();
-            let stop = if line.ends_with('.') { "" } else { "." };
-            format!("{line}{stop} {funds}")
-        }
-        None => line,
-    }
-}
-
-/// What `reserved` has been read as. The sentence that says a transaction
-/// was not mined is built only for [`ReservedReading::Holds`]. A zero hold
-/// and an unread amount are also how a zero-fee claim looks, and the
-/// staking scan cannot show whether that claim was mined
-/// (`WALLET_RPC_STAKING_OUTCOMES.md` §5): it ends `ended_unconfirmed`.
-enum ReservedReading {
-    Holds(shekyl_units::AtomicUnits),
-    HoldsNothing,
-    Unread,
-}
-
-fn reserved_reading(entry: &InFlightEntry) -> ReservedReading {
-    match entry.reserved.0.map(shekyl_units::AtomicUnits::from) {
-        Some(amount) if amount != shekyl_units::AtomicUnits::ZERO => ReservedReading::Holds(amount),
-        Some(_) => ReservedReading::HoldsNothing,
-        None => ReservedReading::Unread,
-    }
-}
-
-/// The record remains until the scan has passed this block. Said for a zero
-/// hold and for an unread amount. It does not say the scan will decide
-/// whether the record was mined.
-fn record_stays_until(height: impl std::fmt::Display) -> String {
-    format!("This record stays until the staking scan has passed block {height}.")
-}
-
-/// What an entry still holds (WR-Q6) and, when it has an end date, that
-/// the record stays until the staking scan passes it. Only an entry that
-/// holds something is said to hold funds that return: a zero-fee claim
-/// reserves none. When the staking scan has not run, the amount is not
-/// known yet, and the line says so rather than imply nothing is held.
-fn funds_sentence(entry: &InFlightEntry) -> Option<String> {
-    let end = entry.funds_return_at.0;
-    match reserved_reading(entry) {
-        ReservedReading::Holds(amount) => {
-            let amount = format_amount(amount.to_raw());
-            Some(match end {
-                Some(h) => format!(
-                    "It holds {amount}; if its transaction was not mined, that returns \
-                     once the staking scan has passed block {h}."
-                ),
-                None => format!("It holds {amount}."),
-            })
-        }
-        ReservedReading::HoldsNothing => {
-            end.map(|h| format!("It holds nothing. {}", record_stays_until(h)))
-        }
-        ReservedReading::Unread => Some(match end {
-            Some(h) => format!(
-                "What it holds shows once the staking scan has run. {}",
-                record_stays_until(h)
-            ),
-            None => "What it holds shows once the staking scan has run.".to_owned(),
-        }),
-    }
-}
-
-fn in_flight_state_line(entry: &InFlightEntry) -> String {
-    let kind = kind_word(&entry.kind);
-    match (entry.state.as_str(), entry.dispatched_at_height.0) {
-        ("pending", _) => format!("{kind}: waiting to be sent"),
-        ("dispatched", Some(h)) => format!(
-            "{kind}: sent at block {h}, {} attempt{}",
-            entry.attempts,
-            if entry.attempts == 1 { "" } else { "s" }
-        ),
-        ("refused", _) => format!(
-            "{kind}: refused. {}",
-            entry.reason.0.as_deref().unwrap_or("")
-        ),
-        ("expired", _) => {
-            let refused = entry
-                .reason
-                .0
-                .as_deref()
-                .map(|reason| format!(" {reason}"))
-                .unwrap_or_default();
-            format!("{kind}: can no longer be mined.{refused}")
-        }
-        ("held", _) => format!("{kind}: kept. {}", entry.reason.0.as_deref().unwrap_or("")),
-        (other, _) => format!("{kind}: {other}"),
-    }
 }
 
 /// `stake acknowledge <kind>` — clear the endings of that kind that `stake`
@@ -542,9 +403,9 @@ pub fn cmd_acknowledge_outcome(rpc: &RpcSession, kind: &str) -> CommandResult {
 
 pub(crate) fn show_acknowledged(val: &Value) {
     match val.get("cleared").and_then(Value::as_u64) {
-        Some(0) | None => println!("Nothing to clear: those endings were already cleared."),
-        Some(1) => println!("Cleared 1 ending."),
-        Some(n) => println!("Cleared {n} endings."),
+        Some(0) | None => crate::out_line!("Nothing to clear: those endings were already cleared."),
+        Some(1) => crate::out_line!("Cleared 1 ending."),
+        Some(n) => crate::out_line!("Cleared {n} endings."),
     }
 }
 
@@ -584,6 +445,8 @@ pub fn cmd_unstake(rpc: &RpcSession, presentation: &Presentation, yes: bool) -> 
     presentation.say("for good, and staking again later means posting a whole new bond.");
     presentation.say("The released funds return to your staking balance first; collect");
     presentation.say("them to this wallet afterwards with \"stake collect\".");
+    presentation.say("If your stake has not been sent yet, this withdraws it instead:");
+    presentation.say("nothing is posted, and its funds come back to this wallet by themselves.");
 
     super::confirm_money(presentation, "Post the release?", "stake release", yes)?;
 
@@ -600,25 +463,27 @@ pub fn cmd_unstake(rpc: &RpcSession, presentation: &Presentation, yes: bool) -> 
 
 pub(crate) fn show_release(val: &Value) {
     match serde_json::from_value::<UnstakeResult>(val.clone()) {
-        Ok(result) => match result.verdict {
-            DrainVerdictView::Broadcast => {
-                println!("Release posted: {}", result.tx_hash);
-                println!("When the network confirms it, run \"stake collect\" to move");
-                println!("the released funds back into this wallet's balance.");
+        Ok(result) => match result {
+            UnstakeResult::Broadcast { tx_hash } => {
+                crate::out_line!("Release posted: {tx_hash}");
+                crate::out_line!("When the network confirms it, run \"stake collect\" to move");
+                crate::out_line!("the released funds back into this wallet's balance.");
             }
-            DrainVerdictView::AlreadyInChain => {
-                println!(
-                    "An identical release is already confirmed: {}",
-                    result.tx_hash
-                );
-                println!("Run \"stake collect\" to move the released funds back into");
-                println!("this wallet's balance (it may take a moment for the wallet's");
-                println!("own scan to observe the confirmation).");
+            UnstakeResult::AlreadyInChain { tx_hash, .. } => {
+                crate::out_line!("An identical release is already confirmed: {tx_hash}");
+                crate::out_line!("Run \"stake collect\" to move the released funds back into");
+                crate::out_line!("this wallet's balance (it may take a moment for the wallet's");
+                crate::out_line!("own scan to observe the confirmation).");
+            }
+            UnstakeResult::Withdrawn => {
+                crate::out_line!("Your stake had not been sent yet, so it was withdrawn.");
+                crate::out_line!("Nothing was posted. Its funds come back to this wallet by");
+                crate::out_line!("themselves; \"stake info\" shows them on the way.");
             }
         },
         Err(_) => {
             let tx_hash = val.get("tx_hash").and_then(|v| v.as_str()).unwrap_or("?");
-            println!("Release posted (verdict not recognized): {tx_hash}");
+            crate::out_line!("Release posted (verdict not recognized): {tx_hash}");
         }
     }
 }
@@ -666,48 +531,48 @@ pub(crate) fn show_collect(val: &Value) {
                 remainder,
                 another_pool_remains,
             } => {
-                println!(
+                crate::out_line!(
                     "Collection sent: {} ({} SKL on the way to this wallet).",
                     tx_hash,
                     swept.to_atomic_units().to_skl_string(),
                 );
                 if remainder.to_atomic_units().is_zero() && another_pool_remains {
-                    println!(
+                    crate::out_line!(
                         "This collection is complete, but released funds from \
                          another release still remain."
                     );
-                    println!("Run \"stake collect\" again once this pass confirms.");
+                    crate::out_line!("Run \"stake collect\" again once this pass confirms.");
                 } else if remainder.to_atomic_units().is_zero() {
-                    println!(
+                    crate::out_line!(
                         "Nothing further remains: once this confirms, the \
                          collection is complete."
                     );
                 } else {
-                    println!(
+                    crate::out_line!(
                         "{} SKL still remains in the staking balance (not yet \
                          spendable, or beyond this pass's size).",
                         remainder.to_atomic_units().to_skl_string()
                     );
-                    println!("Run \"stake collect\" again once this pass confirms.");
+                    crate::out_line!("Run \"stake collect\" again once this pass confirms.");
                 }
             }
             CollectUnstakedResult::NothingLeft => {
-                println!("Nothing left to collect: the release's funds are already in");
-                println!("this wallet (or on their way in a previous pass).");
+                crate::out_line!("Nothing left to collect: the release's funds are already in");
+                crate::out_line!("this wallet (or on their way in a previous pass).");
             }
         },
         Err(_) => {
             let tx_hash = val.get("tx_hash").and_then(|v| v.as_str()).unwrap_or("?");
-            println!("Collection sent (reply not recognized): {tx_hash}");
+            crate::out_line!("Collection sent (reply not recognized): {tx_hash}");
         }
     }
 }
 
 fn print_serving_posture(val: &Value) {
     let posture = val.get("posture").and_then(Value::as_str);
-    println!("Serving posture:     {}", serving_posture_display(posture));
+    crate::out_line!("Serving posture:     {}", serving_posture_display(posture));
     if let Some(line) = serving_priority_line(val.get("serving_priority_not_lowered")) {
-        println!("{line}");
+        crate::out_line!("{line}");
     }
 }
 
@@ -768,10 +633,8 @@ pub fn cmd_stake_join(_rpc: &crate::rpc_client::RpcSession, shard_ids: &[u64]) -
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        in_flight_line, kind_word, serving_posture_display, serving_priority_line,
-        FOUNDATION_PHRASE,
-    };
+    use super::staking_lines::in_flight_line;
+    use super::{kind_word, serving_posture_display, serving_priority_line, FOUNDATION_PHRASE};
     use shekyl_wallet_rpc::types::InFlightEntry;
     use shekyl_wallet_rpc::FOUNDATION_POSTURE_WARNING;
 
@@ -866,6 +729,16 @@ mod tests {
         assert_eq!(
             in_flight_line(&entry("some_later_state", None, None)),
             "return: some_later_state"
+        );
+        let mut due = entry("pending", None, None);
+        due.reason = Some(
+            "Your stake is due, but network fees are above what its funds can pay.".to_owned(),
+        )
+        .into();
+        let waiting = in_flight_line(&due);
+        assert!(
+            waiting.contains("waiting to be sent") && waiting.contains("network fees"),
+            "a due stake's reason is shown: {waiting}"
         );
         assert_eq!(kind_word("exit"), "release");
         assert_eq!(kind_word("stake"), "stake");

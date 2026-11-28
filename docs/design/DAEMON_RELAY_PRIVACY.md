@@ -83,9 +83,9 @@ adversary **clearnet-only** and the black-hole adversary transport-independent
 collapses from π₀≈0.45 (clearnet, 30 % attack) to 0.000 (Tor) — so the Tor
 recommendation rests on a measurement, not on reasoning. §11 anchors every finding against the Dandelion++ paper and the Bitcoin
 Core source. Decisions D-1…D-7 stand as amended; §7 is the Round-3 agenda.
-**Process rule:** [`26-sub-pr-design-discipline.mdc`](../../.cursor/rules/26-sub-pr-design-discipline.mdc)
+**Process rule:** [`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc)
 (FFI-boundary-moving), and
-[`20-rust-vs-cpp-policy.mdc`](../completed/RULE_20_RUST_VS_CPP.md)
+[`RULE_20_RUST_VS_CPP.md`](../completed/RULE_20_RUST_VS_CPP.md)
 §"Migration is a planning activity" — this document exists so the port is not
 folded into feature work.
 **Spec-first per** [`05-system-thinking.mdc`](../../.cursor/rules/05-system-thinking.mdc).
@@ -1732,7 +1732,7 @@ art, credited as such, and worth reading. It is **not** a dependency:
    monorepo-internal with workspace-relative dependencies, so consuming it
    means vendoring at a pinned commit, not `cargo add` — a
    [`17-dependency-discipline`](../../.cursor/rules/17-dependency-discipline.mdc)
-   posture change, and a [`10-shekyl-first`](../../.cursor/rules/10-shekyl-first.mdc)
+   posture change, and a [`110-shekyl-first`](../../.cursor/rules/110-shekyl-first.mdc)
    question about adopting a sibling's application code.
 2. **The shape is wrong for this seam.** `dandelion-tower` is a
    `tower::Service` stack over tokio timers and futures streams, and abstracts
@@ -2290,7 +2290,7 @@ traffic (not a new peer), the net is dominated by the ~86× rate reduction.
   g-enriched draw before reshape forwards to it. Reusing "`out_mapping_[other]`"
   is not sufficient if the peer *in* that slot was re-rolled by churn.
 
-**Deferred to implementation (RP-2+, with its own design round per rule 20):**
+**Deferred to implementation (RP-2+, with its own design round per `RULE_20_RUST_VS_CPP`):**
 the actual re-stem wiring in `levin_notify` / `tx_pool`, the tx-hash-keyed retry
 store, and the `out_mapping_` alternate-selection helper. This section specifies
 *what* must hold; the *how* is a later PR. Acceptance gates: W1 and W6 (closed by
@@ -3580,7 +3580,7 @@ line-number verification, and every port anchor holds at source on `origin/dev`:
 fresh-draw-on-churn refill at [dandelionpp.cpp:160]; outbound-only fluff on Tor/I2P
 at [levin_notify.cpp:448]; fluff-on-expiry at [cryptonote_core.cpp:1087].
 
-**Rust owns the logic; C++ holds an opaque handle (rules 20/40).** `stem_map.rs`
+**Rust owns the logic; C++ holds an opaque handle (`RULE_20_RUST_VS_CPP`/`RULE_40_FFI_DISCIPLINE`).** `stem_map.rs`
 already implements the map. RP-2a reimplements `dandelionpp.cpp`'s ~210 lines of
 logic as **forwarding calls** to a map FFI in `shekyl-ffi`, and keeps
 `dandelionpp.h`'s class ABI so `levin_notify.cpp` and the `net.cpp` gtests compile
@@ -3651,7 +3651,7 @@ in daemon behaviour. Each is verified at the call site, not paraphrased.
   nil-collapsed order passes the map gtests and **misassigns noise channels** in
   the daemon; micro-test (6) pins the order.
 
-**Type security — the migration's dividend (rule 25).** Rust owns the map with
+**Type security — the migration's dividend (rule 125).** Rust owns the map with
 `Option<ConnectionId>` (an empty slot is `None`, not a magic nil UUID) and a
 `ConnectionId([u8; 16])` newtype; `stem_for`'s "must fluff" is `None`, not a
 sentinel. The FFI maps `None ↔ nil-uuid` **explicitly at the boundary** so zero
@@ -3808,7 +3808,7 @@ already draw different sequences. `EmbargoTimer`'s table *is* the distribution �
 integer, built by recurrences with no transcendentals, bit-identical across
 platforms, and pinned by fingerprint in `tests/golden_vector.rs`. Fixing the
 distribution in C++ would re-create debt the migration must pay down (rules
-16/20). So the draw moves, and F-1/F-2/F-3 die together: the value, the
+16/`RULE_20_RUST_VS_CPP`). So the draw moves, and F-1/F-2/F-3 die together: the value, the
 distribution, and the derivation all come from one place.
 
 **The seam is smaller than RP-2a's — no handle.** The map needed one because it
@@ -4145,7 +4145,7 @@ whether 3a lands cleanly with the snapshot seam intact.
    round tractable: the primitives stay dependency-light, synchronous, and pure
    `&mut self` steps — which is exactly the property the `run_*` force-step
    hooks, and therefore the 33-test oracle, depend on. The new crate owns the
-   driver and the transport callbacks and depends on the primitives; rule 25's
+   driver and the transport callbacks and depends on the primitives; rule 125's
    "implement logic in a dedicated crate" points the same way.
 
 ### 18.4a The shim is the layer the oracle cannot see
@@ -4662,7 +4662,7 @@ consolidation's whole value is that it removes a seam rather than adding a
 mechanism. If it ends with the seam still standing under a different name, it did
 not happen.
 
-**Identifiers this round registers** (rule 94 — a family registers at birth, and
+**Identifiers this round registers** (rule 194 — a family registers at birth, and
 these are numbered in discovery order, which is not document order):
 
 | ID | Invariant | Defined | Acceptance |
@@ -8320,10 +8320,10 @@ all.**
 whether `decision_interval` is constant, and whether the adversary controls the
 timing of its own judgement.** All three belong in the comparison.
 
-## 38. Q-10.1 answered: Rust owns it — and rule 20 dissolves the plumbing problem
+## 38. Q-10.1 answered: Rust owns it — and `RULE_20_RUST_VS_CPP` dissolves the plumbing problem
 
-**2026-08-01, maintainer ruling: the reputation state is Rust's, and per rule
-20 Rust should own as much of this as possible.** That does not merely assign
+**2026-08-01, maintainer ruling: the reputation state is Rust's, and per
+`RULE_20_RUST_VS_CPP` Rust should own as much of this as possible.** That does not merely assign
 the accumulator — **it changes the architecture, because the obvious wiring
 becomes the wrong one.**
 
@@ -8333,7 +8333,7 @@ The obvious design lets `tx_pool` report each embargo's resolution, since that
 is where it arms and fires today. **`tx_pool` holds no relay-zone handle**, so
 importing the outcome means **building a new C++ path from the mempool into
 the relay layer** — and every byte of that path is **C++ deciding something
-Rust could decide.** Rejected under rule 20.
+Rust could decide.** Rejected under `RULE_20_RUST_VS_CPP`.
 
 **The relay layer already sees both directions**: it *chooses* the stem
 successor, and it is told the `source` of every arriving transaction. So
@@ -8411,7 +8411,7 @@ cannot be called until identity reaches that layer, and there are exactly two
 ways to get it: **hash the blobs in the notify path** (new work in a layer that
 deliberately treats them as opaque) or **plumb hashes from `cryptonote_core`,
 which already has them**, through `net_node` → `notify`. The second is the
-rule-20 direction — core hands over data it already holds — and it is a
+`RULE_20_RUST_VS_CPP` direction — core hands over data it already holds — and it is a
 signature change through two layers, which is its own commit.
 
 **So §33.2's finding is *not* closed: the signal still does not exist in
@@ -8966,7 +8966,7 @@ job*, and that — not ordering — is what §42.5's open 1 calls non-mechanical
 The relay plan already crosses the FFI: `shekyl_relay_zone_plan_relay_with_refresh`
 returns `SHEKYL_RELAY_PLAN_STEM` / `NO_ROUTE` / `FLUFF_EPOCH`, and the stem
 path at `levin_notify.cpp` consumes it. **Rust decides, C++ dispatches** — the
-architecture rule 20 asks for is already in place for the phase.
+architecture `RULE_20_RUST_VS_CPP` asks for is already in place for the phase.
 
 **The covert branch is the one path that never asks.** So the restoration is
 not a port of working C++ into Rust; it is bringing an inherited bypass under
@@ -8981,7 +8981,7 @@ a seam that already exists, and the correct model is already on the Rust side
 | dummy payload bytes | **Rust** — one owner for the covert parameters |
 | strand dispatch, levin fragmenting, socket write | **C++** — epee-bound, stays |
 
-Per rule 40's coarse-call rule this is **one** crossing returning a plan that
+Per `RULE_40_FFI_DISCIPLINE`'s coarse-call rule this is **one** crossing returning a plan that
 carries phase *and* carrier *and* slot — the precedent being
 `shekyl_relay_zone_roll_originated_zone`, which folded a roll and its mapping
 into a single call rather than shuttling an intermediate verdict across.
@@ -9345,7 +9345,7 @@ packed-byte decoding reaches the watch, arrival resolves as propagated, and
 the unreturned id resolves as **silent through the production poll path** at
 a `now` past any adopted draw — plus null-handle/null-hash no-op checks.
 
-> **SUPERSEDED SAME DAY BY §47 — rule 20 applied to the checklist below
+> **SUPERSEDED SAME DAY BY §47 — `RULE_20_RUST_VS_CPP` applied to the checklist below
 > deleted it.** The join key is *this layer's* fact (`TxId` is documented as
 > opaque join bytes), so Rust derives it **from the blob** and C++ hands over
 > only what it already holds at each call site. `tvc.m_tx_hash`, the
@@ -9391,9 +9391,9 @@ design left in it. Landing the FFI half separately keeps the branch green and
 puts the contract (window choice, every-zone arrival, packed layout) under
 test before its first C++ caller exists.
 
-## 47. §12.11's signal exists in production — the plumbing landed as a rule-20 collapse
+## 47. §12.11's signal exists in production — the plumbing landed as a `RULE_20_RUST_VS_CPP` collapse
 
-**2026-08-01.** The maintainer's reminder — *rule 20 as you proceed* — applied
+**2026-08-01.** The maintainer's reminder — *`RULE_20_RUST_VS_CPP` as you proceed* — applied
 to §46.2's checklist deleted most of it. **The C++ half landed as ~40 lines
 with no signature changes, and §33.2's finding is closed: the per-successor
 disarm signal production never recorded now exists.**
@@ -9465,7 +9465,7 @@ was cleanly constructed and its premise was wrong.
 
 ### 48.1 The finding
 
-The rule-20 argument said: the join never leaves this layer, so the only
+The `RULE_20_RUST_VS_CPP` argument said: the join never leaves this layer, so the only
 requirement is *same bytes → same key on both paths*. **The join is local —
 the inputs are not.** The stem side hashes what `O` sent; the arrival side
 hashes what the network returned, after arbitrary intermediate hops. Nothing
@@ -9522,9 +9522,9 @@ re-serialization charges `O`'s honest successor.** Struck at the site.
 already workspace-pinned — not a policy choice. Moot by deletion; the join
 key is now the consensus hash itself.)*
 
-### 48.4 The revised rule-20 axis, recorded because it will recur
+### 48.4 The revised `RULE_20_RUST_VS_CPP` axis, recorded because it will recur
 
-Rule 20 was applied on *"is this key compared with anything external?"* **The
+`RULE_20_RUST_VS_CPP` was applied on *"is this key compared with anything external?"* **The
 load-bearing axis is: do all parties who must agree on the key derive it from
 the same input?** Here one side hashed what it sent and the other what the
 network returned. **The canonical tx hash exists precisely because blob bytes
@@ -10161,7 +10161,7 @@ telemetry. Closed — after two corrections about where it belonged.
 
 **First**: I built the readout as `connection_info` fields — **73 lines of C++
 across 7 files** against 54 in Rust — for one number. Reverted on the
-rule-20 challenge.
+`RULE_20_RUST_VS_CPP` challenge.
 
 **Second, and it reverses the first's reasoning**: I justified the revert as
 *"premature, and the RPC layer is C++ anyway."* **Wrong — there is a Rust
@@ -11890,7 +11890,7 @@ matters most:
 
 **Correcting my own claim.** §64.4 called the origin-zone field *"a
 persisted-metadata change, so §42's version-constant discipline applies."*
-**It does not.** [`42-serialization-policy`](../../.cursor/rules/42-serialization-policy.mdc)
+**It does not.** [`142-serialization-policy`](../../.cursor/rules/142-serialization-policy.mdc)
 is scoped by its own `globs` to `rust/shekyl-engine-state/**` and
 `rust/shekyl-engine-file/**` — the **wallet's** persisted Rust blocks.
 `txpool_tx_meta_t` is daemon-side C++ LMDB state and is not governed by it.
@@ -12393,7 +12393,7 @@ would have kept reporting numbers for a network that does not exist. **That is
 F-7's failure mode — an input measured on a configuration the deployment does
 not use — re-created underneath the fix for F-7.**
 
-**Rust owns it now** (rule 20): `params::P2P_DEFAULT_OUT_PEERS`, exported as
+**Rust owns it now** (`RULE_20_RUST_VS_CPP`): `params::P2P_DEFAULT_OUT_PEERS`, exported as
 `shekyl_p2p_default_out_peers()`, with the `#define` **deleted** and the three
 C++ consumers plus the one gtest reading the FFI. Adding a Rust constant while
 leaving the `#define` in place would have created a *sixth* mirror with no
@@ -12671,10 +12671,12 @@ They are a separate surface and a separate curve.)*
 >
 > Every value derived from the cells moves with them: the clearnet hop is
 > 195 ms (144.31 + 0.96 ms of node crypto + 50 ms transit) and the Tor hop
-> 1770 ms; the clearnet embargo 194 s and the Tor embargo 511 s; the wallet
-> wait (`ADOPTED_PROPAGATION_TIMEOUT_SECS`) 2352 s; the origin retry
-> 1176 s (§92.5c; the retry was REVERSED 2026-11-18, and the figure is now
-> one fire of the overdue budget). §97's register carries them.
+> 1770 ms; the clearnet embargo draw's mean 194 s and the Tor draw's 511 s.
+> Each deadline is that draw plus the connector's floor (§100), so the
+> figures read from the timer are later by it: the wallet wait
+> (`ADOPTED_PROPAGATION_TIMEOUT_SECS`) is 2409 s, and one fire of the
+> overdue budget is 1233 s (§92.5c; the origin retry that figure once
+> timed was REVERSED 2026-11-18). §97's register carries them.
 
 §71's *"and ML-DSA-65 signatures"* does not hold for ordinary transactions.
 `shekyl_fcmp_verify` takes `pqc_pk_hashes_ptr` (one key scalar `k = H_ℓ(pk)`
@@ -13014,7 +13016,7 @@ that the constant needs to roughly double, not move an order.**
 > [`CONSENSUS_C2_R1_REORG.md`](../completed/CONSENSUS_C2_R1_REORG.md) §3):** the
 > per-block-checkpoint fast path this section found was **deleted** — the
 > "unmade shipping decision" is made: not shipped. The reopening criterion
-> (a named design round; interim trigger 72 h initial sync on the rule-76
+> (a named design round; interim trigger 72 h initial sync on the rule-176
 > floor device) carries this section's concern forward; the analysis below
 > is kept as the record it was.
 
@@ -13037,7 +13039,7 @@ and the block path pays full verification. At 127 ms, one year at 20k tx/day
 > *false* for historical blocks — the checkpoint skip was what rescued them, and
 > it is gone.
 >
-> **This is a Pi-4 provisioning claim under [`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc),
+> **This is a Pi-4 provisioning claim under [`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc),
 > so it is not left as a note.** The relay lane owns re-deriving initial-sync
 > cost without the checkpoint skip; queued in `FOLLOWUPS.md` with that blocker
 > and a pre-genesis target. **The retraction is written here rather than only in
@@ -13110,7 +13112,7 @@ Three claims hung on it, and two do not survive:
   > default mitigation is now unmitigated, so §74.2's 11-day figure is the case
   > rather than the worst case. The re-derivation is queued in
   > [`FOLLOWUPS.md`](../FOLLOWUPS.md) with its blocker (the replacement figure
-  > needs a measurement, not an argument) and its rule-76 owner.
+  > needs a measurement, not an argument) and its rule-176 owner.
 - **Large-input transactions are under-provisioned — this survives, and it is
   the real output.** 383 ms against a 175 ms constant at 4 inputs and chain
   age, on the arm the policy derives from. **A privacy penalty correlated with
@@ -13449,7 +13451,7 @@ the minimum spec later *shortens* the embargo — a change every node must adopt
 together. **The spec is therefore genesis-frozen in the same sense staking
 default-on is** (the genesis-freeze bucket): not literally unchangeable, but
 changeable only by coordinated upgrade, which §75's rule
-([`75-system-autonomy`](../../.cursor/rules/75-system-autonomy.mdc)) exists to
+([`175-system-autonomy`](../../.cursor/rules/175-system-autonomy.mdc)) exists to
 minimise. **Choosing it low costs latency forever; choosing it high sorts
 anonymity forever.** That asymmetry belongs in the decision.
 
@@ -13724,7 +13726,7 @@ hierarchies**, so the ratio may well drift with depth.
 - **it holds** → the check §80.6 wanted, now earned rather than assumed.
 
 The x86 arm is fast, so this is cheap. **Measure both columns per tier.**
-*(This is [`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc)
+*(This is [`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc)
 rule 3 in its first application: cross-machine ratios are measured, never
 assumed.)*
 
@@ -13739,7 +13741,7 @@ synthesized depth-5 number as measured and **skips the re-measurement the
 schedule exists to trigger** — which is `175`'s failure exactly: a plausible
 number standing where a measurement belongs. **The difference is that here we
 would know it, and can say so at the value.**
-*(Rule 4 of [`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc).)*
+*(Rule 4 of [`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc).)*
 
 ### 81.3 Which corrects what the schedule is for
 
@@ -13761,7 +13763,7 @@ device landscape does (*"if we ever need to switch to our quantum computer
 mobile devices"*).
 
 Landed as
-[`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc),
+[`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc),
 carrying the floor itself, why it is a decision rather than a benchmark note,
 the four rules §81.1–81.2 generalise, and the **asymmetry that governs moving
 it**: too low is an error with a feedback channel, too high is one nothing
@@ -13842,7 +13844,7 @@ rather than a scalar with a scheduled bump.
 ### 82.5 Owed
 
 **The Pi columns.** Rule 3 of
-[`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc):
+[`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc):
 cross-machine ratios are measured, never assumed. The 5.56× invariant was
 established on the *input* axis; §81.1 flagged that it may drift with depth
 because deeper trees mean larger working sets against very different cache
@@ -13903,7 +13905,7 @@ edit rather than vigilance.**
 > **And it gives the schedule teeth it otherwise would not have. A dated note
 > in a design document is a hope; a table that stops answering is a deadline.**
 
-*(This is [`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc)
+*(This is [`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc)
 rule 4 with an enforcement mechanism: a projection is a prior to be confirmed,
 and refusing past the edge is what makes the confirmation happen rather than
 be assumed.)*
@@ -13999,7 +14001,7 @@ spreads (0.36, 0.23) are *narrower* than the input axis's own 0.39.
 
 > **The strongest form of the result is the ordering: the control drifted
 > MORE than the watch cell.** A cache spill in the 8-input depth-7 cell would
-> have reversed that. **§80.6's invariant is earned**, and rule 76.4 stays
+> have reversed that. **§80.6's invariant is earned**, and rule 176.4 stays
 > precautionary rather than becoming load-bearing.
 
 **And the arc's first clean pre-registration.** Both branches of §84.1 were
@@ -14036,9 +14038,9 @@ The totals hide it. Per-layer:
 found none. What it says is that **the depth-walking work is slightly more
 Pi-unfavourable than the average workload.**
 
-### 85.5 Which sharpens rule 76.4 exactly where the schedule operates
+### 85.5 Which sharpens rule 176.4 exactly where the schedule operates
 
-Rule 76.4 forbids scaling a **value**. **The schedule's actual future move is
+Rule 176.4 forbids scaling a **value**. **The schedule's actual future move is
 to scale an *increment*:** *"tier 5 passed, measure the delta on x86, add
 5.56×."*
 
@@ -14048,7 +14050,7 @@ direction, same invisibility as everything else this arc has caught.
 > **And the totals being flat is precisely what makes the increment shortcut
 > look safe.** The reassuring result is the one that sets the trap.
 
-Rule 76.4 amended to read **values *and* increments**.
+Rule 176.4 amended to read **values *and* increments**.
 
 ### 85.6 The capture was lossy, and it gets the jig treatment
 
@@ -14114,7 +14116,7 @@ stem-over-Tor round:
 | --- | --- |
 | `hop`'s definition | fixed (§71): receive-to-forward, transit + verification + scheduling, identical on both transports |
 | the verification surface | measured on both arms, 48 cells, invariant earned (§85) |
-| minimum spec | decided — Pi 4, and now a rule (§78, `76-device-provisioning-floor`) |
+| minimum spec | decided — Pi 4, and now a rule (§78, `176-device-provisioning-floor`) |
 | shape handling | D adopted, table not fit, refuses past its edge (§80, §83) |
 | per-zone embargo precondition | scoped to **two reserved bits** with a safe default (§65.4) |
 | the three gates | identified (§64.2) |
@@ -14126,7 +14128,7 @@ discovering mid-round that the two arms were measuring different quantities.
 
 ## 87. The guards must defend themselves — a spec for D's implementation
 
-**2026-08-05, maintainer.** §83.3 and rule 76.4 are currently *explained*. **A
+**2026-08-05, maintainer.** §83.3 and rule 176.4 are currently *explained*. **A
 comment explaining a guard is a hope.** Both can be made structural, and the
 spec belongs here before the table is built.
 
@@ -14144,7 +14146,7 @@ difference is what it costs to remove: a reviewer who thinks the refusal is
 brittle must **delete a test whose name states the consequence**, which is a
 different act from relaxing a `panic!`.
 
-### 87.2 Rule 76.4 becomes structural rather than a rule
+### 87.2 Rule 176.4 becomes structural rather than a rule
 
 **Give each table cell a provenance field** — `measured_on: Pi4 | X86` — and
 **assert that every cell on the spec path is `Pi4`.**
@@ -14561,7 +14563,7 @@ usability cost (rules 80, 82) and becomes an honest disclosure.
 
 ### 89.6.4 Interim, and who owns the fix
 
-**The interim is the worst-zone global — 2352 s, one value, no zone parameter.**
+**The interim is the worst-zone global — 2409 s, one value, no zone parameter.**
 Chosen *because* it requires no machinery: it is the cheapest thing to delete
 when the wallet stops holding a relay constant. The per-zone accessor and the
 per-zone FFI argument added earlier in this round were **removed rather than
@@ -15849,7 +15851,7 @@ interval's own symbols are deleted, as the block below records).
 > also stays, as the confidence of a **status** figure: the age at which
 > the daemon reports an unpublished own transaction overdue is the shared
 > timer's 1-in-10 quantile over two fires
-> (`origin_publication_budget_ms`, 2352 s). Nothing is sent on that figure.
+> (`origin_publication_budget_ms`, 2466 s). Nothing is sent on that figure.
 >
 > **Recorded when the write lands.** The zone asks for a reshape or a held
 > origin's first send and arms nothing; the stem is recorded, and its
@@ -16392,7 +16394,7 @@ exactly what a surprising measurement would distort.**
 
 ### 94.4 What lands
 
-`ANON_ZONE_TRANSIT_MEASURED_MS` — registered at birth per rule 94 — replacing
+`ANON_ZONE_TRANSIT_MEASURED_MS` — registered at birth per rule 194 — replacing
 `ANON_ZONE_TRANSIT_ASSUMPTION_MS`, carrying the `Provenance` field §87.2
 introduced, so a reader can tell a measured value from a labelled assumption
 without leaving the code. The assumption constant is **deleted in the same
@@ -16575,13 +16577,13 @@ round was not simply run on a remote machine.
 
 **Both Tor daemons' first hops leave the measurement host, so its uplink appears
 twice in every sample.** A datacenter VM has a materially better uplink than the
-provisioning floor: rule 76 names a Raspberry Pi 4, and a Pi 4 is not sitting on
+provisioning floor: rule 176 names a Raspberry Pi 4, and a Pi 4 is not sitting on
 10 GbE. Measuring there biases transit **low** — and §94.2(d) already fixed
 under-estimating as the privacy-losing direction, because it shortens the
 embargo. A datacenter reading would be a *lower* bound on what a floor node
 sees, which is the bound this round must not adopt.
 
-This is rule 76's own warning one axis over: not *the CPU that was handy*, **the
+This is rule 176's own warning one axis over: not *the CPU that was handy*, **the
 uplink that was handy**.
 
 **Amended to:** the host's network position is recorded with every session and
@@ -16607,7 +16609,7 @@ direction — the same sign as the missing transit term (§91.6), the two `F′`
 errors before it, and every other omission this arc has found.
 
 **Why the Pi does not host the transit measurement, even though it is the
-floor.** Rule 76's domain is *work time*, and it is already applied where it
+floor.** Rule 176's domain is *work time*, and it is already applied where it
 belongs: `verify_cost.rs` carries `Provenance::MeasuredPi4`, asserted by test.
 Transit is not work time. Two further reasons:
 
@@ -17455,14 +17457,15 @@ row. Pins below were read at `98fbd20acb`.
 | Flush averages: `FLUFF_AVERAGE_IN_SECS` 5, `FLUFF_AVERAGE_OUT_QUARTER_SECS` 10, `FLUFF_AVERAGE_IN_QUARTER_SECS` 20 | `params.rs:597` to `:603` | **Assumption** for the parameters: inherited from the paper's implementation, never derived for Shekyl. The **realised** flush distribution (decision to bytes on the wire) is implementation timing, **RustPath since 2026-11-05 (fleet hosts, not the floor device).** **UPDATE 2026-11-05 (shekyl-dev `infrastructure/captures/p2p-remnant/README.md`):** on the Rust path the realised flush is the drawn delay plus the `Relay`-class wake delay (the `hop` row: ≤ 0.33 ms idle, ≤ 2.3 ms on a busy lab host without the carrier) plus the transport's write, read at session close as the write-stall histogram with `in_flight_at_close=0` on every session: lab-local sessions finished writes under 4 ms (max 1.1–3.9 ms); the cloud host's inbound sessions across the public internet carried a 17–57 ms tail (2^24–2^25 ns bins, four writes). The implementation adds milliseconds to averages drawn in seconds; a full realised-versus-drawn distribution was not taken (the fluff lines carry no draw). | `FluffScheduler` (`DandelionParams::inherited`), the flood model's flush draw | The parameters are parameters and are not measured. The realised distribution's floor-device reading, with the draw logged beside the write, when the parameters are derived |
 | Dandelion++ epoch: `CRYPTONOTE_DANDELIONPP_MIN_EPOCH` 10 min, `EPOCH_RANGE` 30 s, `STEMS` 2 | `shekyl-relay/src/owner/actor.rs` `RelayConfig::inherited` (`stems` 2, `min_epoch_secs` 600, `epoch_jitter_secs` 30); mirrored by `DandelionParams::inherited`. *Records-was:* `src/cryptonote_config.h` at `ac3836de90` (lines 115–117), read by `public_zone_params()` in `levin_notify.cpp`, deleted 2026-11-05 | **Assumption.** The paper's parameters, inherited. Epoch length is a privacy parameter (§23), not a reading | `EpochScheduler`, `StemMap` width | Not measured. Reopened by a design round, not by a run |
 | Embargo tick, `DEFAULT_EMBARGO_TICK_MILLIS` 250 | `schedule.rs:435` | **Assumption.** A discretisation choice argued on instant preemption; §94.10 says the step-density argument is its own round | `derive_embargo` | Not a measurement. §94.10's tick round |
-| `ADOPTED_PROPAGATION_TIMEOUT_SECS`, 2352 s | `schedule.rs:473` | **Derived** from the Tor transit row, the hop row and `fluff_return_ms`: the longest transit's 1-in-100 survival quantile | `shekyl_dandelionpp_propagation_timeout_seconds` (the wallet's wait) | Moves with its inputs, pins second (§94.10) |
+| The embargo floor, 36.5 s on clearnet and 57 s on Tor | `schedule.rs` `EmbargoTimer::adopted_floor_millis`, from `DandelionParams::embargo_floor_hops_ms` and `FluffScheduler::single_path_return_millis`; carried by `EmbargoTimer::adopted` (`floor_millis`) | **Derived** (§100) from the hop row, `fluff_probability_pct`, `EMBARGO_FULL_TRAVEL_PROBABILITY`, the inbound fluff-flush mean and `PROPAGATION_FALSE_FAIL_ONE_IN`: the stem length one stem in ten exceeds (11 hops) and the two hops of the shortest return, times the hop, plus the 1-in-100 quantile of two inbound flush waits (33.75 s), rounded up to a tick | Every embargo deadline, and so every figure read from the timer | Moves with its inputs. It does not read `fluff_return_ms`; §100.2 says why |
+| `ADOPTED_PROPAGATION_TIMEOUT_SECS`, 2409 s | `schedule.rs` | **Derived** from the Tor transit row, the hop row, `fluff_return_ms` and the floor row: the longest transit's 1-in-100 survival quantile | `shekyl_dandelionpp_propagation_timeout_seconds` (the wallet's wait) | Moves with its inputs, pins second (§94.10) |
 | `INHERITED_EMBARGO_SECS`, 39 s | `params.rs:486` | **Assumption.** The inherited daemon's `CRYPTONOTE_DANDELIONPP_EMBARGO_AVERAGE`, kept as the records-was the tests pin against | Tests only: `adopted_params_change_provenance_not_behaviour` and the FFI's "not the inherited 39 s" assertion. No production consumer | Not measured; it is the number F-1 replaced |
 | Carrier cadence: `NOISE_MIN_DELAY_MS` 3333, `NOISE_DELAY_JITTER_MS` 3334, `MEAN_CADENCE_MS` 5000 | `params/carrier.rs:136`, `:178`, `:189` | **Derived** from the 16 KiB/s bandwidth ceiling, which is a ruling (`COVER_TRAFFIC_RESTORATION.md` §2.8, §3.1), so **Assumption**-based. The realised cadence is **RustPath since 2026-11-05 (fleet hosts, `--dev-relay-cover`, clearnet only).** **UPDATE 2026-11-05 (shekyl-dev `infrastructure/captures/p2p-remnant/README.md`):** the relay owner transports each window; the written lines carry timestamp and size only. On a lab host with two open links: 275 windows, gaps per channel n=273 min 3340 p50 5078 p90 6334 max 6663 ms against the drawn 3333 + U(0, 3334) ms (min 3333, mean 5000, max 6667) — the realised cadence is the drawn one end to end; every window 20 480 bytes. On the origin host: 258 windows, gaps n=256 with the same body (min 3339 p50 5083 p90 6466 ms) and two gaps of 28.3 and 32.3 s on both channels at once — the relay-owner stall in the `hop` row, during which the carrier is silent: **an observable timing event on the cover link**, reported with the record. Two things the run also shows: the carrier refuses a Tor-only node (`NoiseWithoutOpenLink`: Tor is volume cover), so no Tor cadence exists to read; and an embargo reshape is written as a direct 2002 outside the windows (`Effect::Stem` → `send_batch`), a non-cadenced write on the link, raised as a design question, not ruled. | `NoiseCadence`, the carrier schedule, behind `set_carrier_development` (off in every shipped build) | §3.1c's budget-versus-actual reading on the floor device, development flag only; and whichever ruling the stall and the reshape questions get |
 | Connector deadlines (`shekyl-transport-layer::spans`; *records-was* `transport_spans` in C++, moved 2026-10-13): clearnet dial 1.415 s, handshake 1.426 s, gap 1.430 s; Tor dial 120 s, gap 37.4 s | `rust/shekyl-transport-layer/src/spans.rs:52` to `:81`; D9 (`P2P_TRANSPORT_LAYER.md`, 2026-09-30); clearnet from `docs/benchmarks/p2p_cutover_crossbuild_20260929.md`, Tor from `docs/benchmarks/p2p_tor_gap_cold_20261014.md` | **Clearnet: CppPath for the adopted values; a RustPath reading recorded 2026-11-05, outside D9's conditions.** **UPDATE 2026-11-05 (shekyl-dev `infrastructure/captures/p2p-remnant/README.md`):** the Rust dialer's spans over twelve clearnet dials (two dialers, two targets each, three legs; lab-local and lab-to-cloud across the public internet, x86 hosts): connect 2.3–39.8 ms, handshake 2.0–35.2 ms, dial-to-established 4.3–65.1 ms, every one under the 1.415 s / 1.426 s deadlines by a wide margin. Twelve samples on fleet hosts are not D9's measurement conditions (the floor device, the stated RTT ceiling), so the values stand as written. *Records-was:* **Clearnet: CppPath.** The distributions were taken with the C++ dial path in front (`idle_worker` on the two-worker io pool, the starvation defect the dialer brief records) and the C++ Levin handshake inside the gap. The 700 ms GEO-satellite RTT ceiling in the clearnet form is an **Assumption**, stated. **Tor: RustPath** (`TOR_SPANS_BASIS`; Rick, 2026-10-14): cold first contact on the Rust dialer, 189 sessions pooled from two responders. The dial is bounded by Tor's own SOCKS timeout, where the distribution is censored; the gap is twice the pooled p99, 18.69 s, rounded up. Reopen at 500 pooled Rust-path samples. **Ruled 2026-10-08 (Rick):** each connector's gap is the outbound handshake's only clock, armed by the connector | The connector's armed deadlines (`shekyl_zone_params`), the shutdown wait; the dialer's handshake clock | Clearnet: after PR-3, on the Rust dialer, under D9's measurement conditions; into this register. Tor: at 500 pooled Rust-path samples |
 | Levin invoke timer: the session layer's `INVOKE_TIMEOUT`, 120 s, for a 1002 request's response (`shekyl-p2p-session/src/timing.rs`, brief §7.6). *Records-was:* `P2P_DEFAULT_HANDSHAKE_INVOKE_TIMEOUT` 5000 ms, `src/cryptonote_config.h` at `ac3836de90` (line 199), armed at `net_node.inl:1414` inside `do_handshake_with_peer` and at `:2696` inside `try_get_support_flags` — deleted 2026-11-05 with the C++ host | `timing.rs`; one timing engine wakes it | **Assumption.** The Levin handler's `LEVIN_DEFAULT_TIMEOUT_PRECONDITION`, kept as written. **Not the dialer's clock (Rick, 2026-10-08):** the outbound handshake's only clock is each connector's transport gap, the D9 row above; an inbound handshake is held by the connector profile's `handshake_within` | The session's outstanding 1002 request | Not re-measured; it is a ceiling on a reply, not a pacing value. Support flags are not invoked (the capability is carried in the handshake) |
 | Dial wake spacing | Each connector's dial profile, `shekyl-transport-layer` `dial_profile(connector).wake` (the dial profile, Rick 2026-10-27), drawn by `shekyl-dialer/src/pace.rs` `next_wake_nanos`. **R3 (Rick, 2026-10-12):** `0.5 s + U(0, 1.0 s)`, mean 1 s, PWD-B2's bounded-uniform shape, drawn per dial (`P2P_3_SLICE_3_DIALER_BRIEF.md`, the fill). *Records-was:* ruled 2026-09-25 as a jittered per-dial wake with no number; before the Rust dialer, the C++ `m_connections_maker_interval` idle maker and the 60 s housekeeping timer | **Assumption.** The shape and the number are ruled; neither is measured | The fill (dialer brief) | After PR-3, on the Rust dialer: dial pacing, into this register |
 | In-flight dial bound: Tor 5, clearnet 1 | Each connector's dial profile, `rust/shekyl-transport-layer/src/profile.rs` `dial_profile(connector).in_flight_bound` (the dial profile, Rick 2026-10-27); each dial attempt a task on the transport runtime (the dialer in-flight bound, revision 2, Rick 2026-10-25); a Tor attempt that fails at or after the managed Tor's `SocksTimeout` is final within its test (revision 4, Rick 2026-10-26) | **Measured** (Tor), the floor device, 2026-10-26, on #1190's merged head (`d22ac70aa`): at half dead bound 5's median fill is 508 s over 5 samples, inside the 600 s horizon (bound 1, 1064 s); refill after a Tor respawn 126 s over 3 (bound 1, 928 s) (`docs/benchmarks/p2p_tor_inflight_bound_20261025.md`, the short series; nine full-window `0xF0` replies were still retried then, fixed on #1203, so the medians are slightly long). **Derived** 2026-10-25, restated 2026-10-26, the same record, with half the draws dead, on the full-window-final lifecycle (a dead attempt modelled at the 120 s dial deadline; the managed Tor answers at its 105 s `SocksTimeout`, from 104 s to a few seconds past, always inside 120 s, so the times are an upper bound): five is the smallest bound whose median fill of the 12-session Tor target is within one stem epoch (`min_epoch_secs` 600): 523 s, four 597 s. The record's three-column table is the evidence: one attempt per test gives the same answer (517 s), and three attempts with a waiting `Keep` holding its place meets no horizon (a plateau at about 1,585 s). The half: two attacker sessions at the intake cap (2 × 24) plant as many onions as an honest pool at the diversity floor (48). Dial times: the 189 cold-contact sessions of the 2026-10-14 rerun. Past six the fill stops improving: a dead pending `Keep` holds its target place for its window. **Two regimes, recorded and not changed.** On a large network the bound sets the fill time. On a small one the white diversity floor does: with 64 onions in gray, floor run 1 filled in 258 s at bound 5 against 190 s at bound 1, because the extra slots drew gray down, white stayed under its floor of 48, and the fill rule confirmed rather than kept (one sample: 15 keeps, 45 confirms). That is the floor building white diversity first, as designed. **Fingerprint (`TSR-Q9`).** A stock Tor client's cap on circuits under construction, `MaxClientCircuitsPending` (default 32), counts only general and descriptor-fetch circuits (`CIRCUIT_PURPOSE_COUNTS_TOWARDS_MAXPENDING`), not introduction or rendezvous circuits; the Tor 0.4.9.14 files and lines are in the record. Five connects hold at most five descriptor fetches pending, under a sixth of that cap. **Dead-onion stalling.** A planted dead onion holds one slot and one target place for about 105 s, until Tor's `0x06`, then cools: 2 min, doubling to 1 h, with U(0, 50%) jitter. Holding all five slots for an hour takes 5 × 3,600 / 105 ≈ 171 draws, every one a plant, so the plants must be nearly all of the drawable pool; that share is the binding cost. While the node holds any session the ladder climbs: at the 1 h cap a plant is drawable at most once an hour, so about 170 plants at the cap, planted once: 8 attacker sessions at the intake cap (24 per session per 24 h). With no sign of life on Tor (`DIALER_OUTAGE_EVIDENCE.md` §3.3) a plant's failure is excused and waits the outage retry, 10–15 s, so a plant is redrawn about every 2 min (its 105 s and the retry) and about six plants hold the hour (5 × 117.5 / 105); the node then reaches nothing already, and every honest onion in gray cycles the same way. *Records-was, SUPERSEDED (#1235):* under the quiet stretch a plant was redrawn every first step, about 4 to 5 min, and about 13 held the hour. At bound one, a fifth as many plants held the whole connector. **Assumption** (clearnet): one, the 2026-10-08 interim; a clearnet dial ends within 1.4 s. *Records-was: one dial per connector, unmeasured, and the loop thread sat inside each dial, so no second dial could start* | The fill (`plan`); the descriptor reservation adds each connector's bound to its target | A floor-device fill at half dead past one stem epoch at bound 5, or a dead share argued above one half |
-| Clearnet accept rates: the connector's bucket one token every 100 ms, a burst of 20; the host's (an IPv4 address, or an IPv6 /64) one token every 6 s, a burst of 3 | `rust/shekyl-transport-layer/src/accept_rate.rs` `CLEARNET_CONNECTOR_RATE`, `CLEARNET_HOST_RATE`, read by `accept_bound(Clearnet)` beside the declaration (rule 71); the mechanism is `AcceptGate`, checked at accept before any cryptography (`P2P_TRANSPORT_LAYER.md` D10.3) | **Assumption** (Rick, 2026-10-31), written ahead of the measurement. **CPU:** at the full connector rate the responder spends about 0.7 % of a floor-device core (10 handshakes a second at 684.5 µs, C5, `docs/benchmarks/p2p_c5_pi4_20260926T005507Z.txt`), which proposes a CPU budget of about 1 % of a core. **Linger:** with the clearnet handshake span (1.426 s) the linger cap is 20 + ⌊1.426 s / 100 ms⌋ = 34 descriptors, reserved beside the inbound ceiling (D10.2). **Honest arrivals:** about two hundred times below the connector rate. **Per host:** the burst holds a dial and a white redial from one peer, and a few nodes behind one NAT. Several nodes on one machine reach each other from one loopback host and share its bucket | `AcceptGate` per connector and per host (`Sockets::accept_clearnet`); the linger cap (`linger_cap`, `clearnet_linger_descriptors`) and through it the daemon's descriptor reservation (`reserved_descriptors`) | The step 7 record's item 6 (`NOISE_STEP7_EVALUATION_BRIEF.md`): the flood measured against this limiter on the floor device, in two configurations; the rates and the CPU budget are re-derived from it and ruled |
+| Clearnet accept rates: the connector's bucket one token every 100 ms, a burst of 20; the host's (an IPv4 address, or an IPv6 /64) one token every 6 s, a burst of 3 | `rust/shekyl-transport-layer/src/accept_rate.rs` `CLEARNET_CONNECTOR_RATE`, `CLEARNET_HOST_RATE`, read by `accept_bound(Clearnet)` beside the declaration (rule 171); the mechanism is `AcceptGate`, checked at accept before any cryptography (`P2P_TRANSPORT_LAYER.md` D10.3) | **Assumption** (Rick, 2026-10-31), written ahead of the measurement. **CPU:** at the full connector rate the responder spends about 0.7 % of a floor-device core (10 handshakes a second at 684.5 µs, C5, `docs/benchmarks/p2p_c5_pi4_20260926T005507Z.txt`), which proposes a CPU budget of about 1 % of a core. **Linger:** with the clearnet handshake span (1.426 s) the linger cap is 20 + ⌊1.426 s / 100 ms⌋ = 34 descriptors, reserved beside the inbound ceiling (D10.2). **Honest arrivals:** about two hundred times below the connector rate. **Per host:** the burst holds a dial and a white redial from one peer, and a few nodes behind one NAT. Several nodes on one machine reach each other from one loopback host and share its bucket | `AcceptGate` per connector and per host (`Sockets::accept_clearnet`); the linger cap (`linger_cap`, `clearnet_linger_descriptors`) and through it the daemon's descriptor reservation (`reserved_descriptors`) | The step 7 record's item 6 (`NOISE_STEP7_EVALUATION_BRIEF.md`): the flood measured against this limiter on the floor device, in two configurations; the rates and the CPU budget are re-derived from it and ruled |
 | D5 thread budgets: transport `workers` 2, `blocking` 1 | `rust/shekyl-transport-layer/src/spans.rs` `WORKERS`, `BLOCKING`, read by `shekyl-p2p`'s `network.rs` into the transport runtime; D5 (`P2P_TRANSPORT_LAYER.md`). *Records-was:* `net_node.inl:3411` to `:3412`, and `executor_workers` 2 at `:1236` for the asio executor pool, deleted 2026-11-05 with the C++ host; there is no second pool | **Assumption.** Each is a placeholder "the run record replaces". None of D5's four legs is recorded on the floor device. **UPDATE 2026-11-05:** leg 4's instrument (the timing engine's per-class lateness) has fleet-host readings in shekyl-dev `infrastructure/captures/p2p-remnant/README.md` (the `hop` row above); legs 1 to 3 are not read | The transport runtime `shekyl-p2p` builds | D5's legs on the floor device, all on the Rust path since the cutover: legs 1 to 3 time the transport; leg 4 times the Rust `Driver` (the timing engine), the interim asio executor it was to run on first being gone |
 | `DISCLOSE_COUNT`, 12 | `shekyl-peer-bounds/src/lib.rs` `DISCLOSE_COUNT`, re-exported by `shekyl-peerlist` and read by `shekyl-levin`'s handshake frame bound (PR-3, 2026-10-13); the C++ `P2P_DEFAULT_PEERS_IN_HANDSHAKE` / `P2P_MAX_PEERS_IN_HANDSHAKE` are deleted | **Assumption** (D3, Rick 2026-10-09). A protocol constant, the same on every node and every connector; the number is the interim outbound target carried over, not a derivation | The cached disclosure sample (size and the receiver limit), the per-session intake cap below, the white floor below | After PR-3, on the Rust path: from intake diversity, honest fill, and per-reply exposure (slice 1 brief §2); into this register |
 | Per-session gray intake cap, `2 × DISCLOSE_COUNT` = 24 distinct addresses in any 24-hour span | `shekyl-peerlist/src/lib.rs` `SESSION_INTAKE_CAP`, derived from `DISCLOSE_COUNT`; `INTAKE_SPAN_NANOS` beside it | **Assumption** (D-S1, Rick 2026-10-09). Twice the sample so an honest peer's cached sample cannot reach it; the multiple is not derived | `admit_gray`'s refusal (`PeerlistRefused`), inbound and outbound sessions alike | After PR-3, on the Rust path, with §96 item 3's instrument: time for an attacker to fill gray and the resulting `p_h`, per connector |
@@ -17483,7 +17486,7 @@ wanted: the operational replacement for 3250 ms, on the Rust path.
 **Status: OPEN — implementation landed on `feat/hidden-stem-slot`
 (#1018, `ed87cc03cd`); D-PR1-2 and the structure ruled 2026-10-09,
 D-PR1-1 ruled (c) and revised to (c′) the same day on 98.10's table
-(98.4). Closes as record when #1018 merges.** Rule 26 is cited: this is the substrate
+(98.4). Closes as record when #1018 merges.** Rule 126 is cited: this is the substrate
 re-check between the §95 ruling and PR-1's first production commit.
 The governing design is §95.3's `HiddenStemSlot` paragraph, §96 item 1,
 and `TOR_COVER_POSTURE.md`'s 2026-10-08 UPDATE. Lines were read on `dev`
@@ -18062,7 +18065,7 @@ sessions an attacker holds is PM-2a's number. The handshake-address
 ruling removes the self-entry the paper's identity step used, and PM-1
 measures the sample that remains. **TC-III** is a Tor-layer threat
 (TRC-1), open with §96 item 4 until PM-3 has run. **This section mints
-`PM-1…PM-3`** (rule 94; registered in `IMPLEMENTATION_INDEX.md` §2);
+`PM-1…PM-3`** (rule 194; registered in `IMPLEMENTATION_INDEX.md` §2);
 PM-2 splits into 2a and 2b, the paper's TC-I and TC-II.
 
 ### 99.1 The benchmark's job
@@ -18183,3 +18186,359 @@ volume, precision and recall recorded. *Blocked on* RD and TRC-1's
 measurement (`TOR_COVER_POSTURE.md` §8) — *falsify by* the procedure
 written into that section and its first recorded run. Owner: TRC-1's
 row and this section.
+
+## 100. The embargo floor — RULED 2026-11-22 (Rick)
+
+**Status: IMPLEMENTED. Ruling: "fix the minimum for the timer such that a
+transaction can reasonably propagate."** Every embargo deadline is a floor
+plus the memoryless draw. The floor is one figure per connector, the same
+for a node's own transaction and a relayed one, and the same on every node.
+
+### 100.1 What went wrong without it
+
+A memoryless draw has no minimum. Since §92.5c item 3's reversal
+(2026-11-18) a node's own transaction draws the shared embargo, where it
+used to wait a fixed interval, so a short draw now lands on the origin too.
+The sequence, read from one origin's relay log on a three-node Tor mesh:
+
+1. The origin stems its transaction and arms a 5.25 s embargo.
+2. The embargo fires while the stem is completing. The origin re-stems to
+   its alternate (§12.2).
+3. The fluff arrives 440 ms later, from that alternate. F-10 does not count
+   an arrival from the peer a stem was last sent to, so the origin goes on
+   holding a transaction the network already has, unshown and out of its
+   own block template, until its next fire.
+
+A fire inside the return time is not evidence of a black hole. It is the
+timer answering before the question could have an answer, and it spends the
+one re-stem the cap allows (§12.3).
+
+On a node with one return path the fire is worse than wasted. A node that
+fluffs sends to every session but the one the transaction came from, so the
+fluff never comes straight back up the stem: it reaches the node that
+stemmed through a third node. With two peers that third node is the
+alternate, every time, so an early fire always strands the entry.
+
+### 100.2 The floor, derived
+
+```text
+floor = (H + 2) · hop + R
+H     = the smallest h with (1 - q)^h <= 1 - alpha
+R     = the 1-in-N survival quantile of two inbound fluff-flush waits
+```
+
+- `H · hop` is the stem out, on a stem of the length the network's own
+  confidence covers: `alpha` is `EMBARGO_FULL_TRAVEL_PROBABILITY` and `q`
+  the fluff probability, the inputs the embargo mean is solved from. The
+  origin has the longest slack on any stem, and every node takes the one
+  figure, because a node does not know its place on a stem and a floor that
+  read whether a transaction is the node's own would be the difference
+  §92.5c item 3 removed.
+- `2 · hop + R` is the shortest return: two fluff hops
+  (`SINGLE_PATH_RETURN_HOPS`), each a flush wait and a hop. The wait is
+  drawn from the inbound table, the slower of the scheduler's two means
+  (5 s), since a node cannot tell which way the sessions on its return path
+  were opened.
+- `N` is `PROPAGATION_FALSE_FAIL_ONE_IN`, 100. A fire is the embargo judging
+  the stem failed, and that is the rate a wrong failure judgment is already
+  provisioned at. At most one return in a hundred is still in flight when
+  the floor ends, and a fire then still needs a short draw on top.
+
+| | clearnet | Tor |
+|---|---|---|
+| `H` at `q = 20 %`, `alpha = 0.90` | 11 hops | 11 hops |
+| hop | 195 ms | 1770 ms |
+| `(H + 2) · hop` | 2.5 s | 23.0 s |
+| `R` at 1 in 100 | 33.75 s | 33.75 s |
+| floor, rounded up to the 250 ms tick | 36.5 s | 57 s |
+
+**Why the single path, and not `fluff_return_ms`.** `fluff_return_ms`
+(3250 ms) is a first passage over twelve peers with no transit in it. It
+describes the provisioned network the embargo *mean* is solved for, and it
+still feeds that mean. It does not describe a node whose fluff can come
+back only one way. Measured on the three-node Tor mesh of the emission walk
+(one origin, 289 own transactions, the relay logged at debug, stem written
+to fluff counted):
+
+| | measured | two inbound flush waits, modelled |
+|---|---|---|
+| median | 7.8 s | 9.9 s |
+| p90 | 19.8 s | 21.0 s |
+| p99 | 36.1 s | 34.7 s |
+| longest | 44.8 s | |
+
+A floor built on the 3250 ms figure (22.75 s on Tor) left 20 of those 289
+returns outside it, and about one walk in four still met an early fire. A
+floor that followed a node's own peer count would be a timing signature
+per node, so every node takes the slowest case. A floor is a bound: it has
+to hold where the return is slowest.
+
+The floor is added to the draw. It is not the larger of the two, which
+would put a point mass at the floor; past the floor the draw is the
+memoryless one it was (D-1, F-4's residual argument holds from the floor
+on). `EmbargoTimer::adopted_floor_millis` owns the figure and
+`EmbargoTimer::adopted` carries it; the measurement constructors have no
+floor.
+
+### 100.3 What moved
+
+The draw's mean is not solved again with the floor in it. So the mean and
+every quantile of a deadline are later by exactly the floor, and full travel
+sits above its target.
+
+| | before | with the floor |
+|---|---|---|
+| clearnet deadline mean | 194 s | 230 s |
+| Tor deadline mean | 511 s | 568 s |
+| one fire at 1 in 10, longest transit (`embargo_quiet_wait_secs`) | 1176 s | 1233 s |
+| overdue budget, two fires (`origin_publication_budget_ms`, status only) | 2352 s | 2466 s |
+| wallet wait at 1 in 100 (`ADOPTED_PROPAGATION_TIMEOUT_SECS`) | 2352 s | 2409 s |
+| full travel on the modelled network, clearnet (`full_travel_probability_with_floor`) | 0.9001 | 1.0000 |
+| full travel on the modelled network, Tor | 0.9000 | 0.9999 |
+| §6.6 passive inbound-supernode leak, `phi = 0.10`, 10^6 trials | 0.0109 | no event |
+| δ at `f = 0.05 / 0.10 / 0.30`, no reshape, 10^6 trials | 0.0010 / 0.0021 / 0.0048 | no event |
+
+The last four rows are read on the modelled network, where the fluff
+returns in `fluff_return_ms`. There the floor outlasts every stem slack the
+instruments reach, so the channels fed by a timer firing on a stem still in
+flight (§6.7) read nothing. On a network whose returns are slower than the
+model, the measured table in §100.2 is the guide, not these rows.
+
+The cost is black-hole recovery: each fire is later by the floor, 19 % of
+the mean on clearnet and 11 % on Tor.
+
+**Not done here.** With the floor in place the solved mean over-provisions
+full travel. Solving the mean again with the floor inside the survival
+equation would shorten it, and with it every recovery time. That is a new
+derivation of the embargo, not this ruling; it reopens on Rick's word.
+
+### 100.4 The timing a stem peer can read
+
+The floor is the same for own and relayed transactions, measured from the
+send a stem peer sees, so the reaction to a dropped stem still does not
+sort a node's own transactions from the ones it relays
+(`a_dropped_stem_gets_one_reaction_own_or_relayed`). It is the same on every
+node, so it says nothing about a node's connections.
+
+A hard minimum does give one thing a memoryless draw does not. A peer that
+drops a stem knows its predecessor cannot react inside the floor. If the
+transaction is re-stemmed or broadcast sooner than that, a node further up
+the stem did it, so the predecessor is a relay. A node `s` hops upstream
+armed `s · hop` earlier, and the event needs its draw to come out under
+that head start: about `s · hop / mean`, 0.10 % per hop of separation on
+clearnet and 0.35 % on Tor. The reading only ever shows a relay to be a
+relay. Silence inside the floor moves the odds that the predecessor is the
+origin by the same fraction of a percent. The rate at which the first fire
+comes already carries more than this: with `s` nodes upstream it is
+`s + 1` times the origin-alone rate, floor or no floor.
+
+### 100.5 What it does not cover
+
+- **A return slower than the floor.** One return in a hundred on a single
+  path outlasts `R`. A fire then needs a draw shorter than the excess. On
+  the Tor mesh above that is under one walk in a thousand; a one-hop stem
+  on a single-path clearnet mesh has less hop slack and meets it about two
+  transactions in ten thousand.
+- **A stem lost with its session.** A stem written to a session that then
+  closes is held on its embargo like any other, floor and draw. Whether a
+  node should react to its successor's session closing is a separate
+  question: a peer can close a session at will, so any reaction to it is a
+  reaction a peer can trigger.
+- **The hop.** Both hop figures are the assumptions §97 registers.
+
+### 100.6 Tests
+
+- `no_embargo_fires_before_a_stem_could_return` (`shekyl-relay`): over 1,024
+  seeds, own and relayed, nothing fires inside the floor and the fluff
+  returning inside it is counted. Red edit: drop the floor from
+  `EmbargoTimer::deadline`.
+- `an_adopted_deadline_is_the_floor_plus_the_draw` (`shekyl-relay-privacy`):
+  the deadline, the mean and three quantiles are the bare draw's plus the
+  floor, on both transits, and the floor is the hops and the two flush
+  waits.
+- `the_single_path_return_is_two_inbound_flush_waits`: the quantile against
+  400,000 walked pairs of draws, at three rates.
+- `the_floor_stem_length_follows_the_fluff_probability` and
+  `the_embargo_floor_counts_the_covered_stem_and_the_return_hops`: `H` and
+  the hop figures.
+- `analytic_alpha_agrees_with_the_empirical_walk` reads full travel on the
+  shipped timer both ways; `leak_at_each_candidate_region` and
+  `precision_increment_reproduces_delta_table` keep their records on the
+  solved draw and add the shipped timer's row.
+
+## 101. A batch received while the node is behind is held — IMPLEMENTED 2026-11-22
+
+**Status: IMPLEMENTED 2026-11-22.** The
+relay ignored every transaction batch that arrived while the node was not
+synchronised. This section records why that loses stems, and the hold that
+replaces it.
+
+### 101.1 The loss
+
+The relay's reading of chain sync is synchronised only in the `Synced`
+state. A node leaves that state each time it hears of a block it has not
+connected, and returns to it when the block is in. Between the two, the
+relay's seat (`shekyl-relay` `owner/port.rs`) returned from a 2002 without
+looking at it. The inherited C++ handler made the same return while the
+core reported itself not synchronised.
+
+A stem dropped there is lost with nothing to tell its sender. The sender
+cannot tell it from a stem a peer black-holed, so it waits out its whole
+embargo, floor and draw (§100), and then spends its one re-stem. On a node
+with one return path the re-stem's fluff comes back from the alternate,
+which F-10 does not count, so the entry waits for a second fire.
+
+Read from an emission walk on a three-node Tor mesh, with the relay logged
+at debug: one node ignored three stems in the second before it reached a
+new tip, and seventeen batches in the walk's twenty-seven minutes. The
+origin's embargo for one of the three fired 75.5 s after its send, past the
+57 s floor, as it should for a stem that was lost.
+
+How often the gap opens on a network that is not mining in bursts over Tor
+is not measured.
+
+### 101.2 The hold
+
+A batch that arrives while the node is not synchronised is kept, with its
+stem or fluff flag, and admitted when the node turns synchronised: offered
+to the pool then, and stemmed, fluffed or counted as an arrival exactly as
+if it had arrived at that moment. The pool cannot judge a transaction
+against a chain the node is still catching up to, so nothing is admitted
+or relayed before the turn.
+
+- **The bound is one 2002's worth for each session.** A synchronised
+  node is bounded by the session's permit: one batch in flight for each
+  session. A held batch cannot keep that permit, because the session reads
+  one frame at a time under it and the block the node is waiting for may be
+  that session's next frame. One message's worth is the same bound stated
+  without the permit. What a session sends past it while the node is
+  behind is ignored. The figure is the 2002's own cap and is as tight as
+  that cap: PWD-B12 is what binds it.
+- **A held batch is charged the memory it keeps,** not its transactions'
+  bytes alone: each transaction's bytes and its vector, and the batch's own
+  record (`held_form`). A notice's padding is not kept, and a notice with
+  no transaction is not held. Charged by bytes alone, padded notices with
+  no transaction, or many batches of one small transaction, would fill a
+  behind node's memory at no charge. A session that holds nothing has its
+  one batch held whatever the charge: it came in under the 2002's cap.
+- **The turn admits one held batch at a time,** each taken from the hold
+  under the lock and the sync reading an arrival uses. A node that falls
+  behind again part-way admits no further batch; the rest stays held, in
+  order and charged, for the next turn.
+- **A session that closes takes its held batches with it,** during the
+  turn's admission as before it. Their source is gone from the zone.
+- **A held batch the pool refuses as malformed closes its session and ends
+  that session's replay.** Nothing more of it is offered to the pool.
+- **Fluffs are held too.** A fluff dropped at a node that is behind is a
+  missed return for a stem that node sent.
+- **A long first sync.** The hold is the same bound for a node syncing from
+  nothing. What it holds is judged by the pool at the turn, which refuses
+  what the chain has since made stale.
+- **Admission runs beside the relay's task,** never on its timer path.
+
+### 101.3 Tests
+
+`shekyl-relay` `tests/owner.rs`, on live sessions:
+`stems_received_while_behind_are_held_and_stemmed_at_sync` (the walk's
+sequence: three stem batches on one session inside one gap),
+`a_fluff_received_while_behind_is_shown_at_sync`,
+`a_session_that_closes_takes_its_held_batches`,
+`a_node_that_falls_behind_again_holds_again`,
+`a_node_that_falls_behind_mid_admission_keeps_the_rest` (a slow pool, the
+turn back landing part-way),
+`a_session_that_closes_during_admission_takes_the_rest` and
+`a_malformed_held_transaction_ends_its_sessions_replay`. The bound is
+`a_sessions_hold_ends_at_one_messages_worth` and
+`a_held_batch_is_charged_what_it_keeps_and_keeps_no_padding` in
+`owner/port.rs`.
+
+### 101.4 Read on a walk
+
+The emission walk on a three-node Tor mesh, with this hold and §100's floor
+both in the tree and the relay logged at debug (2026-11-22): the origin
+sent 289 transactions and every stem's fluff came back, with a longest wait
+of 38.0 s against the 57 s floor; no embargo fired on any node. The other
+two nodes held 13 and 6 batches while behind and admitted each at its turn;
+none was past a session's hold. With the floor alone the same walk loses
+stems in the gap and goes red at its shown-pool wait (§101.1). That walk
+ended later, in its mining leg, at a harness timeout that is no part of the
+relay.
+
+## 102. F-10 after a re-stem: every peer the transaction was handed to — IMPLEMENTED 2026-11-22
+
+**Status: IMPLEMENTED 2026-11-22. Ruled (Rick, 2026-11-22): F-10 is not
+weakened; the emission walk's mesh is five nodes, each connected to the
+others, and its shown-pool wait stays 60 s.**
+
+### 102.1 The strand on a small mesh
+
+F-10 (§49) counts an arrival only from a peer this node did not hand the
+transaction to. A first fire re-stems once, to the alternate captured at
+the first stem, and the alternate becomes the charged successor
+(`fire_embargoes`, `StemWatch::stemmed`). A node stems a transaction to at
+most two peers, so it needs a third for a return it can trust.
+
+On a three-node mesh the origin has two peers and after a fire has handed
+the transaction to both. The first successor fluffs to the other peer
+only, never back to its source; the other peer is now the alternate, and
+its fluff is not counted. The entry waits for the second fire, which
+fluffs and marks it shown. The transaction is not lost: it has reached
+every node, the origin's shown mark is late, and the origin fluffs once
+more. Every relay does the same on its own second fire, so the late fluff
+does not mark the origin.
+
+That is the "15 shown, 1 unbroadcast" of every red emission walk of
+2026-11-22, whatever made the return late: an early fire (§100), a stem
+dropped at a node that was behind (§101), or a block that took 79 s to
+cross a slow path and held the stems behind it on the same session.
+
+The mesh is the defect, not the rule. A production node is provisioned
+for 12 outbound peers (`MIN_PROVISIONED_OUT_PEERS`); a three-node mesh
+tests a shape production does not have. Four nodes is the least that
+leaves a trusted return; five leaves one when a peer is slow. A test mesh
+is sized to the production shape, not to the smallest that passes. The
+walk's change is the walk's own and is not in this section's PR.
+
+Refused: counting the alternate's arrival inside a window (the alternate
+is a peer the transaction was handed to; a dropper in that seat would
+clear itself), and shortening the wait for the second fire (a reaction on
+a timer; it would need a round of its own).
+
+A real node with only two peers still strands an entry after a fire, with
+the cost above and no loss.
+
+### 102.2 The gap: the first successor was forgotten at the re-stem
+
+The watch kept one peer for each transaction. A re-stem replaced the
+record, so after the fire an arrival from the **first** successor counted
+as propagation.
+
+The attack: the first successor drops the stem, waits for the origin's
+embargo to fire and the re-stem to go out, then echoes the bytes back.
+The origin's embargo is disarmed and the transaction marked shown on the
+word of a peer it gave the transaction to. The first successor's silence
+was tallied at the fire and stands; what is lost is the origin's failsafe,
+the last-resort fluff of the second fire.
+
+The watch now keeps every peer this node handed the transaction to, at
+most two, and an arrival from either resolves nothing: the rule's own
+wording, "the peer I gave it to gave it back" is nothing. The embargo's
+held row keeps the first successor and names it to the watch at each later
+record of that transaction.
+
+It costs an honest peer nothing. An honest first successor never returns
+a transaction to the node that stemmed it: it fluffs to every peer but
+its source, and it does not relay what it already holds. Any arrival from
+it is an echo. The three-node strand is no worse for it, since that
+successor never returned the transaction there.
+
+### 102.3 Tests
+
+`shekyl-relay` `stem_watch.rs`:
+`the_first_successor_cannot_resolve_by_echoing_after_a_re_stem`.
+`graph/embargo_tests.rs`:
+`after_a_re_stem_neither_handed_peer_disarms_the_embargo` (the second fire
+and its fluff still come after an echo from either handed peer; a third
+peer's arrival still disarms). Red edit for both: compare against the
+current successor only.
+

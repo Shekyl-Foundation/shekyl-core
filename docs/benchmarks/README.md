@@ -272,7 +272,7 @@ conditions measures the difference and not the engine.
 Neither binary takes a sync-mode option: each opens its one store at a constant
 and logs what it opened with, and `measure` reads that line from the generating
 seed before any block is generated and from the subject before its sync is
-timed. The C++ daemon's line is
+timed. The C++ daemon's line, which the recorded `lmdb` baselines carry, is
 `Database sync: flags=0x1 (safe), sync_mode=3, threshold=1 blocks` (the `safe`
 open at `db_nosync`, no `MDB_NOSYNC` / `MDB_MAPASYNC`); the Rust store's is
 `Store durability: immediate (an fsync per commit, DRS-D9; redb Durability::Immediate)`.
@@ -345,7 +345,7 @@ will make it current or why nothing will:
 | `forge` | Its instrument needs chain state only the chain forge builds (a closed shard, a settled epoch, a claim, a slash, a discard, the design-load chain) | `forge_event`, an event in [`CHAIN_FORGE.md`](../design/CHAIN_FORGE.md)'s catalogue; the carrier says "chain forge" |
 | `retire` | It will not be measured | `replaced_by`, what took its place |
 
-A count from the CI runner is not a device time (rule 76), so a row whose
+A count from the CI runner is not a device time (rule 176), so a row whose
 figure is a floor time is a `floor` row, whatever bench measures it on CI.
 A constant turning stale or unmeasured takes a disposition in the same
 edit.

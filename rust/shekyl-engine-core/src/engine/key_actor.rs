@@ -86,7 +86,7 @@ use super::traits::key::{
 /// Mirrors [`LocalKeys`]'s owned key material.
 /// The actor's single-threaded message loop serializes access to `keys`.
 pub(crate) struct KeyActor {
-    /// Wallet key material and derived scalars for signing.
+    /// The wallet's key material.
     local: LocalKeys,
 }
 
@@ -637,12 +637,14 @@ mod tests {
         tx_hash: [u8; 32],
     ) -> OutputDetectionInput {
         let constructed = construct_output(
-            &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+            shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+                .output_positions(usize::try_from(output_index).unwrap() + 1)
+                .at(output_index)
+                .unwrap(),
             &recipient.x25519_pk,
             &recipient.ml_kem_ek,
             recipient.spend_pk.as_canonical_bytes(),
             amount,
-            output_index,
         )
         .expect("construct_output succeeds for synthetic output");
 

@@ -23,9 +23,9 @@ daemon-configuration lane's, carrying Rick's rulings of 2026-10-14; those and
 the rulings on this round's questions are §1. Implementation follows §12's
 increments, after §10's pre-flight measurements and the prerequisites
 `TSR-F12` (DC-F12) and `TSR-F17` (#1083).
-Identifier families (registered at birth, rule 94): `TSR-F1…TSR-FN` findings,
+Identifier families (registered at birth, rule 194): `TSR-F1…TSR-FN` findings,
 `TSR-Q1…TSR-QN` questions, `TSR-M1…TSR-MN` the measurements that set every
-bound. Rule 26 is cited: the round changes a process lifecycle every connector
+bound. Rule 126 is cited: the round changes a process lifecycle every connector
 depends on, an FFI boundary, and the threat posture of the node's Tor identity.
 
 **Read at:** `shekyl-core` `dev` `bd444b715`, the merge of PR-3 (#1056),
@@ -74,18 +74,19 @@ The relay is deliberately absent from that table; see `TSR-F9`.
 | Requirements | The brief's items 3 to 7 (operator-fixable states, one log stream, suspend and resume, floor-device bounds, Windows first-class) are requirements of this round |
 | Acceptance | §7's matrix on Linux, Windows and macOS, then a seven-day soak on each, a Pi 4 as the Linux host. Nothing is called "24/7" before that |
 | `TSR-Q1`: a respawn is a repair | The `DataDirectory` is kept across respawns within a boot, so guards and the consensus cache survive. The daemon holds the hs-id seed for the boot in secure memory (rules 35, 36) and republishes the **same** onion; `ADD_ONION` still sends `Flags=DiscardPK`, since Tor need not hand back a key we hold. After a run of consecutive launch failures on a kept directory, the next launch uses a fresh one; the run length is set from `TSR-M2`'s failure distribution, not chosen |
-| `TSR-Q2`: guards are per boot | Guards do not persist across boots, as today; the public directory cache does (`TSR-Q8`). Persisting them gains no reduction in expected exposure: a hostile guard exposes *f*·*B* boots in expectation either way, and persistence changes only the spread; the harm is per boot. It costs a guard file on disk and lets one hostile guard link every boot's onion. The one real re-roll attack, forcing respawns, is closed by `TSR-Q1` |
+| `TSR-Q2`: guards are per boot for a per-boot onion, and persist with a persistent one (amended by Rick, 2026-11-21) | A per-boot onion's guards do not persist across boots; the public directory cache does (`TSR-Q8`). Persisting them gains no reduction in expected exposure: a hostile guard exposes *f*·*B* boots in expectation either way, and persistence changes only the spread; the harm is per boot. It costs a guard file on disk and lets one hostile guard link every boot's onion. The one real re-roll attack, forcing respawns, is closed by `TSR-Q1`. A persistent onion (`TSR-Q15`) keeps its guards: both reasons fail for it. The harm is no longer per boot, since one hostile guard draw exposes a long-lived service's location for good and fresh guards at every boot draw again each time; and a kept guard links nothing the onion does not already link |
 | `TSR-Q3`: remedy by cause | §4.4, with the SOCKS reply classification of §4.2: only a process fault respawns |
 | `TSR-Q4`: Tor status in RPC | The `health` grant (`RPC_CHANNEL.md` §6.1, in the `view` preset) carries one boolean, as `has_peers` does: an outbound session hides this node's address now, the class part of the relay's hop-0 verdict. The pin part, whether this node's own transaction leaves now, is `OwnTx`'s under the `status` grant: it moves when the node's own-edge peers disconnect, which a `health` caller must not be able to watch (`GS-Q3`, review 2026-10-23). State, cause, since and the respawn count are `status` fields; `TSR-Q12` (2026-10-20) lists every one, and the RW round names them. Tor's state and timing stay off `health` (§8, "Link the RPC endpoint to the onion") |
 | `TSR-Q5`: one probe per descriptor upload round (2026-10-15) | The `HS_DESC UPLOADED` events of one upload round are coalesced into one trigger, and after a jittered delay the probe runs once (§4.5). Each of the service's two descriptors has its own rounds, and the probe goes out, and its check's list is drawn, once every open round is `round_wait` old (Rick, 2026-11-15). Outside a round, a republish when no round has begun within the descriptor's lifetime, and one probe after a clock jump while Running; each probe also asks the round's directories (Rick, 2026-10-31, §4.5 "Overdue", "The directory check") |
 | `TSR-Q7`: `__OwningControllerFD` on every platform (2026-10-15) | The launch hands Tor one end of a connected socket pair as its owning control connection; no control port, port file, cookie, `TAKEOWNERSHIP` or `RESETCONF` (§4.7) |
-| `TSR-Q8`: the public directory cache persists across boots (Rick, 2026-10-19) | The daemon keeps Tor's public directory cache across boots; guards, keys and the onion stay per boot. A daemon-owned cache directory (mode 0700) holds `cached-microdesc-consensus`, `cached-microdescs`, `cached-microdescs.new` and `cached-certs`. At launch, only those exact names are copied into the fresh per-boot `DataDirectory`, each a regular file, never reached through a symlink, and under a size limit. At a clean stop the same names are copied back; after a crash the previous cache stays as it was. `state`, keys, `lock` and every other file are never kept, and Tor is never pointed at the cache directory itself. The per-boot rule becomes: nothing identity-bearing (guards, keys, the onion) joins one boot to the next. Why: a node that bootstraps cold at every boot looks to its directory guard like a new install each time, and with a cache it looks like every other Tor client; each restart stops loading the fallback mirrors and directory authorities; and the cold-bootstrap tail, which is directory fetching (§10, `TSR-M1`), goes. What a consensus-diff request reveals, roughly how long the node was offline, adds little to a directory guard that already sees the node's address. Tor verifies the whole cache itself, so a bad cache costs one cold boot and cannot steer path selection. `tor-pin-verify`'s live tests start from a seeded cache, and one cold-start test remains. The step-8 removal (§12, increment 3) stands: a first install, and a boot after a long time offline, are still cold |
+| `TSR-Q8`: the public directory cache persists across boots (Rick, 2026-10-19) | The daemon keeps Tor's public directory cache across boots; for a per-boot onion, guards, keys and the onion stay per boot (a persistent onion keeps its key and its guards, `TSR-Q15`). A daemon-owned cache directory (mode 0700) holds `cached-microdesc-consensus`, `cached-microdescs`, `cached-microdescs.new` and `cached-certs`. At launch, only those exact names are copied into the fresh per-boot `DataDirectory`, each a regular file, never reached through a symlink, and under a size limit. At a clean stop the same names are copied back; after a crash the previous cache stays as it was. `state`, keys, `lock` and every other file are never kept in the cache, and Tor is never pointed at the cache directory itself; a persistent onion's `state` is kept apart, in a directory of that onion's own (`TSR-Q15`). The per-boot rule becomes: for a per-boot onion, nothing identity-bearing (guards, keys, the onion) joins one boot to the next. Why: a node that bootstraps cold at every boot looks to its directory guard like a new install each time, and with a cache it looks like every other Tor client; each restart stops loading the fallback mirrors and directory authorities; and the cold-bootstrap tail, which is directory fetching (§10, `TSR-M1`), goes. What a consensus-diff request reveals, roughly how long the node was offline, adds little to a directory guard that already sees the node's address. Tor verifies the whole cache itself, so a bad cache costs one cold boot and cannot steer path selection. `tor-pin-verify`'s live tests start from a seeded cache, and one cold-start test remains. The step-8 removal (§12, increment 3) stands: a first install, and a boot after a long time offline, are still cold |
 | `TSR-Q9`: the managed Tor looks like every other Tor client (Rick, 2026-10-19) | Every choice the supervisor makes about Tor's behaviour is tested against this, increment 3's included. It bears on `TSR-M6`'s open question, how to keep a crash before Tor's first `state` write from re-picking guards. Of the two answers, `AvoidDiskWrites 0` until that first write is the more ordinary behaviour, because a stock client writes its `state` promptly, and Rick expects it to be chosen. The other, counting respawns before that write, changes nothing Tor does. Increment 3 settles it with evidence, including whether switching `AvoidDiskWrites` on the owning connection after the first write is reliable |
 | `TSR-Q10`: a managed Tor that is absent or fails is announced, never refused (Rick, 2026-10-19) | The daemon starts. A pin failure does not execute the binary (`TSR-F6`). What the node does, which `OwnTx` applies, and which `ManagedTorFix` values the message offers, is the posture table in this section. Health is false meanwhile (`TSR-Q4`). A failed start is a Process cause (§4.4), not this row. TB-2 matches this row |
 | `TSR-Q11`: no automatic fallback (Rick, 2026-10-20) | A fallback that gives up privacy happens only by the operator's own act: whoever can block or break the node's Tor would otherwise choose its transport. The `Clearnet::Off` row of the posture table is that rule. `ClearnetOn` and `ClearnetOnly` are the operator's act, and the node does not apply them |
 | `TSR-Q12`: the operator sees the reason through RPC (Rick, 2026-10-20) | The `status` grant (`RPC_CHANNEL.md` §6.1; outside the `view` preset, so the node's own CLI and GUI) carries: the posture, which is the `tor` and `clearnet` settings; the Tor state, as §4.3's projection (Restarting, Restarting (held), Bootstrapping, Usable, Degraded); the cause, as a typed §5 value, and that cause's detail, not English text; since when, and the respawn count; whether the node is syncing, and over what; `OwnTx`, from the posture table; and the fixes that apply, as `ManagedTorFix` values from the posture table. Cause advice and those fixes are typed values, never sentences: clock, directory, file-limit and upgrade advice are the cause's detail, not `ManagedTorFix` variants. The `health` grant keeps `TSR-Q4`'s one boolean: Tor's state and timing would let an outsider tie the RPC endpoint to the onion's lifetime (§8). One rendering: a single Rust function in a shared crate turns the typed values into words, under rule 81; `shekyl-cli` uses it, the GUI uses it or its exact strings, and the daemon's posture log line renders from it, so the log and both clients say the same thing. The wallet's send flow reads `OwnTx` from Status before broadcasting, as the posture table defines. Health is not that signal. Who builds what: increment 3 exposes all of it as one typed read and renders the posture line from the same values (§12); the RW round ([`RPC_WIRE.md`](RPC_WIRE.md)) names the Status and Health fields. The GUI's daemon, running as the same user, is RT-15's owner case, and no leg carries that grant yet: `RPC_CHANNEL.md` RT-15's owner-only socket or pipe is RT-W10's to build and is not authorized (§13), so the sidecar reaches Status over the owning connection the GUI launches it with (`GS-Q1`, Rick 2026-10-22; core increment `GS-C3`, the GUI sync lane), and RT-W10's leg follows for every other same-user client. A GUI pointed at a service-mode daemon, another user's or another machine's goes over the channel and sees Status only if its enrollment grants it; the plaintext loopback listener carries only the `view` preset, which has no Status; `shekyl-cli` and `shekyl-gui-wallet` display it, the GUI's item tracked in that repository |
 | `TSR-Q13`: polling, and typed values on the wire (Rick, 2026-10-20) | Clients read Status on their normal refresh: state changes are rare and already announced in the log. Pushed events wait until the RW round has a subscription mechanism. The wire carries typed causes, their detail, `OwnTx`, and `ManagedTorFix` values, never sentences: sentences would be reworded differently by each client and could not be translated, while typed values keep the meaning fixed and leave the words to the one renderer (`TSR-Q12`) |
 | `TSR-Q14`: Tor does Tor (Rick, 2026-10-25) | The managed Tor's own judgment governs everything Tor already does: circuits, path selection, guard and network liveness, retries. The supervisor reads Tor's statements and reports them; it never infers a Tor-domain verdict from its own traffic. Our evidence covers only what Tor cannot see: our process, our control connection, and our own onion's reachability. Consistent with it: the liveness sample (a wedged process is ours), backoff and respawn (ours), and `SocksTimeout`, `ExtendedErrors` and `IsolateSOCKSAuth` (configuring Tor, not replacing it). Withdrawn under it: an External verdict from this node's dial replies, and counting `CIRC`/`ORCONN` events. The probe (§4.5) answers one question, whether the node is reachable at its own onion, and grows into no circuit-health monitor. **Restated 2026-11-15 (Rick):** the probe is not a monitor of each circuit; when asked, the manager is the best-placed component to say whether the onion path works, and it answers (§4.5a). The dialer asks it through the Tor connector and no longer infers that from its own traffic; no Tor-domain verdict is inferred from this node's traffic |
+| `TSR-Q15`: a persistent onion, the operator's key (Rick, 2026-11-21) | A managed Tor may publish the operator's onion at every boot: `tor-onion-key-file` names Tor's own `hs_ed25519_secret_key`, as a seed node's compiled onion needs, so the Tor that serves it is the one the daemon supervises rather than one run beside it. The walk loads the key once, opened and judged before any byte is copied (on Unix the open handle is judged first, and only this account and the superuser may reach it, so a systemd credential qualifies; on Windows the open handle is judged too: the open shares reading only, so the name cannot be renamed, replaced or written while it is held, a reparse point at the name is refused, a directory is refused, and the handle's own descriptor is judged in one read (owner, access list, and no-read-up label together)) and parsed where onion secrets live, and the start hands that identity to Tor; a key named and not usable refuses the start, never a fallback to a new onion. Its guards persist (`TSR-Q2`): Tor's `state` file, copied into a fresh directory at launch and back after a clean stop of a Tor that bootstrapped, in `tor-guard-state-<service id>` beside the directory cache, so a key changed or removed never starts with another onion's guards. Stock Tor keeps its second-layer guards in memory only, so the daemon pins and keeps them with the guard manager the wallet's Tor uses (`TSR-W1`): its state file is in the same directory, and the onion is not published on a Tor until its guards are pinned there (§4.4, guard pinning). With them kept, a persistent onion suits an operator with clearnet off as well. A second Tor on the same key is named, never raced: §4.5, "Another publisher". Moving a host from a Tor run beside the daemon to this stops that Tor first, or the host is its own second publisher |
 | `TSR-Q6`: the private-network cases | Best effort, not a gate. The private network is chutney or a hand-built `TestingTorNetwork` from the pinned bundle, at the implementer's choice; it runs §7's two cases if it can be made to work, is never a latency source, and its absence blocks nothing |
 
 ### Posture while the managed Tor is down — RULED 2026-10-20 (`TSR-Q10`, `TSR-Q11`)
@@ -161,7 +162,7 @@ clearnet" on nodes whose clearnet held nothing (finding 9).
 
 Clearnet-only is the operator's `ClearnetOnly` act, never a default
 (`TSR-Q11`). The node warns on every boot. TB-1 states the consequence,
-including that the link is unencrypted until the Noise flip. The send in
+including that peers can see the node's address. The send in
 that posture is `OwnTx::ClearnetOnly`.
 
 `TSR-F9` and `TSR-F10` propose amending parts of the brief's rulings; each
@@ -171,7 +172,7 @@ says which and why.
 
 | Fact | Anchor |
 | --- | --- |
-| The supervisor starts with the daemon and step 8 does not wait for Tor. A process fault respawns into the kept data directory; the onion seed is held for the boot. There is no bootstrap deadline | `rust/shekyl-daemon/src/run.rs` `supervise` (its `tor::begin`); `rust/shekyl-daemon/src/tor/mod.rs` `Drive::spawn` (the kept directory) and `drive` (the seed, minted once); `rust/shekyl-tor-control-client/src/supervisor/core/mod.rs` `Policy` (no bootstrap deadline among its fields) |
+| The supervisor starts with the daemon and step 8 does not wait for Tor. A process fault respawns into the kept data directory; the onion key is held for the boot: a new one, or the operator's (`TSR-Q15`). There is no bootstrap deadline | `rust/shekyl-daemon/src/run.rs` `supervise` (its `tor::begin`); `rust/shekyl-daemon/src/tor/mod.rs` `Drive::spawn` (the kept directory) and `drive` (the seed, minted once); `rust/shekyl-tor-control-client/src/supervisor/core/mod.rs` `Policy` (no bootstrap deadline among its fields) |
 | A managed Tor's death takes that incarnation's route down and the supervisor respawns. A shutdown takes an installed route down and does not announce. An operator's Tor is not watched here | `rust/shekyl-ffi/src/zone_ffi.rs` `publish_tor_down`; `rust/shekyl-daemon/src/tor/mod.rs` |
 | The supervisor sends one `SETEVENTS` and reads the parsed events. Bootstrap readiness is still the actor's `GETINFO` poll | `rust/shekyl-tor-control-client/src/control/events.rs` `Command::supervisor_events`; `rust/shekyl-tor-control-client/src/control/actor.rs` `bootstrap_poll_loop` |
 | The event sink holds `EVENT_QUEUE_EVENTS` (256); an event past it is dropped and counted, and the read loop never waits (`TSR-F2`) | `rust/shekyl-tor-control-client/src/control/actor.rs` `EVENT_QUEUE_EVENTS`, `EventSink` |
@@ -180,6 +181,7 @@ says which and why.
 | The managed tor inherits its owning control connection (`__OwningControllerFD`); it opens no control port and writes no cookie. The launch surface is a closed, tested option list | `rust/shekyl-tor-control-client/src/control/launch.rs` `managed_tor_command`, `tor_end`, and its test `launch_option_names` |
 | `SocksPort` is `auto ExtendedErrors`, so onion failures come back as `0xF0`–`0xF7` | `rust/shekyl-tor-control-client/src/control/actor.rs` `SocksPort` (`Auto` renders `auto ExtendedErrors`) |
 | The pin is checked before every spawn, including a respawn, and each launch carries the witness its own check accepted (`TSR-F6`): the driver holds no binary, so it cannot be asked to launch without one. `LaunchDirectory` is the policy; `DirectoryPlan` is that policy read against the directory actually held (Rick, 2026-11-12) | `rust/shekyl-daemon/src/tor/mod.rs` `pin`; `rust/shekyl-tor-control-client/src/supervisor/core/mod.rs` `Input::PinAccepted`, `Launch`, `LaunchDirectory`, `DirectoryPlan`, `Action::Spawn` |
+| A persistent onion's second-layer guards are pinned on each Tor before its onion is published, by the guard manager the wallet's Tor also uses; the manager goes with the pin request and comes home with its answer, and a publish goes only through the pin confirmed on that Tor (`TSR-W1`) | `rust/shekyl-tor-control-client/src/vanguard_rotation.rs` `VanguardManager`; `rust/shekyl-tor-control-client/src/supervisor/core/guards.rs` `guards_allow_publish`; `rust/shekyl-daemon/src/tor/guards.rs` `send_pin`, `guards_answered`; `rust/shekyl-tor-control-daemon/src/ephemeral/asker.rs` `ControlAsker::pinned` |
 | The wallet's supervisor re-verifies the pin at every spawn, never gives up, and publishes the SOCKS route as data on a watch, read at use time | `rust/shekyl-tor-control-wallet/src/service.rs` module documentation, `WalletTorControl::posture` and `current_socks` |
 | The dialer checks the connector's readiness before it draws (`TSR-F1`); a failed dial is the judge's to decide, and leaves the lists only on proof of misbehaviour (`Verdict::Drop`), otherwise it is counted or excused | `rust/shekyl-dialer/src/owner/mod.rs` `Dialer::choose` (`readiness` first); `rust/shekyl-peerlist/src/peerlist.rs` `Peerlist::apply` (`DialOutcome::DialFailed`) |
 | The Tor owner loop wakes every 0.5–1.5 s | `rust/shekyl-transport-layer/src/profile.rs` `WAKE`, drawn by `rust/shekyl-dialer/src/pace.rs` `next_wake_nanos` |
@@ -329,8 +331,9 @@ the sweep removes files as well as directories. **Built:** the sweep removes
 every entry under the prefix, a symlink as a link (§8).
 
 **TSR-F15 (medium; TB lane). macOS has a managed Tor; §7's macOS cases are
-the supervisor's acceptance tests there.** Both macOS rows are pinned at
-15.0.26 (TB-11, Rick 2026-10-23), with the Developer ID-signed `tor` and
+the supervisor's acceptance tests there.** Both macOS rows are pinned
+(TB-11, Rick 2026-10-23), at 16.0.1 since 2026-11-21, with the Developer
+ID-signed `tor` and
 `libevent` as what ships (`TOR_BUNDLE_DISTRIBUTION.md` §4). TB-11's launch
 test on both platforms is `tor-pin-verify`: its Windows entry and its two
 macOS entries, which run the live tests on the exact signed bytes. §7's
@@ -344,7 +347,8 @@ could stage are named in §7.
 Windows run of 2026-10-15 (the Windows development host): the pinned
 `tor.exe` imports 21 libraries, all the operating system's (8 System32
 libraries and 13 UCRT apisets), with no delay-loads; the pin's `imports`
-list is that set, re-derived from the 15.0.25 `tor.exe`.
+list is that set, re-derived from the 15.0.25 `tor.exe` and again, unchanged,
+from the 16.0.1 one.
 
 **TSR-F16 (medium; Tor lane). A leaked copy of Tor's socket end hides Tor's
 death.** Measured on Windows (case C6b, 2026-10-15): with the handle leaked
@@ -568,6 +572,7 @@ faults in the Tor process, so only those respawn:
 | Process | child exit; control EOF or desync; reply past bound; outbound dead past a bound with no external cause standing; a bootstrap stranded by a clock jump (§5, "Stranded after a clock jump"): Tor reported `CLOCK_JUMPED`, then neither the percent nor the bytes moved for the bound, so its retries sit on the clock that was wrong; a slow mirror always has bytes arriving (Rick, 2026-10-30) | respawn |
 | Install | pin fails at spawn, or discovery finds nothing (`TSR-F6`) | no spawn, so the binary is not executed; the daemon starts (the posture table); announce; retry at the cap |
 | Local resource | data directory unwritable or out of space (a fresh spawn sweeps what earlier incarnations left, then checks; a directory kept for an in-boot respawn is not swept); `TOO_MANY_CONNECTIONS` | no spawn (or, for the open-file limit, no respawn); announce; retry at the cap |
+| Guard pinning | a persistent onion's second-layer guards (`TSR-W1`; Rick, 2026-11-27), pinned on each Tor after it reaches Running and before its onion is published, and again at each expiry. The pipeline (consensus, compute, `SETCONF`, save) is one request, held by the reply bound (30 s) from its send: on the floor device the worst of 20 pins took 8.9 s and a typical one 0.8 s (`TSR-M16`). Tor refuses the pins' `SETCONF`; Tor's view cannot fill the set (too few eligible relays, too few entries decoded, or no consensus to read); the random source refuses the draw. A control failure or a reply past its bound is a Process fault, as for any request | the first pin on a Tor fails closed: no `ADD_ONION` until the guards are pinned, and the onion's facet names why (`guards-refused`, `guards-unfilled`). A later Tor does not keep the previous offer: until its pin is confirmed the facet is not offered, and a failed pin names itself there. A clock already named keeps its cause; when that clock clears, the pin's cause stands. A refusal is a defect to report: never respawn (a new Tor refuses them again); retry at the cap. An unfilled set waits: never respawn; retry when the consensus clock reads a new `valid-after`. A refused random source ends the supervisor. A rotation that fails on a Tor already pinned keeps serving on the confirmed set, which Tor still holds; it is said, and retried the same way. A save that fails after a confirmed pin is a warning, never an end: the set is right and held in memory, and only a restart would draw again |
 
 A stalled bootstrap is not a cause in any class (Rick, 2026-10-19). In the
 pre-flight's 300 cold runs every stall ended on its own, with no problem event
@@ -941,11 +946,10 @@ it.
 - **The copy must be ours (Rick, 2026-11-01).** A directory counts as
   holding the descriptor only when its copy's `revision-counter` is ours,
   read with the check from `GETINFO hs/service/desc/id/<onion>`
-  (`control_getinfo.c:569`; `Input::DirectoriesDrawn`'s `ours`). Any other
-  counter is a stale copy and a miss for that directory: below ours, a later
-  upload never reached it; above ours, it is a copy numbered on a clock that
-  has since gone back, which the directory keeps serving and refuses to
-  replace. A copy with no readable counter is excluded. That key gives the
+  (`control_getinfo.c:569`; `Input::DirectoriesDrawn`'s `ours`). A counter
+  below ours is a stale copy and a miss for that directory: a later upload
+  never reached it. A counter above ours is a newer copy, its own verdict
+  ("Another publisher", below). A copy with no readable counter is excluded. That key gives the
   service's `desc_current` only (`hs_service.c:4222-4242`). A client asks
   for the current time period's descriptor (`hs_client.c:232`), and from the
   period's start to the next shared-random run, 12:00 to 00:00 UTC on the
@@ -1057,7 +1061,8 @@ it.
   descriptor this node uploaded under a key a correct-clock client would not
   ask for is found by these fetches as well. The clock is named from the
   consensus instead (below); what the check sees of a clock that went back
-  is the stale copy its counter comparison counts as a miss.
+  is this node's own earlier copy above its counter, a newer copy whose
+  cause the clock or the refused round names ("Another publisher", below).
 
 **The clock (Rick, 2026-11-01).** Tor numbers each descriptor with the
 seconds since the start of the shared-random run it uses, from its own
@@ -1089,20 +1094,57 @@ descriptor does not: its directories may hold no newer copy to refuse
 against. A round in which no upload succeeded leaves refused uploads
 standing: it is not a round of uploads, and Tor retries its own.
 
+**Another publisher (Rick, 2026-11-21).** A directory that returns this
+onion's descriptor at a counter above ours holds a copy this node did not
+publish: Tor returns only a copy it decoded, which the onion's key signed, so
+one such copy is proof that another holder of the key published it (a second
+host on a persistent onion's key, `TSR-Q15`), or that this node did before its
+clock went back. The check's verdict is then contested, whatever the other
+directories hold, and the judge decides it at once, probe in or not: a named
+clock or a standing refused round keeps its cause, since either is why this
+node's own earlier copy sits above its counter, and a refused round names
+itself over this cause. Otherwise inbound is `Unreachable` with
+`PublishedElsewhere`, said as "Another computer is using this node's Tor
+address and key, so peers may reach it instead of this node. Stop the other
+one, or give this node its own key." No refetch and no republish: clients
+reach whichever copy is newest, and a republish would only race the other
+host's. A later check that finds no newer copy judges the facet again.
+Our counter is the one read for the check, and this node's own Tor may
+upload a newer revision of that descriptor after it: a newer copy of a
+descriptor whose round began after the check was asked names no one
+(`Exclusion::Republished`). That includes a round
+that began while the counter was being read, since the read runs off the
+loop and its reply is not ordered against Tor's events. The copy is not
+counted, and the next check reads the counter afresh. Tor reports a round's
+upload before any directory can return what it uploaded, so no answer of
+the check's can come ahead of the round that explains it.
+
 **No republish while it cannot help.** While the clock is named, or either
-descriptor's latest round was refused, nothing is republished: a republish replaces the
-introduction points, and the directories go on advertising the old ones
-(the VM run's 36 republishes, each tearing down the points the served copy
-named, so every stranger's dial failed at introduction). The overdue check
-stands down, and no probe is scheduled or judged: the facet already says
-what a probe could not change, and a probe's verdict would overwrite it.
-Standing down does not move the descriptor's lifetime anchor, so a check
-that came due while a republish could not help runs when one can. A
-remedial republish already handed to the driver is not sent once standing
-down; the anchor it moved is put back, and a hold it cleared stays due
-when a republish can help. A probe or directory fetch already handed over
-is dropped, and the open rounds can still schedule their probe once standing
-down has cleared.
+descriptor's latest round was refused, nothing is republished: a republish
+replaces the introduction points, and the directories go on advertising the
+old ones (the VM run's 36 republishes, each tearing down the points the
+served copy named, so every stranger's dial failed at introduction). The
+overdue check stands down, and no probe is scheduled or judged: the facet
+already says what a probe could not change, and a probe's verdict would
+overwrite it. Standing down does not move the descriptor's lifetime anchor,
+so a check that came due while a republish could not help runs when one
+can. A remedial republish already handed to the driver is not sent once
+standing down; the anchor it moved is put back, and a hold it cleared stays
+due when a republish can help. A probe or directory fetch already handed
+over is dropped, and the open rounds can still schedule their probe once
+standing down has cleared.
+
+**Another publisher holds the send and the overdue check.** While another
+publisher is named, nothing is republished, for the same reason a clock or
+a refused round withholds it: a republish would only race the other host.
+The overdue check stays hidden and its anchor stays where it is, so the
+check does not treat a lifetime the directories have not broken as a failed
+upload, and does not slide that anchor forward every lifetime. The probe
+and the directory check keep running. Standing them down would leave
+`PublishedElsewhere` with no later check that could clear it. A clock or a
+refused round, once it names itself over this cause, stands the probe down
+as above.
+
 A republish has two triggers only: the overdue upload and the two-miss
 rule.
 
@@ -1354,7 +1396,8 @@ without a teardown is renamed the same way, and its tombstone is left to the
 sweep. What a respawned Tor reads is the kept directory's `state`; when Tor first
 writes it, and what a kill loses, is `TSR-M6`.
 
-The public directory cache (`TSR-Q8`) is the one thing that outlives a boot.
+The public directory cache (`TSR-Q8`) is the one thing that outlives a boot,
+and, with a persistent onion, that onion's guards (`TSR-Q15`).
 The daemon owns a cache directory (mode 0700) beside the per-boot ones. At
 launch into a **fresh** directory, the launch copies in
 `cached-microdesc-consensus`, `cached-microdescs`, `cached-microdescs.new` and
@@ -1384,7 +1427,9 @@ cache directory is created with an owner-only access list.
 ### 4.8 Identity across a respawn
 
 The onion does not change across a respawn (`TSR-Q1`): the daemon republishes
-it from the seed it holds for the boot. Nothing is republished to the peer
+it from the key it holds for the boot, minted at the start or, for a persistent
+onion, read from the operator's file (`TSR-Q15`), which also keeps it across
+boots. Nothing is republished to the peer
 lists, and the brief's item 8 (identity churn on each respawn) is deleted.
 
 ### 4.9 Operator posture
@@ -1616,6 +1661,8 @@ that detail, not variants of `ManagedTorFix`.
 | Onion unreachable | two consecutive probes past their bound, the second after `HSFETCH`, or a directory check that misses twice (§4.5) | Degraded (inbound) | peers cannot reach this node through Tor right now, and its address is being published again; no fix, after the outbound cause and its fix when one stands | none | republish (`DEL_ONION`, then `ADD_ONION`) when the backoff allows; a refused republish is a process fault |
 | Clock behind the network | `consensus/valid-after` ahead of the wall time by more than `TSR-M13` (360 s), at a liveness sample, Bootstrapping or Running (§4.2). Clears when a sample is inside the tolerance, including a fixed consensus that aged there. That clear does not retire a standing "Clock skew" | Degraded (inbound) | this computer's clock is at least N behind the Tor network's; others may not be able to reach this node; check this computer's date and time (N from `Status::clock_behind`). Beside "Clock skew" it is that row's one sentence, with Tor's figure. The bootstrap's progress line is not said while it stands, since it would carry the clock again | none | none: no republish and no probe until it clears |
 | Uploads refused | a round in which more than half of the uploads ended `UPLOAD_REJECTED` (§4.2) | Degraded (inbound) | the Tor network is not accepting this node's address right now; others may not be able to reach this node | none | none: no republish and no probe until a round in which an upload succeeded is not refused |
+| Guards refused | a persistent onion's first guard pin on this Tor, its `SETCONF` refused (§4.4, guard pinning) | Degraded (inbound) | Tor refused this node's guard settings, so its address is not published; a fault in this release, to report; the node keeps trying | none | no publish; retry the pin at the cap; never respawn |
+| Guards unfilled | a persistent onion's first guard pin on this Tor, its set not filled from Tor's view (§4.4, guard pinning) | Degraded (inbound) | Tor does not yet know enough of the network to choose this node's guards, so its address is not published yet | none | no publish; retry the pin at the next consensus; never respawn |
 | Tor exited or wedged | exit, EOF, reply bound | Restarting | none unless repeated; then the count and the last exit, and where the previous log is | none | respawn |
 | Tor install defect | the pin gate at spawn | Restarting (held) | the file that failed the pin. The binary is not executed | `RestoreManaged`, plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
 | No Tor installed | discovery finding nothing | Restarting (held) | none was found. `tor-file` may name a bundle that passes the pin | `RestoreManaged`, plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
@@ -1647,8 +1694,9 @@ Every question of this round is ruled (§1).
 - **A new identity per respawn** (fresh directory and fresh onion): a guard
   re-roll on demand for whoever can cause a respawn, a livelock on a slow
   link (`TSR-F7`), and churn in every peer's lists.
-- **Guards persisted across boots:** no reduction in expected exposure; a
-  guard file on disk, and one hostile guard linking every boot's onion.
+- **Guards persisted across boots, for a per-boot onion:** no reduction in
+  expected exposure; a guard file on disk, and one hostile guard linking every
+  boot's onion. A persistent onion keeps them (`TSR-Q2`, `TSR-Q15`).
 - **Respawn on a degradation bound:** a respawn fixes only process faults, and
   hands the cause of any other degradation a re-roll.
 - **Tor state, since and count in Health:** links an RPC endpoint to the
@@ -2042,9 +2090,10 @@ seven-day soaks run after the alpha.12 fleet deploy (Rick, 2026-11-08).
 | Tor down at start with a restored address file | gray intact when Tor comes up | start with outbound blocked |
 
 Then the seven-day soak per platform, the posture line and the RPC fields as
-the record. PR-3's hundred-stop rig is not an acceptance basis.
+the record. The floor device's soak also counts every guard pin that took
+over 10 s, from the pin's `took_ms` line (`TSR-M16`; Rick, 2026-11-28). PR-3's hundred-stop rig is not an acceptance basis.
 
-## 8. Threat-model addenda (rule 26 A3)
+## 8. Threat-model addenda (rule 126 A3)
 
 | Objective | How | Route |
 | --- | --- | --- |
@@ -2073,7 +2122,7 @@ the record. PR-3's hundred-stop rig is not an acceptance basis.
 
 ## 10. Bounds to measure (FOLLOWUPS rows)
 
-Each on the Pi 4, which sets the value (rule 76), and on one x86 host as a
+Each on the Pi 4, which sets the value (rule 176), and on one x86 host as a
 diagnostic. No figure is set before its row lands. The pre-flight rows were
 measured on 2026-10-19 on the floor device (Pi 4, Ubuntu 26.04.1 aarch64) with
 tor 0.4.9.14 (16.0a14), launched as `TSR-Q7` rules (an inherited owning control
@@ -2099,6 +2148,7 @@ run's conditions are in `shekyl-dev`, `data/tsr-preflight/2026-10-19*/`.
 | `TSR-M14` | the republish backoff's base. **Derived 2026-11-01**: one judgment's worst case, so no republish lands inside the previous one's: the round's wait (60 s, `TSR-M3`), the probe's longest delay (60 s) and bound (60 s, `TSR-M2`), then the refetch's probe, its delay (60 s) and bound (60 s): 300 s. It doubles at each failed judgment up to the descriptor's lifetime (3 h, `HS_DESC_DEFAULT_LIFETIME`) and resets on a confirmed Reachable | `Policy::republish_after` (§4.5, "Republish backoff") |
 | `TSR-M11` | on Windows, whether a killed and reaped `tor.exe` has released its `DataDirectory` files (`lock`, `state`, `tor.log`) when the reap returns. **Measured 2026-10-16** (Windows 11 23H2, Defender real-time protection on; the pinned 15.0.24 `tor.exe`, launched as #1083 does): 0 failures in 400, by kill and by owner-close, each followed at once by the tombstone rename and by a recursive delete. Every file is released by the time `WaitForSingleObject` returns | a respawn into the kept directory (`TSR-Q1`) and the tombstone rename (§4.7) do not wait for the directory's files once the reap has returned |
 | `TSR-M15` | a managed-Tor daemon's idle cost on the floor device, after the driver-spin fix (§4.2: a closed channel leaves the wait). **Measured 2026-11-06** (a native build at `f904a87694`; testnet, clearnet off, managed Tor from the 16.0a14 bundle, tor 0.4.9.14; each thread's CPU read from `/proc/<pid>/task/*/stat` before and after the window; shekyl-dev `data/tsr-spin/2026-11-06-floor/`). The onion was Reachable 61 s after start. Over 300 s, `shekyld-signals` used 0.00 % of a core and `shekyl-timing` 0.01 % (0.00 % and 0.02 % over the first 60 s). The whole daemon used 0.05 % and Tor 0.65 %. Resident memory: the daemon 580 MiB, Tor 38 MiB. Load average 4.5, with the soak's unfixed daemon and the host's fleet node running beside it. dev's testnet genesis is not the alpha.11 fleet's, so the node had no peers: its outbound Tor dials connected, and it synced nothing. The fault does not depend on peers, because the bootstrap watch closes when Tor reports Ready. **Repeated at `f67380dc54`** (the same branch with dev merged), 300 s that began 31 s after start and so took in the onion going Reachable 44 s into the window: 0.01 % and 0.01 %, the daemon 0.07 %, Tor 0.89 %. **Under the queue-and-doorbell wait** (§4.11; #1283 at `d9e5cfa249`, 2026-11-06, after #1272 a cargo build of the all-Rust `shekyld`), 300 s that began after the onion went Reachable: 0.00 % and 0.01 %, the daemon 0.05 %, Tor 0.71 % (shekyl-dev `data/tsr-spin/2026-11-06-doorbell/`). **Before the fix**, the same two threads on the soak's daemon (`ffb7259051`, synced, with peers) used 99.3 % and 75.6 % over one minute, 2026-11-05 20:49:19Z | the idle a managed-Tor daemon is held to: `shekyld-signals` and `shekyl-timing` each under 2 % of a core over a minute |
+| `TSR-M16` | the guard pin's two control round trips on the floor device (`TSR-W1`): `GETINFO ns/all`, then the `SETCONF` of the pinned set, against the 30 s reply bound that holds the whole pin. **Measured 2026-11-27** (the 4 GB Pi 4; the release's pinned tor 0.4.9.16, Expert Bundle 16.0.1; two runs of ten passes, each from an empty data directory, straight after bootstrap, which is when the daemon pins; shekyl-dev `infrastructure/captures/tsr-w1-pin-floor-20261127/`). The listing is about 1.8 MB, and reading it is nearly all of a pass; the `SETCONF` took 4 to 54 ms. A typical pass took about 0.8 s; the worst took **8.9 s**, eleven times that. The slow passes (4.1 to 8.9 s) all fell in the first half-minute after bootstrap. A liveness request queued behind the listing on the same control connection waited as long as the listing, at most 8.9 s, inside its own bound. **Sets:** nothing moves. The worst is under a third of the bound, but only just, so the floor device's seven-day soak counts every guard pin over 10 s (Rick, 2026-11-28); each pin's answer logs its awake time as `took_ms` on the `tor` target. **Not established:** why the passes just after bootstrap are slow, and whether a node that has run for days is faster or slower |
 
 **`TSR-M6`, what is established (2026-10-16; mechanisms from an x86 diagnostic
 and the floor device's dry run; the floor's timings, 2026-10-19, are in the
@@ -2122,7 +2172,7 @@ The Windows and Linux stop-path figures (closing our end, and the parent's
 `abort()`, each exiting Tor within about 20 ms; C4, C5) are evidence for the
 stop path, not a bound.
 
-**Pre-flight (rule 26).** `TSR-M1`, `TSR-M3` to `TSR-M7`, `TSR-M9` and
+**Pre-flight (rule 126).** `TSR-M1`, `TSR-M3` to `TSR-M7`, `TSR-M9` and
 `TSR-M10` need only today's managed Tor and a SOCKS self-dial, and are measured
 before increment 3 (§12), the first increment whose code uses a bound they set;
 increment 2 uses none. They were taken on 2026-10-19, after the re-pin, on the Tor that ships
@@ -2184,11 +2234,43 @@ included: p50 3.89 s, max 4.08 s. The cold seed for that run bootstrapped in
   renderer (`TSR-Q12`). The wallet's own Tor can adopt the sans-IO core,
   under the constraints below.
 
-### 11.1 The wallet's Tor on the shared core (Rick, 2026-10-24)
+### 11.1 The wallet's Tor on the shared driver (Rick, 2026-10-24; owner and order 2026-11-26)
 
-The wallet lane moves `shekyl-tor-control-wallet` onto this core in the week
-of 2026-10-26. Today that supervisor reports only `Connecting { progress }`
-and still kills a bootstrap at 300 s. The core will serve several Tor
+The managed Tor supervisor's owner moves the wallet's Tor onto the daemon's
+supervisor, and the wallet lane reviews (Rick, 2026-11-26). The move was
+planned for the week of 2026-10-26 and that week passed without it. The
+persona host still runs `shekyl-tor-control-wallet`'s own supervisor. It
+watches a running Tor only for its death, the stop and guard rotation; it
+never probes its own onion, watches uploads, republishes or asks the
+directories; it kills a bootstrap at 300 s; and it reports only
+`Connecting { progress }`, ready, degraded or restarting. A persona whose
+onion drops out of the directories while that Tor looks healthy misses
+challenges and says nothing. The manager is lifted into shared code; the
+missing checks are not added to the wallet's supervisor. Three work items,
+in this order, all done before any outside staker runs a persona:
+
+- **`TSR-W1`:** the guard manager (`vanguard_rotation.rs`) is in shared
+  code (`shekyl-tor-control-client`), lifted, not written a second time, and
+  the daemon's persistent onion uses it (`TSR-Q15`; §4.4, guard pinning).
+  The pipeline is one request off the loop; the manager's state goes with
+  it and comes back with the answer; the core pins before it publishes
+  (Rick, 2026-11-27, option B). Expiry is wall time: each host checks it
+  after a wake, and the wallet's old supervisor sleeps no longer than the
+  manager's re-check bound. Until `TSR-W3` the wallet's old supervisor keeps
+  its own remedy, ending the incarnation on any failed pin.
+- **`TSR-W2`:** the driver moves to a shared crate, after a Round 0 design
+  PR (rule 126) that settles the host interface, what stays out of the crate,
+  one instance per identity domain, and three additions to the constraints
+  below: each instance's log lines kept apart, each instance's own jitter,
+  and who hears a persona's "unreachable". The lifted driver splits a
+  managed Tor from an unmanaged setting by type, so a supervisor that runs
+  no Tor has no Tor actions at all (Rick, 2026-11-27). Until then the
+  daemon's driver ends with `SupervisorEnd::NoTorToRun` when the core asks
+  for one without a managed Tor.
+- **`TSR-W3`:** the persona host runs its Tor on the shared driver, and the
+  wallet's old supervisor is deleted in the same PR.
+
+The core will serve several Tor
 instances, the daemon's, the principal's and each persona's, so it is the
 place where identity domains could leak into each other. These constraints
 are fixed before the work starts:
@@ -2212,7 +2294,7 @@ are fixed before the work starts:
   two domains together by timing if one domain's Tor dying triggered
   another's respawn, or if they shared a backoff schedule.
 
-## 12. Increments (rule 26)
+## 12. Increments (rule 126)
 
 1. P2P lane: `TSR-F1`. The link replaces the zone host's `tor_proxy` slot
    here (Rick's TSR-F1 brief, 2026-10-16): the zone host publishes it, the

@@ -67,6 +67,26 @@ pub enum Code {
     DataDirUnusable,
     /// Another daemon holds the data directory's lock.
     DataDirLocked,
+    /// The data directory exists and accounts other than the daemon's can
+    /// enter it (Unix: its mode has a group or other bit). It holds the
+    /// daemon's keys, a service's console key (`rpc-console.key`, the
+    /// host's administrator) among them, and the console's socket, so it is
+    /// the daemon's account's alone on its
+    /// own account, which the console socket's directory check enforces;
+    /// a directory above it is not counted. The daemon refuses it and never
+    /// changes a mode it did not create; the operator's fix is
+    /// `chmod 700` (Rick, 2026-11-22).
+    DataDirExposed,
+    /// A directory above the data directory can be written by an account
+    /// other than root and the daemon's, so that account could swap it for
+    /// a link and redirect the daemon's keys. The config file's ancestor
+    /// rule, with no exception for a sticky directory (Rick, 2026-11-23).
+    DataDirAncestorWritable,
+    /// A directory the daemon just made came out without the owner's own
+    /// bits because of the process umask. The daemon never changes a mode,
+    /// so it refuses and names the umask's owner digit, the part that caused
+    /// it (Rick, 2026-11-23).
+    DataDirUmask,
     /// The data directory's marker names another network.
     MarkerNetwork,
     /// The marker names this network with a different network id.
@@ -126,6 +146,16 @@ pub enum Code {
     /// The number given as the owning connection is not an open, connected
     /// stream socket (`INPUT_GRAMMAR.md` IG-Q106).
     OwningConnectionUnusable,
+    /// `tor-onion-key-file` names no file. The start does not fall back to a
+    /// new onion: this node's onion is that key.
+    OnionKeyMissing,
+    /// `tor-onion-key-file` cannot be opened or read.
+    OnionKeyUnreadable,
+    /// An account other than this one and the superuser can read or write
+    /// `tor-onion-key-file`, or it is a link or not a regular file.
+    OnionKeyExposed,
+    /// `tor-onion-key-file` is not Tor's own `hs_ed25519_secret_key`.
+    OnionKeyNotAKey,
 }
 
 impl Code {
@@ -156,6 +186,9 @@ impl Code {
             Self::PathNoHome => "config.path.no-home",
             Self::DataDirUnusable => "config.data-dir.unusable",
             Self::DataDirLocked => "config.data-dir.locked",
+            Self::DataDirExposed => "config.data-dir.exposed",
+            Self::DataDirAncestorWritable => "config.data-dir.ancestor-writable",
+            Self::DataDirUmask => "config.data-dir.umask",
             Self::MarkerNetwork => "config.marker.network",
             Self::MarkerNetworkId => "config.marker.network-id",
             Self::MarkerMissing => "config.marker.missing",
@@ -178,6 +211,10 @@ impl Code {
             Self::SocketRunning => "config.socket.running",
             Self::SocketImpostor => "config.socket.impostor",
             Self::OwningConnectionUnusable => "config.owning-connection.unusable",
+            Self::OnionKeyMissing => "config.onion-key.missing",
+            Self::OnionKeyUnreadable => "config.onion-key.unreadable",
+            Self::OnionKeyExposed => "config.onion-key.exposed",
+            Self::OnionKeyNotAKey => "config.onion-key.not-a-key",
         }
     }
 }
@@ -338,10 +375,15 @@ impl Diagnostic {
             Code::FileUnreadable => {
                 format!("{} cannot be read: {}", p("path"), p("error"))
             }
-            Code::FilePermissions => format!(
-                "{} can be written by {}, who is not permitted to change the daemon's configuration; restrict it to {}",
+            Code::FilePermissions | Code::DataDirAncestorWritable => format!(
+                "{} can be written by {}, who is not permitted to change the daemon's {}; restrict it to {}",
                 p("path"),
                 p("principal"),
+                if matches!(self.code, Code::FilePermissions) {
+                    "configuration"
+                } else {
+                    "data directory"
+                },
                 p("permitted")
             ),
             Code::FileSecretReadable => format!(
@@ -362,6 +404,18 @@ impl Diagnostic {
             Code::DataDirLocked => format!(
                 "another daemon is using the data directory {}; stop it, or give this one a different `--data-dir`",
                 p("path")
+            ),
+            Code::DataDirExposed => format!(
+                "the data directory {} has mode {}, so other accounts on this host can enter it, and it holds the daemon's keys (a service's console key among them) and its console socket; make it this account's alone with `chmod 700 {}` (the daemon does not change a mode it did not set)",
+                p("path"),
+                p("mode"),
+                p("path")
+            ),
+            Code::DataDirUmask => format!(
+                "{} was created with mode {} because this process's umask ({}) removes the owner's own permission; start the daemon under a umask that keeps it, such as 077 (the daemon does not change a mode)",
+                p("path"),
+                p("mode"),
+                p("umask")
             ),
             Code::MarkerNetwork => format!(
                 "the data directory {} belongs to {}, and this daemon is starting on {}; start it on {}, or give it a different `--data-dir`",
@@ -468,6 +522,25 @@ impl Diagnostic {
                 p("value"),
                 p("found")
             ),
+            Code::OnionKeyMissing => format!(
+                "`{opt}` {} does not exist; this node's onion is that key, so the start does not fall back to a new onion",
+                p("path")
+            ),
+            Code::OnionKeyUnreadable => format!(
+                "`{opt}` {} cannot be read: {}",
+                p("path"),
+                p("error")
+            ),
+            Code::OnionKeyExposed => format!(
+                "`{opt}` {} {}; only this account and the superuser may reach it, so it is refused, not repaired",
+                p("path"),
+                p("why")
+            ),
+            Code::OnionKeyNotAKey => format!(
+                "`{opt}` {} {}; it must be Tor's own hs_ed25519_secret_key",
+                p("path"),
+                p("why")
+            ),
         };
         format!("{what} [{} from {}]", self.code, self.source)
     }
@@ -553,6 +626,9 @@ mod tests {
             Code::PathNoHome,
             Code::DataDirUnusable,
             Code::DataDirLocked,
+            Code::DataDirExposed,
+            Code::DataDirAncestorWritable,
+            Code::DataDirUmask,
             Code::MarkerNetwork,
             Code::MarkerNetworkId,
             Code::MarkerMissing,
@@ -575,6 +651,10 @@ mod tests {
             Code::SocketRunning,
             Code::SocketImpostor,
             Code::OwningConnectionUnusable,
+            Code::OnionKeyMissing,
+            Code::OnionKeyUnreadable,
+            Code::OnionKeyExposed,
+            Code::OnionKeyNotAKey,
         ];
         let mut seen = std::collections::BTreeSet::new();
         for code in all {

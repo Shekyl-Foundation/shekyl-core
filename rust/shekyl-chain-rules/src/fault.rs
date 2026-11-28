@@ -634,10 +634,8 @@ pub enum SettlementCheck {
 }
 
 /// Which of a bond record's invariants a retention fold found broken —
-/// [`Corrupt::BondRecordInvariant`]'s discriminant. Each arm is a C++ writer
-/// `FATAL` that names the *record*, not the post (`db_lmdb.cpp`
-/// `apply_archival_unbond` / `apply_archival_reinstate` /
-/// `process_archival_slash_apply_one`); the store maps the class onto the
+/// [`Corrupt::BondRecordInvariant`]'s discriminant. Each arm names a break
+/// in the *record*, not in the post; the store maps the class onto the
 /// `archival_bond` cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordInvariant {
@@ -725,7 +723,7 @@ impl<VF> From<VF> for ViewRead<VF> {
 ///
 /// A mismatch needs a reorg at least `SEEDHASH_EPOCH_LAG` (64) blocks deep
 /// between the two stages; two such reorgs during one block's admission is
-/// not an organic condition (rule 75: the rationale for the value). After
+/// not an organic condition (rule 175: the rationale for the value). After
 /// the last attempt the block is dropped as unproven and the driver does
 /// nothing further with it — a fresh relay starts a fresh
 /// [`FormAttempt::FIRST`]. The peer that relayed it is not penalised: the

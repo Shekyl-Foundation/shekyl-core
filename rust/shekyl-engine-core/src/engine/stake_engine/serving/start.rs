@@ -13,7 +13,7 @@ use super::task::{
     spawn_serving_task, ServingConfig, CLAIM_SOURCE_TIMEOUT, SERVING_MAX_STREAMS,
     SERVING_VIRTUAL_PORT,
 };
-use super::tor_config::{tor_service_config, TorConfigError};
+use super::tor_config::{tor_service_config, TorConfigError, TorFile};
 use super::ServingHandle;
 
 /// Why a staker's serving host could not be started.
@@ -40,22 +40,15 @@ pub enum ServingStartError {
     /// `StakeEngineError` (same shape as `PScanStartError::LoadFailed`).
     #[error("the persona's serving identity is unavailable")]
     Identity(#[source] Box<dyn std::error::Error + Send + Sync>),
-    /// The daemon this wallet talks to is not on loopback, so there is no
-    /// persona-isolated transport to derive the serve-set over.
-    ///
-    /// Serving currently requires an **own node** — which is the documented
-    /// privacy default (SP-T2: "run-your-own-node is the privacy default"), and
-    /// the ② remote posture that would lift this is the unbuilt 2c
-    /// config-source slice. Refused loudly with the remedy named rather than
-    /// silently serving a set derived over the principal's shared connection.
-    ///
-    /// The source may name the refused URL; do not stringify it onto a client
-    /// surface.
-    #[error(
-        "serving derives its shard set over a persona-isolated transport, which \
-         currently requires your own node on loopback"
-    )]
-    DaemonNotLoopback(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// A plaintext daemon address is not this computer. The serve-set is
+    /// read from this computer or from an enrolled channel. The value does
+    /// not carry the address.
+    #[error("{}", shekyl_rpc_transport::PLAINTEXT_NOT_THIS_COMPUTER)]
+    PlaintextNotLocal,
+    /// The daemon target failed before a serve-set could be read. A channel
+    /// refusal keeps its own remedy.
+    #[error("{0}")]
+    Daemon(shekyl_rpc_client::DaemonFault),
     /// A serving host is already running for this wallet — the single-flight
     /// slot is held. Two hosts would publish the same onion and fight over
     /// one Tor data directory.
@@ -114,17 +107,14 @@ where
     ///
     /// # The daemon endpoint is the caller's
     ///
-    /// The serve-set is derived over a persona-isolated transport, and the
-    /// wallet's daemon address lives with the embedder rather than on the
-    /// `Engine` — the same shape `submit_emission_claim` already uses for the
-    /// claim path. The caller passes the address it already holds; this method
-    /// builds the ① local-posture transport from it and refuses anything that
-    /// is not loopback.
+    /// The serve-set is read from the wallet's configured daemon: this
+    /// computer, or an enrolled channel. A plaintext address on another
+    /// computer is refused before anything is derived.
     ///
     /// # No filesystem I/O under the engine lock
     ///
     /// The read borrow clones spawn inputs (stake handle, curve-tree handle,
-    /// wallet path, device prefs). Directory creation and the loopback
+    /// wallet path). Directory creation and the loopback
     /// transport constructor run after the lock is released — the same
     /// discipline [`start_pscan`](Self::start_pscan) documents.
     ///
@@ -138,15 +128,19 @@ where
     /// the embedder's open-time start and the cadence driver's
     /// serving-liveness leg, and losing it means the other starter won — one
     /// host is up either way.
+    ///
+    /// `tor_file` is the serving host's `tor-file` option, resolved when the
+    /// host read its options ([`TorFile`]).
     pub async fn start_serving_if_staker(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
         daemon: &shekyl_rpc_transport::DaemonTarget,
+        tor_file: &TorFile,
     ) -> Result<Option<ServingHandle>, ServingStartError> {
         // Brief read borrow: clone the spawn inputs. Filesystem work stays
         // outside this lock — `tor_service_config` creates and chmods a
         // directory, and holding the engine `RwLock` across that would stall
         // every other reader on disk.
-        let (stake, curve_tree, base_path, device, synced_height) = {
+        let (stake, curve_tree, base_path, synced_height) = {
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
@@ -162,12 +156,11 @@ where
                 stake,
                 g.curve_tree.clone(),
                 g.persistence().base_path().to_path_buf(),
-                g.prefs().device.clone(),
                 synced_height,
             )
         };
 
-        let tor = tor_service_config(&base_path, &device).map_err(ServingStartError::TorConfig)?;
+        let tor = tor_service_config(&base_path, tor_file).map_err(ServingStartError::TorConfig)?;
 
         let Some(active) = stake
             .active_persona()
@@ -207,17 +200,22 @@ where
                 .map_err(|e| ServingStartError::Identity(Box::new(e)))?,
         );
 
-        // ① local posture. `LocalNodeRpc` refuses a non-loopback URL by
-        // construction, so the refusal below is the type's, not a check here.
-        let claim_rpc = crate::engine::prpc::LocalNodeRpc::new(daemon, CLAIM_SOURCE_TIMEOUT)
+        let claim_rpc = crate::engine::prpc::open_chain_reader(daemon, CLAIM_SOURCE_TIMEOUT)
             .await
-            .map_err(|e| ServingStartError::DaemonNotLoopback(Box::new(e)))?;
+            .map_err(|error| match error {
+                crate::engine::prpc::ChainOpen::PlaintextNotLocal => {
+                    ServingStartError::PlaintextNotLocal
+                }
+                crate::engine::prpc::ChainOpen::Channel { fault, detail } => {
+                    tracing::warn!(%detail, "serving could not open the claim source");
+                    ServingStartError::Daemon(shekyl_rpc_client::DaemonFault::Channel(fault))
+                }
+                crate::engine::prpc::ChainOpen::Unusable(error) => {
+                    ServingStartError::Daemon(error.fault())
+                }
+            })?;
 
-        // The `SF-D5` gate's height (`WSS-24`), on the same loopback transport,
-        // cloned rather than re-derived: one construction, one loopback proof,
-        // and no second place that could be pointed somewhere else. (The
-        // circled numerals elsewhere in this file number the *postures*, not
-        // these steps — this is still ① local.)
+        // The `SF-D5` gate's height (`WSS-24`), on this same reader.
         //
         // Both timings come off the block target, which is already
         // single-sourced here for the staleness bound below.
@@ -321,7 +319,8 @@ mod tests {
         let arc = Arc::new(RwLock::new(engine));
         let started = Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
+            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            &TorFile::discover(),
         )
         .await
         .expect("non-staker auto-start must not error");
@@ -338,7 +337,8 @@ mod tests {
         let arc = Arc::new(RwLock::new(engine));
         let started = Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
+            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            &TorFile::discover(),
         )
         .await
         .expect("idle staker is Ok(None), not an error");
@@ -359,14 +359,15 @@ mod tests {
         let arc = Arc::new(RwLock::new(engine));
         let Err(err) = Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://example.com:18081"),
+            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://example.com:18081"),
+            &TorFile::discover(),
         )
         .await
         else {
             panic!("non-loopback must fail closed");
         };
         assert!(
-            matches!(err, ServingStartError::DaemonNotLoopback(_)),
+            matches!(err, ServingStartError::PlaintextNotLocal),
             "got {err:?}"
         );
         assert!(
@@ -389,7 +390,8 @@ mod tests {
         let arc = Arc::new(RwLock::new(engine));
         let first = Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
+            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            &TorFile::discover(),
         )
         .await
         .expect("first start")
@@ -398,7 +400,8 @@ mod tests {
 
         match Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
+            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            &TorFile::discover(),
         )
         .await
         {

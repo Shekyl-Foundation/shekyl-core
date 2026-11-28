@@ -10,7 +10,7 @@
 //! in-process server without shelling out (`WALLET_REWRITE_PLAN.md` Phase 3).
 //!
 //! The platform seam is [`BoundListener`]: **one** `cfg` split, at listener
-//! construction, shared by [`run_server`] and [`spawn_in_process_with`] so the
+//! construction, shared by [`ArmedServer::serve`] and [`spawn_in_process_with`] so the
 //! two cannot drift (`WINDOWS_WALLET_SUPPORT.md` §8.1). Everything
 //! Windows-specific below it lives in `shekyl-win-sec`, the crate built to
 //! hold the `unsafe` this one denies (WP-D2).
@@ -29,6 +29,9 @@ use axum::routing::post;
 use axum::{Json, Router};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
+use shekyl_options::{Code, Diagnostic, Source};
+use shekyl_process::stop::{FirstStop, Inherited, Stops};
+use shekyl_rpc_transport::listen::{classify_listen, ListenClass, WILDCARD_REASON};
 use shekyl_rpc_transport::network_posture::{DaemonDisclosures, ProxyResolution};
 use shekyl_rpc_types::endpoint::{unrouted_path, JSON_RPC_PATH};
 use tokio::net::TcpListener;
@@ -43,6 +46,13 @@ use crate::auth::{require_basic_auth, AuthConfig};
 use crate::handlers;
 use crate::tenant::{DaemonTarget, TenantState};
 use crate::types::{JsonRpcRequest, JsonRpcResponse};
+
+#[cfg(unix)]
+#[path = "private_socket.rs"]
+mod private_socket;
+
+#[cfg(unix)]
+pub use private_socket::{DIR_PREFIX, LOCK_FILE, SOCKET_FILE};
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
@@ -60,8 +70,8 @@ pub enum ListenAddr {
     Uds(PathBuf),
     /// The in-process host's named pipe (Windows).
     ///
-    /// Not a `--rpc-bind` form: [`ListenAddr::parse`] never produces it, and
-    /// [`SelfHostedPipe`] has no public constructor, so no string and no
+    /// Not a form of `rpc-listen` or `rpc-socket-file`, and
+    /// [`SelfHostedPipe`] has no public constructor, so no option and no
     /// embedder can stand up a pipe server by hand. Windows ships **no**
     /// external local form (`WINDOWS_WALLET_SUPPORT.md` §8.1 ruling); the
     /// absence is structural rather than a parse-time refusal.
@@ -86,46 +96,16 @@ impl std::fmt::Debug for SelfHostedPipe {
     }
 }
 
-impl ListenAddr {
-    /// Parse a listen string: `uds:///path` (Unix) or a numeric `IP:PORT`
-    /// (`127.0.0.1:29500`, `[::1]:29500`). Hostnames are not resolved —
-    /// a listen address names an interface, and resolving one at bind time
-    /// would make the bind depend on a resolver answer — so the refusal
-    /// says so rather than leaving `localhost:29500` to a syntax error.
-    pub fn parse(s: &str) -> Result<Self, String> {
-        if let Some(path) = s.strip_prefix("uds://") {
-            return Self::uds(path);
-        }
-        shekyl_rpc_transport::listen::parse_listen_addr(s)
-            .map(Self::Tcp)
-            .map_err(|e| e.to_string())
-    }
+/// The option naming the Tor binary a serving wallet runs, on both wallet
+/// binaries (`INPUT_GRAMMAR.md` §12.1, §12.4). Unset is discovery; a path
+/// that is relative or names no file refuses the start
+/// ([`shekyl_engine_core::TorFile`]).
+pub const TOR_FILE_OPTION: &str = "tor-file";
 
-    /// The `uds://` form on Unix: a non-empty path.
-    #[cfg(unix)]
-    fn uds(path: &str) -> Result<Self, String> {
-        if path.is_empty() {
-            return Err("uds:// path must not be empty".into());
-        }
-        Ok(Self::Uds(PathBuf::from(path)))
-    }
-
-    /// The `uds://` form on Windows: refused, naming the platform.
-    ///
-    /// Same parse-surface class as the CLI's `--rpc-url`: a string match that
-    /// compiles everywhere and offers a transport the platform lacks. With no
-    /// `Uds` variant here, this arm cannot return one. The standalone server
-    /// on Windows listens on TCP (the external `http://` form, unchanged).
-    #[cfg(windows)]
-    fn uds(_path: &str) -> Result<Self, String> {
-        Err(
-            "uds:// listen addresses are not available on Windows: a Unix domain socket has \
-             no Windows form. The Windows wallet is self-hosted (run shekyl-cli without \
-             --rpc-url); a standalone shekyl-wallet-rpc listens on IP:PORT with --rpc-login."
-                .into(),
-        )
-    }
-}
+/// The resolved `tor-file` option a host passes in ([`ServerConfig::tor_file`],
+/// [`spawn_in_process`]), and its refusal, re-exported so a host reaches them
+/// through this crate.
+pub use shekyl_engine_core::{TorFile, TorFileRefused};
 
 /// Server configuration.
 #[derive(Clone)]
@@ -137,13 +117,17 @@ pub struct ServerConfig {
     /// Network every create/open binds to.
     pub network: Network,
     /// The daemon every wallet connects to: "this computer" with no
-    /// `--daemon-address`, otherwise that address and its `--proxy`.
+    /// `daemon-endpoint`, otherwise that endpoint and its `daemon-socks`.
     pub daemon: DaemonTarget,
     /// HTTP basic auth (disabled for UDS-by-default deployments).
     pub auth: AuthConfig,
     /// Argon2id cost for `create_wallet` / password rotation.
     /// Production uses [`KdfParams::default`]; tests may clamp.
     pub kdf: KdfParams,
+    /// The `tor-file` option, resolved: the Tor binary a serving wallet
+    /// runs. Machine-scoped, so an option of the process, never stored with
+    /// a wallet.
+    pub tor_file: shekyl_engine_core::TorFile,
 }
 
 /// Manual (not derived): the daemon address may carry digest credentials in
@@ -158,6 +142,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("daemon", &self.daemon)
             .field("auth", &self.auth)
             .field("kdf", &self.kdf)
+            .field("tor_file", &self.tor_file)
             .finish()
     }
 }
@@ -194,6 +179,7 @@ impl AppState {
                 config.wallet_dir,
                 config.network,
                 config.daemon,
+                config.tor_file,
             )),
             auth: Arc::new(config.auth),
             kdf: config.kdf,
@@ -386,69 +372,55 @@ async fn json_rpc_handler(
 }
 
 /// Removes a UDS path on drop so serve errors cannot leave a stale socket.
+/// A removal that fails for any reason but the path being gone is logged:
+/// it leaves a socket behind, and nothing else would say so (rule 82).
 #[cfg(unix)]
 struct UdsCleanup(PathBuf);
 
 #[cfg(unix)]
 impl Drop for UdsCleanup {
     fn drop(&mut self) {
-        drop(std::fs::remove_file(&self.0));
+        match std::fs::remove_file(&self.0) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!(
+                path = %self.0.display(),
+                error = %e,
+                "the wallet RPC socket could not be removed"
+            ),
+        }
     }
 }
 
-/// The daemon a wallet on `network` connects to, from its two flags
-/// (`RPC_CHANNEL.md` RT-15; RT-W10 step 5): no `--daemon-address` is "this
-/// computer", the node this account runs, whose service record is read only
-/// to say that it is a service; an address is that address, through
-/// `--proxy` when given. A proxy without an address is refused: this
-/// computer's node is reached on its owner's leg, never through a proxy.
-///
-/// # Errors
-///
-/// `--proxy` without `--daemon-address`.
-pub fn daemon_target(
-    network: Network,
-    address: Option<String>,
-    proxy: Option<String>,
-) -> Result<DaemonTarget, String> {
-    match (address, proxy) {
-        (Some(url), proxy) => Ok(DaemonTarget::Address {
-            url: shekyl_rpc_transport::daemon_address_url(&url),
-            proxy,
-        }),
-        (None, None) => Ok(DaemonTarget::ThisComputer { network }),
-        (None, Some(_)) => Err(
-            "--proxy needs --daemon-address: without one the wallet's daemon is this \
-             computer's node, reached on its owner's socket, never through a proxy"
-                .to_owned(),
-        ),
-    }
-}
-
-/// Refuse a malformed `--daemon-address` / `--proxy` at startup (offline
+/// Refuse a malformed `daemon-endpoint` / `daemon-socks` at startup (offline
 /// shape check only — an unreachable daemon stays fine for offline
 /// commands). Deferred to first use, a bad flag would surface on
 /// `open_wallet` as "daemon unreachable": the wrong remedy pointer
 /// (rule 82 — the failure must name the flag, at the moment it can be
 /// fixed).
 fn validate_daemon_endpoint(config: &ServerConfig) -> Result<(), BoxErr> {
-    let DaemonTarget::Address { url, proxy } = &config.daemon else {
+    if let DaemonTarget::Channel { node, .. } = &config.daemon {
+        node.bundle()?;
+        return Ok(());
+    }
+    let DaemonTarget::Address { url, proxy, .. } = &config.daemon else {
         // "This computer" has no address to check: its rendezvous is read at
         // each call.
         return Ok(());
     };
     shekyl_rpc_transport::validate_endpoint(url, proxy.as_deref()).map_err(|e| {
         // Both flags are named here; the inner cause identifies the half
-        // ("daemon URL ..." / "--proxy ..." / "TLS connector ...").
+        // ("daemon URL ..." / "proxy ..." / "TLS connector ...").
         // Attributing one flag per failure would need either a second
         // validation pass (mislabeling a TLS-root failure as
-        // --daemon-address) or matching on error text — both worse than
+        // daemon-endpoint) or matching on error text — both worse than
         // naming the pair.
-        format!("invalid daemon endpoint configuration (--daemon-address / --proxy): {e}").into()
+        format!("invalid daemon endpoint configuration (daemon-endpoint / daemon-socks): {e}")
+            .into()
     })
 }
 
-/// What `--daemon-address` discloses at startup: the network-path warning
+/// What `daemon-endpoint` discloses at startup: the network-path warning
 /// and, for a daemon that is not loopback, the §1 operator statement
 /// (`RPC_TRANSPORT_POSTURE.md`, RT-W7) — discouragement at the point of
 /// configuration, which for this binary is the moment it starts. Pure; the
@@ -461,10 +433,11 @@ fn validate_daemon_endpoint(config: &ServerConfig) -> Result<(), BoxErr> {
 /// it. Empty for "this computer", which is no network path.
 fn daemon_disclosures(config: &ServerConfig) -> DaemonDisclosures {
     match &config.daemon {
-        DaemonTarget::ThisComputer { .. } => DaemonDisclosures::default(),
-        DaemonTarget::Address { url, proxy } => {
+        DaemonTarget::Channel { node, .. } => node.leg.disclosures("daemon-endpoint"),
+        DaemonTarget::Owner(_) | DaemonTarget::ThisComputer { .. } => DaemonDisclosures::default(),
+        DaemonTarget::Address { url, proxy, .. } => {
             shekyl_rpc_transport::network_posture::daemon_disclosures(
-                "--daemon-address",
+                "daemon-endpoint",
                 url,
                 proxy.as_deref(),
                 ProxyResolution::AlwaysRemote,
@@ -474,115 +447,161 @@ fn daemon_disclosures(config: &ServerConfig) -> DaemonDisclosures {
 }
 
 /// The local alternative the listen refusals point at, per platform: a
-/// `uds://` socket exists on Unix only, so the hint must not name it
+/// socket file exists on Unix only, so the hint must not name it
 /// elsewhere. One definition, defined on every target.
 const LOCAL_ENDPOINT_HINT: &str = if cfg!(unix) {
-    " (or a uds:///path socket)"
+    " (or rpc-socket-file)"
 } else {
     ""
 };
 
-/// Refuse a listen configuration that would expose the wallet RPC beyond what
-/// the operator can see or authenticate (`RPC_TRANSPORT_POSTURE.md`
-/// RT-1, RT-2). One function, called on every path that binds, so the two
-/// sites cannot disagree.
-///
-/// - **RT-1:** a wildcard address (`0.0.0.0`, `::`, and their IPv4-mapped
-///   forms, folded by `to_canonical`) is refused outright. A wildcard bind is
-///   a bind to interfaces that do not exist yet — the VPN that comes up
-///   tomorrow, the hotspot, the container bridge — so it is consent on behalf
-///   of the operator's future self, which no one-time confirmation can cover.
-/// - **RT-2:** `AuthConfig::Disabled` on a non-loopback address is refused.
-///   There is no defensible deployment of an unauthenticated wallet RPC that
-///   the network can reach; every request, spends included, would be honoured.
-///
-/// The socket and the pipe carry their authorization in the transport and
-/// pass through; the arms are explicit so a new variant has to decide.
-///
-/// A bind that passes both rules on a non-loopback address is the one
-/// posture RT-3 tolerates only until RT-W4: Basic over cleartext, the
-/// credential in every request. That is logged as a warning at the same
-/// seam, so the operator who chose it is told what it costs.
-fn validate_listen(config: &ServerConfig) -> Result<(), BoxErr> {
-    let addr = match &config.listen {
+/// Enforce the local-only wallet listener policy during configuration load and at bind.
+pub(crate) fn tcp_listen_posture(listen: &ListenAddr, source: Source) -> Result<(), Diagnostic> {
+    let addr = match listen {
         ListenAddr::Tcp(addr) => addr,
         #[cfg(unix)]
         ListenAddr::Uds(_) => return Ok(()),
         #[cfg(windows)]
         ListenAddr::SelfHostedPipe(_) => return Ok(()),
     };
-    // One classifier for every Shekyl listener (`shekyl_rpc_transport::listen`),
-    // so the wallet and the daemon cannot disagree on what a spelling names.
-    use shekyl_rpc_transport::listen::{ListenClass, WILDCARD_REASON};
-    match shekyl_rpc_transport::listen::classify_listen(*addr) {
-        // The reason is the one copy every listener shares; the remedy is
-        // this listener's.
-        ListenClass::Wildcard => Err(format!(
-            "refusing to bind the wallet RPC to the wildcard address {addr}: {WILDCARD_REASON}. \
-             Bind a specific IP address instead: 127.0.0.1 or [::1] for this machine \
-             only{LOCAL_ENDPOINT_HINT}, or the address of the one interface your clients are \
-             on (which also requires --rpc-login NAME:PASSWORD)."
-        )
-        .into()),
-        ListenClass::Loopback => Ok(()),
-        ListenClass::Addressed => {
-            // RT-2. `Basic` always carries a real credential: `BasicCredential` has no
-            // public fields and its constructor refuses a blank half, so the seam
-            // does not re-inspect it — the guarantee is the type's. The only way
-            // to reach this arm is to have asked for no authentication.
-            if matches!(config.auth, AuthConfig::Disabled) {
-                return Err(format!(
-                    "refusing to serve the wallet RPC on {addr} without authentication (--rpc-login \
-                     not set, or --disable-rpc-login given): the address is reachable from the \
-                     network and every request, spends included, would be honoured. Bind 127.0.0.1 \
-                     or [::1]{LOCAL_ENDPOINT_HINT}, or set --rpc-login NAME:PASSWORD."
-                )
-                .into());
-            }
-            // RT-3. Permitted, and said out loud: until the pinned-TLS leg (RT-W4)
-            // lands, a network-reachable bind carries the credential in the clear.
-            warn!(
-                %addr,
-                "serving the wallet RPC off loopback with HTTP Basic over cleartext: the \
-                 credential travels in every request and any network path between a client \
-                 and this host can read it (RPC_TRANSPORT_POSTURE.md RT-3). Keep that path one \
-                 you control; the encrypted remote leg is RT-W4."
-            );
-            Ok(())
-        }
-    }
+    let rule = match classify_listen(*addr) {
+        ListenClass::Loopback => return Ok(()),
+        ListenClass::Wildcard => format!("a wildcard address. {WILDCARD_REASON}. Bind 127.0.0.1 or [::1]{LOCAL_ENDPOINT_HINT}."),
+        ListenClass::Addressed => format!("wallet requests and credentials would cross the network in plaintext. Bind 127.0.0.1 or [::1]{LOCAL_ENDPOINT_HINT}. For remote access, forward the local listener over your own encrypted transport, such as SSH or WireGuard."),
+    };
+    Err(Diagnostic::new(Code::ValueRange, source)
+        .option("rpc-listen")
+        .param("value", addr.to_string())
+        .param("rule", rule))
 }
 
-/// Run the server until a stop signal, then close the open wallet and
-/// return. Blocks the calling task.
+fn validate_listen(config: &ServerConfig) -> Result<(), BoxErr> {
+    Ok(tcp_listen_posture(&config.listen, Source::Machine)?)
+}
+
+/// The program's name in the line its start says about its stops.
+const PROGRAM: &str = "shekyl-wallet-rpc";
+
+/// A checked configuration whose stops are armed, before anything that
+/// needs a clean stop to be released exists: a stop from here on, the bind
+/// included, is a clean stop that removes the socket.
+pub struct ArmedServer {
+    config: ServerConfig,
+    stops: Stops,
+    notice: Option<String>,
+}
+
+/// The checks a start makes before it binds, with nothing bound or created:
+/// the daemon endpoint and the listen posture. `config-verify` runs exactly
+/// these (`INPUT_GRAMMAR.md` IG-Q63).
 ///
-/// The stop signals are SIGTERM, SIGINT and SIGHUP on Unix, and on
-/// Windows the console's Ctrl-C, Ctrl-Break, close, logoff and shutdown
-/// events ([`crate::stop_signals`]). The first stops the listener, lets
-/// in-flight requests finish, and closes the wallet through the
-/// `close_wallet` choreography with the shutdown save; a second exits at
-/// once.
-pub async fn run_server(config: ServerConfig) -> Result<(), BoxErr> {
-    validate_daemon_endpoint(&config)?;
-    validate_listen(&config)?;
-    // The binary's own `--daemon-address`, said once at startup. The
+/// # Errors
+/// The configuration is refused.
+pub fn check_server_config(config: &ServerConfig) -> Result<(), BoxErr> {
+    validate_daemon_endpoint(config)?;
+    validate_listen(config)
+}
+
+/// Check `config` and arm the stops: the first of the server's two start
+/// steps, then [`ArmedServer::serve`].
+///
+/// The stops are `shekyl_process::stop`'s: `SIGTERM`, `SIGINT` and
+/// `SIGHUP` on Unix, every console event on Windows. The first stops the
+/// listener, lets in-flight requests finish, and closes the wallet through
+/// the `close_wallet` choreography with the shutdown save; a second exits
+/// at once with status 130 and no cleanup. An inherited ignore is kept,
+/// and the line the start owes for it is [`ArmedServer::notice`], for the
+/// binary to say on standard error (IG-14; Rick, 2026-11-20).
+///
+/// # Errors
+/// The configuration is refused, or the stops could not be armed.
+pub fn arm_server(config: ServerConfig) -> Result<ArmedServer, BoxErr> {
+    let inherited = Inherited::at_start();
+    check_server_config(&config)?;
+    // The binary's own `daemon-endpoint`, said once at startup. The
     // in-process server (`spawn_in_process_with`) does not repeat it: its
     // host, shekyl-cli, discloses the same address on its own stderr first.
     for warning in daemon_disclosures(&config) {
         warn!("{warning}");
     }
-    let bound = BoundListener::bind(&config.listen).await?;
-    let state = AppState::new(config);
-    let app = build_router(state.clone());
+    let notice = inherited.line(PROGRAM);
+    let stops = Stops::arm(inherited)
+        .map_err(|e| format!("the stop signals could not be registered: {e}"))?;
+    Ok(ArmedServer {
+        config,
+        stops,
+        notice,
+    })
+}
 
-    crate::stop_signals::watch(Arc::clone(&state), crate::stop_signals::AfterClose::Return)?;
-    bound.log_ready("shekyl-wallet-rpc listening")?;
-    serve_then_close(bound, app, state).await?;
-    Ok(())
+impl ArmedServer {
+    /// The IG-14 line this start owes about its stops, naming the program:
+    /// on Unix when `SIGINT` was ignored, on Windows on every start.
+    #[must_use]
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// Bind, serve until the first stop, then close the open wallet.
+    ///
+    /// # Errors
+    /// The listener could not be bound or served.
+    pub async fn serve(self) -> Result<(), BoxErr> {
+        let Self { config, stops, .. } = self;
+        let bound = BoundListener::bind(&config.listen).await?;
+        let state = AppState::new(config);
+        let app = build_router(state.clone());
+        watch_stops(stops, Arc::clone(&state), AfterClose::Return);
+        let ready = bound.ready_line("shekyl-wallet-rpc listening")?;
+        shekyl_logging::announce(&ready, &ready);
+        serve_then_close(bound, app, state).await?;
+        Ok(())
+    }
+}
+
+/// The status a host that ends on its stop exits with once the wallet is
+/// closed: 128 plus `SIGINT`, the status a shell gives a program its
+/// interrupt ended.
+const EXIT_STOPPED: i32 = 130;
+
+/// What the watcher does once the wallet is closed.
+#[derive(Clone, Copy)]
+enum AfterClose {
+    /// Nothing: the host's own serve call returns.
+    Return,
+    /// End the process with [`EXIT_STOPPED`]. For a host whose main thread
+    /// is not waiting on the server (`shekyl-cli`).
+    Exit,
+}
+
+/// The first stop asks `state`'s server to stop; the serve task closes
+/// the open wallet. A second stop is `shekyl_process::stop`'s: it exits at
+/// once.
+fn watch_stops(mut stops: Stops, state: Arc<AppState>, after: AfterClose) {
+    tokio::spawn(async move {
+        let FirstStop::Stop(first) = stops.first().await else {
+            // A later arm replaced this one. That start has its own watcher.
+            return;
+        };
+        let line = format!(
+            "stop requested by {first}: closing the open wallet; a second stop exits at once"
+        );
+        match after {
+            // A server's stop the operator asked for is announced (IG-14).
+            AfterClose::Return => shekyl_logging::announce(&format!("{PROGRAM}: {line}"), &line),
+            // A hosted server's is its host's to say.
+            AfterClose::Exit => info!("{line}"),
+        }
+        state.shutdown.notify_one();
+        if let AfterClose::Exit = after {
+            state.closed.notified().await;
+            std::process::exit(EXIT_STOPPED);
+        }
+    });
 }
 
 /// Serve until shutdown is requested, then close the open wallet — the one
-/// stopping path both hosts share ([`run_server`], and the in-process
+/// stopping path both hosts share ([`ArmedServer::serve`], and the in-process
 /// server behind [`InProcessHandle::shutdown`]). The wallet is closed even
 /// when the serve loop failed, and [`AppState::closed`] is notified last.
 async fn serve_then_close(
@@ -598,7 +617,7 @@ async fn serve_then_close(
 
 /// A listener bound to its address, per platform — **the** `cfg` seam.
 ///
-/// [`run_server`] and [`spawn_in_process_with`] both go through
+/// [`ArmedServer::serve`] and [`spawn_in_process_with`] both go through
 /// [`Self::bind`] and [`Self::serve`], so there is one place the platform
 /// decision is made and one place the serve loop is written. Five `cfg`
 /// splits at five call sites would scatter the boundary across a file whose
@@ -620,24 +639,22 @@ impl BoundListener {
             ListenAddr::Tcp(addr) => Ok(Self::Tcp(TcpListener::bind(addr).await?)),
             #[cfg(unix)]
             ListenAddr::Uds(path) => {
-                prepare_uds_path(path)?;
-                let listener = UnixListener::bind(path)?;
-                // Own the socket path for cleanup BEFORE restrict_socket_perms
-                // so a chmod failure still unlinks the bound socket.
+                let bound = bind_uds(path)?;
+                // Own the socket path for cleanup BEFORE the runtime takes
+                // it, so a refusal there still unlinks the bound socket.
                 let cleanup = UdsCleanup(path.clone());
-                restrict_socket_perms(path)?;
-                Ok(Self::Uds(listener, cleanup))
+                Ok(Self::Uds(bound.into_tokio()?, cleanup))
             }
             #[cfg(windows)]
             ListenAddr::SelfHostedPipe(pipe) => {
                 // The descriptor (owner-only, logon-SID DACL, Medium label)
                 // is applied at creation, and `first_pipe_instance(true)`
                 // refuses a name someone else already holds — both inside
-                // `shekyl-win-sec`. There is no post-bind step to mirror
-                // `restrict_socket_perms`, and no directory to mirror
-                // `private_socket_dir`: the containment those gave the Unix
-                // socket is rebuilt as the loud create here plus the peer
-                // check at the client's dial (§8.1).
+                // `shekyl-win-sec`. There is no narrowing to order before a
+                // listen, as the Unix bind does, and no directory to mirror
+                // the Unix private socket directory: the containment that
+                // directory gave the Unix socket is rebuilt as the loud
+                // create here plus the peer check at the client's dial (§8.1).
                 let listener = shekyl_win_sec::OwnerOnlyPipeListener::bind(pipe.name.clone())?;
                 Ok(Self::Pipe(PipeListener(listener)))
             }
@@ -655,23 +672,23 @@ impl BoundListener {
         }
     }
 
-    /// One `info!` line per transport. The pipe's name is deliberately not
-    /// logged: it carries the user's SID (see `SelfHostedPipe`).
-    fn log_ready(&self, what: &str) -> std::io::Result<()> {
-        match self {
-            Self::Tcp(listener) => {
-                let local = listener.local_addr()?;
-                info!(%local, "{what} (TCP)");
-            }
+    /// The line that says where this listener is. The pipe's name is
+    /// deliberately left out: it carries the user's SID (see
+    /// `SelfHostedPipe`).
+    fn ready_line(&self, what: &str) -> std::io::Result<String> {
+        Ok(match self {
+            Self::Tcp(listener) => format!("{what} (TCP) on {}", listener.local_addr()?),
             #[cfg(unix)]
-            Self::Uds(_, cleanup) => {
-                info!(path = %cleanup.0.display(), "{what} (UDS)");
-            }
+            Self::Uds(_, cleanup) => format!("{what} (UDS) at {}", cleanup.0.display()),
             #[cfg(windows)]
-            Self::Pipe(_) => {
-                info!("{what} (named pipe)");
-            }
-        }
+            Self::Pipe(_) => format!("{what} (named pipe)"),
+        })
+    }
+
+    /// The hosted server's line, an `info!` event: its host is the program
+    /// the operator ran.
+    fn log_ready(&self, what: &str) -> std::io::Result<()> {
+        info!("{}", self.ready_line(what)?);
         Ok(())
     }
 
@@ -746,34 +763,54 @@ impl axum::serve::Listener for PipeListener {
     }
 }
 
-#[cfg(unix)]
-fn prepare_uds_path(path: &Path) -> Result<(), BoxErr> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    if path.exists() {
-        std::fs::remove_file(path)?;
-    }
-    Ok(())
-}
-
-/// Restrict a freshly bound UDS socket to owner-only (0600).
+/// Bind the wallet RPC's socket at `path` through the listeners' shared
+/// bind (`shekyl_rpc_transport::listen::bind_owner_only_socket`): its
+/// directory this account's alone, a socket a stopped server left replaced,
+/// then the socket bound, 0600, and only then listening. The UDS deployments
+/// run with HTTP auth disabled ("auth rides the transport",
+/// `wallet_rpc.yaml`), which is sound only because nothing but this account
+/// can ever connect to it.
 ///
-/// The wallet RPC's UDS deployments run with HTTP auth disabled ("auth
-/// rides the transport", `wallet_rpc.yaml`), which is only sound if the
-/// socket itself is permission-gated. Applied after `bind`; the in-process
-/// default additionally parents the socket in a 0700 directory so the
-/// pre-chmod window is unreachable.
+/// A missing directory is made owner-only, and a umask that strips the
+/// owner's bits refuses (`shekyl_os_account::create_account_dir_all`); an existing one is held
+/// to the shared rule, and the refusal names what the directory is.
 ///
 /// Unix only, with no Windows counterpart: `CreateNamedPipe` takes the
-/// descriptor at creation, so there is no post-bind step to port
-/// (`WINDOWS_WALLET_SUPPORT.md` §8.1).
+/// descriptor at creation (`WINDOWS_WALLET_SUPPORT.md` §8.1).
 #[cfg(unix)]
-fn restrict_socket_perms(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+fn bind_uds(path: &Path) -> Result<shekyl_rpc_transport::listen::OwnerOnlyListener, BoxErr> {
+    use shekyl_rpc_transport::listen::{bind_owner_only_socket, ListenerLine};
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if let Err(e) = std::fs::symlink_metadata(dir) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!("{}: {e}", dir.display()).into());
+        }
+        shekyl_os_account::create_account_dir_all(dir)?;
+    }
+    // A socket a server still answers on is not taken over; one a stopped
+    // or killed server left was removed. Anything else at the path is not
+    // this server's to remove.
+    match bind_owner_only_socket(path) {
+        Ok(bound) => Ok(bound),
+        Err(refusal) => Err(refusal
+            .line(
+                path,
+                dir,
+                &ListenerLine {
+                    listener: "the wallet RPC's socket",
+                    holder: "a server",
+                    answers: &format!("another server answers on {}", path.display()),
+                    no_directory: &format!(
+                        "{} names no directory to hold the socket",
+                        path.display()
+                    ),
+                },
+            )
+            .into()),
+    }
 }
 
 /// Per-process spawn counter, so multiple in-process servers in one process
@@ -782,40 +819,6 @@ fn restrict_socket_perms(path: &Path) -> std::io::Result<()> {
 fn next_spawn() -> u64 {
     static SPAWN_COUNTER: AtomicU64 = AtomicU64::new(0);
     SPAWN_COUNTER.fetch_add(1, Ordering::Relaxed)
-}
-
-/// Create the private, per-spawn runtime directory that holds the
-/// in-process UDS socket.
-///
-/// Prefers `$XDG_RUNTIME_DIR` (user-private tmpfs per the XDG base-dir
-/// spec; `WALLET_REWRITE_PLAN.md` Phase 3 deliverables), falling back to
-/// the system temp dir. Created 0700. The name is pid- **and**
-/// spawn-counter-scoped ([`next_spawn`]). A pre-existing entry at the path
-/// is removed if we own it; if removal fails (e.g. an attacker-planted entry
-/// under a sticky-bit temp dir) creation fails loud rather than reusing it.
-///
-/// Unix only. Its four jobs on Windows: access control → the pipe's DACL;
-/// collision avoidance → the per-spawn pipe name; stale-directory cleanup →
-/// no analogue (a pipe is a kernel object); **containment** — nobody else
-/// can place an object at the name we are about to dial — → the loud
-/// first-instance create plus the client's peer check
-/// (`WINDOWS_WALLET_SUPPORT.md` §8.1, corrected 2026-08-20).
-#[cfg(unix)]
-fn private_socket_dir() -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join(format!(
-        "shekyl-rpc-{}-{}",
-        std::process::id(),
-        next_spawn()
-    ));
-    // Stale leftover from a crashed run with a recycled pid: remove if ours.
-    drop(std::fs::remove_dir_all(&dir));
-    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
-    Ok(dir)
 }
 
 /// Where an in-process server listens.
@@ -856,41 +859,53 @@ pub struct InProcessHandle {
     join: JoinHandle<Result<(), std::io::Error>>,
     /// Where the server listens.
     pub listen: InProcessListen,
-    /// Private socket dir removed on shutdown ([`spawn_in_process`] only).
+    /// Private directory and the lock held for its life
+    /// ([`spawn_in_process`] only).
     #[cfg(unix)]
-    socket_dir: Option<PathBuf>,
+    socket: Option<private_socket::PrivateDir>,
 }
 
 impl InProcessHandle {
-    /// Make the process's stop signals (SIGTERM, SIGINT, SIGHUP; on
-    /// Windows the console's Ctrl-C, Ctrl-Break, close, logoff and
-    /// shutdown events) stop this server, close the open wallet, and then
-    /// end the process with status 130; a second signal ends it at once.
-    /// For a host whose main thread is not waiting on the server
-    /// (`shekyl-cli`). Call from inside the host's runtime.
+    /// Make the process's stops (`shekyl_process::stop`: SIGTERM, SIGINT,
+    /// SIGHUP; on Windows every console event) stop this server, close the
+    /// open wallet, and then end the process with status 130; a second
+    /// stop ends it at once. For a host whose main thread is not waiting
+    /// on the server (`shekyl-cli`), which read `inherited` before
+    /// anything installed a handler. Call from inside the host's runtime.
     ///
     /// # Errors
     ///
-    /// The signal handlers could not be registered.
-    pub fn exit_on_stop_signal(&self) -> std::io::Result<()> {
-        crate::stop_signals::watch(
-            Arc::clone(&self.state),
-            crate::stop_signals::AfterClose::Exit,
-        )
+    /// The stops could not be armed.
+    pub fn exit_on_stop_signal(&self, inherited: Inherited) -> std::io::Result<()> {
+        let stops = Stops::arm(inherited)?;
+        watch_stops(stops, Arc::clone(&self.state), AfterClose::Exit);
+        Ok(())
     }
 
     /// Request graceful shutdown and wait for the serve task to finish; the
-    /// serve task closes the open wallet before it ends.
+    /// serve task closes the open wallet before it ends. Then the private
+    /// socket directory [`spawn_in_process`] made is removed, whatever the
+    /// serve task's end; a pipe leaves nothing behind.
+    ///
+    /// # Errors
+    ///
+    /// The serve task's failure, the directory's removal failing, or both.
+    /// A removal failure names its path, including when the serve task
+    /// failed as well, so a directory left behind is said.
     pub async fn shutdown(self) -> Result<(), BoxErr> {
         self.state.shutdown.notify_one();
-        self.join.await??;
-        // The serve task's UdsCleanup already unlinked the socket; remove
-        // the private dir that held it. A pipe leaves nothing behind.
-        #[cfg(unix)]
-        if let Some(dir) = &self.socket_dir {
-            drop(std::fs::remove_dir(dir));
-        }
-        Ok(())
+        let served = self.join.await;
+        let removed = {
+            #[cfg(unix)]
+            {
+                self.socket.map(|socket| socket.remove().map(|_| ()))
+            }
+            #[cfg(not(unix))]
+            {
+                None
+            }
+        };
+        combine_shutdown(served, removed)
     }
 
     /// UDS socket path (`None` when listening on TCP).
@@ -919,9 +934,10 @@ impl InProcessHandle {
 /// local process drive the open wallet. The daemon is not dialed until
 /// refresh/send, so an unreachable daemon is fine for offline commands.
 ///
-/// **Unix:** the socket lives in a fresh 0700, pid-scoped directory (under
-/// `$XDG_RUNTIME_DIR`, temp-dir fallback) and is itself 0600, so only the
-/// owning user can connect — that filesystem gate is why
+/// **Unix:** the socket lives in a fresh 0700 directory (under
+/// `$XDG_RUNTIME_DIR`, temp-dir fallback), published under its final name
+/// only while this process holds that directory's lock, and is itself 0600,
+/// so only the owning user can connect — that filesystem gate is why
 /// [`AuthConfig::Disabled`] is sound here.
 ///
 /// **Windows:** an owner-only named pipe, `\\.\pipe\shekyl-wallet-<sid>-<pid>-<n>`,
@@ -936,22 +952,41 @@ pub async fn spawn_in_process(
     wallet_dir: PathBuf,
     network: Network,
     daemon: DaemonTarget,
+    tor_file: shekyl_engine_core::TorFile,
 ) -> Result<InProcessHandle, BoxErr> {
     #[cfg(unix)]
     {
-        let socket_dir = private_socket_dir()?;
-        let listen = ListenAddr::Uds(socket_dir.join("wallet-rpc.sock"));
-        let mut handle =
-            spawn_in_process_with(private_config(listen, wallet_dir, network, daemon)).await?;
-        handle.socket_dir = Some(socket_dir);
-        Ok(handle)
+        let socket = private_socket::create(next_spawn())?;
+        let listen = ListenAddr::Uds(socket.path().join(SOCKET_FILE));
+        match spawn_in_process_with(private_config(
+            listen, wallet_dir, network, daemon, tor_file,
+        ))
+        .await
+        {
+            Ok(mut handle) => {
+                handle.socket = Some(socket);
+                Ok(handle)
+            }
+            Err(error) => {
+                // Nothing is listening. The directory was published; remove it
+                // now. Drop only releases the lock, and the next start's sweep
+                // is the backstop when this removal fails.
+                match socket.remove() {
+                    Ok(_) => Err(error),
+                    Err(removed) => Err(format!("{error}; {removed}").into()),
+                }
+            }
+        }
     }
     #[cfg(windows)]
     {
         let owner = shekyl_win_sec::current_user_sid()?;
         let name = shekyl_win_sec::self_hosted_pipe_name(&owner, next_spawn());
         let listen = ListenAddr::SelfHostedPipe(SelfHostedPipe { name });
-        spawn_in_process_with(private_config(listen, wallet_dir, network, daemon)).await
+        spawn_in_process_with(private_config(
+            listen, wallet_dir, network, daemon, tor_file,
+        ))
+        .await
     }
 }
 
@@ -962,6 +997,7 @@ fn private_config(
     wallet_dir: PathBuf,
     network: Network,
     daemon: DaemonTarget,
+    tor_file: shekyl_engine_core::TorFile,
 ) -> ServerConfig {
     ServerConfig {
         listen,
@@ -970,6 +1006,7 @@ fn private_config(
         daemon,
         auth: AuthConfig::Disabled,
         kdf: KdfParams::default(),
+        tor_file,
     }
 }
 
@@ -994,83 +1031,88 @@ pub async fn spawn_in_process_with(config: ServerConfig) -> Result<InProcessHand
         join,
         listen,
         #[cfg(unix)]
-        socket_dir: None,
+        socket: None,
     })
+}
+
+/// The serve task's end and the directory removal, as one error when both fail.
+///
+/// The removal's error already names its path. Dropping it because the serve
+/// task also failed is how a directory left behind went unsaid.
+fn combine_shutdown(
+    served: Result<Result<(), std::io::Error>, tokio::task::JoinError>,
+    removed: Option<std::io::Result<()>>,
+) -> Result<(), BoxErr> {
+    let served = match served {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(BoxErr::from(error)),
+        Err(error) => Err(BoxErr::from(error)),
+    };
+    let removed = match removed {
+        None | Some(Ok(())) => Ok(()),
+        Some(Err(error)) => Err(error),
+    };
+    combine_ends(served, removed)
+}
+
+fn combine_ends(
+    served: Result<(), BoxErr>,
+    removed: Result<(), std::io::Error>,
+) -> Result<(), BoxErr> {
+    match (served, removed) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(served), Ok(())) => Err(served),
+        (Ok(()), Err(removed)) => Err(removed.into()),
+        (Err(served), Err(removed)) => Err(format!("{served}; {removed}").into()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tracing::instrument::WithSubscriber as _;
 
-    /// With no `--daemon-address` the daemon is "this computer" on the
-    /// wallet's network (RT-W10 step 5); an address is that address through
-    /// its proxy; a proxy with no address is refused, naming both flags.
-    /// The edit that turns this red is defaulting to the plaintext port.
+    /// Both failures are one error, and the removal's path survives the
+    /// serve task's failure. Red edit: return `served` and drop `removed`.
     #[test]
-    fn the_daemon_is_this_computer_unless_an_address_is_named() {
-        assert!(matches!(
-            daemon_target(Network::Testnet, None, None).unwrap(),
-            DaemonTarget::ThisComputer {
-                network: Network::Testnet,
-                ..
-            }
-        ));
-        assert!(matches!(
-            daemon_target(
-                Network::Testnet,
-                Some("http://127.0.0.1:12030".into()),
-                Some("socks5h://127.0.0.1:9050".into())
-            )
-            .unwrap(),
-            DaemonTarget::Address { url, proxy: Some(_) } if url == "http://127.0.0.1:12030"
-        ));
-        let refused = daemon_target(
-            Network::Testnet,
-            None,
-            Some("socks5h://127.0.0.1:9050".into()),
-        )
-        .unwrap_err();
-        assert!(
-            refused.contains("--proxy needs --daemon-address"),
-            "{refused}"
-        );
-        // The service refusal names a bare endpoint. It has to be the URL
-        // startup validation accepts. Red edit: store the text unchanged,
-        // and `127.0.0.1:11030` is not an http URL.
-        for (given, url) in [
-            ("127.0.0.1:11030", "http://127.0.0.1:11030"),
-            ("[::1]:11030", "http://[::1]:11030"),
-        ] {
-            let DaemonTarget::Address {
-                url: got,
-                proxy: None,
-            } = daemon_target(Network::Mainnet, Some(given.into()), None).unwrap()
-            else {
-                panic!("{given} must be an address")
-            };
-            assert_eq!(got, url);
-            shekyl_rpc_transport::validate_endpoint(&got, None).expect(given);
-        }
+    fn a_removal_failure_is_kept_when_the_serve_task_also_fails() {
+        let removal = || {
+            Err(std::io::Error::other(
+                "/tmp/shekyl-rpc-9-1: directory not empty",
+            ))
+        };
+        assert!(combine_ends(Ok(()), Ok(())).is_ok());
+        let served = combine_ends(Err("the serve task ended".into()), Ok(())).unwrap_err();
+        assert!(served.to_string().contains("the serve task ended"));
+        let removed = combine_ends(Ok(()), removal()).unwrap_err();
+        assert!(removed.to_string().contains("shekyl-rpc-9-1"), "{removed}");
+        let both = combine_ends(Err("the serve task ended".into()), removal()).unwrap_err();
+        let text = both.to_string();
+        assert!(text.contains("the serve task ended"), "{text}");
+        assert!(text.contains("shekyl-rpc-9-1"), "{text}");
     }
+
+    use tracing::instrument::WithSubscriber as _;
 
     /// The credential-redaction pin: no `Debug` of server configuration —
     /// the shapes that reach logs and panic output — renders the digest
     /// credentials a daemon address may carry, a proxy userinfo, or the
-    /// `--rpc-login` password (rules 30/35).
+    /// `rpc-password` value (rules 30/35).
     #[test]
     fn debug_of_server_state_never_renders_credentials() {
-        let endpoint = DaemonTarget::Address {
-            url: "http://user:hunter2@127.0.0.1:28581/prefix".into(),
-            proxy: Some("socks5h://puser:swordfish@127.0.0.1:9050".into()),
-        };
+        let endpoint = DaemonTarget::fixture_with_proxy(
+            "http://user:hunter2@127.0.0.1:28581/prefix".into(),
+            Some("socks5h://puser:swordfish@127.0.0.1:9050".into()),
+        );
         let config = ServerConfig {
             listen: ListenAddr::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], 0))),
             wallet_dir: std::path::PathBuf::from("."),
             network: Network::Stagenet,
             daemon: endpoint.clone(),
-            auth: AuthConfig::from_rpc_login("rpcuser:opensesame").expect("login parses"),
+            auth: AuthConfig::Basic(
+                crate::auth::BasicCredential::new("rpcuser", "opensesame").expect("a credential"),
+            ),
             kdf: KdfParams::default(),
+            tor_file: TorFile::discover(),
         };
 
         for rendered in [
@@ -1096,17 +1138,18 @@ mod tests {
     /// inert for the listen refusals.
     fn listen_config(listen: &str, auth: AuthConfig) -> ServerConfig {
         ServerConfig {
-            listen: ListenAddr::parse(listen).expect("listen parses"),
+            listen: ListenAddr::Tcp(listen.parse().expect("listen parses")),
             wallet_dir: std::path::PathBuf::from("."),
             network: Network::Stagenet,
-            daemon: DaemonTarget::address("http://127.0.0.1:1"),
+            daemon: DaemonTarget::fixture_address("http://127.0.0.1:1"),
             auth,
             kdf: KdfParams::default(),
+            tor_file: TorFile::discover(),
         }
     }
 
     fn basic() -> AuthConfig {
-        AuthConfig::from_rpc_login("user:pass").expect("login parses")
+        AuthConfig::Basic(crate::auth::BasicCredential::new("user", "pass").expect("a credential"))
     }
 
     /// RT-1: every wildcard spelling is refused, with auth *enabled* so the
@@ -1125,42 +1168,38 @@ mod tests {
         }
     }
 
-    /// RT-2: an unauthenticated, network-reachable bind is refused — the
-    /// IPv6 and IPv4-mapped spellings included, so the rule cannot be
-    /// sidestepped by notation.
+    /// Check both authentication settings and all three address spellings.
     #[test]
-    fn unauthenticated_non_loopback_bind_is_refused() {
+    fn addressed_binds_are_refused_with_or_without_credentials() {
         for addr in [
             "192.0.2.1:29500",
             "[2001:db8::1]:29500",
             "[::ffff:192.0.2.1]:29500",
         ] {
-            let err = validate_listen(&listen_config(addr, AuthConfig::Disabled))
-                .expect_err("auth-less non-loopback bind must be refused")
-                .to_string();
-            assert!(err.contains("without authentication"), "{addr}: {err}");
-            assert!(
-                err.contains("--rpc-login"),
-                "{addr}: must say what to do: {err}"
-            );
+            for auth in [AuthConfig::Disabled, basic()] {
+                let err = validate_listen(&listen_config(addr, auth))
+                    .expect_err("network-reachable wallet RPC must refuse before binding")
+                    .to_string();
+                for advice in [addr, "plaintext", "127.0.0.1", "SSH", "WireGuard"] {
+                    assert!(err.contains(advice), "{addr}: {err}");
+                }
+            }
         }
     }
 
-    /// The complements, so the refusals are seen to be narrow: loopback with
-    /// auth disabled passes (the in-process default's posture), and an
-    /// addressed bind with auth passes validation (binding is not attempted
-    /// here — the address is TEST-NET).
     #[test]
-    fn loopback_and_authenticated_binds_pass_validation() {
+    fn local_binds_pass_validation() {
         for addr in ["127.0.0.1:0", "[::1]:0", "[::ffff:127.0.0.1]:0"] {
-            validate_listen(&listen_config(addr, AuthConfig::Disabled))
-                .unwrap_or_else(|e| panic!("{addr} with auth disabled must pass: {e}"));
+            for auth in [AuthConfig::Disabled, basic()] {
+                validate_listen(&listen_config(addr, auth)).expect("loopback is local");
+            }
         }
-        validate_listen(&listen_config("192.0.2.1:29500", basic()))
-            .expect("an addressed bind with auth passes validation");
         #[cfg(unix)]
-        validate_listen(&listen_config("uds:///tmp/x.sock", AuthConfig::Disabled))
-            .expect("the socket carries its own authorization");
+        {
+            let mut socket = listen_config("127.0.0.1:0", AuthConfig::Disabled);
+            socket.listen = ListenAddr::Uds("/tmp/x.sock".into());
+            validate_listen(&socket).expect("the socket carries its own authorization");
+        }
     }
 
     /// The wiring, not the predicate: both bind paths must consult
@@ -1168,9 +1207,8 @@ mod tests {
     /// call at that site. The oracle is the wildcard message itself, not a
     /// bare `is_err()`: `validate_daemon_endpoint` runs first on both paths,
     /// and any refusal of the fixture's daemon address would otherwise
-    /// satisfy the test with the listen check gone. `run_server` would
-    /// block forever if the refusal did not fire, hence the timeout — a
-    /// hang here is a failure, not a pass.
+    /// satisfy the test with the listen check gone. `arm_server` refuses
+    /// before anything binds.
     #[tokio::test]
     async fn both_bind_paths_refuse_a_wildcard_before_binding() {
         let config = listen_config("0.0.0.0:0", basic());
@@ -1179,12 +1217,11 @@ mod tests {
         };
         let err = err.to_string();
         assert!(err.contains("wildcard"), "spawn_in_process_with: {err}");
-        let err = tokio::time::timeout(std::time::Duration::from_secs(5), run_server(config))
-            .await
-            .expect("run_server must return (refuse) rather than bind and block")
-            .expect_err("run_server must refuse a wildcard bind")
-            .to_string();
-        assert!(err.contains("wildcard"), "run_server: {err}");
+        let Err(err) = arm_server(config) else {
+            panic!("arm_server must refuse a wildcard bind");
+        };
+        let err = err.to_string();
+        assert!(err.contains("wildcard"), "arm_server: {err}");
     }
 
     /// RT-W7's binary-specific facts — the predicate itself is pinned in the
@@ -1201,22 +1238,23 @@ mod tests {
         );
         config.daemon = DaemonTarget::ThisComputer {
             network: Network::Stagenet,
+            key_file: None,
         };
         assert!(
             daemon_disclosures(&config).is_empty(),
             "this computer is no network path"
         );
 
-        config.daemon = DaemonTarget::address("http://node.example.com:11029");
+        config.daemon = DaemonTarget::fixture_address("http://node.example.com:11029");
         let direct = daemon_disclosures(&config);
         let path = direct.path.as_deref().expect("path warning");
-        assert!(path.contains("--daemon-address"), "{path}");
+        assert!(path.contains("daemon-endpoint"), "{path}");
         assert!(direct.operator.is_some(), "{direct:?}");
 
-        config.daemon = DaemonTarget::Address {
-            url: "http://node.example.com:11029".into(),
-            proxy: Some("socks5://127.0.0.1:9050".into()),
-        };
+        config.daemon = DaemonTarget::fixture_with_proxy(
+            "http://node.example.com:11029".into(),
+            Some("socks5://127.0.0.1:9050".into()),
+        );
         let proxied = daemon_disclosures(&config);
         assert!(
             proxied.path.is_none(),
@@ -1225,10 +1263,11 @@ mod tests {
         assert!(proxied.operator.is_some(), "{proxied:?}");
     }
 
-    /// The wiring: `run_server` logs the disclosure before it binds. The
-    /// edit that turns this red is deleting the `daemon_disclosures` loop in
-    /// `run_server`. This test holds the listen port first, so `run_server`
-    /// returns (address in use) right after the disclosure — no timer to
+    /// The wiring: the binary's start (`arm_server`, then `serve`) logs the
+    /// disclosure before it binds. The edit that turns this red is deleting
+    /// the `daemon_disclosures` loop in `arm_server`. This test holds the
+    /// listen port first, so `serve` returns (address in use) right after the
+    /// disclosure — no timer to
     /// wait out, and "said before bound" is pinned with it.
     ///
     /// The subscriber rides the future (`with_subscriber`) rather than the
@@ -1239,7 +1278,7 @@ mod tests {
     /// capture that cannot be broken by where the future runs needs one
     /// fewer thing held true elsewhere.
     #[tokio::test]
-    async fn run_server_logs_the_operator_statement_before_binding() {
+    async fn the_start_logs_the_operator_statement_before_binding() {
         #[derive(Clone)]
         struct Sink(Arc<std::sync::Mutex<Vec<u8>>>);
         impl std::io::Write for Sink {
@@ -1261,8 +1300,8 @@ mod tests {
         let held = std::net::TcpListener::bind("127.0.0.1:0").expect("hold a port");
         let port = held.local_addr().expect("local addr").port();
         let mut config = listen_config(&format!("127.0.0.1:{port}"), AuthConfig::Disabled);
-        config.daemon = DaemonTarget::address("http://203.0.113.7:11029");
-        let err = run_server(config)
+        config.daemon = DaemonTarget::fixture_address("http://203.0.113.7:11029");
+        let err = async { arm_server(config)?.serve().await }
             .with_subscriber(subscriber)
             .await
             .expect_err("the held port refuses the bind");
@@ -1335,38 +1374,5 @@ mod tests {
         ] {
             assert!(!host_is_unrebindable(bad), "{bad:?}");
         }
-    }
-
-    /// `localhost:29500` is the spelling the retired server's docs taught;
-    /// the refusal must say what to use instead, not just "syntax".
-    #[test]
-    fn hostname_listen_is_refused_with_the_remedy() {
-        let err = ListenAddr::parse("localhost:29500").expect_err("hostnames do not parse");
-        assert!(err.contains("hostnames are not resolved"), "{err}");
-        assert!(err.contains("127.0.0.1:29500"), "{err}");
-    }
-
-    /// `uds://` is a Unix form. On Windows it must be refused at parse, naming
-    /// the platform — not accepted and failed later at bind
-    /// (`WINDOWS_WALLET_SUPPORT.md` §8.1, the parse surface).
-    #[test]
-    fn uds_listen_form_is_unix_only() {
-        #[cfg(unix)]
-        assert!(matches!(
-            ListenAddr::parse("uds:///tmp/x.sock"),
-            Ok(ListenAddr::Uds(_))
-        ));
-        #[cfg(windows)]
-        {
-            let err = ListenAddr::parse("uds:///tmp/x.sock")
-                .expect_err("uds:// must be refused on Windows");
-            assert!(err.contains("Windows"), "{err}");
-        }
-        // Empty path is refused everywhere; the TCP form parses everywhere.
-        assert!(ListenAddr::parse("uds://").is_err());
-        assert!(matches!(
-            ListenAddr::parse("127.0.0.1:29500"),
-            Ok(ListenAddr::Tcp(_))
-        ));
     }
 }
