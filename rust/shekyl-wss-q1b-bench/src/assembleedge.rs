@@ -66,7 +66,8 @@ use crate::timing::DEFAULT_TOLERANCE_PCT;
 /// - The **rate model's** depth, this constant: 6, what a path's proof weight
 ///   is priced at.
 /// - The **replay window's** depth: the window that rate produces holds
-///   580 000 leaves at `S = 3`, which is a depth-**5** tree. It is depth 5 at
+///   580 000 leaves at `S = 3` (two thirds of that at the shipped `S = 2`),
+///   which is a depth-**5** tree. It is depth 5 at
 ///   every model depth from 3 to 7, because the leaf rate moves only 4.0 %
 ///   across them (580 000 … 603 200) while a rung needs 38×.
 ///   `the_windows_tree_depth_does_not_depend_on_the_rate_model` pins that.

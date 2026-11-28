@@ -33,7 +33,6 @@ cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
 
 | Constant | What the session reads |
 | --- | --- |
-| `block_weight_short_term_surge_factor` | the deepest legal block verify (depth 14), on which `S` is re-signed; C2-R2 Q3 was signed on a depth-24 composition the protocol no longer admits |
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |

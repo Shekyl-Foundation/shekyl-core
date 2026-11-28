@@ -782,7 +782,7 @@ This is the finding, and it corrects a line in production:
 > case)."
 
 The quoted figure is `worst_case_window_leaves` under an S = 4 surge clamp
-(580 000 leaves under the S = 3 clamp) — the **725-block replay window**, about
+(580 000 leaves under the S = 3 clamp of that day; two thirds of that at today's S = 2) — the **725-block replay window**, about
 one day of chain at a 120 s target. Assembly is not bounded by it.
 `CurveTreeClient::entries` is append-only (`extend` on ingest, replaced
 wholesale only by a rollback's rebuild, never `retain`ed, `drain`ed or
@@ -877,7 +877,7 @@ measurement with a floor-device one. They are different numbers on different
 hardware.
 
 Projecting each per-leaf rate at 576 000 leaves/day (800 leaves/block at
-depth 6 under the S = 3 surge clamp):
+depth 6 under the S = 3 surge clamp of that day):
 
 | assembly population | `n` | staker-class x86 (observed, 221 µs/leaf) | floor device, projected (509 µs/leaf) |
 | --- | --- | --- | --- |
