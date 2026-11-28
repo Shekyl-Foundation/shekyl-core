@@ -98,7 +98,8 @@ use super::stake_engine::{
     StakeEngineHandle,
 };
 use super::traits::FeeEstimates;
-use super::tx_fee_model::{InputCount, OutputCount, ProofLayers};
+use super::tx_fee_model::{InputCount, OutputCount};
+use shekyl_curve_generators::SpendLayers;
 
 /// Why the claim pipeline refused before (or at) the actor hand-off. Every
 /// arm is caller-recoverable state, not a defect: refetch/resync/refund and
@@ -273,7 +274,7 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
         estimates,
         InputCount::clamped(1),
         OutputCount::clamped(CLAIM_OUTPUTS),
-        anchored.layers,
+        anchored.layers.as_proof(),
     )
     .map_err(ClaimOrchestrationError::Fee)?;
     let mut handle = Some(handle);
@@ -304,6 +305,25 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
 /// consensus minimum of outputs.
 const CLAIM_OUTPUTS: usize = 1 + shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
+/// How many fee inputs a claim carries at `layers`: what fits the non-claims
+/// reserve beside the claim's emission vin, whose rows take the rest of the
+/// weight limit ([`EMISSION_CLAIMS_SIZE_BUDGET`]), so the claim sweep is
+/// limited to its byte budget (the P-lane fee ruling, 2026-11-23). The loud
+/// reward vout's plaintext amount is counted at its widest varint.
+///
+/// [`EMISSION_CLAIMS_SIZE_BUDGET`]: super::emission_claim::EMISSION_CLAIMS_SIZE_BUDGET
+fn claim_fee_input_limit(layers: SpendLayers) -> usize {
+    const LOUD_AMOUNT_WIDEST: usize =
+        shekyl_wire::varint::varint_len(u64::MAX) - shekyl_wire::varint::varint_len(0);
+    shekyl_wire::transaction::weight::max_funding_inputs_within(
+        shekyl_wire::transaction::weight::NonCoinbaseOutputs::new(CLAIM_OUTPUTS)
+            .expect("the claim's outputs are a mineable count"),
+        layers,
+        0,
+        super::emission_claim::EMISSION_NON_CLAIMS_RESERVE_BYTES - LOUD_AMOUNT_WIDEST,
+    )
+}
+
 /// One build of the pipeline at a named `fee` and value-gate fee, for a test
 /// whose subject is not the fee: the same stages
 /// [`orchestrate_emission_claim`] runs, built once.
@@ -331,7 +351,7 @@ struct AnchoredClaim {
     source: super::emission_source::EmissionClaimSource,
     gather_tip: BlockHeight,
     reference: ReferenceBlock,
-    layers: ProofLayers,
+    layers: SpendLayers,
     last_sweep: BlockHeight,
 }
 
@@ -419,7 +439,7 @@ async fn anchor_claim<R: WalletChainReader>(
             curve_tree_root: CurveTreeRoot::from_bytes(curve_tree_root),
             block_hash,
         },
-        layers: selection_layers(depth).as_proof(),
+        layers: selection_layers(depth),
         last_sweep,
     })
 }
@@ -461,6 +481,7 @@ async fn build_claim(
         handle.p_slot(),
         ctx.reserved,
         fee,
+        claim_fee_input_limit(anchored.layers),
     )?;
 
     // 5. Every membership path against the one reference.
@@ -519,6 +540,19 @@ pub(crate) struct OrchestratedClaim {
 
 #[cfg(test)]
 mod tests {
+
+    /// A claim carries at least one fee input at every legal depth, or no
+    /// claim could be made there: the loud reward vout consumes the mint, so
+    /// the fee side must supply a spend. Bites against the non-claims reserve
+    /// being too small for the deepest proof, or the limit being read at the
+    /// wrong output count.
+    #[test]
+    fn a_claim_carries_a_fee_input_at_every_depth() {
+        for depth in SpendLayers::SHALLOWEST.get()..=shekyl_curve_generators::MAX_TREE_DEPTH {
+            let layers = SpendLayers::new(depth).expect("a spend depth");
+            assert!(claim_fee_input_limit(layers) >= 1, "depth {depth}");
+        }
+    }
     use super::*;
 
     use shekyl_curve_tree::REF_ANCHOR_AGE;

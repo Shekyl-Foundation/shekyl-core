@@ -124,8 +124,8 @@ pub use wire::{
 /// carries one vin that is not a spend (the bond post's bond vin, the exit's
 /// `Release` vin, the claim's emission vin). A `MAX_INPUTS`-spend bond post
 /// is a `MAX_INPUTS + 1`-vin transaction the chain refuses. That headroom is
-/// the archival builder's to reserve (`bond_assembly::
-/// MAX_RETENTION_FUNDING_INPUTS = MAX_INPUTS - 1`), and a transfer-shaped
+/// the archival builder's to reserve (each class's funding limit at its depth,
+/// `shekyl_wire::transaction::weight::max_funding_inputs_with_extra_input`), and a transfer-shaped
 /// spend, with no extra vin, is the only shape for which this bound and
 /// admissibility coincide. The limit at a given tree depth can be lower:
 /// [`shekyl_wire::transaction::weight::max_inputs_at`].

@@ -262,6 +262,32 @@ pub(crate) struct FundingSelection {
     pub total: AtomicUnits,
 }
 
+/// What [`sweep_funding_outputs`] does when the eligible set exceeds the
+/// caller's funding limit — its own transaction's legal shape at the
+/// reference depth (`shekyl_wire::transaction::weight::
+/// max_funding_inputs_with_extra_input`): every retention-family
+/// transaction carries one vin that is not a funding spend (the bond post's
+/// bond vin, the exit's `Release` vin, the claim's emission vin), and the
+/// consensus cap counts the whole `vin`. The policy is the CALLER's
+/// semantics, named at the call site — the limit itself is not optional.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SweepOverflowPolicy {
+    /// Refuse, typed ([`BondAssemblyError::TooManyFundingInputs`]). For the
+    /// consume-everything callers — the bond post and the claim's fee sweep
+    /// — whose GF-4b structural-emptiness argument ("nothing raw survives
+    /// backing-eligible") forbids silently leaving a subset alive: a loud
+    /// refusal trades a transaction every public network rejects for a
+    /// named state, and surrenders nothing GF-4b protects.
+    RefuseTooMany,
+    /// Select the funding limit's count of **largest** records
+    /// (ties `(height, gindex)` ascending), restored to oldest-first wire
+    /// order. For the terminal exit, which owes no consume-everything
+    /// invariant: leftovers stay spendable and the retired persona's drain
+    /// sweeps them to zero, while the greedy-max subset covers `required`
+    /// whenever any admissible subset does.
+    CapLargest,
+}
+
 /// D-A2 funding **sweep** (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.2 as amended by
 /// `ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.1), Engine-side over public data
 /// only. Consumes the assembling persona's **entire** unreserved spendable
@@ -316,40 +342,7 @@ pub(crate) struct FundingSelection {
 /// persona until durable removal lands. [`SpentRecordsDurablyPruned`] makes
 /// that sequencing compile-enforced. See FOLLOWUPS "2d-1 WI-2 — durable
 /// removal of SPENT funding outputs".
-/// The funding-input headroom every consumer of [`sweep_funding_outputs`]
-/// has: [`shekyl_tx_builder::MAX_INPUTS`] **minus the one non-funding vin**
-/// each of those transactions appends. The consensus cap
-/// (`shekyl_wire::transaction::MAX_FCMP_INPUTS`, CEN-I4) bounds the whole
-/// `vin`, and every retention-family transaction this sweep funds carries
-/// exactly one vin that is not a funding spend: the bond post's bond vin,
-/// the exit's `Release` vin, the claim's emission vin. A selection of
-/// `MAX_INPUTS` funding records therefore assembles a `MAX_INPUTS + 1`-vin
-/// transaction, which the validator refuses. The drain does not take this
-/// constant: a drain is transfer-shaped with no extra vin, so its selector
-/// caps at the full [`shekyl_tx_builder::MAX_INPUTS`].
-pub(crate) const MAX_RETENTION_FUNDING_INPUTS: usize = shekyl_tx_builder::MAX_INPUTS - 1;
-
-/// What [`sweep_funding_outputs`] does when the eligible set exceeds
-/// [`MAX_RETENTION_FUNDING_INPUTS`]. The policy is the CALLER's semantics,
-/// named at the call site — the headroom itself is not optional.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SweepOverflowPolicy {
-    /// Refuse, typed ([`BondAssemblyError::TooManyFundingInputs`]). For the
-    /// consume-everything callers — the bond post and the claim's fee sweep
-    /// — whose GF-4b structural-emptiness argument ("nothing raw survives
-    /// backing-eligible") forbids silently leaving a subset alive: a loud
-    /// refusal trades a transaction every public network rejects for a
-    /// named state, and surrenders nothing GF-4b protects.
-    RefuseTooMany,
-    /// Select the [`MAX_RETENTION_FUNDING_INPUTS`] **largest** records
-    /// (ties `(height, gindex)` ascending), restored to oldest-first wire
-    /// order. For the terminal exit, which owes no consume-everything
-    /// invariant: leftovers stay spendable and the retired persona's drain
-    /// sweeps them to zero, while the greedy-max subset covers `required`
-    /// whenever any admissible subset does.
-    CapLargest,
-}
-
+#[allow(clippy::too_many_arguments)] // the sweep's whole input: witness, records, slot, reservations, requirement, anchor, limit, policy
 pub(crate) fn sweep_funding_outputs<'a, I>(
     _pruning_landed: &SpentRecordsDurablyPruned,
     records: I,
@@ -357,6 +350,7 @@ pub(crate) fn sweep_funding_outputs<'a, I>(
     reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
     required: AtomicUnits,
     reference_height: BlockHeight,
+    max_inputs: usize,
     overflow: SweepOverflowPolicy,
 ) -> Result<FundingSelection, BondAssemblyError>
 where
@@ -374,15 +368,15 @@ where
     // gindexes, so the order is total and deterministic.
     eligible.sort_by_key(|r| (r.height, r.gindex));
 
-    // The vin-headroom bound (see [`MAX_RETENTION_FUNDING_INPUTS`]): applied
+    // The funding limit (see [`SweepOverflowPolicy`]): applied
     // BEFORE the sufficiency arithmetic, so a shortfall reported below is a
     // shortfall of the selection that would actually assemble.
-    if eligible.len() > MAX_RETENTION_FUNDING_INPUTS {
+    if eligible.len() > max_inputs {
         match overflow {
             SweepOverflowPolicy::RefuseTooMany => {
                 return Err(BondAssemblyError::TooManyFundingInputs {
                     count: eligible.len(),
-                    max: MAX_RETENTION_FUNDING_INPUTS,
+                    max: max_inputs,
                 });
             }
             SweepOverflowPolicy::CapLargest => {
@@ -392,7 +386,7 @@ where
                         .then(a.height.cmp(&b.height))
                         .then(a.gindex.cmp(&b.gindex))
                 });
-                eligible.truncate(MAX_RETENTION_FUNDING_INPUTS);
+                eligible.truncate(max_inputs);
                 eligible.sort_by_key(|r| (r.height, r.gindex));
             }
         }
@@ -567,32 +561,22 @@ mod tests {
             &reserved,
             AtomicUnits::from_raw(required),
             reference_height,
+            FUNDING_LIMIT,
             overflow,
         )
     }
 
-    /// The headroom is the consensus cap minus the one non-funding vin.
-    /// Every other test in this family measures relative to the constant, so
-    /// this is the one that goes red if the `- 1` is dropped. The cap is the
-    /// weight limit's derivation, so the headroom is not a second literal.
-    #[test]
-    fn vin_headroom_is_the_consensus_cap_minus_the_retention_vin() {
-        assert_eq!(
-            MAX_RETENTION_FUNDING_INPUTS + 1,
-            shekyl_tx_builder::MAX_INPUTS
-        );
-        assert_eq!(
-            shekyl_tx_builder::MAX_INPUTS,
-            shekyl_wire::transaction::MAX_FCMP_INPUTS
-        );
-    }
+    /// A funding limit for the sweep's own tests: the caller's class and depth
+    /// set the real one (`max_funding_inputs_with_extra_input`, held to its
+    /// legal shapes in `shekyl-wire`); the sweep only applies it.
+    const FUNDING_LIMIT: usize = 7;
 
     /// A pool past the headroom under RefuseTooMany refuses by name before any
     /// arithmetic. The transaction carries its own non-funding vin, so one
     /// record past the headroom is one vin over the consensus cap.
     #[test]
     fn refuse_policy_names_a_pool_past_the_vin_headroom() {
-        let records: Vec<_> = (0..=MAX_RETENTION_FUNDING_INPUTS as u64)
+        let records: Vec<_> = (0..=FUNDING_LIMIT as u64)
             .map(|g| record(g, g, 10))
             .collect();
         let Err(err) = sweep(&records, 0, &Default::default(), 0, REF_HEIGHT) else {
@@ -602,8 +586,8 @@ mod tests {
             matches!(
                 err,
                 BondAssemblyError::TooManyFundingInputs { count, max }
-                    if count == MAX_RETENTION_FUNDING_INPUTS + 1
-                        && max == MAX_RETENTION_FUNDING_INPUTS
+                    if count == FUNDING_LIMIT + 1
+                        && max == FUNDING_LIMIT
             ),
             "got {err:?}"
         );
@@ -613,7 +597,7 @@ mod tests {
     /// funding-input count, not the vin count the tx ends up with.
     #[test]
     fn a_pool_at_the_headroom_sweeps_whole_under_both_policies() {
-        let records: Vec<_> = (0..MAX_RETENTION_FUNDING_INPUTS as u64)
+        let records: Vec<_> = (0..FUNDING_LIMIT as u64)
             .map(|g| record(g, g, 10))
             .collect();
         for policy in [
@@ -623,7 +607,7 @@ mod tests {
             let selection =
                 sweep_with_policy(&records, 0, &Default::default(), 0, REF_HEIGHT, policy)
                     .expect("at the headroom, both policies admit the whole set");
-            assert_eq!(selection.records.len(), MAX_RETENTION_FUNDING_INPUTS);
+            assert_eq!(selection.records.len(), FUNDING_LIMIT);
         }
     }
 
@@ -634,10 +618,10 @@ mod tests {
     /// restored to oldest-first wire order.
     #[test]
     fn cap_largest_selects_a_covering_record_over_older_dust() {
-        let mut records: Vec<_> = (0..=MAX_RETENTION_FUNDING_INPUTS as u64 + 1)
+        let mut records: Vec<_> = (0..=FUNDING_LIMIT as u64 + 1)
             .map(|g| record(g, g, 1))
             .collect();
-        let whale = MAX_RETENTION_FUNDING_INPUTS as u64 + 2;
+        let whale = FUNDING_LIMIT as u64 + 2;
         records.push(record(whale, whale, 1_000));
         let selection = sweep_with_policy(
             &records,
@@ -648,7 +632,7 @@ mod tests {
             SweepOverflowPolicy::CapLargest,
         )
         .expect("the capped subset covers via the whale");
-        assert_eq!(selection.records.len(), MAX_RETENTION_FUNDING_INPUTS);
+        assert_eq!(selection.records.len(), FUNDING_LIMIT);
         assert!(
             selection.records.iter().any(|r| r.gindex.to_raw() == whale),
             "largest-first selection must include the covering record"
@@ -672,7 +656,7 @@ mod tests {
     /// admissible subset covers.
     #[test]
     fn cap_largest_ties_oldest_and_a_capped_shortfall_refuses_by_name() {
-        let records: Vec<_> = (0..MAX_RETENTION_FUNDING_INPUTS as u64 + 3)
+        let records: Vec<_> = (0..FUNDING_LIMIT as u64 + 3)
             .map(|g| record(g, g, 10))
             .collect();
         let selection = sweep_with_policy(
@@ -686,11 +670,11 @@ mod tests {
         .expect("cap admits");
         assert_eq!(
             picked_gindexes(&selection),
-            (0..MAX_RETENTION_FUNDING_INPUTS as u64).collect::<Vec<_>>(),
+            (0..FUNDING_LIMIT as u64).collect::<Vec<_>>(),
             "equal amounts tie-break oldest-first"
         );
 
-        let capped_total = 10 * MAX_RETENTION_FUNDING_INPUTS as u64;
+        let capped_total = 10 * FUNDING_LIMIT as u64;
         let Err(err) = sweep_with_policy(
             &records,
             0,

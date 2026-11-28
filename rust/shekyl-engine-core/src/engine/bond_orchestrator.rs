@@ -24,6 +24,7 @@ use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture, S
 use shekyl_rpc_transport::DaemonTarget;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
 use shekyl_units::AtomicUnits;
+use shekyl_wire::transaction::weight::{max_funding_inputs_with_extra_input, NonCoinbaseOutputs};
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
@@ -628,9 +629,8 @@ pub enum FirstStakeError {
     #[error("first-stake funding not ready: {0}")]
     Funding(String),
     /// The persona's spendable funding is fragmented across more than the
-    /// per-transaction vin headroom
-    /// ([`MAX_RETENTION_FUNDING_INPUTS`](super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS))
-    /// — W1-clean, and NEITHER standing remedy applies: the funding is
+    /// bond post's funding limit (its legal shape at the reference depth,
+    /// `max_funding_inputs_with_extra_input`) — W1-clean, and NEITHER standing remedy applies: the funding is
     /// intact (not [`Self::State`]) and funding more makes it worse (not
     /// [`Self::Funding`]). The bond sweep must consume everything (GF-4b),
     /// so it refuses rather than silently bonding a subset; no
@@ -1072,9 +1072,15 @@ where
             return Err(BondAssemblyError::BondFloorZero);
         }
         // RefuseTooMany: the bond post's consume-everything semantics
-        // (GF-4b structural emptiness) forbid a silent subset, and the post
-        // carries its own bond vin inside the consensus vin cap — see
-        // `MAX_RETENTION_FUNDING_INPUTS`.
+        // (GF-4b structural emptiness) forbid a silent subset. The post's
+        // funding limit is its own legal shape at this reference's depth: its
+        // JoinMarket input beside the funding, the whole vin within the cap
+        // and the weight within the limit at any fee.
+        let max_inputs = max_funding_inputs_with_extra_input(
+            NonCoinbaseOutputs::FEWEST,
+            selection_layers(tree_depth),
+            join_market_input_len(holdings)?,
+        );
         let sweep_for = |required: AtomicUnits| {
             sweep_funding_outputs(
                 pruning_landed,
@@ -1083,6 +1089,7 @@ where
                 &reserved,
                 required,
                 reference_height,
+                max_inputs,
                 SweepOverflowPolicy::RefuseTooMany,
             )
         };

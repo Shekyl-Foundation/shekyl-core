@@ -60,10 +60,10 @@ pub(crate) enum BondAssemblyError {
     )]
     NoSpendableFunding,
 
-    /// The eligible funding set exceeds the per-transaction vin headroom
-    /// ([`MAX_RETENTION_FUNDING_INPUTS`](super::MAX_RETENTION_FUNDING_INPUTS):
-    /// the consensus vin cap minus the one non-funding vin this transaction
-    /// carries) and the caller's sweep semantics forbid a silent subset
+    /// The eligible funding set exceeds the transaction's funding limit (its
+    /// class's legal shape at the reference depth, the one non-funding vin
+    /// beside the funding: `max_funding_inputs_with_extra_input`) and the
+    /// caller's sweep semantics forbid a silent subset
     /// ([`SweepOverflowPolicy::RefuseTooMany`](super::SweepOverflowPolicy::RefuseTooMany)).
     /// Raised BEFORE assembly, so a transaction every public network would
     /// reject is never built —

@@ -44,11 +44,11 @@ fn funding_refusal_detail_is_amount_free() {
     );
     assert!(d.contains("bond assembly failed"));
 
-    // The vin-headroom refusal: the wallet's record COUNT is P-activity
-    // volume (the redacted class); the public headroom constant survives.
+    // The funding-limit refusal: the wallet's record COUNT is P-activity
+    // volume (the redacted class); the public limit survives.
     let d = super::funding_refusal_detail(&super::BondAssemblyError::TooManyFundingInputs {
         count: 424_242,
-        max: super::super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+        max: 19,
     });
     assert!(!d.contains("424"), "no record count: {d}");
     assert!(d.contains("fragmented"));
@@ -61,7 +61,9 @@ fn funding_refusal_detail_is_amount_free() {
 /// red.
 #[test]
 fn a_fragmented_pool_is_its_own_first_stake_refusal() {
-    let max = super::super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS;
+    // A post's funding limit at some depth: its class's legal shape, which
+    // `shekyl-wire` derives; the mapping only carries it.
+    let max = 19;
     let mapped = super::preflight_error(&super::BondAssemblyError::TooManyFundingInputs {
         count: max + 5,
         max,
@@ -997,5 +999,43 @@ fn a_stake_in_must_carry_the_cheapest_bond_and_both_fees() {
             );
         }
         previous = Some(required);
+    }
+}
+
+/// A bond post carries at least one funding input at every legal depth, over
+/// the lightest holdings and the heaviest the wire admits: otherwise a
+/// persona could hold a bond it can never post. Bites against the post's
+/// limit being read without its JoinMarket input's own length.
+#[test]
+fn a_bond_post_carries_a_funding_input_at_every_depth() {
+    use super::join_market_input_len;
+    use shekyl_wire::transaction::weight::{
+        max_funding_inputs_with_extra_input, NonCoinbaseOutputs,
+    };
+    let heaviest = HoldingsDescriptor {
+        kind: HoldingsKind::ShardSetCompact,
+        shard_ids: ShardSet::new(
+            (0..shekyl_types::archival::MAX_HOLDINGS_SHARDS as u64)
+                .map(|i| i * 1_000_003)
+                .collect(),
+        )
+        .expect("the most shards a holdings set takes"),
+    };
+    let lightest = HoldingsDescriptor {
+        kind: HoldingsKind::CompleteTree,
+        shard_ids: ShardSet::empty(),
+    };
+    for holdings in [&lightest, &heaviest] {
+        let len = join_market_input_len(holdings).expect("these holdings price a bond");
+        for depth in shekyl_curve_generators::SpendLayers::SHALLOWEST.get()
+            ..=shekyl_curve_generators::MAX_TREE_DEPTH
+        {
+            let layers = shekyl_curve_generators::SpendLayers::new(depth).expect("a spend depth");
+            assert!(
+                max_funding_inputs_with_extra_input(NonCoinbaseOutputs::FEWEST, layers, len) >= 1,
+                "depth {depth}, {:?} holdings",
+                holdings.kind
+            );
+        }
     }
 }

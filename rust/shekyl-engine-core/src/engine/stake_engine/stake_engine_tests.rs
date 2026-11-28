@@ -1411,6 +1411,9 @@ mod emission_claim_assembly {
                 PSlot::from_raw(0),
                 &Default::default(),
                 AtomicUnits::from_raw(self.fee),
+                // The fee-input limit is not this fixture's subject; the
+                // consensus cap is above every class's limit.
+                shekyl_tx_builder::MAX_INPUTS,
             )
             .expect("the fee sweep mints the sealed witness");
             let paths: Vec<MembershipPath> = swept

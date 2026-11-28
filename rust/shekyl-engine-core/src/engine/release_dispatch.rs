@@ -368,9 +368,9 @@ where
     /// consolidates the pool into the exit's two payout outputs (to `P`'s
     /// own base address), which is what the composed `unstake`'s
     /// decorrelated drain then sweeps to zero for the funded-gated
-    /// retirement. A pool fragmented past
-    /// [`MAX_RETENTION_FUNDING_INPUTS`](super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS)
-    /// (the consensus vin cap minus the exit's own `Release` vin) caps to
+    /// retirement. A pool fragmented past the exit's funding limit (its own
+    /// legal shape at the reference depth, the `Release` vin beside the
+    /// funding: `max_funding_inputs_with_extra_input`) caps to
     /// the largest subset rather than refusing
     /// ([`SweepOverflowPolicy::CapLargest`]) — leftovers stay spendable for
     /// the drain's own capped passes. The sweep's shortfall bound is the
@@ -551,9 +551,15 @@ where
             )
         };
         // CapLargest: the exit owes no consume-everything invariant, so a
-        // pool fragmented past the vin headroom caps to the largest subset
-        // (see `SweepOverflowPolicy`) instead of refusing — leftovers go to
-        // the retired persona's drain.
+        // pool fragmented past the exit's funding limit — its own legal shape
+        // at this depth, the Release beside the funding — caps to the largest
+        // subset (see `SweepOverflowPolicy`) instead of refusing; leftovers go
+        // to the retired persona's drain.
+        let max_inputs = shekyl_wire::transaction::weight::max_funding_inputs_with_extra_input(
+            shekyl_wire::transaction::weight::NonCoinbaseOutputs::FEWEST,
+            selection_layers(tree_depth),
+            release_len,
+        );
         let sweep_at = |required: AtomicUnits| {
             sweep_funding_outputs(
                 pruning_landed,
@@ -562,6 +568,7 @@ where
                 reserved,
                 required,
                 reference_height,
+                max_inputs,
                 SweepOverflowPolicy::CapLargest,
             )
             .map_err(|e| ReleaseRequestError::from(StakeEngineError::from(e)))

@@ -618,7 +618,8 @@ the 2026-09-14 proof-size re-measurement; the computed reserve replaces both
 figures.)
 
 **Wallet (read):** the engine's selection and refusals (`curve_tree_actor.rs`,
-`drain_select.rs`, `bond_assembly.rs`'s `MAX_RETENTION_FUNDING_INPUTS`, the
+`drain_select.rs`, `bond_assembly.rs`'s retention funding limit (deleted
+2026-11-28 for each class's legal shape at its depth, PR A), the
 wallet lane's new refusal at selection, `-29123 TOO_MANY_INPUTS`, which reads
 `shekyl_tx_builder::MAX_INPUTS`); `shekyl-wallet-contract`'s error limit;
 `shekyl-wallet-rpc`'s `n_inputs` range. The transfer engine prices with

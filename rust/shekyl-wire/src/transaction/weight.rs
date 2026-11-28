@@ -165,6 +165,43 @@ pub const fn spend_weight_with_extra_input(
         + pqc_auth_weight()
 }
 
+/// The most funding inputs a spend can carry beside one non-FCMP++ input of
+/// `extra_input_len` bytes (a bond post's, an exit's), at `layers` and
+/// whatever fee it pays: the whole `vin`, that input included, within the
+/// consensus cap, and the weight at the widest fee varint within the weight
+/// limit. Each class's funding follows its own legal shape at the reference
+/// depth (the P-lane fee ruling, 2026-11-23).
+#[must_use]
+pub const fn max_funding_inputs_with_extra_input(
+    outputs: NonCoinbaseOutputs,
+    layers: SpendLayers,
+    extra_input_len: usize,
+) -> usize {
+    max_funding_inputs_within(outputs, layers, extra_input_len, TX_WEIGHT_LIMIT)
+}
+
+/// [`max_funding_inputs_with_extra_input`] under a weight budget below the
+/// limit: the claim's fee inputs, whose transaction outside its claim rows
+/// must fit the non-claims reserve while the rows take the rest. Zero when
+/// not even one funding input fits.
+#[must_use]
+pub const fn max_funding_inputs_within(
+    outputs: NonCoinbaseOutputs,
+    layers: SpendLayers,
+    extra_input_len: usize,
+    weight_budget: usize,
+) -> usize {
+    let proof = layers.as_proof();
+    let mut n_in = super::MAX_FCMP_INPUTS - 1;
+    while n_in > 0
+        && spend_weight_with_extra_input(n_in, outputs.get(), proof, u64::MAX, extra_input_len)
+            > weight_budget
+    {
+        n_in -= 1;
+    }
+    n_in
+}
+
 /// The length of the bond-post input a full `Release` of `bond_debit` writes,
 /// tag included: [`Input::write`] over a non-JoinMarket post whose holdings
 /// are the empty compact set and whose post-connect total and credit are
@@ -200,23 +237,21 @@ pub const fn heaviest_legal_release_weight() -> usize {
     let mut heaviest = 0;
     let mut depth = MIN_SPEND_LAYERS;
     while depth <= MAX_TREE_DEPTH {
-        let layers = SpendLayers::known(depth).as_proof();
-        let mut n_in = 1;
-        loop {
+        let layers = SpendLayers::known(depth);
+        // Weight grows with every input, so a depth's heaviest Release is the
+        // one at its funding limit.
+        let n_in = max_funding_inputs_with_extra_input(NonCoinbaseOutputs::FEWEST, layers, release);
+        if n_in > 0 {
             let weight = spend_weight_with_extra_input(
                 n_in,
                 MIN_NON_COINBASE_OUTPUTS,
-                layers,
+                layers.as_proof(),
                 u64::MAX,
                 release,
             );
-            if weight > TX_WEIGHT_LIMIT {
-                break;
-            }
             if weight > heaviest {
                 heaviest = weight;
             }
-            n_in += 1;
         }
         depth += 1;
     }
