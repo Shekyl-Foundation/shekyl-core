@@ -1,10 +1,11 @@
 # TSR-W2 Round 0: the Tor supervisor's driver in a shared crate
 
-**Status:** DRAFT, Round 0 (rule 126). It is waiting for Rick's rulings, and
-nothing is built until he rules. It settles the eight items and the five
+**Status:** RULED 2026-11-28, Round 0 (rule 126). Rick ruled the five open
+questions on 2026-11-28 (§0.3). It settles the eight items and the five
 wargames that the `TSR-W2` brief (Rick, 2026-11-28) sets, under the rulings
-listed in §0.2. The lift PR implements what is ruled here for the daemon as the
-only host. `TSR-W3` then adds the persona host.
+listed in §0.2 and §0.3. The lift lands as two PRs, L1 and L2 (§9.1), and
+implements what is ruled here for the daemon as the only host. `TSR-W3` then
+adds the persona host.
 
 **Decision authority:** this document proposes; Rick rules. Each ruled row
 lands in [`TOR_SUPERVISOR.md`](TOR_SUPERVISOR.md) (§4, §5, §11.1) in the lift
@@ -45,7 +46,8 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
 
 1. The Tor agent owns this work, and the wallet lane reviews it.
 2. The supervisor is one actor that owns Tor's state. There is no shared cell
-   and no second actor. (§3.3 asks how this reads for the daemon's node layer.)
+   and no second actor deciding about Tor. (The daemon's node layer fits it,
+   §0.3 item 1.)
 3. The supervisor is shared as code, never as an instance. There is one Tor per
    identity domain, no shared directory cache, no joined status or logs, and
    separate respawn timing (§11.1).
@@ -72,6 +74,48 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
     the one item agreed between the two lanes in this round (§7).
 11. **The per-instance root, required by type, is accepted** as part of the
     design (§5.2).
+
+### 0.3 Rick's rulings on this round (2026-11-28)
+
+1. **The node layer fits ruling 2** (`TSR-Q19`, §3.3). Ruling 2 meant one owner
+   of Tor's state. The node layer owns the node's facts and sends Tor nothing.
+   It has two conditions:
+   - the node layer reaches the instance only through messages, never a
+     shared read;
+   - `daemon_status` composes two answers, the node layer's and the
+     instance's. Each part carries its own age, and nothing presents them as
+     one moment.
+2. **Probe recognition sits after the cap** (`TSR-Q17`, §4.2). The brief's
+   "before the cap" is withdrawn. A challenger that meets a full cap is
+   refused, so a probe that went around the cap would report "reachable"
+   exactly when the answer is no.
+3. **The daemon's root is (a), `<data-dir>/tor/`** (`TSR-Q20`, §5.2). The
+   one-time cost is a refetched directory cache and, for a persistent onion,
+   guards drawn again once, seeds included. That is acceptable before genesis.
+   It is the one visible change in a lift whose contract is "no behaviour
+   change", so the lift PR that moves the root names it.
+4. **The lift is two PRs**, L1 and L2 (§9.1, rule 119). L1's proof is the
+   action trace against today's core.
+5. **For `TSR-W3`:**
+   - **A verdict past `VERDICT_FRESH` is a live alarm with the `unchecked`
+     cause** (§7 item 8). A verdict older than a bound derived from the core's
+     own constants means the supervisor has stopped doing its job for a
+     bonded persona, which the staker must act on (rule 82). The disk check
+     differs: there a broken probe says nothing about the disk, and here a
+     check that stopped running is itself the risk to the bond. The words say
+     reachability is unknown, never that the onion is unreachable.
+   - **`refused` joins `ServeHealth` as its own cause** (§7 item 9). That row
+     means "requests are being answered", and a full cap means they are not,
+     so no new row (rule 21). Its own cause keeps the words apart, so an
+     operator under load is not sent to look at Tor.
+   - **The delay after a shared trigger is `TSR-W3` scope, not a residual**
+     (`TSR-F27`, §10). Host boot is the trigger that matters: it puts a new
+     daemon onion beside the persona's republish, and every boot repeats it,
+     so every daemon onion links to the same persona and so to each other.
+     That defeats the per-boot unlinkability of `TSR-Q2` and `TSR-Q8`. The
+     delay sits on each instance's first publish after a boot, is drawn
+     independently, and is sized against the persona's challenge window.
+     Its shape is `TSR-W3`'s open design point (§10).
 
 The rule numbers in this document are the renumbered ones (#1563): 125, 126,
 142, 176 and 194 for what the brief cites as 25, 26, 42, 76 and 94.
@@ -273,11 +317,21 @@ settings. It answers `daemon_status` and Health's `hiding`.
 
 **This is a second actor in the managed daemon**, beside the instance's
 driver. It owns no Tor state, sends Tor nothing, and holds no cell the
-instance reads. Binding ruling 2 says "no second actor". I read that ruling as
-being about Tor's state, as `TSR-Q9` and `TSR-W1` used it, but **that reading
-is Rick's to confirm**. The alternative keeps these facts inside the shared
-core behind an `Option<NodeSide>`. That is a runtime check, which ruling 5
-refuses, and the persona's `None` is a dummy.
+instance reads. **Rick ruled that it fits ruling 2** (§0.3 item 1): the
+ruling is about one owner of Tor's state. The alternative, keeping these facts
+inside the shared core behind an `Option<NodeSide>`, is a runtime check, which
+ruling 5 refuses, and the persona's `None` would be a dummy.
+
+The ruling's two conditions bind L1:
+
+- **Messages only.** The node layer reaches the instance through the
+  instance's messages: a status ask and `CheckWanted`. It never holds a shared
+  read of the instance's state, and the instance holds none of the node
+  layer's.
+- **Two answers, each with its age.** `daemon_status` and Health's `hiding`
+  are composed from two answers, the node layer's facts and the instance's
+  status. Each part carries the time it was read, and no field presents the
+  two as one moment.
 
 ### 3.4 What crosses into the shared crate
 
@@ -360,9 +414,9 @@ and the head fits in one cell either way.
 
 ### 4.2 Where recognition sits: after the cap
 
-The brief's wargame line has the check before the connection cap. The code
-argues for after it, and **this is the one point where this round departs
-from the brief; Rick rules it**.
+The brief's wargame line had the check before the connection cap. The code
+argues for after it, and **Rick ruled after it** (§0.3 item 2), withdrawing
+the brief's line.
 
 - **Today the cap is decided at accept, before any byte is read.**
   `try_acquire_owned` either takes one of `MAX_INFLIGHT = 64` permits or drops
@@ -522,7 +576,7 @@ is the only constructor.
 **The roots are disjoint by derivation**, and the lock covers the rest. The
 persona's is `<wallet>.tor`, already exclusive per wallet because the keys
 file's lock allows one handle per wallet (`lock.rs:1–20`). For the daemon,
-**Rick rules where its root is** (asked in session):
+**Rick ruled (a)** (§0.3 item 3). The two options were:
 
 - **(a) `<data-dir>/tor/`, a directory of its own.** The per-boot directories,
   kept logs, `tor-directory-cache` and `tor-guard-state-*` move into it. This
@@ -536,8 +590,9 @@ file's lock allows one handle per wallet (`lock.rs:1–20`). For the daemon,
   root would claim `instance.lock` inside it. The contrived wallet-in-data-dir
   case stays, but no instance can sweep it.
 
-The recommendation is (a). An exclusive root is what the type promises, and
-(b) keeps a root that holds other owners' files.
+(a) is ruled. An exclusive root is what the type promises, and (b) would keep
+a root that holds other owners' files. The lift PR that moves the root names
+the one-time refetch and guard draw in its body.
 
 **The failure row** (rule 82):
 
@@ -645,7 +700,7 @@ change in review.
    lane holds every row on the board, and its RPC object, to that.
 
 The wallet lane's review on #1578 raised three more points. The proposals
-below answer them, and **Rick rules the first two**.
+below answer them, and **Rick ruled the first two** (§0.3 item 5).
 
 8. **`publishing`, and a verdict that has gone stale (`TSR-F25`).** An alarm
    is live only while the onion is unreachable, so `publishing` had no place
@@ -675,7 +730,9 @@ below answer them, and **Rick rules the first two**.
    - **The new names are `TSR-W3`'s.** The pending reason and the cause below
      belong to `TSR-W3`, which brings them to the grammar's rows. They are not
      in the wallet lane's Part M, which covers what its PR ships.
-   - **Unknown: an alarm or a disarm. Rick rules.**
+   - **Unknown: an alarm. Rick ruled the alarm** (§0.3 item 5), with the
+     `unchecked` cause. Its words say reachability is unknown, never that
+     the onion is unreachable. The two cases he weighed:
      - **The case for an alarm.** For a bonded persona, reachability unknown
        for longer than the healthy maximum is a failure mode the staker must
        act on (rule 82), and that should not read as a quiet "not checked".
@@ -688,17 +745,20 @@ below answer them, and **Rick rules the first two**.
        disk is filling" (`shekyl-operator-alarm/src/lib.rs:230–235`). A stale
        verdict is likewise no evidence that the onion is unreachable. If
        disarmed, the row's "not checked" says in the persona's words that the
-       staker must act.
+       staker must act. Rick's answer: here a check that stopped running is
+       itself the risk to the bond, which a broken disk probe is not.
 9. **A full serving cap.** Recognition sits behind the cap (§4.2), so a full
    cap shows on this row as unreachable (`probe-missed`) with no capacity
    reading beside it. `refused` is on no alarm today. `serve_health` raises on
    signing, lookups and accepts, not on the cap.
-   - The proposal is that `TSR-W3` adds `refused` to `ServeHealth`, as a
-     capacity reading.
+   - `TSR-W3` adds `refused` to `ServeHealth`, as a capacity reading with a
+     cause of its own.
    - The persona's words for `probe-missed` name both causes: the onion path,
      and a serving cap that is full. When the capacity reading is live, they
      point to it, so an operator under load is not sent to look at Tor.
-   - Rick rules whether `refused` joins `ServeHealth` or gets a row of its own.
+   - **Rick ruled that `refused` joins `ServeHealth` as its own cause**
+     (§0.3 item 5). No new row (rule 21); the separate cause keeps its words
+     apart from the onion row's.
 10. **Guard and teardown.** `TSR-W3`'s producer holds
     `OperatorAlarms::check_guard(&[AlarmCondition::OnionReachability])` for
     the instance's life. The serving task's not-serving report
@@ -792,8 +852,8 @@ it. This is `TSR-W3`-new in the wallet process, built from today's types.
 
 ### 9.1 What lands, and the proof of no change
 
-The lift has two validation surfaces, so **this round asks whether it is two
-PRs** (rule 119). The recommendation is two:
+The lift has two validation surfaces, so it is **two PRs** (rule 119; Rick,
+§0.3 item 4):
 
 - **L1: the node layer and the unmanaged split**, inside today's crates.
   - The relay, session, dial and path state leave the core for the daemon's
@@ -809,17 +869,19 @@ PRs** (rule 119). The recommendation is two:
     So must `Status` and `hiding` after every input.
   - Under `off` and `operator`, the path reading still reaches the connector
     (§3.3).
+  - The node layer meets §3.3's two conditions: messages only, and a composed
+    status whose two parts each carry their age.
 - **L2: the move.** The driver moves into `shekyl-tor-supervisor` behind
   `InstanceHost`, together with `InstanceRoot`, `Said` and the fold of
   `-daemon`.
+  - The daemon's root moves to `<data-dir>/tor/` (§5.2). The PR body names
+    its one visible change: a running node refetches the directory cache
+    once, and a persistent onion draws its guards again once.
   - The proof is the moved tests passing unchanged: `loop_tests.rs`,
     `inbox/tests.rs`, and the unit tests of `guards.rs`, `probe.rs` and
     `requests.rs`.
   - The `Said` table test, the source gates (§5.1) and the two-instance test
     (§5.1) are new tests.
-
-If Rick rules a single PR, L1 and L2 land as ordered commit ranges in it,
-each range carrying its own proof.
 
 ### 9.2 Acceptance, as the brief sets it
 
@@ -859,7 +921,7 @@ Attacker objectives:
 | **W2: a reader of the wallet's log or RPC links onions** (O5) | **`TSR-F21`.** The persona's onion never appears in a `Said`, a status, the alarm record or the RPC. Three surfaces need checking at `TSR-W3`: Tor's relayed lines, error `Display`s and kameo's id lines (§3.5, §5.1) | Absorbed: the `Said` design and the `WSS-20` gate. Forward action: `TSR-W3`'s `WSS-20` row and log-filter check |
 | **W3: two personas on one schedule** | **`TSR-F22`.** Two wallet processes have two roots, two engines and two draw sources, so their probe delays are independent. They are still not separable from the shared triggers of `TSR-F20`. One persona per machine stays the recommendation (`tor_config.rs:40–50`) | Absorbed as a discipline note, already stated in code. No mechanism closes shared fate |
 | **W4: a forged or replayed probe** (O2, O4) | **`TSR-F23`.** A forgery needs a live 256-bit nonce: 2⁻²⁵⁶ per guess per live slot. A replay finds an empty slot (§4.4). The comparison is constant time over fixed slots (§4.3). A miss falls through to the normal path, so an observer sees no probe-shaped oracle. Flooding the cap forces misses: the row reads a true "unreachable", and republishes follow on the hold (§4.6). There is no capacity reading beside it until `refused` is on an alarm (§7 item 9) | Absorbed. Capacity: forward action to `TSR-W3` (§7 item 9) |
-| **W5: a hostile host** (O6). Publish before a pin, skip a probe, share an instance | **`TSR-F24` publish before a pin.** Forbidden by type. A persistent onion's publish takes `VanguardsActive` (`TSR-W1`), and a persona is always persistent. **`TSR-F25` skip a probe.** **Not** forbidden by type. A host whose `mint_probe` returns `None` while Tor runs keeps a stale verdict, which only its age shows. **`TSR-F26` share an instance.** Forbidden: the instance takes its host by value, is not `Clone`, and owns its root, whose OS lock refuses a second claim (§5.2) | F24 and F26: absorbed. F25: forward action to `TSR-W3`, through §7 item 8's `VERDICT_FRESH`. Past that bound the row is a live alarm with a new cause (`unchecked`, a wire addition) or a disarm, as Rick rules |
+| **W5: a hostile host** (O6). Publish before a pin, skip a probe, share an instance | **`TSR-F24` publish before a pin.** Forbidden by type. A persistent onion's publish takes `VanguardsActive` (`TSR-W1`), and a persona is always persistent. **`TSR-F25` skip a probe.** **Not** forbidden by type. A host whose `mint_probe` returns `None` while Tor runs keeps a stale verdict, which only its age shows. **`TSR-F26` share an instance.** Forbidden: the instance takes its host by value, is not `Clone`, and owns its root, whose OS lock refuses a second claim (§5.2) | F24 and F26: absorbed. F25: forward action to `TSR-W3`, through §7 item 8's `VERDICT_FRESH`. Past that bound the row is a live alarm with the new cause `unchecked`, a wire addition (Rick, §0.3 item 5) |
 
 **`TSR-F20`: the shared triggers**, for a daemon and a persona on one host.
 The probe draws are uniform over 15–60 s
@@ -873,32 +935,48 @@ The probe draws are uniform over 15–60 s
 | A wall-clock step | Both may judge the clock and hold republishes (`TSR-M14`) | As above |
 | One process's restart | Only that instance acts | None. This one is separable |
 
-Route: **absorbed as a stated residual** (shared fate). It is written into
-§11.1 at the lift. The only answer is separate hosts or links, which the
-operator chooses.
+Route, by trigger:
 
-A per-instance random delay before the first publish after a shared trigger
-would blur the window further. It would cost minutes of reachability on every
-boot and resume. Against the epoch-scale challenge cadence that may be cheap,
-but it is a new mechanism and a behaviour change, so it is **not proposed for
-the lift**. It is offered to Rick as a `TSR-W3` question (`TSR-F27`).
+- **Host boot: a `TSR-W3` mechanism** (`TSR-F27`, ruled by Rick, §0.3 item 5).
+  It is the one trigger that creates a new onion. The daemon's per-boot onion
+  is minted once per start and kept across its respawns
+  (`shekyl-daemon/src/tor/mod.rs:768–790`). So on a boot, a new daemon onion
+  publishes in the same window as the persona's long-lived one. Anyone who
+  sees both publish together links them, and every boot repeats it, so every
+  daemon onion links to the same persona and therefore to each other. That
+  defeats the per-boot unlinkability of `TSR-Q2` and `TSR-Q8` on any host
+  that runs a persona beside its node.
+- **Link loss, resume and a clock step: a stated residual** (shared fate),
+  written into §11.1 at the lift. None of them mints an onion, so they add
+  no link that the boot did not already make. The only answer is separate
+  hosts or links, which the operator chooses.
+
+**`TSR-F27`: the open design point for `TSR-W3`.** Rick ruled the delay in;
+its shape is `TSR-W3`'s Round 0. What it has to settle:
+
+- **Where it sits.** On each instance's first publish after a boot, drawn
+  from that instance's own source (§5.3), independently of the other's.
+- **What counts as a boot.** A daemon cannot tell a host boot from its own
+  restart without a platform-specific boot id. A restart of one process
+  alone links nothing (the table's last row), so a delay on every start costs
+  reachability where it buys nothing. A delay keyed on the host's boot needs
+  that id on every supported platform. `TSR-W3` chooses, with the cost of each.
+- **Its size and who carries it.** The persona's share is bounded by its
+  challenge window, so the delay never costs an answered challenge. The
+  persona cannot afford minutes, so most of the spread falls on the daemon's
+  per-boot onion. The daemon's cost is inbound reachability for that time;
+  its outbound dials and sync do not wait, and its status reads `publishing`.
+- **What it buys, stated as a number.** The spread blurs one boot's pair of
+  publishes; it does not stop evidence from adding up over many boots.
+  `TSR-W3` states the linking signal per boot against the spread chosen.
+- **A daemon with a persistent onion** (`TSR-Q15`). Two long-lived onions that
+  publish together at every boot confirm the same link each time. The same
+  delay covers it.
 
 ---
 
-## 11. Open questions (to Rick, in session)
+## 11. Open questions
 
-None of these are in a PR body.
-
-1. Whether the node layer, a second actor that owns no Tor state, satisfies
-   ruling 2 (§3.3).
-2. The persona's probe recognition after the cap, which departs from the
-   brief's line (§4.2).
-3. The daemon's root: (a) `<data-dir>/tor/`, or (b) the data directory (§5.2).
-4. The lift as two PRs, L1 and L2, or one (§9.1).
-5. For `TSR-W3`, three questions:
-   - **`publishing` and a stale verdict past `VERDICT_FRESH`** (§7 item 8,
-     `TSR-F25`): a live alarm with a new `unchecked` cause (a wire addition),
-     or a disarm;
-   - **`refused`** (§7 item 9): whether it joins `ServeHealth` or gets a row
-     of its own;
-   - **a delay after a shared trigger** (`TSR-F27`).
+None. Rick ruled the five that this round asked (§0.3, 2026-11-28).
+`TSR-F27`'s shape is `TSR-W3`'s open design point (§10), not a question for
+this round.
