@@ -475,7 +475,7 @@ jobs:
         run: python3 scripts/bench/test_rt_p9_summary.py
 
       - name: Run index prefix-uniqueness check
-        # Rule 94 §2 family prefixes must not collide.
+        # Rule 194 §2 family prefixes must not collide.
         # Instance of 47-gate-subject-assertion.mdc.
         if: '!cancelled()'
         run: python3 scripts/ci/check_index_prefix_uniqueness.py
@@ -736,7 +736,9 @@ jobs:
         # of 47-gate-subject-assertion.mdc: a missing descriptor or one with
         # no `cp ... bin` line fails.
         if: '!cancelled()'
-        run: python3 scripts/ci/check_release_archive_docs.py
+        run: |
+          python3 scripts/ci/check_release_archive_docs.py --selftest
+          python3 scripts/ci/check_release_archive_docs.py
 
       - name: Run claim-era basename check
         # docs/design/ must not grow CONFIDENTIAL_STAKING.md or a

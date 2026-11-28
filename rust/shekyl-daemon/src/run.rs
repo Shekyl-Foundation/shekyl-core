@@ -248,6 +248,23 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         Ok(l) => l,
         Err(d) => return end.refuse(&[d]),
     };
+    // Every store is checked read-only before anything is written: the
+    // marker, the RPC channel's files, and the stores themselves (a writable
+    // redb open rewrites the file's header even when nothing else changes).
+    // A start a store refuses on its file leaves every store, the marker and
+    // the RPC channel's files as it found them. The two things it does write
+    // are this lock, which must be held for the check to mean anything, and
+    // the refusal itself, in the log the configuration names. Each refusal
+    // ends as its open's would. The console key's reset
+    // opens no node store, so it is not held to theirs.
+    if !config.session.console_key_reset {
+        if let Err(error) = shekyl_node::Node::preflight(&config) {
+            return end.fail(format!("the node did not start: {error}"));
+        }
+        if let Err(e) = shekyl_daemon_rpc::channel::check_store(&config.data_dir) {
+            return end.rpc_fault(e, &config.data_dir, "the RPC channel cannot start");
+        }
+    }
     // A marker written on storage the daemon does not support is logged once
     // the logger runs, below (Rick, 2026-11-19).
     let marker_unconfirmed = match marker::check_or_write(&lock, network, network_id) {
@@ -371,7 +388,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     // The managed Tor's inbox, before the node: the network publishes into
     // it from its first value (`TOR_SUPERVISOR.md` §5). The supervisor
     // starts on it once the node is open.
-    let (tor_inbox, tor_feeds) = tor::prepare();
+    let (tor_inbox, tor_feeds) = tor::prepare(walked.persistent_onion);
     // The node, after the marker (DX-Q6): the store, ingest, the pool,
     // chain sync, and the network built from the plan (§2). The network's
     // ban file entries are applied before its first accept, and its
@@ -465,6 +482,11 @@ enum RunWait {
     /// the daemon would stay up and never sync, or never connect a block,
     /// so it stops and exits failed.
     NodeEnded(shekyl_node::NodeEnd),
+    /// The Tor supervisor ended on its own ([`tor::Supervisor::ended`]): the
+    /// daemon would stay up with no managed Tor, and with clearnet off no
+    /// network, answering every status ask "not ready". It stops and exits
+    /// failed.
+    TorEnded(tor::SupervisorEnd),
 }
 
 /// The run: the RPC's start, the notify driver, the managed Tor's start,
@@ -522,7 +544,7 @@ fn supervise(
     // managed Tor starts with it, and the node does not wait for it:
     // clearnet, the listeners and the dialer are up already, and the
     // managed connector is parked until the supervisor publishes a route.
-    let supervisor = tor::begin(
+    let mut supervisor = tor::begin(
         tor_inbox,
         &config.tor,
         config.clearnet_on(),
@@ -537,7 +559,7 @@ fn supervise(
     let mut preserve_status = rpc.is_some();
     if rpc.is_some() {
         let mut ended = node.ended();
-        let wait = pool.block_on(run_or_stop(&mut ended));
+        let wait = pool.block_on(run_or_stop(&mut ended, &mut supervisor));
         note_run(&mut preserve_status, wait);
     }
     notify_driver.abort();
@@ -594,17 +616,24 @@ fn finish(
     }
 }
 
-/// A stop request, or a task the node owns ending on its own.
+/// A stop request, a task the node owns ending on its own, or the Tor
+/// supervisor ending on its own.
 ///
-/// Only this wait reads the node's end watch. Teardown asks chain sync's
-/// owner to stop before the network closes, and a task that was asked to
-/// stop does not report, so this wait is not polled while the node is
-/// dropped. A reported end is read before a stop request: the node's
-/// tasks are stopped only in the teardown, so a stop cannot cause one.
-async fn run_or_stop(ended: &mut watch::Receiver<Option<shekyl_node::NodeEnd>>) -> RunWait {
+/// Only this wait reads the node's end watch and the supervisor's end.
+/// Teardown asks chain sync's owner to stop before the network closes, and
+/// a task that was asked to stop does not report, so this wait is not
+/// polled while the node is dropped; the supervisor is stopped after it, so
+/// its stop is never read as an end. A reported end is read before a stop
+/// request: the node's tasks and the supervisor are stopped only in the
+/// teardown, so a stop cannot cause one.
+async fn run_or_stop(
+    ended: &mut watch::Receiver<Option<shekyl_node::NodeEnd>>,
+    supervisor: &mut tor::Supervisor,
+) -> RunWait {
     tokio::select! {
         biased;
         end = node_ended(ended) => RunWait::NodeEnded(end),
+        end = supervisor.ended() => RunWait::TorEnded(end),
         cause = stop::stop_requested() => RunWait::StopRequested(cause),
     }
 }
@@ -626,13 +655,13 @@ async fn node_ended(
     }
 }
 
-/// Record what the wait returned: a stop, or a node task's own end, which
-/// stops the daemon through the one stop owner and makes its exit a
-/// failure.
+/// Record what the wait returned: a stop, or a node task's or the Tor
+/// supervisor's own end, which stops the daemon through the one stop owner
+/// and makes its exit a failure.
 fn note_run(preserve_status: &mut bool, wait: RunWait) {
     match wait {
         RunWait::StopRequested(cause) => {
-            if matches!(cause, stop::StopCause::Fatal(_)) {
+            if cause.fails_the_exit() {
                 *preserve_status = false;
             }
             deliver(stop_report(cause));
@@ -640,6 +669,11 @@ fn note_run(preserve_status: &mut bool, wait: RunWait) {
         RunWait::NodeEnded(end) => {
             deliver(stop_report(stop::StopCause::Fatal(end.clone())));
             stop::fatal(end);
+            *preserve_status = false;
+        }
+        RunWait::TorEnded(end) => {
+            deliver(stop_report(stop::StopCause::TorEnded(end.clone())));
+            stop::tor_ended(end);
             *preserve_status = false;
         }
     }
@@ -667,6 +701,9 @@ fn stop_report(cause: stop::StopCause) -> StopReport {
             "the process that started this daemon closed its owning connection".to_owned(),
         ),
         stop::StopCause::Fatal(end) => StopReport::Error(format!("{end}; the daemon stops")),
+        stop::StopCause::TorEnded(end) => {
+            StopReport::Error(format!("{end}; the daemon stops. {}", end.remedy()))
+        }
     }
 }
 

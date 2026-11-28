@@ -239,7 +239,7 @@ async fn a_forged_chain_loads_through_acceptance_and_its_coinbases_spend() {
         );
     }
 
-    let (engine, _wallet_dir) = create_wallet(daemon.rpc_port, &seed, b"forged-harness").await;
+    let (engine, _wallet_dir) = create_wallet(daemon.wallet_rpc(), &seed, b"forged-harness");
     let arc = Arc::new(RwLock::new(engine));
     refresh(&arc).await;
     let spendable = spendable_balance(&arc).await;

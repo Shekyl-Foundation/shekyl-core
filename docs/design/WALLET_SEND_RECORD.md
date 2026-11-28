@@ -50,14 +50,14 @@ ratification time, not at PR time.
 
 **Identifier family:** `SJ-DQ-N` (send-journal design questions),
 registered at birth in
-[`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 (rule 94).
+[`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 (rule 194).
 
 ---
 
 ## 0. Why this round, and why now
 
 Two open FOLLOWUPS share one validation surface — the **post-dispatch
-send-record lifecycle** — and are bundled per rule 19:
+send-record lifecycle** — and are bundled per rule 119:
 
 - **W-D** (`../FOLLOWUPS.md` "Phase 4b: `get_transfers` OUTGOING filter
   is a no-op"): the Engine ledger holds only receive-side rows;
@@ -210,7 +210,10 @@ only, never the read path.
     listener (`shekyl-wallet-rpc/src/server.rs` `ListenAddr`), not only
     the 0600-UDS spawn path. A `stake_in` row has no address to project:
     it records `SendDestination::OwnPersonaFunding`, and a projection of
-    it names that kind, never a persona key;
+    it names that kind, never a persona key. A payment to a multisig
+    group records `SendDestination::Group`, the group address's
+    fingerprint, and the block stores the group's address once beside
+    the rows (R-37); a projection names the fingerprint;
   - **process memory** (rules 35/36): zeroize discipline, no `Debug`
     that renders addresses, no path into error strings (the
     WI-RPC-2a precedent that stopped internal errors echoing paths);
@@ -229,7 +232,7 @@ only, never the read path.
   states inform users and gate *user-initiated* actions (abandon,
   rescan); no journal state drives lock release or settlement. Refresh
   and the watchdog remain the only settlement authorities.
-- **C4 — rule 42, with the placement exclusion named** *(reworded per
+- **C4 — rule 142, with the placement exclusion named** *(reworded per
   R1-2)*. The row lives in a **dispatch-authored persisted block**
   (`tx_meta` / `bookkeeping` class) and is **excluded from
   `LedgerBlock` by C7** — `LedgerBlock` is reset wholesale by
@@ -272,6 +275,15 @@ only, never the read path.
   state. The destination is the address the user sent to, or for a
   `stake_in` the kind `OwnPersonaFunding` (send-journal block version 5):
   a persona has no address, and the row never holds a persona's keys.
+  For a multisig group (block version 7, R-37) it is the group address's
+  fingerprint: a group's address is a file of four kilobytes and more,
+  so the block stores each paid group's address once, keyed by that
+  fingerprint; undoing the last row that pays a group drops it. The
+  ledger's load check `group-payees-stored` refuses a row whose group is
+  not stored, and a stored address that does not parse or hashes to
+  another fingerprint. A group
+  payee is then as complete as a solo one: the wallet shows who was
+  paid and holds what an outbound proof for the payment needs.
   Settled by C1's envelope frame, not by the §1 table: inside the
   sealed container that already holds the seed and commits to
   `tx_notes`, there is no coherent policy that admits the seed and
@@ -457,7 +469,7 @@ only, never the read path.
   variant and its field are additive — old files read forward, no
   version break, no migration.
 - **SJ-DQ-7 — projection contract, widened to cover annotations**
-  *(scope ruling at R1 pass 2, run against rule 19)*. The journal
+  *(scope ruling at R1 pass 2, run against rule 119)*. The journal
   half: OUTGOING rows have no output index — id scheme (`txid`-keyed
   vs. the receive rows' `txid:index`), fee population,
   INCOMING/OUTGOING interleave ordering in `get_transfers`, additive
@@ -595,7 +607,7 @@ only, never the read path.
   defined semantics — an inherited forward-compat reservation that
   never earned a consumer. Rules 60/81 point at deletion, not
   exposure. Disposition to ratify: **delete in PR-SJ-2's schema
-  touch** (the rule-42 bump is already being paid there); rule-21
+  touch** (the rule-142 bump is already being paid there); rule-21
   reopen criterion = a named, typed UX-state need that `tx_notes`
   cannot carry.
   **P3-5 RATIFIED (2026-08-06), as posed** — delete `attributes` in PR-SJ-2's schema bump, with the
@@ -709,7 +721,7 @@ reopen criteria at ratification. Then:
 2. **PR-SJ-2** — projections: `transfer_view` OUTGOING + fee, CLI, GUI
    list; the annotation exposure (`set_tx_note` + note on
    `TransferView`, both directions); the `attributes` deletion (if
-   pass 3 ratifies it — the rule-42 bump is shared). Closes the W-D
+   pass 3 ratifies it — the rule-142 bump is shared). Closes the W-D
    FOLLOWUP.
 3. **PR-SJ-3** — `PresumedDead` entry + `abandon_tx` Engine API + RPC +
    crash-ordering test. Closes the abandon FOLLOWUP.
@@ -724,7 +736,7 @@ reopen criteria at ratification. Then:
    crash-ordering test (`Abandoned → Confirmed` flips loudly, keys
    intact).
 
-Rounds run standard (not rule-26 opt-in): no consensus surface, no FFI
+Rounds run standard (not rule-126 opt-in): no consensus surface, no FFI
 widening, single-team.
 
 ## 5. Non-goals

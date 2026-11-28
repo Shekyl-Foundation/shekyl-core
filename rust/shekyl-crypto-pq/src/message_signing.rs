@@ -91,8 +91,8 @@
 //! decodable address carries the fourth field, so extraction cannot
 //! fail and cannot be unbound.
 
+use crate::secret_scalar::canonical_secret_scalar;
 use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
-use curve25519_dalek::scalar::Scalar;
 use fips205::slh_dsa_sha2_192s;
 use fips205::traits::{KeyGen as _, SerDes as _, Signer as _, Verifier as _};
 use hkdf::Hkdf;
@@ -288,9 +288,9 @@ fn slh_identity_from_okm(
     pk_seed.copy_from_slice(&okm[2 * SLH_192S_N..]);
 
     // fips205's deterministic keygen (FIPS 205 Algorithm 18 via
-    // KeyGen::keygen_with_seeds). PrivateKey is ZeroizeOnDrop (verified
-    // at the crate, SM-R-4 R4-b).
-    slh_dsa_sha2_192s::KG::keygen_with_seeds(&sk_seed, &sk_prf, &pk_seed)
+    // KeyGen::keygen_from_seed). PrivateKey is ZeroizeOnDrop (verified at
+    // the crate, SM-R-4 R4-b; again at 0.5.0, `lib.rs:147`).
+    slh_dsa_sha2_192s::KG::keygen_from_seed(&sk_seed, &sk_prf, &pk_seed)
 }
 
 /// The 48-byte public half of the signing identity — what the v2 address
@@ -342,9 +342,8 @@ pub fn sign_outer_with_spend_scalar(
     preimage: &Framed64,
     sig_pq: &[u8; SLH_192S_SIG_LEN],
 ) -> Result<[u8; CLASSICAL_SIG_LEN], MessageSigError> {
-    let secret: Scalar =
-        Option::from(Scalar::from_canonical_bytes(*spend_sk)).ok_or(MessageSigError::InvalidKey)?;
-    let public = ED25519_BASEPOINT_TABLE * &secret;
+    let secret = canonical_secret_scalar(spend_sk).ok_or(MessageSigError::InvalidKey)?;
+    let public = ED25519_BASEPOINT_TABLE * &*secret;
     Ok(schnorr::sign(
         MSG_SIGN_OUTER_DOMAIN,
         &secret,
@@ -374,7 +373,7 @@ pub fn outer_bytes(
 /// the key actor (both secret-locality postures preserved).
 ///
 /// **CPU-bound and slow by design** — a full SLH-DSA-192s keygen plus
-/// sign, priced at ~4.3 s on the Pi-4 provisioning floor (rule 76).
+/// sign, priced at ~4.3 s on the Pi-4 provisioning floor (rule 176).
 /// Async callers must not run this on an executor thread.
 ///
 /// # Errors
@@ -606,7 +605,7 @@ pub fn verify_message(
 
     // Inner half: SLH-DSA over the preimage, ctx empty. The AND is
     // structural — a verifier without this dependency cannot get here.
-    let slh_public = slh_dsa_sha2_192s::PublicKey::try_from_bytes(segment.msg_sign_pk())
+    let slh_public = slh_dsa_sha2_192s::PublicKey::try_from_bytes(*segment.msg_sign_pk())
         .map_err(|_| MessageSigError::InvalidKey)?;
     if !slh_public.verify(preimage.as_bytes(), &sig.sig_pq, b"") {
         return Err(MessageSigError::VerifyFailed);

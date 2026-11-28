@@ -224,7 +224,22 @@ pub(crate) struct OutputDetectionInput {
 /// when a cancelled `ask` discards the un-taken reply.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
-#[allow(dead_code)] // M3a Commit 4 introduces the implementor; consumers land in M3c+.
+// Code in flight, and a different gate from `KeyEngine` on purpose.
+// Tests read `Mine`'s payload. The key-dispatch bench constructs this
+// reply and matches `Mine(_)`, which on a `pub(crate)` enum does not
+// read tuple field 0, so `dead_code` still fires there and this
+// expectation stays fulfilled. `KeyEngine` is called by that bench, so
+// its expectation is off under `bench-internals`. A caller that reads
+// the payload makes this expectation unfulfilled.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "docs/FOLLOWUPS.md row \"The claim reroute through the key owner has no \
+                  production caller\": the ownership round's prepared-scan-batches package \
+                  wires try_claim_output in, or deletes it"
+    )
+)]
 pub(crate) enum OutputClaimResult {
     Mine(OutputClaim),
     NotMine,
@@ -428,11 +443,12 @@ impl std::fmt::Debug for TxInputSigningContext {
 /// # `Debug` is redacted
 ///
 /// Every field except [`Self::output_index`] is secret. `Debug` is
-/// implemented manually (not derived) because
-/// `Zeroizing<T>: Debug` delegates to `T: Debug`, which would print
-/// raw secret bytes. Per `35-secure-memory.mdc`, secret-bearing
-/// types redact `Debug` output rather than risk leaking via traces,
-/// panic messages, or `dbg!()` calls.
+/// implemented manually (not derived): per `35-secure-memory.mdc`,
+/// secret-bearing types redact `Debug` output themselves rather than
+/// risk leaking via traces, panic messages, or `dbg!()` calls. The
+/// redaction is this type's, not its fields': `Zeroizing<T>`'s own
+/// `Debug` is opaque (zeroize 1.9), but a field whose type changes
+/// must not change what this prints.
 ///
 /// [`TransferDetails`]: shekyl_engine_state::TransferDetails
 /// [`shekyl_tx_builder::sign_transaction`]: shekyl_tx_builder::sign_transaction
@@ -676,8 +692,15 @@ pub(crate) struct TxInputSignature {
 /// accrete from the implementor's actual failure modes during M3a
 /// Commit 4's `LocalKeys` work. The bound is the named landing pad
 /// for additive variants per §8.2.
-#[allow(dead_code)] // M3a Commit 4 introduces the implementor; pre-impl trait surface is
-                    // referenced via doc-tests only at this commit.
+#[cfg_attr(
+    not(any(test, feature = "bench-internals")),
+    expect(
+        dead_code,
+        reason = "docs/FOLLOWUPS.md row \"The claim reroute through the key owner has no \
+                  production caller\": the ownership round's prepared-scan-batches package \
+                  wires try_claim_output in, or deletes it"
+    )
+)]
 pub(crate) trait KeyEngine: Send + Sync + 'static {
     /// Implementor-specific error. Convertible into
     /// [`KeyEngineError`] so [`Engine<S>`](super::super::Engine)
@@ -851,16 +874,15 @@ mod tests {
     //!
     //! Per `35-secure-memory.mdc`, secret-bearing types must redact
     //! `Debug` output to prevent secret material from leaking through
-    //! traces, panic messages, or `dbg!()` calls. `Zeroizing<T>: Debug`
-    //! delegates to `T: Debug`, so deriving `Debug` on a struct that
-    //! holds a `Zeroizing<[u8; N]>` field would print the raw secret
-    //! bytes — exactly the failure mode these tests guard against.
+    //! traces, panic messages, or `dbg!()` calls. These tests hold each
+    //! shape's own `Debug`, whatever its fields' types print: a field
+    //! that leaves `Zeroizing` (whose `Debug` is opaque) for a bare
+    //! array would print its bytes through a derived impl.
     //!
     //! Each secret field is filled with a distinct sentinel byte; the
-    //! rendered string is expected to redact the field entirely. The
-    //! `Zeroizing<…>`-derived `Debug` would render bytes either as
-    //! `[171, 171, …]` (decimal) or as the slice's `Debug` form, both
-    //! of which contain the decimal repr of the sentinel byte. We
+    //! rendered string is expected to redact the field entirely. A
+    //! byte array's or slice's `Debug` renders as `[171, 171, …]`,
+    //! which contains the decimal repr of the sentinel byte. We
     //! assert the decimal repr does not appear.
     //!
     //! Hex reprs (`ab`/`AB`) are deliberately not asserted against —

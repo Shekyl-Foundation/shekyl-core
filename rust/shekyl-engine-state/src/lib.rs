@@ -24,19 +24,23 @@
 //!   there.
 //!
 //! The serialization-format policy for this crate is pinned by
-//! `.cursor/rules/42-serialization-policy.mdc` (added in Commit 2n): the ledger blocks
+//! `.cursor/rules/142-serialization-policy.mdc` (added in Commit 2n): the ledger blocks
 //! defined here use `postcard` for on-disk storage. The earlier JSON metadata bundle in
 //! `shekyl-crypto-pq` (identity + settings) was a superseded first draft and has been
 //! deleted; identity is carried in the encrypted `.wallet.keys` envelope, and user
-//! settings follow the four-layer model in `docs/WALLET_PREFS.md` §2 (hardcoded
-//! constants, advisory TOML, CLI-ephemeral overrides, and tier-4 sealed ledger state).
+//! settings follow the placement in `docs/WALLET_SETTINGS.md` §1 (hardcoded
+//! constants, session overrides, options of the process, and sealed ledger
+//! state).
 
 pub mod bookkeeping_block;
 pub mod error;
+pub mod group_ledger;
+pub mod group_payee;
 pub mod invariants;
 pub mod ledger_block;
 pub mod ledger_indexes;
 pub mod local_label;
+pub mod multisig_state;
 pub mod output_state;
 pub mod payment_id;
 pub mod payment_request;
@@ -61,9 +65,16 @@ pub mod wallet_ledger;
 
 pub use bookkeeping_block::{AddressBookEntry, BookkeepingBlock, BOOKKEEPING_BLOCK_VERSION};
 pub use error::WalletLedgerError;
+pub use group_ledger::{
+    ChainPlace, GroupCoin, GroupLedgerBlock, GroupOutput, GroupRefusalKind, GroupWalletLedger,
+    RefusedGroupOutput, SpentAt, GROUP_LEDGER_BLOCK_VERSION, GROUP_WALLET_LEDGER_FORMAT_VERSION,
+    INV_GROUP_OUTPUTS_UNIQUE,
+};
+pub use group_payee::{GroupFingerprint, StoredGroupAddress};
 pub use ledger_block::{BlockchainTip, LedgerBlock, ReorgBlocks, LEDGER_BLOCK_VERSION};
 pub use ledger_indexes::LedgerIndexes;
 pub use local_label::{LocalLabel, SecretStr};
+pub use multisig_state::{MultisigState, Reservation, ReserveError, MULTISIG_STATE_VERSION};
 pub use output_state::{OutputStanding, OutputState, SpendHorizon};
 pub use payment_id::PaymentId;
 pub use payment_request::{
@@ -71,15 +82,16 @@ pub use payment_request::{
     PaymentRequestState, ReceiveAttribution,
 };
 pub use pending_post_block::{
-    PendingBondPost, PendingDrain, PendingEmissionClaim, PendingPostBlock, PendingPostState,
-    PendingRelease, PENDING_POST_VERSION,
+    DrainedEndedPlan, EndedPlan, PendingBondPlan, PendingBondPost, PendingDrain,
+    PendingEmissionClaim, PendingPostBlock, PendingPostState, PendingRelease, PlanEnding, PlanWait,
+    PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal, PENDING_POST_VERSION,
 };
 pub use safety_constants::{
     ReorgDepthBelowLockWindow, ReorgDepthOverride, WalletSafetyConstants, MIN_REORG_DEPTH,
 };
 pub use send_journal_block::{
-    AbandonEdge, InFlightSpendLocks, SendDestination, SendInputRef, SendJournalBlock,
-    SendRecipient, SendRecord, SendState, SEND_JOURNAL_BLOCK_VERSION,
+    AbandonEdge, InFlightSpendLocks, JournalPayee, JournalRecipient, SendDestination, SendInputRef,
+    SendJournalBlock, SendRecipient, SendRecord, SendState, SEND_JOURNAL_BLOCK_VERSION,
 };
 pub use staking_block::{StakingBlock, STAKING_BLOCK_VERSION};
 pub use sync_state_block::{SyncStateBlock, SYNC_STATE_BLOCK_VERSION};

@@ -40,12 +40,12 @@ pub const ARTIFACT_TYPE: &str = "application/vnd.shekyl.test-chain";
 
 /// The corpus layer's media type: layout 5 (`shekyl-corpus`'s
 /// `CORPUS_FORMAT_VERSION`). A layout change bumps it with the constant
-/// (rule 42's discipline applied to the artifact); the determinism test
+/// (rule 142's discipline applied to the artifact); the determinism test
 /// holds the two together.
 pub const CORPUS_MEDIA_TYPE: &str = "application/vnd.shekyl.corpus.v5";
 
-/// The trace layer's media type: trace version 1 (`TRACE_VERSION`).
-pub const TRACE_MEDIA_TYPE: &str = "application/vnd.shekyl.trace.v1";
+/// The trace layer's media type: trace version 2 (`TRACE_VERSION`).
+pub const TRACE_MEDIA_TYPE: &str = "application/vnd.shekyl.trace.v2";
 
 /// The manifest layer's media type: format 6 ([`MANIFEST_FORMAT_VERSION`]).
 ///

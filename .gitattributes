@@ -1,5 +1,4 @@
 .git* export-ignore
-cmake/Version.cmake export-subst
 # One line ending in the tree: LF. A file a Windows editor saved with
 # CRLF is normalised on commit, and a checkout on Windows gets LF, so a
 # fixture `include_str!`-ed or compared byte-for-byte reads the same on
@@ -15,6 +14,10 @@ cmake/Version.cmake export-subst
 docs/benchmarks/rt_p4_mlkem_decaps_timing_20261011_captures/laptop_samples.tsv -text
 docs/benchmarks/rt_p4_mlkem_decaps_timing_20261023_captures/example_rustc_line.txt -text
 docs/benchmarks/rt_p4_mlkem_decaps_timing_20261023_captures/laptop_x86_disasm_excerpts_crt_static.txt -text
+# RT-P4 captures committed byte for byte as they left the measuring machine,
+# Windows' CRLF included: the record's SHA256SUMS holds those bytes.
+docs/benchmarks/rt_p4_mlkem_decaps_timing_20261121_captures/** -text
+docs/benchmarks/rt_p4_mlkem_decaps_timing_20261121_message_captures/** -text
 docs/design/refs/zawy12_issue_24_history.md -text
 docs/design/refs/zawy12_issue_3_lwma1.md -text
 docs/design/refs/zawy12_issue_3_lwma3.md -text
@@ -32,3 +35,7 @@ rust/shekyl-rpc-types/tests/vectors/rpc/** -text
 # A trailing CR fails the last field's parse, and that panic is the failure.
 # Checkout must not rewrite the line endings.
 rust/shekyl-chain-rules/tests/vectors/block_weight_trajectory/trajectory.txt -text
+# A sealed wallet written by `dev` at a branch point (R-36): its bytes are
+# ciphertext, and a CR/LF rewrite would break the seal. Git's own binary
+# guess reads the first bytes for a NUL; this does not rely on it.
+rust/shekyl-engine-file/tests/fixtures/solo_wallet_at_branch_point/solo.wallet* -text

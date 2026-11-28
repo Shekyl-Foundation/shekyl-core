@@ -19,7 +19,7 @@ use shekyl_engine_state::pscan_state::{
     BondPostRecord, MintLineageOutput, PFundingOutputRecord, RetiredPersonaRecord,
 };
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, SettlementEpoch};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, SettlementEpoch};
 use tokio::sync::RwLock as TokioRwLock;
 
 use crate::engine::test_support::{dummy_daemon, fixed_seed};
@@ -179,11 +179,13 @@ fn in_progress_states_are_named_before_nothing_staked() {
     assert_eq!(
         block.seal_post(
             PendingBondPost {
+                wait: None,
                 p_slot: PSlot::from_raw(0),
                 persona: persona(9),
                 tx_bytes: vec![0xAB; 4],
-                bond_post_offset_blocks: BlockCount::ZERO,
-                anchor_t0: ChainCount::from_raw(1),
+                posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+                due: ChainCount::from_raw(1),
+                funded_through: shekyl_types::BlockHeight::from_raw(0),
                 funding_gindexes: Vec::new(),
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
@@ -363,7 +365,7 @@ fn only_the_pairing_refusal_flattens_to_released() {
 ///    personas).
 /// 2. **Production witness mints:** the SP-R0 witness is
 ///    `arm1_watch_pruning_live` (never `for_test`), and the sweep
-///    intent is built ONLY from `TerminalExitObserved::for_persona` on
+///    intent is built ONLY from `NoExitOwed::for_released` on
 ///    the same evidence the resolution read.
 /// 3. **The sweep rides the drain seam** (`submit_drain`) and the post
 ///    rides the exit seam (`submit_release`) — no other dispatch path.
@@ -393,7 +395,7 @@ fn facade_cannot_steer_slot_or_mint_test_witnesses() {
         "production mints the live SP-R0 witness only"
     );
     assert!(
-        code.contains("TerminalExitObserved::for_persona"),
+        code.contains("NoExitOwed::for_released"),
         "the sweep intent is built only from the observed-exit witness mint"
     );
     assert!(
@@ -479,7 +481,7 @@ async fn a_non_staker_reads_not_staker_never_nothing_staked() {
     // The daemon address is never dialed — the gate returns before transport.
     let err = StakeFacade::unstake(
         arc.clone(),
-        &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
+        &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
     )
     .await
     .expect_err("a non-staker cannot unstake");
@@ -530,7 +532,7 @@ async fn a_staker_with_nothing_bonded_is_not_collapsed_to_not_staker() {
 
     let err = StakeFacade::unstake(
         arc.clone(),
-        &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
+        &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
     )
     .await
     .expect_err("nothing is bonded to exit");
@@ -1021,5 +1023,102 @@ fn a_sync_refusal_flattens_to_the_resyncing_disposition() {
             "the detail must name the daemon's state so the remedy is legible: {detail}"
         ),
         other => panic!("a sync refusal must not present as a different remedy: {other:?}"),
+    }
+}
+
+/// The signer's fault keeps its type from the assembly to every public
+/// staking error, on each road a refusal takes. Red edit: drop the
+/// `sign_fault` check from any one of the four mappings.
+#[test]
+fn a_signer_fault_keeps_its_type_through_every_staking_lane() {
+    use crate::engine::bond_assembly::BondAssemblyError;
+    use crate::engine::drain_assembly::DrainAssemblyError;
+    use crate::engine::drain_facade::DrainToPrincipalError;
+    use shekyl_tx_builder::{InternalSignFault, SignFault};
+
+    let fault = SignFault::Internal(InternalSignFault::MembershipSelfCheck);
+    let bond = || StakeEngineError::Assembly(BondAssemblyError::Signer(fault));
+    let drain = || StakeEngineError::DrainAssembly(DrainAssemblyError::Signer(fault));
+
+    assert!(matches!(
+        DrainToPrincipalError::from(DrainRequestError::Drain(DrainOrchestrationError::Stake(
+            drain()
+        ))),
+        DrainToPrincipalError::Signer(f) if f == fault
+    ));
+    let finalized = DrainAssemblyError::build("drain finalize", BondAssemblyError::Signer(fault));
+    assert!(matches!(
+        DrainToPrincipalError::from(DrainRequestError::Drain(DrainOrchestrationError::Stake(
+            StakeEngineError::DrainAssembly(finalized)
+        ))),
+        DrainToPrincipalError::Signer(f) if f == fault
+    ));
+    assert!(matches!(
+        DrainToPrincipalError::from(DrainRequestError::Stake(drain())),
+        DrainToPrincipalError::Signer(f) if f == fault
+    ));
+    assert!(matches!(
+        flatten_collect_error(DrainRequestError::Drain(DrainOrchestrationError::Stake(
+            drain()
+        ))),
+        CollectUnstakedError::Signer(f) if f == fault
+    ));
+    assert!(matches!(
+        flatten_collect_error(DrainRequestError::Stake(drain())),
+        CollectUnstakedError::Signer(f) if f == fault
+    ));
+    assert!(matches!(
+        flatten_unstake_error(ReleaseRequestError::Stake(bond())),
+        UnstakeError::Signer(f) if f == fault
+    ));
+    assert!(matches!(
+        crate::engine::bond_orchestrator::post_assembly_failure(bond()),
+        crate::engine::bond_orchestrator::FirstStakeError::Signer(f) if f == fault
+    ));
+}
+
+/// The assembly constructor keeps a signer fault and stringifies everything
+/// else. Red edit: give `build` an `impl Display` parameter again.
+#[test]
+fn a_builder_error_cannot_be_stringified_at_the_assembly_boundary() {
+    use crate::engine::bond_assembly::BondAssemblyError;
+    use crate::engine::drain_assembly::DrainAssemblyError;
+    use crate::engine::error::KeyEngineError;
+    use shekyl_tx_builder::{SignFault, TxBuilderError};
+
+    let refused = TxBuilderError::PqcLeafMismatch { index: 2 };
+    assert!(matches!(
+        BondAssemblyError::build("proving", refused),
+        BondAssemblyError::Signer(SignFault::PqcLeafMismatch { input: 2 })
+    ));
+
+    let fault = SignFault::PqcLeafMismatch { input: 2 };
+    assert!(matches!(
+        DrainAssemblyError::build("drain wire assembly", KeyEngineError::Sign(fault)),
+        DrainAssemblyError::Signer(f) if f == fault
+    ));
+    assert!(matches!(
+        DrainAssemblyError::build("drain finalize", BondAssemblyError::Signer(fault)),
+        DrainAssemblyError::Signer(f) if f == fault
+    ));
+
+    match BondAssemblyError::build("transaction key", "os randomness failed") {
+        BondAssemblyError::Build { stage, detail } => {
+            assert_eq!(stage, "transaction key");
+            assert!(detail.contains("randomness"), "{detail}");
+        }
+        BondAssemblyError::Signer(_) => panic!("a pipeline detail is not a signer fault"),
+        other => panic!("a pipeline detail stays a pipeline detail: {other}"),
+    }
+    match DrainAssemblyError::build(
+        "drain wire assembly",
+        KeyEngineError::Primitive {
+            detail: "bulletproof",
+        },
+    ) {
+        DrainAssemblyError::Build { detail, .. } => {
+            assert!(detail.contains("bulletproof"), "{detail}");
+        }
+        other => panic!("a key-engine primitive failure is not a signer fault: {other:?}"),
     }
 }

@@ -16,7 +16,7 @@
 //!
 //! Panic-freedom is the load-bearing property. The orchestrator calls
 //! this function against bytes that have been authenticated by the
-//! envelope AEAD but that must, by rule 42 (no silent migration), still be treated as
+//! envelope AEAD but that must, by rule 142 (no silent migration), still be treated as
 //! potentially malformed — a future binary running against an older
 //! (or a tampered-but-correctly-tagged) file must refuse via a typed
 //! error, never abort the process. A panic here would turn a
@@ -101,8 +101,10 @@ fn assert_typed_or_ok(result: &Result<WalletLedger, WalletLedgerError>) {
     let _classification: &str = match result {
         Ok(_) => "ok",
         Err(WalletLedgerError::UnsupportedFormatVersion { .. }) => "format-version",
+        Err(WalletLedgerError::UnsupportedGroupFormatVersion { .. }) => "group-format-version",
         Err(WalletLedgerError::UnsupportedBlockVersion { .. }) => "block-version",
         Err(WalletLedgerError::Postcard(_)) => "postcard",
+        Err(WalletLedgerError::GroupInvariantFailed { .. }) => "group-invariant",
         Err(WalletLedgerError::InvariantFailed { .. }) => "invariant",
     };
 }

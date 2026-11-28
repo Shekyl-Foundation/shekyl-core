@@ -182,7 +182,8 @@ pub mod conformance;
 
 pub use basis::{AdmissibleBasis, DerivationMs};
 pub use derive::{
-    derive_embargo, full_travel_probability, marginal_preemption_profile, EmbargoDerivation,
+    derive_embargo, full_travel_probability, full_travel_probability_with_floor,
+    marginal_preemption_profile, EmbargoDerivation,
 };
 pub use geometric::GeometricTable;
 pub use params::{
@@ -190,8 +191,6 @@ pub use params::{
     MIXED_ELIGIBILITY_PCT_HUNDREDTHS,
 };
 pub use poisson::PoissonTable;
-#[allow(deprecated)]
-pub use schedule::EmbargoDistribution;
 pub use schedule::{
     DelayFamily, EmbargoTimer, Epoch, EpochScheduler, FluffScheduler, Millis, NoiseCadence,
     PeerDirection, DEFAULT_EMBARGO_TICK_MILLIS,

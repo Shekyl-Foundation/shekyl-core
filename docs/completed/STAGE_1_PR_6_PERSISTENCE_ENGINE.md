@@ -10,7 +10,7 @@ branch:
 `feat/stage-1-pr6-persistence-engine-design` → PR to `dev`. Opened from `dev`
 tip `b9c03dc24` (post–PR #81 `PendingTxEngine` merge). This document follows
 [`STAGE_1_PER_PR_TEMPLATE.md`](../design/STAGE_1_PER_PR_TEMPLATE.md) and
-[`26-sub-pr-design-discipline.mdc`](../../.cursor/rules/26-sub-pr-design-discipline.mdc).
+[`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc).
 **Phase 1 implementation** lands on `feat/stage-1-pr6-persistence-engine`
 after §6.3 prerequisites (HKDF PR merged to `dev`).
 
@@ -513,7 +513,7 @@ is required; the design choice is **what** is cached.
 | File master | `file_kek` | Random 32 B; encrypted under `wrap_key`; **transient at open** (HKDF PRK, then zeroize for F5(b)) |
 | Region 1 (spend keys) | `wrap_key_region_1` | `HKDF-Expand(file_kek, info = b"shekyl-region1-aead-v1" \|\| addr, L=32)` |
 | Region 2 (ledger) | `wrap_key_region_2` | `HKDF-Expand(file_kek, info = b"shekyl-region2-aead-v1" \|\| addr, L=32)` |
-| Prefs HMAC | `prefs_hmac_key` | `HKDF-Expand(file_kek, info = b"shekyl-prefs-hmac-v1" \|\| addr)` per [`WALLET_PREFS.md`](../WALLET_PREFS.md) §2.2 |
+| Prefs HMAC | `prefs_hmac_key` | `HKDF-Expand(file_kek, info = b"shekyl-prefs-hmac-v1" \|\| addr)` per [`WALLET_PREFS.md`](WALLET_PREFS.md) §2.2 |
 
 **One key, one purpose** — region 1 and region 2 no longer share raw `file_kek`
 as the AEAD key. AAD prevents ciphertext swapping; HKDF provides **key-purpose
@@ -1426,4 +1426,4 @@ PR 6 must not break:
 
 *Template:* [`STAGE_1_PER_PR_TEMPLATE.md`](../design/STAGE_1_PER_PR_TEMPLATE.md).
 *Spec:* [`V3_ENGINE_TRAIT_BOUNDARIES.md`](../V3_ENGINE_TRAIT_BOUNDARIES.md) §2.6, §2.8, §3, §6.4, §8.1–§8.3.
-*Process:* [`26-sub-pr-design-discipline.mdc`](../../.cursor/rules/26-sub-pr-design-discipline.mdc).
+*Process:* [`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc).

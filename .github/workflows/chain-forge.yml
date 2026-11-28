@@ -9,7 +9,7 @@ name: chain-forge
 # that both match the tree match each other.
 #
 # - x86_64 on GitHub's hosted `ubuntu-24.04`; aarch64 on the hosted
-#   `ubuntu-24.04-arm`. The Pi 4 floor device (rule 76) is aarch64 too; its
+#   `ubuntu-24.04-arm`. The Pi 4 floor device (rule 176) is aarch64 too; its
 #   run is fleet evidence recorded with the increment, not a CI leg.
 # - The seeded primitives first (seconds): when the legs disagree, that step
 #   names the primitive.
@@ -107,7 +107,8 @@ jobs:
         run: |
           crypto=false
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            if ! files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}"); then
+            base=$(python3 scripts/ci/change_scope.py --pr-base "${{ github.sha }}" "${{ github.event.pull_request.head.sha }}")
+            if [ -z "$base" ] || ! files=$(git diff --name-only "$base...${{ github.event.pull_request.head.sha }}"); then
               crypto=true
             elif printf '%s\n' "$files" | grep -qE '^rust/shekyl-(crypto-pq|fcmp|tx-builder)/'; then
               crypto=true

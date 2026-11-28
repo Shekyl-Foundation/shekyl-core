@@ -146,7 +146,7 @@ mechanism-versus-number split on B9 is his, not the sweep's.*
 | **T8** Shekyl mints its own KATs | **IMPLEMENTED** (as of 2026-09-24) | `noise.rs` `pinned_messages_mix_steps_and_rekey` pins both messages and the record after one rekey in each direction. The transport keys and their rekey (`ck'`, `k'`) are pinned from that transcript's chaining key in `shekyl-noise` (`split_of_the_pinned_chaining_key_rekeys_to_the_pinned_keys`); the initial chaining key is the hash of the protocol name, pinned beside `SymmetricState`. `wrong_prologue_and_wrong_suite_fail_like_garbage` is one `Decrypt` for a wrong prologue, random message 2, and a different protocol name. `pipe.rs` `wrong_prefix_fails_before_the_noise_message` drops eight wrong prefix bytes before Noise. The prefix KAT is `prefix_for` of the id derived from each genesis, recorded in `rust/shekyl-node/src/genesis.rs` (`each_genesis_derives_its_recorded_id_and_prefix`; in `shekyl-ffi`'s `network_id_ffi.rs` until 2026-11-05) | No — follows T1 |
 | **B1** rate limiting adopted | **PARTIAL** (as of 2026-11-05): the pre-handshake guard, the invoke correlation and the per-session read permit are held by the session layer; the per-connection token bucket is NOT IMPLEMENTED | **UPDATE 2026-11-05 (the p2p remnant cutover, `P2P_3_REMNANT_CUTOVER_BRIEF.md` §2 rule 2, rule 6).** The four C++ invoke routes and the nine `HANDLE_NOTIFY_T2` entries are deleted with their files; every command now enters through `shekyl-p2p-session`'s one exhaustive `match` over `shekyl-levin`'s `Command`. What that layer holds **by type**: nothing but a 1001 request reaches a session before its handshake (`Established` has no constructor an owner can reach, and every owner handler takes `&Established`); one 1002 outstanding per session, a response with no request a form failure; one unread frame per session (`SESSION_QUEUE_DEPTH = 1`), the owner's `Taken` being the permit to read the next, so a slow owner holds the peer's reads rather than growing memory. What it does **not** hold: a per-connection rate on known commands after the handshake — a peer may still send admitted 2002 batches as fast as the per-session permit cycles. That token bucket is this row's remaining work, and its surface is now one place (the dispatch table), not thirteen. **MEASURED ON A LIVE DAEMON 2026-10-06 — on Windows this is the ONLY inbound bound available, and it is an ADDITION to the p2p Rust migration rather than a transfer.** `InboundCeiling` resolves `NoPerProcessLimit` there (no per-process descriptor quantity exists to read), PWD-I7's per-host cap is deleted, and an unset `--in-peers` is `UINT32_MAX` — so a Windows node has no inbound bound of any kind until this lands, by count, by source address or by rate. **There is no C++ mechanism to port**, so a slice that moves the p2p stack faithfully still lands Windows unbounded; the bound has to be engineered in. See the Windows inbound-bound row in [`FOLLOWUPS.md`](../FOLLOWUPS.md) | No — hardening; does not change the wire |
 | **B2** jitter, scoped by observability | **IMPLEMENTED** (as of 2026-11-05; the `min`/`jitter` split is an `Assumption` awaiting Rick's ruling) | **UPDATE 2026-11-05 (the p2p remnant cutover).** Timed sync is per session: `shekyl-p2p-session` `timing.rs` draws `TIMED_SYNC_MIN + U(0, TIMED_SYNC_JITTER)` = `45 s + U(0, 30 s)` (mean 60 s, the ruled constraint), re-drawn only when that session's own 1002 fires, `0` a valid draw (`the_timed_sync_draw_is_min_plus_a_bounded_jitter_with_the_pwd_b2_mean`, `a_zero_min_and_zero_jitter_draw_zero`). The split's basis is `P2P_3_REMNANT_CUTOVER_BRIEF.md` §7.6 (F2): posed as an `Assumption` under Ruling B, not a derivation. The purely local timers this row left fixed (the idle-peer kick, the standby check, the protocol handler's three) are deleted with the C++ host; the Rust owners' wakes are each a timing-engine owner with its own cadence. *Records-was:* all seven timers still fixed-interval (`net_node.h:628-632`, `cryptonote_protocol_handler.h:210,212`); no per-connection deadline anywhere in p2p | No — hardening |
-| **B3** per-command caps | **IMPLEMENTED** | the one 13-arm `Command` enum in `rust/shekyl-levin/src/ingress.rs`, each arm's `payload_cap` applied with the packet limit at ingress (2001, 1003, 1007, 2003, 2004, 2006 and 2007 are unknown dispatch; sole block-announce path is 2008 `NOTIFY_NEW_COMPACT_BLOCK`; sync is 2011–2014 and the bundle transport 2015–2017, both owned by chain sync through the session layer's dispatch table); handshake derived from `DISCLOSE_COUNT`; 2008/2009/2010 keep inherited envelopes (4/1/4 MiB); 2002 takes the packet limit until PWD-B12; 2015 and 2017 take the packet limit because a bundle's size grows with the drawable pairs `D`, and 2016 is derived from `W₂`'s ruled upper edge (below) | **YES** — with B3a and B4, as one unit |
+| **B3** per-command caps | **IMPLEMENTED** | the one 13-arm `Command` enum in `rust/shekyl-levin/src/ingress.rs`, each arm's `payload_cap` applied with the packet limit at ingress (2001, 1003, 1007, 2003, 2004, 2006 and 2007 are unknown dispatch; sole block-announce path is 2008 `NOTIFY_NEW_COMPACT_BLOCK`; sync is 2011–2014 and the bundle transport 2015–2017, both owned by chain sync through the session layer's dispatch table); handshake derived from `DISCLOSE_COUNT`; 2008/2009/2010 keep inherited envelopes (4/1/4 MiB); 2002 takes PWD-B12's release cap, `CAP_NEW_TRANSACTIONS` = 1 000 044 bytes, a notice of one `MAX_TX_SIZE` transaction (as of 2026-11-20); 2015 and 2017 take the packet limit because a bundle's size grows with the drawable pairs `D`, and 2016 is derived from `W₂`'s ruled upper edge (below) | **YES** — with B3a and B4, as one unit |
 | **B3a** unknown input rejected at ingress | **IMPLEMENTED** | `ingress_payload_cap` flag-class discriminator; unknown bits rejected on every bucket; noise/fragment with command 0 admitted; a Q/S-flagged 2001 is unknown input, same class as ping 1003 | **YES** — with B3 and B4, as one unit |
 | **B4** places B3a's ingress check | **IMPLEMENTED** | `shekyl_levin_ingress_admit` + `get_max_bytes(command, flags)` on outer and inner header parse; decompress uses the cached cap; codec still round-trips unknown bits (PWC-A6) | **YES** — with B3 and B3a; B4 is B3a's placement, so splitting them ships a check with nowhere to live |
 | **B5** `return_code` deleted | **IMPLEMENTED** | `HEADER_SIZE = 29` in `rust/shekyl-levin/src/header.rs`, the one Levin header codec: flags follow the command, with no `return_code` field. | **YES** — delete before nodes exist; cheaper than carrying four dead bytes into the Rust rewrite |
@@ -156,7 +156,7 @@ mechanism-versus-number split on B9 is his, not the sweep's.*
 | **B9** same-host outbound cap | **PARTIAL** | mechanism present: the dialer's candidate filter refuses a host that already holds a session in either direction (`host_occupied`, `rust/shekyl-dialer/src/candidate.rs`), from #643's PWD-I1 amendment; a host that dialed in is not dialed back, and a retry that comes due while that host is in session stays waiting (Rick, 2026-11-09); the **numeric** value is informed by PWD-I4, which is deferred | **NO — deferred to alpha.9.** Rick split this: the mechanism is merged, the outstanding part is a NUMBER informed by deferred I4, and a number is not a wire change — it moves in alpha.9 at no compatibility cost. Ship the mechanism; its value is **provisional pending I4**. *(Sweep proposed Yes for the mechanism.)* |
 | **B10** delete the back-ping | **IMPLEMENTED** | #643 (`f98de6b30`) deleted `COMMAND_PING` and the whole back-ping; 1003 is no `Command` arm, and `Command::from_wire(1003)` is `None` (`the_command_set_has_ten_arms`, `rust/shekyl-levin/src/ingress.rs`). *Records-was: this sweep first scored it NOT IMPLEMENTED — see the correction note below* | **YES**, and already satisfied |
 | **B11** `sanitize_peerlist` port-0 | **IMPLEMENTED in PR-3 (2026-10-13)** | **RULED 2026-10-11 (Rick).** A network-learned address with port 0 is refused at `admit_gray` on every address type, so `tor_address::unknown()` never enters from the network. The check is `shekyl-peerlist`'s refused set; `sanitize_peerlist` is deleted in the same PR (Rick, 2026-10-13; *records-was* it stays until slice 4, and the status was NOT IMPLEMENTED). *Records-was:* deferred, named blocker the tor port-0 semantics were disputed | No — not an alpha.8 wire item; the check is in flight for PR-3 |
-| **B12** bound the fluff batch | NOT IMPLEMENTED | `std::mem::take(&mut peer.queued)` still releases the whole accumulation, `rust/shekyl-relay/src/graph/mod.rs:864` | No — hardening; but see the note below |
+| **B12** bound the fluff batch | **PARTIAL** (as of 2026-11-20): the release bound is IMPLEMENTED at 1 000 044 bytes; the held bound is NOT IMPLEMENTED, blocked on B1 charging notify dispatch | `Relay::flush_fluff` (`rust/shekyl-relay/src/graph/mod.rs`) releases whole transactions in arrival order up to `CAP_NEW_TRANSACTIONS` (`rust/shekyl-levin/src/payload/notifies.rs`), at least one, and re-arms a peer that keeps a remainder; the receiver caps 2002 at the same constant; `peer.queued` itself is a `VecDeque` with no bound at either end | No — hardening; but see the note below |
 | **I1** no peer identifier on the wire | **IMPLEMENTED** | #643; `BasicNodeData` carries `network_id` alone (`rust/shekyl-levin/src/payload/types.rs`), and an unknown key decodes ignored | done |
 | **I2** peerlist acceptance restricted | **IMPLEMENTED** | #637 | done |
 | **I3** tenure by address, never serialized | **SUPERSEDED** | its mechanism *was* the anchor list, deleted by #637 (`net_peerlist.cpp:82`, `p2p_protocol_defs.h:76`); body retained as records-was | n/a |
@@ -164,7 +164,7 @@ mechanism-versus-number split on B9 is his, not the sweep's.*
 | **I5** Q-10 write-back obligation | **BLOCKED** | discharge gated on I4 | No — blocked |
 | **I6** Shi et al. sub-attacks closed | **N/A** | verification row: closed by rules ruled in I2, no separate artifact | n/a |
 | **I7** per-host **inbound** admission | **DELETED** — the mechanism is removed, not completed | **Deleted 2026-09-22.** `has_too_many_connections`, the `--max-connections-per-ip` descriptor, the `max_connections` member, `HostInboundCap` / `InboundZone` and the four `shekyl_host_inbound_*` FFI exports are all gone; `is_host_limit` is the total-ceiling check and nothing else. The flag is retired by name through `REMOVED_FLAGS` (`src/common/removed_flags.cpp`), so a config carrying it gets a named message rather than a parse error. **Four independent reasons, three of them measurements:** a host is not an operator (no `k` works under CGNAT); PWD-E4's inverted ratio (~3c/address for an attacker, impossible for a CGNAT subscriber); the only measured inbound adversary opens **one** edge per victim, which a cap of 1 admits in full; and the white list is already defended at the **promotion boundary**. The residual job — slots — is the total ceiling six lines above the deleted call. *Records-was: "PARTIAL … the NUMBER is owed to the maintainer" — the number is dissolved by the deletion, and the residual safety bound is derived from the descriptor limit (`InboundCeiling`); there is no policy ceiling below it (`INPUT_GRAMMAR.md` IG-Q40)* | **n/a — minted 2026-09-21, after the alpha.8 ruling.** The forward cut is behaviour-preserving and carries no wire change. **Closed 2026-10-14** (Rick, IG-Q40): the operator inbound cap is deleted, so no number is owed |
-| **I8** *what is this inbound connection to me?* | **OPEN — routed** | minted 2026-09-21 with PWD-I7's re-diagnosis: the accepting-side category `is_same_host` cannot answer. **No code lands here by design** — separating the nouns needs a total ceiling plus an eviction policy with a protection set, and rule 20 makes migrating a subsystem a planning activity with its own round. Tier 1 (local self-classification, no wire) is separable and could land alone | **n/a — not ruled.** The trade (door refusal → eviction preference) is judged right and argued in the row; the protection set must be designed against a named adversary, and must not become a reachability ranking (§80.4's sorting one axis over) |
+| **I8** *what is this inbound connection to me?* | **OPEN — routed** | minted 2026-09-21 with PWD-I7's re-diagnosis: the accepting-side category `is_same_host` cannot answer. **No code lands here by design** — separating the nouns needs a total ceiling plus an eviction policy with a protection set, and `RULE_20_RUST_VS_CPP` makes migrating a subsystem a planning activity with its own round. Tier 1 (local self-classification, no wire) is separable and could land alone | **n/a — not ruled.** The trade (door refusal → eviction preference) is judged right and argued in the row; the protection set must be designed against a named adversary, and must not become a reachability ranking (§80.4's sorting one axis over) |
 | **A1** archival submission path | **NOT RULED** | a question in the dispatch brief with no ruling in this deliverable; the census narrowed it to a falsifiable claim | n/a — unruled decision, not a status |
 | **E1** node determines its own endpoint | NOT IMPLEMENTED | no endpoint-determination mechanism in `src/p2p/` or `shekyl-levin` | **NO — deferred to alpha.9.** Changes what a node *claims* using existing fields, not wire shape; largest of the nine, with no mechanism at all. Until it lands the advertised port stays operator-configured — a known, documented, testnet-acceptable state. *(Sweep proposed Yes.)* |
 | **E2** what verifies a candidate endpoint | NOT IMPLEMENTED | no dial-back, no hairpin, no verification site | **NO — deferred to alpha.9** with E1: *"rushing a dial-back mechanism into a release is how you get the ping-back-as-DoS-amplifier problem."* *(Sweep proposed Yes.)* |
@@ -195,7 +195,7 @@ decision** (see the updates above) — **39** as of those mints:
 | SUPERSEDED | 1 |
 | verification-only | 1 |
 | never ruled / not ruled | 1 (A1) |
-| OPEN — routed to its own round | 1 *(I8 — minted with no implementation by design; rule 20 makes the eviction subsystem a planning activity)* |
+| OPEN — routed to its own round | 1 *(I8 — minted with no implementation by design; `RULE_20_RUST_VS_CPP` makes the eviction subsystem a planning activity)* |
 
 **13 of 39 are ruled and unbuilt** on the sweep's formula (12 NOT IMPLEMENTED + 1 PARTIAL), which now includes B11 and is not a fresh recount. **I8 is
 not among them** — it is not yet ruled, so it is neither built nor unbuilt in
@@ -260,10 +260,11 @@ and which is recorded here so no reader mistakes it for something nobody
 noticed.
 
 
-**Note on B12.** Ruled not-required because it does not change the wire, but
-it is an unbounded release of accumulated transactions to a peer, and "not
-required for alpha.8" is not the same as "safe to ship indefinitely". Flagged
-rather than filed.
+**Note on B12 (as of 2026-11-20).** Ruled not-required for alpha.8. The
+release is bounded since 2026-11-20, and that half **does** show on the wire:
+a `NOTIFY_NEW_TRANSACTIONS` above 1 000 044 bytes is refused at its header and
+the session closes. What is still unbounded is what a peer's queue **holds**; that half waits on PWD-B1 (§3.7,
+PWD-B12) and is filed in `docs/FOLLOWUPS.md`.
 
 **Two findings that are not statuses.** PWD-B5 was dispatched and never
 dispositioned until 2026-09-10 — it existed in the brief and nowhere else.
@@ -975,7 +976,7 @@ review.
   `peerlist_entry.id` — **persisted schema is the fourth frontier, and it was
   swept last.**
 - **`peerlist_entry.id` is persisted**, so its removal is a stored-format change.
-  It rides **the same rule-42 version bump** as PWD-I2's store reset —
+  It rides **the same rule-142 version bump** as PWD-I2's store reset —
   **one bump, and no migration on either side of it**, since the bump drops the
   store rather than converting it. That is what makes carrying both changes on
   one bump free: neither needs a reader for the old schema.
@@ -1233,7 +1234,7 @@ path. The discovery data that reclassification would have preserved is
 re-acquired from seeds in the ordinary way.
 
 **This is a persisted-state semantic change, so it takes a version-constant bump
-under [`42-serialization-policy`](../../.cursor/rules/42-serialization-policy.mdc)** —
+under [`142-serialization-policy`](../../.cursor/rules/142-serialization-policy.mdc)** —
 without one, an upgraded node cannot distinguish a pre-fix store from a post-fix
 one and the drop has no trigger to fire on. **P2P-3 owns the bump. There is no
 migration to own** — the bump *is* the operation, and its effect is a wholesale
@@ -2320,16 +2321,16 @@ the refused party has no move. Combined with unbounded `--in-peers` above, the
 cap is bounding the population that cannot evade it while leaving unbounded the
 one that can.
 
-#### Nettype-uniform by construction (rule 71)
+#### Nettype-uniform by construction (rule 171)
 
-`has_too_many_connections` has no nettype branch, and rule 71 forbids adding
+`has_too_many_connections` has no nettype branch, and rule 171 forbids adding
 one on this surface. **Mainnet is therefore affected structurally and needs no
 separate observation** — the testnet reproduction is the mainnet behaviour. The
 Rust owner below takes `(zone, count, cap)` and cannot be handed a nettype at
 all, which makes the uniformity structural rather than a convention a reviewer
 has to police.
 
-#### What this row lands now: the rule-20 forward cut
+#### What this row lands now: the `RULE_20_RUST_VS_CPP` forward cut
 
 **Superseded 2026-09-22.** The cap, `host_inbound.rs`, and the
 `shekyl_host_inbound_*` exports below were deleted with the mechanism. The
@@ -2360,12 +2361,12 @@ nothing about it has to be redone:
   `shekyl_p2p_default_out_peers`.
 - `has_too_many_connections` / `is_host_limit` are reduced to marshaling.
 
-**Why the cut qualifies under rule 20.** It does not obviously match "Rust if
+**Why the cut qualifies under `RULE_20_RUST_VS_CPP`.** It does not obviously match "Rust if
 any of" — this is not a secret, a cryptographic contract, untrusted-input
 parsing, or amount arithmetic. The cut rests instead on the **"when in doubt,
-Rust" default** and on rule 20's *advance the boundary, don't thicken it*
+Rust" default** and on `RULE_20_RUST_VS_CPP`'s *advance the boundary, don't thicken it*
 clause, which is the governing one here: this row is a **fix** to an inherited
-default, and rule 20 says a bug fix is **not** exempt — fixing it in C++ now and
+default, and `RULE_20_RUST_VS_CPP` says a bug fix is **not** exempt — fixing it in C++ now and
 re-fixing it in Rust at rewrite time is two chances to get it wrong. The number
 was also *written twice* and compared against in a rule *written twice*, in the
 language whose default the migration exists to remove. The forward cut gives the
@@ -2902,7 +2903,7 @@ problem solved.
    the reflection surface that motivated question 3's rejection — so the round
    can deliver the diagnosis that would have identified this failure in minutes
    long before it has to rule on eviction. The question is whether to open it as
-   a named round (rule 20: migrating a subsystem is a planning activity with its
+   a named round (`RULE_20_RUST_VS_CPP`: migrating a subsystem is a planning activity with its
    own design doc and review cycle) or to take tier 1 alone as a fix and defer
    the rest.
 
@@ -2959,7 +2960,7 @@ self-handshake. **Not one is a capacity decision.**
 
 So separating the nouns means **the door stops refusing**, and something has to
 manage capacity at the far end: **a total ceiling plus an eviction policy with a
-protection set.** That is a subsystem. **Rule 20 is explicit that migrating one
+protection set.** That is a subsystem. **`RULE_20_RUST_VS_CPP` is explicit that migrating one
 is a planning activity** — its own design document, its own review cycle, its
 own test gates, its own PR — **not a fix folded into a lane.** This row is
 therefore a *routing*, and PWD-I7's forward cut is deliberately the only code
@@ -3285,7 +3286,7 @@ question is routed.
 | Option | Adversary / channel | Verdict |
 | --- | --- | --- |
 | **Prologue (initiator-side) layered over PWD-T5's network-derived prefix (responder-side)** | Honest misconfiguration on both sides; an on-path rewriter against the initiator | **Adopted.** Two-sided coverage at zero additional wire bytes and zero additional round trips, reusing a mechanism this cluster already rules |
-| Add a third flight, or defer responder completion to a key-confirming record | Would give the responder authenticated network identity | **Refused on cost against a gainless state.** It charges every honest connection a round trip — the one thing a transport-handshake budget cannot absorb at the Pi-4 floor (rule 76) — to close a case an adversary has no reason to enter. Deferring completion to the first transport record does not even work: those records decrypt correctly under a mismatched prologue |
+| Add a third flight, or defer responder completion to a key-confirming record | Would give the responder authenticated network identity | **Refused on cost against a gainless state.** It charges every honest connection a round trip — the one thing a transport-handshake budget cannot absorb at the Pi-4 floor (rule 176) — to close a case an adversary has no reason to enter. Deferring completion to the first transport record does not even work: those records decrypt correctly under a mismatched prologue |
 | Bind `network_id` into the **key schedule** rather than the transcript hash — a network-qualified protocol name, or `MixKeyAndHash` | The same, cryptographically | **Refused, but safe — record it as the retreat.** It would make transport keys diverge by network, giving the responder a genuine failure. It is refused because a network-qualified protocol name breaks the Noise name form that PW-7a's read-not-depend posture assumes a future implementer can parse, and `psk`-style mixing changes message 1's token rules and therefore PWD-T1's byte tables. **Reopen this option, not the third flight, if the concession above ever stops being gainless** |
 | Drop the Levin handshake's `network_id` comparison, leaving network separation to the transport handshake | The same | **Refused.** Tor and I2P have no transport handshake of ours, so it would leave them with no network check; and moving the field out of the Levin handshake puts session content in the transport handshake, which *Two handshakes* forbids |
 
@@ -3939,7 +3940,7 @@ dependency, stated rather than papered over with a placeholder number.
 
 **Three decisions: PWD-B3a, PWD-B6 and PWD-B3.** Cluster B carries **28** bucket-4 rows
 across four validation surfaces, which is more than one review can hold at the
-attention each row deserves (rule 19). It is therefore split into sub-rounds,
+attention each row deserves (rule 119). It is therefore split into sub-rounds,
 following the consensus lane's R1a/R1b/R1c precedent, and **this one goes
 first because PWD-B3 is a hub rather than merely a blocker.**
 
@@ -4010,7 +4011,7 @@ command and exactly what this rule exists to reject.
 | **Reject unrecognised input at ingress** | The peer probing for a permissive path — an unknown command id that falls back to the **global** packet limit instead of a bound sized for what it claims to be, or an undefined flag bit accepted as uninterpreted semantics | **Adopted.** It is the only answer that is the same on both surfaces, and it makes the *defined* set the specification rather than a subset of what is tolerated |
 | Fall back to the global limit (today's command behaviour) | The same | **Refused.** `DEFAULT_MAX_PACKET_SIZE` is a *framing* bound, not a statement about what the message is — using it as the cap for an unknown command means the only thing sizing the buffer is how big a bucket may be, which is precisely the derivation PWD-T6 refused |
 | Accept uninterpreted semantics (today's flag behaviour) | The same | **Refused.** The codec round-trips unknown bits, and **PWC-A6a records that no relay carries them today** — the relay path re-frames rather than forwarding a received header — so this is a *latent* permission, not a live forwarding path. Closing it now costs nothing; leaving it means the next Shekyl extension collides with a bit some peer was already permitted to set |
-| Ignore-and-drop the field, keep the message | The same | **Refused, and it is the subtle one.** It looks conservative and silently changes the message: a peer that sent `flags = REQUEST\|0x20` believes it sent something this node did not act on, and neither side can tell. **Silent divergence, which rule 71 forbids on the consensus surface and PW-18 dislikes everywhere** |
+| Ignore-and-drop the field, keep the message | The same | **Refused, and it is the subtle one.** It looks conservative and silently changes the message: a peer that sent `flags = REQUEST\|0x20` believes it sent something this node did not act on, and neither side can tell. **Silent divergence, which rule 171 forbids on the consensus surface and PW-18 dislikes everywhere** |
 | Cap unknown commands at a per-command default | The resource exhauster | **Refused.** A default cap answers "how much of an unknown thing should I buffer", which is a question with no good answer; rejecting answers it with zero |
 
 **Conceded.** This forecloses in-band extension without a version bump — a peer
@@ -4240,7 +4241,7 @@ budget the ingress cap is static and needs no per-connection state, and the
 requested cardinality — which does live in per-connection handler state —
 survives only as a correctness rule. Nothing widens the framing seam to carry
 connection state, which would push protocol policy into the framing crate
-against `25-rust-architecture`. *The original two-layer split (two resource
+against `125-rust-architecture`. *The original two-layer split (two resource
 bounds) is retired with the cardinality cap it existed to serve — the dated
 correction above; what remains splits by KIND:*
 
@@ -4393,10 +4394,12 @@ sub-round**; only one is ever current. **24 rows remain**, all in cluster B's la
 ## 3.7 Cluster B, second sub-round — cadence, rate, and the batch nobody bounded
 
 **Three decisions: PWD-B1, PWD-B2, and PWD-B12 (minted here).** The
-validation surface is **connection cadence and rate** (rule 19). It goes second
+validation surface is **connection cadence and rate** (rule 119). It goes second
 because **PWD-B12 is what PWC-A2 is re-blocked on**: PWD-B3 ruled the header
 field must express the largest value the command table can produce, and
-`NOTIFY_NEW_TRANSACTIONS` has no bound at all, so no maximum exists to size to.
+`NOTIFY_NEW_TRANSACTIONS` had no bound at all when this round opened
+(2026-09-04), so no maximum existed to size to. *As of 2026-11-20 it has one:
+PWD-B12's release bound, 1 000 044 bytes.*
 
 > **A premise this round had to correct before costing anything.** Earlier
 > grounding recorded *"no jitter anywhere"*. That is true of the **node-server
@@ -4407,16 +4410,71 @@ field must express the largest value the command table can produce, and
 > `:235`). **So this round is not introducing randomised timing to a tree that
 > has none; it is asking why one layer has it and the layer above does not.**
 
-### PWD-B12 — the fluff batch is unbounded, and the census could not see it
+### PWD-B12 — the fluff batch is unbounded, and the census could not see it — RULED; release bound IMPLEMENTED 2026-11-20 (1 000 044 bytes); held bound NOT IMPLEMENTED (blocked on PWD-B1)
 
 **RULED. Minted here rather than routed**, because "cluster B owns it" is not
 an owner if no row names it (rule 22).
 
+**As built (2026-11-20). The ruling below is two bounds; one is built.**
+
+- **Release bound: IMPLEMENTED 2026-11-20.** A flush releases at most
+  `CAP_NEW_TRANSACTIONS` = **1 000 044 bytes** to a peer. The figure is derived,
+  not chosen: the encoded size of a `NOTIFY_NEW_TRANSACTIONS` that carries one
+  transaction of `MAX_TX_SIZE` (1 000 000 bytes, `rust/shekyl-wire/src/transaction.rs`)
+  as a stem. That is 1 000 000 of transaction, 4 of its length varint, and 40
+  of envelope: 9 storage header, 1 member count, 4 for the empty padding
+  member, 6 for the `txs` key, tag and count, 20 for the flag member a stem
+  writes. So a notice of one transaction always fits and nothing a node may
+  relay is refused for size. The constant and the size count
+  (`NewTransactionsSize`) live in `rust/shekyl-levin/src/payload/notifies.rs`,
+  tied to `MAX_TX_SIZE` by compile-time checks and to the encoder by
+  `rust/shekyl-levin/tests/new_transactions_bound.rs`. The sender
+  (`Relay::flush_fluff`, `rust/shekyl-relay/src/graph/mod.rs`) takes whole
+  transactions from the front of the queue, in arrival order, while the notice
+  stays within the cap, and always at least one; a peer that keeps a remainder
+  draws a fresh deadline from the fluff scheduler, so the remainder leaves on a
+  later flush with no arrival needed. The receiver's cap for 2002 is the same
+  constant (`Command::payload_cap`, `rust/shekyl-levin/src/ingress.rs`).
+- **Held bound: NOT IMPLEMENTED (as of 2026-11-20). Blocked on PWD-B1.** A
+  byte cap on what a zone holds, with admission refused at the source, is a
+  bound only if the source pays for what it sends. PWD-B1's per-connection
+  token bucket is not implemented (§0.5, B1 row), so a
+  `NOTIFY_NEW_TRANSACTIONS` still spends no token. Until B1 charges notify
+  dispatch, `peer.queued` is unbounded as it was: the release bound limits what
+  leaves a queue, not what it holds. The row is in `docs/FOLLOWUPS.md`.
+- **Fragment trains: IMPLEMENTED 2026-11-20.** The same holding, on the
+  receive side: an unfinished fragment train could hold the packet limit. The
+  reader (`rust/shekyl-levin/src/reader.rs`) judges a train's inner header
+  when its last byte arrives, refuses an inner length over its command's cap
+  there, refuses a fragment that does not end the train and would leave the
+  whole inner message buffered, copies the last fragment only as far as the
+  inner message's end, and refuses an inner message that is not a request or a
+  response. The reassembly buffer never holds more than one inner message its
+  command admits. Each refusal has its own error and its own close
+  cause (`InnerMessageOversize`, `FragmentTrainOverrun`,
+  `InnerMessageNotDispatch`; `P2P_TRANSPORT_LAYER.md` D12).
+- **The noise / fragment class: IMPLEMENTED 2026-11-21 (Rick's ruling of
+  2026-11-20).** A bucket with neither the request nor the response flag is a
+  dummy or a piece of a transaction notice, and nothing else. One such bucket
+  claims at most `CAP_NOISE_CLASS`, a transaction notice and its inner header
+  (`CAP_NEW_TRANSACTIONS` + 29 = 1 000 073 bytes), where PWD-B3a's class rule
+  left it at the packet limit. A train whose inner header names any command
+  other than the transaction notice is refused when that header is read, with
+  its own error and close cause (`InnerMessageNotTransactionNotice`, 23). No
+  path of the ingress check answers "unlimited" any more. **This is the
+  interim bound:** the link layer ruled in the wire size system round (`WSZ-`; Rick,
+  2026-11-21; its record is not yet in this repository) replaces Levin's
+  fragment code. **Not bounded by this:** the unfinished
+  bytes a node holds across all its sessions together (`WSZ-4` closes that;
+  the row is in `docs/FOLLOWUPS.md`).
+
+*The description that follows is the tree as ruled on 2026-09-04, at this
+document's pin; the release it describes is the one the bound above replaced.*
 `Zone::queue_fluff` appends **every** transaction to each peer's queue, and
 `flush_fluff` releases the whole accumulation — `std::mem::take(&mut
 peer.queued)` — with no cardinality or byte cap
-(`rust/shekyl-relay/src/graph/mod.rs:814-847`, `:852-880`). The receive side
-checks no cardinality either.
+(`rust/shekyl-relay/src/graph/mod.rs:814-847`, `:852-880`, at the pin). The
+receive side checks no cardinality either.
 
 > **Why no census row covers it, which is a finding about the instrument.**
 > P2P-1's frontier was **the p2p wire and the connection management around
@@ -4433,7 +4491,7 @@ checks no cardinality either.
 | Leave unbounded; the packet limit catches it | The same | **Refused.** That is the fallback PWD-B3a already refused one surface over: a framing bound is not a statement about what the message is, and here it would make the *relay's* behaviour depend on a *framing* constant it never reads |
 
 **Bounding the release does not bound the queue, and the ruling has to say
-both.** `peer.queued` is a bare `Vec<TxBlob>`: `queue_fluff` extends it
+both.** `peer.queued` is a bare `VecDeque<TxBlob>`: `queue_fluff` extends it
 (`rust/shekyl-relay/src/graph/mod.rs:846`) and `flush_fluff` empties it
 (`:868`), with **no bound at either end**. If transactions arrive faster than
 one capped batch per flush interval, the remainder simply accumulates — **once
@@ -4469,10 +4527,17 @@ rather than adding a new observable.
 at the design transaction rate** — that would mean the bound is shaping
 ordinary traffic rather than catching a flood, and its value is wrong.
 
+**Reopening criterion for the bound as built (2026-11-20): reopen if the cap,
+1 000 044 bytes, is reached in normal operation at the design rate.** Not
+tested by the change that built it. A measurement run's high-load segments
+show how large flush batches get at that rate; a flush that fills the cap
+there, with no flood in progress, is the observation that reopens this row.
+
 > **This is the input PWC-A2 needs.** With it, `NOTIFY_NEW_TRANSACTIONS` has a
 > derivable cap and the "largest value the table can produce" question becomes
-> answerable. **The value itself is still owed**, with `margin` and the
-> response byte budget, in the FOLLOWUPS item PWD-B3 re-opened.
+> answerable. **The 2002 value exists as of 2026-11-20: 1 000 044 bytes.**
+> `margin` and the response byte budget are still owed, in the FOLLOWUPS item
+> PWD-B3 re-opened.
 
 ### PWD-B1 — rate limiting: adopted, and it is the mechanism PWD-T5 routed here
 
@@ -4654,7 +4719,7 @@ generous rather than as absent to anyone without this history.
 
 **Why this is recorded here rather than fixed.** Both remedies — restoring
 the clause, and moving the message to `global` — are changes to C++ the
-migration is replacing, which `20-rust-vs-cpp-policy` makes the exception
+migration is replacing, which `RULE_20_RUST_VS_CPP` makes the exception
 rather than the default. The bound itself is this row's, in Rust.
 
 

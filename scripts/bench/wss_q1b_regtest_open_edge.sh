@@ -21,7 +21,10 @@ SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/wss-q1b}"
 mkdir -p "$SCRATCH"
 BIN="${SHEKYLD_BIN:-$WT/build/bin/shekyld}"
 PORT="${PORT:-28591}"
-DATA="${DATA:-${TMPDIR:-/tmp}/skl-oe-run}"
+# Under the account's home: the daemon refuses a data directory under a
+# directory another account can write, /tmp included.
+DATA="${DATA:-$HOME/.shekyl-test/$$-oe-run}"
+mkdir -p -m 0700 "$(dirname "$DATA")"
 ADDR="${1:?usage: wss_q1b_regtest_open_edge.sh <mining-address> [blocks]}"
 BLOCKS="${2:-40}"
 # The sample is derived from what was mined, not fixed: the fetch used to start
@@ -34,7 +37,8 @@ if [ "$BLOCKS" -lt 2 ]; then
   echo "blocks must be at least 2 (one genesis, one sampled); got $BLOCKS"; exit 7
 fi
 
-rm -rf "$DATA"; mkdir -p "$DATA"
+# Owner-only: the daemon refuses an existing data directory others can enter.
+rm -rf "$DATA"; mkdir -p -m 0700 "$DATA"
 # The daemon exits on stdin EOF (its own log says so: "EOF on stdin, exiting"),
 # which is why the Rust harness gives it a piped stdin and holds the handle.
 # Nothing reads the daemon's stdin without `--console`, so a closed stdin
@@ -47,30 +51,21 @@ rm -rf "$DATA"; mkdir -p "$DATA"
 # socket, so the daemon needs no session directory and never meets another
 # at the default rendezvous (RPC_CHANNEL.md section 7.1).
 mkdir -m 0700 "$DATA/sock"
-"$BIN" --network regtest --clearnet off --tor off --dev-difficulty 1 --dev-rpc \
+# `--config-file none`: the default file is the machine's (/etc/shekyl),
+# where a host's own regtest node keeps its settings.
+"$BIN" --network regtest --config-file none --clearnet off --tor off --dev-difficulty 1 --dev-rpc \
   --mine-address "$ADDR" \
   --rpc-admin-listen "127.0.0.1:$PORT" --rpc-socket-dir "$DATA/sock" \
   --data-dir "$DATA" --log-file "$DATA/shekyld.log" --log-level info < /dev/null > "$DATA/daemon.out" 2>&1 &
 DPID=$!
 echo "daemon pid $DPID, port $PORT"
 
-# Wait for RPC readiness rather than sleeping a guessed interval.
-#
-# No pipe: `curl ... | grep -q` would put an EARLY-EXIT consumer on the end of
-# the pipeline, which is the SIGPIPE trap 46-shell-gate-exits names, and the
-# verdict that matters (did the daemon answer?) would travel through it. The
-# reply is captured and tested in the shell instead.
-for _ in $(seq 1 60); do
-  REPLY_BODY=$(curl -s -m 2 -X POST "http://127.0.0.1:$PORT/json_rpc" \
-    -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":0,"method":"daemon_status"}')
-  case "$REPLY_BODY" in
-    *'"result"'*) READY=1; break ;;
-  esac
-  sleep 2
-done
-if [ "${READY:-0}" != 1 ]; then
-  echo "daemon never became ready; tail of its log:"; tail -20 "$DATA/daemon.out"
+# Wait for the first posted template, rather than sleeping a guessed
+# interval or taking an answer to another method as ready: a
+# dev_block_generate sent before it is refused `no_view`. The helper's exit
+# status is the verdict; nothing is piped (46-shell-gate-exits).
+if ! python3 "$WT/scripts/posted_template.py" "http://127.0.0.1:$PORT/json_rpc" 120; then
+  echo "the daemon posted no template; tail of its log:"; tail -20 "$DATA/daemon.out"
   kill -9 "$DPID" 2>/dev/null; exit 9
 fi
 echo "daemon ready"

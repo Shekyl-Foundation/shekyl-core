@@ -19,7 +19,8 @@
 # (21 lines, 17 attributes) and would silently disagree with the runner.
 #
 # The accounting is the load-bearing ratchet: every ignored test is on
-# exactly one of the five lists below (ARMED, ARMED_SLOW, ARMED_EMBARGO,
+# exactly one of the seven lists below (ARMED, ARMED_SLOW,
+# ARMED_BODY_FILL_COMPLETE_TREE, ARMED_BODY_FILL_MARKET, ARMED_EMBARGO,
 # ACCEPTANCE, DECIDED_DARK),
 # so the undecided set is empty by construction.
 #
@@ -31,7 +32,7 @@
 # direction only and its message is written for that case. Verified by
 # biting it: deleting an armed gate reports the name, not a count mismatch.
 #
-# Four lanes share this script (GATE_LANE, default "pr"):
+# Six lanes share this script (GATE_LANE, default "pr"):
 #   pr    — ARMED, per-PR in build.yml (each gate <= ~3.5 min, measured
 #           2026-09-08 local Release; sum ~20 min).
 #   slow  — ARMED_SLOW, the nightly live-daemon workflow (depth-3 spend
@@ -39,22 +40,27 @@
 #           gates — too heavy per-PR, still consensus gates; four bonded
 #           walks since the DRS-X flip, two of which close and price an
 #           archival shard with real spends before they stake).
+#   body-fill-complete-tree, body-fill-market — ARMED_BODY_FILL_*, one
+#           walk each, each its own leg of the nightly live-daemon
+#           workflow: the persona body-store fill's two walks, about two
+#           hours each on the hosted runner while they build their chain
+#           with real spends, too long to share the slow lane's job.
 #   embargo — ARMED_EMBARGO, its own leg of the nightly live-daemon
 #           workflow: the relay embargo's two live walks. Each waits for
-#           a real embargo fire, which is a random draw (mean 194 s on
+#           a real embargo fire, which is a random draw (mean 230 s on
 #           the clearnet connector the walks use), so their run time has
 #           no fixed bound and would time the slow lane out on a long
 #           draw. A leg of their own keeps a long draw from reddening the
 #           consensus gates.
 #   acceptance — ACCEPTANCE, run by hand on a quiet fleet VM under a
 #           USAGE.md claim (Rick, 2026-11-14): the emission walk over Tor,
-#           about six hours, on the public Tor network with the pinned
+#           about thirteen hours, on the public Tor network with the pinned
 #           managed Tor. It WAITS on a healthy public onion network: run it
 #           when the Tor lane reports the network healthy, and rerun a
-#           failure on propagation (docs/FOLLOWUPS.md, the emission walk).
-#           Then it runs before each release cut and whenever the recapture
-#           check says the emission-claim vector is stale. Per PR its
-#           coverage is the vector's replay in the Rust job. Needs
+#           failure on propagation. Then it runs before each release cut.
+#           It has no per-PR coverage: its capture is a run record, never a
+#           committed corpus (CHAIN_FORGE.md CF-R6), and the corpus role
+#           passes to Chain L. Needs
 #           SHEKYL_TEST_TOR_BINARY, the pinned bundle's tor
 #           (scripts/release/tor_bundle.py stage).
 # Every lane name-checks ALL lists, so a rename is caught in every run.
@@ -295,12 +301,9 @@ ARMED=(
 # Consensus gates too heavy for the per-PR lane (depth-3 spend, 13 min
 # measured 2026-09-08; the two slice-7 gates ~5 min each in a debug build,
 # fifty spends apiece). The nightly live-daemon workflow runs these with
-# GATE_LANE=slow. The four bonded walks joined on 2026-10-29, when the Rust
-# daemon first admitted a kind-5 JoinMarket (the DRS-X flip), each
+# GATE_LANE=slow. The three bonded walks joined on 2026-10-29, when the
+# Rust daemon first admitted a kind-5 JoinMarket (the DRS-X flip), each
 # observed green on that daemon before it moved here:
-#   e2e_staker_bond_post_accepted_and_applied — the production stake entry
-#     (a complete-tree bond: mine + fund + discover + stake + submit +
-#     confirm), 264 s.
 #   e2e_drain_wire_shape_matches_a_real_transfer — the drain wire shape
 #     over a complete-tree bond, 165 s.
 #   The two market-bond walks stake a compact join onto shard 0, which
@@ -319,31 +322,66 @@ ARMED=(
 #     e2e_release_accepted_and_connected — 1 385 s (SEB 32, cap 8).
 #     e2e_unstake_collect_retire_composed_arc — 1 348 s (SEB 8, cap 2;
 #       the 248-block claim window included).
+# The two plan walks (BD-Q3, how a plan ends, ruled 2026-11-26) run the
+# production dispatch driver against the wallet's own node, local debug
+# build, 2026-11-27:
+#   e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six — the
+#     bond-post delay round's falsifier: the production stake entry, the
+#     driver signs at the due block, the first send carries reference age
+#     6 and comes within 8 blocks of the latest the due can be (the
+#     request plus the draw), and the bond lands, its swept funding pruned
+#     and its change found again. It mines toward the plan's real draw
+#     (0–600 blocks at the box's block pace) and stops at that bound so the
+#     driver can prove, so its time moves with the draw. The draw is
+#     logged; SHEKYL_TEST_REPLAY_PLAN_DRAW replays one. Green at the
+#     replayed draw 20 in 392 s (2026-11-28). Red with
+#     `select_reference_height` one block older: the first send carried
+#     age 7. Red before 4b6d7370b6 (mining every round): first sent at
+#     count 450, due by 118.
+#   e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired — a
+#     withdrawn plan, a reopen between its ending's save and the drain,
+#     one drain to the principal, the persona retired: green 358 s. Red
+#     with `drain_ended_persona` returning before it sends: no drain.
 ARMED_SLOW=(
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median
   engine::regtest_e2e::e2e_a_rust_block_at_the_consensus_bound_is_judged_by_the_cxx
-  engine::regtest_e2e::e2e_staker_bond_post_accepted_and_applied
   engine::regtest_e2e::e2e_drain_wire_shape_matches_a_real_transfer
   engine::regtest_e2e::e2e_release_accepted_and_connected
   engine::regtest_e2e::e2e_unstake_collect_retire_composed_arc
+  engine::regtest_e2e::e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six
+  engine::regtest_e2e::e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired
   # Observed red 2026-10-30 (the handed-over span removed from the queue
   # before the door connected it): the joiner stood at one height with the
   # door reporting no room, as the F-B subjects did at 724 of 762.
   engine::regtest_e2e::sync::a_node_syncs_fifteen_spans_from_a_peer
-  # The persona body-store fill (WSS-Q4, WSS-Q15..Q18), each closing
-  # shards with real wallet spends through `regtest_e2e_shard.rs`:
-  # a CompleteTree bond filled, posted, served, its next shard pulled,
-  # a corrupt body and a deleted store repaired, and the fill refused past
-  # the discard boundary; and a market bond refused on a shard that is not
-  # final, then filled, posted and served. Green 2026-11-20, local debug
-  # build, the two side by side: CompleteTree 12 888 s (shard 1 closes at
-  # 1 328 and is pulled in its close epoch, before its freeze epoch opens
-  # at 1 500 with SEB 1 500); market 7 950 s (shard 0 closes at 405, is
-  # filled before the discard block 3 000, priced by pass 0 at 2 999).
-  # Red 2026-11-19, before the walk pulled in the close epoch: the horizon
-  # wait timed out, "pscan did not observe the finality horizon".
+)
+
+# The persona body-store fill (WSS-Q4, WSS-Q15..Q18), each walk closing
+# shards with real wallet spends through `regtest_e2e_shard.rs`. One lane
+# each, so each is its own nightly job with its own timeout: in the slow
+# lane they took it past its job limit (2026-11-21, CompleteTree green in
+# 7 214 s on the hosted runner, the market walk then cut at 240 minutes),
+# and the hosted maximum of 360 minutes cannot hold the slow lane and both.
+# Until the walks start from a forged chain (ruled 2026-11-21; the wallet
+# lane), most of each walk is that chain being built: on the hosted runner
+# closing shard 0 took 1 727 s and shard 1 about 3 465 s.
+#   GATE_LANE=body-fill-complete-tree — a CompleteTree bond filled,
+#     posted, served, its next shard pulled, a corrupt body and a deleted
+#     store repaired, and the fill refused past the discard boundary.
+#     Shard 1 closes at 1 328 and is pulled in its close epoch, before its
+#     freeze epoch opens at 1 500 (SEB 1 500).
+#   GATE_LANE=body-fill-market — a market bond refused on a shard that is
+#     not final, then filled, posted and served. Shard 0 closes at 405, is
+#     filled before the discard block 3 000, priced by pass 0 at 2 999.
+# Green 2026-11-20, local debug build, the two side by side: CompleteTree
+# 12 888 s; market 7 950 s. Red 2026-11-19, before the walk pulled in the
+# close epoch: the horizon wait timed out, "pscan did not observe the
+# finality horizon".
+ARMED_BODY_FILL_COMPLETE_TREE=(
   engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
+)
+ARMED_BODY_FILL_MARKET=(
   engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
 )
 
@@ -420,16 +458,17 @@ DECIDED_DARK=(
 # The acceptance lane's walks: over live Tor, hours long, run by hand (the
 # lane note above).
 #   e2e_emission_claim_accepted_and_applied — the emission walk (SO-D12 4b):
-#     three daemons on the pinned managed Tor, the persona's wallet serving
-#     its shard on an onion, the mining daemon's producer reading it, the
-#     served epoch's bundles admitted and settled, the claim accepted and
-#     paid. Its green run captures the emission-claim vector. Prior reds:
-#     sabotage 2026-09-08 (was ARMED_SLOW).
+#     five daemons on the pinned managed Tor, each connected to the others,
+#     the persona's wallet serving its shard on an onion, the mining
+#     daemon's producer reading it, the served epoch's bundles admitted and
+#     settled, the claim accepted and paid, and the reward re-discovered by
+#     the wallet's P-scan.
+#     Prior reds: sabotage 2026-09-08 (was ARMED_SLOW).
 ACCEPTANCE=(
   engine::regtest_e2e::e2e_emission_claim_accepted_and_applied
 )
 
-for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do
+for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_BODY_FILL_COMPLETE_TREE[@]}" "${ARMED_BODY_FILL_MARKET[@]}" "${ARMED_EMBARGO[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do
   grep -qx "$a: test" "$ignored" || {
     echo "FATAL: listed gate '$a' names no ignored test — it was renamed or deleted, and its disposition is now dangling" >&2
     exit 1
@@ -447,9 +486,9 @@ done
 # its gate twice, and on this step that is minutes of CI spent re-proving one
 # result; a name on two run lanes is run twice across lanes the same way.
 # The name is the thing to delete, so the message says so.
-repeated=$(printf '%s\n' "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}" | sort | uniq -d)
+repeated=$(printf '%s\n' "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_BODY_FILL_COMPLETE_TREE[@]}" "${ARMED_BODY_FILL_MARKET[@]}" "${ARMED_EMBARGO[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}" | sort | uniq -d)
 [ -z "$repeated" ] || {
-  echo "FATAL: repeated across ARMED/ARMED_SLOW/ARMED_EMBARGO/ACCEPTANCE/DECIDED_DARK: $(printf '%s' "$repeated" | tr '\n' ' ')" >&2
+  echo "FATAL: repeated across ARMED/ARMED_SLOW/ARMED_BODY_FILL_*/ARMED_EMBARGO/ACCEPTANCE/DECIDED_DARK: $(printf '%s' "$repeated" | tr '\n' ' ')" >&2
   echo "A repeat inflates the accounting by one and lets an undecided gate balance against it; delete the duplicate line." >&2
   exit 1
 }
@@ -466,10 +505,10 @@ repeated=$(printf '%s\n' "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" 
 # It sums list LENGTHS, which equals the number of distinct names only
 # because the repeat check above rejects duplicates. That check is
 # load-bearing for this arithmetic, not housekeeping.
-accounted=$(( ${#ARMED[@]} + ${#ARMED_SLOW[@]} + ${#ARMED_EMBARGO[@]} + ${#ACCEPTANCE[@]} + ${#DECIDED_DARK[@]} ))
+accounted=$(( ${#ARMED[@]} + ${#ARMED_SLOW[@]} + ${#ARMED_BODY_FILL_COMPLETE_TREE[@]} + ${#ARMED_BODY_FILL_MARKET[@]} + ${#ARMED_EMBARGO[@]} + ${#ACCEPTANCE[@]} + ${#DECIDED_DARK[@]} ))
 if [ "$regtest_ignored" -ne "$accounted" ]; then
-  echo "FATAL: $regtest_ignored ignored regtest_e2e tests, but ${#ARMED[@]} armed + ${#ARMED_SLOW[@]} slow + ${#ARMED_EMBARGO[@]} embargo + ${#ACCEPTANCE[@]} acceptance + ${#DECIDED_DARK[@]} dark = $accounted." >&2
-  echo "A new #[ignore]d test must be armed (observe it red first), added to ARMED_SLOW or ARMED_EMBARGO, or decided dark with its reason recorded here." >&2
+  echo "FATAL: $regtest_ignored ignored regtest_e2e tests, but ${#ARMED[@]} armed + ${#ARMED_SLOW[@]} slow + ${#ARMED_BODY_FILL_COMPLETE_TREE[@]} body-fill-complete-tree + ${#ARMED_BODY_FILL_MARKET[@]} body-fill-market + ${#ARMED_EMBARGO[@]} embargo + ${#ACCEPTANCE[@]} acceptance + ${#DECIDED_DARK[@]} dark = $accounted." >&2
+  echo "A new #[ignore]d test must be armed (observe it red first), added to ARMED_SLOW, an ARMED_BODY_FILL_* list or ARMED_EMBARGO, or decided dark with its reason recorded here." >&2
   exit 1
 fi
 
@@ -489,6 +528,8 @@ case "$GATE_LANE" in
     }
     ;;
   slow) LANE_GATES=("${ARMED_SLOW[@]}") ;;
+  body-fill-complete-tree) LANE_GATES=("${ARMED_BODY_FILL_COMPLETE_TREE[@]}") ;;
+  body-fill-market) LANE_GATES=("${ARMED_BODY_FILL_MARKET[@]}") ;;
   embargo) LANE_GATES=("${ARMED_EMBARGO[@]}") ;;
   acceptance)
     LANE_GATES=("${ACCEPTANCE[@]}")
@@ -497,12 +538,12 @@ case "$GATE_LANE" in
     [ -n "${SHEKYL_TEST_TOR_BINARY:-}" ] && [ -x "$SHEKYL_TEST_TOR_BINARY" ] || {
       echo "FATAL: SHEKYL_TEST_TOR_BINARY names no executable. Stage the pinned bundle:" >&2
       echo "  python3 scripts/release/tor_bundle.py fetch --host <triple> --sources <dir>" >&2
-      echo "  python3 scripts/release/tor_bundle.py stage --host <triple> --sources <dir> --dest <stage>/tor" >&2
+      echo "  python3 scripts/release/tor_bundle.py stage --host <triple> --sources <dir> --dest <stage>/tor --licenses <stage>/tor-licenses" >&2
       exit 1
     }
     ;;
   *)
-    echo "FATAL: unknown GATE_LANE '$GATE_LANE' (expected 'pr', 'slow', 'embargo' or 'acceptance')" >&2
+    echo "FATAL: unknown GATE_LANE '$GATE_LANE' (expected 'pr', 'slow', 'body-fill-complete-tree', 'body-fill-market', 'embargo' or 'acceptance')" >&2
     exit 1
     ;;
 esac
@@ -638,6 +679,13 @@ fi
 #       a_flood_of_notifications_is_read_one_at_a_time_without_growing_memory
 #         — the permit made unlimited and each 2002 kept: "resident set
 #         grew 25040 KiB under a 33554493-byte flood".
+#       the_download_cap_paces_and_counts_the_bytes_on_the_wire — observed
+#         red 2026-11-27 against a daemon whose download budget refunds the
+#         Noise channel's overhead after decoding (it charges plaintext):
+#         the download count never reached the peer's wire bytes. The
+#         honest daemon, three runs: 655,429 wire bytes (425,691 plaintext)
+#         in 9.03 to 9.07 s at 64KiB/s against an 8.1 s wire floor, and the
+#         node's totals equal to the peer's wire bytes after the close.
 #     The first run against the honest daemon was red too: every clearnet
 #     admission on a Tor-off node ended as the node's own failure, because
 #     the pump that hands admissions to the session layer ended when the
@@ -654,6 +702,7 @@ ARMED_LEVIN=(
   session_black_box:transactions_are_ignored_while_unsynchronised_and_judged_once_synced
   session_black_box:the_txpool_complement_is_served
   session_black_box:a_flood_of_notifications_is_read_one_at_a_time_without_growing_memory
+  session_black_box:the_download_cap_paces_and_counts_the_bytes_on_the_wire
 )
 
 for entry in "${ARMED_LEVIN[@]}"; do
