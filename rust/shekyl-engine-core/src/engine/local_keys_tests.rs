@@ -39,14 +39,28 @@ const TEST_SEED: [u8; 32] = [7u8; 32];
 /// recovery — the recipient only sees the resulting ciphertext.
 const TEST_TX_KEY_SECRET: [u8; 32] = [11u8; 32];
 
-/// Test-only: derive `D + m_i*G` spend public key bytes for a claim index.
-fn derived_spend_pk_for_test(
-    view_scalar: &Zeroizing<Scalar>,
-    spend_public: &EdwardsPoint,
-    idx_le: [u8; 4],
-) -> [u8; 32] {
-    let m = output_spend_offset_scalar(view_scalar, &idx_le);
-    (spend_public + (&m * ED25519_BASEPOINT_TABLE))
+/// First claim index past the primary. V3.0 claims only index 0
+/// (`PRIMARY_CLAIM_INDEX_LE` in `shekyl_crypto_pq::output_claim`).
+const NON_PRIMARY_CLAIM_INDEX: u32 = 1;
+
+/// Spend-public bytes for an output paid to `D + m_i·G`.
+///
+/// `m_i` is `output_spend_offset_scalar`. The point is computed from this
+/// wallet's keys for the one test that pays to a non-primary index.
+/// `LocalKeys` does not store it.
+fn spend_pk_at_claim_index(keys: &LocalKeys, index: u32) -> [u8; 32] {
+    use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
+    use curve25519_dalek::edwards::CompressedEdwardsY;
+    use shekyl_crypto_pq::output_claim::output_spend_offset_scalar;
+
+    let view_scalar = Zeroizing::new(Scalar::from_bytes_mod_order(
+        *keys.keys.view_sk.as_canonical_bytes(),
+    ));
+    let spend_public = CompressedEdwardsY(*keys.keys.spend_pk.as_canonical_bytes())
+        .decompress()
+        .expect("spend_pk from account_from_seed decompresses");
+    let offset = output_spend_offset_scalar(&view_scalar, &index.to_le_bytes());
+    (spend_public + (&offset * ED25519_BASEPOINT_TABLE))
         .compress()
         .to_bytes()
 }
@@ -67,12 +81,14 @@ fn build_paid_to_self(
     use shekyl_crypto_pq::kem::HybridCiphertext;
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(usize::try_from(output_index).unwrap() + 1)
+            .at(output_index)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         keys.keys.spend_pk.as_canonical_bytes(),
         amount,
-        output_index,
     )
     .expect("construct_output succeeds for self-paid synthetic output");
 
@@ -138,12 +154,14 @@ fn make_recipient_output_info(
     use shekyl_tx_builder::types::OutputInfo;
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(usize::try_from(output_index).unwrap() + 1)
+            .at(output_index)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         keys.keys.spend_pk.as_canonical_bytes(),
         amount,
-        output_index,
     )
     .expect("construct_output succeeds for synthetic recipient");
     OutputInfo {
@@ -264,19 +282,17 @@ async fn try_claim_output_for_derived_spend_point_returns_not_mine() {
     // FA-2: outputs paid to `D + m_i*G` for `i ≠ 0` (not bare `D`)
     // surface as `NotMine` — V3.0 claims only the primary address.
     let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let derived_spend_pk = derived_spend_pk_for_test(
-        &keys.derived.view_scalar,
-        &keys.derived.spend_public,
-        7u32.to_le_bytes(),
-    );
+    let derived_spend_pk = spend_pk_at_claim_index(&keys, NON_PRIMARY_CLAIM_INDEX);
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(1)
+            .at(0)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         &derived_spend_pk,
         999,
-        0,
     )
     .expect("construct_output succeeds against derived spend pk");
 
@@ -319,12 +335,14 @@ fn derive_primary_source_secrets_bundle_returns_deterministic_bundle() {
     let keys = LocalKeys::from_test_seed(TEST_SEED);
     let output_index = 3u64;
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(usize::try_from(output_index).unwrap() + 1)
+            .at(output_index)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         keys.keys.spend_pk.as_canonical_bytes(),
         12345,
-        output_index,
     )
     .unwrap();
     let ciphertext = HybridCiphertext {
@@ -358,12 +376,14 @@ fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
 
     let keys = LocalKeys::from_test_seed(TEST_SEED);
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(1)
+            .at(0)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         keys.keys.spend_pk.as_canonical_bytes(),
         1,
-        0,
     )
     .unwrap();
     let tampered = HybridCiphertext {
@@ -460,12 +480,11 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
     // bundle arithmetic — `construct_output` is unaware of it.
     for (output_index, tx_hash) in inputs.iter().copied() {
         let constructed = construct_output(
-            &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+            shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET).position_at_any_index(output_index),
             &keys.keys.x25519_pk,
             &keys.keys.ml_kem_ek,
             keys.keys.spend_pk.as_canonical_bytes(),
             12_345u64.wrapping_add(output_index),
-            output_index,
         )
         .expect("construct_output succeeds for self-paid synthetic output");
 
@@ -773,12 +792,14 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
             input_amounts.push(amount);
 
             let constructed = construct_output(
-                &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+                shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+                    .output_positions(usize::try_from(output_index).unwrap() + 1)
+                    .at(output_index)
+                    .unwrap(),
                 &keys.keys.x25519_pk,
                 &keys.keys.ml_kem_ek,
                 &recipient_spend_pk,
                 amount,
-                output_index,
             )
             .expect("construct_output succeeds for synthetic recipient");
 
@@ -1244,12 +1265,14 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
     let input_amount: u64 = floor + fee + 1_000_000;
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(usize::try_from(input_index).unwrap() + 1)
+            .at(input_index)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         &recipient_spend_pk,
         input_amount,
-        input_index,
     )
     .expect("construct_output succeeds for synthetic funding output");
     let ciphertext = HybridCiphertext {
@@ -1506,12 +1529,14 @@ fn derive_primary_source_secrets_bundle_diverges_across_distinct_seeds() {
     let keys_b = LocalKeys::from_test_seed([0xAAu8; 32]);
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(6)
+            .at(5)
+            .unwrap(),
         &keys_a.keys.x25519_pk,
         &keys_a.keys.ml_kem_ek,
         keys_a.keys.spend_pk.as_canonical_bytes(),
         777,
-        5,
     )
     .unwrap();
     let ciphertext_for_a = HybridCiphertext {
