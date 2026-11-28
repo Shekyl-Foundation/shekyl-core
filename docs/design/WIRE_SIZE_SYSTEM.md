@@ -56,6 +56,8 @@ Sizes: "we will determine the optimal size once it is built and we run it across
 
 Not settled, in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md): whether a refusal is signalled to the sender.
 
+**Needs the per-source amendment before the link layer is built.** A shared pool that refuses peers while this node's own sends continue marks those sends ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6, item 8). The amendment gives each source its own bound and leaves no shared figure that refuses; it is not yet ruled.
+
 ### WSZ-5. The clock for an unfinished message — RULED 2026-11-21 (Rick)
 One deadline per message, fixed at admission.
 
