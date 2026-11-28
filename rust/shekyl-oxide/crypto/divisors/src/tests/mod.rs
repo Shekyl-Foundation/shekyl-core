@@ -1,3 +1,5 @@
+use core::borrow::Borrow as _;
+
 use rand_core::OsRng;
 
 use dalek_ff_group::{EdwardsPoint, FieldElement};
@@ -6,14 +8,24 @@ use group::{
     Group as _, GroupEncoding as _,
 };
 
-use crate::{new_divisor, slope_intercept, DivisorCurve, Poly};
+use crate::{new_divisor, reference::slope_intercept, testing, DivisorCurve, Poly};
 
 mod poly;
+
+/// Create a divisor with the evaluation-form calculator, as the prover does.
+fn fast_divisor<C: DivisorCurve>(points: &[C]) -> Option<Poly<C::FieldElement>> {
+    let points = points
+        .iter()
+        .copied()
+        .map(C::XyPoint::from)
+        .collect::<Vec<_>>();
+    new_divisor::<C>(&points, C::interpolator_for_scalar_mul().borrow())
+}
 
 // Equation 4 in the security proofs
 fn check_divisor<C: DivisorCurve>(points: Vec<C>) {
     // Create the divisor
-    let divisor = new_divisor::<C>(&points).unwrap();
+    let divisor = fast_divisor::<C>(&points).unwrap();
     let eval = |c| {
         let (x, y) = C::to_xy(c).unwrap();
         divisor.eval(x, y)
@@ -48,8 +60,11 @@ fn test_divisor<C: DivisorCurve>() {
         // Perform the original check
         check_divisor(points.clone());
 
+        // The calculator must agree with the construction over `Poly`'s arithmetic
+        testing::assert_matches_reference(&points);
+
         // Create the divisor
-        let divisor = new_divisor::<C>(&points).unwrap();
+        let divisor = fast_divisor::<C>(&points).unwrap();
 
         // For a divisor interpolating 256 points, as one does when interpreting a 255-bit discrete log
         // with the result of its scalar multiplication against a fixed generator, the lengths of the
@@ -199,6 +214,20 @@ fn test_subset_sum_to_infinity<C: DivisorCurve>() {
     }
 }
 
+/// The point of Ed25519's prime-order subgroup with this `x` coordinate on Wei25519, if any.
+///
+/// This inverts the map `EdwardsPoint::to_xy` applies, and is checked against it.
+fn ed25519_point_with_x(wei_x: FieldElement) -> Option<EdwardsPoint> {
+    // The Montgomery `u` coordinate is `x - (486662 / 3)`, and the Edwards `y` is `(u - 1) / (u + 1)`
+    let montgomery_a_over_three =
+        FieldElement::from(486_662u64) * FieldElement::from(3u64).invert().unwrap();
+    let u = wei_x - montgomery_a_over_three;
+    let y =
+        (u - FieldElement::ONE) * Option::<FieldElement>::from((u + FieldElement::ONE).invert())?;
+    let point = Option::<EdwardsPoint>::from(EdwardsPoint::from_bytes(&y.to_repr()))?;
+    (EdwardsPoint::to_xy(point)?.0 == wei_x).then_some(point)
+}
+
 #[test]
 fn test_divisor_ed25519() {
     // Since we're implementing Wei25519 ourselves, check the isomorphism works as expected
@@ -234,6 +263,12 @@ fn test_divisor_ed25519() {
             );
         }
     }
+
+    testing::assert_evaluation_points_are_off_curve::<EdwardsPoint>();
+    for _ in 0..8 {
+        testing::assert_scalar_mul_matches_reference::<EdwardsPoint>(&mut OsRng);
+    }
+    testing::assert_complete_where_consecutive_integers_are_not(&mut OsRng, ed25519_point_with_x);
 
     test_same_point::<EdwardsPoint>();
     test_subset_sum_to_infinity::<EdwardsPoint>();

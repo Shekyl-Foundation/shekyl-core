@@ -83,6 +83,8 @@ impl<F: Zeroize + PrimeField> Poly<F> {
     /// modulus is not the zero polynomial.
     ///
     /// This panics when the modulus is the zero polynomial.
+    // Only the reference construction, which the tests check the calculator against, multiplies.
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub(crate) fn mul_mod(self, other: &Self, modulus: &mut Self) -> Self {
         (self * other) % modulus
@@ -91,6 +93,7 @@ impl<F: Zeroize + PrimeField> Poly<F> {
     /// Evaluate this polynomial for the specified variables.
     ///
     /// This runs in time solely variable to the structure of the polynomial.
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub(crate) fn eval(&self, x: F, y: F) -> F {
         let mut res = self.zero_coefficient;
