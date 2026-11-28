@@ -27,11 +27,13 @@ Upstream tracking reference (the single source of truth for "where fixes go"):
 Vendored snapshot metadata + integrity:
 
 - `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT` — pinned commit
-  (`6b73e4d5df6059a8df9a55e1c0c70e766b8729dd`, the head of fork PR #12: upstream
-  `fcmp++`'s eight commits of 2026-11-26 (`cc4812f`..`63e7e7d`), which remove the
-  Barycentric divisor calculator, compute divisors with the rewritten `Poly`, make
-  the blind constructors return `Option`, make blinds single-use and zeroize the
-  SAL multisig. Below it, `dae42d0` (fork PR #11, `Fcmp::proof_size` a `const fn`)
+  (`19d86fd5ba8a28b95427804f3dd15ddb7eef6c14`, the head of fork PR #12. It takes
+  six of upstream `fcmp++`'s eight commits of 2026-11-26: the SAL multisig
+  zeroizes, blinds are single-use, the blind constructors return `Option`, `Poly`
+  is rewritten over zeroizing storage, `ec-divisors` drops `std-shims`, and tests
+  raise the recursion limit. It rejects the other two (below), and instead makes
+  the divisor calculator complete by evaluating at points off the curve. Below
+  it, `dae42d0` (fork PR #11, `Fcmp::proof_size` a `const fn`)
   and `c753b3475f`, the merge of fork PR #10,
   `LinComb::evaluate`'s row sum statically dispatched, on top of the merge of fork PR #9 (`6bf40e5118`):
   `generalized-bulletproofs` correct in every build. Its inner-product prover
@@ -58,6 +60,11 @@ the fork's `crypto/` at the pin with the workspace `rustfmt.toml` and diffing:
   are the workspace formatting, the dropped `[lints] workspace = true` (these
   crates are workspace-excluded, so there is no workspace to inherit from), and
   the Shekyl `A5-12` soundness note appended to the Bulletproofs README.
+  `divisors` and `helioselene` mirror the fork but **deliberately diverge from
+  upstream**: the fork keeps the evaluation-form divisor calculator upstream
+  removed (see [the rejected commits](#upstream-commits-the-fork-rejects)). An
+  upstream change to either crate is ported into the fork after review, as
+  upstream `fcmps` changes are ported into PL-D3. It is never taken wholesale.
 - `fcmps` (the crate itself) is **Shekyl's PL-D3 fork**, not a mirror. Its leaf
   is the `K`-point commitment shape (`output_cm`, `leaves_cm_x`); the fork's
   `fcmps` still carries the June `EXTRA_LEAF_SCALARS` shape. Upstream `fcmps`
@@ -78,6 +85,27 @@ the fork's `crypto/` at the pin with the workspace `rustfmt.toml` and diffing:
   without its zero padding), committed once through `Openings::commit`, in place
   of `VectorCommitmentTape::commit`; the circuit wrapper and its gadgets are
   generic over the circuit's role.
+
+## Upstream commits the fork rejects
+
+Upstream commits are taken on their merits. These are not taken:
+
+| Upstream commit | What it does | Why the fork rejects it |
+|---|---|---|
+| `3383652` | Removes the evaluation-form (Barycentric) divisor calculator and constructs divisors over `Poly`'s arithmetic. | It makes a spend prove 3.7 to 6.4 times slower on the floor device. The calculator's defect, a division undefined where an evaluation point equals a curve point's x coordinate, is fixed at its cause instead: the calculator evaluates at points that are the x coordinate of no curve point. |
+| `33c42e2` | Reworks the interpolation weights for evaluation points 0, 1, 2, … | Superseded. The off-curve evaluation points need the general Barycentric weights, which replace them. |
+
+**What the fork ships in their place.** For each curve, the evaluation points
+are the smallest non-negative integers x for which x³ + ax + b has no square
+root (zero has one). They are derived once from the curve's `a` and `b`, and the
+interpolator is typed by its curve. Upstream's `Poly` construction stays in
+`divisors` as the reference its tests compare the calculator against, on
+Helios, Selene and Ed25519. `Poly`'s multiply and divide are on no production
+path.
+
+**Reopening criterion.** If upstream ships a divisor calculator that is complete
+and proves within noise of this one on the floor device, review taking
+upstream's in place of the fork's, to end the divergence.
 
 ## Required update workflow
 

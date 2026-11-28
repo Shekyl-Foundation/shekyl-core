@@ -3,15 +3,20 @@
 # Regenerate ONLY after a monero-oxide@fcmp++ fork re-sync
 # (docs/SHEKYL_OXIDE_VENDORING.md) or a sanctioned toolchain-bump reflow —
 # never to bless a bare local edit.
-bdd0aa07313d8d1d336899c76d22fb8bcb2300148fc46da1af91db6ae8d00e9f  rust/shekyl-oxide/crypto/divisors/Cargo.toml
+c7f144a9a0131e10f527fab9c7488b1ea27efca83c6348001cff2a656137ce9f  rust/shekyl-oxide/crypto/divisors/Cargo.toml
 ba72d9bcc9de4a36c02e68dbae63076407302e612f1b2e54e5bcad6973f3c5db  rust/shekyl-oxide/crypto/divisors/LICENSE
 474814262ed06aab813a1131ee1993049d385c23e8c380a69fb5a0eae1e44504  rust/shekyl-oxide/crypto/divisors/README.md
-04720b73099fc01bdb7cc4bdbbc08fe2d6e314282ebb5da09e0be9ef23be6afa  rust/shekyl-oxide/crypto/divisors/src/lib.rs
+a9c976b2d5f003de3c1452c8ab87382b4e0ca83c71b27217859e98fa7b63be08  rust/shekyl-oxide/crypto/divisors/src/barycentric.rs
+58638dd411c5067c998ed29b79ac0971e11ef5a373ce60339ab0b4d5f86a9c4f  rust/shekyl-oxide/crypto/divisors/src/divisor.rs
+b3648333878b52c2be1b18622863365afffd948e7a4f60d66ad592e22c9985cc  rust/shekyl-oxide/crypto/divisors/src/ec.rs
+992344e7aff71c49d2240e37c6747391f444d01b0ea8ed04ab6d0966248da3fa  rust/shekyl-oxide/crypto/divisors/src/lib.rs
 b7752c3ed641d17c881132cf234b2ef719ef2c7e917ef488ebad4d4c98c7b21f  rust/shekyl-oxide/crypto/divisors/src/poly/add_sub.rs
 ea98bb67e71c408eeb7d2d50f7d401d53fa233181626234230466a69a8408ec4  rust/shekyl-oxide/crypto/divisors/src/poly/div_rem.rs
-49e32b87755b81f9a7567c707b05d236357e55ebd3241c4812d3cb89ae940708  rust/shekyl-oxide/crypto/divisors/src/poly/mod.rs
+8f7a01cc807791240cd59386222865cb3637d67378ddab51b70844d5a96348fe  rust/shekyl-oxide/crypto/divisors/src/poly/mod.rs
 38dd59c6356a9bdffb51cc30674bf9b9d7810ebae266fa308527afea6b1de818  rust/shekyl-oxide/crypto/divisors/src/poly/mul.rs
-2cb71cdd1882eda560f174e63174268058d8d2f89d17b8102d0959218c10111a  rust/shekyl-oxide/crypto/divisors/src/tests/mod.rs
+d85d72359506dcc3f55b6b1587c0de21b4c145afbf853f305dad2562a6432a95  rust/shekyl-oxide/crypto/divisors/src/reference.rs
+74e6c9c6fe1babf464d75ccd9fdbbb601bc51eefe630815598ad0ffe8c3dce14  rust/shekyl-oxide/crypto/divisors/src/testing.rs
+47ebb85db0742e2b0c872b0728ad03ce910b7dc71ce5648a1daa81fc5e753cbb  rust/shekyl-oxide/crypto/divisors/src/tests/mod.rs
 a9f9655ccb4a45e02fc361a070bb61b5e4ba039493d2d70aa6d7e352a6e1039d  rust/shekyl-oxide/crypto/divisors/src/tests/poly.rs
 10bd7399936bbfdea876fa489215eb58a4246ca7405767c8106ed8e9b0eb1607  rust/shekyl-oxide/crypto/divisors/src/tests/tests.txt
 99af51d473f16082cf596a1db5ee6c39a95f745516dfe6b3f9808bf133bbb402  rust/shekyl-oxide/crypto/fcmps/Cargo.toml
@@ -52,7 +57,7 @@ ba4000d6b33c4a4b5df73693c590a75fcc43f8081d530cb64a03ba5b8aafe949  rust/shekyl-ox
 14a3bc1d518bdebab42704c2a6e73f4d70cc633eb40dee46b636a72a6799295e  rust/shekyl-oxide/crypto/generalized-bulletproofs/src/transcript.rs
 ae3287003f58c0d02435a71eaed63ec196f5b165f7a6da6d8c96e7fa60729019  rust/shekyl-oxide/crypto/generalized-bulletproofs/src/zip_exact.rs
 930f0452e99f76529ee768b339f3aa05cb60ae67356ef976ca341acd7d466336  rust/shekyl-oxide/crypto/generalized-bulletproofs/tests/arithmetic_circuit_proof.rs
-97d02d4ba24660e6f62d4b0ad483ebc56c7761b5194d5f8820ffc6d9bb0c5f13  rust/shekyl-oxide/crypto/helioselene/Cargo.toml
+6d5caddfaee3020dd6333d91bfccb367163e6cb7e9ea3088881dbc5905dc9d9c  rust/shekyl-oxide/crypto/helioselene/Cargo.toml
 ee5bb025ab8b192a12317a5bc18c934f363d9675a6c6b7d4aa0e872f56c468a8  rust/shekyl-oxide/crypto/helioselene/LICENSE
 08594f8716b11bf010060cd63b3aec2cb2a49fd726341115f9e20c75850d8b11  rust/shekyl-oxide/crypto/helioselene/README.md
 3f04188887f1f2709c6257bcfd63a394f1ca63dfb54dc753f9989ada75823019  rust/shekyl-oxide/crypto/helioselene/benches/helioselene.rs
@@ -64,4 +69,4 @@ a81e0114a47b671579124d50cc994c322ce0def8ec652ab032cf78ac8e6f87da  rust/shekyl-ox
 6888139974cf4407b3ef5e171194912a4187451f18429e9b395bbad58dc6e504  rust/shekyl-oxide/crypto/helioselene/src/field/verified/red.rs
 941b142e4107bded199878ecda032b66191844ba8c5720d4badf0821eacd148b  rust/shekyl-oxide/crypto/helioselene/src/field/verified/sqrt.rs
 fe895f4d010ebf66ba86ba7bc5d5d16af97832b3268090bf9d107d3c4131b4e7  rust/shekyl-oxide/crypto/helioselene/src/lib.rs
-a359446ce13c691ab782f6739e2bad4af3b9d43f45ad898ac9b140eeb2b687a3  rust/shekyl-oxide/crypto/helioselene/src/point.rs
+b88d576406b84103077c2b703a2fa112f339bd8aa162bb887d2d9a72c7944d58  rust/shekyl-oxide/crypto/helioselene/src/point.rs
