@@ -640,10 +640,11 @@ composite arm's final leg, all on `shekyl-core`:
   generic or inherent multi-step method (`drain_orchestrator.rs`).
 - **T-DS-4 exit-reserve disposition (the one sentence owed at DS-4).**
   `EXIT_FEE_RESERVE_ATOMIC` lands as a **real constant**
-  (`shekyl-standoff/src/reserve.rs`, `50_000_000` atomic = 0.05 SKL,
-  `0 < reserve < COVER_RUNG_ATOMIC` asserted at compile time — re-grounded
-  post-#350 as a corner-fraction bound vs the tiling cover draw,
-  `ARCHIVAL_BOND_CONSTRUCTION.md` §7.2) and
+  (`shekyl-standoff/src/reserve.rs`, `0 < reserve < COVER_RUNG_ATOMIC`
+  asserted at compile time — re-grounded post-#350 as a corner-fraction
+  bound vs the tiling cover draw, `ARCHIVAL_BOND_CONSTRUCTION.md` §7.2;
+  computed since 2026-11-23 from the heaviest legal `Release`, 148 388
+  weight at 600 atomic per unit, 89 033 000 atomic, `ICD-R10`) and
   is **enforced in the orchestrator**: a **partial** drain from a **live**
   persona is a mid-life constructor and may not spend the pool below the
   reserve (refused with `DrainOrchestrationError::ReserveBreached`); a
@@ -656,7 +657,7 @@ composite arm's final leg, all on `shekyl-core`:
 - **T-DS-2 transport arm (self-grep, now live).** `submit_drain`
   (`drain_dispatch.rs`, the `claim_dispatch` sibling) dispatches **only**
   through the audited persona-transport choke point
-  (`BroadcastSubmitter::local` → `submit_bound`), never a bare submitter and
+  (`BroadcastSubmitter::for_wallet` → `submit_bound`), never a bare submitter and
   never a default `DaemonClient`; a comment-stripped self-grep test
   (`seam_routes_through_the_pipeline_and_the_submit_choke_point`) enforces it
   mechanically, plus a persist-before-dispatch ordering pin (the
@@ -668,8 +669,13 @@ composite arm's final leg, all on `shekyl-core`:
   daemon-accepted (consensus verify at submit), and asserts their normalized
   wire skeletons are **byte-identical** while their raw bytes differ
   (non-vacuous). `flatten_tx_shape` is the `stake_engine` in-slice
-  `normalize_shape` plus the public `fee` varint (a weight-priced transfer
-  and a caller-priced drain price the fee independently). This discharges
+  `normalize_shape` plus the public `fee` varint, because the transfer is
+  quoted at its own rung. The drain's fee is asserted beside it: it is the
+  send path's converged fee for a solo 1-in/2-out spend at its depth at the
+  economy rate, and the economy rate on the drain's own measured weight —
+  every `P`-lane spend pays the floor rate on its own weight (ruled
+  2026-11-23; until then the drain paid that rate on the weight limit, about
+  six times an ordinary transfer's fee, a fingerprint). This discharges
   the arm's "a real drain tx must exist to diff against a real transfer"
   condition that DS-PR-1 could only stage.
 - **Deferred (named, WI-3 sibling slice).** Retirement wiring — the drain

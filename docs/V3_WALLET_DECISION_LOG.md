@@ -7651,3 +7651,43 @@ re-staked from an old funding would be a second link to the principal.
 drain looks like an ordinary transfer; PR A (the fee on each transaction's
 own weight) removes the P-lane ceiling fee that marks it today.
 
+
+## 2026-11-28 — Every P-lane spend pays the floor rate on its own weight; the stake_in gate; the claim pays its own fee
+
+**Decision** (Rick: the fee on each transaction's own weight, 2026-11-23;
+the `stake_in` gate, 2026-11-27 and 2026-11-28; the claim hold deleted,
+2026-11-28; `ARCHIVAL_BOND_POST_DELAY.md` §3.7, `ENGINE_CADENCE_DRIVER.md`
+§4).
+
+- **The fee is the floor rate on the transaction's own weight,** for every
+  `P`-lane spend: the drain, the bond post, the exit, unstake's passes and the
+  emission claim. Until now each paid the economy rate on the weight limit,
+  several times an ordinary transfer's fee for the same shape. A drain now
+  pays exactly what an ordinary transfer of its shape, depth and rate pays.
+  Where the predictor models the shape the fee is priced before the build;
+  the claim, whose epochs the stake actor keeps, is built, its weight read
+  and built again at that fee.
+- **The exit reserve** is computed from the heaviest legal `Release`, 148 388
+  weight at 600 atomic per unit (89 033 000 atomic, `ICD-R10`).
+- **`stake_in` refuses an amount that cannot bond**, local and before
+  anything is built, with its own code (`-29546`, wallet RPC 0.28.0) naming
+  the shortfall. It tests the caller's amount alone, never the amount plus
+  the cover draw, against the cheapest bond, its post's fee and the exit's
+  fee at today's rate. No shard request is added; when shard assignment
+  exists the gate is sized for the whole assigned set, since a persona is
+  funded once.
+- **A claim is made when its reward covers its own fee.** The fixed
+  1.398 SKL hold is deleted, reversing the "floored by the hold" half of
+  ruling 9 (2026-10-24). The gate judges the epochs the size bound keeps.
+
+**Why.** A fee on the weight limit marked every `P`-lane spend: the drain, the
+one the persona design needs to look like an ordinary transfer, paid about
+six times one. A persona funded below what can bond paid for a funding and
+then for its drain and got nothing. The hold, fixed in SKL at the genesis
+rate while the reward shrinks, never bound early and would force late
+forfeits while the real fee was a small fraction of it.
+
+**Recorded dependency.** The claim's fee stays a small share of its reward
+only while the fee floor follows the block reward; when the floor is
+decoupled (EUP-5 G, FL-R13's round), the claim rule is re-checked
+(`FOLLOWUPS.md`).
