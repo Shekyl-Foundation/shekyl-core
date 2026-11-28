@@ -11,8 +11,12 @@
 //! and under the string an event's `target:` names. [`targets`] reads both
 //! from a crate's `src/`, leaving out code compiled for its tests alone.
 //! [`subsystems_logged_by`] takes a binary's own crate and every workspace
-//! crate it depends on, as `cargo tree` resolves them for every platform,
-//! and maps each target to its [`Subsystem`].
+//! crate it depends on, and maps each target to its [`Subsystem`]. The
+//! dependencies are read from the workspace's own manifests (`cargo metadata
+//! --no-deps --offline`): normal edges between members on every platform,
+//! an optional one where the default features turn it on. Nothing outside
+//! the workspace is read, so the audit needs no registry, no lock file
+//! entry and no network.
 //!
 //! The source is read through the one lexer the `WSS-20` gate also reads
 //! through (`lex`), so every spelling of a macro call that gate pins (a
@@ -316,59 +320,279 @@ fn workspace_manifest() -> PathBuf {
         .join("Cargo.toml")
 }
 
-/// The workspace packages `cargo tree` prints for these arguments, by
-/// name, with their directories.
-fn tree(args: &[&str]) -> Result<BTreeMap<String, PathBuf>, String> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let output = Command::new(cargo)
-        .arg("tree")
-        .arg("--manifest-path")
-        .arg(workspace_manifest())
-        .args(args)
-        .args(["--prefix", "none", "--locked"])
-        .output()
-        .map_err(|e| format!("cargo tree could not start: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "cargo tree {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let text = String::from_utf8(output.stdout).map_err(|e| format!("cargo tree: {e}"))?;
-    Ok(text.lines().filter_map(package_dir).collect())
+/// One workspace member, as its manifest declares it.
+#[derive(Debug)]
+struct Member {
+    /// Its package directory.
+    dir: PathBuf,
+    /// Its feature table: each feature and what it turns on.
+    features: BTreeMap<String, Vec<String>>,
+    /// Its normal dependencies on other members.
+    dependencies: Vec<Dependency>,
 }
 
-/// The name and directory of the package on one `cargo tree --prefix none`
-/// line, when it has a directory: `name vX.Y.Z (/path)` on Unix,
-/// `name vX.Y.Z (C:\path)` on Windows, with ` (proc-macro)` before the
-/// directory for a proc macro and ` (*)` after it on a repeat. A registry
-/// package names no directory and a git one names a URL; both are `None`.
-fn package_dir(line: &str) -> Option<(String, PathBuf)> {
-    let line = line.trim_end().trim_end_matches(" (*)");
-    let name = line.split_whitespace().next()?;
-    let inner = line.strip_suffix(')')?;
-    // The first ` (` whose remainder is an absolute path opens the
-    // directory, so a directory holding ` (` itself is read whole.
-    inner
-        .match_indices(" (")
-        .map(|(at, _)| Path::new(&inner[at + 2..]))
-        .find(|dir| dir.is_absolute())
-        .map(|dir| (name.to_owned(), dir.to_path_buf()))
+/// One normal dependency of a member on another member.
+#[derive(Debug)]
+struct Dependency {
+    /// The member depended on, by package name.
+    member: String,
+    /// The name the depending manifest's features use for it: its rename,
+    /// or the package name.
+    alias: String,
+    /// Whether a feature must turn it on.
+    optional: bool,
+    /// Whether it asks for the member's default features.
+    default: bool,
+    /// The features it asks for.
+    features: Vec<String>,
+}
+
+/// The workspace's members by package name, read from the manifests alone.
+#[derive(Debug)]
+struct Workspace {
+    members: BTreeMap<String, Member>,
+}
+
+impl Workspace {
+    /// Reads `cargo metadata --no-deps --offline`. Only the workspace's own
+    /// manifests are read: no lock file entry, no registry and no network,
+    /// so the audit runs with an empty cargo home on any platform.
+    /// `cargo_home` replaces the cargo home `cargo` is given.
+    fn read(cargo_home: Option<&Path>) -> Result<Self, String> {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let mut command = Command::new(cargo);
+        command
+            .arg("metadata")
+            .arg("--manifest-path")
+            .arg(workspace_manifest())
+            .args(["--no-deps", "--offline", "--format-version", "1"]);
+        if let Some(home) = cargo_home {
+            command.env("CARGO_HOME", home);
+        }
+        let output = command
+            .output()
+            .map_err(|e| format!("cargo metadata could not start: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "cargo metadata failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        let text = String::from_utf8(output.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
+        Self::parse(&text)
+    }
+
+    /// The members of `cargo metadata --no-deps` output, each with its
+    /// normal dependencies on the others. A dependency on anything that is
+    /// not a member (a registry or git package, or a vendored path crate
+    /// outside the workspace) is not read: the audit reads members' source
+    /// only.
+    fn parse(json: &str) -> Result<Self, String> {
+        let metadata: serde_json::Value =
+            serde_json::from_str(json).map_err(|e| format!("cargo metadata: {e}"))?;
+        let packages = metadata["packages"]
+            .as_array()
+            .ok_or("cargo metadata: no `packages` array")?;
+        let field = |value: &serde_json::Value, key: &str| -> Result<String, String> {
+            value[key]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("cargo metadata: no string `{key}` in {value}"))
+        };
+        // Each member's directory, so a path dependency names its member.
+        let mut by_dir = BTreeMap::new();
+        for package in packages {
+            let manifest = PathBuf::from(field(package, "manifest_path")?);
+            let dir = manifest
+                .parent()
+                .ok_or_else(|| format!("{} has no directory", manifest.display()))?
+                .to_path_buf();
+            by_dir.insert(dir, field(package, "name")?);
+        }
+        let mut members = BTreeMap::new();
+        for (dir, name) in &by_dir {
+            let package = packages
+                .iter()
+                .find(|p| p["name"].as_str() == Some(name.as_str()))
+                .ok_or_else(|| format!("cargo metadata: {name} vanished"))?;
+            let mut features = BTreeMap::new();
+            for (feature, enables) in package["features"]
+                .as_object()
+                .ok_or_else(|| format!("cargo metadata: {name} has no feature table"))?
+            {
+                let enables = enables
+                    .as_array()
+                    .ok_or_else(|| format!("cargo metadata: {name}'s `{feature}` is no list"))?
+                    .iter()
+                    .map(|e| e.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| {
+                        format!("cargo metadata: {name}'s `{feature}` holds a non-string")
+                    })?;
+                features.insert(feature.clone(), enables);
+            }
+            let mut dependencies = Vec::new();
+            for dependency in package["dependencies"]
+                .as_array()
+                .ok_or_else(|| format!("cargo metadata: {name} has no dependency list"))?
+            {
+                // A normal edge has no kind; `dev` and `build` edges are not
+                // the binary's.
+                if !dependency["kind"].is_null() {
+                    continue;
+                }
+                let Some(member) = dependency["path"]
+                    .as_str()
+                    .and_then(|path| by_dir.get(Path::new(path)))
+                else {
+                    continue;
+                };
+                let package_name = field(dependency, "name")?;
+                let alias = dependency["rename"]
+                    .as_str()
+                    .map_or(package_name, str::to_owned);
+                let flag = |key: &str| {
+                    dependency[key]
+                        .as_bool()
+                        .ok_or_else(|| format!("cargo metadata: {name}'s {alias} has no `{key}`"))
+                };
+                let requested = dependency["features"]
+                    .as_array()
+                    .ok_or_else(|| format!("cargo metadata: {name}'s {alias} has no feature list"))?
+                    .iter()
+                    .map(|e| e.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| {
+                        format!("cargo metadata: {name}'s {alias} asks for a non-string")
+                    })?;
+                dependencies.push(Dependency {
+                    member: member.clone(),
+                    optional: flag("optional")?,
+                    default: flag("uses_default_features")?,
+                    features: requested,
+                    alias,
+                });
+            }
+            members.insert(
+                name.clone(),
+                Member {
+                    dir: dir.clone(),
+                    features,
+                    dependencies,
+                },
+            );
+        }
+        if members.is_empty() {
+            return Err("cargo metadata listed no workspace member".to_owned());
+        }
+        Ok(Self { members })
+    }
+
+    /// The members a build of `root` with its default features compiles:
+    /// `root` and every member reached over normal edges on every platform,
+    /// an optional dependency only where an enabled feature turns it on.
+    /// Features unify as cargo unifies them, so the walk runs until nothing
+    /// new is turned on.
+    fn closure(&self, root: &str) -> Result<BTreeMap<String, PathBuf>, String> {
+        if !self.members.contains_key(root) {
+            return Err(format!("{root} is not a workspace member"));
+        }
+        let mut asked: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        asked.insert(root, BTreeSet::from(["default"]));
+        loop {
+            let mut grew = false;
+            let names: Vec<&str> = asked.keys().copied().collect();
+            for name in names {
+                let member = &self.members[name];
+                let (active, wanted) = member.resolve(&asked[name]);
+                for dependency in &member.dependencies {
+                    let alias = dependency.alias.as_str();
+                    if dependency.optional && !active.contains(alias) {
+                        continue;
+                    }
+                    let mut features: BTreeSet<&str> =
+                        dependency.features.iter().map(String::as_str).collect();
+                    features.extend(wanted.get(alias).into_iter().flatten().copied());
+                    if dependency.default {
+                        features.insert("default");
+                    }
+                    let entry = asked.entry(dependency.member.as_str()).or_insert_with(|| {
+                        grew = true;
+                        BTreeSet::new()
+                    });
+                    for feature in features {
+                        grew |= entry.insert(feature);
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        Ok(asked
+            .into_keys()
+            .map(|name| (name.to_owned(), self.members[name].dir.clone()))
+            .collect())
+    }
+}
+
+impl Member {
+    /// What the features `asked` turn on, through the feature table: the
+    /// optional dependencies they activate, by alias, and the features they
+    /// ask of each dependency. `dep:x` activates `x`; `x/f` activates `x`
+    /// and asks it for `f`; `x?/f` asks `x` for `f` only if something else
+    /// activates it; a feature named after an optional dependency, with no
+    /// table entry, activates it.
+    fn resolve<'a>(
+        &'a self,
+        asked: &BTreeSet<&'a str>,
+    ) -> (BTreeSet<&'a str>, BTreeMap<&'a str, BTreeSet<&'a str>>) {
+        let mut enabled = BTreeSet::new();
+        let mut active = BTreeSet::new();
+        let mut wanted: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut weak = Vec::new();
+        let mut stack: Vec<&str> = asked.iter().copied().collect();
+        while let Some(feature) = stack.pop() {
+            if !enabled.insert(feature) {
+                continue;
+            }
+            let Some(enables) = self.features.get(feature) else {
+                // An implicit feature: the optional dependency of its name.
+                active.insert(feature);
+                continue;
+            };
+            for entry in enables {
+                if let Some(dependency) = entry.strip_prefix("dep:") {
+                    active.insert(dependency);
+                } else if let Some((dependency, feature)) = entry.split_once("?/") {
+                    weak.push((dependency, feature));
+                } else if let Some((dependency, feature)) = entry.split_once('/') {
+                    active.insert(dependency);
+                    wanted.entry(dependency).or_default().insert(feature);
+                } else {
+                    stack.push(entry);
+                }
+            }
+        }
+        for (dependency, feature) in weak {
+            if active.contains(dependency) {
+                wanted.entry(dependency).or_default().insert(feature);
+            }
+        }
+        (active, wanted)
+    }
 }
 
 /// Every workspace member that logs, by package name, with what it logs
 /// under.
 ///
 /// # Errors
-/// `cargo tree` failing, or a crate the scan cannot read.
+/// `cargo metadata` failing, or a crate the scan cannot read.
 pub fn workspace_logging() -> Result<BTreeMap<String, Logged>, String> {
-    let members = tree(&["--workspace", "--depth", "0", "-e", "normal"])?;
-    if members.is_empty() {
-        return Err("cargo tree listed no workspace member".to_owned());
-    }
+    let workspace = Workspace::read(None)?;
     let mut out = BTreeMap::new();
-    for (name, dir) in members {
-        let logged = targets(&dir, &name.replace('-', "_"))?;
+    for (name, member) in workspace.members {
+        let logged = targets(&member.dir, &name.replace('-', "_"))?;
         if logged.events > 0 {
             out.insert(name, logged);
         }
@@ -377,17 +601,14 @@ pub fn workspace_logging() -> Result<BTreeMap<String, Logged>, String> {
 }
 
 /// The subsystems a binary logs under: every target its own crate and the
-/// workspace crates it depends on (normal edges, every platform) log under,
-/// mapped to its subsystem.
+/// workspace crates it depends on (normal edges, every platform, its
+/// default features) log under, mapped to its subsystem.
 ///
 /// # Errors
-/// `cargo tree` failing, the binary not in its own tree, a crate the scan
+/// `cargo metadata` failing, the binary not a member, a crate the scan
 /// cannot read, nothing logged at all, or a target no subsystem covers.
 pub fn subsystems_logged_by(binary: &str) -> Result<BTreeSet<Subsystem>, String> {
-    let closure = tree(&["-p", binary, "-e", "normal", "--target", "all"])?;
-    if !closure.contains_key(binary) {
-        return Err(format!("cargo tree for {binary} does not list {binary}"));
-    }
+    let closure = Workspace::read(None)?.closure(binary)?;
     let mut out = BTreeSet::new();
     let mut events = 0;
     for (name, dir) in closure {
@@ -519,36 +740,123 @@ mod tests {
         assert!(scan_file("fn f() { info!(target: TARGET, \"x\"); }").is_err());
     }
 
-    /// A package's directory is read on this platform's own spelling of an
-    /// absolute path, after a proc macro's mark, before a repeat's, and with
-    /// a ` (` inside it. A registry or git package has none.
+    /// A member of a made-up workspace, in `cargo metadata`'s shape.
+    fn package(
+        name: &str,
+        features: &serde_json::Value,
+        dependencies: &serde_json::Value,
+    ) -> serde_json::Value {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        serde_json::json!({
+            "name": name,
+            "manifest_path": dir.join("Cargo.toml").display().to_string(),
+            "features": features,
+            "dependencies": dependencies,
+        })
+    }
+
+    /// A dependency on the made-up member `name`, or on a path outside the
+    /// workspace when `name` is no member, in `cargo metadata`'s shape.
+    fn on(name: &str, kind: Option<&str>, optional: bool) -> serde_json::Value {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        serde_json::json!({
+            "name": name,
+            "rename": null,
+            "kind": kind,
+            "optional": optional,
+            "uses_default_features": true,
+            "features": [],
+            "path": dir.display().to_string(),
+        })
+    }
+
+    /// The walk takes normal edges between members and leaves out dev and
+    /// build edges, registry and outside packages, and an optional
+    /// dependency no enabled feature turns on. A feature turns one on by
+    /// `dep:`, by `x/f` (through a rename too), and by an implicit feature;
+    /// `x?/f` asks without turning on; and a feature a dependent asks for
+    /// counts as the member's own.
     #[test]
-    fn a_tree_line_names_its_package_directory_on_any_platform() {
-        let own = env!("CARGO_MANIFEST_DIR");
-        let spaced = Path::new(own).join("a (b)");
-        let spaced = spaced.display();
-        let dir =
-            |line: &str| package_dir(line).map(|(name, dir)| (name, dir.display().to_string()));
-        let want = |dir: &str| Some(("shekyl-logging".to_owned(), dir.to_owned()));
-        assert_eq!(dir(&format!("shekyl-logging v0.1.0 ({own})")), want(own));
+    fn the_closure_follows_normal_edges_and_the_features_that_turn_them_on() {
+        let mut renamed = on("lib-r", None, true);
+        renamed["rename"] = "r".into();
+        let mut registry = on("serde", None, false);
+        registry["path"] = serde_json::Value::Null;
+        let json = serde_json::json!({ "packages": [
+            package(
+                "bin",
+                &serde_json::json!({
+                    "default": ["dep:opt-on", "r/extra", "core/extra-core"],
+                    "unused": ["dep:opt-off"],
+                }),
+                &serde_json::json!([
+                    on("core", None, false),
+                    on("opt-on", None, true),
+                    on("opt-off", None, true),
+                    renamed,
+                    on("dev-only", Some("dev"), false),
+                    on("build-only", Some("build"), false),
+                    on("outside", None, false),
+                    registry,
+                ]),
+            ),
+            package(
+                "core",
+                &serde_json::json!({ "default": ["unseen?/x"], "extra-core": ["dep:deep"] }),
+                &serde_json::json!([on("deep", None, true), on("unseen", None, true)]),
+            ),
+            package(
+                "opt-on",
+                &serde_json::json!({ "default": ["implicit"] }),
+                &serde_json::json!([on("implicit", None, true)]),
+            ),
+            package(
+                "lib-r",
+                &serde_json::json!({ "extra": ["dep:through-rename"] }),
+                &serde_json::json!([on("through-rename", None, true)]),
+            ),
+            package("opt-off", &serde_json::json!({}), &serde_json::json!([])),
+            package("deep", &serde_json::json!({}), &serde_json::json!([])),
+            package("unseen", &serde_json::json!({}), &serde_json::json!([])),
+            package("implicit", &serde_json::json!({}), &serde_json::json!([])),
+            package("through-rename", &serde_json::json!({}), &serde_json::json!([])),
+            package("dev-only", &serde_json::json!({}), &serde_json::json!([])),
+            package("build-only", &serde_json::json!({}), &serde_json::json!([])),
+        ]});
+        let workspace = Workspace::parse(&json.to_string()).expect("parse");
+        let closure = workspace.closure("bin").expect("closure");
         assert_eq!(
-            dir(&format!("shekyl-logging v0.1.0 ({own}) (*)")),
-            want(own)
+            closure.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "bin",
+                "core",
+                "deep",
+                "implicit",
+                "lib-r",
+                "opt-on",
+                "through-rename"
+            ]
         );
         assert_eq!(
-            dir(&format!("shekyl-logging v0.1.0 (proc-macro) ({own})")),
-            want(own)
+            closure["core"],
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("core")
         );
-        assert_eq!(
-            dir(&format!("shekyl-logging v0.1.0 ({spaced})")),
-            want(&spaced.to_string())
+        assert!(workspace.closure("outside").is_err());
+    }
+
+    /// The audit reads the workspace with an empty cargo home: it needs no
+    /// registry, no lock file entry and no network, on any platform.
+    #[test]
+    fn the_audit_reads_the_workspace_with_an_empty_cargo_home() {
+        let home = tempfile::tempdir().expect("cargo home");
+        let workspace = Workspace::read(Some(home.path())).expect("cargo metadata");
+        assert!(
+            workspace.members.len() > 50,
+            "{:?}",
+            workspace.members.keys()
         );
-        assert_eq!(dir("serde v1.0.228"), None);
-        assert_eq!(dir("serde_derive v1.0.228 (proc-macro)"), None);
-        assert_eq!(
-            dir("tor-rtcompat v0.30.0 (https://gitlab.torproject.org/tpo/core/arti#0123abcd)"),
-            None
-        );
+        let closure = workspace.closure("shekyl-logging").expect("closure");
+        assert!(closure.contains_key("shekyl-logging"), "{closure:?}");
     }
 
     /// The audit reads this crate's own tree: its subject exists.

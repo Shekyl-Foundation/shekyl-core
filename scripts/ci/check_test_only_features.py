@@ -182,8 +182,9 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     (
         "shekyl-logging",
         "audit",
-    ): "shekyl_logging::audit: reads each workspace crate's source and runs "
-    "`cargo tree` to learn what a binary logs under, for the tests that hold "
+    ): "shekyl_logging::audit: reads each workspace crate's source and the "
+    "workspace's manifests (`cargo metadata --no-deps --offline`) to learn "
+    "what a binary logs under, for the tests that hold "
     "the subsystem map and each binary's log-category keys to the code. A "
     "shipped binary has no source tree or cargo to read. Enabled from the "
     "daemon configuration's, the CLI's, the wallet RPC's and the tunnel's dev "
