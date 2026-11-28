@@ -233,7 +233,9 @@ mod tests {
 
     #[test]
     fn a_short_term_median_inside_the_band_passes_through() {
-        let inside = ZONE * 2;
+        // Midway between the floor and the ceiling: strictly inside the band
+        // at any S of 2 or more.
+        let inside = (ZONE + RATIFIED * ZONE) / 2;
         assert!(inside > ZONE && inside < RATIFIED * ZONE);
         assert_eq!(effective_median(ZONE, inside, &shipped()), inside);
     }
@@ -253,8 +255,11 @@ mod tests {
     #[test]
     fn a_saturating_ceiling_does_not_wrap_and_clamp_down() {
         assert_eq!(effective_median(u64::MAX, 0, &shipped()), u64::MAX);
+        // The smallest long-term median whose S-fold product overflows, at any
+        // S of 2 or more: a wrapping multiply would clamp it down to below its
+        // own floor.
         assert_eq!(
-            effective_median(u64::MAX / 2, u64::MAX, &shipped()),
+            effective_median(u64::MAX / RATIFIED + 1, u64::MAX, &shipped()),
             u64::MAX
         );
     }

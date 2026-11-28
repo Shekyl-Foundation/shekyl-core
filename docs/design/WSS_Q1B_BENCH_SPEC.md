@@ -162,7 +162,7 @@ The chain that does exist:
    `shekyl_economics::emission::block_weight_limit(median, zone)` =
    `2 × max(median, zone)` — `shekyl-economics/src/emission.rs:265`.
 
-   **Sustained early-chain ceiling = `2 × 3 × 300 000` = 1 800 000 weight.**
+   **Sustained early-chain ceiling = `2 × 2 × 300 000` = 1 200 000 weight.**
 
 4. The densest leaf-producing shape is searched over the type-bounded
    `(n_in, n_out)` grid through `shekyl_tx_weight::predict_weight` — the
@@ -174,9 +174,10 @@ The chain that does exist:
    there is no second filter to discount by. The coinbase is charged at
    `MAX_OUTPUTS` (16), an upper bound that cannot move a five-figure result.
 
-**Result at depth 6: 800 leaves/block**, hence a worst-case replay window of
-`800 × 725` = **580 000 leaves** (~74 MB of leaf scalars — comfortably within
-the 8 GB rig).
+**Result at depth 6: 528 leaves/block**, hence a worst-case replay window of
+`528 × 725` = **382 800 leaves** (~49 MB of leaf scalars — comfortably within
+the 8 GB rig). That window is a depth-4 tree at every model depth from 3 to 7
+(382 800 … 406 000 leaves, below `min_leaves_for_depth(5)` = 467 857).
 
 **The rate falls as the tree deepens**, because a deeper tree means a larger
 `fcmp_proof_size`, a heavier transaction, and fewer of them per block. That is
@@ -335,7 +336,7 @@ by the 5 s budget.
 
 **Why this is a ruling and not an oversight.** Do the arithmetic the spend edge
 invites and the open edge's answer is pre-written: 790 blocks at the
-1 800 000-weight sustained ceiling is **≈ 1.4 GB decoded** (≈ 2.8 GB on the
+1 200 000-weight sustained ceiling is **≈ 0.95 GB decoded** (≈ 1.9 GB on the
 wire, which is hex). No hardware refetches that in 5 s. **Grading there would
 write §6.3.4 row 3's miss response — the companion file — before measuring
 anything**, which is precisely the failure the amendment above was made to
