@@ -12,9 +12,10 @@ mod core;
 pub mod lanes;
 
 pub use core::{
-    spawn, Answer, Carriage, CarriedAnswer, EventSink, EvictAnswer, FirstReading, KeyedChain,
-    KeyedPool, NodeDoor, NotRead, NotReconciled, OfferReply, OperatorDoor, OutsideDoor, OwnerParts,
-    OwnerThread, PoolEvent, PoolRead, PoolRow, Reading, RulesAt, ShownAnswer, TipDone, Wall,
+    spawn, Answer, Carriage, CarriedAnswer, EventSink, EvictAnswer, Facts, FirstReading,
+    KeyedChain, KeyedPool, NodeDoor, NotRead, NotReconciled, OfferReply, OperatorDoor, OutsideDoor,
+    OwnerParts, OwnerThread, PoolEvent, PoolRead, PoolRow, Reading, RulesAt, ShownAnswer, TipDone,
+    Wall,
 };
 pub use lanes::{
     Capacity, Charge, Outside, RelayedLane, Source, SourceBound, WorkClass, PROOF_WORKERS,

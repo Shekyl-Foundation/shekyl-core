@@ -22,13 +22,13 @@ use shekyl_chain_rules::{AdmissionPolicy, CenRow, InvalidBlock, Locus, RuleSet, 
 use shekyl_chain_store::pool::{PoolRecord, PoolStore, ReceivedHour};
 use shekyl_chain_store::store::ChainStore;
 use shekyl_types::archival::SettlementEpochBlocks;
-use shekyl_types::{TxHash, UnixSeconds};
+use shekyl_types::{KeyImage, TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
 use super::{
-    spawn_judged, Answer, Carriage, CarriedAnswer, FirstReading, Judge, Msg, NotRead,
+    spawn_judged, Answer, Carriage, CarriedAnswer, Facts, FirstReading, Judge, Msg, NotRead,
     NotReconciled, OfferReply, OutsideDoor, OwnerParts, OwnerThread, PoolEvent, PoolRead,
-    ReadScope, Reading,
+    ReadScope,
 };
 use crate::owner::lanes::{Capacity, Outside, Source, SourceBound, PROOF_WORKERS};
 use crate::pool::Pool;
@@ -41,6 +41,12 @@ const WAIT: Duration = Duration::from_secs(60);
 const ADMITTED: PoolRecord = PoolRecord {
     received: ReceivedHour::from_raw(1),
     public: true,
+};
+
+/// A planted entry this node holds in its stem phase: not shown.
+const UNPUBLISHED: PoolRecord = PoolRecord {
+    received: ReceivedHour::from_raw(1),
+    public: false,
 };
 
 /// The name of an answer, for a reply to send back.
@@ -57,7 +63,7 @@ const fn name(answer: &Answer) -> &'static str {
 struct Told(mpsc::Sender<&'static str>);
 
 impl OfferReply for Told {
-    fn answered(self: Box<Self>, answer: Answer, _reading: Option<&Reading<'_, '_>>) {
+    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
         let _gone = self.0.send(name(&answer));
     }
 }
@@ -70,7 +76,7 @@ impl OfferReply for PanicsAtFirstReading {
         panic!("the caller's first reading panics");
     }
 
-    fn answered(self: Box<Self>, answer: Answer, _reading: Option<&Reading<'_, '_>>) {
+    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
         let _gone = self.0.send(name(&answer));
     }
 }
@@ -115,6 +121,16 @@ struct Rig {
 }
 
 fn rig(name: &str, planted: Vec<Transaction>, judge: &Judge, sink_panics: bool) -> Rig {
+    let planted = planted.into_iter().map(|tx| (tx, ADMITTED)).collect();
+    rig_planting(name, planted, judge, sink_panics)
+}
+
+fn rig_planting(
+    name: &str,
+    planted: Vec<(Transaction, PoolRecord)>,
+    judge: &Judge,
+    sink_panics: bool,
+) -> Rig {
     let chain_path = tmp(&format!("{name}-chain"));
     let pool_path = tmp(&format!("{name}-pool"));
     let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
@@ -127,8 +143,8 @@ fn rig(name: &str, planted: Vec<Transaction>, judge: &Judge, sink_panics: bool) 
         shekyl_chain_rules::HARNESS_NETWORK_ID,
     )
     .expect("a pool");
-    for tx in planted {
-        let _txid = pool.plant(tx, ADMITTED);
+    for (tx, record) in planted {
+        let _txid = pool.plant(tx, record);
     }
     let events = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&events);
@@ -375,4 +391,78 @@ fn a_panicking_reply_or_sink_cannot_take_the_owner_down() {
         .iter()
         .any(|event| matches!(event, PoolEvent::ReplyPanicked(Source::Peer(3)))));
     assert!(rig.held().is_empty(), "the owner still answers");
+}
+
+/// A reply that reports, at its first reading, whether it could see one
+/// entry's record and the spender of one key image.
+struct Probes {
+    id: TxHash,
+    image: KeyImage,
+    saw: mpsc::Sender<(bool, bool)>,
+}
+
+impl OfferReply for Probes {
+    fn first_reading(&mut self, reading: &FirstReading<'_, '_>) {
+        let _gone = self.saw.send((
+            reading.pool.record(&self.id).is_some(),
+            reading.pool.spender(&self.image).is_some(),
+        ));
+    }
+
+    fn answered(self: Box<Self>, _answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {}
+}
+
+/// Ruling C: what a caller may know is what is in chain, what is shown, and
+/// the operator's own. An entry held unpublished is in neither an outside
+/// door's read nor an outside offer's first reading (its record, the
+/// spender of its key image); the operator and the node see it.
+/// Red edit: give every source the held scope at the first reading, or
+/// read held for an outside door.
+#[test]
+fn an_outside_caller_never_sees_an_entry_held_unpublished() {
+    let chain = spendable_chain();
+    let held = listed_on(&chain, [0x67; 32]);
+    let id = held.txid_parts().hash;
+    let image = *crate::pool::key_images_of(&held)
+        .first()
+        .expect("a spend has a key image");
+    let rig = rig_planting(
+        "scope",
+        vec![(held, UNPUBLISHED)],
+        &judge(Vec::new(), Vec::new()),
+        false,
+    );
+    let outside = rig.owner.outside(Outside::Peer(9));
+    let shown = outside
+        .read_shown()
+        .expect("sent")
+        .recv_timeout(WAIT)
+        .expect("answered");
+    let PoolRead::Live(rows) = shown else {
+        panic!("the pool is not retired");
+    };
+    assert!(rows.iter().all(|row| row.id != id), "not in the shown read");
+    assert!(rig.held().contains(&id), "the node's read holds it");
+    let (saw, seen) = mpsc::channel();
+    let offered = || listed_on(&chain, [0x68; 32]);
+    outside.offer(
+        offered(),
+        Carriage::Broadcast,
+        Box::new(Probes {
+            id,
+            image,
+            saw: saw.clone(),
+        }),
+    );
+    assert_eq!(
+        seen.recv_timeout(WAIT),
+        Ok((false, false)),
+        "an outside caller"
+    );
+    rig.owner.operator().offer(
+        offered(),
+        Carriage::Stem,
+        Box::new(Probes { id, image, saw }),
+    );
+    assert_eq!(seen.recv_timeout(WAIT), Ok((true, true)), "the operator");
 }

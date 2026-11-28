@@ -254,9 +254,10 @@ pub struct FirstReading<'a, 's> {
     pub rule_set: &'a RuleSet,
 }
 
-/// What the owner read when it applied a verdict, for a reply that names
-/// its verdict from facts. The proofs have run, so the whole view is here;
-/// the submit engine's gather runs on it, on the owner's thread.
+/// What the owner read when it applied a verdict after the proofs, for a
+/// reply that names its verdict from facts. The proofs have run, so the
+/// whole view is here; the submit engine's gather runs on it, on the
+/// owner's thread.
 pub struct Reading<'a, 's> {
     /// The pool, as the relay and the submit engine read it.
     pub pool: RelayView<'a>,
@@ -264,6 +265,16 @@ pub struct Reading<'a, 's> {
     pub view: &'a SnapshotView<'s>,
     /// The rule set at the connecting height.
     pub rule_set: &'a RuleSet,
+}
+
+/// What the owner read when it answered an offer.
+pub enum Facts<'r, 'a, 's> {
+    /// Answered before the proofs ran (a duplicate the asker may know, a
+    /// policy refusal): keyed lookups only, as far as the asker may know.
+    /// An answer that costs nothing must not read what the proofs pay for.
+    Keyed(&'r FirstReading<'a, 's>),
+    /// Answered after the proofs: the whole view.
+    Proved(&'r Reading<'a, 's>),
 }
 
 /// What became of an offer.
@@ -286,9 +297,9 @@ pub trait OfferReply: Send {
     /// The first reading, when the owner takes the offer.
     fn first_reading(&mut self, _reading: &FirstReading<'_, '_>) {}
 
-    /// The verdict, with the reading made when it was applied. `None` when
+    /// The verdict, with what the owner read when it gave it. `None` when
     /// the chain or the pool could not be read.
-    fn answered(self: Box<Self>, answer: Answer, reading: Option<&Reading<'_, '_>>);
+    fn answered(self: Box<Self>, answer: Answer, facts: Option<Facts<'_, '_, '_>>);
 }
 
 /// What the owner tells the rest of the node. One sender for each fact, so
@@ -936,8 +947,8 @@ fn first_reading(reply: &mut Box<dyn OfferReply>, reading: &FirstReading<'_, '_>
 
 /// Answer `reply`. A panic in the caller's code is caught: it can only lose
 /// that answer.
-fn answer(reply: Box<dyn OfferReply>, answer: Answer, reading: Option<&Reading<'_, '_>>) {
-    let _lost = catch_unwind(AssertUnwindSafe(move || reply.answered(answer, reading)));
+fn answer(reply: Box<dyn OfferReply>, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
+    let _lost = catch_unwind(AssertUnwindSafe(move || reply.answered(answer, facts)));
 }
 
 /// Tell every waiter the same answer.
@@ -1424,6 +1435,25 @@ impl Owner {
         Some(floors)
     }
 
+    /// What a caller who has proved nothing may read: keyed lookups, and of
+    /// the pool only what `scope` lets it know.
+    fn keyed<'a, 's>(
+        &'a self,
+        snap: &'a ReadSnapshot<'s>,
+        view: &'a SnapshotView<'s>,
+        rule_set: &'a RuleSet,
+        scope: ReadScope,
+    ) -> FirstReading<'a, 's> {
+        FirstReading {
+            chain: KeyedChain { snap, view },
+            pool: KeyedPool {
+                view: self.pool.relay_view(),
+                scope,
+            },
+            rule_set,
+        }
+    }
+
     /// Steps 1 to 5 for an offer whose turn it is. The offer's charge is
     /// released wherever it ends: it is dropped with the offer.
     fn take_offer(&mut self, source: Source, offer: Offer) {
@@ -1450,20 +1480,7 @@ impl Owner {
         } else {
             ReadScope::Shown
         };
-        let read_first = first_reading(
-            &mut reply,
-            &FirstReading {
-                chain: KeyedChain {
-                    snap: &snap,
-                    view: &view,
-                },
-                pool: KeyedPool {
-                    view: self.pool.relay_view(),
-                    scope,
-                },
-                rule_set: &rule_set,
-            },
-        );
+        let read_first = first_reading(&mut reply, &self.keyed(&snap, &view, &rule_set, scope));
         if !read_first {
             (self.events)(PoolEvent::ReplyPanicked(source));
             answer(reply, Answer::Fault, None);
@@ -1487,15 +1504,10 @@ impl Owner {
             None => false,
         };
         if let (true, Some(duplicate)) = (may_know, duplicate) {
-            let reading = Reading {
-                pool: self.pool.relay_view(),
-                view: &view,
-                rule_set: &rule_set,
-            };
             answer(
                 reply,
                 Answer::Settled(Admission::Duplicate(duplicate)),
-                Some(&reading),
+                Some(Facts::Keyed(&self.keyed(&snap, &view, &rule_set, scope))),
             );
             return;
         }
@@ -1504,15 +1516,10 @@ impl Owner {
             return;
         };
         if let Err(refused) = policy_form(&tx, &self.policy, &floors) {
-            let reading = Reading {
-                pool: self.pool.relay_view(),
-                view: &view,
-                rule_set: &rule_set,
-            };
             answer(
                 reply,
                 Answer::Settled(Admission::Refused(Judged::Policy(refused))),
-                Some(&reading),
+                Some(Facts::Keyed(&self.keyed(&snap, &view, &rule_set, scope))),
             );
             return;
         }
@@ -1571,6 +1578,12 @@ impl Owner {
             charge,
             reply,
         } = held;
+        if self.retired {
+            // The pool retired while a worker held this: nothing is offered
+            // to a retired pool's file.
+            answer(reply, Answer::Fault, None);
+            return;
+        }
         let step1 = match step1 {
             Ok(step1) => step1,
             Err(unjudged) => {
@@ -1675,7 +1688,11 @@ impl Owner {
             view: &view,
             rule_set: &rule_set,
         };
-        answer(reply, Answer::Settled(admission), Some(&reading));
+        answer(
+            reply,
+            Answer::Settled(admission),
+            Some(Facts::Proved(&reading)),
+        );
     }
 
     /// The tip moved: kept proof results go, and one reconcile round runs.
