@@ -131,7 +131,13 @@ Context for that reading, without settling it:
   differs by 41.6 ns raw, at `|t|` 3.28, with no class difference to find.
   The accepted figure and this one are both cropped ones.
 - **The decapsulation closure is unchanged** from `d4917e9f79` to
-  `36f31e3998`: `rust/Cargo.lock` moves none of its crates. The harness
+  `36f31e3998`:
+  - `rust/Cargo.lock` resolves every crate of `fips203`'s dependency
+    closure, 41 crates with `subtle` among them, to the same version;
+  - `rust/.cargo/config.toml`'s MSVC rustflags (`+crt-static`) and the
+    1.94.0 toolchain are unchanged.
+
+  The harness
   did change. Its planted control moved onto the pass line's classes,
   which changes the binary (`2f70d07b…` against the accepted
   `2ec40efc…`).

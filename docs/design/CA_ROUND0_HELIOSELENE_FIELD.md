@@ -176,13 +176,17 @@ reopen criterion, and goes to Rick (§9).
 
 ## 4. Candidate shapes
 
-Each shape is put as a question. "Closes `CA-2`" is a prediction until
-the shape's direct rows are measured flat on the B2 host. Every
-prediction below is untested.
+**Ruled 2026-11-28:**
+- `CA-1` and `CA-2` are separated.
+- None of the shapes below is carried forward as `CA-2`'s fix. That fix
+  and its evidence are recorded with the fix.
+- (a), (b) and (d) remain options for `CA-1`'s dependency question (§6).
+- The "`CA-2` predicted" lines below are superseded by this ruling. They
+  are kept as the round posed them.
 
 ### (a) Port `HelioseleneField` onto `prime-field`
 
-- **Closes:** `CA-2` predicted, since the representation becomes
+- **Closes:** (superseded: see the ruling above) `CA-2` predicted, since the representation becomes
   Montgomery and the reduction becomes crypto-bigint 0.7's
   `montgomery_reduction`. `CA-1` for `HelioseleneField` only (§2.3).
 - **Replaces audited code:** all of `src/field/verified/`: `red512`,
@@ -207,7 +211,7 @@ prediction below is untested.
 
 ### (b) A Montgomery representation inside the existing type, hand-written over crypto-bigint 0.5
 
-- **Closes:** `CA-2` predicted. `CA-1` not at all: the field stays on
+- **Closes:** (superseded: see the ruling above) `CA-2` predicted. `CA-1` not at all: the field stays on
   crypto-bigint 0.5.
 - **Replaces audited code:** `red512` in mul and square, with new
   arithmetic that nobody has verified.
@@ -220,7 +224,7 @@ prediction below is untested.
 
 - **The shape:** each secret operand is held as x·λ for a per-proof
   random λ, unblinded with one extra multiplication by λ⁻¹ per product.
-- **Closes:** `CA-2` only if the dependence is on operand values that
+- **Closes:** (superseded: see the ruling above) `CA-2` only if the dependence is on operand values that
   the blinding randomises. Values that repeat within a proof would still
   repeat under the same λ. `CA-1` not at all.
 - **Cost:** at least one more field multiplication per multiplication,
@@ -244,7 +248,7 @@ prediction below is untested.
   - mul, square, add, sub and neg, by fiat;
   - inversion, by fiat's `divstep`, driven as RustCrypto's
     `impl_field_invert!` drives it.
-- **Closes:** `CA-2` predicted (same representation argument as (a)).
+- **Closes:** (superseded: see the ruling above) `CA-2` predicted (same representation argument as (a)).
   `CA-1` for the field's arithmetic. crypto-bigint 0.5 stays for the
   wide reduction's input type and the curve macro's constants, as in
   (a).
@@ -318,6 +322,27 @@ the resync is ruled first, the one-proof timings are taken on the
 resynced pin. Each prototype's `point.rs` is then rebased onto the new
 `DivisorCurve` impl first. The field's mul and square figures do not
 depend on it.
+
+### Field cost (measured 2026-11-28)
+
+`ca-round0-fieldbench` (shekyl-dev `tools/ca-round0-field`): ns per
+operation of dependent chains, the median of 11 rounds, on one core,
+release build, rustc 1.94.0. It measures cost, not leakage.
+
+| Field | Pi 4 mul | Pi 4 square | Pi 4 invert | Pi 4 sqrt | x86_64 VM mul | x86_64 VM square |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| current | 162.4 | 130.1 | 24,816 | 39,623 | 74.0 | 53.9 |
+| (a) `prime-field` | 225.1 | 185.0 | 23,611 | 75,891 | 92.7 | 74.1 |
+| (d) fiat-crypto | 193.4 | 155.0 | 77,007 | 49,110 | 69.1 | 60.9 |
+| `Field25519` | 193.5 | 153.7 | 73,992 | 74,591 | 61.2 | 52.8 |
+
+- **The floor device** (Pi 4, Cortex-A72) was claimed quiet. A second
+  run there agrees within 2 %.
+- **The x86_64 figures** come from a shared build VM and are indicative
+  only.
+- **On the floor device:** (a) costs +39 % mul and +42 % square, and
+  (d) +19 % for both. (d)'s inversion is 3.1 times the current one.
+- **The one-proof cost** waits for the resync (§9, question 5).
 
 ## 6. `CA-1` beyond `HelioseleneField`
 
@@ -421,13 +446,21 @@ already predate it. That timing is Rick's call (§9).
 
 ## 9. Questions for Rick
 
-The laptop baseline crosses (§3). The measurements still owed before
-these can be answered on numbers:
-- each surviving shape's direct rows on that host;
-- the field and one-proof costs on the floor device and x86_64.
+The laptop baseline crosses (§3). The field cost is measured (§5). The
+one-proof cost follows the resync.
 
-They are posed now so the reading can be argued while the measurements
-run.
+**Rick ruled on 2026-11-28:**
+1. `CA-1` and `CA-2` are separated, and none of (a)–(d) is `CA-2`'s fix
+   (§4).
+2. The direction stands: inventory the crypto-bigint uses, and consider
+   fiat-crypto for `Field25519`.
+3. Withdrawn.
+4. The note lands now, at the level already public: shekyl-core #1576.
+5. The resync goes first (shekyl-core #1577), and the round's
+   measurements are taken again on the resynced build.
+6. Investigate before ruling again. #1573 is held.
+
+The questions as they were posed:
 
 1. **Which representation for `HelioseleneField`?**
    - The problem: `CA-2` closes only on the code side, and both
