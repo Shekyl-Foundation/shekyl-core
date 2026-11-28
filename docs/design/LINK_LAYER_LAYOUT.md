@@ -110,7 +110,7 @@ Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing
 
 - `Declared`, `Cap` and `Charge` are distinct types. A `Declared` becomes a `Charge` only through admission, which takes the command's `Cap` and the pool.
 - No value means "unlimited". Every command has a `Cap`; a chain-state cap is supplied, never defaulted.
-- A delivered message owns its `Charge`, and dropping it is the release (rule 18), so a charge cannot be leaked or released twice.
+- A delivered message owns its `Charge`, and dropping it is the release (rule 118), so a charge cannot be leaked or released twice.
 
 ## 8. Not in this draft
 
