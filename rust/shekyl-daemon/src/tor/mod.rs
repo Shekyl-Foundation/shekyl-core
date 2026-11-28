@@ -67,6 +67,8 @@ mod loop_tests;
 pub(crate) mod onion_key;
 mod probe;
 mod requests;
+#[cfg(test)]
+mod trace_tests;
 
 use self::inbox::{inbox, Arrival, Changed, Inbox, Owner, Timer, Wanted, Woken};
 

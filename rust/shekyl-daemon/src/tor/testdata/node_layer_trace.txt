@@ -1,0 +1,30 @@
+# The node layer's action trace (TOR_SUPERVISOR_LIFT_ROUND.md §9.1, L1).
+# Recorded from the unsplit core; see tor/trace_tests.rs. One line per
+# world: its folds and the SHA-256 of its whole trace. Then how often the
+# worlds reached each state where one input reads both halves.
+run managed-clearnet-a folds 2439 sha256 8e65082c99d788d78495fd21c1e1a327f9323cfbd94e3b22e154210fb98baa86
+run managed-clearnet-b folds 2182 sha256 c560f7e9cfdc532da290c669c712606ea6860170c28e78dedc1d50144c00f9d0
+run managed-clearnet-c folds 2143 sha256 6e9bfca27c37d52215e8431a13b56557e877e3ce55a353ad17d35ba772c549db
+run managed-tor-only-a folds 1918 sha256 d6a953ef197d0969f582c4bcf575e2479d6b00278cc77457719d646a99c28692
+run managed-tor-only-b folds 2446 sha256 8cb06a43c7a7981660fd9782a60b06efaa600c30b5dc44a9e6a28c4a182c0fce
+run managed-tor-only-c folds 2082 sha256 43687473302947feaf7ca61dc0f333eb3ebbef0796d56d23b77edaaa3fc5fb5f
+run managed-clearnet-d folds 1887 sha256 e1deacdea5964cc3c8a772a332bfff754518168d3bd2f4c0d8915a13292c08ff
+run managed-clearnet-e folds 2246 sha256 6e4547b590451f9f36c25d1cb0e0d975304f03b59af3a0d9826b0f594c8ddb3e
+run managed-tor-only-d folds 2207 sha256 50afe1a69b56cd8980427722e4c6f38318128b0070ea6c9a741f01e134de332c
+run managed-tor-only-e folds 2022 sha256 8c8a1de3cc2bbe13eb353584257a962e8a3d2f56eea28b8b2f01553772dc6ddb
+run managed-persistent-a folds 2088 sha256 54df160bd26dd3c4136f8a92b827ad335f97ba862e2b3674f013b6497675593a
+run managed-persistent-b folds 2194 sha256 89a54ceb2790602deb7e3ff67a64b547d3395e8e3d24395ec4b914856b61a2de
+run off-a folds 91 sha256 3ea5cab6c79f51d4b384e51572dd89e3cde0fac84ce3f72f85af696c6342eb73
+run off-b folds 95 sha256 1035d2694046df70257da1d000d734e625bad1e299deed7f243d65326cb6f18f
+run operator-a folds 96 sha256 2b17abbbc57568729fa2112c421a54707d6f6e03c9dadb816b5b55b972732250
+run operator-b folds 93 sha256 9530c23aa40ac9375bfe1dbb4bc9f2203af79ed54cece57c5fb1dc194bf2e8fc
+reach check_says_impaired 19
+reach check_says_working 23
+reach node_fact_answers_want 65
+reach origin_said 26
+reach origin_unsaid 25
+reach quiet_line_said 3
+reach quiet_line_stands 177
+reach tor_unreachable_impairs 40
+reach unmanaged_path_reading 68
+reach wanted_while_unreachable 59
