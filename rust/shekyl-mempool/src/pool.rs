@@ -157,11 +157,16 @@ pub(crate) struct Held {
 
 impl Held {
     /// `tx` under `record`, its weight and fee read off its bytes.
-    pub(crate) fn of(tx: Transaction, record: PoolRecord, pass: Option<StatelessPass>) -> Self {
+    pub(crate) fn of(
+        tx: impl Into<Arc<Transaction>>,
+        record: PoolRecord,
+        pass: Option<StatelessPass>,
+    ) -> Self {
+        let tx: Arc<Transaction> = tx.into();
         Self {
             weight: u64::try_from(tx.weight()).unwrap_or(u64::MAX),
             fee: AtomicUnits::from_raw(fee_paid(&tx)),
-            tx: Arc::new(tx),
+            tx,
             record,
             pass,
         }
@@ -369,7 +374,7 @@ impl Pool {
     )]
     pub(crate) fn admit_from<'id, V: ChainView<'id>>(
         &mut self,
-        tx: Transaction,
+        tx: impl Into<Arc<Transaction>>,
         step1: Step1,
         arrival: Arrival,
         now: UnixSeconds,
@@ -377,6 +382,8 @@ impl Pool {
         rule_set: &RuleSet,
         policy: &AdmissionPolicy,
     ) -> Result<Admission, PoolFault<V::Fault>> {
+        // Shared, never copied: the owner hands over the body it holds.
+        let tx: Arc<Transaction> = tx.into();
         let txid = tx.txid_parts().hash;
         let carried = arrival == Arrival::Carried;
         match self.duplicate(&txid, chain)? {

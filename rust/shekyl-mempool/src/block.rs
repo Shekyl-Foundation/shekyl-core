@@ -121,9 +121,9 @@ impl Pool {
     /// [`Self::returned`] with step 1 already judged, outside the pool
     /// lock. The lock then covers the duplicate check, the file, and the
     /// view-bound half of the door — not the signatures and proofs.
-    pub fn offer_prepared<'id, V: ChainView<'id>>(
+    pub fn offer_prepared<'id, V: ChainView<'id>, T: Into<std::sync::Arc<Transaction>>>(
         &mut self,
-        offers: Vec<(Transaction, Result<StatelessPass, InvalidBlock>)>,
+        offers: Vec<(T, Result<StatelessPass, InvalidBlock>)>,
         now: UnixSeconds,
         chain: &V,
         rule_set: &RuleSet,
@@ -134,6 +134,7 @@ impl Pool {
             faults: Vec::new(),
         };
         for (tx, step1) in offers {
+            let tx: std::sync::Arc<Transaction> = tx.into();
             let txid = tx.txid_parts().hash;
             match self.admit_from(
                 tx,
