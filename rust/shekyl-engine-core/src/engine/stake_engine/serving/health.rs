@@ -26,8 +26,11 @@ use shekyl_p_host::ServeCounters;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-/// Sample the host's counters until cancelled, then return so the serving
-/// task can disarm the row as not-serving.
+/// Sample the host's counters until cancelled. Cancellation is the host
+/// stopping: the probe disarms its row as not-serving and defuses its
+/// guard before returning, so a clean exit does not read check-stopped.
+/// The serving task awaits this handle before it disarms the rows it
+/// owns, and a reading cannot land after not-serving.
 ///
 /// `sample` is one read of the session totals — in production
 /// `ServeCounters::read` over the host's detached
@@ -38,12 +41,6 @@ use tokio_util::sync::CancellationToken;
 /// host answered between bind and now rather than sitting `NotServing`
 /// for a cadence, and so a refusal in that interval is reported rather
 /// than folded into a baseline.
-///
-/// Returns only on `cancel`. Cancellation is the host stopping: the probe
-/// disarms its row as not-serving and defuses its guard before returning,
-/// so a clean exit does not read check-stopped. The caller still awaits
-/// the handle before disarming the rows it owns, so a reading in flight
-/// cannot land after not-serving.
 pub(crate) fn spawn_health_probe(
     mut sample: impl FnMut() -> ServeCounters + Send + 'static,
     cadence: Duration,
