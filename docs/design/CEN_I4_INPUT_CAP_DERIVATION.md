@@ -1,6 +1,6 @@
 # CEN-I4 — deriving the transaction input cap (`ICD-`)
 
-**Status:** RULED — Round 0 (Rick, 2026-11-22), and the fragment count (2026-11-27, §11). The cutover is shekyl-core #1543.
+**Status:** RULED — Round 0 (Rick, 2026-11-22), the fragment count (2026-11-27, §11), and the surge factor (S = 2, 2026-11-28, §11). The cutover is shekyl-core #1543.
 Consensus surface: the design is ruled here before any code moves, then one
 rule-107 cutover PR moves every consumer together. Identifier family `ICD-`
 (registered in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2):
@@ -19,7 +19,7 @@ rule; `ICD-R7` no rounding to a padding boundary; `ICD-R8` the coupling to the
 weight limit is accepted; `ICD-R9` the maximum tree depth is 14; `ICD-R10` the
 standoff reserve is computed; `ICD-R11` the cap is checked before the weight;
 `ICD-R12` the row floors stay. **Handed to EUP-5 G (§10):** `ICD-Q6`,
-`ICD-F15`. **Ruled 2026-11-27 (§11):** the cover carrier's fragment count is
+`ICD-F15`, `ICD-F22`. **Ruled 2026-11-27 (§11):** the cover carrier's fragment count is
 8, as derived; whether the carrier keeps fragments is cover-by-shape's.
 
 ## 0. What the cap is, and why it is decided now
@@ -380,13 +380,13 @@ view it is not flat:
   conservative bracket at depth 24, where the cost per byte has to be measured,
   not assumed.
 
-**Disposition proposed:** the cap is not the per-block bound. The cutover
-re-runs the GAP-7 sweep, batched as blocks are, with the new shapes added
-(every Selene step up to `N(d)` at the depths the sweep covers, and the
-current cap's own step shapes such as 7 inputs at depth 3) on the floor
-device, and GAP-7's margin and S = 3 are re-checked against it. If the re-run
-moved either, that would be a finding for the C2-R2 owners, not a reason to
-keep the cap at 8.
+**Disposition (measured 2026-11-28, §8.2):** the cap is not the per-block
+bound. The cutover re-ran the GAP-7 sweep on the floor device at every
+padding step up to `N(d)` at depths 2 to 14, with a zone fill at depths 2, 7
+and 14. S = 3 held through depth 7 and failed from depth 8; at depth 14 the
+conservative `surge_max` is 2.02, and Rick re-signed S = 2 (§11). At a cap of
+8 the depth-14 figure would be 2.26, so most of the fall is depth, not the
+cap.
 
 ## 4. Job 2: the work a relay wastes on one invalid transaction
 
@@ -764,6 +764,7 @@ the cutover sweeps them.
   claimed in the estate's usage file before the run (rule 38). The embargo
   floor (#1516) follows from the table.
 - **The GAP-7 sweep at the new shapes** (§3), on the floor device.
+  **MEASURED 2026-11-28; §8.2.**
 - **The standoff reserve** re-derived (§7).
 - **The model's test vectors:** the 192 KAT cells and the real proofs past 8
   inputs pinned against the `const` `FcmpPlusPlus::proof_size` (`ICD-R1`), and
@@ -834,6 +835,35 @@ interval is within 1.25 % of its estimate.
   head over the same 22 counts, on an x86-64 laptop with the laptop unused
   during the run (22.133 ms at one input, 214.06 ms at 22); it derives
   nothing.
+
+### 8.2 The block-verification sweep — measured 2026-11-28
+
+One floor session (`docs/benchmarks/gap7_block_verify_pi4_rust_20261128T062911Z.txt`;
+#1543 at `0abe0ca4b1`; kernel `-1024`; `ondemand`; the node stopped; no login
+during the bench): 152 candidate shapes at depths 2 to 14 (every padding step
+and the step before it, one input and the most inputs), the door's terms,
+RandomX (1.2807 s) and a zone fill at depths 2, 7 and 14's costliest shape.
+**The bench uses one core of the four** (load 1.00 to 1.08 throughout), and
+production verifies one block on one core too: `shekyl-chain-rules` spawns no
+thread, and ingest's pools form different blocks side by side.
+
+`surge_max = (f·T − RandomX) / zone fill`, f·T = 40 s, zone 600 000 B. Each
+bracket picks its own costliest shape, with its range-proof term inside it,
+because a small transaction carries more range proofs per zone:
+
+| Depth | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| lone bracket, derived cap | 5.80 | 5.42 | 4.90 | 3.90 | 3.72 | 3.30 | 2.88 | 2.86 | 2.40 | 2.40 | 2.27 | 2.14 | **2.02** |
+| lone bracket, cap of 8 | 5.80 | 5.79 | 5.33 | 4.34 | 4.17 | 3.55 | 3.55 | 3.27 | 2.76 | 2.76 | 2.51 | 2.52 | 2.26 |
+| batched bracket, derived cap | 6.45 | 5.49 | 4.96 | 3.93 | 3.76 | 3.33 | 2.90 | 2.88 | 2.41 | 2.41 | 2.28 | 2.16 | 2.03 |
+
+- **The fills agree** with the batched bracket at depths 2, 7 and 14 (6.46,
+  3.33, 2.03) at both budgets measured, 600 000 and 2 400 000.
+- **The cap-of-8 row is exact, not a bound:** the candidates hold every step
+  of the padded rows (`sweep.rs`), and in all 110 measured stretches between
+  steps the cost per byte at a stretch's last count is below its first.
+- **Against run7** (2026-11-27, kernel `-1023`): the same costliest shape at
+  depths 2 to 7, per-byte slot cost 0.3 to 0.6 % lower here.
 
 ## 9. Rulings — RULED 2026-11-22 (Rick)
 
@@ -996,6 +1026,13 @@ other unit's numbers are diagnostics whatever their cause.
   generator counts 65 536 and 32 768 at depth 24 (32 768 and 16 384 at depth 12),
   and the embargo cells through depth 7 number 410. G rules how the limit is
   derived, not only the zone.
+
+- **`ICD-F22` — the zone, S, the maximum depth, the 40-second budget and
+  the floor device are one budget (2026-11-28, handed to EUP-5 G).** The
+  bound is surge × transactions per block × floor verification time ≤ 40 s,
+  so `surge_max` falls as the zone rises: at three times today's zone it is
+  1.93 at depth 2 (lone bracket), 1.10 at depth 7 and 0.67 at depth 14
+  (§8.2). The five are ruled together.
 
 ### Second rulings — RULED 2026-11-22 (Rick, at `97dda2dd76`)
 
@@ -1214,9 +1251,29 @@ outputs. Not done.
 
 `MAX_FRAGMENTS` is 8, as derived (`ICD-F14`): ⌈S_max / 20 480⌉ at the
 derived cap, a correctness bound rather than a choice. It is not a condition
-for this cutover. Whether the carrier keeps fragment trains at all is decided
-with cover-by-shape (`COVER_BY_SHAPE.md`), once its measurement is in; if the
+for this cutover leaving draft (re-stated 2026-11-28). Whether the carrier
+keeps a fragment train at all is the cover lane's question under
+cover-by-shape (`COVER_BY_SHAPE.md`), once its measurement is in; if the
 carrier goes, the constant goes with it.
+
+### The surge factor — RULED 2026-11-28 (Rick)
+
+**S = 2**, in this cutover: the floor sweep (§8.2) shows S = 3 false at legal
+depths. It is recorded as the last re-signature was, an Assumption: the
+integer below the conservative `surge_max` at the deepest legal tree,
+depth 14, 2.02 (C2-R2 Q3, the census rows, `config/consensus_constants.json`).
+Lowering S tightens the early-chain bound, so C2-R2 Q2 is not reopened.
+
+**Re-addressed before genesis (FOLLOWUPS, with `ICD-Q6` and EUP-5 G).** S = 2
+charges today's chain for a depth it will not reach for decades, if ever:
+cost per weight byte rises about threefold from depth 2 to depth 14 while
+weight barely moves, so one weight limit is set for the worst depth. The
+question for its round is whether weight carries a membership-proof
+verification charge, as it does for range proofs, so one S holds at every
+depth; it covers the charge's form, its effect on fees as the tree deepens,
+and on the input cap, the generator counts and the reserve, which all
+recompute from the weight model. A table of S by depth was rejected on
+2026-11-08.
 
 ## 12. Out of scope
 

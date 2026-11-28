@@ -353,7 +353,7 @@ moving; at the pin only the first row has one.
 | Constant | Defined | Rests on | Measured where | Tracked today | Covered by |
 | --- | --- | --- | --- | --- | --- |
 | Hop term, clearnet 175 ms; embargo | `rust/shekyl-relay-privacy/src/verify_cost.rs:349` | Modal admission verify, 124.5 ms | floor, 2026-08-05, pre-`PL-D3` | BA-I10, instruction counts on a CI runner; the floor figure is not | BA-G4, BA-T1, BA-T10 |
-| `block_weight_short_term_surge_factor = 3` | `config/consensus_constants.json:16` | Worst cold-block verify within a third of the block time; 3 is the integer below the conservative d24 bracket 3.67, an Assumption until BA-T10 re-runs the full sweep | floor, 2026-09-05, pre-`PL-D3`; the Bp+ term 2026-11-08 (BA-I110) | No | BA-G4, BA-T2, BA-T10 |
+| `block_weight_short_term_surge_factor = 2` | `config/consensus_constants.json:16` | Worst cold-block verify within a third of the block time at the deepest legal tree; 2 is the integer below the conservative depth-14 `surge_max` 2.02, an Assumption (C2-R2 Q3, re-signed 2026-11-28) | floor, 2026-11-28 (`gap7_block_verify_pi4_rust_20261128T062911Z.txt`) | No | BA-G4, BA-T2, BA-T10 |
 | `block_weight_full_reward_zone_bytes = 300 000` | `config/consensus_constants.json:17` | Zone-point block verifies in 7.23 s | as above | No | BA-G4, BA-T10 |
 | `FCMP_MAX_INPUTS_PER_TX = 8` | `src/cryptonote_config.h` at `63e456fb95` (line 160) | "bounds proof generation time and tx size"; derivation owed | floor and x86 dev, 2026-09-24, n = 1 | No | `docs/FOLLOWUPS.md:141`, BA-T10 |
 | Maximum tree depth 24 | `rust/shekyl-fcmp/src/lib.rs:49` | Proving cost and proof size | Nothing past depth 7 | No | BA-G4 |
@@ -807,8 +807,14 @@ transaction follows the derivation; no literal holds it. **The door's
 sequence was re-timed on the floor on 2026-11-27** at every legal shape,
 depths 2 to 7 (`CEN_I4_INPUT_CAP_DERIVATION.md` §8.1): the modal cell is
 147.99 ms, the clearnet hop 199 ms, the Tor hop 1774 ms, the embargo draws'
-means unchanged, the wallet wait 2411 s. BA-T10's block-verify depth sweep
-is still owed.
+means unchanged, the wallet wait 2411 s. **BA-T10's block-verify depth sweep ran on
+2026-11-28** (`gap7_block_verify_pi4_rust_20261128T062911Z.txt`): every
+candidate shape at depths 2 to 14, the terms, RandomX and a zone fill at
+depths 2, 7 and 14, on which S was re-signed 2 (C2-R2 Q3). BA-T10 still
+owes the AES throughput (`PI4_AES_BYTES_PER_SEC`, no capture in the tree)
+and the zone row's own re-check: the sweep's fills read the zone-sized
+block at 5.99 s at depth 2 and 19.09 s at depth 14, against the 7.23 s
+that row cites, and the zone is EUP-5 G's question.
 
 **Why the Rust range proof read 2.56× C++, and what it reads now
 (ruled 2026-11-08, landed in #1319).** The verifier evaluated `Â` with a

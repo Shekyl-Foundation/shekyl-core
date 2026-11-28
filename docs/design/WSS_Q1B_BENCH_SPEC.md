@@ -153,7 +153,7 @@ The chain that does exist:
 
 1. The long-term effective median is floored at the full-reward zone
    `shekyl_wire::transaction::MIN_BLOCK_WEIGHT` = **300 000**.
-2. The short-term governor may run it to `S ×` that floor, `S = 3`
+2. The short-term governor may run it to `S ×` that floor, `S = 2`
    (`shekyl_economics::block_weight::BLOCK_WEIGHT_SURGE_FACTOR`, ratified
    `CONSENSUS_C2_R2_WEIGHT_FEES.md` Q3). `shekyl-economics/src/block_weight.rs`
    records in its own words that for the first ~100 000 blocks this clamp is

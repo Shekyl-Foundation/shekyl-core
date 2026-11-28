@@ -222,7 +222,15 @@ use std::path::PathBuf;
 /// conservative d24 `surge_max` bracket 3.67, re-derived at `BA-T10`). The
 /// chain question, answered: a node holding `S = 3` refuses a block over
 /// `2 · 3 · LTEM` that a node holding `S = 4` accepts, so this is a split.
-const PINNED_DIGEST: &str = "92f90c92135177a89c9791059dece31e0357840a09896a655639e878ed3e13de";
+///
+/// **Re-pinned 2026-11-28: a VALUE changed and the chain changed with it.**
+/// `block_weight_short_term_surge_factor` 3 → 2 (C2-R2 Q3 re-signed per
+/// Rick's ruling 2026-11-28, an Assumption: the integer below the
+/// conservative `surge_max` at the deepest legal tree, depth 14, 2.02, from
+/// the 2026-11-28 floor sweep of CEN-I4's shapes). The chain question,
+/// answered: a node holding `S = 2` refuses a block over `2 · 2 · LTEM` that
+/// a node holding `S = 3` accepts, so this is a split.
+const PINNED_DIGEST: &str = "62a95a90866f76029eee435168c529fd142d584830abdb3e1227f22d3806eff6";
 
 fn main() {
     let manifest_dir =

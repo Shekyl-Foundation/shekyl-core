@@ -87,7 +87,7 @@ pub const CANONICAL_OUTPUTS: usize = 2;
 /// 1. The long-term effective median is floored at
 ///    [`EconomicParams::full_reward_zone`].
 /// 2. The short-term governor may run it up to `S ×` that floor
-///    ([`BLOCK_WEIGHT_SURGE_FACTOR`], ratified `S = 3`);
+///    ([`BLOCK_WEIGHT_SURGE_FACTOR`], ratified `S = 2`);
 ///    `shekyl_economics::block_weight` records in its own words that for the
 ///    first ~100 000 blocks this clamp is *the only* protection against
 ///    early-chain weight growth.

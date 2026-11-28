@@ -119,10 +119,11 @@
 //! **The 30 MB figure is RECORDS-WAS, and the value it refuted is gone
 //! (2026-09-12).** `2 × 50 × LTEM` was the ceiling under the inherited ×50.
 //! This extrapolation is what fired against that value: C2-R2 Q3 struck ×50 as
-//! REFUTED-not-superseded; the signed value is **S = 3** (C2-R2 Q3,
-//! re-signed 2026-11-08, an Assumption — see the interim below),
-//! single-sourced in `config/consensus_constants.json`. The reachable ceiling
-//! is therefore `2 × 3 × LTEM` = **1.8 MB at launch**, which sits INSIDE the
+//! REFUTED-not-superseded; the signed value is **S = 2** (C2-R2 Q3,
+//! re-signed 2026-11-28 from this bench's depth sweep, an Assumption — see
+//! the 2026-11-28 results below), single-sourced in
+//! `config/consensus_constants.json`. The reachable ceiling
+//! is therefore `2 × 2 × LTEM` = **1.2 MB at launch**, which sits INSIDE the
 //! measured span rather than 6.25× beyond it. The 30 MB extrapolation is kept
 //! because it is the evidence, not because it describes a state the chain can
 //! now enter — do not read it as the current bound.
@@ -307,10 +308,21 @@
 //! the C++-term composition below (6.52 / 5.69 / 3.97). Both put 4 above
 //! the bound the d24 tier sets. The conservative bracket, the folded lone
 //! proof (18.84 ms) in place of the batched term, is ≈ 5.75 at d2, ≈ 5.10
-//! at d7 and **≈ 3.67 at d24**. **The signed S is 3, the integer below that
-//! bracket** (C2-R2 Q3, re-signed 2026-11-08 per Rick's ruling): an
-//! Assumption, because the other terms are still the September capture's;
-//! BA-T10 re-runs the full sweep, the depth sweep included, and re-derives S.
+//! at d7 and **≈ 3.67 at d24**. S was signed 3 on that bracket (2026-11-08)
+//! and re-signed 2 on 2026-11-28 (below).
+//!
+//! **2026-11-28: the depth sweep at CEN-I4's shapes, and S = 2.** One floor
+//! session (`gap7_block_verify_pi4_rust_20261128T062911Z.txt`, #1543 at
+//! `0abe0ca4b1`, one core, node stopped): every candidate shape at depths 2
+//! to 14 at the derived cap, the door's terms, RandomX 1.2807 s, and a zone
+//! fill at depths 2, 7 and 14's costliest shape. Each bracket picks its own
+//! argmax with its range-proof term inside it. `surge_max` in the
+//! conservative bracket (each slot's work plus the lone range proof,
+//! 18.879 ms): 5.80 at d2, 3.30 at d7, 2.88 at d8 and **2.02 at d14**; the
+//! batched bracket and the direct fills agree within 1 %. **S = 2 is the
+//! integer below the deepest legal tree's figure** (C2-R2 Q3, re-signed
+//! 2026-11-28 per Rick's ruling): an Assumption. At a cap of 8 the d14
+//! figure is 2.26, so most of the fall is depth, not the cap.
 //!
 //! **Regime note:** the sweep was measured with the FA-6 §8.2 flags; a
 //! one-point comparison against the shipping configuration (generic
