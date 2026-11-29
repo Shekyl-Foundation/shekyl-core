@@ -191,6 +191,72 @@ pub(crate) fn p_lane_extra_input_fee(
     })
 }
 
+/// The weight of an emission claim with `n_fee_inputs` fee spends at
+/// `layers`, paying `fee`, beside its emission input of `emission_input_len`
+/// bytes ([`emission_input_len`]) and minting `total_reward` on its loud
+/// vout: the extra-input model over the claim's outputs, plus the loud
+/// amount's varint where the model counts a confidential output's zero.
+/// The stake engine prices the claim on it before proving and checks the
+/// built claim against it (`ENGINE_CADENCE_DRIVER.md` §4).
+///
+/// [`emission_input_len`]: super::emission_claim::emission_input_len
+pub(crate) fn claim_weight(
+    n_fee_inputs: InputCount,
+    layers: ProofLayers,
+    fee: u64,
+    emission_input_len: usize,
+    total_reward: u64,
+) -> usize {
+    shekyl_tx_weight::predict_weight_with_extra_input(
+        n_fee_inputs,
+        OutputCount::clamped(super::emission_claim::CLAIM_OUTPUTS),
+        layers,
+        fee,
+        emission_input_len,
+    ) + shekyl_wire::varint::varint_len(total_reward)
+        - shekyl_wire::varint::varint_len(0)
+}
+
+/// The claim's own `P`-lane fee: [`p_lane_floor_fee`] on [`claim_weight`],
+/// converged on the fee's varint the way the send path converges a fee.
+///
+/// # Errors
+///
+/// [`p_lane_floor_fee`]'s; `DaemonResponseInvalid` for a fee that does not
+/// fit in `u64`.
+pub(crate) fn p_lane_claim_fee(
+    estimates: super::traits::FeeEstimates,
+    n_fee_inputs: InputCount,
+    layers: ProofLayers,
+    emission_input_len: usize,
+    total_reward: u64,
+) -> Result<AtomicUnits, FeeEstimatorError> {
+    ValidatedFeeEstimates::try_new(estimates)?;
+    shekyl_tx_weight::converge_fee_by(
+        |fee| {
+            u64::try_from(claim_weight(
+                n_fee_inputs,
+                layers,
+                fee,
+                emission_input_len,
+                total_reward,
+            ))
+            .ok()
+        },
+        0,
+        |weight| {
+            let weight = usize::try_from(weight).ok()?;
+            p_lane_floor_fee(estimates, weight)
+                .ok()
+                .map(AtomicUnits::to_raw)
+        },
+    )
+    .map(AtomicUnits::from_raw)
+    .ok_or(FeeEstimatorError::DaemonResponseInvalid {
+        reason: "the fee does not fit in u64",
+    })
+}
+
 /// The wire length of the JoinMarket input a bond over `holdings` carries,
 /// for the fee to price a bond post before it is built — before the persona
 /// is funded, in the `stake_in` gate. The vin is `build_join_market_vin`'s
@@ -351,9 +417,11 @@ pub(crate) enum BondPostFeeError {
 /// keeps a defect from looping, not a pass any spend needs.
 pub(crate) const MEASURED_FEE_BUILDS: usize = 3;
 
-/// The `P`-lane fee of a built transaction the weight predictor does not
-/// model (the bond post, the exit and the claim each carry a vin that is not
-/// an FCMP++ spend): [`p_lane_floor_fee`] on the transaction's own weight,
+/// The `P`-lane fee of a built transaction, read from its bytes: the exit's
+/// check of the fee its extra-input model priced (its `Release` vin is not an
+/// FCMP++ spend). The claim is priced before it is proved instead
+/// ([`claim_weight`]), and the bond post by its sweep. [`p_lane_floor_fee`]
+/// on the transaction's own weight,
 /// read from `built` (which paid `built_fee`) and converged on the fee varint
 /// the way the send path converges a measured build (`converge_fee_by`,
 /// `weight_at_fee`). The caller builds again when the answer differs from

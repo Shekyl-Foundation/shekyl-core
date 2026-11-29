@@ -60,7 +60,7 @@
 //!
 //! The derivation builds each admitted epoch's canonical row from the
 //! admitting evaluation in the same scope (single-evaluator discipline);
-//! [`assemble_claims`] turns the derived batch into the vin's claims-side
+//! [`size_claims`] turns the derived batch into the vin's claims-side
 //! content, integer-exact against verify (tolerance zero):
 //!
 //! - **Canonical row form.** Per epoch, one [`ShardWorkEntry`] per shard
@@ -232,7 +232,7 @@ use super::emission_source::{BondContext, EmissionClaimSource, EpochSnapshot};
 /// tx needs more than two fee inputs.
 pub const EMISSION_NON_CLAIMS_RESERVE_BYTES: usize = 49_152;
 
-/// Default claims-leg size budget for [`assemble_claims`]:
+/// Default claims-leg size budget for [`size_claims`]:
 /// [`TX_WEIGHT_LIMIT`] — the **binding** per-tx relay/consensus bound
 /// (`MAX_TX_SIZE` is only the parse cap; a vin bounded against it would be
 /// permanently unsubmittable) — minus [`EMISSION_NON_CLAIMS_RESERVE_BYTES`].
@@ -347,6 +347,37 @@ pub enum EmissionClaimError {
     /// "Step 7").
     #[error("assembled claim failed the build-time self-check")]
     SelfCheckFailed,
+    /// The kept claims' emission input does not encode as an `Input`
+    /// (its canonical bytes exceed what the input's length prefix carries)
+    /// — refused before the claim is priced or proved.
+    #[error("the claim's emission input does not encode")]
+    EmissionInputUnencodable,
+    /// The claim's own fee could not be priced: the fee snapshot was
+    /// refused, or the fee does not fit. Nothing was proved.
+    #[error("the claim's own fee: {0}")]
+    Unpriceable(#[source] super::fee_policy::FeeEstimatorError),
+    /// The fee inputs were swept for `swept`, and the claim's own fee —
+    /// the floor rate on the weight its shape predicts, with these fee
+    /// inputs — is `own`. Nothing was proved: the caller sweeps again for
+    /// `own` and resends (`ENGINE_CADENCE_DRIVER.md` §4).
+    #[error("the fee inputs were swept for a fee of {swept}; the claim's own fee is {own}")]
+    FeeNotTheClaimsOwn {
+        /// The fee the operands were swept against.
+        swept: u64,
+        /// The claim's own fee at the current rate.
+        own: u64,
+    },
+    /// The built claim's weight is not the weight its shape predicted, the
+    /// weight its fee was priced on — a defect in the weight model or the
+    /// assembly, refused before any bytes leave the builder (the fee would
+    /// not be the claim's own).
+    #[error("the built claim weighs {built} bytes; its shape predicted {predicted}")]
+    WeightMispredicted {
+        /// The weight the fee was priced on.
+        predicted: usize,
+        /// The built transaction's weight.
+        built: usize,
+    },
 }
 
 /// Why a window epoch was not selected by the derivation — **local
@@ -641,19 +672,12 @@ pub struct AssembledClaims {
 /// ([`EMISSION_CLAIMS_SIZE_BUDGET`] is the documented default; the
 /// parameter exists so the bound is testable at exact boundaries).
 ///
-/// `fee` is the value gate (`ENGINE_CADENCE_DRIVER.md` §4): the claim's
-/// own fee at the current rate, priced on its own weight by the caller. The
-/// reward the claim would carry — the epochs the size bound keeps — below it
-/// refuses [`EmissionClaimError::ValueDeferred`], all-or-nothing: one claim
-/// tx carries the kept set, and a claim that pays more in fee than it claims
-/// is never made. The gate follows the size loop because the fee is the kept
-/// set's. Deterministic by construction: the same derived set and fee produce
-/// the same inclusion decision on every wallet (the §4 uniformity claim —
-/// policy, not timing).
-pub fn assemble_claims(
+/// The value gate is not applied here: the claim's own fee is priced on the
+/// kept set's weight, so the caller sizes first, prices the claim, then
+/// gates it ([`hold_below_own_fee`]).
+pub fn size_claims(
     derived: &ClaimableEpochs<'_>,
     claims_size_budget: usize,
-    fee: u64,
 ) -> Result<AssembledClaims, EmissionClaimError> {
     debug_assert!(
         !derived.claimable.is_empty(),
@@ -716,21 +740,6 @@ pub fn assemble_claims(
             .ok_or(EmissionClaimError::SourceInvalid { epoch })?;
     }
 
-    // Value gate (§4): the kept set's reward covers the claim's own fee, or
-    // every candidate holds — the size-deferred epochs too, since nothing is
-    // claimed this close.
-    if total_reward < fee {
-        return Err(EmissionClaimError::ValueDeferred {
-            value_deferred: derived
-                .claimable
-                .iter()
-                .map(|c| (c.settlement_epoch, c.reward))
-                .collect(),
-            total_reward,
-            fee,
-        });
-    }
-
     // The emitted content is moved out of the measured vin itself: the
     // bytes bounded above are byte-identical to the content PR-3 completes
     // and submits.
@@ -742,6 +751,64 @@ pub fn assemble_claims(
         total_reward,
         size_deferred,
     })
+}
+
+/// The value gate (`ENGINE_CADENCE_DRIVER.md` §4): the kept set's reward
+/// covers `fee`, the claim's own fee at the current rate priced on its own
+/// weight, or every candidate holds — the size-deferred epochs too, since
+/// nothing is claimed this close ([`EmissionClaimError::ValueDeferred`]).
+/// All-or-nothing: one claim tx carries the kept set, and a claim that pays
+/// more in fee than it claims is never made. Deterministic by construction:
+/// the same derived set and fee produce the same decision on every wallet
+/// (the §4 uniformity claim — policy, not timing).
+pub fn hold_below_own_fee(
+    derived: &ClaimableEpochs<'_>,
+    claims: &AssembledClaims,
+    fee: u64,
+) -> Result<(), EmissionClaimError> {
+    if claims.total_reward < fee {
+        return Err(EmissionClaimError::ValueDeferred {
+            value_deferred: derived
+                .claimable
+                .iter()
+                .map(|c| (c.settlement_epoch, c.reward))
+                .collect(),
+            total_reward: claims.total_reward,
+            fee,
+        });
+    }
+    Ok(())
+}
+
+/// The claim's outputs: the loud reward vout and the change split across
+/// the consensus minimum of outputs.
+pub(crate) const CLAIM_OUTPUTS: usize = 1 + shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
+
+/// The wire length of the emission input the kept `claims` complete into at
+/// `layers`, as [`Input::write`](shekyl_wire::Input::write) emits it, before
+/// any proof or signature exists: [`claims_vin`] (the one construction site)
+/// with the membership-only backing proof at its exact length for one input
+/// at `layers`, the depth byte, and every key and signature at its canonical
+/// length. The claim is priced on it before anything is proved; the handler
+/// checks the built transaction's weight against the prediction.
+pub(crate) fn emission_input_len(
+    claims: &AssembledClaims,
+    layers: shekyl_curve_generators::ProofLayers,
+) -> Result<usize, EmissionClaimError> {
+    let vin = claims_vin(
+        claims.holdings.clone(),
+        claims.settlement_epochs.clone(),
+        claims.work_claim.clone(),
+        claims.reward_amount_plain.clone(),
+        shekyl_fcmp_proofs::FcmpMembershipOnly::proof_size(1, usize::from(layers.get())),
+        layers.get(),
+    );
+    let canonical_bytes = vin
+        .serialize()
+        .map_err(EmissionClaimError::RowsUnencodable)?;
+    shekyl_wire::Input::ArchivalRewardEmission { canonical_bytes }
+        .serialized_len()
+        .ok_or(EmissionClaimError::EmissionInputUnencodable)
 }
 
 /// One epoch's canonical [`WorkEpochClaim`] from the admitting evaluation

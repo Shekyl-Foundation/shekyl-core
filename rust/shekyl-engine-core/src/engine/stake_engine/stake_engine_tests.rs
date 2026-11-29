@@ -1323,11 +1323,13 @@ mod emission_claim_assembly {
     use crate::engine::bond_assembly::SpentRecordsDurablyPruned;
     use crate::engine::emission_claim::test_fixtures::{snapshot, source_with};
     use crate::engine::emission_claim::{
-        assemble_claims, derive_claimable_epochs, EMISSION_CLAIMS_SIZE_BUDGET,
+        derive_claimable_epochs, size_claims, EmissionClaimError, EMISSION_CLAIMS_SIZE_BUDGET,
     };
     use crate::engine::emission_source::EmissionClaimSource;
     use crate::engine::stake_engine::helpers::derive_spend_parts;
     use crate::engine::synthetic_tree::consistent_synthetic_path;
+    use crate::engine::traits::FeeEstimates;
+    use shekyl_rpc_client::FeeRate;
 
     /// The known-claimable source shape shared with the `emission_claim`
     /// step-7 differential (settled = 10, epochs 4 and 5 claimable) — one
@@ -1384,6 +1386,47 @@ mod emission_claim_assembly {
                 },
                 fee: 10_000,
             }
+        }
+
+        /// The fee rates the differential is priced at: the lowest a daemon
+        /// can quote, one atomic unit per byte on every tier.
+        fn estimates() -> FeeEstimates {
+            let one = || FeeRate::new(1).expect("a non-zero rate");
+            FeeEstimates {
+                economy: one(),
+                standard: one(),
+                high: one(),
+            }
+        }
+
+        /// Settle the fee on the claim's own, the production way: send the
+        /// operands once and take the fee the stake engine names. Nothing is
+        /// proved on that send ([`EmissionClaimError::FeeNotTheClaimsOwn`]).
+        async fn priced(mut self, handle: &StakeEngineHandle) -> Self {
+            let h = handle
+                .mint_handle(PSlot::from_raw(0))
+                .await
+                .expect("slot 0 held");
+            match handle
+                .assemble_emission_claim(AssembleEmissionClaim {
+                    handle: h,
+                    operands: self.operands(),
+                    tree_ctx: self.tree_ctx.clone(),
+                    estimates: Self::estimates(),
+                    tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
+                })
+                .await
+            {
+                Err(StakeEngineError::EmissionClaim(EmissionClaimError::FeeNotTheClaimsOwn {
+                    swept,
+                    own,
+                })) => {
+                    assert_eq!(swept, self.fee, "the refusal names the swept fee");
+                    self.fee = own;
+                }
+                other => panic!("the first send is refused with the claim's own fee: {other:?}"),
+            }
+            self
         }
 
         /// Mint the sealed operands through the ONLY route there is:
@@ -1473,7 +1516,7 @@ mod emission_claim_assembly {
             .mint_handle(PSlot::from_raw(0))
             .await
             .expect("slot 0 held");
-        let shape = DifferentialShape::build();
+        let shape = DifferentialShape::build().priced(&handle).await;
         let DifferentialShape {
             keys,
             source,
@@ -1490,12 +1533,9 @@ mod emission_claim_assembly {
                 handle: h,
                 operands: shape.operands(),
                 tree_ctx: tree_ctx.clone(),
-                // Value gate disabled: this differential's subject is the
-                // daemon-side wire re-derivation, not the §4 floor (the
-                // fixture-family rewards sit below the production floor by
-                // construction; the gate has its own boundary test in
-                // `emission_claim.rs`).
-                gate_fee: 0,
+                // Priced at the lowest rate, the fee settled on the claim's
+                // own by `priced`.
+                estimates: DifferentialShape::estimates(),
                 tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
             })
             .await
@@ -1710,7 +1750,7 @@ mod emission_claim_assembly {
             .mint_handle(PSlot::from_raw(0))
             .await
             .expect("slot 0 held");
-        let shape = DifferentialShape::build();
+        let shape = DifferentialShape::build().priced(&handle).await;
         // One key, pinned, so the two assemblies share it.
         const TX_KEY: [u8; 32] = [0x5cu8; 32];
 
@@ -1720,7 +1760,7 @@ mod emission_claim_assembly {
                 handle: h,
                 operands: shape.operands(),
                 tree_ctx: shape.tree_ctx.clone(),
-                gate_fee: 0,
+                estimates: DifferentialShape::estimates(),
                 tx_key: shekyl_crypto_pq::TxKey::seeded(TX_KEY),
             })
             .await
@@ -1728,10 +1768,10 @@ mod emission_claim_assembly {
 
         // The driver's claim over the same records, the same terms the
         // handler derived (the claims leg is the handler's own
-        // `derive_claimable_epochs` → `assemble_claims`; the driver
+        // `derive_claimable_epochs` → `size_claims`; the driver
         // takes the terms as given), the same fee, tree and key.
         let derived = derive_claimable_epochs(&shape.source).expect("epochs 4 and 5 derive");
-        let claims = assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, 0)
+        let claims = size_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET)
             .expect("the differential's claims assemble");
         assert_eq!(claims.total_reward, reply.total_reward);
         let drivers = assemble_emission_claim(

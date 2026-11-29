@@ -398,27 +398,31 @@ which means a successful assembly's `value_deferred` field would be
 empty always (an all-deferred assembly has no vin to build; an empty
 claims leg is unrepresentable on the wire). The gate therefore
 surfaces as a typed refusal, `EmissionClaimError::ValueDeferred
-{ value_deferred: Vec<(epoch, reward)>, total_reward, fee_floor }`,
-raised in `assemble_claims` **after** the size loop, over the epochs
-the size bound keeps: the fee is the fee of the claim that carries them
-(ruled 2026-11-28). The rewards
+{ value_deferred: Vec<(epoch, reward)>, total_reward, fee }`,
+raised by `hold_below_own_fee` **after** the size loop (`size_claims`)
+and the pricing, over the epochs the size bound keeps: the fee is the
+fee of the claim that carries them (ruled 2026-11-28). The rewards
 ride the refusal because they are recomputed inside derivation and
 are no longer derivable once the window expires an epoch — the leg
-needs them to price a forfeit honestly. The fee reaches the
-assembly as a field on `AssembleEmissionClaim` (`gate_fee`), passed by
-its sole production sender (the claim orchestrator) as the fee it swept
-the claim's inputs against — a parameter for the same reason
-`assemble_claims` takes its size budget: testable at exact
-boundaries.
+needs them to price a forfeit honestly. The stake engine prices the
+fee itself, from the fee snapshot `AssembleEmissionClaim` carries
+(`estimates`), so the gate reads the claim's own fee and nothing a
+caller chose.
 
 ### The floor and the window
 
 - **Value gate:** the claim's reward covers **its own fee at the current
   rate** (ruled 2026-11-28). The fee is the `P`-lane floor rate on the
-  claim's own weight: the orchestrator builds the claim, reads its weight
-  from the build and builds again at that fee, which settles, since the
-  fee sweep takes every eligible output and the size bound keeps the same
-  epochs at any fee (`orchestrate_emission_claim`). A claim at the gate
+  claim's own weight, priced from the claim's shape before anything is
+  proved, so each claim is proved once (Rick, 2026-11-28). The stake
+  engine, which derives the kept epochs, computes the weight their
+  emission input, the swept fee inputs, the reference depth and the loud
+  amount predict (`claim_weight`), and refuses operands swept for any
+  other fee by naming the claim's own (`FeeNotTheClaimsOwn`, nothing
+  proved). The orchestrator sweeps again for that fee and resends
+  (`orchestrate_emission_claim`). After building, the engine checks the
+  claim weighs what was predicted and refuses by name if it does not
+  (`WeightMispredicted`). A claim at the gate
   nets zero or more. The live fee is chain state, so every wallet reaches
   the same decision — anti-fingerprint: a per-wallet knob or a config
   value partitions the anonymity set by fee policy. Not a per-wallet

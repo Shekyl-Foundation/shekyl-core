@@ -28,10 +28,13 @@ use zeroize::Zeroizing;
 
 use crate::engine::backing_set::ClaimOperands;
 use crate::engine::bond_assembly::{finalize_bond_tx, BondAssemblyError, PBoundBytes};
+use crate::engine::bond_orchestrator::{claim_weight, p_lane_claim_fee};
 use crate::engine::emission_claim::{
-    assemble_claims, derive_claimable_epochs, self_check_claims, EmissionClaimError,
-    EMISSION_CLAIMS_SIZE_BUDGET,
+    derive_claimable_epochs, emission_input_len, hold_below_own_fee, self_check_claims,
+    size_claims, EmissionClaimError, EMISSION_CLAIMS_SIZE_BUDGET,
 };
+use shekyl_curve_generators::ProofLayers;
+use shekyl_tx_weight::InputCount;
 
 use super::actor::StakeEngine;
 use super::helpers::{
@@ -74,14 +77,16 @@ pub(crate) struct AssembleEmissionClaim {
     pub operands: ClaimOperands,
     /// The curve-tree reference context all paths were assembled against.
     pub tree_ctx: TreeContext,
-    /// The fee the claim's reward must cover (`ENGINE_CADENCE_DRIVER.md`
-    /// §4): the sole production sender — the claim orchestrator — passes
-    /// the fee it swept the operands against, the claim's own at the
-    /// current rate. A message field rather than read off the operands for
-    /// the same reason `assemble_claims` takes its size budget — so the gate
-    /// is testable at exact boundaries without scaling the differential
-    /// fixtures; a test of other properties passes `0`, which leaves it open.
-    pub gate_fee: u64,
+    /// The fee snapshot the claim is priced at (`ENGINE_CADENCE_DRIVER.md`
+    /// §4). The handler prices the claim's own fee from its shape before
+    /// anything is proved — the floor rate on the weight the kept claims,
+    /// these fee inputs and the reference depth predict — gates the reward
+    /// on it, and refuses operands swept for any other fee
+    /// ([`EmissionClaimError::FeeNotTheClaimsOwn`], nothing proved). After
+    /// building, it checks the claim weighs what was predicted
+    /// ([`EmissionClaimError::WeightMispredicted`]). So each claim is proved
+    /// once.
+    pub estimates: crate::engine::traits::FeeEstimates,
     /// The transaction key that seeds the three vouts' KEM encapsulations
     /// and the tx pubkey. The one input to the assembly that is neither
     /// derived from the persona's bundle nor read from the operands, so it
@@ -152,10 +157,15 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
             .expect("validate_handle confirmed slot is held")
             .keys();
 
-        // ── Step 4: derive + assemble the claims leg (single-evaluator:
-        // rows and rewards ride the derivation; assembly never re-runs the
-        // recompute it was admitted on).
-        let claims = {
+        // ── Step 4: derive + size the claims leg (single-evaluator: rows
+        // and rewards ride the derivation; assembly never re-runs the
+        // recompute it was admitted on), then price the claim from its shape
+        // and gate it, all before anything is proved.
+        let layers = ProofLayers::new(msg.tree_ctx.tree_depth).ok_or_else(|| {
+            BondAssemblyError::build("claim pricing", "the reference depth is not a proof depth")
+        })?;
+        let n_fee_inputs = InputCount::clamped(ops.fee_funding.len());
+        let (claims, input_len, own_fee) = {
             let derived = derive_claimable_epochs(&ops.source)?;
             if !derived.skipped.is_empty() {
                 // Local diagnostics only (CB-5: cause-blind toward the
@@ -166,8 +176,34 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
                     "emission claim derivation: window epochs not selected"
                 );
             }
-            assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, msg.gate_fee)?
+            let claims = size_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET)?;
+            // The claim's own fee: the floor rate on the weight its shape
+            // predicts (the kept claims' emission input, these fee inputs,
+            // the reference depth, the loud amount).
+            let input_len = emission_input_len(&claims, layers)?;
+            let own_fee = p_lane_claim_fee(
+                msg.estimates,
+                n_fee_inputs,
+                layers,
+                input_len,
+                claims.total_reward,
+            )
+            .map_err(EmissionClaimError::Unpriceable)?
+            .to_raw();
+            // The value gate reads the claim's own fee, so it follows the
+            // pricing, which follows the size loop.
+            hold_below_own_fee(&derived, &claims, own_fee)?;
+            (claims, input_len, own_fee)
         };
+        // Operands swept for another fee are refused before anything is
+        // proved: the caller sweeps again for the claim's own.
+        if ops.fee.to_raw() != own_fee {
+            return Err(EmissionClaimError::FeeNotTheClaimsOwn {
+                swept: ops.fee.to_raw(),
+                own: own_fee,
+            }
+            .into());
+        }
         let total_reward = claims.total_reward;
 
         // ── Step 5: fee arithmetic. The reward is fully consumed by the
@@ -505,6 +541,17 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
 
         // ── Step 19: encode + mint at the P-1 site. ──────────────────────
         let bound_tx = finalize_bond_tx(persona, &wire)?;
+
+        // ── Step 20: the built claim weighs what its fee was priced on.
+        let built = shekyl_wire::Transaction::read(&mut std::io::Cursor::new(bound_tx.bytes()))
+            .map_err(|_| {
+                BondAssemblyError::build("built claim parse", "the claim's own bytes do not parse")
+            })?
+            .weight();
+        let predicted = claim_weight(n_fee_inputs, layers, fee, input_len, total_reward);
+        if built != predicted {
+            return Err(EmissionClaimError::WeightMispredicted { predicted, built }.into());
+        }
 
         Ok(AssembledEmissionClaim {
             bound_tx,

@@ -16,6 +16,19 @@ use super::test_fixtures::{
     resigma, snapshot, source_at_count, source_with, zero_share_snapshot, BUDGET, SHARD_A, SHARD_B,
 };
 use super::*;
+
+/// The size loop, then the value gate at `fee`: the order the stake engine
+/// runs them in, with the claim's own fee priced between them. The tests
+/// here name the fee directly.
+fn assemble_claims(
+    derived: &ClaimableEpochs<'_>,
+    claims_size_budget: usize,
+    fee: u64,
+) -> Result<AssembledClaims, EmissionClaimError> {
+    let claims = size_claims(derived, claims_size_budget)?;
+    hold_below_own_fee(derived, &claims, fee)?;
+    Ok(claims)
+}
 use crate::engine::emission_source::EpochSnapshot;
 use shekyl_archival_retention::ShardSet;
 use shekyl_types::{BlockHeight, ChainCount};

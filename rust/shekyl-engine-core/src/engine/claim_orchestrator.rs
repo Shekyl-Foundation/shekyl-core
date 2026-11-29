@@ -85,9 +85,10 @@ use shekyl_units::AtomicUnits;
 
 use super::backing_set::{BackingSet, ClaimFundingError, InsufficientBacking, MembershipPath};
 use super::bond_assembly::SpentRecordsDurablyPruned;
-use super::bond_orchestrator::{p_lane_fee_from_build, p_lane_spend_fee, MEASURED_FEE_BUILDS};
+use super::bond_orchestrator::p_lane_spend_fee;
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::daemon::synced_chain_facts::TimelineBreak;
+use super::emission_claim::{EmissionClaimError, CLAIM_OUTPUTS};
 use super::emission_source::{fetch_vouched_claim_source, EmissionSourceError};
 use super::fee_policy::FeeEstimatorError;
 use super::output_selector::selection_layers;
@@ -136,8 +137,9 @@ pub(crate) enum ClaimOrchestrationError {
     #[error(transparent)]
     Stake(#[from] StakeEngineError),
     /// The claim could not be priced on its own weight: the fee snapshot
-    /// was refused, the fee does not fit, or the fee did not settle within
-    /// [`MEASURED_FEE_BUILDS`] builds. Nothing was sealed.
+    /// was refused, the fee does not fit, or the stake engine's price did
+    /// not settle within the rounds the claim's fee inputs allow. Nothing
+    /// was proved or sealed.
     #[error("the claim's fee: {0}")]
     Fee(FeeEstimatorError),
     /// The OS's random source failed while drawing the claim's transaction
@@ -245,15 +247,17 @@ fn provable_records(
 /// **unbroadcast** (CB-3).
 ///
 /// The claim pays the `P`-lane floor rate on its own weight (the P-lane fee
-/// ruling, 2026-11-23; `ENGINE_CADENCE_DRIVER.md` §4, 2026-11-28). Its fee
-/// sweep takes every eligible output and its size bound keeps the same
-/// epochs at any fee, so only the fee varint moves the weight: the claim is
-/// built at a fee below its own (a one-input spend of its outputs with no
-/// emission input), its weight read from the build
-/// ([`p_lane_fee_from_build`]), and built again at that fee, which settles.
-/// The value gate runs at each build's fee, so a claim whose reward does not
-/// cover its own fee is refused ([`EmissionClaimError::ValueDeferred`]),
-/// never sealed.
+/// ruling, 2026-11-23; `ENGINE_CADENCE_DRIVER.md` §4, 2026-11-28). The
+/// stake engine prices it from its shape before proving (Rick, 2026-11-28):
+/// the fee inputs are swept for a fee below its own (a one-input spend of
+/// its outputs with no emission input), and the engine, which derives the
+/// kept claims, names the claim's own fee and proves nothing
+/// ([`EmissionClaimError::FeeNotTheClaimsOwn`]). The inputs are swept again
+/// for that fee and resent; once the sweep's fee is the claim's own, the
+/// engine proves the claim, once, and checks its built weight equals the
+/// predicted one. The value gate reads the claim's own fee, so a claim whose
+/// reward does not cover it is refused
+/// ([`EmissionClaimError::ValueDeferred`]), never proved.
 ///
 /// `block_hash_at` resolves the reference-height block hash from the caller's
 /// ledger (the orchestrator has no ledger access of its own; the engine owns
@@ -261,6 +265,7 @@ fn provable_records(
 /// slot also names the sweep's record filter.
 ///
 /// [`EmissionClaimError::ValueDeferred`]: super::emission_claim::EmissionClaimError::ValueDeferred
+/// [`EmissionClaimError::FeeNotTheClaimsOwn`]: super::emission_claim::EmissionClaimError::FeeNotTheClaimsOwn
 pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     rpc: &R,
     handle: PersonaHandle,
@@ -277,21 +282,29 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
         anchored.layers.as_proof(),
     )
     .map_err(ClaimOrchestrationError::Fee)?;
+    // Each round sweeps for `fee` and sends; the stake engine prices the
+    // claim from its shape before proving and refuses operands swept for any
+    // other fee, naming its own. From the lower-bound seed the fee rises
+    // with the swept count, so the rounds are bounded by the counts the
+    // claim can carry, plus the round that settles.
+    let rounds = claim_fee_input_limit(anchored.layers) + 1;
     let mut handle = Some(handle);
-    for _ in 0..MEASURED_FEE_BUILDS {
+    for _ in 0..rounds {
         let handle = match handle.take() {
             Some(handle) => handle,
             None => ctx.stake.mint_handle(p_slot).await?,
         };
-        let assembled = build_claim(&anchored, handle, &ctx, fee, fee.to_raw()).await?;
-        let built_fee = fee;
-        fee = p_lane_fee_from_build(estimates, assembled.bound_tx.bytes(), built_fee)
-            .map_err(ClaimOrchestrationError::Fee)?;
-        if fee == built_fee {
-            return Ok(OrchestratedClaim {
-                assembled,
-                reference_height: anchored.reference.height,
-            });
+        match build_claim(&anchored, handle, &ctx, fee, estimates).await {
+            Ok(assembled) => {
+                return Ok(OrchestratedClaim {
+                    assembled,
+                    reference_height: anchored.reference.height,
+                })
+            }
+            Err(ClaimOrchestrationError::Stake(StakeEngineError::EmissionClaim(
+                EmissionClaimError::FeeNotTheClaimsOwn { own, .. },
+            ))) => fee = AtomicUnits::from_raw(own),
+            Err(e) => return Err(e),
         }
     }
     Err(ClaimOrchestrationError::Fee(
@@ -300,10 +313,6 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
         },
     ))
 }
-
-/// The claim's outputs: the loud reward vout and the change split across the
-/// consensus minimum of outputs.
-const CLAIM_OUTPUTS: usize = 1 + shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
 /// How many fee inputs a claim carries at `layers`: what fits the non-claims
 /// reserve beside the claim's emission vin, whose rows take the rest of the
@@ -322,26 +331,6 @@ fn claim_fee_input_limit(layers: SpendLayers) -> usize {
         0,
         super::emission_claim::EMISSION_NON_CLAIMS_RESERVE_BYTES - LOUD_AMOUNT_WIDEST,
     )
-}
-
-/// One build of the pipeline at a named `fee` and value-gate fee, for a test
-/// whose subject is not the fee: the same stages
-/// [`orchestrate_emission_claim`] runs, built once.
-#[cfg(test)]
-pub(crate) async fn orchestrate_emission_claim_at<R: WalletChainReader>(
-    rpc: &R,
-    handle: PersonaHandle,
-    ctx: ClaimAssemblyContext<'_>,
-    fee: AtomicUnits,
-    gate_fee: u64,
-    block_hash_at: impl Fn(BlockHeight) -> Option<BlockHash>,
-) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
-    let anchored = anchor_claim(rpc, &ctx, handle.p_slot(), &block_hash_at).await?;
-    let assembled = build_claim(&anchored, handle, &ctx, fee, gate_fee).await?;
-    Ok(OrchestratedClaim {
-        assembled,
-        reference_height: anchored.reference.height,
-    })
 }
 
 /// What a claim is built on, read once per request: the vouched source, its
@@ -445,14 +434,14 @@ async fn anchor_claim<R: WalletChainReader>(
 }
 
 /// Steps 3–6 at `fee`: designate the backing, sweep the fee inputs, assemble
-/// every membership path, and hand the sealed operands to the actor, whose
-/// value gate reads `gate_fee`.
+/// every membership path, and hand the sealed operands to the actor, which
+/// prices the claim at `estimates` before proving it.
 async fn build_claim(
     anchored: &AnchoredClaim,
     handle: PersonaHandle,
     ctx: &ClaimAssemblyContext<'_>,
     fee: AtomicUnits,
-    gate_fee: u64,
+    estimates: FeeEstimates,
 ) -> Result<AssembledEmissionClaim, ClaimOrchestrationError> {
     // Provability pre-filter (module docs): only outputs drained into the
     // tree at the reference height can carry a membership proof.
@@ -519,7 +508,7 @@ async fn build_claim(
             handle,
             operands,
             tree_ctx,
-            gate_fee,
+            estimates,
             tx_key: shekyl_crypto_pq::TxKey::random()?,
         })
         .await?)
@@ -900,7 +889,14 @@ mod tests {
             let funding_records = vec![backing_record, fee_record];
             let reserved = BTreeSet::new();
             let pruned = SpentRecordsDurablyPruned::for_test();
-            let fee = 10_000u64;
+            // The lowest rate a daemon can quote, one atomic unit per byte
+            // on every tier: the claim is priced on its own weight at it.
+            let one = || shekyl_rpc_client::FeeRate::new(1).expect("a non-zero rate");
+            let estimates = FeeEstimates {
+                economy: one(),
+                standard: one(),
+                high: one(),
+            };
             let canned = Arc::new(source_json(&source));
 
             // ── WSS-Q14 class-B refusal bite ────────────────────────────
@@ -923,7 +919,7 @@ mod tests {
                     .mint_handle(PSlot::from_raw(0))
                     .await
                     .expect("slot 0 held");
-                let err = orchestrate_emission_claim_at(
+                let err = orchestrate_emission_claim(
                     &syncing,
                     bite_handle,
                     ClaimAssemblyContext {
@@ -935,8 +931,7 @@ mod tests {
                         reserved: &reserved,
                         p_canonical_id: p_id,
                     },
-                    AtomicUnits::from_raw(fee),
-                    0,
+                    estimates,
                     |_| panic!("a refused lane must not reach the block-hash lookup"),
                 )
                 .await
@@ -953,7 +948,7 @@ mod tests {
 
             let rpc = ClaimSourceDaemon::synced(canned);
 
-            let reply = orchestrate_emission_claim_at(
+            let reply = orchestrate_emission_claim(
                 &rpc,
                 handle,
                 ClaimAssemblyContext {
@@ -965,12 +960,7 @@ mod tests {
                     reserved: &reserved,
                     p_canonical_id: p_id,
                 },
-                AtomicUnits::from_raw(fee),
-                // Value gate stood down: the KAT fixture's budget is
-                // genesis-scale-small by design, and this test's subject is
-                // the pipeline substrate, not the §4 value policy (which has
-                // its own gate-can-fail test in `emission_claim`).
-                0,
+                estimates,
                 |height| {
                     assert_eq!(height, expected_reference, "anchor per the two-sided gate");
                     Some(BlockHash::from_bytes([0xB1u8; 32]))
