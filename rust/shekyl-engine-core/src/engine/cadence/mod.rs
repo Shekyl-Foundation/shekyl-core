@@ -96,7 +96,7 @@ pub(crate) use self::claim::{
 pub(crate) const DEFAULT_CADENCE_POLL: Duration = Duration::from_secs(60);
 
 /// Watchdog horizon: no observed tip advance for this long raises
-/// [`AlarmCondition::ChainProgress`] (rule 175: rationale + bounds).
+/// [`AlarmCondition::ChainProgress`](shekyl_operator_alarm::AlarmCondition::ChainProgress) (rule 175: rationale + bounds).
 ///
 /// **Rationale.** 30 minutes = 15 blocks at the 120 s target. Block
 /// intervals are exponential, so multi-minute gaps are routine; 15 missed

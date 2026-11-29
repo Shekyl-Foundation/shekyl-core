@@ -5,10 +5,10 @@
 
 //! The board and the guard that watches it.
 //!
-//! One row per [`AlarmCondition`](super::AlarmCondition), from construction.
+//! One row per [`AlarmCondition`], from construction.
 //! Live faults sit on the row. Faults whose evidence has cleared sit in the
 //! acknowledgment queue. A [`CheckGuard`] disarms the rows of one
-//! [`CheckOwner`](super::CheckOwner) when that check ends without saying so.
+//! [`CheckOwner`] when that check ends without saying so.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -287,7 +287,7 @@ impl OperatorAlarms {
     ///
     /// For producers that must distinguish "continue the open incident" from
     /// "open one" without disturbing the incident's payload — see
-    /// [`tor_posture`], where a translator attaching mid-episode has no failure
+    /// [`tor_posture`](crate::tor_posture), where a translator attaching mid-episode has no failure
     /// to report but must not leave the board reading healthy.
     pub(crate) fn is_live(&self, condition: AlarmCondition) -> bool {
         self.board.borrow().condition(condition).live.is_some()
