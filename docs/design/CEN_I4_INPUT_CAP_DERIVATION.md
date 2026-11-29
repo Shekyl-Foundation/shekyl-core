@@ -1247,6 +1247,17 @@ outputs. Not done.
   instrument, `calibration::tests::stuffer_calibration_by_depth` (on demand,
   on #1476 at `85803a140c`), reruns unchanged at the cutover for the 22-input
   figures. The cap does not by itself call for the 2 880-run table (§7).
+- **The calibration at the cutover — rerun 2026-11-28** on this change at
+  `bf1d0bfdea` (the derived cap and S = 2), depths 1 to 13, the same three
+  rates, which agree. The one-shot W9 stuffer fills to the derived cap at
+  every depth, with two outputs: 22 inputs at depths 1 to 4, 21 at 5 and 6, 20
+  at 7 to 9, 19 at 10 and 11, 18 at 12 and 13. Its runner-up, one input fewer,
+  is 0.05 to 0.13 % dearer per shard. The surge ceiling's winning shape still
+  moves with depth (13-in / 2-out to 22-in / 2-out), so no fixed shape is the
+  ceiling's. A6's worst slew at the derived cap and S = 2 is 0.5012 points an
+  epoch penalty-free, under the 1.0 gate, and 1.0038 at the legal 2× limit
+  (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §5.39.1, S39-2). Nothing in the rerun
+  reopens the cap.
 
 ## 11. Ruled after the round
 
