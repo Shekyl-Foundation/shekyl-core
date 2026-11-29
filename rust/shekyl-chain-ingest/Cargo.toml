@@ -74,9 +74,12 @@ bench-internals = ["pipeline", "dep:tempfile", "dep:sha2", "dep:shekyl-hash-budg
 # daemon's chain store before the daemon starts. A TEST_ONLY feature
 # (check_test_only_features.py): no feature here enables it, and its one
 # enabler is shekyl-engine-core's [dev-dependencies] edge (the bench target
-# names it in its required-features). Not enabled on shekyl-chain-forge's
-# own dev edge to this crate: that would link a second shekyl-chain-forge
-# into its tests, whose `hosted` types would not unify.
+# names it in its required-features). shekyl-chain-forge's own dev edge to
+# this crate does not name it, but a workspace build (`cargo test
+# --workspace`, `cargo clippy --workspace`) unifies features across the
+# selected packages' dev edges, so engine-core's edge turns it on there too,
+# and chain-forge's unit-test binary then links a second chain-forge copy.
+# That is harmless only because chain-forge's src never names this crate.
 chain-l = [
     "pipeline",
     "dep:sha2",

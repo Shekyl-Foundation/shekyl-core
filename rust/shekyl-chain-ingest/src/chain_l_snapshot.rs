@@ -21,8 +21,8 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use shekyl_chain_forge::hosted::{self, Fetched};
-use shekyl_chain_forge::Manifest;
-use shekyl_types::BlockHeight;
+use shekyl_chain_forge::{is_close_event, Manifest};
+use shekyl_types::{BlockHeight, ShardId};
 
 use crate::schedule::ChainRules;
 use crate::snapshot::{
@@ -35,7 +35,7 @@ use crate::trace::Digest;
 pub const CHAIN: &str = "chain-l";
 
 fn repo_root() -> PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// One named event on Chain L, and what its snapshot is held to.
@@ -133,6 +133,24 @@ impl ChainLEvent {
     #[must_use]
     pub fn sealed(&self) -> Option<PathBuf> {
         sealed(&cache_root(), &self.key)
+    }
+
+    /// The shards closed by the event, in close order, each with its close
+    /// height, as the manifest's close events name them.
+    #[must_use]
+    pub fn closed(&self) -> Vec<(ShardId, BlockHeight)> {
+        self.manifest
+            .events
+            .iter()
+            .filter(|named| is_close_event(&named.name) && named.record <= self.record.to_raw())
+            .enumerate()
+            .map(|(shard, named)| {
+                (
+                    ShardId::from_raw(u64::try_from(shard).expect("a count fits")),
+                    BlockHeight::from_raw(named.height),
+                )
+            })
+            .collect()
     }
 
     /// Copy the snapshot in `dir` to the store file `to`, held to its seal

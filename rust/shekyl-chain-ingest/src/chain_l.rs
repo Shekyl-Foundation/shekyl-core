@@ -21,9 +21,8 @@ use std::io::BufReader;
 use std::num::NonZeroU64;
 use std::path::Path;
 
-use shekyl_chain_forge::is_close_event;
 use shekyl_harness_spender::Linked;
-use shekyl_types::{BlockHeight, ShardId, Timestamp};
+use shekyl_types::Timestamp;
 use shekyl_wire::block::Block;
 use shekyl_wire::Transaction;
 
@@ -125,14 +124,12 @@ pub async fn resume_at(name: &str, event: &str) -> Resumed {
     let at = chain_l_event(event);
     let dir = at.ensure().await.dir;
     let (fetched, manifest, record, rules) = (&at.fetched, &at.manifest, at.record, at.rules);
-    let closed: Vec<ClosedShard> = manifest
-        .events
-        .iter()
-        .filter(|named| is_close_event(&named.name) && named.record <= record.to_raw())
-        .enumerate()
-        .map(|(shard, named)| ClosedShard {
-            shard: ShardId::from_raw(u64::try_from(shard).expect("a count fits")),
-            close_height: BlockHeight::from_raw(named.height),
+    let closed: Vec<ClosedShard> = at
+        .closed()
+        .into_iter()
+        .map(|(shard, close_height)| ClosedShard {
+            shard,
+            close_height,
         })
         .collect();
     let epoch = rules.schedule();
