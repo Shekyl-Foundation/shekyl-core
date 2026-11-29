@@ -140,14 +140,48 @@ pub(crate) fn cfg_attribute(
     i: usize,
     enabled: &Enabled,
 ) -> Result<Option<(Reach, usize)>, String> {
-    if !(punct(toks, i, b'#')
-        && punct(toks, i + 1, b'[')
-        && ident(lexed, toks, i + 2, "cfg")
-        && punct(toks, i + 3, b'('))
+    if !punct(toks, i, b'#') {
+        return Ok(None);
+    }
+    attribute(src, lexed, toks, i, i + 1, enabled)
+}
+
+/// The inner `#![cfg(...)]` attribute at `i`, and the token index after its
+/// `]`. It governs what encloses it: the whole file at the top of one, or
+/// the block it opens (`mod m { #![cfg(test)] ... }`). `None` when the tokens
+/// there are not that attribute.
+///
+/// # Errors
+/// As [`cfg_attribute`].
+pub(crate) fn inner_cfg_attribute(
+    src: &str,
+    lexed: &Lexed,
+    toks: &[Token],
+    i: usize,
+    enabled: &Enabled,
+) -> Result<Option<(Reach, usize)>, String> {
+    if !(punct(toks, i, b'#') && punct(toks, i + 1, b'!')) {
+        return Ok(None);
+    }
+    attribute(src, lexed, toks, i, i + 2, enabled)
+}
+
+/// A `cfg` attribute whose `[` is at `open`; `i` is its `#`, for messages.
+fn attribute(
+    src: &str,
+    lexed: &Lexed,
+    toks: &[Token],
+    i: usize,
+    open: usize,
+    enabled: &Enabled,
+) -> Result<Option<(Reach, usize)>, String> {
+    if !(punct(toks, open, b'[')
+        && ident(lexed, toks, open + 1, "cfg")
+        && punct(toks, open + 2, b'('))
     {
         return Ok(None);
     }
-    let (pred, mut next) = parse_pred(src, lexed, toks, i + 4)?;
+    let (pred, mut next) = parse_pred(src, lexed, toks, open + 3)?;
     if !punct(toks, next, b')') {
         return Err(unclosed(lexed, toks, i, "predicate"));
     }
@@ -358,6 +392,26 @@ mod tests {
             reach_of("#[cfg(any(test, feature = \"h\"))] fn f() {}", &[]),
             Reach::Never
         );
+    }
+
+    /// An inner attribute reads as an outer one does, and an outer reader
+    /// does not take it. Red edit: match `#!` in `cfg_attribute`.
+    #[test]
+    fn an_inner_cfg_is_read_by_its_own_reader() {
+        let src = "#![cfg(any(test, feature = \"bench\"))] fn f() {}";
+        let lexed = super::super::lex::lex(src);
+        let toks = super::super::lex::tokens(&lexed);
+        let none = Enabled::none();
+        let bench = Enabled::from_names(["bench"]);
+        assert_eq!(cfg_attribute(src, &lexed, &toks, 0, &none), Ok(None));
+        let reach = |enabled: &Enabled| {
+            inner_cfg_attribute(src, &lexed, &toks, 0, enabled)
+                .expect("parses")
+                .expect("an inner cfg")
+                .0
+        };
+        assert_eq!(reach(&none), Reach::Never);
+        assert_eq!(reach(&bench), Reach::Always);
     }
 
     /// A target predicate is open, and so is its negation: both platforms

@@ -6,14 +6,18 @@
 //! What one crate's source logs under, for one build's features.
 //!
 //! An event whose `cfg` [`Reach`] is [`Reach::Never`] is not part of that
-//! build, and neither is a module file that attribute declares. A predicate
-//! that is only sometimes true is read: some platform's build compiles it.
+//! build, and neither is a module file that attribute declares. An inner
+//! `#![cfg(...)]` that is off takes what encloses it: its whole file, with
+//! the module files below it, at the top of one (`mod pool;` beside a
+//! `pool.rs` that opens `#![cfg(feature = "bench")]`), or the block it opens.
+//! A predicate that is only sometimes true is read: some platform's build
+//! compiles it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::cfg::{cfg_attribute, string_span, Enabled, Reach};
+use super::cfg::{cfg_attribute, inner_cfg_attribute, string_span, Enabled, Reach};
 use super::lex::{lex, macro_sites, tokens, Lexed, Token, TokenKind};
 
 /// The `tracing` event macros. A span opens no line, so the spans are not
@@ -21,15 +25,17 @@ use super::lex::{lex, macro_sites, tokens, Lexed, Token, TokenKind};
 const EVENTS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "event"];
 
 /// What one file's code logs under, for the build being read: the explicit
-/// targets, whether any event names none, how many events there are, and
-/// the module files an attribute that is off declares (`mod name;` or
-/// `mod name { ... }`).
+/// targets, whether any event names none, how many events there are, the
+/// module files an attribute that is off declares (`mod name;` or
+/// `mod name { ... }`), and whether an inner attribute that is off takes the
+/// whole file.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct FileScan {
     explicit: BTreeSet<String>,
     implicit: bool,
     events: usize,
     modules_off: Vec<String>,
+    file_off: bool,
 }
 
 /// What a crate logs under.
@@ -86,6 +92,34 @@ fn module_declared(lexed: &Lexed, toks: &[Token], i: usize) -> Option<String> {
     } else {
         None
     }
+}
+
+/// The `{` that opens the block enclosing the token at `i`, or `None` at the
+/// top level of the file.
+fn enclosing_brace(toks: &[Token], i: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for k in (0..i).rev() {
+        match toks[k].kind {
+            TokenKind::Punct(b')' | b']' | b'}') => depth += 1,
+            TokenKind::Punct(b'(' | b'[') => depth = depth.saturating_sub(1),
+            TokenKind::Punct(b'{') => {
+                if depth == 0 {
+                    return Some(k);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The name of the inline module whose body opens at the `{` at `brace`.
+fn inline_module(lexed: &Lexed, toks: &[Token], brace: usize) -> Option<String> {
+    let name = toks.get(brace.checked_sub(1)?)?;
+    let module = toks.get(brace.checked_sub(2)?)?;
+    (module.is_ident(lexed, "mod") && name.kind == TokenKind::Ident)
+        .then(|| name.text(lexed).to_owned())
 }
 
 /// The index after the item starting at `i`: past its `;`, or past its
@@ -166,6 +200,25 @@ fn scan_file(src: &str, enabled: &Enabled) -> Result<FileScan, String> {
                 let end = item_end(&toks, after);
                 let last = toks.get(end.saturating_sub(1)).map_or(src.len(), |t| t.end);
                 off.push(toks[i].start..last);
+                i = end;
+            } else {
+                i = after;
+            }
+        } else if let Some((reach, after)) = inner_cfg_attribute(src, &lexed, &toks, i, enabled)? {
+            if reach == Reach::Never {
+                let Some(brace) = enclosing_brace(&toks, i) else {
+                    // At the top of the file: the build compiles none of it.
+                    return Ok(FileScan {
+                        file_off: true,
+                        ..FileScan::default()
+                    });
+                };
+                if let Some(module) = inline_module(&lexed, &toks, brace) {
+                    scan.modules_off.push(module);
+                }
+                let end = closing(&toks, brace).map_or(toks.len(), |k| k + 1);
+                let last = toks.get(end.saturating_sub(1)).map_or(src.len(), |t| t.end);
+                off.push(toks[brace].start..last);
                 i = end;
             } else {
                 i = after;
@@ -265,6 +318,10 @@ pub fn targets(package_dir: &Path, crate_name: &str, enabled: &Enabled) -> Resul
     let mut files_off = BTreeSet::new();
     for (file, scan) in &scans {
         let dir = child_dir(file);
+        if scan.file_off {
+            files_off.insert(file.clone());
+            dirs_off.push(dir.clone());
+        }
         for module in &scan.modules_off {
             files_off.insert(dir.join(format!("{module}.rs")));
             dirs_off.push(dir.join(module));
@@ -376,6 +433,75 @@ mod tests {
             "#,
         );
         assert!(without.explicit.is_empty(), "{without:?}");
+    }
+
+    /// An inner `#![cfg]` that is off takes its file at the top of one,
+    /// after other inner attributes, and the inline module whose block it
+    /// opens; one that is on, or open (`windows`), leaves them read. Red
+    /// edit: drop the inner reader from `scan_file`.
+    #[test]
+    fn an_inner_cfg_that_is_off_takes_what_encloses_it() {
+        let gated = r#"//! A bench-only pool.
+            #![allow(dead_code)]
+            #![cfg(any(test, feature = "bench"))]
+            mod child;
+            fn f() { tracing::info!(target: "gated", "x"); }
+            "#;
+        let off = scan(gated);
+        assert!(off.file_off, "{off:?}");
+        assert_eq!(off.events, 0);
+        assert!(off.explicit.is_empty());
+        let on = scan_with(gated, &["bench"]);
+        assert!(!on.file_off);
+        assert_eq!(on.explicit, ["gated".to_owned()].into_iter().collect());
+        let windows = scan("#![cfg(windows)] fn f() { tracing::info!(target: \"win\", \"w\"); }");
+        assert!(!windows.file_off);
+        assert_eq!(windows.explicit, ["win".to_owned()].into_iter().collect());
+        let inline = scan(
+            r#"mod m {
+                #![cfg(test)]
+                fn f() { tracing::info!(target: "test_only", "x"); }
+            }
+            fn g() { tracing::info!(target: "kept", "k"); }
+            "#,
+        );
+        assert!(!inline.file_off);
+        assert_eq!(inline.explicit, ["kept".to_owned()].into_iter().collect());
+        assert_eq!(inline.modules_off, vec!["m".to_owned()]);
+    }
+
+    /// A module file that gates itself, `mod pool;` beside a `pool.rs` that
+    /// opens `#![cfg(feature = "bench")]`, is left out with the files below
+    /// it unless the build enables the feature, as `shekyl-pow-randomx`'s
+    /// `vm_pool.rs` does.
+    #[test]
+    fn a_module_file_that_gates_itself_is_read_only_when_its_build_compiles_it() {
+        let dir = tempfile::tempdir().expect("crate dir");
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(src.join("pool")).expect("src/pool");
+        let write = |path: &str, text: &str| std::fs::write(src.join(path), text).expect(path);
+        write(
+            "lib.rs",
+            "mod pool;\nfn f() { tracing::info!(target: \"always\", \"a\"); }\n",
+        );
+        write(
+            "pool.rs",
+            "#![cfg(feature = \"bench\")]\nmod deeper;\nfn g() { tracing::info!(target: \"gated\", \"g\"); }\n",
+        );
+        write(
+            "pool/deeper.rs",
+            "fn h() { tracing::info!(target: \"below\", \"h\"); }\n",
+        );
+        let off = targets(dir.path(), "demo", &Enabled::none()).expect("scan");
+        assert_eq!(off.targets, ["always".to_owned()].into_iter().collect());
+        assert_eq!(off.events, 1);
+        let on = targets(dir.path(), "demo", &Enabled::from_names(["bench"])).expect("scan");
+        assert_eq!(
+            on.targets,
+            ["always".to_owned(), "below".to_owned(), "gated".to_owned()]
+                .into_iter()
+                .collect()
+        );
     }
 
     #[test]
