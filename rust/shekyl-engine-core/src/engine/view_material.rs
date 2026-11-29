@@ -117,7 +117,7 @@
 //!
 //! [`docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md`]: ../../../../docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md
 
-use curve25519_dalek::{edwards::CompressedEdwardsY, edwards::EdwardsPoint, scalar::Scalar};
+use curve25519_dalek::{edwards::EdwardsPoint, scalar::Scalar};
 use shekyl_crypto_pq::account::AllKeysBlob;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -188,10 +188,9 @@ impl ViewMaterial {
     ///
     /// The five fields are extracted verbatim from `keys`:
     ///
-    /// - `spend_pub`: `keys.spend_pk` decompressed once
-    ///   ([`CompressedEdwardsY::decompress`]) — fails with
-    ///   [`RefreshError::Io`] if the compressed point bytes are not
-    ///   a canonical Edwards point.
+    /// - `spend_pub`: `keys.spend_pk` as a prime-order point, once
+    ///   (`SpendPublicKey::prime_order_point`) — fails with
+    ///   [`RefreshError::Io`] if the bytes are not one.
     /// - `view_scalar`: `Scalar::from_canonical_bytes(keys.view_sk
     ///   bytes)` — `view_sk` is stored as canonical 32-byte little-
     ///   endian; `from_canonical_bytes` succeeds on canonical input
@@ -213,16 +212,16 @@ impl ViewMaterial {
     /// # Errors
     ///
     /// - [`RefreshError::Io`] with [`IoError::Scanner`] when
-    ///   `keys.spend_pk` is not a canonical Edwards point or does
-    ///   not decompress to a curve point. Defensive: `AllKeysBlob`
-    ///   construction validates the spend public key, so reaching
-    ///   this branch indicates corruption of in-memory key state.
+    ///   `keys.spend_pk` is not a prime-order point. Defensive:
+    ///   `AllKeysBlob` construction does not validate the key, but
+    ///   `assemble` refuses such a key first
+    ///   (`KeyError::SpendKeyNotPrimeOrder`), so on the open path
+    ///   this branch is not reached.
     /// - [`RefreshError::Io`] with [`IoError::Scanner`] when
     ///   `keys.view_sk` is not a canonical 32-byte little-endian
-    ///   scalar (high bit set or value ≥ ℓ). Defensive: same
-    ///   `AllKeysBlob`-construction invariant — the view secret is
-    ///   stored canonical at derivation time, so reaching this
-    ///   branch likewise indicates in-memory corruption.
+    ///   scalar (high bit set or value ≥ ℓ). Defensive: the view
+    ///   secret is stored canonical at derivation time, so reaching
+    ///   this branch indicates in-memory corruption.
     ///   `Scalar::from_canonical_bytes` is preferred over
     ///   `from_bytes_mod_order` here per
     ///   `30-cryptography.mdc`'s constant-time-or-explicit-rejection
@@ -234,18 +233,11 @@ impl ViewMaterial {
     ///
     /// [`docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md`]: ../../../../docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md
     pub fn try_from_keys(keys: &AllKeysBlob) -> Result<Self, RefreshError> {
-        let spend_pub = CompressedEdwardsY::from_slice(keys.spend_pk.as_canonical_bytes())
-            .map_err(|e| {
-                RefreshError::Io(IoError::Scanner {
-                    detail: format!("AllKeysBlob.spend_pk is not a valid CompressedEdwardsY: {e}"),
-                })
-            })?
-            .decompress()
-            .ok_or_else(|| {
-                RefreshError::Io(IoError::Scanner {
-                    detail: "AllKeysBlob.spend_pk does not decompress to a curve point".to_string(),
-                })
-            })?;
+        let spend_pub = keys.spend_pk.prime_order_point().map_err(|_| {
+            RefreshError::Io(IoError::Scanner {
+                detail: "AllKeysBlob.spend_pk is not a prime-order point".to_string(),
+            })
+        })?;
 
         let view_scalar = Zeroizing::new(
             Option::<Scalar>::from(Scalar::from_canonical_bytes(

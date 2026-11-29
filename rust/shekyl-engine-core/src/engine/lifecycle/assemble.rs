@@ -22,7 +22,7 @@ use crate::engine::error::{IoError, KeyError, OpenError};
 use crate::engine::stake_engine::{PSlot, StakeEngineHandle, ARCHIVAL_PERSONA_LOOKAHEAD};
 use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
-use super::support::rederivation_failure_detail;
+use super::support::{check_spend_key, rederivation_failure_detail};
 use super::FirstStakeIntent;
 
 impl Engine<SoloSigner> {
@@ -42,6 +42,9 @@ impl Engine<SoloSigner> {
         capability: Capability,
         first_stake_intent: Option<FirstStakeIntent>,
     ) -> Result<Self, OpenError> {
+        // Before anything else: the key actor this spawns signs with the
+        // spend public key's bytes as they are.
+        check_spend_key(&keys)?;
         let state_wrap_key = crate::engine::sealing_keys::state_wrap_key_from_wallet_file(&file);
 
         // A19: a send whose verdict never arrived — the process ended

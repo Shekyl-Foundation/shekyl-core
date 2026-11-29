@@ -2772,6 +2772,11 @@ fn from_key_error(err: &KeyError) -> WalletRpcError {
             WalletRpcError::WalletFileCorrupt
         }
         KeyError::Primitive { detail } => internal_detail("key derivation primitive", detail),
+        // Derived from the seed, never read from the file: a derivation
+        // bug, not a damaged file.
+        KeyError::SpendKeyNotPrimeOrder => {
+            internal_detail("key derivation primitive", KeyError::SpendKeyNotPrimeOrder)
+        }
     }
 }
 

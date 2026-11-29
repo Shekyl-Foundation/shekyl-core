@@ -9,8 +9,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 
-use curve25519_dalek::edwards::CompressedEdwardsY;
-use curve25519_dalek::EdwardsPoint;
 use shekyl_address::{MultisigAddressPayload, Network, PaymentAddress, ShekylAddress};
 use shekyl_bulletproofs::Bulletproof;
 use shekyl_crypto_pq::account::AllKeysBlob;
@@ -36,28 +34,21 @@ use super::traits::key::{
 };
 use crate::outbound_label::label_plaintext_for_recipient;
 
-struct DerivedScalars {
-    spend_public: EdwardsPoint,
-}
-
-impl DerivedScalars {
-    fn from_keys(keys: &AllKeysBlob) -> Self {
-        let spend_public = CompressedEdwardsY(*keys.spend_pk.as_canonical_bytes())
-            .decompress()
-            .expect("AllKeysBlob::spend_pk decompresses");
-        Self { spend_public }
-    }
-
-    /// Spend key for a self-paid change output: the wallet's **base** spend key
-    /// `D = b·G`. V3.0 is primary-only and the spend witness carries no claim
-    /// offset (`x = ho + b`; see `LocalKeys::derive_primary_source_secrets_bundle`),
-    /// so change MUST be paid to the base key — the same key any external sender
-    /// pays to — for the wallet to detect it (scanner `B' == D`) and spend it
-    /// (SAL open) later. The pre-fix `D + m₀·G` change was unspendable AND
-    /// invisible to the scanner.
-    fn change_spend_pk(&self) -> [u8; 32] {
-        self.spend_public.compress().to_bytes()
-    }
+/// Spend key for a self-paid change output: the wallet's **base** spend key
+/// `D = b·G`. V3.0 is primary-only and the spend witness carries no claim
+/// offset (`x = ho + b`; see `LocalKeys::derive_primary_source_secrets_bundle`),
+/// so change MUST be paid to the base key — the same key any external sender
+/// pays to — for the wallet to detect it (scanner `B' == D`) and spend it
+/// (SAL open) later. The pre-fix `D + m₀·G` change was unspendable AND
+/// invisible to the scanner.
+///
+/// The key's bytes are used as they are. Create and open start the key
+/// engine only after `SpendPublicKey::prime_order_point` accepts them
+/// (`lifecycle::support::check_spend_key`, refused as
+/// `KeyError::SpendKeyNotPrimeOrder`), and a prime-order point's encoding
+/// is its own compression.
+fn change_spend_pk(keys: &AllKeysBlob) -> [u8; 32] {
+    *keys.spend_pk.as_canonical_bytes()
 }
 
 /// The transaction builder's refusal as the key engine reports it: the inner
@@ -340,7 +331,6 @@ pub(crate) fn sign_tx(local: &LocalKeys, tx: &TxToSign) -> Result<TxSignatures, 
         });
     }
 
-    let derived = DerivedScalars::from_keys(keys);
     let network = tx.network;
     let tree_ctx = tx.fcmp_plus_plus_context.tree.clone();
     let fee_directive = tx.fee;
@@ -374,7 +364,7 @@ pub(crate) fn sign_tx(local: &LocalKeys, tx: &TxToSign) -> Result<TxSignatures, 
         .iter()
         .map(|payment| recipient_keys(&payment.destination, network))
         .collect::<Result<Vec<_>, _>>()?;
-    let change_pk = derived.change_spend_pk();
+    let change_pk = change_spend_pk(keys);
     let sentinel = sentinel_plaintext();
     let network_id = network.network_id();
     let mut recipients: Vec<Recipient<'_>> = payment_outputs
@@ -559,6 +549,7 @@ mod tests {
     use super::*;
     use crate::engine::local_keys::LocalKeys;
     use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
+    use curve25519_dalek::edwards::CompressedEdwardsY;
     use curve25519_dalek::scalar::Scalar;
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_crypto_pq::label::{classify_label_plaintext, LabelPlaintextKind};
@@ -840,10 +831,8 @@ mod tests {
         const AMOUNT: u64 = 1_000_000;
 
         let keys = LocalKeys::from_test_seed(SEED);
-        let derived = DerivedScalars::from_keys(&keys.keys);
-
         // (1) change spend key is the bare base key — no claim offset.
-        let change_pk = derived.change_spend_pk();
+        let change_pk = change_spend_pk(&keys.keys);
         assert_eq!(
             change_pk,
             *keys.keys.spend_pk.as_canonical_bytes(),
