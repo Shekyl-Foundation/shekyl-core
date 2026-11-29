@@ -3986,6 +3986,7 @@ dependencies = [
  "shekyl-curve-io",
  "shekyl-curve-primitives",
  "shekyl-curve-tree",
+ "shekyl-daemon-config",
  "shekyl-economics",
  "shekyl-encoding",
  "shekyl-engine-core",

@@ -468,12 +468,9 @@ struct RegtestSpawn {
     chain_store: Option<ChainStoreFill>,
 }
 
-/// Writes a chain store at the path it is given (the daemon's `chain.db`).
+/// Writes a chain store at the path it is given (the daemon's
+/// [`CHAIN_STORE_FILE`](shekyl_daemon_config::marker::CHAIN_STORE_FILE)).
 pub(super) type ChainStoreFill = Box<dyn FnOnce(&Path) + Send>;
-
-/// The chain store's file in a daemon's data directory: the name
-/// `shekyl-node`'s store sites open (`StoreSites::of`).
-const DAEMON_CHAIN_STORE_FILE: &str = "chain.db";
 
 impl RegtestSpawn {
     /// Offline, non-interactive, one listener, the genesis-pinned schedule.
@@ -1085,7 +1082,22 @@ impl RegtestDaemon {
         shekyl_os_account::create_account_dir_all(&chain_dir)
             .expect("create the chain's directory");
         if let Some(fill) = chain_store {
-            fill(&chain_dir.join(DAEMON_CHAIN_STORE_FILE));
+            use shekyl_daemon_config::marker::{render, CHAIN_STORE_FILE, MARKER_FILE};
+            assert!(
+                matches!(network, SpawnNetwork::Regtest),
+                "a chain store is written for a regtest daemon only"
+            );
+            fill(&chain_dir.join(CHAIN_STORE_FILE));
+            // The daemon writes its network marker only into a directory
+            // holding no store, and refuses a store without one
+            // (`config.marker.missing`). This store is regtest's, so the
+            // marker is regtest's, in the daemon config's own rendering.
+            let regtest = shekyl_network::Network::Regtest;
+            std::fs::write(
+                chain_dir.join(MARKER_FILE),
+                render(regtest, regtest.network_id()),
+            )
+            .expect("write the network marker beside the store");
         }
         let mut cmd = Command::new(&bin);
         // The grammar's spellings (INPUT_GRAMMAR.md §5). Tor is off unless
