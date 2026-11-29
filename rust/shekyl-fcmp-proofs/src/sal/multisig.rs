@@ -80,19 +80,20 @@ impl core::fmt::Debug for PartialSpendAuthAndLinkability {
 /// The keys signed with are expected to already be offset by `r_o`/`o_blind` (the re-randomization
 /// for the output key). This has undefined behavior if they're not.
 ///
-/// The `R: CryptoRng` is NOT zeroized by this algorithm's implementation of `Zeroize`, but reading
-/// its state after the protocol's completion does not compromise any properties of the protocol.
-///
-/// The `T: Transcript` is NOT zeroized by this algorithm's implementation of `Zeroize`. The caller
-/// MUST specify a `T: ZeroizeOnDrop + Transcript` to effect zeroization of the transcript. If the
-/// transcript is not zeroized, an adversary who is able to read its memory (after its use) MAY be
-/// able to recover the multisig's protocol transcript, where any observer of the multisig protocol
-/// can link the output being spent to the input being signed.
+/// [`Drop`] wipes the transcript (it has absorbed the spend scalar and the rerandomization
+/// scalars), this value's copy of the signable hash, the rerandomized output, the spend scalar,
+/// the linkability point, the partial signature and the challenge. `T: Zeroize` is the wipe
+/// `RecommendedTranscript` implements. `Drop` performs it, so each clone of the algorithm wipes
+/// the transcript it holds.
 #[derive(Clone)]
 pub struct SalAlgorithm<
     R: Send + Sync + Clone + RngCore + CryptoRng,
-    T: Sync + Clone + Debug + Transcript,
+    T: Sync + Clone + Debug + Transcript + Zeroize,
 > {
+    /// Weights the aggregate signature's batch check. It never contributes a nonce.
+    ///
+    /// `rand_chacha` 0.3 keeps this generator's seed in a private field and does not implement
+    /// `Zeroize`, so [`Drop`] cannot wipe it.
     batch_verification_rng: R,
     transcript: T,
     signable_tx_hash: TxSignableHash,
@@ -103,45 +104,54 @@ pub struct SalAlgorithm<
     e: Option<Scalar>,
 }
 
-impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Transcript> Drop
-    for SalAlgorithm<R, T>
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > Zeroize for SalAlgorithm<R, T>
 {
-    fn drop(&mut self) {
-        let Self {
-            batch_verification_rng: _,
-            transcript: _,
-            // Not zeroized: the hash the transaction is signed over is published with the
-            // transaction, and `TxSignableHash` is `Copy`, so this field is not its only copy.
-            signable_tx_hash: _,
-            rerandomized_output,
-            x,
-            L,
-            partial,
-            e,
-        } = self;
-        rerandomized_output.zeroize();
-        x.zeroize();
-        L.zeroize();
-        partial.zeroize();
-        e.zeroize();
+    fn zeroize(&mut self) {
+        // `batch_verification_rng` is omitted: see the field.
+        self.transcript.zeroize();
+        self.signable_tx_hash.zeroize();
+        self.rerandomized_output.zeroize();
+        self.x.zeroize();
+        self.L.zeroize();
+        self.partial.zeroize();
+        self.e.zeroize();
     }
 }
 
-impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Transcript>
-    ZeroizeOnDrop for SalAlgorithm<R, T>
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > Drop for SalAlgorithm<R, T>
+{
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > ZeroizeOnDrop for SalAlgorithm<R, T>
 {
 }
 
-impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Transcript>
-    core::fmt::Debug for SalAlgorithm<R, T>
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > core::fmt::Debug for SalAlgorithm<R, T>
 {
     fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> Result<(), core::fmt::Error> {
         fmt.debug_struct("SalAlgorithm").finish_non_exhaustive()
     }
 }
 
-impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Transcript>
-    Algorithm<Ed25519T> for SalAlgorithm<R, T>
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > Algorithm<Ed25519T> for SalAlgorithm<R, T>
 {
     type Transcript = T;
     type Addendum = ();
@@ -371,8 +381,10 @@ impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Tra
     }
 }
 
-impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Transcript>
-    SalAlgorithm<R, T>
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > SalAlgorithm<R, T>
 {
     /// Sign a SpendAuthAndLinkability proof using modular-frost.
     pub fn new(
