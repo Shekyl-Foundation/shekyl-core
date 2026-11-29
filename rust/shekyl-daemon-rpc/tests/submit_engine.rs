@@ -553,7 +553,6 @@ fn raced_in_chain_wins_over_every_other_premise() {
     fresh.in_chain = Some(BlockHeight::from_raw(201));
     fresh.key_image_conflicts = vec![KeyImageConflict::Other, KeyImageConflict::Free];
     fresh.reference = None;
-    fresh.relay_floor_refuses = Some(true);
     assert_eq!(
         raced(CenRow::I7, &fresh, SubmitCaller::Owner),
         Verdict::AlreadyInChain {
@@ -576,30 +575,54 @@ fn raced_in_pool_classifies_already_in_pool() {
 }
 
 /// B2 (the review of #1102): a conflict against a spender this node holds
-/// in its stem phase is disclosed to the owner tier and answered to a
-/// foreign caller exactly as a fresh accept — so the public endpoint is no
-/// map of the stem graph. A public spender's conflict is disclosed to both.
+/// in its stem phase is disclosed to the owner tier alone, so the public
+/// endpoint is no map of the stem graph. The pool judges a foreign caller
+/// without the stem spender and answers it as an admission (F41,
+/// `POOL_OWNER_ROUND.md` §5f); a CEN-I7 refusal told to a foreign caller
+/// on a stem spender alone is a fault, never a verdict. A public spender's
+/// conflict is disclosed to both. Red edit: drop the foreign I7 fault in
+/// `refused`: the foreign arm reads `DoubleSpendConflict`.
 #[test]
 fn an_embargoed_conflict_is_the_owners_alone() {
-    let both = |conflict| {
-        let mut fresh = base_facts();
-        fresh.key_image_conflicts = vec![conflict, KeyImageConflict::Free];
-        (
-            raced(CenRow::I7, &fresh, SubmitCaller::Owner),
-            raced(CenRow::I7, &fresh, SubmitCaller::Foreign),
-        )
-    };
+    let mut embargoed = base_facts();
+    embargoed.key_image_conflicts = vec![KeyImageConflict::Embargoed, KeyImageConflict::Free];
     let conflict = rejected(Rejection::DoubleSpendConflict);
     assert_eq!(
-        both(KeyImageConflict::Embargoed),
-        (conflict.clone(), Verdict::Accepted),
-        "the stem spender is concealed from a foreign caller"
+        raced(CenRow::I7, &embargoed, SubmitCaller::Owner),
+        conflict,
+        "the owner is told the stem spender"
+    );
+    assert!(
+        matches!(
+            verdict(
+                &chain(CenRow::I7),
+                &base_facts(),
+                &embargoed,
+                SubmitCaller::Foreign
+            ),
+            Err(EngineFault::Unexplained(_))
+        ),
+        "a foreign caller is never told it"
     );
     assert_eq!(
-        both(KeyImageConflict::Other),
-        (conflict.clone(), conflict),
-        "a public spender is not"
+        verdict(
+            &Answer::Settled(Admission::Concealed(FreshWork::for_tests())),
+            &base_facts(),
+            &embargoed,
+            SubmitCaller::Foreign
+        ),
+        Ok(Verdict::Accepted),
+        "it is told what an admission is told"
     );
+    let mut public = base_facts();
+    public.key_image_conflicts = vec![KeyImageConflict::Other, KeyImageConflict::Embargoed];
+    for caller in [SubmitCaller::Owner, SubmitCaller::Foreign] {
+        assert_eq!(
+            raced(CenRow::I7, &public, caller),
+            conflict,
+            "a public spender is told to {caller:?}"
+        );
+    }
 }
 
 /// A concealed answer is the fresh answer under every public change
@@ -607,45 +630,58 @@ fn an_embargoed_conflict_is_the_owners_alone() {
 /// a vanished reference, a risen fee floor, a pool full at this rate — a
 /// foreign caller gets one verdict whether this node holds the hidden
 /// transaction (a stem spender of the same image, or these very bytes in
-/// their stem phase) or not. The owner tier is still told the truth.
-///
-/// Without the hidden transaction the door answers the change itself:
-/// it admits, refuses the vanished reference (CEN-I10), refuses the floor
-/// (CEN-M3), or finds the pool full.
+/// their stem phase) or not. The pool judges both against what the caller
+/// may know (F41, `POOL_OWNER_ROUND.md` §5f), so its answer is the same
+/// walk's: it admits (concealed when hidden), refuses the vanished
+/// reference (CEN-I10), refuses the floor (CEN-M3), or finds the pool full.
+/// The owner tier is still told the truth.
 #[test]
 fn a_concealed_answer_is_the_fresh_answer_under_every_public_change() {
     type Change = fn(&mut SubmitFacts);
     type Door = fn() -> Answer;
-    let changes: [(&str, Change, Door); 4] = [
-        ("nothing moved", |_| {}, admitted),
+    let changes: [(&str, Change, Door, Door); 4] = [
+        (
+            "nothing moved",
+            |_| {},
+            admitted,
+            || Answer::Settled(Admission::Concealed(FreshWork::for_tests())),
+        ),
         (
             "the reference vanished",
             |f| f.reference = None,
             || chain(CenRow::I10),
+            || chain(CenRow::I10),
         ),
         (
             "the fee floor rose",
-            |f| f.relay_floor_refuses = Some(true),
+            |_| {},
+            || policy(PolicyRow::M3),
             || policy(PolicyRow::M3),
         ),
         (
             "the pool is full at this rate",
-            |f| f.pool_refuses_for_room = Some(true),
+            |_| {},
+            || Answer::Settled(Admission::PoolFull),
             || Answer::Settled(Admission::PoolFull),
         ),
     ];
-    for (what, change, door) in changes {
+    for (what, change, door, hidden_door) in changes {
         let mut moved = base_facts();
         change(&mut moved);
         let absent = verdict(&door(), &base_facts(), &moved, SubmitCaller::Foreign)
             .expect("the fresh answer is a verdict");
 
-        // A stem spender of the same image: the door refuses the conflict.
+        // A stem spender of the same image.
         let mut conflict = moved.clone();
         conflict.key_image_conflicts = vec![KeyImageConflict::Embargoed, KeyImageConflict::Free];
         assert_eq!(
-            raced(CenRow::I7, &conflict, SubmitCaller::Foreign),
-            absent,
+            verdict(
+                &hidden_door(),
+                &base_facts(),
+                &conflict,
+                SubmitCaller::Foreign
+            ),
+            Ok(absent.clone()),
             "{what}: a stem spender is concealed as the fresh answer"
         );
         assert_eq!(
@@ -654,19 +690,27 @@ fn a_concealed_answer_is_the_fresh_answer_under_every_public_change() {
             "{what}: the owner is told the conflict"
         );
 
-        // These bytes, held in their stem phase: the door finds the
-        // duplicate after the proofs, and does a fresh offer's work (F41).
+        // These bytes, held in their stem phase.
         let mut duplicate = moved.clone();
         duplicate.in_pool = true;
-        duplicate.key_image_conflicts = vec![KeyImageConflict::OwnTx; 2];
-        let held = Answer::Settled(Admission::Concealed(FreshWork::for_tests()));
+        duplicate.key_image_conflicts = vec![KeyImageConflict::Free; 2];
         assert_eq!(
-            verdict(&held, &base_facts(), &duplicate, SubmitCaller::Foreign),
+            verdict(
+                &hidden_door(),
+                &base_facts(),
+                &duplicate,
+                SubmitCaller::Foreign
+            ),
             Ok(absent),
             "{what}: a stem duplicate is concealed as the fresh answer"
         );
         assert_eq!(
-            verdict(&held, &base_facts(), &duplicate, SubmitCaller::Owner),
+            verdict(
+                &Answer::Settled(Admission::Duplicate(Duplicate::InPool)),
+                &base_facts(),
+                &duplicate,
+                SubmitCaller::Owner
+            ),
             Ok(already_in_pool(Publication::Untracked)),
             "{what}: the owner is told the duplicate"
         );
@@ -680,7 +724,6 @@ fn raced_key_image_conflict_beats_stale_root() {
     let mut fresh = base_facts();
     fresh.key_image_conflicts = vec![KeyImageConflict::Free, KeyImageConflict::Other];
     fresh.reference = None;
-    fresh.relay_floor_refuses = Some(true);
     assert_eq!(
         raced(CenRow::I10, &fresh, SubmitCaller::Owner),
         rejected(Rejection::DoubleSpendConflict)
@@ -752,20 +795,33 @@ fn foreign_stem_presence_is_concealed() {
         ),
         Ok(Verdict::Accepted)
     );
-    // The pool answers held bytes before step 2, so a step-2 refusal for
-    // them has no walk to conceal with (F41): a fault, never `Accepted`.
-    assert!(
-        matches!(
-            verdict(
-                &chain(CenRow::I7),
-                &base_facts(),
-                &fresh,
-                SubmitCaller::Foreign
-            ),
-            Err(EngineFault::Unexplained(_))
+    // The pool judged the held bytes against what the caller may know, so
+    // a refusal is the one bytes it does not hold get (F41).
+    for row in [CenRow::I7, CenRow::I10] {
+        assert_eq!(
+            raced(row, &fresh, SubmitCaller::Foreign),
+            raced(row, &base_facts(), SubmitCaller::Foreign),
+            "{row:?}: a refusal tells nothing of the stem entry"
+        );
+    }
+}
+
+/// The pool never conceals from the operator: a concealed answer to the
+/// owner tier is a fault, never a verdict (F41). Red edit: answer a
+/// concealed owner as `Accepted` in `classify`.
+#[test]
+fn a_concealed_answer_to_the_owner_is_a_fault() {
+    let mut stem = base_facts();
+    stem.in_pool = true;
+    assert!(matches!(
+        verdict(
+            &Answer::Settled(Admission::Concealed(FreshWork::for_tests())),
+            &base_facts(),
+            &stem,
+            SubmitCaller::Owner
         ),
-        "nor through a raced refusal"
-    );
+        Err(EngineFault::Unexplained(_))
+    ));
 }
 
 /// The seal (F41, `POOL_OWNER_ROUND.md` §5f): a duplicate a foreign caller

@@ -35,6 +35,7 @@ async fn a_body_the_admission_declines_is_passed_over_and_the_next_is_listed() {
                 assert_eq!(
                     pool.admit(
                         tx,
+                        ReadScope::Shown,
                         UnixSeconds::from_raw(1),
                         view,
                         rule_set,
@@ -371,6 +372,7 @@ async fn the_template_rejudges_against_its_parent_and_m10_evicts_what_it_refuses
                 assert_eq!(
                     pool.admit(
                         tx,
+                        ReadScope::Shown,
                         UnixSeconds::from_raw(1),
                         view,
                         rule_set,
@@ -479,7 +481,7 @@ async fn a_full_pool_admits_a_better_payer_by_evicting_the_cheapest() {
                 Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             pool.set_limits(Limits { max_weight: room });
             let mut admit = |tx: &shekyl_wire::Transaction| {
-                pool.admit(tx.clone(), now, view, rule_set, &policy)
+                pool.admit(tx.clone(), ReadScope::Shown, now, view, rule_set, &policy)
                     .expect("no fault")
             };
             let first = admit(&low);
@@ -530,6 +532,7 @@ async fn an_admitted_entry_leaves_when_its_reference_leaves_the_window() {
         .read_chain(|view, rule_set| {
             pool.admit(
                 spend,
+                ReadScope::Shown,
                 UnixSeconds::from_raw(1),
                 view,
                 rule_set,
@@ -582,6 +585,7 @@ async fn a_connect_under_the_pool_verifies_nothing_again() {
                 let admitted = pool
                     .admit(
                         tx,
+                        ReadScope::Shown,
                         UnixSeconds::from_raw(1),
                         view,
                         rule_set,
@@ -639,8 +643,15 @@ async fn a_pass_that_no_longer_holds_is_verified_outside_the_pool_lock() {
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
             let now = UnixSeconds::from_raw(1);
-            pool.admit(spend.clone(), now, view, rule_set, &policy)
-                .expect("no fault");
+            pool.admit(
+                spend.clone(),
+                ReadScope::Shown,
+                now,
+                view,
+                rule_set,
+                &policy,
+            )
+            .expect("no fault");
             let held = pool.needing_step1(view, rule_set).expect("reads").len();
             let other = shekyl_chain_rules::RuleSet::GENESIS.with_levers(
                 Some(std::num::NonZeroU128::new(7).expect("non-zero")),

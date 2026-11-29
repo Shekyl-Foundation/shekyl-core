@@ -24,7 +24,7 @@
 
 use shekyl_chain_rules::{AdmissionPolicy, CenRow, InvalidBlock, Locus, PolicyRow, TxSlot};
 use shekyl_harness_spender::Spender;
-use shekyl_mempool::{judge, Admission, Duplicate, Judged, KeyImages, Pool};
+use shekyl_mempool::{judge, Admission, Duplicate, Judged, KeyImages, Pool, ReadScope};
 use shekyl_types::{BlockHeight, UnixSeconds};
 use shekyl_wire::Transaction;
 
@@ -274,9 +274,10 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
             let policy = AdmissionPolicy::GENESIS;
             let mut pool =
                 Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
-            let mut admit = |tx: &Transaction| {
+            let admit = |pool: &mut Pool, tx: &Transaction, scope| {
                 pool.admit(
                     tx.clone(),
+                    scope,
                     UnixSeconds::from_raw(1),
                     view,
                     rule_set,
@@ -284,46 +285,60 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
                 )
                 .expect("no fault")
             };
-            let first = admit(&good);
-            let again = admit(&good);
-            let second_spender = admit(&twin);
-            let below_floor = admit(&cheap);
+            let first = admit(&mut pool, &good, ReadScope::Shown);
+            let again = admit(&mut pool, &good, ReadScope::Shown);
+            let hidden_spender = admit(&mut pool, &twin, ReadScope::Shown);
+            let second_spender = admit(&mut pool, &twin, ReadScope::Held);
+            let below_floor = admit(&mut pool, &cheap, ReadScope::Shown);
             let held = pool.relay_view().record(&txid);
             let len = pool.relay_view().len();
+            assert!(pool.fluffed(&txid));
+            let public_spender = admit(&mut pool, &twin, ReadScope::Shown);
             kept = Some(pool);
-            (first, again, second_spender, below_floor, held, len)
+            (
+                [first, again, hidden_spender, below_floor],
+                [second_spender, public_spender],
+                held,
+                len,
+            )
         })
         .await;
     let mut pool = kept.expect("built");
-    let (first, again, second_spender, below_floor, held, len) = admissions;
+    let ([first, again, hidden_spender, below_floor], spenders, held, len) = admissions;
     assert_eq!(
         first,
         Admission::Admitted {
             evicted: Vec::new()
         }
     );
-    // CEN-M1: held, and in its stem phase, so the repeat does a fresh
-    // offer's work and holds nothing new (F41): step 2 against the pool
-    // without its own key images admits it, and both room checks pass.
-    // Red edit: judge the walk against the pool's whole key-image map, and
-    // I7 stops it at step 2.
-    match &again {
-        Admission::Concealed(work) => assert_eq!(
-            work.end(),
-            shekyl_mempool::WalkEnd::Room,
-            "the repeat walked the whole fresh path"
-        ),
-        other => panic!("CEN-M1: a held stem transaction is concealed: {other:?}"),
+    // CEN-M1 and CEN-M7 by what the caller may know (F41): held in its stem
+    // phase, the repeat and a second spender of its image are judged
+    // against the shown entries only. Each finds room and is concealed;
+    // nothing new is held. Red edit: judge a shown-scope walk against the
+    // whole key-image map: I7 refuses both.
+    for (what, admission) in [
+        ("the repeat", &again),
+        ("a second spender", &hidden_spender),
+    ] {
+        assert!(
+            matches!(admission, Admission::Concealed(_)),
+            "{what} of a stem entry is concealed: {admission:?}"
+        );
     }
-    match second_spender {
-        Admission::Refused(Judged::Chain(r)) => {
-            assert_eq!(
-                r.rule,
-                CenRow::I7,
-                "CEN-M7, judged by I7 through the decorator"
-            );
+    // The operator knows the stem phase, and a shown entry is public: each
+    // is told the second spender (CEN-M7, judged by I7 through the
+    // decorator).
+    for second_spender in spenders {
+        match second_spender {
+            Admission::Refused(Judged::Chain(r)) => {
+                assert_eq!(
+                    r.rule,
+                    CenRow::I7,
+                    "CEN-M7, judged by I7 through the decorator"
+                );
+            }
+            other => panic!("a second spender of a held image is refused: {other:?}"),
         }
-        other => panic!("a second spender of a held image is refused: {other:?}"),
     }
     match below_floor {
         Admission::Refused(Judged::Policy(r)) => assert_eq!(r.rule, PolicyRow::M3),
@@ -350,8 +365,15 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
                 1,
                 "the reconcile at the new tip removes the mined entry"
             );
-            pool.admit(good, UnixSeconds::from_raw(2), view, rule_set, &policy)
-                .expect("no fault")
+            pool.admit(
+                good,
+                ReadScope::Shown,
+                UnixSeconds::from_raw(2),
+                view,
+                rule_set,
+                &policy,
+            )
+            .expect("no fault")
         })
         .await;
     assert_eq!(mined_dup, Admission::Duplicate(Duplicate::OnChain));
@@ -374,7 +396,14 @@ async fn an_unfluffed_transaction_is_shown_nowhere_until_the_relay_fluffs_it() {
             let mut pool =
                 Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             let admitted = pool
-                .admit(good, UnixSeconds::from_raw(1), view, rule_set, &policy)
+                .admit(
+                    good,
+                    ReadScope::Shown,
+                    UnixSeconds::from_raw(1),
+                    view,
+                    rule_set,
+                    &policy,
+                )
                 .expect("no fault");
             assert_eq!(
                 admitted,

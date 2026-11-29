@@ -424,8 +424,8 @@ relative to `rust/`.
 | Phase A | Parse and static checks; a failure is `Rejected{Malformed}` before the pool | `shekyl-daemon-rpc/src/submit/phase_a.rs:223` |
 | Possession pre-gate | A Release's bond-slot signature, before the offer | `shekyl-daemon-rpc/src/submit/possession.rs:68` |
 | The offer | One offer through the caller's door, and a wait for its answer | `shekyl-daemon-rpc/src/submit/engine.rs:361-383` |
-| The facts | Read by the owner at two readings (§3.2) | `shekyl-daemon-rpc/src/submit/facts.rs:297`, `shekyl-daemon-rpc/src/submit/reply.rs:57-103` |
-| `classify` | The wire verdict from the answer and the two readings (§3.3) | `shekyl-daemon-rpc/src/submit/engine.rs:437-485` |
+| The facts | Read by the owner at two readings (§3.2) | `shekyl-daemon-rpc/src/submit/facts.rs:275`, `shekyl-daemon-rpc/src/submit/reply.rs:54-93` |
+| `classify` | The wire verdict from the answer and the two readings (§3.3) | `shekyl-daemon-rpc/src/submit/engine.rs:399-446` |
 
 ```mermaid
 flowchart TD
@@ -500,8 +500,10 @@ connection (`mod.rs:138-149`). Both doors carry the offer as a stem
 1. The first reading: keyed lookups only (§3.2).
 2. In chain: answered `Duplicate(OnChain)`.
 3. In the pool, and the caller may know it (the operator, or an entry this
-   node shows): answered `Duplicate(InPool)`. A duplicate this node holds
-   unpublished, offered by a caller who may not know it, falls through.
+   node shows): answered `Duplicate(InPool)`. An entry this node holds
+   unpublished is no duplicate to a caller who may not know it
+   (`Pool::duplicate` under `ReadScope::Shown`): the offer falls through,
+   and the chain's read is made as for bytes the pool does not hold.
 4. The policy step (CEN-M3, M4, M5) over the relay floors, read once per
    tip. A refusal is answered here.
 5. A proof worker runs the door's step 1: form, signatures, and the proofs
@@ -509,11 +511,12 @@ connection (`mod.rs:138-149`). Both doors carry the offer as a stem
 6. The owner reads again, re-checks step 1's claim (a claim that moved goes
    back to a worker), and admits through `Pool::admit_from`: the duplicate
    check, the pool's room (CEN-M10), step 2 (the chain-bound rows and the
-   pool's key images) and step 3 (the policy again), walked in
-   `Pool::walk_fresh` (`shekyl-mempool/src/pool.rs:384-441`,
-   `shekyl-mempool/src/pool/fresh.rs`, `shekyl-mempool/src/door.rs:154`). A
-   relayed offer of a transaction held unshown walks the same path without
-   its own key images and holds nothing (F41, §3.1).
+   key images of what the caller may know) and step 3 (the policy again),
+   walked in `Pool::walk_fresh` (`shekyl-mempool/src/pool.rs:397-445`,
+   `shekyl-mempool/src/pool/fresh.rs`, `shekyl-mempool/src/door.rs:154`).
+   After a walk that finds room, an offer from a caller who may not know
+   that is, or conflicts with, an entry held unshown is concealed and
+   nothing is held (F41, §3.1).
    The answer carries the second reading.
 
 Before the proofs nothing runs whose answer or cost depends on what this
@@ -522,7 +525,7 @@ The policy step at 6 catches a floor that rose while the proofs ran (F34).
 
 **Who pays for the proofs** (ruling C, §5b). A duplicate skips them only
 when the answer is one the caller may already know: in chain, shown, or the
-operator's own. A concealed duplicate pays in full. The kept proof results
+operator's own. A concealed offer pays in full. The kept proof results
 of RV-8 serve a peer's resent broadcast only; no RPC offer and no stem takes
 that path (`take_offer`, the `Source::Peer` and `Carriage::Broadcast` test).
 
@@ -537,21 +540,25 @@ entry the reading may see) and `in_pool_broadcast` (the entry is shown).
   `AlreadyInPool` during the embargo.
 - **Foreign** sees only shown entries. A duplicate held unpublished
   (`in_pool && !in_pool_broadcast`) is **concealed**: it pays the proofs
-  (step 3 of the order falls through) and gets the concealed answer.
+  (step 3 of the order falls through) and is judged as fresh bytes are.
 
-The concealed answer is the answer a fresh submission of these bytes gets
-against the public state (`concealed`, `engine.rs:400-427`): the
-reference's own causes first (item 4 below), then `FeeTooLow` if the relay
-floor (CEN-M3) or the pool's room (CEN-M10) at the second reading refuses a
-fresh submission, else `Accepted`. A key image whose spender this node holds
-in its stem phase is treated the same way: `DoubleSpendConflict` to the
-owner, the concealed answer to a foreign caller (`KeyImageConflict::Embargoed`,
-`engine.rs:599-610`). Tests: `a_concealed_answer_is_the_fresh_answer_under_every_public_change`
-(`rust/shekyl-daemon-rpc/tests/submit_engine.rs:616`), and over the pool's
-owner and the production proofs
+The pool judges a foreign caller's offer against what the caller may know,
+so its answer is the one these bytes would get if this node held nothing
+unshown: the walk's refusal (a reference aged out, the floor, a full pool),
+or `Accepted` when the walk found room. An offer that is, or conflicts
+with, an entry held unshown and that the walk found room for is
+`Admission::Concealed`, and the engine names it `Accepted`, what an
+admission is told (`classify`, `engine.rs:399-446`). A key image whose
+spender this node holds in its stem phase (`KeyImageConflict::Embargoed`)
+is `DoubleSpendConflict` to the owner (`engine.rs:580-585`); a foreign
+caller was judged without it. Tests:
+`a_concealed_answer_is_the_fresh_answer_under_every_public_change` and
+`an_embargoed_conflict_is_the_owners_alone`
+(`rust/shekyl-daemon-rpc/tests/submit_engine.rs:639`, `:586`), and over the
+pool's owner and the production proofs
 `a_foreign_caller_is_told_nothing_the_stem_phase_holds` and
 `a_full_pool_answers_a_stem_duplicate_as_a_fresh_spend_at_its_rate`
-(`rust/shekyl-chain-ingest/src/pool_submit_tests.rs:359`, `:449`).
+(`rust/shekyl-chain-ingest/src/pool_submit_tests.rs:360`, `:450`).
 
 This closes the stem-presence oracle. A Dandelion++ stem relay holds the
 bytes; a fast `AlreadyInPool` against a full-verify `Accepted` on the public
@@ -560,8 +567,8 @@ visibility tiers exist for foreign queries for the same reason pool reads
 have them. A residual timing delta remains, named below.
 
 **Constant-work-on-Conceal (F41, invariant).** The oracle closure holds only
-if a concealed duplicate is indistinguishable in time as well as in verdict.
-It is by construction: a concealed duplicate takes a fresh offer's path
+if a concealed offer is indistinguishable in time as well as in verdict.
+It is by construction: a concealed offer takes a fresh offer's path
 through steps 4 and 5, and the RPC path keeps no proof result. The coupling
 every future change must satisfy:
 
@@ -572,14 +579,14 @@ every future change must satisfy:
 > cost. A perf/caching PR touching submit that does not cite F41 and
 > demonstrate one of the two is rejected on review.
 
-The work is counted on the proof workers: a concealed duplicate and a fresh
+The work is counted on the proof workers: a concealed offer and a fresh
 offer of the same shape run the same number of step-1 runs (§10 item 9a).
 F41 is a timing property, and types do not prove timing. Each vector is
 held where its layer can hold it:
 
 | Vector | Enforcement | Artifact |
 | --- | --- | --- |
-| A fast path in the owner that answers a concealed duplicate before the proofs, or after them and before a fresh offer's work | The order above: an answer before the proofs requires that the caller may know it (`take_offer`), and kept proof results serve peers' broadcasts only. The structural seal (`POOL_OWNER_ROUND.md` §5f): the concealed answer is `Admission::Concealed(FreshWork)`, and only the pool's fresh walk (`Pool::walk_fresh`, `rust/shekyl-mempool/src/pool/fresh.rs`) builds a `FreshWork`; `classify` names a concealed verdict only from it, and an unsealed duplicate it would have to conceal is an `EngineFault` | §10 item 9a and 9c; the compile-fail case `a_concealed_answer_needs_the_walk.rs` |
+| A fast path in the owner that answers a concealed offer before the proofs, or after them and before a fresh offer's work | The order above: an answer before the proofs requires that the caller may know it (`take_offer`), and kept proof results serve peers' broadcasts only. The structural seal (`POOL_OWNER_ROUND.md` §5f): the concealed answer is `Admission::Concealed(FreshWork)`, and only a walk that found room (`Pool::walk_fresh`, `rust/shekyl-mempool/src/pool/fresh.rs`) builds a `FreshWork`. An unsealed duplicate the engine would have to conceal, and a CEN-I7 refusal told to a foreign caller on a stem spender alone, are `EngineFault`s | §10 item 9a and 9c; the compile-fail case `a_concealed_answer_needs_the_walk.rs` |
 | Response memoization in the transport, above the engine | Named assumption and its own test | §10 item 9b |
 | A data-dependent shortcut inside the proofs | Tested residual (necessary, not sufficient) | §10 item 9a |
 
@@ -587,48 +594,46 @@ DoS relief is per source, never a cache. An RPC caller is bounded by its
 own per-source bound and its connection's one-at-a-time turn (§4.4). The
 operator is one source among the others, with no priority (A1).
 
-**After the proofs: equal work, sealed (Rick, 2026-11-29; `POOL_OWNER_ROUND.md`
-§5f).** At step 6 a relayed offer of a transaction the pool holds unshown
-walks the path a fresh offer walks: the room check, step 2 and the room
-check again, holding nothing. Step 2 runs against the pool's key images
-without the entry's own, so it passes I7 as a fresh offer does and reaches
-the rest, a Release's last-served scan among it; a plain re-run would stop
-at I7, the duplicate's own key images being the pool's. Admission and the
-concealed duplicate walk one function, so the two paths cannot drift, and
-the answer, `Admission::Concealed(FreshWork)`, exists only once the walk
-ran.
+**After the proofs: one rule, sealed (Rick, 2026-11-29; `POOL_OWNER_ROUND.md`
+§5f).** An offer from a caller who may not know what this node holds
+unshown is judged against what it may know: step 2 reads the chain and the
+key images of the shown entries only (`ReadScope::Shown`). The pool keeps
+that map beside its whole one, so a lookup is one read either way. After a
+walk that finds room, one final check against the entries held unshown
+(`Pool::hides`, every lookup run whatever the earlier ones found): an offer
+that is one, or conflicts with one, is `Admission::Concealed(FreshWork)` and
+nothing is held; otherwise it is admitted. A conflict with a shown entry is
+public, refused at I7 and told as `DoubleSpendConflict`. A duplicate is one
+case of the rule, so the seal has one path. The operator is judged against
+everything the pool holds (`ReadScope::Held`) and is told both.
+
+Step 2's view adds nothing but key images: one emission claim per `(P, E)`
+and one bond post per persona (CEN-G9, G10) are asked at template
+selection, never at the door (`shekyl-mempool/src/template.rs`), and the
+engine's claim-slot facts read the chain's bond record. A held entry's
+claim slot reaches neither.
 
 **The residuals, disclosed.**
 
-- **What the walk does not do.** A held transaction is a duplicate without
-  the chain's `has_transaction` read a fresh one makes (in `take_offer` and
-  again in `admit_from`, both in memory for a held entry), and its walk
-  holds nothing: no insert, no eviction, no admitted-tip note. These are
-  map writes and one chain read, against step 2's reads; the walk covers
-  step 2 and both room checks, which is what the ruling asked.
+- **What the walk does not do.** A concealed offer holds nothing: no
+  insert, no eviction, no admitted-tip note. These are map writes, against
+  step 2's reads.
 - **What follows the submission.** A fresh submission is stemmed out
-  afterwards; a concealed duplicate sends nothing. An adversary that is
-  both an RPC caller and one of this node's peers may notice the
-  difference. Not fixed (the round's §6).
-- **A concealed conflict.** A different spend that conflicts with a
-  transaction this node holds in its stem phase
-  (`KeyImageConflict::Embargoed`) is answered as a fresh submission would
-  be. The pool refused it at I7, so no walk ran and the seal does not cover
-  it: its answer comes after step 2's first rows, not all of them. Building
-  the conflicting spend needs the input's spend key. A step-2 refusal for
-  bytes the pool holds unshown is a fault, not a concealed answer: the pool
-  answers held bytes before step 2, so none can arrive.
+  afterwards; a concealed offer sends nothing. An adversary that is both an
+  RPC caller and one of this node's peers may notice the difference. Not
+  fixed (the round's §6).
 
 **Classification precedence.** `classify` names the verdict
-(`engine.rs:437-485`; the full map is §3.3). The door decides, and the facts
+(`engine.rs:399-446`; the full map is §3.3). The door decides, and the facts
 only split one refusal into the wire causes it can stand for (§5b point 2).
 Where one refusal can have several causes the order is most terminal first,
 and the order is load-bearing (round-6 minor a):
 
 1. **Settled identity (F40).** In chain at the second reading:
    `AlreadyInChain { mined_height }`.
-2. **Pool identity, tier-gated.** `AlreadyInPool` where disclosed; the
-   concealed answer otherwise.
+2. **Pool identity, tier-gated.** `AlreadyInPool` where disclosed;
+   otherwise the refusal stands as it would for bytes the pool does not
+   hold.
 3. **A competing consumption.** Another transaction spends one of the key
    images (`KeyImageConflict::Other`); a claim slot is taken (a bond record
    exists for a JoinMarket's persona, or a Release's record held the
@@ -640,9 +645,9 @@ and the order is load-bearing (round-6 minor a):
    reference the chain does not hold at the second reading (F21). Unknown
    at both readings: `ReferenceUnknown`. Known at the first reading and unknown at the second,
    or at another height or root: `StaleRoot`. Outside the age window
-   (`ref_age_window`, `engine.rs:229-243`): `ReferenceTooRecent` or
+   (`ref_age_window`, `engine.rs:230-244`): `ReferenceTooRecent` or
    `StaleRoot`. A declared tree depth of zero, or deeper than the tree at
-   the reference: `StaleRoot` (`reference_cause`, `engine.rs:507-530`).
+   the reference: `StaleRoot` (`reference_cause`, `engine.rs:468-491`).
 5. **Fee.** A relay-floor refusal (CEN-M3) is `FeeTooLow` only when the
    reference stands; otherwise item 4 names it (ruling B). The wallet treats
    `FeeTooLow` as terminal and releases its locks
@@ -667,14 +672,14 @@ names the rule, and the second reading names the cause. The race suite is
 
 The owner reads the facts twice for every offer and hands each reading to
 the submit's reply, on the owner's thread (`OfferReply`,
-`shekyl-mempool/src/owner/core.rs:300`; `SubmitReply`,
-`shekyl-daemon-rpc/src/submit/reply.rs:38-103`). `gather`
-(`shekyl-daemon-rpc/src/submit/facts.rs:297-350`) builds one
-`SubmitFacts` (`facts.rs:74-115`) from each.
+`shekyl-mempool/src/owner/core.rs:297`; `SubmitReply`,
+`shekyl-daemon-rpc/src/submit/reply.rs:35-93`). `gather`
+(`shekyl-daemon-rpc/src/submit/facts.rs:275-325`) builds one
+`SubmitFacts` (`facts.rs:74-103`) from each.
 
 **The first reading** happens when the owner takes the offer, before any
 signature is checked. It is handed keyed lookups only (`FirstReading`,
-`core.rs:249`): the tip, a transaction's height, a key image, a block's
+`core.rs:248`): the tip, a transaction's height, a key image, a block's
 height, the root and depth at a height, a bond record. Nothing that scans
 runs for a caller who has proved nothing (ruling D); the type holds it. Its
 pool view is scoped to what the caller may know: every entry for the
@@ -682,16 +687,13 @@ operator, shown entries for anyone else (`KeyedPool`). When the chain cannot
 be read at the first reading there is no baseline, and a reference the
 second reading does not know is `ReferenceUnknown`.
 
-**The second reading** comes with the answer (`Facts`, `core.rs:276`). An
+**The second reading** comes with the answer (`Facts`, `core.rs:273`). An
 answer given before the proofs (an identity answer, a policy refusal)
 carries keyed lookups again, as far as the caller may know (`Facts::Keyed`):
 an answer that costs nothing does not read what the proofs pay for. An
-answer after the proofs carries the whole view (`Facts::Proved`), every pool
-entry (`RelayFacts`, `reply.rs:213-224`), and the two refusals a fresh
-submission would meet (`FreshRefusals`, `reply.rs:109-124`): the pool's room
-(CEN-M10) and the relay floor at the tip (CEN-M3, by the policy step's own
-answer). A floor window that cannot be read is unread facts, never "no
-floor".
+answer after the proofs carries the whole view (`Facts::Proved`) and every
+pool entry (`RelayFacts`, `reply.rs:182-193`). The pool's room and the
+relay floor are the walk's to answer, not facts (§3.1).
 
 | Fact | Meaning | Read |
 | --- | --- | --- |
@@ -704,16 +706,15 @@ floor".
 | `chain_height` | The chain's block count, the age window's basis | both readings |
 | `bond_record_exists`, `bond_record_bonded_total` | A bond post's record; a Release's balance | both readings, bond posts |
 | `emission_claim_conflict` | The emission's claim slot is taken | both readings, emissions |
-| `pool_refuses_for_room`, `relay_floor_refuses` | A fresh submission of these bytes would be refused | the second reading, after the proofs |
 
-A key image's class (`facts.rs:271-289`): spent on the chain is `Other`. In
+A key image's class (`facts.rs:249-267`): spent on the chain is `Other`. In
 the pool, a spender that is this transaction is `OwnTx` when shown and
 `Free` when held unpublished; another transaction's spend is `Other` when
 shown and `Embargoed` when held unpublished.
 
 ### 3.3 From the door's answer to the verdict
 
-`classify` (`shekyl-daemon-rpc/src/submit/engine.rs:437-485`) matches on
+`classify` (`shekyl-daemon-rpc/src/submit/engine.rs:399-446`) matches on
 the door's answer. The facts only split it. An answer that is not a
 judgement, or a cause whose facts could not be read, is an internal fault
 (§4.2), never a guessed verdict.
@@ -723,19 +724,19 @@ judgement, or a cause whose facts could not be read, is an internal fault
 | `Admitted` | `Accepted`; the relay is nudged (§4.3) |
 | `PoolFull` | `FeeTooLow` |
 | `Duplicate(OnChain)` | `AlreadyInChain` at the second reading's height; no height is a fault (`FactsUnread`) |
-| `Duplicate(InPool)` | `AlreadyInPool` with the disclosed relay state where the tier discloses; otherwise a fault (`Unexplained`): a duplicate to conceal comes only as `Concealed` (§3.1, F41) |
-| `Concealed` | `AlreadyInPool` with the disclosed relay state where the tier discloses; the concealed answer otherwise, named only from the `FreshWork` it carries (§3.1) |
+| `Duplicate(InPool)` | `AlreadyInPool` with the disclosed relay state where the tier discloses; otherwise a fault (`Unexplained`): the pool judges a duplicate it must not disclose as fresh bytes (§3.1, F41) |
+| `Concealed` | `Accepted` to a foreign caller, what an admission is told (§3.1); a fault (`Unexplained`) to the owner, from whom the pool never conceals |
 | `Refused(Policy)`, CEN-M3 | The reference's cause (§3.1 item 4), else `FeeTooLow` |
 | `Refused(Policy)`, CEN-M4 or M5 | `Malformed`: the extra cap and the unlock time are fixed by the bytes |
 | `Refused(Stateless)`, a proof row (CEN-I15, J26, J27) | `StaleRoot` when the declared depth is not the tree's at the reference, or the reference is unknown; `Malformed` otherwise |
 | `Refused(Stateless)`, any other row | `Malformed` |
-| `Refused(Chain)` | A moved premise, in the order of §3.1 items 1 to 4 and with the concealed answer; otherwise the row's own cause, below |
+| `Refused(Chain)` | A moved premise, in the order of §3.1 items 1 to 4; otherwise the row's own cause, below. CEN-I7 told to a foreign caller on a stem spender alone (`Embargoed`, no `Other`) is a fault (`Unexplained`): the pool judged that caller without it |
 | `Refused` carrying an admission | Fault (`Unexplained`) |
 | `Ignored` | Fault (`PastBound`): one connection's submits are taken one at a time, so this is a defect |
 | `Dropped`, `Fault` | Fault (`PoolFault`); nothing is released |
 | No answer | Fault (`PoolStopped`) |
 
-A chain row's own cause (`chain_row`, `engine.rs:658-681`):
+A chain row's own cause (`chain_row`, `engine.rs:627-650`):
 
 | Row | Cause |
 | --- | --- |
@@ -780,7 +781,7 @@ proofs would be a consensus-integrity hazard. Discipline:
 1. The pool's owner alone holds the pool: one thread
    (`shekyl-mempool/src/owner/core.rs`). An entry enters the pool at one
    site, `Pool::hold`, called from `Pool::admit_from` once the door's
-   `judge` admits (`shekyl-mempool/src/pool.rs:436`,
+   `judge` admits (`shekyl-mempool/src/pool.rs:440`,
    `shekyl-mempool/src/door.rs:154`), and from the test-only `plant`
    (item 5).
 2. The step-1 pass `admit_from` uses for an offer is one the owner
@@ -795,7 +796,7 @@ proofs would be a consensus-integrity hazard. Discipline:
    (`KEPT_PROOF_RESULTS_MAX`).
 5. `Pool::plant` holds an entry without the door for tests of what the pool
    does with what it holds. It compiles only under
-   `cfg(any(test, feature = "owner-test-seams"))` (`pool.rs:611-620`), a
+   `cfg(any(test, feature = "owner-test-seams"))` (`pool.rs:665-675`), a
    feature enabled only on dev-dependency edges.
 
 ---
@@ -819,11 +820,11 @@ its waiting offers go with it (`shekyl-daemon-rpc/src/submit/mod.rs:76-95`).
 
 ### 4.2 The reply, the answer and faults
 
-The offer carries an `OfferReply` (`core.rs:300`). The owner calls
+The offer carries an `OfferReply` (`core.rs:297`). The owner calls
 `first_reading` when it takes the offer and `answered` with the `Answer` and
 the second reading (§3.2). The submit's reply names the verdict through
 `classify` and sends it back to the waiting engine
-(`shekyl-daemon-rpc/src/submit/reply.rs:57-103`).
+(`shekyl-daemon-rpc/src/submit/reply.rs:54-93`).
 
 An internal fault is never a verdict (`EngineFault`, `engine.rs:118-139`):
 the pool stopped, the pool could not judge the offer, the offer was past its
@@ -1924,9 +1925,9 @@ enumeration above is the complete submit surface.
    bytes this node holds unpublished (the concealed path) and a foreign
    caller's submit of fresh never-seen bytes of the same shape run the same
    number of step-1 runs, counted where they run, on the workers
-   (`spawn_counting`, `rust/shekyl-mempool/src/owner/core.rs:912`;
+   (`spawn_counting`, `rust/shekyl-mempool/src/owner/core.rs:909`;
    `a_foreign_caller_is_told_nothing_the_stem_phase_holds`,
-   `rust/shekyl-chain-ingest/src/pool_submit_tests.rs:359`), not by wall
+   `rust/shekyl-chain-ingest/src/pool_submit_tests.rs:360`), not by wall
    clock (deterministic red the day a fast path lands on the concealed
    path; a wall-clock test is flaky and gets muted). This guards the
    residual inside the proofs only and is **necessary, not sufficient** — it
@@ -1938,17 +1939,26 @@ enumeration above is the complete submit surface.
    transport/RPC-framework response cache sits above the engine. A correct
    engine under a memoizing transport would reopen the oracle; this test is
    what makes that configuration red.
-   **(c) the equal work after the proofs, and its seal** — a relayed
-   offer of a held unshown transaction walks a fresh offer's whole path
-   (`only_a_relayed_offer_of_an_unshown_entry_walks_the_fresh_path` in
-   `rust/shekyl-mempool/src/pool_tests.rs`; over a real spend, the walk
-   reaches both room checks past step 2 in
-   `the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor` and
-   `a_peers_duplicate_pays_for_its_proofs_until_the_transaction_is_shown`).
-   The seal needs no runtime test: building a `FreshWork` outside the walk
-   does not compile (`a_concealed_answer_needs_the_walk.rs`, nightly by
-   `trybuild-ignored`), and an unsealed duplicate the engine would have to
-   conceal is a fault (`an_unsealed_duplicate_to_conceal_is_a_fault`).
+   **(c) one rule after the proofs, and its seal** — an offer from a
+   caller who may not know is judged against what it may know, and an
+   unshown entry is no duplicate to it
+   (`an_unshown_entry_offered_by_a_caller_who_may_not_know_is_judged_fresh`,
+   `an_unshown_entry_is_a_duplicate_only_to_a_caller_who_may_know`,
+   `the_final_check_hides_an_unshown_entry_and_its_conflicts_only` and
+   `the_shown_map_follows_every_write` in
+   `rust/shekyl-mempool/src/pool_tests.rs`); over a real spend, a duplicate
+   and a conflict of a stem entry find room and are concealed while the
+   operator and a shown entry's caller are told the conflict
+   (`the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor`,
+   `a_peers_duplicate_pays_for_its_proofs_until_the_transaction_is_shown`,
+   `a_conflict_with_an_unshown_spend_is_concealed_from_a_peer_only`). The
+   seal needs no runtime test: building a `FreshWork` outside the walk does
+   not compile (`a_concealed_answer_needs_the_walk.rs`, nightly by
+   `trybuild-ignored`); a duplicate the engine would have to conceal, a
+   concealed answer to the owner and a CEN-I7 on a stem spender told to a
+   foreign caller are faults (`an_unsealed_duplicate_to_conceal_is_a_fault`,
+   `a_concealed_answer_to_the_owner_is_a_fault`,
+   `an_embargoed_conflict_is_the_owners_alone`).
 
 ---
 

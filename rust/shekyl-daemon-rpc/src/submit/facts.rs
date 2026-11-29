@@ -35,9 +35,9 @@ pub enum KeyImageConflict {
     Other,
     /// A different transaction consumes this key image, and this node holds
     /// it unpublished, in its stem phase. Disclosed to the owner tier only:
-    /// a foreign caller is answered as a fresh accept would be, or the
-    /// public submit endpoint maps which stem transactions this node holds
-    /// (the review of #1102, B2).
+    /// the pool judges a foreign caller without it (F41), or the public
+    /// submit endpoint maps which stem transactions this node holds (the
+    /// review of #1102, B2).
     Embargoed,
 }
 
@@ -88,18 +88,6 @@ pub struct SubmitFacts {
     pub key_image_conflicts: Vec<KeyImageConflict>,
     /// Reference-block facts, iff the hash is known to the daemon.
     pub reference: Option<ReferenceFacts>,
-    /// Whether CEN-M10's rising minimum refuses a fresh submission of this
-    /// transaction's weight and fee against the pool as it stands. Read at
-    /// the second reading only: a concealed answer applies it, so a foreign
-    /// caller resubmitting a held stem transaction gets the verdict another
-    /// transaction at its rate would get (Copilot, #1102).
-    pub pool_refuses_for_room: Option<bool>,
-    /// Whether CEN-M3's relay floor, at the tip as it stands, refuses a
-    /// fresh submission of this transaction. Read at the second reading
-    /// only, beside [`Self::pool_refuses_for_room`] and for the same
-    /// reason: a concealed answer is the fresh answer, and a floor that rose
-    /// after the offer was taken refuses a fresh submission.
-    pub relay_floor_refuses: Option<bool>,
     /// Chain block **count**, the basis of the reference age window.
     pub chain_height: ChainCount,
     /// An archival bond record exists for the submitted bond post's
@@ -112,16 +100,6 @@ pub struct SubmitFacts {
     /// §8.7.2 E6: the claim slot is taken, the claimant record gone or a
     /// claimed epoch already claimed. `Some` iff an emission probe ran.
     pub emission_claim_conflict: Option<bool>,
-}
-
-/// What the pool as it stands would refuse a fresh submission of these
-/// bytes for, read at the second reading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FreshRefusals {
-    /// CEN-M10's rising minimum: the pool has no room at this rate.
-    pub room: bool,
-    /// CEN-M3: the relay floor at the tip.
-    pub floor: bool,
 }
 
 /// Which archival-bond probe a reading runs.
@@ -299,7 +277,6 @@ pub fn gather(
     pool: &impl PoolFacts,
     probes: &Probes,
     origin_publication: Option<OriginPublication>,
-    fresh: Option<FreshRefusals>,
 ) -> Result<SubmitFacts, FactsUnread> {
     let presence = pool.presence(&probes.txid);
     let key_image_conflicts = probes
@@ -326,8 +303,6 @@ pub fn gather(
         in_chain: chain.tx_height(&probes.txid)?,
         key_image_conflicts,
         reference,
-        pool_refuses_for_room: fresh.map(|fresh| fresh.room),
-        relay_floor_refuses: fresh.map(|fresh| fresh.floor),
         chain_height: ChainCount::from_raw(connecting.to_raw()),
         bond_record_exists: None,
         bond_record_bonded_total: None,

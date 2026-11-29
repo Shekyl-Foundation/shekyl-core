@@ -16,7 +16,7 @@
 //! [`PoolPassage::Admitted`](crate::scenario::PoolPassage::Admitted)
 //! (`CHAIN_FORGE.md` §11.4).
 
-use shekyl_mempool::{Admission, Pool};
+use shekyl_mempool::{Admission, Pool, ReadScope};
 use shekyl_types::{TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
@@ -223,8 +223,10 @@ impl<P: Pow> Scenario<P> {
                 .unwrap_or_else(|fault| panic!("the pool reads its limits: {fault:?}"));
             for tx in listed {
                 let txid = tx.txid_parts().hash;
+                // The driver is the node judging its own listing: it knows
+                // everything the pool holds.
                 let answer = pool
-                    .admit(tx.clone(), now, view, rule_set, &policy)
+                    .admit(tx.clone(), ReadScope::Held, now, view, rule_set, &policy)
                     .unwrap_or_else(|fault| panic!("the pool judges {txid}: {fault:?}"));
                 match answer {
                     Admission::Admitted { evicted } if evicted.is_empty() => {}

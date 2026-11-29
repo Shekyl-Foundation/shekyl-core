@@ -4,8 +4,8 @@
 `RV-9` on 2026-11-23, then A1 to A7 (§5a) and the Step 0 points A to D (§5b)
 the same day. On 2026-11-28 he ruled that the pool has no file and ruled the
 refill's wire (§5c, §5d); `RV-3`'s reason is amended there, and its rule
-stands. On 2026-11-29 he ruled `RV-Q1` (§5e) and F41's equal work for a
-concealed duplicate (§5f). Built in #1581. Every `path` below is cited at the commit its
+stands. On 2026-11-29 he ruled `RV-Q1` (§5e) and F41: one rule for a
+duplicate and a conflict a caller may not know of (§5f). Built in #1581. Every `path` below is cited at the commit its
 section was read at.
 
 **Decision authority:** this document records rulings; Rick rules. The `RV-`
@@ -361,14 +361,15 @@ Put to the round by the CEN-I4 lane on Rick's word (2026-11-27; `CEN_I4_INPUT_CA
   - **One derivation, after #1581 is built.** The lane-wait term (A6) is measured on the built owner.
 - **Ruling (Rick, 2026-11-29).** (a), with the review's two conditions as part of the ruling: everything derived from the embargo moves with it, the wallet's failed-send wait first; and the shape term and the lane-wait term (A6) are derived once, together, from one floor-device session on the built owner. The derivation is outside #1581 and has its row in `docs/FOLLOWUPS.md`.
 
-## 5f. F41: a concealed duplicate does a fresh offer's work — RULED 2026-11-29
+## 5f. F41: one rule for a duplicate and a conflict — RULED 2026-11-29
 
-A foreign caller resubmitting a transaction this node holds unshown is told what a fresh submission would be told (`DAEMON_SUBMIT_VERDICT.md` §3.1). The proofs were already counted equal. After them, the pool answered the duplicate at once and skipped what a fresh offer does: the room check, step 2 (a Release's last-served scan among it) and the room check again. The answer came sooner.
+A foreign caller resubmitting a transaction this node holds unshown is told what a fresh submission would be told (`DAEMON_SUBMIT_VERDICT.md` §3.1), and so is a caller offering a spend that conflicts with one. The proofs were counted equal. After them, the answer must come no sooner, and say no more, than it would if this node held nothing unshown.
 
-- **Rick's ruling (2026-11-29, on the design review's read).** Run step 2 for a concealed duplicate and discard the result, against the pool's key images **without the entry's own**, and run both room checks. Step 2 checks key images first (I7), and the duplicate's own are in the pool, so a plain re-run would stop at I7 and never reach the Release scan: the gap would stay.
-- **The seal.** The concealed answer is a type that only that run can build. The engine names a concealed verdict only from it.
-- **Not fixed, recorded in §6.** A fresh submission is stemmed out afterwards and a duplicate sends nothing.
-- **As built in #1581.** `Pool::admit_from` walks one path for both: `Pool::walk_fresh` (`rust/shekyl-mempool/src/pool/fresh.rs`) runs the room check, step 1's refusal, step 2 and the room check again, and changes nothing. An admission then holds the transaction; a relayed offer of an entry held unshown returns `Admission::Concealed(FreshWork)`. The exclusion is in `PoolView`'s one override: a key image the judged entry spends itself falls through to the chain, by the same lookup a fresh judgement makes. `FreshWork`'s field is private to that module, so nothing else builds one (a compile-fail case pins it), and the engine names a concealed verdict only from it. A shown entry, a refill and a block's carriage stay plain duplicates. A spend conflicting with a stem-held one is refused at I7 and still answered as fresh, with no walk; a step-2 refusal for bytes held unshown is an engine fault. The spec's §3.1 names both, and what the walk does not do (the chain's duplicate read, the insert).
+- **The first ruling (Rick, 2026-11-29, on the design review's read).** A concealed duplicate runs step 2 against the pool's key images **without the entry's own**, and both room checks. Step 2 checks key images first (I7), and the duplicate's own are in the pool, so a plain re-run would stop at I7 and never reach the Release scan. The concealed answer is a type that only that run can build.
+- **The second ruling (Rick, 2026-11-29): one rule for both.** For any offer from a caller who may not know what this node holds unshown, step 2 runs against the caller's view: the chain and the shown entries, without the key images of anything held unshown. After the walk, one final check against the entries held unshown: an offer that is one of them, or conflicts with one, gets the concealed answer, built from the work just done, and nothing is held. Otherwise it is admitted. A conflict with a shown entry is public and stays an open `DoubleSpendConflict`. The duplicate is one case of the rule, so the seal has one path.
+- **The claim slots, checked as the ruling asked.** The pool's view carries no held entry's bond-post or emission claim slot into step 2. `PoolView` adds key images and nothing else (`shekyl-mempool/src/view.rs`); one emission claim per `(P, E)` and one bond post per persona (CEN-G9, G10) are asked at template selection (`shekyl-mempool/src/template.rs`); and the engine's slot facts read the chain's bond record (`ViewFacts::bond`, `shekyl-daemon-rpc/src/submit/facts.rs`). There is nothing more to leave out.
+- **Not fixed, recorded in §6.** A fresh submission is stemmed out afterwards and a concealed offer sends nothing.
+- **As built in #1581.** What a caller may know is `ReadScope`: the operator knows everything the pool holds, a peer or a foreign caller what it shows. The pool keeps the shown entries' key images in a second map beside the whole one, written by every hold, show, drop and reconcile, so step 2 reads either in one lookup. `Pool::duplicate` answers an entry held unshown as no duplicate to a caller who may not know it, and makes the chain's read a fresh offer makes. `Pool::walk_fresh` (`rust/shekyl-mempool/src/pool/fresh.rs`) runs the room check, step 1's refusal, step 2 under the scope and the room check again; only a walk that found room builds a `FreshWork`, whose field is private to that module (a compile-fail case pins it). `Pool::admit_from` then runs the final check (`Pool::hides`: every lookup runs whatever the earlier ones found) and returns `Admission::Concealed(FreshWork)` for a hidden offer. A walk that refused is the answer as for fresh bytes. The engine tells a concealed foreign caller `Accepted`, what an admission is told; a concealed answer to the owner, an unsealed duplicate it would have to conceal, and a CEN-I7 told to a foreign caller on a stem spender alone are faults. A block's carriage is judged against everything held.
 
 ## 6. Wargame
 
@@ -380,8 +381,9 @@ A foreign caller resubmitting a transaction this node holds unshown is told what
 | A proof finishes after the tip moved | The owner re-checks the claim when it applies the result and re-runs the proof only if the claim moved, as today (`shekyl-mempool/src/door.rs` at `6e46f31cc7` (lines 23-27)). |
 | Reads flood the owner | A read costs the owner a hand-off of shared data, and an outsider's reads take turns in the outside lane. The chain's reads are served first. |
 | The pool file faults | There is no file (§5c): nothing to fault, nothing to retire. A chain-read fault is handled as before. |
-| Probing what this node holds by timing | Closed for peers by §4. For the RPC, kept closed by RV-7, and after the proofs by §5f: a concealed duplicate does a fresh offer's work. |
-| Probing by what follows a submission: an RPC caller that is also this node's peer | **Not fixed** (§5f). A fresh submission is stemmed out afterwards and a concealed duplicate sends nothing, so an adversary that is both may notice the difference. |
+| Probing what this node holds by timing | Closed for peers by §4. For the RPC, kept closed by RV-7, and after the proofs by §5f: an offer that is, or conflicts with, an entry held unshown is judged against what its caller may know and walks as a fresh offer does. |
+| Probing through a conflict: a spend over a key image this node's stem entry spends | Closed by §5f: a caller who may not know is judged without the stem entry and told what an admission is told; the operator is told the conflict. |
+| Probing by what follows a submission: an RPC caller that is also this node's peer | **Not fixed** (§5f). A fresh submission is stemmed out afterwards and a concealed offer sends nothing, so an adversary that is both may notice the difference. |
 | The owner's thread dies | A defect. The daemon aborts on a panic (`panic = "abort"`), so nothing outlives it. |
 
 ## 7. The privacy cost, stated

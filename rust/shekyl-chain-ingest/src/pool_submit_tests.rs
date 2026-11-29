@@ -256,7 +256,7 @@ async fn two_posts_by_one_persona_are_held_and_the_template_selects_one() {
     use crate::forged_fill::FIRST_POST_COINBASE;
     use crate::scenario_archival::{complete_tree, shard_set, Persona};
     use shekyl_chain_rules::CenRow;
-    use shekyl_mempool::{select, Admission};
+    use shekyl_mempool::{select, Admission, ReadScope};
     use shekyl_network::Network;
 
     let (mut scenario, mined, shards, connecting, floor, _) =
@@ -302,6 +302,7 @@ async fn two_posts_by_one_persona_are_held_and_the_template_selects_one() {
                 let admission = pool
                     .admit(
                         tx.clone(),
+                        ReadScope::Shown,
                         UnixSeconds::from_raw(1),
                         view,
                         rule_set,

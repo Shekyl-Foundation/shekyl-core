@@ -66,7 +66,7 @@ use super::lanes::{Capacity, Charge, Outside, RelayedLane, Source, SourceBound, 
 use crate::block::Offers;
 use crate::door::{stateless, Judged};
 use crate::evict::Evicted;
-use crate::pool::{Admission, Arrival, Duplicate, Pool, PoolFault, Step1};
+use crate::pool::{Admission, Arrival, Duplicate, Pool, PoolFault, ReadScope, Step1};
 use crate::reconcile::Reconciled;
 use crate::relay::{shown, RelayView};
 use crate::template::ShownBody;
@@ -209,15 +209,14 @@ impl KeyedChain<'_, '_> {
     }
 }
 
-/// Which transactions a read may see. The door decides, never the caller
-/// (RV-5): a door made for a peer or a foreign caller sees what this node
-/// shows; the operator's and the node's see everything it holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReadScope {
-    /// What this node shows.
-    Shown,
-    /// Everything it holds, the stem phase included.
-    Held,
+/// What an offer's source may know of the pool ([`ReadScope`]): the
+/// operator everything it holds, anyone else what it shows. One answer for
+/// the first reading and for the admission, so the two cannot drift.
+const fn scope_of(source: Source) -> ReadScope {
+    match source {
+        Source::Operator => ReadScope::Held,
+        Source::Peer(_) | Source::Rpc(_) => ReadScope::Shown,
+    }
 }
 
 /// The pool at the first reading: keyed lookups only, and only what the
@@ -268,8 +267,6 @@ pub struct Reading<'a, 's> {
     pub view: &'a SnapshotView<'s>,
     /// The rule set at the connecting height.
     pub rule_set: &'a RuleSet,
-    /// The admission policy the pool judges under.
-    pub policy: &'a AdmissionPolicy,
 }
 
 /// What the owner read when it answered an offer.
@@ -1469,30 +1466,17 @@ impl Owner {
             return;
         };
         let rule_set = (self.rules)(Tip::connecting_height(tip.as_ref()));
-        let scope = if source == Source::Operator {
-            ReadScope::Held
-        } else {
-            ReadScope::Shown
-        };
+        let scope = scope_of(source);
         reply.first_reading(&self.keyed(&snap, &view, &rule_set, scope));
         let txid = tx.txid_parts().hash;
-        let Ok(duplicate) = self.pool.duplicate(&txid, &view) else {
+        // A duplicate the source may know is answered now. An entry held
+        // unshown is none to a peer or a foreign caller: it pays for its
+        // proofs and walks as a fresh offer does (F41).
+        let Ok(duplicate) = self.pool.duplicate(&txid, scope, &view) else {
             reply.answered(Answer::Fault, None);
             return;
         };
-        let may_know = match duplicate {
-            Some(Duplicate::OnChain) => true,
-            Some(Duplicate::InPool) => {
-                source == Source::Operator
-                    || self
-                        .pool
-                        .relay_view()
-                        .record(&txid)
-                        .is_some_and(|record| shown(&record))
-            }
-            None => false,
-        };
-        if let (true, Some(duplicate)) = (may_know, duplicate) {
+        if let Some(duplicate) = duplicate {
             reply.answered(
                 Answer::Settled(Admission::Duplicate(duplicate)),
                 Some(Facts::Keyed(&self.keyed(&snap, &view, &rule_set, scope))),
@@ -1617,6 +1601,7 @@ impl Owner {
             tx,
             Step1::Prepared(step1),
             arrival,
+            scope_of(source),
             (self.wall)(),
             &view,
             &rule_set,
@@ -1671,7 +1656,6 @@ impl Owner {
             snap: &snap,
             view: &view,
             rule_set: &rule_set,
-            policy: &self.policy,
         };
         reply.answered(Answer::Settled(admission), Some(Facts::Proved(&reading)));
     }

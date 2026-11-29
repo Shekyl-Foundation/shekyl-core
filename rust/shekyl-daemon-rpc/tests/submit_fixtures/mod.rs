@@ -226,8 +226,6 @@ pub fn admitting_facts(parsed: &ParsedSubmission) -> SubmitFacts {
             root: shekyl_types::CurveTreeRoot::from_bytes(FIXTURE_ROOT),
             tree_depth: FIXTURE_TREE_DEPTH,
         }),
-        pool_refuses_for_room: None,
-        relay_floor_refuses: None,
         chain_height: ChainCount::from_raw(200),
         bond_record_exists: None,
         bond_record_bonded_total: None,

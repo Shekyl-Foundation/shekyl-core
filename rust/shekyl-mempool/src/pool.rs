@@ -81,6 +81,24 @@ impl Arrival {
     }
 }
 
+/// Which of this node's transactions a caller may know. The door decides,
+/// never the caller (RV-5): a peer or a foreign caller knows what this node
+/// shows; the operator, and the node's own reads, know everything it holds,
+/// the stem phase included.
+///
+/// An offer is judged against what its caller may know (F41,
+/// `POOL_OWNER_ROUND.md` §5f): under [`ReadScope::Shown`] an entry held
+/// unshown is neither a duplicate nor a conflict to the door, and an offer
+/// that is one, or conflicts with one, is answered as the walk would have
+/// it admitted ([`Admission::Concealed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadScope {
+    /// What this node shows.
+    Shown,
+    /// Everything it holds, the stem phase included.
+    Held,
+}
+
 /// A transaction the pool already accounts for (CEN-M1): nothing is
 /// judged again. A held one a block carries is made public; nothing else
 /// changes.
@@ -104,11 +122,12 @@ pub enum Admission {
     },
     /// Already accounted for (CEN-M1).
     Duplicate(Duplicate),
-    /// Held, unshown, and offered again through a door: the pool did a
-    /// fresh offer's work for it and holds nothing new (F41,
-    /// `POOL_OWNER_ROUND.md` §5f). A caller who may not know the pool holds
-    /// it is told what a fresh submission would be; [`FreshWork`] is the
-    /// proof the work was done, and only that work builds one.
+    /// Offered by a caller who may not know what this node holds unshown
+    /// ([`ReadScope::Shown`]), and either one of those entries or in
+    /// conflict with one: judged against what the caller may know, it found
+    /// room, and nothing new is held (F41, `POOL_OWNER_ROUND.md` §5f). The
+    /// caller is told what an admission is told. [`FreshWork`] is the proof
+    /// the walk ran to the end, and only that walk builds one.
     Concealed(FreshWork),
     /// Refused, and not held: the door's answer.
     Refused(Judged),
@@ -211,6 +230,11 @@ pub(crate) fn key_images_of(tx: &Transaction) -> Vec<KeyImage> {
 /// The pool.
 pub struct Pool {
     key_images: KeyImages,
+    /// The key images the shown entries spend: what a caller who may not
+    /// know the stem phase sees of [`Pool::key_images`] (F41, §5f). Kept
+    /// beside it by every write that holds, drops or shows an entry, so
+    /// either map answers a lookup in one read.
+    shown_images: KeyImages,
     held: BTreeMap<TxHash, Held>,
     /// CEN-M10's limits, read off the chain (`Limits::at`) when the pool is
     /// made and set by the writer at each connect ([`Pool::set_limits`]).
@@ -268,6 +292,7 @@ impl Pool {
     pub(crate) fn with_limits(limits: Limits, network: NetworkId) -> Self {
         Self {
             key_images: KeyImages::default(),
+            shown_images: KeyImages::default(),
             held: BTreeMap::new(),
             limits,
             prepared: HashMap::new(),
@@ -283,15 +308,18 @@ impl Pool {
     }
 
     /// Admit `tx`, relayed — from a peer or this node's own submit — at
-    /// `now`, against `chain` under `rule_set` and `policy`, on this pool's
-    /// network: the one way into the pool from outside it. Not public until
-    /// the relay's fluff event says so.
+    /// `now`, from a caller who knows `scope`, against `chain` under
+    /// `rule_set` and `policy`, on this pool's network: the one way into
+    /// the pool from outside it. Not public until the relay's fluff event
+    /// says so.
     ///
-    /// CEN-M1 first: a transaction the pool or the chain already holds is
-    /// a [`Duplicate`] and nothing is judged. Then CEN-M10's rising
-    /// minimum, then the door. An admitted transaction is held and its key
-    /// images enter the map (CEN-M7). Everything else is refused and leaves
-    /// no trace.
+    /// CEN-M1 first: a transaction the caller may know the pool holds, or
+    /// the chain holds, is a [`Duplicate`] and nothing is judged. Then
+    /// CEN-M10's rising minimum, then the door, against what the caller may
+    /// know. An admitted transaction is held and its key images enter the
+    /// map (CEN-M7). An offer the walk found room for that is, or conflicts
+    /// with, an entry held unshown is [`Admission::Concealed`] (F41).
+    /// Everything else is refused and leaves no trace.
     ///
     /// # Errors
     ///
@@ -300,6 +328,7 @@ impl Pool {
     pub fn admit<'id, V: ChainView<'id>>(
         &mut self,
         tx: Transaction,
+        scope: ReadScope,
         now: UnixSeconds,
         chain: &V,
         rule_set: &RuleSet,
@@ -309,6 +338,7 @@ impl Pool {
             tx,
             Step1::Judge(None),
             Arrival::Relayed,
+            scope,
             now,
             chain,
             rule_set,
@@ -316,41 +346,17 @@ impl Pool {
         )
     }
 
-    /// [`Pool::admit`] with `prior`, a pass the caller computed for `tx`
-    /// before taking the pool ([`crate::stateless`]): the door uses it when
-    /// its claim still holds here and judges step 1 again otherwise, so a
-    /// submit's verification runs outside whatever lock guards the pool
-    /// (the review of #1102, S1).
-    ///
-    /// # Errors
-    ///
-    /// As [`Pool::admit`].
-    pub fn admit_judged<'id, V: ChainView<'id>>(
-        &mut self,
-        tx: Transaction,
-        prior: Option<StatelessPass>,
-        now: UnixSeconds,
-        chain: &V,
-        rule_set: &RuleSet,
-        policy: &AdmissionPolicy,
-    ) -> Result<Admission, PoolFault<V::Fault>> {
-        self.admit_from(
-            tx,
-            Step1::Judge(prior),
-            Arrival::Relayed,
-            now,
-            chain,
-            rule_set,
-            policy,
-        )
-    }
-
-    /// Whether `txid` is a duplicate: the pool holds it, or the chain
-    /// carries it. Admission answers this first, before any judgement. A
-    /// door that verifies outside the pool's lock asks it before verifying,
-    /// so a transaction this node already has costs a peer that re-sends it
-    /// no proofs. The answer can change once the lock is released, and
+    /// Whether `txid` is a duplicate a caller who knows `scope` may be told
+    /// of: the pool holds it and the caller may know (an entry held unshown
+    /// is not one under [`ReadScope::Shown`]), or the chain carries it.
+    /// Admission answers this first, before any judgement. A door that
+    /// verifies outside the pool's lock asks it before verifying, so a
+    /// transaction this node already has costs a peer that re-sends it no
+    /// proofs. The answer can change once the lock is released, and
     /// admission asks again under it.
+    ///
+    /// An entry held unshown reads the chain as a transaction the pool does
+    /// not hold does, so the answer takes the same time.
     ///
     /// # Errors
     ///
@@ -358,9 +364,14 @@ impl Pool {
     pub fn duplicate<'id, V: ChainView<'id>>(
         &self,
         txid: &TxHash,
+        scope: ReadScope,
         chain: &V,
     ) -> Result<Option<Duplicate>, PoolFault<V::Fault>> {
-        if self.held.contains_key(txid) {
+        if self
+            .held
+            .get(txid)
+            .is_some_and(|held| scope == ReadScope::Held || held.record.public)
+        {
             return Ok(Some(Duplicate::InPool));
         }
         if chain
@@ -372,11 +383,14 @@ impl Pool {
         Ok(None)
     }
 
-    /// Admission by `arrival`. A held transaction a block carries is made
-    /// public (P2): a block has published it on every node, and a pool
-    /// that kept it hidden would answer peer sync differently for a
-    /// transaction it held in its stem phase than for one it did not — a
-    /// possession oracle for anyone who can send an alternative block.
+    /// Admission by `arrival`, from a caller who knows `scope`. A held
+    /// transaction a block carries is made public (P2): a block has
+    /// published it on every node, and a pool that kept it hidden would
+    /// answer peer sync differently for a transaction it held in its stem
+    /// phase than for one it did not — a possession oracle for anyone who
+    /// can send an alternative block. A refill does not make a held entry
+    /// public: it may be this node's own unbroadcast send, and a refill's
+    /// sender is not trusted to say it is out.
     #[allow(
         clippy::too_many_arguments,
         reason = "admit's arguments, the prior pass and the arrival"
@@ -386,6 +400,7 @@ impl Pool {
         tx: impl Into<Arc<Transaction>>,
         step1: Step1,
         arrival: Arrival,
+        scope: ReadScope,
         now: UnixSeconds,
         chain: &V,
         rule_set: &RuleSet,
@@ -394,41 +409,31 @@ impl Pool {
         // Shared, never copied: the owner hands over the body it holds.
         let tx: Arc<Transaction> = tx.into();
         let txid = tx.txid_parts().hash;
-        let public = arrival.is_public();
-        match self.duplicate(&txid, chain)? {
-            Some(Duplicate::InPool) => {
-                // A block published it. A refill does not make a held entry
-                // public: it may be this node's own unbroadcast send, and a
-                // refill's sender is not trusted to say it is out.
-                if arrival == Arrival::Carried {
-                    if let Some(held) = self.held.get_mut(&txid) {
-                        held.record.public = true;
-                    }
-                }
-                let unshown = self.held.get(&txid).is_some_and(|held| !held.record.public);
-                if arrival == Arrival::Relayed && unshown {
-                    // F41: an offer of a transaction held unshown is told
-                    // what a fresh one would be, so it does a fresh one's
-                    // work, against the pool without its own key images,
-                    // and holds nothing (`POOL_OWNER_ROUND.md` §5f).
-                    let (_walked, work) =
-                        self.walk_fresh(&tx, Some(txid), step1, chain, rule_set, policy)?;
-                    return Ok(Admission::Concealed(work));
-                }
-                return Ok(Admission::Duplicate(Duplicate::InPool));
-            }
-            Some(duplicate) => return Ok(Admission::Duplicate(duplicate)),
-            None => {}
+        if arrival == Arrival::Carried {
+            self.publish(&txid);
         }
-        let (walked, _work) = self.walk_fresh(&tx, None, step1, chain, rule_set, policy)?;
-        let (pass, evicted) = match walked {
-            fresh::Walked::PoolFull => return Ok(Admission::PoolFull),
-            fresh::Walked::Refused(judged) => return Ok(Admission::Refused(judged)),
-            fresh::Walked::Room { pass, evicted } => (pass, evicted),
-        };
+        if let Some(duplicate) = self.duplicate(&txid, scope, chain)? {
+            return Ok(Admission::Duplicate(duplicate));
+        }
+        let (pass, evicted, work) =
+            match self.walk_fresh(&tx, scope, step1, chain, rule_set, policy)? {
+                fresh::Walked::PoolFull => return Ok(Admission::PoolFull),
+                fresh::Walked::Refused(judged) => return Ok(Admission::Refused(judged)),
+                fresh::Walked::Room {
+                    pass,
+                    evicted,
+                    work,
+                } => (pass, evicted, work),
+            };
+        // F41's one final check: judged against what the caller may know,
+        // an offer that is, or conflicts with, an entry held unshown is
+        // answered as the walk found it, and nothing is held.
+        if scope == ReadScope::Shown && self.hides(&txid, &tx) {
+            return Ok(Admission::Concealed(work));
+        }
         let record = PoolRecord {
             received: ReceivedHour::of(now),
-            public,
+            public: arrival.is_public(),
         };
         for gone in &evicted {
             self.drop_held(gone);
@@ -438,6 +443,34 @@ impl Pool {
             self.note_admitted(chain, tip);
         }
         Ok(Admission::Admitted { evicted })
+    }
+
+    /// Whether `tx` (hash `txid`) is an entry held unshown, or spends a key
+    /// image one spends. Every lookup runs whatever the earlier ones found,
+    /// so the check takes the same time for an offer it hides and for one
+    /// it does not.
+    fn hides(&self, txid: &TxHash, tx: &Transaction) -> bool {
+        let mut hidden = self.held.get(txid).is_some_and(|held| !held.record.public);
+        for key_image in key_images_of(tx) {
+            let spent = self.key_images.contains(&key_image);
+            let shown = self.shown_images.contains(&key_image);
+            hidden |= spent && !shown;
+        }
+        hidden
+    }
+
+    /// Show `txid`: its record is public and its key images join the shown
+    /// map. `false` when the pool does not hold it or already shows it.
+    pub(crate) fn publish(&mut self, txid: &TxHash) -> bool {
+        let Some(held) = self.held.get_mut(txid) else {
+            return false;
+        };
+        if held.record.public {
+            return false;
+        }
+        held.record.public = true;
+        self.shown_images.insert(*txid, key_images_of(&held.tx));
+        true
     }
 
     /// Record that this admission judged at `tip`.
@@ -475,9 +508,13 @@ impl Pool {
         }
     }
 
-    /// Put `held` in the index and its key images in the map (CEN-M7).
+    /// Put `held` in the index and its key images in the map (CEN-M7), and
+    /// in the shown map when its record is public.
     pub(crate) fn hold(&mut self, txid: TxHash, held: Held) {
         self.key_images.insert(txid, held.key_images());
+        if held.record.public {
+            self.shown_images.insert(txid, held.key_images());
+        }
         self.held.insert(txid, held);
     }
 
@@ -529,15 +566,18 @@ impl Pool {
         std::mem::take(&mut self.prepared)
     }
 
-    /// Drop `txid` from the index and its key images from the map.
+    /// Drop `txid` from the index and its key images from both maps.
     pub(crate) fn drop_held(&mut self, txid: &TxHash) {
         if let Some(held) = self.held.remove(txid) {
             self.key_images.remove(txid, held.key_images());
+            self.shown_images.remove(txid, held.key_images());
         }
     }
 
-    /// Put a reconcile's outcome in the index: each entry's judgement (`None` drops it, `Some` is the door's pass), and
-    /// the key-image map the reconcile built beside the live one.
+    /// Put a reconcile's outcome in the index: each entry's judgement
+    /// (`None` drops it, `Some` is the door's pass), and the key-image map
+    /// the reconcile built beside the live one. The shown map is built
+    /// again from what stays.
     pub(crate) fn install(
         &mut self,
         judged: &BTreeMap<TxHash, Option<StatelessPass>>,
@@ -556,16 +596,18 @@ impl Pool {
             }
         }
         self.key_images = key_images;
+        let mut shown_images = KeyImages::default();
+        for (txid, held) in &self.held {
+            if held.record.public {
+                shown_images.insert(*txid, held.key_images());
+            }
+        }
+        self.shown_images = shown_images;
     }
 
     /// The index.
     pub(crate) const fn held(&self) -> &BTreeMap<TxHash, Held> {
         &self.held
-    }
-
-    /// The index, to change one entry's record.
-    pub(crate) fn held_mut(&mut self) -> &mut BTreeMap<TxHash, Held> {
-        &mut self.held
     }
 
     /// The record the pool holds for `txid` — every entry's, the stem phase
@@ -605,6 +647,19 @@ impl Pool {
     #[must_use]
     pub(crate) fn key_images(&self) -> &KeyImages {
         &self.key_images
+    }
+
+    /// Whether the shown map is the one the index implies: the key images
+    /// of every public entry, and no others. Test builds only.
+    #[cfg(test)]
+    pub(crate) fn shown_images_agree(&self) -> bool {
+        let mut implied = KeyImages::default();
+        for (txid, held) in &self.held {
+            if held.record.public {
+                implied.insert(*txid, held.key_images());
+            }
+        }
+        implied == self.shown_images
     }
 }
 
@@ -654,8 +709,6 @@ fn judged_tip_after(recorded: Option<JudgedTip>, admitted: JudgedTip) -> Option<
 
 mod fresh;
 pub use fresh::FreshWork;
-#[cfg(feature = "owner-test-seams")]
-pub use fresh::WalkEnd;
 
 #[cfg(test)]
 #[path = "pool_tests.rs"]

@@ -15,7 +15,7 @@ use shekyl_types::UnixSeconds;
 
 use super::{Evicted, Limits};
 use crate::door::Judged;
-use crate::pool::{Admission, Pool};
+use crate::pool::{Admission, Pool, ReadScope};
 
 /// A generous limit; each test narrows it.
 const ROOMY: Limits = Limits {
@@ -71,6 +71,7 @@ fn a_full_pool_refuses_at_or_below_its_cheapest_before_the_door() {
         chain.with_view(|view| {
             pool.admit(
                 body,
+                ReadScope::Shown,
                 UnixSeconds::from_raw(1),
                 &view,
                 &RuleSet::GENESIS,

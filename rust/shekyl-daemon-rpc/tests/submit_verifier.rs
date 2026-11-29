@@ -151,8 +151,6 @@ fn admitting_facts(fx: &SpendFixture) -> SubmitFacts {
             root: CurveTreeRoot::from_bytes(fx.tree_root),
             tree_depth: fx.lmdb_depth,
         }),
-        pool_refuses_for_room: None,
-        relay_floor_refuses: None,
         // Reference age 6: ≥ FCMP_REFERENCE_BLOCK_MIN_AGE (5), well under
         // the max (100). The harness chain below has the same count.
         chain_height: ChainCount::from_raw(fx.reference_height + REFERENCE_AGE),

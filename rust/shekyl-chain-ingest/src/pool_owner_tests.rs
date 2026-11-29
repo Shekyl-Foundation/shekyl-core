@@ -56,12 +56,14 @@ fn garbled(tx: &Transaction) -> Transaction {
 }
 
 /// A2 (amends RV-7): a peer's duplicate of a transaction this node holds
-/// unpublished pays for its proofs in full and for a fresh offer's work
-/// after them, and is answered as concealed (F41); once the transaction is
-/// shown, the peer's duplicate runs none and is a plain duplicate. A free
-/// duplicate of an unpublished transaction would tell the peer this node
-/// holds it. Red edit: answer an unpublished duplicate on the fast path
-/// (`may_know` true for any `Duplicate::InPool`): the first count is 0.
+/// unpublished pays for its proofs in full and walks as a fresh offer does,
+/// against what the peer may know, and is answered as concealed once the
+/// walk finds it room (F41); once the transaction is shown, the peer's
+/// duplicate runs none and is a plain duplicate. A free duplicate of an
+/// unpublished transaction would tell the peer this node holds it. Red
+/// edits: answer every held entry as a duplicate in `Pool::duplicate`: the
+/// first count is 0; judge the walk against the whole key-image map: the
+/// duplicate is refused at I7.
 #[tokio::test]
 async fn a_peers_duplicate_pays_for_its_proofs_until_the_transaction_is_shown() {
     let (mut scenario, mined) = matured("owner-a2").await;
@@ -75,14 +77,11 @@ async fn a_peers_duplicate_pays_for_its_proofs_until_the_transaction_is_shown() 
     drop(peer);
     drop(pool);
     scenario.close().await;
-    match &unpublished.0 {
-        Answer::Settled(Admission::Concealed(work)) => assert_eq!(
-            work.end(),
-            shekyl_mempool::WalkEnd::Room,
-            "unpublished: the duplicate walked a fresh offer's whole path"
-        ),
-        other => panic!("unpublished: {other:?}"),
-    }
+    assert!(
+        matches!(unpublished.0, Answer::Settled(Admission::Concealed(_))),
+        "unpublished: the duplicate's walk found it room: {:?}",
+        unpublished.0
+    );
     assert!(
         matches!(
             shown.0,
@@ -96,7 +95,7 @@ async fn a_peers_duplicate_pays_for_its_proofs_until_the_transaction_is_shown() 
 }
 
 /// A3 (amends RV-8): a proof result is kept only for a transaction refused
-/// after it arrived as a broadcast. A twin over a held spend's key image,
+/// after it arrived as a broadcast. A twin over a shown spend's key image,
 /// refused on CEN-I7 after its proofs, pays again on every stem resend;
 /// sent as a broadcast it pays once, and its broadcast resend runs none.
 /// A free stem resend would show this node had seen it. Red edit: keep a
@@ -116,7 +115,11 @@ async fn a_stem_resend_pays_again_and_a_broadcast_resend_does_not() {
         )
     };
     let pool = OnCopy::of(&mut scenario, "owner-a3-copy").await;
+    let paid_id = paid.txid_parts().hash;
     assert!(admitted(&offer(&pool.owner.operator(), paid)));
+    // Shown, so its conflict is public: one held unshown is concealed
+    // (`a_conflict_with_an_unshown_spend_is_concealed_from_a_peer_only`).
+    pool.owner.node().shown(paid_id);
     let peer = pool.owner.outside(Outside::Peer(1));
     let stems = [
         counted(&pool, &peer, &twin, Carriage::Stem),
@@ -148,6 +151,67 @@ async fn a_stem_resend_pays_again_and_a_broadcast_resend_does_not() {
         (broadcasts[0].1, broadcasts[1].1),
         (1, 0),
         "a broadcast pays once; its resend reuses the kept result"
+    );
+}
+
+/// F41 (`POOL_OWNER_ROUND.md` §5f), one rule for a duplicate and a
+/// conflict: a twin over the key image of a spend this node holds unshown
+/// is judged against what its caller may know. A peer, who may not know
+/// the spend, is answered as the walk would have it admitted, and nothing
+/// is held; the operator is told the conflict (CEN-I7). Once the spend is
+/// shown the conflict is public, and the peer is told it too. The held
+/// spend stays the one spender: the operator's offer of it is still a
+/// duplicate. Red edit: drop the final check in `Pool::admit_from`: the
+/// peer's twin is admitted beside the spend.
+#[tokio::test]
+async fn a_conflict_with_an_unshown_spend_is_concealed_from_a_peer_only() {
+    let (mut scenario, mined) = matured("owner-f41-conflict").await;
+    let paid = paying_the_floor(&mut scenario, &mined, 0).await;
+    let twin = {
+        let fee = paid.fee().expect("a spend carries a fee");
+        Spender::on(scenario.network_id(), &mined).spend_coinbase(
+            scenario.wallet(),
+            h(0),
+            h(AT),
+            fee + 1_000,
+        )
+    };
+    let pool = OnCopy::of(&mut scenario, "owner-f41-conflict-copy").await;
+    let operator = pool.owner.operator();
+    assert!(admitted(&offer(&operator, paid.clone())));
+    let peer = pool.owner.outside(Outside::Peer(1));
+    let unshown = offer_from(&peer, twin.clone(), Carriage::Stem);
+    let to_operator = offer(&operator, twin.clone());
+    let still_held = offer(&operator, paid.clone());
+    pool.owner.node().shown(paid.txid_parts().hash);
+    let shown = offer_from(&peer, twin, Carriage::Stem);
+    drop(peer);
+    drop(operator);
+    drop(pool);
+    scenario.close().await;
+    assert!(
+        matches!(unshown, Answer::Settled(Admission::Concealed(_))),
+        "a peer is answered as an admission: {unshown:?}"
+    );
+    for (who, answer) in [
+        ("the operator", &to_operator),
+        ("a shown spend's peer", &shown),
+    ] {
+        assert!(
+            matches!(
+                answer,
+                Answer::Settled(Admission::Refused(Judged::Chain(refused)))
+                    if refused.rule == CenRow::I7
+            ),
+            "{who} is told the conflict: {answer:?}"
+        );
+    }
+    assert!(
+        matches!(
+            still_held,
+            Answer::Settled(Admission::Duplicate(Duplicate::InPool))
+        ),
+        "the spend is still the one held: {still_held:?}"
     );
 }
 

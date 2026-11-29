@@ -28,8 +28,8 @@ pub mod reply;
 pub mod verify;
 pub use engine::{classify, EngineFault, OfferDoor, RelayNudge, SubmitCaller, SubmitEngine};
 pub use facts::{
-    BondProbe, FactsUnread, FreshRefusals, KeyImageConflict, OriginPublication, Probes,
-    ReferenceFacts, SubmitFacts,
+    BondProbe, FactsUnread, KeyImageConflict, OriginPublication, Probes, ReferenceFacts,
+    SubmitFacts,
 };
 pub use phase_a::{parse_submission, ParsedSubmission, PhaseAReject, SubmitTxKind};
 pub use reply::OriginHold;

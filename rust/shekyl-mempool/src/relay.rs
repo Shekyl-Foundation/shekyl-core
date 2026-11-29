@@ -28,7 +28,6 @@ use shekyl_types::TxHash;
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Transaction;
 
-use crate::policy::FeeRate;
 use crate::pool::Pool;
 use crate::record::PoolRecord;
 use crate::view::KeyImages;
@@ -75,23 +74,6 @@ impl<'p> RelayView<'p> {
     #[must_use]
     pub fn key_images(&self) -> &KeyImages {
         self.pool.key_images()
-    }
-
-    /// Whether CEN-M10's rising minimum refuses a transaction of `tx`'s
-    /// weight and fee against the pool as it stands — the answer
-    /// [`Pool::admit`] gives a fresh submission as `Admission::PoolFull`,
-    /// asked without admitting anything. An entry at the same rate is never
-    /// evicted for it (only strictly cheaper ones are), so for a held `tx`
-    /// this is the answer another transaction at its weight and fee would
-    /// get: what a concealed duplicate must answer, so that resubmitting a
-    /// stem transaction is no presence oracle when the pool is full (Copilot,
-    /// #1102).
-    #[must_use]
-    pub fn refuses_for_room(&self, tx: &Transaction) -> bool {
-        let weight = u64::try_from(tx.weight()).unwrap_or(u64::MAX);
-        self.pool
-            .room_for(weight, FeeRate::new(crate::pool::fee_paid(tx), weight))
-            .is_none()
     }
 
     /// How many transactions the pool holds.
@@ -159,13 +141,7 @@ impl Pool {
     /// does not hold it (the relay fluffed something the pool has already
     /// dropped, which is not an error) or already shows it. Idempotent.
     pub fn fluffed(&mut self, txid: &TxHash) -> bool {
-        match self.held_mut().get_mut(txid) {
-            Some(held) if !held.record.public => {
-                held.record.public = true;
-                true
-            }
-            _ => false,
-        }
+        self.publish(txid)
     }
 
     /// The pool listing: every entry the node shows ([`shown`]), with its

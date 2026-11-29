@@ -10,7 +10,7 @@
 //! stands (`DRS_E1_SPOOL.md` SPL-7).
 
 use shekyl_chain_rules::AdmissionPolicy;
-use shekyl_mempool::{Admission, Pool, Removed};
+use shekyl_mempool::{Admission, Pool, ReadScope, Removed};
 use shekyl_types::UnixSeconds;
 
 use crate::pool_door_tests::{matured, paying_the_floor};
@@ -36,8 +36,15 @@ async fn a_reconcile_brings_the_pool_up_to_the_chain() {
             let mut held = empty_pool(view);
             for tx in [a.clone(), b] {
                 assert_eq!(
-                    held.admit(tx, UnixSeconds::from_raw(1), view, rule_set, &policy)
-                        .expect("no fault"),
+                    held.admit(
+                        tx,
+                        ReadScope::Shown,
+                        UnixSeconds::from_raw(1),
+                        view,
+                        rule_set,
+                        &policy
+                    )
+                    .expect("no fault"),
                     Admission::Admitted {
                         evicted: Vec::new()
                     }
@@ -88,6 +95,7 @@ async fn a_restarted_pool_is_empty_and_admits_again_what_the_last_one_held() {
             let admitted = pool
                 .admit(
                     spend.clone(),
+                    ReadScope::Shown,
                     UnixSeconds::from_raw(1),
                     view,
                     rule_set,
@@ -105,8 +113,15 @@ async fn a_restarted_pool_is_empty_and_admits_again_what_the_last_one_held() {
         .read_chain(|view, rule_set| {
             let mut pool = empty_pool(view);
             assert!(pool.relay_view().is_empty(), "the restart holds nothing");
-            pool.admit(spend, UnixSeconds::from_raw(2), view, rule_set, &policy)
-                .expect("no fault")
+            pool.admit(
+                spend,
+                ReadScope::Shown,
+                UnixSeconds::from_raw(2),
+                view,
+                rule_set,
+                &policy,
+            )
+            .expect("no fault")
         })
         .await;
     assert_eq!(
@@ -150,7 +165,14 @@ async fn a_reconcile_removes_an_admitted_entry_the_chain_now_refuses() {
         .read_chain(|view, rule_set| {
             let mut held = empty_pool(view);
             let admitted = held
-                .admit(paid, UnixSeconds::from_raw(1), view, rule_set, &policy)
+                .admit(
+                    paid,
+                    ReadScope::Shown,
+                    UnixSeconds::from_raw(1),
+                    view,
+                    rule_set,
+                    &policy,
+                )
                 .expect("no fault");
             assert!(
                 matches!(admitted, Admission::Admitted { .. }),

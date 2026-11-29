@@ -28,7 +28,7 @@ use shekyl_chain_store::codec::AltBodies;
 use shekyl_types::{TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
-use crate::pool::{Admission, Arrival, Pool, PoolFault, Step1};
+use crate::pool::{Admission, Arrival, Pool, PoolFault, ReadScope, Step1};
 
 /// What [`Pool::returned`] and [`Pool::supplement`] did: an answer per
 /// transaction offered, in order, and the first fault, if one stopped a
@@ -102,10 +102,13 @@ impl Pool {
         };
         for tx in transactions {
             let txid = tx.txid_parts().hash;
+            // A block's body answers no caller: it is judged against
+            // everything the pool holds.
             match self.admit_from(
                 tx,
                 Step1::Judge(None),
                 arrival,
+                ReadScope::Held,
                 now,
                 chain,
                 rule_set,
@@ -140,6 +143,7 @@ impl Pool {
                 tx,
                 Step1::Prepared(step1),
                 Arrival::Carried,
+                ReadScope::Held,
                 now,
                 chain,
                 rule_set,

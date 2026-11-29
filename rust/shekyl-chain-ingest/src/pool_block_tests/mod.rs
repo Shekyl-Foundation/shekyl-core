@@ -21,7 +21,7 @@ use shekyl_chain_rules::{
 };
 use shekyl_harness_spender::Spender;
 use shekyl_mempool::{
-    judge, shown, Admission, Duplicate, Evicted, Judged, KeyImages, Limits, Pool,
+    judge, shown, Admission, Duplicate, Evicted, Judged, KeyImages, Limits, Pool, ReadScope,
 };
 use shekyl_types::UnixSeconds;
 
@@ -171,6 +171,7 @@ async fn a_returned_spend_the_chain_refuses_is_dropped_and_the_store_keeps_its_b
         .read_chain(|view, rule_set| {
             pool.admit(
                 spend.clone(),
+                ReadScope::Shown,
                 UnixSeconds::from_raw(2),
                 view,
                 rule_set,
@@ -245,7 +246,7 @@ async fn an_alternatives_bodies_are_the_stores_and_its_promotion_needs_no_pool()
     );
     let held = x
         .read_chain(|view, rule_set| {
-            pool.admit(stem.clone(), now, view, rule_set, &policy)
+            pool.admit(stem.clone(), ReadScope::Shown, now, view, rule_set, &policy)
                 .expect("no fault")
         })
         .await;
@@ -503,7 +504,14 @@ async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_i
             let mut pool =
                 Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             let admitted = pool
-                .admit(spend.clone(), now, view, rule_set, &policy)
+                .admit(
+                    spend.clone(),
+                    ReadScope::Shown,
+                    now,
+                    view,
+                    rule_set,
+                    &policy,
+                )
                 .expect("no fault");
             assert_eq!(
                 admitted,
@@ -525,7 +533,7 @@ async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_i
                 Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             let before = probes::fcmp_verifies();
             let again = restarted
-                .admit(spend, now, view, rule_set, &policy)
+                .admit(spend, ReadScope::Shown, now, view, rule_set, &policy)
                 .expect("no fault");
             (
                 same,

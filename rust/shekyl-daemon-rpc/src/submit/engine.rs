@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::{CenRow, PolicyRow};
 use shekyl_mempool::owner::{Answer, Carriage, OfferReply, OperatorDoor, OutsideDoor};
-use shekyl_mempool::{Admission, Duplicate, FreshWork, Judged};
+use shekyl_mempool::{Admission, Duplicate, Judged};
 use shekyl_network::NetworkId;
 use shekyl_rpc_types::kinds::{Height, Text};
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
@@ -173,9 +173,9 @@ enum PoolDisclosure {
     Reveal,
     /// Pool-resident but only in a non-broadcast (embargoed) state, and the
     /// caller is foreign: presence must stay indistinguishable from a fresh
-    /// submission. Run the full battery and report `Accepted` — the tx *is*
-    /// in the pool and will be relayed, so this is honest as well as
-    /// non-disclosing (the legacy existing-tx arm's `OK + not_relayed`).
+    /// submission. The pool judged the bytes against what the caller may
+    /// know and answered as for bytes it does not hold (F41,
+    /// `POOL_OWNER_ROUND.md` §5f).
     Conceal,
 }
 
@@ -388,44 +388,6 @@ fn rejected(cause: Rejection) -> Verdict {
     Verdict::Rejected { cause }
 }
 
-/// The answer a fresh submission of these bytes gets against the public
-/// state: a foreign caller resubmitting a transaction this node holds in
-/// its stem phase is told what another transaction at its rate would be
-/// told (Copilot, #1102), so the endpoint is no stem-presence oracle.
-///
-/// It takes the pool's [`FreshWork`], which only the pool's fresh path
-/// builds: the answer is named only after the duplicate did a fresh
-/// offer's work, so it comes no sooner than a fresh one's (F41,
-/// `POOL_OWNER_ROUND.md` §5f).
-fn concealed(
-    parsed: &ParsedSubmission,
-    baseline: Option<&SubmitFacts>,
-    fresh: &SubmitFacts,
-    _work: &FreshWork,
-) -> Verdict {
-    fresh_answer(parsed, baseline, fresh)
-}
-
-/// What a fresh submission of these bytes is told against the public
-/// state, named in the door's own order for one: the reference first, then
-/// the relay floor and the pool's room. Under any change to the public
-/// state, a foreign caller is told the same whether this node holds the
-/// hidden transaction or not.
-fn fresh_answer(
-    parsed: &ParsedSubmission,
-    baseline: Option<&SubmitFacts>,
-    fresh: &SubmitFacts,
-) -> Verdict {
-    if let Some(cause) = reference_cause(parsed, baseline, fresh) {
-        return cause;
-    }
-    if fresh.relay_floor_refuses == Some(true) || fresh.pool_refuses_for_room == Some(true) {
-        rejected(Rejection::FeeTooLow)
-    } else {
-        Verdict::Accepted
-    }
-}
-
 /// The wire verdict for the pool's `answer`, named from the facts at the
 /// first reading (`baseline`) and at the answer (`fresh`), and whether the
 /// pool admitted these bytes (the relay is nudged only then).
@@ -450,9 +412,9 @@ pub fn classify(
                 mined_height: Height(height.to_raw()),
             })
             .ok_or(EngineFault::FactsUnread),
-        // The pool answers a duplicate this caller may know at once, and
-        // one it may not only after a fresh offer's work (F41): an unsealed
-        // duplicate the facts say to conceal is a fault, never an answer.
+        // The pool answers a duplicate only to a caller who may know of it.
+        // One it may not walks as a fresh offer does (F41): a duplicate the
+        // facts say to conceal is a fault, never an answer.
         Answer::Settled(Admission::Duplicate(Duplicate::InPool)) => fresh
             .ok_or(EngineFault::FactsUnread)
             .and_then(|fresh| match disclose_pool_presence(fresh, caller) {
@@ -463,18 +425,17 @@ pub fn classify(
                     "a duplicate to conceal was answered without a fresh offer's work",
                 )),
             }),
-        Answer::Settled(Admission::Concealed(work)) => {
-            fresh.ok_or(EngineFault::FactsUnread).map(|fresh| {
-                match disclose_pool_presence(fresh, caller) {
-                    PoolDisclosure::Reveal => Verdict::AlreadyInPool {
-                        publication: disclosed_relay(fresh),
-                    },
-                    PoolDisclosure::Conceal | PoolDisclosure::Absent => {
-                        concealed(parsed, baseline, fresh, work)
-                    }
-                }
-            })
-        }
+        // A caller who may not know what this node holds unshown offered
+        // one of those entries, or a conflict with one, and the pool's walk
+        // against what the caller may know found it room (F41,
+        // `POOL_OWNER_ROUND.md` §5f): it is told what an admission is told.
+        // The pool never conceals from the operator.
+        Answer::Settled(Admission::Concealed(_)) => match caller {
+            SubmitCaller::Foreign => Ok(Verdict::Accepted),
+            SubmitCaller::Owner => Err(EngineFault::Unexplained(
+                "the pool concealed an answer from the operator",
+            )),
+        },
         Answer::Settled(Admission::Refused(judged)) => fresh
             .ok_or(EngineFault::FactsUnread)
             .and_then(|fresh| refused(parsed, judged, baseline, fresh, caller)),
@@ -560,19 +521,22 @@ fn refused(
                 rejected(Rejection::Malformed)
             },
         ),
-        // The pool answers bytes it holds as a duplicate before step 2, so
-        // a chain refusal for bytes held unshown has no walk behind it to
-        // conceal with (F41): a fault, never a concealed answer. Settled
-        // identity still outranks it.
-        Judged::Chain(_)
-            if fresh.in_chain.is_none()
-                && matches!(
-                    disclose_pool_presence(fresh, caller),
-                    PoolDisclosure::Conceal
-                ) =>
+        // A foreign caller is judged against what it may know (F41): a
+        // double spend it is refused is a public one. CEN-I7 on a key image
+        // only an entry held unshown spends would be the conflict the pool
+        // conceals, told: a fault, never an answer. Settled identity still
+        // outranks it.
+        Judged::Chain(invalid)
+            if caller == SubmitCaller::Foreign
+                && invalid.rule == CenRow::I7
+                && fresh.in_chain.is_none()
+                && fresh
+                    .key_image_conflicts
+                    .contains(&KeyImageConflict::Embargoed)
+                && !fresh.key_image_conflicts.contains(&KeyImageConflict::Other) =>
         {
             Err(EngineFault::Unexplained(
-                "a step-2 refusal for bytes the pool holds unshown",
+                "a conflict with an entry held unshown, told to a foreign caller",
             ))
         }
         Judged::Chain(invalid) => Ok(moved(parsed, baseline, fresh, caller)
@@ -597,31 +561,27 @@ fn moved(
             mined_height: Height(height.to_raw()),
         });
     }
-    // 2. Pool identity, tier-gated as everywhere. Presence to conceal never
-    //    reaches here: `refused` faults on it, there being no walk.
-    let mut concealing = match disclose_pool_presence(fresh, caller) {
-        PoolDisclosure::Reveal => {
-            return Some(Verdict::AlreadyInPool {
-                publication: disclosed_relay(fresh),
-            })
-        }
-        PoolDisclosure::Conceal | PoolDisclosure::Absent => false,
-    };
+    // 2. Pool identity, tier-gated as everywhere. Presence to conceal is
+    //    not the caller's to know: the pool judged the bytes against what
+    //    the caller may know, and the row stands as it would for bytes the
+    //    pool does not hold (F41).
+    if let PoolDisclosure::Reveal = disclose_pool_presence(fresh, caller) {
+        return Some(Verdict::AlreadyInPool {
+            publication: disclosed_relay(fresh),
+        });
+    }
     // 3. A different transaction consumed one of these inputs.
     if fresh.key_image_conflicts.contains(&KeyImageConflict::Other) {
         return Some(rejected(Rejection::DoubleSpendConflict));
     }
     // 3a. The same, against a spender this node holds in its stem phase:
-    //     the owner is told; a foreign caller is answered as a fresh
-    //     submission would be.
-    if fresh
-        .key_image_conflicts
-        .contains(&KeyImageConflict::Embargoed)
+    //     the owner is told. A foreign caller was judged without it (F41).
+    if caller == SubmitCaller::Owner
+        && fresh
+            .key_image_conflicts
+            .contains(&KeyImageConflict::Embargoed)
     {
-        match caller {
-            SubmitCaller::Owner => return Some(rejected(Rejection::DoubleSpendConflict)),
-            SubmitCaller::Foreign => concealing = true,
-        }
+        return Some(rejected(Rejection::DoubleSpendConflict));
     }
     // 3b. The claim slot moved (§8.7.1 BP3, §8.7.1.1 UB2): a record
     //     appeared for a JoinMarket, or a Release's balance moved under its
@@ -658,13 +618,6 @@ fn moved(
         if before.height != now.height || before.root != now.root {
             return Some(rejected(Rejection::StaleRoot));
         }
-    }
-    // A spend conflicting with a stem-held one, answered as a fresh
-    // submission would be. Not sealed by F41's walk: the pool refused it at
-    // I7, so there is no fresh offer's work to carry (DAEMON_SUBMIT_VERDICT
-    // §3.1, the residuals).
-    if concealing {
-        return Some(fresh_answer(parsed, baseline, fresh));
     }
     None
 }

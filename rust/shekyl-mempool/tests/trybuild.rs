@@ -56,8 +56,8 @@ fn a_block_arrival_and_an_unfiltered_read_are_not_public() {
 }
 
 /// F41 (`POOL_OWNER_ROUND.md` §5f): a concealed answer is read anywhere and
-/// built only by the pool's fresh walk, so no fast path can answer a
-/// concealed duplicate before a fresh offer's work is done.
+/// built only by the pool's walk, so no fast path can answer a concealed
+/// offer before the walk that would have admitted it is done.
 #[test]
 #[ignore = "builds its programs over chain-rules' dependency tree, ~19 min cold; run nightly by trybuild-ignored"]
 fn a_concealed_answer_is_built_only_by_the_fresh_walk() {

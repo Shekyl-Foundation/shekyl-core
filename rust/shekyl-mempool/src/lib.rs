@@ -74,9 +74,7 @@ pub use door::{judge, stateless, DoorFault, Judged};
 pub use evict::Evicted;
 pub use policy::Limits;
 #[cfg(feature = "pool")]
-#[cfg(feature = "owner-test-seams")]
-pub use pool::WalkEnd;
-pub use pool::{Admission, Duplicate, FreshWork, Pool, PoolFault};
+pub use pool::{Admission, Duplicate, FreshWork, Pool, PoolFault, ReadScope};
 #[cfg(feature = "pool")]
 pub use reconcile::{Reconciled, Removed};
 pub use record::{PoolRecord, ReceivedHour};
