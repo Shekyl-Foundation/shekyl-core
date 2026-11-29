@@ -199,62 +199,6 @@ pub(super) struct BuiltPendingMeta {
     pub(super) reservation_id: ReservationId,
 }
 
-/// Releases [`BuiltPendingMeta::reservation_id`] output locks unless disarmed.
-pub(super) struct BuildReservationCleanup<'a, S, O, F, FS, TS, L>
-where
-    S: Signer,
-    O: OutputSelector,
-    F: FeeEstimator,
-    FS: FeeSnapshotSource,
-    TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
-{
-    engine: &'a LocalPendingTx<S, O, F, FS, TS, L>,
-    reservation_id: ReservationId,
-    committed: bool,
-}
-
-impl<'a, S, O, F, FS, TS, L> BuildReservationCleanup<'a, S, O, F, FS, TS, L>
-where
-    S: Signer,
-    O: OutputSelector,
-    F: FeeEstimator,
-    FS: FeeSnapshotSource,
-    TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
-{
-    pub(super) fn new(
-        engine: &'a LocalPendingTx<S, O, F, FS, TS, L>,
-        reservation_id: ReservationId,
-    ) -> Self {
-        Self {
-            engine,
-            reservation_id,
-            committed: false,
-        }
-    }
-
-    pub(super) fn disarm(&mut self) {
-        self.committed = true;
-    }
-}
-
-impl<S, O, F, FS, TS, L> Drop for BuildReservationCleanup<'_, S, O, F, FS, TS, L>
-where
-    S: Signer,
-    O: OutputSelector,
-    F: FeeEstimator,
-    FS: FeeSnapshotSource,
-    TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
-{
-    fn drop(&mut self) {
-        if !self.committed {
-            self.engine.release_build_reservation(self.reservation_id);
-        }
-    }
-}
-
 /// The output of the synchronous selection phase (CT-5c): the per-input
 /// `AssembleInput`s and the fee directive, captured under the state lock so the
 /// `AssembleTx` round-trip + fold can run lock-free. The selected output indices
@@ -339,7 +283,7 @@ where
         tree_gate: TreeSpendGate,
         horizon: SpendHorizon,
         reference: Option<ReferenceBlock>,
-        tree_depth: u8,
+        layers: Option<shekyl_tx_weight::SpendLayers>,
     ) -> Result<BuildSelected, SendError> {
         if let Err(err) = request.check_recipients(self.network) {
             emit_pending_tx_diagnostic(
@@ -438,7 +382,7 @@ where
         // candidate set is a selector-contract violation.
         let resolve_insufficiency =
             |needed_raw: u64| -> SendError { partition.refusal(needed_raw, horizon) };
-        let max_inputs = transfer_input_limit(request.recipients.len(), tree_depth);
+        let max_inputs = transfer_input_limit(request.recipients.len(), layers);
         let map_select_err =
             |err: OutputSelectorError, needed_raw: u64| -> (SendError, BuildErrorKind) {
                 match err {
@@ -482,6 +426,9 @@ where
         let group_payees = request.group_payee_sizes();
         let rate = fee_snapshot.rate(request.priority);
 
+        // A spend depth prices the fee. No spend depth is the formula's
+        // one-layer length: that build does not assemble.
+        let fee_depth = layers.map(shekyl_tx_weight::SpendLayers::get).unwrap_or(1);
         let estimate = |input_count: usize, output_count: usize| {
             self.fee_estimator
                 .estimate_fee(
@@ -492,7 +439,7 @@ where
                         input_count: InputCount::clamped(input_count),
                         output_count: OutputCount::clamped(output_count),
                         fee_snapshot,
-                        tree_depth,
+                        tree_depth: fee_depth,
                         group_payees: &group_payees,
                     },
                 )
@@ -542,7 +489,7 @@ where
             &rate,
             InputCount::clamped(selected.indices.len()),
             OutputCount::clamped(payment_count),
-            tree_depth,
+            fee_depth,
             &group_payees,
         )
         .ok_or(SendError::BuildInvariant {
@@ -566,8 +513,8 @@ where
         // CT-5c: the reference-height block hash is no longer threaded as a raw
         // `[u8; 32]` here — it rides the `ReferenceBlock` into the real
         // `assemble_tx` (T1), and the resulting `AssembledPath.tree` carries it
-        // into the signing context. `tree_depth` is the real depth read at the
-        // reference height (T2), already used to size the fee above.
+        // into the signing context. `fee_depth` is the depth the fee was sized
+        // at: the reference tree's spend depth, or one layer when there is none.
         //
         // Build one `AssembleInput` per selected input: `gindex`
         // (= `global_output_index`) is the resolution key, and

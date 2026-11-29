@@ -24,19 +24,16 @@ use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture, S
 use shekyl_rpc_transport::DaemonTarget;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
 use shekyl_units::AtomicUnits;
-use shekyl_wire::transaction::weight::{max_funding_inputs_with_extra_input, NonCoinbaseOutputs};
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
-    sweep_funding_outputs, BondAssemblyError, SpentRecordsDurablyPruned, SweepOverflowPolicy,
+    bond_funding_limit, sweep_funding_outputs, BondAssemblyError, SpentRecordsDurablyPruned,
+    SweepLimit, SweepOverflowPolicy,
 };
 use super::curve_tree_actor::CurveTreeHandle;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError};
 use super::fee_snapshot::map_daemon_engine_fee_error;
-use super::output_selector::selection_layers;
-use super::p_lane_fee::{
-    join_market_input_len, p_lane_bond_post_fee, p_lane_estimates, BondFunding, BondPostFeeError,
-};
+use super::p_lane_fee::{p_lane_bond_post_fee, p_lane_estimates, BondFunding, BondPostFeeError};
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::dispatch::PendingPostStore;
@@ -312,7 +309,7 @@ pub enum FirstStakeError {
     Funding(String),
     /// The persona's spendable funding is fragmented across more than the
     /// bond post's funding limit (its legal shape at the reference depth,
-    /// `max_funding_inputs_with_extra_input`) — W1-clean, and NEITHER standing remedy applies: the funding is
+    /// `max_spends_beside`) — W1-clean, and NEITHER standing remedy applies: the funding is
     /// intact (not [`Self::State`]) and funding more makes it worse (not
     /// [`Self::Funding`]). The bond sweep must consume everything (GF-4b),
     /// so it refuses rather than silently bonding a subset; no
@@ -754,15 +751,25 @@ where
             return Err(BondAssemblyError::BondFloorZero);
         }
         // RefuseTooMany: the bond post's consume-everything semantics
-        // (GF-4b structural emptiness) forbid a silent subset. The post's
-        // funding limit is its own legal shape at this reference's depth: its
-        // JoinMarket input beside the funding, the whole vin within the cap
-        // and the weight within the limit at any fee.
-        let max_inputs = max_funding_inputs_with_extra_input(
-            NonCoinbaseOutputs::FEWEST,
-            selection_layers(tree_depth),
-            join_market_input_len(holdings)?,
-        );
+        // (GF-4b structural emptiness) forbid a silent subset. The limit is
+        // how many funding spends fit beside this post's vin at this depth.
+        let funding_limit = bond_funding_limit(
+            tree_depth,
+            shekyl_wire::transaction::BondInputKind::JoinMarket,
+            holdings,
+        )
+        .ok_or_else(|| {
+            BondAssemblyError::build(
+                "reference tree depth",
+                "the reference tree has nothing to spend",
+            )
+        })?;
+        let layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
+            BondAssemblyError::build(
+                "reference tree depth",
+                "the reference tree has nothing to spend",
+            )
+        })?;
         let sweep_for = |required: AtomicUnits| {
             sweep_funding_outputs(
                 pruning_landed,
@@ -771,8 +778,10 @@ where
                 &reserved,
                 required,
                 reference_height,
-                max_inputs,
-                SweepOverflowPolicy::RefuseTooMany,
+                SweepLimit {
+                    overflow: SweepOverflowPolicy::RefuseTooMany,
+                    funding_limit,
+                },
             )
         };
         // The post pays the floor rate on its own weight (P-lane fee ruling,
@@ -784,7 +793,7 @@ where
             estimates,
             holdings,
             InputCount::clamped(counted.records.len()),
-            selection_layers(tree_depth).as_proof(),
+            layers.as_proof(),
         )
         .map_err(|e| match e {
             BondPostFeeError::Holdings(e) => e,

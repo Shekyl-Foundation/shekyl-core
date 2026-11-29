@@ -103,7 +103,7 @@ use tokio::sync::RwLock;
 
 use super::bond_assembly::{
     sweep_funding_outputs, BondAssemblyError, FundingInputContext, SpentRecordsDurablyPruned,
-    SweepOverflowPolicy,
+    SweepLimit, SweepOverflowPolicy,
 };
 use super::bond_orchestrator::anchored_reference_block;
 use super::curve_tree_actor::CurveTreeHandleError;
@@ -112,7 +112,6 @@ use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSou
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::fee_variant::converge_selection;
-use super::output_selector::selection_layers;
 use super::p_lane_fee::{p_lane_extra_input_fee, p_lane_fee_from_build, MEASURED_FEE_BUILDS};
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
@@ -369,7 +368,7 @@ where
     /// decorrelated drain then sweeps to zero for the funded-gated
     /// retirement. A pool fragmented past the exit's funding limit (its own
     /// legal shape at the reference depth, the `Release` vin beside the
-    /// funding: `max_funding_inputs_with_extra_input`) caps to
+    /// funding: `max_spends_beside`) caps to
     /// the largest subset rather than refusing
     /// ([`SweepOverflowPolicy::CapLargest`]) — leftovers stay spendable for
     /// the drain's own capped passes. The sweep's shortfall bound is the
@@ -536,7 +535,13 @@ where
         // measured fee differs from the model's is rebuilt at the measured
         // fee, within `MEASURED_FEE_BUILDS`, so a model defect costs a
         // second proof and never an underpaid exit.
-        let layers = selection_layers(tree_depth).as_proof();
+        let spend_layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
+            StakeEngineError::from(BondAssemblyError::build(
+                "reference tree depth",
+                "the reference tree has nothing to spend",
+            ))
+        })?;
+        let layers = spend_layers.as_proof();
         let release_len =
             shekyl_wire::transaction::weight::release_input_len(record.bonded_total_atomic());
         let payout_outputs = OutputCount::clamped(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS);
@@ -554,10 +559,18 @@ where
         // at this depth, the Release beside the funding — caps to the largest
         // subset (see `SweepOverflowPolicy`) instead of refusing; leftovers go
         // to the retired persona's drain.
-        let max_inputs = shekyl_wire::transaction::weight::max_funding_inputs_with_extra_input(
-            shekyl_wire::transaction::weight::NonCoinbaseOutputs::FEWEST,
-            selection_layers(tree_depth),
-            release_len,
+        // The Release vin at its widest debit, so the amounts the exit
+        // computes cannot push the selection over CEN-H3; the heaviest legal
+        // Release (`ICD-R10`) is priced on the same vin.
+        let release_widest = shekyl_tx_weight::BesideSpend::new(
+            shekyl_wire::transaction::weight::release_input_len(u64::MAX),
+            shekyl_wire::transaction::weight::pqc_auth_weight(),
+        )
+        .expect("a Release input is a vin");
+        let funding_limit = shekyl_tx_weight::max_spends_beside(
+            shekyl_tx_weight::NonCoinbaseOutputs::FEWEST,
+            spend_layers,
+            release_widest,
         );
         let sweep_at = |required: AtomicUnits| {
             sweep_funding_outputs(
@@ -567,8 +580,10 @@ where
                 reserved,
                 required,
                 reference_height,
-                max_inputs,
-                SweepOverflowPolicy::CapLargest,
+                SweepLimit {
+                    overflow: SweepOverflowPolicy::CapLargest,
+                    funding_limit,
+                },
             )
             .map_err(|e| ReleaseRequestError::from(StakeEngineError::from(e)))
         };

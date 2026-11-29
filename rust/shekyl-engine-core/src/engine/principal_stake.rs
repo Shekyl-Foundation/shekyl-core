@@ -34,7 +34,6 @@ use shekyl_units::AtomicUnits;
 
 use super::fee_estimator::FeePriority;
 use super::fee_snapshot::map_daemon_engine_fee_error;
-use super::output_selector::selection_layers;
 use super::p_lane_fee::{stake_in_requirement, BondPostFeeError};
 use super::pending::{PendingTx, TxDestination, TxRecipient, TxRequest};
 use super::stake_timing::OsRngGapAdapter;
@@ -196,11 +195,15 @@ where
             .reference_root_and_depth(tip)
             .await
             .map_err(|_| StakeInError::Send(SendError::NotSynced))?;
-        let required = stake_in_requirement(estimates, selection_layers(depth).as_proof())
-            .map_err(|e| match e {
-                BondPostFeeError::Fee(e) => StakeInError::Send(SendError::Fee(e)),
-                BondPostFeeError::Holdings(e) => StakeInError::StakeEngine(e.to_string()),
-            })?;
+        // With no spend depth yet, the requirement is priced at the
+        // shallowest spend depth: the post it prices cannot be built until
+        // the tree has something to spend.
+        let layers = shekyl_tx_weight::SpendLayers::new(depth)
+            .unwrap_or(shekyl_tx_weight::SpendLayers::SHALLOWEST);
+        let required = stake_in_requirement(estimates, layers.as_proof()).map_err(|e| match e {
+            BondPostFeeError::Fee(e) => StakeInError::Send(SendError::Fee(e)),
+            BondPostFeeError::Holdings(e) => StakeInError::StakeEngine(e.to_string()),
+        })?;
         if amount < required {
             return Err(StakeInError::AmountCannotBond {
                 amount: amount.to_raw(),

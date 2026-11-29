@@ -129,7 +129,7 @@ pub const fn spend_weight(
     auth_weight: usize,
     multisig_extra: usize,
 ) -> usize {
-    field_weight(
+    to_key_weight(
         n_in,
         n_out,
         layers.get(),
@@ -140,144 +140,102 @@ pub const fn spend_weight(
     )
 }
 
-/// The weight of a solo spend of `n_in` FCMP++ inputs that also carries one
-/// input of another kind, `extra_input_len` bytes as [`Input::write`] emits
-/// it (tag included): a bond post's [`Input::BondPost`] or a claim's
-/// [`Input::ArchivalRewardEmission`]. That input adds its bytes to the vin,
-/// one to the vin count and one solo `PqcAuth` slot (`pqc_auths` has one
-/// slot per input), and nothing to the proof or the pseudo-outs, which cover
-/// the FCMP++ inputs alone (the module header of `transaction.rs`).
+/// A vin that is not an FCMP spend.
 ///
-/// [`Input::write`]: super::Input::write
-/// [`Input::BondPost`]: super::Input::BondPost
-/// [`Input::ArchivalRewardEmission`]: super::Input::ArchivalRewardEmission
+/// It takes one prefix slot and the `pqc_auth` parallel to that slot. The
+/// membership proof and the pseudo-outs stay with the spends
+/// (`pseudo_outs.len() == n_spend`). [`Self::NONE`] is a transfer: no such vin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BesideSpend {
+    vin_len: usize,
+    auth_len: usize,
+}
+
+impl BesideSpend {
+    /// No non-spend vin.
+    pub const NONE: Self = Self {
+        vin_len: 0,
+        auth_len: 0,
+    };
+
+    /// One non-spend vin. `vin_len` is the serialized input, tag included.
+    /// `auth_len` is its `pqc_auth` entry. A zero-length vin is not a vin.
+    #[must_use]
+    pub const fn new(vin_len: usize, auth_len: usize) -> Option<Self> {
+        if vin_len == 0 {
+            None
+        } else {
+            Some(Self { vin_len, auth_len })
+        }
+    }
+
+    const fn occupies_slot(self) -> bool {
+        self.vin_len != 0
+    }
+}
+
+/// [`spend_weight`] for `spends` ToKey inputs, each authorized by
+/// [`pqc_auth_weight`], plus `beside`.
+///
+/// The proof is sized for the spends alone. A transfer passes [`BesideSpend::NONE`].
 #[must_use]
-pub const fn spend_weight_with_extra_input(
-    n_in: usize,
+pub const fn spend_weight_beside(
+    spends: usize,
     n_out: usize,
     layers: ProofLayers,
     fee: u64,
-    extra_input_len: usize,
+    beside: BesideSpend,
 ) -> usize {
-    spend_weight(n_in, n_out, layers, fee, pqc_auth_weight(), 0) - varint_len(n_in as u64)
-        + varint_len((n_in + 1) as u64)
-        + extra_input_len
-        + pqc_auth_weight()
+    let slots = if beside.occupies_slot() { 1 } else { 0 };
+    let auth = pqc_auth_weight();
+    field_weight(
+        &FieldParts {
+            vin_count: spends + slots,
+            vin_bytes: spends * INPUT_TO_KEY_WEIGHT + beside.vin_len,
+            auth_bytes: spends * auth + beside.auth_len,
+            pseudo_outs: spends,
+            fcmp: fcmp_proof_len(spends, layers),
+            multisig_extra: 0,
+        },
+        n_out,
+        layers.get(),
+        fee,
+    )
 }
 
-/// The most funding inputs a spend can carry beside one non-FCMP++ input of
-/// `extra_input_len` bytes (a bond post's, an exit's), at `layers` and
-/// whatever fee it pays: the whole `vin`, that input included, within the
-/// consensus cap, and the weight at the widest fee varint within the weight
-/// limit. Each class's funding follows its own legal shape at the reference
-/// depth (the P-lane fee ruling, 2026-11-23).
-#[must_use]
-pub const fn max_funding_inputs_with_extra_input(
-    outputs: NonCoinbaseOutputs,
-    layers: SpendLayers,
-    extra_input_len: usize,
-) -> usize {
-    max_funding_inputs_within(outputs, layers, extra_input_len, TX_WEIGHT_LIMIT)
-}
-
-/// [`max_funding_inputs_with_extra_input`] under a weight budget below the
-/// limit: the claim's fee inputs, whose transaction outside its claim rows
-/// must fit the non-claims reserve while the rows take the rest. Zero when
-/// not even one funding input fits.
-#[must_use]
-pub const fn max_funding_inputs_within(
-    outputs: NonCoinbaseOutputs,
-    layers: SpendLayers,
-    extra_input_len: usize,
-    weight_budget: usize,
-) -> usize {
-    let proof = layers.as_proof();
-    let mut n_in = super::MAX_FCMP_INPUTS - 1;
-    while n_in > 0
-        && spend_weight_with_extra_input(n_in, outputs.get(), proof, u64::MAX, extra_input_len)
-            > weight_budget
-    {
-        n_in -= 1;
-    }
-    n_in
-}
-
-/// The length of the bond-post input a full `Release` of `bond_debit` writes,
-/// tag included: [`Input::write`] over a non-JoinMarket post whose holdings
-/// are the empty compact set and whose post-connect total and credit are
-/// zero, which is the only `Release` consensus admits (its vin statics in
-/// `shekyl-archival-retention`). Only the debit's varint varies.
-///
-/// [`Input::write`]: super::Input::write
-#[must_use]
-pub const fn release_input_len(bond_debit: u64) -> usize {
-    1 // input tag (`TAG_INPUT_BOND_POST`)
-        + varint_len(PQC_HYBRID_SINGLE_KEY_LEN as u64) // hybrid_public_key length
-        + PQC_HYBRID_SINGLE_KEY_LEN // hybrid_public_key
-        + P_CANONICAL_ID_LEN // p_canonical_id
-        + 1 // post_kind
-        + 1 // holdings kind (`HOLDINGS_SHARD_SET_COMPACT`)
-        + varint_len(0) // holdings shard count: none
-        + varint_len(0) // bonded_total_atomic
-        + varint_len(0) // bond_credit
-        + varint_len(bond_debit) // bond_debit
-}
-
-/// `p_canonical_id`'s length on the wire: a `PCanonicalId`'s 32 bytes,
-/// written whole.
-const P_CANONICAL_ID_LEN: usize = 32;
-
-/// The weight of the heaviest legal `Release` (`ICD-R10`): over every legal
-/// depth and every funding count the weight limit admits, a `Release` paying
-/// the consensus minimum of outputs, with the widest debit and the widest
-/// fee varint. The exit-fee reserve is priced on it.
-#[must_use]
-pub const fn heaviest_legal_release_weight() -> usize {
-    let release = release_input_len(u64::MAX);
-    let mut heaviest = 0;
-    let mut depth = MIN_SPEND_LAYERS;
-    while depth <= MAX_TREE_DEPTH {
-        let layers = SpendLayers::known(depth);
-        // Weight grows with every input, so a depth's heaviest Release is the
-        // one at its funding limit.
-        let n_in = max_funding_inputs_with_extra_input(NonCoinbaseOutputs::FEWEST, layers, release);
-        if n_in > 0 {
-            let weight = spend_weight_with_extra_input(
-                n_in,
-                MIN_NON_COINBASE_OUTPUTS,
-                layers.as_proof(),
-                u64::MAX,
-                release,
-            );
-            if weight > heaviest {
-                heaviest = weight;
-            }
-        }
-        depth += 1;
-    }
-    heaviest
-}
-
-/// The field sum, with the depth byte and the proof length supplied. Public
-/// callers go through [`spend_weight`]. The depth derivation also calls this
-/// one step past [`SpendLayers`], which is how it learns where that type ends.
-const fn field_weight(
-    n_in: usize,
-    n_out: usize,
-    depth_byte: u8,
-    fee: u64,
-    auth_weight: usize,
-    multisig_extra: usize,
+/// The parts of a transaction that are not fixed by the output count and the
+/// fee. `vin_bytes` and `auth_bytes` are totals, so a transaction whose inputs
+/// are not all ToKey spends does not have to pretend they are. `pseudo_outs`
+/// follows the spends: a non-spend vin has a `pqc_auth` and no pseudo-out.
+#[derive(Clone, Copy)]
+struct FieldParts {
+    vin_count: usize,
+    vin_bytes: usize,
+    auth_bytes: usize,
+    pseudo_outs: usize,
     fcmp: usize,
-) -> usize {
+    multisig_extra: usize,
+}
+
+/// The field sum. Public callers go through [`spend_weight`] and
+/// [`spend_weight_beside`].
+const fn field_weight(parts: &FieldParts, n_out: usize, depth_byte: u8, fee: u64) -> usize {
+    let FieldParts {
+        vin_count,
+        vin_bytes,
+        auth_bytes,
+        pseudo_outs,
+        fcmp,
+        multisig_extra,
+    } = *parts;
     let extra_len = EXTRA_PUBKEY_FIELD_WEIGHT
         + extra_kem_field_weight(n_out)
         + extra_leaf_hashes_field_weight(n_out)
         + multisig_extra;
     varint_len(TX_VERSION) // version
         + varint_len(0) // unlock_time
-        + varint_len(n_in as u64) // vin count
-        + n_in * INPUT_TO_KEY_WEIGHT // vin elements
+        + varint_len(vin_count as u64) // vin count
+        + vin_bytes // vin elements
         + varint_len(n_out as u64) // vout count
         + n_out * OUTPUT_WEIGHT // vout elements
         + varint_len(extra_len as u64) // tx_extra length prefix
@@ -286,14 +244,39 @@ const fn field_weight(
         + varint_len(fee) // fee
         + REFERENCE_BLOCK_LEN // reference_block
         + n_out * CT_BASE_PER_OUTPUT_WEIGHT // ct base (per output)
-        + n_in * auth_weight // per-input PQC auth
+        + auth_bytes // per-input PQC auth
         + varint_len(1) // prunable nbp
         + bp_plus_weight(n_out) // bulletproof+
         + varint_len(depth_byte as u64) // tree_depth
         + varint_len(fcmp as u64) // fcmp_proof length prefix
         + fcmp // fcmp_proof body
-        + n_in * PSEUDO_OUT_LEN // pseudoOuts
+        + pseudo_outs * PSEUDO_OUT_LEN // pseudoOuts
         + bp_plus_clawback_weight(n_out) // Bp+ verification clawback
+}
+
+/// Every input a ToKey spend, which is what [`spend_weight`] describes.
+const fn to_key_weight(
+    n_in: usize,
+    n_out: usize,
+    depth_byte: u8,
+    fee: u64,
+    auth_weight: usize,
+    multisig_extra: usize,
+    fcmp: usize,
+) -> usize {
+    field_weight(
+        &FieldParts {
+            vin_count: n_in,
+            vin_bytes: n_in * INPUT_TO_KEY_WEIGHT,
+            auth_bytes: n_in * auth_weight,
+            pseudo_outs: n_in,
+            fcmp,
+            multisig_extra,
+        },
+        n_out,
+        depth_byte,
+        fee,
+    )
 }
 
 /// The **archival length** of a solo spend of this shape: `|pqc_auths| +
@@ -400,10 +383,6 @@ pub(super) const fn derive_input_cap() -> usize {
     cap
 }
 
-/// The most generator rows, per curve, any legal transaction's proof needs
-/// on a tree no deeper than `max_depth` (`ICD-R2`): the largest
-/// `ipa_rows(N(d), d)` over those depths, not `ipa_rows(cap, max_depth)`, which
-/// would overstate the second curve.
 /// Inputs the weight limit admits at `depth`, including one step past
 /// [`SpendLayers`]. That step is how [`deepest_depth_free_of_generators`]
 /// sees the margin end. It is not a spend.
@@ -412,7 +391,7 @@ const fn inputs_at_depth_byte(depth: u8) -> usize {
         Some(layers) => inputs_under_weight_limit(NonCoinbaseOutputs::FEWEST, layers),
         None => {
             let mut n_in = 0;
-            while field_weight(
+            while to_key_weight(
                 n_in + 1,
                 MIN_NON_COINBASE_OUTPUTS,
                 depth,
@@ -429,6 +408,10 @@ const fn inputs_at_depth_byte(depth: u8) -> usize {
     }
 }
 
+/// The most generator rows, per curve, any legal transaction's proof needs
+/// on a tree no deeper than `max_depth` (`ICD-R2`): the largest
+/// `ipa_rows(N(d), d)` over those depths, not `ipa_rows(cap, max_depth)`, which
+/// would overstate the second curve.
 const fn generator_rows_through(max_depth: u8) -> (usize, usize) {
     let (mut selene, mut helios) = (0, 0);
     let mut depth = MIN_SPEND_LAYERS;
@@ -498,20 +481,99 @@ pub const fn is_legal_shape(n_in: usize, outputs: NonCoinbaseOutputs, layers: Sp
     n_in >= 1 && n_in <= max_inputs_at(outputs, layers)
 }
 
-/// The most inputs a wallet can build into a solo spend of `outputs` at
-/// `layers`, whatever fee it ends up paying.
+/// The most ToKey spends a wallet can put beside `beside` at `layers`,
+/// whatever fee the transaction ends up paying.
 ///
-/// [`max_inputs_at`] with the widest fee varint counted, so a selection within
-/// this count cannot be pushed over CEN-H3's limit by its own fee.
+/// The count cap still applies: a non-spend vin occupies one of
+/// [`MAX_FCMP_INPUTS`](super::MAX_FCMP_INPUTS)'s slots. The walk is
+/// [`max_inputs_at`] tightened by the widest fee varint and by `beside`, so a
+/// selection within this count cannot be pushed over CEN-H3 by its own fee or
+/// by the archival vin.
 #[must_use]
-pub const fn max_buildable_inputs(outputs: NonCoinbaseOutputs, layers: SpendLayers) -> usize {
-    let mut n_in = max_inputs_at(outputs, layers);
+pub const fn max_spends_beside(
+    outputs: NonCoinbaseOutputs,
+    layers: SpendLayers,
+    beside: BesideSpend,
+) -> usize {
+    let room = if beside.occupies_slot() {
+        super::MAX_FCMP_INPUTS - 1
+    } else {
+        super::MAX_FCMP_INPUTS
+    };
+    let admitted = max_inputs_at(outputs, layers);
+    let mut n_in = if admitted < room { admitted } else { room };
     let proof = layers.as_proof();
     while n_in > 0
-        && spend_weight(n_in, outputs.get(), proof, u64::MAX, pqc_auth_weight(), 0)
-            > TX_WEIGHT_LIMIT
+        && spend_weight_beside(n_in, outputs.get(), proof, u64::MAX, beside) > TX_WEIGHT_LIMIT
     {
         n_in -= 1;
     }
     n_in
+}
+
+/// The most inputs a wallet can build into a solo spend of `outputs` at
+/// `layers`, whatever fee it ends up paying.
+///
+/// [`max_spends_beside`] with [`BesideSpend::NONE`].
+#[must_use]
+pub const fn max_buildable_inputs(outputs: NonCoinbaseOutputs, layers: SpendLayers) -> usize {
+    max_spends_beside(outputs, layers, BesideSpend::NONE)
+}
+
+/// The length of the bond-post input a full `Release` of `bond_debit` writes,
+/// tag included: [`Input::write`] over a non-JoinMarket post whose holdings
+/// are the empty compact set and whose post-connect total and credit are
+/// zero, which is the only `Release` consensus admits (its vin statics in
+/// `shekyl-archival-retention`). Only the debit's varint varies.
+///
+/// [`Input::write`]: super::Input::write
+#[must_use]
+pub const fn release_input_len(bond_debit: u64) -> usize {
+    1 // input tag (`TAG_INPUT_BOND_POST`)
+        + varint_len(PQC_HYBRID_SINGLE_KEY_LEN as u64) // hybrid_public_key length
+        + PQC_HYBRID_SINGLE_KEY_LEN // hybrid_public_key
+        + P_CANONICAL_ID_LEN // p_canonical_id
+        + 1 // post_kind
+        + 1 // holdings kind (`HOLDINGS_SHARD_SET_COMPACT`)
+        + varint_len(0) // holdings shard count: none
+        + varint_len(0) // bonded_total_atomic
+        + varint_len(0) // bond_credit
+        + varint_len(bond_debit) // bond_debit
+}
+
+/// `p_canonical_id`'s length on the wire: a `PCanonicalId`'s 32 bytes,
+/// written whole.
+const P_CANONICAL_ID_LEN: usize = 32;
+
+/// The weight of the heaviest legal `Release` (`ICD-R10`): over every legal
+/// depth and every funding count the weight limit admits, a `Release` paying
+/// the consensus minimum of outputs, with the widest debit and the widest
+/// fee varint. The exit-fee reserve is priced on it.
+#[must_use]
+pub const fn heaviest_legal_release_weight() -> usize {
+    let Some(release) = BesideSpend::new(release_input_len(u64::MAX), pqc_auth_weight()) else {
+        panic!("a Release input is a vin")
+    };
+    let mut heaviest = 0;
+    let mut depth = MIN_SPEND_LAYERS;
+    while depth <= MAX_TREE_DEPTH {
+        let layers = SpendLayers::known(depth);
+        // Weight grows with every input, so a depth's heaviest Release is the
+        // one at its funding limit.
+        let n_in = max_spends_beside(NonCoinbaseOutputs::FEWEST, layers, release);
+        if n_in > 0 {
+            let weight = spend_weight_beside(
+                n_in,
+                MIN_NON_COINBASE_OUTPUTS,
+                layers.as_proof(),
+                u64::MAX,
+                release,
+            );
+            if weight > heaviest {
+                heaviest = weight;
+            }
+        }
+        depth += 1;
+    }
+    heaviest
 }

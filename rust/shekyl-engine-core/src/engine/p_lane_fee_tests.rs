@@ -140,10 +140,8 @@ fn a_stake_in_must_carry_the_cheapest_bond_and_both_fees() {
 /// limit being read without its JoinMarket input's own length.
 #[test]
 fn a_bond_post_carries_a_funding_input_at_every_depth() {
-    use super::join_market_input_len;
-    use shekyl_wire::transaction::weight::{
-        max_funding_inputs_with_extra_input, NonCoinbaseOutputs,
-    };
+    use crate::engine::bond_assembly::bond_funding_limit;
+    use shekyl_wire::transaction::BondInputKind;
     let heaviest = HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(
@@ -158,16 +156,12 @@ fn a_bond_post_carries_a_funding_input_at_every_depth() {
         shard_ids: ShardSet::empty(),
     };
     for holdings in [&lightest, &heaviest] {
-        let len = join_market_input_len(holdings).expect("these holdings price a bond");
         for depth in shekyl_curve_generators::SpendLayers::SHALLOWEST.get()
             ..=shekyl_curve_generators::MAX_TREE_DEPTH
         {
-            let layers = shekyl_curve_generators::SpendLayers::new(depth).expect("a spend depth");
-            assert!(
-                max_funding_inputs_with_extra_input(NonCoinbaseOutputs::FEWEST, layers, len) >= 1,
-                "depth {depth}, {:?} holdings",
-                holdings.kind
-            );
+            let limit = bond_funding_limit(depth, BondInputKind::JoinMarket, holdings)
+                .expect("a spend depth");
+            assert!(limit >= 1, "depth {depth}, {:?} holdings", holdings.kind);
         }
     }
 }

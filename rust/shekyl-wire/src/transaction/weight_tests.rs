@@ -9,9 +9,8 @@ use shekyl_fcmp_proofs::FcmpPlusPlus;
 
 use super::weight::{
     fcmp_proof_len, heaviest_legal_release_weight, is_legal_shape, max_buildable_inputs,
-    max_funding_inputs_with_extra_input, max_funding_inputs_within, max_inputs_at, pqc_auth_weight,
-    release_input_len, spend_weight, spend_weight_with_extra_input, NonCoinbaseOutputs,
-    TREE_DEPTH_FLOOR,
+    max_inputs_at, max_spends_beside, pqc_auth_weight, release_input_len, spend_weight,
+    spend_weight_beside, BesideSpend, NonCoinbaseOutputs, TREE_DEPTH_FLOOR,
 };
 use super::{MAX_FCMP_INPUTS, PQC_HYBRID_SINGLE_KEY_LEN, TX_WEIGHT_LIMIT};
 use shekyl_curve_generators::{ProofLayers, SpendLayers, MAX_TREE_DEPTH};
@@ -262,52 +261,91 @@ fn the_heaviest_legal_release_is_the_ruled_weight() {
     assert_eq!(heaviest_legal_release_weight(), 148_388);
 }
 
-/// A class's funding limit is the largest count whose `vin`, the extra input
-/// included, is within the cap and whose weight at the widest fee is within
-/// the budget: the next count is over one or the other, at every legal depth.
-/// Bites against the extra input being left out of the `vin` count, or the
-/// fee varint being priced at its narrowest.
+/// A funding limit beside a non-spend vin is the largest count whose `vin`,
+/// that input included, is within the cap, which consensus admits at the
+/// depth, and whose weight at the widest fee is within the limit: the next
+/// count fails one of the three, at every legal depth. Bites against the
+/// extra input being left out of the `vin` count, or the fee varint being
+/// priced at its narrowest.
 #[test]
-fn a_class_funding_limit_is_the_largest_count_that_fits() {
+fn a_funding_limit_beside_a_vin_is_the_largest_count_that_fits() {
+    let release = BesideSpend::new(release_input_len(u64::MAX), pqc_auth_weight())
+        .expect("a Release input is a vin");
+    let small = BesideSpend::new(300, pqc_auth_weight()).expect("300 bytes is a vin");
     for depth in SpendLayers::SHALLOWEST.get()..=MAX_TREE_DEPTH {
         let layers = SpendLayers::new(depth).expect("a spend depth");
         let proof = layers.as_proof();
-        for extra in [release_input_len(u64::MAX), 300, 0] {
-            for (outputs, budget) in [
-                (NonCoinbaseOutputs::FEWEST, TX_WEIGHT_LIMIT),
-                (NonCoinbaseOutputs::new(3).expect("three outputs"), 49_152),
+        for beside in [release, small] {
+            for outputs in [
+                NonCoinbaseOutputs::FEWEST,
+                NonCoinbaseOutputs::new(3).expect("three outputs"),
             ] {
-                let n = max_funding_inputs_within(outputs, layers, extra, budget);
-                let weight_at = |n_in| {
-                    spend_weight_with_extra_input(n_in, outputs.get(), proof, u64::MAX, extra)
-                };
+                let n = max_spends_beside(outputs, layers, beside);
+                let weight_at =
+                    |n_in| spend_weight_beside(n_in, outputs.get(), proof, u64::MAX, beside);
                 assert!(
                     n < MAX_FCMP_INPUTS,
                     "depth {depth}: the extra input has a vin slot"
                 );
                 if n > 0 {
-                    assert!(weight_at(n) <= budget, "depth {depth}, {n} inputs");
+                    assert!(weight_at(n) <= TX_WEIGHT_LIMIT, "depth {depth}, {n} inputs");
                 }
                 assert!(
-                    n + 1 == MAX_FCMP_INPUTS || weight_at(n + 1) > budget,
+                    n + 1 == MAX_FCMP_INPUTS
+                        || n + 1 > max_inputs_at(outputs, layers)
+                        || weight_at(n + 1) > TX_WEIGHT_LIMIT,
                     "depth {depth}: {} inputs also fit",
                     n + 1
                 );
             }
         }
-        assert_eq!(
-            max_funding_inputs_with_extra_input(NonCoinbaseOutputs::FEWEST, layers, 300),
-            max_funding_inputs_within(NonCoinbaseOutputs::FEWEST, layers, 300, TX_WEIGHT_LIMIT)
-        );
     }
     // The heaviest legal Release is a Release at its depth's funding limit:
     // 19 funding inputs at depth 9.
     let depth9 = SpendLayers::new(9).expect("depth 9");
-    let release = release_input_len(u64::MAX);
-    let n = max_funding_inputs_with_extra_input(NonCoinbaseOutputs::FEWEST, depth9, release);
+    let n = max_spends_beside(NonCoinbaseOutputs::FEWEST, depth9, release);
     assert_eq!(n, 19);
     assert_eq!(
-        spend_weight_with_extra_input(n, 2, depth9.as_proof(), u64::MAX, release),
+        spend_weight_beside(n, 2, depth9.as_proof(), u64::MAX, release),
         heaviest_legal_release_weight()
+    );
+}
+
+/// A full count-headroom of funding spends beside a bond-post vin is not a
+/// transaction the weight limit admits once the tree is deep enough for the
+/// cap to sit on the boundary.
+#[test]
+fn a_bond_vin_tightens_the_funding_limit_where_the_cap_is_tight() {
+    use super::{bond_post_input_len, BondInputKind, Holdings};
+
+    let two = NonCoinbaseOutputs::FEWEST;
+    let depth_4 = SpendLayers::known(4);
+    let join_market = BesideSpend::new(
+        bond_post_input_len(BondInputKind::JoinMarket, &Holdings::CompleteTree),
+        pqc_auth_weight(),
+    )
+    .expect("a bond vin has bytes");
+    let funding = max_spends_beside(two, depth_4, join_market);
+    assert!(
+        funding < max_buildable_inputs(two, depth_4),
+        "the archival vin is heavier than the slack under a full ToKey selection, funding {funding}"
+    );
+    assert!(
+        spend_weight_beside(
+            funding,
+            two.get(),
+            depth_4.as_proof(),
+            u64::MAX,
+            join_market,
+        ) <= TX_WEIGHT_LIMIT
+    );
+    assert!(
+        spend_weight_beside(
+            funding + 1,
+            two.get(),
+            depth_4.as_proof(),
+            u64::MAX,
+            join_market,
+        ) > TX_WEIGHT_LIMIT
     );
 }

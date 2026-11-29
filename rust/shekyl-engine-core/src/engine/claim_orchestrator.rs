@@ -90,7 +90,6 @@ use super::daemon::synced_chain_facts::TimelineBreak;
 use super::emission_claim::{EmissionClaimError, CLAIM_OUTPUTS};
 use super::emission_source::{fetch_vouched_claim_source, EmissionSourceError};
 use super::fee_policy::FeeEstimatorError;
-use super::output_selector::selection_layers;
 use super::p_lane_fee::p_lane_spend_fee;
 use super::prpc::WalletChainReader;
 use super::signing_assembly::{leaf_entry_from_chunk, tree_context_from};
@@ -287,7 +286,7 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     // other fee, naming its own. From the lower-bound seed the fee rises
     // with the swept count, so the rounds are bounded by the counts the
     // claim can carry, plus the round that settles.
-    let rounds = claim_fee_input_limit(anchored.layers) + 1;
+    let rounds = super::emission_claim::emission_fee_spend_limit(anchored.layers) + 1;
     let mut handle = Some(handle);
     for _ in 0..rounds {
         let handle = match handle.take() {
@@ -312,25 +311,6 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
             reason: "the claim's fee did not settle on its own weight",
         },
     ))
-}
-
-/// How many fee inputs a claim carries at `layers`: what fits the non-claims
-/// reserve beside the claim's emission vin, whose rows take the rest of the
-/// weight limit ([`EMISSION_CLAIMS_SIZE_BUDGET`]), so the claim sweep is
-/// limited to its byte budget (the P-lane fee ruling, 2026-11-23). The loud
-/// reward vout's plaintext amount is counted at its widest varint.
-///
-/// [`EMISSION_CLAIMS_SIZE_BUDGET`]: super::emission_claim::EMISSION_CLAIMS_SIZE_BUDGET
-fn claim_fee_input_limit(layers: SpendLayers) -> usize {
-    const LOUD_AMOUNT_WIDEST: usize =
-        shekyl_wire::varint::varint_len(u64::MAX) - shekyl_wire::varint::varint_len(0);
-    shekyl_wire::transaction::weight::max_funding_inputs_within(
-        shekyl_wire::transaction::weight::NonCoinbaseOutputs::new(CLAIM_OUTPUTS)
-            .expect("the claim's outputs are a mineable count"),
-        layers,
-        0,
-        super::emission_claim::EMISSION_NON_CLAIMS_RESERVE_BYTES - LOUD_AMOUNT_WIDEST,
-    )
 }
 
 /// What a claim is built on, read once per request: the vouched source, its
@@ -428,7 +408,9 @@ async fn anchor_claim<R: WalletChainReader>(
             curve_tree_root: CurveTreeRoot::from_bytes(curve_tree_root),
             block_hash,
         },
-        layers: selection_layers(depth),
+        layers: SpendLayers::new(depth).ok_or(ClaimOrchestrationError::ReferenceUnanchorable {
+            detail: "the reference tree has nothing to spend",
+        })?,
         last_sweep,
     })
 }
@@ -458,6 +440,10 @@ async fn build_claim(
     )
     .designate_backing()?;
 
+    // How many fee spends fit beside the claims vin at the reference depth,
+    // so the sweep refuses a set the weight limit will not carry.
+    let funding_limit = super::emission_claim::emission_fee_spend_limit(anchored.layers);
+
     // 4. Fee sweep through the designated backing (the Q11-excluding sole
     //    fee entry), over the same provable set and spendability anchor —
     //    the designation-event seal's mint: the source and the backing move
@@ -469,8 +455,7 @@ async fn build_claim(
         provable.iter().copied(),
         handle.p_slot(),
         ctx.reserved,
-        fee,
-        claim_fee_input_limit(anchored.layers),
+        super::backing_set::ClaimFee { fee, funding_limit },
     )?;
 
     // 5. Every membership path against the one reference.
@@ -532,14 +517,17 @@ mod tests {
 
     /// A claim carries at least one fee input at every legal depth, or no
     /// claim could be made there: the loud reward vout consumes the mint, so
-    /// the fee side must supply a spend. Bites against the non-claims reserve
-    /// being too small for the deepest proof, or the limit being read at the
-    /// wrong output count.
+    /// the fee side must supply a spend. Bites against a budget-sized claims
+    /// vin leaving no room for the deepest proof, or the limit being read at
+    /// the wrong output count.
     #[test]
     fn a_claim_carries_a_fee_input_at_every_depth() {
         for depth in SpendLayers::SHALLOWEST.get()..=shekyl_curve_generators::MAX_TREE_DEPTH {
             let layers = SpendLayers::new(depth).expect("a spend depth");
-            assert!(claim_fee_input_limit(layers) >= 1, "depth {depth}");
+            assert!(
+                super::super::emission_claim::emission_fee_spend_limit(layers) >= 1,
+                "depth {depth}"
+            );
         }
     }
     use super::*;

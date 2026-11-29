@@ -46,9 +46,19 @@ use shekyl_units::AtomicUnits;
 
 use crate::engine::bond_assembly::{
     sweep_funding_outputs, BondAssemblyError, FundingInputContext, FundingSelection,
-    SpentRecordsDurablyPruned, SweepOverflowPolicy,
+    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
 };
 use crate::engine::emission_source::EmissionClaimSource;
+
+/// What a claim's fee sweep is asked to fund, and how many spends fit beside
+/// the emission vin.
+#[derive(Clone, Copy)]
+pub(crate) struct ClaimFee {
+    /// The fee the selected spends must cover.
+    pub fee: AtomicUnits,
+    /// [`shekyl_tx_weight::max_spends_beside`] at the reference depth.
+    pub funding_limit: usize,
+}
 
 /// The backing-eligible subset of a persona's **spendable** funding records
 /// — possession is proof that every member's lineage is rung 1 or rung 2
@@ -307,7 +317,6 @@ impl DesignatedBacking {
     /// selects something but falls short of `fee` — including eligible
     /// records that all carry amount 0 — is a genuine shortfall and keeps
     /// the [`BondAssemblyError::InsufficientFunding`] taxonomy.
-    #[allow(clippy::too_many_arguments)] // the seal's whole input: the source, witness, records, slot, reservations, fee and fee-input limit
     pub(crate) fn fee_sweep<'a, I>(
         self,
         source: EmissionClaimSource,
@@ -315,8 +324,7 @@ impl DesignatedBacking {
         records: I,
         p_slot: PSlot,
         reserved: &BTreeSet<GlobalOutputIndex>,
-        fee: AtomicUnits,
-        max_inputs: usize,
+        ask: ClaimFee,
     ) -> Result<SweptFeeInputs, ClaimFundingError>
     where
         I: IntoIterator<Item = &'a PFundingOutputRecord>,
@@ -330,18 +338,19 @@ impl DesignatedBacking {
 
         let mut excluded = reserved.clone();
         excluded.insert(self.record.gindex);
-        // RefuseTooMany: consume-everything semantics, within the claim's
-        // fee-input limit (`max_inputs`: what the non-claims reserve fits at
-        // the reference depth, beside the claim's own emission vin).
+        // RefuseTooMany: consume-everything semantics. `funding_limit` is how
+        // many fee spends fit beside the emission vin at this depth.
         let selection = sweep_funding_outputs(
             pruning_landed,
             records,
             p_slot,
             &excluded,
-            fee,
+            ask.fee,
             self.reference_height,
-            max_inputs,
-            SweepOverflowPolicy::RefuseTooMany,
+            SweepLimit {
+                overflow: SweepOverflowPolicy::RefuseTooMany,
+                funding_limit: ask.funding_limit,
+            },
         )
         .map_err(|err| match err {
             // The sweep's typed empty-eligible-set refusal IS the structural
@@ -350,9 +359,9 @@ impl DesignatedBacking {
             // occurs when eligible records exist but all carry amount 0 (a
             // representable CT state) — that is a genuine shortfall whose
             // remedy is funding, and it keeps the shortfall taxonomy below.
-            BondAssemblyError::NoSpendableFunding => {
-                ClaimFundingError::ClaimFeeInputsRequired { fee: fee.to_raw() }
-            }
+            BondAssemblyError::NoSpendableFunding => ClaimFundingError::ClaimFeeInputsRequired {
+                fee: ask.fee.to_raw(),
+            },
             other => ClaimFundingError::Assembly(other),
         })?;
 
@@ -360,7 +369,7 @@ impl DesignatedBacking {
             source,
             backing: self,
             selection,
-            fee,
+            fee: ask.fee,
         })
     }
 }

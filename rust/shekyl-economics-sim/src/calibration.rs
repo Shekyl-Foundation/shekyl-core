@@ -48,8 +48,7 @@ use serde::{Serialize, Serializer};
 use shekyl_curve_tree::segment::outputs_per_node;
 use shekyl_tx_weight::{
     converge_weight_fee, converge_weight_fee_by, legal_shapes_at, predict_archival_len,
-    predict_weight, InputCount, OutputCount, ProofLayers, SpendLayers, MAX_TREE_DEPTH,
-    MIN_SPEND_LAYERS,
+    predict_weight, InputCount, OutputCount, SpendLayers, MAX_TREE_DEPTH, MIN_SPEND_LAYERS,
 };
 use shekyl_types::SHARD_LENGTH;
 
@@ -220,7 +219,7 @@ impl Shape {
         u64::try_from(predict_weight(
             self.n_in,
             self.n_out,
-            ProofLayers::known(tree_depth),
+            spend_layers(tree_depth).as_proof(),
             fee,
         ))
         .ok()
@@ -240,7 +239,7 @@ impl Shape {
             FeePricer::Lattice(relay) => converge_weight_fee_by(
                 self.n_in,
                 self.n_out,
-                ProofLayers::known(tree_depth),
+                spend_layers(tree_depth).as_proof(),
                 0,
                 |weight| relay.quantize(weight, rate_per_weight),
             ),
@@ -248,7 +247,7 @@ impl Shape {
                 rate_per_weight,
                 self.n_in,
                 self.n_out,
-                ProofLayers::known(tree_depth),
+                spend_layers(tree_depth).as_proof(),
             ),
         }
     }
@@ -257,7 +256,7 @@ impl Shape {
     /// `tree_depth` — what the operand counts.
     #[must_use]
     pub fn archival_bytes(self, tree_depth: u8) -> u64 {
-        predict_archival_len(self.n_in, self.n_out, ProofLayers::known(tree_depth)) as u64
+        predict_archival_len(self.n_in, self.n_out, spend_layers(tree_depth).as_proof()) as u64
     }
 
     /// Outputs created minus outputs consumed: positive for a producer,
@@ -274,11 +273,11 @@ impl Shape {
     }
 }
 
-/// The sim's layer count as a spend depth.
+/// The depth a spend in this sim proves under.
 ///
-/// The sim's tree can start at one layer, which has nothing to spend. That
-/// counts as the shallowest mineable tree. A depth past the protocol maximum
-/// is a bug in the depth map.
+/// The chain's layer count can be one, and a one-layer tree has nothing to
+/// spend. The spend, its shape, and its weight all use the shallowest mineable
+/// tree. A depth past the protocol maximum is a bug in the depth map.
 pub(crate) fn spend_layers(tree_depth: u8) -> SpendLayers {
     if tree_depth < MIN_SPEND_LAYERS {
         SpendLayers::SHALLOWEST

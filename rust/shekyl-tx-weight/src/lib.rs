@@ -60,7 +60,8 @@ use {
 // shekyl-wire directly; the cap stays crate-internal under this crate's name.
 pub use shekyl_curve_generators::{ProofLayers, SpendLayers, MAX_TREE_DEPTH, MIN_SPEND_LAYERS};
 pub use shekyl_wire::transaction::weight::{
-    is_legal_shape, max_buildable_inputs, max_inputs_at, NonCoinbaseOutputs,
+    is_legal_shape, max_buildable_inputs, max_inputs_at, max_spends_beside, BesideSpend,
+    NonCoinbaseOutputs,
 };
 use shekyl_wire::transaction::MAX_FCMP_INPUTS as MAX_INPUTS;
 pub use shekyl_wire::transaction::{MAX_OUTPUTS, MIN_NON_COINBASE_OUTPUTS};
@@ -255,11 +256,16 @@ pub fn predict_spend_weight(shape: &SpendShape<'_>, fee: u64) -> Option<usize> {
 }
 
 /// [`predict_weight`] for a spend that also carries one input of another kind
-/// — a bond post's or a claim's — `extra_input_len` bytes long as the wire
-/// writes it (`Input::serialized_len`). That input takes a solo auth slot and
-/// no proof or pseudo-out (`weight::spend_weight_with_extra_input`). It equals
-/// the built post's or claim's `Transaction::weight()`, pinned by
+/// — a bond post's, an exit's or a claim's — `extra_input_len` bytes long as
+/// the wire writes it (`Input::serialized_len`). That input takes a solo auth
+/// slot and no proof or pseudo-out (`weight::spend_weight_beside`). It equals
+/// the built transaction's `Transaction::weight()`, pinned by
 /// `predict_weight_with_extra_input_matches_wire_weight`.
+///
+/// # Panics
+///
+/// When `extra_input_len` is zero: a zero-length input is not an input, and
+/// a transfer prices through [`predict_weight`].
 #[must_use]
 pub fn predict_weight_with_extra_input(
     n_in: InputCount,
@@ -268,7 +274,9 @@ pub fn predict_weight_with_extra_input(
     fee: u64,
     extra_input_len: usize,
 ) -> usize {
-    weight::spend_weight_with_extra_input(n_in.get(), n_out.get(), layers, fee, extra_input_len)
+    let beside = BesideSpend::new(extra_input_len, weight::pqc_auth_weight())
+        .expect("an extra input has bytes");
+    weight::spend_weight_beside(n_in.get(), n_out.get(), layers, fee, beside)
 }
 
 /// Bytes in the longest `u64` varint. [`varint_len`]`(u64::MAX)` is this;

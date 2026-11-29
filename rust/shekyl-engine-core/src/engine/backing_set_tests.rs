@@ -10,11 +10,6 @@
 //! file keeps the suite out of the decomposition ratchet's count of the
 //! module (the `bond_orchestrator_tests.rs` pattern).
 
-/// A claim fee-input limit for these tests: the claim orchestrator sets
-/// the real one from the reference depth (`max_funding_inputs_within`,
-/// held to its legal shapes in `shekyl-wire`); the sweep only applies it.
-const TEST_FEE_INPUT_LIMIT: usize = 8;
-
 use super::*;
 use crate::engine::bond_assembly::{
     sweep_funding_outputs, SpentRecordsDurablyPruned, SweepOverflowPolicy,
@@ -169,8 +164,10 @@ fn zero_pre_bond_output_survives_the_sweep() {
         &Default::default(),
         shekyl_units::AtomicUnits::from_raw(required),
         reference_height,
-        TEST_FEE_INPUT_LIMIT,
-        SweepOverflowPolicy::RefuseTooMany,
+        crate::engine::bond_assembly::SweepLimit {
+            overflow: SweepOverflowPolicy::RefuseTooMany,
+            funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+        },
     )
     .expect("sweep succeeds");
 
@@ -415,8 +412,10 @@ fn fee_sweep_excludes_the_designated_backing() {
         &reserved,
         AtomicUnits::ZERO,
         reference_height,
-        TEST_FEE_INPUT_LIMIT,
-        SweepOverflowPolicy::RefuseTooMany,
+        crate::engine::bond_assembly::SweepLimit {
+            overflow: SweepOverflowPolicy::RefuseTooMany,
+            funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+        },
     )
     .expect("plain sweep succeeds");
     assert!(
@@ -445,8 +444,10 @@ fn fee_sweep_excludes_the_designated_backing() {
             &records,
             PSlot::from_raw(0),
             &reserved,
-            AtomicUnits::ZERO,
-            TEST_FEE_INPUT_LIMIT,
+            ClaimFee {
+                fee: AtomicUnits::ZERO,
+                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
         .expect("fee sweep succeeds");
     let fee_gindexes: Vec<u64> = swept
@@ -506,8 +507,10 @@ fn fee_sweep_shares_the_backing_reference_height() {
             &records,
             PSlot::from_raw(0),
             &Default::default(),
-            AtomicUnits::ZERO,
-            TEST_FEE_INPUT_LIMIT,
+            ClaimFee {
+                fee: AtomicUnits::ZERO,
+                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
         .expect("fee sweep succeeds");
     let fee_gindexes: Vec<u64> = swept
@@ -553,8 +556,10 @@ fn fee_sweep_refuses_a_stale_anchor() {
             &records,
             PSlot::from_raw(0),
             &Default::default(),
-            AtomicUnits::ZERO,
-            TEST_FEE_INPUT_LIMIT,
+            ClaimFee {
+                fee: AtomicUnits::ZERO,
+                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
         .err()
         .expect("a stale anchor must refuse");
@@ -577,8 +582,10 @@ fn fee_sweep_refuses_a_stale_anchor() {
             &records,
             PSlot::from_raw(0),
             &Default::default(),
-            AtomicUnits::ZERO,
-            TEST_FEE_INPUT_LIMIT,
+            ClaimFee {
+                fee: AtomicUnits::ZERO,
+                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
         .err()
         .expect("the count-as-height anchor must refuse");
@@ -624,8 +631,10 @@ fn fee_sweep_requires_a_fee_input_structurally() {
                 &records,
                 PSlot::from_raw(0),
                 &Default::default(),
-                AtomicUnits::from_raw(fee),
-                TEST_FEE_INPUT_LIMIT,
+                ClaimFee {
+                    fee: AtomicUnits::from_raw(fee),
+                    funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                },
             )
             .err()
             .expect("an empty fee selection must refuse");
@@ -658,8 +667,10 @@ fn fee_sweep_requires_a_fee_input_structurally() {
         &with_short,
         PSlot::from_raw(0),
         &Default::default(),
-        AtomicUnits::from_raw(1_000),
-        TEST_FEE_INPUT_LIMIT,
+        ClaimFee {
+            fee: AtomicUnits::from_raw(1_000),
+            funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+        },
     )
     .err()
     .expect("short fee funding must refuse");
@@ -698,8 +709,10 @@ fn fee_sweep_requires_a_fee_input_structurally() {
         &with_zero,
         PSlot::from_raw(0),
         &Default::default(),
-        AtomicUnits::from_raw(1_000),
-        TEST_FEE_INPUT_LIMIT,
+        ClaimFee {
+            fee: AtomicUnits::from_raw(1_000),
+            funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+        },
     )
     .err()
     .expect("zero-value fee funding must refuse as a shortfall");
@@ -742,8 +755,10 @@ fn with_paths_pairs_by_the_mints_order_and_refuses_a_count_mismatch() {
             &records,
             PSlot::from_raw(0),
             &Default::default(),
-            AtomicUnits::ZERO,
-            TEST_FEE_INPUT_LIMIT,
+            ClaimFee {
+                fee: AtomicUnits::ZERO,
+                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
         .expect("fee sweep succeeds")
     };

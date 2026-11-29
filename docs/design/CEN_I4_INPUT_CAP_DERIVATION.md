@@ -706,8 +706,20 @@ CEN-I1's minimum to `MAX_OUTPUTS`, and for each the largest input count the
 weight limit admits at that depth, `N(d, n_out)`, never above the cap. Its
 readers: the builder (refusing what consensus refuses, before signing), the
 wallet's per-depth limit, the sim's `all_shapes`, the GAP-7 sweep's shapes,
-and the P-lane ceiling's scan (`ICD-F11`), which then scans only legal cells.
+and the P-lane ceiling (`ICD-F11`), which quotes the weight limit itself.
 Nobody copies the weight limit or the output minimum.
+
+A retention transaction is not that shape. It is `n` ToKey funding spends
+plus one archival vin, and the archival vin is not an FCMP input: it takes a
+vin slot and a `pqc_auth` slot, and the proof and the pseudo-outs stay with
+the spends. [`spend_weight_beside`](../../rust/shekyl-wire/src/transaction/weight.rs)
+is that weight, and [`max_spends_beside`](../../rust/shekyl-wire/src/transaction/weight.rs)
+is how many funding spends fit beside the vin the caller is about to write,
+at any fee. The bond and the exit pass the bond-post input's own encoded
+length (widest amount varints). The claim passes an emission input that
+fills the claims budget, which is an upper bound on the vin the assembler
+emits. The count headroom `MAX_INPUTS − 1` remains the vin-count ceiling
+those answers cannot exceed.
 
 **What moves in the sim at the cutover, and how it is regenerated.** The sim's
 readers of the shape space are `calibration`, `miner_stuffer`, `swing`,

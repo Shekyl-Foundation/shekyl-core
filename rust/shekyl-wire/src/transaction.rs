@@ -482,8 +482,8 @@ impl Input {
     }
 
     /// The input's length as [`Self::write`] emits it, tag included: the
-    /// `extra_input_len` of [`weight::spend_weight_with_extra_input`], which
-    /// prices a bond post or a claim before it is built. `None` for an input
+    /// `vin_len` of a [`weight::BesideSpend`], which prices a bond post, an
+    /// exit or a claim before it is built. `None` for an input
     /// `write` refuses (a `BondPostKind::Other` carrying the JoinMarket tag).
     #[must_use]
     pub fn serialized_len(&self) -> Option<usize> {
@@ -802,6 +802,63 @@ impl BondPost {
                 )));
             }
         }
+        Ok(())
+    }
+}
+
+/// Which bond-post body [`bond_post_input_len`] measures.
+///
+/// The kind byte of a non-JoinMarket post does not change its length, so
+/// Release and every other `Other` post are one arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BondInputKind {
+    /// JoinMarket: spend key, receipt key, and endpoint.
+    JoinMarket,
+    /// One kind byte and the holdings. No spend key, receipt, or endpoint.
+    Other,
+}
+
+/// Serialized length of a bond-post input, tag included, with the three amount
+/// varints at their widest.
+///
+/// The keys are canonical length, so only `kind` and `holdings` move the
+/// length. Measuring [`Input::write`] is the length: a second formula would
+/// drift from the writer.
+#[must_use]
+pub fn bond_post_input_len(kind: BondInputKind, holdings: &Holdings) -> usize {
+    let key = vec![0u8; PQC_HYBRID_SINGLE_KEY_LEN];
+    let post_kind = match kind {
+        BondInputKind::JoinMarket => BondPostKind::JoinMarket {
+            bond_spend_pk: key.clone(),
+            receipt_sign_pk: ReceiptSignPk::from_bytes([0u8; RECEIPT_SIGN_PK_LEN]),
+            endpoint: [0u8; BOND_POST_ENDPOINT_LEN],
+        },
+        BondInputKind::Other => BondPostKind::Other(0),
+    };
+    let input = Input::BondPost(Box::new(BondPost {
+        hybrid_public_key: key,
+        p_canonical_id: PCanonicalId::from_bytes([0u8; 32]),
+        kind: post_kind,
+        holdings: holdings.clone(),
+        bonded_total_atomic: u64::MAX,
+        bond_credit: u64::MAX,
+        bond_debit: u64::MAX,
+    }));
+    let mut counted = CountWrite(0);
+    input.write(&mut counted).expect("a length count writes");
+    counted.0
+}
+
+/// Counts bytes. The bond-post length is [`BondPost::write`]'s, not a twin formula.
+struct CountWrite(usize);
+
+impl std::io::Write for CountWrite {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
 }
