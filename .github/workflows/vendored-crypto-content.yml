@@ -23,6 +23,8 @@ on:
       - 'rust/shekyl-oxide/CRYPTO_CONTENT_MANIFEST.sha256'
       - 'scripts/ci/check_vendored_crypto_manifest.sh'
       - '.github/workflows/vendored-crypto-content.yml'
+      # prism-ct-barrier's AUDIT.md requires its assembly check on every toolchain bump.
+      - 'rust/rust-toolchain.toml'
   pull_request:
     types: [opened, synchronize, reopened]
     paths: *crypto_paths
@@ -55,8 +57,15 @@ jobs:
       # mirrored here (its PROVENANCE.md). The manifest above catches drift between this mirror and
       # the fork; this catches drift between the fork's copy and the shekyl-prism commit it records.
       # Two SHA-256 sums, no toolchain.
-      - name: prism-ct-barrier matches its shekyl-prism commit
+      - name: prism-ct-barrier matches its recorded hashes
         run: rust/shekyl-oxide/crypto/prism-ct-barrier/check-provenance.sh
+      # The recorded hashes sit beside the copy, so an edit that updates both passes the step above.
+      # This one compares each copied file with shekyl-prism's own at the recorded commit. Only this
+      # check fetches shekyl-prism; no build does.
+      - name: fetch shekyl-prism (blobs on demand)
+        run: git clone --quiet --filter=blob:none --no-checkout https://github.com/Shekyl-Foundation/shekyl-prism "$RUNNER_TEMP/shekyl-prism"
+      - name: prism-ct-barrier is shekyl-prism's, file for file
+        run: rust/shekyl-oxide/crypto/prism-ct-barrier/check-prism-source.sh "$RUNNER_TEMP/shekyl-prism"
       # The barrier's AUDIT.md checklist item "the template emits no instruction", on the pinned
       # toolchain, for both audited architectures: a probe's release assembly. About a minute of
       # toolchain install and two small compiles, only when the vendored crypto changes.

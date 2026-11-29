@@ -10,7 +10,9 @@
 # - PRISM_COMMIT names that commit.
 # - PRISM_FILES.sha256 holds the SHA-256 of each file copied unchanged from it.
 #
-# This catches drift between this copy and shekyl-prism. Drift between the
+# This catches an edit to a copied file that leaves the hash file alone. It cannot catch an edit
+# that changes both, or a copy taken from the wrong commit: check-prism-source.sh, run in CI
+# against a shekyl-prism checkout, compares the files with shekyl-prism itself. Drift between the
 # monero-oxide fork and shekyl-core's mirror of it is shekyl-core's content
 # manifest's job (CRYPTO_CONTENT_MANIFEST.sha256). Nothing here fetches
 # shekyl-prism: the hashes were taken from `git show <commit>:<path>` when the
@@ -23,7 +25,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # The subject: exactly these files are recorded, so an emptied or truncated
 # record cannot pass by checking nothing.
-expected_files=$'AUDIT.md\nsrc/lib.rs'
+expected_files=$'AUDIT.md\nLICENSE\nsrc/lib.rs'
 
 commit="$(cat PRISM_COMMIT)"
 if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
