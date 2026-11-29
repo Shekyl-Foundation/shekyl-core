@@ -4766,7 +4766,6 @@ struct SubmittedBondPost {
     >,
 }
 
-/// How the confirmed-bond fixture enters the stake.
 /// Where the persona's `stake_in` funding comes from.
 #[derive(Clone, Copy, Debug)]
 enum PersonaFunding {
@@ -4782,6 +4781,7 @@ enum PersonaFunding {
     OnChain,
 }
 
+/// How the confirmed-bond fixture enters the stake.
 enum FixtureStake {
     /// The production [`Engine::first_stake`] entry (SP-R0 arm-#1
     /// production discharge) — the SA-R1 genesis posture: JoinMarket

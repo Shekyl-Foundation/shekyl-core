@@ -266,7 +266,7 @@ pub mod sequencer;
     feature = "pipeline",
     any(test, feature = "bench-internals", feature = "chain-l")
 ))]
-pub mod snapshot;
+pub(crate) mod snapshot;
 // The live arrival path: one door, the router, the connector.
 #[cfg(feature = "pipeline")]
 pub mod service;

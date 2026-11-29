@@ -355,11 +355,13 @@ TEST_ONLY: dict[tuple[str, str], str] = {
         "chain-l",
     ): "Chain L's snapshot at a named event (chain_l_snapshot.rs, "
     "CHAIN_FORGE.md §8): the cache key, the pinned digest and the rules one "
-    "event's snapshot is built, found and opened under, over an optional "
-    "edge to shekyl-chain-forge's pin. Enabled from shekyl-engine-core's dev "
-    "edge alone, whose body-fill walks open the snapshot as a daemon's chain "
-    "store before the daemon starts; the emission-claim bench row names it "
-    "in its required-features. A shipped build opens no forged chain",
+    "event's snapshot is built, found and opened under. The public surface "
+    "is this crate's own types; the forge document stays private, and "
+    "snapshot stays crate-private, over an optional edge to "
+    "shekyl-chain-forge's pin. Enabled from shekyl-engine-core's dev edge, "
+    "whose body-fill walks open the snapshot as a daemon's chain store "
+    "before the daemon starts, and from the emission-claim bench row's "
+    "required-features. A shipped build opens no forged chain",
     (
         "shekyl-p2p-session",
         "harness",

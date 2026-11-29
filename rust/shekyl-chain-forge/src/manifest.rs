@@ -197,7 +197,7 @@ mod tests {
             events: vec![EventRecord {
                 name: "first-spend".into(),
                 height: 2,
-                branch: "main".into(),
+                branch: crate::MAIN_BRANCH.into(),
                 record: 2,
             }],
             switches: Vec::new(),

@@ -27,10 +27,8 @@
 //! not do.
 
 use gungraun::{library_benchmark, library_benchmark_group, main, LibraryBenchmarkConfig};
-use shekyl_chain_ingest::bench_support::{BlockPath, Claimed};
+use shekyl_chain_ingest::bench_support::{extend_at, BlockPath, Claimed};
 use shekyl_chain_ingest::chain_l_snapshot;
-use shekyl_chain_ingest::snapshot::extend_at;
-use shekyl_chain_ingest::source::SequenceNo;
 use shekyl_chain_rules::StructurallyValid;
 use std::hint::black_box;
 
@@ -42,30 +40,23 @@ const SUBJECT_EVENT: &str = "first-claim";
 /// Chain L at its first settled epoch, and the claim's block formed.
 fn before_connect_claim() -> (BlockPath, StructurallyValid, Claimed) {
     let at = chain_l_snapshot::event(SNAPSHOT_EVENT);
-    let subject_at = SequenceNo::from_raw(
-        at.manifest
-            .events
-            .iter()
-            .find(|named| named.name == SUBJECT_EVENT)
-            .unwrap_or_else(|| panic!("Chain L's manifest records no `{SUBJECT_EVENT}`"))
-            .record,
-    );
+    let subject_at = at.main(SUBJECT_EVENT).record;
     assert_eq!(
         subject_at.to_raw(),
-        at.record.to_raw() + 1,
+        at.record().to_raw() + 1,
         "the claim is the record after the snapshot"
     );
-    let rules = at.rules;
-    let corpus = at.fetched.corpus();
-    let dir = at.sealed().unwrap_or_else(|| {
+    let rules = at.rules();
+    let corpus = at.corpus();
+    let cached = at.sealed().unwrap_or_else(|| {
         panic!(
             "no `{}` snapshot in the cache: build it first with \
              `cargo test --release -p shekyl-chain-ingest --lib -- --ignored --exact \
              chain_l::the_first_settled_epoch_snapshot_builds_and_opens`",
-            at.key.name()
+            at.cache_name()
         )
     });
-    let mut chain = BlockPath::resumed(|to| at.open_copy(&dir, to), rules);
+    let mut chain = BlockPath::resumed(|to| at.open(&cached, to), rules);
     let subject = extend_at(&corpus, subject_at);
     assert_eq!(
         subject.block.header.previous,

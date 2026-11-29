@@ -72,14 +72,18 @@ bench-internals = ["pipeline", "dep:tempfile", "dep:sha2", "dep:shekyl-hash-budg
 # CHAIN_FORGE.md §8) for a reader outside this crate: the emission-claim
 # bench row and shekyl-engine-core's body-fill walks, which open it as a
 # daemon's chain store before the daemon starts. A TEST_ONLY feature
-# (check_test_only_features.py): no feature here enables it, and its one
-# enabler is shekyl-engine-core's [dev-dependencies] edge (the bench target
-# names it in its required-features). shekyl-chain-forge's own dev edge to
-# this crate does not name it, but a workspace build (`cargo test
-# --workspace`, `cargo clippy --workspace`) unifies features across the
-# selected packages' dev edges, so engine-core's edge turns it on there too,
-# and chain-forge's unit-test binary then links a second chain-forge copy.
-# That is harmless only because chain-forge's src never names this crate.
+# (check_test_only_features.py): no feature here enables it. The enablers
+# are shekyl-engine-core's [dev-dependencies] edge and the emission-claim
+# bench's required-features. shekyl-chain-forge's own dev edge to this
+# crate does not name it, but a workspace build (`cargo test --workspace`,
+# `cargo clippy --workspace`) unifies features across the selected
+# packages' dev edges, so engine-core's edge turns it on for chain-forge's
+# tests too, and that test binary links a second chain-forge copy. The
+# executor already uses this crate. The second copy stays harmless because
+# this feature's public types are this crate's own: a record, a height, the
+# rules, a sealed directory. No chain-forge type crosses the edge, and
+# `snapshot` stays crate-private, so a consumer opens a store only through
+# the event, which holds the copy to the seal and the pinned digest.
 chain-l = [
     "pipeline",
     "dep:sha2",
@@ -305,8 +309,9 @@ tempfile = { workspace = true, optional = true }
 # The snapshot cache's file digest (`snapshot.rs`, bench-internals and tests).
 sha2 = { workspace = true, optional = true }
 # Chain L's pin and fetched files, for the TEST_ONLY `chain-l` feature
-# alone. shekyl-chain-forge's own edge to this crate is a dev edge, so this
-# makes no cycle.
+# alone. shekyl-chain-forge's own edge to this crate is a dev edge, so the
+# library graph has no cycle. A workspace test build that also enables
+# `chain-l` links a second chain-forge copy; see the feature comment.
 shekyl-chain-forge = { path = "../shekyl-chain-forge", optional = true }
 
 # replay-cli: argument parsing as shekyl-cli does it; HTTP transport for

@@ -122,28 +122,26 @@ fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
 /// refused on open.
 pub async fn resume_at(name: &str, event: &str) -> Resumed {
     let at = chain_l_event(event);
-    let dir = at.ensure().await.dir;
-    let (fetched, manifest, record, rules) = (&at.fetched, &at.manifest, at.record, at.rules);
+    let ensured = at.ensure().await;
+    let rules = at.rules();
     let closed: Vec<ClosedShard> = at
         .closed()
         .into_iter()
-        .map(|(shard, close_height)| ClosedShard {
-            shard,
-            close_height,
+        .map(|closed| ClosedShard {
+            shard: closed.shard,
+            close_height: closed.close_height,
         })
         .collect();
     let epoch = rules.schedule();
-    let corpus = fetched.corpus();
-    let prefix = main_chain_through(&corpus, record);
+    let prefix = main_chain_through(&at.corpus(), at.record());
     let tip = prefix.last().expect("the chain has a genesis");
     let tip_hash = tip.block.hash();
     let tip_timestamp = Timestamp::from_raw(tip.block.header.timestamp);
     let (mut scenario, _genesis) = Scenario::open_regtest_mined(name, FreeHash, epoch).await;
-    let spacing = NonZeroU64::new(manifest.schedule.block_seconds)
-        .expect("a manifest's spacing is at least 1");
+    let spacing = NonZeroU64::new(at.block_seconds()).expect("a manifest's spacing is at least 1");
     scenario.space_blocks(spacing);
     scenario
-        .adopt_store(|path| at.open_copy(&dir, path), tip_timestamp)
+        .adopt_store(|path| at.open(ensured.cached(), path), tip_timestamp)
         .await;
     // The walk reads the corpus and the store came from a replay of it: the
     // same chain, or the spender would scan another one.
@@ -180,19 +178,13 @@ pub async fn resume_at(name: &str, event: &str) -> Resumed {
 async fn built_and_opened(event: &str) {
     let started = std::time::Instant::now();
     let at = chain_l_event(event);
-    let ready = at.ensure().await;
-    eprintln!(
-        "snapshot `{event}`: ready in {:.1} s ({}), {:.1} s of it waiting on the cache's lock",
-        started.elapsed().as_secs_f64(),
-        if ready.built {
-            "replayed from genesis here"
-        } else {
-            "already in the cache"
-        },
-        ready.waited.as_secs_f64(),
-    );
+    let ensured = at.ensure().await;
+    eprintln!("{}", ensured.readiness(at.name(), started.elapsed()));
     let copy = tempfile::tempdir().expect("a directory for the copy");
-    at.open_copy(&ready.dir, &copy.path().join(crate::snapshot::STORE_FILE));
+    at.open(
+        ensured.cached(),
+        &copy.path().join(crate::snapshot::STORE_FILE),
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

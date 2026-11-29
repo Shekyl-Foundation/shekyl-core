@@ -416,12 +416,24 @@ pub fn close_event(shard: u64) -> String {
     format!("shard-{shard}-closed")
 }
 
+/// The shard a close event names. `Some(k)` when `name` is the spelling
+/// [`close_event`] writes for `k`: `shard-<k>-closed`, `k` in decimal with
+/// no extra digits. A padded spelling (`shard-01-closed`) and a digit
+/// string that does not fit in a `u64` are not close events.
+#[must_use]
+pub fn close_shard(name: &str) -> Option<u64> {
+    let k = name.strip_prefix("shard-")?.strip_suffix("-closed")?;
+    if k.is_empty() || !k.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let shard = k.parse::<u64>().ok()?;
+    (k == shard.to_string()).then_some(shard)
+}
+
 /// Whether `name` has a fill's close-event form, `shard-<k>-closed`.
 #[must_use]
 pub fn is_close_event(name: &str) -> bool {
-    name.strip_prefix("shard-")
-        .and_then(|rest| rest.strip_suffix("-closed"))
-        .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+    close_shard(name).is_some()
 }
 
 #[cfg(test)]
@@ -566,12 +578,17 @@ start_spread_ms = 50
             Err(PlanFault::FillEventName(name)) if name == "shard-3-closed"
         ));
         assert_eq!(close_event(2), "shard-2-closed");
+        assert_eq!(close_shard("shard-12-closed"), Some(12));
+        assert_eq!(close_shard("shard-0-closed"), Some(0));
+        assert_eq!(close_shard(&close_event(2)), Some(2));
         assert!(is_close_event("shard-12-closed"));
         for not in [
             "shard--closed",
             "shard-x-closed",
             "shard-1-open",
             "shard-1-closed-2",
+            "shard-00-closed",
+            "shard-99999999999999999999-closed",
         ] {
             assert!(!is_close_event(not), "{not}");
         }

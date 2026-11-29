@@ -22,23 +22,13 @@ use shekyl_chain_ingest::chain_l_snapshot::{self, ChainLEvent};
 
 use super::*;
 
-/// The schedule levers Chain L was forged under, from its manifest.
+/// The schedule levers the snapshot was built under. The wallet process
+/// arms the same pair the daemon is spawned with.
 pub(super) fn schedule_of(at: &ChainLEvent) -> RegtestSchedule {
     RegtestSchedule {
-        seb: at.manifest.schedule.settlement_epoch_blocks,
-        reorg_cap: at.manifest.schedule.reorg_cap_blocks,
+        seb: at.settlement_epoch_blocks(),
+        reorg_cap: at.reorg_cap_blocks(),
     }
-}
-
-/// The height of Chain L's main-branch event `name`: read from the
-/// manifest, never written down, since a re-forge moves it.
-pub(super) fn event_height(at: &ChainLEvent, name: &str) -> u64 {
-    at.manifest
-        .events
-        .iter()
-        .find(|named| named.name == name && named.branch == "main")
-        .unwrap_or_else(|| panic!("Chain L's manifest has no main-branch event `{name}`"))
-        .height
 }
 
 /// A regtest daemon for the harness seed, its chain Chain L's snapshot at
@@ -52,28 +42,20 @@ pub(super) fn event_height(at: &ChainLEvent, name: &str) -> u64 {
 pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ChainLEvent>) {
     let at = Arc::new(chain_l_snapshot::event(event));
     assert_eq!(
-        at.manifest.schedule.fixed_difficulty,
+        at.fixed_difficulty(),
         Some(1),
         "the harness daemon runs difficulty 1"
     );
     let started = Instant::now();
-    let ready = at.ensure().await;
-    eprintln!(
-        "snapshot `{event}`: ready in {:.1} s ({}), {:.1} s of it waiting on the cache's lock",
-        started.elapsed().as_secs_f64(),
-        if ready.built {
-            "replayed from genesis here"
-        } else {
-            "already in the cache"
-        },
-        ready.waited.as_secs_f64(),
-    );
+    let ensured = at.ensure().await;
+    eprintln!("{}", ensured.readiness(at.name(), started.elapsed()));
     let schedule = schedule_of(&at);
+    let cached = ensured.cached().clone();
     let fill_from = Arc::clone(&at);
     let daemon = RegtestDaemon::start_for_seed_on_store(
         &shekyl_harness_wallet::HARNESS_SEED,
         schedule,
-        Box::new(move |store| fill_from.open_copy(&ready.dir, store)),
+        Box::new(move |store| fill_from.open(&cached, store)),
     )
     .await;
     schedule.set_in_process_env();
@@ -82,7 +64,7 @@ pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ChainLEvent>) {
     assert_eq!(armed, schedule.seb, "the armed schedule is Chain L's");
     assert_eq!(
         daemon.height().await,
-        at.height.to_raw() + 1,
+        at.height().to_raw() + 1,
         "the daemon's tip is the snapshot's, `{event}`"
     );
     (daemon, at)

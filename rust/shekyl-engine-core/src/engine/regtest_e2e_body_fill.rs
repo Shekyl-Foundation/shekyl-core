@@ -47,7 +47,7 @@ use super::super::holdings_fill::{CompleteTreeFillError, FillFailure, MarketFill
 use super::super::stake_engine::body_store_actor::StoredFrame;
 use super::super::stake_engine::serving::receipt_key::ResidentReceiptKey;
 use super::super::stake_engine::PSlot;
-use super::chain_l::{event_height, schedule_of, start_at};
+use super::chain_l::{schedule_of, start_at};
 use super::shard::{fill_shard, price_shard};
 
 type Shared = Arc<RwLock<super::super::Engine<super::super::SoloSigner>>>;
@@ -386,11 +386,12 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
     let schedule = schedule_of(&at);
     let closed = at.closed();
     assert_eq!(
-        closed.len(),
-        2,
+        closed.iter().map(|closed| closed.shard).collect::<Vec<_>>(),
+        [shard(0), shard(1)],
         "shards 0 and 1 are closed at the cut: {closed:?}"
     );
-    let (zero_close, one_close) = (closed[0].1.to_raw(), closed[1].1.to_raw());
+    let zero_close = at.close_height(shard(0)).to_raw();
+    let one_close = at.close_height(shard(1)).to_raw();
     assert_eq!(
         epoch_of(zero_close, schedule.seb),
         epoch_of(one_close, schedule.seb),
@@ -589,7 +590,7 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
     // (6) Past the boundary: the node has discarded both shards' bodies, two
     // epochs after their close epoch (`WALLET_SIDE_STORE.md` §6.5.1), where
     // the forge recorded it.
-    let boundary = event_height(&at, "shard-0-discarded");
+    let boundary = at.main("shard-0-discarded").height.to_raw();
     assert_eq!(
         boundary,
         (epoch_of(zero_close, schedule.seb) + 2) * schedule.seb,
@@ -659,11 +660,11 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
     let schedule = schedule_of(&at);
     let closed = at.closed();
     assert_eq!(
-        closed.len(),
-        2,
+        closed.iter().map(|closed| closed.shard).collect::<Vec<_>>(),
+        [shard(0), shard(1)],
         "shards 0 and 1 are closed at the cut, and shard 2 is open: {closed:?}"
     );
-    let zero_close = closed[0].1.to_raw();
+    let zero_close = at.close_height(shard(0)).to_raw();
     let wallet = staker_wallet(daemon.wallet_rpc(), &seed, PSlot::from_raw(SLOT)).await;
     let pscan_seal =
         shekyl_engine_file::paths::pscan_state_path_from(&wallet.1.path().join("wallet"));
@@ -693,7 +694,7 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
     // and the fill has to finish before the node discards its bodies.
     fill_shard(&daemon, &wallet.0, shard(0), started).await;
     let filled_at = daemon.height().await - 1;
-    let discard = event_height(&at, "shard-0-discarded");
+    let discard = at.main("shard-0-discarded").height.to_raw();
     assert!(
         filled_at < discard,
         "filled before the discard block {discard} (tip {filled_at})"
@@ -713,7 +714,7 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
     );
     assert_eq!(
         priced.pass_height + 1,
-        event_height(&at, "first-compact-join"),
+        at.main("first-compact-join").height.to_raw(),
         "the shard joins where the forge's first compact join did"
     );
     let market = HoldingsDescriptor {
