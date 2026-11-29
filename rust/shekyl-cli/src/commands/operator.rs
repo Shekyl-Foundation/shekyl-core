@@ -13,6 +13,11 @@
 //! reads the board when the operator asks, and at no other time.
 
 use serde_json::{json, Value};
+use shekyl_rpc_types::Nullable;
+use shekyl_wallet_rpc::types::{
+    AlarmConditionView, AlarmView, ArmingView, DisarmedReasonView, OperatorAlarmAcknowledgeResult,
+    OperatorAlarmResult, TransportCauseView,
+};
 
 use super::{format_amount, require_open};
 use crate::outcome::CommandResult;
@@ -36,7 +41,7 @@ pub fn cmd_operator_alarm_acknowledge(rpc: &RpcSession, incident: u64) -> Comman
 }
 
 pub(crate) fn show_operator_alarm(val: &Value) {
-    for line in operator_alarm_lines(val) {
+    for line in board_lines(val) {
         crate::out_line!("{line}");
     }
 }
@@ -45,54 +50,53 @@ pub(crate) fn show_acknowledged(val: &Value) {
     crate::out_line!("{}", acknowledged_line(val));
 }
 
+fn board_lines(val: &Value) -> Vec<String> {
+    match serde_json::from_value(val.clone()) {
+        Ok(board) => operator_alarm_lines(&board),
+        Err(_) => vec!["(the wallet's answer was not an operator alarm board)".to_owned()],
+    }
+}
+
 fn acknowledged_line(val: &Value) -> &'static str {
-    match val.get("acknowledged").and_then(Value::as_bool) {
-        Some(true) => "Acknowledged.",
-        Some(false) => {
+    match serde_json::from_value::<OperatorAlarmAcknowledgeResult>(val.clone()) {
+        Ok(result) if result.acknowledged => "Acknowledged.",
+        Ok(_) => {
             "Nothing waiting for acknowledgment carries that incident number. A fault that is \
              still happening cannot be acknowledged; it leaves when it is fixed."
         }
-        None => "(the wallet's answer did not say whether it acknowledged)",
+        Err(_) => "(the wallet's answer did not say whether it acknowledged)",
     }
 }
 
 /// `operator alarm`'s lines: what needs the operator, what is waiting for
 /// acknowledgment, what was checked and found clean, and what is not
 /// checked.
-fn operator_alarm_lines(val: &Value) -> Vec<String> {
-    let Some(rows) = val.get("conditions").and_then(Value::as_array) else {
-        return vec!["(the wallet's answer carried no conditions)".to_owned()];
-    };
-    let outstanding = val
-        .get("unacknowledged")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-
+///
+/// The board is the wallet RPC's view. A new condition, reason, alarm or
+/// cause does not compile here until it has a sentence.
+fn operator_alarm_lines(board: &OperatorAlarmResult) -> Vec<String> {
     let mut faults = Vec::new();
     let mut clean = Vec::new();
     let mut unchecked = Vec::new();
-    for row in rows {
-        let name = condition_name(row.get("condition"));
-        let fault = row.get("fault").filter(|f| !f.is_null());
+    for row in &board.conditions {
+        let name = condition_name(row.condition);
+        let fault = row.fault.into_option();
         if let Some(fault) = fault {
             faults.push(format!(
                 "  {name}: {} [incident {}]",
-                alarm_sentence(fault.get("alarm")),
-                incident(fault)
+                alarm_sentence(fault.alarm),
+                fault.incident
             ));
         }
-        match row.get("arming") {
-            Some(arming) if arming.get("armed").is_some() => {
+        match row.arming {
+            ArmingView::Armed(()) => {
                 if fault.is_none() {
                     clean.push(name.to_owned());
                 }
             }
-            Some(arming) => unchecked.push(format!(
+            ArmingView::Disarmed(reason) => unchecked.push(format!(
                 "  {name}: not checked, {}.",
-                disarmed_reason(arming)
-            )),
-            None => unchecked.push(format!(
-                "  {name}: (the answer did not say whether it is checked)"
+                disarmed_reason(reason)
             )),
         }
     }
@@ -104,18 +108,18 @@ fn operator_alarm_lines(val: &Value) -> Vec<String> {
         lines.push("Needs you now:".to_owned());
         lines.extend(faults);
     }
-    if !outstanding.is_empty() {
+    if !board.unacknowledged.is_empty() {
         lines.push(
             "Fixed, but they did damage you should know about; acknowledge each once you have \
              read it:"
                 .to_owned(),
         );
-        for fault in outstanding {
-            let n = incident(fault);
+        for fault in &board.unacknowledged {
             lines.push(format!(
-                "  {}: {} Run `operator alarm acknowledge {n}`.",
-                condition_name(fault.get("condition")),
-                alarm_sentence(fault.get("alarm")),
+                "  {}: {} Run `operator alarm acknowledge {}`.",
+                condition_name(fault.condition),
+                alarm_sentence(fault.alarm),
+                fault.incident,
             ));
         }
     }
@@ -129,190 +133,166 @@ fn operator_alarm_lines(val: &Value) -> Vec<String> {
     lines
 }
 
-fn incident(fault: &Value) -> String {
-    fault
-        .get("incident")
-        .and_then(Value::as_u64)
-        .map_or_else(|| "(unnumbered)".to_owned(), |n| n.to_string())
-}
-
 /// A condition in words an operator knows (rule 81).
-fn condition_name(condition: Option<&Value>) -> &'static str {
-    match condition.and_then(Value::as_str).unwrap_or("") {
-        "transport-liveness" => "Staking Tor connection",
-        "onion-reachability" => "Reachable by challengers",
-        "vanguard-integrity" => "Staking Tor guard set",
-        "serve-set-integrity" => "Shards your stake must keep",
-        "serve-disk-headroom" => "Disk space for staking data",
-        "serve-health" => "Answering challenges",
-        "chain-progress" => "Chain progress",
-        "epoch-claim" => "Claiming staking rewards",
-        "claim-forfeiture" => "Expired staking rewards",
-        "pending-funds-integrity" => "Funds reserved for staking",
-        _ => "(a condition this version does not know)",
+fn condition_name(condition: AlarmConditionView) -> &'static str {
+    match condition {
+        AlarmConditionView::TransportLiveness => "Staking Tor connection",
+        AlarmConditionView::OnionReachability => "Reachable by challengers",
+        AlarmConditionView::VanguardIntegrity => "Staking Tor guard set",
+        AlarmConditionView::ServeSetIntegrity => "Shards your stake must keep",
+        AlarmConditionView::ServeDiskHeadroom => "Disk space for staking data",
+        AlarmConditionView::ServeHealth => "Answering challenges",
+        AlarmConditionView::ChainProgress => "Chain progress",
+        AlarmConditionView::EpochClaim => "Claiming staking rewards",
+        AlarmConditionView::ClaimForfeiture => "Expired staking rewards",
+        AlarmConditionView::PendingFundsIntegrity => "Funds reserved for staking",
     }
 }
 
-fn disarmed_reason(arming: &Value) -> &'static str {
-    match arming.get("disarmed").and_then(Value::as_str).unwrap_or("") {
-        "transport-unready" => "because the staking Tor connection is not ready",
-        "transport-stopped" => "because the staking Tor connection has stopped",
-        "catching-up" => "because the wallet is still catching up to the chain",
-        "disk-unreadable" => "because the disk's free space could not be read",
-        "host-down" => "because staking is not serving now",
-        "driver-leg-parked" => {
+fn disarmed_reason(reason: DisarmedReasonView) -> &'static str {
+    match reason {
+        DisarmedReasonView::TransportUnready => "because the staking Tor connection is not ready",
+        DisarmedReasonView::TransportStopped => "because the staking Tor connection has stopped",
+        DisarmedReasonView::CatchingUp => "because the wallet is still catching up to the chain",
+        DisarmedReasonView::DiskUnreadable => "because the disk's free space could not be read",
+        DisarmedReasonView::HostDown => "because staking is not serving now",
+        DisarmedReasonView::DriverLegParked => {
             "because its check failed and stopped; reopen the wallet, and report it if it recurs"
         }
-        "unreported" => "because no check is running for it",
-        "check-stopped" => {
+        DisarmedReasonView::Unreported => "because no check is running for it",
+        DisarmedReasonView::CheckStopped => {
             "because its check stopped unexpectedly; reopen the wallet, and report it if it recurs"
         }
-        _ => "for a reason this version does not know",
     }
 }
 
 /// One fault: what is wrong, then what to do.
-fn alarm_sentence(alarm: Option<&Value>) -> String {
-    let Some((key, body)) = alarm
-        .and_then(Value::as_object)
-        .and_then(|o| o.iter().next())
-    else {
-        return "(a fault the answer did not describe)".to_owned();
-    };
-    let n = |field: &str| body.get(field).and_then(Value::as_u64);
-    let num = |field: &str| n(field).map_or_else(|| "?".to_owned(), |v| v.to_string());
-    match key.as_str() {
-        "transport-degraded" => format!(
+fn alarm_sentence(alarm: AlarmView) -> String {
+    match alarm {
+        AlarmView::TransportDegraded { cause } => format!(
             "the staking Tor connection keeps failing and is retrying slowly{}.",
-            transport_cause(body.get("cause"))
+            transport_cause(cause)
         ),
-        "vanguard-state-redrawn" => "the saved Tor guard set could not be used, so a new one \
-            was drawn, which weakens your privacy each time it happens. Remove the damaged \
-            guard file so the next one is kept."
+        AlarmView::VanguardStateRedrawn(()) => "the saved Tor guard set could not be used, so a \
+            new one was drawn, which weakens your privacy each time it happens. Remove the \
+            damaged guard file so the next one is kept."
             .to_owned(),
-        "vanguard-state-unpersisted" => "the Tor guard set could not be saved, so the next \
-            start would draw a new one. Check that the wallet's directory is writable and has \
-            space."
+        AlarmView::VanguardStateUnpersisted(()) => "the Tor guard set could not be saved, so the \
+            next start would draw a new one. Check that the wallet's directory is writable and \
+            has space."
             .to_owned(),
-        "vanguard-view-incomplete" => format!(
-            "part of Tor's view of the network could not be read ({} of {} entries), so \
-             guards that left the network are kept for now. This usually passes; report it \
-             if it does not.",
-            num("decoded"),
-            num("announced")
+        AlarmView::VanguardViewIncomplete { decoded, announced } => format!(
+            "part of Tor's view of the network could not be read ({decoded} of {announced} \
+             entries), so guards that left the network are kept for now. This usually passes; \
+             report it if it does not."
         ),
-        "serve-set-stale" => format!(
-            "the shards your stake must keep have not been refreshed for {} blocks, so newly \
-             bonded shards may not be kept. Reopen the wallet; report it if it recurs.",
-            num("block_count")
+        AlarmView::ServeSetStale { block_count } => format!(
+            "the shards your stake must keep have not been refreshed for {block_count} blocks, \
+             so newly bonded shards may not be kept. Reopen the wallet; report it if it recurs."
         ),
-        "serve-set-refresh-failing" => format!(
-            "refreshing the shards your stake must keep has failed {} times in a row. Check \
-             that your node is running and synced, then reopen the wallet.",
-            num("count")
+        AlarmView::ServeSetRefreshFailing { count } => format!(
+            "refreshing the shards your stake must keep has failed {count} times in a row. Check \
+             that your node is running and synced, then reopen the wallet."
         ),
-        "serve-set-pins-dropped" => format!(
-            "{} of the {} shards your stake must keep lost their hold after the chain rolled \
-             back. The next refresh restores it; nothing to do unless this stays.",
-            num("dropped_count"),
-            num("member_count")
+        AlarmView::ServeSetPinsDropped {
+            dropped_count,
+            member_count,
+        } => format!(
+            "{dropped_count} of the {member_count} shards your stake must keep lost their hold \
+             after the chain rolled back. The next refresh restores it; nothing to do unless \
+             this stays."
         ),
-        "serve-set-posture-lost" => "the wallet's store no longer says it keeps every shard, \
-            so shards could be discarded. Reopen the wallet; if this stays, rebuild the store \
-            from the chain."
+        AlarmView::ServeSetPostureLost { .. } => "the wallet's store no longer says it keeps \
+            every shard, so shards could be discarded. Reopen the wallet; if this stays, rebuild \
+            the store from the chain."
             .to_owned(),
-        "serve-set-rolled-back" => format!(
-            "the chain rolled back from height {} to {}. This resolves itself as the wallet \
-             catches up.",
-            num("minted_height"),
-            num("height")
+        AlarmView::ServeSetRolledBack {
+            minted_height,
+            height,
+        } => format!(
+            "the chain rolled back from height {minted_height} to {height}. This resolves itself \
+             as the wallet catches up."
         ),
-        "serve-set-bytes-pruned" => format!(
-            "{} shards your stake must keep are gone from the store, and only rebuilding the \
-             store from the chain brings them back. Until then those challenges fail.",
-            num("member_count")
+        AlarmView::ServeSetBytesPruned { member_count } => format!(
+            "{member_count} shards your stake must keep are gone from the store, and only \
+             rebuilding the store from the chain brings them back. Until then those challenges \
+             fail."
         ),
-        "serve-disk-low" => format!(
+        AlarmView::ServeDiskLow { free, free_min } => format!(
             "the disk holding staking data has {} free, below the {} it needs. Add space or \
              stop staking before it runs out.",
-            spoken_bytes(n("free")),
-            spoken_bytes(n("free_min"))
+            spoken_bytes(free),
+            spoken_bytes(free_min)
         ),
-        "chain-progress-stalled" => format!(
-            "the wallet has seen no new block for {} (last height {}). Check that your node is \
-             running, connected and synced; whether the chain itself stalled can be checked \
-             against any other node.",
-            spoken_age(n("age")),
-            num("height")
+        AlarmView::ChainProgressStalled { height, age } => format!(
+            "the wallet has seen no new block for {} (last height {height}). Check that your \
+             node is running, connected and synced; whether the chain itself stalled can be \
+             checked against any other node.",
+            spoken_age(age)
         ),
-        "epoch-unclaimed" => format!(
-            "{} settled epochs are unclaimed, the oldest {}. Check that your node is reachable; \
-             the wallet keeps trying.",
-            num("epoch_count"),
-            num("epoch")
+        AlarmView::EpochUnclaimed { epoch, epoch_count } => format!(
+            "{epoch_count} settled epochs are unclaimed, the oldest {epoch}. Check that your \
+             node is reachable; the wallet keeps trying."
         ),
-        "claim-forfeited" => format!(
+        AlarmView::ClaimForfeited { epoch, amount } => format!(
             "staking rewards worth {} SKL expired unclaimed this session, the newest from epoch \
-             {}, because claiming them would have cost more than they were worth.",
-            n("amount").map_or_else(|| "?".to_owned(), format_amount),
-            num("epoch")
+             {epoch}, because claiming them would have cost more than they were worth.",
+            format_amount(amount)
         ),
-        "reservation-spent-elsewhere" => format!(
-            "funds reserved for staking were spent by another transaction ({} records, {} \
-             stakes held). Nothing else can spend them, so check the wallet's log and whether \
-             its keys are safe.",
-            num("record_count"),
-            num("held_count")
+        AlarmView::ReservationSpentElsewhere {
+            record_count,
+            held_count,
+        } => format!(
+            "funds reserved for staking were spent by another transaction ({record_count} \
+             records, {held_count} stakes held). Nothing else can spend them, so check the \
+             wallet's log and whether its keys are safe."
         ),
-        "serve-signing-refused" => format!(
-            "your staking key refused to sign challenge answers ({} before sending, {} after), \
-             so those challenges earn nothing. Reopen the wallet.",
-            num("pre_flight"),
-            num("late")
+        AlarmView::ServeSigningRefused { pre_flight, late } => format!(
+            "your staking key refused to sign challenge answers ({pre_flight} before sending, \
+             {late} after), so those challenges earn nothing. Reopen the wallet."
         ),
-        "serve-lookup-failing" => format!(
-            "{} challenges could not be answered because the store or your node could not be \
-             read. Check that your node is running and synced first.",
-            num("count")
+        AlarmView::ServeLookupFailing { count } => format!(
+            "{count} challenges could not be answered because the store or your node could not \
+             be read. Check that your node is running and synced first."
         ),
-        "serve-listener-failing" => format!(
-            "the staking service failed to accept {} connections. If it keeps happening, \
-             reopen the wallet.",
-            num("count")
+        AlarmView::ServeListenerFailing { count } => format!(
+            "the staking service failed to accept {count} connections. If it keeps happening, \
+             reopen the wallet."
         ),
-        _ => "(a fault this version does not know)".to_owned(),
     }
 }
 
-fn transport_cause(cause: Option<&Value>) -> &'static str {
-    let key = cause
-        .and_then(Value::as_object)
-        .and_then(|o| o.keys().next())
-        .map_or("", String::as_str);
-    match key {
-        "install-defect" => {
+fn transport_cause(cause: Nullable<TransportCauseView>) -> &'static str {
+    match cause.into_option() {
+        None => "",
+        Some(TransportCauseView::InstallDefect(())) => {
             ": the Tor program was refused or not found; reinstall the Tor that \
             came with this release"
         }
-        "control-channel-failed" => ": the wallet lost its control connection to Tor",
-        "socks-missing" => ": Tor started without a port to connect through",
-        "launch-failed" => {
+        Some(TransportCauseView::ControlChannelFailed(())) => {
+            ": the wallet lost its control connection to Tor"
+        }
+        Some(TransportCauseView::SocksMissing(())) => {
+            ": Tor started without a port to connect through"
+        }
+        Some(TransportCauseView::LaunchFailed(())) => {
             ": Tor did not finish starting in time; check this computer's \
             network connection"
         }
-        "exited" => ": the Tor process ended",
-        "internal" => ": a fault in the wallet, not in Tor; please report it",
-        "onion-refused" => ": Tor would not publish your staking address",
-        "guards-refused" => ": Tor refused the wallet's guard settings; please report it",
-        "" => "",
-        _ => ": for a reason this version does not know",
+        Some(TransportCauseView::Exited(())) => ": the Tor process ended",
+        Some(TransportCauseView::Internal(())) => {
+            ": a fault in the wallet, not in Tor; please report it"
+        }
+        Some(TransportCauseView::OnionRefused(())) => {
+            ": Tor would not publish your staking address"
+        }
+        Some(TransportCauseView::GuardsRefused(())) => {
+            ": Tor refused the wallet's guard settings; please report it"
+        }
     }
 }
 
-fn spoken_age(secs: Option<u64>) -> String {
-    let Some(secs) = secs else {
-        return "an unknown time".to_owned();
-    };
+fn spoken_age(secs: u64) -> String {
     let (n, unit) = match secs {
         0..=119 => (secs, "second"),
         120..=7_199 => (secs / 60, "minute"),
@@ -322,36 +302,52 @@ fn spoken_age(secs: Option<u64>) -> String {
     format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
-fn spoken_bytes(bytes: Option<u64>) -> String {
+fn spoken_bytes(bytes: u64) -> String {
     const GIB: u64 = 1 << 30;
     const MIB: u64 = 1 << 20;
-    match bytes {
-        None => "an unknown amount".to_owned(),
-        Some(b) if b >= GIB => format!("{} GiB", b / GIB),
-        Some(b) if b >= MIB => format!("{} MiB", b / MIB),
-        Some(b) => format!("{b} bytes"),
+    if bytes >= GIB {
+        format!("{} GiB", bytes / GIB)
+    } else if bytes >= MIB {
+        format!("{} MiB", bytes / MIB)
+    } else {
+        format!("{bytes} bytes")
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use shekyl_wallet_rpc::types::{AlarmIncidentView, AlarmOutstandingView, AlarmRowView};
+
     use super::*;
 
-    fn rows(arming: &Value) -> Vec<Value> {
-        ["transport-liveness", "onion-reachability", "chain-progress"]
-            .into_iter()
-            .map(|condition| json!({"condition": condition, "arming": arming, "fault": null}))
-            .collect()
+    fn armed_clean(condition: AlarmConditionView) -> AlarmRowView {
+        AlarmRowView {
+            condition,
+            arming: ArmingView::Armed(()),
+            fault: Nullable::NULL,
+        }
+    }
+
+    fn unchecked(condition: AlarmConditionView) -> AlarmRowView {
+        AlarmRowView {
+            condition,
+            arming: ArmingView::Disarmed(DisarmedReasonView::Unreported),
+            fault: Nullable::NULL,
+        }
     }
 
     /// A condition nobody checks says "not checked" and why, and the
     /// command never calls it fine. Red edit: count a disarmed row as clean.
     #[test]
     fn a_condition_not_checked_never_reads_fine() {
-        let lines = operator_alarm_lines(&json!({
-            "conditions": rows(&json!({"disarmed": "unreported"})),
-            "unacknowledged": [],
-        }));
+        let lines = operator_alarm_lines(&OperatorAlarmResult {
+            conditions: vec![
+                unchecked(AlarmConditionView::TransportLiveness),
+                unchecked(AlarmConditionView::OnionReachability),
+                unchecked(AlarmConditionView::ChainProgress),
+            ],
+            unacknowledged: Vec::new(),
+        });
         let text = lines.join("\n");
         assert!(!text.contains("nothing wrong"), "{text}");
         assert!(
@@ -365,21 +361,27 @@ mod tests {
     /// fault waiting for acknowledgment names the command that clears it.
     #[test]
     fn a_fault_says_what_is_wrong_and_what_to_do() {
-        let lines = operator_alarm_lines(&json!({
-            "conditions": [{
-                "condition": "chain-progress",
-                "arming": {"armed": null},
-                "fault": {
-                    "incident": 4,
-                    "alarm": {"chain-progress-stalled": {"height": 40, "age": 900}},
+        let lines = operator_alarm_lines(&OperatorAlarmResult {
+            conditions: vec![AlarmRowView {
+                condition: AlarmConditionView::ChainProgress,
+                arming: ArmingView::Armed(()),
+                fault: Nullable::value(AlarmIncidentView {
+                    incident: 4,
+                    alarm: AlarmView::ChainProgressStalled {
+                        height: 40,
+                        age: 900,
+                    },
+                }),
+            }],
+            unacknowledged: vec![AlarmOutstandingView {
+                incident: 2,
+                condition: AlarmConditionView::PendingFundsIntegrity,
+                alarm: AlarmView::ReservationSpentElsewhere {
+                    record_count: 1,
+                    held_count: 0,
                 },
             }],
-            "unacknowledged": [{
-                "incident": 2,
-                "condition": "pending-funds-integrity",
-                "alarm": {"reservation-spent-elsewhere": {"record_count": 1, "held_count": 0}},
-            }],
-        }));
+        });
         let text = lines.join("\n");
         assert!(text.contains("Needs you now:"), "{text}");
         assert!(
@@ -397,10 +399,14 @@ mod tests {
     /// Checked rows with nothing wrong are said once, as checked.
     #[test]
     fn checked_and_clean_rows_are_said_as_checked() {
-        let lines = operator_alarm_lines(&json!({
-            "conditions": rows(&json!({"armed": null})),
-            "unacknowledged": [],
-        }));
+        let lines = operator_alarm_lines(&OperatorAlarmResult {
+            conditions: vec![
+                armed_clean(AlarmConditionView::TransportLiveness),
+                armed_clean(AlarmConditionView::OnionReachability),
+                armed_clean(AlarmConditionView::ChainProgress),
+            ],
+            unacknowledged: Vec::new(),
+        });
         assert_eq!(
             lines,
             vec![
@@ -412,6 +418,26 @@ mod tests {
         );
     }
 
+    /// The sentence match and the wire are the same board. A renamed field
+    /// fails this, not a later operator.
+    #[test]
+    fn a_wire_reply_renders_the_typed_board() {
+        let board = OperatorAlarmResult {
+            conditions: vec![armed_clean(AlarmConditionView::ChainProgress)],
+            unacknowledged: Vec::new(),
+        };
+        let json = serde_json::to_value(&board).expect("the view serializes");
+        assert_eq!(board_lines(&json), operator_alarm_lines(&board));
+    }
+
+    #[test]
+    fn a_reply_that_is_not_a_board_says_so() {
+        assert_eq!(
+            board_lines(&json!({})),
+            vec!["(the wallet's answer was not an operator alarm board)".to_owned()]
+        );
+    }
+
     #[test]
     fn an_acknowledgment_that_matched_nothing_says_why() {
         assert_eq!(
@@ -419,5 +445,6 @@ mod tests {
             "Acknowledged."
         );
         assert!(acknowledged_line(&json!({"acknowledged": false})).contains("still happening"));
+        assert!(acknowledged_line(&json!({})).contains("did not say"));
     }
 }
