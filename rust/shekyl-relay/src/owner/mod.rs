@@ -6,12 +6,14 @@
 //! The relay owner: transaction relay's seat on the session layer's
 //! dispatch table (`P2P_3_REMNANT_CUTOVER_BRIEF.md` §2.1, §7.5).
 //!
-//! Two commands are this owner's. **2002** (`NewTransactions`): the batch
-//! is admitted to the pool, then the arrival is recorded with the zone and
-//! the admitted transactions are stemmed or fluffed as the batch's flag
-//! says. **2010** (`GetTxpoolComplement`): served from the pool. Both reach
-//! the owner through [`Port`], the session layer's `RelayOwner`, from the
-//! session's own task, holding that session's `Taken`.
+//! Three commands are this owner's. **2002** (`NewTransactions`): the
+//! batch is offered to the pool through the session's own door, then the
+//! arrival is recorded with the zone and the admitted transactions are
+//! stemmed or fluffed as the batch's flag says. **2010**
+//! (`GetTxpoolComplement`): answered from the pool with one **2018**
+//! (`ResponseTxpoolComplement`). A 2018 is a refill this node asked for,
+//! or it closes the session. All reach the owner through [`Port`], the
+//! session layer's `RelayOwner`, from the session's own task.
 //!
 //! Everything the C++ `levin_notify.cpp` hosted around `shekyl-relay`'s
 //! zone is one task here, [`actor`]: the dispatch (`dandelionpp_notify`),
@@ -23,15 +25,17 @@
 //! `next_wake`. The task owns every piece of relay state (rule 5): the
 //! port touches none of it, it posts.
 //!
-//! What the owner needs from the node is [`PoolDoor`], the four pool verbs
-//! relay uses, implemented by the node over its mempool; and the node's
-//! sync watch, read at each batch and at each plan.
+//! What the owner needs from the node is [`PoolDoor`], the pool verbs relay
+//! uses and a door for each session ([`SessionPool`]), implemented by the
+//! node over its mempool's owner; and the node's sync watch, whose turn to
+//! synchronised starts a pool refill (`refill.rs`).
 //!
 //! [`ConnectionId`]: crate::ConnectionId
 
 mod actor;
 mod pool;
 mod port;
+mod refill;
 mod rng;
 mod snapshot;
 
@@ -39,7 +43,7 @@ pub use actor::{
     connection_id, start, RelayConfig, RelayHandle, RelayParts, RelayStartError, Started,
     VerdictSink,
 };
-pub use pool::{Admit, PoolDoor};
+pub use pool::{Admit, Answered, Arrival, PoolDoor, SessionPool};
 pub use port::Port;
 pub use rng::SecureRelayRng;
 pub use snapshot::RelaySnapshot;

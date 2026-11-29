@@ -51,6 +51,26 @@ pub const HEADERS_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
 /// and peak memory, after the cutover.
 pub const BODIES_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Bytes per second assumed for a response's deadline: a chain-sync header
+/// or body request, and a pool refill.
+///
+/// One rate: the deadlines are not different measurements. A full
+/// header response is [`HEADERS_RESPONSE_BYTES`] (2 MiB). At 8 KiB/s that
+/// response takes 256 seconds, which is slow for a single Tor stream and
+/// far below a clearnet rate, so an honest peer on Tor is not declared
+/// late and a stalled peer is not waited on for a LAN round trip. A body
+/// deadline is [`BODIES_RESPONSE_BYTES`] at this same rate, and a refill's
+/// is [`CAP_RESPONSE_TXPOOL_COMPLEMENT`](crate::CAP_RESPONSE_TXPOOL_COMPLEMENT).
+/// The request names hashes; the bytes the peer may send are that budget.
+///
+/// Assumption, replaced by CS-Q11's measurement of bytes per second over
+/// Tor on the floor device. Split it only if that measurement shows the
+/// header stream and the body stream need different floors.
+pub const SYNC_RATE_FLOOR: u64 = 8 * 1024;
+
+const _: () = assert!(HEADERS_RESPONSE_BYTES / SYNC_RATE_FLOOR == 256);
+const _: () = assert!(BODIES_RESPONSE_BYTES / SYNC_RATE_FLOOR == 1024);
+
 /// The smallest string whose portable-storage length varint is two bytes.
 /// `0..=63` is one byte (`shekyl-portable-storage`'s `write_varint`).
 const TWO_BYTE_LENGTH_FROM: u64 = 64;

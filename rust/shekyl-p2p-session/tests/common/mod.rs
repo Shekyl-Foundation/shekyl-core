@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shekyl_draw_rng::SplitMix64;
-use shekyl_levin::{GetTxpoolComplement, NewTransactions, PeerlistEntry, Received};
+use shekyl_levin::{
+    GetTxpoolComplement, NewTransactions, PeerlistEntry, Received, ResponseTxpoolComplement,
+};
 use shekyl_net_address::NetworkAddress;
 use shekyl_p2p_session::harness;
 use shekyl_p2p_session::{
@@ -98,6 +100,9 @@ pub enum Event {
     Sync(SocketId, Command, Taken),
     Relay(SocketId, usize, Taken),
     Complement(SocketId, usize, Taken),
+    /// A refill batch arrived: its session, its transaction count and
+    /// whether more remain.
+    Refill(SocketId, usize, bool, Taken),
     Probe(ProbeArrival),
 }
 
@@ -170,6 +175,15 @@ impl RelayOwner for Recorder {
 
     fn txpool_complement(&self, session: &Established, request: GetTxpoolComplement, taken: Taken) {
         self.send(Event::Complement(session.id(), request.hashes.len(), taken));
+    }
+
+    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken) {
+        self.send(Event::Refill(
+            session.id(),
+            reply.txs.len(),
+            reply.more,
+            taken,
+        ));
     }
 
     fn on_established(&self, _session: &Established) {

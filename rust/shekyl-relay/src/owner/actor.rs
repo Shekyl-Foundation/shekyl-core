@@ -20,18 +20,21 @@ use std::sync::{Arc, Mutex};
 
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{
-    fragmented_notify, noise_notify, NewTransactions, PortableMap, NOTIFY_NEW_TRANSACTIONS,
+    fragmented_notify, noise_notify, GetTxpoolComplement, NewTransactions, PortableMap,
+    ResponseTxpoolComplement, NOTIFY_NEW_TRANSACTIONS,
 };
-use shekyl_p2p_session::{Direction, Established, Message, SocketId, Taken};
+use shekyl_p2p_session::{CloseCause, CloseKind, Direction, Established, Message, SocketId, Taken};
 use shekyl_relay_privacy::params::carrier;
 use shekyl_relay_privacy::params::{DandelionParams, MIN_PROVISIONED_OUT_PEERS};
 use shekyl_relay_privacy::schedule::{Millis, PeerDirection};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::{Clock, EngineError, Handle, OwnerClass, OwnerHandle, Tick};
+use shekyl_transport_layer::{declaration, Assessment};
 use tokio::sync::{mpsc, watch};
 
-use super::pool::PoolDoor;
-use super::port::Port;
+use super::pool::{Admit, Arrival, PoolDoor};
+use super::port::{lock, Doors, Port};
+use super::refill::{Next, Refill};
 use super::snapshot::RelaySnapshot;
 use crate::driver::{Driver, Effect};
 use crate::floor_diag::{AchievedOutConnections, FloorTransition, FloorWatch};
@@ -248,6 +251,23 @@ pub(super) enum Cmd {
     Local { tx: TxId, blob: TxBlob },
     /// Transactions that left the pool.
     Departed(Vec<TxId>),
+    /// A 2018: a refill answer, which this node may or may not have asked
+    /// this session for.
+    Refill {
+        session: Established,
+        reply: ResponseTxpoolComplement,
+        taken: Taken,
+    },
+    /// The pool has answered every transaction of a refill batch. `parsed`
+    /// is every id it could read; `severed` whether a blob was not a
+    /// transaction.
+    RefillTaken {
+        session: Established,
+        parsed: Vec<TxId>,
+        more: bool,
+        severed: bool,
+        taken: Taken,
+    },
     /// End the task.
     Stop,
 }
@@ -270,6 +290,42 @@ struct Pending {
     source: Option<ConnectionId>,
     /// Originated here: not sent means held, never fluffed (§92.5c).
     local: bool,
+}
+
+/// One refill batch with the pool: what its answers have said so far.
+struct RefillBatch {
+    session: Established,
+    remaining: usize,
+    parsed: Vec<TxId>,
+    severed: bool,
+    more: bool,
+    taken: Option<Taken>,
+    inbox: mpsc::UnboundedSender<Cmd>,
+}
+
+impl RefillBatch {
+    /// One answer in, on the pool's thread. The last one goes to the task.
+    fn answered(&mut self, admit: Admit) {
+        match admit {
+            Admit::Admitted(tx) | Admit::Held(tx) | Admit::RefusedState(tx) => self.parsed.push(tx),
+            Admit::RefusedForm => self.severed = true,
+            Admit::Ignored | Admit::Fault => {}
+        }
+        self.remaining = self.remaining.saturating_sub(1);
+        if self.remaining > 0 {
+            return;
+        }
+        let Some(taken) = self.taken.take() else {
+            return;
+        };
+        let _gone = self.inbox.send(Cmd::RefillTaken {
+            session: self.session.clone(),
+            parsed: std::mem::take(&mut self.parsed),
+            more: self.more,
+            severed: self.severed,
+            taken,
+        });
+    }
 }
 
 /// Why a stem fell back to fluff after its retry: the inherited
@@ -356,16 +412,18 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         .map(|connector| (*connector, FloorWatch::new(MIN_PROVISIONED_OUT_PEERS)))
         .collect();
     let (inbox_tx, inbox) = mpsc::unbounded_channel();
+    let inbox_tx_for_actor = inbox_tx.clone();
     let last_verdict = zone.origin_verdict();
     if let Some(sink) = &verdict {
         sink(last_verdict);
     }
     let snapshot = Arc::new(Mutex::new(Arc::new(RelaySnapshot::default())));
     let origins = Arc::new(Mutex::new(Arc::new(HashMap::new())));
+    let doors: Doors = Arc::new(Mutex::new(HashMap::new()));
     let port = Arc::new(Port::new(
         inbox_tx.clone(),
         Arc::clone(&pool),
-        node_sync.clone(),
+        Arc::clone(&doors),
     ));
     let handle = RelayHandle {
         inbox: inbox_tx,
@@ -382,6 +440,10 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         next_token: 0,
         floors,
         pool,
+        doors,
+        refill: Refill::default(),
+        inbox_tx: inbox_tx_for_actor,
+        last_sync: NodeSync::Unsynchronised,
         node_sync,
         owner,
         inbox,
@@ -391,7 +453,6 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         origins,
     };
     runtime.spawn(actor.run());
-    runtime.spawn(Arc::clone(&port).admit_held_on_sync());
     Ok(Started { port, handle })
 }
 
@@ -413,6 +474,15 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     next_token: u64,
     floors: Vec<(ConnectorId, FloorWatch)>,
     pool: Arc<dyn PoolDoor>,
+    /// Every established session's pool door, shared with the port.
+    doors: Doors,
+    /// The pool refill's binding.
+    refill: Refill,
+    /// The task's own inbox, for the pool's answers to a refill batch.
+    inbox_tx: mpsc::UnboundedSender<Cmd>,
+    /// The sync state at the last change: a turn to synchronised starts a
+    /// refill round.
+    last_sync: NodeSync,
     node_sync: watch::Receiver<NodeSync>,
     owner: OwnerHandle<C>,
     inbox: mpsc::UnboundedReceiver<Cmd>,
@@ -431,6 +501,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         let sync = *self.node_sync.borrow_and_update();
         let now = self.now();
         self.driver.zone_mut().set_node_sync(sync, now);
+        self.last_sync = sync;
         // The zone drew its first epoch at construction; arm its deadline.
         self.arm();
         self.publish();
@@ -463,8 +534,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     }
 
     fn arm(&self) {
+        let next = match self.refill.due() {
+            Some(due) => self.driver.next_wake().min(due),
+            None => self.driver.next_wake(),
+        };
         if let Err(_engine_closing) = self.owner.clear() {}
-        if let Err(_engine_closing) = self.owner.arm(tick_of(self.driver.next_wake())) {}
+        if let Err(_engine_closing) = self.owner.arm(tick_of(next)) {}
     }
 
     fn publish(&mut self) {
@@ -511,11 +586,17 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     connector,
                     &mut *self.rng,
                 );
+                if self.refill.wanted() && !self.refill.open() {
+                    self.start_refill();
+                }
             }
             Cmd::Closed(socket) => {
                 let id = connection_id(socket);
                 self.sessions.remove(&id);
                 self.driver.zone_mut().on_connection_close(&id);
+                if self.refill.closed(id) {
+                    self.start_refill();
+                }
             }
             Cmd::Arrived {
                 source,
@@ -543,7 +624,23 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 for tx in &txs {
                     self.driver.zone_mut().release(tx);
                 }
+                // Taken by a block meanwhile: a carrier verdict for it has
+                // nothing to relay or observe.
+                self.carrier_pending
+                    .retain(|_, pending| !txs.contains(&pending.tx));
             }
+            Cmd::Refill {
+                session,
+                reply,
+                taken,
+            } => self.on_refill(&session, reply, taken),
+            Cmd::RefillTaken {
+                session,
+                parsed,
+                more,
+                severed,
+                taken,
+            } => self.on_refill_taken(&session, &parsed, more, severed, taken),
             Cmd::Stop => {}
         }
         self.arm();
@@ -554,6 +651,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         let sync = *self.node_sync.borrow_and_update();
         let now = self.now();
         self.driver.zone_mut().set_node_sync(sync, now);
+        let turned = sync == NodeSync::Synchronised && self.last_sync != NodeSync::Synchronised;
+        self.last_sync = sync;
+        if turned && !self.refill.open() {
+            self.refill.start();
+            self.start_refill();
+        }
         // A turn to synchronised makes held origins due now: poll rather
         // than wait for the grid.
         self.on_wake();
@@ -564,6 +667,10 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     fn on_wake(&mut self) {
         self.note_floors();
         let now = self.now();
+        if self.refill.missed(now) {
+            tracing::debug!("the session asked for a pool refill did not answer in time");
+            self.start_refill();
+        }
         let effects = self.driver.poll(now, &mut *self.rng);
         for effect in effects {
             self.apply(effect);
@@ -578,6 +685,126 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         }
         self.arm();
         self.publish();
+    }
+
+    /// Draw one session this round has not given up on and ask it for a
+    /// refill. With none, the round waits for the next session established.
+    fn start_refill(&mut self) {
+        if self.refill.open() {
+            return;
+        }
+        let mut sessions: Vec<ConnectionId> = self.sessions.keys().copied().collect();
+        sessions.sort_by_key(|id| *id.as_bytes());
+        while let Some(id) = self.refill.draw(&sessions, &mut *self.rng) {
+            if self.ask_refill(id) {
+                return;
+            }
+        }
+    }
+
+    /// Ask `id` for the transactions it shows that this node lacks. `false`
+    /// when the request could not be sent, and `id` is out of the round.
+    fn ask_refill(&mut self, id: ConnectionId) -> bool {
+        let Some(session) = self.sessions.get(&id).cloned() else {
+            self.refill.unsendable(id);
+            return false;
+        };
+        let hashes = self
+            .pool
+            .shown_ids()
+            .iter()
+            .map(|tx| *tx.as_bytes())
+            .collect();
+        let request = Message::GetTxpoolComplement(GetTxpoolComplement { hashes });
+        if let Err(refused) = session.send(&request) {
+            tracing::debug!(id = ?session.id(), %refused, "a pool refill request was not sent");
+            self.refill.unsendable(id);
+            return false;
+        }
+        let transit = match declaration(session.connector().column()).transit_ms() {
+            Assessment::Assessed(ms) => Millis::from(ms.ms()),
+            Assessment::NotAssessed => 0,
+        };
+        self.refill.asked(id, self.now(), transit);
+        tracing::debug!(id = ?session.id(), "asked a session for a pool refill");
+        true
+    }
+
+    /// A 2018. Accepted only from the session asked, once, before its
+    /// deadline; anything else closes the session. An accepted answer's
+    /// transactions are offered through that session's door as a refill:
+    /// admitted shown, and never relayed again.
+    fn on_refill(&mut self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken) {
+        let id = connection_id(session.id());
+        if !self.refill.answer(id, self.now()) {
+            tracing::debug!(
+                id = ?session.id(),
+                "a pool refill this node did not ask this session for, or a second or late one; closing the session"
+            );
+            session.close(CloseCause::new(CloseKind::RefillUnasked));
+            return;
+        }
+        let door = lock(&self.doors).get(&session.id().get()).cloned();
+        let (Some(door), false) = (door, reply.txs.is_empty()) else {
+            let next = self.refill.taken(id, false, false);
+            drop(taken);
+            self.after_refill(next);
+            return;
+        };
+        let state = Arc::new(Mutex::new(RefillBatch {
+            session: session.clone(),
+            remaining: reply.txs.len(),
+            parsed: Vec::new(),
+            severed: false,
+            more: reply.more,
+            taken: Some(taken),
+            inbox: self.inbox_tx.clone(),
+        }));
+        for blob in reply.txs {
+            let state = Arc::clone(&state);
+            door.offer(
+                blob,
+                Arrival::Refill,
+                Box::new(move |admit| lock(&state).answered(admit)),
+            );
+        }
+    }
+
+    /// The pool has answered every transaction of a refill batch: the
+    /// arrivals are recorded (a refill entry propagated), nothing is
+    /// relayed, and the next request goes only now.
+    fn on_refill_taken(
+        &mut self,
+        session: &Established,
+        parsed: &[TxId],
+        more: bool,
+        severed: bool,
+        taken: Taken,
+    ) {
+        let id = connection_id(session.id());
+        let propagated = self.driver.zone_mut().record_arrival(parsed, Some(id));
+        for tx in &propagated {
+            self.pool.shown(tx);
+        }
+        drop(taken);
+        if severed {
+            tracing::debug!(id = ?session.id(), "a pool refill held a malformed transaction; closing the session");
+            session.close(CloseCause::new(CloseKind::SessionRefused));
+        }
+        let next = self.refill.taken(id, more, severed);
+        self.after_refill(next);
+    }
+
+    fn after_refill(&mut self, next: Next) {
+        match next {
+            Next::Ask(id) => {
+                if !self.ask_refill(id) {
+                    self.start_refill();
+                }
+            }
+            Next::Draw => self.start_refill(),
+            Next::Done => {}
+        }
     }
 
     /// Per configured connector, the achieved outbound count against the
@@ -707,10 +934,6 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             tracing::debug!(token, "a carrier verdict named a token nothing holds");
             return;
         };
-        // Taken by a block meanwhile: nothing to relay or observe.
-        if !self.pool.holds(&pending.tx) {
-            return;
-        }
         let one = [(pending.tx, pending.blob)];
         if !outcome.was_sent() {
             if pending.local {
