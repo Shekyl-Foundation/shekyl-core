@@ -46,9 +46,19 @@ use shekyl_units::AtomicUnits;
 
 use crate::engine::bond_assembly::{
     sweep_funding_outputs, BondAssemblyError, FundingInputContext, FundingSelection,
-    SpentRecordsDurablyPruned, SweepOverflowPolicy,
+    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
 };
 use crate::engine::emission_source::EmissionClaimSource;
+
+/// What a claim's fee sweep is asked to fund, and how many spends fit beside
+/// the emission vin.
+#[derive(Clone, Copy)]
+pub(crate) struct ClaimFee {
+    /// The fee the selected spends must cover.
+    pub fee: AtomicUnits,
+    /// [`shekyl_tx_weight::max_spends_beside`] at the reference depth.
+    pub funding_limit: usize,
+}
 
 /// The backing-eligible subset of a persona's **spendable** funding records
 /// — possession is proof that every member's lineage is rung 1 or rung 2
@@ -314,7 +324,7 @@ impl DesignatedBacking {
         records: I,
         p_slot: PSlot,
         reserved: &BTreeSet<GlobalOutputIndex>,
-        fee: AtomicUnits,
+        ask: ClaimFee,
     ) -> Result<SweptFeeInputs, ClaimFundingError>
     where
         I: IntoIterator<Item = &'a PFundingOutputRecord>,
@@ -328,16 +338,19 @@ impl DesignatedBacking {
 
         let mut excluded = reserved.clone();
         excluded.insert(self.record.gindex);
-        // RefuseTooMany: consume-everything semantics + the claim's own
-        // emission vin in the cap — see `MAX_RETENTION_FUNDING_INPUTS`.
+        // RefuseTooMany: consume-everything semantics. `funding_limit` is how
+        // many fee spends fit beside the emission vin at this depth.
         let selection = sweep_funding_outputs(
             pruning_landed,
             records,
             p_slot,
             &excluded,
-            fee,
+            ask.fee,
             self.reference_height,
-            SweepOverflowPolicy::RefuseTooMany,
+            SweepLimit {
+                overflow: SweepOverflowPolicy::RefuseTooMany,
+                funding_limit: ask.funding_limit,
+            },
         )
         .map_err(|err| match err {
             // The sweep's typed empty-eligible-set refusal IS the structural
@@ -347,7 +360,9 @@ impl DesignatedBacking {
             // representable CT state) — that is a genuine shortfall whose
             // remedy is funding, and it keeps the shortfall taxonomy below.
             BondAssemblyError::NoSpendableFunding => {
-                ClaimFundingError::ClaimFeeInputsRequired { fee: fee.to_raw() }
+                ClaimFundingError::ClaimFeeInputsRequired {
+                    fee: ask.fee.to_raw(),
+                }
             }
             other => ClaimFundingError::Assembly(other),
         })?;
@@ -356,7 +371,7 @@ impl DesignatedBacking {
             source,
             backing: self,
             selection,
-            fee,
+            fee: ask.fee,
         })
     }
 }
@@ -712,7 +727,10 @@ mod tests {
             &Default::default(),
             shekyl_units::AtomicUnits::from_raw(required),
             reference_height,
-            SweepOverflowPolicy::RefuseTooMany,
+            crate::engine::bond_assembly::SweepLimit {
+                overflow: SweepOverflowPolicy::RefuseTooMany,
+                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
         .expect("sweep succeeds");
 
@@ -957,7 +975,10 @@ mod tests {
             &reserved,
             AtomicUnits::ZERO,
             reference_height,
-            SweepOverflowPolicy::RefuseTooMany,
+            crate::engine::bond_assembly::SweepLimit {
+                overflow: SweepOverflowPolicy::RefuseTooMany,
+                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
         .expect("plain sweep succeeds");
         assert!(
@@ -986,7 +1007,10 @@ mod tests {
                 &records,
                 PSlot::from_raw(0),
                 &reserved,
-                AtomicUnits::ZERO,
+                ClaimFee {
+                    fee: AtomicUnits::ZERO,
+                    funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                },
             )
             .expect("fee sweep succeeds");
         let fee_gindexes: Vec<u64> = swept
@@ -1046,7 +1070,10 @@ mod tests {
                 &records,
                 PSlot::from_raw(0),
                 &Default::default(),
-                AtomicUnits::ZERO,
+                ClaimFee {
+                    fee: AtomicUnits::ZERO,
+                    funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                },
             )
             .expect("fee sweep succeeds");
         let fee_gindexes: Vec<u64> = swept
@@ -1092,7 +1119,10 @@ mod tests {
                 &records,
                 PSlot::from_raw(0),
                 &Default::default(),
-                AtomicUnits::ZERO,
+                ClaimFee {
+                    fee: AtomicUnits::ZERO,
+                    funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                },
             )
             .err()
             .expect("a stale anchor must refuse");
@@ -1115,7 +1145,10 @@ mod tests {
                 &records,
                 PSlot::from_raw(0),
                 &Default::default(),
-                AtomicUnits::ZERO,
+                ClaimFee {
+                    fee: AtomicUnits::ZERO,
+                    funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                },
             )
             .err()
             .expect("the count-as-height anchor must refuse");
@@ -1161,7 +1194,10 @@ mod tests {
                     &records,
                     PSlot::from_raw(0),
                     &Default::default(),
-                    AtomicUnits::from_raw(fee),
+                    ClaimFee {
+                        fee: AtomicUnits::from_raw(fee),
+                        funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                    },
                 )
                 .err()
                 .expect("an empty fee selection must refuse");
@@ -1194,7 +1230,10 @@ mod tests {
             &with_short,
             PSlot::from_raw(0),
             &Default::default(),
-            AtomicUnits::from_raw(1_000),
+            ClaimFee {
+                fee: AtomicUnits::from_raw(1_000),
+                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
         .err()
         .expect("short fee funding must refuse");
@@ -1233,7 +1272,10 @@ mod tests {
             &with_zero,
             PSlot::from_raw(0),
             &Default::default(),
-            AtomicUnits::from_raw(1_000),
+            ClaimFee {
+                fee: AtomicUnits::from_raw(1_000),
+                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
         .err()
         .expect("zero-value fee funding must refuse as a shortfall");
@@ -1276,7 +1318,10 @@ mod tests {
                 &records,
                 PSlot::from_raw(0),
                 &Default::default(),
-                AtomicUnits::ZERO,
+                ClaimFee {
+                    fee: AtomicUnits::ZERO,
+                    funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                },
             )
             .expect("fee sweep succeeds")
         };

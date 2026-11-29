@@ -8,8 +8,9 @@
 use shekyl_fcmp_proofs::FcmpPlusPlus;
 
 use super::weight::{
-    fcmp_proof_len, is_legal_shape, max_buildable_inputs, max_inputs_at, pqc_auth_weight,
-    spend_weight, NonCoinbaseOutputs, TREE_DEPTH_FLOOR,
+    fcmp_proof_len, is_legal_shape, max_buildable_inputs, max_inputs_at, max_spends_beside,
+    pqc_auth_weight, spend_weight, spend_weight_beside, BesideSpend, NonCoinbaseOutputs,
+    TREE_DEPTH_FLOOR,
 };
 use super::{MAX_FCMP_INPUTS, TX_WEIGHT_LIMIT};
 use shekyl_curve_generators::{ProofLayers, SpendLayers, MAX_TREE_DEPTH};
@@ -224,4 +225,43 @@ fn the_buildable_limit_fits_at_the_widest_fee() {
     assert_eq!(max_buildable_inputs(two, SpendLayers::known(4)), 22);
     assert_eq!(max_buildable_inputs(two, SpendLayers::known(5)), 21);
     assert_eq!(max_buildable_inputs(two, SpendLayers::DEEPEST), 18);
+}
+
+/// A full count-headroom of funding spends beside a bond-post vin is not a
+/// transaction the weight limit admits once the tree is deep enough for the
+/// cap to sit on the boundary.
+#[test]
+fn a_bond_vin_tightens_the_funding_limit_where_the_cap_is_tight() {
+    use super::{bond_post_input_len, BondInputKind, Holdings};
+
+    let two = NonCoinbaseOutputs::FEWEST;
+    let depth_4 = SpendLayers::known(4);
+    let join_market = BesideSpend::new(
+        bond_post_input_len(BondInputKind::JoinMarket, &Holdings::CompleteTree),
+        pqc_auth_weight(),
+    )
+    .expect("a bond vin has bytes");
+    let funding = max_spends_beside(two, depth_4, join_market);
+    assert!(
+        funding < max_buildable_inputs(two, depth_4),
+        "the archival vin is heavier than the slack under a full ToKey selection, funding {funding}"
+    );
+    assert!(
+        spend_weight_beside(
+            funding,
+            two.get(),
+            depth_4.as_proof(),
+            u64::MAX,
+            join_market,
+        ) <= TX_WEIGHT_LIMIT
+    );
+    assert!(
+        spend_weight_beside(
+            funding + 1,
+            two.get(),
+            depth_4.as_proof(),
+            u64::MAX,
+            join_market,
+        ) > TX_WEIGHT_LIMIT
+    );
 }

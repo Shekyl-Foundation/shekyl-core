@@ -60,7 +60,8 @@ use {
 // shekyl-wire directly; the cap stays crate-internal under this crate's name.
 pub use shekyl_curve_generators::{ProofLayers, SpendLayers, MAX_TREE_DEPTH, MIN_SPEND_LAYERS};
 pub use shekyl_wire::transaction::weight::{
-    is_legal_shape, max_buildable_inputs, max_inputs_at, NonCoinbaseOutputs,
+    is_legal_shape, max_buildable_inputs, max_inputs_at, max_spends_beside, BesideSpend,
+    NonCoinbaseOutputs,
 };
 use shekyl_wire::transaction::MAX_FCMP_INPUTS as MAX_INPUTS;
 pub use shekyl_wire::transaction::{MAX_OUTPUTS, MIN_NON_COINBASE_OUTPUTS};

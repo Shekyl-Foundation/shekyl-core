@@ -316,22 +316,53 @@ pub(crate) struct FundingSelection {
 /// persona until durable removal lands. [`SpentRecordsDurablyPruned`] makes
 /// that sequencing compile-enforced. See FOLLOWUPS "2d-1 WI-2 — durable
 /// removal of SPENT funding outputs".
-/// The funding-input headroom every consumer of [`sweep_funding_outputs`]
-/// has: [`shekyl_tx_builder::MAX_INPUTS`] **minus the one non-funding vin**
-/// each of those transactions appends. The consensus cap
-/// (`shekyl_wire::transaction::MAX_FCMP_INPUTS`, CEN-I4) bounds the whole
-/// `vin`, and every retention-family transaction this sweep funds carries
-/// exactly one vin that is not a funding spend: the bond post's bond vin,
-/// the exit's `Release` vin, the claim's emission vin. A selection of
-/// `MAX_INPUTS` funding records therefore assembles a `MAX_INPUTS + 1`-vin
-/// transaction, which the validator refuses. The drain does not take this
-/// constant: a drain is transfer-shaped with no extra vin, so its selector
-/// caps at the full [`shekyl_tx_builder::MAX_INPUTS`].
+/// The count headroom every consumer of [`sweep_funding_outputs`] has:
+/// [`shekyl_tx_builder::MAX_INPUTS`] **minus the one non-funding vin** each of
+/// those transactions appends (CEN-I4 counts the whole `vin`).
+///
+/// This is the count cap, not the weight cap. A deep tree, or a heavy archival
+/// vin, admits fewer funding spends. Callers pass that answer from
+/// [`shekyl_tx_weight::max_spends_beside`]; the sweep never selects past this
+/// headroom either. The drain does not take this constant: a drain is
+/// transfer-shaped, so its selector caps at [`shekyl_tx_weight::max_buildable_inputs`].
 pub(crate) const MAX_RETENTION_FUNDING_INPUTS: usize = shekyl_tx_builder::MAX_INPUTS - 1;
 
-/// What [`sweep_funding_outputs`] does when the eligible set exceeds
-/// [`MAX_RETENTION_FUNDING_INPUTS`]. The policy is the CALLER's semantics,
-/// named at the call site — the headroom itself is not optional.
+/// How many funding spends fit beside this bond-post vin at `depth`.
+///
+/// The vin length is [`shekyl_wire::transaction::bond_post_input_len`]: the
+/// writer's own bytes, with the amount varints at their widest, so the
+/// selection cannot be pushed over CEN-H3 by the amounts it computes.
+/// `None` when `depth` is not a spend depth.
+#[must_use]
+pub(crate) fn bond_funding_limit(
+    depth: u8,
+    kind: shekyl_wire::transaction::BondInputKind,
+    holdings: &shekyl_archival_retention::HoldingsDescriptor,
+) -> Option<usize> {
+    use shekyl_archival_retention::HoldingsKind;
+    use shekyl_tx_weight::{max_spends_beside, BesideSpend, NonCoinbaseOutputs, SpendLayers};
+    use shekyl_wire::transaction::{weight::pqc_auth_weight, Holdings};
+
+    let layers = SpendLayers::new(depth)?;
+    let wire_holdings = match holdings.kind {
+        HoldingsKind::CompleteTree => Holdings::CompleteTree,
+        HoldingsKind::ShardSetCompact => {
+            Holdings::ShardSetCompact(holdings.shard_ids.as_slice().to_vec())
+        }
+    };
+    let vin_len = shekyl_wire::transaction::bond_post_input_len(kind, &wire_holdings);
+    let beside = BesideSpend::new(vin_len, pqc_auth_weight())?;
+    Some(max_spends_beside(
+        NonCoinbaseOutputs::FEWEST,
+        layers,
+        beside,
+    ))
+}
+
+/// What [`sweep_funding_outputs`] does when the eligible set exceeds the
+/// funding limit, and what that limit is. The policy is the caller's
+/// semantics. The limit is [`max_spends_beside`](shekyl_tx_weight::max_spends_beside)
+/// at the reference depth, and never above [`MAX_RETENTION_FUNDING_INPUTS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SweepOverflowPolicy {
     /// Refuse, typed ([`BondAssemblyError::TooManyFundingInputs`]). For the
@@ -350,6 +381,16 @@ pub(crate) enum SweepOverflowPolicy {
     CapLargest,
 }
 
+/// The sweep's bound: how many funding spends it may take, and what it does
+/// with a pool that does not fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SweepLimit {
+    /// Refuse or cap when the eligible set is longer than [`Self::funding_limit`].
+    pub overflow: SweepOverflowPolicy,
+    /// Funding spends that fit beside this transaction's non-spend vin.
+    pub funding_limit: usize,
+}
+
 pub(crate) fn sweep_funding_outputs<'a, I>(
     _pruning_landed: &SpentRecordsDurablyPruned,
     records: I,
@@ -357,7 +398,7 @@ pub(crate) fn sweep_funding_outputs<'a, I>(
     reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
     required: AtomicUnits,
     reference_height: BlockHeight,
-    overflow: SweepOverflowPolicy,
+    limit: SweepLimit,
 ) -> Result<FundingSelection, BondAssemblyError>
 where
     I: IntoIterator<Item = &'a PFundingOutputRecord>,
@@ -374,15 +415,16 @@ where
     // gindexes, so the order is total and deterministic.
     eligible.sort_by_key(|r| (r.height, r.gindex));
 
-    // The vin-headroom bound (see [`MAX_RETENTION_FUNDING_INPUTS`]): applied
-    // BEFORE the sufficiency arithmetic, so a shortfall reported below is a
+    // The caller's limit, and never past the vin-count headroom. Applied
+    // before the sufficiency arithmetic, so a shortfall reported below is a
     // shortfall of the selection that would actually assemble.
-    if eligible.len() > MAX_RETENTION_FUNDING_INPUTS {
-        match overflow {
+    let funding_limit = limit.funding_limit.min(MAX_RETENTION_FUNDING_INPUTS);
+    if eligible.len() > funding_limit {
+        match limit.overflow {
             SweepOverflowPolicy::RefuseTooMany => {
                 return Err(BondAssemblyError::TooManyFundingInputs {
                     count: eligible.len(),
-                    max: MAX_RETENTION_FUNDING_INPUTS,
+                    max: funding_limit,
                 });
             }
             SweepOverflowPolicy::CapLargest => {
@@ -392,7 +434,7 @@ where
                         .then(a.height.cmp(&b.height))
                         .then(a.gindex.cmp(&b.gindex))
                 });
-                eligible.truncate(MAX_RETENTION_FUNDING_INPUTS);
+                eligible.truncate(funding_limit);
                 eligible.sort_by_key(|r| (r.height, r.gindex));
             }
         }
@@ -567,7 +609,10 @@ mod tests {
             &reserved,
             AtomicUnits::from_raw(required),
             reference_height,
-            overflow,
+            SweepLimit {
+                overflow,
+                funding_limit: MAX_RETENTION_FUNDING_INPUTS,
+            },
         )
     }
 

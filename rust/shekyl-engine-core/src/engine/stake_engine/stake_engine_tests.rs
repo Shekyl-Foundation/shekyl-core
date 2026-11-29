@@ -1410,7 +1410,10 @@ mod emission_claim_assembly {
                 &records,
                 PSlot::from_raw(0),
                 &Default::default(),
-                AtomicUnits::from_raw(self.fee),
+                crate::engine::backing_set::ClaimFee {
+                    fee: AtomicUnits::from_raw(self.fee),
+                    funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                },
             )
             .expect("the fee sweep mints the sealed witness");
             let paths: Vec<MembershipPath> = swept

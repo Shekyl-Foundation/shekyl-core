@@ -374,11 +374,37 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
             .map_err(|e| BondAssemblyError::build("claim auth encoding", e))?;
 
         // ── Step 14: the completed vin joins the prefix as an extra input.
-        let emission_input = Input::ArchivalRewardEmission {
-            canonical_bytes: vin
-                .serialize()
-                .map_err(|e| BondAssemblyError::build("emission vin encoding", e))?,
-        };
+        let canonical_bytes = vin
+            .serialize()
+            .map_err(|e| BondAssemblyError::build("emission vin encoding", e))?;
+        let vin_len = 1
+            + shekyl_wire::varint::varint_len(canonical_bytes.len() as u64)
+            + canonical_bytes.len();
+        let beside = shekyl_tx_weight::BesideSpend::new(
+            vin_len,
+            shekyl_wire::transaction::weight::pqc_auth_weight(),
+        )
+        .ok_or_else(|| BondAssemblyError::build("emission vin", "the vin encoded no bytes"))?;
+        let layers =
+            shekyl_tx_weight::SpendLayers::new(msg.tree_ctx.tree_depth).ok_or_else(|| {
+                BondAssemblyError::build(
+                    "reference tree depth",
+                    "the reference tree has nothing to spend",
+                )
+            })?;
+        let outputs =
+            shekyl_tx_weight::NonCoinbaseOutputs::new(output_infos.len()).ok_or_else(|| {
+                BondAssemblyError::build("claim outputs", "not a non-coinbase output count")
+            })?;
+        let funding_limit = shekyl_tx_weight::max_spends_beside(outputs, layers, beside);
+        if prepared.len() > funding_limit {
+            return Err(BondAssemblyError::TooManyFundingInputs {
+                count: prepared.len(),
+                max: funding_limit,
+            }
+            .into());
+        }
+        let emission_input = Input::ArchivalRewardEmission { canonical_bytes };
         let extra_inputs = vec![emission_input];
 
         // ── Step 15: fee-side proving (Bp+ over all three vouts, loud one

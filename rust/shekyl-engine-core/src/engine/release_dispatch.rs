@@ -102,8 +102,8 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
-    sweep_funding_outputs, BondAssemblyError, FundingInputContext, SpentRecordsDurablyPruned,
-    SweepOverflowPolicy,
+    bond_funding_limit, sweep_funding_outputs, BondAssemblyError, FundingInputContext,
+    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
 };
 use super::bond_orchestrator::{anchored_reference_block, p_lane_floor_fee};
 use super::curve_tree_actor::CurveTreeHandleError;
@@ -522,7 +522,7 @@ where
         // without that, a record within those units of the fee passes
         // every named check and then fails in the builder as a zero-amount
         // vout, an unnamed refusal on the one path rule 82 most cares about.
-        let (reference, _tree_depth) =
+        let (reference, tree_depth) =
             anchored_reference_block(&curve_tree, chain_tip, block_hash_at)
                 .await
                 .map_err(StakeEngineError::from)?;
@@ -536,6 +536,23 @@ where
         // pool fragmented past the vin headroom caps to the largest subset
         // (see `SweepOverflowPolicy`) instead of refusing — leftovers go to
         // the retired persona's drain.
+        let holdings = fetched
+            .source()
+            .bond
+            .as_ref()
+            .map(|bond| &bond.holdings)
+            .ok_or(ReleaseRequestError::NoBondRecord)?;
+        let funding_limit = bond_funding_limit(
+            tree_depth,
+            shekyl_wire::transaction::BondInputKind::Other,
+            holdings,
+        )
+        .ok_or_else(|| {
+            StakeEngineError::from(BondAssemblyError::build(
+                "reference tree depth",
+                "the reference tree has nothing to spend",
+            ))
+        })?;
         let selection = sweep_funding_outputs(
             pruning_landed,
             funding_records,
@@ -543,7 +560,10 @@ where
             reserved,
             required,
             reference_height,
-            SweepOverflowPolicy::CapLargest,
+            SweepLimit {
+                overflow: SweepOverflowPolicy::CapLargest,
+                funding_limit,
+            },
         )
         .map_err(StakeEngineError::from)?;
 
