@@ -337,10 +337,18 @@ impl SpendPublicKey {
     /// the point is neither the identity nor has a small-order component.
     /// [`CryptoError::InvalidKeyMaterial`] otherwise.
     ///
-    /// A key that passes is canonically encoded: each of the 19 encodings
-    /// with `y` at or above the field prime, and the two with `x = 0` and
-    /// the sign bit set, decodes to the identity or a point of small
-    /// order. So the bytes are the point's own compression.
+    /// A key that passes is canonically encoded, so its bytes are the
+    /// point's own compression, because the check demands a torsion-free
+    /// point and not merely one that is not of small order. Of the 19
+    /// encodings with `y` at or above the field prime (`y = p + k`), 7 are
+    /// not on the curve (k = 2, 7, 8, 11, 12, 13, 17), 2 decode to points
+    /// of small order (k = 0, 1), and 10 decode to points of large mixed
+    /// order (k = 3, 4, 5, 6, 9, 10, 14, 15, 16, 18), which only the
+    /// torsion-free requirement refuses. The two with `x = 0` and the sign
+    /// bit set decode to the identity and the point of order 2. Weakening
+    /// the check to "not of small order" would admit the 10, and signing,
+    /// which pays change to the key's bytes as they are, would pay to an
+    /// encoding that is not the point's.
     pub fn prime_order_point(&self) -> Result<EdwardsPoint, CryptoError> {
         crate::output::recipient_spend_point(&self.0)
     }
@@ -461,6 +469,27 @@ mod tests {
             bytes[0] += k;
             assert!(refused(bytes), "y = p + {k}");
         }
+        // Ten of them decode to points of large mixed order: not of small
+        // order, yet refused, because the check demands a torsion-free
+        // point. A check weakened to "not small order" fails here.
+        let mut mixed = 0;
+        for k in [3u8, 4, 5, 6, 9, 10, 14, 15, 16, 18] {
+            let mut bytes = FIELD_PRIME_LE;
+            bytes[0] += k;
+            let point = CompressedEdwardsY(bytes)
+                .decompress()
+                .expect("y = p + k decodes for these k");
+            assert!(!point.is_small_order(), "y = p + {k} is not small order");
+            assert!(!point.is_torsion_free(), "y = p + {k} has a torsion part");
+            assert_ne!(
+                point.compress().to_bytes(),
+                bytes,
+                "y = p + {k} recompresses"
+            );
+            assert!(refused(bytes), "y = p + {k}");
+            mixed += 1;
+        }
+        assert_eq!(mixed, 10);
         // x = 0 with the sign bit: y = 1 (the identity) and y = p - 1.
         let mut plus_one = [0u8; 32];
         plus_one[0] = 1;
