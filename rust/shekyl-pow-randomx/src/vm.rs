@@ -176,34 +176,6 @@ impl F128 {
     }
 }
 
-/// Test-only: panic after a set number of dispatched instructions,
-/// for the test that a panic mid-hash leaves the caller's control word
-/// as it found it.
-#[cfg(test)]
-pub(crate) mod panic_hook {
-    use std::cell::Cell;
-    thread_local! {
-        pub(crate) static PANIC_AFTER: Cell<u64> = const { Cell::new(u64::MAX) };
-    }
-    /// Counts down; once at zero, panics at the first instruction
-    /// dispatched while the rounding mode is not nearest.
-    pub(crate) fn tick(fprc: u32) {
-        PANIC_AFTER.with(|c| {
-            let n = c.get();
-            if n == 0 {
-                if fprc != 0 {
-                    c.set(u64::MAX);
-                    panic!("panic_hook: planted panic mid-hash, mode {fprc}");
-                }
-                return;
-            }
-            if n != u64::MAX {
-                c.set(n - 1);
-            }
-        });
-    }
-}
-
 /// Number of [`Instruction`]s in a single RandomX v2 [`Program`].
 ///
 /// `RANDOMX_PROGRAM_SIZE_V2 = 384` per
@@ -865,6 +837,23 @@ fn fp_reg(index: u8) -> usize {
     usize::from(index) % REGISTER_COUNT_FLT
 }
 
+/// The most FDIV_M instructions this program has on one E register.
+/// The program does not change during a run, so the census records
+/// this once per [`VmState::execute_program`].
+#[cfg(test)]
+fn max_fdiv_m_on_one_e_register(program: &Program) -> u32 {
+    let mut on_register = [0u32; REGISTER_COUNT_FLT];
+    for instruction in &program.instructions {
+        if matches!(
+            decode_instruction_type(instruction.opcode),
+            InstructionType::FDivM
+        ) {
+            on_register[fp_reg(instruction.dst)] += 1;
+        }
+    }
+    on_register.into_iter().max().unwrap_or(0)
+}
+
 fn mod_mem(instr: &Instruction) -> bool {
     !instr.mod_.is_multiple_of(4)
 }
@@ -1152,17 +1141,16 @@ pub(crate) struct VmState {
     /// init: never mutated by any bytecode opcode (only consumed as
     /// `fsrc` by FADD_R, FSUB_R, FMUL_R).
     pub(crate) a: [F128; 4],
-    /// FPU rounding-mode register. Spec §5.2.5 + `randomx_vm::fprc`
-    /// (the field is on `randomx_vm`, not `NativeRegisterFile`, per
-    /// the spec's separation of FP state from architectural state).
-    /// Read by CFROUND; written by CFROUND. Per
-    /// [`RANDOMX_V2_PHASE2C_PLAN.md`](../../../docs/design/RANDOMX_V2_PHASE2C_PLAN.md)
-    /// §5.2 F2, Phase 2c's stub-NOP dispatch does not read or write
-    /// `fprc`; the actual rounding-mode plumbing lands in 2d.
+    /// Rounding mode the last CFROUND published (`0` nearest, `1` down,
+    /// `2` up, `3` toward zero). Spec §5.2.5 + `randomx_vm::fprc`
+    /// (the field is on `randomx_vm`, not `NativeRegisterFile`).
+    /// Each floating-point instruction reads it and applies it inside
+    /// its own block ([`crate::fpu_rounding`]).
     pub(crate) fprc: u32,
-    /// The rounding blocks' environment: the fixed control words and
-    /// the calling thread's word, captured at the start of every
-    /// [`VmState::execute_program`] ([`FpEnv::capture`]).
+    /// Rounding environment for this program run: the caller's control
+    /// word, captured at the start of every [`VmState::execute_program`]
+    /// ([`FpEnv::capture`]), and whether nearest mode may run as plain
+    /// Rust. The fixed control words are not stored here.
     pub(crate) fp: FpEnv,
     /// 2 MiB scratchpad. Spec §5.2.7 + `VmBase::scratchpad`. Backing
     /// storage for all M-form opcodes (IADD_M, ISUB_M, IMUL_M,
@@ -1653,6 +1641,14 @@ impl VmState {
         // The calling thread's control word, read once for the run;
         // every floating-point block writes it back as it ends.
         self.fp = FpEnv::capture();
+        // FDIV_M per E register is a property of the program, so the
+        // census records it once here, not once per iteration.
+        #[cfg(test)]
+        if self.fp.records_census() {
+            crate::fpu_rounding::fp_census::note_program(max_fdiv_m_on_one_e_register(
+                &self.program,
+            ));
+        }
 
         // Spec §4.6.1: initial sp_addr derivation from mem.mx / mem.ma.
         // The two addresses drive the per-iteration scratchpad reads
@@ -1679,20 +1675,21 @@ impl VmState {
     /// [`FpEnv::plain_nearest`] for this run: nearest-mode
     /// floating-point instructions run as plain Rust only when it
     /// holds ([`Self::execute_iteration`] picks the loop).
+    ///
+    /// A test build watches the loop only while a census recording or
+    /// a panic probe is armed ([`iteration_watch`]). A disarmed
+    /// iteration pays one branch.
     fn run_instructions<const PLAIN: bool>(&mut self) {
-        // Test-only: how often each instruction runs this iteration,
-        // for the subnormal test's census (the CBRANCH bound).
         #[cfg(test)]
-        let mut runs = [0u16; PROGRAM_SIZE];
+        let mut watch = iteration_watch::IterationWatch::start(self.fp.records_census());
         let mut instr_idx = 0usize;
         while instr_idx < PROGRAM_SIZE {
             self.exec_pc = u16::try_from(instr_idx).expect("PROGRAM_SIZE fits in u16");
             self.branch_pc = u16::MAX;
             let instr = self.program.instructions[instr_idx];
             #[cfg(test)]
-            {
-                panic_hook::tick(self.fprc);
-                runs[instr_idx] += 1;
+            if watch.active() {
+                watch.observe(self.fprc, instr_idx);
             }
             dispatch_instruction::<PLAIN>(&instr, self);
             if self.branch_pc == u16::MAX {
@@ -1704,18 +1701,7 @@ impl VmState {
         self.exec_pc = u16::MAX;
         self.branch_pc = u16::MAX;
         #[cfg(test)]
-        {
-            let mut fdiv_m = [0u32; REGISTER_COUNT_FLT];
-            for ins in &self.program.instructions {
-                if matches!(decode_instruction_type(ins.opcode), InstructionType::FDivM) {
-                    fdiv_m[fp_reg(ins.dst)] += 1;
-                }
-            }
-            crate::fpu_rounding::fp_census::note_iteration(
-                runs.iter().copied().max().unwrap_or(0),
-                fdiv_m.iter().copied().max().unwrap_or(0),
-            );
-        }
+        watch.finish();
     }
 
     /// Run **one** iteration of the spec §4.6 loop body.
@@ -1806,13 +1792,10 @@ impl VmState {
             self.e[i] = mask_register_exponent_mantissa(raw, self.e_mask);
         }
 
-        // Spec §4.6.4: dispatch through the 384 parsed instructions.
-        // In Phase 2c the body is NOP per §5.1.1 frozen surface 1;
-        // Phase 2d replaces dispatch_instruction's body with the
-        // 28 opcode-handler dispatch table.
-        // The caller's word is fixed for the run, so whether nearest
-        // mode may run as plain Rust is decided here, per iteration,
-        // and each instruction tests only its mode.
+        // Spec §4.6.4: the 384 instructions, under the branch targets
+        // CBRANCH sets. The caller's word is fixed for the run, so
+        // whether nearest mode may run as plain Rust is chosen here,
+        // once per iteration, and each instruction tests only its mode.
         if self.fp.plain_nearest() {
             self.run_instructions::<true>();
         } else {
@@ -3886,169 +3869,11 @@ mod tests {
     }
 }
 
-/// The rounding blocks seen from a whole hash ([`crate::fpu_rounding`]):
-/// a hash leaves the caller's control word as it found it, on return
-/// and on unwind, and its value does not depend on that word.
 #[cfg(test)]
-mod fp_control_word_tests {
-    use super::tests::shared_prepared_cache;
-    use super::*;
-    use crate::fpu_rounding::{control_bits, with_caller_word, FLUSH_TO_ZERO_WORD};
+mod iteration_watch;
 
-    /// The first `n` inputs whose hash ends with CFROUND's mode not
-    /// nearest, where a mode left in the hardware would show, with
-    /// their hashes; `check` runs after every hash computed.
-    fn hashes_ending_directed(n: usize, mut check: impl FnMut()) -> Vec<(Vec<u8>, [u8; 32])> {
-        let p = shared_prepared_cache();
-        let mut out = Vec::new();
-        for i in 0u32..64 {
-            let d = i.to_le_bytes().to_vec();
-            let mut st = VmState::new();
-            let h = compute_hash_inner(&mut st, p, &d);
-            check();
-            if st.fprc != 0 {
-                out.push((d, h));
-                if out.len() == n {
-                    return out;
-                }
-            }
-        }
-        panic!(
-            "found {} of {n} inputs ending in a directed mode among the first 64",
-            out.len()
-        );
-    }
-
-    #[test]
-    fn a_hash_returns_the_control_word_it_found() {
-        let before = control_bits();
-        let _ = hashes_ending_directed(2, || {
-            assert_eq!(
-                control_bits(),
-                before,
-                "control word changed by a hash ({before:#x} -> {:#x})",
-                control_bits()
-            );
-        });
-    }
-
-    #[test]
-    fn a_panic_mid_hash_leaves_the_control_word_it_found() {
-        let p = shared_prepared_cache();
-        let before = control_bits();
-        // A sixth of the way into the hash, at the first instruction
-        // after that point that runs in a directed mode.
-        panic_hook::PANIC_AFTER.with(|c| c.set(1_000_000));
-        let r = std::panic::catch_unwind(|| crate::compute_hash(p, &[0u8; 4]));
-        panic_hook::PANIC_AFTER.with(|c| c.set(u64::MAX));
-        assert!(r.is_err(), "the planted panic did not fire");
-        let after = control_bits();
-        assert_eq!(
-            after, before,
-            "control word after unwind {after:#x}, before {before:#x}"
-        );
-    }
-
-    /// With the caller's flush-to-zero (and, on x86_64,
-    /// denormals-are-zero) on, the hash is unchanged and the caller's
-    /// word comes back.
-    #[test]
-    fn a_hash_under_the_callers_flush_to_zero_is_unchanged() {
-        let p = shared_prepared_cache();
-        let want = hashes_ending_directed(2, || {});
-        let (got, word_after) = with_caller_word(FLUSH_TO_ZERO_WORD, || {
-            let got: Vec<[u8; 32]> = want
-                .iter()
-                .map(|(d, _)| crate::compute_hash(p, d))
-                .collect();
-            (got, control_bits())
-        });
-        assert_eq!(
-            word_after, FLUSH_TO_ZERO_WORD,
-            "the caller's word must come back"
-        );
-        for ((d, w), g) in want.iter().zip(&got) {
-            assert_eq!(
-                g, w,
-                "input {d:?}: the hash must not depend on the caller's flush-to-zero"
-            );
-        }
-    }
-}
-
-/// RandomX's floating-point instructions never see or produce a
-/// subnormal: the premise of "IEEE results on every architecture, no
-/// flush-to-zero" (`docs/design/RANDOMX_V2_SPEC_ANCHORS.md`, Tier 4).
-/// The proof (decision record §5) rests on two program shapes this
-/// census also checks: no instruction runs more than three times in
-/// one iteration (CBRANCH blocks are disjoint and two consecutive
-/// carries are impossible), and no program has 256 or more FDIV_M on
-/// one E register (the only way an E value could fall below 2^-1022;
-/// probability about 2^-1698.6 per program).
 #[cfg(test)]
-mod subnormal_tests {
-    use super::tests::shared_prepared_cache;
-    use crate::fpu_rounding::fp_census as census;
+mod fp_control_word_tests;
 
-    /// Hash `inputs_per_seedhash` inputs under each prepared cache and
-    /// check the census.
-    fn census_holds(caches: &[&crate::PreparedCache], inputs_per_seedhash: u32) {
-        let _ = census::take();
-        for p in caches {
-            for i in 0..inputs_per_seedhash {
-                let _ = crate::compute_hash(p, &[i.to_le_bytes(), [0x5B; 4]].concat());
-            }
-        }
-        let c = census::take();
-        let hashes = caches.len() as u64 * u64::from(inputs_per_seedhash);
-        assert_eq!(
-            c.subnormal_inputs, 0,
-            "a subnormal operand reached an instruction ({hashes} hashes)"
-        );
-        assert_eq!(
-            c.subnormal_results, 0,
-            "an instruction produced a subnormal ({hashes} hashes)"
-        );
-        assert_eq!(
-            c.nan_results, 0,
-            "an instruction produced a NaN ({hashes} hashes)"
-        );
-        for (op, modes) in c.ops.iter().enumerate() {
-            for (mode, n) in modes.iter().enumerate() {
-                assert!(*n > 0, "operation {op} never ran in mode {mode} over {hashes} hashes: the census is not exercising it");
-            }
-        }
-        assert!(
-            c.max_runs_per_instruction <= 3,
-            "an instruction ran {} times in one iteration",
-            c.max_runs_per_instruction
-        );
-        assert!(
-            c.max_fdiv_m_per_e_register < 256,
-            "a program has {} FDIV_M on one E register",
-            c.max_fdiv_m_per_e_register
-        );
-        eprintln!(
-            "census: {hashes} hashes, {} iterations, ops {:?}, max runs per instruction {}, max FDIV_M per E register {}",
-            c.iterations, c.ops, c.max_runs_per_instruction, c.max_fdiv_m_per_e_register
-        );
-    }
-
-    #[test]
-    fn no_subnormal_reaches_or_leaves_an_instruction() {
-        census_holds(&[shared_prepared_cache()], 2);
-    }
-
-    #[test]
-    #[ignore = "long: RANDOMX_FP_CENSUS_SEEDHASHES x 64 hashes (default 8); the nightly runs it"]
-    fn no_subnormal_reaches_or_leaves_an_instruction_long() {
-        let n: u8 = std::env::var("RANDOMX_FP_CENSUS_SEEDHASHES")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(8);
-        let caches: Vec<crate::PreparedCache> = (0..n)
-            .map(|k| crate::PreparedCache::derive(crate::Seedhash::from_bytes([k; 32])))
-            .collect();
-        census_holds(&caches.iter().collect::<Vec<_>>(), 64);
-    }
-}
+#[cfg(test)]
+mod subnormal_tests;

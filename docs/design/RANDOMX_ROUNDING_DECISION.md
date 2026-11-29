@@ -165,8 +165,8 @@ asserts:
 - no subnormal operand or result, and no NaN;
 - every operation × mode cell populated;
 - at most three runs of any instruction in one iteration, counted in the
-  dispatch loop;
-- fewer than 256 FDIV_M on any E register in any program run.
+  dispatch loop while the census is armed;
+- fewer than 256 FDIV_M on any E register, counted once per program.
 
 The quick tier hashes two inputs per PR. The long tier,
 `no_subnormal_reaches_or_leaves_an_instruction_long` (8 seedhashes × 64

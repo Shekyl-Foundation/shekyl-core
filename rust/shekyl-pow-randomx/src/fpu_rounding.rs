@@ -29,7 +29,9 @@
 //! already the fixed nearest word, an instruction is plain Rust. That
 //! fact is fixed for the run, so the VM decides it once per iteration
 //! and runs one of two instruction loops (the `PLAIN` parameter of the
-//! operations); an instruction tests only its mode.
+//! operations); an instruction tests only its mode. The same capture
+//! snaps, in a test build, whether a census recording is armed.
+//! Classification runs only then.
 //!
 //! This module is the crate's only reader and writer of MXCSR / FPCR;
 //! `scripts/ci/check_randomx_fpu_rounding.sh` holds it to a fixed
@@ -58,6 +60,8 @@ compile_error!("shekyl-pow-randomx FPU rounding is implemented only for x86_64 a
 pub(crate) mod fp_census;
 #[cfg(test)]
 pub(crate) mod oracle;
+#[cfg(test)]
+pub(crate) mod panic_probe;
 #[cfg(test)]
 mod tests;
 
@@ -112,7 +116,8 @@ const FIXED_WORDS: [ControlWord; 4] = [fixed_word(0), fixed_word(1), fixed_word(
 const FIXED_TABLE: &[ControlWord; 4] = &FIXED_WORDS;
 
 /// What a program run needs to compute RandomX floating-point
-/// instructions: the caller's word.
+/// instructions: the caller's word, and whether nearest mode may run
+/// as plain Rust. A test build also snaps whether the census is armed.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FpEnv {
     /// The caller's word, written back at the end of every block.
@@ -120,6 +125,50 @@ pub(crate) struct FpEnv {
     /// The caller's control bits are the fixed nearest word, so a
     /// nearest-mode instruction can run as plain Rust.
     plain_nearest: bool,
+    /// Snapped from the census `recording` flag at [`Self::capture`].
+    /// An operation records only when this is set, so a disarmed test
+    /// build does not call into the census.
+    #[cfg(test)]
+    record_census: bool,
+}
+
+/// The five operations. Plain Rust when nearest may be plain, otherwise
+/// the architecture's block. A test build then calls `FpEnv::record`
+/// when a census recording is armed.
+macro_rules! rounding_op {
+    (bin $method:ident, $hw:ident, $census_op:ident, $op:tt, $doc:literal) => {
+        #[doc = $doc]
+        #[inline(always)]
+        pub(crate) fn $method<const PLAIN: bool>(
+            &self,
+            a: [f64; 2],
+            b: [f64; 2],
+            mode: u32,
+        ) -> [f64; 2] {
+            let r = if self.plain::<PLAIN>(mode) {
+                [a[0] $op b[0], a[1] $op b[1]]
+            } else {
+                hw::$hw(Self::fixed_arg(mode), self.caller_arg(), a, b)
+            };
+            #[cfg(test)]
+            self.record(fp_census::Op::$census_op, mode, a, b, r);
+            r
+        }
+    };
+    (sqrt $doc:literal) => {
+        #[doc = $doc]
+        #[inline(always)]
+        pub(crate) fn sqrt<const PLAIN: bool>(&self, a: [f64; 2], mode: u32) -> [f64; 2] {
+            let r = if self.plain::<PLAIN>(mode) {
+                [a[0].sqrt(), a[1].sqrt()]
+            } else {
+                hw::sqrt(Self::fixed_arg(mode), self.caller_arg(), a)
+            };
+            #[cfg(test)]
+            self.record(fp_census::Op::Sqrt, mode, a, a, r);
+            r
+        }
+    };
 }
 
 impl FpEnv {
@@ -130,6 +179,8 @@ impl FpEnv {
     pub(crate) const DEFAULT: Self = Self {
         caller: FIXED_WORDS[0],
         plain_nearest: true,
+        #[cfg(test)]
+        record_census: false,
     };
 
     /// Read the calling thread's word.
@@ -138,6 +189,8 @@ impl FpEnv {
         Self {
             caller,
             plain_nearest: caller & !STATUS_FLAGS == FIXED_WORDS[0],
+            #[cfg(test)]
+            record_census: fp_census::recording(),
         }
     }
 
@@ -146,6 +199,13 @@ impl FpEnv {
     #[inline(always)]
     pub(crate) fn plain_nearest(&self) -> bool {
         self.plain_nearest
+    }
+
+    /// The census was armed when this environment was captured.
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) fn records_census(&self) -> bool {
+        self.record_census
     }
 
     /// Plain Rust for this instruction: nearest mode, in a loop the VM
@@ -192,70 +252,21 @@ impl FpEnv {
         self.caller
     }
 
-    /// `a + b` per lane, rounded by `mode`.
+    /// The census gate, written once. Inlined into each operation so a
+    /// disarmed run pays a field test and does not call [`fp_census::note`].
+    #[cfg(test)]
     #[inline(always)]
-    pub(crate) fn add<const PLAIN: bool>(&self, a: [f64; 2], b: [f64; 2], mode: u32) -> [f64; 2] {
-        let r = if self.plain::<PLAIN>(mode) {
-            [a[0] + b[0], a[1] + b[1]]
-        } else {
-            hw::add(Self::fixed_arg(mode), self.caller_arg(), a, b)
-        };
-        #[cfg(test)]
-        fp_census::note(fp_census::Op::Add, mode, a, b, r);
-        r
+    fn record(&self, op: fp_census::Op, mode: u32, a: [f64; 2], b: [f64; 2], r: [f64; 2]) {
+        if self.record_census {
+            fp_census::note(op, mode, a, b, r);
+        }
     }
 
-    /// `a - b` per lane, rounded by `mode`.
-    #[inline(always)]
-    pub(crate) fn sub<const PLAIN: bool>(&self, a: [f64; 2], b: [f64; 2], mode: u32) -> [f64; 2] {
-        let r = if self.plain::<PLAIN>(mode) {
-            [a[0] - b[0], a[1] - b[1]]
-        } else {
-            hw::sub(Self::fixed_arg(mode), self.caller_arg(), a, b)
-        };
-        #[cfg(test)]
-        fp_census::note(fp_census::Op::Sub, mode, a, b, r);
-        r
-    }
-
-    /// `a * b` per lane, rounded by `mode`.
-    #[inline(always)]
-    pub(crate) fn mul<const PLAIN: bool>(&self, a: [f64; 2], b: [f64; 2], mode: u32) -> [f64; 2] {
-        let r = if self.plain::<PLAIN>(mode) {
-            [a[0] * b[0], a[1] * b[1]]
-        } else {
-            hw::mul(Self::fixed_arg(mode), self.caller_arg(), a, b)
-        };
-        #[cfg(test)]
-        fp_census::note(fp_census::Op::Mul, mode, a, b, r);
-        r
-    }
-
-    /// `a / b` per lane, rounded by `mode`.
-    #[inline(always)]
-    pub(crate) fn div<const PLAIN: bool>(&self, a: [f64; 2], b: [f64; 2], mode: u32) -> [f64; 2] {
-        let r = if self.plain::<PLAIN>(mode) {
-            [a[0] / b[0], a[1] / b[1]]
-        } else {
-            hw::div(Self::fixed_arg(mode), self.caller_arg(), a, b)
-        };
-        #[cfg(test)]
-        fp_census::note(fp_census::Op::Div, mode, a, b, r);
-        r
-    }
-
-    /// `sqrt(a)` per lane, rounded by `mode`.
-    #[inline(always)]
-    pub(crate) fn sqrt<const PLAIN: bool>(&self, a: [f64; 2], mode: u32) -> [f64; 2] {
-        let r = if self.plain::<PLAIN>(mode) {
-            [a[0].sqrt(), a[1].sqrt()]
-        } else {
-            hw::sqrt(Self::fixed_arg(mode), self.caller_arg(), a)
-        };
-        #[cfg(test)]
-        fp_census::note(fp_census::Op::Sqrt, mode, a, a, r);
-        r
-    }
+    rounding_op!(bin add, add, Add, +, "`a + b` per lane, rounded by `mode`.");
+    rounding_op!(bin sub, sub, Sub, -, "`a - b` per lane, rounded by `mode`.");
+    rounding_op!(bin mul, mul, Mul, *, "`a * b` per lane, rounded by `mode`.");
+    rounding_op!(bin div, div, Div, /, "`a / b` per lane, rounded by `mode`.");
+    rounding_op!(sqrt "`sqrt(a)` per lane, rounded by `mode`.");
 }
 
 #[cfg(target_arch = "x86_64")]
