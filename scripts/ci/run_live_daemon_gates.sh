@@ -361,8 +361,8 @@ ARMED_SLOW=(
 # Chain L at the cut its steps begin from: the daemon's chain store is that
 # event's snapshot, built by the production replay from genesis and held to
 # the pinned trace (regtest_e2e_chain_l.rs, CHAIN_FORGE.md §8), and the
-# lane fetches L first. One lane each, so each is its own nightly job with
-# its own timeout. Before the move each walk built its chain with real
+# lane fetches L and builds that snapshot first (prepare_chain_l_snapshot).
+# One lane each, so each is its own nightly job with its own timeout. Before the move each walk built its chain with real
 # wallet spends, most of its time: on the hosted runner (2026-11-21)
 # closing shard 0 took 1 727 s and shard 1 about 3 465 s, and CompleteTree
 # passed in 7 214 s.
@@ -511,17 +511,39 @@ if [ "$regtest_ignored" -ne "$accounted" ]; then
 fi
 
 GATE_LANE="${GATE_LANE:-pr}"
-# The body-fill walks start on Chain L (regtest_e2e_chain_l.rs). Its pinned
-# copy is fetched before the first gate, every layer checked against its
-# pin, so a lane without it fails at once and names the remedy (rule 47).
-# The walk builds its snapshot from genesis through the production replay
-# when the cache does not hold it; CI keeps none between runs
-# (CHAIN_FORGE.md §8).
-fetch_chain_l() {
+# The body-fill walks start on Chain L (regtest_e2e_chain_l.rs). Before the
+# walk, its pinned copy is fetched, every layer checked against its pin, and
+# the walk's snapshot built by the production replay from genesis through
+# chain-ingest's ignored test for that event, in a release build, the step
+# the emission-claim bench row takes (capture_rust_baseline.sh): the walk
+# runs in a debug build, and a replay there would verify RandomX unoptimised.
+# CI keeps no snapshot between runs (CHAIN_FORGE.md §8), so every leg builds
+# its own. Rule 47: one test named, the run held to one pass. Rule 46: the
+# log written, the exit kept, then shown.
+prepare_chain_l_snapshot() {
+  local test=$1 log status=0
   python3 "$REPO_ROOT/scripts/ci/fetch_test_chain.py" chain-l || {
     echo "FATAL: Chain L did not fetch: the body-fill walks start on its snapshots" >&2
     exit 1
   }
+  log="$(mktemp)"
+  (
+    cd "$REPO_ROOT/rust"
+    cargo test --locked --release -p shekyl-chain-ingest --features pipeline --lib -- \
+      --ignored --exact --nocapture "$test"
+  ) >"$log" 2>&1 || status=$?
+  cat "$log"
+  if [ "$status" -ne 0 ]; then
+    rm -f "$log"
+    echo "FATAL: the snapshot step $test failed" >&2
+    exit "$status"
+  fi
+  grep -qE '^test result: ok\. 1 passed' "$log" || {
+    rm -f "$log"
+    echo "FATAL: the snapshot step $test selected no test: the name moved" >&2
+    exit 1
+  }
+  rm -f "$log"
 }
 
 case "$GATE_LANE" in
@@ -541,11 +563,11 @@ case "$GATE_LANE" in
   slow) LANE_GATES=("${ARMED_SLOW[@]}") ;;
   body-fill-complete-tree)
     LANE_GATES=("${ARMED_BODY_FILL_COMPLETE_TREE[@]}")
-    fetch_chain_l
+    prepare_chain_l_snapshot chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
     ;;
   body-fill-market)
     LANE_GATES=("${ARMED_BODY_FILL_MARKET[@]}")
-    fetch_chain_l
+    prepare_chain_l_snapshot chain_l::the_body_fill_market_snapshot_builds_and_opens
     ;;
   embargo) LANE_GATES=("${ARMED_EMBARGO[@]}") ;;
   acceptance)
