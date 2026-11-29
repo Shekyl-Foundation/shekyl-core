@@ -720,8 +720,11 @@ MET_TRIGGER_UNGOVERNED_AT_REGISTRATION: dict[str, tuple[str, frozenset[Hit]]] = 
         }),
     ),
     "shekyl-fcmp-proofs": (
-        "categorization only",
+        "categorization only. The shekyl-wire normal `std` edge (CEN-I4's move, "
+        "ICD-R1, 2026-11-23) is the transaction weight model's: shekyl-wire calls "
+        "the const proof-size functions, and `std` is not a test feature.",
         frozenset({
+            ("std", "shekyl-wire", "normal"),
             ("compile-time-generators", "shekyl-engine-core", "dev"),
             ("compile-time-generators", "shekyl-engine-core", "normal"),
             ("compile-time-generators", "shekyl-fcmp", "normal"),
