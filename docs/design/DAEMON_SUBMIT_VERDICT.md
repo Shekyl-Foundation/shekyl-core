@@ -600,17 +600,24 @@ ran.
 
 **The residuals, disclosed.**
 
+- **What the walk does not do.** A held transaction is a duplicate without
+  the chain's `has_transaction` read a fresh one makes (in `take_offer` and
+  again in `admit_from`, both in memory for a held entry), and its walk
+  holds nothing: no insert, no eviction, no admitted-tip note. These are
+  map writes and one chain read, against step 2's reads; the walk covers
+  step 2 and both room checks, which is what the ruling asked.
 - **What follows the submission.** A fresh submission is stemmed out
   afterwards; a concealed duplicate sends nothing. An adversary that is
   both an RPC caller and one of this node's peers may notice the
   difference. Not fixed (the round's §6).
-- **A concealed refusal.** `moved` conceals two refusals as a fresh
-  submission's answer: a raced refusal whose second reading finds the bytes
-  held, and a spend that conflicts with a transaction this node holds in
-  its stem phase (`KeyImageConflict::Embargoed`). The pool refused them, at
-  I7 for the conflict, so no fresh walk ran and the seal does not cover
-  them. Building the conflicting spend needs the input's spend key, so only
-  the stem transaction's own sender can ask.
+- **A concealed conflict.** A different spend that conflicts with a
+  transaction this node holds in its stem phase
+  (`KeyImageConflict::Embargoed`) is answered as a fresh submission would
+  be. The pool refused it at I7, so no walk ran and the seal does not cover
+  it: its answer comes after step 2's first rows, not all of them. Building
+  the conflicting spend needs the input's spend key. A step-2 refusal for
+  bytes the pool holds unshown is a fault, not a concealed answer: the pool
+  answers held bytes before step 2, so none can arrive.
 
 **Classification precedence.** `classify` names the verdict
 (`engine.rs:437-485`; the full map is §3.3). The door decides, and the facts

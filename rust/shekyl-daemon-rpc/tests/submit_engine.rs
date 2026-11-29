@@ -752,9 +752,18 @@ fn foreign_stem_presence_is_concealed() {
         ),
         Ok(Verdict::Accepted)
     );
-    assert_eq!(
-        raced(CenRow::I7, &fresh, SubmitCaller::Foreign),
-        Verdict::Accepted,
+    // The pool answers held bytes before step 2, so a step-2 refusal for
+    // them has no walk to conceal with (F41): a fault, never `Accepted`.
+    assert!(
+        matches!(
+            verdict(
+                &chain(CenRow::I7),
+                &base_facts(),
+                &fresh,
+                SubmitCaller::Foreign
+            ),
+            Err(EngineFault::Unexplained(_))
+        ),
         "nor through a raced refusal"
     );
 }

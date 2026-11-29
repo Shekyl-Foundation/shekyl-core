@@ -560,6 +560,21 @@ fn refused(
                 rejected(Rejection::Malformed)
             },
         ),
+        // The pool answers bytes it holds as a duplicate before step 2, so
+        // a chain refusal for bytes held unshown has no walk behind it to
+        // conceal with (F41): a fault, never a concealed answer. Settled
+        // identity still outranks it.
+        Judged::Chain(_)
+            if fresh.in_chain.is_none()
+                && matches!(
+                    disclose_pool_presence(fresh, caller),
+                    PoolDisclosure::Conceal
+                ) =>
+        {
+            Err(EngineFault::Unexplained(
+                "a step-2 refusal for bytes the pool holds unshown",
+            ))
+        }
         Judged::Chain(invalid) => Ok(moved(parsed, baseline, fresh, caller)
             .unwrap_or_else(|| chain_row(parsed, invalid.rule, baseline, fresh))),
         Judged::Admitted { .. } => {
@@ -582,15 +597,15 @@ fn moved(
             mined_height: Height(height.to_raw()),
         });
     }
-    // 2. Pool identity, tier-gated as everywhere.
+    // 2. Pool identity, tier-gated as everywhere. Presence to conceal never
+    //    reaches here: `refused` faults on it, there being no walk.
     let mut concealing = match disclose_pool_presence(fresh, caller) {
         PoolDisclosure::Reveal => {
             return Some(Verdict::AlreadyInPool {
                 publication: disclosed_relay(fresh),
             })
         }
-        PoolDisclosure::Conceal => true,
-        PoolDisclosure::Absent => false,
+        PoolDisclosure::Conceal | PoolDisclosure::Absent => false,
     };
     // 3. A different transaction consumed one of these inputs.
     if fresh.key_image_conflicts.contains(&KeyImageConflict::Other) {
@@ -644,9 +659,10 @@ fn moved(
             return Some(rejected(Rejection::StaleRoot));
         }
     }
-    // A refusal answered as a fresh submission would be. Not sealed by
-    // F41's walk: the pool refused, so there is no fresh offer's work to
-    // carry (the stem-phase conflict, `POOL_OWNER_ROUND.md` §5f).
+    // A spend conflicting with a stem-held one, answered as a fresh
+    // submission would be. Not sealed by F41's walk: the pool refused it at
+    // I7, so there is no fresh offer's work to carry (DAEMON_SUBMIT_VERDICT
+    // §3.1, the residuals).
     if concealing {
         return Some(fresh_answer(parsed, baseline, fresh));
     }
