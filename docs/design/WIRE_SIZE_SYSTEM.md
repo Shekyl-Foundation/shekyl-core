@@ -1,6 +1,6 @@
 # Wire size system: rulings
 
-**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-11-21.** Nothing here is built. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), a draft for adversarial review.
+**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-11-28 (`WSZ-4` amended).** Nothing here is built. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), a draft for adversarial review.
 
 **Identifier family:** `WSZ-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `WSZ-0`–`WSZ-8` are the rulings below. `CBS-` identifiers are [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md)'s.
 
@@ -56,7 +56,7 @@ Sizes: "we will determine the optimal size once it is built and we run it across
 
 Not settled, in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md): whether a refusal is signalled to the sender.
 
-**Needs the per-source amendment before the link layer is built.** A shared pool that refuses peers while this node's own sends continue marks those sends ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6, item 8). The amendment gives each source its own bound and leaves no shared figure that refuses; it is not yet ruled.
+**Amended 2026-11-28 (Rick): "drop the shared pool."** A shared pool that refuses peers while this node's own sends continue marks those sends ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6, item 8), the fault the mempool owner removed from its lanes (#1581, `POOL_OWNER_ROUND.md` A1). So there is no shared pool for messages peers start: each session's share is its own bound, a new opening is refused only when its own session's share is full, and no figure shared across sessions refuses anyone. This node's own traffic has no priority over a peer's. The node-wide byte total is the share times the session ceiling: a consequence, not a separate figure. The bullets above read with this amendment: "the second pool is full" is a session's own share.
 
 ### WSZ-5. The clock for an unfinished message — RULED 2026-11-21 (Rick)
 One deadline per message, fixed at admission.
