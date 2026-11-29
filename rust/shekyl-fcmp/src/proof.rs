@@ -25,7 +25,7 @@ use ciphersuite::{
     Ciphersuite,
 };
 use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
-use ec_divisors::ScalarDecomposition;
+use ec_divisors::{DivisorError, ScalarDecomposition};
 use helioselene::{Helios, Selene};
 use rand_core::{CryptoRng, OsRng, RngCore};
 
@@ -33,7 +33,7 @@ use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, PQC_LEAF_COMMI
 use shekyl_fcmp_proofs::{
     fcmps::{
         BranchBlind, Branches, CBlind, Fcmp, IBlind, IBlindBlind, KBlind, OBlind, OutputBlinds,
-        Path, TreeRoot,
+        Path, TreeRoot, UnusableDivisor,
     },
     sal::{
         membership_only::{membership_only_rerandomize, MembershipSpendAuth},
@@ -55,12 +55,7 @@ pub use crate::batch_weights::{
     FCMP_MEMBERSHIP_ONLY_BATCH_WEIGHTS_CUSTOMIZATION, FCMP_PP_BATCH_WEIGHTS_CUSTOMIZATION,
 };
 
-/// A blind drawn fresh for one proof, whose divisor came out unusable.
-///
-/// A divisor is unusable when its leading `x` coefficient is zero, so it cannot be
-/// normalized (a property of the divisor scheme, not of the inputs). The chance is about
-/// one in the curve's order for a random blind, and these blinds are drawn from the
-/// prover's RNG, so proving again draws new ones.
+/// A blind drawn fresh for one proof, from the prover's RNG.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum FreshBlind {
     /// One of an input's rerandomization blinds.
@@ -72,6 +67,17 @@ pub enum FreshBlind {
     /// A branch blind of the Selene or Helios layers.
     #[error("a branch blind")]
     Branch,
+}
+
+/// A blind the prover builds a divisor for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ProofBlind {
+    /// A blind drawn fresh for this proof.
+    #[error("{0}")]
+    Fresh(FreshBlind),
+    /// An input's PQC leaf blind `r`, the opening of the output's on-chain commitment.
+    #[error("input {input_index}'s PQC leaf blind")]
+    PqcLeaf { input_index: usize },
 }
 
 /// Which of an input's four rerandomization blinds.
@@ -137,20 +143,53 @@ pub enum ProveError {
     #[error("scalar decomposition failed (zero blinding factor)")]
     ScalarDecompositionFailed,
 
-    /// A fresh blind's divisor was unusable; proving again draws new blinds.
+    /// A fresh blind's divisor has a zero `x` coefficient, so it cannot be normalized.
+    ///
+    /// That is a property of the divisor scheme, not of the inputs: about one blind in the
+    /// curve's order has it. These blinds are drawn from the prover's RNG, so proving again
+    /// draws new ones.
     #[error("{blind}'s divisor is unusable; proving again draws new blinds")]
     FreshBlindDivisorUnusable { blind: FreshBlind },
 
-    /// The PQC leaf blind's divisor was unusable. That blind is the opening `r` of the
-    /// output's on-chain commitment, fixed when the output was created, so no retry
-    /// helps: this output cannot be spent.
+    /// The PQC leaf blind's divisor has a zero `x` coefficient, so it cannot be normalized.
+    /// That blind is the opening `r` of the output's on-chain commitment, fixed when the
+    /// output was created, so no retry helps: this output cannot be spent.
     #[error(
         "input {input_index}'s PQC leaf blind has an unusable divisor: this output cannot be spent"
     )]
     LeafBlindDivisorUnusable { input_index: usize },
 
+    /// A blind's divisor could not be built.
+    ///
+    /// The prover's generators are not the point at infinity and its point counts fit the
+    /// interpolator, so no divisor it asks for is refused on a sound machine. This is a
+    /// fault (a miscompilation, a hardware error, or a bug), not a property of the blind or
+    /// the output, and proving again is no remedy.
+    #[error("{blind}'s divisor could not be built, a fault: {cause}")]
+    BlindDivisorFault {
+        blind: ProofBlind,
+        cause: DivisorError,
+    },
+
     #[error("upstream proof generation failed: {0}")]
     UpstreamError(String),
+}
+
+impl ProveError {
+    /// The error for this blind's unusable divisor: a zero `x` coefficient is chance, for
+    /// a fresh blind, or the loss of the output, for the leaf blind; a divisor that could
+    /// not be built is a fault for either.
+    fn unusable_divisor(blind: ProofBlind, unusable: UnusableDivisor) -> Self {
+        match (blind, unusable) {
+            (blind, UnusableDivisor::Divisor(cause)) => Self::BlindDivisorFault { blind, cause },
+            (ProofBlind::Fresh(blind), UnusableDivisor::ZeroXCoefficient) => {
+                Self::FreshBlindDivisorUnusable { blind }
+            }
+            (ProofBlind::PqcLeaf { input_index }, UnusableDivisor::ZeroXCoefficient) => {
+                Self::LeafBlindDivisorUnusable { input_index }
+            }
+        }
+    }
 }
 
 /// Errors during FCMP++ proof verification.
@@ -385,11 +424,14 @@ fn assemble_input_path(
             field: "pqc_leaf_blind",
         })?;
 
-    let unusable = |blind| ProveError::FreshBlindDivisorUnusable {
-        blind: FreshBlind::Rerandomization {
-            input_index: idx,
-            blind,
-        },
+    let unusable = |blind, unusable| {
+        ProveError::unusable_divisor(
+            ProofBlind::Fresh(FreshBlind::Rerandomization {
+                input_index: idx,
+                blind,
+            }),
+            unusable,
+        )
     };
     let output_blind = OutputBlinds::new(
         OBlind::new(
@@ -397,32 +439,34 @@ fn assemble_input_path(
             ScalarDecomposition::new(rerand.o_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
-        .ok_or_else(|| unusable(RerandomizationBlind::O))?,
+        .map_err(|cause| unusable(RerandomizationBlind::O, cause))?,
         IBlind::new(
             EdwardsPoint(*FCMP_PLUS_PLUS_U),
             EdwardsPoint(*FCMP_PLUS_PLUS_V),
             ScalarDecomposition::new(rerand.i_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
-        .ok_or_else(|| unusable(RerandomizationBlind::I))?,
+        .map_err(|cause| unusable(RerandomizationBlind::I, cause))?,
         IBlindBlind::new(
             EdwardsPoint(*T),
             ScalarDecomposition::new(rerand.i_blind_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
-        .ok_or_else(|| unusable(RerandomizationBlind::IBlindBlind))?,
+        .map_err(|cause| unusable(RerandomizationBlind::IBlindBlind, cause))?,
         CBlind::new(
             EdwardsPoint::generator(),
             ScalarDecomposition::new(rerand.c_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
-        .ok_or_else(|| unusable(RerandomizationBlind::C))?,
+        .map_err(|cause| unusable(RerandomizationBlind::C, cause))?,
         KBlind::new(
             EdwardsPoint(*PQC_LEAF_COMMITMENT_J),
             ScalarDecomposition::new(pqc_leaf_blind)
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
-        .ok_or(ProveError::LeafBlindDivisorUnusable { input_index: idx })?,
+        .map_err(|unusable| {
+            ProveError::unusable_divisor(ProofBlind::PqcLeaf { input_index: idx }, unusable)
+        })?,
     );
 
     if data.leaf_outputs.is_empty() {
@@ -548,8 +592,8 @@ fn prove_membership_circuit<R: RngCore + CryptoRng>(
                 ScalarDecomposition::new(<Selene as Ciphersuite>::F::random(&mut *rng))
                     .ok_or(ProveError::ScalarDecompositionFailed)?,
             )
-            .ok_or(ProveError::FreshBlindDivisorUnusable {
-                blind: FreshBlind::Branch,
+            .map_err(|unusable| {
+                ProveError::unusable_divisor(ProofBlind::Fresh(FreshBlind::Branch), unusable)
             })
         })
         .collect::<Result<_, ProveError>>()?;
@@ -560,8 +604,8 @@ fn prove_membership_circuit<R: RngCore + CryptoRng>(
                 ScalarDecomposition::new(<Helios as Ciphersuite>::F::random(&mut *rng))
                     .ok_or(ProveError::ScalarDecompositionFailed)?,
             )
-            .ok_or(ProveError::FreshBlindDivisorUnusable {
-                blind: FreshBlind::Branch,
+            .map_err(|unusable| {
+                ProveError::unusable_divisor(ProofBlind::Fresh(FreshBlind::Branch), unusable)
             })
         })
         .collect::<Result<_, ProveError>>()?;

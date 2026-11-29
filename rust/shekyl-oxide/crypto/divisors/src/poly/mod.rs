@@ -9,6 +9,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use group::ff::PrimeField;
 
+use crate::degree::DegreeBounds;
+
 mod add_sub;
 mod div_rem;
 mod mul;
@@ -189,6 +191,50 @@ impl<F: Zeroize + PrimeField> Poly<F> {
         (diff_x, diff_y)
     }
 
+    /// Drop the coefficients past the degrees a divisor is bound to.
+    ///
+    /// A divisor has none there, so each is zero. This is the check that it is so: it returns
+    /// `None`, in variable time, if a coefficient past a bound is non-zero. It otherwise runs in
+    /// time solely variable to the structure of the polynomial.
+    ///
+    /// What is dropped is zeroized.
+    #[must_use]
+    pub(crate) fn trimmed_to(mut self, bounds: DegreeBounds) -> Option<Self> {
+        // A reduced divisor has a single power of `y`.
+        debug_assert!(self.yx_coefficients.len() <= 1);
+
+        // `x_coefficients[i]` is of `x^(i + 1)`, and `yx_coefficients[0][i]` of `y x^(i + 1)`
+        let mut within_bounds = truncate_zero_tail(&mut self.x_coefficients, bounds.a());
+        if let Some(yx) = self.yx_coefficients.first_mut() {
+            within_bounds &= truncate_zero_tail(yx, bounds.b().unwrap_or(0));
+        }
+        // Without a bound for `B`, `B` is zero, and so is its constant term `y_coefficients[0]`
+        if bounds.b().is_none() {
+            within_bounds &= self
+                .y_coefficients
+                .iter()
+                .fold(Choice::from(1u8), |zero, coeff| zero & coeff.is_zero());
+        }
+
+        bool::from(within_bounds).then_some(self)
+    }
+}
+
+/// Shorten this to `len` coefficients, returning if every coefficient dropped was zero.
+fn truncate_zero_tail<F: Zeroize + PrimeField>(coeffs: &mut Box<[F]>, len: usize) -> Choice {
+    if coeffs.len() <= len {
+        return Choice::from(1u8);
+    }
+    let tail_is_zero = coeffs[len..]
+        .iter()
+        .fold(Choice::from(1u8), |zero, coeff| zero & coeff.is_zero());
+    let mut shortened = Box::from(&coeffs[..len]);
+    core::mem::swap(coeffs, &mut shortened);
+    shortened.zeroize();
+    tail_is_zero
+}
+
+impl<F: Zeroize + PrimeField> Poly<F> {
     /// Normalize the `y^0 x^1` coefficient to `1`.
     ///
     /// This returns `None` if there is no `y^0 x^1` coefficient to normalize or if its `0`.

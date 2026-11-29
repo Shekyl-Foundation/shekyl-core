@@ -4,7 +4,7 @@ use generic_array::typenum::U;
 
 use ciphersuite::{group::Group as _, Ciphersuite};
 use dalek_ff_group::Ed25519;
-use ec_divisors::ScalarDecomposition;
+use ec_divisors::{DivisorError, ScalarDecomposition};
 use helioselene::{Helios, Selene};
 use multiexp::multiexp_vartime;
 
@@ -612,6 +612,20 @@ fn input_for(
     cm: <Ed25519 as Ciphersuite>::G,
 ) -> Input<<Selene as Ciphersuite>::F> {
     output_blinds.blind(output, cm).unwrap()
+}
+
+#[test]
+fn a_blind_names_why_its_divisor_is_unusable() {
+    let scalar =
+        || ScalarDecomposition::new(<Ed25519 as Ciphersuite>::F::random(&mut OsRng)).unwrap();
+    let identity = <Ed25519 as Ciphersuite>::G::identity();
+    let refused = Some(UnusableDivisor::Divisor(DivisorError::IdentityPoint));
+    assert_eq!(OBlind::new(identity, scalar()).err(), refused);
+    assert_eq!(
+        IBlind::new(<Ed25519 as Ciphersuite>::G::generator(), identity, scalar()).err(),
+        refused
+    );
+    assert_eq!(KBlind::new(identity, scalar()).err(), refused);
 }
 
 #[test]

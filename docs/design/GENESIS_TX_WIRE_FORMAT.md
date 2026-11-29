@@ -605,8 +605,10 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   tx; `shekyl-pow-randomx` consumes the blob. Rename the crate (it's more than
   "tx-wire"); see §1/§4.
 - **Q6 — proof / Bp+ canonical-serialization coverage.** *(RESOLVED → freeze by
-  reference; **re-vetted 2026-11-28 on pin `dcde0df05c`** (fork PR #12, six of upstream's
-  2026-11-26 commits and the divisor calculator's off-curve evaluation points, the live pin), on 2026-11-23 on `c753b3475f` (the merge of fork PR #10,
+  reference; **re-vetted 2026-11-29 on pin `100473a166`** (the merge of fork PR #13, the
+  divisor's degree bound from one source and its refusals typed, the live pin), on 2026-11-28 on
+  `dcde0df05c` (fork PR #12, six of upstream's 2026-11-26 commits and the divisor
+  calculator's off-curve evaluation points), on 2026-11-23 on `c753b3475f` (the merge of fork PR #10,
   after #9), on 2026-11-21 on `4ea2c03215` (fork PR #8), and before it on 2026-09-29 on `2485a176` (merged into the fork as
   `3378433c`, with an identical crypto tree), earlier that day on `a08001f14c` and
   on 2026-06-25 on `2753111c50`)* The wire layer
@@ -705,6 +707,16 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   the transcript are unchanged. Proof bytes are pinned, and
   `a_seeded_proof_is_pinned_byte_for_byte` (shekyl-fcmp) passes unchanged at the
   new pin. The freeze **holds** at `dcde0df05c`.
+
+  **Re-vet (2026-11-29, pin `dcde0df05c` → `100473a166`, fork PR #13).** The
+  divisor's degree bound has one source, which sizes the interpolator and trims
+  the divisor to the same lengths as before; the trim now refuses a non-zero
+  coefficient past the bound in every build, where it dropped it in release. A
+  refused divisor names its cause, and the prover reports a divisor that could
+  not be built as a fault apart from one that cannot be normalized. The divisor
+  is unchanged, and so are the tape, the circuit, the transcript and the
+  verifier. `a_seeded_proof_is_pinned_byte_for_byte` (shekyl-fcmp) passes
+  unchanged at the new pin. The freeze **holds** at `100473a166`.
 - **Q7 — tag-numbering decision.** *(RESOLVED → clean dense renumber)* Monero is a
   proven *pattern*, not a *basis*: tags renumbered to the §2.0 dense scheme
   (inputs `0x00`–`0x04`, outputs `0x00`–`0x01`, ct `Null=0x00`/`Fcmp=0x01`); dead

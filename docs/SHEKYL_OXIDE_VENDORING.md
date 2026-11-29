@@ -27,13 +27,19 @@ Upstream tracking reference (the single source of truth for "where fixes go"):
 Vendored snapshot metadata + integrity:
 
 - `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT` — pinned commit
-  (`dcde0df05c08cc7853b13ce4724291e5d73965c3`, the head of fork PR #12. It takes
-  six of upstream `fcmp++`'s eight commits of 2026-11-26: the SAL multisig
-  zeroizes, blinds are single-use, the blind constructors return `Option`, `Poly`
-  is rewritten over zeroizing storage, `ec-divisors` drops `std-shims`, and tests
-  raise the recursion limit. It rejects the other two (below), and instead makes
-  the divisor calculator complete by evaluating at points off the curve. Below
-  it, `dae42d0` (fork PR #11, `Fcmp::proof_size` a `const fn`)
+  (`100473a1667e2e6030ca8811f32f9e2e053f375b`, the merge of fork PR #13: a
+  divisor's degree bound has one source, `DegreeBounds::for_points`, which sizes
+  the interpolator, refuses more points than it holds up front, and trims the
+  divisor, refusing a non-zero coefficient past the bound in every build; a
+  refused divisor names its cause, `DivisorError`, whose `DegreeBoundExceeded` is
+  a fault, and `fcmps`' blinds return `UnusableDivisor`. Below it, `e3ff7bb26d`,
+  the merge of fork PR #12, takes six of upstream `fcmp++`'s eight commits of
+  2026-11-26: the SAL multisig zeroizes, blinds are single-use, the blind
+  constructors stop panicking, `Poly` is rewritten over zeroizing storage, and
+  tests raise the recursion limit; of `545b655`, `ec-divisors` keeps `std-shims`,
+  for the Ed25519 interpolator's `LazyLock`. It rejects the other two (below),
+  and instead makes the divisor calculator complete by evaluating at points off
+  the curve. Below it, `dae42d0` (fork PR #11, `Fcmp::proof_size` a `const fn`)
   and `c753b3475f`, the merge of fork PR #10,
   `LinComb::evaluate`'s row sum statically dispatched, on top of the merge of fork PR #9 (`6bf40e5118`):
   `generalized-bulletproofs` correct in every build. Its inner-product prover
@@ -43,7 +49,7 @@ Vendored snapshot metadata + integrity:
   (proving, verifying). Before it, `4ea2c03215` (fork PR #8: upstream
   `497f60b`'s multiexp hunks, multiexp 0.5 for a constant-time prover, MSRV
   1.81), whose parent `3abb123` carries the crypto tree of `2485a176`, the
-  tip named in the Q6 re-vet. Synced 2026-11-28.)
+  tip named in the Q6 re-vet. Synced 2026-11-29.)
 - `rust/shekyl-oxide/CRYPTO_CONTENT_MANIFEST.sha256` — the A1 content gate: the
   vendored crypto subtree is verified byte-for-byte against this manifest on
   push/PR (`scripts/ci/check_vendored_crypto_manifest.sh`), so an in-place edit
@@ -53,15 +59,14 @@ Vendored snapshot metadata + integrity:
 
 The pin names the fork commit the subtree was taken from; it is not a claim that
 the subtree is byte-identical to that commit. Verified 2026-09-29 by reformatting
-the fork's `crypto/` at the pin with the workspace `rustfmt.toml` and diffing:
+the fork's `crypto/` at the pin with the workspace `rustfmt.toml` and diffing, and
+again for `divisors` and `helioselene` at `100473a1667e`:
 
 - `helioselene`, `divisors`, `generalized-bulletproofs`, `fcmps/ec-gadgets`,
   `fcmps/circuit-abstraction` are **mirrors** of the pin. The only differences
   are the workspace formatting, the dropped `[lints] workspace = true` (these
   crates are workspace-excluded, so there is no workspace to inherit from), the
-  Shekyl `A5-12` soundness note appended to the Bulletproofs README, and
-  `divisors`' `assert_calculator_matches_reference`, which Helios, Selene and
-  Ed25519 call so the three curves share one calculator driver.
+  Shekyl `A5-12` soundness note appended to the Bulletproofs README.
   `divisors` and `helioselene` mirror the fork but **deliberately diverge from
   upstream**: the fork keeps the evaluation-form divisor calculator upstream
   removed (see [the rejected commits](#upstream-commits-the-fork-rejects)). An
@@ -72,12 +77,13 @@ the fork's `crypto/` at the pin with the workspace `rustfmt.toml` and diffing:
   `fcmps` still carries the June `EXTRA_LEAF_SCALARS` shape. Upstream `fcmps`
   fixes are ported by hand into this crate and re-vetted against the Q6 freeze;
   a wholesale copy from the fork would delete PL-D3. Upstream's 2026-11-26
-  commits are its first `fcmps` change since `0662298`, and are ported: the blind
-  constructors return `Option` (`None` when a divisor cannot be normalized), blinds,
+  commits are its first `fcmps` change since `0662298`, and are ported: blinds,
   paths and branches lose `Clone` and blinds are documented single-use, the tape
-  stores `Box`, and tests take `recursion_limit = "256"`. PL-D3's `KBlind` takes
-  the `Option` and documents why its scalar, the opening of the output's on-chain
-  commitment, is the one blind reused on every spend. Fork PR #11's
+  stores `Box`, and tests take `recursion_limit = "256"`. The blind constructors
+  return fork PR #13's `UnusableDivisor`, a zero `x` coefficient or the
+  `DivisorError` the divisor was refused for, where upstream returns `Option`.
+  PL-D3's `KBlind` returns it too and documents why its scalar, the opening of
+  the output's on-chain commitment, is the one blind reused on every spend. Fork PR #11's
   `Fcmp::proof_size` `const fn` is ported by shekyl-core #1543. Of `497f60b`'s dependency reconciliation,
   the multiexp hunks are ported (multiexp 0.5 and `subtle`, with the MSRV 1.81
   multiexp 0.5 needs); the rest of that commit (the `zeroize_derive` floors,

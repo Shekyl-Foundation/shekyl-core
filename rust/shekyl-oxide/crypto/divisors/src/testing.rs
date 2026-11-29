@@ -4,40 +4,36 @@
 //! to run on its curve. They go through [`new_divisor`] and
 //! [`ScalarDecomposition::scalar_mul_divisor`], as a prover does.
 
-use alloc::{vec, vec::Vec};
-use core::borrow::Borrow as _;
-use core::iter::Sum;
+use alloc::{borrow::Cow, vec, vec::Vec};
 
 use rand_core::{CryptoRng, RngCore};
 
 use group::ff::{Field as _, PrimeField, PrimeFieldBits};
+use subtle::ConstantTimeEq as _;
 use zeroize::Zeroize;
 
-use crate::{new_divisor, reference, DivisorCurve, Interpolator, Poly, ScalarDecomposition};
+use crate::{
+    degree::DegreeBounds, new_divisor, reference, scalar_mul_point_count, DivisorCurve,
+    DivisorError, Interpolator, Poly, ScalarDecomposition,
+};
 
-/// Random scalar multiplications checked per curve.
-///
-/// A sample, not a search: a domain that divides by zero fails on the first scalar that hits it.
-const SCALAR_MUL_REFERENCE_SAMPLES: usize = 8;
-
-/// Point-set sizes checked against the reference construction.
-///
-/// A divisor merges its points in a binary tree. These are the first line (`2`), the first
-/// complete trees and the sizes beside them (`3`, `4`, `5`, `8`), and a mid-size complete tree
-/// with its neighbors (`31`, `32`, `33`). [`sampled_point_set_sizes`] appends the curve's scalar
-/// width and one past it, the number of points a scalar multiplication's divisor interpolates.
-const SAMPLED_MERGE_SIZES: [usize; 8] = [2, 3, 4, 5, 8, 31, 32, 33];
-
-fn sampled_point_set_sizes(scalar_bits: usize) -> impl Iterator<Item = usize> {
-    SAMPLED_MERGE_SIZES
-        .into_iter()
-        .chain([scalar_bits, scalar_bits + 1])
+/// The scalar-multiplication interpolator when it is large enough, otherwise one built
+/// for this many points.
+pub(crate) fn interpolator_for_point_count<C: DivisorCurve>(
+    point_count: usize,
+) -> Cow<'static, Interpolator<C>> {
+    let scalar_mul = C::interpolator_for_scalar_mul();
+    if scalar_mul.holds(point_count) {
+        Cow::Borrowed(scalar_mul)
+    } else {
+        Cow::Owned(Interpolator::for_points(point_count))
+    }
 }
 
 fn calculate<C: DivisorCurve>(
     points: &[C],
     interpolator: &Interpolator<C>,
-) -> Option<Poly<C::FieldElement>> {
+) -> Result<Poly<C::FieldElement>, DivisorError> {
     let points = points
         .iter()
         .copied()
@@ -53,7 +49,8 @@ fn same_poly<F: Zeroize + PrimeField>(a: &Poly<F>, b: &Poly<F>) -> bool {
 
 /// Assert the calculator's divisor for these points is the reference construction's.
 pub fn assert_matches_reference<C: DivisorCurve>(points: &[C]) {
-    let calculated = calculate(points, C::interpolator_for_scalar_mul().borrow())
+    let interpolator = interpolator_for_point_count::<C>(points.len());
+    let calculated = calculate(points, &interpolator)
         .expect("the calculator refused points the reference accepts");
     let reference = reference::new_divisor::<C>(points).expect("invalid points for a divisor");
     assert!(
@@ -64,6 +61,10 @@ pub fn assert_matches_reference<C: DivisorCurve>(points: &[C]) {
 
 /// Assert the divisor for a random scalar's multiplication is the reference construction's for
 /// the points that divisor is defined to interpolate.
+///
+/// This is the interpolator with no slack. It has exactly as many evaluation points as the bound
+/// on such a divisor's degree requires, and this asserts the divisor reaches that bound, was
+/// recovered regardless, and vanishes at every one of its points.
 pub fn assert_scalar_mul_matches_reference<C: Zeroize + DivisorCurve>(
     rng: &mut (impl RngCore + CryptoRng),
 ) where
@@ -82,11 +83,128 @@ pub fn assert_scalar_mul_matches_reference<C: Zeroize + DivisorCurve>(
         power_of_two = power_of_two.double();
     }
 
-    let calculated = scalar.scalar_mul_divisor(generator);
+    assert_eq!(points.len(), scalar_mul_point_count::<C>());
+    let bounds = DegreeBounds::for_points(points.len());
+    assert_eq!(
+        C::interpolator_for_scalar_mul().domain().points().len(),
+        bounds.evaluations(),
+        "the scalar multiplication interpolator has slack"
+    );
+
+    let calculated = scalar.scalar_mul_divisor(generator).unwrap();
     let reference = reference::new_divisor::<C>(&points).unwrap();
     assert!(
         same_poly(&calculated, &reference),
         "the calculator's divisor isn't the reference's"
+    );
+
+    // The divisor's pole is of order exactly `n`, as all `n` points are affine. `x^i` has a pole of
+    // order `2 i` and `y x^i` one of order `3 + 2 i`, so the term reaching `n` is `A`'s leading one
+    // for an even `n` and `B`'s for an odd `n`.
+    let leading = if (points.len() % 2) == 0 {
+        assert_eq!(calculated.x_coefficients.len(), bounds.a());
+        calculated.x_coefficients.last()
+    } else {
+        let yx = calculated
+            .yx_coefficients
+            .first()
+            .expect("a divisor has a row of `y x^i` terms");
+        assert_eq!(Some(yx.len()), bounds.b());
+        yx.last()
+    };
+    let leading = leading.expect("a scalar multiplication's divisor has a leading term");
+    assert!(
+        !bool::from(leading.is_zero()),
+        "the divisor doesn't reach its degree bound"
+    );
+
+    for point in points {
+        let (x, y) = C::to_xy(point).expect("a divisor's points are affine");
+        assert!(
+            bool::from(calculated.eval(x, y).is_zero()),
+            "the divisor doesn't vanish at a point"
+        );
+    }
+}
+
+/// A set of this many random points which sum to the identity.
+fn random_points_summing_to_identity<C: DivisorCurve>(
+    rng: &mut (impl RngCore + CryptoRng),
+    point_count: usize,
+) -> Vec<C> {
+    let mut set = core::iter::repeat_with(|| C::random(&mut *rng))
+        .take(point_count - 1)
+        .collect::<Vec<_>>();
+    set.push(
+        -set.iter()
+            .copied()
+            .fold(C::identity(), |sum, point| sum + point),
+    );
+    set
+}
+
+/// Assert `new_divisor` accepts as many points as the scalar multiplication interpolator holds,
+/// and refuses one more.
+pub fn assert_refuses_more_points_than_the_interpolator_holds<C: DivisorCurve>(
+    rng: &mut (impl RngCore + CryptoRng),
+) {
+    let interpolator = C::interpolator_for_scalar_mul();
+    let mut capacity = scalar_mul_point_count::<C>();
+    while interpolator.holds(capacity + 1) {
+        capacity += 1;
+    }
+
+    let at_capacity = random_points_summing_to_identity::<C>(rng, capacity);
+    let calculated = calculate(&at_capacity, interpolator)
+        .expect("the calculator refused as many points as its interpolator holds");
+    let reference = reference::new_divisor::<C>(&at_capacity).unwrap();
+    assert!(
+        same_poly(&calculated, &reference),
+        "the calculator's divisor isn't the reference's"
+    );
+
+    let past_capacity = random_points_summing_to_identity::<C>(rng, capacity + 1);
+    assert_eq!(
+        calculate(&past_capacity, interpolator).err(),
+        Some(DivisorError::MorePointsThanInterpolatorHolds),
+        "the calculator accepted more points than its interpolator holds"
+    );
+}
+
+/// Assert `new_divisor` names the cause when it refuses points, and that a scalar multiplication
+/// by the point at infinity is refused as an identity point.
+pub fn assert_refuses_invalid_points<C>(rng: &mut (impl RngCore + CryptoRng))
+where
+    C: Zeroize + DivisorCurve,
+    C::Scalar: Zeroize + PrimeFieldBits,
+{
+    let interpolator = C::interpolator_for_scalar_mul();
+    let refusal = |points: &[C]| calculate(points, interpolator).err();
+
+    assert_eq!(refusal(&[]), Some(DivisorError::NoPoints));
+
+    let point = C::random(&mut *rng);
+    assert_eq!(refusal(&[point]), Some(DivisorError::NotSummingToIdentity));
+    assert_eq!(
+        refusal(&[point, point]),
+        Some(DivisorError::NotSummingToIdentity)
+    );
+
+    assert_eq!(refusal(&[C::identity()]), Some(DivisorError::IdentityPoint));
+    assert_eq!(
+        refusal(&[point, -point, C::identity()]),
+        Some(DivisorError::IdentityPoint)
+    );
+    // Where both hold, the identity point is named
+    assert_eq!(
+        refusal(&[point, C::identity()]),
+        Some(DivisorError::IdentityPoint)
+    );
+
+    let scalar = ScalarDecomposition::new(C::Scalar::random(&mut *rng)).unwrap();
+    assert_eq!(
+        scalar.scalar_mul_divisor(C::identity()).err(),
+        Some(DivisorError::IdentityPoint)
     );
 }
 
@@ -118,9 +236,11 @@ fn half_of_group_order<F: PrimeField>() -> Vec<u64> {
 /// square root.
 pub fn assert_evaluation_points_are_off_curve<C: DivisorCurve>() {
     let interpolator = C::interpolator_for_scalar_mul();
-    let interpolator: &Interpolator<C> = interpolator.borrow();
     let points = interpolator.domain().points();
-    assert_eq!(points.len(), interpolator.degree() + 1);
+    assert_eq!(
+        points.len(),
+        DegreeBounds::for_points(scalar_mul_point_count::<C>()).evaluations()
+    );
 
     let exponent = half_of_group_order::<C::FieldElement>();
     // If `x^3 + a x + b` is a non-zero non-square
@@ -147,36 +267,6 @@ pub fn assert_evaluation_points_are_off_curve<C: DivisorCurve>() {
     }
 }
 
-/// Run the calculator checks every curve shares.
-///
-/// The domain is off the curve, `SCALAR_MUL_REFERENCE_SAMPLES` random scalar multiplications match
-/// the reference, the sampled merge sizes match the reference (plus the curve's scalar width and
-/// one past it), and a set that breaks a consecutive-integer domain still matches.
-/// `point_with_x` returns a point on the curve with the given `x` coordinate, when the curve has
-/// one.
-pub fn assert_calculator_matches_reference<C>(
-    rng: &mut (impl RngCore + CryptoRng),
-    point_with_x: impl Fn(C::FieldElement) -> Option<C>,
-) where
-    C: Zeroize + DivisorCurve + for<'points> Sum<&'points C>,
-    C::Scalar: Zeroize + PrimeFieldBits,
-{
-    assert_evaluation_points_are_off_curve::<C>();
-    for _ in 0..SCALAR_MUL_REFERENCE_SAMPLES {
-        assert_scalar_mul_matches_reference::<C>(rng);
-    }
-    let scalar_bits = usize::try_from(<C::Scalar as PrimeField>::NUM_BITS)
-        .expect("a scalar's bit width fits in usize");
-    for points in sampled_point_set_sizes(scalar_bits) {
-        let mut set = core::iter::repeat_with(|| C::random(&mut *rng))
-            .take(points - 1)
-            .collect::<Vec<_>>();
-        set.push(-set.iter().sum::<C>());
-        assert_matches_reference(&set);
-    }
-    assert_complete_where_consecutive_integers_are_not(rng, point_with_x);
-}
-
 /// Assert the calculator is correct when it divides by a point whose `x` coordinate is one of
 /// `0 ..= degree`, the points a calculator evaluating at consecutive integers would divide by
 /// zero at.
@@ -190,39 +280,79 @@ pub fn assert_complete_where_consecutive_integers_are_not<C: DivisorCurve>(
     point_with_x: impl Fn(C::FieldElement) -> Option<C>,
 ) {
     let interpolator = C::interpolator_for_scalar_mul();
-    let interpolator: &Interpolator<C> = interpolator.borrow();
-    let degree = interpolator.degree();
+    let domain = interpolator.domain().points();
 
-    let small_x = core::iter::successors(Some(C::FieldElement::ZERO), |x| {
-        Some(*x + C::FieldElement::ONE)
-    })
-    .take(degree + 1);
-    let r = small_x
-        .filter_map(point_with_x)
-        .find(|r| !bool::from(r.is_identity()))
-        .expect("no point on the curve had a small x coordinate");
+    // `0 ..= degree` is the old evaluation domain. An `x` in it that lies on the curve is a
+    // root of a denominator the old calculator divided by. This domain has none of those.
+    // The workspace aborts on panic, so this does not run that division to watch it fail.
+    let mut candidate = C::FieldElement::ZERO;
+    let mut on_curve_outside_domain = None;
+    for _ in 0..domain.len() {
+        let in_domain = domain
+            .iter()
+            .any(|point| bool::from(point.ct_eq(&candidate)));
+        if !in_domain && point_with_x(candidate).is_some() {
+            on_curve_outside_domain = Some(candidate);
+            break;
+        }
+        candidate += C::FieldElement::ONE;
+    }
+    let removed_x = on_curve_outside_domain
+        .expect("no small x was on the curve and outside the off-curve domain");
+    let r = point_with_x(removed_x).expect("this x is on the curve");
+    assert!(
+        !bool::from(r.is_identity()),
+        "the identity is not an affine point with this x"
+    );
 
-    // The first pass sums these pairs to `r, -r`, which the second pass divides by the `x`
-    // coordinates of
+    // The first pass sums these pairs to `r, -r`. The second pass divides by their `x`.
     let a = C::random(&mut *rng);
     let b = C::random(&mut *rng);
     let points = [a, r - a, b, -r - b];
 
-    let reference = reference::new_divisor::<C>(&points).unwrap();
-
-    let consecutive = Interpolator::<C>::over_consecutive(degree);
-    // A debug build panics on the zero denominator, where a release build yields a wrong divisor
-    let over_consecutive = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
-        calculate(&points, &consecutive)
-    }));
-    assert!(
-        !matches!(&over_consecutive, Ok(Some(divisor)) if same_poly(divisor, &reference)),
-        "these points didn't exercise a division by zero over the consecutive integers"
-    );
-
     let calculated = calculate(&points, interpolator).unwrap();
+    let reference = reference::new_divisor::<C>(&points).unwrap();
     assert!(
         same_poly(&calculated, &reference),
         "the calculator's divisor isn't the reference's"
     );
+}
+
+/// The off-curve domain, scalar-multiplication divisors, several point counts, the refusals, and
+/// one point set whose removed `x` lies in `0 ..= degree`.
+pub fn assert_calculator_on_curve<C>(
+    rng: &mut (impl RngCore + CryptoRng),
+    point_with_x: impl Fn(C::FieldElement) -> Option<C>,
+) where
+    C: Zeroize + DivisorCurve,
+    C::Scalar: Zeroize + PrimeFieldBits,
+{
+    assert_evaluation_points_are_off_curve::<C>();
+    for _ in 0..8 {
+        assert_scalar_mul_matches_reference::<C>(rng);
+    }
+
+    let scalar_mul_points =
+        usize::try_from(C::Scalar::NUM_BITS).expect("NUM_BITS fits in usize") + 1;
+    let mut point_counts = vec![
+        2,
+        3,
+        4,
+        5,
+        8,
+        31,
+        32,
+        33,
+        scalar_mul_points - 1,
+        scalar_mul_points,
+    ];
+    point_counts.sort_unstable();
+    point_counts.dedup();
+    for points in point_counts {
+        assert_matches_reference(&random_points_summing_to_identity::<C>(rng, points));
+    }
+
+    assert_refuses_more_points_than_the_interpolator_holds::<C>(rng);
+    assert_refuses_invalid_points::<C>(rng);
+    assert_complete_where_consecutive_integers_are_not(rng, point_with_x);
 }

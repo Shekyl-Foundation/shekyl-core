@@ -5,7 +5,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use ff::{BatchInvert as _, Field, PrimeField};
 
-use crate::DivisorCurve;
+use crate::{degree::DegreeBounds, scalar_mul_point_count, DivisorCurve};
 
 /// The coefficients for a univariate polynomial with the leading coefficient _first_.
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -105,18 +105,6 @@ impl<F: PrimeField> EvaluationDomain<F> {
         Self(points.into_boxed_slice())
     }
 
-    /// The domain `0 .. size`, regardless of any curve.
-    ///
-    /// The calculator is NOT complete over this domain. It exists for the tests to demonstrate so.
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn consecutive(size: usize) -> Self {
-        Self(
-            core::iter::successors(Some(F::ZERO), |prev| Some(*prev + F::ONE))
-                .take(size)
-                .collect::<Box<[_]>>(),
-        )
-    }
-
     pub(crate) fn points(&self) -> &[F] {
         &self.0
     }
@@ -190,28 +178,31 @@ impl<F: PrimeField + Zeroize> Lagrange<F> {
         }
     }
 
-    /// Returns `None` if not enough evaluations were provided to attempt interpolation.
-    fn interpolate(&self, evals: &[F]) -> Option<Zeroizing<Vec<F>>> {
-        if evals.len() < self.lagrange_polys.len() {
-            None?;
-        }
+    /// The coefficients, leading coefficient _last_, of the polynomial with these evaluations over
+    /// the domain.
+    ///
+    /// This panics if there isn't one evaluation for each point of the domain.
+    fn interpolate(&self, evals: &[F]) -> Zeroizing<Vec<F>> {
+        assert_eq!(
+            evals.len(),
+            self.lagrange_polys.len(),
+            "evaluations aren't over this domain"
+        );
 
-        let domain_size = self.lagrange_polys.len();
-        let mut poly = Zeroizing::new(vec![F::ZERO; domain_size]);
+        let mut poly = Zeroizing::new(vec![F::ZERO; self.lagrange_polys.len()]);
         for (eval, li) in evals.iter().zip(&self.lagrange_polys) {
             for (res, li) in poly.iter_mut().zip(li.0.iter().rev()) {
                 *res += *li * *eval;
             }
         }
-        Some(poly)
+        poly
     }
 }
 
 /// A precomputed box which can perform Lagrange interpolation, for divisors on the curve `C`.
 ///
-/// This box is able to interpolate evaluations of a polynomial to recover the original polynomial.
-/// Notably, when this box is constructed, the degree of the output polynomial must be specified,
-/// and the amount of evaluations provided MUST exceed the degree of the output polynomial.
+/// This box interpolates the evaluations of a divisor's polynomials to recover them. It is sized
+/// by how many points a divisor may interpolate, as that bounds the polynomials' degrees.
 ///
 /// It also fixes the points those evaluations are taken at, which are specific to the curve (none
 /// is the `x` coordinate of any of its points). This is why it is bound to the curve by its type.
@@ -219,26 +210,27 @@ impl<F: PrimeField + Zeroize> Lagrange<F> {
 pub struct Interpolator<C: DivisorCurve>(Lagrange<C::FieldElement>);
 
 impl<C: DivisorCurve> Interpolator<C> {
-    /// Create a new box eligible for Lagrange interpolation.
+    /// An interpolator for divisors of up to this many points.
     ///
-    /// This may panic if the degree is `usize::MAX` or if the field has no more than `degree`
-    /// elements which aren't the `x` coordinate of a point on the curve.
-    pub fn new(degree: usize) -> Self {
+    /// This panics if the field doesn't have enough elements which aren't the `x` coordinate of a
+    /// point on the curve.
+    pub fn for_points(point_count: usize) -> Self {
+        let evaluations = DegreeBounds::for_points(point_count).evaluations();
         Self(Lagrange::over(EvaluationDomain::off_curve(
             C::a(),
             C::b(),
-            degree + 1,
+            evaluations,
         )))
     }
 
-    /// An interpolator over the domain `0 ..= degree`, over which the calculator is NOT complete.
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn over_consecutive(degree: usize) -> Self {
-        Self(Lagrange::over(EvaluationDomain::consecutive(degree + 1)))
+    /// An interpolator for the divisor of a scalar multiplication on this curve.
+    pub fn for_scalar_mul() -> Self {
+        Self::for_points(scalar_mul_point_count::<C>())
     }
 
-    pub(super) fn degree(&self) -> usize {
-        self.0.lagrange_polys.len() - 1
+    /// If this interpolator recovers a divisor of this many points.
+    pub(super) fn holds(&self, point_count: usize) -> bool {
+        DegreeBounds::for_points(point_count).evaluations() <= self.domain().points().len()
     }
 
     /// The points the evaluations to interpolate are taken at.
@@ -246,16 +238,12 @@ impl<C: DivisorCurve> Interpolator<C> {
         &self.0.domain
     }
 
-    /// Attempt to reconstruct the original polynomial via interpolation.
+    /// Reconstruct the polynomial with these evaluations over [`Self::domain`].
     ///
     /// The returned polynomial will have its leading coefficient _last_.
     ///
-    /// Returns `None` if not enough evaluations were provided to attempt interpolation. Returns
-    /// garbage if the polynomial's degree exceeds this interpolator's.
-    pub(super) fn interpolate(
-        &self,
-        evals: &[C::FieldElement],
-    ) -> Option<Zeroizing<Vec<C::FieldElement>>> {
+    /// This returns garbage if the polynomial's degree isn't less than the amount of evaluations.
+    pub(super) fn interpolate(&self, evals: &[C::FieldElement]) -> Zeroizing<Vec<C::FieldElement>> {
         self.0.interpolate(evals)
     }
 }
@@ -335,15 +323,7 @@ fn interpolation() {
                 .collect::<Box<[_]>>(),
         );
         let lagrange = Lagrange::over(domain.clone());
-        let coeffs = UnivariatePoly(
-            lagrange
-                .interpolate(&evals)
-                .unwrap()
-                .iter()
-                .copied()
-                .rev()
-                .collect(),
-        );
+        let coeffs = UnivariatePoly(lagrange.interpolate(&evals).iter().copied().rev().collect());
         for (point, eval) in domain.points().iter().zip(evals) {
             assert_eq!(coeffs.eval(*point), eval);
         }
