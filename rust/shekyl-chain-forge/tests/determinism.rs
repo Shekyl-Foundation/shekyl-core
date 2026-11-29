@@ -458,35 +458,57 @@ fn the_producer_plan_forges_the_same_bytes_in_two_processes() {
     }
 }
 
-/// The shard-fill plan's two forgings, in the two environments, and each the
-/// pinned hosted chain (`CHAIN_FORGE.md` §9, §10.4): its `blocks.txt` is the
-/// committed one and every layer is its pin's, size and SHA-256. Nightly at
-/// `dev`'s head this is the regeneration check: red means a merged change
-/// moved the chain without re-publishing it and moving the pin.
+/// The shard-fill plan forges its pinned hosted chain (`CHAIN_FORGE.md` §9,
+/// §10.4): one forging here, held to the committed `blocks.txt` and to every
+/// layer its pin names, size and SHA-256. Nightly at `dev`'s head this is
+/// the regeneration check. The pin was forged on another host, the
+/// publishing workflow's, so matching it is a stronger determinism check
+/// than two forgings on one runner; a second forging runs only when the
+/// first disagrees, and says which failure it is.
 #[test]
-#[ignore = "two shard-fill forgings, minutes each; run by chain-forge.yml's nightly"]
-fn the_shard_fill_plan_forges_its_pinned_chain_in_two_processes() {
+#[ignore = "a shard-fill forging, minutes; run by chain-forge.yml's nightly"]
+fn the_shard_fill_plan_forges_its_pinned_chain() {
     forges_its_pinned_chain(SHARD_FILL, SHARD_FILL_PLAN, SHARD_FILL_COMMITTED);
 }
 
-/// [`the_shard_fill_plan_forges_its_pinned_chain_in_two_processes`] for
-/// Chain L (`CF-4b`).
+/// [`the_shard_fill_plan_forges_its_pinned_chain`] for Chain L (`CF-4b`).
 #[test]
-#[ignore = "two Chain L forgings, minutes each; run by chain-forge.yml's nightly"]
-fn the_chain_l_plan_forges_its_pinned_chain_in_two_processes() {
+#[ignore = "a Chain L forging, tens of minutes; run by chain-forge.yml's nightly"]
+fn the_chain_l_plan_forges_its_pinned_chain() {
     forges_its_pinned_chain(CHAIN_L, CHAIN_L_PLAN, CHAIN_L_COMMITTED);
 }
 
-/// `plan`'s two forgings, in the two environments, and each hosted `chain`
-/// as pinned: its committed `blocks.txt`, every layer its pin's.
+/// `plan` forged once, under the environment furthest from a publishing
+/// host's defaults (many threads, Pacific/Chatham, a Turkish locale), and
+/// held to hosted `chain` as pinned. When it disagrees, `plan` is forged
+/// again under the other environment and the two are compared: if they
+/// differ, the forge is not deterministic here; if they agree with each
+/// other and not with the pin, a merged change moved the chain.
 fn forges_its_pinned_chain(chain: &str, plan: &str, committed: &str) {
-    let outs = forge_in_two_processes(chain, plan);
-    let a = outs[0].path();
-    if let Some(difference) = first_difference(a, outs[1].path()) {
-        panic!("two forgings of the {chain} plan differ: {difference}");
+    let first = forge_under(&ENVIRONMENTS[1], chain, plan);
+    let Err(disagreement) = held_to_its_pin(chain, committed, first.path()) else {
+        return;
+    };
+    let second = forge_under(&ENVIRONMENTS[0], chain, plan);
+    if let Some(difference) = first_difference(first.path(), second.path()) {
+        panic!(
+            "nondeterminism: two forgings of the {chain} plan differ ({} and {}): {difference}. \
+             The first had disagreed with its pin: {disagreement}",
+            ENVIRONMENTS[1].name, ENVIRONMENTS[0].name
+        );
     }
+    panic!(
+        "a moved chain: two forgings of the {chain} plan agree with each other and not with its \
+         pin: {disagreement}. A merged change moved the chain without regenerating blocks.txt, \
+         re-publishing it and moving its pin in the same pull request (CHAIN_FORGE.md §9)"
+    );
+}
+
+/// The forging in `out` against hosted `chain` as pinned: its committed
+/// `blocks.txt`, then every layer its pin's. The first disagreement, named.
+fn held_to_its_pin(chain: &str, committed: &str, out: &Path) -> Result<(), String> {
     let committed = crate_dir().join(committed).join(BLOCKS_FILE);
-    let ours = BlocksTxt::parse(&std::fs::read_to_string(a.join(BLOCKS_FILE)).expect("forged"))
+    let ours = BlocksTxt::parse(&std::fs::read_to_string(out.join(BLOCKS_FILE)).expect("forged"))
         .expect("parses");
     let theirs = BlocksTxt::parse(
         &std::fs::read_to_string(&committed)
@@ -494,21 +516,16 @@ fn forges_its_pinned_chain(chain: &str, plan: &str, committed: &str) {
     )
     .expect("the committed ledger parses");
     if let Some(difference) = ours.first_difference(&theirs) {
-        panic!(
-            "the forged {chain} chain is not the committed one (ours, committed): {difference}. \
-             A change that moves it regenerates blocks.txt, re-publishes the chain and moves its \
-             pin in the same pull request (CHAIN_FORGE.md §9)"
-        );
+        return Err(format!(
+            "the forged blocks.txt is not the committed one (ours, committed): {difference}"
+        ));
     }
     let pin = shekyl_chain_forge::Pins::load()
         .and_then(|pins| pins.chain(chain).cloned())
         .unwrap_or_else(|fault| panic!("{fault}"));
-    shekyl_chain_forge::hosted::open_in(a, pin).unwrap_or_else(|fault| {
-        panic!(
-            "forging the {chain} plan here does not give its pinned artifact: {fault}. A merged \
-             change moved the chain without re-publishing it (CHAIN_FORGE.md §9)"
-        )
-    });
+    shekyl_chain_forge::hosted::open_in(out, pin)
+        .map(drop)
+        .map_err(|fault| format!("the forging is not the pinned artifact: {fault}"))
 }
 
 /// Each hosted layer's media type names the format version its bytes are
@@ -530,28 +547,30 @@ fn the_hosted_media_types_name_the_formats_they_carry() {
 /// `plan`, forged once in each of [`ENVIRONMENTS`] by a child process,
 /// each into its own directory.
 fn forge_in_two_processes(label: &str, plan: &str) -> Vec<tempfile::TempDir> {
-    let outs: Vec<tempfile::TempDir> = ENVIRONMENTS
+    ENVIRONMENTS
         .iter()
-        .map(|env| {
-            tempfile::Builder::new()
-                .prefix(&format!("forge-{label}-{}-", env.name))
-                .tempdir()
-                .expect("an output directory")
-        })
-        .collect();
-    for (env, out) in ENVIRONMENTS.iter().zip(&outs) {
-        let started = std::time::Instant::now();
-        let status = spawn_child_with(env, out.path(), &[(CHILD_PLAN, plan)]);
-        assert!(
-            status.success(),
-            "the {} forging of the {label} plan failed: {status}",
-            env.name
-        );
-        eprintln!(
-            "forged the {label} plan under {} in {:.1} s",
-            env.name,
-            started.elapsed().as_secs_f64()
-        );
-    }
-    outs
+        .map(|env| forge_under(env, label, plan))
+        .collect()
+}
+
+/// `plan`, forged by a child process under `env`, into a directory of its
+/// own.
+fn forge_under(env: &Environment, label: &str, plan: &str) -> tempfile::TempDir {
+    let out = tempfile::Builder::new()
+        .prefix(&format!("forge-{label}-{}-", env.name))
+        .tempdir()
+        .expect("an output directory");
+    let started = std::time::Instant::now();
+    let status = spawn_child_with(env, out.path(), &[(CHILD_PLAN, plan)]);
+    assert!(
+        status.success(),
+        "the {} forging of the {label} plan failed: {status}",
+        env.name
+    );
+    eprintln!(
+        "forged the {label} plan under {} in {:.1} s",
+        env.name,
+        started.elapsed().as_secs_f64()
+    );
+    out
 }

@@ -33,24 +33,33 @@ name: chain-forge
 #   and holds the switch it derives to the manifest (CF-3): one replay of
 #   about 1,500 blocks, about 6.5 minutes on the hosted runner, nightly only
 #   (Rick, 2026-11-21). A red nightly reaches `report-dev-red`.
-# - The hosted chains (§10.4, CF-4a). Nightly, both legs forge the shard-fill
-#   plan in two processes at dev's HEAD and hold it to its committed
-#   blocks.txt and to every layer its pin in chains/hosted.toml names: red
-#   means a merged change moved the chain without re-publishing it. And
-#   `hosted-pull` pulls every pinned digest fresh and checks each layer
+# - The hosted chains (§10.4, CF-4a). Nightly, every pinned chain is forged
+#   once at dev's HEAD and held to its committed blocks.txt and to every
+#   layer its pin in chains/hosted.toml names: shard-fill on both legs,
+#   Chain L on x86_64. Once, not twice (Rick, 2026-11-28): the pin was
+#   forged on another host, the publishing workflow's runner, so matching
+#   it is a stronger determinism check than two forgings on one runner,
+#   which share its CPU, its kernel and its libraries. A second forging
+#   runs only when the first disagrees, under the other environment, and
+#   names the failure: the two differ (the forge is not deterministic
+#   here), or they agree with each other and not with the pin (a merged
+#   change moved the chain without re-publishing it). The small chain,
+#   which no host publishes, keeps its two-process check on every pull
+#   request, and the negative controls are unchanged. And `hosted-pull`
+#   pulls every pinned digest fresh and checks each layer
 #   (scripts/ci/fetch_test_chain.py --all --fresh): red means the cache is
 #   gone or damaged. The fetch script's selftest runs in `scope` on every
 #   pull request in scope. Cost (CF-4a, 2026-11-18): one shard-fill forging
 #   is 257 s on a 16-vCPU build VM, about 6 minutes on the hosted x86_64
 #   runner and about 4 on aarch64, so the regeneration is nightly only; the
 #   pull check is under a minute.
-# - Chain L (CF-4b), nightly on x86_64 only: its plan forged in two
-#   processes and held to its committed blocks.txt and pin, and the identity
-#   test's four locks over every body it lists. No pull request forges L or
-#   a prefix of it: a prefix that exercised every transaction kind would run
-#   to the Release at 5,100 of its 5,179 blocks, and the small plan already
-#   exercises every kind on every pull request in scope. aarch64 forges the
-#   small and shard-fill plans, whose primitives L shares.
+# - Chain L (CF-4b), nightly on x86_64 only: its plan forged once and held
+#   to its committed blocks.txt and pin, and the identity test's four locks
+#   over every body it lists. No pull request forges L or a prefix of it: a
+#   prefix that exercised every transaction kind would run to the Release
+#   at 5,100 of its 5,179 blocks, and the small plan already exercises every
+#   kind on every pull request in scope. aarch64 forges the small and
+#   shard-fill plans, whose primitives L shares.
 #
 # Scope: the Rust tree and `config/`, because a forged chain's bytes depend
 # on the consensus rules, the store, the driver and the crypto beneath them,
@@ -222,10 +231,10 @@ jobs:
         run: bash scripts/ci/ignored_set_chain_forge.sh --run producer_audit::a_live_producer_run_settles_as_the_planned_one
       - name: the shard-fill plan forges its pinned hosted chain (nightly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_shard_fill_plan_forges_its_pinned_chain_in_two_processes
+        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_shard_fill_plan_forges_its_pinned_chain
       - name: the Chain L plan forges its pinned hosted chain (nightly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_chain_l_plan_forges_its_pinned_chain_in_two_processes
+        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_chain_l_plan_forges_its_pinned_chain
       - name: Chain L is regtest's alone (nightly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run forged_chain::chain_l_is_regtests_alone
@@ -259,7 +268,7 @@ jobs:
         run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_small_plan_forges_the_same_bytes_in_two_processes
       - name: the shard-fill plan forges its pinned hosted chain (nightly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_shard_fill_plan_forges_its_pinned_chain_in_two_processes
+        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_shard_fill_plan_forges_its_pinned_chain
 
   hosted-pull:
     name: "chain forge: every pinned hosted chain still pulls and matches"
