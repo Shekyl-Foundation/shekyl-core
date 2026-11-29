@@ -217,6 +217,7 @@ stale_through = [
   { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", note = "The RandomX rounding fix (option (b), RANDOMX_ROUNDING_DECISION.md, from the prototype fcc63aef32 to this commit): each floating-point instruction runs in its own asm! block that writes a fixed control word and writes the caller's back, with test-only oracles, a census and new tests beside it. The PoW hash block verification pays rises: on the floor of record the header hash went 1,171.7 -> 1,337.8 ms at the thread-CPU 99th percentile, +14.2 %, both builds compiled on the device (docs/benchmarks/rt_w10_hash_series_20261129.md); cross-built, the same device pays +3.8 %, and a 1.5 GHz test device +3.1 % (rt_w10_hash_series_20261128.md). Not a block-weight re-measurement; the block-weight rows stay stale from PL-D3." },
   { through = "707ebbb4e107f271d1a6db19bf89529808669930", note = "fpu_rounding.rs's x86_64 fixed words become one promoted array reference (FIXED_TABLE), so a block's ldmxcsr operand is the table plus four times the mode with no pointer load in front. x86_64 only; the aarch64 code the floor captures timed is unchanged. The block-weight rows stay stale from PL-D3." },
   { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", note = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes. The block-weight rows stay stale from PL-D3." },
+  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "The census and the panic probe are test-only and run only while a test arms them; FDIV_M is counted once per program in that test build, and the five rounding operations are one macro. Production compute_hash is the same plain-or-block bodies, and record_census exists only under cfg(test). Not re-measured; the block-weight rows stay stale from PL-D3." },
 ]
 
 [[constant]]
@@ -1364,6 +1365,7 @@ stale_through = [
   { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", note = "The RandomX rounding fix (option (b), RANDOMX_ROUNDING_DECISION.md): the VM's floating-point instructions and their tests. Cache derivation runs no floating-point instruction and is unchanged. Re-measured for the record on the floor of record at 4c495163aa (docs/benchmarks/cache_derive_pi4_20261129.txt): 2.16 s median, after 2.09 s there on 2026-11-10 (cache_derive_pi4_20261110.txt); a 1.5 GHz test device read 2.30 s (cache_derive_pi4_20261128.txt). The 200 ms target is withdrawn (RANDOMX_V2_RUST.md section 8, 2026-11-29); the row stays stale until a target is restated." },
   { through = "707ebbb4e107f271d1a6db19bf89529808669930", note = "fpu_rounding.rs's x86_64 fixed words become one promoted array reference (FIXED_TABLE), so a block's ldmxcsr operand is the table plus four times the mode with no pointer load in front. x86_64 only; the aarch64 code the floor captures timed is unchanged. Cache derivation is unchanged; the row stays stale." },
   { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", note = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes. The row stays stale." },
+  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "The census and the panic probe are test-only and run only while a test arms them. Cache derivation runs no floating-point instruction and is unchanged. The row stays stale." },
 ]
 
 [[constant]]
@@ -1390,6 +1392,7 @@ cleared = [
   { through = "c42ef64a2d2d26391d73686c2a8cd026a8887c15", reason = "C++ removal (#1299): comments only in shekyl-pow-randomx vm.rs; no code path changed, and nothing the capture priced has moved." },
   { through = "12bd06df77dadaad90ee68e61d503e1197dd67a4", reason = "Rustdoc only: the workspace rustdoc gate's link fixes (#1445, this commit and its parent a5e9d05d66) change doc and plain comment lines and no code; nothing the measurement ran is added, removed or reordered." },
   { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", reason = "The RandomX rounding fix (option (b), RANDOMX_ROUNDING_DECISION.md): VmState gains one field, fp: FpEnv, a Copy struct of the caller's control word and a bool, held inline; no heap allocation is added, removed or resized, so the per-call Vm allocation the capture timed is unchanged. The rest is the instruction loop and tests." },
+  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", reason = "Test harness only: the instruction loop's cfg(test) watch, FDIV_M counted once per execute_program, and the hash-level tests moved beside vm.rs. record_census exists only under cfg(test), so a production VmState gains no field and no heap allocation. The per-call Vm allocation the capture timed is unchanged." },
 ]
 
 [[constant]]
@@ -1573,6 +1576,7 @@ cleared = [
   { through = "707ebbb4e107f271d1a6db19bf89529808669930", reason = "fpu_rounding.rs's x86_64 fixed words become one promoted array reference (FIXED_TABLE), so a block's ldmxcsr operand is the table plus four times the mode with no pointer load in front. x86_64 only; the aarch64 code the floor captures timed is unchanged." },
   { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", reason = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes." },
   { through = "a4a1d0fbdf579955023bf252b23838d189b5f46b", reason = "Sets HASH_CPU_NANOS from the floor of record's capture (1,337,826,433, the header CPU p99 at 4c495163aa, docs/benchmarks/rt_w10_hash_series_20261129.md), the doc comment beside it, and the interval test (5,352 ms). The instrument the capture timed is unchanged." },
+  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", reason = "Test harness only in shekyl-pow-randomx: the census and the panic probe run only while a test arms them, and the five rounding operations are one macro. Production compute_hash is unchanged, and HASH_CPU_NANOS is unchanged, so the capture still prices this tree." },
 ]
 
 [[constant]]
