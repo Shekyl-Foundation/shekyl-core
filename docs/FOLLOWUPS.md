@@ -701,6 +701,14 @@ Default. Lands before genesis if it should exist at launch.
 - **RandomX v2 mining floor-vs-ceiling asymmetry — Phases 1–3 parked after Phase 0.** Falsify parked status by Appendix B from a source-verified run. The never-link claim is the §7.1 10-symbol C-ABI list (isolation check 1), not “any miner code under any name.” [`RANDOMX_V2_MINING_ASYMMETRY.md`](./design/RANDOMX_V2_MINING_ASYMMETRY.md)
   - Target: pre-genesis
 
+- **Running one iteration's RandomX floating-point instructions as one `asm!` block per mode is not measured.** The rounding fix runs each instruction in its own block and writes the control register twice per instruction ([`RANDOMX_ROUNDING_DECISION.md`](design/RANDOMX_ROUNDING_DECISION.md) §1). A block per run of same-mode instructions would write it once per run. First confirm from the v2 loop (`vm.rs` `execute_iteration`, and the C reference's interpreter) that no integer instruction reads a float register mid-iteration. Then time it on the floor of record against the per-instruction blocks, repeating each build: same-source builds differ by 4.5 % there (`RANDOMX_ROUNDING_DECISION.md` §6). Falsify by: the decision record's §8 carrying that measurement and a ruling on it.
+  - Owner: the RandomX rounding decision — [`RANDOMX_ROUNDING_DECISION.md`](design/RANDOMX_ROUNDING_DECISION.md) (§8)
+  - Target: pre-genesis (trigger: the rounding fix merges)
+
+- **RandomX v2's performance targets are withdrawn and not restated.** `RANDOMX_V2_RUST.md` §8's 36 ms per-hash ceiling, its 200 ms cache-derivation target and the four hours of sync they implied were withdrawn on 2026-11-29 (Rick): they were set against a C light-VM-JIT path that no longer exists, and the floor of record measures 1.33 s per hash and 2.16 s per cache derivation ([`RANDOMX_ROUNDING_DECISION.md`](design/RANDOMX_ROUNDING_DECISION.md) §7). Meanwhile the ratio gate holds: `LATENCY_RATIO_BUDGET` = 3.0, the Rust verifier against the C reference's interpreter (`shekyl-randomx-differential` `mode_latency.rs`). Restated targets are Rick's ruling. Its input is the sync time: 600,000 blocks at the floor of record's four-core rate with the rounding fix, 3.07 hashes per second, is about 2.3 days of PoW. Falsify by: §8 stating the restated targets with Rick's ruling, and the ledger's `randomx_cache_derivation_target_ms` row carrying the new target's needle.
+  - Owner: [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) (§8)
+  - Target: pre-genesis
+
 - **Miner template conformance vector (bless the interface, not a miner).** Publish a versioned `get_block_template` → blob framing → `submitblock` + seed-epoch vector before genesis seal. Falsify by a third-party miner passing it against `dev`. [`RANDOMX_V2_MINING_ASYMMETRY.md`](./design/RANDOMX_V2_MINING_ASYMMETRY.md) §6.3
   - Target: pre-genesis
 
@@ -1295,6 +1303,10 @@ Default. Lands before genesis if it should exist at launch.
 
 - **The Ed25519 field arithmetic under FCMP++ runs on crypto-bigint 0.5.5, which RUSTSEC-2026-0387 flags for timing variability; `cargo audit` ignores it by ruling (`CA-1`).** `helioselene::Field25519` is `dalek_ff_group::FieldElement` (crypto-bigint `Residue` Montgomery arithmetic), and it carries the wallet-side prover's secret witness. The fix is crypto-bigint >= 0.7.6, which no released `dalek-ff-group`/`ciphersuite` uses; serai's `next` branch (2026-09-22) already has `dalek-ff-group` on a `prime-field` crate over crypto-bigint 0.7, unreleased, so clearing it means pinning that branch by git rev with every pinned FCMP++/curve-tree vector held byte-identical. `HelioseleneField` is not part of it: it takes only U256 limb plumbing from crypto-bigint and stays on 0.5.5 with upstream monero-oxide. Measured 2026-10-24 (`docs/formal/checkct`): every operation we reach with a secret is branchless on x86_64 under both toolchains run; aarch64's dynamic row and riscv64 are the open cells. Blocked on serai releasing that branch, or on scheduling the pin; the pin's acceptance is the same harness green against `prime-field`'s field.
   - Owner: `CA-1` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §1 (exposure, consumers, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
+  - Target: pre-genesis
+
+- **curve25519-dalek moves to 5.x, at the end of the crypto audit (Rick, 2026-11-29); until then RUSTSEC-2026-0620 is ignored (`CA-6`).** The advisory's AVX-512 backend is compiled in only by nightly toolchains on 4.x, and nothing shipped is built on nightly. The blocker is the audit's own order: the major bump crosses `dalek-ff-group`, `ed25519-dalek` and `x25519-dalek`, so it comes after the audit's open rows.
+  - Owner: `CA-6` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
   - Target: pre-genesis
 
 - **The 1.97 toolchain PR must re-pin the fips204 branch counts, on x86_64 and on the floor device.** A compiler change moves the counts in `scripts/ci/check_fips204_branch_counts.py`, and the nightly `fips204-branch-count` job goes red until they are read and re-pinned; a branch on a coefficient is a finding, not a re-pin.

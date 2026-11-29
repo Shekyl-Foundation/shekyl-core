@@ -345,10 +345,20 @@ shekyl-onion-key = { path = "../shekyl-onion-key" }
 # can hold it and this crate's handler to identical bytes for one shape. A
 # TEST_ONLY feature (check_test_only_features.py) — this dev edge is its
 # one enabler; never from [dependencies].
-shekyl-chain-ingest = { path = "../shekyl-chain-ingest", default-features = false, features = ["harness"] }
+# `chain-l` (CHAIN_FORGE.md §8): Chain L's snapshot at a named event, which
+# the body-fill walks open as the daemon's chain store before it starts
+# (`regtest_e2e_chain_l.rs`). TEST_ONLY too, and this edge its one enabler.
+shekyl-chain-ingest = { path = "../shekyl-chain-ingest", default-features = false, features = ["harness", "chain-l"] }
+# The network marker a regtest data directory holding a written chain store
+# needs before the daemon opens it, in the daemon config's own rendering
+# (`regtest_e2e.rs`, `with_chain_store`).
+shekyl-daemon-config = { path = "../shekyl-daemon-config" }
 # The capture test writes its corpus through the format's one writer
 # (`regtest_e2e.rs`).
 shekyl-corpus = { path = "../shekyl-corpus" }
+# HARNESS_SEED: the wallet a forged chain's coinbases pay (CHAIN_FORGE.md §6),
+# restored by the walks that run on one.
+shekyl-harness-wallet = { path = "../shekyl-harness-wallet" }
 # PR 7 C4 `EconomicsEngine` differential
 # (`engine::economics_differential`): deserialize the sim-recorded
 # `RecordedChainFixture` (`docs/test_vectors/economics/*.json`, §5.4) and

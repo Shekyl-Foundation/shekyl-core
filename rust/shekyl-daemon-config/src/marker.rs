@@ -46,11 +46,16 @@ pub enum MarkerOutcome {
     Matched,
 }
 
+/// The chain store's file in a data directory: the file the node opens
+/// (`shekyl-node`'s store sites) and whose presence marks a daemon store
+/// here.
+pub const CHAIN_STORE_FILE: &str = "chain.db";
+
 /// Whether the directory holds a daemon store: the chain file the node
 /// writes, or the inherited p2p state file.
 #[must_use]
 pub fn holds_store(data_dir: &Path) -> bool {
-    data_dir.join("chain.db").is_file() || data_dir.join("p2pstate.bin").is_file()
+    data_dir.join(CHAIN_STORE_FILE).is_file() || data_dir.join("p2pstate.bin").is_file()
 }
 
 /// Reads the marker and writes nothing: the configuration check's half,
