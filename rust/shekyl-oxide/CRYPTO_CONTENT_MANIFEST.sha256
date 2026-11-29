@@ -71,3 +71,12 @@ a81e0114a47b671579124d50cc994c322ce0def8ec652ab032cf78ac8e6f87da  rust/shekyl-ox
 941b142e4107bded199878ecda032b66191844ba8c5720d4badf0821eacd148b  rust/shekyl-oxide/crypto/helioselene/src/field/verified/sqrt.rs
 fe895f4d010ebf66ba86ba7bc5d5d16af97832b3268090bf9d107d3c4131b4e7  rust/shekyl-oxide/crypto/helioselene/src/lib.rs
 5ae8248121748dada8b6557d4f0f524094e6876852c0e0ed4beef900bc435cc0  rust/shekyl-oxide/crypto/helioselene/src/point.rs
+dc3a08aa317b07e485b7ce948acab2195b6165bf21a49115401a21abe2e166f2  rust/shekyl-oxide/crypto/prism-ct-barrier/AUDIT.md
+c2aad4a97f258bed3761f82b5fcda76fc8bd98e20e3287328d27a5c4abca1da0  rust/shekyl-oxide/crypto/prism-ct-barrier/Cargo.toml
+1c70de60b2d618ca626d56857fe242601d0085b7106260081660bf8309206b98  rust/shekyl-oxide/crypto/prism-ct-barrier/PRISM_COMMIT
+884dbfc7338847828783ed88255cf03f982b9a1e11ae3079b3db318888777421  rust/shekyl-oxide/crypto/prism-ct-barrier/PRISM_FILES.sha256
+aa1ba37b45a19882648636bd5d4e807b4fad5a300f673ac86897c9ff3cabc0a7  rust/shekyl-oxide/crypto/prism-ct-barrier/PROVENANCE.md
+0e508c63e5f6f2e485d4699906b356a22969f1cbf1d92c4a9b7dbf9c879667ed  rust/shekyl-oxide/crypto/prism-ct-barrier/check-asm.sh
+18392f3d92100f6a2221889abb57b4981809b77dc2b9834753ca1978e2dd1ced  rust/shekyl-oxide/crypto/prism-ct-barrier/check-provenance.sh
+d48df3037d8481f1b3e9bc5bcc22422fe145015d225d160d083273a8c1e51a27  rust/shekyl-oxide/crypto/prism-ct-barrier/rustfmt.toml
+c0a230574e226bbfae99c5aa125160ff1d59746ebb1041de3b2f4bec94a6b540  rust/shekyl-oxide/crypto/prism-ct-barrier/src/lib.rs

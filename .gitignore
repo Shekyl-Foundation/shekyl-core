@@ -161,6 +161,9 @@ release/
 # ...except the vendored-crypto content manifest: a tracked source-of-truth (the
 # integrity baseline for rust/shekyl-oxide/crypto/), not a release checksum artifact.
 !rust/shekyl-oxide/CRYPTO_CONTENT_MANIFEST.sha256
+# ...and prism-ct-barrier's record of the shekyl-prism files it copies (its provenance check
+# reads it; rust/shekyl-oxide/crypto/prism-ct-barrier/PROVENANCE.md).
+!rust/shekyl-oxide/crypto/prism-ct-barrier/PRISM_FILES.sha256
 
 # Environment files (may contain secrets)
 .env

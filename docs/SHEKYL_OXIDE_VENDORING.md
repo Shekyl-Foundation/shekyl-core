@@ -16,6 +16,13 @@ Only the FCMP++ research crypto remains vendored, under:
 
 - `rust/shekyl-oxide/crypto/{helioselene, divisors, generalized-bulletproofs,
   fcmps, fcmps/ec-gadgets, fcmps/circuit-abstraction}`
+- `rust/shekyl-oxide/crypto/prism-ct-barrier`: not monero-oxide code. It is
+  shekyl-prism's audited value barrier (an empty `asm!` register identity), which
+  the fork carries beside `helioselene` for CA-2's fix
+  ([`design/CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2). `src/lib.rs` and
+  `AUDIT.md` are shekyl-prism's at the commit `PRISM_COMMIT` names, byte for byte,
+  and the crate's `PROVENANCE.md` says how that copy is kept and checked. Its
+  long-term home is settled in the first-party round.
 
 These are **workspace-excluded** (so upstream code is not subject to Shekyl's
 `-D warnings` clippy gate) and consumed by the first-party crates by path.
@@ -27,7 +34,9 @@ Upstream tracking reference (the single source of truth for "where fixes go"):
 Vendored snapshot metadata + integrity:
 
 - `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT` — pinned commit
-  (`100473a1667e2e6030ca8811f32f9e2e053f375b`, the merge of fork PR #13: a
+  (`28ec047ac212b8cde97a57ce172c5ef28bd6400e`, fork PR #14, which adds
+  `crypto/prism-ct-barrier` and changes no other crate. Below it,
+  `100473a1667e2e6030ca8811f32f9e2e053f375b`, the merge of fork PR #13: a
   divisor's degree bound has one source, `DegreeBounds::for_points`, which sizes
   the interpolator, refuses more points than it holds up front, and trims the
   divisor, refusing a non-zero coefficient past the bound in every build; a
@@ -72,6 +81,12 @@ again for `divisors` and `helioselene` at `100473a1667e`:
   removed (see [the rejected commits](#upstream-commits-the-fork-rejects)). An
   upstream change to either crate is ported into the fork after review, as
   upstream `fcmps` changes are ported into PL-D3. It is never taken wholesale.
+- `prism-ct-barrier` is a **mirror** of the pin, unformatted: its own
+  `rustfmt.toml` keeps rustfmt's defaults, which leave shekyl-prism's source as it
+  is. The fork's copy is in turn a copy of shekyl-prism's two files, checked by
+  `check-provenance.sh` against `PRISM_FILES.sha256`. The content manifest catches
+  drift between this tree and the fork; the provenance check catches drift between
+  the fork and shekyl-prism. Nothing in a build fetches shekyl-prism.
 - `fcmps` (the crate itself) is **Shekyl's PL-D3 fork**, not a mirror. Its leaf
   is the `K`-point commitment shape (`output_cm`, `leaves_cm_x`); the fork's
   `fcmps` still carries the June `EXTRA_LEAF_SCALARS` shape. Upstream `fcmps`
@@ -140,6 +155,10 @@ blind direct merges from upstream into consensus-critical crypto):
 - `.github/workflows/vendored-crypto-content.yml` — the **content gate** (A1):
   verifies the local subtree byte-for-byte against the checked-in manifest on
   push/PR. This is the gate that catches the `divisors`-style in-place drift.
+  The same job runs `prism-ct-barrier`'s provenance check, its unit test, and
+  its assembly check (`check-asm.sh`) on the pinned toolchain for x86_64 and
+  aarch64: the barrier template emits no instruction, and a masked select through
+  it does not branch.
 - `.github/workflows/shekyl-oxide-divergence.yml` — the weekly **staleness
   canary**: compares the pinned commit hash to the fork tip (commit-hash
   staleness only; explicitly distinct from the content gate). Scoped to the

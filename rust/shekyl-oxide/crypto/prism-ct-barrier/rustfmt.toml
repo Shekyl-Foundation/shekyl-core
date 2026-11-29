@@ -1,0 +1,5 @@
+# This crate is a byte-for-byte copy of shekyl-prism's prism-ct-barrier
+# (PROVENANCE.md). Its source is formatted with rustfmt's defaults, as in
+# shekyl-prism, not with this repository's two-space style, so that
+# `cargo fmt` leaves the copied files unchanged.
+edition = "2021"

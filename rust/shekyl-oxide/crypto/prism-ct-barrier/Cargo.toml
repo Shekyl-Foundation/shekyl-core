@@ -1,0 +1,12 @@
+[package]
+name = "prism-ct-barrier"
+version = "0.1.0"
+description = "Register identity for secret selections in the native PRISM signer"
+license = "BSD-3-Clause"
+repository = "https://github.com/Shekyl-Foundation/shekyl-prism/tree/dev/prism-ct-barrier"
+edition = "2021"
+rust-version = "1.94"
+publish = false
+
+[lints.rust]
+unsafe_code = "deny"

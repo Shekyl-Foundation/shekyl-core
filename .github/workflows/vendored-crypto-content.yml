@@ -5,8 +5,8 @@ name: vendored crypto content
 # in-place edits to the pristine, genesis-frozen, externally-review-scoped crypto that
 # bypass the fork workflow — the failure mode that let the `divisors` drift land
 # undetected (there was no automated local-content check; the staleness canary only
-# compares commit hashes). Pure sha256, no toolchain — fast; runs on every PR and on
-# pushes to dev/main.
+# compares commit hashes). The manifest and provenance checks are pure sha256; the barrier's
+# assembly check installs the pinned toolchain. Runs on PRs and dev/main pushes touching the paths below.
 #
 # This is the "gate everyone assumed existed" from docs/design/SHEKYL_OXIDE_UNVENDOR.md
 # §5/§6 (Track A, A1), in its drift-from-snapshot form; it upgrades to byte-exact-vs-pin
@@ -46,8 +46,25 @@ jobs:
   crypto-content:
     name: vendored crypto matches manifest
     runs-on: ubuntu-latest
-    timeout-minutes: 10  # p90 0.2 min over 11 runs; the floor
+    timeout-minutes: 10  # p90 0.2 min over 11 runs before the barrier's asm check (about a minute more)
     steps:
       - uses: actions/checkout@v5
       - name: verify vendored crypto content
         run: scripts/ci/check_vendored_crypto_manifest.sh --check
+      # prism-ct-barrier is a copy of shekyl-prism's crate, carried by the monero-oxide fork and
+      # mirrored here (its PROVENANCE.md). The manifest above catches drift between this mirror and
+      # the fork; this catches drift between the fork's copy and the shekyl-prism commit it records.
+      # Two SHA-256 sums, no toolchain.
+      - name: prism-ct-barrier matches its shekyl-prism commit
+        run: rust/shekyl-oxide/crypto/prism-ct-barrier/check-provenance.sh
+      # The barrier's AUDIT.md checklist item "the template emits no instruction", on the pinned
+      # toolchain, for both audited architectures: a probe's release assembly. About a minute of
+      # toolchain install and two small compiles, only when the vendored crypto changes.
+      - name: install the pinned toolchain with the aarch64 standard library
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust/rust-toolchain.toml)" --profile minimal --target x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+      # The crate is outside the workspace (like the rest of the vendored crypto), so the workspace
+      # test lane does not run its unit test; this does, in a throwaway target directory.
+      - name: prism-ct-barrier's own test, on the pinned toolchain
+        run: cargo "+$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust/rust-toolchain.toml)" test --manifest-path rust/shekyl-oxide/crypto/prism-ct-barrier/Cargo.toml --target-dir "$RUNNER_TEMP/barrier-test"
+      - name: prism-ct-barrier emits no instruction, on the pinned toolchain
+        run: rust/shekyl-oxide/crypto/prism-ct-barrier/check-asm.sh "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust/rust-toolchain.toml)"
