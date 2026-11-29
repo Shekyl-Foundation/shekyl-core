@@ -462,7 +462,18 @@ struct RegtestSpawn {
     /// bundle producer reads through this node's Tor, and a node with Tor
     /// off seats no producer.
     tor_file: Option<PathBuf>,
+    /// Writes the chain store before the daemon opens it: a forged chain's
+    /// snapshot at a named event (`regtest_e2e_chain_l.rs`), so a walk
+    /// starts where its steps begin instead of mining the prefix live.
+    chain_store: Option<ChainStoreFill>,
 }
+
+/// Writes a chain store at the path it is given (the daemon's `chain.db`).
+pub(super) type ChainStoreFill = Box<dyn FnOnce(&Path) + Send>;
+
+/// The chain store's file in a daemon's data directory: the name
+/// `shekyl-node`'s store sites open (`StoreSites::of`).
+const DAEMON_CHAIN_STORE_FILE: &str = "chain.db";
 
 impl RegtestSpawn {
     /// Offline, non-interactive, one listener, the genesis-pinned schedule.
@@ -480,7 +491,14 @@ impl RegtestSpawn {
             taken: Vec::new(),
             chain_dir: None,
             tor_file: None,
+            chain_store: None,
         }
+    }
+
+    /// Have `fill` write the chain store before the daemon starts.
+    fn with_chain_store(mut self, fill: ChainStoreFill) -> Self {
+        self.chain_store = Some(fill);
+        self
     }
 
     /// Keep the chain and pool files under `dir`, and the logs where every
@@ -910,6 +928,24 @@ impl RegtestDaemon {
         .await
     }
 
+    /// [`Self::start_for_seed_with_schedule`] on a chain store `fill`
+    /// writes before the daemon opens it.
+    pub(super) async fn start_for_seed_on_store(
+        seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
+        schedule: RegtestSchedule,
+        fill: ChainStoreFill,
+    ) -> RegtestDaemon {
+        let serial = serial_lock().lock_owned().await;
+        let mine_address = mine_address_from_seed(seed, shekyl_address::Network::Regtest);
+        Self::spawn(
+            RegtestSpawn::new(Some(serial))
+                .with_schedule(Some(schedule))
+                .with_mine_address(mine_address)
+                .with_chain_store(fill),
+        )
+        .await
+    }
+
     /// Spawn a daemon whose data directory survives [`Drop`].
     ///
     /// The DX-Q8 column (`scripts/bench/capture_kept_chain.py`) reads the
@@ -982,6 +1018,7 @@ impl RegtestDaemon {
             taken,
             chain_dir,
             tor_file,
+            chain_store,
         } = spec;
         install_wallet_tracing();
 
@@ -1047,6 +1084,9 @@ impl RegtestDaemon {
         let chain_dir = chain_dir.unwrap_or_else(|| data_dir.clone());
         shekyl_os_account::create_account_dir_all(&chain_dir)
             .expect("create the chain's directory");
+        if let Some(fill) = chain_store {
+            fill(&chain_dir.join(DAEMON_CHAIN_STORE_FILE));
+        }
         let mut cmd = Command::new(&bin);
         // The grammar's spellings (INPUT_GRAMMAR.md §5). Tor is off unless
         // the spawn names the pinned binary: regtest's default is the
@@ -8029,6 +8069,9 @@ mod shard;
 
 #[path = "regtest_e2e_body_fill.rs"]
 mod body_fill;
+
+#[path = "regtest_e2e_chain_l.rs"]
+mod chain_l;
 
 #[path = "regtest_e2e_forged.rs"]
 mod forged;
