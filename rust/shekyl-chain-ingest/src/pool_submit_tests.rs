@@ -3,109 +3,52 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! CEN-M9, prepared (DRS-E5 PR-b): the submit engine over the Rust pool —
-//! `RustPoolShim`, the `SubmitStateShim` the DRS-X flip routes in place of
-//! the C++ one — judged end to end over a scenario chain with the
-//! production verifier. Not routed: nothing in the daemon constructs it.
+//! CEN-M9: the submit engine over the pool's owner — Phase A, one offer
+//! through the caller's door, the verdict named from the door's answer —
+//! judged end to end over a scenario chain with the production proofs,
+//! which the owner's workers run.
 
-use std::sync::Arc;
-
-use shekyl_chain_rules::{AdmissionPolicy, HeaderView, RuleSet, Tip};
-use shekyl_chain_store::store::{ChainStore, ReadSnapshot, SnapshotView};
-use shekyl_daemon_rpc::submit::{
-    ChainSource, DaemonTxVerifier, RustPoolShim, ShimFault, SubmitCaller, SubmitEngine,
-};
+use shekyl_chain_rules::AdmissionPolicy;
+use shekyl_daemon_rpc::submit::{EngineFault, OfferDoor, SubmitCaller, SubmitEngine};
+use shekyl_mempool::owner::Outside;
 use shekyl_mempool::Pool;
+use shekyl_network::NetworkId;
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 use shekyl_types::UnixSeconds;
 
 use crate::pool_door_tests::{matured, paying_the_floor, AT};
+use crate::pool_owner_support::{OnCopy, Under};
 use crate::priced::{assert_priced, fee_at, SIZING_FEE};
 use crate::schedule::ChainRules;
 use crate::test_support::{h, tmp};
-
-/// The scenario's store as the shim's chain: one snapshot per read, and
-/// the rule set in force at its connecting height.
-pub(crate) struct Store<'s> {
-    pub(crate) store: &'s ChainStore,
-    pub(crate) rules: ChainRules,
-}
-
-impl ChainSource for Store<'_> {
-    fn read<R>(&self, f: impl FnOnce(&ReadSnapshot<'_>, &RuleSet) -> R) -> Result<R, ShimFault> {
-        let snapshot = self.store.begin_read().map_err(|_| ShimFault)?;
-        let connecting = Tip::connecting_height(
-            SnapshotView::new(&snapshot)
-                .tip()
-                .map_err(|_| ShimFault)?
-                .as_ref(),
-        );
-        Ok(f(&snapshot, &self.rules.in_force(connecting)))
-    }
-}
 
 /// The bytes `tx_submit` carries.
 pub(crate) fn body(tx: &shekyl_wire::Transaction) -> Vec<u8> {
     tx.serialize()
 }
 
-/// The pool the submit shim shares with the ingest service keeps admitting
-/// after a panic poisoned its lock: the service takes such a lock back, and
-/// a shim that faulted on it would refuse every later submit for good (the
-/// review of #1165, M7). Red edit: the shim maps a poisoned lock to a fault.
-#[tokio::test]
-async fn a_poisoned_pool_still_admits() {
-    let (mut scenario, mined) = matured("pool-poisoned").await;
-    let paid = paying_the_floor(&mut scenario, &mined, 0).await;
-    let path = tmp("pool-poisoned-pool");
-    let verdict = scenario
-        .with_store(|store, rules| {
-            let chain = Store { store, rules };
-            let pool = chain
-                .read(|snapshot, rule_set| {
-                    Pool::open(
-                        &path,
-                        shekyl_types::UnixSeconds::from_raw(1),
-                        &SnapshotView::new(snapshot),
-                        rule_set,
-                        &shekyl_network::HARNESS_NETWORK_ID,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("open")
-                    .0
-                })
-                .expect("a snapshot");
-            let pool = Arc::new(std::sync::Mutex::new(pool));
-            let poisoner = Arc::clone(&pool);
-            let panicked = std::thread::spawn(move || {
-                let _held = poisoner.lock();
-                panic!("a panic under the pool's lock");
-            })
-            .join();
-            assert!(
-                panicked.is_err() && pool.is_poisoned(),
-                "the lock is poisoned"
-            );
-            let shim = Arc::new(RustPoolShim::new(
-                chain,
-                pool,
-                AdmissionPolicy::GENESIS,
-                || UnixSeconds::from_raw(1),
-                shekyl_network::HARNESS_NETWORK_ID,
-            ));
-            SubmitEngine::new(shim, DaemonTxVerifier).submit(&body(&paid), SubmitCaller::Owner)
-        })
-        .await;
-    scenario.close().await;
-    assert_eq!(verdict.expect("no engine fault"), Verdict::Accepted);
+/// A submit engine on `network` as this harness runs one: no origin
+/// observer, so the owner is told `untracked`, and no relay to nudge.
+pub(crate) fn engine(network: NetworkId) -> SubmitEngine {
+    SubmitEngine::new(network, None, None)
 }
 
-/// A spend paying the floor is accepted and held by the pool, not public.
+/// One submit of `tx` through `door`.
+pub(crate) fn submit(
+    engine: &SubmitEngine,
+    door: &dyn OfferDoor,
+    tx: &shekyl_wire::Transaction,
+    caller: SubmitCaller,
+) -> Result<Verdict, EngineFault> {
+    engine.submit(&body(tx), caller, door)
+}
+
+/// A spend paying the floor is accepted and held by the pool, not shown.
 /// The same bytes again are `AlreadyInPool`. This harness installs no
 /// origin observer, so the facts carry no origin row and the owner is
 /// told `untracked`. A spend paying one atomic unit is refused on its fee.
 #[tokio::test]
-async fn the_engine_submits_through_the_rust_pool_and_its_door() {
+async fn the_engine_submits_through_the_pools_owner_and_its_door() {
     let (mut scenario, mined) = matured("pool-submit").await;
     let paid = paying_the_floor(&mut scenario, &mined, 0).await;
     let cheap = shekyl_harness_spender::Spender::on(scenario.network_id(), &mined).spend_coinbase(
@@ -115,39 +58,18 @@ async fn the_engine_submits_through_the_rust_pool_and_its_door() {
         1,
     );
     let txid = paid.txid_parts().hash;
-    let path = tmp("pool-submit-pool");
-    let (first, again, below, held) = scenario
-        .with_store(|store, rules| {
-            let chain = Store { store, rules };
-            let pool = chain
-                .read(|snapshot, rule_set| {
-                    Pool::open(
-                        &path,
-                        shekyl_types::UnixSeconds::from_raw(1),
-                        &SnapshotView::new(snapshot),
-                        rule_set,
-                        &shekyl_network::HARNESS_NETWORK_ID,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("open")
-                    .0
-                })
-                .expect("a snapshot");
-            let shim = Arc::new(RustPoolShim::new(
-                chain,
-                std::sync::Arc::new(std::sync::Mutex::new(pool)),
-                AdmissionPolicy::GENESIS,
-                || UnixSeconds::from_raw(1),
-                shekyl_network::HARNESS_NETWORK_ID,
-            ));
-            let engine = SubmitEngine::new(Arc::clone(&shim), DaemonTxVerifier);
-            let first = engine.submit(&body(&paid), SubmitCaller::Owner);
-            let again = engine.submit(&body(&paid), SubmitCaller::Owner);
-            let below = engine.submit(&body(&cheap), SubmitCaller::Owner);
-            let held = shim.with_pool(|pool| pool.record(&txid));
-            (first, again, below, held)
-        })
-        .await;
+    let pool = OnCopy::of(&mut scenario, "pool-submit-copy").await;
+    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let operator = pool.owner.operator();
+    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner);
+    let again = submit(&engine, &operator, &paid, SubmitCaller::Owner);
+    let below = submit(&engine, &operator, &cheap, SubmitCaller::Owner);
+    let held = pool
+        .held()
+        .iter()
+        .find(|row| row.id == txid)
+        .map(|row| row.shown);
+    drop(pool);
     assert_eq!(first.expect("no engine fault"), Verdict::Accepted);
     assert_eq!(
         again.expect("no engine fault"),
@@ -161,17 +83,17 @@ async fn the_engine_submits_through_the_rust_pool_and_its_door() {
             cause: Rejection::FeeTooLow,
         }
     );
-    let held = held.expect("the pool holds the accepted spend");
-    assert!(
-        !held.public,
-        "a submit is an origination: not public until fluffed"
+    assert_eq!(
+        held,
+        Some(false),
+        "a submit is an origination: held, not shown until fluffed"
     );
     scenario.close().await;
 }
 
-/// The race arm of the seam: a twin spending the accepted spend's image is
-/// refused as a double spend — the shim's facts classify the image as
-/// another transaction's, the C++ `classify_key_image`'s answer.
+/// The race arm: a twin spending the accepted spend's image is refused as
+/// a double spend — the door's CEN-I7, the facts classifying the image as
+/// another transaction's.
 #[tokio::test]
 async fn a_twin_of_an_accepted_spend_is_a_double_spend_conflict() {
     let (mut scenario, mined) = matured("pool-submit-twin").await;
@@ -183,40 +105,12 @@ async fn a_twin_of_an_accepted_spend_is_a_double_spend_conflict() {
         h(AT),
         fee + 1_000,
     );
-    let path = tmp("pool-submit-twin-pool");
-    let (first, second) = scenario
-        .with_store(|store, rules| {
-            let chain = Store { store, rules };
-            let pool = chain
-                .read(|snapshot, rule_set| {
-                    Pool::open(
-                        &path,
-                        shekyl_types::UnixSeconds::from_raw(1),
-                        &SnapshotView::new(snapshot),
-                        rule_set,
-                        &shekyl_network::HARNESS_NETWORK_ID,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("open")
-                    .0
-                })
-                .expect("a snapshot");
-            let engine = SubmitEngine::new(
-                RustPoolShim::new(
-                    chain,
-                    std::sync::Arc::new(std::sync::Mutex::new(pool)),
-                    AdmissionPolicy::GENESIS,
-                    || UnixSeconds::from_raw(1),
-                    shekyl_network::HARNESS_NETWORK_ID,
-                ),
-                DaemonTxVerifier,
-            );
-            (
-                engine.submit(&body(&paid), SubmitCaller::Owner),
-                engine.submit(&body(&twin), SubmitCaller::Owner),
-            )
-        })
-        .await;
+    let pool = OnCopy::of(&mut scenario, "pool-submit-twin-copy").await;
+    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let operator = pool.owner.operator();
+    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner);
+    let second = submit(&engine, &operator, &twin, SubmitCaller::Owner);
+    drop(pool);
     assert_eq!(first.expect("no engine fault"), Verdict::Accepted);
     assert_eq!(
         second.expect("no engine fault"),
@@ -229,7 +123,8 @@ async fn a_twin_of_an_accepted_spend_is_a_double_spend_conflict() {
 
 /// The live lane's archival setup: two shards closed with real proofs,
 /// the chain mined to where a compact join over both is admissible, and
-/// the relay floor a transaction connecting next pays.
+/// the relay floor a transaction connecting next pays, and the levered
+/// rule schedule the chain runs under.
 async fn closed_shards_lane(
     name: &str,
 ) -> (
@@ -238,6 +133,7 @@ async fn closed_shards_lane(
     Vec<u64>,
     shekyl_types::BlockHeight,
     u64,
+    ChainRules,
 ) {
     use crate::forged_fill;
     use crate::scenario_shard::{
@@ -259,7 +155,7 @@ async fn closed_shards_lane(
     );
     mine_to(&mut scenario, &mut mined, connecting).await;
     let floor = scenario.connecting_relay_floor().await;
-    (scenario, mined, shards, connecting, floor)
+    (scenario, mined, shards, connecting, floor, rules)
 }
 
 /// A post spending coinbase `coinbase`, paying the relay floor `floor`:
@@ -283,17 +179,17 @@ fn priced_post(
 
 /// The bond arm of the seam, in the live lane: two JoinMarket posts (a
 /// compact shard set, a complete tree) over closed shards, priced at the
-/// chain's floor, are accepted through the shim — the BP3 record-absent
-/// fact the shim reads off the store, the validator's door at commit.
+/// chain's floor, are accepted through the pool's owner — the BP3
+/// record-absent fact read off the store, the validator's door.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills two shards with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
-async fn join_posts_are_accepted_through_the_rust_pool_shim() {
+async fn join_posts_are_accepted_through_the_pools_owner() {
     use crate::archival_driver::ENDPOINT;
     use crate::forged_fill::FIRST_POST_COINBASE;
     use crate::scenario_archival::{complete_tree, shard_set, Persona};
     use shekyl_network::Network;
 
-    let (mut scenario, mined, shards, connecting, floor) =
+    let (mut scenario, mined, shards, connecting, floor, rules) =
         closed_shards_lane("pool-submit-join").await;
     let network = scenario.network_id();
     let spender = shekyl_harness_spender::Spender::on(network, &mined);
@@ -324,40 +220,23 @@ async fn join_posts_are_accepted_through_the_rust_pool_shim() {
             )
         })
         .collect();
-    let path = tmp("pool-submit-join-pool");
-    let verdicts = scenario
-        .with_store(|store, rules| {
-            let chain = Store { store, rules };
-            let pool = chain
-                .read(|snapshot, rule_set| {
-                    Pool::open(
-                        &path,
-                        shekyl_types::UnixSeconds::from_raw(1),
-                        &SnapshotView::new(snapshot),
-                        rule_set,
-                        &network,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("open")
-                    .0
-                })
-                .expect("a snapshot");
-            let engine = SubmitEngine::new(
-                RustPoolShim::new(
-                    chain,
-                    std::sync::Arc::new(std::sync::Mutex::new(pool)),
-                    AdmissionPolicy::GENESIS,
-                    || UnixSeconds::from_raw(1),
-                    network,
-                ),
-                DaemonTxVerifier,
-            );
-            listed
-                .iter()
-                .map(|tx| engine.submit(&body(tx), SubmitCaller::Owner))
-                .collect::<Vec<_>>()
-        })
-        .await;
+    let pool = OnCopy::under(
+        &mut scenario,
+        "pool-submit-join-copy",
+        Under {
+            rules,
+            network,
+            limits: None,
+        },
+    )
+    .await;
+    let engine = engine(network);
+    let operator = pool.owner.operator();
+    let verdicts: Vec<_> = listed
+        .iter()
+        .map(|tx| engine.submit(&body(tx), SubmitCaller::Owner, &operator))
+        .collect();
+    drop(pool);
     for verdict in verdicts {
         assert_eq!(verdict.expect("no engine fault"), Verdict::Accepted);
     }
@@ -380,7 +259,7 @@ async fn two_posts_by_one_persona_are_held_and_the_template_selects_one() {
     use shekyl_mempool::{select, Admission};
     use shekyl_network::Network;
 
-    let (mut scenario, mined, shards, connecting, floor) =
+    let (mut scenario, mined, shards, connecting, floor, _) =
         closed_shards_lane("pool-template-g10").await;
     let network = scenario.network_id();
     let spender = shekyl_harness_spender::Spender::on(network, &mined);
@@ -416,19 +295,9 @@ async fn two_posts_by_one_persona_are_held_and_the_template_selects_one() {
         })
         .collect();
     let txids: Vec<_> = listed.iter().map(|tx| tx.txid_parts().hash).collect();
-    let path = tmp("pool-template-g10-pool");
     let selected = scenario
         .read_chain(|view, rule_set| {
-            let mut pool = Pool::open(
-                &path,
-                shekyl_types::UnixSeconds::from_raw(1),
-                view,
-                rule_set,
-                &network,
-                &AdmissionPolicy::GENESIS,
-            )
-            .expect("open")
-            .0;
+            let mut pool = Pool::empty(view, network).expect("the limits read");
             for tx in &listed {
                 let admission = pool
                     .admit(
@@ -446,7 +315,7 @@ async fn two_posts_by_one_persona_are_held_and_the_template_selects_one() {
                     },
                     "each post is valid alone"
                 );
-                assert!(pool.fluffed(&tx.txid_parts().hash).expect("published"));
+                assert!(pool.fluffed(&tx.txid_parts().hash));
             }
             select(&pool, view, rule_set, u64::MAX).expect("no fault")
         })
@@ -480,16 +349,14 @@ async fn two_posts_by_one_persona_are_held_and_the_template_selects_one() {
 }
 
 /// B2 (the review of #1102), the foreign tier of every verdict over the
-/// Rust pool. A spend this node submitted is held in its stem phase. To a
-/// foreign caller its bytes again are a fresh accept, a twin over its image
-/// is a fresh accept that is not admitted, an unrelated spend is admitted,
-/// and one paying a unit is `FeeTooLow` — and the three accepts verify the
-/// same proofs, counted (never timed). Once the spend is fluffed, its bytes
-/// are `AlreadyInPool` and the twin is a `DoubleSpendConflict`.
+/// pool's owner. A spend this node submitted is held in its stem phase. To
+/// a foreign caller its bytes again are a fresh accept, a twin over its
+/// image is a fresh accept that is not admitted, an unrelated spend is
+/// admitted, and one paying a unit is `FeeTooLow`. Once the spend is
+/// shown, its bytes are `AlreadyInPool` and the twin is a
+/// `DoubleSpendConflict`.
 #[tokio::test]
 async fn a_foreign_caller_is_told_nothing_the_stem_phase_holds() {
-    use shekyl_chain_rules::probes;
-
     let (mut scenario, mined) = matured("pool-submit-foreign").await;
     let paid = paying_the_floor(&mut scenario, &mined, 0).await;
     let fresh = paying_the_floor(&mut scenario, &mined, 2).await;
@@ -502,56 +369,33 @@ async fn a_foreign_caller_is_told_nothing_the_stem_phase_holds() {
             spender.spend_coinbase(wallet, h(1), h(AT), 1),
         )
     };
-    let path = tmp("pool-submit-foreign-pool");
-    let (stem, after) = scenario
-        .with_store(|store, rules| {
-            let chain = Store { store, rules };
-            let pool = chain
-                .read(|snapshot, rule_set| {
-                    Pool::open(
-                        &path,
-                        UnixSeconds::from_raw(1),
-                        &SnapshotView::new(snapshot),
-                        rule_set,
-                        &shekyl_network::HARNESS_NETWORK_ID,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("open")
-                    .0
-                })
-                .expect("a snapshot");
-            let shim = Arc::new(RustPoolShim::new(
-                chain,
-                std::sync::Arc::new(std::sync::Mutex::new(pool)),
-                AdmissionPolicy::GENESIS,
-                || UnixSeconds::from_raw(1),
-                shekyl_network::HARNESS_NETWORK_ID,
-            ));
-            let engine = SubmitEngine::new(Arc::clone(&shim), DaemonTxVerifier);
-            let counted = |tx: &shekyl_wire::Transaction, caller| {
-                let before = (probes::fcmp_verifies(), probes::signature_verifies());
-                let verdict = engine.submit(&body(tx), caller).expect("no engine fault");
-                let after = (probes::fcmp_verifies(), probes::signature_verifies());
-                (verdict, (after.0 - before.0, after.1 - before.1))
-            };
-            let owned = counted(&paid, SubmitCaller::Owner);
-            assert_eq!(owned.0, Verdict::Accepted);
-            let stem = (
-                counted(&paid, SubmitCaller::Foreign),
-                counted(&twin, SubmitCaller::Foreign),
-                counted(&fresh, SubmitCaller::Foreign),
-                counted(&cheap, SubmitCaller::Foreign).0,
-                shim.with_pool(|pool| (pool.len(), pool.record(&twin.txid_parts().hash).is_some())),
-            );
-            assert!(shim.fluffed(&paid.txid_parts().hash).expect("fluffed"));
-            let after = (
-                counted(&paid, SubmitCaller::Foreign).0,
-                counted(&twin, SubmitCaller::Foreign).0,
-            );
-            (stem, after)
-        })
-        .await;
-    let (duplicate, conflict, accepted, below, (held, twin_held)) = stem;
+    let pool = OnCopy::of(&mut scenario, "pool-submit-foreign-copy").await;
+    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let operator = pool.owner.operator();
+    let foreign = pool.owner.outside(Outside::Rpc(1));
+    // Each verdict with the proofs it cost, counted on the owner's workers
+    // (never timed).
+    let told = |tx: &shekyl_wire::Transaction| {
+        let before = pool.proofs_run();
+        let verdict =
+            submit(&engine, &foreign, tx, SubmitCaller::Foreign).expect("no engine fault");
+        (verdict, pool.proofs_run() - before)
+    };
+    assert_eq!(
+        submit(&engine, &operator, &paid, SubmitCaller::Owner).expect("no engine fault"),
+        Verdict::Accepted
+    );
+    let stem = (told(&paid), told(&twin), told(&fresh), told(&cheap).0);
+    let rows = pool.held();
+    let (held, twin_held) = (
+        rows.len(),
+        rows.iter().any(|row| row.id == twin.txid_parts().hash),
+    );
+    pool.owner.node().shown(paid.txid_parts().hash);
+    let after = (told(&paid), told(&twin));
+    drop(foreign);
+    drop(pool);
+    let (duplicate, conflict, accepted, below) = stem;
     assert_eq!(
         duplicate.0,
         Verdict::Accepted,
@@ -564,6 +408,12 @@ async fn a_foreign_caller_is_told_nothing_the_stem_phase_holds() {
     );
     assert_eq!(accepted.0, Verdict::Accepted);
     assert_eq!(
+        (duplicate.1, conflict.1),
+        (accepted.1, accepted.1),
+        "a concealed answer verifies what a fresh accept does"
+    );
+    assert!(accepted.1 > 0, "a fresh accept runs its proofs");
+    assert_eq!(
         below,
         Verdict::Rejected {
             cause: Rejection::FeeTooLow,
@@ -572,27 +422,19 @@ async fn a_foreign_caller_is_told_nothing_the_stem_phase_holds() {
     assert!(!twin_held, "the concealed twin is not admitted");
     assert_eq!(held, 2, "the stem spend and the fresh one");
     assert_eq!(
-        (duplicate.1, conflict.1),
-        (accepted.1, accepted.1),
-        "a concealed answer verifies what a fresh accept does"
-    );
-    assert!(
-        accepted.1 .0 > 0,
-        "the subject exists: proofs were verified"
-    );
-    assert_eq!(
-        after.0,
+        after.0 .0,
         Verdict::AlreadyInPool {
             publication: Publication::Public,
         },
-        "fluffed: disclosed"
+        "shown: disclosed"
     );
+    assert_eq!(after.0 .1, 0, "a shown duplicate skips its proofs (A2)");
     assert_eq!(
-        after.1,
+        after.1 .0,
         Verdict::Rejected {
             cause: Rejection::DoubleSpendConflict,
         },
-        "fluffed: the conflict is disclosed"
+        "shown: the conflict is disclosed"
     );
     scenario.close().await;
 }
@@ -601,8 +443,8 @@ async fn a_foreign_caller_is_told_nothing_the_stem_phase_holds() {
 /// entry's weight, and the owner's stem spend fills it. A foreign caller
 /// resubmitting those bytes gets the answer a fresh spend of the same
 /// weight and fee gets — refused for room, `FeeTooLow` — not a concealed
-/// `Accepted` that only a held transaction could earn. Over `RustPoolShim`
-/// and the production verifier.
+/// `Accepted` that only a held transaction could earn. Over the pool's
+/// owner and the production proofs.
 #[tokio::test]
 async fn a_full_pool_answers_a_stem_duplicate_as_a_fresh_spend_at_its_rate() {
     let (mut scenario, mined) = matured("pool-submit-full").await;
@@ -615,46 +457,31 @@ async fn a_full_pool_answers_a_stem_duplicate_as_a_fresh_spend_at_its_rate() {
         fee,
     );
     assert_eq!(held.weight(), peer.weight(), "the same shape");
-    let path = tmp("pool-submit-full-pool");
-    let (owned, duplicate, fresh, unpublished) = scenario
-        .with_store(|store, rules| {
-            let chain = Store { store, rules };
-            let mut pool = chain
-                .read(|snapshot, rule_set| {
-                    Pool::open(
-                        &path,
-                        UnixSeconds::from_raw(1),
-                        &SnapshotView::new(snapshot),
-                        rule_set,
-                        &shekyl_network::HARNESS_NETWORK_ID,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("open")
-                    .0
-                })
-                .expect("a snapshot");
-            pool.set_limits(shekyl_mempool::Limits {
+    let pool = OnCopy::under(
+        &mut scenario,
+        "pool-submit-full-copy",
+        Under {
+            limits: Some(shekyl_mempool::Limits {
                 max_weight: u64::try_from(held.weight()).expect("fits"),
-            });
-            let shim = Arc::new(RustPoolShim::new(
-                chain,
-                std::sync::Arc::new(std::sync::Mutex::new(pool)),
-                AdmissionPolicy::GENESIS,
-                || UnixSeconds::from_raw(1),
-                shekyl_network::HARNESS_NETWORK_ID,
-            ));
-            let engine = SubmitEngine::new(Arc::clone(&shim), DaemonTxVerifier);
-            let submit = |tx: &shekyl_wire::Transaction, caller| {
-                engine.submit(&body(tx), caller).expect("no engine fault")
-            };
-            let owned = submit(&held, SubmitCaller::Owner);
-            let duplicate = submit(&held, SubmitCaller::Foreign);
-            let fresh = submit(&peer, SubmitCaller::Foreign);
-            let unpublished =
-                shim.with_pool(|pool| pool.record(&held.txid_parts().hash).map(|r| r.public));
-            (owned, duplicate, fresh, unpublished)
-        })
-        .await;
+            }),
+            ..Under::harness()
+        },
+    )
+    .await;
+    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let operator = pool.owner.operator();
+    let foreign = pool.owner.outside(Outside::Rpc(1));
+    let owned = submit(&engine, &operator, &held, SubmitCaller::Owner).expect("no engine fault");
+    let duplicate =
+        submit(&engine, &foreign, &held, SubmitCaller::Foreign).expect("no engine fault");
+    let fresh = submit(&engine, &foreign, &peer, SubmitCaller::Foreign).expect("no engine fault");
+    let unpublished = pool
+        .held()
+        .iter()
+        .find(|row| row.id == held.txid_parts().hash)
+        .map(|row| row.shown);
+    drop(foreign);
+    drop(pool);
     assert_eq!(owned, Verdict::Accepted, "the stem spend fills the pool");
     assert_eq!(unpublished, Some(false), "held in its stem phase");
     assert_eq!(
@@ -671,8 +498,8 @@ async fn a_full_pool_answers_a_stem_duplicate_as_a_fresh_spend_at_its_rate() {
 /// A lone regtest node's own transaction (DX-Q3, Q9; no opt-in, rule 171):
 /// submitted through the node's one pool, it enters in its stem phase and
 /// the node's template does not list it; once the relay's entry marks it
-/// shown (`RustPoolShim::fluffed`, what the relay driver calls at embargo
-/// expiry), the node's next template lists it. The transaction is submitted
+/// shown (the node door's `shown`, what the relay calls at its fluff), the
+/// node's next template lists it. The transaction is submitted
 /// before the service starts, so the first job is built over it; every
 /// observation is taken before the service stops and judged after, so a
 /// failure reports instead of hanging the runtime's drop. Red edit: let the
@@ -681,6 +508,7 @@ async fn a_full_pool_answers_a_stem_duplicate_as_a_fresh_spend_at_its_rate() {
 async fn a_lone_nodes_own_transaction_is_listed_once_the_relay_shows_it() {
     use crate::follower::Posting;
     use crate::service::{Arrival, ArrivalTag, Follow, Origin, PoolWiring, Reply, Service};
+    use std::sync::Arc;
     let (mut scenario, mined) = matured("lone-own-tx").await;
     let paid = paying_the_floor(&mut scenario, &mined, 0).await;
     let txid = paid.txid_parts().hash;
@@ -697,45 +525,19 @@ async fn a_lone_nodes_own_transaction_is_listed_once_the_relay_shows_it() {
         &crate::scenario::RULES.in_force(h(0)),
         shekyl_chain_store::apply_policy::ApplyPolicy::Full,
     ));
-    let pool_path = tmp("lone-own-tx-pool");
-    let chain = Store {
-        store: &store,
-        rules: crate::scenario::RULES,
-    };
-    let pool = chain
-        .read(|snapshot, rule_set| {
-            Pool::open(
-                &pool_path,
-                UnixSeconds::from_raw(1),
-                &SnapshotView::new(snapshot),
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &AdmissionPolicy::GENESIS,
-            )
-            .expect("open")
-            .0
-        })
-        .expect("a snapshot");
-    let pool = Arc::new(std::sync::Mutex::new(pool));
+    let owner = crate::pool_owner_support::pool_owner(&store, UnixSeconds::from_raw(1));
     let board = Arc::new(shekyl_miner::JobBoard::new());
     let (_sync_tx, sync) = tokio::sync::watch::channel(shekyl_chain_sync::SyncState::Synced);
     let (seat, _sender, mut posting) =
         crate::test_support::job_seat(&board, Some(crate::test_support::harness_keys()), sync);
-    let shim = Arc::new(RustPoolShim::new(
-        Store {
-            store: &store,
-            rules: crate::scenario::RULES,
-        },
-        Arc::clone(&pool),
-        AdmissionPolicy::GENESIS,
-        || UnixSeconds::from_raw(1),
-        shekyl_network::HARNESS_NETWORK_ID,
-    ));
-    let engine = SubmitEngine::new(Arc::clone(&shim), DaemonTxVerifier);
     assert_eq!(
-        engine
-            .submit(&body(&paid), SubmitCaller::Owner)
-            .expect("no engine fault"),
+        submit(
+            &engine(shekyl_network::HARNESS_NETWORK_ID),
+            &owner.operator(),
+            &paid,
+            SubmitCaller::Owner
+        )
+        .expect("no engine fault"),
         Verdict::Accepted
     );
     let service = Service::start(
@@ -745,12 +547,7 @@ async fn a_lone_nodes_own_transaction_is_listed_once_the_relay_shows_it() {
         crate::service::ServiceConfig::default(),
         Follow {
             job: Some(seat),
-            pool: Some(PoolWiring {
-                pool: Arc::clone(&pool),
-                policy: AdmissionPolicy::GENESIS,
-                wall: Arc::new(|| UnixSeconds::from_raw(1)),
-                departed: None,
-            }),
+            pool: Some(PoolWiring { node: owner.node() }),
             ..Default::default()
         },
     );
@@ -767,7 +564,10 @@ async fn a_lone_nodes_own_transaction_is_listed_once_the_relay_shows_it() {
     .is_ok_and(|seen| seen.is_ok());
     let at_wait = posting.borrow().clone();
     let first = listed_now(&board);
-    let shown = shim.fluffed(&txid).expect("the lock");
+    owner.node().shown(txid);
+    let shown = crate::pool_owner_support::held(&owner.operator())
+        .iter()
+        .any(|row| row.id == txid && row.shown);
     let connected = service
         .door()
         .offer(Arrival {
@@ -789,6 +589,7 @@ async fn a_lone_nodes_own_transaction_is_listed_once_the_relay_shows_it() {
         later = listed_now(&board);
     }
     service.stop().await.expect("stops");
+    owner.stop();
     scenario.close().await;
     assert!(posted, "the node posts a job; the board reads {at_wait:?}");
     assert_eq!(first, Some(false), "a stem entry is not listed");

@@ -846,7 +846,6 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(view).1,
-            health: PoolHealth::unwired(),
             network: Arc::new(NoNetwork),
         };
         let facts = surroundings.sync_view().expect("a view");
@@ -877,7 +876,6 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(SyncView::empty()).1,
-            health: PoolHealth::unwired(),
             network: Arc::new(NoNetwork),
         };
         assert!(surroundings.sync().expect("open").synchronized);
@@ -907,7 +905,6 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(SyncView::empty()).1,
-            health: PoolHealth::unwired(),
             network: Arc::new(NoNetwork),
         };
         assert!(!surroundings.sync().expect("open").following_degraded);
@@ -935,7 +932,6 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(SyncView::empty()).1,
-            health: PoolHealth::unwired(),
             network: Arc::new(NoNetwork),
         };
         let none = surroundings.sync().expect("open");

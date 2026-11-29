@@ -799,6 +799,17 @@ impl Node {
         }
     }
 
+    /// What makes the pool's doors, while the node runs: the tests plant
+    /// through its node door.
+    #[cfg(test)]
+    fn pool_doors(&self) -> Option<shekyl_mempool::owner::DoorMaker> {
+        self.pool_owner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(OwnerThread::doors)
+    }
+
     /// The budget the hasher takes its permits from. The lock test holds
     /// every permit, so `pow`'s hash waits for one inside its loan with the
     /// slot lock already dropped.

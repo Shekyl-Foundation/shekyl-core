@@ -392,8 +392,20 @@ fn rejected(cause: Rejection) -> Verdict {
 /// state: a foreign caller resubmitting a transaction this node holds in
 /// its stem phase is told what another transaction at its rate would be
 /// told (Copilot, #1102), so the endpoint is no stem-presence oracle.
-fn concealed(fresh: &SubmitFacts) -> Verdict {
-    if fresh.pool_refuses_for_room == Some(true) {
+///
+/// It is named in the door's own order for a fresh submission: the
+/// reference first, then the relay floor and the pool's room. Under any
+/// change to the public state, a foreign caller is told the same whether
+/// this node holds the hidden transaction or not.
+fn concealed(
+    parsed: &ParsedSubmission,
+    baseline: Option<&SubmitFacts>,
+    fresh: &SubmitFacts,
+) -> Verdict {
+    if let Some(cause) = reference_cause(parsed, baseline, fresh) {
+        return cause;
+    }
+    if fresh.relay_floor_refuses == Some(true) || fresh.pool_refuses_for_room == Some(true) {
         rejected(Rejection::FeeTooLow)
     } else {
         Verdict::Accepted
@@ -408,7 +420,7 @@ fn concealed(fresh: &SubmitFacts) -> Verdict {
 ///
 /// [`EngineFault`] for an answer that is not a judgement, a fact that could
 /// not be read, or a refusal no fact explains.
-pub(crate) fn classify(
+pub fn classify(
     parsed: &ParsedSubmission,
     answer: &Answer,
     baseline: Option<&SubmitFacts>,
@@ -430,7 +442,9 @@ pub(crate) fn classify(
                 PoolDisclosure::Reveal => Verdict::AlreadyInPool {
                     publication: disclosed_relay(fresh),
                 },
-                PoolDisclosure::Conceal | PoolDisclosure::Absent => concealed(fresh),
+                PoolDisclosure::Conceal | PoolDisclosure::Absent => {
+                    concealed(parsed, baseline, fresh)
+                }
             }),
         Answer::Settled(Admission::Refused(judged)) => fresh
             .ok_or(EngineFault::FactsUnread)
@@ -570,12 +584,16 @@ fn moved(
     //     fixed debit. Terminal on remedy: rebuild against the new state.
     if parsed.kind == SubmitTxKind::BondPost {
         let slot_moved = if parsed.bond_post_is_release() {
+            // Moved only if it stood at the first reading: a record absent,
+            // or a balance short of the debit, at both readings is the
+            // submitter's error, the door's own row.
             let debit = parsed.bond_post().map(|(_, bond)| bond.bond_debit);
-            match (fresh.bond_record_bonded_total, debit) {
-                (Some(total), Some(debit)) => total != debit,
-                (None, _) => fresh.bond_record_exists == Some(false),
-                _ => false,
-            }
+            let stands = |facts: &SubmitFacts| {
+                facts.bond_record_exists == Some(true)
+                    && debit.is_some()
+                    && facts.bond_record_bonded_total == debit
+            };
+            baseline.is_some_and(stands) && !stands(fresh)
         } else {
             fresh.bond_record_exists == Some(true)
         };
@@ -598,7 +616,7 @@ fn moved(
         }
     }
     if concealing {
-        return Some(concealed(fresh));
+        return Some(concealed(parsed, baseline, fresh));
     }
     None
 }

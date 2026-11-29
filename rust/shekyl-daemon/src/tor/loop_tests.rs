@@ -22,9 +22,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use shekyl_p2p::{
-    Admit, ClaimCarrier, CoreSyncData, Established, LinkLimits, Network, NetworkParts, NetworkPlan,
-    NodeSync, PeerPlan, PoolDoor, Sockets, SupervisorFeeds, SyncInbound, SyncOwner, Taken, TorPlan,
-    TxId,
+    Admit, Answered, Arrival, ClaimCarrier, CoreSyncData, Established, LinkLimits, Network,
+    NetworkParts, NetworkPlan, NodeSync, PeerPlan, PoolDoor, SessionPool, SocketId, Sockets,
+    SupervisorFeeds, SyncInbound, SyncOwner, Taken, TorPlan, TxId,
 };
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{ReplyFramer, SocksTimeout};
@@ -46,15 +46,21 @@ impl SyncOwner for NoSync {
 struct EmptyPool;
 
 impl PoolDoor for EmptyPool {
-    fn admit(&self, _: &[u8]) -> Admit {
-        Admit::RefusedForm
-    }
-    fn holds(&self, _: &TxId) -> bool {
-        false
+    fn session(&self, _: SocketId) -> Arc<dyn SessionPool> {
+        Arc::new(EmptyPool)
     }
     fn shown(&self, _: &TxId) {}
     fn complement(&self, _: &[TxId]) -> Vec<Vec<u8>> {
         Vec::new()
+    }
+    fn shown_ids(&self) -> Vec<TxId> {
+        Vec::new()
+    }
+}
+
+impl SessionPool for EmptyPool {
+    fn offer(&self, _: Vec<u8>, _: Arrival, answered: Answered) {
+        answered(Admit::RefusedForm);
     }
 }
 

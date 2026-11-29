@@ -33,6 +33,7 @@ use shekyl_chain_rules::{
 };
 use shekyl_chain_store::store::{AltCannot, ChainStore, StoreCannot, StoreError};
 use shekyl_hasher::Class;
+use shekyl_mempool::owner::CarriedAnswer;
 use shekyl_mempool::owner::PoolRow;
 use shekyl_mempool::{Admission, Duplicate};
 use shekyl_types::archival::BundleReferences;
@@ -1059,24 +1060,34 @@ where
     let Some(answer) = super::ask(wait).await else {
         return;
     };
-    if let Some((_, fault)) = answer.offers.faults.into_iter().next() {
-        return shared.fail(ServiceFault::Pool(fault));
+    match carried_outcome(answer) {
+        Err(fault) => shared.fail(fault),
+        Ok(true) => shared.shown_changed(),
+        Ok(false) => {}
     }
-    // A returned body the pool now shows is a shown-set change, and its
-    // admission judged at the tip the pop left, which the pool's work order
-    // keeps behind the heavier tip it last judged at: the attendant's
-    // reconcile re-judges at this tip and the next build lists it. Without
-    // the wake the posted job stayed the one built before the return, and a
-    // `dev_block_generate` after a pop waited on it for ever.
+}
+
+/// What the pool's answer to carried bodies asks of the service: a chain
+/// fault stops it, and a shown-set change or a parked body wakes the tip
+/// follower (`Ok(true)`).
+///
+/// A returned body the pool now shows is a shown-set change, and its
+/// admission judged at the tip the pop left, which the pool's work order
+/// keeps behind the heavier tip it last judged at: the attendant's
+/// reconcile re-judges at this tip and the next build lists it. Without the
+/// wake the posted job stayed the one built before the return, and a
+/// `dev_block_generate` after a pop waited on it for ever.
+fn carried_outcome<F>(answer: CarriedAnswer) -> Result<bool, ServiceFault<F>> {
+    if let Some((_, fault)) = answer.offers.faults.into_iter().next() {
+        return Err(ServiceFault::Pool(fault));
+    }
     let shown_changed = answer.offers.admissions.iter().any(|(_, admission)| {
         matches!(
             admission,
             Admission::Admitted { .. } | Admission::Duplicate(Duplicate::InPool)
         )
     });
-    if shown_changed || !answer.parked.is_empty() {
-        shared.shown_changed();
-    }
+    Ok(shown_changed || !answer.parked.is_empty())
 }
 
 /// The bodies `carried` names: in hand, or an alternative's stored bodies.
@@ -1097,7 +1108,7 @@ where
         let snap = store.begin_read()?;
         Ok(snap
             .alt_block_bodies(&block)?
-            .map(|stored| stored.into_transactions()))
+            .map(shekyl_chain_store::codec::AltBodies::into_transactions))
     })
     .await
     .expect("reading an alternative's bodies does not panic")
@@ -1155,6 +1166,84 @@ mod tests {
     use super::*;
     use crate::connector::PopBeyondReorgCap;
     use shekyl_types::BlockCount;
+
+    /// The pool's answer to carried bodies: `admissions`, one chain fault
+    /// if `fault`, and `parked`.
+    fn carried(admissions: Vec<Admission>, fault: bool, parked: usize) -> CarriedAnswer {
+        let id = |n: u8| shekyl_types::TxHash::from_bytes([n; 32]);
+        CarriedAnswer {
+            offers: shekyl_mempool::Offers {
+                admissions: admissions
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, admission)| (id(u8::try_from(n).expect("few")), admission))
+                    .collect(),
+                faults: if fault {
+                    vec![(
+                        id(0xF0),
+                        shekyl_mempool::PoolFault::Chain(shekyl_chain_rules::Fault::View(
+                            shekyl_chain_store::store::StoreError::Cannot(
+                                shekyl_chain_store::store::StoreCannot::SchemaVersionAbsent,
+                            ),
+                        )),
+                    )]
+                } else {
+                    Vec::new()
+                },
+            },
+            parked: (0..parked)
+                .map(|n| id(0xA0 + u8::try_from(n).expect("few")))
+                .collect(),
+        }
+    }
+
+    /// A chain fault in the pool's judgement of carried bodies stops the
+    /// service, whatever else the answer holds; a body the pool now shows,
+    /// or one it parked, wakes the tip follower; a refusal alone does not.
+    /// Red edits: drop the fault arm; wake on nothing; wake on everything.
+    #[test]
+    fn a_chain_fault_in_carried_judgement_stops_the_service() {
+        let admitted = || Admission::Admitted {
+            evicted: Vec::new(),
+        };
+        assert!(matches!(
+            carried_outcome::<()>(carried(vec![admitted()], true, 1)),
+            Err(ServiceFault::Pool(shekyl_mempool::PoolFault::Chain(_)))
+        ));
+        assert_eq!(
+            carried_outcome::<()>(carried(vec![admitted()], false, 0)).ok(),
+            Some(true),
+            "shown"
+        );
+        assert_eq!(
+            carried_outcome::<()>(carried(
+                vec![Admission::Duplicate(Duplicate::InPool)],
+                false,
+                0
+            ))
+            .ok(),
+            Some(true),
+            "already held, now shown"
+        );
+        assert_eq!(
+            carried_outcome::<()>(carried(Vec::new(), false, 1)).ok(),
+            Some(true),
+            "parked"
+        );
+        assert_eq!(
+            carried_outcome::<()>(carried(
+                vec![
+                    Admission::PoolFull,
+                    Admission::Duplicate(Duplicate::OnChain)
+                ],
+                false,
+                0
+            ))
+            .ok(),
+            Some(false),
+            "nothing shown"
+        );
+    }
 
     fn beyond() -> PopBeyondReorgCap {
         PopBeyondReorgCap {

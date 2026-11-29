@@ -1382,15 +1382,11 @@ impl RegtestDaemon {
             .txpool_private_count
             .shown()
             .expect("the harness is the host, and is told the host-only part")
-            .0
-            .expect("the harness's pool is live")
             .0;
         status
             .txpool_count
             .shown()
             .expect("the harness is the host, and is told the pool part")
-            .0
-            .expect("the harness's pool is live")
             .0
             .checked_add(private)
             .expect("two pool counts fit a u64")
@@ -1775,15 +1771,11 @@ impl RegtestDaemon {
                 .txpool_private_count
                 .shown()
                 .expect("the harness is the host, and is told the host-only part")
-                .0
-                .expect("the harness's pool is live")
                 .0;
             let broadcast = status
                 .txpool_count
                 .shown()
                 .expect("the harness is the host, and is told the pool part")
-                .0
-                .expect("the harness's pool is live")
                 .0;
             let returned = !self.shown_pool.covers_origins || unbroadcast == 0;
             if returned && broadcast == 0 {

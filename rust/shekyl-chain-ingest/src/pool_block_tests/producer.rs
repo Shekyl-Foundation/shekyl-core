@@ -6,6 +6,7 @@
 //! The template producer over a real pool: admission, eviction, and pop.
 
 use super::*;
+use crate::pool_owner_support::OnCopy;
 
 /// The producer's admission (`select_admitting`, the fill's `admit`) is
 /// asked of each candidate the parent admits, in selection order. One it
@@ -26,8 +27,7 @@ async fn a_body_the_admission_declines_is_passed_over_and_the_next_is_listed() {
         )
     };
     let dear_id = dear.txid_parts().hash;
-    let path = tmp("pool-template-declined-pool");
-    let mut pool = open_pool(&mut scenario, &path).await;
+    let mut pool = open_pool(&mut scenario).await;
     let (selected, offered) = scenario
         .read_chain(|view, rule_set| {
             for tx in [first.clone(), second.clone(), dear.clone()] {
@@ -45,7 +45,7 @@ async fn a_body_the_admission_declines_is_passed_over_and_the_next_is_listed() {
                         evicted: Vec::new()
                     }
                 );
-                assert!(pool.fluffed(&txid).expect("publish"));
+                assert!(pool.fluffed(&txid));
             }
             let dear_fee = dear.fee().expect("a spend carries a fee");
             let mut offered = 0;
@@ -79,39 +79,23 @@ async fn the_producer_prices_its_listing_at_the_built_coinbase_and_the_block_con
     let (mut scenario, mined) = matured("producer-fill").await;
     let first = paying_the_floor(&mut scenario, &mined, 0).await;
     let second = paying_the_floor(&mut scenario, &mined, 1).await;
-    let path = tmp("producer-fill-pool");
-    let mut pool = open_pool(&mut scenario, &path).await;
-    scenario
-        .read_chain(|view, rule_set| {
-            for tx in [first.clone(), second.clone()] {
-                let txid = tx.txid_parts().hash;
-                assert_eq!(
-                    pool.admit(
-                        tx,
-                        UnixSeconds::from_raw(1),
-                        view,
-                        rule_set,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("no fault"),
-                    Admission::Admitted {
-                        evicted: Vec::new()
-                    }
-                );
-                assert!(pool.fluffed(&txid).expect("publish"));
-            }
-        })
-        .await;
+    let pool = OnCopy::of(&mut scenario, "producer-fill-copy").await;
+    for tx in [&first, &second] {
+        pool.admit_shown(tx);
+    }
     let listed_weights: std::collections::BTreeMap<_, _> = pool
-        .listing()
-        .map(|(txid, listed)| (txid, listed.weight))
+        .held()
+        .iter()
+        .filter(|row| row.shown)
+        .map(|row| (row.id, row.weight))
         .collect();
     let keys = crate::test_support::harness_keys();
     let params = shekyl_economics::EconomicParams::default();
-    let pool = std::sync::Mutex::new(pool);
-    let (produced, facts, target) = scenario
-        .with_store(|store, rules| {
-            let snap = store.begin_read().expect("a snapshot");
+    let node = pool.owner.node();
+    let (produced, facts, target) = {
+        let rules = crate::scenario::RULES;
+        {
+            let snap = pool.store.begin_read().expect("a snapshot");
             let facts = crate::connector::chain_facts_on(&snap).expect("the facts");
             let now = facts
                 .median_timestamp
@@ -129,11 +113,12 @@ async fn the_producer_prices_its_listing_at_the_built_coinbase_and_the_block_con
                 #[cfg(test)]
                 between_locks: None,
             };
-            let produced = produce(&snap, &producer, Some(&pool), |_| true).expect("a template");
+            let produced = produce(&snap, &producer, Some(&node), |_| true).expect("a template");
             let (_, _, target) = crate::router::claim_next(&snap, rules).expect("the claim");
             (produced, facts, target)
-        })
-        .await;
+        }
+    };
+    drop(pool);
     let listed: Vec<_> = produced
         .transactions
         .iter()
@@ -184,7 +169,6 @@ async fn the_producer_prices_its_listing_at_the_built_coinbase_and_the_block_con
         .await
         .unwrap_or_else(|outcome| panic!("the producer's block connects: {outcome}"));
     assert_eq!(connected.height, height);
-    drop(pool);
     scenario.close().await;
 }
 
@@ -210,26 +194,8 @@ async fn a_template_on_an_older_tip_than_the_pools_posts_and_evicts_nothing() {
     let paid =
         crate::pool_door_tests::paying_the_floor_at(&mut scenario, &all, 0, connecting).await;
     let txid = paid.txid_parts().hash;
-    let path = tmp("older-tip-pool");
-    let mut pool = open_pool(&mut scenario, &path).await;
-    scenario
-        .read_chain(|view, rule_set| {
-            assert_eq!(
-                pool.admit(
-                    paid,
-                    UnixSeconds::from_raw(1),
-                    view,
-                    rule_set,
-                    &AdmissionPolicy::GENESIS,
-                )
-                .expect("no fault"),
-                Admission::Admitted {
-                    evicted: Vec::new()
-                }
-            );
-            assert!(pool.fluffed(&txid).expect("publish"));
-        })
-        .await;
+    let pool = OnCopy::of(&mut scenario, "older-tip-newer").await;
+    pool.admit_shown(&paid);
     let older = crate::test_support::open_store_under(
         &copy,
         &crate::scenario::RULES.in_force(h(0)),
@@ -237,7 +203,7 @@ async fn a_template_on_an_older_tip_than_the_pools_posts_and_evicts_nothing() {
     );
     let keys = crate::test_support::harness_keys();
     let params = shekyl_economics::EconomicParams::default();
-    let pool = std::sync::Mutex::new(pool);
+    let node = pool.owner.node();
     let produced = {
         let snap = older.begin_read().expect("a snapshot");
         let facts = crate::connector::chain_facts_on(&snap).expect("the facts");
@@ -255,13 +221,9 @@ async fn a_template_on_an_older_tip_than_the_pools_posts_and_evicts_nothing() {
             #[cfg(test)]
             between_locks: None,
         };
-        produce(&snap, &producer, Some(&pool), |_| true).map(|produced| produced.evicted)
+        produce(&snap, &producer, Some(&node), |_| true).map(|produced| produced.evicted)
     };
-    let held = pool
-        .lock()
-        .expect("the pool")
-        .listing()
-        .any(|(id, _)| id == txid);
+    let held = pool.held().iter().any(|row| row.id == txid && row.shown);
     drop(pool);
     drop(older);
     scenario.close().await;
@@ -305,24 +267,7 @@ async fn pop_blocks_refuses_genesis_and_returns_two_blocks_bodies_to_the_pool() 
         &crate::scenario::RULES.in_force(BlockHeight::ZERO),
         shekyl_chain_store::apply_policy::ApplyPolicy::Full,
     ));
-    let pool_path = tmp("pop-blocks-pool");
-    let pool = {
-        let snap = store.begin_read().expect("a snapshot");
-        let view = shekyl_chain_store::store::SnapshotView::new(&snap);
-        let tip = HeaderView::tip(&view).expect("tip");
-        let rule_set = crate::scenario::RULES.in_force(Tip::connecting_height(tip.as_ref()));
-        Pool::open(
-            &pool_path,
-            UnixSeconds::from_raw(1),
-            &view,
-            &rule_set,
-            &shekyl_network::HARNESS_NETWORK_ID,
-            &AdmissionPolicy::GENESIS,
-        )
-        .expect("open")
-        .0
-    };
-    let pool = Arc::new(std::sync::Mutex::new(pool));
+    let owner = crate::pool_owner_support::pool_owner(&store, UnixSeconds::from_raw(1));
     let service = Service::start(
         Arc::clone(&store),
         crate::scenario::RULES,
@@ -331,12 +276,7 @@ async fn pop_blocks_refuses_genesis_and_returns_two_blocks_bodies_to_the_pool() 
         crate::service::ServiceConfig::default(),
         Follow {
             job: None,
-            pool: Some(PoolWiring {
-                pool: Arc::clone(&pool),
-                policy: AdmissionPolicy::GENESIS,
-                wall: Arc::new(|| UnixSeconds::from_raw(1)),
-                departed: None,
-            }),
+            pool: Some(PoolWiring { node: owner.node() }),
             ..Default::default()
         },
     );
@@ -363,10 +303,10 @@ async fn pop_blocks_refuses_genesis_and_returns_two_blocks_bodies_to_the_pool() 
     let ids = [first.txid_parts().hash, second.txid_parts().hash];
     assert_eq!(returned, ids, "both bodies, lowest block first");
     {
-        let pool = pool.lock().expect("the pool");
+        let held = crate::pool_owner_support::held(&owner.operator());
         for id in &ids {
             assert!(
-                pool.relay_view().record(id).is_some(),
+                held.iter().any(|row| row.id == *id),
                 "{id:?} is back in the pool"
             );
         }
@@ -394,6 +334,7 @@ async fn pop_blocks_refuses_genesis_and_returns_two_blocks_bodies_to_the_pool() 
         assert!(matches!(reply, Reply::Connected { .. }), "{reply:?}");
     }
     service.stop().await.expect("stops");
+    owner.stop();
     scenario.close().await;
 }
 
@@ -422,8 +363,7 @@ async fn the_template_rejudges_against_its_parent_and_m10_evicts_what_it_refuses
         second.txid_parts().hash,
         dear.txid_parts().hash,
     );
-    let path = tmp("pool-template-pool");
-    let mut pool = open_pool(&mut scenario, &path).await;
+    let mut pool = open_pool(&mut scenario).await;
     let (ordered, budgeted) = scenario
         .read_chain(|view, rule_set| {
             for tx in [first.clone(), second.clone(), dear.clone()] {
@@ -441,7 +381,7 @@ async fn the_template_rejudges_against_its_parent_and_m10_evicts_what_it_refuses
                         evicted: Vec::new()
                     }
                 );
-                assert!(pool.fluffed(&txid).expect("publish"));
+                assert!(pool.fluffed(&txid));
             }
             let all = shekyl_mempool::select(&pool, view, rule_set, u64::MAX).expect("template");
             let weight = pool
@@ -502,10 +442,7 @@ async fn the_template_rejudges_against_its_parent_and_m10_evicts_what_it_refuses
         "judged against the parent"
     );
     let refused: Vec<_> = template.refused.iter().map(|(id, _)| *id).collect();
-    assert_eq!(
-        pool.evict(&refused, &[]).expect("evict"),
-        vec![(id1, Evicted::Refused)]
-    );
+    assert_eq!(pool.evict(&refused, &[]), vec![(id1, Evicted::Refused)]);
     assert!(pool.relay_view().record(&id2).is_some() && pool.relay_view().record(&id3).is_some());
     drop(pool);
     scenario.close().await;
@@ -534,20 +471,12 @@ async fn a_full_pool_admits_a_better_payer_by_evicting_the_cheapest() {
         .map(|tx| u64::try_from(tx.weight()).expect("fits"))
         .max()
         .expect("three");
-    let path = tmp("pool-full-pool");
-    let (first, second, third, held) = scenario
+    let (first, second, third, held, kept) = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
             let now = UnixSeconds::from_raw(1);
-            let (mut pool, _, _) = Pool::open(
-                &path,
-                now,
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("open");
+            let mut pool =
+                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             pool.set_limits(Limits { max_weight: room });
             let mut admit = |tx: &shekyl_wire::Transaction| {
                 pool.admit(tx.clone(), now, view, rule_set, &policy)
@@ -557,7 +486,8 @@ async fn a_full_pool_admits_a_better_payer_by_evicting_the_cheapest() {
             let second = admit(&high);
             let third = admit(&lower);
             let held: Vec<_> = pool.listing().map(|(txid, _)| txid).collect();
-            (first, second, third, held)
+            let kept: Vec<_> = pool.relay_view().entries().map(|entry| entry.id).collect();
+            (first, second, third, held, kept)
         })
         .await;
     assert_eq!(
@@ -579,14 +509,11 @@ async fn a_full_pool_admits_a_better_payer_by_evicting_the_cheapest() {
         Vec::<shekyl_types::TxHash>::new(),
         "nothing is fluffed"
     );
-    let (store, _) = PoolStore::create(&path).expect("the file");
-    let filed: Vec<_> = store.begin_read().expect("read").txids().expect("txids");
     assert_eq!(
-        filed,
+        kept,
         vec![high_id],
-        "the eviction and the insert were one write"
+        "the eviction and the insert were one step"
     );
-    drop(store);
     scenario.close().await;
 }
 
@@ -598,8 +525,7 @@ async fn an_admitted_entry_leaves_when_its_reference_leaves_the_window() {
     let (mut scenario, mined) = matured("pool-window").await;
     let spend = paying_the_floor(&mut scenario, &mined, 0).await;
     let txid = spend.txid_parts().hash;
-    let path = tmp("pool-window-pool");
-    let mut pool = open_pool(&mut scenario, &path).await;
+    let mut pool = open_pool(&mut scenario).await;
     let admitted = scenario
         .read_chain(|view, rule_set| {
             pool.admit(
@@ -649,8 +575,7 @@ async fn a_connect_under_the_pool_verifies_nothing_again() {
     let (mut scenario, mined) = matured("pool-once").await;
     let a = paying_the_floor(&mut scenario, &mined, 0).await;
     let b = paying_the_floor(&mut scenario, &mined, 1).await;
-    let path = tmp("pool-once-pool");
-    let mut pool = open_pool(&mut scenario, &path).await;
+    let mut pool = open_pool(&mut scenario).await;
     scenario
         .read_chain(|view, rule_set| {
             for tx in [a.clone(), b.clone()] {
@@ -709,8 +634,7 @@ async fn a_pass_that_no_longer_holds_is_verified_outside_the_pool_lock() {
     let (mut scenario, mined) = matured("pool-needing").await;
     let spend = paying_the_floor(&mut scenario, &mined, 0).await;
     let txid = spend.txid_parts().hash;
-    let path = tmp("pool-needing-pool");
-    let mut pool = open_pool(&mut scenario, &path).await;
+    let mut pool = open_pool(&mut scenario).await;
     let (held, listed, under_lock) = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
@@ -765,43 +689,26 @@ async fn a_body_flushed_between_the_producers_locks_posts_nothing() {
     let second = paying_the_floor(&mut scenario, &mined, 1).await;
     let first_id = first.txid_parts().hash;
     let second_id = second.txid_parts().hash;
-    let path = tmp("producer-flushed-pool");
-    let mut pool = open_pool(&mut scenario, &path).await;
-    scenario
-        .read_chain(|view, rule_set| {
-            for tx in [first.clone(), second.clone()] {
-                let txid = tx.txid_parts().hash;
-                assert_eq!(
-                    pool.admit(
-                        tx,
-                        UnixSeconds::from_raw(1),
-                        view,
-                        rule_set,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("no fault"),
-                    Admission::Admitted {
-                        evicted: Vec::new()
-                    }
-                );
-                assert!(pool.fluffed(&txid).expect("publish"));
-            }
-        })
-        .await;
+    let pool = OnCopy::of(&mut scenario, "producer-flushed-copy").await;
+    for tx in [&first, &second] {
+        pool.admit_shown(tx);
+    }
     let keys = crate::test_support::harness_keys();
     let params = shekyl_economics::EconomicParams::default();
-    let pool = std::sync::Mutex::new(pool);
-    let flush_first = |pool: &std::sync::Mutex<shekyl_mempool::Pool>| {
-        let flushed = pool.lock().expect("the pool").flush(&[first_id]);
-        assert_eq!(
-            flushed.expect("the file").len(),
-            1,
-            "flushed between the locks"
-        );
+    let operator = pool.owner.operator();
+    let flush_first = |_: &shekyl_mempool::owner::NodeDoor| {
+        let flushed = operator
+            .flush(Some(vec![first_id]))
+            .expect("the owner runs")
+            .recv_timeout(crate::pool_owner_support::WAIT)
+            .expect("answered");
+        assert_eq!(flushed, vec![first_id], "flushed between the locks");
     };
-    let produced = scenario
-        .with_store(|store, rules| {
-            let snap = store.begin_read().expect("a snapshot");
+    let node = pool.owner.node();
+    let produced = {
+        let rules = crate::scenario::RULES;
+        {
+            let snap = pool.store.begin_read().expect("a snapshot");
             let facts = crate::connector::chain_facts_on(&snap).expect("the facts");
             let now = facts
                 .median_timestamp
@@ -818,14 +725,13 @@ async fn a_body_flushed_between_the_producers_locks_posts_nothing() {
                 ),
                 between_locks: Some(&flush_first),
             };
-            produce(&snap, &producer, Some(&pool), |_| true).map(|produced| produced.job.height)
-        })
-        .await;
+            produce(&snap, &producer, Some(&node), |_| true).map(|produced| produced.job.height)
+        }
+    };
     let still_held = pool
-        .lock()
-        .expect("the pool")
-        .listing()
-        .any(|(id, _)| id == second_id);
+        .held()
+        .iter()
+        .any(|row| row.id == second_id && row.shown);
     drop(pool);
     scenario.close().await;
     assert!(

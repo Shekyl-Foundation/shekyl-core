@@ -19,10 +19,10 @@ use shekyl_levin::{
 };
 
 use shekyl_p2p::{
-    Admit, BanSpan, BanTarget, ClaimCarrier, ClearnetPlan, CoreSyncData, Established, LinkLimits,
-    LinkTally, Network, NetworkParts, NetworkPlan, NodeSync, OriginVerdict, PathFact, PeerPlan,
-    PerConnector, PoolDoor, ProbeArrival, ProbeSink, Sockets, SupervisorFeeds, SyncInbound,
-    SyncOwner, Taken, TorPlan, TxId,
+    Admit, Answered, Arrival, BanSpan, BanTarget, ClaimCarrier, ClearnetPlan, CoreSyncData,
+    Established, LinkLimits, LinkTally, Network, NetworkParts, NetworkPlan, NodeSync,
+    OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival, ProbeSink,
+    SessionPool, SocketId, Sockets, SupervisorFeeds, SyncInbound, SyncOwner, Taken, TorPlan, TxId,
 };
 use shekyl_p2p_transport::Initiator;
 use tokio::sync::watch;
@@ -37,15 +37,21 @@ impl SyncOwner for NoSync {
 struct EmptyPool;
 
 impl PoolDoor for EmptyPool {
-    fn admit(&self, _: &[u8]) -> Admit {
-        Admit::RefusedForm
-    }
-    fn holds(&self, _: &TxId) -> bool {
-        false
+    fn session(&self, _: SocketId) -> Arc<dyn SessionPool> {
+        Arc::new(EmptyPool)
     }
     fn shown(&self, _: &TxId) {}
     fn complement(&self, _: &[TxId]) -> Vec<Vec<u8>> {
         Vec::new()
+    }
+    fn shown_ids(&self) -> Vec<TxId> {
+        Vec::new()
+    }
+}
+
+impl SessionPool for EmptyPool {
+    fn offer(&self, _: Vec<u8>, _: Arrival, answered: Answered) {
+        answered(Admit::RefusedForm);
     }
 }
 

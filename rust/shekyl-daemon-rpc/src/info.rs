@@ -311,7 +311,7 @@ pub fn daemon_status(
         burn: shown(on_chain, Micro(burn)),
         burn_total: shown(on_chain, AtomicUnitsString::from(tip.total_burned)),
         stake_share: shown(on_chain, Micro(tip.staker_emission_share)),
-        txpool_count: shown(disclosure.shows(Grant::Pool), txpool_count.into()),
+        txpool_count: shown(disclosure.shows(Grant::Pool), txpool_count),
         grant: disclosure.grants().iter().map(GrantName::from).collect(),
         started: shown(on, Time(status.as_ref().map_or(0, |(s, _)| s.start_time))),
         disk_free: shown(on, Size(status.as_ref().map_or(0, |(s, _)| s.free_space))),

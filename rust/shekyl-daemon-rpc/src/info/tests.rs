@@ -17,10 +17,7 @@ use shekyl_types::{BlockHash, ChainCount};
 use shekyl_units::AtomicUnits;
 
 use super::*;
-use crate::info_facts::{
-    InfoChainFacts, InfoStatusFacts, PeerFacts, PoolCounts, PoolState, SessionCounts,
-};
-use shekyl_rpc_types::nullable::Nullable;
+use crate::info_facts::{InfoChainFacts, InfoStatusFacts, PeerFacts, PoolCounts, SessionCounts};
 use shekyl_rpc_types::wire::daemon::ConnectorCounts;
 
 fn counts(inbound: u64, outbound: u64, white: u64, gray: u64) -> ConnectorCounts {
@@ -72,7 +69,6 @@ pub(crate) struct FakeInfoFacts {
     /// count: a facts layer that did not do what it was asked.
     pub(crate) pool_drops_unbroadcast: bool,
     /// When set, the pool is retired: the node's pool file faulted.
-    pub(crate) pool_retired: bool,
     pub(crate) store_size: u64,
     pub(crate) status: InfoStatusFacts,
     pub(crate) peers: PeerFacts,
@@ -118,7 +114,6 @@ pub(crate) fn synced_facts() -> FakeInfoFacts {
         pool_broadcast: 9,
         pool_unbroadcast: 3,
         pool_drops_unbroadcast: false,
-        pool_retired: false,
         store_size: 7 * 1024 * 1024 * 1024 + 1,
         status: InfoStatusFacts {
             start_time: 1_699_990_000,
@@ -156,20 +151,17 @@ impl InfoFacts for FakeInfoFacts {
         self.chain_fault.map_or_else(|| Ok(self.chain.clone()), Err)
     }
 
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolState<PoolCounts>, FactsFault> {
+    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
         self.pool_scopes.lock().expect("scopes").push(scope);
         if let Some(fault) = self.pool_fault {
             return Err(fault);
         }
-        if self.pool_retired {
-            return Ok(PoolState::Retired);
-        }
-        Ok(PoolState::Live(PoolCounts {
+        Ok(PoolCounts {
             broadcast: self.pool_broadcast,
             // Counted only when asked for, as the real read does.
             unbroadcast: (scope == PoolScope::WithUnbroadcast && !self.pool_drops_unbroadcast)
                 .then_some(self.pool_unbroadcast),
-        }))
+        })
     }
 
     fn store_size(&self) -> Result<u64, FactsFault> {
@@ -235,7 +227,7 @@ pub(super) fn ours(facts: &FakeInfoFacts, disclosure: Disclosure) -> serde_json:
 }
 
 /// The keys the Status part carries.
-const STATUS_KEYS: [&str; 15] = [
+const STATUS_KEYS: [&str; 14] = [
     "started",
     "disk_free",
     "data_size",
@@ -245,7 +237,6 @@ const STATUS_KEYS: [&str; 15] = [
     "peer_inbound_count",
     "alt_count",
     "rpc_connections",
-    "txpool_retired",
     "posture",
     "origination",
     "sync_connector",
@@ -295,7 +286,6 @@ fn a_synced_node_answers_every_member_in_its_kind() {
     assert_eq!(wire["peer_outbound_count"], 8);
     assert_eq!(wire["peer_inbound_count"], 12);
     assert_eq!(wire["alt_count"], 3);
-    assert_eq!(wire["txpool_retired"], false);
     assert_eq!(wire["connector"]["clearnet"]["inbound_count"], 13);
     assert_eq!(wire["connector"]["tor"]["peer_gray_count"], 300);
     assert!(wire["grant"].as_array().expect("a list").len() > 3);
@@ -657,7 +647,7 @@ fn txpool_count_is_the_public_count_for_every_caller() {
     for disclosure in [Disclosure::VIEW, Disclosure::FULL] {
         assert_eq!(
             status(&facts, disclosure, 0).unwrap().txpool_count,
-            shekyl_rpc_types::kinds::Withheld::Shown(Nullable(Some(Count(9)))),
+            shekyl_rpc_types::kinds::Withheld::Shown(Count(9)),
             "{disclosure:?}"
         );
     }
@@ -665,7 +655,7 @@ fn txpool_count_is_the_public_count_for_every_caller() {
     facts.pool_unbroadcast = 1_000;
     assert_eq!(
         status(&facts, Disclosure::FULL, 0).unwrap().txpool_count,
-        shekyl_rpc_types::kinds::Withheld::Shown(Nullable(Some(Count(9))))
+        shekyl_rpc_types::kinds::Withheld::Shown(Count(9))
     );
 }
 
@@ -675,10 +665,7 @@ fn txpool_count_is_the_public_count_for_every_caller() {
 fn the_private_count_is_told_to_the_host_and_not_counted_for_anyone_else() {
     let facts = synced_facts();
     let full = status(&facts, Disclosure::FULL, 0).expect("the host is answered");
-    assert_eq!(
-        full.txpool_private_count,
-        Withheld::Shown(Nullable(Some(Count(3))))
-    );
+    assert_eq!(full.txpool_private_count, Withheld::Shown(Count(3)));
     let facts = synced_facts();
     let view = status(&facts, Disclosure::VIEW, 0).expect("a view caller is answered");
     assert!(view.txpool_private_count.is_withheld());
@@ -706,32 +693,6 @@ fn a_host_read_that_returns_no_private_count_is_a_fault() {
         status(&facts, Disclosure::FULL, 0),
         Err(RpcFault::Facts(FactsFault::Inconsistent))
     );
-}
-
-/// **A retired pool does not black out the reply** (IG-Q74): the counts
-/// `null` (no answer), `txpool_retired` in Status, and the chain's members
-/// as a live pool's reply carries them; a view caller is withheld the host
-/// part as ever.
-#[test]
-fn a_retired_pool_answers_null_counts_and_the_chain() {
-    let live = ours(&synced_facts(), Disclosure::FULL);
-    let mut facts = synced_facts();
-    facts.pool_retired = true;
-    let full = ours(&facts, Disclosure::FULL);
-    assert!(full["txpool_count"].is_null(), "{full}");
-    assert!(full["txpool_private_count"].is_null(), "{full}");
-    assert_eq!(full["txpool_retired"], true);
-    for key in ["height", "hash", "emission", "burn", "started"] {
-        assert_eq!(full[key], live[key], "{key}");
-    }
-    let mut facts = synced_facts();
-    facts.pool_retired = true;
-    let view = ours(&facts, Disclosure::VIEW);
-    assert!(view["txpool_count"].is_null());
-    assert!(!view
-        .as_object()
-        .unwrap()
-        .contains_key("txpool_private_count"));
 }
 
 #[path = "peer_facts_tests.rs"]

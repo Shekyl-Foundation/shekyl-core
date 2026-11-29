@@ -77,6 +77,10 @@ shekyl-tor-status = { path = "../shekyl-tor-status" }
 # check_test_only_features.py holds that the normal dependency above
 # leaves it off.
 shekyl-chain-sync-runtime = { path = "../shekyl-chain-sync-runtime", features = ["publish-for-test"] }
+# The planted pool entries (`owner-test-seams`). Dev edge only;
+# check_test_only_features.py holds that the normal dependency above leaves
+# it off.
+shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
 # The planted entry's body, a harness spend.
 shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
 # A mining address for the template tests, from a fixed seed's keys.

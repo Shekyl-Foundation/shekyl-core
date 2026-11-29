@@ -30,7 +30,7 @@ use shekyl_wire::Transaction;
 
 use crate::priced::{assert_priced, fee_at, SIZING_FEE};
 use crate::scenario::{FreeHash, Mined, PoolPassage, Scenario, StepOutcome};
-use crate::test_support::{h, tmp, Family, FIRST_SPEND_HEIGHT};
+use crate::test_support::{h, Family, FIRST_SPEND_HEIGHT};
 
 /// The spending height: block 0's, 1's and 2's coinbases have matured.
 pub(crate) const AT: u64 = FIRST_SPEND_HEIGHT + 2;
@@ -267,20 +267,13 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
             spender.spend_coinbase(wallet, h(1), h(AT), 1),
         )
     };
-    let path = tmp("pool-door-rows-pool");
     let txid = good.txid_parts().hash;
+    let mut kept = None;
     let admissions = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
-            let (mut pool, _, _) = Pool::open(
-                &path,
-                shekyl_types::UnixSeconds::from_raw(1),
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("open");
+            let mut pool =
+                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             let mut admit = |tx: &Transaction| {
                 pool.admit(
                     tx.clone(),
@@ -296,16 +289,12 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
             let second_spender = admit(&twin);
             let below_floor = admit(&cheap);
             let held = pool.relay_view().record(&txid);
-            (
-                first,
-                again,
-                second_spender,
-                below_floor,
-                held,
-                pool.relay_view().len(),
-            )
+            let len = pool.relay_view().len();
+            kept = Some(pool);
+            (first, again, second_spender, below_floor, held, len)
         })
         .await;
+    let mut pool = kept.expect("built");
     let (first, again, second_spender, below_floor, held, len) = admissions;
     assert_eq!(
         first,
@@ -343,19 +332,11 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
     let mined_dup = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
-            let (mut pool, _, reconciled) = Pool::open(
-                &path,
-                shekyl_types::UnixSeconds::from_raw(1),
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("reopen");
+            let reconciled = pool.reconcile(view, rule_set, &policy).expect("reconciled");
             assert_eq!(
                 reconciled.removed.len(),
                 1,
-                "the reconcile at open removes the mined entry"
+                "the reconcile at the new tip removes the mined entry"
             );
             pool.admit(good, UnixSeconds::from_raw(2), view, rule_set, &policy)
                 .expect("no fault")
@@ -368,26 +349,18 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
 /// D++ acceptance criterion 2: a transaction the relay has not fluffed is
 /// in nothing the node shows — the pool listing, peer pool sync, the block
 /// template — and is in all three once the relay's fluff event sets the
-/// bit. The relay's own
-/// view of what it still holds back (`unpublished`) is the complement.
+/// bit. What the pool holds unpublished, the relay's to hold back, is the
+/// complement.
 #[tokio::test]
 async fn an_unfluffed_transaction_is_shown_nowhere_until_the_relay_fluffs_it() {
     let (mut scenario, mined) = matured("pool-criterion-2").await;
     let good = paying_the_floor(&mut scenario, &mined, 0).await;
     let txid = good.txid_parts().hash;
-    let path = tmp("pool-criterion-2-pool");
-    let (before, after, reopened) = scenario
+    let (before, after) = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
-            let (mut pool, _, _) = Pool::open(
-                &path,
-                shekyl_types::UnixSeconds::from_raw(1),
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("open");
+            let mut pool =
+                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             let admitted = pool
                 .admit(good, UnixSeconds::from_raw(1), view, rule_set, &policy)
                 .expect("no fault");
@@ -405,24 +378,14 @@ async fn an_unfluffed_transaction_is_shown_nowhere_until_the_relay_fluffs_it() {
                     pool.listing().any(|(id, _)| id == txid),
                     pool.peer_sync().any(|(id, _)| id == txid),
                     template.transactions.iter().any(|body| body.id == txid),
-                    pool.unpublished().any(|(id, _)| id == txid),
+                    pool.relay_view()
+                        .record(&txid)
+                        .is_some_and(|record| !record.public),
                 )
             };
             let before = seen(&pool);
-            assert!(pool.fluffed(&txid).expect("publish"), "the pool holds it");
-            let after = seen(&pool);
-            drop(pool);
-            // The bit is the file's too: a reopen shows it.
-            let (pool, _, _) = Pool::open(
-                &path,
-                shekyl_types::UnixSeconds::from_raw(1),
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("reopen");
-            (before, after, seen(&pool))
+            assert!(pool.fluffed(&txid), "the pool holds it");
+            (before, seen(&pool))
         })
         .await;
     assert_eq!(
@@ -435,7 +398,6 @@ async fn an_unfluffed_transaction_is_shown_nowhere_until_the_relay_fluffs_it() {
         (true, true, true, false),
         "fluffed: in the listing, peer sync and the template"
     );
-    assert_eq!(reopened, after, "the public bit survives a restart");
     scenario.close().await;
 }
 

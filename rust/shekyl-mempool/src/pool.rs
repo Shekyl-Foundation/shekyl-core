@@ -620,7 +620,7 @@ impl Pool {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "owner-test-seams"))]
 impl Pool {
     /// Hold `tx` under `record` without the door — for the tests of what the
     /// pool does with what it holds (eviction's arithmetic, a reconcile, the

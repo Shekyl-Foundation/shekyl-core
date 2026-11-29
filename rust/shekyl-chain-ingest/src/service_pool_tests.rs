@@ -10,50 +10,36 @@
 //! pool shows. The spends are real, over a scenario chain the service
 //! receives through its door.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use shekyl_chain_rules::AdmissionPolicy;
-use shekyl_chain_store::store::{ChainStore, SnapshotView};
-use shekyl_mempool::{Admission, Pool};
+use shekyl_mempool::owner::{Answer, OperatorDoor, OwnerThread};
+use shekyl_mempool::Admission;
 use shekyl_types::{TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
 use super::service_tests::{arrival, offer_all, Gated};
 use super::{Follow, PoolWiring, Reply, Service, ServiceConfig};
 use crate::pool_door_tests::{matured, paying_the_floor, AT};
+use crate::pool_owner_support::{held, offer, pool_owner};
 use crate::scenario::{Mined, Scenario, RULES};
 use crate::test_support::{open_store, tmp, TestPath};
 
-/// A service over a fresh store with a pool wired, and the pool.
+/// A service over a fresh store with the pool's owner wired, as the node
+/// wires it.
 struct Pooled {
     service: Service<Gated>,
-    pool: Arc<Mutex<Pool>>,
-    /// The two stores' directories, removed when this drops (after the
-    /// service and the pool above).
+    owner: OwnerThread,
+    operator: OperatorDoor,
+    /// The store's directory, removed when this drops (after the service
+    /// and the owner above).
     _store_path: TestPath,
-    _pool_path: TestPath,
 }
 
 impl Pooled {
     fn start(name: &str) -> Self {
         let store_path = tmp(name);
-        let pool_path = tmp(&format!("{name}-pool"));
         let store = Arc::new(open_store(&store_path));
-        let pool = {
-            let snap = store.begin_read().expect("read");
-            let view = SnapshotView::new(&snap);
-            let rule_set = RULES.in_force(shekyl_types::BlockHeight::ZERO);
-            let (pool, _, _) = Pool::open(
-                &pool_path,
-                UnixSeconds::from_raw(1),
-                &view,
-                &rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &AdmissionPolicy::GENESIS,
-            )
-            .expect("open");
-            Arc::new(Mutex::new(pool))
-        };
+        let owner = pool_owner(&store, UnixSeconds::from_raw(10));
         let service = Service::start(
             store,
             RULES,
@@ -61,61 +47,33 @@ impl Pooled {
             ServiceConfig::default(),
             Follow {
                 job: None,
-                pool: Some(PoolWiring {
-                    pool: Arc::clone(&pool),
-                    policy: AdmissionPolicy::GENESIS,
-                    wall: Arc::new(|| UnixSeconds::from_raw(10)),
-                    departed: None,
-                }),
+                pool: Some(PoolWiring { node: owner.node() }),
                 ..Default::default()
             },
         );
         Self {
             service,
-            pool,
+            operator: owner.operator(),
+            owner,
             _store_path: store_path,
-            _pool_path: pool_path,
         }
     }
 
-    /// Run `f` over the pool and the chain the service's store holds now.
-    fn on_pool<R>(
-        &self,
-        f: impl FnOnce(&mut Pool, &SnapshotView<'_>, &shekyl_chain_rules::RuleSet) -> R,
-    ) -> R {
-        let store: &ChainStore = &self.service.shared.store;
-        let snap = store.begin_read().expect("read");
-        let view = SnapshotView::new(&snap);
-        let connecting = shekyl_chain_rules::Tip::connecting_height(
-            shekyl_chain_rules::HeaderView::tip(&view)
-                .expect("tip")
-                .as_ref(),
-        );
-        let mut pool = self.pool.lock().expect("pool");
-        f(&mut pool, &view, &RULES.in_force(connecting))
-    }
-
-    /// Admit `tx` as a relayed arrival: held, not yet public.
+    /// Admit `tx` as this node's own offer: held, not yet public.
     fn admit(&self, tx: &Transaction) {
-        let admitted = self.on_pool(|pool, view, rule_set| {
-            pool.admit(
-                tx.clone(),
-                UnixSeconds::from_raw(10),
-                view,
-                rule_set,
-                &AdmissionPolicy::GENESIS,
-            )
-            .expect("judged")
-        });
+        let answer = offer(&self.operator, tx.clone());
         assert!(
-            matches!(admitted, Admission::Admitted { .. }),
-            "{admitted:?}"
+            matches!(answer, Answer::Settled(Admission::Admitted { .. })),
+            "{answer:?}"
         );
     }
 
-    /// The pool's record of `txid`: held, and public.
+    /// The pool's record of `txid`: held, and shown.
     fn record(&self, txid: &TxHash) -> Option<bool> {
-        self.on_pool(|pool, _, _| pool.relay_view().record(txid).map(|r| r.public))
+        held(&self.operator)
+            .iter()
+            .find(|row| row.id == *txid)
+            .map(|row| row.shown)
     }
 
     /// Wait until the tip follower has acted on the latest publication.
@@ -131,7 +89,7 @@ impl Pooled {
 
     async fn stop(self) {
         self.service.stop().await.expect("stops");
-        drop(self.pool);
+        self.owner.stop();
     }
 }
 
@@ -212,8 +170,8 @@ async fn a_compact_block_asks_for_a_stem_body_and_resolves_a_shown_one() {
         },
         "a stem body is not resolved from the pool"
     );
-    let fluffed = pooled.on_pool(|pool, _, _| pool.fluffed(&txid).expect("fluffed"));
-    assert!(fluffed, "now public");
+    pooled.owner.node().shown(txid);
+    assert_eq!(pooled.record(&txid), Some(true), "now public");
     let resolved = door.offer(compact(2, &block)).expect("room").reply().await;
     assert!(
         matches!(resolved.reply, Reply::Connected { .. }),
@@ -286,64 +244,4 @@ async fn an_alternative_blocks_bodies_are_supplemented_only_once_it_is_stored() 
     for s in [x, y, z] {
         s.close().await;
     }
-}
-
-/// A carried body the tip moved under is parked to be judged again. A
-/// chain fault is kept, and it stops the service. A pool-file fault is
-/// kept apart from it: the file is discardable and block ingest continues.
-#[tokio::test]
-async fn a_moved_tip_parks_its_body_and_faults_stay_apart() {
-    use shekyl_chain_store::store::{AltCannot, StoreCannot, StoreError};
-    use shekyl_mempool::PoolFault;
-    let (mut x, prefix) = matured("svc-pool-moved-x").await;
-    let tx = paying_the_floor(&mut x, &prefix, 0).await;
-    let txid = tx.txid_parts().hash;
-    let moved = PoolFault::TipMoved {
-        asked: shekyl_types::BlockHeight::from_raw(5),
-        now: shekyl_types::BlockHeight::from_raw(6),
-    };
-    let parked = super::divide_pool_faults(vec![(txid, moved)], std::slice::from_ref(&tx));
-    assert_eq!(parked.parked, vec![tx.clone()]);
-    assert!(parked.chain.is_none());
-    assert!(parked.file.is_none());
-    let chain = PoolFault::Chain(shekyl_chain_rules::Fault::View(StoreError::Cannot(
-        StoreCannot::Alt(AltCannot::NotHeld),
-    )));
-    let stopped = super::divide_pool_faults(vec![(txid, chain)], std::slice::from_ref(&tx));
-    assert!(stopped.parked.is_empty());
-    assert!(stopped.chain.is_some());
-    assert!(stopped.file.is_none());
-    let file = PoolFault::Store(StoreError::Cannot(StoreCannot::Alt(AltCannot::NotHeld)));
-    let retired = super::divide_pool_faults(vec![(txid, file)], std::slice::from_ref(&tx));
-    assert!(retired.parked.is_empty());
-    assert!(retired.chain.is_none());
-    assert!(retired.file.is_some());
-    x.close().await;
-}
-
-/// A pool-file fault retires the pool and nothing else: the service says
-/// so, keeps connecting blocks, and stops without a fault. The chain is
-/// the record; the pool file is discardable (`SPL-Q8`). The fault is
-/// delivered where every pool-file fault lands (`pool_dead`); which
-/// faults are the file's is `a_moved_tip_parks_its_body_and_faults_stay_apart`.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_pool_file_fault_retires_the_pool_and_ingest_goes_on() {
-    use shekyl_chain_store::store::{AltCannot, StoreCannot, StoreError};
-    let mut y = Scenario::open("svc-pool-retired-y");
-    let blocks = y.mine(3).await;
-    let pooled = Pooled::start("svc-pool-retired");
-    assert!(!pooled.service.pool_retired());
-    pooled
-        .service
-        .shared
-        .pool_dead(&StoreError::Cannot(StoreCannot::Alt(AltCannot::NotHeld)));
-    assert!(pooled.service.pool_retired(), "the retirement is reported");
-    let replies = offer_all(&pooled.service, 1, &blocks).await;
-    assert!(
-        replies.iter().all(|r| matches!(r, Reply::Connected { .. })),
-        "{replies:?}"
-    );
-    pooled.followed().await;
-    pooled.stop().await;
-    y.close().await;
 }

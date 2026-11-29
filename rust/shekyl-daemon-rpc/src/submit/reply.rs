@@ -15,16 +15,19 @@
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use shekyl_chain_rules::{AtHeight, Tip};
+use shekyl_chain_rules::{policy_form, relay_floor_window, AtHeight, PolicyRow, Tip};
 use shekyl_chain_store::store::{ReadSnapshot, SnapshotView};
-use shekyl_mempool::owner::{Answer, Facts, FirstReading, KeyedChain, KeyedPool, OfferReply};
+use shekyl_mempool::owner::{
+    Answer, Facts, FirstReading, KeyedChain, KeyedPool, OfferReply, Reading,
+};
 use shekyl_mempool::{shown, RelayView};
 use shekyl_rpc_types::wire::tx::Verdict;
 use shekyl_types::{BlockHash, BlockHeight, CurveTreeRoot, KeyImage, PCanonicalId, TxHash};
 
 use crate::submit::engine::{classify, EngineFault, SubmitCaller};
 use crate::submit::facts::{
-    gather, ChainFacts, FactsUnread, OriginPublication, PoolFacts, Probes, SubmitFacts, ViewFacts,
+    gather, ChainFacts, FactsUnread, FreshRefusals, OriginPublication, PoolFacts, Probes,
+    SubmitFacts, ViewFacts,
 };
 use crate::submit::phase_a::ParsedSubmission;
 
@@ -72,16 +75,20 @@ impl OfferReply for SubmitReply {
                 self.origin(),
                 None,
             ),
-            Some(Facts::Proved(reading)) => gather(
-                &Proved {
-                    snap: reading.snap,
-                    view: reading.view,
-                },
-                &RelayFacts(reading.pool),
-                &self.probes,
-                self.origin(),
-                Some(reading.pool.refuses_for_room(&self.parsed.tx)),
-            ),
+            Some(Facts::Proved(reading)) => {
+                fresh_refusals(reading, &self.parsed.tx).and_then(|refusals| {
+                    gather(
+                        &Proved {
+                            snap: reading.snap,
+                            view: reading.view,
+                        },
+                        &RelayFacts(reading.pool),
+                        &self.probes,
+                        self.origin(),
+                        Some(refusals),
+                    )
+                })
+            }
             None => Err(FactsUnread),
         };
         let verdict = classify(
@@ -93,6 +100,27 @@ impl OfferReply for SubmitReply {
         );
         let _gone = self.done.send(verdict);
     }
+}
+
+/// What the pool and the chain as they stand would refuse a fresh
+/// submission of `tx` for: the pool's room (CEN-M10) and the relay floor
+/// at the tip (CEN-M3, by the policy step's own answer). A floor window
+/// that cannot be read is unread facts, never "no floor".
+fn fresh_refusals(
+    reading: &Reading<'_, '_>,
+    tx: &shekyl_wire::Transaction,
+) -> Result<FreshRefusals, FactsUnread> {
+    let tip = ViewFacts { view: reading.view }.tip()?;
+    let connecting = Tip::connecting_height(tip.as_ref());
+    let AtHeight::Recorded(floors) = unread(relay_floor_window(reading.view, connecting))? else {
+        return Err(FactsUnread);
+    };
+    let floor = policy_form(tx, reading.policy, &floors)
+        .is_err_and(|refused| refused.rule == PolicyRow::M3);
+    Ok(FreshRefusals {
+        room: reading.pool.refuses_for_room(tx),
+        floor,
+    })
 }
 
 /// The first reading's chain: keyed lookups only.

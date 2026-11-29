@@ -19,7 +19,6 @@ use shekyl_chain_rules::{
     judge_lone_stateless, judge_slot_stateless, probes, AdmissionPolicy, CenRow, HeaderView,
     PolicyRow, ReferenceClaims, RuleCoverage, Tip, TxSlot,
 };
-use shekyl_chain_store::pool::PoolStore;
 use shekyl_harness_spender::Spender;
 use shekyl_mempool::{
     judge, shown, Admission, Duplicate, Evicted, Judged, KeyImages, Limits, Pool,
@@ -49,20 +48,10 @@ async fn offer_branch(x: &Scenario<FreeHash>, branch: &[Mined]) -> crate::Switch
     }
 }
 
-/// An empty pool at `path`, over `x`'s chain.
-async fn open_pool(x: &mut Scenario<FreeHash>, path: impl AsRef<std::path::Path>) -> Pool {
-    let path: &std::path::Path = path.as_ref();
-    x.read_chain(|view, rule_set| {
-        Pool::open(
-            path,
-            shekyl_types::UnixSeconds::from_raw(1),
-            view,
-            rule_set,
-            &shekyl_network::HARNESS_NETWORK_ID,
-            &AdmissionPolicy::GENESIS,
-        )
-        .expect("open")
-        .0
+/// An empty pool over `x`'s chain, as a starting node makes one.
+async fn open_pool(x: &mut Scenario<FreeHash>) -> Pool {
+    x.read_chain(|view, _| {
+        Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read")
     })
     .await
 }
@@ -86,8 +75,7 @@ async fn a_switchs_returns_run_the_door_and_the_floor_refuses_one_below_it() {
     let b = y.mine(2).await;
     let plan = offer_branch(&x, &b).await;
 
-    let path = tmp("pool-returns-pool");
-    let mut pool = open_pool(&mut x, &path).await;
+    let mut pool = open_pool(&mut x).await;
     let (switched, admissions) = x
         .reorganize_with_pool(&plan, &mut pool, UnixSeconds::from_raw(10))
         .await
@@ -145,8 +133,7 @@ async fn a_returned_spend_the_chain_refuses_is_dropped_and_the_store_keeps_its_b
     let b = y.mine(110).await;
     let plan = offer_branch(&x, &b).await;
 
-    let path = tmp("pool-aged-pool");
-    let mut pool = open_pool(&mut x, &path).await;
+    let mut pool = open_pool(&mut x).await;
     let now = UnixSeconds::from_raw(1_000);
     let (_, admissions) = x
         .reorganize_with_pool(&plan, &mut pool, now)
@@ -200,14 +187,6 @@ async fn a_returned_spend_the_chain_refuses_is_dropped_and_the_store_keeps_its_b
     }
     assert!(pool.relay_view().record(&txid).is_none());
     drop(pool);
-    let filed = PoolStore::create(&path)
-        .expect("the pool file")
-        .0
-        .begin_read()
-        .expect("a snapshot")
-        .len()
-        .expect("len");
-    assert_eq!(filed, 0, "nothing was filed");
     x.close().await;
     y.close().await;
 }
@@ -235,8 +214,8 @@ async fn stored_bodies(
 /// block's hash. Offered to the pool for relay, the first is on the chain,
 /// the second is refused on the floor, and the third is made public — a
 /// block published it, and a pool that kept it hidden would tell an
-/// alternative's sender which stem transactions it held. Then the pool file
-/// is discarded, and the switch still lands.
+/// alternative's sender which stem transactions it held. Then the pool is
+/// dropped, and the switch still lands.
 #[tokio::test]
 async fn an_alternatives_bodies_are_the_stores_and_its_promotion_needs_no_pool() {
     let (mut x, prefix) = matured("pool-alt-bodies-x").await;
@@ -256,8 +235,7 @@ async fn an_alternatives_bodies_are_the_stores_and_its_promotion_needs_no_pool()
         .unwrap_or_else(|o| panic!("the alternative connects all three: {o}"))];
     b.extend(y.mine(1).await);
 
-    let path = tmp("pool-alt-bodies-pool");
-    let mut pool = open_pool(&mut x, &path).await;
+    let mut pool = open_pool(&mut x).await;
     let now = UnixSeconds::from_raw(10);
     let policy = AdmissionPolicy::GENESIS;
     let (sid, cid, tid) = (
@@ -318,15 +296,8 @@ async fn an_alternatives_bodies_are_the_stores_and_its_promotion_needs_no_pool()
     assert!(carried.public, "a block published it");
     assert!(shown(&carried));
 
-    // The pool file is discardable (SPL-Q8): discard it before the switch.
-    // Closing the pool leaves the file; the directory guard removes it only
-    // when the test ends.
+    // The promotion reads no pool: the pool is gone before the switch.
     drop(pool);
-    std::fs::remove_file(&path).expect("the operator discards the pool file");
-    assert!(
-        !path.path().exists(),
-        "the pool file is gone before the switch"
-    );
     let plan = offer_branch(&x, &b[1..]).await;
     let switched = x.reorganize(&plan).await.expect("switch");
     assert!(
@@ -363,8 +334,7 @@ async fn a_switch_back_promotes_a_demoted_body_the_door_refused() {
     y.idle();
     let b = y.mine(2).await;
 
-    let path = tmp("pool-switch-back-pool");
-    let mut pool = open_pool(&mut x, &path).await;
+    let mut pool = open_pool(&mut x).await;
     let plan = offer_branch(&x, &b).await;
     let (switched, admissions) = x
         .reorganize_with_pool(&plan, &mut pool, UnixSeconds::from_raw(10))
@@ -519,29 +489,21 @@ async fn a_rewind_takes_the_branches_on_what_it_pops() {
 
 /// CEN-M8: a reconcile on the anchor the door last verified the proof
 /// against does not verify it again; the anchor is held in memory only, so
-/// an open — the file is not trusted (the review of #1102, S2) — verifies
-/// it once. Counted by the validator's own verify probe.
+/// a restarted pool, which starts empty, verifies it once when the spend
+/// arrives again. Counted by the validator's own verify probe.
 #[tokio::test]
-async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_an_open_verifies_it() {
+async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_it() {
     let (mut scenario, mined) = matured("pool-m8").await;
     let spend = paying_the_floor(&mut scenario, &mined, 0).await;
     let txid = spend.txid_parts().hash;
-    let path = tmp("pool-m8-pool");
     let (same, reopened) = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
             let now = UnixSeconds::from_raw(1);
-            let (mut pool, _, _) = Pool::open(
-                &path,
-                now,
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("open");
+            let mut pool =
+                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             let admitted = pool
-                .admit(spend, now, view, rule_set, &policy)
+                .admit(spend.clone(), now, view, rule_set, &policy)
                 .expect("no fault");
             assert_eq!(
                 admitted,
@@ -557,25 +519,25 @@ async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_an_open_verifies_it(
             let same = (probes::fcmp_verifies() - before, reconciled.admitted);
             drop(pool);
 
-            // Reopened: no anchor in the file, so the proof is verified.
+            // Restarted: the pool is empty and holds no anchor, so the
+            // spend's proof is verified when it arrives again.
+            let mut restarted =
+                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             let before = probes::fcmp_verifies();
-            let (_, _, reconciled) = Pool::open(
-                &path,
-                now,
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("reopen");
+            let again = restarted
+                .admit(spend, now, view, rule_set, &policy)
+                .expect("no fault");
             (
                 same,
-                (probes::fcmp_verifies() - before, reconciled.admitted),
+                (
+                    probes::fcmp_verifies() - before,
+                    matches!(again, Admission::Admitted { .. }),
+                ),
             )
         })
         .await;
     assert_eq!(same, (0, vec![txid]), "the cache spares the proof");
-    assert_eq!(reopened, (1, vec![txid]), "an open trusts no anchor");
+    assert_eq!(reopened, (1, true), "a restart holds no anchor");
     scenario.close().await;
 }
 

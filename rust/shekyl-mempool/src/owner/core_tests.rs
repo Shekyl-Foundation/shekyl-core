@@ -323,3 +323,41 @@ fn an_outside_caller_never_sees_an_entry_held_unpublished() {
     );
     assert_eq!(seen.recv_timeout(WAIT), Ok((true, true)), "the operator");
 }
+
+/// A4: while the node is behind, offers that will be relayed wait at the
+/// owner and are not judged, the operator's among them (A1: one source
+/// among the others); reads are still answered. Once it is synchronised
+/// again they are served. A held offer never answers while behind, so the
+/// wait below cannot pass by chance.
+/// Red edit: serve the relayed lane while behind.
+#[test]
+fn relayed_offers_wait_while_the_node_is_behind() {
+    let chain = spendable_chain();
+    let rig = rig("behind", Vec::new(), &judge(Vec::new()));
+    let node = rig.owner.node();
+    node.set_behind(true);
+    let (told, answers) = mpsc::channel();
+    let peer = rig.owner.outside(Outside::Peer(3));
+    peer.offer(
+        listed_on(&chain, [0x71; 32]),
+        Carriage::Broadcast,
+        Box::new(Told(told.clone())),
+    );
+    rig.owner.operator().offer(
+        listed_on(&chain, [0x72; 32]),
+        Carriage::Stem,
+        Box::new(Told(told)),
+    );
+    assert!(rig.held().is_empty(), "a read is answered while behind");
+    assert_eq!(
+        answers.recv_timeout(Duration::from_millis(300)),
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "nothing relayed is judged while behind"
+    );
+    node.set_behind(false);
+    for _ in 0..2 {
+        answers
+            .recv_timeout(WAIT)
+            .expect("served once synchronised");
+    }
+}

@@ -373,35 +373,6 @@ fn a_regtest_node_refuses_a_testnet_store_and_leaves_it_unwritten() {
         "a refused store keeps its modification time"
     );
 }
-/// A pool file at another version is recreated and the node starts. A
-/// pool file that is not a pool file is refused and kept. Red edit:
-/// refuse the version, or delete the corrupt file.
-#[test]
-fn a_foreign_pool_file_is_recreated_and_a_corrupt_one_is_kept() {
-    use shekyl_chain_store::pool::POOL_SCHEMA_VERSION;
-    let dir = tempfile::tempdir().expect("temp");
-    let node = open_at(dir.path(), Arc::new(|| {}));
-    node.stop();
-    let pool = dir.path().join("pool.db");
-    put_pool_version(&pool, POOL_SCHEMA_VERSION.get() + 1);
-    let node = open_at(dir.path(), Arc::new(|| {}));
-    assert_eq!(node.handles().pool.broadcast_count().expect("pool"), 0);
-    node.stop();
-    let garbage = b"not a pool file";
-    std::fs::write(&pool, garbage).expect("overwrite");
-    let config = config_at(dir.path());
-    let opened = Node::open(OpenArgs {
-        config: &config,
-        version: "test".to_owned(),
-        protocol_version: 1,
-        release_build: false,
-        supervisor: None,
-        request_stop: Arc::new(|| {}),
-        plan: test_plan(&config),
-    });
-    assert!(opened.is_err(), "a corrupt pool file is refused");
-    assert_eq!(std::fs::read(&pool).expect("still there"), garbage);
-}
 /// Every entry of `dir`: its name, and for a file its bytes and
 /// modification time.
 fn directory(
@@ -421,49 +392,6 @@ fn directory(
             (entry.file_name(), file)
         })
         .collect()
-}
-
-/// A start the pool refuses on its file leaves the whole data directory as
-/// it found it: the chain file, opened before the pool on a start that
-/// checked nothing first, keeps its bytes and modification time (a
-/// writable redb open rewrites the header even when nothing else changes).
-/// The preflight refuses in the open's words. Red edit: drop the check
-/// from `Node::open`.
-#[test]
-fn a_start_the_pool_refuses_writes_nothing_to_the_data_directory() {
-    let dir = tempfile::tempdir().expect("temp");
-    open_at(dir.path(), Arc::new(|| {})).stop();
-    std::fs::write(dir.path().join("pool.db"), b"not a pool file").expect("overwrite");
-    let before = directory(dir.path());
-    let config = config_at(dir.path());
-    let preflight = Node::preflight(&config).expect_err("the preflight refuses the pool file");
-    let opened = Node::open(OpenArgs {
-        config: &config,
-        version: "test".to_owned(),
-        protocol_version: 1,
-        release_build: false,
-        supervisor: None,
-        request_stop: Arc::new(|| {}),
-        plan: test_plan(&config),
-    });
-    let refused = match opened {
-        Err(refused) => refused,
-        Ok(node) => {
-            node.stop();
-            panic!("a node opened over a foreign pool file");
-        }
-    };
-    assert!(matches!(refused, OpenError::Pool(_)), "{refused}");
-    assert_eq!(
-        preflight.to_string(),
-        refused.to_string(),
-        "the preflight and the open differ"
-    );
-    assert_eq!(
-        directory(dir.path()),
-        before,
-        "a refused start wrote to the data directory"
-    );
 }
 
 /// A reader holding the chain file (the replay tool takes no daemon lock)

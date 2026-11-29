@@ -268,6 +268,8 @@ pub struct Reading<'a, 's> {
     pub view: &'a SnapshotView<'s>,
     /// The rule set at the connecting height.
     pub rule_set: &'a RuleSet,
+    /// The admission policy the pool judges under.
+    pub policy: &'a AdmissionPolicy,
 }
 
 /// What the owner read when it answered an offer.
@@ -468,6 +470,12 @@ enum Msg {
     Flush {
         ids: Option<Vec<TxHash>>,
         reply: Sender<Vec<TxHash>>,
+    },
+    #[cfg(feature = "owner-test-seams")]
+    Plant {
+        tx: Transaction,
+        record: crate::PoolRecord,
+        reply: Sender<TxHash>,
     },
     Stop,
 }
@@ -739,6 +747,17 @@ impl NodeDoor {
         self.inbox.send(Msg::TipMoved(done)).ok()?;
         Some(wait)
     }
+
+    /// Hold `tx` under `record` without the door ([`crate::Pool::plant`]):
+    /// for tests of what the node does with what its pool holds. Test
+    /// builds only (`owner-test-seams`). The answer is its id.
+    #[cfg(feature = "owner-test-seams")]
+    #[must_use]
+    pub fn plant(&self, tx: Transaction, record: crate::PoolRecord) -> Option<Receiver<TxHash>> {
+        let (reply, wait) = mpsc::channel();
+        self.inbox.send(Msg::Plant { tx, record, reply }).ok()?;
+        Some(wait)
+    }
 }
 
 /// What makes the doors: cloned to every part of the node that makes one
@@ -848,6 +867,27 @@ fn door_judge() -> Judge {
 /// The operating system's, if a thread could not be started.
 pub fn spawn(parts: OwnerParts) -> std::io::Result<OwnerThread> {
     spawn_judged(parts, &door_judge())
+}
+
+/// [`spawn`], with each step-1 run counted where it runs, on the workers:
+/// the constant-work tests compare what a concealed answer and a fresh one
+/// verified. Test builds only (`owner-test-seams`).
+///
+/// # Errors
+///
+/// The operating system's, if a thread could not be started.
+#[cfg(feature = "owner-test-seams")]
+pub fn spawn_counting(
+    parts: OwnerParts,
+) -> std::io::Result<(OwnerThread, Arc<std::sync::atomic::AtomicU64>)> {
+    let runs = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let inner = door_judge();
+    let counted = Arc::clone(&runs);
+    let judge: Judge = Arc::new(move |tx, view, rule_set, network| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        inner(tx, view, rule_set, network)
+    });
+    spawn_judged(parts, &judge).map(|owner| (owner, runs))
 }
 
 fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<OwnerThread> {
@@ -1048,6 +1088,12 @@ impl Owner {
             Msg::Flush { ids, reply } => {
                 let answer = self.flush(ids);
                 let _gone = reply.send(answer);
+            }
+            #[cfg(feature = "owner-test-seams")]
+            Msg::Plant { tx, record, reply } => {
+                let id = self.pool.plant(tx, record);
+                self.touched();
+                let _gone = reply.send(id);
             }
             Msg::Stop => {}
         }
@@ -1583,6 +1629,7 @@ impl Owner {
             snap: &snap,
             view: &view,
             rule_set: &rule_set,
+            policy: &self.policy,
         };
         reply.answered(Answer::Settled(admission), Some(Facts::Proved(&reading)));
     }

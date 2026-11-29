@@ -150,6 +150,8 @@ shekyl-consensus = { path = "../shekyl-consensus" }
 # JoinMarket bond-post vin construction for the bond battery oracle test —
 # the same production builder the StakeEngine assembles with.
 shekyl-archival-bond-builder = { path = "../shekyl-archival-bond-builder" }
+# The harness chain the submit oracle runs the pool's door over.
+shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
 rand_chacha = { workspace = true }
 # `SeedableRng` for the fixtures' seeded draws (tests/submit_verifier.rs).
 # Test-only: the Bp+ verify draws no entropy (its weights are derived from the

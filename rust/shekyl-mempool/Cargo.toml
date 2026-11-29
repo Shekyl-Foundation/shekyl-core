@@ -49,6 +49,13 @@ pool = [
     "dep:shekyl-units",
     "dep:shekyl-wire",
 ]
+# The owner's test seams: `Pool::plant` and `NodeDoor::plant` hold an entry
+# without the door (shekyl-node's tests of what the node does with what its
+# pool holds), and `owner::spawn_counting` starts the production owner with
+# its step-1 runs counted on the workers (shekyl-chain-ingest's constant-work
+# test). Test builds only: both enable it from their dev edges, and
+# check_test_only_features.py holds that.
+owner-test-seams = ["pool"]
 
 [dev-dependencies]
 # The harness views and fixtures the door == validator tests run over.
