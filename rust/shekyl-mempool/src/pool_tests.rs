@@ -148,3 +148,60 @@ fn a_refill_of_a_held_entry_leaves_it_unpublished_and_a_block_publishes_it() {
         }
     });
 }
+
+/// F41 (`POOL_OWNER_ROUND.md` §5f): an offer through a door of a
+/// transaction the pool holds unshown walks a fresh offer's path and is
+/// answered concealed; the pool holds nothing new and the entry stays
+/// unshown. A shown entry, a refill and a block's carriage are plain
+/// duplicates, with no walk. The fixture body fails step 1, so the walk
+/// stops there; a real spend reaching `Room` is chain-ingest's
+/// (`pool_door_tests`, `pool_owner_tests`). Red edit: answer a relayed
+/// duplicate as `Duplicate::InPool` again.
+#[test]
+fn only_a_relayed_offer_of_an_unshown_entry_walks_the_fresh_path() {
+    let chain = spendable_chain();
+    let tx = listed_on(&chain, [0x44; 32]);
+    let unpublished = crate::record::PoolRecord {
+        received: crate::record::ReceivedHour::from_raw(1),
+        public: false,
+    };
+    chain.with_view(|view| {
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let txid = pool.plant(tx.clone(), unpublished);
+        let offer = |pool: &mut Pool, arrival| {
+            pool.admit_from(
+                tx.clone(),
+                Step1::Judge(None),
+                arrival,
+                UnixSeconds::from_raw(2),
+                &view,
+                &RuleSet::GENESIS,
+                &AdmissionPolicy::GENESIS,
+            )
+            .unwrap()
+        };
+        match offer(&mut pool, Arrival::Relayed) {
+            Admission::Concealed(work) => {
+                assert_eq!(work.end(), super::fresh::WalkEnd::StepOne);
+            }
+            other => panic!("a relayed offer of an unshown entry: {other:?}"),
+        }
+        assert_eq!(pool.len(), 1, "the walk holds nothing new");
+        assert_eq!(pool.record(&txid), Some(unpublished), "nor shows the entry");
+        assert_eq!(
+            offer(&mut pool, Arrival::Refill),
+            Admission::Duplicate(Duplicate::InPool),
+            "a refill does not walk"
+        );
+        assert_eq!(
+            offer(&mut pool, Arrival::Carried),
+            Admission::Duplicate(Duplicate::InPool),
+            "nor a block's carriage, which shows it"
+        );
+        assert_eq!(
+            offer(&mut pool, Arrival::Relayed),
+            Admission::Duplicate(Duplicate::InPool),
+            "a shown entry is a plain duplicate"
+        );
+    });
+}

@@ -302,7 +302,19 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
             evicted: Vec::new()
         }
     );
-    assert_eq!(again, Admission::Duplicate(Duplicate::InPool), "CEN-M1");
+    // CEN-M1: held, and in its stem phase, so the repeat does a fresh
+    // offer's work and holds nothing new (F41): step 2 against the pool
+    // without its own key images admits it, and both room checks pass.
+    // Red edit: judge the walk against the pool's whole key-image map, and
+    // I7 stops it at step 2.
+    match &again {
+        Admission::Concealed(work) => assert_eq!(
+            work.end(),
+            shekyl_mempool::WalkEnd::Room,
+            "the repeat walked the whole fresh path"
+        ),
+        other => panic!("CEN-M1: a held stem transaction is concealed: {other:?}"),
+    }
     match second_spender {
         Admission::Refused(Judged::Chain(r)) => {
             assert_eq!(

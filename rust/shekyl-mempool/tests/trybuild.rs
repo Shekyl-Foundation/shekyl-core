@@ -54,3 +54,14 @@ fn a_block_arrival_and_an_unfiltered_read_are_not_public() {
     t.compile_fail("tests/trybuild/a_block_arrival_is_not_reachable.rs");
     t.compile_fail("tests/trybuild/an_unfiltered_read_is_the_relay_views.rs");
 }
+
+/// F41 (`POOL_OWNER_ROUND.md` §5f): a concealed answer is read anywhere and
+/// built only by the pool's fresh walk, so no fast path can answer a
+/// concealed duplicate before a fresh offer's work is done.
+#[test]
+#[ignore = "builds its programs over chain-rules' dependency tree, ~19 min cold; run nightly by trybuild-ignored"]
+fn a_concealed_answer_is_built_only_by_the_fresh_walk() {
+    let t = trybuild::TestCases::new();
+    t.pass("tests/trybuild/a_concealed_answer_is_read_anywhere.rs");
+    t.compile_fail("tests/trybuild/a_concealed_answer_needs_the_walk.rs");
+}

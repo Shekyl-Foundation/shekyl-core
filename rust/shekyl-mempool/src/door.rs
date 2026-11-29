@@ -46,7 +46,7 @@ use shekyl_chain_rules::{
     RuleCoverage, RuleSet, StatelessPass, Tip, TxSlot, ViewRead,
 };
 use shekyl_network::NetworkId;
-use shekyl_types::BlockHeight;
+use shekyl_types::{BlockHeight, TxHash};
 use shekyl_wire::Transaction;
 
 use crate::view::{KeyImages, PoolView};
@@ -160,6 +160,27 @@ pub fn judge<'id, V: ChainView<'id>>(
     policy: &AdmissionPolicy,
     prior: Option<&StatelessPass>,
 ) -> Result<Judged, DoorFault<V::Fault>> {
+    judge_as(tx, chain, pool, None, rule_set, network, policy, prior)
+}
+
+/// [`judge`], for `tx` as the pool would see it fresh when `own` names the
+/// entry it already holds: that entry's key images are not the pool's
+/// ([`PoolView::without_own`]), so step 2 runs past I7 as a fresh offer's
+/// does (F41, `POOL_OWNER_ROUND.md` §5f). `None` is [`judge`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "judge's seven inputs and the one entry it treats as absent"
+)]
+pub(crate) fn judge_as<'id, V: ChainView<'id>>(
+    tx: &Transaction,
+    chain: &V,
+    pool: &KeyImages,
+    own: Option<TxHash>,
+    rule_set: &RuleSet,
+    network: &NetworkId,
+    policy: &AdmissionPolicy,
+    prior: Option<&StatelessPass>,
+) -> Result<Judged, DoorFault<V::Fault>> {
     let pass = match stateless(tx, chain, rule_set, network, prior).map_err(DoorFault::Chain)? {
         Ok(pass) => pass,
         Err(refused) => return Ok(Judged::Stateless(refused)),
@@ -170,7 +191,10 @@ pub fn judge<'id, V: ChainView<'id>>(
             .map_err(|fault| DoorFault::Chain(Fault::View(fault)))?
             .as_ref(),
     );
-    let view = PoolView::new(chain, pool);
+    let view = match own {
+        Some(own) => PoolView::without_own(chain, pool, own),
+        None => PoolView::new(chain, pool),
+    };
     let against = match tx_against(
         tx,
         TxSlot::Lone,

@@ -56,8 +56,9 @@ fn garbled(tx: &Transaction) -> Transaction {
 }
 
 /// A2 (amends RV-7): a peer's duplicate of a transaction this node holds
-/// unpublished pays for its proofs in full and is answered as a duplicate;
-/// once the transaction is shown, the peer's duplicate runs none. A free
+/// unpublished pays for its proofs in full and for a fresh offer's work
+/// after them, and is answered as concealed (F41); once the transaction is
+/// shown, the peer's duplicate runs none and is a plain duplicate. A free
 /// duplicate of an unpublished transaction would tell the peer this node
 /// holds it. Red edit: answer an unpublished duplicate on the fast path
 /// (`may_know` true for any `Duplicate::InPool`): the first count is 0.
@@ -74,15 +75,22 @@ async fn a_peers_duplicate_pays_for_its_proofs_until_the_transaction_is_shown() 
     drop(peer);
     drop(pool);
     scenario.close().await;
-    for (what, (answer, _)) in [("unpublished", &unpublished), ("shown", &shown)] {
-        assert!(
-            matches!(
-                answer,
-                Answer::Settled(Admission::Duplicate(Duplicate::InPool))
-            ),
-            "{what}: {answer:?}"
-        );
+    match &unpublished.0 {
+        Answer::Settled(Admission::Concealed(work)) => assert_eq!(
+            work.end(),
+            shekyl_mempool::WalkEnd::Room,
+            "unpublished: the duplicate walked a fresh offer's whole path"
+        ),
+        other => panic!("unpublished: {other:?}"),
     }
+    assert!(
+        matches!(
+            shown.0,
+            Answer::Settled(Admission::Duplicate(Duplicate::InPool))
+        ),
+        "shown: {:?}",
+        shown.0
+    );
     assert_eq!(unpublished.1, 1, "an unpublished duplicate pays in full");
     assert_eq!(shown.1, 0, "a shown duplicate runs no proof");
 }

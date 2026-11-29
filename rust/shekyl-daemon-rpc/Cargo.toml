@@ -129,6 +129,10 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 # §7.1). The pin the channel crate already carries.
 rand_core = { version = "0.6", features = ["getrandom"] }
 [dev-dependencies]
+# `FreshWork::for_tests` (`owner-test-seams`): the race suite scripts the
+# pool's concealed answer, which only the pool's fresh path builds in a
+# production build (F41). Dev edge only; TEST_ONLY.
+shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
 # `seeded-rng` (TEST_ONLY): `submit_verifier`'s transaction keys come from its
 # seeded stream (`TxKey::seeded`, R-21); a dev edge only.

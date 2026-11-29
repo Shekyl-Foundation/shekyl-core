@@ -86,6 +86,10 @@ impl KeyImages {
 pub struct PoolView<'v, V> {
     chain: &'v V,
     pool: &'v KeyImages,
+    /// An entry whose own key images are not the pool's: a held
+    /// transaction judged as if it were fresh (F41, `POOL_OWNER_ROUND.md`
+    /// §5f). `None` for every other judgement.
+    own: Option<TxHash>,
 }
 
 impl<'v, V> PoolView<'v, V> {
@@ -93,7 +97,24 @@ impl<'v, V> PoolView<'v, V> {
     /// is judging.
     #[must_use]
     pub const fn new(chain: &'v V, pool: &'v KeyImages) -> Self {
-        Self { chain, pool }
+        Self {
+            chain,
+            pool,
+            own: None,
+        }
+    }
+
+    /// The same, for `own`, which the pool already holds: its own key
+    /// images fall through to the chain, as a transaction the pool did not
+    /// hold would see them. Every lookup costs what [`PoolView::new`]'s
+    /// does, so a held transaction's judgement takes a fresh one's time.
+    #[must_use]
+    pub(crate) const fn without_own(chain: &'v V, pool: &'v KeyImages, own: TxHash) -> Self {
+        Self {
+            chain,
+            pool,
+            own: Some(own),
+        }
     }
 }
 
@@ -131,9 +152,15 @@ impl<'v, 'id, V: ChainView<'id>> ChainView<'id> for PoolView<'v, V> {
 
     /// Spent on the chain (CEN-M6) **or** by a pool entry (CEN-M7) — the
     /// one override. The pool is asked first: it is in memory, and a key
-    /// image it holds is refused whatever the chain says.
+    /// image it holds is refused whatever the chain says. A key image the
+    /// judged entry spends itself is not the pool's ([`PoolView::without_own`]);
+    /// the lookup is the same either way.
     fn has_key_image(&self, key_image: &KeyImage) -> Result<bool, Self::Fault> {
-        if self.pool.contains(key_image) {
+        if self
+            .pool
+            .spender(key_image)
+            .is_some_and(|spender| Some(spender) != self.own)
+        {
             return Ok(true);
         }
         self.chain.has_key_image(key_image)

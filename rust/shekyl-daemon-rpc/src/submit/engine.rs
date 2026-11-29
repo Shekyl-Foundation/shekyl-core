@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::{CenRow, PolicyRow};
 use shekyl_mempool::owner::{Answer, Carriage, OfferReply, OperatorDoor, OutsideDoor};
-use shekyl_mempool::{Admission, Duplicate, Judged};
+use shekyl_mempool::{Admission, Duplicate, FreshWork, Judged};
 use shekyl_network::NetworkId;
 use shekyl_rpc_types::kinds::{Height, Text};
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
@@ -393,11 +393,25 @@ fn rejected(cause: Rejection) -> Verdict {
 /// its stem phase is told what another transaction at its rate would be
 /// told (Copilot, #1102), so the endpoint is no stem-presence oracle.
 ///
-/// It is named in the door's own order for a fresh submission: the
-/// reference first, then the relay floor and the pool's room. Under any
-/// change to the public state, a foreign caller is told the same whether
-/// this node holds the hidden transaction or not.
+/// It takes the pool's [`FreshWork`], which only the pool's fresh path
+/// builds: the answer is named only after the duplicate did a fresh
+/// offer's work, so it comes no sooner than a fresh one's (F41,
+/// `POOL_OWNER_ROUND.md` §5f).
 fn concealed(
+    parsed: &ParsedSubmission,
+    baseline: Option<&SubmitFacts>,
+    fresh: &SubmitFacts,
+    _work: &FreshWork,
+) -> Verdict {
+    fresh_answer(parsed, baseline, fresh)
+}
+
+/// What a fresh submission of these bytes is told against the public
+/// state, named in the door's own order for one: the reference first, then
+/// the relay floor and the pool's room. Under any change to the public
+/// state, a foreign caller is told the same whether this node holds the
+/// hidden transaction or not.
+fn fresh_answer(
     parsed: &ParsedSubmission,
     baseline: Option<&SubmitFacts>,
     fresh: &SubmitFacts,
@@ -436,16 +450,31 @@ pub fn classify(
                 mined_height: Height(height.to_raw()),
             })
             .ok_or(EngineFault::FactsUnread),
+        // The pool answers a duplicate this caller may know at once, and
+        // one it may not only after a fresh offer's work (F41): an unsealed
+        // duplicate the facts say to conceal is a fault, never an answer.
         Answer::Settled(Admission::Duplicate(Duplicate::InPool)) => fresh
             .ok_or(EngineFault::FactsUnread)
-            .map(|fresh| match disclose_pool_presence(fresh, caller) {
-                PoolDisclosure::Reveal => Verdict::AlreadyInPool {
+            .and_then(|fresh| match disclose_pool_presence(fresh, caller) {
+                PoolDisclosure::Reveal => Ok(Verdict::AlreadyInPool {
                     publication: disclosed_relay(fresh),
-                },
-                PoolDisclosure::Conceal | PoolDisclosure::Absent => {
-                    concealed(parsed, baseline, fresh)
-                }
+                }),
+                PoolDisclosure::Conceal | PoolDisclosure::Absent => Err(EngineFault::Unexplained(
+                    "a duplicate to conceal was answered without a fresh offer's work",
+                )),
             }),
+        Answer::Settled(Admission::Concealed(work)) => {
+            fresh.ok_or(EngineFault::FactsUnread).map(|fresh| {
+                match disclose_pool_presence(fresh, caller) {
+                    PoolDisclosure::Reveal => Verdict::AlreadyInPool {
+                        publication: disclosed_relay(fresh),
+                    },
+                    PoolDisclosure::Conceal | PoolDisclosure::Absent => {
+                        concealed(parsed, baseline, fresh, work)
+                    }
+                }
+            })
+        }
         Answer::Settled(Admission::Refused(judged)) => fresh
             .ok_or(EngineFault::FactsUnread)
             .and_then(|fresh| refused(parsed, judged, baseline, fresh, caller)),
@@ -615,8 +644,11 @@ fn moved(
             return Some(rejected(Rejection::StaleRoot));
         }
     }
+    // A refusal answered as a fresh submission would be. Not sealed by
+    // F41's walk: the pool refused, so there is no fresh offer's work to
+    // carry (the stem-phase conflict, `POOL_OWNER_ROUND.md` §5f).
     if concealing {
-        return Some(concealed(parsed, baseline, fresh));
+        return Some(fresh_answer(parsed, baseline, fresh));
     }
     None
 }

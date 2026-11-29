@@ -150,7 +150,11 @@ impl OfferReply for RelayReply {
     fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
         let admit = match answer {
             Answer::Settled(Admission::Admitted { .. }) => Admit::Admitted(self.id),
-            Answer::Settled(Admission::Duplicate(_)) => Admit::Held(self.id),
+            // A transaction the pool holds, unshown or not: the relay
+            // treats both alike, so a peer learns nothing from which.
+            Answer::Settled(Admission::Duplicate(_) | Admission::Concealed(_)) => {
+                Admit::Held(self.id)
+            }
             // A rule no state could change: the peer's fault.
             Answer::Settled(Admission::Refused(Judged::Stateless(_))) => Admit::RefusedForm,
             Answer::Settled(Admission::Refused(_) | Admission::PoolFull) => {

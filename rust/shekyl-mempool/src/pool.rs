@@ -33,7 +33,7 @@ use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::Input;
 use shekyl_wire::Transaction;
 
-use crate::door::{self, DoorFault, Judged};
+use crate::door::{DoorFault, Judged};
 use crate::policy::Limits;
 use crate::policy::{AdmissionRank, FeeRate};
 use crate::record::{PoolRecord, ReceivedHour};
@@ -93,7 +93,7 @@ pub enum Duplicate {
 }
 
 /// What [`Pool::admit`] did with a transaction.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Admission {
     /// The door admitted it, and the pool holds it, having evicted
     /// `evicted` in the same write to make room (CEN-M10: entries paying
@@ -104,6 +104,12 @@ pub enum Admission {
     },
     /// Already accounted for (CEN-M1).
     Duplicate(Duplicate),
+    /// Held, unshown, and offered again through a door: the pool did a
+    /// fresh offer's work for it and holds nothing new (F41,
+    /// `POOL_OWNER_ROUND.md` §5f). A caller who may not know the pool holds
+    /// it is told what a fresh submission would be; [`FreshWork`] is the
+    /// proof the work was done, and only that work builds one.
+    Concealed(FreshWork),
     /// Refused, and not held: the door's answer.
     Refused(Judged),
     /// Refused, and not held: the pool is full and holds nothing it would
@@ -399,44 +405,26 @@ impl Pool {
                         held.record.public = true;
                     }
                 }
+                let unshown = self.held.get(&txid).is_some_and(|held| !held.record.public);
+                if arrival == Arrival::Relayed && unshown {
+                    // F41: an offer of a transaction held unshown is told
+                    // what a fresh one would be, so it does a fresh one's
+                    // work, against the pool without its own key images,
+                    // and holds nothing (`POOL_OWNER_ROUND.md` §5f).
+                    let (_walked, work) =
+                        self.walk_fresh(&tx, Some(txid), step1, chain, rule_set, policy)?;
+                    return Ok(Admission::Concealed(work));
+                }
                 return Ok(Admission::Duplicate(Duplicate::InPool));
             }
             Some(duplicate) => return Ok(Admission::Duplicate(duplicate)),
             None => {}
         }
-        // CEN-M10's rising minimum, before the door's crypto: a full pool
-        // holds nothing it would give up for a candidate paying no more per
-        // weight than its cheapest admitted entry.
-        let weight = u64::try_from(tx.weight()).unwrap_or(u64::MAX);
-        let rate = FeeRate::new(fee_paid(&tx), weight);
-        if self.room_for(weight, rate).is_none() {
-            return Ok(Admission::PoolFull);
-        }
-        // A step 1 that already refused is the door's answer. It is not
-        // run again under this lock. One that passed is the prior `judge`
-        // reuses while its claim holds.
-        let prior = match step1 {
-            Step1::Prepared(Err(refused)) => {
-                return Ok(Admission::Refused(Judged::Stateless(refused)));
-            }
-            Step1::Prepared(Ok(pass)) => Some(pass),
-            Step1::Judge(prior) => prior,
-        };
-        let judged = door::judge(
-            &tx,
-            chain,
-            &self.key_images,
-            rule_set,
-            self.network(),
-            policy,
-            prior.as_ref(),
-        )
-        .map_err(PoolFault::door)?;
-        let Judged::Admitted { pass, .. } = judged else {
-            return Ok(Admission::Refused(judged));
-        };
-        let Some(evicted) = self.room_for(weight, rate) else {
-            return Ok(Admission::PoolFull);
+        let (walked, _work) = self.walk_fresh(&tx, None, step1, chain, rule_set, policy)?;
+        let (pass, evicted) = match walked {
+            fresh::Walked::PoolFull => return Ok(Admission::PoolFull),
+            fresh::Walked::Refused(judged) => return Ok(Admission::Refused(judged)),
+            fresh::Walked::Room { pass, evicted } => (pass, evicted),
         };
         let record = PoolRecord {
             received: ReceivedHour::of(now),
@@ -445,7 +433,7 @@ impl Pool {
         for gone in &evicted {
             self.drop_held(gone);
         }
-        self.hold(txid, Held::of(tx, record, Some(*pass)));
+        self.hold(txid, Held::of(tx, record, Some(pass)));
         if let Ok(Some(tip)) = chain.tip() {
             self.note_admitted(chain, tip);
         }
@@ -663,6 +651,11 @@ fn judged_tip_after(recorded: Option<JudgedTip>, admitted: JudgedTip) -> Option<
         Some(at) => Some(at),
     }
 }
+
+mod fresh;
+pub use fresh::FreshWork;
+#[cfg(feature = "owner-test-seams")]
+pub use fresh::WalkEnd;
 
 #[cfg(test)]
 #[path = "pool_tests.rs"]

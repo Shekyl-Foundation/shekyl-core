@@ -1664,7 +1664,7 @@ impl Owner {
                     }
                 }
             }
-            Admission::Duplicate(_) => {}
+            Admission::Duplicate(_) | Admission::Concealed(_) => {}
         }
         let reading = Reading {
             pool: self.pool.relay_view(),

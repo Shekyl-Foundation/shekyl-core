@@ -260,9 +260,11 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "production owner with its step-1 runs counted on the workers, and "
     "holdable there, so shekyl-chain-ingest's tests can hold that a "
     "concealed answer verifies what a fresh one does and that a held worker "
-    "leaves the owner serving. Enabled from those two crates' dev-dependency "
-    "edges only; a shipped pool holds only what its door admitted, and its "
-    "proofs are not counted",
+    "leaves the owner serving; FreshWork::for_tests lets shekyl-daemon-rpc's "
+    "race suite script the pool's concealed answer (F41). Enabled from those "
+    "three crates' dev-dependency edges only; a shipped pool holds only what "
+    "its door admitted, its proofs are not counted, and its concealed answer "
+    "exists only once its fresh path ran",
     (
         "shekyl-chain-sync-runtime",
         "publish-for-test",

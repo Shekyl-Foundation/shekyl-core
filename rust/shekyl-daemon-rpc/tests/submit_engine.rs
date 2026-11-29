@@ -25,7 +25,7 @@ use shekyl_daemon_rpc::submit::{
     ParsedSubmission, RelayNudge, SubmitCaller, SubmitEngine, SubmitFacts,
 };
 use shekyl_mempool::owner::{Answer, OfferReply};
-use shekyl_mempool::{Admission, Duplicate, Judged};
+use shekyl_mempool::{Admission, Duplicate, FreshWork, Judged};
 use shekyl_rpc_types::kinds::{Height, Text};
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 use shekyl_types::{BlockHeight, ChainCount, TxHash};
@@ -655,11 +655,11 @@ fn a_concealed_answer_is_the_fresh_answer_under_every_public_change() {
         );
 
         // These bytes, held in their stem phase: the door finds the
-        // duplicate after the proofs.
+        // duplicate after the proofs, and does a fresh offer's work (F41).
         let mut duplicate = moved.clone();
         duplicate.in_pool = true;
         duplicate.key_image_conflicts = vec![KeyImageConflict::OwnTx; 2];
-        let held = Answer::Settled(Admission::Duplicate(Duplicate::InPool));
+        let held = Answer::Settled(Admission::Concealed(FreshWork::for_tests()));
         assert_eq!(
             verdict(&held, &base_facts(), &duplicate, SubmitCaller::Foreign),
             Ok(absent),
@@ -745,7 +745,7 @@ fn foreign_stem_presence_is_concealed() {
     fresh.in_pool_broadcast = false;
     assert_eq!(
         verdict(
-            &Answer::Settled(Admission::Duplicate(Duplicate::InPool)),
+            &Answer::Settled(Admission::Concealed(FreshWork::for_tests())),
             &base_facts(),
             &fresh,
             SubmitCaller::Foreign
@@ -756,6 +756,39 @@ fn foreign_stem_presence_is_concealed() {
         raced(CenRow::I7, &fresh, SubmitCaller::Foreign),
         Verdict::Accepted,
         "nor through a raced refusal"
+    );
+}
+
+/// The seal (F41, `POOL_OWNER_ROUND.md` §5f): a duplicate a foreign caller
+/// may not know of is answered only with the pool's proof that it did a
+/// fresh offer's work. An unsealed one is a fault, never a verdict, so a
+/// pool that answered it sooner is caught here rather than told as
+/// `Accepted`. The owner, and a shown duplicate, may be told at once. Red
+/// edit: conceal an unsealed duplicate in `classify` again.
+#[test]
+fn an_unsealed_duplicate_to_conceal_is_a_fault() {
+    let mut stem = base_facts();
+    stem.in_pool = true;
+    stem.in_pool_broadcast = false;
+    let unsealed = Answer::Settled(Admission::Duplicate(Duplicate::InPool));
+    assert!(
+        matches!(
+            verdict(&unsealed, &base_facts(), &stem, SubmitCaller::Foreign),
+            Err(EngineFault::Unexplained(_))
+        ),
+        "an unsealed stem duplicate was concealed"
+    );
+    assert_eq!(
+        verdict(&unsealed, &base_facts(), &stem, SubmitCaller::Owner),
+        Ok(already_in_pool(Publication::Untracked)),
+        "the owner may be told at once"
+    );
+    let mut shown = stem.clone();
+    shown.in_pool_broadcast = true;
+    assert_eq!(
+        verdict(&unsealed, &base_facts(), &shown, SubmitCaller::Foreign),
+        Ok(already_in_pool(Publication::Public)),
+        "a shown duplicate may be told at once"
     );
 }
 

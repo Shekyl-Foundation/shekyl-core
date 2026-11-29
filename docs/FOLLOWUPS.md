@@ -563,10 +563,6 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: the submit lifecycle — [`DAEMON_SUBMIT_VERDICT.md`](design/DAEMON_SUBMIT_VERDICT.md) §5.3
   - Target: pre-genesis
 
-- **F41 constant work on Conceal: the proofs are counted equal, and the rest of the door and the structural seal are open (`DAEMON_SUBMIT_VERDICT.md` §3.1).** A concealed duplicate runs the same proofs as a fresh accept, counted on the owner's workers (`a_foreign_caller_is_told_nothing_the_stem_phase_holds`). It skips the pool's room check, step 2 (a Release's last-served scan among it) and the insert, so its answer comes sooner, and no type forces either path through the same work. Named blocker: where the seal lives, and whether a concealed duplicate runs step 2, are Rick's to rule (asked 2026-11-28).
-  - Owner: the relay lane, on Rick's ruling — [`DAEMON_SUBMIT_VERDICT.md`](design/DAEMON_SUBMIT_VERDICT.md) §3.1
-  - Target: pre-genesis
-
 - **The embargo follows the transaction's shape, derived once with the lane wait (`POOL_OWNER_ROUND.md` `RV-Q1`, A6; ruled 2026-11-29).** Every embargo timer is priced at the 1-input genesis shape. Each hop prices its embargo from the transaction's inputs and depth, from `shekyl-relay-privacy`'s per-shape verification table, and the floor's verification term takes the wait in the owner's relayed lane at design load. Everything derived from the embargo moves with it: the wallet's failed-send wait (2,411 s today) first. One derivation from one floor-device session. Named blocker: the lane wait is measured on the built owner, which lands with #1581.
   - Owner: `RV-` — [`POOL_OWNER_ROUND.md`](design/POOL_OWNER_ROUND.md) §5e
   - Target: pre-genesis
