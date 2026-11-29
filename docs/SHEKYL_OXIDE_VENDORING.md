@@ -58,8 +58,10 @@ the fork's `crypto/` at the pin with the workspace `rustfmt.toml` and diffing:
 - `helioselene`, `divisors`, `generalized-bulletproofs`, `fcmps/ec-gadgets`,
   `fcmps/circuit-abstraction` are **mirrors** of the pin. The only differences
   are the workspace formatting, the dropped `[lints] workspace = true` (these
-  crates are workspace-excluded, so there is no workspace to inherit from), and
-  the Shekyl `A5-12` soundness note appended to the Bulletproofs README.
+  crates are workspace-excluded, so there is no workspace to inherit from), the
+  Shekyl `A5-12` soundness note appended to the Bulletproofs README, and
+  `divisors`' `assert_calculator_matches_reference`, which Helios, Selene and
+  Ed25519 call so the three curves share one calculator driver.
   `divisors` and `helioselene` mirror the fork but **deliberately diverge from
   upstream**: the fork keeps the evaluation-form divisor calculator upstream
   removed (see [the rejected commits](#upstream-commits-the-fork-rejects)). An

@@ -544,22 +544,9 @@ mod helios {
     #[test]
     fn divisors_helios() {
         use ec_divisors::testing;
-        use group::Group as _;
         use rand_core::OsRng;
-        use std_shims::vec::Vec;
 
-        testing::assert_evaluation_points_are_off_curve::<HeliosPoint>();
-        for _ in 0..8 {
-            testing::assert_scalar_mul_matches_reference::<HeliosPoint>(&mut OsRng);
-        }
-        for points in [2, 3, 4, 5, 8, 31, 32, 33, 255, 256] {
-            let mut points = core::iter::repeat_with(|| HeliosPoint::random(&mut OsRng))
-                .take(points - 1)
-                .collect::<Vec<_>>();
-            points.push(-points.iter().sum::<HeliosPoint>());
-            testing::assert_matches_reference(&points);
-        }
-        testing::assert_complete_where_consecutive_integers_are_not(&mut OsRng, |x| {
+        testing::assert_calculator_matches_reference::<HeliosPoint>(&mut OsRng, |x| {
             let y = Option::<_>::from(recover_y(x))?;
             Option::<HeliosPoint>::from(HeliosPoint::from_xy(x, y))
         });
@@ -606,22 +593,9 @@ mod selene {
     #[test]
     fn divisors_selene() {
         use ec_divisors::testing;
-        use group::Group as _;
         use rand_core::OsRng;
-        use std_shims::vec::Vec;
 
-        testing::assert_evaluation_points_are_off_curve::<SelenePoint>();
-        for _ in 0..8 {
-            testing::assert_scalar_mul_matches_reference::<SelenePoint>(&mut OsRng);
-        }
-        for points in [2, 3, 4, 5, 8, 31, 32, 33, 255, 256] {
-            let mut points = core::iter::repeat_with(|| SelenePoint::random(&mut OsRng))
-                .take(points - 1)
-                .collect::<Vec<_>>();
-            points.push(-points.iter().sum::<SelenePoint>());
-            testing::assert_matches_reference(&points);
-        }
-        testing::assert_complete_where_consecutive_integers_are_not(&mut OsRng, |x| {
+        testing::assert_calculator_matches_reference::<SelenePoint>(&mut OsRng, |x| {
             let y = Option::<_>::from(recover_y(x))?;
             Option::<SelenePoint>::from(SelenePoint::from_xy(x, y))
         });

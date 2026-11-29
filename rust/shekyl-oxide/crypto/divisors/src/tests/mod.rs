@@ -264,11 +264,7 @@ fn test_divisor_ed25519() {
         }
     }
 
-    testing::assert_evaluation_points_are_off_curve::<EdwardsPoint>();
-    for _ in 0..8 {
-        testing::assert_scalar_mul_matches_reference::<EdwardsPoint>(&mut OsRng);
-    }
-    testing::assert_complete_where_consecutive_integers_are_not(&mut OsRng, ed25519_point_with_x);
+    testing::assert_calculator_matches_reference(&mut OsRng, ed25519_point_with_x);
 
     test_same_point::<EdwardsPoint>();
     test_subset_sum_to_infinity::<EdwardsPoint>();

@@ -6,6 +6,7 @@
 
 use alloc::{vec, vec::Vec};
 use core::borrow::Borrow as _;
+use core::iter::Sum;
 
 use rand_core::{CryptoRng, RngCore};
 
@@ -13,6 +14,25 @@ use group::ff::{Field as _, PrimeField, PrimeFieldBits};
 use zeroize::Zeroize;
 
 use crate::{new_divisor, reference, DivisorCurve, Interpolator, Poly, ScalarDecomposition};
+
+/// Random scalar multiplications checked per curve.
+///
+/// A sample, not a search: a domain that divides by zero fails on the first scalar that hits it.
+const SCALAR_MUL_REFERENCE_SAMPLES: usize = 8;
+
+/// Point-set sizes checked against the reference construction.
+///
+/// A divisor merges its points in a binary tree. These are the first line (`2`), the first
+/// complete trees and the sizes beside them (`3`, `4`, `5`, `8`), and a mid-size complete tree
+/// with its neighbors (`31`, `32`, `33`). [`sampled_point_set_sizes`] appends the curve's scalar
+/// width and one past it, the number of points a scalar multiplication's divisor interpolates.
+const SAMPLED_MERGE_SIZES: [usize; 8] = [2, 3, 4, 5, 8, 31, 32, 33];
+
+fn sampled_point_set_sizes(scalar_bits: usize) -> impl Iterator<Item = usize> {
+    SAMPLED_MERGE_SIZES
+        .into_iter()
+        .chain([scalar_bits, scalar_bits + 1])
+}
 
 fn calculate<C: DivisorCurve>(
     points: &[C],
@@ -125,6 +145,36 @@ pub fn assert_evaluation_points_are_off_curve<C: DivisorCurve>() {
         );
         candidate += C::FieldElement::ONE;
     }
+}
+
+/// Run the calculator checks every curve shares.
+///
+/// The domain is off the curve, `SCALAR_MUL_REFERENCE_SAMPLES` random scalar multiplications match
+/// the reference, the sampled merge sizes match the reference (plus the curve's scalar width and
+/// one past it), and a set that breaks a consecutive-integer domain still matches.
+/// `point_with_x` returns a point on the curve with the given `x` coordinate, when the curve has
+/// one.
+pub fn assert_calculator_matches_reference<C>(
+    rng: &mut (impl RngCore + CryptoRng),
+    point_with_x: impl Fn(C::FieldElement) -> Option<C>,
+) where
+    C: Zeroize + DivisorCurve + for<'points> Sum<&'points C>,
+    C::Scalar: Zeroize + PrimeFieldBits,
+{
+    assert_evaluation_points_are_off_curve::<C>();
+    for _ in 0..SCALAR_MUL_REFERENCE_SAMPLES {
+        assert_scalar_mul_matches_reference::<C>(rng);
+    }
+    let scalar_bits = usize::try_from(<C::Scalar as PrimeField>::NUM_BITS)
+        .expect("a scalar's bit width fits in usize");
+    for points in sampled_point_set_sizes(scalar_bits) {
+        let mut set = core::iter::repeat_with(|| C::random(&mut *rng))
+            .take(points - 1)
+            .collect::<Vec<_>>();
+        set.push(-set.iter().sum::<C>());
+        assert_matches_reference(&set);
+    }
+    assert_complete_where_consecutive_integers_are_not(rng, point_with_x);
 }
 
 /// Assert the calculator is correct when it divides by a point whose `x` coordinate is one of
