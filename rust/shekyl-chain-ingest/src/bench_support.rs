@@ -47,7 +47,8 @@
 //! Behind `bench-internals` with `harness`; the fixture tests compile it
 //! under `cfg(test)`.
 
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{BufReader, Cursor};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -61,7 +62,7 @@ use shekyl_types::{BlockHash, BlockHeight, PowHash, Timestamp};
 
 use crate::corpus::CorpusSource;
 use crate::schedule::ChainRules;
-use crate::source::{IngestEvent, Source};
+use crate::source::{IngestEvent, SequenceNo, Source};
 use crate::target::TargetLedger;
 
 /// The rules a fixture chain is mined and replayed under: the scenario
@@ -390,6 +391,33 @@ fn opened(file: &Path, rules: &ChainRules) -> ChainStore {
 /// The height the block after `hashes` connects at.
 fn next_height(hashes: &[BlockHash]) -> BlockHeight {
     BlockHeight::from_raw(u64::try_from(hashes.len()).expect("a chain's length fits"))
+}
+
+/// The block `corpus` writes at `record`, which must extend the chain: the
+/// block after an event's snapshot, for a bench that judges it there.
+///
+/// # Panics
+///
+/// The corpus does not read, ends before `record`, or writes something
+/// other than an extend there.
+#[must_use]
+pub fn extend_at(corpus: &Path, record: SequenceNo) -> Candidate {
+    let mut source = CorpusSource::open(BufReader::new(
+        File::open(corpus).expect("the fetched corpus opens"),
+    ))
+    .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"));
+    loop {
+        let next = source
+            .next()
+            .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))
+            .unwrap_or_else(|| panic!("the corpus ends before record {}", record.to_raw()));
+        if next.seq == record {
+            return match next.event {
+                IngestEvent::Extend(candidate) => *candidate,
+                other => panic!("record {} is not an extend: {other:?}", record.to_raw()),
+            };
+        }
+    }
 }
 
 /// Every block of `corpus`, in chain order: the history and then the

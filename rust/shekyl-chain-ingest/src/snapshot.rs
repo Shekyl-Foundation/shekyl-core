@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use shekyl_chain_rules::{Candidate, CappedEpoch, SettlementEpochBlocks};
+use shekyl_chain_rules::{CappedEpoch, SettlementEpochBlocks};
 use shekyl_chain_store::apply_policy::ApplyPolicy;
 use shekyl_chain_store::codec::SCHEMA_VERSION;
 use shekyl_chain_store::store::{ChainStore, StoreError};
@@ -44,12 +44,11 @@ use shekyl_hasher::Hasher;
 use shekyl_network::Network;
 use shekyl_types::BlockCount;
 
-use crate::corpus::CorpusSource;
 use crate::metrics::Metrics;
 use crate::pipeline::PipelineConfig;
 use crate::rebaseline::{horizons, publish_bytes, replay_corpus_through, ReplayFault};
 use crate::schedule::ChainRules;
-use crate::source::{IngestEvent, SequenceNo, Source};
+use crate::source::SequenceNo;
 use crate::trace::{Digest, Trace, TraceFault};
 use crate::ProductionPow;
 
@@ -396,33 +395,6 @@ pub fn forged_rules(settlement_epoch_blocks: u64, reorg_cap_blocks: u64) -> Chai
 pub fn sealed(root: &Path, key: &SnapshotKey) -> Option<PathBuf> {
     let dir = root.join(key.name());
     dir.join(SEAL_FILE).is_file().then_some(dir)
-}
-
-/// The block `corpus` writes at `record`, which must extend the chain: the
-/// block after an event's snapshot, for a consumer that judges it there.
-///
-/// # Panics
-///
-/// The corpus does not read, ends before `record`, or writes something
-/// other than an extend there.
-#[must_use]
-pub fn extend_at(corpus: &Path, record: SequenceNo) -> Candidate {
-    let mut source = CorpusSource::open(BufReader::new(
-        File::open(corpus).expect("the fetched corpus opens"),
-    ))
-    .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"));
-    loop {
-        let next = source
-            .next()
-            .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))
-            .unwrap_or_else(|| panic!("the corpus ends before record {}", record.to_raw()));
-        if next.seq == record {
-            return match next.event {
-                IngestEvent::Extend(candidate) => *candidate,
-                other => panic!("record {} is not an extend: {other:?}", record.to_raw()),
-            };
-        }
-    }
 }
 
 /// A snapshot [`ensure`] has ready.

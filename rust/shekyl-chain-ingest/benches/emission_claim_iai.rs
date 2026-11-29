@@ -26,77 +26,37 @@
 //! and Chain L is fetched by its pin, which a pull request's capture does
 //! not do.
 
-use std::hint::black_box;
-use std::path::{Path, PathBuf};
-
 use gungraun::{library_benchmark, library_benchmark_group, main, LibraryBenchmarkConfig};
-use shekyl_chain_forge::hosted;
-use shekyl_chain_ingest::bench_support::{BlockPath, Claimed};
-use shekyl_chain_ingest::snapshot::{
-    cache_root, extend_at, forged_rules, open_copy, sealed, ChainFiles, SnapshotKey,
-};
-use shekyl_chain_ingest::source::SequenceNo;
+use shekyl_chain_ingest::bench_support::{extend_at, BlockPath, Claimed};
+use shekyl_chain_ingest::chain_l_snapshot;
 use shekyl_chain_rules::StructurallyValid;
+use std::hint::black_box;
 
 /// The snapshot the row starts from.
 const SNAPSHOT_EVENT: &str = "first-settled-epoch";
 /// The event the subject block carries.
 const SUBJECT_EVENT: &str = "first-claim";
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 /// Chain L at its first settled epoch, and the claim's block formed.
 fn before_connect_claim() -> (BlockPath, StructurallyValid, Claimed) {
-    let fetched = hosted::open("chain-l").unwrap_or_else(|fault| panic!("{fault}"));
-    let manifest = fetched.manifest().unwrap_or_else(|fault| panic!("{fault}"));
-    let record = |event: &str| {
-        SequenceNo::from_raw(
-            manifest
-                .events
-                .iter()
-                .find(|named| named.name == event)
-                .unwrap_or_else(|| panic!("Chain L's manifest records no `{event}`"))
-                .record,
-        )
-    };
-    let (at, subject_at) = (record(SNAPSHOT_EVENT), record(SUBJECT_EVENT));
+    let at = chain_l_snapshot::event(SNAPSHOT_EVENT);
+    let subject_at = at.main(SUBJECT_EVENT).record;
     assert_eq!(
         subject_at.to_raw(),
-        at.to_raw() + 1,
+        at.record().to_raw() + 1,
         "the claim is the record after the snapshot"
     );
-    let rules = forged_rules(
-        manifest.schedule.settlement_epoch_blocks,
-        manifest.schedule.reorg_cap_blocks,
-    );
-    let (corpus, trace) = (fetched.corpus(), fetched.trace());
-    let expected = ChainFiles {
-        corpus: &corpus,
-        trace: &trace,
-        record: at,
-        rules,
-    }
-    .expected_digest()
-    .unwrap_or_else(|fault| panic!("the `{SNAPSHOT_EVENT}` snapshot: {fault}"));
-    let key = SnapshotKey::at(&fetched.pin().digest, SNAPSHOT_EVENT, &repo_root())
-        .unwrap_or_else(|fault| panic!("the consensus trees: {fault}"));
-    let dir = sealed(&cache_root(), &key).unwrap_or_else(|| {
+    let rules = at.rules();
+    let corpus = at.corpus();
+    let cached = at.sealed().unwrap_or_else(|| {
         panic!(
             "no `{}` snapshot in the cache: build it first with \
              `cargo test --release -p shekyl-chain-ingest --lib -- --ignored --exact \
              chain_l::the_first_settled_epoch_snapshot_builds_and_opens`",
-            key.name()
+            at.cache_name()
         )
     });
-    let mut chain = BlockPath::resumed(
-        |to| {
-            open_copy(&dir, &key, &expected, &rules, to)
-                .unwrap_or_else(|fault| panic!("the `{SNAPSHOT_EVENT}` snapshot: {fault}"));
-        },
-        rules,
-    );
+    let mut chain = BlockPath::resumed(|to| at.open(&cached, to), rules);
     let subject = extend_at(&corpus, subject_at);
     assert_eq!(
         subject.block.header.previous,
