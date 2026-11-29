@@ -1,10 +1,11 @@
 # The pool as an owner: Round 0 (`RV-`)
 
-**Status:** RULED except `RV-Q1` (§5e), which is open. Rick ruled `RV-1` to
+**Status:** RULED. Rick ruled `RV-1` to
 `RV-9` on 2026-11-23, then A1 to A7 (§5a) and the Step 0 points A to D (§5b)
 the same day. On 2026-11-28 he ruled that the pool has no file and ruled the
 refill's wire (§5c, §5d); `RV-3`'s reason is amended there, and its rule
-stands. Built in #1581. Every `path` below is cited at the commit its
+stands. On 2026-11-29 he ruled `RV-Q1` (§5e) and F41's equal work for a
+concealed duplicate (§5f). Built in #1581. Every `path` below is cited at the commit its
 section was read at.
 
 **Decision authority:** this document records rulings; Rick rules. The `RV-`
@@ -344,7 +345,7 @@ Read at dev `376bc993e1` and #1581 `df1be20948`.
 
 ## 5e. Questions this round owns
 
-### RV-Q1. Whether the embargo timer follows the transaction's shape — **open**
+### RV-Q1. Whether the embargo timer follows the transaction's shape — **RULED (a), 2026-11-29**
 
 Put to the round by the CEN-I4 lane on Rick's word (2026-11-27; `CEN_I4_INPUT_CAP_DERIVATION.md` §8.1 and §9, in #1543). A named question, not a waiting row; #1543 is not held for it.
 
@@ -358,7 +359,15 @@ Put to the round by the CEN-I4 lane on Rick's word (2026-11-27; `CEN_I4_INPUT_CA
 - **Design review (2026-11-28), agreeing with (a).** The figures check against #1543 (`rust/shekyl-relay-privacy/src/params.rs` at `8e61770cce` (lines 485-496): every timer priced at 1 input on the genesis tree). One timer gives large consolidations shorter stems than everyone else: a class of transaction with weaker privacy, decided by its size. A timer at the largest shape is uniform but more than doubles how long every stalled stem waits. The cost accepted with (a): a large spend whose stem is black-holed waits about 434 s on average before its broadcast, against 194 s, which follows from its verification time. Two conditions:
   - **Everything derived from the embargo moves with it.** The wallet's failed-send wait (2,411 s today) above all: priced at the usual shape, the wallet gives up on a large spend while its embargo is still running.
   - **One derivation, after #1581 is built.** The lane-wait term (A6) is measured on the built owner.
-- **Status:** the recommendation and the review agree; Rick's word rules it.
+- **Ruling (Rick, 2026-11-29).** (a), with the review's two conditions as part of the ruling: everything derived from the embargo moves with it, the wallet's failed-send wait first; and the shape term and the lane-wait term (A6) are derived once, together, from one floor-device session on the built owner. The derivation is outside #1581 and has its row in `docs/FOLLOWUPS.md`.
+
+## 5f. F41: a concealed duplicate does a fresh offer's work — RULED 2026-11-29
+
+A foreign caller resubmitting a transaction this node holds unshown is told what a fresh submission would be told (`DAEMON_SUBMIT_VERDICT.md` §3.1). The proofs were already counted equal. After them, the pool answered the duplicate at once and skipped what a fresh offer does: the room check, step 2 (a Release's last-served scan among it) and the room check again. The answer came sooner.
+
+- **Rick's ruling (2026-11-29, on the design review's read).** Run step 2 for a concealed duplicate and discard the result, against the pool's key images **without the entry's own**, and run both room checks. Step 2 checks key images first (I7), and the duplicate's own are in the pool, so a plain re-run would stop at I7 and never reach the Release scan: the gap would stay.
+- **The seal.** The concealed answer is a type that only that run can build. The engine names a concealed verdict only from it.
+- **Not fixed, recorded in §6.** A fresh submission is stemmed out afterwards and a duplicate sends nothing.
 
 ## 6. Wargame
 
@@ -370,7 +379,8 @@ Put to the round by the CEN-I4 lane on Rick's word (2026-11-27; `CEN_I4_INPUT_CA
 | A proof finishes after the tip moved | The owner re-checks the claim when it applies the result and re-runs the proof only if the claim moved, as today (`shekyl-mempool/src/door.rs` at `6e46f31cc7` (lines 23-27)). |
 | Reads flood the owner | A read costs the owner a hand-off of shared data, and an outsider's reads take turns in the outside lane. The chain's reads are served first. |
 | The pool file faults | There is no file (§5c): nothing to fault, nothing to retire. A chain-read fault is handled as before. |
-| Probing what this node holds by timing | Closed for peers by §4. For the RPC, kept closed by RV-7. |
+| Probing what this node holds by timing | Closed for peers by §4. For the RPC, kept closed by RV-7, and after the proofs by §5f: a concealed duplicate does a fresh offer's work. |
+| Probing by what follows a submission: an RPC caller that is also this node's peer | **Not fixed** (§5f). A fresh submission is stemmed out afterwards and a concealed duplicate sends nothing, so an adversary that is both may notice the difference. |
 | The owner's thread dies | A defect. The daemon aborts on a panic (`panic = "abort"`), so nothing outlives it. |
 
 ## 7. The privacy cost, stated

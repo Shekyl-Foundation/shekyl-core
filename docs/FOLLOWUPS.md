@@ -567,6 +567,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: the relay lane, on Rick's ruling — [`DAEMON_SUBMIT_VERDICT.md`](design/DAEMON_SUBMIT_VERDICT.md) §3.1
   - Target: pre-genesis
 
+- **The embargo follows the transaction's shape, derived once with the lane wait (`POOL_OWNER_ROUND.md` `RV-Q1`, A6; ruled 2026-11-29).** Every embargo timer is priced at the 1-input genesis shape. Each hop prices its embargo from the transaction's inputs and depth, from `shekyl-relay-privacy`'s per-shape verification table, and the floor's verification term takes the wait in the owner's relayed lane at design load. Everything derived from the embargo moves with it: the wallet's failed-send wait (2,411 s today) first. One derivation from one floor-device session. Named blocker: the lane wait is measured on the built owner, which lands with #1581.
+  - Owner: `RV-` — [`POOL_OWNER_ROUND.md`](design/POOL_OWNER_ROUND.md) §5e
+  - Target: pre-genesis
+
 - **CT-2 Tier B reconstruct-root KATs (staked / non-coinbase maturity [`docs/completed/CT2_ROUND1_CLOSEOUT.md`](./completed/CT2_ROUND1_CLOSEOUT.md)**
   - Target: pre-genesis
 
