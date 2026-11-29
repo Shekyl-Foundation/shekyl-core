@@ -14,6 +14,8 @@
 //! daemon flag, no trusted import). The daemon then opens the store as it
 //! opens any of its own, under the levers L was forged with.
 
+#![cfg(test)]
+
 use std::sync::Arc;
 
 use shekyl_chain_ingest::chain_l_snapshot::{self, ChainLEvent};
