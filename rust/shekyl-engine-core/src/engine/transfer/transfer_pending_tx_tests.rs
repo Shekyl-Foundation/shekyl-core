@@ -101,7 +101,10 @@ fn test_payment_address() -> String {
 
 /// Spawn a `KeyActor` over the pending-tx test blob.
 fn test_signer_handle() -> KeyEngineHandle {
-    KeyEngineHandle::spawn(test_account_blob())
+    KeyEngineHandle::spawn(
+        crate::engine::local_keys::CheckedKeys::check(test_account_blob())
+            .expect("a seed derives a valid spend key"),
+    )
 }
 
 fn test_ledger() -> LocalLedger {

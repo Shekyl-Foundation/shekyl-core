@@ -42,11 +42,10 @@ use crate::outbound_label::label_plaintext_for_recipient;
 /// (SAL open) later. The pre-fix `D + m₀·G` change was unspendable AND
 /// invisible to the scanner.
 ///
-/// The key's bytes are used as they are. Create and open start the key
-/// engine only after `SpendPublicKey::prime_order_point` accepts them
-/// (`lifecycle::support::check_spend_key`, refused as
-/// `KeyError::SpendKeyNotPrimeOrder`), and a prime-order point's encoding
-/// is its own compression.
+/// The key's bytes are used as they are. `LocalKeys` holds only
+/// [`CheckedKeys`](super::local_keys::CheckedKeys), whose one constructor
+/// requires `SpendPublicKey::prime_order_point` to accept the key, and a
+/// prime-order point's encoding is its own compression.
 fn change_spend_pk(keys: &AllKeysBlob) -> [u8; 32] {
     *keys.spend_pk.as_canonical_bytes()
 }
@@ -324,7 +323,7 @@ impl From<FeeVariantFault> for KeyEngineError {
 }
 
 pub(crate) fn sign_tx(local: &LocalKeys, tx: &TxToSign) -> Result<TxSignatures, KeyEngineError> {
-    let keys = &local.keys;
+    let keys = local.keys();
     if tx.inputs.is_empty() {
         return Err(KeyEngineError::Primitive {
             detail: "sign_transaction requires at least one input",
@@ -624,7 +623,7 @@ mod tests {
 
         let recipient_keys = LocalKeys::from_test_seed(SEED);
         let address = recipient_keys
-            .keys
+            .keys()
             .to_address(Network::Mainnet)
             .encode()
             .expect("encode recipient address");
@@ -670,7 +669,7 @@ mod tests {
 
         let recipient_keys = LocalKeys::from_test_seed(SEED);
         let address = recipient_keys
-            .keys
+            .keys()
             .to_address(Network::Mainnet)
             .encode()
             .expect("encode recipient address");
@@ -686,8 +685,8 @@ mod tests {
                 .compress()
                 .to_bytes();
             scan_output_recover(
-                recipient_keys.keys.view_sk.as_canonical_bytes(),
-                recipient_keys.keys.ml_kem_dk.as_canonical_bytes(),
+                recipient_keys.keys().view_sk.as_canonical_bytes(),
+                recipient_keys.keys().ml_kem_dk.as_canonical_bytes(),
                 ct_x25519
                     .try_into()
                     .expect("the X25519 ciphertext is 32 bytes"),
@@ -833,10 +832,10 @@ mod tests {
 
         let keys = LocalKeys::from_test_seed(SEED);
         // (1) change spend key is the bare base key — no claim offset.
-        let change_pk = change_spend_pk(&keys.keys);
+        let change_pk = change_spend_pk(keys.keys());
         assert_eq!(
             change_pk,
-            *keys.keys.spend_pk.as_canonical_bytes(),
+            *keys.keys().spend_pk.as_canonical_bytes(),
             "change must return to the base spend key D = b·G"
         );
 
@@ -846,8 +845,8 @@ mod tests {
                 .output_positions(usize::try_from(OUT_IDX).unwrap() + 1)
                 .at(OUT_IDX)
                 .unwrap(),
-            &keys.keys.x25519_pk,
-            &keys.keys.ml_kem_ek,
+            &keys.keys().x25519_pk,
+            &keys.keys().ml_kem_ek,
             &change_pk,
             AMOUNT,
         )
@@ -855,8 +854,8 @@ mod tests {
 
         // (2) Detectable: the scanner recovers B' == the base spend key.
         let recovered = scan_output_recover(
-            keys.keys.view_sk.as_canonical_bytes(),
-            keys.keys.ml_kem_dk.as_canonical_bytes(),
+            keys.keys().view_sk.as_canonical_bytes(),
+            keys.keys().ml_kem_dk.as_canonical_bytes(),
             &constructed.kem_ciphertext_x25519,
             &constructed.kem_ciphertext_ml_kem,
             &constructed.output_key,
@@ -922,7 +921,7 @@ mod tests {
         // wire), then decode it exactly as `sign_tx` does.
         let recipient_keys = LocalKeys::from_test_seed(SEED);
         let address = recipient_keys
-            .keys
+            .keys()
             .to_address(Network::Mainnet)
             .encode()
             .expect("encode recipient address");
@@ -932,7 +931,8 @@ mod tests {
         let recipient = RecipientKeys::of_address(&decoded).expect("the address's keys");
         let recipient_x25519 = *recipient.view_x25519();
         assert_eq!(
-            recipient_x25519, recipient_keys.keys.x25519_pk,
+            recipient_x25519,
+            recipient_keys.keys().x25519_pk,
             "the mapped key must equal the wallet's stored montgomery(view_pk)"
         );
 
@@ -951,8 +951,8 @@ mod tests {
         )
         .expect("construct payment output");
         let recovered = scan_output_recover(
-            recipient_keys.keys.view_sk.as_canonical_bytes(),
-            recipient_keys.keys.ml_kem_dk.as_canonical_bytes(),
+            recipient_keys.keys().view_sk.as_canonical_bytes(),
+            recipient_keys.keys().ml_kem_dk.as_canonical_bytes(),
             &constructed.kem_ciphertext_x25519,
             &constructed.kem_ciphertext_ml_kem,
             &constructed.output_key,
@@ -986,8 +986,8 @@ mod tests {
         .expect("construct output to the wrong point (daemon-acceptable)");
         assert!(
             scan_output_recover(
-                recipient_keys.keys.view_sk.as_canonical_bytes(),
-                recipient_keys.keys.ml_kem_dk.as_canonical_bytes(),
+                recipient_keys.keys().view_sk.as_canonical_bytes(),
+                recipient_keys.keys().ml_kem_dk.as_canonical_bytes(),
                 &wrong.kem_ciphertext_x25519,
                 &wrong.kem_ciphertext_ml_kem,
                 &wrong.output_key,

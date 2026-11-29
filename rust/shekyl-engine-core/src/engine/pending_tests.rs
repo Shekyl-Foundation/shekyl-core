@@ -81,7 +81,7 @@ fn populate(
 /// keys no output can be built to, so filler bytes would not pass it.
 fn test_address() -> String {
     crate::engine::local_keys::LocalKeys::from_test_seed([0x5A; 32])
-        .keys
+        .keys()
         .to_address(Network::Mainnet)
         .encode()
         .expect("encode the test address")

@@ -194,7 +194,10 @@ impl KeyDispatchBenchHarness {
         let not_mine_input =
             build_output_paid_to(&stranger, 0, 42, TxHash::from_bytes([0x44u8; 32]));
 
-        let handle = KeyEngineHandle::spawn(actor_blob);
+        let handle = KeyEngineHandle::spawn(
+            crate::engine::local_keys::CheckedKeys::check(actor_blob)
+                .expect("a seed derives a valid spend key"),
+        );
 
         Self {
             local,

@@ -68,7 +68,7 @@ use shekyl_curve_generators::biased_hash_to_point;
 use shekyl_units::AtomicUnits;
 use zeroize::Zeroizing;
 
-use super::error::KeyEngineError;
+use super::error::{KeyEngineError, KeyError};
 use super::traits::key::{
     AccountPublicAddress, KeyEngine, OutputClaim, OutputClaimResult, OutputDetectionInput,
     SourceSecretsBundle, TxSignatures, TxToSign,
@@ -100,17 +100,64 @@ use super::traits::key::{
 /// exactly: bench-only `pub` widening under a feature flag the
 /// public API contract explicitly disclaims.
 pub struct LocalKeys {
-    /// Wallet key material. `AllKeysBlob` is `ZeroizeOnDrop` so this
-    /// field is wiped on drop.
-    pub(crate) keys: AllKeysBlob,
+    /// Wallet key material, checked ([`CheckedKeys`]) and private, so
+    /// nothing replaces it with a key that was not. `AllKeysBlob` is
+    /// `ZeroizeOnDrop` so this field is wiped on drop.
+    keys: AllKeysBlob,
 
     /// Cached account-level public address material. Returned by
     /// reference from [`KeyEngine::account_public_address`].
     account_public_address: AccountPublicAddress,
 }
 
+/// Key material whose spend public key is a prime-order point: the only
+/// key material [`LocalKeys`] and the key actor
+/// ([`KeyEngineHandle::spawn`](super::key_actor::KeyEngineHandle::spawn))
+/// take.
+///
+/// Signing pays a send's change to the spend key's bytes as they are
+/// (`sign_bridge::change_spend_pk`). That is sound only for a key that is a
+/// prime-order point, whose encoding is its own compression. The check is
+/// made here, once, by the only constructor, [`Self::check`], so no path
+/// into the key engine can skip it. Create and open make it right after
+/// they derive the keys, and refuse with
+/// [`KeyError::SpendKeyNotPrimeOrder`]. The blob is `ZeroizeOnDrop`, so a
+/// refused one is wiped when it drops.
+pub(crate) struct CheckedKeys(AllKeysBlob);
+
+impl CheckedKeys {
+    /// `keys`, if its spend public key is a prime-order point
+    /// (`SpendPublicKey::prime_order_point`).
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::SpendKeyNotPrimeOrder`] otherwise.
+    pub(crate) fn check(keys: AllKeysBlob) -> Result<Self, KeyError> {
+        match keys.spend_pk.prime_order_point() {
+            Ok(_) => Ok(Self(keys)),
+            Err(_) => Err(KeyError::SpendKeyNotPrimeOrder),
+        }
+    }
+
+    /// The checked key material.
+    pub(crate) fn keys(&self) -> &AllKeysBlob {
+        &self.0
+    }
+}
+
 impl LocalKeys {
-    /// Construct a [`LocalKeys`] from a fully-derived [`AllKeysBlob`].
+    /// The wallet's key material, read only.
+    pub(crate) fn keys(&self) -> &AllKeysBlob {
+        &self.keys
+    }
+
+    /// Wipe the key material in place (the key actor's `on_stop`).
+    pub(crate) fn wipe(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.keys);
+    }
+
+    /// Construct a [`LocalKeys`] from fully-derived, checked key material
+    /// ([`CheckedKeys`]).
     ///
     /// Production constructor — called by
     /// [`KeyActor`](super::key_actor::KeyActor)'s `on_start` with a keys
@@ -120,7 +167,8 @@ impl LocalKeys {
     /// Caches the account-public-address aggregate and returns. The claim
     /// path and the signing path read `keys` directly, so construction
     /// does no decompression and holds no second copy of the view secret.
-    pub(crate) fn from_keys_blob(keys: AllKeysBlob) -> Self {
+    pub(crate) fn from_keys_blob(keys: CheckedKeys) -> Self {
+        let CheckedKeys(keys) = keys;
         let account_public_address = AccountPublicAddress {
             pqc_public_key: keys.pqc_public_key.to_vec(),
             classical_address_bytes: keys.classical_address_bytes.to_vec(),
@@ -154,7 +202,7 @@ impl LocalKeys {
 
         let (_master_seed, blob) = account_from_seed(&seed, Network::Testnet)
             .expect("test derivation succeeds for a testnet seed");
-        Self::from_keys_blob(blob)
+        Self::from_keys_blob(CheckedKeys::check(blob).expect("a seed derives a valid spend key"))
     }
 
     /// Re-derive the per-input [`SourceSecretsBundle`] from the

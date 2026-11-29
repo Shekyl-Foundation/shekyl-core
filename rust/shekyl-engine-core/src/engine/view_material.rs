@@ -214,9 +214,9 @@ impl ViewMaterial {
     /// - [`RefreshError::Io`] with [`IoError::Scanner`] when
     ///   `keys.spend_pk` is not a prime-order point. Defensive:
     ///   `AllKeysBlob` construction does not validate the key, but
-    ///   `assemble` refuses such a key first
-    ///   (`KeyError::SpendKeyNotPrimeOrder`), so on the open path
-    ///   this branch is not reached.
+    ///   `assemble` takes only `CheckedKeys`, whose constructor refuses
+    ///   such a key (`KeyError::SpendKeyNotPrimeOrder`), so on the open
+    ///   path this branch is not reached.
     /// - [`RefreshError::Io`] with [`IoError::Scanner`] when
     ///   `keys.view_sk` is not a canonical 32-byte little-endian
     ///   scalar (high bit set or value ≥ ℓ). Defensive: the view

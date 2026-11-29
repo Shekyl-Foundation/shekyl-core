@@ -11,8 +11,8 @@
 
 use tracing::warn;
 
+use crate::engine::local_keys::CheckedKeys;
 use shekyl_address::Network;
-use shekyl_crypto_pq::account::AllKeysBlob;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
 use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
 use shekyl_engine_file::WalletFile;
@@ -22,7 +22,7 @@ use crate::engine::error::{IoError, KeyError, OpenError};
 use crate::engine::stake_engine::{PSlot, StakeEngineHandle, ARCHIVAL_PERSONA_LOOKAHEAD};
 use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
-use super::support::{check_spend_key, rederivation_failure_detail};
+use super::support::rederivation_failure_detail;
 use super::FirstStakeIntent;
 
 impl Engine<SoloSigner> {
@@ -33,7 +33,7 @@ impl Engine<SoloSigner> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn assemble(
         mut file: WalletFile,
-        keys: AllKeysBlob,
+        keys: CheckedKeys,
         master_seed: &[u8; MASTER_SEED_BYTES],
         mut ledger: WalletLedger,
         indexes: LedgerIndexes,
@@ -42,9 +42,6 @@ impl Engine<SoloSigner> {
         capability: Capability,
         first_stake_intent: Option<FirstStakeIntent>,
     ) -> Result<Self, OpenError> {
-        // Before anything else: the key actor this spawns signs with the
-        // spend public key's bytes as they are.
-        check_spend_key(&keys)?;
         let state_wrap_key = crate::engine::sealing_keys::state_wrap_key_from_wallet_file(&file);
 
         // A19: a send whose verdict never arrived — the process ended
@@ -198,7 +195,7 @@ impl Engine<SoloSigner> {
         // copy after the move. The construction site is unique to
         // `assemble` so future open paths inherit the wiring
         // automatically.
-        let view_material = crate::engine::view_material::ViewMaterial::try_from_keys(&keys)
+        let view_material = crate::engine::view_material::ViewMaterial::try_from_keys(keys.keys())
             .map_err(|e| match e {
                 crate::engine::error::RefreshError::Io(io) => OpenError::Io(io),
                 // `try_from_keys` constructs only `RefreshError::Io(IoError::Scanner)`,
@@ -220,7 +217,7 @@ impl Engine<SoloSigner> {
         // consumes it below. This is the (6-i) construction-time projection;
         // the full blob then lives only in the actor.
         let merge_view_secret =
-            crate::engine::key_actor::HandleDerivationViewSecret::from_keys(&keys);
+            crate::engine::key_actor::HandleDerivationViewSecret::from_keys(keys.keys());
         let refresh = std::sync::Arc::new(if bond_watch_enabled {
             crate::engine::local_refresh::LocalRefresh::with_bond_watch(
                 view_material,
