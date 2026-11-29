@@ -75,5 +75,9 @@ harness = false
 name = "block_connect_verify"
 harness = false
 
+[[bench]]
+name = "fcmp_membership_batch"
+harness = false
+
 [lints]
 workspace = true

@@ -41,7 +41,8 @@ use shekyl_ct_balance::{check_commitment_masks, MaskSubject, OutputPointsError};
 use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J};
 use shekyl_curve_generators::{SELENE_HASH_INIT, T};
 use shekyl_fcmp::proof::{
-    prove_with_rng, verify, BranchLayer, KeyImage, ProveInput, ShekylFcmpProof, VerifyError,
+    prove_with_rng, verify, BranchLayer, KeyImage, MembershipBatch, ProveInput, ShekylFcmpProof,
+    VerifyError,
 };
 use shekyl_fcmp::tree::{
     hash_grow_helios, hash_grow_selene, helios_hash_init, helios_point_to_selene_scalar,
@@ -437,9 +438,80 @@ pub fn membership_verify(f: &AdmissionFixture) -> Result<bool, VerifyError> {
     )
 }
 
+/// The fixture's proof as `I15::verify` owns it.
+fn owned_proof(f: &AdmissionFixture) -> ShekylFcmpProof {
+    ShekylFcmpProof {
+        data: f.proof.clone(),
+        num_inputs: u32::try_from(f.n_in).expect("n_in <= MAX_INPUTS"),
+        tree_depth: f.tree_depth,
+    }
+}
+
+/// PROTOTYPE (BA-T10's batching measurement): queue one fixture's proof into
+/// `batch`, the per-transaction half of [`membership_verify_batch`].
+///
+/// # Errors
+///
+/// Every refusal [`verify`] makes before its batch check.
+pub fn membership_queue(
+    batch: MembershipBatch,
+    f: &AdmissionFixture,
+) -> Result<MembershipBatch, VerifyError> {
+    batch.queue(
+        &owned_proof(f),
+        &f.key_images,
+        &f.pseudo_outs,
+        &f.pqc_keys,
+        &f.tree_root,
+        f.tree_depth,
+        f.signable_tx_hash,
+    )
+}
+
+/// PROTOTYPE (BA-T10's batching measurement): every fixture's membership
+/// proof queued into one batch and checked once, the block-level form of
+/// [`membership_verify`].
+///
+/// # Errors
+///
+/// The first refusal a queue makes, or the batch check's.
+pub fn membership_verify_batch(fs: &[&AdmissionFixture]) -> Result<(), VerifyError> {
+    let mut batch = MembershipBatch::new();
+    for f in fs {
+        batch = membership_queue(batch, f)?;
+    }
+    batch.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{spread_chunks, HELIOS_CHUNK_WIDTH};
+
+    /// The batched check agrees with the lone one: a batch of valid proofs
+    /// passes, one proof batched alone passes as `verify` does, and one
+    /// proof with another transaction's hash makes the whole batch fail
+    /// while that proof alone fails `verify`. Bites against a batch that
+    /// drops a member's statements or shares one member's weights.
+    #[test]
+    fn the_batched_check_agrees_with_the_lone_one() {
+        use super::{build_fixture, membership_verify, membership_verify_batch, ChunkLayout};
+        use rand_core::OsRng;
+        let mut fixtures: Vec<_> = [1usize, 2, 3]
+            .into_iter()
+            .map(|n_in| build_fixture(&mut OsRng, n_in, 2, 3, ChunkLayout::Spread))
+            .collect();
+        let all: Vec<_> = fixtures.iter().collect();
+        for f in &all {
+            assert!(matches!(membership_verify(f), Ok(true)));
+            assert!(membership_verify_batch(&[f]).is_ok());
+        }
+        assert!(membership_verify_batch(&all).is_ok());
+
+        fixtures[1].signable_tx_hash = fixtures[0].signable_tx_hash;
+        assert!(membership_verify(&fixtures[1]).is_err());
+        let mixed: Vec<_> = fixtures.iter().collect();
+        assert!(membership_verify_batch(&mixed).is_err());
+    }
 
     /// Every input sits in exactly one chunk, no more chunks than one
     /// layer-1 node takes, and every input has its own chunk until there

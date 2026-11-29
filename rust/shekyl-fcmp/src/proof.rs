@@ -1003,119 +1003,187 @@ pub fn verify(
     tree_depth: u8,
     signable_tx_hash: TxSignableHash,
 ) -> Result<bool, VerifyError> {
-    let num_inputs = proof.num_inputs as usize;
-    // Depth first, by name. Then the untrusted input count, before anything
-    // is sized by it. `DeserializationFailed` (code 1) is the invalid-count
-    // mapping.
-    let layers = verify_layers(tree_depth)?;
-    if num_inputs == 0 || exceeds_generators(num_inputs, layers) {
-        return Err(VerifyError::DeserializationFailed);
+    MembershipBatch::new()
+        .queue(
+            proof,
+            key_images,
+            pseudo_outs,
+            pqc_keys,
+            tree_root,
+            tree_depth,
+            signable_tx_hash,
+        )?
+        .finish()?;
+    Ok(true)
+}
+
+/// PROTOTYPE, not for merge (BA-T10's batching measurement, 2026-11-29):
+/// the membership proofs of several transactions queued into one set of
+/// batch verifiers and checked once, as a block's range proofs are.
+/// [`verify`] is one [`Self::queue`] and one [`Self::finish`].
+///
+/// Each queued proof keeps its own weights ([`BatchWeights`], ruling R3);
+/// how a block-level batch should derive them is the design round's
+/// question, not this type's.
+pub struct MembershipBatch {
+    ed: multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+    c1: generalized_bulletproofs::BatchVerifier<Selene>,
+    c2: generalized_bulletproofs::BatchVerifier<Helios>,
+}
+
+impl Default for MembershipBatch {
+    fn default() -> Self {
+        Self::new()
     }
-    if key_images.len() != num_inputs {
-        return Err(VerifyError::KeyImageCountMismatch {
-            expected: num_inputs,
-            got: key_images.len(),
-        });
-    }
-    if pseudo_outs.len() != num_inputs {
-        return Err(VerifyError::KeyImageCountMismatch {
-            expected: num_inputs,
-            got: pseudo_outs.len(),
-        });
-    }
-    if pqc_keys.len() != num_inputs {
-        return Err(VerifyError::PqcKeyCountMismatch {
-            expected: num_inputs,
-            got: pqc_keys.len(),
-        });
-    }
-    if proof.tree_depth != tree_depth {
-        return Err(VerifyError::InvalidTreeRoot);
+}
+
+impl MembershipBatch {
+    /// An empty batch.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            ed: multiexp::BatchVerifier::new(0),
+            c1: generalized_bulletproofs::Generators::batch_verifier(),
+            c2: generalized_bulletproofs::Generators::batch_verifier(),
+        }
     }
 
-    let layer_count = usize::from(layers.get());
+    /// Check one transaction's proof against its public inputs and queue its
+    /// statements. The batch is handed back only on success: a verifier an
+    /// error left half-written must be discarded, so a failed queue consumes
+    /// the batch.
+    ///
+    /// # Errors
+    ///
+    /// Every refusal [`verify`] makes before its batch check.
+    #[allow(clippy::too_many_arguments)] // verify's own inputs, one transaction
+    pub fn queue(
+        mut self,
+        proof: &ShekylFcmpProof,
+        key_images: &[KeyImage],
+        pseudo_outs: &[[u8; 32]],
+        pqc_keys: &[PqcKeyScalar],
+        tree_root: &CurveTreeRoot,
+        tree_depth: u8,
+        signable_tx_hash: TxSignableHash,
+    ) -> Result<Self, VerifyError> {
+        let num_inputs = proof.num_inputs as usize;
+        // Depth first, by name. Then the untrusted input count, before anything
+        // is sized by it. `DeserializationFailed` (code 1) is the invalid-count
+        // mapping.
+        let layers = verify_layers(tree_depth)?;
+        if num_inputs == 0 || exceeds_generators(num_inputs, layers) {
+            return Err(VerifyError::DeserializationFailed);
+        }
+        if key_images.len() != num_inputs {
+            return Err(VerifyError::KeyImageCountMismatch {
+                expected: num_inputs,
+                got: key_images.len(),
+            });
+        }
+        if pseudo_outs.len() != num_inputs {
+            return Err(VerifyError::KeyImageCountMismatch {
+                expected: num_inputs,
+                got: pseudo_outs.len(),
+            });
+        }
+        if pqc_keys.len() != num_inputs {
+            return Err(VerifyError::PqcKeyCountMismatch {
+                expected: num_inputs,
+                got: pqc_keys.len(),
+            });
+        }
+        if proof.tree_depth != tree_depth {
+            return Err(VerifyError::InvalidTreeRoot);
+        }
 
-    let tree = deserialize_tree_root(tree_root.as_bytes(), layer_count).ok_or_else(|| {
-        tracing::debug!(layers = layer_count, "deserialize_tree_root failed");
-        VerifyError::InvalidTreeRoot
-    })?;
+        let layer_count = usize::from(layers.get());
 
-    let ki_points: Vec<<Ed25519 as Ciphersuite>::G> = key_images
-        .iter()
-        .map(|ki| decompress_ed25519(ki.as_bytes()))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| {
-            tracing::debug!("key_image decompression failed");
-            VerifyError::DeserializationFailed
+        let tree = deserialize_tree_root(tree_root.as_bytes(), layer_count).ok_or_else(|| {
+            tracing::debug!(layers = layer_count, "deserialize_tree_root failed");
+            VerifyError::InvalidTreeRoot
         })?;
 
-    // K = k·G_k per input, computed here from the revealed key's scalar as a
-    // group element directly and never carried on the wire (PL-D3). Total: a
-    // scalar multiple of G_k is always a point. A zero `k` yields the identity,
-    // which the circuit's `Input` constructor refuses loudly (surfacing as
-    // `UpstreamError`), never a silent skip.
-    let pqc_key_points: Vec<<Ed25519 as Ciphersuite>::G> =
-        pqc_keys.iter().map(PqcKeyScalar::key_point).collect();
+        let ki_points: Vec<<Ed25519 as Ciphersuite>::G> = key_images
+            .iter()
+            .map(|ki| decompress_ed25519(ki.as_bytes()))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                tracing::debug!("key_image decompression failed");
+                VerifyError::DeserializationFailed
+            })?;
 
-    // The batch weights, derived from every value this verify reads before
-    // any statement is queued (ruling R3; `batch_weights`).
-    let pqc_key_bytes = compressed(&pqc_key_points);
-    let mut weights = BatchWeights {
-        proof,
-        layers: tree_depth,
-        tree_root,
-        signable_tx_hash: &signable_tx_hash,
-        kind: BatchKind::Full { key_images },
-        pqc_key_points: &pqc_key_bytes,
-        pseudo_outs,
-    }
-    .rng();
+        // K = k·G_k per input, computed here from the revealed key's scalar as a
+        // group element directly and never carried on the wire (PL-D3). Total: a
+        // scalar multiple of G_k is always a point. A zero `k` yields the identity,
+        // which the circuit's `Input` constructor refuses loudly (surfacing as
+        // `UpstreamError`), never a silent skip.
+        let pqc_key_points: Vec<<Ed25519 as Ciphersuite>::G> =
+            pqc_keys.iter().map(PqcKeyScalar::key_point).collect();
 
-    // Both collections are length-validated to `num_inputs` above; zip them into the
-    // single ordered per-input bundle the verifier takes, so alignment is structural.
-    let per_input: Vec<InputVerification> = ki_points
-        .into_iter()
-        .zip(pqc_key_points)
-        .map(|(key_image, pqc_key_point)| InputVerification {
-            key_image,
-            pqc_key_point,
-        })
-        .collect();
+        // The batch weights, derived from every value this verify reads before
+        // any statement is queued (ruling R3; `batch_weights`).
+        let pqc_key_bytes = compressed(&pqc_key_points);
+        let mut weights = BatchWeights {
+            proof,
+            layers: tree_depth,
+            tree_root,
+            signable_tx_hash: &signable_tx_hash,
+            kind: BatchKind::Full { key_images },
+            pqc_key_points: &pqc_key_bytes,
+            pseudo_outs,
+        }
+        .rng();
 
-    let mut rest = proof.data.as_slice();
-    let fcmp_pp = FcmpPlusPlus::read(pseudo_outs, layer_count, &mut rest).map_err(|e| {
+        // Both collections are length-validated to `num_inputs` above; zip them into the
+        // single ordered per-input bundle the verifier takes, so alignment is structural.
+        let per_input: Vec<InputVerification> = ki_points
+            .into_iter()
+            .zip(pqc_key_points)
+            .map(|(key_image, pqc_key_point)| InputVerification {
+                key_image,
+                pqc_key_point,
+            })
+            .collect();
+
+        let mut rest = proof.data.as_slice();
+        let fcmp_pp = FcmpPlusPlus::read(pseudo_outs, layer_count, &mut rest).map_err(|e| {
         tracing::debug!(proof_len = proof.data.len(), layers = layer_count, error = %e, "FcmpPlusPlus::read failed");
         VerifyError::DeserializationFailed
     })?;
-    refuse_trailing_bytes(rest, proof.data.len(), layer_count)?;
+        refuse_trailing_bytes(rest, proof.data.len(), layer_count)?;
 
-    let mut ed_verifier = multiexp::BatchVerifier::new(num_inputs);
-    let mut c1_verifier = generalized_bulletproofs::Generators::batch_verifier();
-    let mut c2_verifier = generalized_bulletproofs::Generators::batch_verifier();
-
-    fcmp_pp
-        .verify(
-            &mut weights,
-            &mut ed_verifier,
-            &mut c1_verifier,
-            &mut c2_verifier,
-            tree,
-            layer_count,
-            signable_tx_hash,
-            per_input,
-        )
-        .map_err(|e| VerifyError::UpstreamError(format!("{e:?}")))?;
-
-    let ed_ok = ed_verifier.verify_vartime();
-    let c1_ok = SELENE_FCMP_GENERATORS.generators.verify(c1_verifier);
-    let c2_ok = HELIOS_FCMP_GENERATORS.generators.verify(c2_verifier);
-
-    if !ed_ok || !c1_ok || !c2_ok {
-        tracing::debug!(ed_ok, c1_ok, c2_ok, "batch check failed");
-        return Err(VerifyError::BatchVerificationFailed);
+        fcmp_pp
+            .verify(
+                &mut weights,
+                &mut self.ed,
+                &mut self.c1,
+                &mut self.c2,
+                tree,
+                layer_count,
+                signable_tx_hash,
+                per_input,
+            )
+            .map_err(|e| VerifyError::UpstreamError(format!("{e:?}")))?;
+        Ok(self)
     }
 
-    Ok(true)
+    /// Check everything queued at once.
+    ///
+    /// # Errors
+    ///
+    /// [`VerifyError::BatchVerificationFailed`] when any queued statement is
+    /// false.
+    pub fn finish(self) -> Result<(), VerifyError> {
+        let ed_ok = self.ed.verify_vartime();
+        let c1_ok = SELENE_FCMP_GENERATORS.generators.verify(self.c1);
+        let c2_ok = HELIOS_FCMP_GENERATORS.generators.verify(self.c2);
+        if !ed_ok || !c1_ok || !c2_ok {
+            tracing::debug!(ed_ok, c1_ok, c2_ok, "batch check failed");
+            return Err(VerifyError::BatchVerificationFailed);
+        }
+        Ok(())
+    }
 }
 
 /// Verify a **membership-only** FCMP++ proof — the reward-emission backing path
