@@ -489,9 +489,11 @@ mod tests {
 
     /// The batched check agrees with the lone one: a batch of valid proofs
     /// passes, one proof batched alone passes as `verify` does, and one
-    /// proof with another transaction's hash makes the whole batch fail
-    /// while that proof alone fails `verify`. Bites against a batch that
-    /// drops a member's statements or shares one member's weights.
+    /// proof checked against a hash it was not made over makes the whole
+    /// batch fail while that proof alone fails `verify`. Bites against a
+    /// batch that drops a member's statements or shares one member's
+    /// weights. (Every fixture is proved over the same stand-in hash, so a
+    /// swap between fixtures would change nothing.)
     #[test]
     fn the_batched_check_agrees_with_the_lone_one() {
         use super::{build_fixture, membership_verify, membership_verify_batch, ChunkLayout};
@@ -507,7 +509,7 @@ mod tests {
         }
         assert!(membership_verify_batch(&all).is_ok());
 
-        fixtures[1].signable_tx_hash = fixtures[0].signable_tx_hash;
+        fixtures[1].signable_tx_hash = shekyl_types::TxSignableHash::from_bytes([0xCD; 32]);
         assert!(membership_verify(&fixtures[1]).is_err());
         let mixed: Vec<_> = fixtures.iter().collect();
         assert!(membership_verify_batch(&mixed).is_err());
