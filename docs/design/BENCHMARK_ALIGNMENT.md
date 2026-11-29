@@ -380,7 +380,7 @@ moving; at the pin only the first row has one.
 | Anonymity-zone transit 1 625 ms; clearnet transit 50 ms | `rust/shekyl-relay-privacy/src/verify_cost.rs:560`, `:465` | Assumptions, declared as such | One stem, n = 1 | No | BA-G8, BA-T9 |
 | `fluff_return_ms = 3 250` | `rust/shekyl-relay-privacy/src/params.rs:397` | A simulation on an earlier graph | Simulated | No | BA-G8 |
 | `ADOPTED_PROPAGATION_TIMEOUT_SECS = 2 297` | `rust/shekyl-relay-privacy/src/schedule.rs:473` | Derived from the three rows above | — | No | BA-G4, BA-G8 |
-| `PI4_AES_BYTES_PER_SEC` | `rust/shekyl-relay-privacy/src/verify_cost.rs:295` | Floor AES throughput | floor, 2026-08-21; no capture in the tree | No | BA-T10 |
+| `PI4_AES_BYTES_PER_SEC` | `rust/shekyl-relay-privacy/src/verify_cost.rs:316` | Floor AES throughput | floor, 2026-11-29 (`ba_t10_aes_pi4_20261129T222517Z.txt`); the 2026-08-21 reading is within 0.003 % | No | BA-T10 |
 | `P2P_ANON_FAILED_ADDR_FORGET_SECONDS = 240`; `P2P_DEFAULT_SOCKS_CONNECT_TIMEOUT = 45` | `src/cryptonote_config.h` at `63e456fb95` (lines 257 and 196) | Measured recovery and connect behaviour of Tor hidden services (n = 20 and n = 60) | An isolated fleet; inline in [`Q12_D6A_PEER_DISCOVERY_RUN.md`](Q12_D6A_PEER_DISCOVERY_RUN.md) | No | None proposed: they time Tor's protocol, not device work; a Tor version change is the trigger (BA-Q13) |
 | Shard-render `FLOOR_TARGETS` | `rust/shekyl-shard-visual/examples/budget_matrix.rs:34` | Twice the worst floor median | floor, 2026-09-06 | x86 smoke only | BA-I32, BA-T18 |
 | Write-stall deadline | design only (`docs/design/LV3_CONNECTION_OBJECT.md:30`) | A distribution that does not exist yet | — | No | The design defers the number until samples exist; BA-T8 collects them |
@@ -817,9 +817,12 @@ same shapes. The zone fill moved +0.45 to +0.62 % against 2026-11-28, and
 RandomX moved +5.6 % (1.3519 s). The zone-point worst cold block reads
 7.37 s at depth 2 and 20.54 s at depth 14. On the lone bracket, recomposed
 from 2026-11-28's slot cells with this session's terms, `surge_max` at
-depth 14 is 2.012, or 2.002 if the cells carry the fills' drift. BA-T10
-still owes the AES throughput (`PI4_AES_BYTES_PER_SEC`, no capture in the
-tree). The zone is EUP-5 G's question.
+depth 14 is 2.012, or 2.002 if the cells carry the fills' drift. **The
+floor AES throughput was re-measured on 2026-11-29**
+(`ba_t10_aes_pi4_20261129T222517Z.txt`): software AES-128-CTR at the 8 KB
+block, 138 998 050 B/s, within 0.003 % of the 2026-08-21 reading the
+constant held; `PI4_AES_BYTES_PER_SEC` takes the new figure. The zone is
+EUP-5 G's question.
 
 **Why the Rust range proof read 2.56× C++, and what it reads now
 (ruled 2026-11-08, landed in #1319).** The verifier evaluated `Â` with a

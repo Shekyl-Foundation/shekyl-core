@@ -378,12 +378,13 @@ spec = ["rust/shekyl-relay-privacy/src/verify_cost.rs"]
 [[constant]]
 name = "pi4_aes_bytes_per_sec"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost.rs"
-needle = "const PI4_AES_BYTES_PER_SEC: f64 = 138_993_660.0;"
+needle = "const PI4_AES_BYTES_PER_SEC: f64 = 138_998_050.0;"
 measured_by = ["BA-T10"]
-status = "unmeasured"
-carrier = "BA-T10. Measured on the floor on 2026-08-21; the capture is not in the tree."
+status = "current"
+capture = "docs/benchmarks/ba_t10_aes_pi4_20261129T222517Z.txt"
+capture_rev = "a05eb9d211140ec7a1d1348019bea6217e1b2d55"
+rev_source = "the commit that set the literal from the capture. openssl speed on the floor device's distribution OpenSSL, not built from this tree: AES-128-CTR at the 8 KB block, median of three rounds, one core, the node stopped (BA-T10, 2026-11-29). The 2026-08-21 reading is within 0.003 %."
 path_set = "relay-aes"
-disposition = "floor"
 
 
 [[path_set]]
