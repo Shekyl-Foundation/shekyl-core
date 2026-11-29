@@ -361,9 +361,11 @@ impl Draws {
 ///    in the body store before the post, and the post confirms.
 /// 2. A draw on shard 0 answers 200 with a body that verifies against the
 ///    chain; a draw on a shard not held is the 404, and the count moves.
-/// 3. Shard 1 goes final after the bond, in its close epoch. The next
-///    reconcile pass pulls it there, quietly, before its freeze epoch
-///    opens: an already-joined tree is drawn on it from that open (§6.5.9).
+/// 3. Shard 1 goes final after the bond, in its close epoch. The session's
+///    reconcile ran a pass before the bond, which found nothing owed, so
+///    shard 1 is owed since a pass: the next pass pulls it there, quietly,
+///    before its freeze epoch opens: an already-joined tree is drawn on it
+///    from that open (§6.5.9).
 ///    A draw on it once the epoch has opened answers 200.
 /// 4. A body that does not verify (shard 1's frame written as shard 0's)
 ///    raises `corrupt` and is refilled. Then a chunk of it rots on disk: a
@@ -400,6 +402,26 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
     let base = wallet.1.path().join("wallet");
     let pscan_seal = shekyl_engine_file::paths::pscan_state_path_from(&base);
 
+    // The session's reconcile runs on every chain advance, the bond or not.
+    // Its first pass, before the bond, finds nothing owed; what the bond
+    // owes later is then owed since a pass, the routine pull's condition
+    // (`body_reconcile.rs`: at a session's first pass nothing is newly owed).
+    let alarms = ShardAlarms::default();
+    let mut state = ReconcileState::default();
+    assert_eq!(alarms.report().last_check, None, "no check before a pass");
+    let before = reconcile(&daemon, &wallet.0, &mut state, &alarms).await;
+    assert_eq!(
+        alarms.report(),
+        ShardAlarmReport {
+            last_check: Some(ShardCheck {
+                height: before,
+                shards: 0,
+            }),
+            alarms: Vec::new(),
+        },
+        "before the bond nothing is owed"
+    );
+
     // (1) Shard 0: closed and final at the cut, and not filled here. Shard 1
     // closed at the cut and is not final yet. The bond's own fill must put
     // shard 0 in the store, and only shard 0.
@@ -433,9 +455,6 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
         daemon.generate_blocks(final_count - count).await;
     }
     scan_to_the_horizon(&daemon, &arc, &pscan_seal).await;
-    let alarms = ShardAlarms::default();
-    let mut state = ReconcileState::default();
-    assert_eq!(alarms.report().last_check, None, "no check before a pass");
     let pulled = reconcile(&daemon, &arc, &mut state, &alarms).await;
     assert!(
         holds_verified(&arc, shard(1)).await,
@@ -450,7 +469,7 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
             }),
             alarms: Vec::new(),
         },
-        "a routine pull is not an alarm, and the pass checks both owed shards"
+        "a routine pull is not an alarm, and the pass that filled checks both owed shards"
     );
     let tip = daemon.height().await - 1;
     assert!(
