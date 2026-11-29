@@ -177,6 +177,7 @@ fn decode_recipient(address: &str, network: Network) -> Result<ShekylAddress, Ke
 /// a signer fault, not a user's typo. A persona's keys are used exactly as
 /// the stake engine handed them over, with nothing encoded or decoded.
 fn recipient_keys(
+    payee: usize,
     destination: &TxDestination,
     network: Network,
 ) -> Result<PaymentKeys<'_>, KeyEngineError> {
@@ -200,9 +201,7 @@ fn recipient_keys(
     };
     RecipientKeys::from_edwards(spend_key, &view_key, ml_kem_ek)
         .map(PaymentKeys::Single)
-        .map_err(|_| KeyEngineError::Primitive {
-            detail: "recipient view key does not map to a valid X25519 point",
-        })
+        .map_err(|source| KeyEngineError::OutputRefused { payee, source })
 }
 
 /// What one payment's output is built to: a single signer's keys, or a
@@ -295,9 +294,10 @@ impl From<BuildSpendError> for KeyEngineError {
             BuildSpendError::TooManyOutputs { count } => {
                 Self::Sign(SignFault::TooManyOutputs { count })
             }
-            BuildSpendError::Output { source, .. } => {
-                Self::SourceCiphertextDecapsulationFailed(source)
-            }
+            BuildSpendError::Output { recipient, source } => Self::OutputRefused {
+                payee: recipient,
+                source,
+            },
             BuildSpendError::Extra(_) => Self::Primitive {
                 detail: "tx_extra does not encode",
             },
@@ -362,7 +362,8 @@ pub(crate) fn sign_tx(local: &LocalKeys, tx: &TxToSign) -> Result<TxSignatures, 
     // `RecipientKeys`); the recipients borrow them.
     let payment_keys = payment_outputs
         .iter()
-        .map(|payment| recipient_keys(&payment.destination, network))
+        .enumerate()
+        .map(|(payee, payment)| recipient_keys(payee, &payment.destination, network))
         .collect::<Result<Vec<_>, _>>()?;
     let change_pk = change_spend_pk(keys);
     let sentinel = sentinel_plaintext();
@@ -752,7 +753,7 @@ mod tests {
         let destination = TxDestination::OwnPersona(persona.payment_destination());
         // The network is the wallet's; a persona arm reads none of it.
         let PaymentKeys::Single(resolved) =
-            recipient_keys(&destination, Network::Testnet).expect("resolve")
+            recipient_keys(0, &destination, Network::Testnet).expect("resolve")
         else {
             panic!("a persona resolves to a single signer's keys");
         };

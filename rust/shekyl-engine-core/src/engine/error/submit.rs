@@ -570,11 +570,14 @@ pub enum SignerFault {
     BulletproofParse,
     /// The OS random source failed while drawing the transaction key.
     Randomness,
+    /// The crypto crate refused to build an output to a payee's keys,
+    /// which the request and the wallet's open had already checked.
+    OutputRefused,
 }
 
 impl SignerFault {
     /// Every wallet-side fault, in declaration order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Primitive,
         Self::HandleMismatch,
         Self::MissingKeyImage,
@@ -583,6 +586,7 @@ impl SignerFault {
         Self::Proof,
         Self::BulletproofParse,
         Self::Randomness,
+        Self::OutputRefused,
     ];
 
     /// The fault's wire keyword (`data.fault` on `-29119`).
@@ -597,6 +601,7 @@ impl SignerFault {
             Self::Proof => "proof",
             Self::BulletproofParse => "bulletproof-parse",
             Self::Randomness => "randomness",
+            Self::OutputRefused => "output-refused",
         }
     }
 }
@@ -658,6 +663,12 @@ impl From<KeyEngineError> for SignerError {
             KeyEngineError::MissingKeyImage { .. } => SignerFault::MissingKeyImage,
             KeyEngineError::SourceCiphertextDecapsulationFailed(_) => {
                 SignerFault::SourceDecapsulation
+            }
+            // The payee's place and the crypto crate's refusal stay in the
+            // log; the fault is the class.
+            KeyEngineError::OutputRefused { payee, source } => {
+                tracing::debug!(payee, error = %source, "an output to a payee was refused");
+                SignerFault::OutputRefused
             }
             // Unreachable for a request `build_pending_tx` admitted (it
             // refuses a rid the label cannot carry), kept total.
