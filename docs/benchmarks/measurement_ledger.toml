@@ -294,7 +294,7 @@ disposition = "floor"
 id = "relay-verify-cell"
 spec = [
   "rust/shekyl-fcmp/src",
-  "rust/shekyl-daemon-rpc/src/submit/verifier.rs",
+  "rust/shekyl-chain-rules/src/rules/proofs.rs",
   "rust/shekyl-ct-balance/src",
 ]
 
