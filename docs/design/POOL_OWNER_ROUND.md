@@ -190,7 +190,7 @@ A peer with two sessions can send a transaction, then a fresh marker behind it, 
 - A size limit on RV-8's memory: RV-8 as ruled is bounded.
 
 ### The same fault in the link layer
-WSZ-4 refuses new peer-started messages when a shared pool is full, while this node's own sends continue. That is the same skew. It is recorded in the layout draft for the link layer's review.
+WSZ-4 as first ruled refused new peer-started messages when a shared pool was full, while this node's own sends continued: the same skew. **Settled 2026-11-28 (Rick): "drop the shared pool."** Each session's share is its own bound and no figure shared across sessions refuses anyone, as A1 is for the pool's lanes (`WIRE_SIZE_SYSTEM.md` `WSZ-4`, amended, #1580).
 
 ## 5b. Step 0: the review of the lane's six points (2026-11-23)
 
@@ -355,6 +355,10 @@ Put to the round by the CEN-I4 lane on Rick's word (2026-11-27; `CEN_I4_INPUT_CA
 - **Why it is this round's.** The hop time the embargo is built from now includes the wait in the owner's relayed lane and the proof on its workers (A6), not verification on the transport runtime.
 - **Options.** (a) The timer follows the shape: each hop prices its embargo from the transaction's inputs and depth, from the per-shape verification table (`shekyl-relay-privacy`'s params and `verify_cost` tables, #1543). (b) One timer priced at the largest legal shape: no early fires from shape, and every stem is held longer. (c) Keep the modal timer and accept the shape-dependent early fires.
 - **Recommendation.** (a), landed with the embargo floor's re-derivation that A6 already owes (the lane wait at design load enters the floor's verification term). That re-derivation is outside #1581 (the build brief's §11), so the shape term and the wait term are derived once, together, from one floor-device session.
+- **Design review (2026-11-28), agreeing with (a).** The figures check against #1543 (`rust/shekyl-relay-privacy/src/params.rs` at `8e61770cce` (lines 485-496): every timer priced at 1 input on the genesis tree). One timer gives large consolidations shorter stems than everyone else: a class of transaction with weaker privacy, decided by its size. A timer at the largest shape is uniform but more than doubles how long every stalled stem waits. The cost accepted with (a): a large spend whose stem is black-holed waits about 434 s on average before its broadcast, against 194 s, which follows from its verification time. Two conditions:
+  - **Everything derived from the embargo moves with it.** The wallet's failed-send wait (2,411 s today) above all: priced at the usual shape, the wallet gives up on a large spend while its embargo is still running.
+  - **One derivation, after #1581 is built.** The lane-wait term (A6) is measured on the built owner.
+- **Status:** the recommendation and the review agree; Rick's word rules it.
 
 ## 6. Wargame
 
