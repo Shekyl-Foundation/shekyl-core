@@ -35,8 +35,8 @@ Upstream tracking reference (the single source of truth for "where fixes go"):
 Vendored snapshot metadata + integrity:
 
 - `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT` — pinned commit
-  (`2de45f70fa1900b044b384f78fe7060b0c21b0a1`, fork PR #14, which adds
-  `crypto/prism-ct-barrier` and changes no other crate. Below it,
+  (`fcb344011a4e2d49b38a5bfb232839c2a279904c`, the merge of fork PR #14, which
+  adds `crypto/prism-ct-barrier` and changes no other crate. Below it,
   `100473a1667e2e6030ca8811f32f9e2e053f375b`, the merge of fork PR #13: a
   divisor's degree bound has one source, `DegreeBounds::for_points`, which sizes
   the interpolator, refuses more points than it holds up front, and trims the

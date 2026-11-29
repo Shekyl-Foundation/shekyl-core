@@ -1,4 +1,4 @@
 upstream_repo=https://github.com/Shekyl-Foundation/monero-oxide
 upstream_branch=chore/crypto-resync-from-tip
-upstream_commit=2de45f70fa1900b044b384f78fe7060b0c21b0a1
+upstream_commit=fcb344011a4e2d49b38a5bfb232839c2a279904c
 sync_date=2026-11-29
