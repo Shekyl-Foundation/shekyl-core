@@ -5017,7 +5017,10 @@ async fn plan_persona_stake(
                     g.stake().stake_in(AtomicUnits::from_raw(1)).await
                 };
                 match refused {
-                    Err(StakeInError::AmountCannotBond { amount: refused_amount, required }) => {
+                    Err(StakeInError::AmountCannotBond {
+                        amount: refused_amount,
+                        required,
+                    }) => {
                         assert_eq!(refused_amount, 1);
                         assert!(
                             required
