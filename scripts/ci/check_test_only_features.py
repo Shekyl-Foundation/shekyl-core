@@ -240,15 +240,6 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     ): "forges VerifiedTorBinary, the SP-T0c hash-pin witness, for lifecycle "
     "tests that inject an arbitrary unpinned tor",
     (
-        "shekyl-chain-store",
-        "pool-commit-fault",
-    ): "PoolStore::write aborts its next successful closure as a commit "
-    "failure, after that closure has run, so shekyl-mempool's reconcile "
-    "test can show the closure's removals roll back with the transaction. "
-    "Enabled from shekyl-mempool's dev-dependency edge only. The pool's "
-    "reconcile does not know the test exists, and a shipped write commits "
-    "exactly what its closure returned",
-    (
         "shekyl-chain-sync-runtime",
         "publish-for-test",
     ): "Running::publish_for_test asks the sync owner to publish a state. "
@@ -257,15 +248,6 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "other input. cfg(test) does not cross that crate boundary. Enabled "
     "from shekyl-node's dev-dependency edge only; a shipped owner "
     "publishes only what the model derives",
-    (
-        "shekyl-mempool",
-        "pool-commit-fault",
-    ): "Pool::plant holds an entry without the door, and "
-    "Pool::refuse_next_commit forwards to PoolStore's, so shekyl-node's "
-    "test can show a flush whose pool-file write faults retires the pool "
-    "for the service too. Enabled from shekyl-node's dev-dependency edge "
-    "only; a shipped pool admits only through its door and commits what "
-    "its closure returned",
     (
         "shekyl-chain-rules",
         "harness",

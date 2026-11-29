@@ -5,8 +5,8 @@
 # BSD-3-Clause
 """Schema ↔ class-table bijection.
 
-The Rust table definitions are the denominator. `schema.rs` and
-`pool/schema.rs` declare every table the store opens, and
+The Rust table definitions are the denominator. `schema.rs` declares
+every table the store opens (the pool has no file), and
 `accumulator/class.rs`'s `TABLE_CLASSES` names each of them once.
 A name on only one side is a table the digest classification forgot,
 or a classification of a table that does not exist.
@@ -25,7 +25,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "rust/shekyl-chain-store/src/schema.rs"
-POOL_SCHEMA = ROOT / "rust/shekyl-chain-store/src/pool/schema.rs"
 CLASSES = ROOT / "rust/shekyl-chain-store/src/accumulator/class.rs"
 
 DEF_RE = re.compile(r'(?:Multimap)?TableDefinition::new\("([^"]+)"\)')
@@ -72,12 +71,11 @@ def compare(defined: list[str], classed: list[str]) -> list[str]:
 
 
 def main() -> None:
-    missing = [p for p in (SCHEMA, POOL_SCHEMA, CLASSES) if not p.is_file()]
+    missing = [p for p in (SCHEMA, CLASSES) if not p.is_file()]
     if missing:
         report([f"{p.relative_to(ROOT)}: missing — the gate's subject does not exist"
                 for p in missing])
     defined = DEF_RE.findall(SCHEMA.read_text(encoding="utf-8"))
-    defined += DEF_RE.findall(POOL_SCHEMA.read_text(encoding="utf-8"))
     classed = class_names(CLASSES.read_text(encoding="utf-8"))
     failures = compare(defined, classed)
     report(failures)

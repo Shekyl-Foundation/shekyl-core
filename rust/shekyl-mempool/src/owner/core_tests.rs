@@ -19,9 +19,9 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::record::{PoolRecord, ReceivedHour};
 use shekyl_chain_rules::harness::fixture::{listed_on, spendable_chain};
 use shekyl_chain_rules::{AdmissionPolicy, CenRow, InvalidBlock, Locus, RuleSet, TxSlot};
-use shekyl_chain_store::pool::{PoolRecord, ReceivedHour};
 use shekyl_chain_store::store::ChainStore;
 use shekyl_types::archival::SettlementEpochBlocks;
 use shekyl_types::{KeyImage, TxHash, UnixSeconds};
@@ -100,7 +100,6 @@ fn judge(faults: Vec<TxHash>) -> Judge {
 /// drop in order: the owner stops before its files go.
 struct Rig {
     owner: OwnerThread,
-    _pool_path: TestPath,
     _chain_path: TestPath,
 }
 
@@ -111,17 +110,14 @@ fn rig(name: &str, planted: Vec<Transaction>, judge: &Judge) -> Rig {
 
 fn rig_planting(name: &str, planted: Vec<(Transaction, PoolRecord)>, judge: &Judge) -> Rig {
     let chain_path = tmp(&format!("{name}-chain"));
-    let pool_path = tmp(&format!("{name}-pool"));
     let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
     let store = ChainStore::create(&chain_path, epoch).expect("an empty chain");
-    let (mut pool, _) = Pool::create(
-        &pool_path,
+    let mut pool = Pool::with_limits(
         crate::Limits {
             max_weight: u64::MAX,
         },
         shekyl_chain_rules::HARNESS_NETWORK_ID,
-    )
-    .expect("a pool");
+    );
     for (tx, record) in planted {
         let _txid = pool.plant(tx, record);
     }
@@ -142,7 +138,6 @@ fn rig_planting(name: &str, planted: Vec<(Transaction, PoolRecord)>, judge: &Jud
     .expect("the owner starts");
     Rig {
         owner,
-        _pool_path: pool_path,
         _chain_path: chain_path,
     }
 }
@@ -151,9 +146,7 @@ impl Rig {
     /// What the pool holds, by id.
     fn held(&self) -> Vec<TxHash> {
         let read = self.owner.node().read_held().expect("running");
-        let PoolRead::Live(rows) = read.recv_timeout(WAIT).expect("answered") else {
-            panic!("the pool is not retired");
-        };
+        let rows: PoolRead = read.recv_timeout(WAIT).expect("answered");
         rows.iter().map(|row| row.id).collect()
     }
 }
@@ -259,9 +252,7 @@ fn a_carried_body_the_chain_cannot_be_read_for_is_parked_and_named() {
         .expect("running")
         .recv_timeout(WAIT)
         .expect("answered");
-    let CarriedAnswer::Offered { offers, parked } = answer else {
-        panic!("the pool is not retired");
-    };
+    let CarriedAnswer { offers, parked } = answer;
     assert_eq!(parked, vec![id_d]);
     assert!(offers.admissions.iter().any(|(id, _)| *id == id_c));
 }
@@ -306,9 +297,7 @@ fn an_outside_caller_never_sees_an_entry_held_unpublished() {
         .expect("sent")
         .recv_timeout(WAIT)
         .expect("answered");
-    let PoolRead::Live(rows) = shown else {
-        panic!("the pool is not retired");
-    };
+    let rows: PoolRead = shown;
     assert!(rows.iter().all(|row| row.id != id), "not in the shown read");
     assert!(rig.held().contains(&id), "the node's read holds it");
     let (saw, seen) = mpsc::channel();

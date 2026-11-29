@@ -38,11 +38,11 @@
 //! The coinbase, the header and the section budget are the template
 //! builder's (`shekyl-block-template`); this selects the listed bodies.
 
+use crate::record::ReceivedHour;
 use shekyl_chain_rules::{
     tx_against, BlockArchivalKeys, CenRow, ChainView, Fault, FormAttempt, InvalidBlock, RuleSet,
     StatelessPass, TxSlot, VerifiedReference,
 };
-use shekyl_chain_store::pool::ReceivedHour;
 use shekyl_network::NetworkId;
 use shekyl_types::TxHash;
 use shekyl_units::AtomicUnits;

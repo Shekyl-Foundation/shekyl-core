@@ -3,30 +3,30 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The pool: the transactions it holds, the key images they spend, and the
-//! pool file (DRS-E5 PR-b; `DRS_E5_POOL_ALT_PRUNE.md` §2.2, `DRS_E1_SPOOL.md`).
+//! The pool: the transactions it holds and the key images they spend
+//! (DRS-E5 PR-b; `DRS_E5_POOL_ALT_PRUNE.md` §2.2).
 //!
 //! Every transaction enters through [`Pool::admit`], which runs the door
-//! ([`crate::door::judge`]) and writes the pool file (P1) only after the
-//! door has decided: nothing the chain or the policy refused is stored, and
-//! a write never precedes the judgement it records.
+//! ([`crate::door::judge`]): nothing the chain or the policy refused is
+//! held.
 //!
-//! The index is in memory — the parsed transaction, its record and the key
-//! images it spends — and the file is its durable copy. The file is
-//! discardable by ruling (`SPL-Q8`): a pool that loses it loses only the
-//! transactions it held, never a fact the chain needs.
+//! **The pool is memory only** (Rick, 2026-11-28): the parsed transaction,
+//! its record and the key images it spends. A daemon starts with an empty
+//! pool. A file would save no work (it held no proof result, so every
+//! entry was judged again at start), it was a crash loop for an entry that
+//! stops the check, and it was a record on disk of what this node held
+//! unpublished. A shown transaction is on every other node, a dropped stem
+//! is sent again when its sender's embargo fires, and the wallet offers its
+//! own unbroadcast sends again.
 
 use shekyl_network::NetworkId;
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
 use std::sync::Arc;
 
 use shekyl_chain_rules::{
     AdmissionPolicy, AtHeight, ChainView, Fault, HeaderView, InvalidBlock, RuleSet, StatelessPass,
     Tip,
 };
-use shekyl_chain_store::pool::{PoolOpen, PoolRecord, PoolStore, ReceivedHour};
-use shekyl_chain_store::store::StoreError;
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_types::{BlockHeight, KeyImage, TxHash, UnixSeconds};
 use shekyl_units::AtomicUnits;
@@ -36,6 +36,7 @@ use shekyl_wire::Transaction;
 use crate::door::{self, DoorFault, Judged};
 use crate::policy::Limits;
 use crate::policy::{AdmissionRank, FeeRate};
+use crate::record::{PoolRecord, ReceivedHour};
 use crate::view::KeyImages;
 
 /// Step 1 of the door, relative to the pool lock.
@@ -54,8 +55,8 @@ pub(crate) enum Step1 {
 /// How a transaction reached the door — which decides only whether it is
 /// public on admission. Crate-private (the review of #1102, S6): only
 /// [`Pool::returned`] and [`Pool::supplement`] reach [`Arrival::Carried`],
-/// so no caller can admit a peer's transaction as public and skip its
-/// embargo.
+/// and only the owner's refill carriage reaches [`Arrival::Refill`], so no
+/// caller can admit a peer's transaction as public and skip its embargo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Arrival {
     /// From a peer or this node's own submit: not public until the relay's
@@ -67,6 +68,17 @@ pub(crate) enum Arrival {
     /// store holds every such block's bodies for any switch, so the pool's
     /// answer decides relay and templates and nothing else (`block.rs`).
     Carried,
+    /// A pool refill this node asked a peer for: public, because the sender
+    /// answers from shown entries only. Only the owner's refill carriage
+    /// reaches it.
+    Refill,
+}
+
+impl Arrival {
+    /// Whether a transaction arriving so is public on admission.
+    const fn is_public(self) -> bool {
+        matches!(self, Self::Carried | Self::Refill)
+    }
 }
 
 /// A transaction the pool already accounts for (CEN-M1): nothing is
@@ -108,8 +120,8 @@ pub enum PoolFault<F> {
     /// ([`Fault`]).
     Chain(Fault<F>),
     /// The connecting height the door priced against is no longer the tip.
-    /// Nothing was written. The caller reads the chain again and judges
-    /// once more.
+    /// Nothing changed. The caller reads the chain again and judges once
+    /// more.
     TipMoved {
         /// The connecting height the window was read at.
         asked: BlockHeight,
@@ -117,8 +129,6 @@ pub enum PoolFault<F> {
         /// the tip.
         now: BlockHeight,
     },
-    /// The pool file faulted.
-    Store(StoreError),
 }
 
 impl<F> PoolFault<F> {
@@ -132,17 +142,9 @@ impl<F> PoolFault<F> {
     }
 }
 
-impl<F> From<StoreError> for PoolFault<F> {
-    fn from(fault: StoreError) -> Self {
-        Self::Store(fault)
-    }
-}
-
-/// One held transaction: the parsed body, its record (what the file holds),
-/// and what the pool derives and keeps in memory only — the weight and fee,
+/// One held transaction: the parsed body, its record, the weight and fee,
 /// which the bytes say, and the door's stateless pass (CEN-M8's cache and
-/// more: the review of #1102, S1), which an untrusted file must not supply
-/// (`codec/pool.rs`).
+/// more: the review of #1102, S1).
 #[derive(Clone, Debug)]
 pub(crate) struct Held {
     pub(crate) tx: Arc<Transaction>,
@@ -150,8 +152,8 @@ pub(crate) struct Held {
     pub(crate) weight: u64,
     pub(crate) fee: AtomicUnits,
     /// The door's step 1 when it last admitted this transaction, which
-    /// holds while its rule set and its claim do; `None` until a judgement
-    /// here (a row read back from the file).
+    /// holds while its rule set and its claim do; `None` for an entry held
+    /// without the door (a test's plant).
     pub(crate) pass: Option<StatelessPass>,
 }
 
@@ -202,23 +204,22 @@ pub(crate) fn key_images_of(tx: &Transaction) -> Vec<KeyImage> {
 
 /// The pool.
 pub struct Pool {
-    store: PoolStore,
     key_images: KeyImages,
     held: BTreeMap<TxHash, Held>,
-    /// CEN-M10's limits, read off the chain (`Limits::at`) at open and set
-    /// by the writer at each connect ([`Pool::set_limits`]).
+    /// CEN-M10's limits, read off the chain (`Limits::at`) when the pool is
+    /// made and set by the writer at each connect ([`Pool::set_limits`]).
     limits: Limits,
     /// Step 1 already run outside the pool lock, consumed by the next
-    /// reconcile. Not durable: the file must not supply a pass.
+    /// reconcile.
     prepared: HashMap<TxHash, Result<StatelessPass, InvalidBlock>>,
     /// The tip the entries were last judged against, with the work that
     /// ordered it. `None` when they were not judged at one tip.
     /// [`Pool::judged_at`] is the tip a template compares to its parent.
     judged_at: Option<JudgedTip>,
     /// The one network this pool judges under for its lifetime (NI-Q4).
-    /// Taken at [`Pool::create`] / [`Pool::open`]; admission, reconcile, and
-    /// a template selection over this pool read it here rather than taking
-    /// it again beside the rule set.
+    /// Taken at [`Pool::empty`]; admission, reconcile, and a template
+    /// selection over this pool read it here rather than taking it again
+    /// beside the rule set.
     network: NetworkId,
 }
 
@@ -243,30 +244,33 @@ impl core::fmt::Debug for Pool {
 }
 
 impl Pool {
-    /// The pool file at `path`, with nothing in memory yet — [`Pool::open`]'s
-    /// first step, which then reads the file back and reconciles it. `network`
-    /// is the id every later judgement of this pool uses.
-    pub(crate) fn create(
-        path: impl AsRef<Path>,
-        limits: Limits,
+    /// An empty pool on `network`, its limits read off `chain`
+    /// ([`Limits::at`]). The one way a pool is made: there is no file to
+    /// open.
+    ///
+    /// # Errors
+    ///
+    /// The chain view's.
+    pub fn empty<'id, V: ChainView<'id>>(
+        chain: &V,
         network: NetworkId,
-    ) -> Result<(Self, PoolOpen), StoreError> {
-        let (store, how) = PoolStore::create(path)?;
-        Ok((
-            Self {
-                store,
-                key_images: KeyImages::default(),
-                held: BTreeMap::new(),
-                limits,
-                prepared: HashMap::new(),
-                judged_at: None,
-                network,
-            },
-            how,
-        ))
+    ) -> Result<Self, Fault<V::Fault>> {
+        Ok(Self::with_limits(Limits::at(chain)?, network))
     }
 
-    /// The network this pool was opened on.
+    /// An empty pool under `limits`.
+    pub(crate) fn with_limits(limits: Limits, network: NetworkId) -> Self {
+        Self {
+            key_images: KeyImages::default(),
+            held: BTreeMap::new(),
+            limits,
+            prepared: HashMap::new(),
+            judged_at: None,
+            network,
+        }
+    }
+
+    /// The network this pool judges under.
     #[must_use]
     pub const fn network(&self) -> &NetworkId {
         &self.network
@@ -279,15 +283,14 @@ impl Pool {
     ///
     /// CEN-M1 first: a transaction the pool or the chain already holds is
     /// a [`Duplicate`] and nothing is judged. Then CEN-M10's rising
-    /// minimum, then the door. An admitted transaction is written to the
-    /// file (P1) and its key images enter the map (CEN-M7). Everything else
-    /// is refused and leaves no trace.
+    /// minimum, then the door. An admitted transaction is held and its key
+    /// images enter the map (CEN-M7). Everything else is refused and leaves
+    /// no trace.
     ///
     /// # Errors
     ///
     /// [`PoolFault::Chain`] if the view faulted; [`PoolFault::TipMoved`] if
-    /// the tip dropped under the relay-floor window; [`PoolFault::Store`]
-    /// if the file did. Nothing was admitted.
+    /// the tip dropped under the relay-floor window. Nothing was admitted.
     pub fn admit<'id, V: ChainView<'id>>(
         &mut self,
         tx: Transaction,
@@ -385,15 +388,12 @@ impl Pool {
         // Shared, never copied: the owner hands over the body it holds.
         let tx: Arc<Transaction> = tx.into();
         let txid = tx.txid_parts().hash;
-        let carried = arrival == Arrival::Carried;
+        let public = arrival.is_public();
         match self.duplicate(&txid, chain)? {
             Some(Duplicate::InPool) => {
-                if carried {
+                if public {
                     if let Some(held) = self.held.get_mut(&txid) {
-                        if !held.record.public {
-                            self.store.write(|batch| batch.publish(&txid))?;
-                            held.record.public = true;
-                        }
+                        held.record.public = true;
                     }
                 }
                 return Ok(Admission::Duplicate(Duplicate::InPool));
@@ -437,13 +437,8 @@ impl Pool {
         };
         let record = PoolRecord {
             received: ReceivedHour::of(now),
-            public: carried,
+            public,
         };
-        let blob = tx.serialize();
-        self.store.write(|batch| {
-            evicted.iter().try_for_each(|gone| batch.remove(gone))?;
-            batch.insert(txid, &record, &blob)
-        })?;
         for gone in &evicted {
             self.drop_held(gone);
         }
@@ -543,23 +538,14 @@ impl Pool {
         std::mem::take(&mut self.prepared)
     }
 
-    /// Put `held`, read back from the file at open, in the index — and not
-    /// its key images: the file is not trusted (two entries in it may claim
-    /// one image), and the reconcile that follows builds the map.
-    pub(crate) fn load(&mut self, txid: TxHash, held: Held) {
-        self.held.insert(txid, held);
-    }
-
-    /// Drop `txid` from the index and its key images from the map — after
-    /// the file has dropped it.
+    /// Drop `txid` from the index and its key images from the map.
     pub(crate) fn drop_held(&mut self, txid: &TxHash) {
         if let Some(held) = self.held.remove(txid) {
             self.key_images.remove(txid, held.key_images());
         }
     }
 
-    /// Put a reconcile's outcome in the index once the file holds it: each
-    /// entry's judgement (`None` drops it, `Some` is the door's pass), and
+    /// Put a reconcile's outcome in the index: each entry's judgement (`None` drops it, `Some` is the door's pass), and
     /// the key-image map the reconcile built beside the live one.
     pub(crate) fn install(
         &mut self,
@@ -581,26 +567,12 @@ impl Pool {
         self.key_images = key_images;
     }
 
-    /// The next write to the pool file whose closure returns `Ok` aborts as
-    /// a commit failure ([`PoolStore::refuse_next_commit`]). Test builds
-    /// only (`pool-commit-fault`).
-    #[cfg(feature = "pool-commit-fault")]
-    pub fn refuse_next_commit(&self) {
-        self.store.refuse_next_commit();
-    }
-
-    /// The pool file.
-    pub(crate) const fn store(&self) -> &PoolStore {
-        &self.store
-    }
-
     /// The index.
     pub(crate) const fn held(&self) -> &BTreeMap<TxHash, Held> {
         &self.held
     }
 
-    /// The index, to change one entry's in-memory record after the file
-    /// holds the change.
+    /// The index, to change one entry's record.
     pub(crate) fn held_mut(&mut self) -> &mut BTreeMap<TxHash, Held> {
         &mut self.held
     }
@@ -645,22 +617,13 @@ impl Pool {
     }
 }
 
-#[cfg(any(test, feature = "pool-commit-fault"))]
+#[cfg(test)]
 impl Pool {
     /// Hold `tx` under `record` without the door — for the tests of what the
-    /// pool does with what it holds (eviction's arithmetic, a write that
-    /// faults), never of what it admits. Written to the file and the index
-    /// as `admit` would. Test builds only (`pool-commit-fault`).
-    ///
-    /// # Panics
-    ///
-    /// When the pool file refuses the write.
+    /// pool does with what it holds (eviction's arithmetic, a reconcile, the
+    /// owner's failure paths), never of what it admits. Test builds only.
     pub fn plant(&mut self, tx: Transaction, record: PoolRecord) -> TxHash {
         let txid = tx.txid_parts().hash;
-        let blob = tx.serialize();
-        self.store
-            .write(|batch| batch.insert(txid, &record, &blob))
-            .expect("plant");
         self.hold(txid, Held::of(tx, record, None));
         txid
     }

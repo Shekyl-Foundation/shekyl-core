@@ -55,6 +55,8 @@ mod pool;
 #[cfg(feature = "pool")]
 mod reconcile;
 #[cfg(feature = "pool")]
+mod record;
+#[cfg(feature = "pool")]
 mod relay;
 #[cfg(feature = "pool")]
 mod resolve;
@@ -76,6 +78,8 @@ pub use policy::Limits;
 pub use pool::{Admission, Duplicate, Pool, PoolFault};
 #[cfg(feature = "pool")]
 pub use reconcile::{Reconciled, Removed};
+#[cfg(feature = "pool")]
+pub use record::{PoolRecord, ReceivedHour};
 #[cfg(feature = "pool")]
 pub use relay::{shown, Entry, Listed, RelayView};
 #[cfg(feature = "pool")]

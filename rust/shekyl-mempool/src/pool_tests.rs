@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 //! The pool's own bookkeeping over the harness chain: CEN-M1 before the
-//! door, and a refusal that leaves no trace in memory or in the file.
+//! door, and a refusal that leaves no trace.
 
 use shekyl_chain_rules::harness::fixture::{listed_on, spendable_chain};
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet, Tip};
@@ -13,26 +13,16 @@ use shekyl_types::{BlockHash, BlockHeight, UnixSeconds};
 
 use super::{Admission, Arrival, Duplicate, Pool, Step1};
 use crate::door::Judged;
-use crate::test_paths::tmp;
 
 /// CEN-M1 answers before the door: a transaction the chain holds is a
 /// duplicate even when its bytes would be refused — nothing is judged.
 #[test]
 fn a_transaction_the_chain_holds_is_a_duplicate_and_is_not_judged() {
-    let path = tmp("m1-chain");
     let base = spendable_chain();
     let tx = listed_on(&base, [0x41; 32]);
     let chain = base.with_transaction(tx.txid_parts().hash);
     let admission = chain.with_view(|view| {
-        let (mut pool, _, _) = Pool::open(
-            &path,
-            UnixSeconds::from_raw(1),
-            &view,
-            &RuleSet::GENESIS,
-            &shekyl_chain_rules::HARNESS_NETWORK_ID,
-            &AdmissionPolicy::GENESIS,
-        )
-        .unwrap();
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
         pool.admit(
             tx,
             UnixSeconds::from_raw(1),
@@ -45,27 +35,16 @@ fn a_transaction_the_chain_holds_is_a_duplicate_and_is_not_judged() {
     assert_eq!(admission, Admission::Duplicate(Duplicate::OnChain));
 }
 
-/// A refusal is the door's answer and leaves nothing: not in memory, not
-/// in the file — a reopen finds an empty pool.
 /// The door's question before it verifies: a transaction the chain carries
 /// is a duplicate, one it does not is not. Neither answer judges anything.
 #[test]
 fn duplicate_names_a_transaction_the_chain_carries_and_nothing_else() {
-    let path = tmp("m1-duplicate");
     let base = spendable_chain();
     let tx = listed_on(&base, [0x42; 32]);
     let txid = tx.txid_parts().hash;
     let chain = base.clone().with_transaction(txid);
     let (carried, absent) = chain.with_view(|view| {
-        let (pool, _, _) = Pool::open(
-            &path,
-            UnixSeconds::from_raw(1),
-            &view,
-            &RuleSet::GENESIS,
-            &shekyl_chain_rules::HARNESS_NETWORK_ID,
-            &AdmissionPolicy::GENESIS,
-        )
-        .unwrap();
+        let pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
         let carried = pool.duplicate(&txid, &view).unwrap();
         let absent = base.with_view(|bare| pool.duplicate(&txid, &bare).unwrap());
         (carried, absent)
@@ -76,19 +55,10 @@ fn duplicate_names_a_transaction_the_chain_carries_and_nothing_else() {
 
 #[test]
 fn a_refused_transaction_leaves_no_trace() {
-    let path = tmp("refused");
     let chain = spendable_chain();
     let tx = listed_on(&chain, [0x42; 32]);
     chain.with_view(|view| {
-        let (mut pool, _, _) = Pool::open(
-            &path,
-            UnixSeconds::from_raw(1),
-            &view,
-            &RuleSet::GENESIS,
-            &shekyl_chain_rules::HARNESS_NETWORK_ID,
-            &AdmissionPolicy::GENESIS,
-        )
-        .unwrap();
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
         let admission = pool
             .admit_from(
                 tx,
@@ -107,18 +77,7 @@ fn a_refused_transaction_leaves_no_trace() {
             "a fixture body is refused on its bytes: {admission:?}"
         );
         assert!(pool.is_empty());
-        drop(pool);
-        let (pool, _, reconciled) = Pool::open(
-            &path,
-            UnixSeconds::from_raw(1),
-            &view,
-            &RuleSet::GENESIS,
-            &shekyl_chain_rules::HARNESS_NETWORK_ID,
-            &AdmissionPolicy::GENESIS,
-        )
-        .unwrap();
-        assert!(pool.is_empty());
-        assert_eq!(reconciled, crate::reconcile::Reconciled::default());
+        assert!(pool.key_images().is_empty());
     });
 }
 

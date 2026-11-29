@@ -48,11 +48,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
+use crate::record::PoolRecord;
 use shekyl_chain_rules::{
     policy_form, relay_floor_window, AdmissionPolicy, AtHeight, ChainView, HeaderRecord,
     HeaderView, InvalidBlock, ReferenceClaims, RuleSet, StatelessPass, Tip,
 };
-use shekyl_chain_store::pool::PoolRecord;
 use shekyl_chain_store::store::{ChainStore, ReadSnapshot, SnapshotView, StoreError};
 use shekyl_network::NetworkId;
 use shekyl_types::archival::BondRecord;
@@ -121,6 +121,10 @@ pub enum Carriage {
     Stem,
     /// Broadcast.
     Broadcast,
+    /// A pool refill this node asked for: public on the sender, which
+    /// answers from shown entries only. Admitted shown, and never relayed
+    /// again: every peer that could want it asks for its own refill.
+    Refill,
 }
 
 /// The chain at the first reading: keyed lookups only, nothing that scans
@@ -315,9 +319,6 @@ pub enum PoolEvent {
     Departed(Vec<TxHash>),
     /// The set of shown transactions changed.
     ShownChanged,
-    /// The pool file faulted. The pool is retired until a restart; block
-    /// ingest continues.
-    Retired(StoreError),
 }
 
 /// Told every [`PoolEvent`].
@@ -335,8 +336,6 @@ pub enum NotReconciled {
     /// The tip moved while the pool was being judged. The move's own
     /// reconcile follows.
     TipMoved,
-    /// The pool file faulted; a restart opens it afresh.
-    Retired,
 }
 
 /// What a reconcile at the tip came to.
@@ -344,18 +343,13 @@ pub type TipDone = Result<Reconciled, NotReconciled>;
 
 /// What became of the bodies a block returned or listed.
 #[derive(Debug)]
-pub enum CarriedAnswer {
-    /// The pool's answers.
-    Offered {
-        /// Each body judged, with the pool's answer, and those the pool
-        /// could not judge.
-        offers: Offers<StoreError>,
-        /// Bodies kept for the next reconcile: the chain could not be read
-        /// for them, or the tip moved under them.
-        parked: Vec<TxHash>,
-    },
-    /// The pool file faulted; a restart opens it afresh.
-    Retired,
+pub struct CarriedAnswer {
+    /// Each body judged, with the pool's answer, and those the pool could
+    /// not judge.
+    pub offers: Offers<StoreError>,
+    /// Bodies kept for the next reconcile: the chain could not be read for
+    /// them, or the tip moved under them.
+    pub parked: Vec<TxHash>,
 }
 
 /// One pool entry as a read hands it back: shared, so the copy and the
@@ -376,14 +370,8 @@ pub struct PoolRow {
     pub key_images: Arc<[KeyImage]>,
 }
 
-/// The answer to a read.
-#[derive(Clone, Debug)]
-pub enum PoolRead {
-    /// The entries in scope.
-    Live(Arc<[PoolRow]>),
-    /// The pool file faulted; a restart opens it afresh.
-    Retired,
-}
+/// The answer to a read: the entries in scope.
+pub type PoolRead = Arc<[PoolRow]>;
 
 /// Why an outside door's read was not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -402,8 +390,6 @@ pub enum ShownAnswer {
     Bodies(Vec<ShownBody>),
     /// The pool was not judged at the parent.
     OnAnotherTip,
-    /// The pool file faulted.
-    Retired,
 }
 
 /// The template's second question: evict what its selection refused, if
@@ -416,8 +402,6 @@ pub enum EvictAnswer {
     OnAnotherTip,
     /// A listed body has left the pool.
     BodyGone,
-    /// The pool file faulted.
-    Retired,
 }
 
 /// What the owner needs to start.
@@ -481,7 +465,7 @@ enum Msg {
     },
     Flush {
         ids: Option<Vec<TxHash>>,
-        reply: Sender<Option<Vec<TxHash>>>,
+        reply: Sender<Vec<TxHash>>,
     },
     Stop,
 }
@@ -660,10 +644,9 @@ impl OperatorDoor {
         read(&self.inbox, ReadScope::Held)
     }
 
-    /// Remove `ids`, or everything for `None`. The answer is what left, or
-    /// `None` when the pool file faulted or is retired.
+    /// Remove `ids`, or everything for `None`. The answer is what left.
     #[must_use]
-    pub fn flush(&self, ids: Option<Vec<TxHash>>) -> Option<Receiver<Option<Vec<TxHash>>>> {
+    pub fn flush(&self, ids: Option<Vec<TxHash>>) -> Option<Receiver<Vec<TxHash>>> {
         let (reply, wait) = mpsc::channel();
         self.inbox.send(Msg::Flush { ids, reply }).ok()?;
         Some(wait)
@@ -671,7 +654,7 @@ impl OperatorDoor {
 }
 
 /// The node's own door: block ingest, the template, the relay and the sync
-/// state. Every answer it asks for is given, a retired pool's included.
+/// state. Every answer it asks for is given.
 #[derive(Clone)]
 pub struct NodeDoor {
     inbox: Sender<Msg>,
@@ -859,7 +842,6 @@ fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<OwnerThread
         rows: None,
         shown_rows: None,
         behind: false,
-        retired: false,
     };
     let thread = thread::Builder::new()
         .name("pool-owner".to_string())
@@ -952,7 +934,6 @@ struct Owner {
     rows: Option<Arc<[PoolRow]>>,
     shown_rows: Option<Arc<[PoolRow]>>,
     behind: bool,
-    retired: bool,
 }
 
 impl Owner {
@@ -1022,10 +1003,6 @@ impl Owner {
 
     /// Into the relayed lane. Its bound was charged where it was offered.
     fn take_in(&mut self, offer: Offer) {
-        if self.retired {
-            offer.reply.answered(Answer::Fault, None);
-            return;
-        }
         self.lane.offer(offer.source, offer);
     }
 
@@ -1036,34 +1013,10 @@ impl Owner {
     }
 
     fn note_shown(&mut self, txid: &TxHash) {
-        if self.retired {
-            return;
+        if self.pool.fluffed(txid) {
+            self.touched();
+            (self.events)(PoolEvent::ShownChanged);
         }
-        match self.pool.fluffed(txid) {
-            Ok(true) => {
-                self.touched();
-                (self.events)(PoolEvent::ShownChanged);
-            }
-            Ok(false) => {}
-            Err(fault) => self.retire(fault),
-        }
-    }
-
-    fn retire(&mut self, fault: StoreError) {
-        self.retired = true;
-        (self.events)(PoolEvent::Retired(fault));
-        // Nothing waiting can be judged now, and an offer told nothing
-        // would wait for ever.
-        while let Some((_, offer)) = self.lane.take_next() {
-            offer.reply.answered(Answer::Fault, None);
-        }
-        for held in self.rerun.drain(..) {
-            held.reply.answered(Answer::Fault, None);
-        }
-        tell(
-            std::mem::take(&mut self.tip_waiting),
-            &Err(NotReconciled::Retired),
-        );
     }
 
     /// The pool changed: what a read hands back is built again when asked.
@@ -1073,9 +1026,6 @@ impl Owner {
     }
 
     fn read(&mut self, scope: ReadScope) -> PoolRead {
-        if self.retired {
-            return PoolRead::Retired;
-        }
         if self.rows.is_none() {
             let rows: Arc<[PoolRow]> = self
                 .pool
@@ -1097,7 +1047,7 @@ impl Owner {
             ReadScope::Held => &self.rows,
             ReadScope::Shown => &self.shown_rows,
         };
-        PoolRead::Live(Arc::clone(rows.as_ref().expect("built above")))
+        Arc::clone(rows.as_ref().expect("built above"))
     }
 
     fn judged_at(&self, parent: BlockHash) -> bool {
@@ -1105,9 +1055,7 @@ impl Owner {
     }
 
     fn take_shown(&self, parent: BlockHash) -> ShownAnswer {
-        if self.retired {
-            ShownAnswer::Retired
-        } else if self.judged_at(parent) {
+        if self.judged_at(parent) {
             ShownAnswer::Bodies(self.pool.shown_bodies())
         } else {
             ShownAnswer::OnAnotherTip
@@ -1120,9 +1068,6 @@ impl Owner {
         refused: &[TxHash],
         listed: &[TxHash],
     ) -> EvictAnswer {
-        if self.retired {
-            return EvictAnswer::Retired;
-        }
         if !self.judged_at(parent) {
             return EvictAnswer::OnAnotherTip;
         }
@@ -1133,53 +1078,36 @@ impl Owner {
         {
             return EvictAnswer::BodyGone;
         }
-        match self.pool.evict(refused, listed) {
-            Ok(evicted) => {
-                if !evicted.is_empty() {
-                    self.touched();
-                    (self.events)(PoolEvent::Departed(
-                        evicted.iter().map(|(id, _)| *id).collect(),
-                    ));
-                }
-                EvictAnswer::Evicted(evicted)
-            }
-            Err(fault) => {
-                self.retire(fault);
-                EvictAnswer::Retired
-            }
+        let evicted = self.pool.evict(refused, listed);
+        if !evicted.is_empty() {
+            self.touched();
+            (self.events)(PoolEvent::Departed(
+                evicted.iter().map(|(id, _)| *id).collect(),
+            ));
         }
+        EvictAnswer::Evicted(evicted)
     }
 
-    fn flush(&mut self, ids: Option<Vec<TxHash>>) -> Option<Vec<TxHash>> {
-        if self.retired {
-            return None;
-        }
+    fn flush(&mut self, ids: Option<Vec<TxHash>>) -> Vec<TxHash> {
         let ids = ids.unwrap_or_else(|| self.pool.held().keys().copied().collect());
-        match self.pool.flush(&ids) {
-            Ok(flushed) => {
-                let gone: Vec<TxHash> = flushed.into_iter().map(|(id, _)| id).collect();
-                if !gone.is_empty() {
-                    self.touched();
-                    (self.events)(PoolEvent::Departed(gone.clone()));
-                }
-                Some(gone)
-            }
-            Err(fault) => {
-                self.retire(fault);
-                None
-            }
+        let gone: Vec<TxHash> = self
+            .pool
+            .flush(&ids)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        if !gone.is_empty() {
+            self.touched();
+            (self.events)(PoolEvent::Departed(gone.clone()));
         }
+        gone
     }
 
     /// Bodies a block returned or listed: their proofs go to the workers on
     /// the chain's lane, and the pool offers them when all are back.
     fn start_carried(&mut self, bodies: Vec<Transaction>, reply: Sender<CarriedAnswer>) {
-        if self.retired {
-            let _gone = reply.send(CarriedAnswer::Retired);
-            return;
-        }
         if bodies.is_empty() {
-            let _gone = reply.send(CarriedAnswer::Offered {
+            let _gone = reply.send(CarriedAnswer {
                 offers: Offers {
                     admissions: Vec::new(),
                     faults: Vec::new(),
@@ -1218,10 +1146,6 @@ impl Owner {
             return;
         }
         let carried = self.carried.remove(&round).expect("found above");
-        if self.retired {
-            let _gone = carried.reply.send(CarriedAnswer::Retired);
-            return;
-        }
         let mut prepared = Vec::with_capacity(carried.bodies.len());
         let mut parked = Vec::new();
         for (tx, step1) in carried.bodies {
@@ -1233,54 +1157,42 @@ impl Owner {
                 }
             }
         }
-        let answer = match self.offer_prepared(prepared) {
-            Some((offers, moved)) => {
-                parked.extend(moved);
-                CarriedAnswer::Offered { offers, parked }
-            }
-            None => CarriedAnswer::Retired,
-        };
-        let _gone = carried.reply.send(answer);
+        let (offers, moved) = self.offer_prepared(prepared);
+        parked.extend(moved);
+        let _gone = carried.reply.send(CarriedAnswer { offers, parked });
     }
 
     /// Offer judged bodies to the pool, sharing each body, never copying
     /// it. A body the chain could not be read for, or whose tip moved under
-    /// it, is parked for the next reconcile and named. `None` when a file
-    /// fault retired the pool.
+    /// it, is parked for the next reconcile and named.
     fn offer_prepared(
         &mut self,
         prepared: Vec<(Arc<Transaction>, Result<StatelessPass, InvalidBlock>)>,
-    ) -> Option<(Offers<StoreError>, Vec<TxHash>)> {
+    ) -> (Offers<StoreError>, Vec<TxHash>) {
         let bodies: HashMap<TxHash, Arc<Transaction>> = prepared
             .iter()
             .map(|(tx, _)| (tx.txid_parts().hash, Arc::clone(tx)))
             .collect();
         let store = Arc::clone(&self.store);
         let read = store.begin_read();
-        let Ok(snap) = read else {
-            // The chain, not the pool file: nothing is judged, nothing is
-            // retired, and the next reconcile takes every body.
+        let unread = |owner: &mut Self, bodies: HashMap<TxHash, Arc<Transaction>>| {
+            // Nothing is judged, and the next reconcile takes every body.
             let ids = bodies.keys().copied().collect();
-            self.parked.extend(bodies.into_values());
-            return Some((
+            owner.parked.extend(bodies.into_values());
+            (
                 Offers {
                     admissions: Vec::new(),
                     faults: Vec::new(),
                 },
                 ids,
-            ));
+            )
+        };
+        let Ok(snap) = read else {
+            return unread(self, bodies);
         };
         let view = SnapshotView::new(&snap);
         let Ok(tip) = HeaderView::tip(&view) else {
-            let ids = bodies.keys().copied().collect();
-            self.parked.extend(bodies.into_values());
-            return Some((
-                Offers {
-                    admissions: Vec::new(),
-                    faults: Vec::new(),
-                },
-                ids,
-            ));
+            return unread(self, bodies);
         };
         let rule_set = (self.rules)(Tip::connecting_height(tip.as_ref()));
         let offers =
@@ -1307,7 +1219,6 @@ impl Owner {
         }
         let mut kept = Vec::new();
         let mut parked = Vec::new();
-        let mut file = None;
         for (txid, fault) in offers.faults {
             match fault {
                 PoolFault::TipMoved { .. } => {
@@ -1316,21 +1227,16 @@ impl Owner {
                         parked.push(txid);
                     }
                 }
-                PoolFault::Store(store) => file = file.or(Some(store)),
                 chain @ PoolFault::Chain(_) => kept.push((txid, chain)),
             }
         }
-        if let Some(fault) = file {
-            self.retire(fault);
-            return None;
-        }
-        Some((
+        (
             Offers {
                 admissions: offers.admissions,
                 faults: kept,
             },
             parked,
-        ))
+        )
     }
 
     /// Give free workers their next job: the chain's first.
@@ -1342,7 +1248,7 @@ impl Owner {
             self.capacity.take(WorkClass::Chain);
             self.dispatch(holder, tx);
         }
-        if self.behind || self.retired {
+        if self.behind {
             return;
         }
         while self.capacity.can_take(WorkClass::Relayed) {
@@ -1519,12 +1425,6 @@ impl Owner {
             charge,
             reply,
         } = held;
-        if self.retired {
-            // The pool retired while a worker held this: nothing is offered
-            // to a retired pool's file.
-            reply.answered(Answer::Fault, None);
-            return;
-        }
         let step1 = match step1 {
             Ok(step1) => step1,
             Err(ViewFault) => {
@@ -1565,27 +1465,27 @@ impl Owner {
         }
         let txid = tx.txid_parts().hash;
         let kept_candidate = step1.ok();
+        // A refill was shown on its sender, which answers from shown
+        // entries only: it is admitted shown. Everything else waits for the
+        // relay's fluff event.
+        let arrival = if carriage == Carriage::Refill {
+            Arrival::Refill
+        } else {
+            Arrival::Relayed
+        };
         let admitted = self.pool.admit_from(
             tx,
             Step1::Prepared(step1),
-            Arrival::Relayed,
+            arrival,
             (self.wall)(),
             &view,
             &rule_set,
             &self.policy,
         );
         drop(charge);
-        let admission = match admitted {
-            Ok(admission) => admission,
-            Err(PoolFault::Store(fault)) => {
-                reply.answered(Answer::Fault, None);
-                self.retire(fault);
-                return;
-            }
-            Err(PoolFault::Chain(_) | PoolFault::TipMoved { .. }) => {
-                reply.answered(Answer::Fault, None);
-                return;
-            }
+        let Ok(admission) = admitted else {
+            reply.answered(Answer::Fault, None);
+            return;
         };
         match &admission {
             Admission::Admitted { evicted } => {
@@ -1640,10 +1540,6 @@ impl Owner {
     }
 
     fn start_reconcile(&mut self, replies: Vec<Sender<TipDone>>) {
-        if self.retired {
-            tell(replies, &Err(NotReconciled::Retired));
-            return;
-        }
         let store = Arc::clone(&self.store);
         let needing = (|| {
             let snap = store.begin_read()?;
@@ -1726,42 +1622,37 @@ impl Owner {
         parked: Vec<(Arc<Transaction>, Result<StatelessPass, InvalidBlock>)>,
         replies: Vec<Sender<TipDone>>,
     ) {
-        if self.retired {
-            tell(replies, &Err(NotReconciled::Retired));
-            return;
-        }
         for (txid, step1) in staged {
             self.pool.stage_step1(txid, step1);
         }
-        if !parked.is_empty() && self.offer_prepared(parked).is_none() {
-            tell(replies, &Err(NotReconciled::Retired));
-            return;
+        if !parked.is_empty() {
+            let _offered = self.offer_prepared(parked);
         }
         let store = Arc::clone(&self.store);
         let done = (|| {
-            let snap = store.begin_read().map_err(PoolFault::Store)?;
+            let Ok(snap) = store.begin_read() else {
+                return Err(NotReconciled::ChainUnread);
+            };
             let view = SnapshotView::new(&snap);
-            let tip = HeaderView::tip(&view).map_err(PoolFault::Store)?;
+            let Ok(tip) = HeaderView::tip(&view) else {
+                return Err(NotReconciled::ChainUnread);
+            };
             let rule_set = (self.rules)(Tip::connecting_height(tip.as_ref()));
-            self.pool.reconcile(&view, &rule_set, &self.policy)
+            self.pool
+                .reconcile(&view, &rule_set, &self.policy)
+                .map_err(|fault| match fault {
+                    PoolFault::Chain(_) => NotReconciled::ChainUnread,
+                    PoolFault::TipMoved { .. } => NotReconciled::TipMoved,
+                })
         })();
         self.touched();
-        let told = match done {
-            Ok(reconciled) => {
-                let left: Vec<TxHash> = reconciled.removed.iter().map(|(id, _)| *id).collect();
-                if !left.is_empty() {
-                    (self.events)(PoolEvent::Departed(left));
-                }
-                Ok(reconciled)
+        if let Ok(reconciled) = &done {
+            let left: Vec<TxHash> = reconciled.removed.iter().map(|(id, _)| *id).collect();
+            if !left.is_empty() {
+                (self.events)(PoolEvent::Departed(left));
             }
-            Err(PoolFault::Store(fault)) => {
-                self.retire(fault);
-                Err(NotReconciled::Retired)
-            }
-            Err(PoolFault::Chain(_)) => Err(NotReconciled::ChainUnread),
-            Err(PoolFault::TipMoved { .. }) => Err(NotReconciled::TipMoved),
-        };
-        tell(replies, &told);
+        }
+        tell(replies, &done);
     }
 
     /// Stopping: everything still waiting is told so.
