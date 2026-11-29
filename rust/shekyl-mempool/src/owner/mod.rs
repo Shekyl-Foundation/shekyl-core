@@ -11,14 +11,14 @@
 mod core;
 pub mod lanes;
 
-#[cfg(feature = "owner-test-seams")]
-pub use core::spawn_counting;
 pub use core::{
     spawn, Answer, Carriage, CarriedAnswer, DoorMaker, EventSink, EvictAnswer, Facts, FirstReading,
     KeyedChain, KeyedPool, NodeDoor, NotRead, NotReconciled, OfferReply, OperatorDoor, OutsideDoor,
     OwnerParts, OwnerThread, PoolEvent, PoolRead, PoolRow, Reading, RulesAt, ShownAnswer, TipDone,
     Wall,
 };
+#[cfg(feature = "owner-test-seams")]
+pub use core::{spawn_counting, ProofProbe};
 pub use lanes::{
     Capacity, Charge, Outside, RelayedLane, Source, SourceBound, WorkClass, PROOF_WORKERS,
 };

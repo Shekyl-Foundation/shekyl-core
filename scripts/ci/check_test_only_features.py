@@ -246,9 +246,10 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "shekyl-node's tests can show what the running node does with what its "
     "pool holds (a host's re-offer, the offline stem entry) without a "
     "transaction the chain would admit; owner::spawn_counting starts the "
-    "production owner with its step-1 runs counted on the workers, so "
-    "shekyl-chain-ingest's test can hold that a concealed answer verifies "
-    "what a fresh one does. Enabled from those two crates' dev-dependency "
+    "production owner with its step-1 runs counted on the workers, and "
+    "holdable there, so shekyl-chain-ingest's tests can hold that a "
+    "concealed answer verifies what a fresh one does and that a held worker "
+    "leaves the owner serving. Enabled from those two crates' dev-dependency "
     "edges only; a shipped pool holds only what its door admitted, and its "
     "proofs are not counted",
     (

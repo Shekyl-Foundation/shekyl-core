@@ -1,0 +1,314 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The pool's owner over real spends, at its doors (`POOL_OWNER_ROUND.md`
+//! §5a): who pays for the proofs (A2, A3), what a malformed verdict takes
+//! with it (A5), and a held relayed lane that still serves reads and takes
+//! other sources' offers (RV-9's second proof, in its owner-level form).
+//!
+//! Proofs are counted as step-1 runs on the owner's workers
+//! ([`OnCopy::proofs_run`]); an answer comes after its proofs, so a count
+//! read after the answer includes them.
+
+use std::sync::mpsc::TryRecvError;
+
+use shekyl_chain_rules::CenRow;
+use shekyl_harness_spender::Spender;
+use shekyl_mempool::owner::{Answer, Carriage, Outside};
+use shekyl_mempool::{Admission, Duplicate, Judged};
+use shekyl_wire::{Ct, Transaction};
+
+use crate::pool_door_tests::{matured, paying_the_floor, AT};
+use crate::pool_owner_support::{held, offer, offer_from, offer_through, OnCopy, WAIT};
+use crate::test_support::h;
+
+fn admitted(answer: &Answer) -> bool {
+    matches!(answer, Answer::Settled(Admission::Admitted { .. }))
+}
+
+/// `tx`'s answer from `door` as `carriage`, and the proofs it ran.
+fn counted(
+    pool: &OnCopy,
+    door: &shekyl_mempool::owner::OutsideDoor,
+    tx: &Transaction,
+    carriage: Carriage,
+) -> (Answer, u64) {
+    let before = pool.proofs_run();
+    let answer = offer_from(door, tx.clone(), carriage);
+    (answer, pool.proofs_run() - before)
+}
+
+/// `tx` with one byte of its membership proof flipped: the same weight and
+/// fee, so it passes the policy step, and refused on its bytes at step 1.
+fn garbled(tx: &Transaction) -> Transaction {
+    let mut tx = tx.clone();
+    let Ct::Fcmp {
+        prunable: Some(prunable),
+        ..
+    } = &mut tx.ct
+    else {
+        panic!("a spend carries its proof");
+    };
+    prunable.fcmp_proof[0] ^= 0x01;
+    tx
+}
+
+/// A2 (amends RV-7): a peer's duplicate of a transaction this node holds
+/// unpublished pays for its proofs in full and is answered as a duplicate;
+/// once the transaction is shown, the peer's duplicate runs none. A free
+/// duplicate of an unpublished transaction would tell the peer this node
+/// holds it. Red edit: answer an unpublished duplicate on the fast path
+/// (`may_know` true for any `Duplicate::InPool`): the first count is 0.
+#[tokio::test]
+async fn a_peers_duplicate_pays_for_its_proofs_until_the_transaction_is_shown() {
+    let (mut scenario, mined) = matured("owner-a2").await;
+    let paid = paying_the_floor(&mut scenario, &mined, 0).await;
+    let pool = OnCopy::of(&mut scenario, "owner-a2-copy").await;
+    assert!(admitted(&offer(&pool.owner.operator(), paid.clone())));
+    let peer = pool.owner.outside(Outside::Peer(1));
+    let unpublished = counted(&pool, &peer, &paid, Carriage::Stem);
+    pool.owner.node().shown(paid.txid_parts().hash);
+    let shown = counted(&pool, &peer, &paid, Carriage::Stem);
+    drop(peer);
+    drop(pool);
+    scenario.close().await;
+    for (what, (answer, _)) in [("unpublished", &unpublished), ("shown", &shown)] {
+        assert!(
+            matches!(
+                answer,
+                Answer::Settled(Admission::Duplicate(Duplicate::InPool))
+            ),
+            "{what}: {answer:?}"
+        );
+    }
+    assert_eq!(unpublished.1, 1, "an unpublished duplicate pays in full");
+    assert_eq!(shown.1, 0, "a shown duplicate runs no proof");
+}
+
+/// A3 (amends RV-8): a proof result is kept only for a transaction refused
+/// after it arrived as a broadcast. A twin over a held spend's key image,
+/// refused on CEN-I7 after its proofs, pays again on every stem resend;
+/// sent as a broadcast it pays once, and its broadcast resend runs none.
+/// A free stem resend would show this node had seen it. Red edit: keep a
+/// stem's result (drop the carriage from the kept-result condition): the
+/// second stem count is 0.
+#[tokio::test]
+async fn a_stem_resend_pays_again_and_a_broadcast_resend_does_not() {
+    let (mut scenario, mined) = matured("owner-a3").await;
+    let paid = paying_the_floor(&mut scenario, &mined, 0).await;
+    let twin = {
+        let fee = paid.fee().expect("a spend carries a fee");
+        Spender::on(scenario.network_id(), &mined).spend_coinbase(
+            scenario.wallet(),
+            h(0),
+            h(AT),
+            fee + 1_000,
+        )
+    };
+    let pool = OnCopy::of(&mut scenario, "owner-a3-copy").await;
+    assert!(admitted(&offer(&pool.owner.operator(), paid)));
+    let peer = pool.owner.outside(Outside::Peer(1));
+    let stems = [
+        counted(&pool, &peer, &twin, Carriage::Stem),
+        counted(&pool, &peer, &twin, Carriage::Stem),
+    ];
+    let broadcasts = [
+        counted(&pool, &peer, &twin, Carriage::Broadcast),
+        counted(&pool, &peer, &twin, Carriage::Broadcast),
+    ];
+    drop(peer);
+    drop(pool);
+    scenario.close().await;
+    for (answer, _) in stems.iter().chain(&broadcasts) {
+        assert!(
+            matches!(
+                answer,
+                Answer::Settled(Admission::Refused(Judged::Chain(refused)))
+                    if refused.rule == CenRow::I7
+            ),
+            "refused for state, on the held spend's image: {answer:?}"
+        );
+    }
+    assert_eq!(
+        (stems[0].1, stems[1].1),
+        (1, 1),
+        "a stem pays on every send"
+    );
+    assert_eq!(
+        (broadcasts[0].1, broadcasts[1].1),
+        (1, 0),
+        "a broadcast pays once; its resend reuses the kept result"
+    );
+}
+
+/// A5 (the owner's half): a peer whose offer is refused on its bytes has
+/// its other waiting offers answered `Dropped` — the relay closes the
+/// session on that verdict, and what it sent behind the bad offer goes with
+/// it. The three offers are queued deterministically: the node is behind,
+/// so the relayed lane is not served, and a read sent after them is
+/// answered only once all three are in the lane. Caught up, the lane takes
+/// the bad offer first (one relayed proof at a time), and the other two
+/// wait behind it. Red edit: drop the lane close on a `Stateless` verdict
+/// from a peer: the two good offers are judged and admitted.
+#[tokio::test]
+async fn a_malformed_offer_takes_its_peers_waiting_offers() {
+    let (mut scenario, mined) = matured("owner-a5").await;
+    let good = [
+        paying_the_floor(&mut scenario, &mined, 0).await,
+        paying_the_floor(&mut scenario, &mined, 1).await,
+    ];
+    let bad = garbled(&paying_the_floor(&mut scenario, &mined, 2).await);
+    let pool = OnCopy::of(&mut scenario, "owner-a5-copy").await;
+    let node = pool.owner.node();
+    let operator = pool.owner.operator();
+    let peer = pool.owner.outside(Outside::Peer(1));
+    node.set_behind(true);
+    let bad_answer = offer_through(&peer, bad, Carriage::Stem);
+    let waiting: Vec<_> = good
+        .iter()
+        .map(|tx| offer_through(&peer, tx.clone(), Carriage::Stem))
+        .collect();
+    let rows = held(&operator);
+    assert!(rows.is_empty(), "nothing judged while behind");
+    for answer in waiting.iter().chain([&bad_answer]) {
+        assert_eq!(answer.try_recv().err(), Some(TryRecvError::Empty), "queued");
+    }
+    node.set_behind(false);
+    let bad_answer = bad_answer.recv_timeout(WAIT).expect("answered");
+    let waited: Vec<Answer> = waiting
+        .iter()
+        .map(|answer| answer.recv_timeout(WAIT).expect("answered"))
+        .collect();
+    let rows = held(&operator);
+    drop(peer);
+    drop(pool);
+    scenario.close().await;
+    assert!(
+        matches!(
+            bad_answer,
+            Answer::Settled(Admission::Refused(Judged::Stateless(_)))
+        ),
+        "refused on its bytes: {bad_answer:?}"
+    );
+    for answer in &waited {
+        assert!(matches!(answer, Answer::Dropped), "{answer:?}");
+    }
+    assert!(rows.is_empty(), "nothing the peer sent is held");
+}
+
+/// RV-9's second proof, at the owner: a held relayed lane does not hold the
+/// owner. With one peer's offer waiting (the node behind, so no relayed
+/// proof runs), another session's `read_shown` is answered, another
+/// source's offer is taken into the lane — held, not ignored and not
+/// answered — and the operator's reads are served; caught up, both waiting
+/// offers are judged and admitted. The owner's thread runs no proof, so
+/// nothing a proof waits on is what a read waits on.
+///
+/// A worker held mid-proof is
+/// `a_worker_held_mid_proof_leaves_the_owner_serving`'s.
+#[tokio::test]
+async fn a_held_relayed_lane_still_serves_reads_and_takes_offers() {
+    let (mut scenario, mined) = matured("owner-rv9").await;
+    let first = paying_the_floor(&mut scenario, &mined, 0).await;
+    let second = paying_the_floor(&mut scenario, &mined, 1).await;
+    let pool = OnCopy::of(&mut scenario, "owner-rv9-copy").await;
+    let node = pool.owner.node();
+    let operator = pool.owner.operator();
+    let held_peer = pool.owner.outside(Outside::Peer(1));
+    let other = pool.owner.outside(Outside::Peer(2));
+    node.set_behind(true);
+    let waiting = offer_through(&held_peer, first, Carriage::Stem);
+    let shown = other
+        .read_shown()
+        .expect("one read in flight")
+        .recv_timeout(WAIT)
+        .expect("a read is answered while the lane holds");
+    let taken = offer_through(&other, second, Carriage::Stem);
+    let rows = held(&operator);
+    let still = (waiting.try_recv().err(), taken.try_recv().err());
+    node.set_behind(false);
+    let answers = (
+        waiting.recv_timeout(WAIT).expect("answered"),
+        taken.recv_timeout(WAIT).expect("answered"),
+    );
+    let after = held(&operator).len();
+    drop((held_peer, other));
+    drop(pool);
+    scenario.close().await;
+    assert!(shown.is_empty(), "the read answers: nothing is shown");
+    assert!(rows.is_empty(), "the operator's read answers too");
+    assert_eq!(
+        still,
+        (Some(TryRecvError::Empty), Some(TryRecvError::Empty)),
+        "both offers wait in the lane: neither ignored nor answered"
+    );
+    assert!(admitted(&answers.0) && admitted(&answers.1), "{answers:?}");
+    assert_eq!(after, 2, "both are held once judged");
+}
+
+/// RV-9's second proof with a worker held mid-proof: a peer's offer is on a
+/// proof worker that the test holds, and while it is held another
+/// session's read is answered, the operator's read is answered, the chain's
+/// reconcile at the tip is answered, and another source's offer is taken
+/// into the lane (the relayed lane may not take the last worker, so it
+/// waits, neither ignored nor answered). Released, both are admitted.
+/// Red edit: run step 1 on the owner's thread; every read then waits on
+/// the held proof.
+#[tokio::test]
+async fn a_worker_held_mid_proof_leaves_the_owner_serving() {
+    let (mut scenario, mined) = matured("owner-held-worker").await;
+    let first = paying_the_floor(&mut scenario, &mined, 0).await;
+    let second = paying_the_floor(&mut scenario, &mined, 1).await;
+    let pool = OnCopy::of(&mut scenario, "owner-held-worker-copy").await;
+    let node = pool.owner.node();
+    let operator = pool.owner.operator();
+    let held_peer = pool.owner.outside(Outside::Peer(1));
+    let other = pool.owner.outside(Outside::Peer(2));
+    pool.probe.hold();
+    let waiting = offer_through(&held_peer, first, Carriage::Stem);
+    let deadline = std::time::Instant::now() + WAIT;
+    while pool.probe.runs() == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the proof never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let shown = other
+        .read_shown()
+        .expect("one read in flight")
+        .recv_timeout(WAIT)
+        .expect("a read is answered while a worker is held");
+    let rows = held(&operator);
+    let reconciled = node
+        .tip_moved()
+        .expect("the owner runs")
+        .recv_timeout(WAIT)
+        .expect("the reconcile is answered while a worker is held");
+    let taken = offer_through(&other, second, Carriage::Stem);
+    let _round_trip = held(&operator);
+    let still = (waiting.try_recv().err(), taken.try_recv().err());
+    let runs_while_held = pool.probe.runs();
+    pool.probe.release();
+    let answers = (
+        waiting.recv_timeout(WAIT).expect("answered"),
+        taken.recv_timeout(WAIT).expect("answered"),
+    );
+    let after = held(&operator).len();
+    drop((held_peer, other));
+    drop(pool);
+    scenario.close().await;
+    assert!(shown.is_empty(), "the read answers: nothing is shown");
+    assert!(rows.is_empty(), "the operator's read answers too");
+    assert!(reconciled.is_ok(), "{reconciled:?}");
+    assert_eq!(
+        still,
+        (Some(TryRecvError::Empty), Some(TryRecvError::Empty)),
+        "the held offer is on its worker; the other waits in the lane"
+    );
+    assert_eq!(runs_while_held, 1, "one relayed proof at a time");
+    assert!(admitted(&answers.0) && admitted(&answers.1), "{answers:?}");
+    assert_eq!(after, 2, "both are held once judged");
+}

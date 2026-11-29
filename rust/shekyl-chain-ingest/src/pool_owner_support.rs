@@ -8,7 +8,6 @@
 //! at the tip, the scenario's rule schedule and the genesis policy. And an
 //! offer through a door, waited for.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +16,7 @@ use shekyl_chain_rules::AdmissionPolicy;
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_mempool::owner::{
     spawn, spawn_counting, Answer, Capacity, Carriage, Facts, OfferReply, OperatorDoor, OwnerParts,
-    OwnerThread, PoolRead, PROOF_WORKERS,
+    OwnerThread, PoolRead, ProofProbe, PROOF_WORKERS,
 };
 use shekyl_mempool::Pool;
 use shekyl_types::UnixSeconds;
@@ -69,7 +68,7 @@ fn pool_owner_counted(
     store: &Arc<ChainStore>,
     wall: UnixSeconds,
     under: &Under,
-) -> (OwnerThread, Arc<AtomicU64>) {
+) -> (OwnerThread, ProofProbe) {
     spawn_counting(owner_parts(store, wall, under)).expect("the owner starts")
 }
 
@@ -111,6 +110,29 @@ pub(crate) fn offer(door: &OperatorDoor, tx: Transaction) -> Answer {
     answered.recv_timeout(WAIT).expect("the owner answers")
 }
 
+/// Offer `tx` through `door` as `carriage`; the answer arrives on the
+/// receiver, after the offer has had its turn.
+pub(crate) fn offer_through(
+    door: &shekyl_mempool::owner::OutsideDoor,
+    tx: Transaction,
+    carriage: Carriage,
+) -> mpsc::Receiver<Answer> {
+    let (sent, answered) = mpsc::channel();
+    door.offer(tx, carriage, Box::new(Waiting(sent)));
+    answered
+}
+
+/// [`offer_through`], and wait for the answer.
+pub(crate) fn offer_from(
+    door: &shekyl_mempool::owner::OutsideDoor,
+    tx: Transaction,
+    carriage: Carriage,
+) -> Answer {
+    offer_through(door, tx, carriage)
+        .recv_timeout(WAIT)
+        .expect("the owner answers")
+}
+
 /// Everything the pool holds, waited for.
 pub(crate) fn held(door: &OperatorDoor) -> PoolRead {
     door.read_held()
@@ -124,8 +146,8 @@ pub(crate) fn held(door: &OperatorDoor) -> PoolRead {
 /// in order: the owner stops before the store closes and the copy goes.
 pub(crate) struct OnCopy {
     pub(crate) owner: OwnerThread,
-    /// Step-1 runs on the owner's workers so far.
-    runs: Arc<AtomicU64>,
+    /// The owner's step-1 runs: counted, and holdable.
+    pub(crate) probe: ProofProbe,
     pub(crate) store: Arc<ChainStore>,
     _copy: crate::test_support::TestPath,
 }
@@ -156,10 +178,10 @@ impl OnCopy {
             &under.rules.in_force(shekyl_types::BlockHeight::ZERO),
             shekyl_chain_store::apply_policy::ApplyPolicy::Full,
         ));
-        let (owner, runs) = pool_owner_counted(&store, UnixSeconds::from_raw(1), &under);
+        let (owner, probe) = pool_owner_counted(&store, UnixSeconds::from_raw(1), &under);
         Self {
             owner,
-            runs,
+            probe,
             store,
             _copy: copy,
         }
@@ -186,6 +208,6 @@ impl OnCopy {
     /// Step-1 runs on the owner's workers so far: an answer comes after
     /// its proofs, so a read after the answer counts them.
     pub(crate) fn proofs_run(&self) -> u64 {
-        self.runs.load(Ordering::SeqCst)
+        self.probe.runs()
     }
 }

@@ -869,25 +869,67 @@ pub fn spawn(parts: OwnerParts) -> std::io::Result<OwnerThread> {
     spawn_judged(parts, &door_judge())
 }
 
-/// [`spawn`], with each step-1 run counted where it runs, on the workers:
-/// the constant-work tests compare what a concealed answer and a fresh one
-/// verified. Test builds only (`owner-test-seams`).
+/// What a test sees of the owner's step-1 runs, and how it holds them
+/// ([`spawn_counting`]). Test builds only (`owner-test-seams`).
+#[cfg(feature = "owner-test-seams")]
+#[derive(Clone)]
+pub struct ProofProbe {
+    runs: Arc<std::sync::atomic::AtomicU64>,
+    held: Arc<(Mutex<bool>, std::sync::Condvar)>,
+}
+
+#[cfg(feature = "owner-test-seams")]
+impl ProofProbe {
+    /// Step-1 runs a worker has started. An answer comes after its proofs,
+    /// so a read after the answer counts them.
+    #[must_use]
+    pub fn runs(&self) -> u64 {
+        self.runs.load(Ordering::SeqCst)
+    }
+
+    /// From now on a worker that starts a step 1 waits, holding its
+    /// worker, until [`Self::release`].
+    pub fn hold(&self) {
+        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// Let every held worker run on.
+    pub fn release(&self) {
+        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        self.held.1.notify_all();
+    }
+}
+
+/// [`spawn`], with each step-1 run counted where it runs, on the workers,
+/// and holdable there: the constant-work tests compare what a concealed
+/// answer and a fresh one verified, and a held worker shows what the owner
+/// still serves. Test builds only (`owner-test-seams`).
 ///
 /// # Errors
 ///
 /// The operating system's, if a thread could not be started.
 #[cfg(feature = "owner-test-seams")]
-pub fn spawn_counting(
-    parts: OwnerParts,
-) -> std::io::Result<(OwnerThread, Arc<std::sync::atomic::AtomicU64>)> {
-    let runs = Arc::new(std::sync::atomic::AtomicU64::new(0));
+pub fn spawn_counting(parts: OwnerParts) -> std::io::Result<(OwnerThread, ProofProbe)> {
+    let probe = ProofProbe {
+        runs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        held: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+    };
     let inner = door_judge();
-    let counted = Arc::clone(&runs);
+    let seen = probe.clone();
     let judge: Judge = Arc::new(move |tx, view, rule_set, network| {
-        counted.fetch_add(1, Ordering::SeqCst);
+        seen.runs.fetch_add(1, Ordering::SeqCst);
+        let mut held = seen.held.0.lock().unwrap_or_else(PoisonError::into_inner);
+        while *held {
+            held = seen
+                .held
+                .1
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(held);
         inner(tx, view, rule_set, network)
     });
-    spawn_judged(parts, &judge).map(|owner| (owner, runs))
+    spawn_judged(parts, &judge).map(|owner| (owner, probe))
 }
 
 fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<OwnerThread> {

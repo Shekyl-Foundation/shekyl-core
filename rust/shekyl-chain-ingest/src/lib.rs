@@ -196,6 +196,10 @@ mod pool_door_tests;
 /// A pool's owner over a test's store, as the node starts one.
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_owner_support;
+/// The pool's owner over real spends: who pays for proofs, what a
+/// malformed verdict takes with it, and a held lane that still serves.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_owner_tests;
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_restart_tests;
 #[cfg(all(test, feature = "pipeline"))]
