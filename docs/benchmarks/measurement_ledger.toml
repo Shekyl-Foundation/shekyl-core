@@ -150,6 +150,7 @@ spec = [
 stale_through = [
   { through = "4665100e30a1a75f955a42fe0b24d4439c3eb3aa", note = "CEN-I4, the derived cap and the typed shape (#1543; f349f855fa, 07cea1f10c, this commit). In this path set, shekyl-fcmp's prove and verify parse the layer count as ProofLayers and bound the input count by the generator tables, where they compared it with the old cap of 8. A shape they accept does the same proof and verify work after that check. The legal domain moved: the maximum depth is 14, and the input cap is the weight limit's derivation, so the heaviest legal block is a different shape and has not been re-measured. The hybrid signature verify is untouched. The rows stay stale." },
   { through = "7d045c4b2168dfeb748bddeb93cfe462fd6d5304", note = "CEN-I4 cutover, the move (#1543, commits 55a8d08ab4, 9feecf217b, 7d045c4b21; ICD-R1). Fcmp::proof_size, FcmpPlusPlus::proof_size and the Bp+ clawback become const fn with unchanged bodies, the transaction weight model moves into shekyl-wire, and MAX_TREE_DEPTH moves to shekyl-curve-generators at the same value. No prover or verifier code path, proof byte, row count or limit changed, so nothing here moves a verify cost." },
+  { through = "455ddd9f2191e432e9699c136791ef0e743efe9c", note = "The weight model's move from #1543, landed ahead of it (commits 6996d65124, d7efc17a7b, 455ddd9f21, cherry-picked from 55a8d08ab4, 9feecf217b, 7d045c4b21; ICD-R1). Fcmp::proof_size, FcmpPlusPlus::proof_size and the Bp+ clawback become const fn with unchanged bodies, the transaction weight model moves into shekyl-wire, and MAX_TREE_DEPTH moves to shekyl-curve-generators at the same value. No prover or verifier code path, proof byte, row count or limit changed, so nothing here moves a verify cost." },
   { through = "4d1b79d21ee12affa120967bfa437c131d206908", note = "The re-vendor of fork PR #9 (54c8df4103, pin 6bf40e5118; 4d1b79d21e formats its new test). In fcmps the tape's vector commitments are computed once from their openings (Openings::commit) in place of VectorCommitmentTape::commit: the same constant-time multiexp over the same terms. The arithmetic-circuit prover no longer forms the inner-product opening point (a variable-time multiexp over 2n+1 points per proof, removed), and checks every length and evaluates every constraint in every build (field arithmetic). The verifiers are unchanged, so the verify cost this path set prices does not move. shekyl-fcmp's proof.rs gains a pinned proof-bytes test. Not re-measured." },
   { through = "104487033550cbb5dfeb03eb7ca796459cc39df5", note = "#1494: signature.rs maps fips204 0.5.0's signing failures through ml_dsa_sign_error (the attempt limit to MalformedSigningKey, anything else as before) and a signing-key parse failure to MalformedSigningKey, with their tests. The mapping runs only on an Err; the Ed25519 + ML-DSA-65 sign and verify that block verification prices are unchanged. fips204 itself moves 0.4.6 -> 0.5.0 in Cargo.lock in the same pull request, outside this path set (keygen, signing and verify outputs byte-identical over 3,000 seeds). Not re-measured; the rows stay stale from PL-D3." },
   { through = "334b41b7194ee3618eabafb33eae1d4a720808cc", note = "BA-Q9 (#1319): the Bp+ verifier adds Â's terms into the batch instead of evaluating Â with its own multiexp. Every verdict is unchanged; the cost falls. On the floor device a lone 2-output proof went 34.80 -> 18.84 ms and a batched one 19.63 -> 3.66 ms per proof (gap7_block_verify_pi4_rust_20261108T232442Z.txt and its eager control). The surge factor's Bp+ term is now that measurement; the capture's other terms are unchanged, and BA-T10 re-runs them." },
@@ -216,8 +217,15 @@ stale_through = [
   { through = "0c6029d37c8844e0c69213cba9a1d3f0c02e5b50", note = "Comments and doc strings only: text that described LMDB or the C++ store as live is restated for the Rust store. No code, constant or path changed, and nothing the capture priced moved." },
   { through = "a9f3fe58b815d59ff1d1bd42f8e0347edb03fc18", note = "Manifest only: the vendored circuit-abstraction and ec-gadgets declare rust-version 1.81, and the pin and content manifest move to the fork head that does. No code changed; nothing the capture priced moved." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", note = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
+  { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", note = "The RandomX rounding fix (option (b), RANDOMX_ROUNDING_DECISION.md, from the prototype fcc63aef32 to this commit): each floating-point instruction runs in its own asm! block that writes a fixed control word and writes the caller's back, with test-only oracles, a census and new tests beside it. The PoW hash block verification pays rises: on the floor of record the header hash went 1,171.7 -> 1,337.8 ms at the thread-CPU 99th percentile, +14.2 %, both builds compiled on the device (docs/benchmarks/rt_w10_hash_series_20261129.md); cross-built, the same device pays +3.8 %, and a 1.5 GHz test device +3.1 % (rt_w10_hash_series_20261128.md). Not a block-weight re-measurement; the block-weight rows stay stale from PL-D3." },
+  { through = "707ebbb4e107f271d1a6db19bf89529808669930", note = "fpu_rounding.rs's x86_64 fixed words become one promoted array reference (FIXED_TABLE), so a block's ldmxcsr operand is the table plus four times the mode with no pointer load in front. x86_64 only; the aarch64 code the floor captures timed is unchanged. The block-weight rows stay stale from PL-D3." },
+  { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", note = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes. The block-weight rows stay stale from PL-D3." },
+  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "The census and the panic probe are test-only and run only while a test arms them; FDIV_M is counted once per program in that test build, and the five rounding operations are one macro. Production compute_hash is the same plain-or-block bodies, and record_census exists only under cfg(test). Not re-measured; the block-weight rows stay stale from PL-D3." },
+  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
 ]
 cleared = [
+  { through = "455ddd9f2191e432e9699c136791ef0e743efe9c", reason = "#1582's landing of the weight model's move (6996d65124, d7efc17a7b, 455ddd9f21), merged here from dev. Each is patch-identical (git patch-id) to this branch's 55a8d08ab4, 9feecf217b and 7d045c4b21, which precede the signature rows' capture at 4354a1cf1d, so the tree that capture priced already held these changes and no verify cost moved. They surface only once a merge from dev touches this path set." },
+  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "#1575's RandomX rounding fix (fcc63aef32 through e53a042325). Its commits in this path set touch only shekyl-pow-randomx/src. The Ed25519 + ML-DSA-65 verify that pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_22in_ms price does not run RandomX and did not change, so those two readings do not move (ruled 2026-11-29). This is not a verdict on RandomX: it moved +5.6 % on the floor device, and the surge factor that reads it is stale." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", reason = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; nothing the block-verify or the door's captures price moved." },
 ]
 
@@ -226,11 +234,14 @@ name = "block_weight_short_term_surge_factor"
 defined_in = "config/consensus_constants.json"
 needle = '"block_weight_short_term_surge_factor": 2'
 measured_by = ["BA-T2", "BA-T10"]
-status = "current"
+status = "stale"
+stale_since = "fcc63aef32b3bd7703c6a18d9e393477d84401a1"
+carrier = "BA-T10 (BA-G4, BA-Q10). #1575's RandomX rounding fix moved RandomX +5.6 % on the floor device, and RandomX enters surge_max. S stays 2, held by ruling (Rick, 2026-11-28); no re-measurement (ruled 2026-11-29). For information, the 2026-11-29 zone re-check (docs/benchmarks/gap7_zone_recheck_pi4_rust_20261129T061205Z.txt, on a merge of #1543 and #1575) recomposes the lone bracket at depth 14 to 2.012 from 2026-11-28's slot cells with its own RandomX and lone Bp+, or 2.002 if the cells carry its +0.52 % fill drift; the lone bracket was not re-measured on the combined tree. What re-signs S is the pre-genesis follow-up 'One surge factor at every tree depth' (docs/FOLLOWUPS.md, EUP-5 G)."
 capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20261128T062911Z.txt"
 capture_rev = "0abe0ca4b113454409a6ecbe5e720f79d955fd38"
 rev_source = "capture header. The CEN-I4 block-verification sweep (2026-11-28, #1543): every candidate shape at depths 2 to 14 at the derived cap, the door's terms and RandomX, and a zone fill at depths 2, 7 and 14, in one session with the node stopped. surge_max in the conservative bracket (each slot's work plus the lone range proof) is 5.80 at depth 2 and 2.02 at depth 14; S = 2 is the integer below the deepest legal tree's figure, re-signed 2026-11-28 (C2-R2 Q3) as an Assumption."
 path_set = "block-weight"
+disposition = "floor"
 
 
 [[constant]]
@@ -240,7 +251,7 @@ needle = '"block_weight_full_reward_zone_bytes": 300000'
 measured_by = ["BA-T10"]
 status = "stale"
 stale_since = "20738bf714be3e7b31cca47fe3d614d7d7f55021"
-carrier = "BA-T10 (BA-G4, BA-Q10). PL-D3 changed the FCMP++ proof nine days after the capture."
+carrier = "BA-T10 (BA-G4, BA-Q10). PL-D3 changed the FCMP++ proof nine days after the capture. The re-check ran on 2026-11-29 (docs/benchmarks/gap7_zone_recheck_pi4_rust_20261129T061205Z.txt) on a merge of #1543 and #1575 that no branch holds, so it cannot be this row's capture: the row turns current at a capture on a commit that holds both."
 capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20260905T181144Z.txt"
 capture_rev = "8af70a60a6d444daa858d94d8b34e71b7e54eb49"
 rev_source = "capture header"
@@ -325,14 +336,14 @@ path_set = "block-weight"
 
 
 [[constant]]
-name = "pi4_hybrid_sig_8in_ms"
+name = "pi4_hybrid_sig_22in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0145;"
 measured_by = ["BA-T10"]
 status = "current"
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
 capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
-rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs: the row's name is the 8-input cap's. Same session as the cells; the cells take the larger of this reading and the 1-input one."
+rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
 
 
@@ -1208,6 +1219,7 @@ spec = [
 stale_through = [
   { through = "4665100e30a1a75f955a42fe0b24d4439c3eb3aa", note = "CEN-I4, the derived cap and the typed shape (#1543; f349f855fa, 07cea1f10c, this commit). In this path set, shekyl-fcmp's prove and verify parse the layer count as ProofLayers and bound the input count by the generator tables, where they compared it with the old cap of 8. A legal spend proves the same way after that check. The deepest legal spend is depth 14 rather than 24, and it may carry the derived input cap rather than 8, so the heaviest spend's proving time moved and has not been re-measured on the floor. The rows stay stale." },
   { through = "7d045c4b2168dfeb748bddeb93cfe462fd6d5304", note = "CEN-I4 cutover, the move (#1543, commits 55a8d08ab4, 9feecf217b, 7d045c4b21; ICD-R1). Fcmp::proof_size, FcmpPlusPlus::proof_size and the Bp+ clawback become const fn with unchanged bodies, the transaction weight model moves into shekyl-wire, and MAX_TREE_DEPTH moves to shekyl-curve-generators at the same value. No prover or verifier code path, proof byte, row count or limit changed, so nothing here moves a verify cost." },
+  { through = "455ddd9f2191e432e9699c136791ef0e743efe9c", note = "The weight model's move from #1543, landed ahead of it (455ddd9f21, cherry-picked from 7d045c4b21; ICD-R1): the transaction weight model moves into shekyl-wire and MAX_TREE_DEPTH moves to shekyl-curve-generators at the same value. No curve-tree, prover or proof code path changed, so the spend delta this path set prices does not move." },
   { through = "4d1b79d21ee12affa120967bfa437c131d206908", note = "The re-vendor of fork PR #9 (54c8df4103, pin 6bf40e5118; 4d1b79d21e formats its new test): the prover drops the inner-product opening point's variable-time multiexp and adds its constraint and length checks in every build, so a spend's proving cost moves slightly down (a seeded signing run over four shapes took 40.6 s against 49.7 s on a build VM, release, one run each; not a floor reading). The curve tree and the verifier are unchanged. Not re-measured on the floor; the rows stay stale." },
   { through = "36d0bd5715544ebc3535e2a70ffcb0a3d588f8ba", note = "collect_block_leaves returns the gindex it already assigned, one slot per output. The matcher's second walk and its scan of the new leaves are gone; the match is still skipped while the expectation map is empty. Nothing on the spend path changed. Not measured." },
   { through = "2e3576d34cdb86737b3145100ee4463a71e1d743", note = "The ingest's expectation match returns its result instead of mutating, and the ingest applies it after the store commit. Same lookups, same count; no cost moved. Not measured." },
@@ -1351,6 +1363,11 @@ stale_through = [
   { through = "28529f778001552baf1dc36f1891d0b46d7d2463", note = "The hashing actor's cutover: cache_store.rs is deleted and the crate's docs restated; the caller of the derivation is now shekyl-hasher's builder thread. PreparedCache::derive itself is unchanged, so the 341 ms record and the 200 ms target are untouched, and the row stays stale. The floor device's derive is on record since 2026-11-10 (docs/benchmarks/cache_derive_pi4_20261110.txt, about 2.1 s) under the gated row cache_derive_iai. A later commit of the same change, 28529f7780, rewords one sentence of the crate's docs and touches no code." },
   { through = "12bd06df77dadaad90ee68e61d503e1197dd67a4", note = "Rustdoc only: the workspace rustdoc gate's link fixes (#1445, this commit and its parent a5e9d05d66) change doc and plain comment lines and no code; nothing the measurement ran is added, removed or reordered. Not re-measured." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", note = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
+  { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", note = "The RandomX rounding fix (option (b), RANDOMX_ROUNDING_DECISION.md): the VM's floating-point instructions and their tests. Cache derivation runs no floating-point instruction and is unchanged. Re-measured for the record on the floor of record at 4c495163aa (docs/benchmarks/cache_derive_pi4_20261129.txt): 2.16 s median, after 2.09 s there on 2026-11-10 (cache_derive_pi4_20261110.txt); a 1.5 GHz test device read 2.30 s (cache_derive_pi4_20261128.txt). The 200 ms target is withdrawn (RANDOMX_V2_RUST.md section 8, 2026-11-29); the row stays stale until a target is restated." },
+  { through = "707ebbb4e107f271d1a6db19bf89529808669930", note = "fpu_rounding.rs's x86_64 fixed words become one promoted array reference (FIXED_TABLE), so a block's ldmxcsr operand is the table plus four times the mode with no pointer load in front. x86_64 only; the aarch64 code the floor captures timed is unchanged. Cache derivation is unchanged; the row stays stale." },
+  { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", note = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes. The row stays stale." },
+  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "The census and the panic probe are test-only and run only while a test arms them. Cache derivation runs no floating-point instruction and is unchanged. The row stays stale." },
+  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute and a doc comment; cache derivation is unchanged. The row stays stale." },
 ]
 
 [[constant]]
@@ -1360,7 +1377,7 @@ needle = "Cache derivation must be at most 200 ms."
 measured_by = ["BA-T14"]
 status = "stale"
 stale_since = "bd7cea464ecd827489d5d7eac8e88eb0a192578d"
-carrier = "BA-T14 (BA-G9, BA-Q19). The record predates the real dispatch core; 341 ms on x86 against the 200 ms target, never run on the floor."
+carrier = "BA-T14 (BA-G9, BA-Q19). The ledger's capture predates the real dispatch core: 341 ms on x86. The floor of record has since measured 2.09 s (2026-11-10) and 2.16 s (2026-11-29, docs/benchmarks/cache_derive_pi4_20261129.txt), each about eleven times the 200 ms target; a 1.5 GHz test device read 2.30 s (cache_derive_pi4_20261128.txt). The target is withdrawn (RANDOMX_V2_RUST.md section 8, 2026-11-29; RANDOMX_ROUNDING_DECISION.md section 7) and restating it is Rick's ruling (docs/FOLLOWUPS.md); until then, a floor capture would mark current a target that no longer stands."
 capture = "rust/shekyl-pow-randomx/BENCH_RESULTS.md"
 capture_rev = "f237aad327aba71cb2c59518c887e5bd44b5df8e"
 rev_source = "not recorded in the record; the last commit touching the crate's sources on the run date, 2026-05-22"
@@ -1376,6 +1393,9 @@ cleared = [
   { through = "d56e34bda4ac3b05c0018cbd8c4c607698aa2bab", reason = "In this path set, vm.rs's test module gains the_verifier_reproduces_the_canonical_known_answer (2f8386e9ae), which hashes one blob under the existing canonical test cache, its doc comment is reworded (df9ec749d1), and the test's seed check casts with try_from (d56e34bda4). Test code and a comment only: no code the verifier, the cache derivation or the VM runs is changed. VM allocation is unchanged." },
   { through = "c42ef64a2d2d26391d73686c2a8cd026a8887c15", reason = "C++ removal (#1299): comments only in shekyl-pow-randomx vm.rs; no code path changed, and nothing the capture priced has moved." },
   { through = "12bd06df77dadaad90ee68e61d503e1197dd67a4", reason = "Rustdoc only: the workspace rustdoc gate's link fixes (#1445, this commit and its parent a5e9d05d66) change doc and plain comment lines and no code; nothing the measurement ran is added, removed or reordered." },
+  { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", reason = "The RandomX rounding fix (option (b), RANDOMX_ROUNDING_DECISION.md): VmState gains one field, fp: FpEnv, a Copy struct of the caller's control word and a bool, held inline; no heap allocation is added, removed or resized, so the per-call Vm allocation the capture timed is unchanged. The rest is the instruction loop and tests." },
+  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", reason = "Test harness only: the instruction loop's cfg(test) watch, FDIV_M counted once per execute_program, and the hash-level tests moved beside vm.rs. record_census exists only under cfg(test), so a production VmState gains no field and no heap allocation. The per-call Vm allocation the capture timed is unchanged." },
+  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; VmState and the per-call Vm allocation are unchanged." },
 ]
 
 [[constant]]
@@ -1554,17 +1574,24 @@ cleared = [
   { through = "28529f778001552baf1dc36f1891d0b46d7d2463", reason = "The hashing actor's cutover: in the RandomX sources this row watches, cache_store.rs is deleted and docs are restated. compute_hash is unchanged, and pow still runs one hash under one CalcPow permit, now on a warm loan from the hasher. The per-hash thread CPU the capture timed has not moved, and HASH_CPU_NANOS is unchanged. A later commit of the same change, 28529f7780, rewords one sentence of the crate's docs and touches no code." },
   { through = "12bd06df77dadaad90ee68e61d503e1197dd67a4", reason = "Rustdoc only: the workspace rustdoc gate's link fixes (#1445, this commit and its parent a5e9d05d66) change doc and plain comment lines and no code; nothing the measurement ran is added, removed or reordered. HASH_CPU_NANOS is unchanged." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", reason = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
+  { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", reason = "After the capture's build (2d5f7e1367): fpu_rounding.rs's x86_64 fixed words become promoted constants in place of a static. x86_64 only; the aarch64 code the capture timed is unchanged." },
+  { through = "3fd14496b7021fc271aab1dc3730efa84543efd2", reason = "Sets HASH_CPU_NANOS from this capture (1,526,655,460, the header CPU p99 at 2d5f7e1367) and the test of the interval it implies (6,107 ms). The instrument the capture timed is unchanged." },
+  { through = "707ebbb4e107f271d1a6db19bf89529808669930", reason = "fpu_rounding.rs's x86_64 fixed words become one promoted array reference (FIXED_TABLE), so a block's ldmxcsr operand is the table plus four times the mode with no pointer load in front. x86_64 only; the aarch64 code the floor captures timed is unchanged." },
+  { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", reason = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes." },
+  { through = "a4a1d0fbdf579955023bf252b23838d189b5f46b", reason = "Sets HASH_CPU_NANOS from the floor of record's capture (1,337,826,433, the header CPU p99 at 4c495163aa, docs/benchmarks/rt_w10_hash_series_20261129.md), the doc comment beside it, and the interval test (5,352 ms). The instrument the capture timed is unchanged." },
+  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", reason = "Test harness only in shekyl-pow-randomx: the census and the panic probe run only while a test arms them, and the five rounding operations are one macro. Production compute_hash is unchanged, and HASH_CPU_NANOS is unchanged, so the capture still prices this tree." },
+  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; production compute_hash and HASH_CPU_NANOS are unchanged." },
 ]
 
 [[constant]]
 name = "hash_cpu_nanos"
 defined_in = "rust/shekyl-daemon-rpc/src/hash_budget.rs"
-needle = "pub const HASH_CPU_NANOS: u64 = 1_290_885_199;"
+needle = "pub const HASH_CPU_NANOS: u64 = 1_337_826_433;"
 measured_by = ["BA-T40"]
 status = "current"
-capture = "docs/benchmarks/rt_w10_request_cost_20261102.md"
-capture_rev = "3d0bf6844c06d116e3601ea62e5953dc721be202"
-rev_source = "the record's results name the build: git revision 3d0bf6844c on the floor device (docs/benchmarks/rt_w10_request_cost_20261102.md, Results). The header series' thread-CPU 99th percentile, which the hash budget charges once per hash."
+capture = "docs/benchmarks/rt_w10_hash_series_20261129.md"
+capture_rev = "4c495163aa4061da0c79f52e07b8d39e9f671dc3"
+rev_source = "capture header"
 path_set = "rpc-hash-budget"
 
 # --- gated rows: the daemon's block path ------------------------------
@@ -1847,5 +1874,14 @@ path_set = "bench-crypto-pq"
 
 [[gated_row]]
 bench = "shekyl-chain-ingest::block_path_full_iai"
+measured_by = ["BA-T2", "BA-T41"]
+path_set = "block-path"
+
+# The emission claim's block, connected on Chain L's first-settled-epoch
+# snapshot (CHAIN_FORGE.md CF-4b): the nightly capture's row, on the same
+# path set.
+
+[[gated_row]]
+bench = "shekyl-chain-ingest::emission_claim_iai"
 measured_by = ["BA-T2", "BA-T41"]
 path_set = "block-path"

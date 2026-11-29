@@ -38,8 +38,11 @@ use tokio_util::sync::CancellationToken;
 /// it.
 pub(crate) const DISK_HEADROOM_WARN_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
-/// Probe the store volume until cancelled, then return so the serving
-/// task can disarm the row as not-serving.
+/// Probe the store volume until cancelled. Cancellation is the host
+/// stopping: the probe disarms its row as not-serving and defuses its
+/// guard before returning, so the row does not read check-stopped on a
+/// clean exit. The serving task awaits this handle before it disarms
+/// the rows it owns, and a reading cannot land after not-serving.
 ///
 /// The first reading is taken immediately — the same reason the serve-set
 /// reports before the first refresh tick. A hitchhike on that tick would
@@ -54,6 +57,7 @@ pub(crate) fn spawn_disk_probe(
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let guard = alarms.check_guard(shekyl_operator_alarm::CheckOwner::Disk);
         report_disk(&alarms, observe_disk(&path, threshold_bytes));
         let mut ticker = tokio::time::interval(cadence);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -63,7 +67,11 @@ pub(crate) fn spawn_disk_probe(
         loop {
             tokio::select! {
                 biased;
-                () = cancel.cancelled() => break,
+                () = cancel.cancelled() => {
+                    report_disk(&alarms, DiskObservation::NotServing);
+                    guard.defuse();
+                    break;
+                }
                 _ = ticker.tick() => {
                     report_disk(&alarms, observe_disk(&path, threshold_bytes));
                 }

@@ -520,7 +520,7 @@ pays for a funding transfer and then for its drain, and gets nothing.
 - **It is not a guarantee.** The fee can rise before the due block; the
   plan's wait rule and its maximum (one draw window) cover that.
 - **The refusal is local to the wallet** and puts nothing on chain. It is
-  `-29546 STAKE_AMOUNT_CANNOT_BOND` (wallet RPC 0.28.0), with the
+  `-29546 STAKE_AMOUNT_CANNOT_BOND` (wallet RPC 0.29.0), with the
   requirement and the shortfall in its data, and supersedes the contract's
   "stake_in mints no new codes" pin (WI-RPC-5 F-2). Zero is no longer a
   valid amount.

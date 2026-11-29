@@ -33,6 +33,7 @@ cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
 
 | Constant | What the session reads |
 | --- | --- |
+| `block_weight_short_term_surge_factor` | the worst cold-block verify at the deepest legal tree, both brackets (S is held by ruling until the surge-bound follow-up re-signs it) |
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
@@ -143,8 +144,17 @@ profile because the default is too slow under callgrind).
 ## 9. RandomX cache derivation (`BA-T14`)
 
 **Instrument.** `shekyl-pow-randomx`'s `cache_derive` bench, light mode,
-100 samples: never yet run on the floor (341 ms on x86 against the 200 ms
-target).
+100 samples. Run on the floor of record twice: 2.09 s
+([`cache_derive_pi4_20261110.txt`](cache_derive_pi4_20261110.txt)) and
+2.16 s ([`cache_derive_pi4_20261129.txt`](cache_derive_pi4_20261129.txt)),
+each about eleven times the 200 ms target. A 1.5 GHz test device, not the
+floor, read 2.30 s
+([`cache_derive_pi4_20261128.txt`](cache_derive_pi4_20261128.txt)). The
+target is withdrawn (`RANDOMX_V2_RUST.md` §8, 2026-11-29;
+[`RANDOMX_ROUNDING_DECISION.md`](../design/RANDOMX_ROUNDING_DECISION.md)
+§7), and restating it is Rick's ruling (`docs/FOLLOWUPS.md`). The row
+stays here until a target is restated; the session then re-runs this
+bench against it.
 
 | Constant | What the session reads |
 | --- | --- |

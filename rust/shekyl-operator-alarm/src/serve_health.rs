@@ -137,10 +137,7 @@ mod tests {
     use crate::{Arming, RaisedAlarm};
 
     fn state(alarms: &OperatorAlarms) -> crate::ConditionState {
-        alarms
-            .board()
-            .condition(AlarmCondition::ServeHealth)
-            .expect("the condition has a row once observed")
+        alarms.board().condition(AlarmCondition::ServeHealth)
     }
 
     fn window(sign: u64, late: u64, lookup: u64) -> ServeCounters {

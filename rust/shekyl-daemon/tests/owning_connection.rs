@@ -45,8 +45,8 @@ const LEAVE_A_SLEEPER: &str = "SHEKYL_TEST_OWNING_SLEEPER";
 /// The test the roles re-execute.
 const TEST: &str = "SHEKYL_TEST_OWNING_TEST";
 
-/// How long the ready line may take.
-const READY: Duration = Duration::from_secs(120);
+/// How long the ready line may take: the daemon's start.
+const READY: Duration = shekyl_os_account::test_fixture::DAEMON_START;
 /// How long a stop may take, from the close to the exit.
 const STOP_ARRIVES: Duration = Duration::from_secs(60);
 /// Spacing of the polls.

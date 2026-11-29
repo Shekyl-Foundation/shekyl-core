@@ -386,7 +386,11 @@ padding step up to `N(d)` at depths 2 to 14, with a zone fill at depths 2, 7
 and 14. S = 3 held through depth 7 and failed from depth 8; at depth 14 the
 conservative `surge_max` is 2.02, and Rick re-signed S = 2 (§11). At a cap of
 8 the depth-14 figure would be 2.26, so most of the fall is depth, not the
-cap.
+cap. The zone row's re-check (2026-11-29, with #1575's RandomX change,
+`gap7_zone_recheck_pi4_rust_20261129T061205Z.txt`) reads the zone-point
+worst cold block at 7.37 s at depth 2 and 20.54 s at depth 14, against the
+7.23 s above. With RandomX 5.6 % slower, the lone bracket at depth 14
+recomposes to 2.012, or 2.002 if the slot cells carry the fills' drift.
 
 ## 4. Job 2: the work a relay wastes on one invalid transaction
 
@@ -979,6 +983,12 @@ these requirements from here:
   count and depth are on the transaction, so a node holding it already
   knows its shape. Decided in this round because moving verification off
   the transport runtime changes the hop time the embargo is built from.
+  **Ruled 2026-11-29 (`RV-Q1` (a), the pool-owner round, #1581):** the timer
+  follows the shape. Each hop prices its embargo from the transaction's
+  inputs and depth, from the per-shape verification table. Everything
+  derived from the embargo moves with it, the wallet's failed-send wait
+  first. The shape term and A6's lane wait are derived once, together, from
+  one floor-device session on the built pool owner (FOLLOWUPS).
 
 ### `ICD-R5` — one named floor device, and every embargo cell measured on it in one session (from `ICD-F12`) — RULED
 
@@ -1265,13 +1275,16 @@ integer below the conservative `surge_max` at the deepest legal tree,
 depth 14, 2.02 (C2-R2 Q3, the census rows, `config/consensus_constants.json`).
 Lowering S tightens the early-chain bound, so C2-R2 Q2 is not reopened.
 
-**Re-addressed before genesis (FOLLOWUPS, with `ICD-Q6` and EUP-5 G).** S = 2
-charges today's chain for a depth it will not reach for decades, if ever:
-cost per weight byte rises about threefold from depth 2 to depth 14 while
-weight barely moves, so one weight limit is set for the worst depth. The
-question for its round is whether weight carries a membership-proof
-verification charge, as it does for range proofs, so one S holds at every
-depth; it covers the charge's form, its effect on fees as the tree deepens,
+**Re-addressed before genesis (FOLLOWUPS, "One surge factor at every tree
+depth", EUP-5 G).** S = 2 is a placeholder, held by ruling until that round
+(Rick, 2026-11-29), and is not re-swept before it. It charges today's chain
+for a depth it will not reach for decades, if ever: cost per weight byte
+rises about threefold from depth 2 to depth 14 while weight barely moves, so
+one weight limit is set for the worst depth. The round's question is how the
+surge bound is derived dynamically, so it is not a constant signed at the
+deepest legal depth. `ICD-Q6`, a membership-proof verification charge in
+weight so one S holds at every depth, is one candidate, not the round's
+scope. Whatever it chooses covers its effect on fees as the tree deepens,
 and on the input cap, the generator counts and the reserve, which all
 recompute from the weight model. A table of S by depth was rejected on
 2026-11-08.
@@ -1339,6 +1352,7 @@ the relay lane's round (`ICD-R4`).
 - **2026-11-27 — the floor session, the relay question, the fragment count
   (Rick).** Every embargo cell measured on the floor device in one session
   (§8.1, `ICD-F21`). Whether the embargo follows the transaction's shape is a
-  named question of the relay round (`ICD-R4`). The fragment count is 8, as
+  named question of the relay round (`ICD-R4`), ruled on 2026-11-29: it
+  does (`RV-Q1` (a)). The fragment count is 8, as
   derived, and not a condition for the cutover; whether the carrier keeps
   fragments is cover-by-shape's (§11). Nothing in this round is open.

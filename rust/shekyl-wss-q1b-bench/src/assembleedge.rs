@@ -66,14 +66,15 @@ use crate::timing::DEFAULT_TOLERANCE_PCT;
 /// - The **rate model's** depth, this constant: 6, what a path's proof weight
 ///   is priced at.
 /// - The **replay window's** depth: the window that rate produces holds
-///   580 000 leaves at `S = 3` (two thirds of that at the shipped `S = 2`),
-///   which is a depth-**5** tree. It is depth 5 at
-///   every model depth from 3 to 7, because the leaf rate moves only 4.0 %
-///   across them (580 000 … 603 200) while a rung needs 38×.
+///   382 800 leaves at the shipped `S = 2` (528 leaves per block over 725
+///   blocks), which is a depth-**4** tree. It is depth 4 at every model depth
+///   from 3 to 7, because the leaf rate moves only 6.1 % across them
+///   (382 800 … 406 000) while the rung above needs 18× (`min_leaves_for_depth(5)`
+///   = 467 857). The window's depth moves with `S`: it was 5 at `S = 3`.
 ///   `the_windows_tree_depth_does_not_depend_on_the_rate_model` pins that.
 /// - The **chain's** depth, which is what the curve tree actually is. At
-///   576 000 leaves/day the chain crosses `min_leaves_for_depth(6)` =
-///   17 778 529 after about 31 days, so [`GRADED_TREE_DEPTH`](crate::corpus::GRADED_TREE_DEPTH)'s stated band is
+///   380 160 leaves/day the chain crosses `min_leaves_for_depth(6)` =
+///   17 778 529 after about 47 days, so [`GRADED_TREE_DEPTH`](crate::corpus::GRADED_TREE_DEPTH)'s stated band is
 ///   satisfied in weeks. Its judgment is sound; it simply is not a statement
 ///   about the window.
 ///
