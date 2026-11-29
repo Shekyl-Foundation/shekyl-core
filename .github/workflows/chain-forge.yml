@@ -60,6 +60,12 @@ name: chain-forge
 #   at 5,100 of its 5,179 blocks, and the small plan already exercises every
 #   kind on every pull request in scope. aarch64 forges the small and
 #   shard-fill plans, whose primitives L shares.
+# - Cost of the hosted chains at one forging (measured 2026-11-29 on the
+#   hosted runners): L's forging 1,159 s and its identity test 503 s;
+#   shard-fill 513 s on x86_64 and 417 s on aarch64, against 1,012 s and
+#   812 s at two forgings. The x86_64 job ran 111.6 minutes against the
+#   86.3 of the last scheduled run before Chain L, the aarch64 job 20.6
+#   against 27.1: about 19 runner-minutes a night more in all.
 #
 # Scope: the Rust tree and `config/`, because a forged chain's bytes depend
 # on the consensus rules, the store, the driver and the crypto beneath them,
