@@ -75,6 +75,43 @@ fn workdir() -> shekyl_os_account::test_fixture::FixtureDir {
     dir
 }
 
+/// A regular file's text, or nothing: opening a FIFO to read it would
+/// block until a writer comes.
+fn regular_file_text(path: &Path) -> String {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => std::fs::read_to_string(path).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// Wait for `child` to exit within `window`; past it, kill it and fail
+/// with `hung`, its standard error and its log file when that is a
+/// regular file (both in `dir`).
+fn exit_within(
+    mut child: std::process::Child,
+    window: std::time::Duration,
+    hung: &str,
+    dir: &Path,
+) -> std::process::ExitStatus {
+    let deadline = std::time::Instant::now() + window;
+    loop {
+        if let Some(status) = child.try_wait().expect("the child's state") {
+            return status;
+        }
+        if std::time::Instant::now() >= deadline {
+            drop(child.kill());
+            drop(child.wait());
+            panic!(
+                "{hung} after {} s\nstderr:\n{}\nlog:\n{}",
+                window.as_secs(),
+                std::fs::read_to_string(dir.join("stderr")).unwrap_or_default(),
+                regular_file_text(&dir.join("shekyld.log")),
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Run the daemon child to its exit with `args`; its exit code, its
 /// standard error and its log file (empty when absent).
 fn run(test: &str, dir: &Path, args: &[&str]) -> (i32, String, Option<String>) {
@@ -87,7 +124,15 @@ fn run(test: &str, dir: &Path, args: &[&str]) -> (i32, String, Option<String>) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr));
-    let status = shekyl_spawn::spawn_lock::with(|| command.status()).expect("the daemon child");
+    let child = shekyl_spawn::spawn_lock::with(|| command.spawn()).expect("the daemon child");
+    // A start these tests expect refused but that comes up runs until it is
+    // killed: the window turns that into a red, not a silent hang.
+    let status = exit_within(
+        child,
+        shekyl_os_account::test_fixture::DAEMON_START,
+        "the start was not refused: it is still running",
+        dir,
+    );
     (
         status.code().expect("an exit code"),
         std::fs::read_to_string(dir.join("stderr")).unwrap_or_default(),
@@ -290,19 +335,13 @@ fn a_refused_start_with_a_fifo_for_its_log_exits_at_once() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr));
-    let mut child = shekyl_spawn::spawn_lock::with(|| command.spawn()).expect("the daemon child");
-    let deadline = std::time::Instant::now() + EXITS_WITHIN;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("the child's state") {
-            break status;
-        }
-        if std::time::Instant::now() >= deadline {
-            drop(child.kill());
-            drop(child.wait());
-            panic!("the refused start hung on its FIFO log file");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
+    let child = shekyl_spawn::spawn_lock::with(|| command.spawn()).expect("the daemon child");
+    let status = exit_within(
+        child,
+        EXITS_WITHIN,
+        "the refused start hung on its FIFO log file",
+        dir.path(),
+    );
     let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
     assert_ne!(
         status.code(),

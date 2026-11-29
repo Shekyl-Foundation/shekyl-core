@@ -298,9 +298,8 @@ fn a_one_shot_uses_the_prompt_grammar_and_exits() {
     );
 }
 
-/// How long a spawned daemon may take to listen. The tunnel's end-to-end
-/// test gives its daemon the same bound (`READY`).
-const DAEMON_READY: std::time::Duration = std::time::Duration::from_secs(120);
+/// How long a spawned daemon may take to listen.
+const DAEMON_READY: std::time::Duration = shekyl_os_account::test_fixture::DAEMON_START;
 
 /// How often to try the listener while the daemon is still starting.
 const LISTEN_POLL: std::time::Duration = std::time::Duration::from_millis(200);

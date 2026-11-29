@@ -23,9 +23,27 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 /// The directory in the account's home that holds every fixture.
 pub const FIXTURE_ROOT_NAME: &str = ".shekyl-test";
+
+/// How long a test waits for a daemon it spawned, or another binary of
+/// this tree, to come up before it calls the start a hang. Every test that
+/// spawns one uses this, and none keeps a window of its own.
+///
+/// It bounds a hang; it is not a figure for how fast a start is. A start
+/// is mostly synced writes: a regtest daemon's start and stop make 52
+/// (19 `fsync`, 33 `fdatasync`: the store commits with immediate
+/// durability, and each key file is synced), 0.2 s on an idle disk. On a
+/// build host under another job's write load each one waits behind that
+/// load, and on 2026-11-27 starts ran past the 60 s and 120 s windows the
+/// tests then kept, on two hosts, while the same tests passed alone in
+/// seconds. Ten minutes is five times the longer window that failed, and a
+/// third of the thirty minutes after which CI's test runner kills a test
+/// (`rust/.config/nextest.toml`), so a start that hangs still fails by name
+/// with the test's own evidence.
+pub const DAEMON_START: Duration = Duration::from_secs(600);
 
 /// A test's own directory, removed when the value drops, a panic's unwind
 /// included.

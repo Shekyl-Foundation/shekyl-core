@@ -1263,13 +1263,13 @@ impl RegtestDaemon {
     }
 
     async fn await_ready(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
         let mut last_err = String::new();
         let log_path = self.data_dir.join("daemon.log");
         while Instant::now() < deadline {
             // Fail fast if the daemon process already exited (bad SHEKYLD_BIN,
-            // missing runtime deps, port-bind failure): polling for the full 60s
-            // would only delay an unhelpful timeout. Point at the captured log so
+            // missing runtime deps, port-bind failure): polling for the whole
+            // start window would only delay an unhelpful timeout. Point at the captured log so
             // the real cause is one `cat` away.
             if let Ok(Some(status)) = self.child.try_wait() {
                 let tail = log_tail(&log_path);
@@ -1307,7 +1307,10 @@ impl RegtestDaemon {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         let tail = log_tail(&log_path);
-        panic!("daemon RPC never became ready after 60s: {last_err}; log tail:\n{tail}");
+        panic!(
+            "daemon RPC never became ready after {} s: {last_err}; log tail:\n{tail}",
+            shekyl_os_account::test_fixture::DAEMON_START.as_secs()
+        );
     }
 
     /// The daemon's state, as the harness's listener is told it.
