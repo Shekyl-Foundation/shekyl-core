@@ -126,6 +126,9 @@ pub enum Asked {
     Complement(Vec<TxId>),
 }
 
+/// An offer waiting for its answer: its blob and where the answer goes.
+type Deferred = (Vec<u8>, Answered);
+
 /// The pool as the owner sees it, scripted per blob.
 pub struct FakePool {
     me: Weak<FakePool>,
@@ -135,6 +138,9 @@ pub struct FakePool {
     asked: Mutex<Vec<Asked>>,
     /// While closed, an offer blocks: the backpressure test's gate.
     gate: (Mutex<bool>, Condvar),
+    /// While `Some`, offers are answered later, as the real pool answers
+    /// from its own thread: each waits here until [`FakePool::answer_deferred`].
+    deferred: Mutex<Option<Vec<Deferred>>>,
 }
 
 /// One session's door to the fake pool.
@@ -144,6 +150,13 @@ struct FakeSession {
 
 impl SessionPool for FakeSession {
     fn offer(&self, blob: Vec<u8>, arrival: Arrival, answered: Answered) {
+        let mut deferred = self.pool.deferred.lock().expect("deferred");
+        if let Some(waiting) = deferred.as_mut() {
+            self.pool.record(Asked::Admit(blob.clone(), arrival));
+            waiting.push((blob, answered));
+            return;
+        }
+        drop(deferred);
         answered(self.pool.offer(&blob, arrival));
     }
 }
@@ -157,7 +170,33 @@ impl FakePool {
             shown_ids: Mutex::new(Vec::new()),
             asked: Mutex::new(Vec::new()),
             gate: (Mutex::new(true), Condvar::new()),
+            deferred: Mutex::new(None),
         })
+    }
+
+    /// From now on, offers are answered only at [`Self::answer_deferred`].
+    pub fn defer_answers(&self) {
+        *self.deferred.lock().expect("deferred") = Some(Vec::new());
+    }
+
+    /// Answer every deferred offer, and answer at once from now on.
+    pub fn answer_deferred(&self) {
+        let waiting = self
+            .deferred
+            .lock()
+            .expect("deferred")
+            .take()
+            .unwrap_or_default();
+        for (blob, answered) in waiting {
+            let verdict = self
+                .verdicts
+                .lock()
+                .expect("verdicts")
+                .get(&blob)
+                .copied()
+                .unwrap_or(Admit::Admitted(id_of(&blob)));
+            answered(verdict);
+        }
     }
 
     fn offer(&self, blob: &[u8], arrival: Arrival) -> Admit {

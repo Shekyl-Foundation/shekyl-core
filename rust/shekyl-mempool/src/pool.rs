@@ -391,7 +391,10 @@ impl Pool {
         let public = arrival.is_public();
         match self.duplicate(&txid, chain)? {
             Some(Duplicate::InPool) => {
-                if public {
+                // A block published it. A refill does not make a held entry
+                // public: it may be this node's own unbroadcast send, and a
+                // refill's sender is not trusted to say it is out.
+                if arrival == Arrival::Carried {
                     if let Some(held) = self.held.get_mut(&txid) {
                         held.record.public = true;
                     }

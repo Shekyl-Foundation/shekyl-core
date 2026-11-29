@@ -33,7 +33,7 @@ use shekyl_transport_layer::{declaration, Assessment};
 use tokio::sync::{mpsc, watch};
 
 use super::pool::{Admit, Arrival, PoolDoor};
-use super::port::{lock, Doors, Port};
+use super::port::{lock, release_held, Doors, Held, Port};
 use super::refill::{Next, Refill};
 use super::snapshot::RelaySnapshot;
 use crate::driver::{Driver, Effect};
@@ -264,9 +264,11 @@ pub(super) enum Cmd {
     RefillTaken {
         session: Established,
         parsed: Vec<TxId>,
+        /// More remain: the answer said so, or the pool did not take every
+        /// transaction (one past the session's bound, or a fault), which a
+        /// second request names again.
         more: bool,
         severed: bool,
-        taken: Taken,
     },
     /// End the task.
     Stop,
@@ -299,7 +301,6 @@ struct RefillBatch {
     parsed: Vec<TxId>,
     severed: bool,
     more: bool,
-    taken: Option<Taken>,
     inbox: mpsc::UnboundedSender<Cmd>,
 }
 
@@ -309,21 +310,19 @@ impl RefillBatch {
         match admit {
             Admit::Admitted(tx) | Admit::Held(tx) | Admit::RefusedState(tx) => self.parsed.push(tx),
             Admit::RefusedForm => self.severed = true,
-            Admit::Ignored | Admit::Fault => {}
+            // Not taken: the next request names what the pool shows, so the
+            // session answers it again.
+            Admit::Ignored | Admit::Fault => self.more = true,
         }
         self.remaining = self.remaining.saturating_sub(1);
         if self.remaining > 0 {
             return;
         }
-        let Some(taken) = self.taken.take() else {
-            return;
-        };
         let _gone = self.inbox.send(Cmd::RefillTaken {
             session: self.session.clone(),
             parsed: std::mem::take(&mut self.parsed),
             more: self.more,
             severed: self.severed,
-            taken,
         });
     }
 }
@@ -420,10 +419,13 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
     let snapshot = Arc::new(Mutex::new(Arc::new(RelaySnapshot::default())));
     let origins = Arc::new(Mutex::new(Arc::new(HashMap::new())));
     let doors: Doors = Arc::new(Mutex::new(HashMap::new()));
+    let held: Held = Arc::new(Mutex::new(Vec::new()));
     let port = Arc::new(Port::new(
         inbox_tx.clone(),
         Arc::clone(&pool),
         Arc::clone(&doors),
+        node_sync.clone(),
+        Arc::clone(&held),
     ));
     let handle = RelayHandle {
         inbox: inbox_tx,
@@ -441,6 +443,7 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         floors,
         pool,
         doors,
+        held,
         refill: Refill::default(),
         inbox_tx: inbox_tx_for_actor,
         last_sync: NodeSync::Unsynchronised,
@@ -476,6 +479,8 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     pool: Arc<dyn PoolDoor>,
     /// Every established session's pool door, shared with the port.
     doors: Doors,
+    /// The batches holding their session's permit, shared with the port.
+    held: Held,
     /// The pool refill's binding.
     refill: Refill,
     /// The task's own inbox, for the pool's answers to a refill batch.
@@ -633,14 +638,19 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 session,
                 reply,
                 taken,
-            } => self.on_refill(&session, reply, taken),
+            } => {
+                // One refill request is open at a time, so its answer needs no
+                // permit held for backpressure, and a permit held while the
+                // pool waits could keep the session from reading a block.
+                drop(taken);
+                self.on_refill(&session, reply);
+            }
             Cmd::RefillTaken {
                 session,
                 parsed,
                 more,
                 severed,
-                taken,
-            } => self.on_refill_taken(&session, &parsed, more, severed, taken),
+            } => self.on_refill_taken(&session, &parsed, more, severed),
             Cmd::Stop => {}
         }
         self.arm();
@@ -653,6 +663,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         self.driver.zone_mut().set_node_sync(sync, now);
         let turned = sync == NodeSync::Synchronised && self.last_sync != NodeSync::Synchronised;
         self.last_sync = sync;
+        if sync == NodeSync::Unsynchronised {
+            // The pool answers nothing while the node is behind: a session
+            // waiting on its batch could not read the block the node needs.
+            release_held(&self.held);
+        }
         if turned && !self.refill.open() {
             self.refill.start();
             self.start_refill();
@@ -734,7 +749,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// deadline; anything else closes the session. An accepted answer's
     /// transactions are offered through that session's door as a refill:
     /// admitted shown, and never relayed again.
-    fn on_refill(&mut self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken) {
+    fn on_refill(&mut self, session: &Established, reply: ResponseTxpoolComplement) {
         let id = connection_id(session.id());
         if !self.refill.answer(id, self.now()) {
             tracing::debug!(
@@ -747,7 +762,6 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         let door = lock(&self.doors).get(&session.id().get()).cloned();
         let (Some(door), false) = (door, reply.txs.is_empty()) else {
             let next = self.refill.taken(id, false, false);
-            drop(taken);
             self.after_refill(next);
             return;
         };
@@ -757,7 +771,6 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             parsed: Vec::new(),
             severed: false,
             more: reply.more,
-            taken: Some(taken),
             inbox: self.inbox_tx.clone(),
         }));
         for blob in reply.txs {
@@ -779,14 +792,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         parsed: &[TxId],
         more: bool,
         severed: bool,
-        taken: Taken,
     ) {
         let id = connection_id(session.id());
         let propagated = self.driver.zone_mut().record_arrival(parsed, Some(id));
         for tx in &propagated {
             self.pool.shown(tx);
         }
-        drop(taken);
         if severed {
             tracing::debug!(id = ?session.id(), "a pool refill held a malformed transaction; closing the session");
             session.close(CloseCause::new(CloseKind::SessionRefused));

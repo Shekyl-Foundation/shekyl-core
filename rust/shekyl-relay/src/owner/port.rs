@@ -11,13 +11,19 @@
 //! a session sends is charged to that session alone and its waiting offers
 //! leave with it. A 2002 batch is offered blob by blob; the pool answers
 //! each later, on its own thread, and the batch's arrival goes to the task
-//! once every answer is in. The session's `Taken` is held until then: one
-//! batch per session with the pool, the backpressure the brief names (§2
-//! rule 6). A blob that is not a transaction closes the session.
+//! once every answer is in. While the node is synchronised the session's
+//! `Taken` is held until then: one batch per session with the pool, the
+//! backpressure the brief names (§2 rule 6). A blob that is not a
+//! transaction closes the session.
 //!
-//! The pool, not the relay, holds what arrives while the node is behind:
+//! **The pool, not the relay, holds what arrives while the node is behind**:
 //! its relayed lane waits while the node is not synchronised, each session
 //! within its own bound, and judges once the node is synchronised again.
+//! **The permit is not kept while the node is behind**: the block the node
+//! is waiting for may be the next frame on this very session, and a session
+//! that could not read it would never let the node catch up. A batch that
+//! arrives while the node is behind gives its permit back at once, and the
+//! task gives back every held permit when the node falls behind ([`Held`]).
 //!
 //! A 2010 is answered here with one 2018: the transactions the pool shows
 //! that the asker lacks, as many as one answer carries, and whether more
@@ -26,7 +32,7 @@
 //! state goes to the task as a [`Cmd`].
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use shekyl_levin::{
     GetTxpoolComplement, NewTransactions, ResponseTxpoolComplement, CAP_RESPONSE_TXPOOL_COMPLEMENT,
@@ -34,23 +40,37 @@ use shekyl_levin::{
 use shekyl_p2p_session::{
     CloseCause, CloseKind, DialEnd, Established, Message, RelayOwner, SessionFacts, Taken,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::actor::{connection_id, Cmd};
 use super::pool::{Admit, Arrival, PoolDoor, SessionPool};
-use crate::graph::TxBlob;
+use crate::graph::{NodeSync, TxBlob};
 use crate::stem_watch::TxId;
 
 /// Every established session's pool door, by its socket id's number. The
 /// port offers through them; the task offers a refill through them.
 pub(super) type Doors = Arc<Mutex<HashMap<u64, Arc<dyn SessionPool>>>>;
 
+/// The batches holding their session's permit while the pool answers. The
+/// task gives every permit back when the node falls behind.
+pub(super) type Held = Arc<Mutex<Vec<Weak<Mutex<Batch>>>>>;
+
+/// Give back every permit a batch holds: the node fell behind, and the pool
+/// answers nothing until it is synchronised again.
+pub(super) fn release_held(held: &Held) {
+    for batch in lock(held).drain(..) {
+        if let Some(batch) = batch.upgrade() {
+            drop(lock(&batch).taken.take());
+        }
+    }
+}
+
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One 2002 batch with the pool: what its answers have said so far.
-struct Batch {
+pub(super) struct Batch {
     session: Established,
     fluff: bool,
     remaining: usize,
@@ -129,6 +149,8 @@ pub struct Port {
     inbox: mpsc::UnboundedSender<Cmd>,
     pool: Arc<dyn PoolDoor>,
     doors: Doors,
+    node_sync: watch::Receiver<NodeSync>,
+    held: Held,
 }
 
 impl std::fmt::Debug for Port {
@@ -144,8 +166,16 @@ impl Port {
         inbox: mpsc::UnboundedSender<Cmd>,
         pool: Arc<dyn PoolDoor>,
         doors: Doors,
+        node_sync: watch::Receiver<NodeSync>,
+        held: Held,
     ) -> Self {
-        Self { inbox, pool, doors }
+        Self {
+            inbox,
+            pool,
+            doors,
+            node_sync,
+            held,
+        }
     }
 
     fn post(&self, cmd: Cmd) {
@@ -222,6 +252,9 @@ impl RelayOwner for Port {
         } else {
             Arrival::Stem
         };
+        // Behind, the permit goes back at once: the block the node waits
+        // for may be this session's next frame.
+        let behind = *self.node_sync.borrow() == NodeSync::Unsynchronised;
         let state = Arc::new(Mutex::new(Batch {
             session: session.clone(),
             fluff: batch.dandelionpp_fluff,
@@ -230,9 +263,14 @@ impl RelayOwner for Port {
             stem: Vec::new(),
             fluffed: Vec::new(),
             severs: false,
-            taken: Some(taken),
+            taken: (!behind).then_some(taken),
             inbox: self.inbox.clone(),
         }));
+        if !behind {
+            let mut held = lock(&self.held);
+            held.retain(|batch| batch.strong_count() > 0);
+            held.push(Arc::downgrade(&state));
+        }
         for blob in batch.txs {
             let relayed: TxBlob = blob.clone().into();
             let state = Arc::clone(&state);

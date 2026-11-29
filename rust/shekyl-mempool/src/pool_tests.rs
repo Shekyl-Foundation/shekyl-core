@@ -114,3 +114,37 @@ fn work_orders_the_judged_tip_across_a_reorg() {
     );
     assert_eq!(super::judged_tip_after(Some(same_height), tie), None);
 }
+
+/// A refill does not make a held entry public: the entry may be this node's
+/// own unbroadcast send, and a refill's sender is not trusted to say it is
+/// out. A block carrying it does publish it.
+/// Red edit: publish a duplicate for every public arrival, the refill's
+/// included.
+#[test]
+fn a_refill_of_a_held_entry_leaves_it_unpublished_and_a_block_publishes_it() {
+    let chain = spendable_chain();
+    let tx = listed_on(&chain, [0x43; 32]);
+    let unpublished = crate::record::PoolRecord {
+        received: crate::record::ReceivedHour::from_raw(1),
+        public: false,
+    };
+    chain.with_view(|view| {
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let txid = pool.plant(tx.clone(), unpublished);
+        for (arrival, public) in [(Arrival::Refill, false), (Arrival::Carried, true)] {
+            let admission = pool
+                .admit_from(
+                    tx.clone(),
+                    Step1::Judge(None),
+                    arrival,
+                    UnixSeconds::from_raw(1),
+                    &view,
+                    &RuleSet::GENESIS,
+                    &AdmissionPolicy::GENESIS,
+                )
+                .unwrap();
+            assert_eq!(admission, Admission::Duplicate(Duplicate::InPool));
+            assert_eq!(pool.record(&txid).map(|record| record.public), Some(public));
+        }
+    });
+}

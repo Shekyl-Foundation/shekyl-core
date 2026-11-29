@@ -732,16 +732,17 @@ impl NodeDoor {
     }
 }
 
-/// The running owner: it makes the doors, and stopping it gets its threads
-/// back. Only the node's wiring holds it.
-pub struct OwnerThread {
+/// What makes the doors: cloned to every part of the node that makes one
+/// (the relay for each session, the RPC for each connection). Only the
+/// node's wiring hands it out.
+#[derive(Clone)]
+pub struct DoorMaker {
     inbox: Sender<Msg>,
     source_budget: usize,
     operator: Arc<SourceBound>,
-    thread: Option<JoinHandle<()>>,
 }
 
-impl OwnerThread {
+impl DoorMaker {
     /// A door for `who`, with a bound of its own. Make one for each session
     /// or connection: two doors for one source would share its queue but not
     /// its bound, and dropping either closes the source.
@@ -771,6 +772,39 @@ impl OwnerThread {
             inbox: self.inbox.clone(),
         }
     }
+}
+
+/// The running owner: stopping it gets its threads back. Only the node's
+/// wiring holds it.
+pub struct OwnerThread {
+    doors: DoorMaker,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl OwnerThread {
+    /// What makes the doors.
+    #[must_use]
+    pub fn doors(&self) -> DoorMaker {
+        self.doors.clone()
+    }
+
+    /// A door for `who` ([`DoorMaker::outside`]).
+    #[must_use]
+    pub fn outside(&self, who: Outside) -> OutsideDoor {
+        self.doors.outside(who)
+    }
+
+    /// The operator's door ([`DoorMaker::operator`]).
+    #[must_use]
+    pub fn operator(&self) -> OperatorDoor {
+        self.doors.operator()
+    }
+
+    /// The node's own door ([`DoorMaker::node`]).
+    #[must_use]
+    pub fn node(&self) -> NodeDoor {
+        self.doors.node()
+    }
 
     /// Stop the owner and wait for it and its workers.
     pub fn stop(mut self) {
@@ -778,7 +812,7 @@ impl OwnerThread {
     }
 
     fn join(&mut self) {
-        let _stopped = self.inbox.send(Msg::Stop);
+        let _stopped = self.doors.inbox.send(Msg::Stop);
         if let Some(thread) = self.thread.take() {
             let _ended = thread.join();
         }
@@ -859,9 +893,11 @@ fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<OwnerThread
             }
         })?;
     Ok(OwnerThread {
-        inbox,
-        source_budget: parts.source_budget,
-        operator: SourceBound::new(parts.source_budget),
+        doors: DoorMaker {
+            inbox,
+            source_budget: parts.source_budget,
+            operator: SourceBound::new(parts.source_budget),
+        },
         thread: Some(thread),
     })
 }
@@ -1505,6 +1541,11 @@ impl Owner {
                 });
                 if !evicted.is_empty() {
                     (self.events)(PoolEvent::Departed(evicted.clone()));
+                }
+                // A refill is admitted shown: the shown set changed now, not
+                // at a fluff event.
+                if carriage == Carriage::Refill {
+                    (self.events)(PoolEvent::ShownChanged);
                 }
             }
             Admission::Refused(Judged::Stateless(_)) => {

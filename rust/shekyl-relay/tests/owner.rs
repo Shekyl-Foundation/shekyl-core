@@ -515,3 +515,77 @@ fn a_second_answer_to_one_request_closes_the_session() {
         "the second was not offered"
     );
 }
+
+/// The pool answers nothing while the node is behind (its relayed lane
+/// waits). A batch that arrives then gives its session's permit back at
+/// once, so the session reads on: the block the node is waiting for may be
+/// its next frame. The live walk that lost three stems in one behind window
+/// is why the batches still reach the pool rather than being dropped.
+/// Red edit: hold the permit while behind.
+#[test]
+fn a_batch_while_behind_reaches_the_pool_and_the_session_reads_on() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(1)], false));
+    peer.inject_blocking(new_transactions(vec![blob(2)], false));
+    peer.inject_blocking(new_transactions(vec![blob(3)], false));
+    support::wait_until("every batch reached the pool, none answered", || {
+        rig.pool.admits().len() == 3
+    });
+    assert!(
+        rig.layer.board().get(peer.id).is_some(),
+        "the session stays"
+    );
+    rig.pool.answer_deferred();
+}
+
+/// While synchronised, the session's permit is held until the pool has
+/// answered its batch: one batch per session with the pool.
+/// Red edit: drop the permit as soon as the batch is offered.
+#[test]
+fn a_synchronised_session_waits_for_its_batch_answers() {
+    let rig = Rig::build(Build::default());
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(1)], true));
+    peer.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the first batch reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    thread::sleep(SETTLE);
+    assert_eq!(
+        rig.pool.admits().len(),
+        1,
+        "the second waits on the first's permit"
+    );
+    rig.pool.answer_deferred();
+    support::wait_until("the second batch reached the pool", || {
+        rig.pool.admits().len() == 2
+    });
+}
+
+/// A node that falls behind while a batch waits on the pool gives that
+/// batch's permit back, and the session reads on.
+/// Red edit: release nothing on the turn to unsynchronised.
+#[test]
+fn falling_behind_gives_back_a_waiting_batchs_permit() {
+    let rig = Rig::build(Build::default());
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(1)], true));
+    peer.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the first batch reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    rig.node_sync
+        .send(NodeSync::Unsynchronised)
+        .expect("the owner listens");
+    support::wait_until("the second batch reached the pool", || {
+        rig.pool.admits().len() == 2
+    });
+    rig.pool.answer_deferred();
+}
