@@ -77,16 +77,14 @@ fn populate(
 
 /// A mainnet address the build helpers accept: it decodes, and no test
 /// here reads its keys.
+/// A real account's address: `check_recipients` refuses an address whose
+/// keys no output can be built to, so filler bytes would not pass it.
 fn test_address() -> String {
-    shekyl_address::ShekylAddress::new(
-        Network::Mainnet,
-        [0xAA; 32],
-        [0xBB; 32],
-        [0xEE; 48],
-        vec![0xCC; 1184],
-    )
-    .encode()
-    .expect("encode the test address")
+    crate::engine::local_keys::LocalKeys::from_test_seed([0x5A; 32])
+        .keys
+        .to_address(Network::Mainnet)
+        .encode()
+        .expect("encode the test address")
 }
 
 fn standard_request(amount: u64) -> TxRequest {
@@ -499,6 +497,54 @@ fn too_many_recipients_are_refused_at_the_request() {
         Err(SendError::Sign(shekyl_tx_builder::SignFault::TooManyOutputs { count }))
             if count == shekyl_tx_builder::MAX_OUTPUTS + 1
     ));
+}
+
+/// An address decodes whatever its keys are. One whose keys no output can
+/// be built to is refused at the request, before selection, as an invalid
+/// recipient (`-29100`): before this check it reached the signer and came
+/// back as a signer fault.
+#[test]
+fn an_address_whose_keys_cannot_be_paid_is_refused_at_the_request() {
+    use shekyl_address::{ShekylAddress, PQC_PAYLOAD_LEN};
+
+    let good = ShekylAddress::decode(&test_address()).expect("the test address decodes");
+    // y = 0: a point of order 4.
+    let mut small_spend = good.clone();
+    small_spend.spend_key = [0u8; 32];
+    // y = 2: not a point.
+    let mut not_a_point = good.clone();
+    not_a_point.spend_key[..].fill(0);
+    not_a_point.spend_key[0] = 2;
+    // y = 0 maps to Montgomery u = 1, of low order.
+    let mut low_order_view = good.clone();
+    low_order_view.view_key = [0u8; 32];
+    // Every coefficient 4095, above the modulus: does not parse.
+    let mut bad_kem = good.clone();
+    bad_kem.ml_kem_encap_key = vec![0xff; PQC_PAYLOAD_LEN];
+
+    let mut paid = standard_request(1_000);
+    paid.recipients[0].destination = TxDestination::Address(good.encode().expect("encodes"));
+    assert!(paid.check_recipients(Network::Mainnet).is_ok());
+
+    for (name, address) in [
+        ("order-4 spend key", small_spend),
+        ("spend key not a point", not_a_point),
+        ("low-order view key", low_order_view),
+        ("unparseable ML-KEM key", bad_kem),
+    ] {
+        let mut req = standard_request(1_000);
+        req.recipients[0].destination =
+            TxDestination::Address(address.encode().expect("the address encodes"));
+        assert!(
+            matches!(
+                req.check_recipients(Network::Mainnet),
+                Err(SendError::InvalidRecipient {
+                    reason: "recipient address carries keys no payment can be made to"
+                })
+            ),
+            "{name}"
+        );
+    }
 }
 
 /// `check_recipients` names why an address cannot be paid. The sentences

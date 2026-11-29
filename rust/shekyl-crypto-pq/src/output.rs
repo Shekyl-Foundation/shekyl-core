@@ -446,18 +446,9 @@ pub(crate) fn construct_output_core(
 ) -> Result<OutputCore, CryptoError> {
     let tx_key = position.tx_key();
     let output_index = position.index();
-    // --- Input validation ---
+    // --- Input validation: the recipient's keys (`check_recipient_keys`) ---
 
-    let b_point = CompressedEdwardsY(*spend_key)
-        .decompress()
-        .ok_or(CryptoError::InvalidKeyMaterial)?;
-
-    if b_point == EdwardsPoint::default() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
-    if !b_point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
+    let b_point = checked_recipient(spend_key, x25519_pk, ml_kem_ek)?;
 
     // --- Deterministic KEM encapsulation from tx_key ---
 
@@ -734,6 +725,60 @@ pub(crate) fn prime_order_point(point: EdwardsPoint) -> Result<EdwardsPoint, Cry
         return Err(CryptoError::InvalidKeyMaterial);
     }
     Ok(point)
+}
+
+/// A recipient's spend key as a prime-order point:
+/// [`CryptoError::InvalidKeyMaterial`] for bytes that do not decompress,
+/// the identity, or a point with a small-order component.
+pub(crate) fn recipient_spend_point(spend_key: &[u8; 32]) -> Result<EdwardsPoint, CryptoError> {
+    let point = CompressedEdwardsY(*spend_key)
+        .decompress()
+        .ok_or(CryptoError::InvalidKeyMaterial)?;
+    prime_order_point(point)
+}
+
+/// Whether an output can be built to these recipient keys: exactly the
+/// refusals [`construct_output`] makes on its keys, in its order, whatever
+/// the transaction key. A sender checks a payee here before it selects
+/// inputs or proves anything.
+///
+/// # Errors
+///
+/// - [`CryptoError::InvalidKeyMaterial`]: the spend key is not a
+///   prime-order point, or the ML-KEM-768 key is not
+///   [`ML_KEM_768_EK_LEN`] bytes.
+/// - [`CryptoError::LowOrderPoint`]: the X25519 key has low order, so
+///   every shared secret with it is fixed.
+/// - [`CryptoError::EncapsulationFailed`]: the ML-KEM-768 key does not
+///   parse.
+pub fn check_recipient_keys(
+    spend_key: &[u8; 32],
+    x25519_pk: &[u8; 32],
+    ml_kem_ek: &[u8],
+) -> Result<(), CryptoError> {
+    checked_recipient(spend_key, x25519_pk, ml_kem_ek).map(|_| ())
+}
+
+/// [`check_recipient_keys`], returning the spend key's point for the
+/// output construction that made the check.
+fn checked_recipient(
+    spend_key: &[u8; 32],
+    x25519_pk: &[u8; 32],
+    ml_kem_ek: &[u8],
+) -> Result<EdwardsPoint, CryptoError> {
+    let spend_point = recipient_spend_point(spend_key)?;
+    if ml_kem_ek.len() != ML_KEM_768_EK_LEN {
+        return Err(CryptoError::InvalidKeyMaterial);
+    }
+    if crate::montgomery::is_low_order_montgomery(&MontgomeryPoint(*x25519_pk)) {
+        return Err(CryptoError::LowOrderPoint);
+    }
+    let ek_bytes: [u8; ML_KEM_768_EK_LEN] = ml_kem_ek
+        .try_into()
+        .map_err(|_| CryptoError::InvalidKeyMaterial)?;
+    ml_kem_768::EncapsKey::try_from_bytes(ek_bytes)
+        .map_err(|e| CryptoError::EncapsulationFailed(format!("invalid encap key: {e}")))?;
+    Ok(spend_point)
 }
 
 /// Decompress `hp_of_output` and require a prime-order point.
@@ -1396,15 +1441,7 @@ pub fn derive_output_key(
     spend_key: &[u8; 32],
     output_index: u64,
 ) -> Result<[u8; 32], CryptoError> {
-    let b_point = CompressedEdwardsY(*spend_key)
-        .decompress()
-        .ok_or(CryptoError::InvalidKeyMaterial)?;
-    if b_point == EdwardsPoint::default() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
-    if !b_point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
+    let b_point = recipient_spend_point(spend_key)?;
 
     let secrets = derive_output_secrets(combined_ss, output_index);
 
@@ -1607,6 +1644,7 @@ fn compute_pqc_leaf(
 mod tests {
     use super::*;
     use crate::kem::{HybridX25519MlKem, KeyEncapsulation};
+    use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
 
     fn random_tx_key() -> TxKey {
         TxKey::random().expect("the OS draws a key")
@@ -1933,6 +1971,69 @@ mod tests {
             100,
         );
         assert!(result.is_err(), "identity spend key must be rejected");
+    }
+
+    /// `check_recipient_keys` accepts exactly the keys `construct_output`
+    /// builds to, and refuses the others with the same error: a sender
+    /// that checks a payee first refuses nothing construction would build.
+    #[test]
+    fn check_recipient_keys_agrees_with_construct_output() {
+        let kem = HybridX25519MlKem;
+        let (pk, _) = kem.keypair_generate().unwrap();
+        let prime = ED25519_BASEPOINT_POINT * Scalar::from(7u64);
+        // y = 0 decodes to a point of order 4.
+        let order_four = CompressedEdwardsY([0u8; 32]).decompress().unwrap();
+        // y = p + 3, an encoding at or above the field prime.
+        let mut non_canonical = [0xffu8; 32];
+        non_canonical[0] = 0xf0;
+        non_canonical[31] = 0x7f;
+        let spends: [[u8; 32]; 6] = [
+            prime.compress().to_bytes(),
+            order_four.compress().to_bytes(),
+            (prime + order_four).compress().to_bytes(),
+            non_canonical,
+            [0xffu8; 32],
+            EdwardsPoint::default().compress().to_bytes(),
+        ];
+        let mut u_one = [0u8; 32];
+        u_one[0] = 1;
+        let x25519s: [[u8; 32]; 3] = [pk.x25519, [0u8; 32], u_one];
+        let ml_kems: [Vec<u8>; 4] = [
+            pk.ml_kem.clone(),
+            pk.ml_kem[..100].to_vec(),
+            vec![0xffu8; ML_KEM_768_EK_LEN],
+            Vec::new(),
+        ];
+        let tx_key = random_tx_key();
+        let mut accepted = 0;
+        for spend in &spends {
+            for x25519 in &x25519s {
+                for ml_kem in &ml_kems {
+                    let checked = check_recipient_keys(spend, x25519, ml_kem);
+                    let built = construct_output(
+                        tx_key.output_positions(1).at(0).unwrap(),
+                        x25519,
+                        ml_kem,
+                        spend,
+                        100,
+                    );
+                    match (&checked, &built) {
+                        (Ok(()), Ok(_)) => accepted += 1,
+                        (Err(c), Err(b)) => assert_eq!(
+                            core::mem::discriminant(c),
+                            core::mem::discriminant(b),
+                            "{c} against {b}"
+                        ),
+                        _ => panic!(
+                            "check {:?} disagrees with construction {:?}",
+                            checked.as_ref().err(),
+                            built.as_ref().err()
+                        ),
+                    }
+                }
+            }
+        }
+        assert_eq!(accepted, 1, "only the well-formed keys build");
     }
 
     #[test]

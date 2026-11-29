@@ -106,6 +106,7 @@ use shekyl_encoding::EncodingError;
 use shekyl_engine_state::{JournalPayee, JournalRecipient, PaymentRequestId, SendDestination};
 #[cfg(test)]
 use shekyl_engine_state::{LedgerBlock, SendJournalBlock, WalletSafetyConstants};
+use shekyl_tx_builder::outputs::RecipientKeys;
 use shekyl_tx_weight::GroupSize;
 
 pub use super::group_destination::GroupDestination;
@@ -448,9 +449,22 @@ impl TxRequest {
         for recipient in &self.recipients {
             match &recipient.destination {
                 TxDestination::Address(address) => {
-                    if let Err(err) = PaymentAddress::decode(address, network) {
+                    let decoded = match PaymentAddress::decode(address, network) {
+                        Ok(decoded) => decoded,
+                        Err(err) => {
+                            return Err(SendError::InvalidRecipient {
+                                reason: recipient_reason(&err),
+                            });
+                        }
+                    };
+                    // An address decodes whatever its keys are. Refuse here,
+                    // before selection, the keys no output can be built to:
+                    // the same refusals output construction makes.
+                    let payable = RecipientKeys::of_address(decoded.as_address())
+                        .and_then(|keys| keys.check());
+                    if payable.is_err() {
                         return Err(SendError::InvalidRecipient {
-                            reason: recipient_reason(&err),
+                            reason: "recipient address carries keys no payment can be made to",
                         });
                     }
                 }

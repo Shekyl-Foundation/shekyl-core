@@ -47,7 +47,7 @@
 
 use std::fmt;
 
-use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
+use curve25519_dalek::edwards::EdwardsPoint;
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -342,10 +342,7 @@ impl SpendPublicKey {
     /// the sign bit set, decodes to the identity or a point of small
     /// order. So the bytes are the point's own compression.
     pub fn prime_order_point(&self) -> Result<EdwardsPoint, CryptoError> {
-        let point = CompressedEdwardsY(self.0)
-            .decompress()
-            .ok_or(CryptoError::InvalidKeyMaterial)?;
-        crate::output::prime_order_point(point)
+        crate::output::recipient_spend_point(&self.0)
     }
 }
 
@@ -405,6 +402,7 @@ mod tests {
     use super::*;
 
     use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
+    use curve25519_dalek::edwards::CompressedEdwardsY;
     use curve25519_dalek::Scalar;
 
     /// 2^255 - 19, little-endian.
