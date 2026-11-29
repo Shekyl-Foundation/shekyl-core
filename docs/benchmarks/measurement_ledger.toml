@@ -225,7 +225,7 @@ stale_through = [
 ]
 cleared = [
   { through = "455ddd9f2191e432e9699c136791ef0e743efe9c", reason = "#1582's landing of the weight model's move (6996d65124, d7efc17a7b, 455ddd9f21), merged here from dev. Each is patch-identical (git patch-id) to this branch's 55a8d08ab4, 9feecf217b and 7d045c4b21, which precede the signature rows' capture at 4354a1cf1d, so the tree that capture priced already held these changes and no verify cost moved. They surface only once a merge from dev touches this path set." },
-  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "#1575's RandomX rounding fix (fcc63aef32 through e53a042325). Its commits in this path set touch only shekyl-pow-randomx/src. The Ed25519 + ML-DSA-65 verify that pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_22in_ms price does not run RandomX and did not change, so those two readings do not move (ruled 2026-11-29). This is not a verdict on RandomX: it moved +5.6 % on the floor device, and the surge factor that reads it is stale." },
+  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "#1575's RandomX rounding fix (fcc63aef32 through e53a042325). Its commits in this path set touch only shekyl-pow-randomx/src. The Ed25519 + ML-DSA-65 verify that pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_8in_ms price does not run RandomX and did not change, so those two readings do not move (ruled 2026-11-29). This is not a verdict on RandomX: it moved +5.6 % on the floor device, and the surge factor that reads it is stale." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", reason = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; nothing the block-verify or the door's captures price moved." },
 ]
 
@@ -336,14 +336,14 @@ path_set = "block-weight"
 
 
 [[constant]]
-name = "pi4_hybrid_sig_22in_ms"
+name = "pi4_hybrid_sig_8in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0145;"
 measured_by = ["BA-T10"]
 status = "current"
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
 capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
-rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
+rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs: the row's name is the 8-input cap's until #1570 renames it (a stale row keeps its name until its capture lands). Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
 
 
