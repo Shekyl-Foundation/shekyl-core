@@ -981,6 +981,12 @@ these requirements from here:
   count and depth are on the transaction, so a node holding it already
   knows its shape. Decided in this round because moving verification off
   the transport runtime changes the hop time the embargo is built from.
+  **Ruled 2026-11-29 (`RV-Q1` (a), the pool-owner round, #1581):** the timer
+  follows the shape. Each hop prices its embargo from the transaction's
+  inputs and depth, from the per-shape verification table. Everything
+  derived from the embargo moves with it, the wallet's failed-send wait
+  first. The shape term and A6's lane wait are derived once, together, from
+  one floor-device session on the built pool owner (FOLLOWUPS).
 
 ### `ICD-R5` — one named floor device, and every embargo cell measured on it in one session (from `ICD-F12`) — RULED
 
@@ -1338,6 +1344,7 @@ the relay lane's round (`ICD-R4`).
 - **2026-11-27 — the floor session, the relay question, the fragment count
   (Rick).** Every embargo cell measured on the floor device in one session
   (§8.1, `ICD-F21`). Whether the embargo follows the transaction's shape is a
-  named question of the relay round (`ICD-R4`). The fragment count is 8, as
+  named question of the relay round (`ICD-R4`), ruled on 2026-11-29: it
+  does (`RV-Q1` (a)). The fragment count is 8, as
   derived, and not a condition for the cutover; whether the carrier keeps
   fragments is cover-by-shape's (§11). Nothing in this round is open.
