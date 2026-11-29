@@ -20,9 +20,29 @@ use shekyl_chain_ingest::chain_l_snapshot::{self, ChainLEvent};
 
 use super::*;
 
+/// The schedule levers Chain L was forged under, from its manifest.
+pub(super) fn schedule_of(at: &ChainLEvent) -> RegtestSchedule {
+    RegtestSchedule {
+        seb: at.manifest.schedule.settlement_epoch_blocks,
+        reorg_cap: at.manifest.schedule.reorg_cap_blocks,
+    }
+}
+
+/// The height of Chain L's main-branch event `name`: read from the
+/// manifest, never written down, since a re-forge moves it.
+pub(super) fn event_height(at: &ChainLEvent, name: &str) -> u64 {
+    at.manifest
+        .events
+        .iter()
+        .find(|named| named.name == name && named.branch == "main")
+        .unwrap_or_else(|| panic!("Chain L's manifest has no main-branch event `{name}`"))
+        .height
+}
+
 /// A regtest daemon for the harness seed, its chain Chain L's snapshot at
 /// `event`, and the event it stands on. The wallet process's schedule
-/// levers are set to L's too.
+/// levers are set to L's and its epoch latch armed to them, before any
+/// wallet-side epoch arithmetic: run the test alone in its process.
 ///
 /// Prints how long the snapshot took to be ready and whether this run
 /// replayed it: a warm cache copies, a cold one (an empty cache, or a
@@ -46,10 +66,7 @@ pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ChainLEvent>) {
         },
         ready.waited.as_secs_f64(),
     );
-    let schedule = RegtestSchedule {
-        seb: at.manifest.schedule.settlement_epoch_blocks,
-        reorg_cap: at.manifest.schedule.reorg_cap_blocks,
-    };
+    let schedule = schedule_of(&at);
     let fill_from = Arc::clone(&at);
     let daemon = RegtestDaemon::start_for_seed_on_store(
         &shekyl_harness_wallet::HARNESS_SEED,
@@ -58,44 +75,13 @@ pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ChainLEvent>) {
     )
     .await;
     schedule.set_in_process_env();
+    let armed = shekyl_archival_retention::arm_settlement_epoch_override_for_regtest()
+        .expect("the schedule levers must arm before any epoch arithmetic latches the schedule");
+    assert_eq!(armed, schedule.seb, "the armed schedule is Chain L's");
     assert_eq!(
         daemon.height().await,
         at.height.to_raw() + 1,
         "the daemon's tip is the snapshot's, `{event}`"
     );
     (daemon, at)
-}
-
-/// The daemon opens Chain L's `body-fill-complete-tree` snapshot as its own
-/// chain, mines on it, and the wallet restored from the harness seed sees
-/// the funding L paid it. The walks stand on all three.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "live lane: requires SHEKYLD_BIN and the fetched hosted chain `chain-l`"]
-async fn a_daemon_on_a_chain_l_snapshot_mines_and_its_wallet_is_funded() {
-    let (daemon, at) = start_at("body-fill-complete-tree").await;
-    let tip = at.height.to_raw();
-
-    daemon.generate_blocks(1).await;
-    assert_eq!(
-        daemon.height().await,
-        tip + 2,
-        "a block mines on the snapshot's tip"
-    );
-
-    let (engine, _wallet_dir) = create_wallet(
-        daemon.wallet_rpc(),
-        &shekyl_harness_wallet::HARNESS_SEED,
-        b"chain-l-harness",
-    );
-    let arc = Arc::new(RwLock::new(engine));
-    refresh(&arc).await;
-    let spendable = spendable_balance(&arc).await;
-    assert!(
-        spendable.to_raw() > 0,
-        "the wallet restored from the harness seed sees no spendable output on Chain L"
-    );
-    eprintln!(
-        "Chain L at `{}` (tip {tip}): the harness wallet's spendable is {spendable:?}",
-        at.name
-    );
 }

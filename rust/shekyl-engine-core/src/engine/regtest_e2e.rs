@@ -4755,6 +4755,21 @@ struct SubmittedBondPost {
 }
 
 /// How the confirmed-bond fixture enters the stake.
+/// Where the persona's `stake_in` funding comes from.
+#[derive(Clone, Copy, Debug)]
+enum PersonaFunding {
+    /// Mined here: the principal is funded past the persona's needs, then
+    /// pays it one `stake_in` of the bond floor, the bond fee and `cushion`.
+    Live {
+        /// Above the floor and the fee.
+        cushion: u64,
+    },
+    /// Already on the chain the daemon started on: Chain L pays the harness
+    /// persona's slot 0 one `stake_in` of that size (`CHAIN_FORGE.md` §8),
+    /// so the fixture activates the persona and goes straight to discovery.
+    OnChain,
+}
+
 enum FixtureStake {
     /// The production [`Engine::first_stake`] entry (SP-R0 arm-#1
     /// production discharge) — the SA-R1 genesis posture: JoinMarket
@@ -4807,7 +4822,7 @@ async fn stake_persona_to_confirmed_bond(
     daemon: &RegtestDaemon,
     seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
     slot_raw: u32,
-    funding_cushion: u64,
+    funding: PersonaFunding,
     stake_entry: FixtureStake,
     wallet: Option<StakerWallet>,
 ) -> ConfirmedBondFixture {
@@ -4823,8 +4838,7 @@ async fn stake_persona_to_confirmed_bond(
         pscan_seal,
         swept_gindexes,
         verdict,
-    } = stake_persona_and_submit_bond(daemon, seed, slot_raw, funding_cushion, stake_entry, wallet)
-        .await;
+    } = stake_persona_and_submit_bond(daemon, seed, slot_raw, funding, stake_entry, wallet).await;
 
     // Accepted-and-applied (the promoted PR-4a tripwire): the daemon's
     // PR-4b bond-post Phase-C battery verifies the wallet-built post over
@@ -4905,7 +4919,7 @@ async fn plan_persona_stake(
     daemon: &RegtestDaemon,
     seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
     slot_raw: u32,
-    funding_cushion: u64,
+    funding: PersonaFunding,
     stake_entry: FixtureStake,
     wallet: Option<StakerWallet>,
 ) -> PlannedPersonaStake {
@@ -4950,36 +4964,44 @@ async fn plan_persona_stake(
     };
     eprintln!("bond fee from daemon estimate: {bond_fee}");
 
-    // Fund the principal past the persona's needs (2×: the transfer's own fee
-    // + selection churn), then fund the persona with one `stake_in`. The
-    // floor follows the entry's holdings shape.
-    let floor_holdings = match &stake_entry {
-        FixtureStake::FirstStake => HoldingsDescriptor {
-            kind: HoldingsKind::CompleteTree,
-            shard_ids: ShardSet::empty(),
-        },
-        FixtureStake::MarketBond(h) => h.clone(),
-    };
-    let funding = AtomicUnits::from_raw(
-        bond_floor(
-            &floor_holdings,
-            shekyl_archival_retention::archival_params(),
-        ) + bond_fee
-            + funding_cushion,
-    );
-    mine_until_unlocked_at_least(
-        daemon,
-        &arc,
-        AtomicUnits::from_raw(funding.to_raw() * 2),
-        MINE_BATCH_BLOCKS,
-        MAX_MINE_BATCHES,
-    )
-    .await;
-    // The production funding: activate the persona (nothing activates one in
-    // production yet — the test helper drives the actor's own activation),
-    // then `stake_in`, which pays the active persona's handed-over keys.
-    super::test_support::activate_persona(&*arc.read().await, slot_raw).await;
-    stake_in_and_confirm(daemon, &arc, funding, MINE_BATCH_BLOCKS, MAX_MINE_BATCHES).await;
+    match funding {
+        PersonaFunding::Live { cushion } => {
+            // Fund the principal past the persona's needs (2×: the transfer's
+            // own fee + selection churn), then fund the persona with one
+            // `stake_in`. The floor follows the entry's holdings shape.
+            let floor_holdings = match &stake_entry {
+                FixtureStake::FirstStake => HoldingsDescriptor {
+                    kind: HoldingsKind::CompleteTree,
+                    shard_ids: ShardSet::empty(),
+                },
+                FixtureStake::MarketBond(h) => h.clone(),
+            };
+            let amount = AtomicUnits::from_raw(
+                bond_floor(
+                    &floor_holdings,
+                    shekyl_archival_retention::archival_params(),
+                ) + bond_fee
+                    + cushion,
+            );
+            mine_until_unlocked_at_least(
+                daemon,
+                &arc,
+                AtomicUnits::from_raw(amount.to_raw() * 2),
+                MINE_BATCH_BLOCKS,
+                MAX_MINE_BATCHES,
+            )
+            .await;
+            // The production funding: activate the persona (nothing
+            // activates one in production yet — the test helper drives the
+            // actor's own activation), then `stake_in`, which pays the
+            // active persona's handed-over keys.
+            super::test_support::activate_persona(&*arc.read().await, slot_raw).await;
+            stake_in_and_confirm(daemon, &arc, amount, MINE_BATCH_BLOCKS, MAX_MINE_BATCHES).await;
+        }
+        PersonaFunding::OnChain => {
+            super::test_support::activate_persona(&*arc.read().await, slot_raw).await;
+        }
+    }
 
     // Discovery: push the shallow finality horizon past the funding block,
     // then run the production P-scan until the sealed state carries the
@@ -5200,7 +5222,7 @@ async fn stake_persona_and_submit_bond(
     daemon: &RegtestDaemon,
     seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
     slot_raw: u32,
-    funding_cushion: u64,
+    funding: PersonaFunding,
     stake_entry: FixtureStake,
     wallet: Option<StakerWallet>,
 ) -> SubmittedBondPost {
@@ -5217,7 +5239,7 @@ async fn stake_persona_and_submit_bond(
         principal,
         pscan_seal,
         plan_persona,
-    } = plan_persona_stake(daemon, seed, slot_raw, funding_cushion, stake_entry, wallet).await;
+    } = plan_persona_stake(daemon, seed, slot_raw, funding, stake_entry, wallet).await;
 
     // Sign the plan as the dispatch driver does at its due block
     // (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3), through the production
@@ -5345,7 +5367,9 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
         &daemon,
         &seed,
         SLOT,
-        FUNDING_CUSHION,
+        PersonaFunding::Live {
+            cushion: FUNDING_CUSHION,
+        },
         FixtureStake::FirstStake,
         None,
     )
@@ -5545,7 +5569,9 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         &daemon,
         &seed,
         SLOT,
-        FUNDING_CUSHION,
+        PersonaFunding::Live {
+            cushion: FUNDING_CUSHION,
+        },
         FixtureStake::FirstStake,
         None,
     )
@@ -5907,7 +5933,9 @@ async fn e2e_emission_claim_accepted_and_applied() {
         &daemon,
         &seed,
         SLOT,
-        CLAIM_FUNDING_CUSHION,
+        PersonaFunding::Live {
+            cushion: CLAIM_FUNDING_CUSHION,
+        },
         FixtureStake::MarketBond(market_holdings),
         Some(wallet),
     )
@@ -6422,7 +6450,9 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
         &daemon,
         &seed,
         SLOT,
-        FUNDING_CUSHION,
+        PersonaFunding::Live {
+            cushion: FUNDING_CUSHION,
+        },
         FixtureStake::FirstStake,
         None,
     )
@@ -6762,7 +6792,9 @@ async fn e2e_release_accepted_and_connected() {
         &daemon,
         &seed,
         SLOT,
-        FUNDING_CUSHION,
+        PersonaFunding::Live {
+            cushion: FUNDING_CUSHION,
+        },
         FixtureStake::MarketBond(market_holdings),
         Some(wallet),
     )
@@ -6982,7 +7014,9 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         &daemon,
         &seed,
         SLOT,
-        FUNDING_CUSHION,
+        PersonaFunding::Live {
+            cushion: FUNDING_CUSHION,
+        },
         FixtureStake::MarketBond(market_holdings),
         Some(wallet),
     )
@@ -8072,9 +8106,6 @@ mod body_fill;
 
 #[path = "regtest_e2e_chain_l.rs"]
 mod chain_l;
-
-#[path = "regtest_e2e_forged.rs"]
-mod forged;
 
 #[path = "regtest_e2e_sync.rs"]
 mod sync;

@@ -6,11 +6,15 @@
 //! The persona body-store fill against a live daemon (`WSS-Q4`, `WSS-Q15`
 //! to `WSS-Q18`; `docs/design/WALLET_SIDE_STORE.md` §6.5).
 //!
-//! A `#[path]` child of the regtest harness. Real daemon data only: every
-//! shard here is closed by real wallet spends mined at difficulty 1, filled
-//! from the daemon's own full-form read, and checked against the rows the
-//! persona scan sealed. The one seam is the Q16 test's, and it is named
-//! there: a real daemon whose reply is altered in transit.
+//! A `#[path]` child of the regtest harness. Real daemon data only. The two
+//! walks start on Chain L at the cut their steps begin from
+//! (`regtest_e2e_chain_l.rs`): the daemon's store is the snapshot a
+//! production replay from genesis left there, held to the pinned trace, so
+//! every shard here was closed by real spends that the node's own validator
+//! connected. Each is filled from the daemon's own full-form read and
+//! checked against the rows the persona scan sealed. The one seam is the
+//! Q16 test's, and it is named there: a real daemon whose reply is altered
+//! in transit.
 //!
 //! The draw on a filled shard is answered by the production endpoint over
 //! the production provider reading the persona body store
@@ -43,41 +47,20 @@ use super::super::holdings_fill::{CompleteTreeFillError, FillFailure, MarketFill
 use super::super::stake_engine::body_store_actor::StoredFrame;
 use super::super::stake_engine::serving::receipt_key::ResidentReceiptKey;
 use super::super::stake_engine::PSlot;
-use super::shard::{close_shard, fill_closed_shard, price_closed_shard};
+use super::chain_l::{event_height, schedule_of, start_at};
+use super::shard::{fill_shard, price_shard};
 
 type Shared = Arc<RwLock<super::super::Engine<super::super::SoloSigner>>>;
 
 const SLOT: u32 = 0;
-/// One epoch holds both closes and the stake: shard 0 closes near block 405
-/// and shard 1, after the supply its spends are mined from, near 1330. Both
-/// land in epoch 0 and are final there, so each enters a support draw's
-/// `final_count` at the open of epoch 1, its freeze epoch, and the node
-/// discards their bodies at block `2 · SEB` (`WALLET_SIDE_STORE.md` §6.5.1,
-/// §6.5.9). The walk asserts the closes land there.
-const SEB: u64 = 1_500;
-/// The shards' finality wait, and the P-scan's own test horizon.
-const REORG_CAP: u64 = PSCAN_TEST_REORG_DEPTH;
-const SCHEDULE: RegtestSchedule = RegtestSchedule {
-    seb: SEB,
-    reorg_cap: REORG_CAP,
-};
-/// Persona funding above `floor + bond fee`.
-const FUNDING_CUSHION: u64 = 12_000_000_000;
 
 fn shard(n: u64) -> ShardId {
     ShardId::from_raw(n)
 }
 
-/// Spawn the daemon on `SCHEDULE` and arm this process's schedule latch to
-/// it before any wallet-side epoch arithmetic (the walk's arming shape, and
-/// its containment caveat: run this test alone in its process).
-async fn armed_daemon(seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES]) -> RegtestDaemon {
-    let daemon = RegtestDaemon::start_for_seed_with_schedule(seed, Some(SCHEDULE)).await;
-    SCHEDULE.set_in_process_env();
-    let armed = shekyl_archival_retention::arm_settlement_epoch_override_for_regtest()
-        .expect("the schedule levers must arm before any epoch arithmetic latches the schedule");
-    assert_eq!(armed, SEB, "armed schedule must be the lever value");
-    daemon
+/// The settlement epoch `height` falls in, under `seb`.
+fn epoch_of(height: u64, seb: u64) -> u64 {
+    height / seb
 }
 
 /// What `shard` holds, from the chain: every listed transaction from
@@ -150,7 +133,7 @@ async fn holds(arc: &Shared, target: ShardId) -> bool {
 /// exclusive end, the block count less the cap (`pscan/task.rs`), which is
 /// also the bound the fill checks the scan against.
 async fn scan_to_the_horizon(daemon: &RegtestDaemon, arc: &Shared, pscan_seal: &std::path::Path) {
-    let needed = daemon.height().await.saturating_sub(REORG_CAP);
+    let needed = daemon.height().await.saturating_sub(PSCAN_TEST_REORG_DEPTH);
     refresh(arc).await;
     pscan_until(arc, pscan_seal, "the finality horizon", |s| {
         s.synced_height().to_raw() >= needed
@@ -370,14 +353,16 @@ impl Draws {
     }
 }
 
-/// A `CompleteTree` bond, end to end on one chain (`WSS-Q15`, `WSS-Q17`):
+/// A `CompleteTree` bond, end to end on one chain (`WSS-Q15`, `WSS-Q17`),
+/// from Chain L's `body-fill-complete-tree` cut:
 ///
-/// 1. Shard 0 closes and is final. The bond's own fill (`first_stake`) puts
-///    it in the body store before the post, and the post confirms.
+/// 1. Shard 0 is closed and final at the cut, shard 1 closed and not yet
+///    final. The bond's own fill (`first_stake`) puts shard 0, and only it,
+///    in the body store before the post, and the post confirms.
 /// 2. A draw on shard 0 answers 200 with a body that verifies against the
 ///    chain; a draw on a shard not held is the 404, and the count moves.
-/// 3. Shard 1 closes after the bond and is final in its close epoch. The
-///    next reconcile pass pulls it there, quietly, before its freeze epoch
+/// 3. Shard 1 goes final after the bond, in its close epoch. The next
+///    reconcile pass pulls it there, quietly, before its freeze epoch
 ///    opens: an already-joined tree is drawn on it from that open (§6.5.9).
 ///    A draw on it once the epoch has opened answers 200.
 /// 4. A body that does not verify (shard 1's frame written as shard 0's)
@@ -392,30 +377,37 @@ impl Draws {
 ///    shard; the refusal names the node's recovery fetch, the only way the
 ///    bodies come back (§6.5.4). The reconcile's alarm says the same.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "body-fill-complete-tree lane (run_live_daemon_gates.sh ARMED_BODY_FILL_COMPLETE_TREE): requires SHEKYLD_BIN; closes two shards with some four hundred real spends, stakes, and walks past the discard boundary"]
+#[ignore = "body-fill-complete-tree lane (run_live_daemon_gates.sh ARMED_BODY_FILL_COMPLETE_TREE): requires SHEKYLD_BIN and the fetched chain-l; stakes on Chain L's cut and walks past the discard boundary"]
 async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
-    let seed = [0x5Au8; shekyl_crypto_pq::account::SEED_BYTES];
-    let daemon = armed_daemon(&seed).await;
+    let (daemon, at) = start_at("body-fill-complete-tree").await;
+    let seed = shekyl_harness_wallet::HARNESS_SEED;
+    let schedule = schedule_of(&at);
+    let closed = at.closed();
+    assert_eq!(
+        closed.len(),
+        2,
+        "shards 0 and 1 are closed at the cut: {closed:?}"
+    );
+    let (zero_close, one_close) = (closed[0].1.to_raw(), closed[1].1.to_raw());
+    assert_eq!(
+        epoch_of(zero_close, schedule.seb),
+        epoch_of(one_close, schedule.seb),
+        "both shards close in one epoch (at {zero_close} and {one_close}), so the next is \
+         both freeze epochs"
+    );
+    let freeze_open = (epoch_of(one_close, schedule.seb) + 1) * schedule.seb;
     let wallet = staker_wallet(daemon.wallet_rpc(), &seed, PSlot::from_raw(SLOT)).await;
     let base = wallet.1.path().join("wallet");
     let pscan_seal = shekyl_engine_file::paths::pscan_state_path_from(&base);
 
-    // (1) Shard 0: closed, final and scanned — and not filled here. The
-    // bond's own fill must do it.
-    let zero = close_shard(
-        &daemon,
-        &wallet.0,
-        &wallet.2,
-        &pscan_seal,
-        shard(0),
-        SCHEDULE,
-    )
-    .await;
+    // (1) Shard 0: closed and final at the cut, and not filled here. Shard 1
+    // closed at the cut and is not final yet. The bond's own fill must put
+    // shard 0 in the store, and only shard 0.
     let fixture = stake_persona_to_confirmed_bond(
         &daemon,
         &seed,
         SLOT,
-        FUNDING_CUSHION,
+        PersonaFunding::OnChain,
         FixtureStake::FirstStake,
         Some(wallet),
     )
@@ -425,51 +417,29 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
         holds_verified(&arc, shard(0)).await,
         "the CompleteTree bond's fill put shard 0 in the body store, whole"
     );
+    assert!(
+        !holds(&arc, shard(1)).await,
+        "shard 1 was not final when the bond filled, so the fill left it to the reconcile"
+    );
 
     // (2) A draw on it, and a 404.
-    draw_and_check(&daemon, &arc, &seed, shard(0), zero.close_height, shard(7)).await;
+    draw_and_check(&daemon, &arc, &seed, shard(0), zero_close, shard(7)).await;
 
-    // (3) The next shard, pulled after finality and before its freeze epoch
-    // opens.
+    // (3) Shard 1, final since the cut's cap ran out, pulled by the first
+    // reconcile pass before its freeze epoch opens.
+    let final_count = one_close + schedule.reorg_cap + 1 + PSCAN_TEST_REORG_DEPTH;
+    let count = daemon.height().await;
+    if count < final_count {
+        daemon.generate_blocks(final_count - count).await;
+    }
+    scan_to_the_horizon(&daemon, &arc, &pscan_seal).await;
     let alarms = ShardAlarms::default();
     let mut state = ReconcileState::default();
     assert_eq!(alarms.report().last_check, None, "no check before a pass");
-    let first = reconcile(&daemon, &arc, &mut state, &alarms).await;
-    assert_eq!(
-        alarms.report(),
-        ShardAlarmReport {
-            last_check: Some(ShardCheck {
-                height: first,
-                shards: 1,
-            }),
-            alarms: Vec::new(),
-        },
-        "the first pass checks the one owed shard, and everything owed is held"
-    );
-    let one = close_shard(
-        &daemon,
-        &arc,
-        &fixture.principal,
-        &pscan_seal,
-        shard(1),
-        SCHEDULE,
-    )
-    .await;
-    assert!(
-        zero.close_height < SEB && one.close_height < SEB,
-        "both shards close in epoch 0 (at {} and {}), so epoch 1 is both freeze epochs: \
-         SEB must exceed the closes",
-        zero.close_height,
-        one.close_height
-    );
-    assert!(
-        !holds(&arc, shard(1)).await,
-        "nothing has filled shard 1 yet"
-    );
     let pulled = reconcile(&daemon, &arc, &mut state, &alarms).await;
     assert!(
         holds_verified(&arc, shard(1)).await,
-        "the pass pulled the newly final shard"
+        "the pass pulled the shard that went final after the bond's fill"
     );
     assert_eq!(
         alarms.report(),
@@ -480,20 +450,20 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
             }),
             alarms: Vec::new(),
         },
-        "a routine pull is not an alarm, and the pass that filled checks both shards"
+        "a routine pull is not an alarm, and the pass checks both owed shards"
     );
     let tip = daemon.height().await - 1;
     assert!(
-        tip < SEB,
-        "the pull ran in shard 1's close epoch, before the freeze epoch's open at {SEB} \
-         where a support draw first counts it (tip {tip})"
+        tip < freeze_open,
+        "the pull ran in shard 1's close epoch, before the freeze epoch's open at \
+         {freeze_open} where a support draw first counts it (tip {tip})"
     );
     // Into the freeze epoch: the draw that open makes possible is answered.
     let count = daemon.height().await;
-    if count <= SEB {
-        daemon.generate_blocks(SEB + 1 - count).await;
+    if count <= freeze_open {
+        daemon.generate_blocks(freeze_open + 1 - count).await;
     }
-    draw_and_check(&daemon, &arc, &seed, shard(1), one.close_height, shard(7)).await;
+    draw_and_check(&daemon, &arc, &seed, shard(1), one_close, shard(7)).await;
 
     // (4) A body that does not verify.
     let stake = arc.read().await.stake_handle().expect("a staker");
@@ -527,7 +497,7 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
     // serve reports the shard; the pass that report wakes, between sweeps,
     // checks that shard and refills it, and records no full check.
     stake.bodies.tamper_chunk_for_test(shard(0), 0).await;
-    let suspects = draw_on_a_damaged_shard(&daemon, &arc, &seed, shard(0), zero.close_height).await;
+    let suspects = draw_on_a_damaged_shard(&daemon, &arc, &seed, shard(0), zero_close).await;
     assert_eq!(suspects, [shard(0)].into_iter().collect());
     let alarms = ShardAlarms::default();
     let woke = reconcile_suspects(&daemon, &arc, &suspects, &mut swept, &alarms).await;
@@ -552,7 +522,7 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
         holds_verified(&arc, shard(0)).await,
         "refilled from the node after the serve fault"
     );
-    draw_and_check(&daemon, &arc, &seed, shard(0), zero.close_height, shard(7)).await;
+    draw_and_check(&daemon, &arc, &seed, shard(0), zero_close, shard(7)).await;
 
     // (5) The store file deleted, the wallet reopened.
     drop(stake);
@@ -597,8 +567,15 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
     );
     assert!(holds_verified(&arc, shard(0)).await && holds_verified(&arc, shard(1)).await);
 
-    // (6) Past the boundary: the node has discarded both shards' bodies.
-    let boundary = 2 * SEB;
+    // (6) Past the boundary: the node has discarded both shards' bodies, two
+    // epochs after their close epoch (`WALLET_SIDE_STORE.md` §6.5.1), where
+    // the forge recorded it.
+    let boundary = event_height(&at, "shard-0-discarded");
+    assert_eq!(
+        boundary,
+        (epoch_of(zero_close, schedule.seb) + 2) * schedule.seb,
+        "the discard is two epochs after the close epoch"
+    );
     let count = daemon.height().await;
     if count <= boundary {
         daemon.generate_blocks(boundary + 1 - count).await;
@@ -643,48 +620,47 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
         [missing_discarded(0), missing_discarded(1)]
     );
     eprintln!(
-        "complete-tree body fill: shards 0 and 1 (closed at {} and {}) filled, served, pulled, \
-         repaired and refused past the boundary; principal {principal}",
-        zero.close_height, one.close_height
+        "complete-tree body fill: shards 0 and 1 (closed at {zero_close} and {one_close}) \
+         filled, served, pulled, repaired and refused past the boundary; principal {principal}"
     );
     drop(stake);
     drop(_tmp);
 }
 
-/// A market bond (`WSS-Q4`): a shard set naming a shard that is not final is
-/// refused before anything is filled or posted; the final shard, filled
-/// while the node holds it, posts at its first admissible join (§6.5.2) and
-/// is served.
+/// A market bond (`WSS-Q4`), from Chain L's `body-fill-market` cut: a shard
+/// set naming a shard that is not final is refused before anything is
+/// filled or posted; the final shard, filled while the node holds it, posts
+/// at its first admissible join (§6.5.2) and is served.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "body-fill-market lane (run_live_daemon_gates.sh ARMED_BODY_FILL_MARKET): requires SHEKYLD_BIN; closes a shard with some two hundred real spends and stakes a market bond onto it"]
+#[ignore = "body-fill-market lane (run_live_daemon_gates.sh ARMED_BODY_FILL_MARKET): requires SHEKYLD_BIN and the fetched chain-l; stakes a market bond onto a shard closed on Chain L"]
 async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves() {
-    let seed = [0x5Bu8; shekyl_crypto_pq::account::SEED_BYTES];
-    let daemon = armed_daemon(&seed).await;
+    let started = Instant::now();
+    let (daemon, at) = start_at("body-fill-market").await;
+    let seed = shekyl_harness_wallet::HARNESS_SEED;
+    let schedule = schedule_of(&at);
+    let closed = at.closed();
+    assert_eq!(
+        closed.len(),
+        2,
+        "shards 0 and 1 are closed at the cut, and shard 2 is open: {closed:?}"
+    );
+    let zero_close = closed[0].1.to_raw();
     let wallet = staker_wallet(daemon.wallet_rpc(), &seed, PSlot::from_raw(SLOT)).await;
     let pscan_seal =
         shekyl_engine_file::paths::pscan_state_path_from(&wallet.1.path().join("wallet"));
-    let zero = close_shard(
-        &daemon,
-        &wallet.0,
-        &wallet.2,
-        &pscan_seal,
-        shard(0),
-        SCHEDULE,
-    )
-    .await;
 
-    // Shard 1 is open. With the scan at the horizon, that is "not final",
+    // Shard 2 is open. With the scan at the horizon, that is "not final",
     // not "not scanned yet".
     scan_to_the_horizon(&daemon, &wallet.0, &pscan_seal).await;
-    let both = HoldingsDescriptor {
+    let with_open = HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
-        shard_ids: ShardSet::new(vec![0, 1]).expect("two shards"),
+        shard_ids: ShardSet::new(vec![0, 2]).expect("two shards"),
     };
-    let err = super::super::Engine::fill_market(wallet.0.clone(), &daemon.target(), both)
+    let err = super::super::Engine::fill_market(wallet.0.clone(), &daemon.target(), with_open)
         .await
         .expect_err("an open shard is refused");
     assert!(
-        matches!(err, MarketFillError::NotFinal { shard: s } if s == shard(1)),
+        matches!(err, MarketFillError::NotFinal { shard: s } if s == shard(2)),
         "{err}"
     );
     assert!(
@@ -693,25 +669,33 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
     );
 
     // The final shard, filled while the node holds it, then priced and
-    // posted. Shard 0 closed in epoch 0, so its first pricing pass is the
-    // last block of epoch 1 and its first admissible join is the discard
-    // block, `2 · SEB` (§6.5.2): the fill has to finish before the post can
-    // connect.
-    fill_closed_shard(&daemon, &wallet.0, &zero).await;
+    // posted. Its first admissible compact join is the block after the slash
+    // pass that prices it (§6.5.2), the one the forge's own compact join took,
+    // and the fill has to finish before the node discards its bodies.
+    fill_shard(&daemon, &wallet.0, shard(0), started).await;
     let filled_at = daemon.height().await - 1;
+    let discard = event_height(&at, "shard-0-discarded");
     assert!(
-        filled_at < 2 * SEB,
-        "filled before the discard block (tip {filled_at})"
+        filled_at < discard,
+        "filled before the discard block {discard} (tip {filled_at})"
     );
-    let priced = price_closed_shard(&daemon, &zero, SCHEDULE).await;
+    let priced = price_shard(
+        &daemon,
+        shard(0),
+        zero_close,
+        schedule.reorg_cap,
+        schedule,
+        started,
+    )
+    .await;
     eprintln!(
         "shard 0 priced by epoch {} at {}",
         priced.priced_by_epoch, priced.pass_height
     );
     assert_eq!(
-        (priced.priced_by_epoch, priced.pass_height + 1),
-        (0, 2 * SEB),
-        "an epoch-0 shard is priced by pass 0 and joins at the discard block"
+        priced.pass_height + 1,
+        event_height(&at, "first-compact-join"),
+        "the shard joins where the forge's first compact join did"
     );
     let market = HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
@@ -721,21 +705,13 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
         &daemon,
         &seed,
         SLOT,
-        FUNDING_CUSHION,
+        PersonaFunding::OnChain,
         FixtureStake::MarketBond(market),
         Some(wallet),
     )
     .await;
     assert!(holds_verified(&fixture.arc, shard(0)).await);
-    draw_and_check(
-        &daemon,
-        &fixture.arc,
-        &seed,
-        shard(0),
-        zero.close_height,
-        shard(5),
-    )
-    .await;
+    draw_and_check(&daemon, &fixture.arc, &seed, shard(0), zero_close, shard(5)).await;
 }
 
 /// The one seam (`WSS-Q16`), named: a real daemon whose block reply is

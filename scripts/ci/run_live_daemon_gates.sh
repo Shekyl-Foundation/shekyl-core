@@ -357,27 +357,25 @@ ARMED_SLOW=(
   engine::regtest_e2e::sync::a_node_syncs_fifteen_spans_from_a_peer
 )
 
-# The persona body-store fill (WSS-Q4, WSS-Q15..Q18), each walk closing
-# shards with real wallet spends through `regtest_e2e_shard.rs`. One lane
-# each, so each is its own nightly job with its own timeout: in the slow
-# lane they took it past its job limit (2026-11-21, CompleteTree green in
-# 7 214 s on the hosted runner, the market walk then cut at 240 minutes),
-# and the hosted maximum of 360 minutes cannot hold the slow lane and both.
-# Until the walks start from a forged chain (ruled 2026-11-21; the wallet
-# lane), most of each walk is that chain being built: on the hosted runner
-# closing shard 0 took 1 727 s and shard 1 about 3 465 s.
-#   GATE_LANE=body-fill-complete-tree — a CompleteTree bond filled,
-#     posted, served, its next shard pulled, a corrupt body and a deleted
-#     store repaired, and the fill refused past the discard boundary.
-#     Shard 1 closes at 1 328 and is pulled in its close epoch, before its
-#     freeze epoch opens at 1 500 (SEB 1 500).
-#   GATE_LANE=body-fill-market — a market bond refused on a shard that is
-#     not final, then filled, posted and served. Shard 0 closes at 405, is
-#     filled before the discard block 3 000, priced by pass 0 at 2 999.
-# Green 2026-11-20, local debug build, the two side by side: CompleteTree
-# 12 888 s; market 7 950 s. Red 2026-11-19, before the walk pulled in the
-# close epoch: the horizon wait timed out, "pscan did not observe the
-# finality horizon".
+# The persona body-store fill (WSS-Q4, WSS-Q15..Q18). Each walk starts on
+# Chain L at the cut its steps begin from: the daemon's chain store is that
+# event's snapshot, built by the production replay from genesis and held to
+# the pinned trace (regtest_e2e_chain_l.rs, CHAIN_FORGE.md §8), and the
+# lane fetches L first. One lane each, so each is its own nightly job with
+# its own timeout. Before the move each walk built its chain with real
+# wallet spends, most of its time: on the hosted runner (2026-11-21)
+# closing shard 0 took 1 727 s and shard 1 about 3 465 s, and CompleteTree
+# passed in 7 214 s.
+#   GATE_LANE=body-fill-complete-tree — at `body-fill-complete-tree`
+#     (shard 0 closed at 677 and final, shard 1 closed at 695 and not):
+#     a CompleteTree bond filled, posted, served, shard 1 pulled before its
+#     freeze epoch opens at 900, a corrupt body and a deleted store
+#     repaired, and the fill refused past the discard boundary at 1 200.
+#   GATE_LANE=body-fill-market — at `body-fill-market` (shards 0 and 1
+#     final, shard 2 open): a market bond refused on the open shard, then
+#     shard 0 filled before its discard at 1 200, priced by the pass at
+#     899, joined at 900 where the forge's first compact join did, and
+#     served.
 ARMED_BODY_FILL_COMPLETE_TREE=(
   engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
 )
@@ -513,6 +511,19 @@ if [ "$regtest_ignored" -ne "$accounted" ]; then
 fi
 
 GATE_LANE="${GATE_LANE:-pr}"
+# The body-fill walks start on Chain L (regtest_e2e_chain_l.rs). Its pinned
+# copy is fetched before the first gate, every layer checked against its
+# pin, so a lane without it fails at once and names the remedy (rule 47).
+# The walk builds its snapshot from genesis through the production replay
+# when the cache does not hold it; CI keeps none between runs
+# (CHAIN_FORGE.md §8).
+fetch_chain_l() {
+  python3 "$REPO_ROOT/scripts/ci/fetch_test_chain.py" chain-l || {
+    echo "FATAL: Chain L did not fetch: the body-fill walks start on its snapshots" >&2
+    exit 1
+  }
+}
+
 case "$GATE_LANE" in
   pr)
     LANE_GATES=("${ARMED[@]}")
@@ -528,8 +539,14 @@ case "$GATE_LANE" in
     }
     ;;
   slow) LANE_GATES=("${ARMED_SLOW[@]}") ;;
-  body-fill-complete-tree) LANE_GATES=("${ARMED_BODY_FILL_COMPLETE_TREE[@]}") ;;
-  body-fill-market) LANE_GATES=("${ARMED_BODY_FILL_MARKET[@]}") ;;
+  body-fill-complete-tree)
+    LANE_GATES=("${ARMED_BODY_FILL_COMPLETE_TREE[@]}")
+    fetch_chain_l
+    ;;
+  body-fill-market)
+    LANE_GATES=("${ARMED_BODY_FILL_MARKET[@]}")
+    fetch_chain_l
+    ;;
   embargo) LANE_GATES=("${ARMED_EMBARGO[@]}") ;;
   acceptance)
     LANE_GATES=("${ACCEPTANCE[@]}")
