@@ -326,14 +326,14 @@ path_set = "block-weight"
 
 
 [[constant]]
-name = "pi4_hybrid_sig_8in_ms"
+name = "pi4_hybrid_sig_22in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0145;"
 measured_by = ["BA-T10"]
 status = "current"
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
 capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
-rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs: the row's name is the 8-input cap's. Same session as the cells; the cells take the larger of this reading and the 1-input one."
+rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
 
 
