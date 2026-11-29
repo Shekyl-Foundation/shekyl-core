@@ -7,7 +7,7 @@
 //!
 //! Mapping onto the board is [`shekyl_operator_alarm::serve_health`] — this
 //! module owns how often the host's counters are sampled and publishes the
-//! windowed [`ServeHealthObservation`](shekyl_operator_alarm::serve_health::ServeHealthObservation)s. A dedicated task rather than a
+//! windowed [`ServeHealthObservation`]s. A dedicated task rather than a
 //! line in the refresh loop, for the reason the disk probe is one: the
 //! counters are not a serve-set reading, and the refresh they would
 //! otherwise ride on awaits the store actor with no timeout. A key that
@@ -18,14 +18,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_operator_alarm::serve_health::{apply as report_health, TickWindow};
+use shekyl_operator_alarm::serve_health::{
+    apply as report_health, ServeHealthObservation, TickWindow,
+};
 use shekyl_operator_alarm::OperatorAlarms;
 use shekyl_p_host::ServeCounters;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-/// Sample the host's counters until cancelled, then return so the serving
-/// task can disarm the row as not-serving.
+/// Sample the host's counters until cancelled. Cancellation is the host
+/// stopping: the probe disarms its row as not-serving and defuses its
+/// guard before returning, so a clean exit does not read check-stopped.
+/// The serving task awaits this handle before it disarms the rows it
+/// owns, and a reading cannot land after not-serving.
 ///
 /// `sample` is one read of the session totals — in production
 /// `ServeCounters::read` over the host's detached
@@ -36,10 +41,6 @@ use tokio_util::sync::CancellationToken;
 /// host answered between bind and now rather than sitting `NotServing`
 /// for a cadence, and so a refusal in that interval is reported rather
 /// than folded into a baseline.
-///
-/// Returns only on `cancel`. The caller awaits the handle *before*
-/// disarming the row, so a reading in flight at teardown cannot land after
-/// `NotServing` and leave a stopped host reading as healthy.
 pub(crate) fn spawn_health_probe(
     mut sample: impl FnMut() -> ServeCounters + Send + 'static,
     cadence: Duration,
@@ -47,6 +48,7 @@ pub(crate) fn spawn_health_probe(
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let guard = alarms.check_guard(shekyl_operator_alarm::CheckOwner::Health);
         let mut window = TickWindow::new();
         report_health(&alarms, window.observe(sample()));
         let mut ticker = tokio::time::interval(cadence);
@@ -57,7 +59,11 @@ pub(crate) fn spawn_health_probe(
         loop {
             tokio::select! {
                 biased;
-                () = cancel.cancelled() => break,
+                () = cancel.cancelled() => {
+                    report_health(&alarms, ServeHealthObservation::NotServing);
+                    guard.defuse();
+                    break;
+                }
                 _ = ticker.tick() => {
                     report_health(&alarms, window.observe(sample()));
                 }
@@ -71,9 +77,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use shekyl_operator_alarm::serve_health::ServeHealthObservation;
-    use shekyl_operator_alarm::{
-        AlarmCondition, Arming, ConditionState, DisarmedReason, OperatorAlarm,
-    };
+    use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason, OperatorAlarm};
 
     use super::*;
 
@@ -95,7 +99,7 @@ mod tests {
     fn live_alarm(board: &shekyl_operator_alarm::AlarmBoard) -> Option<OperatorAlarm> {
         board
             .condition(AlarmCondition::ServeHealth)
-            .and_then(ConditionState::live)
+            .live()
             .map(shekyl_operator_alarm::RaisedAlarm::alarm)
     }
 
@@ -122,9 +126,7 @@ mod tests {
         );
 
         let armed = settle_until(&alarms, |b| {
-            b.condition(AlarmCondition::ServeHealth)
-                .map(ConditionState::arming)
-                .is_some_and(|a| a == Arming::Armed)
+            b.condition(AlarmCondition::ServeHealth).arming() == Arming::Armed
         })
         .await;
         assert!(
@@ -164,15 +166,23 @@ mod tests {
             .await
             .expect("the probe returns once cancelled")
             .expect("the probe does not panic");
-        // The caller disarms after the join; a reading cannot follow it.
+        assert_eq!(
+            alarms
+                .board()
+                .condition(AlarmCondition::ServeHealth)
+                .arming(),
+            Arming::Disarmed(DisarmedReason::NotServing),
+            "a cancelled probe says not serving as it exits, not check-stopped"
+        );
+        // The caller's disarm is the same reason. A reading cannot follow it.
         report_health(&alarms, ServeHealthObservation::NotServing);
         tokio::time::sleep(CADENCE * 3).await;
         assert_eq!(
             alarms
                 .board()
                 .condition(AlarmCondition::ServeHealth)
-                .map(ConditionState::arming),
-            Some(Arming::Disarmed(DisarmedReason::NotServing)),
+                .arming(),
+            Arming::Disarmed(DisarmedReason::NotServing),
             "no late reading overwrote the disarm"
         );
     }
