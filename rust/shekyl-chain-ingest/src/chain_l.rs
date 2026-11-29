@@ -5,7 +5,7 @@
 
 //! A scenario resumed on Chain L at a named event (`CHAIN_FORGE.md` §8,
 //! `CF-4b`): the store a production replay left there, through
-//! [`crate::snapshot`], instead of connecting the prefix again.
+//! [`crate::chain_l_snapshot`], instead of connecting the prefix again.
 //!
 //! The driver's verdict fields ([`Mined`]) exist only for blocks it
 //! connected itself, so a resumed chain's [`Mined`] list starts at the first
@@ -18,29 +18,21 @@
 
 use std::fs::File;
 use std::io::BufReader;
-use std::num::{NonZeroU64, NonZeroUsize};
-use std::path::{Path, PathBuf};
+use std::num::NonZeroU64;
+use std::path::Path;
 
-use shekyl_chain_forge::hosted::{self, Fetched};
 use shekyl_chain_forge::is_close_event;
 use shekyl_harness_spender::Linked;
 use shekyl_types::{BlockHeight, ShardId, Timestamp};
 use shekyl_wire::block::Block;
 use shekyl_wire::Transaction;
 
+use crate::chain_l_snapshot::event as chain_l_event;
 use crate::corpus::CorpusSource;
 use crate::scenario::{FreeHash, Scenario};
 use crate::scenario_shard::ClosedShard;
 use crate::schedule::ChainRules;
-use crate::snapshot::{cache_root, ensure, forged_rules, open_copy, ChainFiles, SnapshotKey};
 use crate::source::{IngestEvent, SequenceNo, Source};
-
-/// The hosted chain's name.
-pub const CHAIN: &str = "chain-l";
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 /// One block of a resumed chain's prefix.
 pub struct PrefixBlock {
@@ -123,88 +115,16 @@ fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
     main
 }
 
-/// Chain L's snapshot at one event, in the cache.
-struct Ensured {
-    fetched: Fetched,
-    manifest: shekyl_chain_forge::Manifest,
-    record: SequenceNo,
-    rules: ChainRules,
-    key: SnapshotKey,
-    dir: PathBuf,
-    expected: crate::trace::Digest,
-    /// How long the cache's lock was waited on (another consumer building).
-    waited: std::time::Duration,
-    /// Whether this call replayed it.
-    built: bool,
-}
-
-/// The cached snapshot at `event`, built by a production replay from
-/// genesis when the cache does not hold it.
-///
-/// # Panics
-///
-/// If the chain is not fetched or does not match its pin, if its manifest
-/// names no such event, or if the replay disagrees with the pinned trace.
-async fn ensured(event: &str) -> Ensured {
-    let fetched = hosted::open(CHAIN).unwrap_or_else(|fault| panic!("{fault}"));
-    let manifest = fetched.manifest().unwrap_or_else(|fault| panic!("{fault}"));
-    let record = SequenceNo::from_raw(
-        manifest
-            .events
-            .iter()
-            .find(|named| named.name == event)
-            .unwrap_or_else(|| panic!("Chain L's manifest records no `{event}`"))
-            .record,
-    );
-    let rules = forged_rules(
-        manifest.schedule.settlement_epoch_blocks,
-        manifest.schedule.reorg_cap_blocks,
-    );
-    let (corpus, trace) = (fetched.corpus(), fetched.trace());
-    let files = ChainFiles {
-        corpus: &corpus,
-        trace: &trace,
-        record,
-        rules,
-    };
-    let key = SnapshotKey::at(&fetched.pin().digest, event, &repo_root())
-        .unwrap_or_else(|fault| panic!("the consensus trees: {fault}"));
-    let hashers = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-    let ready = ensure(&cache_root(), files, &key, hashers)
-        .await
-        .unwrap_or_else(|fault| panic!("the `{event}` snapshot: {fault}"));
-    let expected = files
-        .expected_digest()
-        .unwrap_or_else(|fault| panic!("the `{event}` snapshot: {fault}"));
-    Ensured {
-        fetched,
-        manifest,
-        record,
-        rules,
-        key,
-        dir: ready.dir,
-        expected,
-        waited: ready.waited,
-        built: ready.built,
-    }
-}
-
 /// A scenario named `name` on Chain L at `event`.
 ///
 /// # Panics
 ///
-/// As [`ensured`], or if the snapshot is refused on open.
+/// As [`chain_l_event`] and [`ChainLEvent::ensure`](crate::chain_l_snapshot::ChainLEvent::ensure), or if the snapshot is
+/// refused on open.
 pub async fn resume_at(name: &str, event: &str) -> Resumed {
-    let Ensured {
-        fetched,
-        manifest,
-        record,
-        rules,
-        key,
-        dir,
-        expected,
-        ..
-    } = ensured(event).await;
+    let at = chain_l_event(event);
+    let dir = at.ensure().await.dir;
+    let (fetched, manifest, record, rules) = (&at.fetched, &at.manifest, at.record, at.rules);
     let closed: Vec<ClosedShard> = manifest
         .events
         .iter()
@@ -226,13 +146,7 @@ pub async fn resume_at(name: &str, event: &str) -> Resumed {
         .expect("a manifest's spacing is at least 1");
     scenario.space_blocks(spacing);
     scenario
-        .adopt_store(
-            |path| {
-                open_copy(&dir, &key, &expected, &rules, path)
-                    .unwrap_or_else(|fault| panic!("the `{event}` snapshot: {fault}"));
-            },
-            tip_timestamp,
-        )
+        .adopt_store(|path| at.open_copy(&dir, path), tip_timestamp)
         .await;
     // The walk reads the corpus and the store came from a replay of it: the
     // same chain, or the spender would scan another one.
@@ -268,26 +182,20 @@ pub async fn resume_at(name: &str, event: &str) -> Resumed {
 /// build times are read (`CHAIN_FORGE.md` §8).
 async fn built_and_opened(event: &str) {
     let started = std::time::Instant::now();
-    let ensured = ensured(event).await;
+    let at = chain_l_event(event);
+    let ready = at.ensure().await;
     eprintln!(
         "snapshot `{event}`: ready in {:.1} s ({}), {:.1} s of it waiting on the cache's lock",
         started.elapsed().as_secs_f64(),
-        if ensured.built {
+        if ready.built {
             "replayed from genesis here"
         } else {
             "already in the cache"
         },
-        ensured.waited.as_secs_f64(),
+        ready.waited.as_secs_f64(),
     );
     let copy = tempfile::tempdir().expect("a directory for the copy");
-    open_copy(
-        &ensured.dir,
-        &ensured.key,
-        &ensured.expected,
-        &ensured.rules,
-        &copy.path().join(crate::snapshot::STORE_FILE),
-    )
-    .unwrap_or_else(|fault| panic!("the `{event}` snapshot: {fault}"));
+    at.open_copy(&ready.dir, &copy.path().join(crate::snapshot::STORE_FILE));
 }
 
 #[tokio::test(flavor = "multi_thread")]

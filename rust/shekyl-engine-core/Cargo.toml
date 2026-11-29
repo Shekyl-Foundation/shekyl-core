@@ -345,7 +345,10 @@ shekyl-onion-key = { path = "../shekyl-onion-key" }
 # can hold it and this crate's handler to identical bytes for one shape. A
 # TEST_ONLY feature (check_test_only_features.py) — this dev edge is its
 # one enabler; never from [dependencies].
-shekyl-chain-ingest = { path = "../shekyl-chain-ingest", default-features = false, features = ["harness"] }
+# `chain-l` (CHAIN_FORGE.md §8): Chain L's snapshot at a named event, which
+# the body-fill walks open as the daemon's chain store before it starts
+# (`regtest_e2e_chain_l.rs`). TEST_ONLY too, and this edge its one enabler.
+shekyl-chain-ingest = { path = "../shekyl-chain-ingest", default-features = false, features = ["harness", "chain-l"] }
 # The capture test writes its corpus through the format's one writer
 # (`regtest_e2e.rs`).
 shekyl-corpus = { path = "../shekyl-corpus" }

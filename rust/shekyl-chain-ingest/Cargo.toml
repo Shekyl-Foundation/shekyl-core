@@ -68,6 +68,21 @@ fetch = ["dep:shekyl-rpc-client", "dep:shekyl-rpc-types"]
 # (check_test_only_features.py). The bench target requires both, and the
 # capture script names both on its command line.
 bench-internals = ["pipeline", "dep:tempfile", "dep:sha2", "dep:shekyl-hash-budget"]
+# chain-l: Chain L's snapshot at a named event (`chain_l_snapshot.rs`,
+# CHAIN_FORGE.md §8) for a reader outside this crate: the emission-claim
+# bench row and shekyl-engine-core's body-fill walks, which open it as a
+# daemon's chain store before the daemon starts. A TEST_ONLY feature
+# (check_test_only_features.py): no feature here enables it, and its one
+# enabler is shekyl-engine-core's [dev-dependencies] edge (the bench target
+# names it in its required-features). Not enabled on shekyl-chain-forge's
+# own dev edge to this crate: that would link a second shekyl-chain-forge
+# into its tests, whose `hosted` types would not unify.
+chain-l = [
+    "pipeline",
+    "dep:sha2",
+    "dep:shekyl-hash-budget",
+    "dep:shekyl-chain-forge",
+]
 replay-cli = [
     "pipeline",
     "fetch",
@@ -153,7 +168,7 @@ required-features = ["bench-internals", "harness"]
 [[bench]]
 name = "emission_claim_iai"
 harness = false
-required-features = ["bench-internals", "harness"]
+required-features = ["bench-internals", "harness", "chain-l"]
 
 # One body response built from the store (BA-T44): the sync owner's
 # `serve_bodies`, over the block-path driver's store.
@@ -286,6 +301,10 @@ shekyl-archival-fetch-sched = { path = "../shekyl-archival-fetch-sched", optiona
 tempfile = { workspace = true, optional = true }
 # The snapshot cache's file digest (`snapshot.rs`, bench-internals and tests).
 sha2 = { workspace = true, optional = true }
+# Chain L's pin and fetched files, for the TEST_ONLY `chain-l` feature
+# alone. shekyl-chain-forge's own edge to this crate is a dev edge, so this
+# makes no cycle.
+shekyl-chain-forge = { path = "../shekyl-chain-forge", optional = true }
 
 # replay-cli: argument parsing as shekyl-cli does it; HTTP transport for
 # `fetch`; SETTLEMENT_EPOCH_BLOCKS — a consensus constant, not a flag.
