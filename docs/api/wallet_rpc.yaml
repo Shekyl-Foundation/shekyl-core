@@ -88,6 +88,11 @@
 #                                                   body store lost, and
 #                                                   their refill; Part C
 #                                                   name)
+#     operator_alarm,
+#     operator_alarm_acknowledge                   (OA-1 — the wallet's
+#                                                   operator alarm board,
+#                                                   and acknowledging a
+#                                                   fault that cleared)
 #   SPECIFIED (WI-RPC-2a — CLI-off-wallet2 transport swap):
 #     restore_wallet                               (deterministic inverse of
 #                                                   create_wallet's BIP-39
@@ -346,8 +351,8 @@
 #                            operation that reaches the daemon)
 #   -29300..-29399           proofs (RESERVED range)
 #   -29400..-29499           transfers / history queries
-#   -29500..-29599           staking (-29500..-29506, -29512 and
-#                            -29538..-29544 (the fill, WSS-Q4) live on
+#   -29500..-29599           staking (-29500..-29506, -29512,
+#                            -29538..-29544 (the fill, WSS-Q4) and -29545 live on
 #                            `stake`; -29507..-29511 live on `drain`
 #                            (WI-RPC-5); -29513..-29522 and -29528 live on
 #                            `unstake` and -29523..-29527 and -29529 on
@@ -613,7 +618,27 @@ info:
   # A call that exceeds its own bound is -29225 CHANNEL_BUDGET, distinct
   # from a connection the node closed (-29223) and from a revocation
   # (-29226 CHANNEL_REVOKED).
-  version: 0.26.0
+  # 0.27.0: a stake is signed at its due block (BD-Q2, BD-Q3; how a plan
+  # ends, ruled 2026-11-26). unstake withdraws a stake that is still a plan:
+  # UnstakeResult gains verdict WITHDRAWN, with no tx_hash (nothing was
+  # sent); a signed stake still answers -29515 (confirming). staking_info: a
+  # planned stake is in_flight `pending`, and its reason says what a due
+  # stake is waiting on; outcomes gain `withdrawn`, `unbondable` and
+  # `waited_out`, each returning the stake's funds to the principal balance.
+  # stake gains -29545 STAKE_FUNDS_RETURNING: while an ended stake's funds
+  # are returning, a new stake refuses with that reason, not -29501.
+  # api_version stays 1.
+  # 0.28.0: operator_alarm and operator_alarm_acknowledge (OA-1; Rick's
+  # brief 2026-11-28). operator_alarm returns the wallet's operator alarm
+  # board: one row for every condition the wallet watches for its operator,
+  # each armed or disarmed with its reason, and the fault live on it or
+  # null, then the faults whose condition cleared while their damage
+  # stands, oldest first. operator_alarm_acknowledge clears one of those by
+  # the incident the board showed. A caller needs the wallet RPC's
+  # credential and nothing finer. The board names no onion address, no
+  # service id and no clock reading but durations. The names are proposed
+  # in INPUT_GRAMMAR.md Part M for Rick's ruling. api_version stays 1.
+  version: 0.28.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -682,6 +707,8 @@ x-shekyl-method-registry:
   get_staked_outputs: { status: SPECIFIED }
   staking_info: { status: SPECIFIED }
   shard_alarm: { status: SPECIFIED }
+  operator_alarm: { status: SPECIFIED }
+  operator_alarm_acknowledge: { status: SPECIFIED }
   stake_in: { status: SPECIFIED }
   get_drain_balance: { status: SPECIFIED }
   drain: { status: SPECIFIED }
@@ -819,6 +846,8 @@ components:
             - get_staked_outputs
             - staking_info
             - shard_alarm
+            - operator_alarm
+            - operator_alarm_acknowledge
             - stake_in
             - get_drain_balance
             - drain
@@ -1028,6 +1057,7 @@ components:
         - -29542   # STAKE_BODY_STORE_FAILED
         - -29543   # STAKE_DAEMON_SYNCING
         - -29544   # STAKE_DAEMON_UNREACHABLE
+        - -29545   # STAKE_FUNDS_RETURNING
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -1608,9 +1638,10 @@ components:
                                           (not a staker, or no active
                                           persona) — stake_in mints no new
                                           codes (WI-RPC-5 F-2 pin)
-          -29501 STAKE_IN_FLIGHT          stake: a signed bond post is
-                                          already sealed awaiting its
-                                          scheduled broadcast
+          -29501 STAKE_IN_FLIGHT          stake: a stake is in flight, a
+                                          plan waiting for its due block or
+                                          a signed bond post awaiting its
+                                          send
           -29502 ALREADY_STAKED           stake: a confirmed bond exists
                                           for a bonded persona (idempotent
                                           refusal)
@@ -1973,6 +2004,11 @@ components:
                                           while filling the body store
                                           (data.detail). Nothing was
                                           posted; check the node and retry
+          -29545 STAKE_FUNDS_RETURNING    stake: the last stake ended
+                                          without bonding and its funds are
+                                          still returning to the principal
+                                          balance; staking again waits until
+                                          they arrive
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over
@@ -2680,6 +2716,198 @@ components:
             recovery fetch; that does not exist yet, so it cannot be
             refilled until it does. failed: the refill failed for another
             reason; the pass at the next chain advance retries it.
+
+    # ── Operator alarm board — OA-1 ─────────────────────────────────────
+    # One board per open wallet (Engine::operator_alarms). Keyword spelling
+    # and the one-key objects follow IG-Q86 and IG-Q70; every name here is
+    # proposed in INPUT_GRAMMAR.md Part M, IG-Q115 onward.
+    OperatorAlarmParams:
+      type: object
+      additionalProperties: false
+      description: >
+        `operator_alarm` (OA-1) takes no parameters. It is pull-only: there
+        is no subscription and no "changed since" form, so a reply's timing
+        is the caller's, never the board's, and a read reaches no producer,
+        no daemon and no Tor.
+
+    OperatorAlarmResult:
+      type: object
+      required: [conditions, unacknowledged]
+      description: >
+        The wallet's operator alarm board. Every reply has the same shape:
+        a row for every condition, in one fixed order. It carries no onion
+        address, no service id and no clock reading but durations. Faults
+        are numbered by incident, a counter each open session mints from 1;
+        it is not persisted, so a reopen starts again.
+      properties:
+        conditions:
+          type: array
+          description: >
+            One row per condition, all of them, in the order of
+            AlarmCondition's enum. A missing row is never an answer.
+          items:
+            $ref: "#/components/schemas/AlarmRow"
+        unacknowledged:
+          type: array
+          description: >
+            Faults whose condition has cleared while the damage they did
+            stands (a guard set drawn anew, shard bytes already pruned,
+            reserved funds spent by another transaction), oldest incident
+            first. Each stays until operator_alarm_acknowledge names its
+            incident. A fault that is still happening is on its row, never
+            here, so it cannot be acknowledged away.
+          items:
+            $ref: "#/components/schemas/AlarmOutstanding"
+
+    AlarmRow:
+      type: object
+      required: [condition, arming, fault]
+      properties:
+        condition:
+          $ref: "#/components/schemas/AlarmCondition"
+        arming:
+          $ref: "#/components/schemas/AlarmArming"
+        fault:
+          description: >
+            What is wrong with the condition now, or null when nothing is.
+            Required and nullable. With arming disarmed, null means
+            unknown, never healthy.
+          oneOf:
+            - $ref: "#/components/schemas/AlarmIncident"
+            - type: "null"
+
+    AlarmIncident:
+      type: object
+      required: [incident, alarm]
+      properties:
+        incident:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The incident this fault belongs to.
+        alarm:
+          $ref: "#/components/schemas/AlarmFault"
+
+    AlarmOutstanding:
+      type: object
+      required: [incident, condition, alarm]
+      properties:
+        incident:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The incident to name in operator_alarm_acknowledge.
+        condition:
+          $ref: "#/components/schemas/AlarmCondition"
+        alarm:
+          $ref: "#/components/schemas/AlarmFault"
+
+    AlarmCondition:
+      type: string
+      enum: [transport-liveness, onion-reachability, vanguard-integrity,
+             serve-set-integrity, serve-disk-headroom, serve-health,
+             chain-progress, epoch-claim, claim-forfeiture,
+             pending-funds-integrity]
+      description: >
+        transport-liveness: the persona's Tor is up and staying up (the
+        principal runs no Tor; its traffic goes through its daemon).
+        onion-reachability: challengers can reach the persona's onion;
+        disarmed until TSR-W3's producer arms it. vanguard-integrity: the
+        persona's guard set is intact and survives a restart.
+        serve-set-integrity: the shards the bond owes are pinned and
+        refreshed. serve-disk-headroom: the volume under the wallet's store
+        has room. serve-health: the persona's host answers its requests.
+        chain-progress: the wallet's view of the chain advances.
+        epoch-claim: settled epochs are claimed. claim-forfeiture: no
+        claimable value was let expire. pending-funds-integrity: reserved
+        staking funds were spent only by their own records.
+
+    AlarmArming:
+      description: >
+        One key. armed (value null): the condition is checked, so a null
+        fault means checked and clean. disarmed (value a reason): not
+        checked; render "not checked", never healthy. transport-unready:
+        the persona's Tor is starting, bootstrapping, retrying or degraded.
+        transport-stopped: its supervisor stopped. catching-up: the wallet
+        is catching up to the chain. disk-unreadable: the free-space probe
+        could not read the volume. host-down: no serving host is running.
+        driver-leg-parked: the driver leg that checks it panicked and is
+        parked until a reopen. unreported: no check is reporting on it
+        (every row starts here; also a driver that stopped cleanly, and a
+        condition with no check in this build). check-stopped: its check
+        ended without saying so; a reopen restarts it.
+      oneOf:
+        - type: object
+          required: [armed]
+          additionalProperties: false
+          properties:
+            armed: { type: "null" }
+        - type: object
+          required: [disarmed]
+          additionalProperties: false
+          properties:
+            disarmed:
+              type: string
+              enum: [transport-unready, transport-stopped, catching-up,
+                     disk-unreadable, host-down, driver-leg-parked,
+                     unreported, check-stopped]
+
+    AlarmFault:
+      type: object
+      minProperties: 1
+      maxProperties: 1
+      description: >
+        One key, the alarm, its value the payload object or null. Counts,
+        heights, epochs and amounts are integers; age is a duration in
+        seconds. transport-degraded {cause}: the persona's Tor keeps
+        failing and retries at its slowest pace; cause is one key (value
+        null) or null when the failure predates the reading: install-defect,
+        control-channel-failed, socks-missing, launch-failed, exited,
+        internal, onion-refused, guards-refused (the keys daemon_status's
+        Tor causes already name are reused). vanguard-state-redrawn (null):
+        the saved guard set was unusable and a fresh one was drawn.
+        vanguard-state-unpersisted (null): the guard set could not be saved.
+        vanguard-view-incomplete {decoded, announced}: part of Tor's view
+        of the network did not decode, so guard repair was held back.
+        serve-set-stale {block_count}: blocks ingested since the last
+        refresh. serve-set-refresh-failing {count}: consecutive failed
+        refreshes. serve-set-pins-dropped {dropped_count, member_count}.
+        serve-set-posture-lost {frozen_count}. serve-set-rolled-back
+        {minted_height, height}. serve-set-bytes-pruned {member_count}:
+        bytes gone until a chain replay. serve-disk-low {free, free_min}:
+        bytes. chain-progress-stalled {height, age}. epoch-unclaimed
+        {epoch, epoch_count}. claim-forfeited {epoch, amount}: atomic
+        units forfeited this session. reservation-spent-elsewhere
+        {record_count, held_count}. serve-signing-refused {pre_flight,
+        late}. serve-lookup-failing {count}. serve-listener-failing
+        {count}.
+      additionalProperties: true
+
+    OperatorAlarmAcknowledgeParams:
+      type: object
+      required: [incident]
+      additionalProperties: false
+      description: >
+        Clear the fault waiting for acknowledgment whose incident is this
+        one, the number operator_alarm showed. Naming the incident is what
+        keeps a fault that arrived while the operator was reading from
+        being cleared unseen.
+      properties:
+        incident:
+          type: integer
+          format: int64
+          minimum: 0
+
+    OperatorAlarmAcknowledgeResult:
+      type: object
+      required: [acknowledged]
+      properties:
+        acknowledged:
+          type: boolean
+          description: >
+            true when a fault waiting for acknowledgment carried the
+            incident and was cleared. false changes nothing, so a repeated
+            acknowledgment is harmless.
 
     TxResendParams:
       type: object
@@ -3646,7 +3874,12 @@ components:
           type: string
           description: >
             Values at this contract version. `pending`: saved, not yet
-            sent. `dispatched`: sent and still able to land. `refused`: a
+            sent. A stake is `pending` from the request until it is sent
+            at its due block; while it is due and cannot yet be sent,
+            `reason` says why (a fee above its funds, a node that cannot be
+            reached), and a stake that waits too long for a reason that
+            does not clear stops and its funds come back (outcome
+            `waited_out`). `dispatched`: sent and still able to land. `refused`: a
             node refused it and its end date has not passed. Not final:
             nothing more is sent, and the record stays until
             funds_return_at, because only the chain can say whether it
@@ -3724,6 +3957,14 @@ components:
             whether it landed; a node's refusal does not make it
             `rejected`, and its sentence is kept in `reason`. `spent_elsewhere`: some of its funds were
             spent by another transaction, which should not happen.
+            `withdrawn`: the owner withdrew a stake before it was sent
+            (unstake). `unbondable`: a stake could not be made because the
+            wallet's node no longer holds the archive data it would keep.
+            `waited_out`: a stake was due but could not be sent for too
+            long. Nothing was sent for any of these three, nor for a
+            `spent_elsewhere` stake that was never sent; their funds are
+            returned to the principal balance by a drain, shown in
+            in_flight until it lands.
         reason:
           type: string
           description: >
@@ -3738,8 +3979,9 @@ components:
           type: string
           description: >
             `returned`: the funds it held are spendable again (for
-            `spent_elsewhere`, the unspent rest). `none_held`: it held
-            none (`ended_unconfirmed`).
+            `spent_elsewhere`, the unspent rest), or, for a stake that
+            ended before it was sent, are being returned to the principal
+            balance. `none_held`: it held none (`ended_unconfirmed`).
 
     AcknowledgeStakingOutcomeParams:
       type: object
@@ -3946,28 +4188,36 @@ components:
 
     UnstakeResult:
       type: object
-      required: [tx_hash, verdict]
+      required: [verdict]
       description: >
-        The exit was durably sealed BEFORE dispatch (persist-then-send)
-        and then submitted; the DrainResult dispatch-verdict shape. When
-        the network confirms it, collect_unstaked completes the arc.
-        Failure dispositions are first-class here because the path is
-        irreversible: -29521 means the seal was RELEASED (retry at will);
-        -29522 means it is HELD funds-safe until it lands or its end date
-        passes (do not re-fire; staking_info names the height) — see the
-        code table. A seal saved but not confirmed on disk sent nothing:
-        it was removed, and the save's own code answers by cause (-29120,
-        -29128..-29134), after which a retry exits the same bond.
+        Either the exit's receipt or the withdrawal of a stake that was
+        still a plan. The exit was durably sealed BEFORE dispatch
+        (persist-then-send) and then submitted; the DrainResult
+        dispatch-verdict shape. When the network confirms it,
+        collect_unstaked completes the arc. Failure dispositions are
+        first-class here because the path is irreversible: -29521 means
+        the seal was RELEASED (retry at will); -29522 means it is HELD
+        funds-safe until it lands or its end date passes (do not re-fire;
+        staking_info names the height) — see the code table. A seal saved
+        but not confirmed on disk sent nothing: it was removed, and the
+        save's own code answers by cause (-29120, -29128..-29134), after
+        which a retry exits the same bond. A stake not yet sent is
+        withdrawn instead (verdict WITHDRAWN): nothing is posted, the
+        stake's outcome is `withdrawn`, and its funds return to the
+        principal balance by a drain the wallet sends; a stake already
+        signed is not withdrawn and answers -29515.
       properties:
         tx_hash:
           $ref: "#/components/schemas/Hex32"
+          description: Present iff verdict is BROADCAST or ALREADY_IN_CHAIN.
         verdict:
           type: string
-          enum: [BROADCAST, ALREADY_IN_CHAIN]
+          enum: [BROADCAST, ALREADY_IN_CHAIN, WITHDRAWN]
           description: >
             BROADCAST is the normal arm; ALREADY_IN_CHAIN means a
             previously-sealed identical exit was found confirmed at
-            submit time.
+            submit time; WITHDRAWN means the stake was still a plan and
+            was withdrawn, with no transaction.
         confirmed_height:
           type: integer
           format: int64

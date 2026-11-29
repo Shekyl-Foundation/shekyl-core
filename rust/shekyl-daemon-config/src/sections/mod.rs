@@ -293,8 +293,6 @@ pub struct Dev {
     pub difficulty: Option<u64>,
     /// Chain synchronisation with peers.
     pub sync: bool,
-    /// Encrypt the clearnet transport.
-    pub clearnet_encrypt: bool,
     /// The relay's development cover carrier.
     pub relay_cover: bool,
     /// Serve the armed test levers (`dev_block_generate`, `dev_chain_pop`) to the
@@ -529,8 +527,9 @@ fn read_log_words(r: &mut Reader<'_>) -> Option<(&'static str, Vec<(String, &'st
 
 /// The logging section of another binary's resolved table whose logging
 /// rows are the daemon's (`log-level`, `log-category`, `log-size-max`, of
-/// the kinds [`crate::table::LEVEL`], [`crate::table::LOG_CATEGORY`] and
-/// [`crate::table::BYTES`]), its log at `file`: one mapping to the logging
+/// the kinds [`crate::table::LEVEL`], [`crate::table::log_category`] over
+/// the binary's own subsystems, and [`crate::table::BYTES`]), its log at
+/// `file`: one mapping to the logging
 /// owner for every binary that has these rows (`shekyl-rpc-tunnel`).
 ///
 /// # Errors
@@ -803,7 +802,6 @@ fn dev_section(r: &mut Reader<'_>) -> Dev {
     Dev {
         difficulty: r.optional_integer("dev-difficulty"),
         sync,
-        clearnet_encrypt: r.switch("dev-clearnet-encrypt"),
         relay_cover: r.switch("dev-relay-cover"),
         rpc: r.switch("dev-rpc"),
         pow_seed_epoch_blocks: r.optional_integer("dev-pow-seed-epoch-blocks"),
