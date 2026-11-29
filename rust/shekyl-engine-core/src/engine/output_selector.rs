@@ -60,7 +60,7 @@
 //! [`OutputSelector::select_outputs`] doc-comment for the
 //! caller-side discipline pin.
 
-use shekyl_tx_weight::{max_buildable_inputs, NonCoinbaseOutputs, SpendLayers, MIN_SPEND_LAYERS};
+use shekyl_tx_weight::{max_buildable_inputs, NonCoinbaseOutputs, SpendLayers};
 use shekyl_units::AtomicUnits;
 
 use super::error::OutputSelectorError;
@@ -374,40 +374,22 @@ pub trait OutputSelector: Send + Sync + 'static {
     ) -> Result<SelectedOutputs, Self::Error>;
 }
 
-/// The spend depth a selection is priced at.
-///
-/// A depth below [`MIN_SPEND_LAYERS`] is the unresolved-reference sentinel
-/// (`1` from the transfer build). It is not a layer count. Selection still
-/// classifies an insufficiency, and it uses the shallowest mineable tree;
-/// that path does not assemble. A depth above the protocol maximum is a
-/// caller bug.
-#[must_use]
-pub(crate) fn selection_layers(tree_depth: u8) -> SpendLayers {
-    if tree_depth < MIN_SPEND_LAYERS {
-        SpendLayers::SHALLOWEST
-    } else {
-        SpendLayers::new(tree_depth).expect("a resolved reference depth is a spend depth")
-    }
-}
-
-/// The most inputs a solo spend of `outputs` can carry at `layers`, at any
-/// fee (`ICD-R1`). Below [`shekyl_tx_builder::MAX_INPUTS`] once the tree is
-/// deep enough for the weight limit to bind.
-#[must_use]
-pub(crate) fn input_limit_at(outputs: NonCoinbaseOutputs, layers: SpendLayers) -> usize {
-    max_buildable_inputs(outputs, layers)
-}
-
 /// The input limit of a transfer: the recipients, plus the change output
 /// this build adds, at the reference tree's spend depth.
 ///
-/// The with-change shape is the heavier one. Its limit falls as the tree
-/// deepens.
+/// `layers` is `None` when the build has no spend depth yet (no tree, or a
+/// tree with nothing to spend). Selection then uses the consensus count cap.
+/// It does not invent the shallowest tree: that path classifies sync and does
+/// not assemble. A resolved depth uses [`max_buildable_inputs`], which falls
+/// as the tree deepens. The with-change shape is the heavier one.
 #[must_use]
-pub(crate) fn transfer_input_limit(recipients: usize, tree_depth: u8) -> usize {
+pub(crate) fn transfer_input_limit(recipients: usize, layers: Option<SpendLayers>) -> usize {
     let output_count = NonCoinbaseOutputs::new(recipients.saturating_add(1))
         .expect("check_recipients bounds the payment-plus-change count");
-    input_limit_at(output_count, selection_layers(tree_depth))
+    match layers {
+        Some(layers) => max_buildable_inputs(output_count, layers),
+        None => shekyl_tx_builder::MAX_INPUTS,
+    }
 }
 
 /// V3.0 default [`OutputSelector`] implementor.
@@ -532,7 +514,7 @@ mod tests {
     //!   `total_covered` projection is internally consistent
     //!   with the returned `indices`.
     use super::*;
-    use shekyl_tx_weight::{MAX_TREE_DEPTH, MIN_NON_COINBASE_OUTPUTS};
+    use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
     fn candidate(index: usize, amount: u64) -> OutputCandidate {
         OutputCandidate {
@@ -689,7 +671,7 @@ mod tests {
     /// tree's depth is refused here, before any proof work.
     #[test]
     fn a_cover_past_the_per_depth_limit_is_refused() {
-        let at_depth_14 = input_limit_at(NonCoinbaseOutputs::FEWEST, SpendLayers::DEEPEST);
+        let at_depth_14 = max_buildable_inputs(NonCoinbaseOutputs::FEWEST, SpendLayers::DEEPEST);
         assert!(at_depth_14 < shekyl_tx_builder::MAX_INPUTS);
         let candidates: Vec<OutputCandidate> = (0..=at_depth_14)
             .map(|index| OutputCandidate {
@@ -711,15 +693,13 @@ mod tests {
         );
     }
 
-    /// Depth 1 is the unresolved-reference sentinel, not a spend depth. Selection
-    /// prices it at the shallowest mineable tree. One output is not an output
-    /// count a non-coinbase transaction can carry.
+    /// No spend depth is not a tree. Selection uses the count cap, and a named
+    /// depth uses the weight model. One output is not an output count a
+    /// non-coinbase transaction can carry.
     #[test]
-    fn the_sentinel_depth_is_the_shallowest_spend() {
+    fn an_unresolved_depth_is_the_count_cap() {
         assert!(SpendLayers::new(1).is_none());
-        assert_eq!(selection_layers(1), SpendLayers::SHALLOWEST);
-        assert_eq!(selection_layers(MIN_SPEND_LAYERS), SpendLayers::SHALLOWEST);
-        assert_eq!(selection_layers(MAX_TREE_DEPTH), SpendLayers::DEEPEST);
+        assert_eq!(transfer_input_limit(1, None), shekyl_tx_builder::MAX_INPUTS);
         assert!(NonCoinbaseOutputs::new(1).is_none());
         assert_eq!(
             NonCoinbaseOutputs::new(MIN_NON_COINBASE_OUTPUTS),
@@ -727,8 +707,8 @@ mod tests {
         );
         // One recipient plus the change output is the fewest a transfer carries.
         assert_eq!(
-            transfer_input_limit(1, MAX_TREE_DEPTH),
-            input_limit_at(NonCoinbaseOutputs::FEWEST, SpendLayers::DEEPEST)
+            transfer_input_limit(1, Some(SpendLayers::DEEPEST)),
+            max_buildable_inputs(NonCoinbaseOutputs::FEWEST, SpendLayers::DEEPEST)
         );
     }
 

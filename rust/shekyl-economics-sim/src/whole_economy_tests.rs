@@ -312,8 +312,7 @@ fn economies_nightly_slice_matches_its_narration_and_table() {
 }
 
 /// The derived table's committed copy (§5.37.1): [`table`] of the
-/// recorded summary. The 60 growth rows are stale from year 69
-/// (§5.37.2). [`regen_economies_full_fixtures`] replaces the file.
+/// recorded summary. [`regen_economies_full_fixtures`] replaces the file.
 const TABLE_FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/economies_table.csv"

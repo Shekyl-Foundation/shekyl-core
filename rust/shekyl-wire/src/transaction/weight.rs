@@ -129,7 +129,7 @@ pub const fn spend_weight(
     auth_weight: usize,
     multisig_extra: usize,
 ) -> usize {
-    field_weight(
+    to_key_weight(
         n_in,
         n_out,
         layers.get(),
@@ -140,26 +140,102 @@ pub const fn spend_weight(
     )
 }
 
-/// The field sum, with the depth byte and the proof length supplied. Public
-/// callers go through [`spend_weight`]. The depth derivation also calls this
-/// one step past [`SpendLayers`], which is how it learns where that type ends.
-const fn field_weight(
-    n_in: usize,
+/// A vin that is not an FCMP spend.
+///
+/// It takes one prefix slot and the `pqc_auth` parallel to that slot. The
+/// membership proof and the pseudo-outs stay with the spends
+/// (`pseudo_outs.len() == n_spend`). [`Self::NONE`] is a transfer: no such vin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BesideSpend {
+    vin_len: usize,
+    auth_len: usize,
+}
+
+impl BesideSpend {
+    /// No non-spend vin.
+    pub const NONE: Self = Self {
+        vin_len: 0,
+        auth_len: 0,
+    };
+
+    /// One non-spend vin. `vin_len` is the serialized input, tag included.
+    /// `auth_len` is its `pqc_auth` entry. A zero-length vin is not a vin.
+    #[must_use]
+    pub const fn new(vin_len: usize, auth_len: usize) -> Option<Self> {
+        if vin_len == 0 {
+            None
+        } else {
+            Some(Self { vin_len, auth_len })
+        }
+    }
+
+    const fn occupies_slot(self) -> bool {
+        self.vin_len != 0
+    }
+}
+
+/// [`spend_weight`] for `spends` ToKey inputs, each authorized by
+/// [`pqc_auth_weight`], plus `beside`.
+///
+/// The proof is sized for the spends alone. A transfer passes [`BesideSpend::NONE`].
+#[must_use]
+pub const fn spend_weight_beside(
+    spends: usize,
     n_out: usize,
-    depth_byte: u8,
+    layers: ProofLayers,
     fee: u64,
-    auth_weight: usize,
-    multisig_extra: usize,
-    fcmp: usize,
+    beside: BesideSpend,
 ) -> usize {
+    let slots = if beside.occupies_slot() { 1 } else { 0 };
+    let auth = pqc_auth_weight();
+    field_weight(
+        &FieldParts {
+            vin_count: spends + slots,
+            vin_bytes: spends * INPUT_TO_KEY_WEIGHT + beside.vin_len,
+            auth_bytes: spends * auth + beside.auth_len,
+            pseudo_outs: spends,
+            fcmp: fcmp_proof_len(spends, layers),
+            multisig_extra: 0,
+        },
+        n_out,
+        layers.get(),
+        fee,
+    )
+}
+
+/// The parts of a transaction that are not fixed by the output count and the
+/// fee. `vin_bytes` and `auth_bytes` are totals, so a transaction whose inputs
+/// are not all ToKey spends does not have to pretend they are. `pseudo_outs`
+/// follows the spends: a non-spend vin has a `pqc_auth` and no pseudo-out.
+#[derive(Clone, Copy)]
+struct FieldParts {
+    vin_count: usize,
+    vin_bytes: usize,
+    auth_bytes: usize,
+    pseudo_outs: usize,
+    fcmp: usize,
+    multisig_extra: usize,
+}
+
+/// The field sum. Public callers go through [`spend_weight`] and
+/// [`spend_weight_beside`].
+const fn field_weight(parts: &FieldParts, n_out: usize, depth_byte: u8, fee: u64) -> usize {
+    let FieldParts {
+        vin_count,
+        vin_bytes,
+        auth_bytes,
+        pseudo_outs,
+        fcmp,
+        multisig_extra,
+    } = *parts;
     let extra_len = EXTRA_PUBKEY_FIELD_WEIGHT
         + extra_kem_field_weight(n_out)
         + extra_leaf_hashes_field_weight(n_out)
         + multisig_extra;
     varint_len(TX_VERSION) // version
         + varint_len(0) // unlock_time
-        + varint_len(n_in as u64) // vin count
-        + n_in * INPUT_TO_KEY_WEIGHT // vin elements
+        + varint_len(vin_count as u64) // vin count
+        + vin_bytes // vin elements
         + varint_len(n_out as u64) // vout count
         + n_out * OUTPUT_WEIGHT // vout elements
         + varint_len(extra_len as u64) // tx_extra length prefix
@@ -168,14 +244,39 @@ const fn field_weight(
         + varint_len(fee) // fee
         + REFERENCE_BLOCK_LEN // reference_block
         + n_out * CT_BASE_PER_OUTPUT_WEIGHT // ct base (per output)
-        + n_in * auth_weight // per-input PQC auth
+        + auth_bytes // per-input PQC auth
         + varint_len(1) // prunable nbp
         + bp_plus_weight(n_out) // bulletproof+
         + varint_len(depth_byte as u64) // tree_depth
         + varint_len(fcmp as u64) // fcmp_proof length prefix
         + fcmp // fcmp_proof body
-        + n_in * PSEUDO_OUT_LEN // pseudoOuts
+        + pseudo_outs * PSEUDO_OUT_LEN // pseudoOuts
         + bp_plus_clawback_weight(n_out) // Bp+ verification clawback
+}
+
+/// Every input a ToKey spend, which is what [`spend_weight`] describes.
+const fn to_key_weight(
+    n_in: usize,
+    n_out: usize,
+    depth_byte: u8,
+    fee: u64,
+    auth_weight: usize,
+    multisig_extra: usize,
+    fcmp: usize,
+) -> usize {
+    field_weight(
+        &FieldParts {
+            vin_count: n_in,
+            vin_bytes: n_in * INPUT_TO_KEY_WEIGHT,
+            auth_bytes: n_in * auth_weight,
+            pseudo_outs: n_in,
+            fcmp,
+            multisig_extra,
+        },
+        n_out,
+        depth_byte,
+        fee,
+    )
 }
 
 /// The **archival length** of a solo spend of this shape: `|pqc_auths| +
@@ -282,10 +383,6 @@ pub(super) const fn derive_input_cap() -> usize {
     cap
 }
 
-/// The most generator rows, per curve, any legal transaction's proof needs
-/// on a tree no deeper than `max_depth` (`ICD-R2`): the largest
-/// `ipa_rows(N(d), d)` over those depths, not `ipa_rows(cap, max_depth)`, which
-/// would overstate the second curve.
 /// Inputs the weight limit admits at `depth`, including one step past
 /// [`SpendLayers`]. That step is how [`deepest_depth_free_of_generators`]
 /// sees the margin end. It is not a spend.
@@ -294,7 +391,7 @@ const fn inputs_at_depth_byte(depth: u8) -> usize {
         Some(layers) => inputs_under_weight_limit(NonCoinbaseOutputs::FEWEST, layers),
         None => {
             let mut n_in = 0;
-            while field_weight(
+            while to_key_weight(
                 n_in + 1,
                 MIN_NON_COINBASE_OUTPUTS,
                 depth,
@@ -311,6 +408,10 @@ const fn inputs_at_depth_byte(depth: u8) -> usize {
     }
 }
 
+/// The most generator rows, per curve, any legal transaction's proof needs
+/// on a tree no deeper than `max_depth` (`ICD-R2`): the largest
+/// `ipa_rows(N(d), d)` over those depths, not `ipa_rows(cap, max_depth)`, which
+/// would overstate the second curve.
 const fn generator_rows_through(max_depth: u8) -> (usize, usize) {
     let (mut selene, mut helios) = (0, 0);
     let mut depth = MIN_SPEND_LAYERS;
@@ -380,20 +481,41 @@ pub const fn is_legal_shape(n_in: usize, outputs: NonCoinbaseOutputs, layers: Sp
     n_in >= 1 && n_in <= max_inputs_at(outputs, layers)
 }
 
-/// The most inputs a wallet can build into a solo spend of `outputs` at
-/// `layers`, whatever fee it ends up paying.
+/// The most ToKey spends a wallet can put beside `beside` at `layers`,
+/// whatever fee the transaction ends up paying.
 ///
-/// [`max_inputs_at`] with the widest fee varint counted, so a selection within
-/// this count cannot be pushed over CEN-H3's limit by its own fee.
+/// The count cap still applies: a non-spend vin occupies one of
+/// [`MAX_FCMP_INPUTS`](super::MAX_FCMP_INPUTS)'s slots. The walk is
+/// [`max_inputs_at`] tightened by the widest fee varint and by `beside`, so a
+/// selection within this count cannot be pushed over CEN-H3 by its own fee or
+/// by the archival vin.
 #[must_use]
-pub const fn max_buildable_inputs(outputs: NonCoinbaseOutputs, layers: SpendLayers) -> usize {
-    let mut n_in = max_inputs_at(outputs, layers);
+pub const fn max_spends_beside(
+    outputs: NonCoinbaseOutputs,
+    layers: SpendLayers,
+    beside: BesideSpend,
+) -> usize {
+    let room = if beside.occupies_slot() {
+        super::MAX_FCMP_INPUTS - 1
+    } else {
+        super::MAX_FCMP_INPUTS
+    };
+    let admitted = max_inputs_at(outputs, layers);
+    let mut n_in = if admitted < room { admitted } else { room };
     let proof = layers.as_proof();
     while n_in > 0
-        && spend_weight(n_in, outputs.get(), proof, u64::MAX, pqc_auth_weight(), 0)
-            > TX_WEIGHT_LIMIT
+        && spend_weight_beside(n_in, outputs.get(), proof, u64::MAX, beside) > TX_WEIGHT_LIMIT
     {
         n_in -= 1;
     }
     n_in
+}
+
+/// The most inputs a wallet can build into a solo spend of `outputs` at
+/// `layers`, whatever fee it ends up paying.
+///
+/// [`max_spends_beside`] with [`BesideSpend::NONE`].
+#[must_use]
+pub const fn max_buildable_inputs(outputs: NonCoinbaseOutputs, layers: SpendLayers) -> usize {
+    max_spends_beside(outputs, layers, BesideSpend::NONE)
 }

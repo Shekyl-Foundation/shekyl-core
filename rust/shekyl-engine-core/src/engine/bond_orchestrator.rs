@@ -28,8 +28,8 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
-    sweep_funding_outputs, BondAssemblyError, FundingSelection, SpentRecordsDurablyPruned,
-    SweepOverflowPolicy,
+    bond_funding_limit, sweep_funding_outputs, BondAssemblyError, FundingSelection,
+    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
 };
 use super::curve_tree_actor::CurveTreeHandle;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError, ValidatedFeeEstimates};
@@ -725,7 +725,7 @@ where
         pruning_landed: &SpentRecordsDurablyPruned,
         own: &[GlobalOutputIndex],
     ) -> Result<(FundingSelection, ReferenceBlock, u64), BondAssemblyError> {
-        let (reference, _tree_depth) = match at {
+        let (reference, tree_depth) = match at {
             // Anchored ReferenceBlock via the ordinary procedure (WI-2 F-6).
             SweepReference::FromWalletTip(chain_tip) => {
                 anchored_reference_block(curve_tree, chain_tip, tip_hash_at).await?
@@ -777,9 +777,19 @@ where
             .ok_or(BondAssemblyError::AmountOverflow)?;
 
         // RefuseTooMany: the bond post's consume-everything semantics
-        // (GF-4b structural emptiness) forbid a silent subset, and the post
-        // carries its own bond vin inside the consensus vin cap — see
-        // `MAX_RETENTION_FUNDING_INPUTS`.
+        // (GF-4b structural emptiness) forbid a silent subset. The limit is
+        // how many funding spends fit beside this post's vin at this depth.
+        let funding_limit = bond_funding_limit(
+            tree_depth,
+            shekyl_wire::transaction::BondInputKind::JoinMarket,
+            holdings,
+        )
+        .ok_or_else(|| {
+            BondAssemblyError::build(
+                "reference tree depth",
+                "the reference tree has nothing to spend",
+            )
+        })?;
         let selection = sweep_funding_outputs(
             pruning_landed,
             &funding_records,
@@ -787,7 +797,10 @@ where
             &reserved,
             required,
             reference_height,
-            SweepOverflowPolicy::RefuseTooMany,
+            SweepLimit {
+                overflow: SweepOverflowPolicy::RefuseTooMany,
+                funding_limit,
+            },
         )?;
         Ok((selection, reference, snapshot_generation))
     }

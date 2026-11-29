@@ -612,10 +612,11 @@ impl Message<AssembleTx> for CurveTreeActor {
         // Production selections cannot reach it. A send's inputs are a
         // `SelectedInputs`, which does not construct past the cap, and the
         // greedy cover returns `TooManyInputs` before that. The drain, bond
-        // and release selections stop at the cap inside their own selectors.
-        // `shekyl_tx_builder::MAX_INPUTS` is `= shekyl_fcmp::MAX_INPUTS` (a
-        // re-export), so this is the canonical FCMP++ proof limit —
-        // engine-core depends on tx-builder, not fcmp.
+        // and release selections stop at the depth's funding limit, which is
+        // at most this cap. The bound is the consensus cap
+        // (`shekyl_tx_builder::MAX_INPUTS`, CEN-I4). The proof system's own
+        // limit is `fcmp_fits_generators`, which admits more than the cap;
+        // engine-core depends on tx-builder, not on the generator tables.
         if msg.inputs.len() > shekyl_tx_builder::MAX_INPUTS {
             return Err(ClientError::TooManyInputs {
                 got: msg.inputs.len(),

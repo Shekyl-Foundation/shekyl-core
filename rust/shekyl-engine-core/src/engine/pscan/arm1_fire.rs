@@ -258,7 +258,10 @@ pub async fn run_arm1_fire() -> Result<Arm1FireReport, String> {
         AtomicUnits::from_raw(1),
         BlockHeight::from_raw(u64::MAX),
         // The bond path's own policy: this harness drives the bond sweep.
-        SweepOverflowPolicy::RefuseTooMany,
+        super::super::bond_assembly::SweepLimit {
+            overflow: SweepOverflowPolicy::RefuseTooMany,
+            funding_limit: super::super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+        },
     )
     .is_err();
 

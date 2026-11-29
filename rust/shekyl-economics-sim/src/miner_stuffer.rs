@@ -55,7 +55,7 @@ use shekyl_economics::{
     burn::calc_burn_pct_at, price_emission, CirculatingSupply, ClosedShardCount, EconomicParams,
     EmissionInputs, PaidEmission, RelayPolicy,
 };
-use shekyl_tx_weight::{predict_weight, ProofLayers};
+use shekyl_tx_weight::predict_weight;
 use shekyl_types::SHARD_LENGTH;
 
 use crate::block_space::ListedBodies;
@@ -640,7 +640,7 @@ impl StuffingBody {
         let weight = u64::try_from(predict_weight(
             shape.n_in,
             shape.n_out,
-            ProofLayers::known(depth),
+            spend_layers(depth).as_proof(),
             fee,
         ))
         .ok()?;
