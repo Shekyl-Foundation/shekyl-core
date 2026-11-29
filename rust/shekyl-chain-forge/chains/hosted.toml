@@ -76,3 +76,36 @@ file = "manifest.json"
 media_type = "application/vnd.shekyl.manifest.v6+json"
 size = 1163
 sha256 = "a11f91d4025de8cd638d9d1ed3610b436a4dcf19143989ebca9a28083fbaac39"
+
+# chain-l (CF-4b; Chain L, the lifecycle chain, CHAIN_FORGE.md §4): published
+# by shekyl-test-chains' publish workflow, run 46121635148, at shekyl-core
+# a0a14fe33c (pull request #1566), then the package deleted and published
+# again from the same commit, run 46184393336, to the same digest
+# sha256:e495eb26…3755 and byte-identical layers (CF-R28). 5,210 corpus
+# records, tip 5,178, 836 transactions; every forged transaction pays the
+# standard rung served for its block and passed the daemon's pool (CF-R29).
+[[chain]]
+name = "chain-l"
+plan = "rust/shekyl-chain-forge/plans/chain-l.toml"
+commit = "a0a14fe33c870be431c85d708e758dc038cad99f"
+created = "2026-11-28T03:48:09Z"
+reference = "ghcr.io/shekyl-foundation/test-chains/chain-l"
+digest = "sha256:e495eb26f10886bc47648f4e96f3efe1804daef049639786acbd70d0c09d3755"
+
+[[chain.layer]]
+file = "corpus.e2"
+media_type = "application/vnd.shekyl.corpus.v5"
+size = 20072525
+sha256 = "9838bf0d6e041b6ccd097419cc0f4e6eaf0ef3ab41fcdcbe9bbe280533563d4e"
+
+[[chain.layer]]
+file = "trace.e2"
+media_type = "application/vnd.shekyl.trace.v2"
+size = 535786
+sha256 = "eb2b0094f0a78879304e9a04a2069b41a964fb6f110630f974f92bb6d3d2058d"
+
+[[chain.layer]]
+file = "manifest.json"
+media_type = "application/vnd.shekyl.manifest.v6+json"
+size = 4959
+sha256 = "224d2db4546dbf396796245a5276e1c112f056e138ba7a5220b56ade582b605c"
