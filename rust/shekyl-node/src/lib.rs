@@ -1047,24 +1047,51 @@ fn genesis_pin_of(rules: ChainRules) -> GenesisPin {
 /// from a peer.
 const LEFTOVER_POOL_FILE: &str = "pool.db";
 
-/// Remove the pool file an earlier release left in `data_dir`, unread. The
-/// first start after the upgrade logs it; every later start finds nothing.
-/// A removal that fails is logged and the start goes on: nothing reads the
-/// file, so it is only space.
+/// Whether `name` is a file an earlier release's pool store left: the pool
+/// file, its creation lock, or an unfinished creation it set aside (which
+/// holds what that node's pool held).
+fn is_leftover_pool_file(name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    name == LEFTOVER_POOL_FILE
+        || name
+            .strip_prefix(LEFTOVER_POOL_FILE)
+            .is_some_and(|rest| rest == ".creation-lock" || rest.starts_with(".unfinished-"))
+}
+
+/// Remove the pool files an earlier release left in `data_dir`, unread.
+/// The first start after the upgrade logs each; every later start finds
+/// nothing. A removal that fails is logged and the start goes on: nothing
+/// reads the files, so they are only space.
 fn remove_leftover_pool_file(data_dir: &std::path::Path) {
-    let path = data_dir.join(LEFTOVER_POOL_FILE);
-    match std::fs::remove_file(&path) {
-        Ok(()) => tracing::info!(
-            path = %path.display(),
-            "removed the pool file an earlier release left: the pool is held in memory only, \
-             and refills from a peer"
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => tracing::warn!(
-            path = %path.display(),
-            %error,
-            "the pool file an earlier release left could not be removed; nothing reads it"
-        ),
+    let entries = match std::fs::read_dir(data_dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "the data directory could not be listed for an earlier release's pool files"
+            );
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        if !is_leftover_pool_file(&entry.file_name()) {
+            continue;
+        }
+        let path = entry.path();
+        match std::fs::remove_file(&path) {
+            Ok(()) => tracing::info!(
+                path = %path.display(),
+                "removed a pool file an earlier release left: the pool is held in memory \
+                 only, and refills from a peer"
+            ),
+            Err(error) => tracing::warn!(
+                path = %path.display(),
+                %error,
+                "a pool file an earlier release left could not be removed; nothing reads it"
+            ),
+        }
     }
 }
 

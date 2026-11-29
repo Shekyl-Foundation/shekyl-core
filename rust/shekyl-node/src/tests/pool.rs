@@ -66,20 +66,41 @@ fn a_restarted_node_starts_with_an_empty_pool() {
     assert!(after.is_empty(), "the restarted pool holds {after:?}");
 }
 
-/// **A pool file an earlier release left is removed at start and never
-/// read**: bytes no pool file ever held, which any read would refuse, do
-/// not stop the preflight or the start, and the file is gone after it. The
-/// next start finds nothing to remove. Red edits: read the file; keep it.
+/// **The pool files an earlier release left are removed at start and
+/// never read**: the pool file, its creation lock and a set-aside
+/// unfinished creation, each holding bytes any read would refuse, stop
+/// neither the preflight nor the start, and are gone after it; a file that
+/// only shares the prefix stays. The next start finds nothing to remove.
+/// Red edits: read a file; keep one; match by prefix alone.
 #[test]
 fn a_leftover_pool_file_is_removed_and_never_parsed() {
     let dir = tempfile::tempdir().expect("temp");
     open_at(dir.path(), Arc::new(|| {})).stop();
-    let leftover = dir.path().join("pool.db");
-    std::fs::write(&leftover, b"not a pool file").expect("a leftover");
+    let leftovers = [
+        "pool.db",
+        "pool.db.creation-lock",
+        "pool.db.unfinished-1700000000",
+    ]
+    .map(|name| dir.path().join(name));
+    for leftover in &leftovers {
+        std::fs::write(leftover, b"not a pool file").expect("a leftover");
+    }
+    let unrelated = dir.path().join("pool.dbx");
+    std::fs::write(&unrelated, b"someone else's").expect("an unrelated file");
     let config = config_at(dir.path());
-    Node::preflight(&config).expect("the preflight does not read the leftover");
+    Node::preflight(&config).expect("the preflight does not read the leftovers");
     let node = open_at(dir.path(), Arc::new(|| {}));
-    assert!(!leftover.exists(), "the leftover is removed at start");
+    for leftover in &leftovers {
+        assert!(
+            !leftover.exists(),
+            "{} is removed at start",
+            leftover.display()
+        );
+    }
+    assert!(
+        unrelated.exists(),
+        "a file that only shares the prefix stays"
+    );
     assert_eq!(
         node.handles()
             .pool
@@ -89,7 +110,7 @@ fn a_leftover_pool_file_is_removed_and_never_parsed() {
     );
     node.stop();
     open_at(dir.path(), Arc::new(|| {})).stop();
-    assert!(!leftover.exists());
+    assert!(leftovers.iter().all(|leftover| !leftover.exists()));
 }
 
 /// `tx_relay` on a running node with no network (clearnet and Tor off):
