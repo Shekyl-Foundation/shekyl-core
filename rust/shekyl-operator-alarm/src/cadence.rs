@@ -67,10 +67,10 @@ pub fn apply_chain_progress(alarms: &OperatorAlarms, observation: ChainProgressO
 
 /// One claim-leg reading, produced once per fired tick on staker wallets.
 ///
-/// Non-staker wallets produce **no** claim observations: their board has no
-/// `EpochClaim` / `ClaimForfeiture` rows at all, which reads as "not watched"
-/// rather than "not checking" — the honest rendering for a wallet with no
-/// claim obligation to watch.
+/// Non-staker wallets produce **no** claim observations, so their
+/// `EpochClaim` and `ClaimForfeiture` rows stay
+/// [`Unreported`](crate::DisarmedReason::Unreported) for the session: not
+/// checked, because there is no claim obligation to check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaimObservation {
     /// Nothing outstanding: every settled epoch is claimed, value-deferred by
@@ -89,6 +89,11 @@ pub enum ClaimObservation {
 }
 
 /// Map one claim-leg reading onto the board.
+///
+/// Arms [`AlarmCondition::EpochClaim`] only. The forfeit floor is a different
+/// evaluation: [`record_forfeit`] raises it, and the claim leg arms the row
+/// when a completed evaluation has swept it (`claim_complete`). A faulted
+/// fire reaches here without that sweep, and must not read as checked.
 pub fn apply_claim(alarms: &OperatorAlarms, observation: ClaimObservation) {
     alarms.arm(AlarmCondition::EpochClaim);
     match observation {
@@ -101,6 +106,14 @@ pub fn apply_claim(alarms: &OperatorAlarms, observation: ClaimObservation) {
             outstanding_epochs,
         }),
     }
+}
+
+/// A completed evaluation swept the forfeit floor. Arms
+/// [`AlarmCondition::ClaimForfeiture`] whether or not [`record_forfeit`]
+/// raised anything, so a sweep that found nothing reads checked. A faulted
+/// fire does not call this.
+pub fn report_forfeit_evaluated(alarms: &OperatorAlarms) {
+    alarms.arm(AlarmCondition::ClaimForfeiture);
 }
 
 /// Record a forfeit: held epochs reached the claim-window floor still
@@ -142,6 +155,20 @@ pub fn apply_pending_outcomes(alarms: &OperatorAlarms, spent_elsewhere: u64, hel
     }
 }
 
+/// Report that the driver loop has stopped cleanly: every condition it
+/// watches that is still armed reads [`Unreported`](DisarmedReason::Unreported)
+/// until a driver reports again. A row already disarmed keeps its reason, so a
+/// leg parked for a panic still says so. A driver stops cleanly when the wallet closes, or when a
+/// close that could not complete re-arms a new one; either way no check is
+/// running. A live alarm stays: a driver that stopped observed nothing being
+/// fixed.
+///
+/// Consumes the loop's guard, the one built for [`CheckOwner::Cadence`](crate::CheckOwner::Cadence),
+/// so the drop cannot relabel this exit [`CheckStopped`](DisarmedReason::CheckStopped).
+pub fn report_driver_stopped(guard: crate::CheckGuard) {
+    guard.settle(DisarmedReason::Unreported);
+}
+
 /// Park a cadence leg's condition after the leg panicked: disarmed, never
 /// healthy-looking, for the rest of the session (§3 leg isolation).
 pub fn park_condition(alarms: &OperatorAlarms, condition: AlarmCondition) {
@@ -154,10 +181,7 @@ mod tests {
     use crate::Arming;
 
     fn state(alarms: &OperatorAlarms, condition: AlarmCondition) -> crate::ConditionState {
-        alarms
-            .board()
-            .condition(condition)
-            .expect("the condition has a row once observed")
+        alarms.board().condition(condition)
     }
 
     /// A stall raises, an advance clears, and the incident is continuous
@@ -240,6 +264,22 @@ mod tests {
 
         apply_claim(&alarms, ClaimObservation::Current);
         assert!(state(&alarms, AlarmCondition::EpochClaim).live().is_none());
+    }
+
+    /// A claim reading is not a forfeit sweep. The forfeit row stays
+    /// unreported until something evaluates the floor.
+    #[test]
+    fn a_claim_reading_does_not_arm_the_forfeit_row() {
+        let alarms = OperatorAlarms::new();
+        apply_claim(&alarms, ClaimObservation::Current);
+        assert_eq!(
+            state(&alarms, AlarmCondition::EpochClaim).arming(),
+            Arming::Armed,
+        );
+        assert_eq!(
+            state(&alarms, AlarmCondition::ClaimForfeiture).arming(),
+            Arming::Disarmed(crate::DisarmedReason::Unreported),
+        );
     }
 
     /// A forfeit stands on its own condition: a later claim backlog does not

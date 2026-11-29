@@ -9,10 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_operator_alarm::disk::{apply as report_disk, DiskObservation};
-use shekyl_operator_alarm::serve_health::{apply as report_health, ServeHealthObservation};
 use shekyl_operator_alarm::serve_set::{apply as report, ServeSetObservation};
-use shekyl_operator_alarm::OperatorAlarms;
+use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_p_host::{
     HostError, PersonaServing, PersonaServingHost, PinError, PinnedServeSet, PriorityFailures,
     ServeCounters, ServeObligation, ServeSetPinner, StalenessBound,
@@ -184,7 +182,6 @@ pub struct ServingStatus {
 pub struct ServingHandle {
     cancel_token: CancellationToken,
     join: Option<JoinHandle<()>>,
-    alarms: Arc<OperatorAlarms>,
     posture: watch::Receiver<Option<ServingPosture>>,
     priority_failures: PriorityFailures,
 }
@@ -205,32 +202,11 @@ impl ServingHandle {
         self.priority_failures.count()
     }
 
-    /// The operator alarm board this lifecycle reports through.
-    ///
-    /// **Held here because this is what the embedder holds.** The board's
-    /// lifetime is the serving lifetime — the tor-posture producer attaches to
-    /// *this* host's supervisor, and the serve-set conditions describe *this*
-    /// host's pins — so parking it beside the task that feeds it is what keeps
-    /// a wallet's alarms reachable for exactly as long as they mean anything.
-    ///
-    /// Reachable even when the host never started: a start failure is reported
-    /// onto this board and the handle is still returned, so the embedder can
-    /// render *why* rather than seeing a wallet that silently is not serving.
-    ///
-    /// Subscribe with [`OperatorAlarms::subscribe`] for the snapshot stream,
-    /// [`OperatorAlarms::board`] for a one-shot read, and
-    /// [`OperatorAlarms::acknowledge`] to clear a resolved latch.
-    #[must_use]
-    pub fn alarms(&self) -> Arc<OperatorAlarms> {
-        Arc::clone(&self.alarms)
-    }
-
     /// What this persona is serving right now, or `None` when no host is up.
     ///
-    /// **Held here for the same reason [`Self::alarms`] is**: the value's
-    /// lifetime is the serving lifetime, and the embedder that parks this
-    /// handle is the one thing that outlives a refresh tick but not the
-    /// wallet's open. Published by the task at each successful pin and
+    /// **Held here because the value's lifetime is the serving lifetime**,
+    /// and the embedder that parks this handle is the one thing that
+    /// outlives a refresh tick but not the wallet's open. Published by the task at each successful pin and
     /// cleared on teardown, so a read is the last thing the host actually
     /// established rather than an intent someone recorded.
     ///
@@ -327,7 +303,7 @@ where
         serving,
         pinner,
         ServingReporters {
-            alarms: Arc::clone(&alarms),
+            alarms,
             posture: posture_tx,
         },
         ServingSetup {
@@ -343,7 +319,6 @@ where
         posture: posture_rx,
         cancel_token,
         join: Some(join),
-        alarms,
         priority_failures,
     }
 }
@@ -417,24 +392,31 @@ async fn run_serving_task<P>(
         priority_failures,
         synced_height,
     } = setup;
-    // All three conditions are watched from the moment the task exists, so
-    // a wallet sitting in the launch standoff reads "not serving yet"
-    // rather than reading nothing at all — including when start fails
-    // or cancel fires before the host is up.
-    report(&alarms, ServeSetObservation::NotServing);
-    report_disk(&alarms, DiskObservation::NotServing);
-    report_health(&alarms, ServeHealthObservation::NotServing);
+    // The serve-set row is this task's. Disk, health and tor each have
+    // their own guard, held by the task that reports them. From the moment
+    // this task exists the rows read "not serving yet" rather than nothing
+    // — including when start fails or cancel fires before the host is up.
+    // A panic drops the guard as check-stopped. A clean exit defuses it
+    // after the real reason, so a reported start failure stays a failure.
+    let guard = alarms.check_guard(CheckOwner::ServeSet);
+    alarms.report_host_down();
 
     let delay = draw_serving_launch_delay(config.launch_window, &mut OsRngGapAdapter);
     tokio::select! {
         biased;
-        () = cancel.cancelled() => return,
+        () = cancel.cancelled() => {
+            guard.defuse();
+            return;
+        }
         () = tokio::time::sleep(delay) => {}
     }
 
     // `start_host` has already reported why it failed, and every reason it
     // gives up on is one this task cannot retry (its inputs are consumed).
+    // Defuse: that report is the reason, and the guard must not relabel it
+    // check-stopped.
     let Some(host) = start_host(tor, serving, pinner, &alarms, &priority_failures).await else {
+        guard.defuse();
         return;
     };
     // The one warning per host when the OS refused to lower a serving
@@ -454,6 +436,7 @@ async fn run_serving_task<P>(
     let posture = shekyl_operator_alarm::tor_posture::spawn_tor_posture_translator(
         host.posture(),
         Arc::clone(&alarms),
+        cancel.clone().cancelled_owned(),
     );
 
     let bound = config.staleness_bound;
@@ -551,7 +534,12 @@ async fn run_serving_task<P>(
     // Ordered teardown: tor first, then the listener (§9.7 item 4).
     // Reached whether the post-start read finished or cancel won it.
     host.shutdown().await;
-    posture.abort();
+    // Awaited, not aborted. Cancel has fired, so a clean translator settles
+    // not-serving and defuses its guard. Abort would drop that guard as
+    // check-stopped and skip the reason. A panicked translator has already
+    // said check-stopped; the join error is that panic, and teardown still
+    // finishes.
+    let _translator = posture.await;
     // Drain the probes that were spawned, and the priority warning, before
     // disarming. A late measured reading must not overwrite `NotServing`
     // after the host is gone, and a warning already woken must be said
@@ -569,9 +557,8 @@ async fn run_serving_task<P>(
     // Nothing is watched once the host is gone. Disarm rather than clear: a
     // closed wallet is not a healthy serve-set, and a live pruned-bytes report
     // stays live because nothing observed it fixed.
-    report(&alarms, ServeSetObservation::NotServing);
-    report_disk(&alarms, DiskObservation::NotServing);
-    report_health(&alarms, ServeHealthObservation::NotServing);
+    alarms.report_host_down();
+    guard.defuse();
     // The posture, by contrast, IS cleared: it is a statement about what is
     // being served, and after teardown nothing is. Leaving the last value
     // would have `staking_info` report a posture for a host that has

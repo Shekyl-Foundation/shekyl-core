@@ -39,8 +39,8 @@ const CHILD_PORT: &str = "SHEKYL_TEST_INTERRUPT_CHILD_PORT";
 const IGNORED_LINE: &str = "Ctrl-C is off because the program that started shekyld asked for it. \
      Stop it with SIGTERM or the service stop.";
 
-/// How long the RPC may take to listen.
-const RPC_READY: Duration = Duration::from_secs(120);
+/// How long the RPC may take to listen: the daemon's start.
+const RPC_READY: Duration = shekyl_os_account::test_fixture::DAEMON_START;
 /// How long a queued announcement may take to reach the log after the RPC
 /// is up.
 const LINE_ON_DISK: Duration = Duration::from_secs(10);

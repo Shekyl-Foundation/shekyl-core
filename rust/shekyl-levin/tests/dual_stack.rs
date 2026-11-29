@@ -124,7 +124,7 @@ impl Daemon {
     }
 
     fn await_ready(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
         let mut last_err = String::new();
         while Instant::now() < deadline {
             if let Ok(Some(status)) = self.child.try_wait() {
@@ -143,9 +143,10 @@ impl Daemon {
             std::thread::sleep(Duration::from_millis(250));
         }
         panic!(
-            "daemon RPC never became ready (rpc {}, p2p {}) after 60s: {last_err}; log tail:\n{}",
+            "daemon RPC never became ready (rpc {}, p2p {}) after {} s: {last_err}; log tail:\n{}",
             self.rpc_port,
             self.p2p_port,
+            shekyl_os_account::test_fixture::DAEMON_START.as_secs(),
             log_tail(&self.log_path())
         );
     }
