@@ -157,7 +157,7 @@ impl Daemon {
     }
 
     fn await_ready(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(90);
+        let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
         while Instant::now() < deadline {
             if let Ok(Some(status)) = self.child.try_wait() {
                 let out =

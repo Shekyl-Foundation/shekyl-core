@@ -37,8 +37,8 @@ const CHILD_DIR: &str = "SHEKYL_TEST_OWNER_SOCKET_CHILD_DIR";
 /// second daemon can share the socket directory and not the data.
 const CHILD_DATA: &str = "SHEKYL_TEST_OWNER_SOCKET_CHILD_DATA";
 
-/// How long the owner's socket may take to answer.
-const READY: Duration = Duration::from_secs(120);
+/// How long the owner's socket may take to answer: the daemon's start.
+const READY: Duration = shekyl_os_account::test_fixture::DAEMON_START;
 /// How long a stop may take.
 const STOP_ARRIVES: Duration = Duration::from_secs(60);
 /// Spacing of the polls.
