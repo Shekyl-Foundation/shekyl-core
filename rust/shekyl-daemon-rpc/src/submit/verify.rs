@@ -22,8 +22,6 @@
 
 use std::fmt;
 
-use crate::submit::facts::SubmitFacts;
-use crate::submit::phase_a::ParsedSubmission;
 use shekyl_rpc_types::wire::tx::Rejection;
 
 /// Why Phase-C verification refused the transaction.
@@ -133,36 +131,6 @@ impl From<VerifyReject> for VerifyFailure {
 impl From<VerifyReject> for Rejection {
     fn from(reject: VerifyReject) -> Self {
         reject.cause.into()
-    }
-}
-
-/// The Phase-C cryptographic battery.
-pub trait TxVerifier {
-    /// Verify `parsed` against the snapshot facts (root, tree depth,
-    /// archival facts). Success is the engine's license to mint the
-    /// [`crate::submit::VerificationCertificate`]; failure maps to a
-    /// [`Rejection`] via [`VerifyReject::cause`]. The reason is for
-    /// the operator log, never the wire.
-    /// `network` is the id of the node's network, which every input's
-    /// signature hash binds (CEN-I17, `NETWORK_IDENTITY.md` NI-Q4).
-    fn verify(
-        &self,
-        parsed: &ParsedSubmission,
-        facts: &SubmitFacts,
-        network: &shekyl_network::NetworkId,
-    ) -> Result<(), VerifyReject>;
-}
-
-// Forwarding impl, mirroring the `SubmitStateShim` one: shared-verifier
-// ownership (engine + assertion handle) without orphan-rule friction.
-impl<T: TxVerifier + ?Sized> TxVerifier for std::sync::Arc<T> {
-    fn verify(
-        &self,
-        parsed: &ParsedSubmission,
-        facts: &SubmitFacts,
-        network: &shekyl_network::NetworkId,
-    ) -> Result<(), VerifyReject> {
-        (**self).verify(parsed, facts, network)
     }
 }
 

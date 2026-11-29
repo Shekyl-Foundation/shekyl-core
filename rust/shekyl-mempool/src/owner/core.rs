@@ -262,6 +262,8 @@ pub struct FirstReading<'a, 's> {
 pub struct Reading<'a, 's> {
     /// The pool, as the relay and the submit engine read it.
     pub pool: RelayView<'a>,
+    /// The snapshot this reading was taken from.
+    pub snap: &'a ReadSnapshot<'s>,
     /// The chain at this reading.
     pub view: &'a SnapshotView<'s>,
     /// The rule set at the connecting height.
@@ -1571,6 +1573,7 @@ impl Owner {
         }
         let reading = Reading {
             pool: self.pool.relay_view(),
+            snap: &snap,
             view: &view,
             rule_set: &rule_set,
         };

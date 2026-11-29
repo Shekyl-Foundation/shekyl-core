@@ -3,65 +3,105 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The Rust transaction-**admission engine** — the submit path's verdict
+//! The Rust transaction-**admission engine**: the submit path's verdict
 //! authority (`docs/design/DAEMON_SUBMIT_VERDICT.md` §3).
 //!
-//! Rust owns parse, structural and semantic validation, fee arithmetic,
-//! verification dispatch, and **verdict classification**. Production state
-//! is [`RustPoolShim`] over the node's pool. The engine is generic over
-//! [`SubmitStateShim`]: tests implement it as a deterministic mock.
+//! **The pool's door is the only judge** (Step 0, ruled 2026-11-23). Rust
+//! owns the parse and the verdict's naming; the pool's owner owns the
+//! judgement.
 //!
-//! ## Phase structure (§3.1)
-//!
-//! - **Phase A** ([`phase_a`]) — Rust-native admission, no FFI: hex decode,
-//!   size cap, `shekyl-wire` parse + canonical-encoding check + `validate()`,
-//!   coinbase reject, pool-policy statics (zero unlock time, tx-extra cap),
-//!   key-image domain, canonical txid. Any failure is
-//!   `Rejected{Malformed}` without touching C++.
-//! - **Phase B** — one short pool→blockchain lock: the POD fact snapshot
-//!   ([`SubmitFacts`]). Early return: `AlreadyInPool` / `AlreadyInChain`
-//!   **only** — a snapshot key-image hit is a re-check input, never a
-//!   verdict (defect 0.4's self-duplicate race).
-//! - **Phase C** — no locks held, bounded by the process-global Phase-C
-//!   semaphore ([`gate::phase_c_semaphore`], F39) acquired at the transport
-//!   dispatch layer: ref-age window, fee floor ([`fee`]), weight rule, then
-//!   the expensive cryptography behind the [`TxVerifier`] seam. Success mints
-//!   the [`VerificationCertificate`] witness (§3.3).
-//! - **Phase D** — one short lock via [`SubmitStateShim::commit`]: every
-//!   mutable premise re-checked C++-side; on a race the shim returns fresh
-//!   facts and **Rust classifies, most-terminal-first** (§3.1) — the C++
-//!   never chooses a verdict.
+//! - **Phase A** ([`phase_a`]): hex decode, size cap, `shekyl-wire` parse,
+//!   canonical-encoding check, `validate()`, coinbase refusal, pool-policy
+//!   statics, key-image domain, canonical txid, and the Reinstate refusal
+//!   (rule-21). Any failure is `Rejected{Malformed}` before the pool.
+//! - **The possession pre-gate** for a Release (§8.7.1.1 UB0).
+//! - **One offer** at the pool's owner, through the caller's door. The owner
+//!   reads the facts when it takes the offer (keyed lookups only) and again
+//!   when it applies the door's verdict, and the engine names the wire
+//!   verdict from the answer and both readings ([`engine`]).
 
-pub mod certificate;
 pub mod engine;
 pub mod facts;
-pub mod fee;
-pub mod gate;
 pub mod phase_a;
-pub mod rust_pool_shim;
-pub mod verifier;
+mod possession;
+pub mod reply;
 pub mod verify;
-pub use certificate::VerificationCertificate;
-pub use engine::{EngineFault, SubmitCaller, SubmitEngine};
+pub use engine::{EngineFault, OfferDoor, RelayNudge, SubmitCaller, SubmitEngine};
 pub use facts::{
-    BondProbe, CommitOutcome, EmissionBondFacts, EmissionCloseBondFacts, EmissionCreditPairFacts,
-    EmissionEpochSnapshotFacts, EmissionFacts, EmissionShardFacts, EpochClaimStanding,
-    KeyImageConflict, LastServedScanMismatch, OriginPublication, ReferenceFacts, ReleaseFacts,
-    ReleaseRecordFacts, ShimFault, SubmitFacts, SubmitStateShim, TxMeta,
+    BondProbe, FactsUnread, KeyImageConflict, OriginPublication, Probes, ReferenceFacts,
+    SubmitFacts,
 };
-pub use gate::phase_c_semaphore;
 pub use phase_a::{parse_submission, ParsedSubmission, PhaseAReject, SubmitTxKind};
-pub use rust_pool_shim::{
-    clear_production, install_production, production, ChainSource, OriginHold, RelayNudge,
-    RustPoolShim, StoreChain,
-};
-pub use verifier::DaemonTxVerifier;
-pub use verify::{TxVerifier, VerifyFailure, VerifyReject};
+pub use reply::OriginHold;
+pub use verify::{VerifyFailure, VerifyReject};
 
-/// The production engine: the node's pool and the native verifier. One
-/// instance per daemon, installed by the node's open and shared across
-/// transport workers via `Arc` in the server's `AppState`.
-pub type DaemonSubmitEngine = SubmitEngine<RustPoolShim<StoreChain>, DaemonTxVerifier>;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use shekyl_mempool::owner::{DoorMaker, Outside, OutsideDoor};
+
+/// The node's pool doors and its engine, installed by the node's open.
+struct Installed {
+    doors: DoorMaker,
+    engine: Arc<SubmitEngine>,
+}
+
+fn installed() -> &'static Mutex<Option<Installed>> {
+    static INSTALLED: OnceLock<Mutex<Option<Installed>>> = OnceLock::new();
+    INSTALLED.get_or_init(|| Mutex::new(None))
+}
+
+/// Install the node's pool doors and engine: what every RPC connection
+/// makes its door with, and what `tx_submit` runs.
+pub fn install_production(doors: DoorMaker, engine: SubmitEngine) {
+    *installed().lock().unwrap_or_else(PoisonError::into_inner) = Some(Installed {
+        doors,
+        engine: Arc::new(engine),
+    });
+}
+
+/// Remove the installation (the node's stop).
+pub fn clear_production() {
+    *installed().lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+fn production() -> Option<(DoorMaker, Arc<SubmitEngine>)> {
+    installed()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|installed| (installed.doors.clone(), Arc::clone(&installed.engine)))
+}
+
+/// One RPC connection's door at the pool, and the turn its submits take:
+/// one at a time, so a connection's second submit waits for its first
+/// rather than being ignored past the connection's bound. Dropped with the
+/// connection, which takes its waiting offers with it.
+pub struct SubmitConnection {
+    door: OutsideDoor,
+    turn: tokio::sync::Mutex<()>,
+}
+
+/// A door for a new RPC connection, when the node has installed its pool.
+#[must_use]
+pub fn connection() -> Option<Arc<SubmitConnection>> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let (doors, _) = production()?;
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    Some(Arc::new(SubmitConnection {
+        door: doors.outside(Outside::Rpc(id)),
+        turn: tokio::sync::Mutex::new(()),
+    }))
+}
+
+/// Serve one connection with its own door: every request on it carries the
+/// connection's [`SubmitConnection`].
+pub(crate) fn per_connection(app: axum::Router) -> axum::Router {
+    match connection() {
+        Some(conn) => app.layer(axum::Extension(conn)),
+        None => app,
+    }
+}
 
 /// `tx_submit { body }`: the daemon's atomic verdict on one transaction
 /// (`DAEMON_SUBMIT_VERDICT.md` §2). A verdict is an answer, `rejected`
@@ -70,23 +110,18 @@ pub type DaemonSubmitEngine = SubmitEngine<RustPoolShim<StoreChain>, DaemonTxVer
 ///
 /// The caller's tier is the Dandelion++ embargo boundary (§3.1): anyone but
 /// the host's administrator sees only what is public, so the call cannot
-/// probe a stem entry (RT-O9.3). The host keeps the F31 resubmit-as-status
-/// read.
-///
-/// F39's verification cap is the one Phase-C semaphore, taken before the
-/// blocking pool, so a queued submission parks as a cheap task and does not
-/// pin a blocking worker; one semaphore for every listener makes the cap
-/// the daemon's. The permit is held by the blocking work itself
-/// ([`gate::verify_under`]), so a cancelled call cannot free the cap while
-/// its verification runs.
+/// probe a stem entry (RT-O9.3). The host offers through the operator's
+/// door; anyone else through their connection's own, one submit at a time.
+/// The pool's proof workers bound the verification, and the connection
+/// ceiling bounds the sources (Step 0: the F39 gate is gone).
 ///
 /// # Errors
 ///
-/// `daemon.internal` (stage `submit`) for an engine fault or a lost task;
-/// the specifics are in the daemon's log.
+/// `daemon.internal` (stage `submit`) for an engine fault, a pool not yet
+/// installed, or a lost task; the specifics are in the daemon's log.
 pub async fn tx_submit(
-    state: &std::sync::Arc<crate::server::AppState>,
     host: bool,
+    conn: Option<Arc<SubmitConnection>>,
     tx: Vec<u8>,
 ) -> Result<shekyl_rpc_types::wire::tx::Verdict, shekyl_rpc_types::errors::RpcError> {
     use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, RpcError};
@@ -96,18 +131,22 @@ pub async fn tx_submit(
             Diagnostic::new(crate::methods::codes::DAEMON_INTERNAL, what).param("stage", "submit"),
         )
     };
-    let caller = if host {
-        SubmitCaller::Owner
-    } else {
-        SubmitCaller::Foreign
-    };
     tracing::debug!(bytes = tx.len(), "submit received");
-    let Ok(permit) = phase_c_semaphore().acquire_owned().await else {
-        tracing::error!("phase-C semaphore closed");
-        return Err(fault("the submission gate is closed"));
+    let Some((doors, engine)) = production() else {
+        return Err(fault("the pool is not open"));
     };
-    let engine = std::sync::Arc::clone(&state.submit_engine);
-    let joined = gate::verify_under(permit, move || engine.submit(&tx, caller)).await;
+    let joined = if host {
+        let door = doors.operator();
+        tokio::task::spawn_blocking(move || engine.submit(&tx, SubmitCaller::Owner, &door)).await
+    } else {
+        let Some(conn) = conn else {
+            return Err(fault("the connection has no pool door"));
+        };
+        let turn = Arc::clone(&conn);
+        let _turn = turn.turn.lock().await;
+        tokio::task::spawn_blocking(move || engine.submit(&tx, SubmitCaller::Foreign, &conn.door))
+            .await
+    };
     match joined {
         Ok(Ok(verdict)) => Ok(verdict),
         Ok(Err(engine_fault)) => {

@@ -3,29 +3,37 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The submit engine — Phase A→B→C→D control flow and the **verdict
-//! classifier** (`docs/design/DAEMON_SUBMIT_VERDICT.md` §3.1).
+//! The submit engine and the **verdict classifier**
+//! (`docs/design/DAEMON_SUBMIT_VERDICT.md` §3.1).
 //!
-//! Generic over the [`SubmitStateShim`] (state seam) and [`TxVerifier`]
-//! (crypto seam), so the full control flow — including every race
-//! classification — is testable with deterministic mocks (§10 item 2)
-//! before the FFI shims exist.
+//! **The pool's door is the only judge** (Step 0, ruled 2026-11-23). A
+//! submission is parsed here (Phase A), a Release's possession pre-gate
+//! runs here, and then it is one offer at the pool's owner, through the
+//! caller's door: the operator's for the host, the connection's own for a
+//! foreign caller. The owner runs, in order, the identity answers the caller
+//! may know, the policy step, the proofs and the door, and answers with the
+//! facts it read. [`classify`] names the wire verdict from that answer and
+//! the facts at the two readings, in today's precedence: a refusal is
+//! matched on the door's row, and the facts only split it. A refusal no fact
+//! explains is a fault, never a guessed verdict.
 
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use shekyl_chain_rules::{CenRow, PolicyRow};
+use shekyl_mempool::owner::{Answer, Carriage, OfferReply, OperatorDoor, OutsideDoor};
+use shekyl_mempool::{Admission, Duplicate, Judged};
+use shekyl_network::NetworkId;
 use shekyl_rpc_types::kinds::{Height, Text};
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
-use shekyl_types::{BlockHeight, ChainCount};
+use shekyl_types::{BlockHeight, ChainCount, TxHash};
+use shekyl_wire::Transaction;
 
 use crate::consensus::{FCMP_REFERENCE_BLOCK_MAX_AGE, FCMP_REFERENCE_BLOCK_MIN_AGE};
-use crate::submit::certificate::VerificationCertificate;
-use crate::submit::facts::{
-    CommitOutcome, KeyImageConflict, OriginPublication, SubmitFacts, SubmitStateShim, TxMeta,
-};
-use crate::submit::fee::fee_clears;
+use crate::submit::facts::{KeyImageConflict, OriginPublication, SubmitFacts};
 use crate::submit::phase_a::{parse_submission, ParsedSubmission, SubmitTxKind};
-use crate::submit::verifier::verify_debit_slot_possession;
-use crate::submit::verify::TxVerifier;
+use crate::submit::possession::verify_debit_slot_possession;
+use crate::submit::reply::{OriginHold, SubmitReply};
 
 /// Where a submit spent its time: each phase's end, measured from the
 /// request's arrival at the engine. The one `info` line per answer carries
@@ -36,12 +44,8 @@ struct SubmitClock {
     /// Phase A's end: the bytes parsed and, for a release bond-post, the
     /// possession pre-gate passed.
     admitted: Option<Duration>,
-    /// Phase B's end: the fact snapshot taken.
-    snapshotted: Option<Duration>,
-    /// Phase C's end: the policy arithmetic and the crypto battery passed.
-    verified: Option<Duration>,
-    /// Phase D's end: the check-and-commit answered.
-    committed: Option<Duration>,
+    /// The pool's answer, with the facts it was named from.
+    answered: Option<Duration>,
 }
 
 impl SubmitClock {
@@ -49,9 +53,7 @@ impl SubmitClock {
         Self {
             started: Instant::now(),
             admitted: None,
-            snapshotted: None,
-            verified: None,
-            committed: None,
+            answered: None,
         }
     }
 
@@ -63,12 +65,7 @@ impl SubmitClock {
 impl core::fmt::Display for SubmitClock {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mut sep = "";
-        for (name, end) in [
-            ("a", self.admitted),
-            ("b", self.snapshotted),
-            ("c", self.verified),
-            ("d", self.committed),
-        ] {
+        for (name, end) in [("a", self.admitted), ("p", self.answered)] {
             if let Some(end) = end {
                 write!(f, "{sep}{name}={}ms", end.as_millis())?;
                 sep = " ";
@@ -120,21 +117,25 @@ fn cause_name(verdict: &Verdict) -> &'static str {
 /// so a daemon defect is not converted into a wallet rebuild.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum EngineFault {
-    /// The snapshot shim reported an internal failure (DB exception,
-    /// marshalling fault, fee-parameter derivation failure) — §3.4's
-    /// loud-failure gate on the Phase-B side.
-    #[error("submit snapshot internal fault (see daemon log)")]
-    SnapshotFault,
-    /// The commit shim reported an internal inconsistency (release-mode
-    /// txid divergence, marshalling fault) — §3.4's loud-failure gate.
-    #[error("submit commit internal fault (see daemon log)")]
-    CommitFault,
-    /// A seam returned facts that violate its contract (e.g. `Raced` with
-    /// no changed premise). Loud by design: a contract violation is a
-    /// daemon defect, and classifying it as a verdict would teach the
-    /// wallet to act on garbage.
-    #[error("submit state shim contract violation: {0}")]
-    ShimContract(&'static str),
+    /// The pool's owner has stopped: the daemon is shutting down.
+    #[error("submit: the pool has stopped")]
+    PoolStopped,
+    /// The pool could not judge the offer (the chain was unreadable, or the
+    /// connection closed while it waited). It released nothing.
+    #[error("submit: the pool could not judge the transaction")]
+    PoolFault,
+    /// The offer was past the connection's bound. Submits on one connection
+    /// are taken one at a time, so this is a daemon defect.
+    #[error("submit: the offer was past the connection's bound")]
+    PastBound,
+    /// The facts the verdict is named from could not be read.
+    #[error("submit: the facts could not be read")]
+    FactsUnread,
+    /// The door refused under a row no fact explains, or answered a refusal
+    /// as an admission. Loud by design: classifying it as a verdict would
+    /// teach the wallet to act on garbage.
+    #[error("submit: unexplained door answer: {0}")]
+    Unexplained(&'static str),
 }
 
 /// The trust tier of the transport endpoint a submission arrived on — the
@@ -241,37 +242,73 @@ fn ref_age_window(chain_height: ChainCount, ref_height: BlockHeight) -> RefAgeWi
     RefAgeWindow::InWindow
 }
 
-/// The Rust admission engine (§3). One instance per daemon; `submit` is
-/// synchronous.
-///
-/// The F39 verification cap is **not** held here. It is a process-global
-/// async semaphore acquired at the transport dispatch layer
-/// ([`crate::submit::phase_c_semaphore`]) *before* this synchronous `submit`
-/// is `spawn_blocking`'d — see [`crate::submit::gate`] for why the bound had
-/// to move out of the synchronous engine. A direct caller (the race-suite
-/// mock, a future native mempool) is therefore unbounded by construction;
-/// production bounds it at the handler.
-#[derive(Debug)]
-pub struct SubmitEngine<S, V> {
-    shim: S,
-    verifier: V,
+/// Where a submit's offer goes: the caller's own door at the pool's owner.
+pub trait OfferDoor: Send + Sync {
+    /// Offer `tx`, its verdict to `reply`.
+    fn offer(&self, tx: Transaction, reply: Box<dyn OfferReply>);
 }
 
-impl<S: SubmitStateShim, V: TxVerifier> SubmitEngine<S, V> {
-    /// Engine over a state shim and a verifier.
-    pub fn new(shim: S, verifier: V) -> Self {
-        Self { shim, verifier }
+impl OfferDoor for OperatorDoor {
+    fn offer(&self, tx: Transaction, reply: Box<dyn OfferReply>) {
+        // An operator's own transaction is stemmed, as an origin.
+        Self::offer(self, tx, Carriage::Stem, reply);
+    }
+}
+
+impl OfferDoor for OutsideDoor {
+    fn offer(&self, tx: Transaction, reply: Box<dyn OfferReply>) {
+        Self::offer(self, tx, Carriage::Stem, reply);
+    }
+}
+
+/// Told an admitted submission's txid and bytes: the relay stems it as this
+/// node's origin. Latency only: the embargo and the periodic loop are the
+/// guarantee.
+pub type RelayNudge = std::sync::Arc<dyn Fn(&TxHash, &[u8]) + Send + Sync>;
+
+/// The Rust admission engine (§3). One instance per daemon; `submit` is
+/// synchronous and waits for the pool's answer.
+pub struct SubmitEngine {
+    network: NetworkId,
+    origins: Option<OriginHold>,
+    nudge: Option<RelayNudge>,
+}
+
+impl core::fmt::Debug for SubmitEngine {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SubmitEngine").finish_non_exhaustive()
+    }
+}
+
+impl SubmitEngine {
+    /// An engine on `network`, reading this node's origin holds through
+    /// `origins` and nudging the relay with `nudge`.
+    #[must_use]
+    pub fn new(network: NetworkId, origins: Option<OriginHold>, nudge: Option<RelayNudge>) -> Self {
+        Self {
+            network,
+            origins,
+            nudge,
+        }
     }
 
-    /// Submit one transaction (its bytes) through the §3.1 phase pipeline.
+    /// Submit one transaction (its bytes) through `door`.
     ///
     /// `Ok(verdict)` is the atomic wire verdict; `Err(EngineFault)` is the
-    /// transport-level internal-fault arm (HTTP 5xx at the RPC layer, the
-    /// client's `Err`), never a verdict.
-    pub fn submit(&self, tx: &[u8], caller: SubmitCaller) -> Result<Verdict, EngineFault> {
+    /// transport-level internal-fault arm, never a verdict.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineFault`].
+    pub fn submit(
+        &self,
+        tx: &[u8],
+        caller: SubmitCaller,
+        door: &dyn OfferDoor,
+    ) -> Result<Verdict, EngineFault> {
         let mut clock = SubmitClock::start();
-        let answer = self.submit_phased(tx, caller, &mut clock);
-        let total_ms = clock.started.elapsed().as_millis();
+        let answer = self.submit_phased(tx, caller, door, &mut clock);
+        let total_ms = clock.elapsed().as_millis();
         match &answer {
             Ok(verdict) => tracing::info!(
                 verdict = verdict_name(verdict),
@@ -292,14 +329,14 @@ impl<S: SubmitStateShim, V: TxVerifier> SubmitEngine<S, V> {
         answer
     }
 
-    /// The phases, A to D, with the clock marked at each one's end.
     fn submit_phased(
         &self,
         tx: &[u8],
         caller: SubmitCaller,
+        door: &dyn OfferDoor,
         clock: &mut SubmitClock,
     ) -> Result<Verdict, EngineFault> {
-        // ── Phase A: Rust-native admission, no FFI (§3.1) ──────────────
+        // ── Phase A: parse, before anything reaches the pool (§3.1) ─────
         let parsed = match parse_submission(tx) {
             Ok(parsed) => parsed,
             Err(reject) => {
@@ -307,444 +344,289 @@ impl<S: SubmitStateShim, V: TxVerifier> SubmitEngine<S, V> {
                 return Ok(reject.verdict());
             }
         };
-
-        // ── The debit arm's possession pre-gate, before any lock ───────
-        // §8.7.1.1's gather runs the last-served scan (`release_last_served`:
-        // the issued-draw reads over the release cooldown's window), whose
-        // cost is not a constant. The gather's own cheap pin compares the
-        // presented authorizer to the record's committed `bond_spend_pk`,
-        // and BOTH of those are public values (the key rides the JoinMarket
-        // post on the wire), so that pin authenticates nobody on its own:
-        // copy the key off the chain, sign with garbage, buy the scan.
-        //
-        // Proof of possession is the missing half, and it is facts-free, so
-        // it belongs here — ahead of the snapshot rather than at K13, which
-        // runs after the gather has already done the work. Debit arm only:
-        // the credit arm triggers no scan, so gating it would spend a hybrid
-        // verify to protect nothing.
+        // ── The debit arm's possession pre-gate (§8.7.1.1 UB0) ──────────
         if parsed.bond_post_is_release() {
-            if let Err(reject) = verify_debit_slot_possession(&parsed, &self.shim.network_id()) {
+            if let Err(reject) = verify_debit_slot_possession(&parsed, &self.network) {
                 tracing::info!(
                     cause = ?reject.cause(),
                     reason = %reject.reason(),
-                    "submit rejected: release bond-post slot failed the possession \
-                     pre-gate (no fact gather performed)"
+                    "submit rejected: release bond-post slot failed the possession pre-gate"
                 );
                 return Ok(Verdict::Rejected {
                     cause: reject.into(),
                 });
             }
         }
-
         clock.admitted = Some(clock.elapsed());
-
-        // ── Phase B: POD fact snapshot (shim 1, one short lock) ────────
-        // A bond-post additionally asks an archival-bond question, keyed on
-        // the vin's claimed p_canonical_id (BP2 pins the claim to the pubkey
-        // in Phase C). Which question depends on the post kind, and the two
-        // are opposites: JoinMarket wants the record ABSENT (§8.7.1 BP3),
-        // Release wants it PRESENT with its contents as verify operands
-        // (§8.7.1.1). The other non-JoinMarket kinds have no producer and
-        // are refused in Phase C, so they ask JoinMarket's question and
-        // never reach a verdict that consumes the answer.
-        let bond_probe = parsed.bond_probe();
-        // An emission claim asks for the §8.7.2 E6/E7 facts, keyed on the
-        // vin-derived claimant id + claimed epochs (E2 pins the derivation
-        // to the auth key in Phase C).
-        let emission_probe = parsed.emission_probe();
-        let facts = self
-            .shim
-            .snapshot_facts(
-                &parsed.txid,
-                &parsed.key_images,
-                &parsed.reference_block,
-                bond_probe,
-                emission_probe.as_ref().map(|(id, epochs)| (id, *epochs)),
-            )
-            .map_err(|_| EngineFault::SnapshotFault)?;
-
-        clock.snapshotted = Some(clock.elapsed());
-
-        // Early return on identity only -- with one exception above it, the
-        // debit arm's possession pre-gate, which refuses BEFORE this point
-        // and therefore before the snapshot exists. That ordering is the
-        // point of the gate (no lock-held scan for an unauthenticated
-        // caller), and its visible cost is that a malformed-signature Release
-        // whose txid collides with a pooled one now reads Rejected{Malformed}
-        // rather than AlreadyInPool. That is the more accurate answer for
-        // bytes that are in fact malformed, and it discloses less.
-        // In-chain outranks in-pool (a
-        // just-mined tx can transiently be both; "settled" is the more
-        // useful truth). A snapshot key-image hit is a re-check input,
-        // never a verdict — emitting DoubleSpendConflict here would
-        // resurrect defect 0.4's self-duplicate race. The confirming-block
-        // height rides the verdict (F40): it was read under the same lock
-        // scope as the membership fact, and the wallet consumes it as a
-        // release-path discriminant (§2.5), never as truth.
-        if let Some(height) = facts.in_chain {
-            return Ok(Verdict::AlreadyInChain {
-                mined_height: Height(height.to_raw()),
-            });
-        }
-        // Pool identity discloses only what the caller's tier permits. A
-        // `Conceal` (foreign caller, embargoed presence) deliberately does
-        // *not* early-return: an instant `AlreadyInPool` vs a full-verify
-        // `Accepted` would make the public endpoint a stem-presence oracle.
-        // We fall through to the full battery; the Phase-D commit detects the
-        // duplicate (raced on `in_pool`) and `classify_race` conceals it as
-        // `Accepted`, indistinguishable from a fresh accept.
-        if matches!(
-            disclose_pool_presence(&facts, caller),
-            PoolDisclosure::Reveal
-        ) {
-            return Ok(Verdict::AlreadyInPool {
-                publication: disclosed_relay(&facts),
-            });
-        }
-
-        // ── Phase C: policy arithmetic + verification (no locks) ───────
-        // The F39 concurrency cap is enforced at the transport dispatch
-        // layer — the process-global async semaphore acquired before this
-        // synchronous submit is `spawn_blocking`'d — not here (see
-        // `crate::submit::gate`).
-        let cert = match self.phase_c(&parsed, &facts)? {
-            Ok(cert) => cert,
-            Err(cause) => return Ok(Verdict::Rejected { cause }),
-        };
-
-        clock.verified = Some(clock.elapsed());
-
-        // ── Phase D: check-and-commit (shim 2, one short lock) ─────────
-        let meta = TxMeta {
-            weight: parsed.weight,
-            fee: parsed.fee,
-        };
-        let outcome = self
-            .shim
-            .commit(&parsed.blob, &parsed.txid, &meta, &cert, &facts);
-        clock.committed = Some(clock.elapsed());
-        match outcome {
-            CommitOutcome::Committed => {
-                // Post-commit relay nudge (shim 3, §4.3): latency only —
-                // the D++ embargo + periodic loop are the guarantee.
-                self.shim.relay(&parsed.txid);
-                Ok(Verdict::Accepted)
+        // ── One offer at the pool's owner ──────────────────────────────
+        let (done, wait) = mpsc::channel();
+        let (txid, blob) = (parsed.txid, parsed.blob.clone());
+        let offered = parsed.tx.clone();
+        door.offer(
+            offered,
+            Box::new(SubmitReply {
+                probes: parsed.probes(),
+                parsed,
+                caller,
+                origins: self.origins.clone(),
+                baseline: None,
+                done,
+            }),
+        );
+        let (verdict, admitted) = wait.recv().map_err(|_| EngineFault::PoolStopped)?;
+        clock.answered = Some(clock.elapsed());
+        if admitted {
+            if let Some(nudge) = &self.nudge {
+                nudge(&txid, &blob);
             }
-            CommitOutcome::PrunedOnInsert => {
-                // F23 / defect 0.7: admitted then evicted by the insert
-                // tail's prune() under pool pressure.
-                Ok(Verdict::Rejected {
-                    cause: Rejection::FeeTooLow,
-                })
-            }
-            CommitOutcome::Raced(fresh) => Self::classify_race(&parsed, &cert, &fresh, caller),
-            // A chain-bound row refused at commit. A premise that moved under
-            // it outranks it (a competing spend, a duplicate, a stale root:
-            // the same most-terminal-first order as a race, with the same
-            // concealment); only when none did is the row the verdict, and
-            // it rides as the reply's diagnostic parameter so the wallet can
-            // say why (DAEMON_SUBMIT_VERDICT.md §2.5).
-            CommitOutcome::ChainRefused { row, fresh } => Ok(Self::reclassify(
-                &parsed, &cert, &fresh, caller,
-            )
-            .unwrap_or(Verdict::Rejected {
-                cause: Rejection::ConsensusRule(Text(row.as_str().to_owned())),
-            })),
-            CommitOutcome::InternalFault => Err(EngineFault::CommitFault),
         }
+        verdict
     }
+}
 
-    /// Phase C proper: deterministic policy arithmetic, then the crypto
-    /// battery behind the [`TxVerifier`] seam. `Ok(Ok(cert))` is success;
-    /// `Ok(Err(cause))` is a rejection verdict; `Err(fault)` is internal.
-    #[allow(clippy::type_complexity)]
-    fn phase_c(
-        &self,
-        parsed: &ParsedSubmission,
-        facts: &SubmitFacts,
-    ) -> Result<Result<VerificationCertificate, Rejection>, EngineFault> {
-        // Weight rule (rows I3/N3): the limit is a compile-time constant
-        // on Shekyl (marshalled through the snapshot for one source of
-        // truth), so this needs no Phase-D re-check. Over-weight is
-        // deterministic for the bytes → Malformed.
-        if parsed.weight > facts.weight_limit {
-            tracing::debug!(
-                weight = parsed.weight,
-                limit = facts.weight_limit,
-                "submit rejected: weight over limit"
-            );
-            return Ok(Err(Rejection::Malformed));
-        }
+fn rejected(cause: Rejection) -> Verdict {
+    Verdict::Rejected { cause }
+}
 
-        // Reference checks: every admissible shape spends against one.
-        let Some(reference) = facts.reference else {
-            // Defect 0.6's named verdict: unknown-by-hash at
-            // snapshot time is a sync-gated retry, not a flagless
-            // failure.
-            return Ok(Err(Rejection::ReferenceUnknown));
-        };
-        // Age-window arithmetic over the snapshot height.
-        match ref_age_window(facts.chain_height, reference.height) {
-            RefAgeWindow::TooRecent => return Ok(Err(Rejection::ReferenceTooRecent)),
-            RefAgeWindow::TooOld => return Ok(Err(Rejection::StaleRoot)),
-            RefAgeWindow::InWindow => {}
-        }
-        // Tree-depth range (row K10 / §8.7.2 row E4): cheap
-        // arithmetic the engine owns; the crypto seam re-consumes
-        // the depth for the proofs. One tx-declared depth serves
-        // both emission proofs (the backing proof's wire depth is
-        // pinned equal by `verify_membership_only`).
-        let tx_depth = match &parsed.tx.ct {
-            shekyl_wire::transaction::Ct::Fcmp {
-                prunable: Some(prunable),
-                ..
-            } => prunable.tree_depth,
-            _ => 0,
-        };
-        if tx_depth == 0 || tx_depth > u64::from(reference.tree_depth) {
-            return Ok(Err(Rejection::StaleRoot));
-        }
-
-        // The §8.7.1 BP3 fact contract: a bond-post's snapshot must carry
-        // the record probe (the engine asked for it above). A missing fact
-        // is a shim defect — loud, never a guessed verdict (§3.4); the
-        // verifier can then consume `Some` totally.
-        if parsed.kind == SubmitTxKind::BondPost && facts.bond_record_exists.is_none() {
-            return Err(EngineFault::ShimContract(
-                "bond-post snapshot carries no bond_record_exists fact (BP3 probe skipped?)",
-            ));
-        }
-        // The §8.7.1.1 twin: the debit arm additionally needs the record's
-        // CONTENTS, so a Release snapshot must carry the fact bundle.
-        if parsed.bond_post_is_release() && facts.release.is_none() {
-            return Err(EngineFault::ShimContract(
-                "release snapshot carries no §8.7.1.1 fact bundle (probe skipped?)",
-            ));
-        }
-        // The §8.7.2 E6/E7 contract twin: an emission snapshot must carry
-        // the fact bundle the engine asked for.
-        if parsed.kind == SubmitTxKind::Emission && facts.emission.is_none() {
-            return Err(EngineFault::ShimContract(
-                "emission snapshot carries no E6/E7 fact bundle (probe skipped?)",
-            ));
-        }
-
-        // Fee floor against the snapshot params (row P2; re-gated at D
-        // against fresh params, F34).
-        if !fee_clears(parsed.weight, parsed.fee, facts) {
-            return Ok(Err(Rejection::FeeTooLow));
-        }
-
-        // The crypto battery (FCMP++ membership, BP+, CT balance, PQC
-        // hybrid auth, archival-arm checks) behind the seam.
-        if let Err(reject) = self.verifier.verify(parsed, facts, &self.shim.network_id()) {
-            // `info`, not `debug`: the submitter only ever sees the
-            // coarse `Rejection`, so this line is the operator's one
-            // record of what the daemon refused. The reason is on the
-            // reject — a cause without a named leg is unrepresentable.
-            tracing::info!(
-                kind = ?parsed.kind,
-                cause = ?reject.cause(),
-                reason = %reject.reason(),
-                "submit rejected at Phase C by the verifier"
-            );
-            return Ok(Err(reject.into()));
-        }
-
-        // Mint the witness (§3.3) — the only construction site in the
-        // crate, so "grep certificate construction = grep Phase C
-        // completion" holds.
-        Ok(Ok(VerificationCertificate::new(
-            parsed.txid,
-            parsed.reference_block,
-            reference.height,
-            reference.root,
-        )))
+/// The answer a fresh submission of these bytes gets against the public
+/// state: a foreign caller resubmitting a transaction this node holds in
+/// its stem phase is told what another transaction at its rate would be
+/// told (Copilot, #1102), so the endpoint is no stem-presence oracle.
+fn concealed(fresh: &SubmitFacts) -> Verdict {
+    if fresh.pool_refuses_for_room == Some(true) {
+        rejected(Rejection::FeeTooLow)
+    } else {
+        Verdict::Accepted
     }
+}
 
-    /// The Phase-D race classifier: fresh facts in, **most-terminal-first**
-    /// verdict out (§3.1). The shim never chooses a verdict; this function
-    /// is the single point where a raced commit becomes one. A `Raced` with
-    /// no re-classifiable premise is a shim contract violation: loud, never
-    /// a guessed verdict.
-    fn classify_race(
-        parsed: &ParsedSubmission,
-        cert: &VerificationCertificate,
-        fresh: &SubmitFacts,
-        caller: SubmitCaller,
-    ) -> Result<Verdict, EngineFault> {
-        Self::reclassify(parsed, cert, fresh, caller).ok_or(EngineFault::ShimContract(
-            "commit reported Raced but no re-checked premise classifies",
-        ))
-    }
-
-    /// The premises a commit re-checks, most terminal first; `None` when
-    /// none of them moved.
-    fn reclassify(
-        parsed: &ParsedSubmission,
-        cert: &VerificationCertificate,
-        fresh: &SubmitFacts,
-        caller: SubmitCaller,
-    ) -> Option<Verdict> {
-        // 1. Settled identity outranks everything: a reorg plus a
-        //    competing spend must still report the settled fact. The F40
-        //    height rides the fresh facts for free (§3.1 Phase B).
-        if let Some(height) = fresh.in_chain {
-            return Some(Verdict::AlreadyInChain {
+/// The wire verdict for the pool's `answer`, named from the facts at the
+/// first reading (`baseline`) and at the answer (`fresh`), and whether the
+/// pool admitted these bytes (the relay is nudged only then).
+///
+/// # Errors
+///
+/// [`EngineFault`] for an answer that is not a judgement, a fact that could
+/// not be read, or a refusal no fact explains.
+pub(crate) fn classify(
+    parsed: &ParsedSubmission,
+    answer: &Answer,
+    baseline: Option<&SubmitFacts>,
+    fresh: Option<&SubmitFacts>,
+    caller: SubmitCaller,
+) -> (Result<Verdict, EngineFault>, bool) {
+    let verdict = match answer {
+        Answer::Settled(Admission::Admitted { .. }) => return (Ok(Verdict::Accepted), true),
+        Answer::Settled(Admission::PoolFull) => Ok(rejected(Rejection::FeeTooLow)),
+        Answer::Settled(Admission::Duplicate(Duplicate::OnChain)) => fresh
+            .and_then(|fresh| fresh.in_chain)
+            .map(|height| Verdict::AlreadyInChain {
                 mined_height: Height(height.to_raw()),
-            });
-        }
-        // 2. Pool identity (the defect-0.4 self-duplicate race: a
-        //    concurrent submit of the same bytes won the commit).
-        //    Cannot co-occur with a foreign key-image conflict — a
-        //    pool-resident tx's own images map to its own txid. Disclosure
-        //    is tier-gated exactly as at Phase B: a foreign caller who won a
-        //    race against an embargoed tx is answered as a fresh submission
-        //    would be (concealed, below), never `AlreadyInPool`, so the race
-        //    outcome is not an oracle.
-        let mut concealed = match disclose_pool_presence(fresh, caller) {
-            PoolDisclosure::Reveal => {
-                return Some(Verdict::AlreadyInPool {
+            })
+            .ok_or(EngineFault::FactsUnread),
+        Answer::Settled(Admission::Duplicate(Duplicate::InPool)) => fresh
+            .ok_or(EngineFault::FactsUnread)
+            .map(|fresh| match disclose_pool_presence(fresh, caller) {
+                PoolDisclosure::Reveal => Verdict::AlreadyInPool {
                     publication: disclosed_relay(fresh),
+                },
+                PoolDisclosure::Conceal | PoolDisclosure::Absent => concealed(fresh),
+            }),
+        Answer::Settled(Admission::Refused(judged)) => fresh
+            .ok_or(EngineFault::FactsUnread)
+            .and_then(|fresh| refused(parsed, judged, baseline, fresh, caller)),
+        Answer::Ignored => Err(EngineFault::PastBound),
+        Answer::Dropped | Answer::Fault => Err(EngineFault::PoolFault),
+    };
+    (verdict, false)
+}
+
+/// The proof rows: a proof the door could not verify.
+const fn is_proof_row(row: CenRow) -> bool {
+    matches!(row, CenRow::I15 | CenRow::J26 | CenRow::J27)
+}
+
+/// The depth the submission declares (its `Fcmp` prunable's).
+fn declared_depth(parsed: &ParsedSubmission) -> u64 {
+    match &parsed.tx.ct {
+        shekyl_wire::transaction::Ct::Fcmp {
+            prunable: Some(prunable),
+            ..
+        } => prunable.tree_depth,
+        _ => 0,
+    }
+}
+
+/// The reference's own causes, in today's precedence (reference, age,
+/// depth): `None` when the reference stands, so the row the door named is
+/// the cause. An unknown reference the first reading also did not know is
+/// `ReferenceUnknown`; one it knew is a reorg, `StaleRoot` (finding 4).
+fn reference_cause(
+    parsed: &ParsedSubmission,
+    baseline: Option<&SubmitFacts>,
+    fresh: &SubmitFacts,
+) -> Option<Verdict> {
+    let Some(reference) = fresh.reference else {
+        let known_before = baseline.is_some_and(|baseline| baseline.reference.is_some());
+        return Some(rejected(if known_before {
+            Rejection::StaleRoot
+        } else {
+            Rejection::ReferenceUnknown
+        }));
+    };
+    match ref_age_window(fresh.chain_height, reference.height) {
+        RefAgeWindow::TooRecent => return Some(rejected(Rejection::ReferenceTooRecent)),
+        RefAgeWindow::TooOld => return Some(rejected(Rejection::StaleRoot)),
+        RefAgeWindow::InWindow => {}
+    }
+    let depth = declared_depth(parsed);
+    if depth == 0 || depth > u64::from(reference.tree_depth) {
+        return Some(rejected(Rejection::StaleRoot));
+    }
+    None
+}
+
+/// A refusal's cause.
+fn refused(
+    parsed: &ParsedSubmission,
+    judged: &Judged,
+    baseline: Option<&SubmitFacts>,
+    fresh: &SubmitFacts,
+    caller: SubmitCaller,
+) -> Result<Verdict, EngineFault> {
+    match judged {
+        // B: a stale reference outranks a low fee. Only an in-window
+        // reference is `FeeTooLow`, which is terminal and releases locks.
+        Judged::Policy(refused) if refused.rule == PolicyRow::M3 => {
+            Ok(reference_cause(parsed, baseline, fresh)
+                .unwrap_or_else(|| rejected(Rejection::FeeTooLow)))
+        }
+        // M4 (the extra cap), M5 (unlock time): deterministic for the bytes.
+        Judged::Policy(_) => Ok(rejected(Rejection::Malformed)),
+        // A proof whose declared depth is not the tree's at the reference
+        // is rebuilt against a fresh root (Step 0, point 4); every other
+        // step-1 refusal is deterministic for the bytes.
+        Judged::Stateless(invalid) => Ok(
+            if is_proof_row(invalid.rule)
+                && fresh.reference.is_none_or(|reference| {
+                    declared_depth(parsed) != u64::from(reference.tree_depth)
                 })
+            {
+                rejected(Rejection::StaleRoot)
+            } else {
+                rejected(Rejection::Malformed)
+            },
+        ),
+        Judged::Chain(invalid) => Ok(moved(parsed, baseline, fresh, caller)
+            .unwrap_or_else(|| chain_row(parsed, invalid.rule, baseline, fresh))),
+        Judged::Admitted { .. } => {
+            Err(EngineFault::Unexplained("an admission answered as refused"))
+        }
+    }
+}
+
+/// The premises that moved between the readings, most terminal first;
+/// `None` when none did.
+fn moved(
+    parsed: &ParsedSubmission,
+    baseline: Option<&SubmitFacts>,
+    fresh: &SubmitFacts,
+    caller: SubmitCaller,
+) -> Option<Verdict> {
+    // 1. Settled identity outranks everything (F40).
+    if let Some(height) = fresh.in_chain {
+        return Some(Verdict::AlreadyInChain {
+            mined_height: Height(height.to_raw()),
+        });
+    }
+    // 2. Pool identity, tier-gated as everywhere.
+    let mut concealing = match disclose_pool_presence(fresh, caller) {
+        PoolDisclosure::Reveal => {
+            return Some(Verdict::AlreadyInPool {
+                publication: disclosed_relay(fresh),
+            })
+        }
+        PoolDisclosure::Conceal => true,
+        PoolDisclosure::Absent => false,
+    };
+    // 3. A different transaction consumed one of these inputs.
+    if fresh.key_image_conflicts.contains(&KeyImageConflict::Other) {
+        return Some(rejected(Rejection::DoubleSpendConflict));
+    }
+    // 3a. The same, against a spender this node holds in its stem phase:
+    //     the owner is told; a foreign caller is answered as a fresh
+    //     submission would be.
+    if fresh
+        .key_image_conflicts
+        .contains(&KeyImageConflict::Embargoed)
+    {
+        match caller {
+            SubmitCaller::Owner => return Some(rejected(Rejection::DoubleSpendConflict)),
+            SubmitCaller::Foreign => concealing = true,
+        }
+    }
+    // 3b. The claim slot moved (§8.7.1 BP3, §8.7.1.1 UB2): a record
+    //     appeared for a JoinMarket, or a Release's balance moved under its
+    //     fixed debit. Terminal on remedy: rebuild against the new state.
+    if parsed.kind == SubmitTxKind::BondPost {
+        let slot_moved = if parsed.bond_post_is_release() {
+            let debit = parsed.bond_post().map(|(_, bond)| bond.bond_debit);
+            match (fresh.bond_record_bonded_total, debit) {
+                (Some(total), Some(debit)) => total != debit,
+                (None, _) => fresh.bond_record_exists == Some(false),
+                _ => false,
             }
-            PoolDisclosure::Conceal => true,
-            PoolDisclosure::Absent => false,
+        } else {
+            fresh.bond_record_exists == Some(true)
         };
-        // 3. Terminal conflict: a *different* transaction consumed one of
-        //    our inputs while we verified.
-        if fresh.key_image_conflicts.contains(&KeyImageConflict::Other) {
-            return Some(Verdict::Rejected {
-                cause: Rejection::DoubleSpendConflict,
-            });
+        if slot_moved {
+            return Some(rejected(Rejection::DoubleSpendConflict));
         }
-        // 3a. The same, against a spender this node holds in its stem phase
-        //     (the review of #1102, B2): the owner tier is told; a foreign
-        //     caller is answered as a fresh submission would be (concealed,
-        //     below) — the transaction is not admitted — so the public
-        //     endpoint is no map of the stem graph. Once the spender is
-        //     public it is `Other`, above.
-        if fresh
-            .key_image_conflicts
-            .contains(&KeyImageConflict::Embargoed)
-        {
-            match caller {
-                SubmitCaller::Owner => {
-                    return Some(Verdict::Rejected {
-                        cause: Rejection::DoubleSpendConflict,
-                    })
-                }
-                SubmitCaller::Foreign => concealed = true,
-            }
+    }
+    // 3c. The emission claim slot (§8.7.2 E6).
+    if parsed.kind == SubmitTxKind::Emission && fresh.emission_claim_conflict == Some(true) {
+        return Some(rejected(Rejection::DoubleSpendConflict));
+    }
+    // 4. The reference moved since the first reading: rebuild against a
+    //    fresh root.
+    if let (Some(before), Some(now)) = (
+        baseline.and_then(|baseline| baseline.reference),
+        fresh.reference,
+    ) {
+        if before.height != now.height || before.root != now.root {
+            return Some(rejected(Rejection::StaleRoot));
         }
-        // 3b. Claim-slot conflict, the §8.7.1 BP3 re-check: a bond-post
-        //     block for the same P landed while we verified (Phase C
-        //     required the record absent). Same terminality as the
-        //     key-image leg — someone else consumed the claim slot.
-        //     The debit arm cannot use that fact in the opposite direction,
-        //     because the record does NOT disappear on exit:
-        //     `apply_archival_release` rewrites the row with a zero bonded
-        //     total. §8.7.1.1 UB2 therefore re-checks the BALANCE Phase C
-        //     verified against — the vin's own `bond_debit`, which the
-        //     battery required to equal the record's total.
-        //
-        //     Terminal on REMEDY, not on impossibility. `bond_debit` is fixed
-        //     in the signed bytes, so a moved balance makes these bytes stale
-        //     and the correct instruction is REBUILD against the new balance —
-        //     which is what `DoubleSpendConflict` means here. `Retryable`
-        //     means "resubmit these same bytes later" and would be wrong.
-        //
-        //     Do not restore the older claim that these bytes "can never
-        //     connect": a partial slash lowers the balance by one FLOOR and a
-        //     later Reinstate credits the same FLOOR back, so it can return to
-        //     exactly the bound value. The hazard is bounded by the reference
-        //     age window and by the wallet being the bytes' only holder (a
-        //     rejected tx is never relayed) — see §8.7.1.1's UB2 note, which
-        //     carries the full argument and the terminal-reject-prune link.
-        if parsed.kind == SubmitTxKind::BondPost {
-            let slot_moved = if parsed.bond_post_is_release() {
-                let debit = parsed.bond_post().map(|(_, bond)| bond.bond_debit);
-                match (fresh.bond_record_bonded_total, debit) {
-                    // The balance moved under a fixed debit: an exit zeroed
-                    // it, or a credit raised it. Either way unconnectable.
-                    (Some(total), Some(debit)) => total != debit,
-                    // No balance, but the record is explicitly ABSENT. That
-                    // is a moved slot the shim already knows about — C++
-                    // raises `Raced` for it — and it is not an unknown to
-                    // fall through on. The balance is `None` here precisely
-                    // *because* there is no record to read one from.
-                    (None, _) if fresh.bond_record_exists == Some(false) => true,
-                    // Anything else — present but no balance, or no probe at
-                    // all — is a shim contract violation. Fall through to the
-                    // fault arm rather than guess a verdict.
-                    _ => false,
-                }
-            } else {
-                fresh.bond_record_exists == Some(true)
-            };
-            if slot_moved {
-                return Some(Verdict::Rejected {
-                    cause: Rejection::DoubleSpendConflict,
-                });
-            }
+    }
+    if concealing {
+        return Some(concealed(fresh));
+    }
+    None
+}
+
+/// A chain refusal no moved premise explains: the row's own cause, split
+/// by the facts where one row stands for several.
+fn chain_row(
+    parsed: &ParsedSubmission,
+    row: CenRow,
+    baseline: Option<&SubmitFacts>,
+    fresh: &SubmitFacts,
+) -> Verdict {
+    match row {
+        CenRow::I7 => rejected(Rejection::DoubleSpendConflict),
+        CenRow::I10 | CenRow::I11 | CenRow::I13 => reference_cause(parsed, baseline, fresh)
+            .unwrap_or_else(|| rejected(Rejection::StaleRoot)),
+        // BP3 against BP4: a record present is the slot taken.
+        CenRow::J14 if fresh.bond_record_exists == Some(true) => {
+            rejected(Rejection::DoubleSpendConflict)
         }
-        // 3c. Emission claim-slot conflict, the §8.7.2 E6 re-check: the
-        //     claimant record vanished (a Release connected) or a claimed
-        //     epoch was consumed by a competing claim during Phase C.
-        if parsed.kind == SubmitTxKind::Emission && fresh.emission_claim_conflict == Some(true) {
-            return Some(Verdict::Rejected {
-                cause: Rejection::DoubleSpendConflict,
-            });
+        CenRow::J25 if fresh.emission_claim_conflict == Some(true) => {
+            rejected(Rejection::DoubleSpendConflict)
         }
-        // 4. Reference/root drift (reorg, pop, root-table motion): the
-        //    certificate's anchoring premise no longer holds → rebuild
-        //    against a fresh root. Every drift shape — hash vanished,
-        //    height moved, root mismatch, age window failed on the fresh
-        //    height — classifies StaleRoot (retryable: rebuild).
-        if matches!(
-            parsed.kind,
-            SubmitTxKind::Spend | SubmitTxKind::BondPost | SubmitTxKind::Emission
-        ) {
-            let drifted = match fresh.reference {
-                None => true,
-                Some(reference) => {
-                    reference.height != cert.ref_height()
-                        || reference.root != *cert.root()
-                        || ref_age_window(fresh.chain_height, reference.height)
-                            != RefAgeWindow::InWindow
-                }
-            };
-            if drifted {
-                return Some(Verdict::Rejected {
-                    cause: Rejection::StaleRoot,
-                });
-            }
-        }
-        // 5. Dynamic fee floor moved (F34): re-run the same arithmetic
-        //    over the fresh params.
-        if !fee_clears(parsed.weight, parsed.fee, fresh) {
-            return Some(Verdict::Rejected {
-                cause: Rejection::FeeTooLow,
-            });
-        }
-        // A concealed answer (a duplicate or a conflict this node holds in
-        // its stem phase, to a foreign caller) is the answer a fresh
-        // submission of these bytes would get against the same public
-        // state: it has passed every public re-check above — a moved claim
-        // slot, a drifted reference, a moved fee floor answer the same with
-        // or without the hidden transaction (Copilot, #1102) — and it meets
-        // the pool's rising minimum as a fresh one does at insert
-        // (`PrunedOnInsert`'s verdict).
-        if concealed {
-            return Some(if fresh.pool_refuses_for_room == Some(true) {
-                Verdict::Rejected {
-                    cause: Rejection::FeeTooLow,
-                }
-            } else {
-                Verdict::Accepted
-            });
-        }
-        None
+        CenRow::J14 | CenRow::J16 | CenRow::J25 | CenRow::J13 => rejected(Rejection::Malformed),
+        // The archival classes' reference rows fold lookup, window and depth.
+        CenRow::J21 | CenRow::J27 => reference_cause(parsed, baseline, fresh)
+            .unwrap_or_else(|| rejected(Rejection::Malformed)),
+        row => rejected(Rejection::ConsensusRule(Text(row.as_str().to_owned()))),
     }
 }
 
@@ -761,8 +643,8 @@ mod clock_tests {
     fn marked_phases_read_in_order_with_their_milliseconds() {
         let mut clock = SubmitClock::start();
         clock.admitted = Some(Duration::from_millis(3));
-        clock.verified = Some(Duration::from_millis(1_250));
-        assert_eq!(clock.to_string(), "a=3ms c=1250ms");
+        clock.answered = Some(Duration::from_millis(1_250));
+        assert_eq!(clock.to_string(), "a=3ms p=1250ms");
     }
 
     #[test]

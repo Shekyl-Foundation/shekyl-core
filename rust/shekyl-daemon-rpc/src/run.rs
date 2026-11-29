@@ -325,15 +325,6 @@ pub fn start(
         channel,
         ..Default::default()
     };
-    let Some(shim) = crate::submit::production() else {
-        return Err("the node's pool is not installed for submit"
-            .to_owned()
-            .into());
-    };
-    let submit_engine = Arc::new(crate::submit::SubmitEngine::new(
-        shim,
-        crate::submit::DaemonTxVerifier,
-    ));
     // Level-triggered: a stop that lands before any acceptor has polled is
     // still observed by `wait_for`. One sender, cloned into every acceptor.
     let (shutdown, shutdown_rx) = watch::channel(false);
@@ -365,7 +356,6 @@ pub fn start(
     let serve = rt.spawn(async move {
         if let Err(e) = serve_listeners(
             config,
-            submit_engine,
             crate::server::Listeners {
                 admin,
                 view,
