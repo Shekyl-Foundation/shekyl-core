@@ -307,13 +307,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_set_has_thirteen_arms() {
-        // 13 live commands: ping gone (PWD-B10), support flags gone
+    fn the_command_set_has_fourteen_arms() {
+        // 14 live commands: ping gone (PWD-B10), support flags gone
         // (2026-10-19), 2001 gone (PWD-B6), and 2003, 2004, 2006 and 2007
         // retired by chain sync's cutover (CS-5), whose 2011–2014 are in
         // the one set (RC-Q1: one dispatch table, one command enum), as
-        // is the bundle transport's 2015–2017 (SO-D12 4b).
-        assert_eq!(Command::ALL.len(), 13);
+        // are the bundle transport's 2015–2017 (SO-D12 4b) and the pool
+        // refill's reply 2018 (POOL_OWNER_ROUND.md, ruled 2026-11-28).
+        assert_eq!(Command::ALL.len(), 14);
         for retired in [1003, 1007, 2001, 2003, 2004, 2006, 2007] {
             assert!(Command::from_wire(retired).is_none(), "{retired}");
         }

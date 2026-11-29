@@ -71,6 +71,60 @@ async fn send(state: &Arc<AppState>, authority: Authority, request: &Value) -> V
     reply_to(state, authority, request.to_string().as_bytes()).await
 }
 
+/// A pool owner over an empty chain, installed as the node's open installs
+/// it, so `tx_submit` reaches the engine through dispatch. Dropped, it
+/// clears the installation and stops the owner before its directory goes.
+struct InstalledPool {
+    owner: Option<shekyl_mempool::owner::OwnerThread>,
+    _dir: tempfile::TempDir,
+}
+
+impl InstalledPool {
+    fn start() -> Self {
+        use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
+        use shekyl_chain_store::store::{ChainStore, SnapshotView};
+        use shekyl_mempool::owner::{Capacity, OwnerParts, PROOF_WORKERS};
+        let dir = tempfile::tempdir().expect("a directory");
+        let epoch = shekyl_types::archival::SettlementEpochBlocks::new(10_000).expect("non-zero");
+        let store =
+            Arc::new(ChainStore::create(dir.path().join("chain.db"), epoch).expect("a store"));
+        let pool = {
+            let snap = store.begin_read().expect("a read");
+            shekyl_mempool::Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK_ID)
+                .expect("an empty pool")
+        };
+        let owner = shekyl_mempool::owner::spawn(OwnerParts {
+            pool,
+            store,
+            rules: Arc::new(|_| RuleSet::GENESIS),
+            policy: AdmissionPolicy::GENESIS,
+            wall: Arc::new(|| shekyl_types::UnixSeconds::from_raw(7_200)),
+            events: Arc::new(|_| {}),
+            source_budget: 1 << 20,
+            workers: Capacity::new(PROOF_WORKERS).expect("two"),
+            worker_count: PROOF_WORKERS,
+        })
+        .expect("the owner starts");
+        crate::submit::install_production(
+            owner.doors(),
+            crate::submit::SubmitEngine::new(HARNESS_NETWORK_ID, None, None),
+        );
+        Self {
+            owner: Some(owner),
+            _dir: dir,
+        }
+    }
+}
+
+impl Drop for InstalledPool {
+    fn drop(&mut self) {
+        crate::submit::clear_production();
+        if let Some(owner) = self.owner.take() {
+            owner.stop();
+        }
+    }
+}
+
 /// The refusal's JSON-RPC code and dotted diagnostic code, or `None` for a
 /// result.
 fn refusal(reply: &Value) -> Option<(i64, String)> {
@@ -540,13 +594,22 @@ async fn one_refusal_per_class_through_dispatch() {
     );
 
     // A verdict is an answer: bytes that are no transaction are `rejected`
-    // with `malformed`, in `result`, never an error.
-    let verdict = send(
-        &state,
-        Authority::VIEW_LISTENER,
-        &call(wire::TxSubmit::NAME, json!({"body": "AAEC"})),
+    // with `malformed`, in `result`, never an error. The caller is foreign,
+    // so it submits through its connection's own door at the pool.
+    let _pool = InstalledPool::start();
+    let body = call(wire::TxSubmit::NAME, json!({"body": "AAEC"})).to_string();
+    let verdict = serde_json::to_value(
+        answer(
+            &state,
+            Authority::VIEW_LISTENER,
+            None,
+            false,
+            crate::submit::connection(),
+            body.as_bytes(),
+        )
+        .await,
     )
-    .await;
+    .expect("serializes");
     assert_eq!(
         verdict["result"],
         json!({"verdict": "rejected", "cause": {"malformed": null}}),
