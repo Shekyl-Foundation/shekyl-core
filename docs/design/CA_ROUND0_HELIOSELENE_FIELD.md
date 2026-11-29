@@ -135,8 +135,10 @@ selects table entries in constant time. DRS-X has nothing running or
 scheduled (2026-11-28). It owes one floor timing of #1538's spend
 self-verify, unscheduled. That timing will be taken on whatever binary
 this round produces, and DRS-X claims a Pi only after telling this lane.
-Its floor baseline for one proof is shekyl-dev
-`infrastructure/captures/fcmp-prover-multiexp/2026-11-21-pi4-floor/`.
+Its baseline for one proof is shekyl-dev
+`infrastructure/captures/fcmp-prover-multiexp/2026-11-21-pi4-floor/`,
+measured on a second Pi 4 that is not the floor device (ruled
+2026-11-28), so it is an ARM reading, not a floor figure.
 
 ## 3. The before-measurement (B2)
 
@@ -336,11 +338,12 @@ release build, rustc 1.94.0. It measures cost, not leakage.
 | (d) fiat-crypto | 193.4 | 155.0 | 77,007 | 49,110 | 69.1 | 60.9 |
 | `Field25519` | 193.5 | 153.7 | 73,992 | 74,591 | 61.2 | 52.8 |
 
-- **The floor device** (Pi 4, Cortex-A72) was claimed quiet. A second
-  run there agrees within 2 %.
+- **The Pi 4 column** comes from a second Pi 4 (Cortex-A72), claimed
+  quiet. It is not the floor device (ruled 2026-11-28), so these are ARM
+  readings, not floor figures. A second run there agrees within 2 %.
 - **The x86_64 figures** come from a shared build VM and are indicative
   only.
-- **On the floor device:** (a) costs +39 % mul and +42 % square, and
+- **On that Pi 4:** (a) costs +39 % mul and +42 % square, and
   (d) +19 % for both. (d)'s inversion is 3.1 times the current one.
 - **The one-proof cost** waits for the resync (§9, question 5).
 
