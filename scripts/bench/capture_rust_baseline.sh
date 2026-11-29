@@ -176,7 +176,7 @@ NIGHTLY_BENCHES=(
   # opens a sealed snapshot and never replays, so the capture fetches the
   # pinned chain and builds the snapshot before the gungraun runs
   # (prepare_chain_l below).
-  "shekyl-chain-ingest::emission_claim_iai:bench-internals,harness"
+  "shekyl-chain-ingest::emission_claim_iai:bench-internals,harness,chain-l"
 )
 
 # ---- which rows this run captures --------------------------------------

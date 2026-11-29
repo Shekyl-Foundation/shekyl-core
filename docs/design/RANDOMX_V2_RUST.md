@@ -503,6 +503,19 @@ differential cron). Six checks, exact names, never a `randomx_*` glob:
 
 ## 8. Performance Targets
 
+**Withdrawn 2026-11-29 (Rick).** This section's absolute figures are
+withdrawn: the C light-VM-JIT baseline, the 200 ms cache-derivation
+target, and the 36 ms per-hash ceiling with the four hours of sync it
+implies. They were set against a C path that no longer exists, and the
+measured costs are many times them
+([`RANDOMX_ROUNDING_DECISION.md`](RANDOMX_ROUNDING_DECISION.md) §7).
+No new target is stated here. The gate that holds is the ratio:
+`LATENCY_RATIO_BUDGET` = 3.0 in
+`rust/shekyl-randomx-differential/src/mode_latency.rs`, the Rust
+verifier's median hash time against the C reference's interpreter on
+the same hardware. Restated targets are Rick's ruling
+([`docs/FOLLOWUPS.md`](../FOLLOWUPS.md)).
+
 The C baseline is the current light-VM-JIT path described by
 `src/crypto/rx-slow-hash.c` comments: roughly 10-15 ms per hash.
 
