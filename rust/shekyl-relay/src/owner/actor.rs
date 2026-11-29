@@ -507,6 +507,13 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         let now = self.now();
         self.driver.zone_mut().set_node_sync(sync, now);
         self.last_sync = sync;
+        // A node synchronised from its start has no turn to wait for: its
+        // refill round starts now, and with no session yet the first one
+        // established is asked.
+        if sync == NodeSync::Synchronised {
+            self.refill.start();
+            self.start_refill();
+        }
         // The zone drew its first epoch at construction; arm its deadline.
         self.arm();
         self.publish();

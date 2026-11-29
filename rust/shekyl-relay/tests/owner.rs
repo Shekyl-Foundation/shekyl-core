@@ -175,6 +175,9 @@ fn a_local_origin_waits_for_sync_then_leaves() {
     rig.node_sync
         .send(NodeSync::Synchronised)
         .expect("the owner listens");
+    // The turn asks the one session for a refill; it has nothing.
+    let _request = rig.read_request(&mut successor);
+    successor.inject_blocking(refill_answer(Vec::new(), false));
     let batch = rig.read_batch_within(&mut successor, 1);
     assert_eq!(batch.txs, vec![blob(4)]);
     assert!(!batch.dandelionpp_fluff, "an origin stems");
@@ -218,6 +221,9 @@ fn a_held_origin_that_departs_is_not_sent_after_sync() {
     rig.node_sync
         .send(NodeSync::Synchronised)
         .expect("the owner listens");
+    // The turn asks the one session for a refill; it has nothing.
+    let _request = rig.read_request(&mut successor);
+    successor.inject_blocking(refill_answer(Vec::new(), false));
     thread::sleep(SETTLE);
     assert!(
         rig.quiet(&mut successor),
@@ -432,6 +438,20 @@ fn a_turn_to_synchronised_asks_for_a_refill_and_relays_none_of_it() {
     );
 }
 
+/// A node synchronised from its start has no turn to wait for: the first
+/// session established is asked for a refill.
+/// Red edit: start a round only at a turn of the watch.
+#[test]
+fn a_node_synchronised_at_start_asks_its_first_session() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Synchronised,
+        answer_start_refill: false,
+        ..Build::default()
+    });
+    let mut first = rig.inbound(1);
+    let _request = rig.read_request(&mut first);
+}
+
 /// The request names what the pool shows, so the answer is only what this
 /// node lacks.
 #[test]
@@ -501,14 +521,16 @@ fn a_second_answer_to_one_request_closes_the_session() {
         .send(NodeSync::Synchronised)
         .expect("the owner listens");
     let _request = rig.read_request(&mut peer);
-    rig.pool.close_gate();
+    // The pool answers later, from its own thread, as the owner does: the
+    // first batch is still with it when the second answer is read.
+    rig.pool.defer_answers();
     peer.inject_blocking(refill_answer(vec![blob(5)], true));
     support::wait_until("the batch reached the pool", || {
         rig.pool.refills() == vec![blob(5)]
     });
     peer.inject_blocking(refill_answer(vec![blob(6)], false));
-    rig.pool.open_gate();
     assert_eq!(closed_with(&rig, peer.id), Some(CloseKind::RefillUnasked));
+    rig.pool.answer_deferred();
     assert_eq!(
         rig.pool.refills(),
         vec![blob(5)],

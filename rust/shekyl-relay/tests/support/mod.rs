@@ -392,6 +392,11 @@ pub struct Build {
     pub send_cap: usize,
     /// The relay owner's draw source.
     pub draws: Draws,
+    /// A node synchronised from its start asks its first session for a
+    /// refill: answer it, empty and with nothing more, as a peer with an
+    /// empty pool would, so a test that is not about the refill sees none
+    /// of it. A refill test sets this `false` and drives it.
+    pub answer_start_refill: bool,
 }
 
 impl Default for Build {
@@ -402,6 +407,7 @@ impl Default for Build {
             offline: false,
             send_cap: SEND_CAP,
             draws: Draws::Seeded,
+            answer_start_refill: true,
         }
     }
 }
@@ -424,6 +430,8 @@ pub struct Rig {
     nudge: OwnerHandle<ManualClock>,
     loopback: Arc<Loopback>,
     dialed: Mutex<tokio::sync::mpsc::UnboundedReceiver<Wire>>,
+    /// The start-up refill is still to be answered ([`Build::answer_start_refill`]).
+    start_refill: std::sync::atomic::AtomicBool,
     engine: EngineService<ManualClock>,
     runtime: tokio::runtime::Runtime,
 }
@@ -508,6 +516,11 @@ impl Rig {
             nudge,
             loopback,
             dialed: Mutex::new(dialed),
+            start_refill: std::sync::atomic::AtomicBool::new(
+                build.answer_start_refill
+                    && !build.offline
+                    && build.node_sync == NodeSync::Synchronised,
+            ),
             engine,
             runtime,
         }
@@ -546,6 +559,19 @@ impl Rig {
                 .get(id)
                 .is_some_and(|row| row.established())
         });
+        self.answer_start_refill(wire);
+    }
+
+    /// The first session established in a node synchronised from its
+    /// start is asked for a refill: answer it, empty, once.
+    fn answer_start_refill(&self, wire: &mut Wire) {
+        if self
+            .start_refill
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            let _request = self.read_request(wire);
+            wire.inject_blocking(refill_answer(Vec::new(), false));
+        }
     }
 
     /// An inbound peer, established.
@@ -582,6 +608,7 @@ impl Rig {
                 .get(wire.id)
                 .is_some_and(|row| row.established())
         });
+        self.answer_start_refill(&mut wire);
         wire
     }
 
