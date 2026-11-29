@@ -21,7 +21,7 @@ use crate::engine::stake_engine::PSlot;
 use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
 use super::support::{
-    check_address_derivation, is_default_overrides, map_wallet_file_error,
+    check_address_derivation, check_spend_key, is_default_overrides, map_wallet_file_error,
     rederivation_failure_detail,
 };
 use super::{CapabilityInput, Credentials, EngineCreateParams, FirstStakeIntent, OpenedEngine};
@@ -74,6 +74,9 @@ impl Engine<SoloSigner> {
                 detail: rederivation_failure_detail(&e),
             })
         })?;
+        // Before the wallet file exists: a refused key leaves nothing
+        // behind. `assemble` checks again for every path that reaches it.
+        check_spend_key(&blob)?;
 
         // The envelope stores (and AAD-commits, and KEK-binds) the 65-byte
         // `version ‖ spend ‖ view` PREFIX of the classical bytes — the
