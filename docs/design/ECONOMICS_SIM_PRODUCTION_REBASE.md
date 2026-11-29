@@ -5828,7 +5828,7 @@ So the fees sit at the floor's integer grain, not where `C` puts them. In the ta
 
 **The two changes, which land together in #1543.**
 - **S = 2.** Rick ruled on 2026-11-28 that `block_weight_short_term_surge_factor` goes from 3 to 2 (C2-R2 Q3, re-signed). It is an Assumption: the integer below the conservative `surge_max` at the deepest legal tree, 2.02 at depth 14, from the floor sweep of CEN-I4's shapes ([`CEN_I4_INPUT_CAP_DERIVATION.md`](CEN_I4_INPUT_CAP_DERIVATION.md)).
-- **The derived input cap.** A spend's inputs are capped at the legal maximum for its tree depth. The sim prices the stuffer's shapes through `all_shapes(spend_layers(depth))`, so they are now limited to that maximum at each depth, and the stuffer-shape tripwire expects it.
+- **The derived input cap.** The input limit was a flat 8. It is now the most inputs the weight limit admits at the lightest legal shape at each depth (`max_inputs_at`, `ICD-R1`): about 22 on shallow trees, falling to 18 at depth 14. The sim prices the stuffer's shapes through `all_shapes(spend_layers(depth))`, which reads that function, so the stuffer has wider shapes than before at every depth, and the stuffer-shape tripwire expects the per-depth maximum.
 
 One regeneration carries both, so the attribution below separates them.
 
@@ -5836,7 +5836,7 @@ One regeneration carries both, so the attribution below separates them.
 - **S.** The effective median is the short-term median clamped between the long-term median (LTEM) and S times it (CEN-G6b), and the block limit is twice the effective median. S caps how far a burst can lift the room above the LTEM.
   - §5.31 recorded the last move, from 4 to 3. Where demand never pressed past S·LTEM, nothing moved. A6's figures scaled by S exactly: each was ×0.750.
   - At S = 2 the ceiling is two times the LTEM, so a smaller burst reaches it than at three.
-- **The cap.** It reaches only the shapes the sim prices at a given depth. Honest bodies are far below it, so in the sim it acts on the stuffer.
+- **The cap.** Inputs carry the archival bytes, so the densest shape per fee is the most inputs at the fewest outputs, and a higher limit makes it wider: more archival bytes per fee and per weight. Honest bodies are 1-in/2-out, far below either limit, so in the sim the cap acts only on the stuffer.
 
 **Predictions** (the sim agent's, registered before the regeneration). Figures are from the committed fixtures at `dev`.
 
@@ -5867,7 +5867,50 @@ One regeneration carries both, so the attribution below separates them.
 
 #### 5.39.1 What moved
 
-Written from the regenerated fixtures' diffs, with the regeneration commit.
+**Run.** On a build VM, 2026-11-29: steps (a) and (b) at `8e61770cce`, and the stage2 and eup4 regen helpers at `520fdbafda` (the cap, S still 3), with nothing committed. Every step exited 0. 15 committed files moved, 1,326 lines each way. Data: shekyl-dev `data/cen-i4-sim-regen-2026-11-29`.
+
+**Attribution.** A line that moves at `520fdbafda` moved from the cap; a line that moves only at the head moved from S. Over the seven files run at both heads:
+
+| File | Lines moved at the head | From the cap | From S only | Cap lines S moved again |
+| --- | --- | --- | --- | --- |
+| `stage2_narration.txt` | 103 | 40 | 63 | 21 |
+| `stage2_narration_steady.txt` | 106 | 41 | 65 | 22 |
+| `stage2_narration_flat_control.txt` | 49 | 42 | 7 | 13 |
+| `stage2_narration_flat_control_steady.txt` | 50 | 43 | 7 | 13 |
+| `eup4_narration.txt` | 93 | 4 | 89 | 1 |
+| `eup4_narration_nightly.txt` | 47 | 2 | 45 | 0 |
+| `eup4_narration_steady_nightly.txt` | 45 | 4 | 41 | 1 |
+
+No line the cap moved went back at the head. esr10, jg_grid, growth_trace and the economies slice were run at the head only. The esr10 nightly pin passed at `520fdbafda`, so its moves are S's. The full and steady esr10 narrations were not run there.
+
+**The cap.** It raised the stuffer's input limit from a flat 8 to the per-depth maximum, so its densest shape went from 8-in/2-out to 22-in/2-out at depth 1 and 21-in/2-out at depths 5 and 6. Every line it moved is a stuffer's figure:
+- A4's one-shot stuffer cost per shard fell 0.4–3.6 % across the sampled chain sizes (66.68 → 65.78 SKL at n = 1; 0.4973 → 0.4793 at n = 10⁷). A shard now takes 21–23 transactions instead of 52–57. The sustained cost did not move.
+- A6's slew rose 2.7–3.2 %: worst penalty-free 0.7326 → 0.7521 points an epoch, 1.4705 → 1.5181 at the legal 2× limit, Δn 2,818 → 2,893. `max_archival_bytes_per_block` packs more archival bytes into the same weight.
+- A4's ROI (OQ-4) rose 0.9–2.5 % in every scenario it prices. Its stuffing fees fell 2.5 % (baseline 5,805,126 → 5,661,620 SKL), and Δpool did not move.
+- EUP-4's member cost per archival byte over the floor ("enforced … floors/B") fell by up to 3.5 % (0.372 → 0.359 at y45, re-derived).
+
+**S = 2.** A6's ceiling now reads "300000 B/block floor x2 surge = 600000 B, reached after ~51 blocks", and the verdict "0.5012 points an epoch at S = 2, under the 1.0 gate". Against the cap's figures, every A6 slew figure scaled by 0.661–0.667, within 0.9 % of 2/3. Beyond A6, S moved only cells whose demand presses past 2·LTEM: `--stage2` sustained growth, boom-bust, chain bootstrap, late-chain tail and high history; the inherited zone's transition near y19; and ESR-10's burst scenarios.
+- **Sustained growth** carries 14.6 % less by year 20 (5,661.83 → 4,836.46 GB; 1,887,275 → 1,612,152 shards). At y20, carried transactions per block fall 1,211.7 → 1,006.7 of 1,597.8 demanded, and drops rise 386.3 → 591.2 a block (expired 265.4 → 332.0, evicted 3.6 → 20.8, refused 117.3 → 238.4). A4's ROI there falls 2.21 → 1.41 (from the cap's figure), and Δpool falls 100,945 → 55,252 SKL a year. A1's burden clearance falls 4.7 % on flat-25 (4.91 → 4.68 at 10 %) and 21 % on the best band candidate (10.24 → 8.09): the budget, which carries the fee burn, falls faster than the shard count.
+- **High history** falls by the same mechanism, less steeply: 3,867.33 → 3,827.18 GB at 60 years, and A4's ROI 0.909 → 0.526.
+- **The inherited zone's transition** (A-honest and B under gross; their N = 90 rows do not move):
+  - A-honest's adoption moves from y18.29 to y18.48, B's from y9.61 to y9.79.
+  - The archive at y135 falls by 2.1 GB (20,592.4 → 20,590.3) and 2.5 GB.
+  - Miner income from y20 rises 0.07 % (376.54 → 376.79 SKL a block), because less penalty is withheld in the transition.
+  - In the growth trace, the share of blocks judged at the ceiling in y19 q2 goes from 14.8 % to 74.7 % on standard traffic and from 0.0 % to 74.7 % on steady. The pool's waiting count rises 669 → 3,144, and drops rise 4.17 → 6.87 a block. The LTEM at the quarter's end is 550 KB rather than 324: under S = 2 the backlog is carried by more blocks above the old median, so the median moves sooner, while the count carried reaches the baseline later.
+- **Unmoved:** every N = 90 row of the economies slice (A-honest, A-stuffed, B and every C arm); the inherited baseline through y15; jg_grid's zones from N = 30 up and every w_ref 12,595 cell; and the growth trace's re-derived zone.
+
+**A4's W9 gate** still reads FAIL at hHold = 4. Sustained growth's worst ROI is 1.41, down from 2.19 on `dev`. The cap alone raised it to 2.21.
+
+| # | Predicted | Measured | Grade |
+| --- | --- | --- | --- |
+| S39-1 | "x2 surge = 600000 B" in about 51 blocks; the verdict reads "at S = 2" | Both, on `--stage2` and the flat control | Held. The subject assertion: S = 2 reached the fold. |
+| S39-2 | ×2/3 within 1 % of `dev`: 0.488–0.492; 0.980–0.987; 0.0350; Δn about 1,880; each a few tenths above 2/3; under the gate | 0.5012; 1.0038 (n = 0) / 1.0028; 0.0358; Δn 1,928. Against the cap's run, 0.661–0.667 of it. Under the gate. | Missed on the figures, held on the ratio and the verdict. The cap raised the base 2.7 % first, which the prediction did not carry. The ratios sit 0.0–0.9 % below 2/3, not above it. |
+| S39-3 | Unmoved: honest N = 90, the inherited baseline before its first burst, ESR-10's re-derived arm (low confidence) | N = 90 and the baseline before y19 unmoved. ESR-10's re-derived arm unmoved in the nightly and steady narrations. In the full narration, 72 of its lines move, in boom-bust and late-chain tail (the burst year's fee −2.9 %). | Held, except the re-derived arm in the full narration: its burst scenarios press past 2·LTEM. |
+| S39-4 | §5.31's direction; more lines than §5.31's 54 on `--stage2` production | Every direction held: less carried, more dropped, a smaller burn-funded budget, fewer shards, ROI and Δpool down. S moved 84 lines of `stage2_narration.txt` (63 alone, 21 after the cap). | Held. |
+| S39-5 | Inherited transition slower where demand presses past 2·LTEM; archive at y135 equal or lower (low confidence) | Slice: adoption 0.18–0.19 years later; archive 2.1–2.5 GB lower. The LTEM climbs sooner, not slower. (c): the full table's inherited rows. | Held on the slice's measures. The mechanism missed: the median climbs sooner, and only the count carried lags. |
+| S39-6 | A-stuffed's archive lower, by less than a third | Slice (N = 90): unmoved. (c): the inherited rows. | Missed at N = 90: A-stuffed never presses past 2·LTEM there. (c) pending. |
+| S39-7 | The cap moves only stuffer-priced rows, at depths where its cheapest shape was above the legal maximum (low confidence) | Only stuffer-priced rows moved, at every depth, because the limit rose from 8 | Held on the rows; the premise missed. The cap widens the stuffer's shapes at every depth. Its old limit was a flat 8, below the derived maximum everywhere. |
+| S39-8 | The share at the ceiling higher wherever the effective median is above the LTEM | y19 q2: 14.8 → 74.7 % (standard), 0.0 → 74.7 % (steady). y19 q3, standard: 0.4 → 0.0 %, because the LTEM was already at 734 KB rather than 616. | Held in the transition quarter; missed in the next, where the faster-climbing LTEM leaves less room above it. |
 
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 

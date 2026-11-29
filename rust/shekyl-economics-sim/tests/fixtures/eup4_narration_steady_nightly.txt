@@ -7,9 +7,9 @@ leg of the emission and the miner's fee income) in SKL, and in brackets the fee 
 of it. Then the tail era's fee share: the fee part over owed in the blocks whose effective
 emission is the tail subsidy.
 == inherited | production x1
-  baseline_steady_state  y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 378.33 (1.6%) y30 204.64 (1.5%) y40 109.84 (1.5%) y60 31.44 (1.5%)
+  baseline_steady_state  y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 378.69 (1.6%) y30 204.83 (1.5%) y40 109.95 (1.5%) y60 31.47 (1.5%)
       tail era: not reached by y60
-  stuffing_attack        y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 378.33 (1.6%) y30 204.64 (1.5%) y40 109.84 (1.5%) y60 31.44 (1.5%)
+  stuffing_attack        y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 378.69 (1.6%) y30 204.83 (1.5%) y40 109.95 (1.5%) y60 31.47 (1.5%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
       tail era: not reached by y60
 == inherited | flat control
@@ -34,10 +34,10 @@ and in brackets its distance in years from the neutral trajectory's, which produ
 neutral_height_reaching gives: 50 % at block 2907270 (y11.06), 80 % at block 6750472 (y25.69).
 Then the emitted fraction at the sampled years.
 == inherited | production x1
-  baseline_steady_state  50% y13.83 (+2.77); 80% y29.34 (+3.66)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.1% y30 80.8% y40 89.7% y60 97.1%
-  stuffing_attack        50% y13.83 (+2.77); 80% y29.34 (+3.66)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.1% y30 80.8% y40 89.7% y60 97.1%
+  baseline_steady_state  50% y13.83 (+2.77); 80% y29.36 (+3.67)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.0% y30 80.8% y40 89.7% y60 97.1%
+  stuffing_attack        50% y13.83 (+2.77); 80% y29.36 (+3.67)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.0% y30 80.8% y40 89.7% y60 97.1%
 == inherited | flat control
   baseline_steady_state  50% y13.83 (+2.77); 80% y32.11 (+6.42)
       emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 63.3% y30 77.8% y40 86.5% y60 95.1%
@@ -90,11 +90,11 @@ step schedule (step_50_200_50) is declared; boom-bust and the stuffing attack ar
       +480:0.800/0.14% +600:0.800/0.14% +720:0.800/0.14% +840:0.800/0.14% +960:0.800/0.14%
       +1080:0.800/0.14% +1200:0.800/0.14% +1320:0.800/0.14% +1440:0.800/0.15% +1560:0.800/0.15%
       +1680:0.800/0.15% +1800:0.800/0.15% +1920:0.800/0.15% +2040:0.800/0.15%
-== re-derived | step_50_200_50 | edge at block 262800: M_r 1.000 -> 1.300, 95 % in 251 blocks; burn 3.04% -> 6.09%, 95 % in 1967 blocks
+== re-derived | step_50_200_50 | edge at block 262800: M_r 1.000 -> 1.300, 95 % in 251 blocks; burn 3.04% -> 5.79%, 95 % in 1857 blocks
       -120:1.000/3.03% +0:1.000/3.04% +120:1.128/3.23% +240:1.272/3.43% +360:1.300/3.64%
       +480:1.300/3.86% +600:1.300/4.08% +720:1.300/4.31% +840:1.300/4.43% +960:1.300/4.55%
-      +1080:1.300/4.68% +1200:1.300/4.82% +1320:1.300/4.98% +1440:1.300/5.15% +1560:1.300/5.35%
-      +1680:1.300/5.56% +1800:1.300/5.74% +1920:1.300/5.89% +2040:1.300/6.01%
+      +1080:1.300/4.68% +1200:1.300/4.82% +1320:1.300/4.98% +1440:1.300/5.15% +1560:1.300/5.33%
+      +1680:1.300/5.48% +1800:1.300/5.60% +1920:1.300/5.69% +2040:1.300/5.76%
 == re-derived | step_50_200_50 | edge at block 525600: M_r 1.300 -> 1.000, 95 % in 717 blocks; burn 13.40% -> 6.73%, 95 % in 695 blocks
       -120:1.300/13.40% +0:1.300/13.40% +120:1.300/12.54% +240:1.300/11.61% +360:1.300/10.60%
       +480:1.300/9.49% +600:1.300/8.22% +720:1.000/6.71% +840:1.000/6.71% +960:1.000/6.71%
@@ -177,14 +177,14 @@ member: its net cost per archival byte it added, over the floor at its start (ne
 it gains), at the 20 % share.
 == inherited
   baseline_steady_state  y5   constrained floor 17975 atomic/B: today 3.699, enforced 3.760 floors/B
-  baseline_steady_state  y20  carried     floor 2958 atomic/B: today 2.718, enforced 2.979 floors/B
-  baseline_steady_state  y45  tail        floor 727 atomic/B: today 2.136, enforced 2.531 floors/B
+  baseline_steady_state  y20  carried     floor 2960 atomic/B: today 2.718, enforced 2.980 floors/B
+  baseline_steady_state  y45  tail        floor 728 atomic/B: today 2.136, enforced 2.619 floors/B
   window-edge stuffer    y5   unenforced  0 archival bytes: - (listed nothing) floors/B
   window-edge stuffer    y5   enforced    0 archival bytes: - (listed nothing) floors/B
 == re-derived
-  baseline_steady_state  y5   constrained floor 6257 atomic/B: today 0.000, enforced 0.107 floors/B
-  baseline_steady_state  y20  carried     floor 3538 atomic/B: today 0.000, enforced 0.285 floors/B
-  baseline_steady_state  y45  tail        floor 908 atomic/B: today 0.000, enforced 0.375 floors/B
+  baseline_steady_state  y5   constrained floor 6257 atomic/B: today 0.000, enforced 0.106 floors/B
+  baseline_steady_state  y20  carried     floor 3538 atomic/B: today 0.000, enforced 0.275 floors/B
+  baseline_steady_state  y45  tail        floor 908 atomic/B: today 0.000, enforced 0.361 floors/B
   window-edge stuffer    y5   unenforced  60414480 archival bytes: -38.228 floors/B
   window-edge stuffer    y5   enforced    60414480 archival bytes: -38.077 floors/B
 
@@ -194,20 +194,20 @@ share it gives up moved to Standard, and an elastic arm (a declared behaviour): 
 Per cell: A1's onset (flat-25, best), its fee leg at the flat-25 onset, and miner income
 per block at the sampled years (SKL).
 == inherited | 15/80/5 x1.000
-  baseline_steady_state  onset flat-25 y40, best y55; fee leg 617132.3 SKL/yr (90.2%) at y40
-      owed y1 862.92 y4 775.58 y8 659.99 y10 605.34 y12 553.68 y15 482.42 y20 418.48 y30 221.20 y40 121.75 y60 36.63
+  baseline_steady_state  onset flat-25 y40, best y56; fee leg 620020.8 SKL/yr (90.2%) at y40
+      owed y1 862.92 y4 775.58 y8 659.99 y10 605.34 y12 553.68 y15 482.42 y20 411.71 y30 220.22 y40 122.74 y60 37.87
 == inherited | 15/82.5/2.5 x1.000
-  baseline_steady_state  onset flat-25 y36, best y48; fee leg 425324.6 SKL/yr (76.6%) at y36
-      owed y1 787.01 y4 707.17 y8 601.78 y10 551.94 y12 504.84 y15 439.87 y20 397.14 y30 210.48 y40 115.85 y60 34.86
+  baseline_steady_state  onset flat-25 y36, best y48; fee leg 425870.6 SKL/yr (76.6%) at y36
+      owed y1 787.01 y4 707.17 y8 601.78 y10 551.94 y12 504.84 y15 439.87 y20 390.60 y30 209.42 y40 116.72 y60 36.01
 == inherited | 15/84/1 x1.000
-  baseline_steady_state  onset flat-25 y33, best y40; fee leg 260416.7 SKL/yr (55.0%) at y33
-      owed y1 741.45 y4 666.12 y8 566.85 y10 519.90 y12 475.54 y15 414.34 y20 385.43 y30 204.08 y40 112.32 y60 33.80
+  baseline_steady_state  onset flat-25 y33, best y40; fee leg 260645.7 SKL/yr (55.1%) at y33
+      owed y1 741.45 y4 666.12 y8 566.85 y10 519.90 y12 475.54 y15 414.34 y20 378.94 y30 202.96 y40 113.12 y60 34.90
 == inherited | 15/85/0 x1.000
-  baseline_steady_state  onset flat-25 y31, best y33; fee leg 118672.9 SKL/yr (28.6%) at y31
-      owed y1 711.09 y4 638.76 y8 543.56 y10 498.55 y12 456.00 y15 397.31 y20 377.65 y30 199.82 y40 109.98 y60 33.09
+  baseline_steady_state  onset flat-25 y31, best y34; fee leg 119591.4 SKL/yr (28.9%) at y31
+      owed y1 711.09 y4 638.76 y8 543.56 y10 498.55 y12 456.00 y15 397.31 y20 371.19 y30 198.67 y40 110.73 y60 34.16
 == inherited | 15/80/5 elastic x1.000
-  baseline_steady_state  onset flat-25 y40, best y55; fee leg 617132.3 SKL/yr (90.2%) at y40
-      owed y1 862.92 y4 775.58 y8 659.99 y10 605.34 y12 553.68 y15 482.42 y20 418.48 y30 221.20 y40 121.75 y60 36.63
+  baseline_steady_state  onset flat-25 y40, best y56; fee leg 620020.8 SKL/yr (90.2%) at y40
+      owed y1 862.92 y4 775.58 y8 659.99 y10 605.34 y12 553.68 y15 482.42 y20 411.71 y30 220.22 y40 122.74 y60 37.87
 == re-derived | 15/80/5 x1.000
   baseline_steady_state  onset flat-25 y32, best y45; fee leg 552017.8 SKL/yr (73.1%) at y32
       owed y1 915.87 y4 794.19 y8 642.79 y10 574.97 y12 512.89 y15 431.75 y20 319.98 y30 173.19 y40 92.97 y60 26.61
@@ -231,24 +231,24 @@ longest blip that cannot move a median over 100000 blocks; then, on review, doub
 60000, 100000 and 200000 blocks, a halving, and the stuffing attack's x5 for 21600 blocks and for
 100000, each then stopped. Per run: the year blocks grow, the long-term median at y30 and
 y60 (KB), and Economy carried over Economy demanded over the run.
-  blip none                     blocks grow y19    median y30  734K y60  734K; Economy served 52.2%
-  blip x2.0 at y17 for 720      blocks grow y19    median y30  734K y60  734K; Economy served 52.2%
-  blip x2.0 at y18 for 720      blocks grow y19    median y30  734K y60  734K; Economy served 52.2%
-  blip x2.0 at y19 for 720      blocks grow y19    median y30  734K y60  734K; Economy served 52.2%
-  blip x2.0 at y20 for 720      blocks grow y19    median y30  734K y60  734K; Economy served 52.2%
-  blip x2.0 at y21 for 720      blocks grow y19    median y30  734K y60  734K; Economy served 52.2%
-  blip x1.5 at y19 for 720      blocks grow y19    median y30  734K y60  734K; Economy served 52.2%
-  blip x3.0 at y19 for 720      blocks grow y19    median y30  734K y60  734K; Economy served 52.2%
-  blip x2.0 at y17 for 50000    blocks grow y19    median y30  734K y60  734K; Economy served 52.0%
-  blip x2.0 at y18 for 50000    blocks grow y19    median y30  734K y60  734K; Economy served 52.0%
-  blip x2.0 at y19 for 50000    blocks grow y19    median y30  734K y60  734K; Economy served 52.0%
-  blip x2.0 at y20 for 50000    blocks grow y19    median y30  734K y60  734K; Economy served 52.2%
-  blip x2.0 at y21 for 50000    blocks grow y19    median y30  734K y60  734K; Economy served 51.7%
-  blip x1.5 at y19 for 50000    blocks grow y19    median y30  734K y60  734K; Economy served 52.1%
-  blip x3.0 at y19 for 50000    blocks grow y19    median y30  734K y60  734K; Economy served 51.9%
-  blip x2.0 at y19 for 60000    blocks grow y19    median y30  734K y60  734K; Economy served 52.0%
-  blip x2.0 at y19 for 100000   blocks grow y19    median y30  734K y60  734K; Economy served 51.9%
-  blip x2.0 at y19 for 200000   blocks grow y19    median y30  734K y60  734K; Economy served 51.5%
-  blip x0.5 at y19 for 100000   blocks grow y19    median y30  734K y60  734K; Economy served 52.4%
-  blip x5.0 at y19 for 21600    blocks grow y19    median y30  734K y60  734K; Economy served 51.9%
-  blip x5.0 at y19 for 100000   blocks grow y19    median y30  734K y60  734K; Economy served 50.9%
+  blip none                     blocks grow y19    median y30  719K y60  719K; Economy served 42.9%
+  blip x2.0 at y17 for 720      blocks grow y19    median y30  719K y60  719K; Economy served 42.9%
+  blip x2.0 at y18 for 720      blocks grow y19    median y30  719K y60  719K; Economy served 42.9%
+  blip x2.0 at y19 for 720      blocks grow y19    median y30  719K y60  719K; Economy served 42.9%
+  blip x2.0 at y20 for 720      blocks grow y19    median y30  734K y60  734K; Economy served 52.0%
+  blip x2.0 at y21 for 720      blocks grow y19    median y30  734K y60  734K; Economy served 51.8%
+  blip x1.5 at y19 for 720      blocks grow y19    median y30  719K y60  719K; Economy served 42.9%
+  blip x3.0 at y19 for 720      blocks grow y19    median y30  719K y60  719K; Economy served 42.9%
+  blip x2.0 at y17 for 50000    blocks grow y19    median y30  719K y60  719K; Economy served 42.8%
+  blip x2.0 at y18 for 50000    blocks grow y19    median y30  719K y60  719K; Economy served 42.8%
+  blip x2.0 at y19 for 50000    blocks grow y19    median y30  719K y60  719K; Economy served 42.8%
+  blip x2.0 at y20 for 50000    blocks grow y19    median y30  734K y60  734K; Economy served 51.7%
+  blip x2.0 at y21 for 50000    blocks grow y19    median y30  734K y60  734K; Economy served 51.8%
+  blip x1.5 at y19 for 50000    blocks grow y19    median y30  719K y60  719K; Economy served 42.8%
+  blip x3.0 at y19 for 50000    blocks grow y19    median y30  719K y60  719K; Economy served 42.6%
+  blip x2.0 at y19 for 60000    blocks grow y19    median y30  719K y60  719K; Economy served 42.7%
+  blip x2.0 at y19 for 100000   blocks grow y19    median y30  719K y60  719K; Economy served 42.6%
+  blip x2.0 at y19 for 200000   blocks grow y19    median y30  719K y60  719K; Economy served 42.3%
+  blip x0.5 at y19 for 100000   blocks grow y19    median y30  719K y60  719K; Economy served 43.1%
+  blip x5.0 at y19 for 21600    blocks grow y19    median y30  719K y60  719K; Economy served 42.7%
+  blip x5.0 at y19 for 100000   blocks grow y19    median y30  719K y60  719K; Economy served 41.8%
