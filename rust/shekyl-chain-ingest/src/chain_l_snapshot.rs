@@ -278,7 +278,7 @@ impl ChainLEvent {
     pub fn closed(&self) -> Vec<ClosedAt> {
         let mut closed = Vec::new();
         for named in &self.manifest.events {
-            if named.record > self.record.to_raw() {
+            if named.record > self.record.to_raw() || named.branch != MAIN_BRANCH {
                 continue;
             }
             let Some(shard) = close_shard(&named.name) else {

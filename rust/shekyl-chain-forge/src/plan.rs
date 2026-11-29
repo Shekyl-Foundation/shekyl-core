@@ -430,10 +430,17 @@ pub fn close_shard(name: &str) -> Option<u64> {
     (k == shard.to_string()).then_some(shard)
 }
 
-/// Whether `name` has a fill's close-event form, `shard-<k>-closed`.
+/// Whether `name` has the form a fill reserves, `shard-<digits>-closed`,
+/// in any spelling of the digits. A plan step may not take it
+/// (`PlanFault::FillEventName`), so a name a person reads as a close is
+/// never an ordinary event. [`close_shard`] parses only the spelling
+/// [`close_event`] writes; a padded or overlong one is reserved here and
+/// still names no shard there.
 #[must_use]
 pub fn is_close_event(name: &str) -> bool {
-    close_shard(name).is_some()
+    name.strip_prefix("shard-")
+        .and_then(|rest| rest.strip_suffix("-closed"))
+        .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -577,6 +584,12 @@ start_spread_ms = 50
             Plan::parse(&PLAN.replace("first-join", "shard-3-closed")),
             Err(PlanFault::FillEventName(name)) if name == "shard-3-closed"
         ));
+        // A spelling the fill would never write is still its form: a plan
+        // step named so would read as a close to a person.
+        assert!(matches!(
+            Plan::parse(&PLAN.replace("first-join", "shard-03-closed")),
+            Err(PlanFault::FillEventName(name)) if name == "shard-03-closed"
+        ));
         assert_eq!(close_event(2), "shard-2-closed");
         assert_eq!(close_shard("shard-12-closed"), Some(12));
         assert_eq!(close_shard("shard-0-closed"), Some(0));
@@ -587,10 +600,15 @@ start_spread_ms = 50
             "shard-x-closed",
             "shard-1-open",
             "shard-1-closed-2",
-            "shard-00-closed",
-            "shard-99999999999999999999-closed",
         ] {
             assert!(!is_close_event(not), "{not}");
+            assert_eq!(close_shard(not), None, "{not}");
+        }
+        // Reserved for the fill, so a plan refuses them, yet no shard: a
+        // padded or overlong spelling is not the one `close_event` writes.
+        for reserved in ["shard-00-closed", "shard-99999999999999999999-closed"] {
+            assert!(is_close_event(reserved), "{reserved}");
+            assert_eq!(close_shard(reserved), None, "{reserved}");
         }
     }
 }
