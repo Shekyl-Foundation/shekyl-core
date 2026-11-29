@@ -433,10 +433,11 @@ fn a_start_a_live_reader_stops_writes_nothing_to_the_data_directory() {
     drop(reader);
 }
 
-/// A store that is not there must be created, so a directory the account
-/// cannot write refuses the start before the store that does exist is
-/// rewritten. An account that may write anyway (root) is admitted. Red edit:
-/// drop `files_creatable` from `StoreSites::check`.
+/// A chain store that is not there must be created, so a directory the
+/// account cannot write refuses the start before anything in it is
+/// written: the marker and the RPC files an earlier start left stay as
+/// they were. An account that may write anyway (root) is admitted. Red
+/// edit: drop `files_creatable` from `StoreSites::check`.
 #[cfg(unix)]
 #[test]
 fn a_store_the_directory_cannot_hold_refuses_before_anything_is_written() {
@@ -445,7 +446,7 @@ fn a_store_the_directory_cannot_hold_refuses_before_anything_is_written() {
     let data = dir.path().join("data");
     std::fs::create_dir(&data).expect("the data directory");
     open_at(&data, Arc::new(|| {})).stop();
-    std::fs::remove_file(data.join("pool.db")).expect("the pool file");
+    std::fs::remove_file(data.join("chain.db")).expect("the chain file");
     std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o500)).expect("read-only");
     let probe = data.join("can-this-account-write");
     let writable = std::fs::File::create(&probe).is_ok();

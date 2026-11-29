@@ -452,7 +452,7 @@ struct RegtestSpawn {
     /// yet bound can otherwise come back as this daemon's RPC port, its
     /// view listener, or the unanswered closed peer.
     taken: Vec<u16>,
-    /// A directory for the chain and pool files, apart from the logs. The
+    /// A directory for the chain file, apart from the logs. The
     /// full-disk gate puts it on a small filesystem and keeps the daemon's
     /// log off it, so the line that says the disk filled has somewhere to
     /// be written.
@@ -483,7 +483,7 @@ impl RegtestSpawn {
         }
     }
 
-    /// Keep the chain and pool files under `dir`, and the logs where every
+    /// Keep the chain file under `dir`, and the logs where every
     /// spawn keeps them. The full-disk gate is the caller, and it is
     /// Linux-only, so the method is too: a Windows build has no caller.
     #[cfg(target_os = "linux")]

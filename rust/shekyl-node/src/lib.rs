@@ -308,9 +308,8 @@ impl Node {
     ///
     /// The refusals [`open`](Self::open) makes on the files themselves:
     /// [`OpenError::NewerChainLayout`], the chain store's other header
-    /// refusals ([`OpenError::Store`]) and the pool file's
-    /// ([`OpenError::Pool`]); [`OpenError::Rules`] when the configuration
-    /// makes no rule schedule.
+    /// refusals ([`OpenError::Store`]); [`OpenError::Rules`] when the
+    /// configuration makes no rule schedule.
     pub fn preflight(config: &DaemonConfig) -> Result<(), OpenError> {
         StoreSites::of(config)?.check()
     }
@@ -1007,8 +1006,8 @@ impl StoreSites {
     }
 }
 
-/// The chain's half of the pool's creation log: a seal finished in place,
-/// or an initialization moved aside.
+/// The chain file's creation log: a seal finished in place, or an
+/// initialization moved aside.
 fn log_chain_cut(cut: Option<CutShort>) {
     match cut {
         Some(CutShort::Unsealed) => tracing::info!(

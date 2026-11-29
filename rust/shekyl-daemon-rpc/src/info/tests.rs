@@ -68,7 +68,6 @@ pub(crate) struct FakeInfoFacts {
     /// When set, the double answers a host-axis read without the second
     /// count: a facts layer that did not do what it was asked.
     pub(crate) pool_drops_unbroadcast: bool,
-    /// When set, the pool is retired: the node's pool file faulted.
     pub(crate) store_size: u64,
     pub(crate) status: InfoStatusFacts,
     pub(crate) peers: PeerFacts,

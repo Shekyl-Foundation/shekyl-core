@@ -20,7 +20,7 @@
 //! bodies are consensus data, and the store holds them beside its row
 //! (`alt_block_bodies`, AL1–AL3, AL8); a demoted block's go back into the
 //! store with its row. So the door's answer here — a refusal on the floor,
-//! an eviction, a discarded pool file — costs a transaction its relay,
+//! an eviction, a restart's empty pool — costs a transaction its relay,
 //! never the chain its switch (the review of #1102, B1).
 
 use shekyl_chain_rules::{AdmissionPolicy, ChainView, InvalidBlock, RuleSet, StatelessPass};

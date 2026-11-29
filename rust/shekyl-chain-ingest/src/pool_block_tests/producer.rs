@@ -451,7 +451,7 @@ async fn the_template_rejudges_against_its_parent_and_m10_evicts_what_it_refuses
 /// CEN-M10 at admission (the review of #1102, B3), over real spends: with
 /// room for one, a spend paying more per weight than the held one evicts it
 /// in the same write as its own insert, and a spend paying less is refused
-/// as `PoolFull` before the door runs. The pool file agrees.
+/// as `PoolFull` before the door runs.
 #[tokio::test]
 async fn a_full_pool_admits_a_better_payer_by_evicting_the_cheapest() {
     let (mut scenario, mined) = matured("pool-full").await;

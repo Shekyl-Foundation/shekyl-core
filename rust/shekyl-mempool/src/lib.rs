@@ -24,8 +24,8 @@
 //! they spend ([`KeyImages`], CEN-M7's map), whether each is public yet
 //! (D++ acceptance criterion 2: the relay's fluff event sets the bit, and a
 //! block having carried the transaction does; [`shown`] is the one read),
-//! when one leaves (CEN-M10), which go into a template, and the pool file
-//! (S-POOL) with its reconcile at open.
+//! when one leaves (CEN-M10), and which go into a template. The pool is
+//! held in memory: it has no file, and a node starts with it empty.
 //!
 //! # Policy without the store
 //!
