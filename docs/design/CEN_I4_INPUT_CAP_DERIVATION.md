@@ -1261,13 +1261,16 @@ integer below the conservative `surge_max` at the deepest legal tree,
 depth 14, 2.02 (C2-R2 Q3, the census rows, `config/consensus_constants.json`).
 Lowering S tightens the early-chain bound, so C2-R2 Q2 is not reopened.
 
-**Re-addressed before genesis (FOLLOWUPS, with `ICD-Q6` and EUP-5 G).** S = 2
-charges today's chain for a depth it will not reach for decades, if ever:
-cost per weight byte rises about threefold from depth 2 to depth 14 while
-weight barely moves, so one weight limit is set for the worst depth. The
-question for its round is whether weight carries a membership-proof
-verification charge, as it does for range proofs, so one S holds at every
-depth; it covers the charge's form, its effect on fees as the tree deepens,
+**Re-addressed before genesis (FOLLOWUPS, "One surge factor at every tree
+depth", EUP-5 G).** S = 2 is a placeholder, held by ruling until that round
+(Rick, 2026-11-29), and is not re-swept before it. It charges today's chain
+for a depth it will not reach for decades, if ever: cost per weight byte
+rises about threefold from depth 2 to depth 14 while weight barely moves, so
+one weight limit is set for the worst depth. The round's question is how the
+surge bound is derived dynamically, so it is not a constant signed at the
+deepest legal depth. `ICD-Q6`, a membership-proof verification charge in
+weight so one S holds at every depth, is one candidate, not the round's
+scope. Whatever it chooses covers its effect on fees as the tree deepens,
 and on the input cap, the generator counts and the reserve, which all
 recompute from the weight model. A table of S by depth was rejected on
 2026-11-08.
