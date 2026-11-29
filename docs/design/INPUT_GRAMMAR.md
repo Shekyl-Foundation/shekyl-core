@@ -927,11 +927,11 @@ Each shape's fields today, and their names under this Part. The names the types 
 | `outgoing_connections_count` | `peer_outbound_count` | `incoming_connections_count` | `peer_inbound_count` |
 | `alt_blocks_count` | `alt_count` | `rpc_connections_count` | `rpc_connections` |
 | `connectors` (a list of rows) | `connector`, a map from connector to its counts (IG-Q82) | `p2p` (`running`, `offline`) | goes: it repeats `offline` |
-| `pool_retired` | `txpool_retired` (status; IG-Q74) | `tx_pool_unbroadcast_count` (host-only, RT-O9.3) | `txpool_private_count` (host-only) |
+| `pool_retired` | goes: the pool has no file, so nothing retires it (IG-Q74) | `tx_pool_unbroadcast_count` (host-only, RT-O9.3) | `txpool_private_count` (host-only) |
 | `restricted` | `grant` (the grants the caller holds, `RPC_CHANNEL.md` §6.2) | — | `writer` (health; IG-Q92) |
 | — | `randomx_cache_places` (status; the places the hasher has in use for RandomX caches, a count and an upper bound on that memory: [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) §5.6; wire 4.4) | | |
 
-A connector's counts (`connector`'s values): `incoming_sockets` → `inbound_count`; `outgoing_sockets` → `outbound_count`; `white_peerlist_size` → `peer_white_count`; `gray_peerlist_size` → `peer_gray_count`. `txpool_count` and `txpool_private_count` are `null` when `txpool_retired` is true.
+A connector's counts (`connector`'s values): `incoming_sockets` → `inbound_count`; `outgoing_sockets` → `outbound_count`; `white_peerlist_size` → `peer_white_count`; `gray_peerlist_size` → `peer_gray_count`. `txpool_count` and `txpool_private_count` are counts, never `null`.
 
 **Version** (`version`; its fields walk under `daemon`, whose build and network the read names): `version` (frozen); `release` → `tagged`; `current_height` (a count) → `height` (ordinal, IG-Q45); `target_height` (a count) → `target_height` (ordinal, IG-Q45); `consensus_constants_digest` → `consensus_digest`; `nettype` → `network` (its value `fakechain` is `regtest`, §3's name); `genesis_hash` → `genesis`.
 
@@ -955,7 +955,7 @@ A connector's counts (`connector`'s values): `incoming_sockets` → `inbound_cou
 
 **Proof of work** (`pow`): `height` → `height`; `block_blob` → `hashing`; `seed_hash` (`""` allowed) → `seed` (optional). The bare-string reply → `{"pow": h}`.
 
-**Miner** (`mine_start`, `mine_status`; IG-Q77): `mine_start` takes `threads` (an integer, or the keyword `auto`) and no address (IG-F23). Status: `active` → `active`; `speed` → `speed`, `{count, window}` (hashes counted over a window of complete seconds, a duration); `threads_count` → `threads` (an integer); `address` (`""` when unset) → `address` (`null` when unset); `pow_algorithm` (always `RandomX`) goes; `block_target` → `block_spacing`; the posted job's `height`, `block_reward` and difficulty triple → `height`, `reward`, `difficulty`, each `null` when no job is posted; `no_template` → `cause` (a diagnostic, or `null` when a job is posted); `pool_retired` → `txpool_retired` (IG-Q74).
+**Miner** (`mine_start`, `mine_status`; IG-Q77): `mine_start` takes `threads` (an integer, or the keyword `auto`) and no address (IG-F23). Status: `active` → `active`; `speed` → `speed`, `{count, window}` (hashes counted over a window of complete seconds, a duration); `threads_count` → `threads` (an integer); `address` (`""` when unset) → `address` (`null` when unset); `pow_algorithm` (always `RandomX`) goes; `block_target` → `block_spacing`; the posted job's `height`, `block_reward` and difficulty triple → `height`, `reward`, `difficulty`, each `null` when no job is posted; `no_template` → `cause` (a diagnostic, or `null` when a job is posted); `pool_retired` goes (IG-Q74).
 
 **Bans** (`ban_add`, `ban_remove`, `ban_list`, `ban_show`): `set_bans`' list of `{host, ip, ban, seconds}` → one `host` and `duration` per `ban_add` and one `host` per `ban_remove`; `ip` goes (the host carries it); `banned`'s `address` → `host`. An entry: `host`, `seconds` → `duration` (remaining), `permanent` → `permanent`; `banned`'s `banned` goes (`ban_show` replies `null` for a host not banned).
 
@@ -1108,7 +1108,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | fix | tor | a fix the operator may apply; the list is empty except for an install cause | |
 | missing | tx | a slot state: the node was asked and holds no such item (IG-Q73) | |
 | refill | shard | what a lost shard's refill from the wallet's own node did (WSS-Q17) | |
-| retired | txpool | the pool's file faulted and the node holds no pool until it restarts (IG-Q74) | |
+| retired | txpool | RETIRED: no name uses it. The pool has no file (Rick, 2026-11-28; #1581), so nothing retires it (IG-Q74) | |
 | publication | tx | where the caller's own transaction stands with the relay: one-of `held`, `overdue`, `public`, `untracked` (IG-Q75) | |
 | session | sync | a peer session chain sync holds (IG-Q80) | |
 | mode | session, connection | what chain sync's header run is doing with the session: one-of `idle`, `reachable`, `slot`, `challenging`, `past-cap`, `evidence-candidate`, `evidence` | |
@@ -1416,10 +1416,10 @@ Every key added, changed or removed between Part C's last re-take and the ground
 | 3.61 | `get_transactions` | `missed_tx` | `T/transactions.rs:358-359` | folds into the slot (IG-Q73) |
 | 3.64 | `get_transactions` | `archived`, a side list of `{tx_hash, shard}` | `T/transactions.rs:363-364`, `:330-334` | folds into the slot (IG-Q73) |
 | 3.64 | `get_blocks_by_height.bin` | a per-slot `Full`, `Skeleton` or `Archived` | `T/bin_commands.rs:251-259` | the slot (IG-Q73) |
-| 3.61 | `get_info` | `pool_retired`, written only when true | `T/info.rs:576-577` | IG-Q74 |
-| 3.61 | `get_info` | `tx_pool_size`, `null` when the pool is retired | `T/info.rs:578` | `txpool_count`, as ruled; IG-Q74 |
-| 3.61 | `get_info` | `tx_pool_unbroadcast_count`, `null` when retired | `T/info.rs:606-611` | `txpool_private_count`, as ruled; IG-Q74 |
-| 3.63 | `mining_status` | `pool_retired` | `T/mining.rs:220` | IG-Q74 |
+| 3.61 | `get_info` | `pool_retired`, written only when true | `T/info.rs:576-577` | goes; IG-Q74 |
+| 3.61 | `get_info` | `tx_pool_size`, `null` when the pool is retired | `T/info.rs:578` | `txpool_count`, a count; IG-Q74 |
+| 3.61 | `get_info` | `tx_pool_unbroadcast_count`, `null` when retired | `T/info.rs:606-611` | `txpool_private_count`, a count; IG-Q74 |
+| 3.63 | `mining_status` | `pool_retired` | `T/mining.rs:220` | goes; IG-Q74 |
 | 3.63 | `mining_status` | `height`, the posted job's | `T/mining.rs:217` | IG-Q77 |
 | 3.63 | `mining_status` | `no_template`, a diagnostic or `null` | `T/mining.rs:222` | IG-Q77 |
 | 3.63 | `mining_status` | `threads_count` | `T/mining.rs:204` | IG-Q77 |
@@ -1461,14 +1461,16 @@ Each is ruled (Rick, 2026-11-10), as recommended. Each states the problem, then 
 - `null`: that item's source could not be asked (RK-D23).
 
 A state other than the item is a one-key object naming the state, with its payload as the value, or `null` when it has none. That is IG-Q70's rule for `tor.cause`, applied once across the wire. Four consequences:
-- A read whose only source cannot answer refuses whole (RW-Q3). A slot is `null` only in a read that spans sources which fail separately; today that is `tx_list`, over the chain and the pool.
+- A read whose only source cannot answer refuses whole (RW-Q3). A slot is `null` only in a read that spans sources which fail separately. No read does today: `tx_list` spans the chain and the pool, and the pool, which has no file, always answers.
 - An unrelayed pool entry is `{"missing": null}` to every caller without the host's view (RT-O9.3), so a list read never reveals that one exists.
 - `missed_tx`, `unavailable_tx` and the `archived` side list fold into the slot. No side list remains.
-- `tx_show`, which has no slot, refuses a missing id (`RefusedByMethod`, `tx.missing`) and an unaskable one (`NotReady`, `txpool.retired`), and answers an archived one as `{"archived": {…}}`, the reply itself.
+- `tx_show`, which has no slot, refuses a missing id (`RefusedByMethod`, `tx.missing`), and answers an archived one as `{"archived": {…}}`, the reply itself.
 
 `missing` joins §19 beside `archived`, a slot state under `tx`: "the node was asked and holds no such item". It is §23's keyword, with the meaning it has there.
 
 **IG-Q74 — a retired pool — RULED 2026-11-10, as recommended.** A node whose pool file faults retires the pool until it restarts (`rust/shekyl-node/src/facts.rs`). `get_info` says so with `pool_retired`, written only when true (`T/info.rs:576-577`), and `mining_status` with `pool_retired`, always written (`T/mining.rs:220`). `pool` is not a term: the subject is `txpool`. A key written only when true is absent for a reason other than a grant, which RK-D23 refuses. *Question:* what is the field, and where? *Recommended:* `txpool_retired`, a switch, always present, on `daemon_status` in the Status part and on `mine_status`. Everyone who can submit holds `status` (the `wallet` preset is `view`, `submit` and `status`), so Health would add only outside readers, who have no use for it. It walks by reference: the subject `txpool`, then a new term `retired` under it, "the pool's file faulted and the node holds no pool until it restarts". When it is true, `txpool_count` and the host's `txpool_private_count` are `null` (no answer), as today.
+
+*Withdrawn by the pool-has-no-file ruling (Rick, 2026-11-28; #1581, RPC 4.11).* The pool is held in memory only, so no file faults and nothing retires the pool: `txpool_retired` leaves `daemon_status` and `mine_status`, `txpool_count` and `txpool_private_count` are counts that are never `null`, the `txpool.retired` diagnostic goes, and the term `retired` under `txpool` is retired from the glossary.
 
 **IG-Q75 — the relay state on `already_in_pool` — RULED 2026-11-10, as recommended.** Since 3.69 the verdict `already_in_pool` carries a required `relay`: `held`, `held_overdue`, `published` or `untracked` (`T/lib.rs:170-179`, `:209-213`). `relay` under `tx` is the verb (§3: `tx relay`), so a field of that name states a kind it does not have. The glossary's word for an entry the relay has made public is `public` (§19), and `held` is §11's view of a wallet's shards. *Question:* what are the field and its states? *Recommended:* the field is `publication`, a new term under `tx`: "where the caller's own transaction stands with the relay". Its states are one-of `held` (unpublished, inside the daemon's publication budget), `overdue` (unpublished at or past that budget), `public` (the relay has made it public; §19's `public`) and `untracked` (pool-resident, with no origin row). `overdue` is judged on the daemon's clock when the state is read; the wallet converts it to neither blocks nor a duration. A caller without the owner's view is told `public` only, and only once the transaction is public (RT-O9.3). Keywords are not paths, so `held` here adds no edge to §11's `held`.
 

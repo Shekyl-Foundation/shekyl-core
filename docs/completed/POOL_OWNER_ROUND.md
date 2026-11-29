@@ -1,0 +1,372 @@
+# The pool as an owner: Round 0 (`RV-`)
+
+**Status:** RULED. Rick ruled `RV-1` to `RV-9` on 2026-11-23, then A1 to A7
+(§5a) and the Step 0 points A to D (§5b) the same day. On 2026-11-28 he ruled
+that the pool has no file and ruled the refill's wire (§5c, §5d); `RV-3`'s
+reason is amended there, and its rule stands. Built in #1581.
+
+**Decision authority:** this document records rulings; Rick rules. The `RV-`
+row of [`IMPLEMENTATION_INDEX.md`](../design/IMPLEMENTATION_INDEX.md) is the work item's
+index row. The submit contract it changes is
+[`DAEMON_SUBMIT_VERDICT.md`](../design/DAEMON_SUBMIT_VERDICT.md).
+
+**Read at:** dev `6e46f31cc7` (§1 to §9), `a277bed759` (§5a, §5b) and
+`376bc993e1` (§5c, §5d). Every `path:N` below is at that commit, relative to
+`rust/` unless it says otherwise.
+
+This replaces revision 1 ("Relay verification"), which proposed a shared cap on verification. Rick, 2026-11-23: "Is that the best design? I again see an opportunity for an Actor model... We ARE NOT PATCHING, we are designing and building." The design agent withdrew that proposal as a relocated semaphore.
+
+## 1. Direction (Rick, 2026-11-23)
+
+**The pool becomes an actor that owns transaction admission, verification included. Every door sends it offers.** Rick: "yes, carefully review the code to ensure we have this right."
+
+This is the design round `ICD-R4` ordered (`docs/design/CEN_I4_INPUT_CAP_DERIVATION.md:855`). It is also the first concrete case for the ownership report queued after the rules series, and should be read with it.
+
+## 2. What the review of the code found
+
+### 2.1 Who holds the pool today
+
+The pool is a state machine behind `Arc<Mutex<Pool>>`. Six holders reach in, and each runs the pool's steps itself.
+
+| Holder | What it does | Where |
+| --- | --- | --- |
+| Relay door | Parse, duplicate check, proofs, admit; mark shown; pool complement for a peer | `shekyl-node/src/pool_door.rs:113-200` |
+| RPC submit | Proofs, admit, gather facts for its reply; mark shown | `shekyl-daemon-rpc/src/submit/rust_pool_shim.rs:277-296`, `:674-702` |
+| Tip attendant | Reconcile at each tip; stage proofs; build the template | `shekyl-chain-ingest/src/follower/mod.rs:553-612`, `:768` |
+| Span | Offer bodies a block returned; read shown bodies to assemble a compact block | `shekyl-chain-ingest/src/span.rs:278`, `:312`, `:1059` |
+| Sync owner | Read the pool's hashes | `shekyl-node/src/sync_owner.rs:101-103` |
+| Node reads and flush | RPC pool listings; flush on request | `shekyl-node/src/facts.rs:196-245`, `:579-637`, `:595-626` |
+
+### 2.2 Seven findings
+
+1. **The chain's half already has an owner in practice.** The tip attendant is one task that, per tip, reconciles the pool and then builds the template (`follower/mod.rs:1-25`). It judges proofs outside the lock on blocking tasks and stages the results (`pool.rs:500-526`). The actor completes a shape the code already has on one side.
+2. **Proof placement is each caller's choice.** The relay door runs proofs on the session's task (`pool_door.rs:157`). The RPC runs them on the blocking pool behind its own semaphore (`submit/gate.rs`). The attendant uses blocking tasks. That is how proofs reached the two-worker transport runtime.
+3. **A submission from this node's own RPC is verified twice.** The engine's Phase C verifies it; the commit then runs the door's proofs again and ignores the certificate (`rust_pool_shim.rs:664`, `:674-692`). The file records this as a known cost the store-flip round was to retire (`:27-33`).
+4. **Departures reach the relay from three callers,** each of which must remember to send them: the relay door (`pool_door.rs:165`), the attendant (`service.rs:758-770`) and the flush (`facts.rs:621-623`). One missed wake of this kind is already recorded as a fixed defect (`span.rs:1068-1074`).
+5. **Today's inline verification leaks whether this node already held a transaction.** A duplicate is answered before its proofs (`pool_door.rs:141-150`), and the session is unread while a batch is judged (`shekyl-relay/src/owner/port.rs:398`). So a peer that sends a transaction and then times this node's next answer on that session learns whether the node held it. Holding an unpublished transaction means being on its stem. This is an inference from those two facts, not a measurement.
+6. **The pool's writes are synchronous and durable.** Every admission writes the pool file (`pool.rs:268-280`). The owner cannot be a task on a shared async worker. *(Overtaken 2026-11-28: the pool has no file, §5c. RV-3's rule stands on a new reason.)*
+7. **The two doors have different duplicate rules, on purpose.** A peer's duplicate is answered before its proofs. The RPC's is not: "every submit pays it... so a concealed answer costs what a fresh accept does" (`rust_pool_shim.rs:674-678`). The actor must keep both.
+
+### 2.3 The hard part
+
+The RPC submit contract classifies its reply from facts read at one instant: the pool and the chain under one lock scope (`rust_pool_shim.rs:16-26`, `:702-740`). An actor's verdict for an own offer therefore has to carry those facts, gathered when the verdict is applied. This is the largest piece of the change and the one most likely to hide a defect.
+
+## 3. The design
+
+**One owner.** A dedicated thread owns the pool's state and file. It alone admits, reconciles, flushes and marks shown. A small set of worker threads runs proofs for it.
+
+**Offers.** A door sends the bytes, who asked, and where to send the verdict. Who asked is a local fact: the chain, the operator, or an outsider (a peer's session or a foreign RPC caller).
+
+**Verdicts.** The owner sends the verdict back when it has one. For a peer's offer it goes to the relay task, which is already an actor (`shekyl-relay/src/owner/actor.rs:1-10`): admitted means decide stem or broadcast, malformed means close the session. For an own offer it carries the facts the reply needs (§2.3).
+
+**The tip.** The attendant tells the owner when the tip moves and waits for the reconcile before it builds the template. The template's selection is asked of the owner and answered only if the pool was judged at that tip, which is today's rule (`pool.rs:207-210`).
+
+**Departures.** The owner emits them. No caller has to remember.
+
+**Reads.** The pool's state is internal to the owner. A read is a message on the asker's lane, answered with shared immutable data. There is no published copy (RV-5).
+
+**What goes.** Every `Mutex<Pool>` outside tests; the slot type `Arc<Mutex<Option<Arc<Mutex<Pool>>>>>` (`pool_door.rs:77`); the RPC's verification gate and its second verification; the relay's hold for batches that arrive while the node is behind (`port.rs:171-250`), which becomes offers waiting in the owner.
+
+**What stays.** `shekyl-mempool` holds no rule (`E5-Q2`, `shekyl-mempool/src/lib.rs:8-19`). Every judgement is still `shekyl-chain-rules`.
+
+## 4. What it settles from revision 1
+
+- A session is always read while its transaction is judged, because the relay only sends a message. Finding 5's leak closes with it.
+- No session is ever "verified". Every session has the same standing.
+- Stems and broadcasts are treated alike.
+- Nothing is keyed to a connector.
+
+## 5. Decisions
+
+### RV-1. The pool as an actor — **ruled, 2026-11-23** (§1).
+
+- The pool becomes an actor that owns transaction admission, verification included, and every door sends it offers.
+
+### RV-2. Where the owner lives — **ruled, 2026-11-23: (a).** "I believe the pool we are talking about IS the mempool, so I agree with (a)." The pool and the mempool are one thing; the owner is `shekyl-mempool`'s.
+- **Options.** (a) In `shekyl-mempool`, as that crate's owner; the tip attendant asks it. (b) The tip attendant grows into it. (c) In `shekyl-node`.
+- **Recommendation.** (a). The attendant keeps its own job, the seed window and the template's sequencing. Under (b) one task has three jobs.
+
+### RV-3. Its threads — **ruled, 2026-11-23: (a).** "This is the one place where an outside element could directly stop or lock up the daemon, so we need to protect that." Taken as the test for RV-4: work a peer causes may never occupy all of the owner's capacity.
+- **Options.** (a) One dedicated thread for the owner, plus proof workers it alone feeds. (b) An async task that uses the shared blocking pool.
+- **Recommendation.** (a), by finding 6. The worker count is measured on the floor device.
+- **Amended 2026-11-28 (§5c): the rule stands, its reason changes.** The owner's thread never runs a proof because it is the one thread every door waits on, not because of file writes: there is no file.
+
+### RV-4. The lanes — **ruled, 2026-11-23: (a).**
+- **Superseded in part by A1 (ruled 2026-11-23, §5a).** As built: two lanes (the chain; everything that will be relayed), the operator one source among the others with no priority, a bound per source and no shared figure that refuses, the reserved worker for the chain only. The text below is the record of what was ruled first.
+- Three lanes by who asked: the chain, this node's own offers, peers. Each is bounded. Served in that order.
+- **The guarantee:** peer offers may never hold every proof worker. At least one worker is never given to the peer lane.
+- Inside the peer lane, sessions take turns, one transaction each. When the lane is full the newest offer is refused and its session stays open.
+- Rejected: order alone (the chain could wait a whole proof behind peers), and one queue.
+- Not closed: many sessions, one transaction each. The attacker's share of peer capacity is its share of sessions; the session ceiling is the bound.
+- **Corrected 2026-11-23.** The lanes divide by whether the asker is inside this node's control, not by door. The submit engine already tells the owner from a foreign caller (`shekyl-daemon-rpc/src/submit/engine.rs:201-208`). So: the chain; the operator (the RPC's owner caller); outside (peers and foreign RPC callers). The outside lane takes turns across sources, a peer session or an RPC connection being one each. The reserved worker is for the chain and the operator. Rick's note: a public RPC "is NOT a recommended configuration for the faint of heart"; the only likely users are exchanges, who if they are smart filter requests through a firewall before the daemon's RPC. Accepted by Rick: "in short, yes on RV-4." It reuses a distinction the code already makes and adds no mechanism.
+
+### RV-5. Reads — **ruled, 2026-11-23.**
+Rick: "why a snapshot and not state maintained internal to the Actor? It is essentially the same thing, but doesn't go stale"; and of the restated design, "that's better, and I don't think it really creates any more latency than a snapshot would."
+
+- The pool's state is internal to the owner. There is no published copy.
+- A read is a message on the asker's lane: the chain's first, then this node's own, then outsiders'.
+- The owner answers by handing back shared immutable data. Copying and serialising happen on the asker's task.
+- **The lane decides the view.** A read on the outside lane can only be answered with transactions this node has shown. No caller chooses.
+- **Actors are told, they do not ask.** An actor that needs pool facts continuously gets them as events. The relay's question at an embargo fire (`shekyl-relay/src/owner/actor.rs:711`) goes: it knows from admissions and departures.
+- Withdrawn: the published snapshot in two views, which held the same data twice and could be behind.
+- To measure on the floor device: how long the chain's read waits behind one write of the pool file.
+
+### RV-6. The RPC submit engine — **ruled, 2026-11-23: (a).** "This actually fixes one of our leftover C++ conversion elements, so it needs to be done anyway."
+- The engine's four phases were shaped around a C++ pool behind locks (`docs/design/DAEMON_SUBMIT_VERDICT.md` §3). Its planned reversion kept them (§11), and with them the second verification.
+- **The engine keeps** parsing at the door and classifying the outcome into the wire's verdicts, including what a foreign caller may be told.
+- **The owner does** the facts, the proofs and the commit as its handling of one offer, and returns the outcome with the facts read when it applied them.
+- The seam shrinks from three calls to one. The certificate goes; only the owner inserts, and only after a worker's pass. The relay nudge goes; the owner tells the relay of every admission and who asked.
+- **Guard:** every row of the contract's parity matrix (§8) and every test obligation (§10) runs unchanged against the new path. A row that cannot be expressed is a finding for Rick. §8 and §10 are not yet read by the design agent.
+- Rejected: the owner implementing the three calls (two verifications, or a second validator against `E5-Q2`).
+
+### RV-7. Duplicates — **ruled, 2026-11-23: (a).**
+- The rule is keyed to whether the asker gets an answer.
+- A peer gets no reply and, once its session is never held, cannot time one. Its duplicate is answered before the proofs.
+- An RPC caller gets a verdict, and how long it takes is information. Every RPC offer pays for its proofs, the operator's included.
+- Not opened: letting the operator's own duplicates skip the proofs (`docs/design/DAEMON_SUBMIT_VERDICT.md` §11, the verification-cache row). One rule for the RPC.
+- Rejected: every offer pays (a peer buys a proof per resend); no duplicate pays (a foreign RPC caller could time whether this node holds an unpublished transaction).
+
+### RV-8. Resends of a refused transaction — **ruled, 2026-11-23: (b).**
+- The owner keeps the **proof result**, not the refusal, for a transaction whose proofs passed and which was then refused for state or policy.
+- A peer's resend skips the proofs and is judged again against the pool and chain as they are now. The answer is always current.
+- Kept results are cleared when the tip moves and are bounded in size. When full, new results are not kept.
+- Peers only. Every RPC offer still pays (RV-7).
+- Safe by id: the id commits to the prefix, the base, the post-quantum signatures and the proofs (`shekyl-wire/src/transaction/txid.rs:160-172`), and the door refuses non-canonical bytes (`shekyl-node/src/pool_door.rs:207-209`).
+- This extends the pool's own rule for what it holds (`shekyl-mempool/src/door.rs:14-17`).
+- Withdrawn: remembering the refusal (the design agent's first draft). "The pool is full" can stop being true before the tip moves, and a remembered refusal answers from memory instead of from the state.
+
+### RV-9. How it is built — **ruled, 2026-11-23: one PR, defined by its end state.**
+
+Rick: "a commit doesn't have to be buildable, a PR does. We don't merge commits into dev, and only dev must build"; "we aren't held to a release schedule... let's not be silly with the way we cut these PRs"; multiple small PRs take longer because of runner congestion; "We have never once bisected a PR. It takes more time to find WHO BROKE WHAT than to just fix what is broken... We don't need to fix blame, we just need to fix the problems."
+
+- **One PR.** The pool gets its owner and the submit engine is reduced with it.
+- **It is specified by where dev ends up, not by its commits.** How the builder orders its commits is the builder's business. No commit order is prescribed, none has to build but the last, and nothing is arranged for bisecting.
+- **End state:** one owner in `shekyl-mempool`; every holder in §2.1 sends it messages; the relay's hold is gone; the submit engine keeps parsing and classification only; no `Mutex<Pool>` outside tests, no slot type, no RPC verification gate; a gate refuses a new lock on the pool.
+- **Proofs:** every existing pool scenario test passes; a test holds a worker and shows the session is still read; a flood on the floor device with handshakes and timed syncs still answered; the submit contract's parity matrix (§8) and test obligations (§10) pass unchanged.
+- **If a matrix row cannot be expressed,** it comes to Rick and is fixed. No fallback split is planned.
+- **When:** the design goes into the repo now. The build starts once the CMake PR has landed, since that PR changes how CI builds everything.
+- Withdrawn: four PRs cut by caller (they created a mixed state that needed a temporary rule), then two PRs (the first needed a throwaway adapter for the engine), then a prescribed commit order with an escape hatch.
+
+**Read before the brief, 2026-11-23:** the submit contract's §5.2, §7.3 and §10; the producer's two locks on the pool across a template build (`shekyl-chain-ingest/src/template.rs:321-371`); the dev levers (test-only callers); the order of checks in the proof step (form, then signatures, then proofs: cheapest first, `shekyl-chain-rules/src/validate.rs:313-322`). Found on the way: the submit engine has its own 1,280-line verifier that composes the proof crates a second time (`shekyl-daemon-rpc/src/submit/verifier.rs`). The brief makes a row-by-row table against the contract's §8 the builder's first step, brought to Rick before the submit code is written. §8 itself is not read row by row by the design agent.
+
+## 5a. The relay lane's review (2026-11-23) and the amendments it calls for
+
+The relay lane read an earlier state of this note against dev `6e46f31cc7`. Its points were checked at dev `a277bed759`.
+
+**Ruled by Rick, 2026-11-23: "Agree on A1."** A2 to A7 were put to him as accepted unless he objected to one, and he did not; they stand as accepted and are written into the build brief (`claude/POOL_OWNER_BUILD_BRIEF_2026-11-23.md`).
+
+**The builder (Rick, 2026-11-23):** "The relay lane is building it - that's why I keep handing it to the relay lane (which is also the cover lane, since those are essentially the same task)."
+
+**Timing, amending RV-9 (Rick, 2026-11-23):** the lane had sat idle for twelve hours. The build starts now and does not wait for the CMake PR; whichever lands second rebases.
+
+**Step 0 rulings (Rick, 2026-11-23: "agree with A - D"),** in §5b. They amend RV-7: not every RPC offer pays for its proofs. A duplicate skips them when the answer is one the caller may already know (in chain, shown, or the operator's own); only a concealed duplicate pays. RV-7's text below was ruled on a wrong statement of the code.
+
+### The objection, accepted and taken further
+RV-4 as ruled serves the operator's offers ahead of peers and never sheds them, while the peer lane refuses when full. An attacker who floods a node's peer lane and is also one of its stem successors then sees relayed stems stop and the node's own stems continue. A stem from that node during the flood is probably its own. §7's claim that such an attacker "learns nothing about who originated them" was wrong.
+
+The relay lane's remedy is a bound per session, never one shared figure, so no honest session's offer is refused because of another's. That is right and is what the hold does today (`shekyl-relay/src/owner/port.rs:74-80`). It is not enough alone: with the operator still served first, relayed stems are late and own stems are prompt, and under a heavy flood a late stem has often gone public before this node forwards it. The category of difference remains.
+
+- **A1 (amends RV-4).** The operator is one source among the others, with no priority. Two lanes: the chain, and everything that will be relayed. Each source (a peer session, an RPC connection, the operator) has its own bound of one message's worth; a source over its own bound has its newest offer ignored; no shared figure refuses anyone. Sources take turns. The reserved worker is for the chain only. Cost: under a flood the operator's own transaction waits like everyone's.
+
+### The marker timing, accepted
+A peer with two sessions can send a transaction, then a fresh marker behind it, and time the marker's onward relay. A duplicate ahead of the marker costs nothing and a new transaction costs a proof, so finding 5's leak is narrowed, not closed.
+
+- **A2 (amends RV-7).** An outsider's duplicate skips the proofs only if the transaction is already shown. A duplicate of one this node holds unpublished pays in full. This is the RPC's own rule for a foreign caller (`shekyl-daemon-rpc/src/submit/engine.rs:201-208`), now one rule for both doors.
+- **A3 (amends RV-8).** A proof result is kept only for a refused transaction that arrived as a broadcast. One that arrived as a stem pays again on a resend, since a free resend would show this node had seen it.
+
+### What the note dropped from today's relay, all three accepted
+- **A4. "Behind" is not "the tip moved".** A node is unsynchronised from the moment it hears of a block until it connects it (`port.rs:17-24`). The owner is told the node's sync state as an event and parks relayed offers while it is behind, as the hold does today.
+- **A5. A closed session takes its waiting offers.** The relay tells the owner when a session closes. On a malformed verdict the owner drops that source's remaining offers itself (`port.rs:39-41`).
+- **A6. The embargo floor counts no queue wait.** The wait in the lane at design load, measured on the floor device, enters the floor's verification term when the floor is re-derived. Under a flood the wait exceeds any floor; the embargo firing is then the designed failsafe, and §7 says so.
+
+### Also accepted
+- **A7.** The brief carries a thread table for the floor device: the transport runtime's two workers and one blocking thread, the hash budget, the owner's thread and its workers.
+
+### Overtaken by later rulings
+- Snapshot ordering: RV-5 removed the snapshot; the relay is told by events and no longer asks.
+- A bridge for unconverted doors in a first PR: RV-9 is one PR.
+- A size limit on RV-8's memory: RV-8 as ruled is bounded.
+
+### The same fault in the link layer
+WSZ-4 refuses new peer-started messages when a shared pool is full, while this node's own sends continue. That is the same skew. It is recorded in the layout draft for the link layer's review.
+
+## 5b. Step 0: the review of the lane's six points (2026-11-23)
+
+**For:** the relay lane. **Read at:** dev `a277bed759`.
+**Read:** the row table in full ([`POOL_OWNER_STEP0_ROWS.md`](POOL_OWNER_STEP0_ROWS.md)), after the six points were first reviewed without it.
+**Status:** **Ruled by Rick, 2026-11-23: "agree with A - D."** The review's six points stand with A to D.
+
+### Reinstate, as the code has it
+
+- It is implemented in consensus. The block path judges it (`rust/shekyl-chain-rules/src/validate.rs:899-905`, `archival/inputs.rs:50`, `:177-228`) and connects it (`rust/shekyl-archival-retention/src/bond_connect.rs:242-271`).
+- It is what Rick said: a slashed P closing its one open bad interval, holdings unchanged. Reinstatement, not re-entry.
+- No wallet builds one (`rust/shekyl-engine-core/src/engine/bond_assembly.rs:467-474`), and the submit engine refuses it for that reason (`rust/shekyl-daemon-rpc/src/submit/verifier.rs:62-70`, `:253-263`).
+- **The pool door does not refuse it.** A Reinstate arriving from a peer is judged by the chain rules and admitted today. The refusal is the RPC's alone, so it protects nothing; it only says "no wallet path is specified yet".
+
+### The six points
+
+**1. Reinstate refused in the parsing step. Yes.**
+- Put it where bond posts are classified (`phase_a.rs:150`, `:290-309`): a bond post is JoinMarket or Release, anything else is `Malformed`.
+- Carry the reopening criterion (a wallet producer) with it, and say in the comment that peers' Reinstates are admitted, so nobody reads the refusal as a safety rule.
+
+**2. The engine names the cause. Yes, with one condition.**
+- The door's refusal comes first; facts only split it. The mapping is `(refusal, facts) → cause`: match on the door's refusal, and read facts only where one refusal covers several causes.
+- It must not walk the facts in today's order and ignore which rule the door refused on. That would be a second judge.
+- If the door refused and the facts do not explain it, that is a fault, never a guessed cause.
+- The facts are the ones the owner read when it applied the verdict.
+
+**3 and 5 are one change. Yes to both, done once, for every source.**
+- Point 5's flaw is not the RPC's alone. The door runs proofs, then the chain-bound step, then policy (`rust/shekyl-mempool/src/door.rs:9-22`), so a peer's low-fee transaction with a garbage proof buys a full verification today.
+- The policy step reads only the transaction and the relay floor window (`rust/shekyl-chain-rules/src/policy.rs:135-143`). It can run first with no rule moved.
+- So: when the owner takes any offer, from any source, it reads the facts once and runs the policy step. Only then does a worker get the proofs. When it applies the result it reads again. That first reading is point 3's first reading. No path is special to the RPC.
+- **What may run before the proofs:** only checks that read the transaction and public chain facts. Nothing that reads the pool. A key-image or duplicate check before the proofs would tell a foreign caller, by timing, what this node holds unpublished (`rust_pool_shim.rs:668-672`, B2). So the chain-bound step stays after the proofs.
+- **Known change for peers:** a transaction wrong on fee and on proof is now refused for fee, and the session stays open, where today it is malformed and the session closes. Accepted: the node spent almost nothing, and the per-source bound still holds. Add a test that names it.
+- Not done here: refusing a too-old reference before the proofs. It also reads only public facts, but it lives inside the chain-bound step. Record it as a finding.
+
+**4. Mismatched embedded depth becomes `Malformed`. Yes.**
+- It is fixed garbage; no rebuild repairs it, so `Malformed` is the truer cause.
+- A depth that is out of range because the tree has grown stays `StaleRoot`. Show that case as its own row and test.
+
+**6. Former internal faults get `Malformed`. Yes, each written out.**
+- Proof-step refusal: `Malformed`, which is what the engine's verifier returns for a bad proof today (`verify.rs:38-44`).
+- Oversized extra (CEN-M4) and non-zero unlock time (CEN-M5): `Malformed`.
+- Each is its own arm in the exhaustive match. No arm that catches "any other refusal".
+
+**The RPC gate goes.** Agreed. What bounds an RPC caller is its own per-source bound, not the connection limit.
+
+### The lane's reply: A, B and C (2026-11-23), checked at dev `a277bed759`
+
+The lane is right on all three. The review's "policy first" was wrong as written, and its and the brief's "every RPC offer pays in full" was wrong against the code. All ruled; see the status line.
+
+**A. Identity before the fee check. Accept.**
+- The engine answers "in chain", then "in pool" where the caller may know, before any fee check (`rust/shekyl-daemon-rpc/src/submit/engine.rs:381-399`).
+- The wallet treats `FeeTooLow` as terminal (`rust/shekyl-engine-core/src/engine/transaction_submitter.rs:273`). A mined transaction re-offered after the floor rose would be refused for fee and its inputs released.
+- **Order for every offer:** in chain; in pool, if the caller may know; policy; proofs; apply.
+- Nothing leaks: "in chain" and "shown" are public, the operator is entitled to its own, and a concealed duplicate falls through and pays.
+
+**B. A stale reference outranks a low fee. Accept, as a named arm.**
+- The engine checks reference age before fee today (`engine.rs` `phase_c`: reference, age window, depth, then fee).
+- The fee refusal's arm reads the reference facts and names `FeeTooLow` only when the reference is in window; otherwise `StaleRoot` or `ReferenceTooRecent`, as today.
+- This is the one place facts name a cause that belongs to a different rule than the one the door refused on. Write the reason beside it (it decides whether the wallet keeps its locks) and give it a test.
+
+**C. Who pays for proofs. Accept. This amends RV-7, which Rick ruled on a wrong statement of the code.**
+- RV-7 and the brief said every RPC offer pays, the operator's included. The code does not: in-chain, shown and operator duplicates return before the proofs, and only a concealed duplicate pays (`engine.rs:381-399`, `:201-208`).
+- The engine's rule stands, and it is A2's: a duplicate skips the proofs only when the answer is one the caller may already know.
+- Cost of the wrong rule: a full verification per watchdog probe of every held transaction at every chain advance.
+
+**Depth row.** Agreed: the facts read depth at the reference height, so a tree that grew is told apart from a mismatched proof.
+
+**D. Added by the design agent after reading the table: the first reading must not scan.**
+- The engine checks a Release's signatures before it gathers any facts, because the Release gather can run a scan of the record's serving history, and without the check anyone could "copy the key off the chain, sign with garbage, buy the scan" (`engine.rs:318-337`; the scan at `rust_pool_shim.rs:370-384`).
+- A and point 3 have the owner read facts when it takes an offer, before any signature is checked. If that reading is today's whole gather, an unauthenticated caller buys the scan on the owner's thread, the one thread that must never stall.
+- **So the first reading is keyed lookups only:** in chain, in pool, key images, the reference, the floors, and whether a bond record or claim exists. Nothing that scans.
+- The scan runs where the door runs it today: in step 2, after step 1 has verified the signatures (table row UB0).
+- The three tests that prove this keep their meaning against the owner: a forged debit signature, a malleated funding signature and a vin the statics doom never cause the scan (`submit_verifier.rs:2042`, `:2198`, `:2237`).
+- Measure with the PR: the longest step 2 on the floor device, a valid Release with a full history being the candidate.
+
+**Taken from the lane's reply and the table.**
+- The rule for what may run before the proofs, in the lane's wording: nothing whose answer or cost depends on what this node holds unpublished.
+- The floors are read once per tip, not once per offer.
+- The mapping's safe direction: a cause that releases the wallet's locks (`FeeTooLow`, `Malformed`, `DoubleSpendConflict`) is named only when the facts support it. Anything unexplained is a fault, which releases nothing.
+- The race suite (§10 item 2) is re-expressed as facts that move between the first reading and the second.
+- The constant-work obligation (§10 item 9a) is counted on the proof workers: a concealed duplicate and a fresh offer run the same number of proofs.
+- Table row B4 leaves `validate()`'s arm-by-arm parity with the census rows undetermined. Nothing is lost by it, because parsing and `validate()` stay.
+
+### Change to the build brief
+
+§4's "workers run step 1, the owner applies steps 2 and 3" becomes: when the owner takes an offer it reads the facts, answers identity (in chain; in pool if the caller may know), then runs the policy step; workers run step 1; the owner applies step 2 and re-checks policy against the facts it reads then.
+
+§6's "Every RPC offer pays in full" is struck and replaced by C above.
+
+## 5c. The pool has no file: ruling and brief (2026-11-28)
+
+**For:** the relay lane, in #1581.
+**Ruled by Rick, 2026-11-28:** "Drop the pool file. It's also one less attack surface."
+**Read at:** dev `376bc993e1`. Re-read every anchor at your base.
+
+### Why
+
+- **It saves no work.** The file stores no proof result, so every entry gets the full proof check at start (`rust/shekyl-mempool/src/reconcile.rs:87-124`).
+- **It is the crash loop.** The daemon aborts on a panic. A filed entry that panics the check ends every start until someone deletes the file.
+- **It is a record on disk** of what this node held unpublished, and when.
+- **Nothing needs it.** A shown transaction is on every other node. A stem this node drops is re-sent when its sender's embargo fires. The node's own unbroadcast sends are in the wallet's saved journal, and the wallet offers them again (`rust/shekyl-engine-core/src/engine/held_sends.rs:15-19`).
+- **Rejected: a file of the node's own unbroadcast transactions only.** That is a list on disk of what Dandelion hides.
+
+### End state
+
+- The pool is memory only. A daemon starts with an empty pool.
+- `rust/shekyl-chain-store/src/pool/` (about 2,000 lines with its tests) is deleted, with `Pool::open`, `PoolOpen`, the load and the start-up reconcile over filed entries.
+- The owner has no retired state: no `Retired` answer, no `PoolFault::Store`, no retire hook in ingest (`rust/shekyl-chain-ingest/src/service.rs:787-792`). A chain-read fault remains and is handled as it is now.
+- The node no longer takes a pool path (`rust/shekyl-node/src/lib.rs:326`, `:343`, `:1089`).
+- **A pool file left by an older binary is removed at start,** once, and the removal is logged. It is not read.
+- The relay no longer takes unpublished entries at open (`rust/shekyl-mempool/src/relay.rs:22-26`); there are none.
+- RV-3's reason changes and its rule stays: the owner's thread never runs a proof, now because it is the one thread every door waits on, not because of file writes. Note it in the Round 0's amendment.
+
+### Required with it: the refill arrives as public
+
+On dev a node that turns synchronised asks one peer for the pool transactions it lacks (`rust/shekyl-chain-sync/src/model.rs:698-707`). The reply is sent flagged as a stem (`rust/shekyl-relay/src/owner/port.rs:409-417`), and the receiver acts on the flag (`port.rs:258`). So transactions that are already public are held unshown and stemmed onward until their embargo fires, and are in no template until then. Without a file that would follow every restart.
+
+- A transaction received as a pool refill is public on the sender by construction (the sender answers from shown entries only). The receiver admits it shown, at once.
+- It is not relayed again. Every peer that could want it can ask for its own refill.
+- **Wargame, to answer in the PR:** a peer can push transactions in a refill reply that nobody asked for, to get them shown without a stem phase or to learn what this node then does with them. Bind the reply to this node's own request: a refill is accepted only from the session it was asked of, once per request. Anything else flagged as refill is a stem like any other, or closes the session. Say which, and why.
+- Bring the mechanism to Rick before building it if it needs a wire change. The link layer's request ids (WSZ-2) are the long-term answer; say what serves until then.
+
+## 5d. The refill's wire change — ruled by Rick, 2026-11-28 ("yes")
+
+Read at dev `376bc993e1` and #1581 `df1be20948`.
+
+- **A distinct reply command answers 2010,** until WSZ-2's request ids replace it. A new command id and a handler at both ends.
+- **One request gets exactly one reply batch,** with a flag saying whether more remain. The node sends its next request only when the owner has finished the previous batch.
+  - Reason: a source's bound is one message's worth and an offer past it is ignored (`owner/lanes.rs`, `SourceBound::charge`). A streamed reply outruns the proofs, so later batches would be dropped and never asked for again.
+- **An open request has a deadline, fixed when it is sent,** from local facts only (as WSZ-5).
+- **A reply that is unasked, from another session, a second reply to one request, or late, closes the session.** It is never treated as a stem.
+- **Each transaction in a reply is admitted shown and is not relayed again.**
+- The sender answers from shown entries only (`rust/shekyl-node/src/pool_door.rs:196-204`, `rust/shekyl-mempool/src/relay.rs:208-213`); the request's hashes are shown entries only (`rust/shekyl-node/src/sync_owner.rs:101-105`).
+- **Accepted, and recorded in the PR's wargame:** a malicious peer we ask can put an unpublished transaction in its reply. We then show it without relaying it, so for a while only this node shows it. A peer can already make this node show something early by broadcasting it (`rust/shekyl-relay/src/owner/actor.rs:519-538`); the difference is that a refill entry does not spread.
+- Rejected: binding by session state (the asked session's real stems would be shown at once); sending the refill flagged as a broadcast (indistinguishable from any broadcast, and relayed again).
+
+### Proofs
+
+1. A daemon restarted with transactions in its pool starts with none, and holds its peer's shown pool, shown, after one refill.
+2. The wallet's send that was held unbroadcast in the stopped daemon is offered again by the wallet and stemmed. Trace it end to end; the design agent has not.
+3. A refill reply nobody asked for is not shown.
+4. A leftover pool file is removed at start and never parsed.
+5. Measured on the floor device: from start to a template that carries the refilled pool.
+
+### As built (#1581)
+
+- The reply is `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` (2018), `{txs, more}`, capped at one 2002's worth (`shekyl-levin`). The relay owner holds the one open request (`shekyl-relay/src/owner/refill.rs`): drawn uniformly from the sessions, its deadline the session's connector transit and one reply at the sync rate floor, fixed at send.
+- A reply that is unasked, from another session, second or late closes the session with `RefillUnasked` (close kind 24, a session refusal).
+- The pool admits a refill entry shown (`Arrival::Refill`) and the relay does not relay it again. A refill never makes an entry this node holds unshown public; only a block's carriage does.
+- A daemon starts with an empty pool. A `pool.db` an earlier release left is removed at start, unread, and the removal is logged.
+
+## 6. Wargame
+
+| Risk | Answer |
+| --- | --- |
+| Garbage proofs from many addresses | Each closes its session at the first one. The peer lane sheds; sessions, the chain and own offers are untouched. |
+| Many sessions, each taking its turn | The attacker's share of proof work is its share of sessions. The session ceiling is the bound. Not closed. |
+| A tip change waits behind peer offers | The chain's lane is served first. |
+| A proof finishes after the tip moved | The owner re-checks the claim when it applies the result and re-runs the proof only if the claim moved, as today (`shekyl-mempool/src/door.rs:23-27`). |
+| Reads flood the owner | A read costs the owner a hand-off of shared data, and an outsider's reads take turns in the outside lane. The chain's reads are served first. |
+| The pool file faults | There is no file (§5c): nothing to fault, nothing to retire. A chain-read fault is handled as before. |
+| Probing what this node holds by timing | Closed for peers by §4. For the RPC, kept closed by RV-7. |
+| The owner's thread dies | A defect. The daemon aborts on a panic (`panic = "abort"`), so nothing outlives it. |
+
+## 7. The privacy cost, stated
+
+A stem refused at a full peer lane is not relayed onward by this node. The sender's embargo fires and it re-stems or broadcasts, so that stem is shorter. An attacker who keeps a node's peer lane full shortens stems through it. **The claim that followed here, that it learns nothing about who originated them, was wrong** (the relay lane, §5a): with operator priority and a shared lane that refuses, the node's own stems are the ones that keep flowing. A1 removes both. Under A1 a source over its own bound loses only its own newest offer, and the operator's offers take turns with the rest. Serving stems ahead of broadcasts would reduce this and is not proposed: it is a category of difference in how a node behaves.
+
+## 8. Against the link layer
+
+When the link layer lands, a delivered message owns its charge until its owner drops it (WSZ-3). An offer waiting in the peer lane is that. The lane's bound and the session's share (WSZ-4) become one figure. This round builds on the current wire and does not wait.
+
+## 9. Not yet read
+
+- `DAEMON_SUBMIT_VERDICT.md` §5 to §10, against RV-6. §3 and §11 are read.
+- Resolved: the span's proof step (`shekyl-chain-ingest/src/span.rs:1095-1134`) prepares bodies a block returned to the pool. It is pool work and becomes offers on the chain's lane.
+- For the ownership report, not this round: block forming runs inside the hash budget, sized to the cores (`shekyl-node/src/lib.rs:304-308`); the owner's proof workers are in addition. One processor budget across owners is that report's question.
+- `select_admitting` and the producer's use of the pool across a template build (`follower/mod.rs:768`).
+- The dev levers that reach the pool through its lock (`pool.rs:580`, `:650`).
+- The order of checks inside `stateless`, and whether the cheapest run first.
+- Floor-device figures: they wait for the CEN-I4 lane's 128 cells.
