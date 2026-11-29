@@ -21,7 +21,7 @@ Two things follow by construction:
 - **No leak.** Nothing else in the crate writes the register, and no block can unwind (`asm.rules.unwind`). So a hash, or a panic out of one, leaves the caller's control bits as it found them. MXCSR's status flags are not control bits: each block restores the word read at the start of the run, flags included.
 - **IEEE results everywhere.** No flush-to-zero on any architecture, whatever the caller's word.
 
-The alternative measured against it, (c), computes at round-to-nearest in plain Rust and then corrects by at most one step from the exact sign of the rounding error. It ties (b) on the floor device and is 9–12 % slower on x86. Its failures are quiet: a wrong answer for a narrow input class that the whole-hash pins do not reach. A (b) bug breaks every directed-mode instruction at once, and directed mode is 71 % of the work (§3). (c) stays as a test-only oracle (§4), cross-checked against the blocks per operation and mode. It is not in shipped binaries.
+The alternative measured against it, (c), computes at round-to-nearest in plain Rust and then corrects by at most one step from the exact sign of the rounding error. It tied (b) on a 1.5 GHz test device and is 9–12 % slower on x86. Its failures are quiet: a wrong answer for a narrow input class that the whole-hash pins do not reach. A (b) bug breaks every directed-mode instruction at once, and directed mode is 71 % of the work (§3). (c) stays as a test-only oracle (§4), cross-checked against the blocks per operation and mode. It is not in shipped binaries.
 
 ## 2. What each block promises the compiler
 
@@ -176,7 +176,7 @@ inputs by default), runs nightly.
 
 **The comparison (2026-11-28), hash time against the code before this change**, on the production verification path (`compute_hash` over a prepared cache, light mode). Every timing is the median of three interleaved rounds:
 
-| | floor device, 1 thread | floor device, 4 cores | x86 build VM, 1 thread | x86 build VM, 8 threads |
+| | 1.5 GHz test device, 1 thread | 1.5 GHz test device, 4 cores | x86 build VM, 1 thread | x86 build VM, 8 threads |
 |---|---|---|---|---|
 | (b) | +9.4 % | −9.6 % | within noise | within noise |
 | (c), FMA | +9.1 % | −9.6 % | +9 to +12 % | −8 to −12 % |
@@ -184,7 +184,7 @@ inputs by default), runs nightly.
 
 Both candidates were byte-identical to the C reference in every differential leg on both architectures: T2, all 1,024 canonical pins, and correctness mode. (c) matched the hardware instruction in every operation × mode cell of the per-op fuzz: 350,006,561 cases per cell on x86_64 and 70,006,561 on aarch64, with 0 mismatches. (c)'s x86 figure is an upper bound from a scalar, per-lane prototype. Compiling the FMA in, so that no run-time check remains, did not lower it.
 
-**Reading the caller's word once per run, against once per instruction (ruled: measure in this change).** On the floor device, one thread, the production path, four interleaved rounds of three passes over eight inputs; every variant built from the same tree, a bench-only edit of `fpu_rounding.rs` that is not committed:
+**Reading the caller's word once per run, against once per instruction (ruled: measure in this change).** On the 1.5 GHz test device, one thread, the production path, four interleaved rounds of three passes over eight inputs; every variant built from the same tree, a bench-only edit of `fpu_rounding.rs` that is not committed:
 
 | variant | median ms per hash |
 |---|---|
@@ -200,7 +200,7 @@ The same rounds put that build 2.5 % behind the comparison's per-instruction pro
 - **The per-instruction test of whether nearest may run as plain Rust** (`mode == NEAREST && plain_nearest`). That fact is fixed for the run, so the VM now picks one of two instruction loops per iteration (`run_instructions::<PLAIN>`), and an instruction tests only its mode.
 - **The table of fixed words on aarch64.** With two loops in one function, the table's address spilled to the stack, and every directed-mode instruction then loaded it and the word before its `msr`. With the loops split and the table kept, the hash measured 1,643 ms, no faster. On aarch64 the fixed word is now computed from the mode in a register (two instructions, no load). x86_64 keeps a table, one promoted array, because `ldmxcsr` takes only a memory operand: a block's operand is the table's address plus four times the mode.
 
-Three more interleaved rounds on the floor device, one thread:
+Three more interleaved rounds on the 1.5 GHz test device, one thread:
 
 | build | median ms per hash | against the code before |
 |---|---|---|
@@ -208,33 +208,52 @@ Three more interleaved rounds on the floor device, one thread:
 | loops split, table kept (`a09ef87e16`) | 1,643.2 | +11.2 % |
 | loops split, fixed word in a register (`2d5f7e1367`, as built) | 1,531.8 | +3.7 % |
 
-As built, the change costs 3.7 % of a single-thread hash on the floor device, against the comparison's 9.4 % for the per-instruction prototype. On four cores the floor device's rate goes from 2.80 to 2.67 hashes per second.
+As built, the change costs 3.7 % of a single-thread hash on the test device, against the comparison's 9.4 % for the per-instruction prototype. On four cores the test device's rate goes from 2.80 to 2.67 hashes per second.
 
 The raw logs of these rounds are in the Foundation's private operations records, beside the comparison's.
 
+**On the floor of record (2026-11-29; rule 176: increments are measured on the floor).** A Raspberry Pi 4 Model B at 1.8 GHz; both revisions compiled on the device, as RT-W10's registration does (`base` `2909b1b5aa`, `change` `4c495163aa`); the standing testnet daemon up. Three interleaved rounds, each the single-thread median (three passes over eight inputs) and then the four-core rate (30 s):
+
+| build | median ms per hash, 1 thread | hashes per second, 4 cores |
+|---|---|---|
+| the code before this change | 1,177.9 | 3.43 |
+| this change | 1,333.5 | 3.07 |
+| against the code before | +13.2 % | −10.5 % |
+
+**The increment depends on the build.** On the same device, binaries cross-built on a build VM from the same aarch64 source (`0b94b657cc`, `2d5f7e1367`) cost +3.8 %, not +13.1 % (core 3, eight interleaved runs of each binary; [`rt_w10_hash_series_20261129.md`](../benchmarks/rt_w10_hash_series_20261129.md), "The increment depends on the build"). The two builds of the unchanged code differ by 4.5 %, and each changed build ranges about 5 % from run to run. The device is ruled out (the cross-built pair costs about what it did on the test device), and address-space randomization did not remove it. The cause is not established.
+
+**What that means for the comparisons above (2026-11-29).** Each variant above was a single link. Same-source builds differ by 4.5 % on the floor of record, so the differences read from single links (0.1 % for the table load, 0.04 % for the read, 2.5 % against the prototype, and the 0.3 points between (b) and (c)) sit below what one build resolves. The data stays as measured; the conclusions drawn from those small differences are not established by it.
+
+**x86_64 on bare metal (2026-11-29).** An Intel Core Ultra 7 265H (6 performance and 10 efficiency cores, no SMT; 61 GB LPDDR5), not a VM; power profile `performance` for the run, on AC; both revisions compiled there. Single thread pinned to a performance core whose thermal-throttle counter stayed at zero across the series (the base runs lie within 0.3 % of each other): six runs of each build in alternating order (ABBA), 30 s apart. Then all 16 cores, three runs of each in ABBA order, 90 s apart; the package throttled thermally through every 16-core run, so that rate is the machine as cooled, not a sustained clock.
+
+| build | median ms per hash, 1 thread (range) | hashes per second, 16 cores (runs) |
+|---|---|---|
+| the code before this change | 207.4 (207.3 to 207.9) | 50.9 (53.1, 50.9, 49.9) |
+| this change | 210.0 (209.8 to 211.9) | 48.2 (48.5, 48.2, 46.2) |
+| against the code before | +1.2 % | −5.3 % |
+
 ## 7. Measured with this change, for the record
 
-Every number here is from the second floor device (a Raspberry Pi 4 Model B with 4 GB, 1.5 GHz), as built at `2d5f7e1367`; the commit after it changes only x86_64 code.
+Every number here is from the floor of record (a Raspberry Pi 4 Model B at 1.8 GHz, rule 176), compiled on the device at `4c495163aa`, unless it is marked as the 1.5 GHz test device's.
 
-**`HASH_CPU_NANOS`** is now 1,526,655,460 ns, RT-W10's header series at the thread-CPU 99th percentile ([`rt_w10_hash_series_20261128.md`](../benchmarks/rt_w10_hash_series_20261128.md)). The same device measured 1,480,596,442 ns before the change, so the fix adds 3.1 % at the 99th percentile. The rest of the move from 1,290,885,199 ns is the device: that figure came from the first floor device at 1.8 GHz, and rule 176 provisions at the slower one. One hash is now earned every 6,107 ms of the budget's quarter-core share, up from 5,164 ms.
+**`HASH_CPU_NANOS`** is now 1,337,826,433 ns, RT-W10's header series at the thread-CPU 99th percentile ([`rt_w10_hash_series_20261129.md`](../benchmarks/rt_w10_hash_series_20261129.md)). The code before the change read 1,171,661,242 ns in the same session, so with both builds compiled on the device the fix adds 14.2 % at the 99th percentile. The registered value from this device (2026-11-03) was 1,290,885,199 ns, so the constant moves +3.6 %; the record says what differed between the two base readings and does not attribute it. One hash is now earned every 5,352 ms of the budget's quarter-core share, up from 5,164 ms. The 1.5 GHz test device read 1,526,655,460 ns the day before ([`rt_w10_hash_series_20261128.md`](../benchmarks/rt_w10_hash_series_20261128.md)).
 
-**The cache derivation (BA-T14)** runs no floating-point instruction, and this change does not touch it. Re-measured for the record: 2.30 s median over three criterion runs ([`cache_derive_pi4_20261128.txt`](../benchmarks/cache_derive_pi4_20261128.txt)).
+**The cache derivation (BA-T14)** runs no floating-point instruction, and this change does not touch it. Re-measured for the record: 2.16 s median over three criterion runs ([`cache_derive_pi4_20261129.txt`](../benchmarks/cache_derive_pi4_20261129.txt)), after 2.09 s on this device on 2026-11-10. The 1.5 GHz test device read 2.30 s ([`cache_derive_pi4_20261128.txt`](../benchmarks/cache_derive_pi4_20261128.txt)). On x86_64 bare metal (§6): 375.7 ms.
 
-**`RANDOMX_V2_RUST.md` §8's targets are drift.** None of them was restated anywhere:
+**`RANDOMX_V2_RUST.md` §8's targets are withdrawn** (Rick, 2026-11-29; a dated note at §8 and at `RANDOMX_V2_PLAN.md`'s copy). None of them had been restated anywhere:
 
-- The 36 ms ceiling was "3.0x the C light-VM-JIT median" (12 ms), measured against a C path that no longer exists (§8 cites `src/crypto/rx-slow-hash.c`, deleted). The CI gate kept the ratio (`LATENCY_RATIO_BUDGET = 3.0`, `shekyl-randomx-differential/src/mode_latency.rs`), but against the C reference interpreted, not JIT. The absolute ceiling and the "about four hours" of sync it implies were never restated; `RANDOMX_V2_PLAN.md` still repeats them. A single-thread hash measures 0.74 s on the x86 build VM and 1.53 s on the floor device, 20 and 42 times the ceiling.
-- The 200 ms cache-derivation target: the floor device measures 2.09 s (2026-11-10, 1.8 GHz) and 2.30 s (this run), eleven times the target. The ledger row stays stale until the target is restated.
+- The 36 ms ceiling was "3.0x the C light-VM-JIT median" (12 ms), measured against a C path that no longer exists (§8 cites `src/crypto/rx-slow-hash.c`, deleted). The CI gate kept the ratio (`LATENCY_RATIO_BUDGET = 3.0`, `shekyl-randomx-differential/src/mode_latency.rs`), but against the C reference interpreted, not JIT; that gate is what holds. The absolute ceiling and the "about four hours" of sync it implies were never restated. A single-thread hash measures 210 ms on x86_64 bare metal and 1.33 s on the floor of record, 6 and 37 times the ceiling.
+- The 200 ms cache-derivation target: the floor of record measures 2.09 s and 2.16 s, about eleven times the target. The ledger row stays stale until a target is restated.
 
-Restating them is a decision this record does not make.
+Restated targets are Rick's ruling (`docs/FOLLOWUPS.md`). Their input is the sync time: 600,000 blocks at the floor of record's four-core rate with this change, 3.07 hashes per second, is about 2.3 days of PoW.
 
-**The floor in `RANDOMX_V2_MINING_ASYMMETRY.md`** is Appendix B.1: this device's single-thread latency and four-core aggregate rate, before and after the change, with the §2 provenance.
+**The floor in `RANDOMX_V2_MINING_ASYMMETRY.md`** is Appendix B.1: the floor of record's single-thread latency and four-core rate, before and after the change, with the §2 provenance; the 1.5 GHz test device's row beside it; and x86_64 bare metal's.
 
-**x86_64 on the shared build VM, a sanity figure only:** at the head, 723.3 ms per single-thread hash against 716.0 ms before the change (about +1 %), three interleaved rounds under a load of 7 to 10 from other work on the VM. The x86_64 block's operand is the table's address plus four times the mode, with no load in front (checked in the disassembly).
+**x86_64 on the shared build VM, a sanity figure only:** at the head, 723.3 ms per single-thread hash against 716.0 ms before the change (about +1 %), three interleaved rounds under a load of 7 to 10 from other work on the VM. The x86_64 block's operand is the table's address plus four times the mode, with no load in front (checked in the disassembly). Bare metal is §6.
 
-**Other platforms.** `FpEnv::DEFAULT` assumes a new thread starts at the fixed nearest word; `a_new_thread_starts_at_the_fixed_nearest_word` holds it. The crate's tests, that one included, pass on Linux x86_64 and aarch64, macOS aarch64 and Windows x86_64 (MSVC). At the head, the long oracle fuzz (20M cases per cell) passes on Linux x86_64, macOS aarch64 and Windows x86_64, and the long census (8 × 64 hashes) on Linux x86_64 and macOS aarch64.
-
-**Owed: x86_64 on bare metal.** These re-measurements are to be repeated for x86_64 on bare metal, not on the shared build VM. No bare-metal x86_64 host is free for it yet.
+**Other platforms.** `FpEnv::DEFAULT` assumes a new thread starts at the fixed nearest word; `a_new_thread_starts_at_the_fixed_nearest_word` holds it. The crate's tests, that one included, pass on Linux x86_64 (a build VM and bare metal) and aarch64 (the floor of record, natively), macOS aarch64 and Windows x86_64 (MSVC). At the head, the long oracle fuzz (20M cases per cell) passes on Linux x86_64, macOS aarch64 and Windows x86_64, and the long census (8 × 64 hashes) on Linux x86_64 and macOS aarch64.
 
 ## 8. Open
 
+- **Restated RandomX performance targets** are Rick's ruling (§7): `docs/FOLLOWUPS.md`, owned by `RANDOMX_V2_RUST.md` §8.
 - **Batching one iteration's floating-point instructions into one block per mode** is a measured round after this change: `docs/FOLLOWUPS.md`. Its first step is to confirm, from the v2 loop, that no integer instruction reads a float register mid-iteration.

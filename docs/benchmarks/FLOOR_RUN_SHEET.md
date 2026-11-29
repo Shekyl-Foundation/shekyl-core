@@ -149,14 +149,17 @@ profile because the default is too slow under callgrind).
 ## 9. RandomX cache derivation (`BA-T14`)
 
 **Instrument.** `shekyl-pow-randomx`'s `cache_derive` bench, light mode,
-100 samples. Run on the floor twice: 2.09 s
-([`cache_derive_pi4_20261110.txt`](cache_derive_pi4_20261110.txt), 1.8 GHz)
-and 2.30 s ([`cache_derive_pi4_20261128.txt`](cache_derive_pi4_20261128.txt),
-the second floor device at 1.5 GHz), each eleven times the 200 ms target.
-The target is drift
-([`RANDOMX_ROUNDING_DECISION.md`](../design/RANDOMX_ROUNDING_DECISION.md)
-§7). The row stays here until it is restated; the session then re-runs
-this bench against the restated value.
+100 samples. Run on the floor of record twice: 2.09 s
+([`cache_derive_pi4_20261110.txt`](cache_derive_pi4_20261110.txt)) and
+2.16 s ([`cache_derive_pi4_20261129.txt`](cache_derive_pi4_20261129.txt)),
+each about eleven times the 200 ms target. A 1.5 GHz test device, not the
+floor, read 2.30 s
+([`cache_derive_pi4_20261128.txt`](cache_derive_pi4_20261128.txt)). The
+target is withdrawn (`RANDOMX_V2_RUST.md` §8, 2026-11-29;
+[`RANDOMX_ROUNDING_DECISION.md`](../design/RANDOMX_ROUNDING_DECISION.md)
+§7), and restating it is Rick's ruling (`docs/FOLLOWUPS.md`). The row
+stays here until a target is restated; the session then re-runs this
+bench against it.
 
 | Constant | What the session reads |
 | --- | --- |

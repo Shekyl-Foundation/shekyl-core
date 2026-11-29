@@ -1,13 +1,15 @@
-# RT-W10's hash series on the floor device, 2026-11-28: the RandomX rounding fix
+# RT-W10's hash series on a 1.5 GHz test device, 2026-11-28: the RandomX rounding fix
 
 **State of this record: measured 2026-11-28.** It re-measures the
 `header` and `max` series of
 [`rt_w10_request_cost_20261102.md`](rt_w10_request_cost_20261102.md)
 with the RandomX rounding fix
-([`RANDOMX_ROUNDING_DECISION.md`](../design/RANDOMX_ROUNDING_DECISION.md)),
-and sets `HASH_CPU_NANOS` from it (Rick, 2026-11-28: re-measure it for
-the record). The other RT-W10 series are not re-run: no change here
-touches a store read or a transaction parse.
+([`RANDOMX_ROUNDING_DECISION.md`](../design/RANDOMX_ROUNDING_DECISION.md))
+on a 1.5 GHz test device, not the floor of record. `HASH_CPU_NANOS` is
+set from the floor of record's run of the same series,
+[`rt_w10_hash_series_20261129.md`](rt_w10_hash_series_20261129.md).
+The other RT-W10 series are not re-run: no change here touches a store
+read or a transaction parse.
 
 ## Method
 
@@ -33,12 +35,11 @@ Two runs, back to back on the same device: the code before the change
 
 **Where this run departs from the 2026-11-02 registration, and why:**
 
-- **The device.** This is the second floor device: a Raspberry Pi 4
+- **The device.** This is a 1.5 GHz test device: a Raspberry Pi 4
   Model B Rev 1.2 with 4 GB, whose top clock is 1.5 GHz. The 2026-11-03
-  run was on the first, which runs at 1.8 GHz. Both are the floor
-  device of
+  run was on the floor of record of
   [`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc),
-  and rule 176 says to err toward the slower one.
+  which runs at 1.8 GHz.
 - **The build.** The binaries were cross-built on a build VM (rustc
   1.94.0, `--release`, target `aarch64-unknown-linux-gnu`, no
   `target-cpu`), and checked by SHA-256 on the device before the run.
@@ -83,11 +84,10 @@ The `change` header series' CPU median was 1,523,925,546 ns and its
 maximum 1,529,852,792 ns. The `base` header series' maximum was
 1,517,246,194 ns, one sample; its median was 1,475,280,562 ns.
 
-**The constant.** `HASH_CPU_NANOS` = 1,526,655,460, the `change` header
-CPU p99. At the hash budget's quarter-core share it is earned every
-6,107 ms. Of the move from 1,290,885,199 (2026-11-03), most is the
-device: at the base revision this device's header p99 is
-1,480,596,442. The rounding fix adds 3.1 percent.
+**On this device the rounding fix adds 3.1 percent** to the header
+series' CPU p99. This run does not set `HASH_CPU_NANOS`: the floor of
+record's run does
+([`rt_w10_hash_series_20261129.md`](rt_w10_hash_series_20261129.md)).
 
 **Captures:** `rt_w10_hash_series_20261128_captures/`: `hashes-base.tsv`,
 `hashes-change.tsv`, the conditions at both ends of each run, and

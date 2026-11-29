@@ -1,4 +1,4 @@
-# cache_derive on the second floor device (Raspberry Pi 4 Model B Rev 1.2, 4 GB, 1.5 GHz)
+# cache_derive on a 1.5 GHz test device (Raspberry Pi 4 Model B Rev 1.2, 4 GB, 1.5 GHz), not the floor of record
 # BA-T14, light mode, criterion 100 samples, three runs. Re-measured for the record with the RandomX
 # rounding fix (RANDOMX_ROUNDING_DECISION.md section 7); cache derivation runs no floating-point instruction.
 git revision 76c23f2f49363d72e6d234979c734223d18fecb5
