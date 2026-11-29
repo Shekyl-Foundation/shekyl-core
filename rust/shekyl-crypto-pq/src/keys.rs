@@ -47,8 +47,11 @@
 
 use std::fmt;
 
+use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
+
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use crate::error::CryptoError;
 use crate::kem::ML_KEM_768_DK_LEN;
 
 /// The wallet's view-secret scalar, 32 canonical little-endian bytes.
@@ -329,6 +332,21 @@ impl SpendPublicKey {
     pub fn as_canonical_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+
+    /// The key as a prime-order Edwards point: the bytes decompress, and
+    /// the point is neither the identity nor has a small-order component.
+    /// [`CryptoError::InvalidKeyMaterial`] otherwise.
+    ///
+    /// A key that passes is canonically encoded: each of the 19 encodings
+    /// with `y` at or above the field prime, and the two with `x = 0` and
+    /// the sign bit set, decodes to the identity or a point of small
+    /// order. So the bytes are the point's own compression.
+    pub fn prime_order_point(&self) -> Result<EdwardsPoint, CryptoError> {
+        let point = CompressedEdwardsY(self.0)
+            .decompress()
+            .ok_or(CryptoError::InvalidKeyMaterial)?;
+        crate::output::prime_order_point(point)
+    }
 }
 
 impl fmt::Debug for SpendPublicKey {
@@ -385,6 +403,76 @@ impl fmt::Debug for ViewPublicKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
+    use curve25519_dalek::Scalar;
+
+    /// 2^255 - 19, little-endian.
+    const FIELD_PRIME_LE: [u8; 32] = {
+        let mut p = [0xffu8; 32];
+        p[0] = 0xed;
+        p[31] = 0x7f;
+        p
+    };
+
+    fn refused(bytes: [u8; 32]) -> bool {
+        matches!(
+            SpendPublicKey::from_canonical_bytes(bytes).prime_order_point(),
+            Err(CryptoError::InvalidKeyMaterial)
+        )
+    }
+
+    #[test]
+    fn a_derived_spend_key_is_a_prime_order_point() {
+        for k in [1u64, 2, 7, 0x5eed_5eed] {
+            let point = ED25519_BASEPOINT_POINT * Scalar::from(k);
+            let bytes = point.compress().to_bytes();
+            let key = SpendPublicKey::from_canonical_bytes(bytes);
+            let accepted = key.prime_order_point().map(|p| p.compress().to_bytes());
+            assert!(matches!(accepted, Ok(b) if b == bytes), "k = {k}");
+        }
+    }
+
+    #[test]
+    fn the_zeroed_key_is_refused() {
+        // y = 0 decodes to a point of order 4.
+        assert!(refused([0u8; 32]));
+    }
+
+    #[test]
+    fn the_identity_is_refused() {
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        assert!(refused(identity));
+    }
+
+    #[test]
+    fn bytes_that_are_not_a_point_are_refused() {
+        // y = 2: (y^2 - 1) / (d y^2 + 1) is not a square mod p.
+        let mut y2 = [0u8; 32];
+        y2[0] = 2;
+        assert!(CompressedEdwardsY(y2).decompress().is_none());
+        assert!(refused(y2));
+    }
+
+    #[test]
+    fn every_non_canonical_encoding_is_refused() {
+        // y = p + k for k in 0..19: the only encodings at or above p.
+        for k in 0u8..19 {
+            let mut bytes = FIELD_PRIME_LE;
+            bytes[0] += k;
+            assert!(refused(bytes), "y = p + {k}");
+        }
+        // x = 0 with the sign bit: y = 1 (the identity) and y = p - 1.
+        let mut plus_one = [0u8; 32];
+        plus_one[0] = 1;
+        plus_one[31] |= 0x80;
+        let mut minus_one = FIELD_PRIME_LE;
+        minus_one[0] -= 1;
+        minus_one[31] |= 0x80;
+        assert!(refused(plus_one));
+        assert!(refused(minus_one));
+    }
 
     #[test]
     fn round_trip_canonical_bytes() {
