@@ -4348,6 +4348,7 @@ dependencies = [
  "shekyl-genesis-tool",
  "shekyl-hash-budget",
  "shekyl-hasher",
+ "shekyl-levin",
  "shekyl-mempool",
  "shekyl-miner",
  "shekyl-onion-v3",

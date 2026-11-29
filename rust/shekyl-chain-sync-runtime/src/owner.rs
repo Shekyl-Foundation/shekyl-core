@@ -80,8 +80,8 @@ use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{
-    CoreSyncData, GetTxpoolComplement, NewCompactBlock, PortableMap, RequestBodies,
-    RequestBundleBodies, RequestCompactMissingTx, RequestHeaders, HASH_SIZE,
+    CoreSyncData, NewCompactBlock, PortableMap, RequestBodies, RequestBundleBodies,
+    RequestCompactMissingTx, RequestHeaders,
 };
 use shekyl_p2p_session::{
     ClaimCarrier, CloseCause, CloseKind, Encoded, Established, Message, SocketId, SyncInbound,

@@ -41,6 +41,8 @@ shekyl-hash-budget = { path = "../shekyl-hash-budget" }
 # The one owner of every RandomX cache in the daemon
 # (RANDOMX_CACHE_ACTOR.md).
 shekyl-hasher = { path = "../shekyl-hasher" }
+# The pool's bound for one source is one 2002's worth (`CAP_NEW_TRANSACTIONS`).
+shekyl-levin = { path = "../shekyl-levin" }
 shekyl-mempool = { path = "../shekyl-mempool" }
 shekyl-miner = { path = "../shekyl-miner" }
 # Hostnames the connection list renders from a dialed onion's service key.

@@ -48,7 +48,6 @@
   "peer_inbound_count": 3,
   "alt_count": 2,
   "rpc_connections": 1,
-  "txpool_retired": false,
   "posture": {
     "tor": "managed",
     "clearnet": "off"

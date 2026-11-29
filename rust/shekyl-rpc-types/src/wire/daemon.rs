@@ -127,9 +127,8 @@ crate::wire_parted! {
             stake_share: Micro,
         }
         part Policy::Grant(Grant::Pool) => {
-            /// The entries this node has made public; `null` while the pool
-            /// is retired.
-            txpool_count: Nullable<Count>,
+            /// The entries this node has made public.
+            txpool_count: Count,
         }
         part Policy::Grant(Grant::Status) => {
             started: Time,
@@ -150,7 +149,6 @@ crate::wire_parted! {
             peer_inbound_count: Nullable<Count>,
             alt_count: Count,
             rpc_connections: Count,
-            txpool_retired: bool,
             /// The `tor` and `clearnet` settings (`TSR-Q12`).
             posture: shekyl_tor_status::Posture,
             /// What happens to this node's own transactions (IG-Q68).
@@ -167,8 +165,8 @@ crate::wire_parted! {
             connector: ConnectorMap,
         }
         part Policy::HostOnly => {
-            /// `null` while the pool is retired.
-            txpool_private_count: Nullable<Count>,
+            /// The entries this node holds and has not made public.
+            txpool_private_count: Count,
         }
     }
 }

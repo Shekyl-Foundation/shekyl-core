@@ -47,7 +47,7 @@ use shekyl_units::wire::AtomicUnitsString;
 use shekyl_rpc_types::method::{Grant, GrantSet, Preset};
 
 use crate::chain_facts::{ChainFacts, FactsFault};
-use crate::info_facts::{InfoFacts, PeerFacts, PoolScope, PoolState};
+use crate::info_facts::{InfoFacts, PeerFacts, PoolScope};
 use crate::methods::{RpcFault, StoreFault};
 use crate::tor_facts::TorRead;
 use shekyl_tor_status::TorStatus;
@@ -168,25 +168,18 @@ pub fn daemon_status(
         Some(facts.sessions()?)
     };
     // The pool. Every caller is told how many entries the node has made
-    // public; how many it holds and has not is host-only. A retired pool
-    // has no count: `null`, and the chain's members as ever.
+    // public; how many it holds and has not is host-only.
     let pool = facts.pool_counts(if disclosure.host {
         PoolScope::WithUnbroadcast
     } else {
         PoolScope::Broadcast
     })?;
-    let (txpool_count, txpool_retired, private) = match pool {
-        PoolState::Live(counts) => (Some(Count(counts.broadcast)), false, counts.unbroadcast),
-        PoolState::Retired => (None, true, None),
-    };
-    let txpool_private_count = match (disclosure.host, txpool_retired, private) {
-        (true, false, Some(count)) => {
-            Withheld::Shown(shekyl_rpc_types::Nullable(Some(Count(count))))
-        }
-        (true, true, _) => Withheld::Shown(shekyl_rpc_types::Nullable(None)),
+    let txpool_count = Count(pool.broadcast);
+    let txpool_private_count = match (disclosure.host, pool.unbroadcast) {
+        (true, Some(count)) => Withheld::Shown(Count(count)),
         // Asked for on the host axis and not counted: not zero, a fault.
-        (true, false, None) => return Err(RpcFault::Facts(FactsFault::Inconsistent)),
-        (false, _, _) => Withheld::Withheld,
+        (true, None) => return Err(RpcFault::Facts(FactsFault::Inconsistent)),
+        (false, _) => Withheld::Withheld,
     };
 
     let status = if disclosure.status() {
@@ -342,7 +335,6 @@ pub fn daemon_status(
             Count(status.as_ref().map_or(0, |(s, _)| s.alt_blocks_count)),
         ),
         rpc_connections: shown(on, Count(rpc_connections)),
-        txpool_retired: shown(on, txpool_retired),
         posture,
         origination,
         sync_connector,

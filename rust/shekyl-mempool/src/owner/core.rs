@@ -640,6 +640,13 @@ impl OperatorDoor {
         );
     }
 
+    /// What the pool shows: what any caller may read. `None` if the owner
+    /// has stopped.
+    #[must_use]
+    pub fn read_shown(&self) -> Option<Receiver<PoolRead>> {
+        read(&self.inbox, ReadScope::Shown)
+    }
+
     /// Everything the pool holds. `None` if the owner has stopped.
     #[must_use]
     pub fn read_held(&self) -> Option<Receiver<PoolRead>> {
