@@ -1572,6 +1572,7 @@ cleared = [
   { through = "3fd14496b7021fc271aab1dc3730efa84543efd2", reason = "Sets HASH_CPU_NANOS from this capture (1,526,655,460, the header CPU p99 at 2d5f7e1367) and the test of the interval it implies (6,107 ms). The instrument the capture timed is unchanged." },
   { through = "707ebbb4e107f271d1a6db19bf89529808669930", reason = "fpu_rounding.rs's x86_64 fixed words become one promoted array reference (FIXED_TABLE), so a block's ldmxcsr operand is the table plus four times the mode with no pointer load in front. x86_64 only; the aarch64 code the floor captures timed is unchanged." },
   { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", reason = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes." },
+  { through = "a4a1d0fbdf579955023bf252b23838d189b5f46b", reason = "Sets HASH_CPU_NANOS from the floor of record's capture (1,337,826,433, the header CPU p99 at 4c495163aa, docs/benchmarks/rt_w10_hash_series_20261129.md), the doc comment beside it, and the interval test (5,352 ms). The instrument the capture timed is unchanged." },
 ]
 
 [[constant]]
