@@ -199,62 +199,6 @@ pub(super) struct BuiltPendingMeta {
     pub(super) reservation_id: ReservationId,
 }
 
-/// Releases [`BuiltPendingMeta::reservation_id`] output locks unless disarmed.
-pub(super) struct BuildReservationCleanup<'a, S, O, F, FS, TS, L>
-where
-    S: Signer,
-    O: OutputSelector,
-    F: FeeEstimator,
-    FS: FeeSnapshotSource,
-    TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
-{
-    engine: &'a LocalPendingTx<S, O, F, FS, TS, L>,
-    reservation_id: ReservationId,
-    committed: bool,
-}
-
-impl<'a, S, O, F, FS, TS, L> BuildReservationCleanup<'a, S, O, F, FS, TS, L>
-where
-    S: Signer,
-    O: OutputSelector,
-    F: FeeEstimator,
-    FS: FeeSnapshotSource,
-    TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
-{
-    pub(super) fn new(
-        engine: &'a LocalPendingTx<S, O, F, FS, TS, L>,
-        reservation_id: ReservationId,
-    ) -> Self {
-        Self {
-            engine,
-            reservation_id,
-            committed: false,
-        }
-    }
-
-    pub(super) fn disarm(&mut self) {
-        self.committed = true;
-    }
-}
-
-impl<S, O, F, FS, TS, L> Drop for BuildReservationCleanup<'_, S, O, F, FS, TS, L>
-where
-    S: Signer,
-    O: OutputSelector,
-    F: FeeEstimator,
-    FS: FeeSnapshotSource,
-    TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
-{
-    fn drop(&mut self) {
-        if !self.committed {
-            self.engine.release_build_reservation(self.reservation_id);
-        }
-    }
-}
-
 /// The output of the synchronous selection phase (CT-5c): the per-input
 /// `AssembleInput`s and the fee directive, captured under the state lock so the
 /// `AssembleTx` round-trip + fold can run lock-free. The selected output indices
