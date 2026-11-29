@@ -33,6 +33,7 @@ cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
 
 | Constant | What the session reads |
 | --- | --- |
+| `block_weight_short_term_surge_factor` | the worst cold-block verify at the deepest legal tree, both brackets (S is held by ruling until the surge-bound follow-up re-signs it) |
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
