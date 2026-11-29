@@ -12,6 +12,7 @@
 //! carries are impossible), and no program has 256 or more FDIV_M on
 //! one E register (the only way an E value could fall below 2^-1022;
 //! probability about 2^-1698.6 per program).
+#![cfg(test)]
 
 use super::tests::shared_prepared_cache;
 use crate::compute_hash;

@@ -1677,7 +1677,7 @@ impl VmState {
     /// holds ([`Self::execute_iteration`] picks the loop).
     ///
     /// A test build watches the loop only while a census recording or
-    /// a panic probe is armed ([`iteration_watch`]). A disarmed
+    /// a panic probe is armed (`vm/iteration_watch.rs`). A disarmed
     /// iteration pays one branch.
     fn run_instructions<const PLAIN: bool>(&mut self) {
         #[cfg(test)]
