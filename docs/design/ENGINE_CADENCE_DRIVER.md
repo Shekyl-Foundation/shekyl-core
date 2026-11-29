@@ -314,16 +314,20 @@ acknowledgment naming an incident could not say which board it meant; and
 a restarted host would start an empty board, losing a latched fault before
 anyone read it.
 
-Each row has one `CheckGuard`, held by the task that reports it: the driver
-loop over its four, the serving task over the serve-set row, each probe over
-its own row, the persona's tor translator over its two. A panic or an abort
-drops the guard and the row reads `CheckStopped`. A clean exit writes its
-reason and defuses the guard, so the drop does not relabel it. The probes
-and the translator are awaited, not aborted: on the serving task's cancel
-they disarm `NotServing` themselves. The driver's armed rows read
-`Unreported` when it stops, and a parked leg keeps `DriverLegParked`. A leg
-parks every row it evaluates — the claim leg parks the backlog and the
-forfeit floor — so a panic cannot leave the second row looking checked.
+Each row has one `CheckGuard`, and which rows that is is
+`AlarmCondition::watch`: one condition names one watch, and a guard is one
+`CheckOwner` (the driver loop, the serving task, each probe, the persona's
+tor translator). A caller does not pass a list of rows, so a second guard
+cannot be named for a row. A panic or an abort drops the guard and the row
+reads `CheckStopped`. A clean exit writes its reason and defuses the guard,
+so the drop does not relabel it. The probes and the translator are awaited,
+not aborted: on the serving task's cancel they disarm `NotServing`
+themselves, and after they have been awaited the task repeats that for every
+row `covered_when_host_down` names — the serving rows, not the driver's.
+The driver's armed rows read `Unreported` when it stops, and a parked leg
+keeps `DriverLegParked`. A leg parks the rows its `CadencePark` names — the
+claim leg parks the backlog and the forfeit floor — so a panic cannot leave
+the second row looking checked.
 
 The reader is the wallet RPC's `operator_alarm` (and the CLI's
 `operator alarm`); see §5.

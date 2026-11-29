@@ -63,11 +63,6 @@ pub enum ServeSetObservation {
     },
 }
 
-/// The condition this producer watches, for its [`CheckGuard`](crate::CheckGuard).
-/// The serving task holds that guard: the serve-set readings are its own,
-/// not a probe's.
-pub const CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::ServeSetIntegrity];
-
 /// Map one serving observation onto the board.
 ///
 /// Total and side-effect-free apart from the board writes — the same contract

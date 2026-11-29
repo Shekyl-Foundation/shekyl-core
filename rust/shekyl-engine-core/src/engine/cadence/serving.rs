@@ -10,7 +10,6 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 
 use shekyl_engine_file::WalletFile;
-use shekyl_operator_alarm::AlarmCondition;
 
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::serving::ServingStartError;
@@ -75,11 +74,11 @@ where
         "serving-liveness"
     }
 
-    fn park_conditions(&self) -> &'static [AlarmCondition] {
+    fn park_conditions(&self) -> shekyl_operator_alarm::WatchedRows {
         // The serving rows are the serving task's to report, on the
         // engine's board, under the task's own guard and its probes'; this
         // leg only restarts the task, so it watches no row to park.
-        &[]
+        shekyl_operator_alarm::WatchedRows::NONE
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

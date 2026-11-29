@@ -57,7 +57,7 @@ pub(crate) fn spawn_disk_probe(
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let guard = alarms.check_guard(&shekyl_operator_alarm::disk::CONDITIONS);
+        let guard = alarms.check_guard(shekyl_operator_alarm::CheckOwner::Disk);
         report_disk(&alarms, observe_disk(&path, threshold_bytes));
         let mut ticker = tokio::time::interval(cadence);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

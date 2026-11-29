@@ -9,8 +9,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Weak;
 
-use shekyl_operator_alarm::AlarmCondition;
-
 use super::super::signer::EngineSignerKind;
 use super::super::submit_lifecycle::WatchdogHost;
 use super::super::traits::{
@@ -61,10 +59,10 @@ where
         "submit-lifecycle"
     }
 
-    fn park_conditions(&self) -> &'static [AlarmCondition] {
+    fn park_conditions(&self) -> shekyl_operator_alarm::WatchedRows {
         // The tick raises its own per-tx alarms through the watchdog host's
         // diagnostic sink; the driver has no operator-alarm row to park.
-        &[]
+        shekyl_operator_alarm::WatchedRows::NONE
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

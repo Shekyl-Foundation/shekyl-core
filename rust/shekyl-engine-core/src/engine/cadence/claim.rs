@@ -15,7 +15,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use shekyl_engine_file::WalletFile;
-use shekyl_operator_alarm::{AlarmCondition, OperatorAlarms};
+use shekyl_operator_alarm::{CadencePark, OperatorAlarms, WatchedRows};
 
 use super::super::claim_dispatch::ClaimTickOutcome;
 use super::super::signer::EngineSignerKind;
@@ -25,7 +25,8 @@ use super::super::traits::{
 use super::super::Engine;
 use super::{CadenceLeg, WeakEngine};
 
-/// Consecutive claim-leg faults before [`AlarmCondition::EpochClaim`]
+/// Consecutive claim-leg faults before
+/// [`EpochClaim`](shekyl_operator_alarm::AlarmCondition::EpochClaim)
 /// raises (rule 175: rationale + bounds).
 ///
 /// **Rationale.** One fault is routine (a daemon restart, a transient
@@ -246,8 +247,8 @@ where
         "epoch-claim"
     }
 
-    fn park_conditions(&self) -> &'static [AlarmCondition] {
-        &shekyl_operator_alarm::cadence::CLAIM_CONDITIONS
+    fn park_conditions(&self) -> WatchedRows {
+        WatchedRows::parked_by(CadencePark::Claim)
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

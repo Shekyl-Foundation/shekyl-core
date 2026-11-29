@@ -13,7 +13,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use shekyl_operator_alarm::{Arming, OperatorAlarm};
+use shekyl_operator_alarm::{AlarmCondition, Arming, CadencePark, OperatorAlarm, WatchedRows};
 
 use super::*;
 
@@ -38,7 +38,7 @@ impl ScanSchedule for EagerSchedule {
 struct RecordingLeg {
     name: &'static str,
     log: Arc<Mutex<Vec<(&'static str, u64)>>>,
-    conditions: &'static [AlarmCondition],
+    parked: WatchedRows,
     panic_on_fire: bool,
 }
 
@@ -50,7 +50,7 @@ impl RecordingLeg {
         Box::new(Self {
             name,
             log: Arc::clone(log),
-            conditions: &[],
+            parked: WatchedRows::NONE,
             panic_on_fire: false,
         })
     }
@@ -61,8 +61,8 @@ impl CadenceLeg for RecordingLeg {
         self.name
     }
 
-    fn park_conditions(&self) -> &'static [AlarmCondition] {
-        self.conditions
+    fn park_conditions(&self) -> WatchedRows {
+        self.parked
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -91,7 +91,7 @@ impl CadenceLeg for Witness {
         self.inner.name()
     }
 
-    fn park_conditions(&self) -> &'static [AlarmCondition] {
+    fn park_conditions(&self) -> WatchedRows {
         self.inner.park_conditions()
     }
 
@@ -257,7 +257,7 @@ async fn panicking_leg_parks_with_condition_and_others_keep_firing() {
     let panicker = Box::new(RecordingLeg {
         name: "panicker",
         log: Arc::clone(&log),
-        conditions: &[AlarmCondition::EpochClaim],
+        parked: WatchedRows::parked_by(CadencePark::Claim),
         panic_on_fire: true,
     });
     let alarms = Arc::new(OperatorAlarms::new());
@@ -399,8 +399,8 @@ impl CadenceLeg for TeardownProbe {
         "teardown-probe"
     }
 
-    fn park_conditions(&self) -> &'static [AlarmCondition] {
-        &[]
+    fn park_conditions(&self) -> WatchedRows {
+        WatchedRows::NONE
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

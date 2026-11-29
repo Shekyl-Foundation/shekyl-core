@@ -409,17 +409,15 @@ mod tests {
         .expect("start")
         .expect("active persona starts a host");
 
-        let serving_rows = [
-            AlarmCondition::TransportLiveness,
-            AlarmCondition::VanguardIntegrity,
-            AlarmCondition::ServeSetIntegrity,
-            AlarmCondition::ServingDiskHeadroom,
-            AlarmCondition::ServeHealth,
-        ];
+        let serving_row = |condition: AlarmCondition| condition.covered_when_host_down();
         let reported = |b: &shekyl_operator_alarm::AlarmBoard| {
-            serving_rows
+            AlarmCondition::ALL
                 .iter()
-                .all(|c| b.condition(*c).arming() != Arming::Disarmed(DisarmedReason::Unreported))
+                .copied()
+                .filter(|condition| serving_row(*condition))
+                .all(|condition| {
+                    b.condition(condition).arming() != Arming::Disarmed(DisarmedReason::Unreported)
+                })
         };
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
         while !reported(&board.board()) && tokio::time::Instant::now() < deadline {
@@ -432,7 +430,11 @@ mod tests {
         );
 
         handle.shutdown().await;
-        for condition in serving_rows {
+        for condition in AlarmCondition::ALL
+            .iter()
+            .copied()
+            .filter(|condition| serving_row(*condition))
+        {
             assert_eq!(
                 board.board().condition(condition).arming(),
                 Arming::Disarmed(DisarmedReason::NotServing),

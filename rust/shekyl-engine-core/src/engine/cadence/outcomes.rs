@@ -22,7 +22,7 @@ use std::sync::{Arc, Weak};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::OutcomeKind;
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_operator_alarm::{AlarmCondition, OperatorAlarms};
+use shekyl_operator_alarm::{CadencePark, OperatorAlarms, WatchedRows};
 
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::staking_outcomes::held_spent_stakes;
@@ -111,8 +111,8 @@ where
         "pending-outcomes"
     }
 
-    fn park_conditions(&self) -> &'static [AlarmCondition] {
-        &shekyl_operator_alarm::cadence::OUTCOME_CONDITIONS
+    fn park_conditions(&self) -> WatchedRows {
+        WatchedRows::parked_by(CadencePark::Outcomes)
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -164,7 +164,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use shekyl_operator_alarm::OperatorAlarm;
+    use shekyl_operator_alarm::{AlarmCondition, OperatorAlarm};
     use tokio::sync::RwLock;
 
     use super::*;

@@ -54,7 +54,6 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 
 use shekyl_engine_file::WalletFile;
-use shekyl_operator_alarm::AlarmCondition;
 use shekyl_types::ShardId;
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
@@ -230,8 +229,8 @@ impl CadenceLeg for BodyStoreLeg {
         "body-store"
     }
 
-    fn park_conditions(&self) -> &'static [AlarmCondition] {
-        &[]
+    fn park_conditions(&self) -> shekyl_operator_alarm::WatchedRows {
+        shekyl_operator_alarm::WatchedRows::NONE
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

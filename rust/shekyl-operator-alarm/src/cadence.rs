@@ -155,24 +155,6 @@ pub fn apply_pending_outcomes(alarms: &OperatorAlarms, spent_elsewhere: u64, hel
     }
 }
 
-/// The conditions the cadence driver watches, for the driver loop's
-/// [`CheckGuard`](crate::CheckGuard).
-pub const CONDITIONS: [AlarmCondition; 4] = [
-    AlarmCondition::ChainProgress,
-    AlarmCondition::EpochClaim,
-    AlarmCondition::ClaimForfeiture,
-    AlarmCondition::PendingFundsIntegrity,
-];
-
-/// The rows the claim leg evaluates. A panic parks both: the backlog and
-/// the forfeit floor. The forfeit floor is armed by a completed sweep, not
-/// by [`apply_claim`].
-pub const CLAIM_CONDITIONS: [AlarmCondition; 2] =
-    [AlarmCondition::EpochClaim, AlarmCondition::ClaimForfeiture];
-
-/// The row the pending-outcome leg evaluates. A panic parks it.
-pub const OUTCOME_CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::PendingFundsIntegrity];
-
 /// Report that the driver loop has stopped cleanly: every condition it
 /// watches that is still armed reads [`Unreported`](DisarmedReason::Unreported)
 /// until a driver reports again. A row already disarmed keeps its reason, so a
@@ -181,8 +163,8 @@ pub const OUTCOME_CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::PendingFund
 /// running. A live alarm stays: a driver that stopped observed nothing being
 /// fixed.
 ///
-/// Consumes the loop's guard, the one built on [`CONDITIONS`], so the drop
-/// cannot relabel this exit [`CheckStopped`](DisarmedReason::CheckStopped).
+/// Consumes the loop's guard, the one built for [`CheckOwner::Cadence`](crate::CheckOwner::Cadence),
+/// so the drop cannot relabel this exit [`CheckStopped`](DisarmedReason::CheckStopped).
 pub fn report_driver_stopped(guard: crate::CheckGuard) {
     guard.settle(DisarmedReason::Unreported);
 }
@@ -298,19 +280,6 @@ mod tests {
             state(&alarms, AlarmCondition::ClaimForfeiture).arming(),
             Arming::Disarmed(crate::DisarmedReason::Unreported),
         );
-    }
-
-    /// The rows a leg parks are rows the driver loop watches. A panic parks
-    /// them `DriverLegParked`; the loop's clean stop must not be the only
-    /// thing that knows they exist.
-    #[test]
-    fn parked_rows_are_rows_the_driver_watches() {
-        for condition in CLAIM_CONDITIONS.into_iter().chain(OUTCOME_CONDITIONS) {
-            assert!(
-                CONDITIONS.contains(&condition),
-                "{condition:?} is parked by a leg and watched by the loop"
-            );
-        }
     }
 
     /// A forfeit stands on its own condition: a later claim backlog does not

@@ -54,7 +54,7 @@ use std::time::Duration;
 
 use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::cadence::{apply_chain_progress, ChainProgressObservation};
-use shekyl_operator_alarm::{AlarmCondition, OperatorAlarms};
+use shekyl_operator_alarm::{CheckOwner, OperatorAlarms, WatchedRows};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -141,9 +141,10 @@ pub(crate) trait CadenceLeg: Send + 'static {
     /// Stable name for logs and park records.
     fn name(&self) -> &'static str;
 
-    /// The rows parked when this leg panics. Empty for a leg that watches
-    /// no operator-alarm condition.
-    fn park_conditions(&self) -> &'static [AlarmCondition];
+    /// The rows parked when this leg panics. [`WatchedRows::NONE`] for a leg
+    /// that watches no operator-alarm condition. A production leg derives
+    /// the set from [`AlarmCondition::watch`](shekyl_operator_alarm::AlarmCondition::watch).
+    fn park_conditions(&self) -> WatchedRows;
 
     /// One fire at the given observed tip height.
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
@@ -191,8 +192,8 @@ impl CadenceLeg for TerminalRejectSlot {
         "terminal-reject"
     }
 
-    fn park_conditions(&self) -> &'static [AlarmCondition] {
-        &[]
+    fn park_conditions(&self) -> WatchedRows {
+        WatchedRows::NONE
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -566,7 +567,7 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
 {
     // A loop that panics cannot say its rows stopped being watched; the guard
     // says it for it. A clean exit says it below, with the real reason.
-    let guard = alarms.check_guard(&shekyl_operator_alarm::cadence::CONDITIONS);
+    let guard = alarms.check_guard(CheckOwner::Cadence);
     let mut slots: Vec<LegSlot> = legs
         .into_iter()
         .map(|leg| LegSlot { leg, parked: false })
@@ -656,7 +657,7 @@ async fn fire_legs(slots: &mut [LegSlot], tip: u64, alarms: &OperatorAlarms) {
                 );
                 slot.parked = true;
                 for condition in slot.leg.park_conditions() {
-                    shekyl_operator_alarm::cadence::park_condition(alarms, *condition);
+                    shekyl_operator_alarm::cadence::park_condition(alarms, condition);
                 }
             }
         }

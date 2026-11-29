@@ -21,9 +21,9 @@ use serde_json::{json, Value};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
 use shekyl_operator_alarm::cadence::{
-    apply_chain_progress, apply_pending_outcomes, ChainProgressObservation, CONDITIONS,
+    apply_chain_progress, apply_pending_outcomes, ChainProgressObservation,
 };
-use shekyl_operator_alarm::OperatorAlarms;
+use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_wallet_rpc::auth::{AuthConfig, BasicCredential};
 use shekyl_wallet_rpc::server::{build_router, AppState};
 use shekyl_wallet_rpc::tenant::{DaemonTarget, TenantState};
@@ -251,7 +251,7 @@ async fn a_check_that_died_reads_check_stopped() {
     let state = state(&dir, AuthConfig::Disabled);
     let alarms = open_wallet(&state).await;
 
-    let guard = alarms.check_guard(&CONDITIONS);
+    let guard = alarms.check_guard(CheckOwner::Cadence);
     apply_chain_progress(&alarms, ChainProgressObservation::Advancing);
     assert_eq!(
         row(

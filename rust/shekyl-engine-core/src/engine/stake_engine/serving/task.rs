@@ -9,10 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_operator_alarm::disk::{apply as report_disk, DiskObservation};
-use shekyl_operator_alarm::serve_health::{apply as report_health, ServeHealthObservation};
 use shekyl_operator_alarm::serve_set::{apply as report, ServeSetObservation};
-use shekyl_operator_alarm::OperatorAlarms;
+use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_p_host::{
     HostError, PersonaServing, PersonaServingHost, PinError, PinnedServeSet, PriorityFailures,
     ServeCounters, ServeObligation, ServeSetPinner, StalenessBound,
@@ -400,8 +398,8 @@ async fn run_serving_task<P>(
     // — including when start fails or cancel fires before the host is up.
     // A panic drops the guard as check-stopped. A clean exit defuses it
     // after the real reason, so a reported start failure stays a failure.
-    let guard = alarms.check_guard(&shekyl_operator_alarm::serve_set::CONDITIONS);
-    report_not_serving(&alarms);
+    let guard = alarms.check_guard(CheckOwner::ServeSet);
+    alarms.report_host_down();
 
     let delay = draw_serving_launch_delay(config.launch_window, &mut OsRngGapAdapter);
     tokio::select! {
@@ -559,7 +557,7 @@ async fn run_serving_task<P>(
     // Nothing is watched once the host is gone. Disarm rather than clear: a
     // closed wallet is not a healthy serve-set, and a live pruned-bytes report
     // stays live because nothing observed it fixed.
-    report_not_serving(&alarms);
+    alarms.report_host_down();
     guard.defuse();
     // The posture, by contrast, IS cleared: it is a statement about what is
     // being served, and after teardown nothing is. Leaving the last value
@@ -569,19 +567,6 @@ async fn run_serving_task<P>(
     // embedder released the handle, which is a wallet closing rather than a
     // serving fault.
     let _sent = serving_posture.send(None);
-}
-
-/// Every serving row reads "not serving": before the host starts, and once it
-/// is gone. Disarm rather than clear: a host that is not running is not a
-/// healthy one, and a live pruned-bytes report stays live because nothing
-/// observed it fixed. The probes and the tor translator write the same
-/// reason on their own rows as they exit; this covers the serve-set row,
-/// which is this task's, and repeats theirs.
-fn report_not_serving(alarms: &OperatorAlarms) {
-    report(alarms, ServeSetObservation::NotServing);
-    report_disk(alarms, DiskObservation::NotServing);
-    report_health(alarms, ServeHealthObservation::NotServing);
-    shekyl_operator_alarm::tor_posture::report_not_serving(alarms);
 }
 
 /// Publish what the host is currently obligated to serve, read from the

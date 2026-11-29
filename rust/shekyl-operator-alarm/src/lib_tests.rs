@@ -3,6 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
+use std::sync::Arc;
+
 use super::*;
 
 fn redrawn() -> OperatorAlarm {
@@ -232,7 +234,7 @@ fn every_condition_is_listed_once() {
             AlarmCondition::PendingFundsIntegrity => 9,
         }
     }
-    for (at, condition) in AlarmCondition::ALL.into_iter().enumerate() {
+    for (at, condition) in AlarmCondition::ALL.iter().copied().enumerate() {
         assert_eq!(
             place(condition),
             at,
@@ -253,8 +255,7 @@ fn every_condition_is_listed_once() {
 fn a_clean_exit_does_not_read_check_stopped() {
     let alarms = Arc::new(OperatorAlarms::new());
     {
-        let guard =
-            alarms.check_guard(&[AlarmCondition::ChainProgress, AlarmCondition::EpochClaim]);
+        let guard = alarms.check_guard(CheckOwner::Cadence);
         alarms.arm(AlarmCondition::ChainProgress);
         alarms.disarm(AlarmCondition::EpochClaim, DisarmedReason::DriverLegParked);
         guard.settle(DisarmedReason::Unreported);
@@ -277,7 +278,7 @@ fn a_clean_exit_does_not_read_check_stopped() {
 
     let alarms = Arc::new(OperatorAlarms::new());
     {
-        let guard = alarms.check_guard(&[AlarmCondition::ServeSetIntegrity]);
+        let guard = alarms.check_guard(CheckOwner::ServeSet);
         alarms.arm(AlarmCondition::ServeSetIntegrity);
         alarms.raise(OperatorAlarm::ServeSetRefreshFailing { consecutive: 1 });
         guard.defuse();
@@ -309,15 +310,14 @@ fn the_onion_row_exists_unreported() {
 fn a_check_that_stops_reads_check_stopped() {
     let alarms = Arc::new(OperatorAlarms::new());
     {
-        let _guard = alarms.check_guard(&[
-            AlarmCondition::TransportLiveness,
-            AlarmCondition::VanguardIntegrity,
-            AlarmCondition::ServeHealth,
-        ]);
+        let _guard = alarms.check_guard(CheckOwner::Tor);
         alarms.arm(AlarmCondition::TransportLiveness);
         alarms.raise(degraded(DegradedCause::Exited));
-        alarms.arm(AlarmCondition::VanguardIntegrity);
-        alarms.disarm(AlarmCondition::ServeHealth, DisarmedReason::NotServing);
+        alarms.disarm(
+            AlarmCondition::VanguardIntegrity,
+            DisarmedReason::TransportNotReady,
+        );
+        alarms.arm(AlarmCondition::ServeHealth);
     }
     let board = alarms.board();
     assert_eq!(
@@ -334,13 +334,42 @@ fn a_check_that_stops_reads_check_stopped() {
     );
     assert_eq!(
         board.condition(AlarmCondition::VanguardIntegrity).arming(),
-        Arming::Disarmed(DisarmedReason::CheckStopped),
+        Arming::Disarmed(DisarmedReason::TransportNotReady),
+        "a row this guard already disarmed keeps its reason",
     );
     assert_eq!(
         board.condition(AlarmCondition::ServeHealth).arming(),
-        Arming::Disarmed(DisarmedReason::NotServing),
-        "a clean exit keeps the reason it gave",
+        Arming::Armed,
+        "a guard disarms its own rows and no other owner's",
     );
+}
+
+/// The host-down sweep is the serving rows and no others. Red edit: drop a
+/// serving watch from [`AlarmCondition::covered_when_host_down`], or add a
+/// cadence row to it.
+#[test]
+fn host_down_covers_the_serving_rows_only() {
+    let alarms = OperatorAlarms::new();
+    for condition in AlarmCondition::ALL.iter().copied() {
+        alarms.arm(condition);
+    }
+    alarms.report_host_down();
+    for condition in AlarmCondition::ALL.iter().copied() {
+        let arming = alarms.board().condition(condition).arming();
+        let expect = match condition {
+            AlarmCondition::ServeSetIntegrity
+            | AlarmCondition::ServingDiskHeadroom
+            | AlarmCondition::ServeHealth
+            | AlarmCondition::TransportLiveness
+            | AlarmCondition::VanguardIntegrity => Arming::Disarmed(DisarmedReason::NotServing),
+            AlarmCondition::ChainProgress
+            | AlarmCondition::EpochClaim
+            | AlarmCondition::ClaimForfeiture
+            | AlarmCondition::PendingFundsIntegrity
+            | AlarmCondition::OnionReachability => Arming::Armed,
+        };
+        assert_eq!(arming, expect, "{condition:?}");
+    }
 }
 
 #[test]

@@ -48,7 +48,7 @@ pub(crate) fn spawn_health_probe(
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let guard = alarms.check_guard(&shekyl_operator_alarm::serve_health::CONDITIONS);
+        let guard = alarms.check_guard(shekyl_operator_alarm::CheckOwner::Health);
         let mut window = TickWindow::new();
         report_health(&alarms, window.observe(sample()));
         let mut ticker = tokio::time::interval(cadence);

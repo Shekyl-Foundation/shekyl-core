@@ -72,27 +72,10 @@ pub fn spawn_tor_posture_translator(
     stop: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let guard = alarms.check_guard(&CONDITIONS);
+        let guard = alarms.check_guard(super::CheckOwner::Tor);
         let stop = std::pin::pin!(stop);
         translate(posture, &alarms, stop, guard).await;
     })
-}
-
-/// The conditions this producer watches.
-pub const CONDITIONS: [AlarmCondition; 2] = [
-    AlarmCondition::TransportLiveness,
-    AlarmCondition::VanguardIntegrity,
-];
-
-/// Report that no serving host is running, so there is no tor to watch.
-///
-/// The serving lifecycle reports this before its host starts and after it is
-/// gone. A translator that was attached has been stopped by then, and its
-/// rows say why: the host is not serving, not that the transport failed.
-pub fn report_not_serving(alarms: &OperatorAlarms) {
-    for condition in CONDITIONS {
-        alarms.disarm(condition, DisarmedReason::NotServing);
-    }
 }
 
 async fn translate(
@@ -110,7 +93,7 @@ async fn translate(
             () = &mut stop => {
                 // The host is stopping. Not-serving, not a failed transport,
                 // and not CheckStopped: this exit is the caller's.
-                report_not_serving(alarms);
+                alarms.disarm_owner(super::CheckOwner::Tor, DisarmedReason::NotServing);
                 guard.defuse();
                 return;
             }
@@ -121,9 +104,7 @@ async fn translate(
             }
         }
     }
-    for condition in CONDITIONS {
-        alarms.disarm(condition, DisarmedReason::TransportStopped);
-    }
+    alarms.disarm_owner(super::CheckOwner::Tor, DisarmedReason::TransportStopped);
     guard.defuse();
 }
 

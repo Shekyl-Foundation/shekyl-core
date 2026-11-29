@@ -44,10 +44,6 @@ pub enum DiskObservation {
     NotServing,
 }
 
-/// The condition this producer watches, for its [`CheckGuard`](crate::CheckGuard).
-/// The serving task's disk probe holds that guard; nothing else does.
-pub const CONDITIONS: [AlarmCondition; 1] = [AlarmCondition::ServingDiskHeadroom];
-
 /// Map one disk reading onto the board.
 ///
 /// Total and side-effect-free apart from the board writes — the contract
@@ -115,8 +111,8 @@ mod tests {
             },
         );
         let healthy = state(&alarms);
-        assert_eq!(healthy.arming, Arming::Armed);
-        assert!(healthy.live.is_none(), "room to spare raises nothing");
+        assert_eq!(healthy.arming(), Arming::Armed);
+        assert!(healthy.live().is_none(), "room to spare raises nothing");
 
         apply(
             &alarms,
@@ -126,9 +122,9 @@ mod tests {
             },
         );
         let low = state(&alarms);
-        assert_eq!(low.arming, Arming::Armed);
+        assert_eq!(low.arming(), Arming::Armed);
         assert_eq!(
-            low.live.map(|raised| raised.alarm),
+            low.live().map(crate::RaisedAlarm::alarm),
             Some(OperatorAlarm::ServingDiskLow {
                 free_bytes: 49,
                 threshold_bytes: 50,
@@ -141,7 +137,7 @@ mod tests {
         apply(&alarms, DiskObservation::Unreadable);
         let unknown = state(&alarms);
         assert_eq!(
-            unknown.arming,
+            unknown.arming(),
             Arming::Disarmed(DisarmedReason::DiskUnreadable),
             "unknown headroom is disarmed, never healthy"
         );
@@ -160,7 +156,7 @@ mod tests {
                 threshold_bytes: 50,
             },
         );
-        assert!(state(&alarms).live.is_some());
+        assert!(state(&alarms).live().is_some());
 
         apply(
             &alarms,
@@ -170,7 +166,7 @@ mod tests {
             },
         );
         assert!(
-            state(&alarms).live.is_none(),
+            state(&alarms).live().is_none(),
             "a recovered disk clears rather than latching"
         );
         assert_eq!(
@@ -189,10 +185,10 @@ mod tests {
         let alarms = OperatorAlarms::new();
         apply(&alarms, DiskObservation::NotServing);
         assert_eq!(
-            state(&alarms).arming,
+            state(&alarms).arming(),
             Arming::Disarmed(DisarmedReason::NotServing)
         );
-        assert!(state(&alarms).live.is_none());
+        assert!(state(&alarms).live().is_none());
     }
 
     /// Exactly at the floor is not below it.
@@ -206,6 +202,6 @@ mod tests {
                 threshold_bytes: 50,
             },
         );
-        assert!(state(&alarms).live.is_none());
+        assert!(state(&alarms).live().is_none());
     }
 }
