@@ -13,8 +13,8 @@ use crate::{FcmpError, Input, Output};
 pub enum UnusableDivisor {
     /// The divisor's `x` coefficient is zero, so it can't be normalized.
     ///
-    /// This is a property of the protocol, which about one scalar in the curve's order has. A blind
-    /// drawn at random has it by chance alone, and a blind drawn again is usable.
+    /// A property of the protocol, held by about one scalar in the curve's order. A fresh blind is
+    /// drawn again; [`KBlind`]'s scalar is fixed per output, so that output cannot be spent.
     ZeroXCoefficient,
     /// The divisor could not be built, for this cause.
     Divisor(DivisorError),
