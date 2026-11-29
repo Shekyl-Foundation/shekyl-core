@@ -1305,6 +1305,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `CA-1` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §1 (exposure, consumers, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
   - Target: pre-genesis
 
+- **curve25519-dalek moves to 5.x, at the end of the crypto audit (Rick, 2026-11-29); until then RUSTSEC-2026-0620 is ignored (`CA-6`).** The advisory's AVX-512 backend is compiled in only by nightly toolchains on 4.x, and nothing shipped is built on nightly. The blocker is the audit's own order: the major bump crosses `dalek-ff-group`, `ed25519-dalek` and `x25519-dalek`, so it comes after the audit's open rows.
+  - Owner: `CA-6` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
+  - Target: pre-genesis
+
 - **The 1.97 toolchain PR must re-pin the fips204 branch counts, on x86_64 and on the floor device.** A compiler change moves the counts in `scripts/ci/check_fips204_branch_counts.py`, and the nightly `fips204-branch-count` job goes red until they are read and re-pinned; a branch on a coefficient is a finding, not a re-pin.
   - Owner: the toolchain PR, with `CA-3` — [`ca3_pq_branch_sweep_20261123.md`](benchmarks/ca3_pq_branch_sweep_20261123.md)
   - Target: pre-genesis (trigger: the toolchain moves to 1.97)
