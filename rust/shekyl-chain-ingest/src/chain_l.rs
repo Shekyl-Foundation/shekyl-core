@@ -128,6 +128,10 @@ struct Ensured {
     key: SnapshotKey,
     dir: PathBuf,
     expected: crate::trace::Digest,
+    /// How long the cache's lock was waited on (another consumer building).
+    waited: std::time::Duration,
+    /// Whether this call replayed it.
+    built: bool,
 }
 
 /// The cached snapshot at `event`, built by a production replay from
@@ -162,7 +166,7 @@ async fn ensured(event: &str) -> Ensured {
     let key = SnapshotKey::at(&fetched.pin().digest, event, &repo_root())
         .unwrap_or_else(|fault| panic!("the consensus trees: {fault}"));
     let hashers = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-    let dir = ensure(&cache_root(), files, &key, hashers)
+    let ready = ensure(&cache_root(), files, &key, hashers)
         .await
         .unwrap_or_else(|fault| panic!("the `{event}` snapshot: {fault}"));
     let expected = files
@@ -174,8 +178,10 @@ async fn ensured(event: &str) -> Ensured {
         record,
         rules,
         key,
-        dir,
+        dir: ready.dir,
         expected,
+        waited: ready.waited,
+        built: ready.built,
     }
 }
 
@@ -193,6 +199,7 @@ pub async fn resume_at(name: &str, event: &str) -> Resumed {
         key,
         dir,
         expected,
+        ..
     } = ensured(event).await;
     let closed: Vec<ClosedShard> = manifest
         .events
@@ -249,8 +256,25 @@ pub async fn resume_at(name: &str, event: &str) -> Resumed {
 /// Run over an empty cache, each test below is the nightly's rebuild from
 /// genesis (`CHAIN_FORGE.md` §8); over a filled cache, it is the step before
 /// a consumer that must not replay (the emission-claim bench row).
+///
+/// It prints how long the snapshot took to be ready, and how much of that
+/// was spent waiting on the cache's lock: the scenario that resumes from
+/// `shard-0-closed` runs beside its build in `chain-ingest-ignored`, so one
+/// of the two replays and the other waits. The nightly's log is where the
+/// build times are read (`CHAIN_FORGE.md` §8).
 async fn built_and_opened(event: &str) {
+    let started = std::time::Instant::now();
     let ensured = ensured(event).await;
+    eprintln!(
+        "snapshot `{event}`: ready in {:.1} s ({}), {:.1} s of it waiting on the cache's lock",
+        started.elapsed().as_secs_f64(),
+        if ensured.built {
+            "replayed from genesis here"
+        } else {
+            "already in the cache"
+        },
+        ensured.waited.as_secs_f64(),
+    );
     let copy = tempfile::tempdir().expect("a directory for the copy");
     open_copy(
         &ensured.dir,

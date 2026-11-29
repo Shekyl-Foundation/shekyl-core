@@ -31,6 +31,7 @@ use std::io::{self, BufReader, Read};
 use std::num::{NonZeroU128, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -424,6 +425,18 @@ pub fn extend_at(corpus: &Path, record: SequenceNo) -> Candidate {
     }
 }
 
+/// A snapshot [`ensure`] has ready.
+#[derive(Debug)]
+pub struct Ready {
+    /// The snapshot's directory.
+    pub dir: PathBuf,
+    /// How long the call waited on the key's lock, while another consumer
+    /// built the same snapshot or checked its seal.
+    pub waited: Duration,
+    /// Whether this call replayed it: the cache held no sealed copy.
+    pub built: bool,
+}
+
 /// `key`'s snapshot under `root`, built by [`build`] if no process has.
 /// Concurrent callers wait on one lock, so one of them replays.
 ///
@@ -435,20 +448,23 @@ pub async fn ensure(
     files: ChainFiles<'_>,
     key: &SnapshotKey,
     hashers: NonZeroUsize,
-) -> Result<PathBuf, SnapshotFault> {
+) -> Result<Ready, SnapshotFault> {
     fs::create_dir_all(root)?;
     let name = key.name();
     let dir = root.join(&name);
     let lock = File::create(root.join(format!("{name}.lock")))?;
+    let asked = Instant::now();
     lock.lock()?;
-    if sealed(root, key).is_none() {
+    let waited = asked.elapsed();
+    let built = sealed(root, key).is_none();
+    if built {
         if dir.exists() {
             fs::remove_dir_all(&dir)?;
         }
         build(files, &dir, key, hashers).await?;
     }
     drop(lock);
-    Ok(dir)
+    Ok(Ready { dir, waited, built })
 }
 
 /// Copy `key`'s snapshot in `dir` to `to`, refusing it unless the file is
