@@ -12,6 +12,10 @@
 //! block mined after the snapshot. The prefix comes back as the bodies a
 //! wallet-side [`Spender`](shekyl_harness_spender::Spender) scans.
 
+// Test code: `lib.rs` declares the module under `cfg(test)`, and this says so
+// in the file, where the debug-macro lint (`build.yml`) reads it.
+#![cfg(test)]
+
 use std::fs::File;
 use std::io::BufReader;
 use std::num::{NonZeroU64, NonZeroUsize};
