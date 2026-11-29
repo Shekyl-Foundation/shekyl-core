@@ -32,10 +32,10 @@ use rand_core::RngCore as _;
 use shekyl_standoff::draw_cover_amount;
 use shekyl_units::AtomicUnits;
 
-use super::bond_orchestrator::{stake_in_requirement, BondPostFeeError};
 use super::fee_estimator::FeePriority;
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::output_selector::selection_layers;
+use super::p_lane_fee::{stake_in_requirement, BondPostFeeError};
 use super::pending::{PendingTx, TxDestination, TxRecipient, TxRequest};
 use super::stake_timing::OsRngGapAdapter;
 use super::traits::{

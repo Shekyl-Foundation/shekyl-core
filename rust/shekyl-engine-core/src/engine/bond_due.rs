@@ -26,13 +26,14 @@ use tokio::sync::RwLock;
 use super::bond_assembly::{
     BondAssemblyError, FundingInputContext, FundingSelection, SpentRecordsDurablyPruned,
 };
-use super::bond_orchestrator::{p_lane_estimates, planned_holdings, BondFunding, SweepReference};
+use super::bond_orchestrator::{planned_holdings, SweepReference};
 use super::bond_plan::{canonical_reference, PlanAttempt};
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::drain_orchestrator::{DrainIntent, NoExitOwed};
 use super::fee_policy::FeeEstimatorError;
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::holdings_fill::{CompleteTreeFillError, FilledHoldings, MarketFillError};
+use super::p_lane_fee::{p_lane_estimates, BondFunding};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;

@@ -85,13 +85,13 @@ use shekyl_units::AtomicUnits;
 
 use super::backing_set::{BackingSet, ClaimFundingError, InsufficientBacking, MembershipPath};
 use super::bond_assembly::SpentRecordsDurablyPruned;
-use super::bond_orchestrator::p_lane_spend_fee;
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::daemon::synced_chain_facts::TimelineBreak;
 use super::emission_claim::{EmissionClaimError, CLAIM_OUTPUTS};
 use super::emission_source::{fetch_vouched_claim_source, EmissionSourceError};
 use super::fee_policy::FeeEstimatorError;
 use super::output_selector::selection_layers;
+use super::p_lane_fee::p_lane_spend_fee;
 use super::prpc::WalletChainReader;
 use super::signing_assembly::{leaf_entry_from_chunk, tree_context_from};
 use super::stake_engine::{

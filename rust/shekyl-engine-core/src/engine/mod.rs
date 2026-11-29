@@ -345,6 +345,9 @@ pub mod message_signing;
 pub mod network;
 pub mod output_selector;
 pub(crate) mod ownership;
+// The `P` lane's fees: the floor rate on a transaction's own weight and each
+// leg's weight from its shape (bond post, claim, drain, exit, `stake_in`).
+pub(crate) mod p_lane_fee;
 pub mod payment_requests;
 pub mod pending;
 // Pending-post family coordination: the seal write lock + the foreground

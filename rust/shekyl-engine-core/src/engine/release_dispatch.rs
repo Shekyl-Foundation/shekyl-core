@@ -105,9 +105,7 @@ use super::bond_assembly::{
     sweep_funding_outputs, BondAssemblyError, FundingInputContext, SpentRecordsDurablyPruned,
     SweepOverflowPolicy,
 };
-use super::bond_orchestrator::{
-    anchored_reference_block, p_lane_extra_input_fee, p_lane_fee_from_build, MEASURED_FEE_BUILDS,
-};
+use super::bond_orchestrator::anchored_reference_block;
 use super::curve_tree_actor::CurveTreeHandleError;
 use super::daemon::synced_chain_facts::TimelineBreak;
 use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSourceError};
@@ -115,6 +113,7 @@ use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::fee_variant::converge_selection;
 use super::output_selector::selection_layers;
+use super::p_lane_fee::{p_lane_extra_input_fee, p_lane_fee_from_build, MEASURED_FEE_BUILDS};
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
@@ -185,7 +184,7 @@ pub(crate) enum ReleaseRequestError {
     /// The canonical P-lane floor fee could not be quoted — the daemon's
     /// answer was refused ([`FeeEstimatorError::DaemonFeeUnreasonable`]) or
     /// malformed. The exit pays the same single fee decision every P-lane
-    /// spend quotes ([`p_lane_floor_fee`](super::bond_orchestrator::p_lane_floor_fee)); there is no caller override to
+    /// spend quotes ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee)); there is no caller override to
     /// fall back to.
     #[error("P-lane floor fee: {0}")]
     Fee(#[from] FeeEstimatorError),
@@ -357,7 +356,7 @@ where
     /// persona being exited is routinely *not* the active one).
     ///
     /// **Takes no fee** — the exit pays the canonical weight-priced P-lane
-    /// floor ([`p_lane_floor_fee`](super::bond_orchestrator::p_lane_floor_fee), the same single fee decision the bond
+    /// floor ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee), the same single fee decision the bond
     /// post and drain quote; §3.5 rule 3: a tunable fee on a `P`-attributed
     /// transaction is a wallet-fingerprint channel in a cleartext field).
     ///

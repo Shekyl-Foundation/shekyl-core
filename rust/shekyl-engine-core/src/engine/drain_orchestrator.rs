@@ -66,7 +66,7 @@ use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId};
 use shekyl_units::AtomicUnits;
 
 use super::bond_assembly::{FundingInputContext, SpentRecordsDurablyPruned};
-use super::bond_orchestrator::{anchored_reference_block, p_lane_spend_fee};
+use super::bond_orchestrator::anchored_reference_block;
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::drain_amount::{choose_drain_amount, DrainAmountError, DrainRequest};
 use super::drain_assembly::{AssembleDrain, AssembledDrain, DrainDestination};
@@ -75,6 +75,7 @@ use super::drain_select::{
 };
 use super::fee_variant::converge_selection;
 use super::output_selector::{input_limit_at, selection_layers};
+use super::p_lane_fee::p_lane_spend_fee;
 use super::stake_engine::{PersonaHandle, StakeEngineError, StakeEngineHandle};
 use super::tx_fee_model::{InputCount, OutputCount};
 use shekyl_tx_weight::NonCoinbaseOutputs;

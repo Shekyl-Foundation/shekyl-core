@@ -28,11 +28,11 @@ use zeroize::Zeroizing;
 
 use crate::engine::backing_set::ClaimOperands;
 use crate::engine::bond_assembly::{finalize_bond_tx, BondAssemblyError, PBoundBytes};
-use crate::engine::bond_orchestrator::{claim_weight, p_lane_claim_fee};
 use crate::engine::emission_claim::{
     derive_claimable_epochs, emission_input_len, hold_below_own_fee, self_check_claims,
     size_claims, EmissionClaimError, EMISSION_CLAIMS_SIZE_BUDGET,
 };
+use crate::engine::p_lane_fee::{claim_weight, p_lane_claim_fee};
 use shekyl_curve_generators::ProofLayers;
 use shekyl_tx_weight::InputCount;
 
