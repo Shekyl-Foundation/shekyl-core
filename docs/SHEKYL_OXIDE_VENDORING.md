@@ -84,7 +84,7 @@ again for `divisors` and `helioselene` at `100473a1667e`:
   `DivisorError` the divisor was refused for, where upstream returns `Option`.
   PL-D3's `KBlind` returns it too and documents why its scalar, the opening of
   the output's on-chain commitment, is the one blind reused on every spend. Fork PR #11's
-  `Fcmp::proof_size` `const fn` is ported by shekyl-core #1543. Of `497f60b`'s dependency reconciliation,
+  `Fcmp::proof_size` `const fn` is ported by `6996d65124`, which shekyl-core #1582 landed ahead of #1543. Of `497f60b`'s dependency reconciliation,
   the multiexp hunks are ported (multiexp 0.5 and `subtle`, with the MSRV 1.81
   multiexp 0.5 needs); the rest of that commit (the `zeroize_derive` floors,
   `tap`, and the edits to `helioselene`, `divisors` and the gadget crates) is not
