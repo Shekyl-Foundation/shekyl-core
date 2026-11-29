@@ -1069,6 +1069,7 @@ fn remove_leftover_pool_file(data_dir: &std::path::Path) {
         Ok(entries) => entries,
         Err(error) => {
             tracing::warn!(
+                target: "txpool",
                 %error,
                 "the data directory could not be listed for an earlier release's pool files"
             );
@@ -1082,11 +1083,13 @@ fn remove_leftover_pool_file(data_dir: &std::path::Path) {
         let path = entry.path();
         match std::fs::remove_file(&path) {
             Ok(()) => tracing::info!(
+                target: "txpool",
                 path = %path.display(),
                 "removed a pool file an earlier release left: the pool is held in memory \
                  only, and refills from a peer"
             ),
             Err(error) => tracing::warn!(
+                target: "txpool",
                 path = %path.display(),
                 %error,
                 "a pool file an earlier release left could not be removed; nothing reads it"
