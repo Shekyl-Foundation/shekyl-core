@@ -661,6 +661,13 @@ pub struct NodeDoor {
 }
 
 impl NodeDoor {
+    /// What the pool shows: a compact block's bodies, the 2010 answer, the
+    /// ids this node's own 2010 names. `None` if the owner has stopped.
+    #[must_use]
+    pub fn read_shown(&self) -> Option<Receiver<PoolRead>> {
+        read(&self.inbox, ReadScope::Shown)
+    }
+
     /// The node is behind the chain it knows of, or is synchronised again
     /// (A4). While behind, relayed offers wait and are not judged.
     pub fn set_behind(&self, behind: bool) {

@@ -207,8 +207,8 @@ impl<P: Pow> Scenario<P> {
     ///
     /// # Panics
     ///
-    /// If the pool cannot be opened or faults: a fresh pool over a chain
-    /// this driver just held, which is not a scenario outcome.
+    /// If the pool cannot read the chain it judges against: a fresh pool
+    /// over a chain this driver just held, which is not a scenario outcome.
     pub async fn admit(&mut self, listed: &[Transaction]) -> Result<(), PoolRefused> {
         self.judge(listed).await
     }
@@ -217,18 +217,10 @@ impl<P: Pow> Scenario<P> {
     async fn judge(&mut self, listed: &[Transaction]) -> Result<(), PoolRefused> {
         let network = self.network_id();
         let now = UnixSeconds::from_raw(self.substrate.now().to_raw());
-        let dir = tempfile::tempdir_in(self.path.dir()).expect("a pool directory");
         let policy = shekyl_chain_rules::AdmissionPolicy::GENESIS;
         self.read_chain(|view, rule_set| {
-            let (mut pool, _, _) = Pool::open(
-                dir.path().join("pool.redb"),
-                now,
-                view,
-                rule_set,
-                &network,
-                &policy,
-            )
-            .unwrap_or_else(|fault| panic!("the pool opens: {fault:?}"));
+            let mut pool = Pool::empty(view, network)
+                .unwrap_or_else(|fault| panic!("the pool reads its limits: {fault:?}"));
             for tx in listed {
                 let txid = tx.txid_parts().hash;
                 let answer = pool

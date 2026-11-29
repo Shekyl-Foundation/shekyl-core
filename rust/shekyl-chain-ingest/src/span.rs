@@ -28,12 +28,13 @@ use std::sync::Arc;
 use kameo::error::SendError;
 use shekyl_archival_retention::BundleBody;
 use shekyl_chain_rules::{
-    form, form_judged, Candidate, CenRow, Fault, FormAttempt, FormClaims, HeaderJudged, HeaderView,
-    InvalidBlock, StatelessPass, StructurallyValid, Tip,
+    form, form_judged, Candidate, CenRow, FormAttempt, FormClaims, HeaderJudged, InvalidBlock,
+    StructurallyValid,
 };
-use shekyl_chain_store::store::{AltCannot, ChainStore, SnapshotView, StoreCannot, StoreError};
+use shekyl_chain_store::store::{AltCannot, ChainStore, StoreCannot, StoreError};
 use shekyl_hasher::Class;
-use shekyl_mempool::{stateless, Admission, Duplicate, Pool, PoolFault};
+use shekyl_mempool::owner::PoolRow;
+use shekyl_mempool::{Admission, Duplicate};
 use shekyl_types::archival::BundleReferences;
 use shekyl_types::{BlockHash, BlockHeight};
 use shekyl_wire::{Block, Transaction};
@@ -75,14 +76,6 @@ pub(super) enum Carried {
     Alt(BlockHash),
     /// Bodies in hand.
     Bodies(Vec<Transaction>),
-}
-
-/// Why preparing those bodies stopped before the pool lock.
-enum PrepFault {
-    /// The chain store could not be read.
-    Store(StoreError),
-    /// The chain view faulted while step 1 ran.
-    Chain(Fault<StoreError>),
 }
 
 /// What one step of a span leaves for the rest of it.
@@ -157,12 +150,12 @@ enum Assembly {
 
 /// The candidate for `parsed`: its listed bodies in listed order, then any
 /// carried body the list does not name. A listed body the arrival did not
-/// carry is resolved from the bodies `pool` shows, and only those: a stem
-/// transaction the pool holds counts as missing. The bundle bodies are
-/// [`bundle_bodies`]'.
+/// carry is resolved from the bodies the pool shows (`shown`, the owner's
+/// shown read), and only those: a stem transaction the pool holds counts as
+/// missing. The bundle bodies are [`bundle_bodies`]'.
 fn assemble(
     parsed: &Parsed,
-    pool: Option<&Pool>,
+    shown: Option<&[PoolRow]>,
     store: &ChainStore,
 ) -> Result<Candidate, Assembly> {
     let mut carried: Vec<Option<&Transaction>> = parsed.bodies.iter().map(Some).collect();
@@ -173,7 +166,13 @@ fn assemble(
             .iter_mut()
             .find(|slot| slot.is_some_and(|tx| tx.txid_parts().hash == *txid))
             .and_then(Option::take);
-        match found.or_else(|| pool.and_then(|pool| pool.shown_body(txid))) {
+        match found.or_else(|| {
+            shown.and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.shown && row.id == *txid)
+                    .map(|row| &*row.tx)
+            })
+        }) {
             Some(tx) => listed.push(tx.clone()),
             None => missing.push(index),
         }
@@ -271,11 +270,13 @@ where
         }
         return;
     }
+    // What the pool shows, read once for the whole queue.
+    let shown = shared.shown_rows().await;
     while let Some(front) = queue.pop_front() {
         if shared.stopping() {
             return;
         }
-        let candidate = match assemble(&front, shared.shown_pool().as_deref(), &shared.store) {
+        let candidate = match assemble(&front, shown.as_deref(), &shared.store) {
             Ok(candidate) => candidate,
             Err(Assembly::MissingTxs(indices)) => {
                 let hash = front.hash();
@@ -308,9 +309,7 @@ where
                     if next.block.header.previous != run[run.len() - 1].0.hash() {
                         break;
                     }
-                    let Ok(next_candidate) =
-                        assemble(next, shared.shown_pool().as_deref(), &shared.store)
-                    else {
+                    let Ok(next_candidate) = assemble(next, shown.as_deref(), &shared.store) else {
                         break;
                     };
                     let next = queue.pop_front().expect("peeked");
@@ -1036,107 +1035,72 @@ async fn form_switch<P: Pow>(
         .expect("the plan's forming does not panic")
 }
 
-/// Offer carried bodies to the pool. Step 1 runs before the pool lock.
-/// A tip that moved parks the bodies for the follower. A pool-file fault
-/// retires the pool and leaves block ingest running. A chain fault stops
-/// the service.
+/// Offer carried bodies to the pool, through its owner, which runs their
+/// step 1 on the chain's lane and parks a body whose tip moved for its next
+/// reconcile. A chain fault in the pool's judgement stops the service.
+/// Bodies the pool admitted or showed, or parked, wake the attendant: the
+/// posted job is rebuilt (Q9) and the parked bodies are judged at its
+/// reconcile.
 pub(super) async fn offer_carried<P>(shared: &Arc<Shared<P>>, carried: Carried)
 where
     P: Pow,
 {
-    if !shared.pool_is_live() {
+    let Some(node) = shared.node_door().cloned() else {
         return;
-    }
-    let prepared = match prepare_carried(shared, carried).await {
+    };
+    let bodies = match load_carried(shared, carried).await {
         Ok(None) => return,
-        Ok(Some(prepared)) => prepared,
-        Err(PrepFault::Store(e)) => return shared.fail(e.into()),
-        Err(PrepFault::Chain(fault)) => {
-            return shared.fail(ServiceFault::Pool(PoolFault::Chain(fault)));
-        }
+        Ok(Some(bodies)) => bodies,
+        Err(e) => return shared.fail(e.into()),
     };
-    let bodies: Vec<Transaction> = prepared.iter().map(|(tx, _)| tx.clone()).collect();
-    let done = super::with_pool(shared, move |pool, _, view, rule_set, policy, now| {
-        pool.offer_prepared(prepared, now, view, rule_set, policy)
-    })
-    .await;
-    let offers = match done {
-        None => return,
-        Some(Err(e)) => return shared.fail(e.into()),
-        Some(Ok(offers)) => offers,
+    let Some(wait) = node.carried(bodies) else {
+        return;
     };
-    // A returned body the pool now shows is a shown-set change the relay's
-    // hook never sees (it came from a block, not a submit), and its
+    let Some(answer) = super::ask(wait).await else {
+        return;
+    };
+    if let Some((_, fault)) = answer.offers.faults.into_iter().next() {
+        return shared.fail(ServiceFault::Pool(fault));
+    }
+    // A returned body the pool now shows is a shown-set change, and its
     // admission judged at the tip the pop left, which the pool's work order
     // keeps behind the heavier tip it last judged at: the attendant's
     // reconcile re-judges at this tip and the next build lists it. Without
     // the wake the posted job stayed the one built before the return, and a
     // `dev_block_generate` after a pop waited on it for ever.
-    let shown_changed = offers.admissions.iter().any(|(_, admission)| {
+    let shown_changed = answer.offers.admissions.iter().any(|(_, admission)| {
         matches!(
             admission,
             Admission::Admitted { .. } | Admission::Duplicate(Duplicate::InPool)
         )
     });
-    let division = super::window::divide_pool_faults(offers.faults, &bodies);
-    if let Some(fault) = division.chain {
-        return shared.fail(ServiceFault::Pool(PoolFault::Chain(fault)));
-    }
-    if let Some(store) = division.file {
-        return shared.pool_dead(&store);
-    }
-    if !division.parked.is_empty() {
-        shared.hand_pending(division.parked);
-    } else if shown_changed {
+    if shown_changed || !answer.parked.is_empty() {
         shared.shown_changed();
     }
 }
 
-/// One carried body's step 1, computed before the pool lock.
-type PreparedStep1 = Vec<(Transaction, Result<StatelessPass, InvalidBlock>)>;
-
-/// Step 1 for `carried`, against the chain, with the pool unlocked. `None`
-/// when an alternative's bodies are no longer stored.
-async fn prepare_carried<P>(
+/// The bodies `carried` names: in hand, or an alternative's stored bodies.
+/// `None` when an alternative's bodies are no longer stored.
+async fn load_carried<P>(
     shared: &Arc<Shared<P>>,
     carried: Carried,
-) -> Result<Option<PreparedStep1>, PrepFault>
+) -> Result<Option<Vec<Transaction>>, StoreError>
 where
     P: Pow,
 {
-    let store = Arc::clone(&shared.store);
-    let rules = shared.rules;
-    tokio::task::spawn_blocking(move || prepare_blocking(&store, rules, carried))
-        .await
-        .expect("preparing carried bodies does not panic")
-}
-
-fn prepare_blocking(
-    store: &shekyl_chain_store::store::ChainStore,
-    rules: crate::schedule::ChainRules,
-    carried: Carried,
-) -> Result<Option<PreparedStep1>, PrepFault> {
-    let snap = store.begin_read().map_err(PrepFault::Store)?;
-    let bodies = match carried {
-        Carried::Alt(block) => match snap.alt_block_bodies(&block).map_err(PrepFault::Store)? {
-            Some(stored) => stored.into_transactions(),
-            None => return Ok(None),
-        },
-        Carried::Bodies(bodies) => bodies,
+    let block = match carried {
+        Carried::Bodies(bodies) => return Ok(Some(bodies)),
+        Carried::Alt(block) => block,
     };
-    let view = SnapshotView::new(&snap);
-    let tip = HeaderView::tip(&view)
-        .map_err(Fault::View)
-        .map_err(PrepFault::Chain)?;
-    let rule_set = rules.in_force(Tip::connecting_height(tip.as_ref()));
-    let mut prepared = Vec::with_capacity(bodies.len());
-    for tx in bodies {
-        match stateless(&tx, &view, &rule_set, &rules.trust().network_id(), None) {
-            Ok(step1) => prepared.push((tx, step1)),
-            Err(fault) => return Err(PrepFault::Chain(fault)),
-        }
-    }
-    Ok(Some(prepared))
+    let store = Arc::clone(&shared.store);
+    tokio::task::spawn_blocking(move || {
+        let snap = store.begin_read()?;
+        Ok(snap
+            .alt_block_bodies(&block)?
+            .map(|stored| stored.into_transactions()))
+    })
+    .await
+    .expect("reading an alternative's bodies does not panic")
 }
 
 /// A connector reply's error without the message type: the handler's

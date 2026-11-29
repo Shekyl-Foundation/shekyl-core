@@ -68,12 +68,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kameo::actor::{ActorRef, PreparedActor};
-use shekyl_chain_rules::{AdmissionPolicy, InvalidBlock};
+use shekyl_chain_rules::InvalidBlock;
 use shekyl_chain_store::store::{ChainStore, StoreError};
 use shekyl_hasher::Class;
-use shekyl_mempool::{Pool, PoolFault};
-use shekyl_types::{BlockHash, BlockHeight, TxHash, UnixSeconds};
-use shekyl_wire::Transaction;
+use shekyl_mempool::owner::{NodeDoor, PoolRead};
+use shekyl_mempool::PoolFault;
+use shekyl_types::{BlockHash, BlockHeight};
 use tokio::sync::{mpsc, oneshot, Notify};
 use tokio::task::JoinSet;
 
@@ -533,10 +533,12 @@ pub enum ServiceFault<F> {
         /// What was observed.
         corrupt: shekyl_chain_rules::Corrupt,
     },
-    /// The pool's chain view faulted. A pool-file fault does not use this
-    /// arm: the file is discardable, and block ingest continues without it.
+    /// The pool's chain view faulted while it judged carried bodies.
     #[error("pool: {0:?}")]
     Pool(PoolFault<StoreError>),
+    /// The pool's reconcile at the tip could not read the chain.
+    #[error("pool: the reconcile at the tip could not read the chain")]
+    PoolChainUnread,
     /// The tip attendant ended while the service had not stopped, or it
     /// panicked, or a blocking task of the follower's panicked: the pool's
     /// judging, the template producer. The miner must not keep hashing a
@@ -643,13 +645,9 @@ pub(crate) struct Shared<P: Pow> {
     /// follower and the found-block sink share this map: a generation's
     /// job and the bodies it listed are one record.
     kept: crate::follower::Postings,
-    /// The pool, when one is wired.
+    /// The pool's owner, through the node's door, when one is wired.
     pool: Option<PoolWiring>,
-    /// Cleared when the pool file faults. Block ingest does not stop.
-    pool_live: Arc<AtomicBool>,
-    /// Bodies a span parked because the tip moved under the pool door.
-    pending: Mutex<Vec<Transaction>>,
-    /// Wakes the attendant: parked bodies, a shown-set change at this tip
+    /// Wakes the attendant: bodies the pool parked, a shown-set change at this tip
     /// (Q9: once the relay marks an entry shown, the next template lists
     /// it — N2 rebuilds the posted job, not only on a tip move), and a
     /// bundle the queue admits at this tip (the connector fires it).
@@ -732,76 +730,17 @@ impl<P: Pow> Shared<P> {
         &self.pow
     }
 
-    /// The pool, locked, for a read that does not wait on anything.
-    fn pool_guard(&self) -> Option<std::sync::MutexGuard<'_, Pool>> {
-        if !self.pool_is_live() {
-            return None;
-        }
-        self.pool.as_ref().map(|wiring| {
-            wiring
-                .pool
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        })
+    /// The pool owner's door for the node's own components, when a pool is
+    /// wired.
+    pub(crate) fn node_door(&self) -> Option<&NodeDoor> {
+        self.pool.as_ref().map(|wiring| &wiring.node)
     }
 
-    /// The pool's shown bodies, when the pool is live.
-    pub(crate) fn shown_pool(&self) -> Option<std::sync::MutexGuard<'_, Pool>> {
-        self.pool_guard()
-    }
-
-    /// Whether a pool is wired and its file has not faulted.
-    pub(crate) fn pool_is_live(&self) -> bool {
-        self.pool.is_some() && self.pool_live.load(Ordering::Acquire)
-    }
-
-    /// The relay's hook for ids this reconcile took out of the pool.
-    pub(crate) fn note_departed(&self, ids: &[TxHash]) {
-        if ids.is_empty() {
-            return;
-        }
-        if let Some(hook) = self
-            .pool
-            .as_ref()
-            .and_then(|wiring| wiring.departed.as_ref())
-        {
-            hook(ids);
-        }
-    }
-
-    /// The pool, when it is wired and live. A caller that also reads the
-    /// chain begins its snapshot before it locks this, as [`with_pool`]
-    /// does.
-    pub(crate) fn live_pool(&self) -> Option<&Mutex<Pool>> {
-        if !self.pool_is_live() {
-            return None;
-        }
-        self.pool.as_ref().map(|wiring| &*wiring.pool)
-    }
-
-    /// Whether a pool is wired and its file has faulted.
-    pub(crate) fn pool_retired(&self) -> bool {
-        self.pool.is_some() && !self.pool_live.load(Ordering::Acquire)
-    }
-
-    /// The pool file faulted. Block ingest continues; the pool is not read
-    /// or written again until a restart opens the file afresh. The file is
-    /// discardable (`SPL-Q8`), but one this process cannot read is refused
-    /// at open, never deleted, so the remedy is the operator's restart.
-    pub(crate) fn pool_dead(&self, fault: &StoreError) {
-        retire_pool(&self.pool_live, fault);
-    }
-
-    /// Park `bodies` for the attendant and wake it.
-    pub(crate) fn hand_pending(&self, bodies: Vec<Transaction>) {
-        if bodies.is_empty() {
-            return;
-        }
-        self.pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(bodies);
-        self.pending_ready.notify_one();
+    /// What the pool shows now, for a compact block's bodies. `None` when no
+    /// pool is wired or its owner has stopped.
+    pub(crate) async fn shown_rows(&self) -> Option<PoolRead> {
+        let wait = self.node_door()?.read_shown()?;
+        window::ask(wait).await
     }
 
     /// A shown-set change at this tip that did not come through the relay's
@@ -811,29 +750,6 @@ impl<P: Pow> Shared<P> {
     /// batch of returns costs at most one rebuild in flight.
     pub(crate) fn shown_changed(&self) {
         self.pending_ready.notify_one();
-    }
-
-    /// Park `bodies` without waking. The next tip, or the next handed
-    /// batch, judges them. A tip that moved under this attempt must not
-    /// notify itself.
-    pub(crate) fn park_pending(&self, bodies: Vec<Transaction>) {
-        if bodies.is_empty() {
-            return;
-        }
-        self.pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(bodies);
-    }
-
-    /// Take the parked bodies.
-    pub(crate) fn take_pending(&self) -> Vec<Transaction> {
-        std::mem::take(
-            &mut *self
-                .pending
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
     }
 
     /// The attendant waits on this beside the tip: parked bodies, a
@@ -1219,28 +1135,18 @@ pub struct Follow {
     pub frontier: Option<tokio::sync::watch::Receiver<Option<Frontier>>>,
 }
 
-/// Told the ids that left the pool on a reconcile.
-pub type Departed = Arc<dyn Fn(&[TxHash]) + Send + Sync>;
-
 /// The pool, as a consumer of the connector (`DRS_X_STORE_FLIP.md` DX-Q5;
 /// the brief's c6): reconciled by the tip follower after every committed
 /// connect, pop and switch, before the miner's next job; offered a
 /// switch's returned bodies and an admitted alternative block's stored
 /// bodies by the span that made them; and read for a compact block's
-/// bodies, shown entries only (PR2-Q4).
+/// bodies, shown entries only (PR2-Q4). All through the pool owner's
+/// door: the owner holds the policy, the clock and the bodies it parks,
+/// and tells departures and shown-set changes as its own events.
 #[derive(Clone)]
 pub struct PoolWiring {
-    /// The pool.
-    pub pool: Arc<Mutex<Pool>>,
-    /// The admission policy its door runs.
-    pub policy: AdmissionPolicy,
-    /// The wall clock its door stamps arrivals with.
-    pub wall: Arc<dyn Fn() -> UnixSeconds + Send + Sync>,
-    /// Told the ids that left on this reconcile: evicted to make room, and
-    /// removed because the chain took them or the door now refuses them.
-    /// The relay releases its responsibility for each (`DRS_X_STORE_FLIP.md`
-    /// §2). Absent in a test that does not track responsibilities.
-    pub departed: Option<Departed>,
+    /// The pool owner's door for the node's own components.
+    pub node: NodeDoor,
 }
 
 /// Pops blocks for `dev_chain_pop` (`DRS_X_STORE_FLIP.md` DX-Q3, Q7), held
@@ -1286,48 +1192,6 @@ where
             }
         }
         Ok(rewound)
-    }
-}
-
-/// The pool file faulted: the one retirement, whoever met the fault.
-fn retire_pool(live: &AtomicBool, fault: &StoreError) {
-    tracing::error!(
-        "the pool file faulted: the node keeps following the chain without a \
-         transaction pool until it restarts: {fault}"
-    );
-    live.store(false, Ordering::Release);
-}
-
-/// Whether the pool file has faulted ([`Service::pool_health`]), and the
-/// way to say it has: a writer outside the service that meets a fault on
-/// the pool file retires the service's pool, not a copy.
-#[derive(Clone, Debug)]
-pub struct PoolHealth {
-    wired: bool,
-    live: Arc<AtomicBool>,
-}
-
-impl PoolHealth {
-    /// The health of a node with no pool wired: never retired.
-    #[must_use]
-    pub fn unwired() -> Self {
-        Self {
-            wired: false,
-            live: Arc::new(AtomicBool::new(true)),
-        }
-    }
-
-    /// A pool is wired and its file has faulted.
-    #[must_use]
-    pub fn retired(&self) -> bool {
-        self.wired && !self.live.load(Ordering::Acquire)
-    }
-
-    /// The pool file faulted under a writer outside the service: the
-    /// service reads and writes the pool no more, as when it meets the
-    /// fault itself.
-    pub fn retire(&self, fault: &StoreError) {
-        retire_pool(&self.live, fault);
     }
 }
 
@@ -1415,8 +1279,6 @@ where
             metrics: follow.metrics,
             kept: crate::follower::Postings::default(),
             pool: follow.pool,
-            pool_live: Arc::new(AtomicBool::new(true)),
-            pending: Mutex::new(Vec::new()),
             pending_ready,
             #[cfg(test)]
             between_locks: Mutex::new(None),
@@ -1617,29 +1479,11 @@ where
         self.shared.followed.subscribe()
     }
 
-    /// Whether the pool file faulted and the pool was retired: no relay,
-    /// no compact-block resolution and no transactions in a template until
-    /// a restart. What `daemon_status` and `mine_status` report (PR 3b).
-    #[must_use]
-    pub fn pool_retired(&self) -> bool {
-        self.shared.pool_retired()
-    }
-
     /// What pops blocks for `dev_chain_pop`, held apart from the service.
     #[must_use]
     pub fn rewinder(&self) -> Rewinder<P> {
         Rewinder {
             shared: Arc::clone(&self.shared),
-        }
-    }
-
-    /// The same reading, held apart from the service: what the node's
-    /// mining control reports after the service is gone.
-    #[must_use]
-    pub fn pool_health(&self) -> PoolHealth {
-        PoolHealth {
-            wired: self.shared.pool.is_some(),
-            live: Arc::clone(&self.shared.pool_live),
         }
     }
 
@@ -1702,7 +1546,7 @@ mod window;
 pub use window::Reservation;
 
 pub use crate::cache_window::{ranked_on, Frontier};
-pub(crate) use window::{divide_pool_faults, record_store_read, with_pool, PoolDivision};
+pub(crate) use window::{ask, record_store_read};
 
 #[cfg(test)]
 #[path = "log_capture.rs"]
