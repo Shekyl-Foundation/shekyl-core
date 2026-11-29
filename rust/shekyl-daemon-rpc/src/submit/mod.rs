@@ -33,7 +33,7 @@ pub use facts::{
 };
 pub use phase_a::{parse_submission, ParsedSubmission, PhaseAReject, SubmitTxKind};
 pub use reply::OriginHold;
-pub use verify::{VerifyFailure, VerifyReject};
+pub use verify::VerifyReject;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};

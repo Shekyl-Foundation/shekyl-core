@@ -5,10 +5,10 @@
 
 //! The owner's thread and its proof workers.
 //!
-//! One thread holds the [`Pool`] and its file, and never runs a proof
-//! (RV-3: the pool's writes are synchronous and durable, and this is the
-//! one place an outsider could stop the daemon). Workers run step 1 of the
-//! door and hand the result back as a message.
+//! One thread holds the [`Pool`] and never runs a proof (RV-3, its reason
+//! amended 2026-11-28: it is the one thread every door waits on, and the
+//! one place an outsider could stop the daemon). The pool has no file.
+//! Workers run step 1 of the door and hand the result back as a message.
 //!
 //! **Every offer, from every source, in this order** (Step 0 rulings A to
 //! D):

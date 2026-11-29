@@ -179,8 +179,6 @@ enum PoolDisclosure {
     Conceal,
 }
 
-/// The disclosure decision, shared by the Phase-B early return and the
-/// Phase-D race classifier so the two cannot drift.
 /// The relay state an owner, or a broadcast-visible foreign caller, is told.
 ///
 /// Broadcast presence wins over a stale origin hold: a fluffed transaction
@@ -197,6 +195,9 @@ fn disclosed_relay(facts: &SubmitFacts) -> Publication {
     }
 }
 
+/// What a caller of `caller`'s tier may learn of the txid's pool presence:
+/// one decision for an in-pool answer and a raced refusal, so the two
+/// cannot drift.
 fn disclose_pool_presence(facts: &SubmitFacts, caller: SubmitCaller) -> PoolDisclosure {
     if !facts.in_pool {
         return PoolDisclosure::Absent;
@@ -348,7 +349,6 @@ impl SubmitEngine {
         if parsed.bond_post_is_release() {
             if let Err(reject) = verify_debit_slot_possession(&parsed, &self.network) {
                 tracing::info!(
-                    cause = ?reject.cause(),
                     reason = %reject.reason(),
                     "submit rejected: release bond-post slot failed the possession pre-gate"
                 );

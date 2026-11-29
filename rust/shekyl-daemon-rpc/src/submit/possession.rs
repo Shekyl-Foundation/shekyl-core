@@ -27,10 +27,10 @@ use crate::submit::verify::VerifyReject;
 
 /// The debit arm's **possession pre-gate**: prove the submitter holds the
 /// private key for the bond slot's presented authorizer, *before* the
-/// §8.7.1.1 fact gather takes the pool→blockchain locks.
+/// offer reaches the pool, whose door's step 2 runs the §8.7.1.1 gather.
 ///
 /// **Why this exists, stated as the attack it closes.** The gather's cheap
-/// pin (`cold_authority_pin`, run in the submit gather, `rust_pool_shim.rs`) compares
+/// pin (`cold_authority_pin`, run in the door's step 2) compares
 /// the presented key to the record's committed `bond_spend_pk`. Both are
 /// **public**: `bond_spend_pk` rides the JoinMarket bond post on the wire
 /// and is therefore readable by anyone who syncs the chain. Equality of two

@@ -356,7 +356,6 @@ pub(crate) fn daemon_status_value(count: u64) -> serde_json::Value {
         "peer_inbound_count": 3,
         "alt_count": 0,
         "rpc_connections": 1,
-        "txpool_retired": false,
         "connector": {"clearnet": {
             "inbound_count": 3, "outbound_count": 8,
             "peer_white_count": 10, "peer_gray_count": 20
@@ -395,7 +394,6 @@ const STATUS_PART_KEYS: &[&str] = &[
     "peer_inbound_count",
     "alt_count",
     "rpc_connections",
-    "txpool_retired",
     "posture",
     "origination",
     "sync_connector",
@@ -1280,7 +1278,6 @@ fn mining_reply(active: bool, speed: MineSpeed, cause: Option<&str>) -> String {
         "reward": if cause.is_none() { serde_json::json!("1") } else { serde_json::Value::Null },
         "difficulty": if cause.is_none() { serde_json::json!("0x1") } else { serde_json::Value::Null },
         "cause": cause.map(|code| Diagnostic::new(code, "why")),
-        "txpool_retired": false,
     }))
 }
 

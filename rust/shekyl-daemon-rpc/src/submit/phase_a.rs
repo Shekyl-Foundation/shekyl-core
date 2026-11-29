@@ -63,8 +63,7 @@ pub struct ParsedSubmission {
     pub blob: Vec<u8>,
     /// The parsed transaction.
     pub tx: Transaction,
-    /// Canonical engine txid (`shekyl-wire` hash; authoritative for the
-    /// verdict path per §3.4, release-checked against C++ at commit).
+    /// Canonical txid (`shekyl-wire`'s hash; the one txid, §3.4).
     pub txid: TxHash,
     /// Key images of the `txin_to_key` inputs, in vin order (strictly
     /// descending, enforced by `validate()`).

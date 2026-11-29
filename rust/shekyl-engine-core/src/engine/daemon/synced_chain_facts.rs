@@ -552,7 +552,6 @@ impl DaemonStatusDocument {
             "peer_inbound_count": 0,
             "alt_count": 0,
             "rpc_connections": 1,
-            "txpool_retired": false,
         });
         // Health's `hiding` and Status's Tor fields (4.2): a node with Tor
         // off. Set after the literal, which is at `json!`'s recursion limit.
@@ -585,7 +584,6 @@ impl DaemonStatusDocument {
             "peer_inbound_count",
             "alt_count",
             "rpc_connections",
-            "txpool_retired",
             "posture",
             "origination",
             "sync_connector",
