@@ -386,7 +386,11 @@ padding step up to `N(d)` at depths 2 to 14, with a zone fill at depths 2, 7
 and 14. S = 3 held through depth 7 and failed from depth 8; at depth 14 the
 conservative `surge_max` is 2.02, and Rick re-signed S = 2 (§11). At a cap of
 8 the depth-14 figure would be 2.26, so most of the fall is depth, not the
-cap.
+cap. The zone row's re-check (2026-11-29, with #1575's RandomX change,
+`gap7_zone_recheck_pi4_rust_20261129T061205Z.txt`) reads the zone-point
+worst cold block at 7.37 s at depth 2 and 20.54 s at depth 14, against the
+7.23 s above. With RandomX 5.6 % slower, the lone bracket at depth 14
+recomposes to 2.012, or 2.002 if the slot cells carry the fills' drift.
 
 ## 4. Job 2: the work a relay wastes on one invalid transaction
 
