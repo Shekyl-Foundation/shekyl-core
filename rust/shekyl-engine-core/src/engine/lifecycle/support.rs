@@ -131,7 +131,7 @@ where
 }
 
 /// Render a `shekyl-crypto-pq::CryptoError` into the static-string
-/// detail expected by [`KeyError::Primitive`](crate::engine::error::KeyError::Primitive). The message shape is
+/// detail expected by [`KeyError::Primitive`]. The message shape is
 /// stable across the `shekyl-crypto-pq` API; we list the primitives
 /// the lifecycle paths can plausibly hit.
 pub(super) fn rederivation_failure_detail(_err: &shekyl_crypto_pq::CryptoError) -> &'static str {
