@@ -92,7 +92,7 @@ Upstream commits are taken on their merits. These are not taken:
 
 | Upstream commit | What it does | Why the fork rejects it |
 |---|---|---|
-| `3383652` | Removes the evaluation-form (Barycentric) divisor calculator and constructs divisors over `Poly`'s arithmetic. | It makes a spend prove 3.7 to 6.4 times slower on the floor device. The calculator's defect, a division undefined where an evaluation point equals a curve point's x coordinate, is fixed at its cause instead: the calculator evaluates at points that are the x coordinate of no curve point. |
+| `3383652` | Removes the evaluation-form (Barycentric) divisor calculator and constructs divisors over `Poly`'s arithmetic. | It makes a spend prove 3.7 to 6.4 times slower, measured as a same-host comparison on a Raspberry Pi 4 (an ARM reading, not taken on the floor device). The calculator's defect, a division undefined where an evaluation point equals a curve point's x coordinate, is fixed at its cause instead: the calculator evaluates at points that are the x coordinate of no curve point. |
 | `33c42e2` | Reworks the interpolation weights for evaluation points 0, 1, 2, … | Superseded. The off-curve evaluation points need the general Barycentric weights, which replace them. |
 
 **What the fork ships in their place.** For each curve, the evaluation points
