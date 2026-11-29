@@ -16,7 +16,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Target: pre-genesis
 
 - **A reference outside the age window still pays for its proofs before the door refuses it.** The window (CEN-I11) reads only public chain facts, but it is judged inside the chain-bound step, after the proofs (`rust/shekyl-chain-rules/src/rules/tx_against.rs`). Named blocker: moving it before the proofs splits a consensus step in `shekyl-chain-rules`, which is its own round (rule 126); the Step 0 review recorded it as a finding (Rick, 2026-11-23).
-  - Owner: the chain-rules lane, as its own round — [`CONSENSUS_RULE_CENSUS.md`](design/CONSENSUS_RULE_CENSUS.md) (CEN-I11; recorded by the Step 0 review, `docs/completed/POOL_OWNER_ROUND.md` §5b)
+  - Owner: the chain-rules lane, as its own round — [`CONSENSUS_RULE_CENSUS.md`](design/CONSENSUS_RULE_CENSUS.md) (CEN-I11; recorded by the Step 0 review, `docs/design/POOL_OWNER_ROUND.md` §5b)
   - Target: pre-genesis
 
 - **The Windows release archive is not yet independently reproducible: two gitian builds of one commit differ in 22 unloaded COFF symbols.** rustc generates the raw-dylib import libraries for `windows-link` 0.2.1 in a randomly named temporary folder, that name lands in the symbols, and the PE checksum follows; the loaded image is identical, and the zip's file times are normalized. The 1.97 toolchain PR finds out whether 1.97 still builds those import libraries the same way and fixes the cause there; release builds keep their symbol tables on every platform, so stripping is not the fix.

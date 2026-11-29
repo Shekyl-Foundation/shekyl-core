@@ -8,7 +8,7 @@ and the 2c round (F40, F41); the rounds' decisions (D1–D5) and findings
 (F1–F41) are recorded in §1. §3 and §4 state the admission engine as built:
 the engine parses, sends one offer through the caller's door, and names the
 verdict; the pool's owner and its door judge (rulings in
-[`POOL_OWNER_ROUND.md`](../completed/POOL_OWNER_ROUND.md) RV-6, RV-7, §5a and §5b). §8's
+[`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) RV-6, RV-7, §5a and §5b). §8's
 dispositions and §12's PR table are the record the contract froze on.
 **Process rule:** [`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc)
 (consensus-adjacent: the submit path is judged by the same door as every
@@ -413,7 +413,7 @@ The engine lives in `rust/shekyl-daemon-rpc/src/submit/`. It parses the
 submission, runs one pre-gate, and sends one offer to the pool's owner
 (`shekyl-mempool`, `src/owner/`). The owner's door judges the transaction.
 The engine names the wire verdict from the door's answer and the facts the
-owner read ([`POOL_OWNER_ROUND.md`](../completed/POOL_OWNER_ROUND.md) RV-6, §5a, §5b).
+owner read ([`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) RV-6, §5a, §5b).
 The engine holds no consensus rule, verifies no proof and has no fee gate
 of its own (`the_engine_has_no_fee_gate_of_its_own`,
 `rust/shekyl-daemon-rpc/tests/submit_engine.rs:485`). Paths below are
@@ -469,7 +469,7 @@ gate. (The decoy-median heuristics are vacuous on Shekyl: they operate on
 **The Reinstate refusal (rule 21).** No wallet builds a Reinstate bond post.
 Phase A refuses one `Malformed` under that reopening criterion: a producer,
 and a ruled fact set for it (`phase_a.rs:450-467`;
-[`POOL_OWNER_ROUND.md`](../completed/POOL_OWNER_ROUND.md) §5b point 1). The refusal is
+[`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5b point 1). The refusal is
 not a safety rule: the pool's door judges a peer's Reinstate and can admit
 it. A `HoldingsUpdate` (discriminant 3) is refused at decode.
 
@@ -495,7 +495,7 @@ connection (`mod.rs:138-149`). Both doors carry the offer as a stem
 
 **The owner's order, for every offer from every source**
 (`shekyl-mempool/src/owner/core.rs`, `take_offer` and `apply`;
-[`POOL_OWNER_ROUND.md`](../completed/POOL_OWNER_ROUND.md) §5b, rulings A to D):
+[`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5b, rulings A to D):
 
 1. The first reading: keyed lookups only (§3.2).
 2. In chain: answered `Duplicate(OnChain)`.

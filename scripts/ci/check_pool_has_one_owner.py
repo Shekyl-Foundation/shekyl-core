@@ -4,7 +4,7 @@
 # All rights reserved.
 # BSD-3-Clause
 #
-# The pool has one owner (docs/completed/POOL_OWNER_ROUND.md RV-1, RV-9).
+# The pool has one owner (docs/design/POOL_OWNER_ROUND.md RV-1, RV-9).
 #
 # One thread in shekyl-mempool holds the transaction pool and every other
 # part of the node sends it messages. A lock around the pool would let a

@@ -1,6 +1,6 @@
 # Pool owner, Step 0: the submit verifier against the pool door, row by row
 
-**Status:** RECORD. Ruled with the Step 0 review, A to D (Rick, 2026-11-23), in [`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5b. Read at dev `a277bed759`; the verifier it reads (`shekyl-daemon-rpc/src/submit/verifier.rs`) is deleted by #1581. Kept as the record the submit engine's `classify` mapping was built from.
+**Status:** RECORD. Ruled with the Step 0 review, A to D (Rick, 2026-11-23), in [`POOL_OWNER_ROUND.md`](../design/POOL_OWNER_ROUND.md) §5b. Read at dev `a277bed759`; the verifier it reads (`shekyl-daemon-rpc/src/submit/verifier.rs`) is deleted by #1581. Kept as the record the submit engine's `classify` mapping was built from.
 
 
 ## Relay lane's reading, for Rick (2026-11-23, at dev `a277bed759`)

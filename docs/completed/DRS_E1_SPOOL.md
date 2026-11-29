@@ -1,6 +1,6 @@
 # DRS-E1 S-POOL — the transaction pool's store: increment plan and Round-0 pre-flight
 
-**Status:** ⛔ **RETIRED (2026-11-28)** — the pool has no file (Rick, 2026-11-28; [`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5c). #1581 deletes `shekyl-chain-store::pool::PoolStore` and every table this plan built; the pool is held in memory by its owner and starts empty. This document is the record of the file store it specified.
+**Status:** ⛔ **RETIRED (2026-11-28)** — the pool has no file (Rick, 2026-11-28; [`POOL_OWNER_ROUND.md`](../design/POOL_OWNER_ROUND.md) §5c). #1581 deletes `shekyl-chain-store::pool::PoolStore` and every table this plan built; the pool is held in memory by its owner and starts empty. This document is the record of the file store it specified.
 
 **Was:** LANDED — **implemented 2026-09-24** on the S-POOL increment PR,
 stacked on the pre-flight (#849) and cut at `f099d70df` (three commits, §7
