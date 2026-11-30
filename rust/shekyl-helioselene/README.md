@@ -74,6 +74,12 @@ fixed with commit `00bafcf08e9f0bbe334e68b6d89ddbaccc292c6c`.
 <https://github.com/VeridiseAuditing/helioselene-dafny-proofs>. Every change to this directory since
 that assessment is recorded here, newest first:
 
+- **2026-11-30: CA-2's fix** (`CRYPTO_AUDIT.md` §2). Nine 0-or-all-ones masks pass through `opaque`,
+  the identity on a `Limb` through `shekyl-ct-barrier`'s value barrier: `red256`'s `high_bit`;
+  `red512`'s 384th- and 256th-bit carries; `red1`'s `borrow`; `Sub`'s `underflowed`; `invert`'s
+  `a_is_odd`, `a_lt_b`, `u_sub_v_neg` and `result_is_odd`. Every value is the one the verified code
+  computes: a 1,000,000-iteration equivalence against the field before the change is bit-identical.
+  The module documentation lists the same.
 - **2026-11-29:** a provenance comment at the top of each file. No code change.
 - **Since vendoring:** the code is formatted with shekyl-core's rustfmt style rather than upstream's
   (whitespace only).

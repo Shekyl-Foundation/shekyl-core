@@ -17,6 +17,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+shekyl-ct-barrier = { path = "../shekyl-ct-barrier" }
 std-shims = { version = "0.1.4", default-features = false, optional = true }
 
 rand_core = { version = "0.6", default-features = false }

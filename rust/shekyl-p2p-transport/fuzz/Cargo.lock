@@ -1103,6 +1103,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-ct-barrier"
+version = "3.1.0"
+
+[[package]]
 name = "shekyl-curve-generators"
 version = "0.4.0"
 dependencies = [
@@ -1169,6 +1173,7 @@ dependencies = [
  "ff",
  "group",
  "rand_core",
+ "shekyl-ct-barrier",
  "std-shims",
  "subtle",
  "zeroize",

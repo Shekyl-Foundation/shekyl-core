@@ -13,6 +13,7 @@ const TWO_MODULUS_255_DISTANCE: U128 = U128::from_be_hex("11956fc5cd2c19d00cf5e9
 pub(crate) fn red256(mut a: U256) -> HelioseleneField {
     // If the highest bit is set, we clear it and add the distance to the modulus
     let high_bit = (a.as_limbs()[U256::LIMBS - 1] >> (Limb::BITS - 1)).wrapping_neg();
+    let high_bit = opaque(high_bit);
     a.as_limbs_mut()[U256::LIMBS - 1] = a.as_limbs()[U256::LIMBS - 1] & (Limb::MAX >> 1);
     let mut carry = Limb::ZERO;
     for j in 0..U128::LIMBS {
@@ -82,7 +83,7 @@ pub(crate) fn red512(wide: (U256, U256)) -> HelioseleneField {
         2**384 # The bound representable by the remaining limbs
       ```
     */
-    let three_eighty_four_carry = carry.wrapping_neg();
+    let three_eighty_four_carry = opaque(carry.wrapping_neg());
     let mut carry = Limb::ZERO;
     for j in 0..U128::LIMBS {
         (limbs[U128::LIMBS + j], carry) = add_with_bounded_overflow(
@@ -118,7 +119,7 @@ pub(crate) fn red512(wide: (U256, U256)) -> HelioseleneField {
     }
 
     // As with the 384th bit, we now reduce out the 256th bit if set, which again won't overflow
-    let two_fifty_six_carry = carry.wrapping_neg();
+    let two_fifty_six_carry = opaque(carry.wrapping_neg());
     let mut carry = Limb::ZERO;
     for i in 0..U128::LIMBS {
         (limbs[i], carry) = add_with_bounded_overflow(

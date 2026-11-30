@@ -6,6 +6,20 @@
 //! The code formally verified by Veridise
 //! (https://github.com/VeridiseAuditing/helioselene-dafny-proofs).
 //!
+//! Shekyl's diff from the verified code (the crate README logs every change): nine masks pass
+//! through [`opaque`], the identity on a `Limb`. They are the 0-or-all-ones masks built from a
+//! carry, a borrow or a bit:
+//! - `red256`'s `high_bit`, and `red512`'s `three_eighty_four_carry` and `two_fifty_six_carry`
+//!   (`red.rs`);
+//! - `red1`'s `borrow` and `Sub`'s `underflowed` (this file);
+//! - `invert`'s `a_is_odd`, `a_lt_b`, `u_sub_v_neg` and `result_is_odd` (`invert.rs`);
+//!   `should_negate` and `both` are built from two of them.
+//!
+//! No arithmetic changes: every value is the one the verified code computes. The barrier only stops
+//! LLVM from seeing that a mask is 0 or all-ones. Inlined into a loop, LLVM's x86 CMOV converter
+//! otherwise turns `mask & constant` and the `select_word` formula into a conditional jump on the
+//! carry or borrow (monero-oxide#207; shekyl-core `CRYPTO_AUDIT.md`, CA-2).
+//!
 //! All of these functions are marked `inline(always)` as they're generally wrapped into the public
 //! API, not directly published, and once inlined into the wrappers, it's up to them to decide the
 //! inlining policy.
@@ -43,6 +57,15 @@ fn add_with_bounded_overflow(a: Limb, b: Limb, c: Limb) -> (Limb, Limb) {
     (Limb(limb), Limb(Word::from(carry1 | carry2)))
 }
 
+/// A mask made opaque to the optimizer: the identity, through `shekyl-ct-barrier`'s
+/// `value_barrier_u64`, an empty `asm!` on one register (`rust/shekyl-ct-barrier/AUDIT.md`).
+///
+/// Shekyl's addition to the verified code; see this module's documentation.
+#[inline(always)]
+fn opaque(mask: Limb) -> Limb {
+    Limb(shekyl_ct_barrier::value_barrier_u64(mask.0))
+}
+
 // The following methods correspond to the explicit "Additional verified methods"
 
 /// This selection formula is inherited from `subtle`.
@@ -63,6 +86,7 @@ fn sub_value(a: U256, b: U256) -> (U256, Limb) {
 #[inline(always)]
 fn red1(a: U256) -> U256 {
     let (reduced, borrow) = sub_value(a, MODULUS);
+    let borrow = opaque(borrow);
     let mut out = U256::ZERO;
     for j in 0..U256::LIMBS {
         out.as_limbs_mut()[j] = select_word(reduced.as_limbs()[j], a.as_limbs()[j], borrow);
@@ -83,6 +107,7 @@ impl Sub for HelioseleneField {
     #[inline(always)]
     fn sub(self, b: Self) -> Self::Output {
         let (candidate, underflowed) = sub_value(self.0, b.0);
+        let underflowed = opaque(underflowed);
         let plus_modulus = candidate.wrapping_add(&MODULUS);
         let mut out = U256::ZERO;
         for j in 0..U256::LIMBS {

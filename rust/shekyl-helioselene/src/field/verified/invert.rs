@@ -38,7 +38,7 @@ pub(crate) fn invert(value: &HelioseleneField) -> CtOption<HelioseleneField> {
         let a_b_bits = (a.bits() as u32) + (b.bits() as u32);
 
         let a_is_odd = a.as_limbs()[0].0 & 1;
-        let a_is_odd = Limb(a_is_odd).wrapping_neg();
+        let a_is_odd = opaque(Limb(a_is_odd).wrapping_neg());
 
         // Calculate `a - b`, which also yields if `a < b` by if it underflows
         let mut borrow = Limb::ZERO;
@@ -47,7 +47,7 @@ pub(crate) fn invert(value: &HelioseleneField) -> CtOption<HelioseleneField> {
             (a_sub_b.as_limbs_mut()[l], borrow) =
                 sub_with_bounded_overflow(a.as_limbs()[l], b.as_limbs()[l], borrow);
         }
-        let a_lt_b = borrow.wrapping_neg();
+        let a_lt_b = opaque(borrow.wrapping_neg());
 
         let both = a_is_odd & a_lt_b;
 
@@ -98,7 +98,7 @@ pub(crate) fn invert(value: &HelioseleneField) -> CtOption<HelioseleneField> {
             (u_sub_v.as_limbs_mut()[l], borrow) =
                 sub_with_bounded_overflow(u.as_limbs()[l], v.as_limbs()[l] & a_is_odd, borrow);
         }
-        let u_sub_v_neg = borrow.wrapping_neg();
+        let u_sub_v_neg = opaque(borrow.wrapping_neg());
 
         // Negate in the case `(a & 1) & (a < b)`
         let should_negate = a_is_odd & a_lt_b;
@@ -117,7 +117,7 @@ pub(crate) fn invert(value: &HelioseleneField) -> CtOption<HelioseleneField> {
 
         // Negation is the logical NOT *and* the addition of the constant `1`, so this is the
         // parity regardless of if we're about to perform a negation
-        let result_is_odd = (u_sub_v.as_limbs()[0] & Limb::ONE).wrapping_neg();
+        let result_is_odd = opaque((u_sub_v.as_limbs()[0] & Limb::ONE).wrapping_neg());
 
         /*
           This is a XOR as to allow `add_one_modulus` and `add_two_modulus` to be simultaneously
