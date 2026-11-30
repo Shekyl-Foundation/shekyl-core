@@ -96,7 +96,8 @@ pub fn plan(
         (None, Some(default)) => (default.clone(), Source::Machine, None),
         (None, None) => {
             return Err(Diagnostic::new(Code::SocketDirNone, Source::Machine)
-                .param("looked", session_dir_description()));
+                .param("looked", session_dir_description())
+                .param("ways", socket_dir_ways(std::env::consts::OS)));
         }
     };
     let refuse = |code: Code| {
@@ -265,6 +266,20 @@ fn session_dir_description() -> &'static str {
     }
 }
 
+/// The ways forward a refusal for no session directory names: only the ones
+/// this platform has (IG-Q104, amended 2026-11-30). Linux keeps a user's
+/// session past logout with `loginctl enable-linger`, but only where
+/// systemd-logind runs: a Linux without it has neither `/run/user` nor
+/// `loginctl`, so that way is worded as a condition. macOS, FreeBSD and
+/// Windows have no such command. `os` is `std::env::consts::OS`.
+fn socket_dir_ways(os: &str) -> &'static str {
+    if os == "linux" {
+        "run it unattended with `--service`, name a directory you own with `--rpc-socket-dir`, or, if this host runs systemd-logind, keep this user's session past logout with `loginctl enable-linger`"
+    } else {
+        "run it unattended with `--service`, or name a directory you own with `--rpc-socket-dir`"
+    }
+}
+
 /// The directory is this account's alone: it exists, is a directory and not
 /// a link, is owned by the effective user, has mode 0700, and is on a local
 /// filesystem. Returns its owner; the error is the condition that failed,
@@ -427,8 +442,41 @@ mod tests {
         .unwrap_err();
         assert_eq!(d.code, Code::SocketDirNone);
         let words = d.render();
-        for way in ["--service", "loginctl enable-linger", "--rpc-socket-dir"] {
+        for way in ["--service", "--rpc-socket-dir"] {
             assert!(words.contains(way), "{words}");
+        }
+        if cfg!(target_os = "linux") {
+            assert_eq!(words.matches("loginctl").count(), 1, "{words}");
+            assert!(
+                words.contains(
+                    "if this host runs systemd-logind, keep this user's session past logout with `loginctl enable-linger`"
+                ),
+                "{words}"
+            );
+        } else {
+            assert!(!words.contains("loginctl"), "{words}");
+        }
+    }
+
+    /// Each platform's refusal names only the ways forward it has: Linux
+    /// names `loginctl` once, inside the systemd-logind condition; macOS,
+    /// FreeBSD and Windows never name it. Red edit: give every platform
+    /// Linux's list and the others fail.
+    #[test]
+    fn the_ways_forward_are_the_platforms_own() {
+        let linux = socket_dir_ways("linux");
+        assert_eq!(linux.matches("loginctl").count(), 1, "{linux}");
+        assert!(
+            linux.contains("if this host runs systemd-logind, keep this user's session past logout with `loginctl enable-linger`"),
+            "{linux}"
+        );
+        for os in ["macos", "freebsd", "windows"] {
+            let ways = socket_dir_ways(os);
+            assert!(!ways.contains("loginctl"), "{os}: {ways}");
+            assert!(!ways.contains("logind"), "{os}: {ways}");
+            for way in ["--service", "--rpc-socket-dir"] {
+                assert!(ways.contains(way), "{os}: {ways}");
+            }
         }
     }
 

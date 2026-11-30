@@ -44,11 +44,19 @@ than searched for an old stem. A successor path such as `MM-slug` therefore
 has nothing a second pass can match: the sweep is idempotent. A block ratio
 written `rule (60/10)` is not a citation.
 
+The table's key is the number and the repository (ruled 2026-11-30): one
+number can be vacated in two repositories with different successors.
+`--repo` names the repository the swept tree is. A number takes that
+repository's row; a number only another repository vacated takes that
+repository's row, since the citation is of its rule. A number two other
+repositories vacated, with no row here, is ambiguous: it is reported and
+left for a hand edit, and the gate keeps flagging it.
+
 Usage:
-  sweep_rule_citations.py              report what would change, exit 1 if anything would
-  sweep_rule_citations.py --write      rewrite the files
-  sweep_rule_citations.py --report     also print every rewrite, file:line: old -> new
-  sweep_rule_citations.py --selftest   rewrite the gate's planted forms and require them stable
+  sweep_rule_citations.py --repo core              report what would change, exit 1 if anything would
+  sweep_rule_citations.py --repo core --write      rewrite the files
+  sweep_rule_citations.py --repo core --report     also print every rewrite, file:line: old -> new
+  sweep_rule_citations.py --repo core --selftest   rewrite the gate's planted forms and require them stable
 """
 
 from __future__ import annotations
@@ -61,6 +69,7 @@ import sys
 from dataclasses import dataclass
 
 DATA = ".cursor/rules/vacated-numbers.tsv"
+REPOS = ("core", "gui", "prism")
 
 # Paths the sweep never rewrites, each with its reason. They are the only
 # files that must name the vacated numbers: the data, the gate that reads it,
@@ -143,8 +152,9 @@ class RuleLink:
         return f"{self.prefix}{self.stem}{self.ext}{self.suffix}"
 
 
-def load(root: str) -> dict[str, Vacated]:
-    rows: dict[str, Vacated] = {}
+def load(root: str) -> list[Vacated]:
+    """Every row. The key is the number and the repository."""
+    rows: dict[tuple[str, str], Vacated] = {}
     with open(os.path.join(root, DATA), encoding="utf-8") as fh:
         for line in fh:
             line = line.rstrip("\n")
@@ -156,12 +166,37 @@ def load(root: str) -> dict[str, Vacated]:
             v = Vacated(*parts)
             if v.status not in ("renumbered", "retired"):
                 raise SystemExit(f"{DATA}: unknown status {v.status!r}")
-            if v.number in rows:
-                raise SystemExit(f"{DATA}: duplicate number {v.number}")
-            rows[v.number] = v
+            if v.repo not in REPOS:
+                raise SystemExit(f"{DATA}: unknown repository {v.repo!r}")
+            if (v.number, v.repo) in rows:
+                raise SystemExit(f"{DATA}: a second row for number {v.number} in {v.repo}")
+            rows[(v.number, v.repo)] = v
     if not rows:
         raise SystemExit(f"{DATA}: no rows; a sweep over nothing would pass having done nothing")
-    return rows
+    return list(rows.values())
+
+
+def view(rows: list[Vacated], repo: str) -> tuple[dict[str, Vacated], dict[str, list[Vacated]]]:
+    """(number -> the row a citation in `repo` goes to, number -> rows it cannot choose between).
+
+    This repository's own row first. A number only one other repository
+    vacated takes that row. A number two others vacated, with no row here,
+    is ambiguous and is not rewritten.
+    """
+    by_number: dict[str, list[Vacated]] = {}
+    for v in rows:
+        by_number.setdefault(v.number, []).append(v)
+    chosen: dict[str, Vacated] = {}
+    ambiguous: dict[str, list[Vacated]] = {}
+    for n, held in by_number.items():
+        own = [v for v in held if v.repo == repo]
+        if own:
+            chosen[n] = own[0]
+        elif len(held) == 1:
+            chosen[n] = held[0]
+        else:
+            ambiguous[n] = held
+    return chosen, ambiguous
 
 
 def tracked_text_files(root: str) -> list[str]:
@@ -211,6 +246,7 @@ def parse_rule_link(url: str) -> RuleLink | None:
 
 def rewritten_link(
     link: RuleLink, label: str, by_old: dict[str, Vacated], vac: dict[str, Vacated], citing: str,
+    every: dict[str, list[Vacated]],
 ) -> tuple[str, str] | None:
     """(new label, new url), or None when this link is not a vacated citation.
 
@@ -224,15 +260,23 @@ def rewritten_link(
         if row.status == "renumbered":
             return row.new_number, RuleLink(link.prefix, row.successor, link.ext, link.suffix).url
         return row.record_stem, record_path(row, citing, link.prefix or ".")
-    named = vac.get(label)
-    if named is not None and named.status == "renumbered" and link.stem == named.successor:
-        return named.new_number, link.url
+    # The path already names a successor, maybe another repository's: the
+    # link is right and only its label moves to that file's number.
+    for named in every.get(label, []):
+        if named.status == "renumbered" and link.stem == named.successor:
+            return named.new_number, link.url
     return None
 
 
-def sweep_text(path: str, text: str, vac: dict[str, Vacated]) -> tuple[str, list[tuple[int, str, str]]]:
+def sweep_text(
+    path: str, text: str, vac: dict[str, Vacated], every: dict[str, list[Vacated]] | None = None,
+) -> tuple[str, list[tuple[int, str, str]]]:
+    """Rewrite `text`. `vac` is one repository's view (`view`); `every` holds
+    all rows by number, for a link whose path already names a successor."""
     edits: list[tuple[int, str, str]] = []
     by_old = {v.old: v for v in vac.values()}
+    if every is None:
+        every = {n: [v] for n, v in vac.items()}
 
     def note(m: re.Match, new: str) -> str:
         if new != m.group(0):
@@ -243,7 +287,7 @@ def sweep_text(path: str, text: str, vac: dict[str, Vacated]) -> tuple[str, list
         parsed = parse_rule_link(m.group("url"))
         if parsed is None:
             return m.group(0)
-        moved = rewritten_link(parsed, m.group("n"), by_old, vac, path)
+        moved = rewritten_link(parsed, m.group("n"), by_old, vac, path, every)
         if moved is None:
             return m.group(0)
         label, url = moved
@@ -272,7 +316,7 @@ def sweep_text(path: str, text: str, vac: dict[str, Vacated]) -> tuple[str, list
     # The old file stem, bare or in a path, with or without .mdc. The boundary
     # is a word boundary, so the stem does not match inside a successor that
     # merely ends in the same digits.
-    olds = "|".join(re.escape(v.old) for v in vac.values())
+    olds = "|".join(sorted({re.escape(v.old) for v in vac.values()}))
     stem = re.compile(rf"(?P<pre>(?:\.\.?/)*(?:\.cursor/rules/)?)\b(?P<old>{olds})\b(?P<ext>\.mdc)?")
 
     def r_stem(m: re.Match) -> str:
@@ -284,7 +328,8 @@ def sweep_text(path: str, text: str, vac: dict[str, Vacated]) -> tuple[str, list
             return note(m, record_path(row, path, pre))
         return note(m, row.record_stem)
 
-    text = stem.sub(r_stem, text)
+    if olds:
+        text = stem.sub(r_stem, text)
 
     def r_cite(m: re.Match) -> str:
         listed = m.group("list")
@@ -351,22 +396,31 @@ def load_gate(root: str):
     return module
 
 
-def selftest(root: str) -> int:
+def selftest(root: str, repo: str) -> int:
     gate = load_gate(root)
     rows = gate.load(root)
-    vac = load(root)
-    if {r["number"] for r in rows} != set(vac):
-        print("SELFTEST FAIL: the sweep and the gate read different vacated numbers")
+    every_row = load(root)
+    if {(r["number"], r["repo"]) for r in rows} != {(v.number, v.repo) for v in every_row}:
+        print("SELFTEST FAIL: the sweep and the gate read different vacated rows")
         return 1
+    vac, ambiguous = view(every_row, repo)
+    every: dict[str, list[Vacated]] = {}
+    for v in every_row:
+        every.setdefault(v.number, []).append(v)
     if not any(v.status == "renumbered" for v in vac.values()):
         print("SELFTEST FAIL: no renumbered row; the successor-path case would not run")
         return 1
     if not any(v.status == "retired" for v in vac.values()):
         print("SELFTEST FAIL: no retired row; the record-path case would not run")
         return 1
-    scan = gate.detector(rows)
+    scan = gate.detector(rows, repo)
     planted = gate.plants(rows)
-    citations = [(name, rel, body) for name, rel, body in planted if not rel.startswith(".cursor/rules/")]
+
+    def names_ambiguous(body: str) -> bool:
+        return any(re.search(rf"(?<![\d.]){n}(?!\d)", body) for n in ambiguous)
+
+    citations = [(name, rel, body) for name, rel, body in planted
+                 if not rel.startswith(".cursor/rules/") and not names_ambiguous(body)]
     if not citations:
         print("SELFTEST FAIL: the gate planted no citation; the sweep would pass having rewritten nothing")
         return 1
@@ -374,7 +428,7 @@ def selftest(root: str) -> int:
 
     def stable(name: str, rel: str, body: str, require_edit: bool) -> str:
         nonlocal ok
-        new, edits = sweep_text(rel, body, vac)
+        new, edits = sweep_text(rel, body, vac, every)
         if require_edit and not edits:
             print(f"SELFTEST FAIL: {name!r} was not rewritten")
             ok = False
@@ -382,7 +436,7 @@ def selftest(root: str) -> int:
         if left:
             print(f"SELFTEST FAIL: {name!r} still flagged after rewrite: {left[0]}")
             ok = False
-        again, edits2 = sweep_text(rel, new, vac)
+        again, edits2 = sweep_text(rel, new, vac, every)
         if again != new or edits2:
             print(f"SELFTEST FAIL: {name!r} changed on a second pass: {again!r}")
             ok = False
@@ -427,7 +481,7 @@ def selftest(root: str) -> int:
                 print(f"SELFTEST FAIL: {decimal!r} became {got!r}")
                 ok = False
             held = f"see rule {row.new_number} for this"
-            got, edits = sweep_text("doc.md", held, vac)
+            got, edits = sweep_text("doc.md", held, vac, every)
             if got != held or edits or any(True for _ in scan(held)):
                 print(f"SELFTEST FAIL: a successor citation moved or was flagged: {got!r}")
                 ok = False
@@ -442,10 +496,40 @@ def selftest(root: str) -> int:
         f"rules (**05** live; {sample.number} at close)",
     )
     for held in held_parens:
-        got, edits = sweep_text("doc.md", held, vac)
+        got, edits = sweep_text("doc.md", held, vac, every)
         if got != held or edits or any(True for _ in scan(held)):
             print(f"SELFTEST FAIL: a quantity or a count moved or was flagged: {held!r} -> {got!r}")
             ok = False
+
+    # One number vacated in two repositories (ruled 2026-11-30): each
+    # repository's sweep writes its own successor, a repository with no row
+    # of its own leaves the citation and reports it, and a link whose path
+    # already names another repository's successor keeps that path. The
+    # data must hold such a number, or this would pass having run nothing.
+    shared = sorted(n for n, held in every.items() if len({v.repo for v in held}) > 1)
+    if not shared:
+        print(f"SELFTEST FAIL: {DATA} has no number with two repositories' rows")
+        ok = False
+    for n in shared[:1]:
+        held = every[n]
+        for r in REPOS:
+            r_vac, r_amb = view(every_row, r)
+            own = [v for v in held if v.repo == r]
+            got, _ = sweep_text("doc.md", f"see rule {n} for this", r_vac, every)
+            want = f"see rule {own[0].new_number} for this" if own else f"see rule {n} for this"
+            if got != want or (not own and n not in r_amb):
+                print(f"SELFTEST FAIL: in {r}, rule {n} became {got!r}, want {want!r}")
+                ok = False
+            for other in held:
+                if other.repo == r or other.status != "renumbered":
+                    continue
+                link = f"[`{n}`]({other.successor}.mdc)"
+                got, _ = sweep_text("doc.md", link, r_vac, every)
+                want = f"[`{other.new_number}`]({other.successor}.mdc)"
+                if got != want:
+                    print(f"SELFTEST FAIL: in {r}, {link!r} became {got!r}, want {want!r}")
+                    ok = False
+        print(f"selftest: number {n}, vacated in {', '.join(v.repo for v in held)}: each repository writes its own successor: {'yes' if ok else 'NO'}")
     if ok:
         print(f"selftest: {len(planted)} forms planted by the gate; {len(citations)} citations rewrite once and stay put")
     else:
@@ -456,13 +540,19 @@ def selftest(root: str) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--root", default=".")
+    ap.add_argument("--repo", required=True, choices=REPOS,
+                    help="the repository the swept tree is: a number takes its successor here")
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
-        return selftest(a.root)
-    vac = load(a.root)
+        return selftest(a.root, a.repo)
+    every_row = load(a.root)
+    vac, ambiguous = view(every_row, a.repo)
+    every: dict[str, list[Vacated]] = {}
+    for v in every_row:
+        every.setdefault(v.number, []).append(v)
     print("excluded (never rewritten):")
     for p, why in EXCLUDED.items():
         print(f"  {p}: {why}")
@@ -478,7 +568,7 @@ def main() -> int:
                 text = fh.read()
         except UnicodeDecodeError:
             continue
-        new, edits = sweep_text(rel, text, vac)
+        new, edits = sweep_text(rel, text, vac, every)
         if not edits:
             continue
         files += 1
@@ -492,6 +582,9 @@ def main() -> int:
             with open(full, "w", encoding="utf-8") as fh:
                 fh.write(new)
     print(f"{total} citations in {files} files" + (" rewritten" if a.write else " to rewrite"))
+    for n, held in sorted(ambiguous.items()):
+        print(f"  not rewritten in {a.repo}, which has no row for {n}: "
+              + " or ".join(f"{v.repo}'s {v.successor}" for v in held) + "; the gate names any citation of it")
     for top, n in sorted(per_top.items(), key=lambda kv: -kv[1]):
         print(f"  {top}: {n}")
     return 0 if (a.write or total == 0) else 1
