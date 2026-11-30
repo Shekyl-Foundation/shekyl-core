@@ -7,9 +7,10 @@
 //! readings, and the verdict named from the door's answer.
 //!
 //! Both calls run on the owner's thread. The chain at either reading is
-//! [`KeyedChain`]: keyed lookups, including a transaction's height from the
-//! snapshot. The pool at the first reading is what the caller may know.
-//! The pool at the answer after the proofs is every entry.
+//! [`KeyedChain`](shekyl_mempool::owner::KeyedChain): keyed lookups,
+//! including a transaction's height from the snapshot. The pool at the
+//! first reading is what the caller may know. The pool at the answer after
+//! the proofs is every entry.
 
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
