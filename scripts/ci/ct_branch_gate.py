@@ -28,7 +28,7 @@ Usage:
 ARCH: x86_64 | aarch64 | x86_64-pe (windows-gnu) | x86_64-msvc | x86_64-macho | aarch64-macho
 
 x86_64-msvc reads a PE linked by MSVC's toolchain, whose line tables are in the PDB beside it (the
-path the PE records). LLVM's `llvm-addr2line` reads it with LLVM's native PDB reader, which needs no
+path the PE records). LLVM's `llvm-symbolizer` reads it with LLVM's native PDB reader, which needs no
 Windows component. The image has no symbol table, so functions are the ranges of its exception
 directory (`.pdata`), read from the PE itself, and panic entry points are the call targets the PDB
 names as panics.
@@ -75,7 +75,9 @@ TOOLS = {
     "x86_64-macho": ("llvm-objdump", "llvm-addr2line"),
     "aarch64-macho": ("llvm-objdump", "llvm-addr2line"),
     # x86_64-pc-windows-msvc: a PE whose line tables are in its PDB (LLVM's native PDB reader).
-    "x86_64-msvc": ("llvm-objdump", "llvm-addr2line"),
+    # llvm-symbolizer, not llvm-addr2line: Visual Studio's LLVM ships the first only. Its GNU
+    # output style is addr2line's, byte for byte.
+    "x86_64-msvc": ("llvm-objdump", "llvm-symbolizer"),
 }
 SECTION = {"x86_64-macho": "__text", "aarch64-macho": "__text"}
 NM = {"x86_64-pe": "x86_64-w64-mingw32-nm", "x86_64-macho": "llvm-nm", "aarch64-macho": "llvm-nm"}
@@ -193,7 +195,7 @@ def function_names(binary, addresses):
     for start in range(0, len(addresses), 2000):
         chunk = addresses[start:start + 2000]
         out = subprocess.run(
-            [TOOLS["x86_64-msvc"][1], "-a", "-f", "-C", "-e", binary] + [hex(a) for a in chunk],
+            symbolize_cmd("x86_64-msvc", binary, inlining=False) + [hex(a) for a in chunk],
             check=True, capture_output=True, text=True,
         ).stdout.splitlines()
         for i in range(0, len(out) - 2, 3):
@@ -239,12 +241,21 @@ def reaches_panic(body, index, panics, got):
     return False
 
 
+def symbolize_cmd(arch, binary, inlining=True):
+    """addr2line's `-a -f [-i] -C -e BINARY`, or llvm-symbolizer's GNU-style equivalent."""
+    tool = TOOLS[arch][1]
+    if os.path.basename(tool).startswith("llvm-symbolizer"):
+        return [tool, "--output-style=GNU", "--addresses", "--functions=linkage",
+                "--inlining" if inlining else "--no-inlines", "--demangle", f"--obj={binary}"]
+    return [tool, "-a", "-f"] + (["-i"] if inlining else []) + ["-C", "-e", binary]
+
+
 def frames(binary, arch, addresses):
     result = {}
     for start in range(0, len(addresses), 2000):
         chunk = addresses[start:start + 2000]
         out = subprocess.run(
-            [TOOLS[arch][1], "-a", "-f", "-i", "-C", "-e", binary] + [hex(a) for a in chunk],
+            symbolize_cmd(arch, binary) + [hex(a) for a in chunk],
             check=True, capture_output=True, text=True,
         ).stdout.splitlines()
         current, i = None, 0
@@ -330,7 +341,7 @@ def short(path_line):
     return path_line
 
 
-def classify(branches, where, subjects, allowed, want_list=False):
+def classify(branches, where, subjects, allowed, want_list=False, report_only=()):
     """Classify each branch by the first subject frame inlined at it.
 
     `branches`: (addr, function name, is back-edge, reaches panic, mnemonic);
@@ -345,7 +356,11 @@ def classify(branches, where, subjects, allowed, want_list=False):
         hit = [(s, f) for f in fs for s in subjects if SUBJECTS[s].search(f[1])]
         if not hit:
             continue
-        subject, frame = hit[0]
+        # The innermost frame of an ENFORCING subject takes the branch, wherever it sits in the
+        # inline stack: a report-only subject's code inlined into the field is still the field's
+        # branch. So what is enforced never depends on which report-only subjects a run names.
+        enforcing = [h for h in hit if h[0] not in report_only]
+        subject, frame = (enforcing or hit)[0]
         key = short(frame[1])
         # Line 0: code the compiler emitted with no source line (in an inlined function, often its
         # bounds checks); llvm-addr2line prints it as `:0`, GNU addr2line as `:?`. It has no text to
@@ -414,11 +429,13 @@ def selftest():
         open(red, "w").write("\n".join(lines) + "\n")
         key = lambda n: f"shekyl-helioselene/src/field/verified/red.rs:{n}"
         allowed = {key(3): {line_hash(lines[2]): "loop over a fixed count"}}
-        fr = lambda n: [("red512", f"{red}:{n}")]
+        # Frames carry `/` on every host, as frames() normalises them.
+        redp = red.replace(os.sep, "/")
+        fr = lambda n: [("red512", f"{redp}:{n}")]
         subj = ["helioselene-field"]
 
         def run(branches, where, allow=allowed, report_only=(), subjects=subj):
-            res = classify(branches, where, subjects, allow)
+            res = classify(branches, where, subjects, allow, report_only=set(report_only))
             return verdict(*res, subjects, set(report_only), out=lambda *_: None)
 
         cases = [
@@ -436,12 +453,19 @@ def selftest():
                      {1: fr(3), 2: [("p", "/x/crypto/fcmps/src/lib.rs:9")]},
                      report_only=("prover",), subjects=["helioselene-field", "prover"]) == 0),
             ("a line-0 frame binds to the line that inlined it",
-             run([(1, "f", False, False, "jb")], {1: [("inner", f"{red}:0"), ("outer", f"{red}:3")]},
+             run([(1, "f", False, False, "jb")], {1: [("inner", f"{redp}:0"), ("outer", f"{redp}:3")]},
                  {key(0): {line_hash(lines[2]): "bounds check inlined at line 3"}}) == 0),
         ]
+        cases.append(("an enforcing frame outside a report-only innermost frame is enforced",
+                      run([(1, "f", False, False, "jb")],
+                          {1: [("p", "/x/crypto/fcmps/src/lib.rs:9"), ("red512", f"{redp}:2")]},
+                          report_only=("prover",), subjects=["helioselene-field", "prover"]) == 1
+                      and run([(1, "f", True, False, "jne")],
+                              {1: [("p", "/x/crypto/fcmps/src/lib.rs:9"), ("red512", f"{redp}:3")]},
+                              report_only=("prover",), subjects=["helioselene-field", "prover"]) == 0))
         # MSVC: a drive-letter path keys and reads like a POSIX one; .pdata ranges split the
         # disassembly, and a row outside every range is a function of its own.
-        drive = "C:" + red.replace(os.sep, "/") if os.name == "nt" else red
+        drive = redp
         cases.append(("a drive-letter path keys like a POSIX one",
                       short("C:/r/.cargo/registry/src/i/fips203-0.5.0/src/k_pke.rs:260") == "fips203-0.5.0/src/k_pke.rs:260"
                       and short("D:/a/rust/shekyl-helioselene/src/field/mod.rs:0") == "shekyl-helioselene/src/field/mod.rs:0"
@@ -499,7 +523,7 @@ def main(argv=None):
         print("FAIL: the binary has no line tables")
         return 1
     print(f"{a.arch} {os.path.basename(a.binary)}")
-    return verdict(*classify(branches, where, subjects, allowed, a.list), subjects, set(a.report_only))
+    return verdict(*classify(branches, where, subjects, allowed, a.list, set(a.report_only)), subjects, set(a.report_only))
 
 
 if __name__ == "__main__":
