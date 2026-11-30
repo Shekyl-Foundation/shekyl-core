@@ -12,17 +12,12 @@ use std::time::Duration;
 
 use super::super::super::posture::BootstrapPace;
 use super::{
-    announces, carrying, duration_ns, held, managed, policy, reach_usable, replied, socks,
-    takes_down, Action, Core, Input, Shown,
+    announces, duration_ns, policy, reach_usable, replied, said, socks, takes_down, verdict_lost,
+    verdict_recovers, Action, Core, Input, Shown,
 };
 
-/// The status in words, as the daemon's log says it.
-fn said(core: &Core) -> String {
-    shekyl_tor_status::render(&core.view(u64::MAX), Some("/data"))
-}
-
 fn says_progress(step: &super::Step) -> usize {
-    step.actions
+    step.actions()
         .iter()
         .filter(|action| matches!(action, Action::SayProgress))
         .count()
@@ -35,7 +30,7 @@ fn says_progress(step: &super::Step) -> usize {
 /// 2026-10-23).
 #[test]
 fn a_running_tor_is_sampled_and_a_late_reply_restarts_it() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     // The deferred writes' `SETCONF` is answered.
@@ -45,7 +40,11 @@ fn a_running_tor_is_sampled_and_a_late_reply_restarts_it() {
 
     // An answer re-arms it.
     let step = core.on_deadline(alive);
-    assert!(step.actions.contains(&Action::Sample), "{:?}", step.actions);
+    assert!(
+        step.actions().contains(&Action::Sample),
+        "{:?}",
+        step.actions()
+    );
     core.on(
         Input::DirectorySample {
             progress: Some(100),
@@ -64,7 +63,7 @@ fn a_running_tor_is_sampled_and_a_late_reply_restarts_it() {
 
     // A wedged Tor: the next sample's reply misses the bound.
     let step = core.on_deadline(2 * alive);
-    assert!(step.actions.contains(&Action::Sample));
+    assert!(step.actions().contains(&Action::Sample));
     let fault = core.on_deadline(2 * alive + duration_ns(policy().reply_bound));
     assert!(takes_down(&fault), "a late reply withdraws the route");
     // Health is the relay's verdict (`GS-Q3`), reported by the relay, not
@@ -76,18 +75,18 @@ fn a_running_tor_is_sampled_and_a_late_reply_restarts_it() {
 /// clears it, so an absent or stopping Tor is never asked.
 #[test]
 fn the_liveness_sample_ends_with_the_running_phase() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     core.on(Input::ProcessEnded { exit_code: Some(1) }, 1);
     let step = core.on_deadline(duration_ns(Duration::from_secs(4)));
     assert!(
-        !step.actions.contains(&Action::Sample),
+        !step.actions().contains(&Action::Sample),
         "{:?}",
-        step.actions
+        step.actions()
     );
 
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     core.on(Input::Shutdown, 1);
     assert!(
@@ -102,7 +101,7 @@ fn the_liveness_sample_ends_with_the_running_phase() {
 /// said nothing (Linux acceptance, 2026-10-23).
 #[test]
 fn a_bootstrap_says_its_progress_and_whether_bytes_are_moving() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch and its subscription. The progress line is not said from
@@ -123,7 +122,7 @@ fn a_bootstrap_says_its_progress_and_whether_bytes_are_moving() {
     assert_eq!(says_progress(&step), 1, "the progress line is said");
     // The same deadline's sample stays in flight. The next progress line
     // waits until that sample is answered.
-    if step.actions.contains(&Action::Sample) {
+    if step.actions().contains(&Action::Sample) {
         replied(&mut core, window);
     }
     assert_eq!(announces(&step), 0, "the line is not a posture warning");
@@ -161,7 +160,7 @@ fn a_bootstrap_says_its_progress_and_whether_bytes_are_moving() {
 /// does not claim a stall it did not measure.
 #[test]
 fn a_bootstrap_without_a_count_does_not_claim_a_stall() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     core.on(
@@ -184,7 +183,7 @@ fn a_bootstrap_without_a_count_does_not_claim_a_stall() {
 /// acceptance, 2026-10-24). Dropping the cause check fails this.
 #[test]
 fn a_blocked_bootstrap_is_said_by_its_cause_not_by_the_progress_line() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     let first = core.on(Input::ExternalBlocked, 1);
@@ -218,7 +217,7 @@ fn a_blocked_bootstrap_is_said_by_its_cause_not_by_the_progress_line() {
 /// `alive_every`. Assigning the policy interval fails this.
 #[test]
 fn the_progress_line_measures_the_span_it_names() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     replied(&mut core, 0);
@@ -261,7 +260,7 @@ fn the_progress_line_measures_the_span_it_names() {
 /// folding the notice back into `DirectorySample`, fails this.
 #[test]
 fn a_bootstrap_notice_leaves_the_traffic_sample_where_it_was_armed() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch, then the subscription; its `Replied` sends the first
@@ -282,7 +281,7 @@ fn a_bootstrap_notice_leaves_the_traffic_sample_where_it_was_armed() {
     // than the arm. The core does not import the actor's interval.
     let notice_at = sample_due / 2;
     let notice = core.on(Input::BootstrapNoted { progress: 40 }, notice_at);
-    assert!(notice.actions.is_empty(), "{:?}", notice.actions);
+    assert!(super::acts(&notice).is_empty(), "{:?}", notice.actions());
     assert_eq!(
         core.deadline(),
         Some(sample_due),
@@ -290,7 +289,7 @@ fn a_bootstrap_notice_leaves_the_traffic_sample_where_it_was_armed() {
     );
 
     let asked = core.on_deadline(sample_due);
-    assert!(asked.actions.contains(&Action::Sample));
+    assert!(asked.actions().contains(&Action::Sample));
     core.on(
         Input::DirectorySample {
             progress: Some(40),
@@ -304,7 +303,7 @@ fn a_bootstrap_notice_leaves_the_traffic_sample_where_it_was_armed() {
         Input::BootstrapNoted { progress: 40 },
         sample_due + notice_at,
     );
-    assert!(between.actions.is_empty());
+    assert!(super::acts(&between).is_empty());
     assert_eq!(
         core.deadline(),
         Some(sample_due + duration_ns(policy().sample_every))
@@ -320,17 +319,17 @@ fn a_bootstrap_notice_leaves_the_traffic_sample_where_it_was_armed() {
 }
 
 /// An origin-hold while Tor is still bootstrapping is a posture
-/// announcement. The progress line is a different action, so the hold is
-/// not logged as news.
+/// announcement: the node layer's loss and recovery asks are the posture
+/// line, not the progress line, so the hold is not logged as news.
 #[test]
 fn an_origin_hold_during_bootstrap_is_announced_not_said_as_progress() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
-    let up = core.on(carrying(), 0);
+    let up = core.on(verdict_recovers(), 0);
     assert_eq!(announces(&up), 1, "a recovery is the posture line");
     assert_eq!(says_progress(&up), 0);
-    let lost = core.on(held(), duration_ns(policy().cap) + 1);
+    let lost = core.on(verdict_lost(), duration_ns(policy().cap) + 1);
     assert_eq!(announces(&lost), 1, "a hold is the posture warning");
     assert_eq!(says_progress(&lost), 0);
     assert_eq!(core.status().shown, Shown::Bootstrapping);

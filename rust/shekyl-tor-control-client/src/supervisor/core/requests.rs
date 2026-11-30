@@ -405,9 +405,21 @@ impl super::Core {
     /// waits until the request in flight is answered. While one is in
     /// flight the tail is not run, so a probe or a route publish ordered
     /// after a sample cannot start before the sample is folded.
-    pub(super) fn route_requests(&mut self, now: u64, actions: Vec<Action>) -> Vec<Action> {
+    pub(super) fn route_requests(
+        &mut self,
+        now: u64,
+        items: Vec<super::Produced>,
+    ) -> Vec<super::Produced> {
+        use super::Produced;
         let mut immediate = Vec::new();
-        for action in actions {
+        for item in items {
+            // A report runs in this step, never behind a request: the host
+            // hears it where the fold put it among the other work that does
+            // not wait.
+            let Produced::Act(action) = item else {
+                immediate.push(item);
+                continue;
+            };
             // One publication at a time. The onion stays owed until the
             // add is answered, so a sample deadline or the endpoint
             // coming back while one is out asks for it again. That ask
@@ -432,7 +444,7 @@ impl super::Core {
                 // Speech and bookkeeping run in this step. A dial, a route
                 // publish, a progress line, and a pin check keep their place
                 // in the list, behind the request they follow.
-                Err(action) if !waits_for_reply(&action) => immediate.push(action),
+                Err(action) if !waits_for_reply(&action) => immediate.push(Produced::Act(action)),
                 Err(action) => self.requests.push_now(action),
             }
         }
@@ -445,14 +457,16 @@ impl super::Core {
                 Work::Now(action) => {
                     // A probe the reply already stood down is not dialed.
                     if self.action_stands(&action) {
-                        out.push(action);
+                        out.push(Produced::Act(action));
                     }
                 }
                 Work::Ask(request) => {
                     let (action, sent) = request.into_send();
                     if !self.action_stands(&action) {
                         match sent {
-                            Sent::DeleteOnion => out.extend(self.republish_withheld()),
+                            Sent::DeleteOnion => {
+                                out.extend(super::produced(self.republish_withheld()));
+                            }
                             Sent::FetchFrom { hsdir } => self.directory_fetch_withheld(hsdir),
                             _ => {}
                         }
@@ -469,7 +483,7 @@ impl super::Core {
                         self.forget_publication(now);
                     }
                     self.requests.sent(sent, now);
-                    out.push(action);
+                    out.push(Produced::Act(action));
                     break;
                 }
             }

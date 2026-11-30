@@ -134,7 +134,7 @@ fn a_newer_copy_after_our_own_round_names_no_one() {
             core.status().inbound
         );
         let report: Vec<Counted> = judged
-            .actions
+            .actions()
             .iter()
             .filter_map(|action| match action {
                 Action::DirectoriesSettled(report) => Some(report),

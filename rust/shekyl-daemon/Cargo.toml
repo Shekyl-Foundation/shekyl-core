@@ -89,6 +89,9 @@ hyper = { version = "1", default-features = false, features = ["http1", "client"
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
 serde_json = { workspace = true }
+# The Tor supervisor's action trace pins each world's digest
+# (`tor/trace_tests.rs`). Already in the lock and a workspace dependency.
+sha2 = { workspace = true }
 shekyl-onion-v3 = { path = "../shekyl-onion-v3" }
 # The notify driver's tests build chain tips.
 shekyl-types = { path = "../shekyl-types" }

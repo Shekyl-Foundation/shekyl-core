@@ -293,6 +293,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-ct-barrier"
+version = "3.1.0"
+
+[[package]]
 name = "shekyl-helioselene"
 version = "0.1.0"
 dependencies = [
@@ -303,6 +307,7 @@ dependencies = [
  "ff",
  "group",
  "rand_core",
+ "shekyl-ct-barrier",
  "subtle",
  "zeroize",
 ]

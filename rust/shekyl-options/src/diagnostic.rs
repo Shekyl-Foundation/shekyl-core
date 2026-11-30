@@ -485,8 +485,9 @@ impl Diagnostic {
                 p("path")
             ),
             Code::SocketDirNone => format!(
-                "this account has no session directory ({}) to hold the owner's socket, so a daemon run as this user cannot start here; run it unattended with `--service`, keep this user's session past logout with `loginctl enable-linger`, or name a directory you own with `--rpc-socket-dir`",
-                p("looked")
+                "this account has no session directory ({}) to hold the owner's socket, so a daemon run as this user cannot start here; {}",
+                p("looked"),
+                p("ways")
             ),
             Code::SocketDirUnusable => format!(
                 "the owner's socket directory {} cannot be used: {}; it must be a local directory owned by this account with mode 0700",
