@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 
 use shekyl_rpc_client::{wire, Rpc};
 use shekyl_rpc_types::hash::HashHex;
+use shekyl_rpc_types::kinds::NoParams;
 use shekyl_rpc_types::wire::shared::Slot;
 use shekyl_types::TxHash;
 use tokio::sync::RwLock;
@@ -205,6 +206,12 @@ async fn stemmed_send(
 /// empty with the request already made, so "starts with none" is read
 /// before the refill and not raced against it.
 ///
+/// The same walk times no-file proof 5 on the floor device: it prints the
+/// restarted daemon's start to its refill request, the answer to the entry
+/// shown, and shown to a block template listing it. Their sum is the start
+/// to a template carrying the refill; the walk's own hold before it answers
+/// is not in it.
+///
 /// Red if the pool came back from disk: the first read is not empty. Red
 /// on a refill admitted unshown (`Arrival::Refill` not public): the
 /// transaction is held in its stem phase. Red on a refill relayed again:
@@ -244,6 +251,7 @@ async fn a_restarted_daemon_starts_empty_and_holds_its_peers_refill_shown() {
     let asks_before = peer.refill_asks().len();
     eprintln!("held {txid:?} before the stop; refill requests so far: {asks_before}");
 
+    let stopped = Instant::now();
     daemon.restart_keeping_chain().await;
     await_linked(&daemon, &peer).await;
     await_until(
@@ -252,6 +260,7 @@ async fn a_restarted_daemon_starts_empty_and_holds_its_peers_refill_shown() {
         || peer.refill_asks().len() > asks_before,
     )
     .await;
+    let asked = *peer.refill_asks().last().expect("the wait above saw one");
     assert_eq!(
         daemon.tx_pool_size().await,
         0,
@@ -276,7 +285,35 @@ async fn a_restarted_daemon_starts_empty_and_holds_its_peers_refill_shown() {
             ),
         }
     }
+    let shown = Instant::now();
     eprintln!("the refill is held shown");
+    let by = Instant::now() + EVENT_LIMIT;
+    loop {
+        if let Ok(job) = daemon.rpc.call::<wire::BlockTemplate>(NoParams).await {
+            let listed = shekyl_wire::Block::from_bytes(&job.body.0)
+                .expect("the posted job's body is a block")
+                .transaction_hashes;
+            if listed.contains(&txid) {
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < by,
+            "the template never listed the refilled transaction; log tail:\n{}",
+            daemon.log_tail()
+        );
+        tokio::time::sleep(POLL).await;
+    }
+    let templated = Instant::now();
+    let to_ask = asked.saturating_duration_since(stopped);
+    let to_shown = shown.saturating_duration_since(answered);
+    let to_template = templated.saturating_duration_since(shown);
+    eprintln!(
+        "no-file proof 5: stop and start to the refill request {to_ask:?}; answer to shown \
+         {to_shown:?}; shown to the template {to_template:?}; start to a template carrying \
+         the refill {:?} (the walk's hold excluded)",
+        to_ask + to_shown + to_template
+    );
 
     tokio::time::sleep(QUIET).await;
     let relayed: Vec<Heard> = heard_of(&peer, txid)
