@@ -53,3 +53,27 @@ literal Rust as written.
 
 The original formal verification noted a flaw in the implementation, which was
 fixed with commit `00bafcf08e9f0bbe334e68b6d89ddbaccc292c6c`.
+
+## Provenance
+
+- **Origin.** monero-oxide's `crypto/helioselene` (upstream: `monero-oxide/monero-oxide`), by Luke
+  Parker, MIT (`LICENSE`, unchanged). Shekyl carried it as vendored code from its fork,
+  `Shekyl-Foundation/monero-oxide`, last at fork commit `100473a166` (fork PR #13's merge).
+- **First-party since 2026-11-29**, the first crate of the first-party round (Rick's brief of that
+  date). It lives at `rust/shekyl-helioselene` as the workspace crate `shekyl-helioselene`, under the
+  workspace lints. Upstream helioselene changes are read and ported by review, as for `fcmps`; nothing
+  syncs it automatically. The fork's copy of helioselene is not this crate's upstream any more.
+- **Where it already diverged from upstream:** the Shekyl fork keeps the evaluation-form divisor
+  calculator upstream removed, and helioselene's point code is the fork's (see
+  `docs/SHEKYL_OXIDE_VENDORING.md`).
+- Each source file starts with a provenance comment saying the same.
+
+### `src/field/verified/`: the Veridise-assessed code
+
+`src/field/verified/` is the code Veridise formally verified, as its module documentation says:
+<https://github.com/VeridiseAuditing/helioselene-dafny-proofs>. Every change to this directory since
+that assessment is recorded here, newest first:
+
+- **2026-11-29:** a provenance comment at the top of each file. No code change.
+- **Since vendoring:** the code is formatted with shekyl-core's rustfmt style rather than upstream's
+  (whitespace only).
