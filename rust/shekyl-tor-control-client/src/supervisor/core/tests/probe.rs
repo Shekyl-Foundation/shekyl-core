@@ -13,19 +13,23 @@
 
 use std::time::Duration;
 
-use super::super::super::posture::{Carriage, Cause, Inbound, InboundCause, OwnTx, Shown};
+use super::super::super::posture::{Carriage, Cause, Inbound, InboundCause, Shown};
 use super::super::{duration_ns, Action, Core, Input, RoundTally, Step};
 use super::{
-    announces, bring_up, carrying, held, managed, policy, reach_usable, replied, socks, takes_down,
+    announces, bring_up, policy, reach_usable, replied, socks, takes_down, verdict_lost,
+    verdict_recovers, NodeSide,
 };
-use super::{said, said_of};
+use super::{said_as, said_of, said_of_as};
 
 pub(super) fn secs(seconds: u64) -> u64 {
     duration_ns(Duration::from_secs(seconds))
 }
 
 pub(super) fn count(step: &Step, wanted: fn(&Action) -> bool) -> usize {
-    step.actions.iter().filter(|action| wanted(action)).count()
+    step.actions()
+        .iter()
+        .filter(|action| wanted(action))
+        .count()
 }
 
 pub(super) fn probes(step: &Step) -> usize {
@@ -110,7 +114,7 @@ pub(super) fn republishes(step: &Step) -> usize {
 }
 
 pub(super) fn publishes_inbound(step: &Step) -> Vec<Inbound> {
-    step.actions
+    step.actions()
         .iter()
         .filter_map(|action| match action {
             Action::PublishInbound(inbound) => Some(*inbound),
@@ -123,7 +127,7 @@ pub(super) fn publishes_inbound(step: &Step) -> Vec<Inbound> {
 /// file has appeared, so the only deadlines are the liveness sample and
 /// what the probe arms.
 pub(super) fn published() -> Core {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     replied(&mut core, 0);
@@ -157,7 +161,7 @@ fn fold_unnamed_directories(core: &mut Core, at: u64) {
         at,
     );
     assert!(
-        drawn.actions.is_empty(),
+        super::acts(&drawn).is_empty(),
         "the list was folded after the probe was already being judged: {drawn:?}"
     );
 }
@@ -187,9 +191,9 @@ fn answer_requests(core: &mut Core, at: u64, actions: &mut Vec<Action>) {
         if checked {
             fold_unnamed_directories(core, at);
         }
-        let next = replied(core, at);
-        (sampled, checked) = sent(&next.actions);
-        actions.extend(next.actions);
+        let next = replied(core, at).into_actions();
+        (sampled, checked) = sent(&next);
+        actions.extend(next);
     }
 }
 
@@ -199,35 +203,26 @@ fn answer_requests(core: &mut Core, at: u64, actions: &mut Vec<Action>) {
 /// directory check is answered with `Replied` alone: what its reply carries
 /// is the test's to fold.
 pub(super) fn served(core: &mut Core, step: Step, at: u64) -> Step {
-    let mut actions = step.actions;
+    let mut actions = step.into_actions();
     answer_requests(core, at, &mut actions);
-    Step {
-        actions,
-        deadline: core.deadline(),
-    }
+    Step::from_actions(actions, core.deadline())
 }
 
 /// [`run_to`], with the time of the step it returns.
 pub(super) fn run_timed(core: &mut Core, at: u64) -> (u64, Step) {
     // A check asked before this wait, by a round ending.
     fold_unnamed_directories(core, at);
-    let mut last = Step {
-        actions: Vec::new(),
-        deadline: None,
-    };
+    let mut last = Step::from_actions(Vec::new(), None);
     let mut when = 0;
     while let Some(due) = core.deadline().filter(|due| *due <= at) {
         when = due;
         let step = core.on_deadline(due);
-        let mut actions = step.actions;
+        let mut actions = step.into_actions();
         // A sample or a check asked by this deadline, the round's wait
         // among them: answered before the next deadline, as the driver
         // does, each with `Replied`.
         answer_requests(core, due, &mut actions);
-        last = Step {
-            actions,
-            deadline: core.deadline(),
-        };
+        last = Step::from_actions(actions, core.deadline());
         if probes(&last) > 0 || cancels(&last) > 0 {
             return (when, last);
         }
@@ -335,7 +330,6 @@ fn an_arrival_is_reachable_a_miss_republishes_and_a_refusal_respawns() {
     assert_eq!(status.inbound, down);
     assert_eq!(status.shown, Shown::Degraded);
     assert_eq!(status.cause, Cause::None, "never an outbound cause");
-    assert!(status.sync.tor, "the outbound facet still carries the sync");
     let text = said_of(&status);
     assert!(
         text.contains("Peers cannot reach this node through Tor right now"),
@@ -495,7 +489,11 @@ fn a_respawn_resets_inbound_and_a_stale_arrival_is_ignored() {
     assert_eq!(cancels(&died), 1, "the fault drops the probe");
     assert!(takes_down(&died));
     // The ended Tor is reaped off the loop before the next launch.
-    assert!(died.actions.contains(&Action::Reap), "{:?}", died.actions);
+    assert!(
+        died.actions().contains(&Action::Reap),
+        "{:?}",
+        died.actions()
+    );
     replied(&mut core, secs(116));
 
     // The respawn reaches Running again; the onion is republished.
@@ -517,7 +515,7 @@ fn a_respawn_resets_inbound_and_a_stale_arrival_is_ignored() {
     );
     replied(&mut core, due);
     let running = core.on(Input::BootstrapComplete, due);
-    assert!(running.actions.contains(&Action::RepublishOnion));
+    assert!(running.actions().contains(&Action::RepublishOnion));
     assert!(
         matches!(core.status().inbound, Inbound::Publishing { .. }),
         "{:?}",
@@ -600,7 +598,7 @@ fn no_probe_runs_or_judges_while_outbound_is_not_usable() {
 
     // A probe due while the onion is owed again (a republish in progress)
     // is skipped: its round's descriptor is the one being replaced.
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     bring_up(&mut core);
     core.on(Input::RouteInstalled, 0);
     core.on(uploaded(0), 0);
@@ -805,11 +803,12 @@ fn a_version_warning_beside_an_unreachable_onion_leaves_the_link_carrying() {
     let (at, _) = misses_twice(&mut core, secs(15));
     assert!(matches!(core.status().inbound, Inbound::Unreachable { .. }));
     core.on(Input::DangerousVersion, at);
-    core.on(held(), at);
+    // The node layer's relay stops routing: it holds its own transactions.
+    core.on(verdict_lost(), at);
     let holding = core.status();
     assert_eq!(
-        (holding.shown, &holding.cause, holding.own_tx),
-        (Shown::Degraded, &Cause::DangerousVersion, OwnTx::Held)
+        (holding.shown, &holding.cause),
+        (Shown::Degraded, &Cause::DangerousVersion)
     );
     assert_eq!(holding.carriage, Carriage::Carries);
     let text = said_of(&holding);
@@ -819,8 +818,9 @@ fn a_version_warning_beside_an_unreachable_onion_leaves_the_link_carrying() {
         "{text}"
     );
 
-    core.on(carrying(), at);
-    let text = said(&core);
+    // It routes again: the node's own transactions leave hidden.
+    core.on(verdict_recovers(), at);
+    let text = said_as(&core, NodeSide::hiding());
     assert!(
         text.starts_with("Tor is carrying this node's traffic."),
         "{text}"
@@ -830,7 +830,7 @@ fn a_version_warning_beside_an_unreachable_onion_leaves_the_link_carrying() {
     let blocked = core.status();
     assert_eq!(blocked.cause, Cause::DirectoryUnreachable);
     assert_eq!(blocked.carriage, Carriage::OpenOnly);
-    let text = said_of(&blocked);
+    let text = said_of_as(&blocked, NodeSide::hiding());
     assert!(
         text.starts_with("Connections already open through Tor still carry"),
         "{text}"

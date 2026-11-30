@@ -117,8 +117,8 @@ fn unix_seconds(at: SystemTime) -> u64 {
 impl Drive {
     fn guard_slot(&mut self) -> Result<&mut GuardSlot, SupervisorEnd> {
         self.managed
+            .guards
             .as_mut()
-            .and_then(|boot| boot.guards.as_mut())
             .ok_or(SupervisorEnd::NoGuardManager)
     }
 
@@ -282,14 +282,14 @@ mod tests {
         RotationError, VanguardsAbort, VanguardsError,
     };
 
-    use super::super::loop_tests::{on_the_loops_runtime, persistent};
-    use super::super::{Drive, OnionSource, PinSource, Supervises, SupervisorEnd};
+    use super::super::loop_tests::{on_the_loops_runtime, persistent, start_drive};
+    use super::super::{Drive, OnionSource, PinSource, SupervisorEnd};
 
     fn guard_slot(drive: &mut Drive) -> &mut super::GuardSlot {
         drive
             .managed
+            .guards
             .as_mut()
-            .and_then(|boot| boot.guards.as_mut())
             .expect("a persistent onion's guard manager")
     }
 
@@ -325,7 +325,7 @@ mod tests {
         replied(core, 0);
         let running = core.on(Input::BootstrapComplete, 0);
         assert!(
-            running.actions.contains(&Action::PinGuards),
+            running.actions().contains(&Action::PinGuards),
             "entry asks the pin: {running:?}"
         );
         core.in_flight().expect("the pin is in flight")
@@ -495,8 +495,8 @@ mod tests {
     /// a send on the plain control: the core withholds it, so reaching here is
     /// a broken promise. A per-boot onion's Tor keeps its own guards and needs
     /// none; asking it for a pin is the same kind of broken promise. Red edit:
-    /// publish a persistent onion through `self.asker()`, or report a missing
-    /// manager as `NoTorToRun`.
+    /// publish a persistent onion through `self.asker()`, or answer a pin with
+    /// no manager as nothing to send.
     #[test]
     fn a_persistent_onion_is_not_published_without_its_pin() {
         on_the_loops_runtime(|dir| async move {
@@ -507,28 +507,13 @@ mod tests {
                 .await
                 .expect("the driver drops");
 
-            let data_dir = dir.path().join("per-boot");
-            std::fs::create_dir_all(&data_dir).expect("the data directory");
-            let (_owner, inbox, feeds) = super::super::inbox::inbox();
-            let network = super::super::loop_tests::network(dir.path(), feeds);
-            let mut per_boot = Drive::start(
-                Supervises::Managed {
-                    pin: PinSource::Discover(None),
-                    onion: OnionSource::PerBoot,
-                },
-                super::super::policy(),
-                true,
-                18_021,
-                data_dir,
-                inbox,
-                network,
-            )
-            .expect("the driver");
+            let mut per_boot = start_drive(
+                &dir.path().join("per-boot"),
+                PinSource::Discover(None),
+                OnionSource::PerBoot,
+            );
             assert!(
-                per_boot
-                    .managed
-                    .as_ref()
-                    .is_some_and(|boot| boot.guards.is_none()),
+                per_boot.managed.guards.is_none(),
                 "a per-boot onion has no guard manager"
             );
             assert_eq!(

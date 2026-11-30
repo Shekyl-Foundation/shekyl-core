@@ -15,8 +15,7 @@
 //! old (§4.5). So a test reads a check's start from the core ([`began`],
 //! [`ran`]), never from an action.
 
-use super::super::super::posture::Cause;
-use super::super::{duration_ns, Action, Core, Input, OnionPath, PathReading, Step};
+use super::super::{duration_ns, Action, Core, Input, PathReading, Report, Step};
 use super::super::{
     CHECK_LONGEST, CHECK_SPACING, HELD_PROBE_LONGEST, PROBE_AFTER_MAX, PROBE_LONGEST, PROBE_WITHIN,
     ROUND_WAIT,
@@ -38,25 +37,19 @@ fn ran(core: &mut Core, at: u64) -> (Step, bool) {
     (step, core.last_check_began() != before)
 }
 
+/// The onion-path facts a step's checks report to the host.
 fn readings(step: &Step) -> Vec<PathReading> {
-    step.actions
-        .iter()
-        .filter_map(|action| match action {
-            Action::PathReading(reading) => Some(*reading),
+    step.reports()
+        .filter_map(|report| match report {
+            Report::Checked { reading, .. } => Some(*reading),
             _ => None,
         })
         .collect()
 }
 
+/// The host's want for a reading after `after`.
 fn want(after: u64) -> Input {
-    Input::PathWanted { after, draw: 0 }
-}
-
-fn working(at: u64) -> PathReading {
-    PathReading {
-        path: OnionPath::Working,
-        at,
-    }
+    Input::CheckWanted { after, draw: 0 }
 }
 
 /// **A want with no reading after it starts a check** at once when none
@@ -67,52 +60,6 @@ fn a_want_with_no_reading_starts_a_check() {
     let (_, started) = began(&mut core, want(secs(1)), secs(2));
     assert!(started, "the check began on the want");
     assert_eq!(core.last_check_began(), Some(secs(2)));
-}
-
-/// **A completed onion dial and a new inbound Tor session are working
-/// facts**, each at its own instant, and a want before such a fact is
-/// already answered: no check runs. The edits that make this red: ignoring
-/// either fact, dating it at the fold, or checking anyway.
-#[test]
-fn a_completed_dial_or_a_new_inbound_session_reads_working() {
-    let mut core = published();
-    let opened = core.on(Input::OnionDialOpened { at: secs(5) }, secs(6));
-    assert_eq!(readings(&opened), [working(secs(5))]);
-    let (_, started) = began(&mut core, want(secs(3)), secs(7));
-    assert!(!started, "the dial after the failure answers it");
-    let inbound = core.on(Input::InboundTorSession { at: secs(9) }, secs(9));
-    assert_eq!(readings(&inbound), [working(secs(9))]);
-    let older = core.on(Input::OnionDialOpened { at: secs(8) }, secs(10));
-    assert!(readings(&older).is_empty(), "an older fact changes nothing");
-}
-
-/// **While Tor says it cannot reach its network, a want is answered
-/// impaired at once and no check runs.** Tor's own statement is an impaired
-/// reading the moment it is folded. The edits that make this red: running
-/// the check, or waiting for one.
-#[test]
-fn while_tor_says_it_cannot_reach_its_network_no_check_runs() {
-    let mut core = published();
-    let blocked = core.on(Input::ExternalBlocked, secs(10));
-    assert_eq!(core.status().cause, Cause::ExternalBlocked);
-    assert_eq!(
-        readings(&blocked),
-        [PathReading {
-            path: OnionPath::Impaired,
-            at: secs(10),
-        }],
-        "Tor's statement is an impaired reading"
-    );
-    let (asked, started) = began(&mut core, want(secs(11)), secs(12));
-    assert!(!started, "no check while Tor says so");
-    assert_eq!(
-        readings(&asked),
-        [PathReading {
-            path: OnionPath::Impaired,
-            at: secs(12),
-        }],
-        "the want is answered at once"
-    );
 }
 
 /// **Checks never run closer together than the spacing, however many
@@ -141,7 +88,7 @@ fn checks_never_run_closer_together_than_the_spacing() {
         // The driver answers a first miss's refetch, as it does in the
         // daemon, so the check goes on to its second probe. That probe is
         // the same check: it begins no new one.
-        let refetch_began = step.actions.contains(&Action::RefetchDescriptor)
+        let refetch_began = step.actions().contains(&Action::RefetchDescriptor)
             && began(&mut core, Input::DescriptorRefetched { draw: 0 }, at).1;
         let (_, asked) = began(&mut core, want(at - secs(1)), at);
         if deadline_began || refetch_began || asked {
@@ -260,10 +207,12 @@ fn while_the_check_stands_down_a_want_is_asked_again() {
 }
 
 /// **A fact between two waiting failures answers only the earlier.** The
-/// open want is the latest failure. A dial that opened between them is a
-/// working fact for the first and leaves the second waiting; a fact after
-/// the later failure ends the want. The edit that makes this red is
-/// clearing every waiter on a fact after the earliest failure.
+/// open want is the latest failure. A fact the host learned between them is
+/// one for the first and leaves the second waiting; a fact after the later
+/// failure ends the want. The host's side, telling each fact with its own
+/// instant, is the node layer's
+/// (`a_fact_the_node_learns_is_told_to_the_instance`). The edit that makes
+/// this red is clearing every waiter on a fact after the earliest failure.
 #[test]
 fn a_fact_between_two_wants_leaves_the_later_one_waiting() {
     let mut core = published();
@@ -275,14 +224,12 @@ fn a_fact_between_two_wants_leaves_the_later_one_waiting() {
         !began(&mut core, want(secs(10)), secs(11)).1,
         "the first check is still in hand"
     );
-    let between = core.on(Input::OnionDialOpened { at: secs(5) }, secs(12));
-    assert_eq!(readings(&between), [working(secs(5))]);
+    core.on(Input::CheckAnswered { at: secs(5) }, secs(12));
     assert!(
         core.path_due().is_some(),
         "the failure at 10s is not answered by a fact at 5s"
     );
-    let answers = core.on(Input::OnionDialOpened { at: secs(11) }, secs(13));
-    assert_eq!(readings(&answers), [working(secs(11))]);
+    core.on(Input::CheckAnswered { at: secs(11) }, secs(13));
     assert!(
         core.path_due().is_none(),
         "a fact after the latest failure ends the want"

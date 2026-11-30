@@ -3752,6 +3752,7 @@ dependencies = [
  "libc",
  "rustix",
  "serde_json",
+ "sha2",
  "shekyl-address",
  "shekyl-archival-retention",
  "shekyl-daemon-config",

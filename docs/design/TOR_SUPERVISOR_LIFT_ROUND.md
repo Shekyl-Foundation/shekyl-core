@@ -1,7 +1,8 @@
 # TSR-W2 Round 0: the Tor supervisor's driver in a shared crate
 
 **Status:** RULED 2026-11-28, Round 0 (rule 126). Rick ruled the five open
-questions on 2026-11-28 (§0.3). It settles the eight items and the five
+questions on 2026-11-28, and how the node layer's announcements reach the
+cap on 2026-11-29 (§0.3). It settles the eight items and the five
 wargames that the `TSR-W2` brief (Rick, 2026-11-28) sets, under the rulings
 listed in §0.2 and §0.3. The lift lands as two PRs, L1 and L2 (§9.1), and
 implements what is ruled here for the daemon as the only host. `TSR-W3` then
@@ -116,6 +117,20 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
      delay sits on each instance's first publish after a boot, is drawn
      independently, and is sized against the persona's challenge window.
      Its shape is `TSR-W3`'s open design point (§10).
+
+6. **The node layer's announcements go through the instance's one cap**
+   (Rick, 2026-11-29). The cap limits what the daemon says as a whole; two
+   caps would each limit their own source, and one moment could say two
+   lines. L1's trace keeps the cap where it is. Two conditions:
+   - **The ask carries the cadence only, never node content.** The relay
+     verdict's history stays in the node layer; the instance hears a
+     cadence for its posture line and learns nothing about the relay
+     (`SayAsk`, §3.3).
+   - **The ask is an input any host may send**, like `CheckWanted`. Only the
+     daemon sends it. The persona never needs it, and it is no placeholder
+     for one.
+
+   Where the cap should live in the end is §11's open item.
 
 The rule numbers in this document are the renumbered ones (#1563): 125, 126,
 142, 176 and 194 for what the brief cites as 25, 26, 42, 76 and 94.
@@ -325,13 +340,49 @@ ruling 5 refuses, and the persona's `None` would be a dummy.
 The ruling's two conditions bind L1:
 
 - **Messages only.** The node layer reaches the instance through the
-  instance's messages: a status ask and `CheckWanted`. It never holds a shared
-  read of the instance's state, and the instance holds none of the node
-  layer's.
+  instance's messages, and the instance answers in its own. It never holds a
+  shared read of the instance's state, and the instance holds none of the
+  node layer's. As L1 built them (`shekyl-daemon/src/tor/node/`):
+
+  | Way | Message | What it carries |
+  | --- | --- | --- |
+  | node → instance | `Input::CheckWanted { after, draw }` | a failure's instant and a delay draw: a reading is wanted after it. The instance keeps the want's spacing and gates, and retires it on its own verdict |
+  | node → instance | `Input::CheckAnswered { at }` | a fact the node learned (a dial that opened, an inbound session, Tor's own statement as an impaired reading): the instance retires the waiting failures before `at` |
+  | node → instance | `Input::Say(SayAsk)` | a cadence for the posture line, never content: `Once` for a loss; `ForgiveElseNow` for a recovery, one request because whether a once is armed is the instance's to know; `Progress` for the quiet line, in its turn behind a request in flight, as the progress line always was |
+  | node → instance | a status ask (`Arrival::View`) | the instance's part of the status, `ManagedTor`, its ages taken by the instance when it answers |
+  | instance → node | `Report::Checked { reading, tor }` | a check's verdict, a fact about the onion path, with the instance as the verdict found it |
+  | instance → node | `Report::Standing(tor)` | the gate state changed: running, a cause named, Tor saying it cannot reach its network. Only when it changed |
+  | instance → node | `Report::Unreachable` | an input fold ended with Tor saying it cannot reach its network: an impaired reading. A deadline does not say it |
+  | instance → node | `Report::Running { at }` | this Tor reached Running: the quiet line starts again, before the route is published |
+  | instance → node | `Report::Woke { at }` | the machine woke. The node layer's actor also sees a wake itself and folds it before that pass's dial results; this report covers a composition with no actor, and a wake that actor's own deadline did not call late |
+  | instance → node | `Report::Alive(tor)` | the live check fired: the quiet line is read again |
+  | instance → node | a line to say, with the instance's part as it read it then | the posture or the progress line, which the node layer renders beside its own part |
+
+  The instance reports what happens at its folds because the reading and the
+  quiet line are gated on them as they happen; a status read later would
+  miss the instant. A persona host has no node layer, and nothing it needs
+  rests on a report it would have to fake.
+
+  Two actors lose the single pass's order between their inputs. Where that
+  mattered it is restored, and where it is cheap it is accepted (Rick,
+  2026-11-30):
+  - **A wake is the node layer's own to see.** Its actor keeps a deadline
+    armed (`WAKE_WATCH`) and reads its own lateness by the instance's rule,
+    and each pass folds the wake before the dial results it finds. So a
+    sleep never stands the quiet line on failures it caused, as the single
+    pass ensured. With no managed Tor the node layer also says the wake.
+  - **A want can reach the instance just before Tor's own statement that it
+    cannot reach its network.** The instance may then start one check that
+    statement would have pre-empted; the reading still ends impaired, and
+    checks stay at least `CHECK_SPACING` apart, so the cost is one check.
+    Accepted.
 - **Two answers, each with its age.** `daemon_status` and Health's `hiding`
   are composed from two answers, the node layer's facts and the instance's
   status. Each part carries the time it was read, and no field presents the
-  two as one moment.
+  two as one moment. L1 keeps the wire as it is: the managed Tor's part is
+  the instance's `ManagedTor`, aged by the instance when it answered, and
+  the node layer ages its own part (the quiet line) when it composes. The
+  wire has no field that names one moment for both.
 
 ### 3.4 What crosses into the shared crate
 
@@ -340,8 +391,10 @@ The ruling's two conditions bind L1:
   `shekyl-p2p-session`'s `ProbeSink` (`owners.rs:207–220`) onto that poster in
   `shekyl-daemon`. The persona's serving endpoint calls the poster directly
   (§4). The shared crate never names `shekyl-p2p`.
-- **`CheckWanted { after, draw }`**, as an input any host may send. Only the
-  daemon's node layer sends it.
+- **`CheckWanted { after, draw }`, `CheckAnswered { at }` and `Say(SayAsk)`**,
+  as inputs any host may send. Only the daemon's node layer sends them.
+- **`Report`**, what the instance says happened at a fold (§3.3). The daemon's
+  node layer consumes it; a host with no node facts reads none of it.
 - **The status**, as the instance's own typed read. It has no relay, session or
   dial fields. The daemon composes it with the node layer's (§3.2). The
   persona's host reads it for the onion row (§7).
@@ -351,7 +404,10 @@ The ruling's two conditions bind L1:
 The driver gets no logging dependency. Each of its 60 lines becomes a `Said`
 variant carrying typed fields. Errors are carried as their types, not their
 text. The daemon host renders each variant to today's target, level and words.
-The lift proves this:
+The posture and progress lines are the exception in where they are
+rendered: since L1 the node layer renders them beside its own part of the
+status (§3.3), so the daemon host's body for them hands the instance's part
+to the node layer. The lift proves this:
 
 - a table test, one row per variant, compares the rendered line with today's
   literal;
@@ -977,6 +1033,20 @@ its shape is `TSR-W3`'s Round 0. What it has to settle:
 
 ## 11. Open questions
 
-None. Rick ruled the five that this round asked (§0.3, 2026-11-28).
-`TSR-F27`'s shape is `TSR-W3`'s open design point (§10), not a question for
-this round.
+None that blocks L1 or L2. Rick ruled the five that this round asked (§0.3,
+2026-11-28) and how announcements reach the cap (2026-11-29). `TSR-F27`'s
+shape is `TSR-W3`'s open design point (§10), not a question for this round.
+
+Two open items, to be decided on purpose rather than left by accident:
+
+1. **Where the posture line's cap lives** (Rick, 2026-11-29). The daemon's
+   log line arguably belongs to whoever composes `daemon_status`, which
+   since L1 is the node layer, not the shared Tor instance; the persona
+   speaks through its alarm board, not through announcements. If that holds
+   up, the cap moves to the node layer in a later PR. Not in L1, whose
+   trace keeps the cap where it was.
+2. **How the instance's reports reach its host once the driver is lifted**
+   (L2). §3.1's six methods carry no report, and L1 adds them (§3.3). L2
+   names their way through `InstanceHost` before it lands the trait, so
+   `TSR-W3` implements it without editing a signature the lift lands (rule
+   126 A1).
