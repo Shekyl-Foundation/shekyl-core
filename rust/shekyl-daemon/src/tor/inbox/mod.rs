@@ -3,17 +3,18 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! What the Tor supervisor's loop waits on (`TOR_SUPERVISOR.md` §5): one
-//! queue and one doorbell.
+//! What the managed Tor's loop waits on (`TOR_SUPERVISOR.md` §5): one queue
+//! and one doorbell.
 //!
 //! - **The queue** holds what happened, in the order it happened: Tor's
 //!   events, a process's death and its bootstrap transitions, a probe's
-//!   arrival, a deadline, and the stop. Every producer posts and never
-//!   waits.
-//! - **The cells** hold state, latest value only: the dial tally, the
-//!   relay's verdict, the sessions each connector holds, and the forward
-//!   listener. A change rings the doorbell. A value the loop has not taken
-//!   is replaced, never queued.
+//!   arrival, a deadline, what the node layer asks of this Tor, and the
+//!   stop. Every producer posts and never waits.
+//! - **The cell** holds state, latest value only: the forward listener. A
+//!   change rings the doorbell. A value the loop has not taken is replaced,
+//!   never queued. The node's own facts (the relay's verdict, the dial
+//!   tally, the sessions) are the node layer's, in its own inbox
+//!   (`super::node::actor`).
 //!
 //! A producer that ends stops posting and stops ringing, and nothing in the
 //! loop waits on its end: the loop cannot spin on a closed source. Only the
@@ -35,24 +36,23 @@
 //!
 //! Nothing between waits waits on Tor (Rick, 2026-11-10): a request to Tor
 //! runs in a task that posts its answer here ([`Arrival::Reply`]). So the
-//! stop, the queue's close said once, and a status ask ([`Arrival::Status`])
-//! are folded in the next pass, whatever Tor is doing.
+//! stop, the queue's close said once, and the node layer's ask for this
+//! Tor's part of the status ([`Arrival::View`]) are folded in the next
+//! pass, whatever Tor is doing.
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use shekyl_p2p::{
-    LinkTally, OriginVerdict, PathFact, PerConnector, ProbeArrival, ProbeSink, SupervisorFeeds,
-};
+use shekyl_p2p::{ProbeArrival, ProbeSink};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 use shekyl_tor_control_client::control::{
     BootstrapState, ControlReply, EventSink, Fed, EVENT_QUEUE_EVENTS,
 };
-use shekyl_tor_control_client::supervisor::READING_WAIT;
+use shekyl_tor_control_client::supervisor::Input;
 use shekyl_tor_control_daemon::TorDeath;
-use shekyl_tor_status::TorStatus;
+use shekyl_tor_status::ManagedTor;
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 /// One thing that happened, in the order it was posted.
@@ -69,10 +69,10 @@ pub(super) enum Arrival {
     },
     /// A probe's nonce came back through this node's onion.
     Probe(ProbeArrival),
-    /// The Tor connector's fact about the onion path, or a failed dial's
-    /// want for a reading (`TOR_SUPERVISOR.md` §4.5a). Each is an event:
-    /// none replaces another.
-    Path(PathFact),
+    /// An input the node layer sends this Tor: a want for a check, a fact
+    /// that answered one, a cadence for the posture line
+    /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). Each is an event.
+    Host(Input),
     /// The deadline the loop gave `generation` came due.
     Deadline { generation: u64 },
     /// The answer to the request the core numbered `number`, posted by the
@@ -82,25 +82,17 @@ pub(super) enum Arrival {
         number: u64,
         answer: Box<super::requests::Answer>,
     },
-    /// A caller asks for the status, in the wire's shape at the moment it
-    /// is taken. The loop answers in the pass that takes this.
-    Status(oneshot::Sender<TorStatus>),
-    /// A caller asks Health's one boolean, `hiding`. The loop answers in
-    /// the pass that takes this, and builds no status for it.
-    Hiding(oneshot::Sender<bool>),
+    /// The node layer asks for this Tor's part of the status, in the wire's
+    /// shape at the moment it is taken. The loop answers in the pass that
+    /// takes this.
+    View(oneshot::Sender<ManagedTor>),
     /// The daemon is stopping.
     Stop,
 }
 
-/// The cells: each holds a value the loop has not taken yet, or nothing.
+/// The cell: the value the loop has not taken yet, or nothing.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Changed {
-    /// The Tor connector's copy of the dialer's tally.
-    pub(super) tally: Option<LinkTally>,
-    /// The relay's hop-0 verdict for a local origin.
-    pub(super) verdict: Option<OriginVerdict>,
-    /// The sessions each connector holds.
-    pub(super) sessions: Option<PerConnector<u32>>,
     /// The zone host's forward listener, once bound.
     pub(super) forward: Option<SocketAddr>,
 }
@@ -122,10 +114,10 @@ impl Shared {
     }
 }
 
-/// Make the supervisor's inbox: its owner, the loop's end, and the feeds
-/// the network publishes into. Made before the network starts, so its
-/// producers publish into it from their first value.
-pub(super) fn inbox() -> (Owner, Inbox, SupervisorFeeds) {
+/// Make the managed Tor's inbox: its owner and the loop's end. Made before
+/// the network starts, so the probe sink it hands the network posts into it
+/// from the first probe.
+pub(super) fn inbox() -> (Owner, Inbox) {
     let shared = Arc::new(Shared {
         cells: Mutex::new(Changed::default()),
         doorbell: Notify::new(),
@@ -136,7 +128,6 @@ pub(super) fn inbox() -> (Owner, Inbox, SupervisorFeeds) {
         queue: queue.downgrade(),
         shared: Arc::downgrade(&shared),
     };
-    let feeds = poster.feeds();
     let owner = Owner {
         queue: Some(queue),
         shared: Arc::clone(&shared),
@@ -148,7 +139,7 @@ pub(super) fn inbox() -> (Owner, Inbox, SupervisorFeeds) {
         shared,
         poster,
     };
-    (owner, inbox, feeds)
+    (owner, inbox)
 }
 
 /// The end that keeps the queue open: [`super::Supervisor`]'s. Dropping it
@@ -168,48 +159,6 @@ impl Owner {
     /// as well would say it a second time when the loop reads the close.
     pub(super) fn stop(&mut self) {
         self.queue.take();
-    }
-
-    /// Ask the loop for its status. `None` once the queue has closed.
-    pub(super) fn ask_status(&self) -> Option<oneshot::Receiver<TorStatus>> {
-        self.asker()?.ask_status()
-    }
-
-    /// An end that asks and never keeps the queue open: the RPC's. `None`
-    /// once the queue has closed.
-    pub(super) fn asker(&self) -> Option<Asker> {
-        Some(Asker {
-            queue: self.queue.as_ref()?.downgrade(),
-        })
-    }
-}
-
-/// An asking end: it posts a status or `hiding` ask while the inbox lives,
-/// and is refused after. It does not keep the queue open, so holding it
-/// never holds off the stop.
-#[derive(Clone)]
-pub(super) struct Asker {
-    queue: mpsc::WeakUnboundedSender<Arrival>,
-}
-
-impl Asker {
-    fn ask<T>(
-        &self,
-        arrival: impl FnOnce(oneshot::Sender<T>) -> Arrival,
-    ) -> Option<oneshot::Receiver<T>> {
-        let (reply, answer) = oneshot::channel();
-        self.queue.upgrade()?.send(arrival(reply)).ok()?;
-        Some(answer)
-    }
-
-    /// Ask the status. `None` once the inbox is gone.
-    pub(super) fn ask_status(&self) -> Option<oneshot::Receiver<TorStatus>> {
-        self.ask(Arrival::Status)
-    }
-
-    /// Ask `hiding`. `None` once the inbox is gone.
-    pub(super) fn ask_hiding(&self) -> Option<oneshot::Receiver<bool>> {
-        self.ask(Arrival::Hiding)
     }
 }
 
@@ -249,28 +198,6 @@ impl Poster {
             Ok(()) => Ok(()),
             Err(mpsc::error::SendError(Arrival::Reply { answer, .. })) => Err(answer),
             Err(mpsc::error::SendError(_)) => unreachable!("the reply was sent"),
-        }
-    }
-
-    fn set(&self, store: impl FnOnce(&mut Changed)) {
-        if let Some(shared) = self.shared.upgrade() {
-            shared.set(store);
-        }
-    }
-
-    /// The feeds the network publishes into.
-    fn feeds(&self) -> SupervisorFeeds {
-        let tally = self.clone();
-        let path = self.clone();
-        let verdict = self.clone();
-        let sessions = self.clone();
-        SupervisorFeeds {
-            tally: Arc::new(move |value| tally.set(|cells| cells.tally = Some(value))),
-            path: Arc::new(move |fact| path.post(Arrival::Path(fact))),
-            reading_wait: READING_WAIT,
-            probes: Arc::new(self.clone()),
-            verdict: Arc::new(move |value| verdict.set(|cells| cells.verdict = Some(value))),
-            sessions: Arc::new(move |value| sessions.set(|cells| cells.sessions = Some(value))),
         }
     }
 

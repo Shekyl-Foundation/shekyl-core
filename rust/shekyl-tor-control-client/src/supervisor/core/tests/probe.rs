@@ -13,12 +13,13 @@
 
 use std::time::Duration;
 
-use super::super::super::posture::{Carriage, Cause, Inbound, InboundCause, OwnTx, Shown};
+use super::super::super::posture::{Carriage, Cause, Inbound, InboundCause, Shown};
 use super::super::{duration_ns, Action, Core, Input, RoundTally, Step};
 use super::{
-    announces, bring_up, carrying, held, managed, policy, reach_usable, replied, socks, takes_down,
+    announces, bring_up, policy, reach_usable, replied, socks, takes_down, verdict_lost,
+    verdict_recovers, NodeSide,
 };
-use super::{said, said_of};
+use super::{said_as, said_of, said_of_as};
 
 pub(super) fn secs(seconds: u64) -> u64 {
     duration_ns(Duration::from_secs(seconds))
@@ -123,7 +124,7 @@ pub(super) fn publishes_inbound(step: &Step) -> Vec<Inbound> {
 /// file has appeared, so the only deadlines are the liveness sample and
 /// what the probe arms.
 pub(super) fn published() -> Core {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     replied(&mut core, 0);
@@ -335,7 +336,6 @@ fn an_arrival_is_reachable_a_miss_republishes_and_a_refusal_respawns() {
     assert_eq!(status.inbound, down);
     assert_eq!(status.shown, Shown::Degraded);
     assert_eq!(status.cause, Cause::None, "never an outbound cause");
-    assert!(status.sync.tor, "the outbound facet still carries the sync");
     let text = said_of(&status);
     assert!(
         text.contains("Peers cannot reach this node through Tor right now"),
@@ -600,7 +600,7 @@ fn no_probe_runs_or_judges_while_outbound_is_not_usable() {
 
     // A probe due while the onion is owed again (a republish in progress)
     // is skipped: its round's descriptor is the one being replaced.
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     bring_up(&mut core);
     core.on(Input::RouteInstalled, 0);
     core.on(uploaded(0), 0);
@@ -805,11 +805,12 @@ fn a_version_warning_beside_an_unreachable_onion_leaves_the_link_carrying() {
     let (at, _) = misses_twice(&mut core, secs(15));
     assert!(matches!(core.status().inbound, Inbound::Unreachable { .. }));
     core.on(Input::DangerousVersion, at);
-    core.on(held(), at);
+    // The node layer's relay stops routing: it holds its own transactions.
+    core.on(verdict_lost(), at);
     let holding = core.status();
     assert_eq!(
-        (holding.shown, &holding.cause, holding.own_tx),
-        (Shown::Degraded, &Cause::DangerousVersion, OwnTx::Held)
+        (holding.shown, &holding.cause),
+        (Shown::Degraded, &Cause::DangerousVersion)
     );
     assert_eq!(holding.carriage, Carriage::Carries);
     let text = said_of(&holding);
@@ -819,8 +820,9 @@ fn a_version_warning_beside_an_unreachable_onion_leaves_the_link_carrying() {
         "{text}"
     );
 
-    core.on(carrying(), at);
-    let text = said(&core);
+    // It routes again: the node's own transactions leave hidden.
+    core.on(verdict_recovers(), at);
+    let text = said_as(&core, NodeSide::hiding());
     assert!(
         text.starts_with("Tor is carrying this node's traffic."),
         "{text}"
@@ -830,7 +832,7 @@ fn a_version_warning_beside_an_unreachable_onion_leaves_the_link_carrying() {
     let blocked = core.status();
     assert_eq!(blocked.cause, Cause::DirectoryUnreachable);
     assert_eq!(blocked.carriage, Carriage::OpenOnly);
-    let text = said_of(&blocked);
+    let text = said_of_as(&blocked, NodeSide::hiding());
     assert!(
         text.starts_with("Connections already open through Tor still carry"),
         "{text}"

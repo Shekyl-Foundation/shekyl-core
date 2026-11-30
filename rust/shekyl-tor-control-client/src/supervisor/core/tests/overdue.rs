@@ -16,7 +16,7 @@ use super::super::{Action, Core, Input, Policy, Step, DESCRIPTOR_LIFETIME};
 use super::probe::{
     arrival, count, not_uploaded, probes, published, republishes, run_timed, secs, uploaded,
 };
-use super::{managed, policy, replied, takes_down};
+use super::{policy, replied, takes_down};
 
 /// The policy's descriptor lifetime: three hours.
 fn lifetime() -> u64 {
@@ -360,7 +360,7 @@ fn a_clock_jump_gives_one_probe_or_none_with_one_in_flight() {
         "the jump probe's arrival does not move the lifetime"
     );
 
-    let (mut booting, _) = Core::start(policy(), managed(true), 0);
+    let (mut booting, _) = Core::start(policy(), true, 0);
     booting.on(Input::accepted(), 0);
     booting.on(Input::Spawned, 0);
     let during = booting.on(Input::ClockJumped, secs(1));

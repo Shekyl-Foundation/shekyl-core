@@ -10,11 +10,10 @@ use std::time::Duration;
 
 use shekyl_timing_engine::{Clock, ManualClock, Tick};
 
-use super::super::posture::{
-    Cause, Connectors, ManagedTorFix, OriginVerdict, OwnTx, Sessions, Shown, Status, Syncing,
-    TorSetting,
+use super::super::posture::{Cause, ManagedTorFix, Shown, Status};
+use super::{
+    duration_ns, Action, Core, DirectoryPlan, Input, LaunchDirectory, Policy, SayAsk, Step,
 };
-use super::{duration_ns, Action, Core, DirectoryPlan, Input, LaunchDirectory, Policy, Step};
 
 /// The first descriptor a tracker sees: the key every single-descriptor
 /// round in these tests carries.
@@ -57,32 +56,93 @@ fn policy() -> Policy {
     }
 }
 
-/// The status in words, as the daemon's log says it: the core's snapshot
-/// through the one renderer (`shekyl_tor_status::render`). Read late
-/// enough that no age is negative. The one age the renderer speaks is the
-/// quiet line's; a test that reads it asks at its own time ([`said_at`]).
+/// The node layer's part of the status, which these tests stand in for:
+/// what the node does with its own transactions, and the connectors it
+/// syncs over. That part is the daemon's node layer's, and its own tests
+/// derive it from the relay's verdict and the sessions
+/// (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). Here it is given, so a test reads
+/// how this Tor's part speaks beside it.
+struct NodeSide {
+    origination: shekyl_tor_status::Origination,
+    sync: Vec<shekyl_tor_status::Connector>,
+}
+
+impl NodeSide {
+    /// A node with no fact of its own yet: no relay verdict, no session. A
+    /// managed Tor's node then holds its own transactions, connecting.
+    fn none() -> Self {
+        Self {
+            origination: shekyl_tor_status::Origination::Connecting,
+            sync: Vec::new(),
+        }
+    }
+
+    /// A node whose relay routes a local origin over a session that hides
+    /// its address.
+    fn hiding() -> Self {
+        Self {
+            origination: shekyl_tor_status::Origination::AddressHiding,
+            sync: Vec::new(),
+        }
+    }
+}
+
+/// The node's status: this Tor's own part beside `node`, with no quiet line.
+/// Clearnet is `clearnet_on`.
+fn composed(
+    tor: shekyl_tor_status::ManagedTor,
+    clearnet_on: bool,
+    node: NodeSide,
+) -> shekyl_tor_status::TorStatus {
+    use shekyl_tor_status as wire;
+    wire::TorStatus {
+        posture: wire::Posture {
+            tor: wire::TorSetting::Managed,
+            clearnet: if clearnet_on {
+                wire::Clearnet::On
+            } else {
+                wire::Clearnet::Off
+            },
+        },
+        origination: node.origination,
+        sync_connector: node.sync,
+        tor_quiet: None,
+        tor: Some(tor),
+    }
+}
+
+/// The status in words, as the daemon's log says it: this Tor's part
+/// through the one renderer (`shekyl_tor_status::render`), beside a node
+/// with no fact of its own. Read late enough that no age is negative.
 fn said(core: &Core) -> String {
-    said_at(core, u64::MAX)
+    said_as(core, NodeSide::none())
 }
 
-/// The status in words, asked at `now`.
-fn said_at(core: &Core, now: u64) -> String {
-    shekyl_tor_status::render(&core.view(now), Some("/data"))
+/// The status in words, beside `node`.
+fn said_as(core: &Core, node: NodeSide) -> String {
+    said_at(core, u64::MAX, node)
 }
 
-/// A hand-built status in words, under a managed Tor.
-fn said_of(status: &Status) -> String {
+/// The status in words, asked at `now`, beside `node`.
+fn said_at(core: &Core, now: u64, node: NodeSide) -> String {
     shekyl_tor_status::render(
-        &super::super::snapshot(status, managed(false), u64::MAX),
+        &composed(core.view(now), core.clearnet_on(), node),
         Some("/data"),
     )
 }
 
-fn managed(clearnet_on: bool) -> Connectors {
-    Connectors {
-        tor: TorSetting::Managed,
-        clearnet_on,
-    }
+/// A hand-built status in words, under a managed Tor beside clearnet off
+/// and a node with no fact of its own.
+fn said_of(status: &Status) -> String {
+    said_of_as(status, NodeSide::none())
+}
+
+/// A hand-built status in words, beside `node`.
+fn said_of_as(status: &Status, node: NodeSide) -> String {
+    shekyl_tor_status::render(
+        &composed(super::super::managed(status, u64::MAX), false, node),
+        Some("/data"),
+    )
 }
 
 fn clock() -> ManualClock {
@@ -97,20 +157,17 @@ fn socks() -> SocketAddr {
     "127.0.0.1:9150".parse().expect("socks")
 }
 
-/// [`OriginVerdict::Routable`]: a session hides the address and the origin leaves.
-fn carrying() -> Input {
-    Input::AddressHidingOrigin(OriginVerdict::Routable)
+/// What the node layer asks when its relay's verdict comes to route a
+/// local origin: retire a loss not yet said, and say the posture now when
+/// there is none. The verdict is the node layer's; this Tor times the line.
+fn verdict_recovers() -> Input {
+    Input::Say(SayAsk::ForgiveElseNow)
 }
 
-/// [`OriginVerdict::Absent`]: nothing hides the address.
-fn held() -> Input {
-    Input::AddressHidingOrigin(OriginVerdict::Absent)
-}
-
-/// [`OriginVerdict::Connected`]: a session hides the address, and the origin
-/// does not leave.
-fn connected() -> Input {
-    Input::AddressHidingOrigin(OriginVerdict::Connected)
+/// What the node layer asks when its relay's verdict stops routing a local
+/// origin: one announcement under the cap.
+fn verdict_lost() -> Input {
+    Input::Say(SayAsk::Once)
 }
 
 fn announces(step: &Step) -> usize {
@@ -179,7 +236,7 @@ fn a_launch_carries_the_binary_its_pin_accepted() {
     };
     let first = VerifiedTorBinary::unchecked_for_test(std::path::PathBuf::from("/opt/a/tor"));
     let second = VerifiedTorBinary::unchecked_for_test(std::path::PathBuf::from("/opt/b/tor"));
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     let step = core.on(
         Input::PinAccepted {
             binary: first.clone(),
@@ -242,21 +299,12 @@ fn bring_up(core: &mut Core) -> Step {
     replied(core, 0);
     let step = core.on(Input::BootstrapComplete, 0);
     assert!(publishes(&step), "running publishes the route");
-    assert!(!core.status().health, "no verdict yet: health is false");
     step
 }
 
-/// The session layer reports one Tor session: the first peer the dialer
-/// kept over the link.
-fn tor_session() -> Input {
-    Input::Sessions(Sessions {
-        clearnet: 0,
-        tor: 1,
-    })
-}
-
-/// The link reaches Usable, and then the relay's verdict arrives. Between
-/// the two the send is held (`GS-F3`): the link is not the fact.
+/// The link reaches Usable, and then the node layer's relay verdict comes
+/// to route (`GS-F3`: the link is not the fact): its recovery is said at
+/// once.
 fn reach_usable(core: &mut Core) {
     bring_up(core);
     let step = core.on(Input::RouteInstalled, 0);
@@ -269,33 +317,14 @@ fn reach_usable(core: &mut Core) {
     );
     core.on(Input::OnionPublished, 0);
     replied(core, 0);
-    let status = core.status();
-    assert_eq!(status.shown, Shown::Usable);
-    assert!(
-        !status.health,
-        "the link is usable; no address-hiding peer yet"
-    );
-    assert_eq!(
-        status.own_tx,
-        OwnTx::Held,
-        "held until the relay can originate"
-    );
-    assert_eq!(
-        status.sync,
-        Syncing::default(),
-        "a usable link with no session syncs nothing (alpha.11 finding 9)"
-    );
-    core.on(tor_session(), 0);
-    let step = core.on(carrying(), 0);
+    assert_eq!(core.status().shown, Shown::Usable);
+    let step = core.on(verdict_recovers(), 0);
     assert_eq!(
         announces(&step),
         1,
         "the verdict's recovery is said at once"
     );
-    let status = core.status();
-    assert!(status.health);
-    assert_eq!(status.shown, Shown::Usable);
-    assert_eq!(status.own_tx, OwnTx::AddressHiding);
+    assert_eq!(core.status().shown, Shown::Usable);
 }
 
 /// Backoff doubles until the cap, and the failure is said at the first
@@ -303,7 +332,7 @@ fn reach_usable(core: &mut Core) {
 #[test]
 fn a_respawn_backs_off_and_announces_once_per_cap() {
     let clock = clock();
-    let (mut core, step) = Core::start(policy(), managed(true), ns(&clock));
+    let (mut core, step) = Core::start(policy(), true, ns(&clock));
     assert!(matches!(step.actions[0], Action::CheckPin));
     let mut step = core.on(Input::accepted(), ns(&clock));
     assert_eq!(launch_directory(&step), LaunchDirectory::Kept);
@@ -340,14 +369,14 @@ fn a_respawn_backs_off_and_announces_once_per_cap() {
         told, 2,
         "the first fault and one more at the cap, not each retry"
     );
-    core.on(
-        Input::Sessions(Sessions {
-            clearnet: 2,
-            tor: 0,
-        }),
-        ns(&clock),
+    // The node layer's part: it holds two clearnet sessions.
+    let text = said_as(
+        &core,
+        NodeSide {
+            sync: vec![shekyl_tor_status::Connector::Clearnet],
+            ..NodeSide::none()
+        },
     );
-    let text = said(&core);
     assert!(
         text.contains(
             "waiting for Tor and holding its own transactions. It is syncing over clearnet."
@@ -363,7 +392,7 @@ fn a_respawn_backs_off_and_announces_once_per_cap() {
 /// does not withdraw a route that was never installed.
 #[test]
 fn a_sample_keeps_what_the_reply_omits_and_a_late_reply_restarts() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch, then its subscription. The sample is what the directory
@@ -412,7 +441,7 @@ fn a_sample_keeps_what_the_reply_omits_and_a_late_reply_restarts() {
     );
     assert_eq!(core.status().fixes, Vec::<ManagedTorFix>::new());
 
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch is in flight and Tor never answers: one bound later.
@@ -427,7 +456,7 @@ fn a_sample_keeps_what_the_reply_omits_and_a_late_reply_restarts() {
 /// stay, the pin is not retried, and the line repeats at the cap.
 #[test]
 fn an_open_file_limit_degrades_without_a_respawn() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     // The route is in and the directory is settled, so the deadlines left
     // are the liveness sample and the facet's own announcement.
@@ -439,10 +468,6 @@ fn an_open_file_limit_degrades_without_a_respawn() {
     assert_eq!(announces(&step), 1);
     assert_eq!(core.status().shown, Shown::Degraded);
     assert_eq!(core.status().cause, Cause::TooManyFiles { open: 1024 });
-    assert!(
-        core.status().health,
-        "degraded is the link's facet; the relay's verdict still carries"
-    );
     // Answer each liveness sample until the announcement comes due.
     let mut due = step.deadline.expect("the facet is said again");
     let step = loop {
@@ -479,7 +504,7 @@ fn an_open_file_limit_degrades_without_a_respawn() {
 /// when the route is still in and the cause is not a degraded facet.
 #[test]
 fn a_clock_jump_is_one_sample_and_the_reply_restores_the_line() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     let jumped = core.on(Input::ClockJumped, 5_000);
     assert!(jumped
@@ -499,20 +524,20 @@ fn a_clock_jump_is_one_sample_and_the_reply_restores_the_line() {
     assert!(restored.actions.is_empty());
     assert_eq!(core.status().shown, Shown::Usable);
     assert_eq!(core.status().since, 6_000);
-    assert!(core.status().health);
 }
 
 /// A refused pin is not executed. The hold waits out the cap, then checks
 /// the pin again. The fixes are the install row.
 #[test]
 fn a_pin_failure_does_not_spawn_and_retries_at_the_cap() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     let step = core.on(Input::ProcessEnded { exit_code: Some(9) }, 5_000_000_000);
     assert!(takes_down(&step));
-    // The sessions over the dead Tor close, and the relay withdraws its
-    // verdict: that, not the death, is what moves Health and `OwnTx`.
-    core.on(held(), 5_000_000_000);
+    // The sessions over the dead Tor close, and the node layer's relay
+    // withdraws its verdict: that, not the death, is what moves Health and
+    // `OwnTx`, and the node layer asks for its loss to be said.
+    core.on(verdict_lost(), 5_000_000_000);
     let text = said(&core);
     assert!(
         !text.contains("exit code"),
@@ -571,7 +596,7 @@ fn a_pin_failure_does_not_spawn_and_retries_at_the_cap() {
 /// Unavailable is fixed. It is said once per cap and it never checks a pin.
 #[test]
 fn an_unavailable_platform_is_fixed_and_announced_once_per_cap() {
-    let (mut core, _) = Core::start(policy(), managed(false), 0);
+    let (mut core, _) = Core::start(policy(), false, 0);
     let step = core.on(Input::Unavailable, 0);
     assert!(!spawns(&step));
     assert_eq!(announces(&step), 1);
@@ -601,7 +626,6 @@ fn an_unavailable_platform_is_fixed_and_announced_once_per_cap() {
         now = due;
     }
     assert_eq!(said, 4, "the first announcement plus one per cap");
-    assert_eq!(core.status().own_tx, OwnTx::Held);
     assert_eq!(now, 3 * duration_ns(policy().cap));
     assert!(core.status().fixes.contains(&ManagedTorFix::ClearnetOn));
 }
@@ -609,7 +633,7 @@ fn an_unavailable_platform_is_fixed_and_announced_once_per_cap() {
 /// A directory the spawn could not use is held, and it offers no install fix.
 #[test]
 fn a_missing_directory_is_held_without_an_install_fix() {
-    let (mut core, _) = Core::start(policy(), managed(false), 0);
+    let (mut core, _) = Core::start(policy(), false, 0);
     let step = core.on(Input::DirectoryUnusable { space: None }, 0);
     assert!(!spawns(&step));
     assert_eq!(core.status().shown, Shown::RestartingHeld);
@@ -626,7 +650,7 @@ fn a_missing_directory_is_held_without_an_install_fix() {
 /// fault after it does.
 #[test]
 fn a_route_waits_for_its_host_and_a_fault_withdraws_only_an_installed_one() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     bring_up(&mut core);
     assert!(
         core.status().fixes.is_empty(),
@@ -651,14 +675,13 @@ fn a_route_waits_for_its_host_and_a_fault_withdraws_only_an_installed_one() {
     let installed = core.on(Input::RouteInstalled, 3);
     assert_eq!(announces(&installed), 1);
     assert_eq!(core.status().shown, Shown::Usable);
-    assert!(!core.status().health, "usable is not the verdict");
     let again = core.on(Input::EndpointReady, 4);
     assert!(!publishes(&again));
 
     let fault = core.on(Input::ProcessEnded { exit_code: Some(9) }, 5);
     assert!(takes_down(&fault));
 
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     bring_up(&mut core);
     core.on(Input::HostAbsent, 1);
     let fault = core.on(Input::ProcessEnded { exit_code: None }, 2);
@@ -670,7 +693,7 @@ fn a_route_waits_for_its_host_and_a_fault_withdraws_only_an_installed_one() {
 /// The second death names the exit code. One death does not.
 #[test]
 fn a_repeated_death_names_the_last_exit_code() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     core.on(Input::ProcessEnded { exit_code: Some(9) }, 1);
     let first = said(&core);
@@ -703,7 +726,7 @@ fn a_repeated_death_names_the_last_exit_code() {
     assert!(text.contains("The last exit code was 9"), "{text}");
     assert!(text.contains("stopped 2 times"), "{text}");
 
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::ProcessEnded { exit_code: None }, 0);
     core.on(Input::ProcessEnded { exit_code: None }, 1);
     let text = said(&core);
@@ -714,7 +737,7 @@ fn a_repeated_death_names_the_last_exit_code() {
 /// A rejected onion retries on the sample, not in a loop.
 #[test]
 fn an_onion_retries_on_the_sample() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     bring_up(&mut core);
     core.on(Input::RouteInstalled, 0);
     // The publish's `DEL_ONION` is answered; its `ADD_ONION` is refused.
@@ -741,7 +764,7 @@ fn an_onion_retries_on_the_sample() {
 /// are in, the core stops sampling.
 #[test]
 fn a_state_file_defers_writes_and_ends_the_sample() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     bring_up(&mut core);
     core.on(Input::RouteInstalled, 0);
     // The publish's `DEL_ONION`, then its `ADD_ONION`.
@@ -767,7 +790,7 @@ fn a_state_file_defers_writes_and_ends_the_sample() {
 /// it waits out the sample interval instead of asking again immediately.
 #[test]
 fn a_ready_gate_without_a_listener_waits_for_the_sample() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch, the subscription, and the first sample are answered
@@ -823,14 +846,14 @@ fn a_ready_gate_without_a_listener_waits_for_the_sample() {
 /// stopped, not reaped. With no route installed, only the stop is asked.
 #[test]
 fn a_shutdown_stops_an_installed_route_and_says_nothing() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     let step = core.on(Input::Shutdown, 1_000);
     assert_eq!(step.actions, vec![Action::StopRoute, Action::StopChild]);
     assert!(step.deadline.is_none());
     assert_eq!(announces(&step), 0);
 
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     bring_up(&mut core);
     let step = core.on(Input::Shutdown, 1_000);
     assert_eq!(step.actions, vec![Action::StopChild]);
@@ -846,7 +869,7 @@ mod live;
 /// stood for a minute after Tor died. Dropping the `changed` key fails this.
 #[test]
 fn a_death_right_after_a_recovery_is_said_at_once() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     let step = core.on(Input::ProcessEnded { exit_code: None }, 1);
     assert_eq!(announces(&step), 1, "the death is said inside the cap");
@@ -856,7 +879,7 @@ fn a_death_right_after_a_recovery_is_said_at_once() {
 /// is said at once (case E: a refused binary waited two minutes).
 #[test]
 fn a_new_cause_is_said_at_once_and_a_repeat_waits_for_the_cap() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     assert_eq!(announces(&core.on(Input::PinRefused, 0)), 1);
     let second = duration_ns(Duration::from_secs(1));
     assert_eq!(
@@ -878,7 +901,7 @@ fn a_new_cause_is_said_at_once_and_a_repeat_waits_for_the_cap() {
 /// detail. Keying on the payload fails this.
 #[test]
 fn a_new_detail_of_the_same_cause_is_a_repeat() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     let unusable = Input::DirectoryUnusable { space: None };
     assert_eq!(announces(&core.on(unusable, 0)), 1);
     let short = Input::DirectoryUnusable {
@@ -908,7 +931,7 @@ fn a_new_detail_of_the_same_cause_is_a_repeat() {
 /// the bootstrap (case C2's stale line).
 #[test]
 fn a_held_repeat_yields_to_its_pin_check_and_ends_with_the_spawn() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     let unusable = Input::DirectoryUnusable { space: None };
     assert_eq!(announces(&core.on(unusable, 0)), 1);
     let cap = duration_ns(policy().cap);
@@ -931,7 +954,7 @@ fn a_held_repeat_yields_to_its_pin_check_and_ends_with_the_spawn() {
 /// Spawning first must not let that repeat be said into the bootstrap.
 #[test]
 fn a_repeat_armed_before_spawn_is_not_said_into_the_bootstrap() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     for _ in 0..3 {
         core.on(Input::accepted(), 0);
         core.on(Input::SpawnFailed, 0);
@@ -951,7 +974,7 @@ fn a_repeat_armed_before_spawn_is_not_said_into_the_bootstrap() {
 /// `death_at`: the retry wait the death arms (the pin check, not the next
 /// deadline, which may be an announcement).
 fn wait_after_death(usable_at: u64, degraded_at: Option<u64>, death_at: u64) -> u64 {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     for _ in 0..3 {
         core.on(Input::accepted(), 0);
         core.on(Input::SpawnFailed, 0);
@@ -1025,15 +1048,15 @@ fn a_space_shortfall_names_the_path_and_both_sizes() {
     assert!(text.contains("35.0 MB"), "{text}");
 }
 
-/// The snapshot's ages are `now` less the clock readings it holds: a status
-/// read twice, 10 s apart, reports every age 10 s larger: `tor.age`, the
-/// onion's in each state that has one, and the quiet line's (Rick,
-/// 2026-11-12; `TOR_STATUS_CRATE.md` §5). Fails if an age is a reading taken
-/// before the ask, or if the onion's age reads another state's start.
+/// The managed Tor's ages are `now` less the clock readings it holds: its
+/// part read twice, 10 s apart, reports every age 10 s larger: `tor.age`,
+/// and the onion's in each state that has one (Rick, 2026-11-12;
+/// `TOR_STATUS_CRATE.md` §5). The quiet line's age is the node layer's,
+/// pinned beside its own part. Fails if an age is a reading taken before the
+/// ask, or if the onion's age reads another state's start.
 #[test]
 fn every_age_on_the_wire_grows_with_the_asking_clock() {
-    use super::super::posture::{Inbound, InboundCause, TorQuiet};
-    use shekyl_tor_status::TorQuiet as WireQuiet;
+    use super::super::posture::{Inbound, InboundCause};
     let second = duration_ns(Duration::from_secs(1));
     let ten = 10 * second;
     for inbound in [
@@ -1049,15 +1072,11 @@ fn every_age_on_the_wire_grows_with_the_asking_clock() {
         let status = Status {
             since: 3 * second,
             inbound,
-            tor_quiet: Some(TorQuiet::Unreached { since: 5 * second }),
             ..held_status()
         };
         let ask = 100 * second;
-        let first = super::super::snapshot(&status, managed(false), ask);
-        let later = super::super::snapshot(&status, managed(false), ask + ten);
-        assert_eq!(first.tor_quiet, Some(WireQuiet::Unreached { age: 95 }));
-        assert_eq!(later.tor_quiet, Some(WireQuiet::Unreached { age: 105 }));
-        let (first, later) = (first.tor.expect("managed"), later.tor.expect("managed"));
+        let first = super::super::managed(&status, ask);
+        let later = super::super::managed(&status, ask + ten);
         assert_eq!(first.age, 97, "{inbound:?}");
         assert_eq!(later.age, first.age + 10, "{inbound:?}");
         let (first, later) = (first.onion.expect("offered"), later.onion.expect("offered"));
@@ -1067,246 +1086,9 @@ fn every_age_on_the_wire_grows_with_the_asking_clock() {
 }
 
 fn held_status() -> Status {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::PinRefused, 0);
     core.status()
-}
-
-/// `GS-Q3`: `OwnTx` and Health are the relay's verdict. The same value again
-/// changes nothing; a loss is said under the cap, not at once; a recovery is
-/// said at once.
-#[test]
-fn the_relays_verdict_decides_own_tx_and_health_and_is_said_under_the_cap() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
-    reach_usable(&mut core);
-    core.on(
-        Input::Sessions(Sessions {
-            clearnet: 1,
-            tor: 1,
-        }),
-        0,
-    );
-    let cap = duration_ns(policy().cap);
-    let text = said(&core);
-    assert!(
-        text.starts_with("Tor is carrying this node's traffic."),
-        "{text}"
-    );
-
-    let again = core.on(carrying(), 1);
-    assert!(again.actions.is_empty(), "the same verdict is not a change");
-
-    let lost = core.on(held(), 2);
-    assert_eq!(
-        announces(&lost),
-        0,
-        "a loss inside the cap is not said at once"
-    );
-    let status = core.status();
-    assert!(!status.health);
-    assert_eq!(status.own_tx, OwnTx::Held);
-    assert_eq!(status.shown, Shown::Usable, "the link did not move");
-    assert!(status.sync.tor, "the node still holds its Tor session");
-    let text = said_of(&status);
-    assert!(
-        text.starts_with(
-            "This node is holding its own transactions. It is syncing over Tor and clearnet."
-        ),
-        "{text}"
-    );
-    // The running link samples every second, so the step's deadline is the
-    // sample's; the announcement is armed one cap after the recovery at 0.
-    assert!(lost.deadline.is_some_and(|due| due <= cap));
-    let said = core.on_deadline(cap);
-    assert_eq!(announces(&said), 1, "the loss is said at the cap");
-    let later = core.on_deadline(cap * 2);
-    assert_eq!(
-        announces(&later),
-        0,
-        "said once; a lost verdict does not repeat"
-    );
-
-    let flapped = core.on(held(), cap * 2 + 1);
-    assert!(flapped.actions.is_empty());
-
-    let back = core.on(carrying(), cap * 2 + 2);
-    assert_eq!(announces(&back), 1, "a recovery is said at once");
-    assert!(core.status().health);
-    assert_eq!(core.status().own_tx, OwnTx::AddressHiding);
-}
-
-/// **Churn with no announced loss says nothing** (Rick, 2026-11-08). The
-/// relay's verdict flips to held and back inside the cap, as session churn
-/// does: the loss was never said, so the recovery says nothing, and the
-/// loss's owed sentence is forgiven rather than said at the cap. The floor
-/// device's soak said "Tor is carrying this node's traffic." 19,352 times
-/// under churn. Red edits: say every recovery at once (the recovery
-/// assertion fails); keep the owed sentence (the deadline assertion fails).
-#[test]
-fn churn_with_no_announced_loss_says_nothing() {
-    let (mut core, _) = Core::start(policy(), managed(false), 0);
-    reach_usable(&mut core);
-    let cap = duration_ns(policy().cap);
-    for flip in 0..5 {
-        let at = 1 + flip * 2;
-        assert_eq!(announces(&core.on(held(), at)), 0, "a loss inside the cap");
-        assert_eq!(
-            announces(&core.on(carrying(), at + 1)),
-            0,
-            "a recovery from a loss the operator never saw"
-        );
-    }
-    assert_eq!(
-        announces(&core.on_deadline(cap)),
-        0,
-        "the forgiven loss is not said at the cap"
-    );
-    assert_eq!(core.status().own_tx, OwnTx::AddressHiding);
-}
-
-/// **An announced loss followed by a recovery says the recovery once.** The
-/// loss is said at the cap; the recovery is said at once, and a second
-/// routable verdict is not a change.
-#[test]
-fn an_announced_loss_is_paired_with_one_recovery() {
-    let (mut core, _) = Core::start(policy(), managed(false), 0);
-    reach_usable(&mut core);
-    let cap = duration_ns(policy().cap);
-    core.on(held(), 1);
-    assert_eq!(announces(&core.on_deadline(cap)), 1, "the loss is said");
-    assert_eq!(
-        announces(&core.on(carrying(), cap + 1)),
-        1,
-        "then the recovery"
-    );
-    assert!(core.on(carrying(), cap + 2).actions.is_empty());
-    assert_eq!(announces(&core.on_deadline(cap * 2 + 1)), 0);
-}
-
-/// A loss after the cap has passed is said at once: the warning is not held
-/// for a second cap.
-#[test]
-fn a_lost_verdict_past_the_cap_is_said_at_once() {
-    let (mut core, _) = Core::start(policy(), managed(false), 0);
-    reach_usable(&mut core);
-    let cap = duration_ns(policy().cap);
-    let lost = core.on(held(), cap + 1);
-    assert_eq!(announces(&lost), 1);
-    // R1: the link is usable, so the node is not waiting for Tor and is
-    // syncing over it; the hold's reason is GS-C2's typed value.
-    let text = said(&core);
-    assert!(
-        text.starts_with("This node is holding its own transactions. It is syncing over Tor."),
-        "{text}"
-    );
-    assert!(!text.contains("waiting for Tor"), "{text}");
-    assert!(!text.contains("not syncing"), "{text}");
-}
-
-/// `Held` while the link is down: waiting for Tor, and not syncing yet
-/// when clearnet is off (Tor is configured and holds no session).
-#[test]
-fn a_held_origin_under_a_down_link_waits_for_tor() {
-    let (core, _) = Core::start(policy(), managed(false), 0);
-    assert_eq!(core.status().own_tx, OwnTx::Held);
-    let text = said(&core);
-    assert!(
-        text.starts_with(
-            "This node is waiting for Tor and holding its own transactions. It is not syncing yet."
-        ),
-        "{text}"
-    );
-}
-
-/// **What the node syncs over is the sessions it holds** (alpha.11 finding
-/// 9): a default node with clearnet on and no clearnet peer said "syncing
-/// over Tor and clearnet". The line follows the session layer's counts:
-/// a connector is named while it holds a session, and not while it holds
-/// none, whatever the configuration. Building `Syncing` from the
-/// configured connector again fails the first assertion.
-#[test]
-fn the_node_syncs_over_the_connectors_that_hold_a_session() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
-    reach_usable(&mut core);
-    core.on(held(), 1);
-    let line = |core: &Core| said(core);
-    let sessions = |clearnet, tor| Input::Sessions(Sessions { clearnet, tor });
-    core.on(sessions(0, 3), 2);
-    assert!(
-        line(&core).contains("It is syncing over Tor.") && !line(&core).contains("clearnet"),
-        "clearnet is on and holds nothing: {}",
-        line(&core)
-    );
-    core.on(sessions(1, 3), 3);
-    assert!(
-        line(&core).contains("It is syncing over Tor and clearnet."),
-        "{}",
-        line(&core)
-    );
-    core.on(sessions(1, 0), 4);
-    assert!(
-        line(&core).contains("It is syncing over clearnet."),
-        "the Tor link is up and holds nothing: {}",
-        line(&core)
-    );
-    assert!(
-        !line(&core).contains("waiting for Tor"),
-        "the link is up, so the node is not waiting for it: {}",
-        line(&core)
-    );
-    core.on(sessions(0, 0), 5);
-    assert!(
-        line(&core).contains("It is not syncing yet."),
-        "{}",
-        line(&core)
-    );
-}
-
-/// Health is the relay's fact alone (`GS-Q3`): a verdict before the link is
-/// usable still makes Health, and `Tor::Off` keeps `ClearnetOnly` whatever
-/// the verdict says.
-#[test]
-fn health_is_the_verdict_whatever_the_link_shows() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
-    bring_up(&mut core);
-    assert_eq!(core.status().shown, Shown::Bootstrapping);
-    core.on(carrying(), 0);
-    assert!(core.status().health);
-    assert_eq!(core.status().own_tx, OwnTx::AddressHiding);
-    assert!(!core.status().sync.tor, "the link is still bootstrapping");
-}
-
-/// `RPC_CHANNEL.md` §6.1: Health carries the class part of the verdict only.
-/// An exhausted origin pin with address-hiding sessions live is `Held` with
-/// Health still true, and said as a change of `OwnTx`; the class part moving
-/// alone changes no sentence and says nothing.
-#[test]
-fn an_exhausted_pin_holds_the_origin_while_health_stays_true() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
-    reach_usable(&mut core);
-    let cap = duration_ns(policy().cap);
-    let exhausted = core.on(connected(), cap + 1);
-    assert_eq!(announces(&exhausted), 1, "the sentence flipped to holding");
-    let status = core.status();
-    assert!(status.health, "a session still hides the address");
-    assert_eq!(status.own_tx, OwnTx::Held, "but the pin is exhausted: held");
-    assert_eq!(status.shown, Shown::Usable);
-
-    let class_only = core.on(held(), cap + 2);
-    assert!(
-        class_only.actions.is_empty(),
-        "the class emptying changes no sentence: already held"
-    );
-    assert!(!core.status().health);
-    assert_eq!(core.status().own_tx, OwnTx::Held);
-
-    let session = core.on(connected(), cap + 3);
-    assert!(
-        session.actions.is_empty(),
-        "a session arriving under an exhausted pin: still held"
-    );
-    assert!(core.status().health);
-    assert_eq!(core.status().own_tx, OwnTx::Held);
 }
 
 mod clock;
@@ -1326,4 +1108,3 @@ mod quiet;
 mod render;
 mod requests;
 mod resume;
-mod unmanaged;

@@ -13,7 +13,7 @@
 use std::net::SocketAddr;
 
 use super::super::posture::{Cause, Inbound};
-use super::{Action, Core, Disk, Duty, Link, ManagedRunning, Phase, Probe};
+use super::{Action, Core, Disk, Duty, Link, ManagedRunning, Phase, Probe, Report};
 
 impl Core {
     /// Enter Running.
@@ -26,7 +26,6 @@ impl Core {
             link: Link::Open,
             guards: self.guards_for_new_tor(),
         };
-        self.dials.restart(now);
         self.set_cause(Cause::None);
         // A new route drops the inbound evidence. An onion that owes a pin
         // is not offered until this Tor's pin is confirmed: the previous
@@ -52,7 +51,12 @@ impl Core {
         self.arm_alive(now);
         // An onion that keeps its guards waits for them: the publish below
         // is withheld until the pin is confirmed (`guards`).
-        let mut actions = vec![Action::Publish(ManagedRunning { socks })];
+        // A reading or a dial failure from before this Tor does not stand
+        // the quiet line: the host hears the restart first.
+        let mut actions = vec![
+            Action::Report(Report::Restarted { at: now }),
+            Action::Publish(ManagedRunning { socks }),
+        ];
         actions.extend(self.pin_on_entry());
         actions.push(Action::RepublishOnion);
         actions

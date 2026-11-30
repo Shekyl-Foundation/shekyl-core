@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use super::super::super::posture::{Cause, ReportedSkew, Shown};
 use super::super::{duration_ns, Action, Core, Input};
-use super::{managed, policy};
+use super::policy;
 use super::{said, said_of};
 use crate::control::RelayFingerprint;
 
@@ -24,7 +24,7 @@ fn relay(n: u8) -> RelayFingerprint {
 }
 
 fn bootstrapping() -> Core {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     core

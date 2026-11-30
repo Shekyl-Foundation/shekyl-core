@@ -15,11 +15,11 @@
 //! not "this machine cannot reach the Tor network", which Tor alone may
 //! say, and which it says through its own cause.
 
-use super::super::posture::{Cause, TorQuiet};
-use super::onion_path::{OnionPath, PathReading};
-use super::{Action, Core, Phase};
+use shekyl_tor_control_client::supervisor::{OnionPath, PathReading};
 
-/// The Tor connector's census, on the supervisor's clock
+use super::facts::TorQuiet;
+
+/// The Tor connector's census, on the node layer's clock
 /// (`DIALER_OUTAGE_EVIDENCE.md` §6). The dialer's census mapped at the
 /// daemon: `since` is nanoseconds on the process clock.
 ///
@@ -37,12 +37,12 @@ pub enum TorCensus {
     Held { seats: u32, since: u64 },
 }
 
-/// The Tor connector's copy of the dialer's tally. The supervisor never
+/// The Tor connector's copy of the dialer's tally. The node layer never
 /// sees an address or a reply code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DialTally {
     /// The latest launch among Tor dials that ended without a stream, in
-    /// nanoseconds on the process clock the supervisor runs on
+    /// nanoseconds on the process clock the node layer runs on
     /// (`attempt_began`, `DIALER_OUTAGE_EVIDENCE.md` §6.1). `None` until
     /// the first.
     pub failed_attempt_began: Option<u64>,
@@ -51,7 +51,7 @@ pub struct DialTally {
     pub census: TorCensus,
 }
 
-/// The supervisor's reading of the tally.
+/// The node layer's reading of the tally.
 #[derive(Debug)]
 pub(super) struct Dials {
     last: DialTally,
@@ -83,7 +83,7 @@ impl Dials {
         self.line = None;
     }
 
-    /// Re-read the line against the manager's `path` reading.
+    /// Re-read the line against the node layer's `path` reading.
     ///
     /// It stands as [`TorQuiet::Unreached`] when the reading is impaired and
     /// learned since [`Self::restart`], the census holds peers, and a Tor
@@ -113,28 +113,5 @@ impl Dials {
     /// The line, while it stands.
     pub(super) fn line(&self) -> Option<TorQuiet> {
         self.line
-    }
-}
-
-impl Core {
-    /// The dialer's tally moved. Display only (`TSR-Q14`): which reply a
-    /// failed onion dial gets is the destination's to choose as much as the
-    /// path's, so this never sets a cause.
-    pub(super) fn dial_evidence(&mut self, tally: DialTally) -> Vec<Action> {
-        self.dials.fold(tally);
-        self.quiet_line()
-    }
-
-    /// Re-read the quiet line. It is said when it begins, and only while
-    /// no cause is named.
-    pub(super) fn quiet_line(&mut self) -> Vec<Action> {
-        if !matches!(self.phase, Phase::Running { .. }) {
-            return Vec::new();
-        }
-        if self.dials.evaluate(self.path.latest()) && self.cause == Cause::None {
-            vec![Action::SayProgress]
-        } else {
-            Vec::new()
-        }
     }
 }

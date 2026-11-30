@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use super::super::super::posture::{Cause, Inbound};
 use super::super::{duration_ns, Action, Core, Input, Step};
-use super::{managed, policy, reach_usable, replied};
+use super::{policy, reach_usable, replied};
 
 const SLEEP: u64 = 600;
 
@@ -78,7 +78,7 @@ fn cancels_probe(step: &Step) -> bool {
 /// sleep: without the resume, the first look after a ten-minute sleep sees
 /// the percent and the bytes still for ten minutes.
 fn stalled_before_a_sleep() -> Core {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch, then the subscription; its `Replied` sends the first
@@ -159,7 +159,7 @@ fn a_late_deadline_does_not_infer_a_sleep() {
 /// evidence. Leaving the bound where it was fails this.
 #[test]
 fn a_probe_in_flight_through_a_sleep_keeps_a_whole_bound() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     replied(&mut core, 0);
@@ -215,32 +215,5 @@ fn a_probe_in_flight_through_a_sleep_keeps_a_whole_bound() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable { evidence_at: taken }
-    );
-}
-
-/// A wake restarts the quiet line: an impaired reading from before the
-/// sleep does not stand it after the wake, even with a dial failed since.
-/// Before the sleep the same tally stands it. Leaving the restart's start
-/// where it was fails this.
-#[test]
-fn a_reading_from_before_a_wake_does_not_stand_the_line() {
-    let (mut core, verdict_at) = super::quiet::impaired();
-    let failed = verdict_at + secs(5);
-    core.on(super::quiet::held_failing(Some(failed)), failed);
-    assert!(
-        core.status().tor_quiet.is_some(),
-        "it stands before the sleep"
-    );
-    let wake = failed + secs(SLEEP);
-    let step = core.on(slept(Duration::from_secs(SLEEP)), wake);
-    assert!(resumed(&step), "{:?}", step.actions);
-    core.on(
-        super::quiet::held_failing(Some(wake + secs(1))),
-        wake + secs(1),
-    );
-    assert_eq!(
-        core.status().tor_quiet,
-        None,
-        "the reading is from before the wake"
     );
 }

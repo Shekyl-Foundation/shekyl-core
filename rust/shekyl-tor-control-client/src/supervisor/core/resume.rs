@@ -22,9 +22,10 @@
 //! that start at the wake.
 //!
 //! On a resume every window starts again from the wake: the bootstrap's
-//! stall window and the stranded check's byte mark, the probe's bound, the
-//! quiet stretch, an open round's waits, and the reply bound of the request
-//! in flight. The sample and liveness
+//! stall window and the stranded check's byte mark, the probe's bound, an
+//! open round's waits, and the reply bound of the request in flight; the
+//! host hears the restart ([`super::Report::Restarted`]), so the node
+//! layer's quiet stretch starts again too. The sample and liveness
 //! cadences re-arm from the wake, so nothing that came due in the sleep
 //! fires, and one sample is asked at once: the §5 row's "re-evaluate now".
 //! A respawn backoff and a repeated announcement are left as they are: a
@@ -33,7 +34,7 @@
 
 use std::time::Duration;
 
-use super::{Action, Core, Phase};
+use super::{Action, Core, Phase, Report};
 
 impl Core {
     /// The machine slept. Restart the windows from `now`. `late_by` is how
@@ -47,10 +48,12 @@ impl Core {
         }
         self.progress.resumed(now);
         self.jump.resumed(now);
-        self.dials.restart(now);
         self.probe_resumed(now);
         self.requests.restart(now);
-        let mut actions = vec![Action::Resumed { late_by }];
+        let mut actions = vec![
+            Action::Report(Report::Restarted { at: now }),
+            Action::Resumed { late_by },
+        ];
         if matches!(
             self.phase,
             Phase::Bootstrapping { .. } | Phase::Running { .. }

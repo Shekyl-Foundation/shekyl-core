@@ -48,11 +48,16 @@ use shekyl_tor_control_client::control::{
     DescriptorKey, RelayFingerprint, RoundUpload, ServiceDescriptor, UploadEnd,
 };
 use shekyl_tor_control_client::supervisor::{
-    Action, Connectors, Core, DialTally, DirectoryAnswer, DirectoryFetch, Input, OnionPath,
-    OpenUploads, OriginVerdict, PathReading, Policy, RoundTally, Sessions, TorCensus, TorSetting,
+    Action, Core, DirectoryAnswer, DirectoryFetch, Input, OnionPath, OpenUploads, Policy,
+    RoundTally,
 };
 use shekyl_tor_control_client::vanguard_rotation::VanguardsMode;
 use shekyl_tor_status::{render, TorStatus};
+
+use super::node::coupled::{Coupled, Seen};
+use super::node::{
+    Connectors, DialTally, NodeFact, OriginVerdict, Sessions, TorCensus, TorSetting,
+};
 
 /// The pinned digests and reach counts, recorded from the unsplit core.
 const PINNED: &str = include_str!("testdata/node_layer_trace.txt");
@@ -75,8 +80,8 @@ const DESCRIPTOR_ID: &str = "trace-descriptor";
 /// The revision counter of this service's current descriptor.
 const REVISION: u64 = 7;
 
-/// What the node tells the supervisor: today the core's own inputs, after
-/// the split the node layer's.
+/// What the node learns: the node layer's facts. Before the split they were
+/// the core's own inputs, and the pinned trace names them so.
 #[derive(Clone, Debug)]
 enum NodeEvent {
     /// The relay's hop-0 verdict moved.
@@ -102,15 +107,6 @@ enum Event {
     Node(NodeEvent),
 }
 
-/// What the host is asked to do or told, in order.
-#[derive(Debug)]
-enum Seen {
-    /// One of the instance's actions.
-    Act(Action),
-    /// The onion-path reading, for the Tor connector's judge.
-    Path(PathReading),
-}
-
 /// The supervisor as the host drives it. Today it is the one core; after
 /// the split it is the node layer and the instance together.
 trait Composition {
@@ -132,77 +128,55 @@ trait Composition {
     fn hiding(&self) -> bool;
 }
 
-/// The core before the split: every event is one of its inputs.
-struct Unsplit {
-    core: Core,
-    deadline: Option<u64>,
-}
-
-impl Unsplit {
-    fn start(policy: Policy, connectors: Connectors) -> (Self, Vec<Seen>) {
-        let (core, step) = Core::start(policy, connectors, 0);
-        let mut this = Self {
-            core,
-            deadline: None,
-        };
-        let seen = this.seen(step);
-        (this, seen)
-    }
-
-    fn seen(&mut self, step: shekyl_tor_control_client::supervisor::Step) -> Vec<Seen> {
-        self.deadline = step.deadline;
-        step.actions
-            .into_iter()
-            .map(|action| match action {
-                Action::PathReading(reading) => Seen::Path(reading),
-                other => Seen::Act(other),
-            })
-            .collect()
-    }
-}
-
-impl Composition for Unsplit {
+/// The split: the node layer and the managed Tor's instance, coupled as
+/// their two actors deliver messages, with nothing else in between.
+impl Composition for Coupled {
     fn on(&mut self, event: Event, now: u64) -> Vec<Seen> {
-        let input = match event {
-            Event::Tor(input) => input,
-            Event::Node(NodeEvent::Origin(verdict)) => Input::AddressHidingOrigin(verdict),
-            Event::Node(NodeEvent::Sessions(sessions)) => Input::Sessions(sessions),
-            Event::Node(NodeEvent::Dials(tally)) => Input::DialEvidence(tally),
-            Event::Node(NodeEvent::DialOpened { at }) => Input::OnionDialOpened { at },
-            Event::Node(NodeEvent::InboundSession { at }) => Input::InboundTorSession { at },
-            Event::Node(NodeEvent::PathWanted { after, draw }) => Input::PathWanted { after, draw },
-        };
-        let step = self.core.on(input, now);
-        self.seen(step)
+        match event {
+            Event::Tor(input) => self.on_tor(input, now),
+            Event::Node(event) => self.on_node(
+                match event {
+                    NodeEvent::Origin(verdict) => NodeFact::Origin(verdict),
+                    NodeEvent::Sessions(sessions) => NodeFact::Sessions(sessions),
+                    NodeEvent::Dials(tally) => NodeFact::Dials(tally),
+                    NodeEvent::DialOpened { at } | NodeEvent::InboundSession { at } => {
+                        NodeFact::PathWorked { at }
+                    }
+                    NodeEvent::PathWanted { after, draw } => NodeFact::PathWanted { after, draw },
+                },
+                now,
+            ),
+        }
     }
 
     fn on_deadline(&mut self, now: u64) -> Vec<Seen> {
-        let step = self.core.on_deadline(now);
-        self.seen(step)
+        Coupled::on_deadline(self, now)
     }
 
     fn deadline(&self) -> Option<u64> {
-        self.deadline
+        Coupled::deadline(self)
     }
 
     fn in_flight(&self) -> Option<u64> {
-        self.core.in_flight()
+        self.core().and_then(Core::in_flight)
     }
 
     fn begin_reply_fold(&mut self) {
-        self.core.begin_reply_fold();
+        if let Some(core) = self.core_mut() {
+            core.begin_reply_fold();
+        }
     }
 
     fn action_stands(&self, action: &Action) -> bool {
-        self.core.action_stands(action)
+        self.core().is_some_and(|core| core.action_stands(action))
     }
 
     fn view(&self, now: u64) -> TorStatus {
-        self.core.view(now)
+        Coupled::view(self, now)
     }
 
     fn hiding(&self) -> bool {
-        self.core.hiding()
+        Coupled::hiding(self)
     }
 }
 
@@ -1184,7 +1158,7 @@ fn summarise<C: Composition>(
 
 #[test]
 fn the_host_sees_what_the_unsplit_core_showed_it() {
-    let (summary, traces) = summarise(Unsplit::start);
+    let (summary, traces) = summarise(|policy, connectors| Coupled::start(policy, connectors, 0));
     let mut failures: Vec<String> = summary
         .lines()
         .filter(|line| line.starts_with("reach ") && line.ends_with(" 0"))

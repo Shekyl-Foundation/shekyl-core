@@ -702,7 +702,7 @@ impl Core {
         // (`Unmatched`) is answered from Tor's own cached descriptor, so it
         // is no fact about the path.
         if arrived.is_some() && verdict == DirectoryVerdict::Held {
-            actions.extend(self.path_fact(OnionPath::Working, now));
+            actions.push(self.checked(OnionPath::Working, now));
         }
         // A newer copy this node did not publish is decided at once, probe
         // or not, first miss or not. A named clock or a standing refused
@@ -747,7 +747,7 @@ impl Core {
                 }
                 Attempt::AfterRefetch => {
                     // The two-miss verdict is a failed check (§4.5a).
-                    actions.extend(self.path_fact(OnionPath::Impaired, now));
+                    actions.push(self.checked(OnionPath::Impaired, now));
                     self.probe_confirms = false;
                     let cause = if arrived.is_some() {
                         InboundCause::DescriptorNotFound

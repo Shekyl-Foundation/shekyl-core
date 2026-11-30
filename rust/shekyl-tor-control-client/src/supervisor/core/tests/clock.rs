@@ -13,7 +13,7 @@
 use super::super::super::posture::{Cause, Inbound, InboundCause};
 use super::super::{Action, Core, Input, RoundTally, Step};
 use super::probe::{arrival, count, probes, published, republishes, run_timed, secs, uploaded};
-use super::{managed, policy, replied};
+use super::{policy, replied};
 use super::{said, said_of};
 
 /// The consensus of 2026-11-01 00:00:00 UTC, the one Tor held through the
@@ -159,7 +159,7 @@ fn reachable() -> Core {
 
 /// **Named while Running, and cleared** (Rick, 2026-11-01). A wall time a
 /// day behind `valid-after` names the clock in the ruling's words, with N
-/// the lower bound read; outbound and `OwnTx` are untouched. A later sample
+/// the lower bound read; outbound is untouched. A later sample
 /// further behind updates N. The first sample inside the tolerance clears
 /// it, and the facet is unknown again until a probe. Fails if
 /// `consensus_clock` does not set `clock_behind` (no sentence), or never
@@ -167,7 +167,6 @@ fn reachable() -> Core {
 #[test]
 fn the_clock_is_named_while_running_and_clears() {
     let mut core = published();
-    let before = core.status();
     core.on(clock(VALID_AFTER, VALID_AFTER - DAY), secs(5));
     let named = core.status();
     assert_eq!(
@@ -182,7 +181,6 @@ fn the_clock_is_named_while_running_and_clears() {
         }
     );
     assert_eq!(named.cause, Cause::None, "outbound is untouched");
-    assert_eq!(named.own_tx, before.own_tx, "OwnTx is untouched");
     assert!(
         said_of(&named).contains(
             "This computer's clock is at least 1 d 0 h behind the Tor network's. Others may not be able to reach this node. Check this computer's date and time."
@@ -211,7 +209,7 @@ fn the_clock_is_named_while_running_and_clears() {
 /// ignored. Fails if `consensus_clock` reads only Running.
 #[test]
 fn the_clock_is_named_while_bootstrapping() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(clock(VALID_AFTER, VALID_AFTER - DAY), 0);
     assert_eq!(core.status().clock_behind, None, "no Tor yet");
     core.on(Input::accepted(), 0);

@@ -24,18 +24,17 @@ mod view;
 
 pub use crate::control::{NetworkView, Reported};
 pub use core::{
-    Action, Core, Counted, DialTally, DirectoryAnswer, DirectoryFetch, DirectoryPlan,
-    DirectoryReport, Exclusion, GuardFault, Input, Launch, LaunchDirectory, ManagedRunning,
-    OnionPath, OpenUploads, PathReading, Policy, RoundTally, Step, TorCensus, CHECK_LONGEST,
-    CHECK_SPACING, DESCRIPTOR_LIFETIME, READING_WAIT, REPLY_BOUND,
+    Action, Core, Counted, DirectoryAnswer, DirectoryFetch, DirectoryPlan, DirectoryReport,
+    Exclusion, GuardFault, Input, Launch, LaunchDirectory, ManagedRunning, OnionPath, OpenUploads,
+    PathReading, Policy, Report, RoundTally, RunState, SayAsk, Step, CHECK_LONGEST, CHECK_SPACING,
+    DESCRIPTOR_LIFETIME, READING_WAIT, REPLY_BOUND,
 };
 pub use events::{
     clock_evidence_of, directory_content_input_of, directory_input_of, input_of, round_inputs,
     CERTIFICATE_OUT_OF_DATE,
 };
 pub use posture::{
-    fixes, own_tx, BootstrapLine, BootstrapPace, Carriage, Cause, Connectors, Inbound,
-    InboundCause, ManagedTorFix, OriginVerdict, OwnTx, ReportedSkew, Sessions, Shown, Space,
-    Status, Syncing, TorQuiet, TorSetting,
+    fixes, BootstrapLine, BootstrapPace, Carriage, Cause, Inbound, InboundCause, ManagedTorFix,
+    ReportedSkew, Shown, Space, Status,
 };
-pub use view::{snapshot, wire_cause};
+pub use view::{age, managed, wire_cause};

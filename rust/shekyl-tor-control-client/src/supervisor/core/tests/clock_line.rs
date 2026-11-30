@@ -21,7 +21,7 @@
 
 use super::super::super::posture::ReportedSkew;
 use super::super::{Action, Core, Input};
-use super::{managed, policy, replied};
+use super::{policy, replied};
 use super::{said, said_of};
 
 const SECOND: u64 = 1_000_000_000;
@@ -66,7 +66,7 @@ impl Tor {
 /// the event subscription answered. The first sample is in flight: [`run`]
 /// answers it at its start, as every other.
 fn bootstrapping() -> Core {
-    let (mut core, _) = Core::start(policy(), managed(false), 0);
+    let (mut core, _) = Core::start(policy(), false, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     replied(&mut core, 0);

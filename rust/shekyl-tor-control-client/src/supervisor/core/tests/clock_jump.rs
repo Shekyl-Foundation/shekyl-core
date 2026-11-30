@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use super::super::super::posture::{Cause, Shown};
 use super::super::{duration_ns, Core, Input, Step};
-use super::{managed, policy, replied, takes_down};
+use super::{policy, replied, takes_down};
 
 fn secs(seconds: u64) -> u64 {
     duration_ns(Duration::from_secs(seconds))
@@ -33,7 +33,7 @@ fn sample_read(core: &mut Core, at: u64, percent: u8, read: Option<u64>) -> Step
 }
 
 fn bootstrapping() -> Core {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     core

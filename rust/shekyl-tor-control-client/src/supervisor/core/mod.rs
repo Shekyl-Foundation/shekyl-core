@@ -13,8 +13,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use super::posture::{
-    fixes, own_tx, BootstrapLine, Carriage, Cause, Connectors, Inbound, OriginVerdict,
-    ProgressWindow, ReportedSkew, Sessions, Shown, Space, Status, TorSetting,
+    fixes, BootstrapLine, Carriage, Cause, Inbound, ProgressWindow, ReportedSkew, Shown, Space,
+    Status,
 };
 
 mod announce;
@@ -22,12 +22,12 @@ mod backoff;
 mod clock;
 mod clock_evidence;
 mod clock_jump;
-mod dials;
 mod directories;
 mod guards;
 mod network_view;
 mod onion_path;
 mod probe;
+mod report;
 mod requests;
 mod resume;
 mod running;
@@ -35,16 +35,16 @@ mod running;
 use crate::binary::VerifiedTorBinary;
 use crate::control::{DescriptorKey, NetworkView, RelayFingerprint, ServiceDescriptor};
 use crate::vanguard_rotation::VanguardsMode;
+pub use announce::SayAsk;
 use announce::{Announcements, Cadence};
 use backoff::Backoff;
-use dials::Dials;
-pub use dials::{DialTally, TorCensus};
 pub use directories::{
     Counted, DirectoryAnswer, DirectoryFetch, DirectoryReport, Exclusion, OpenUploads,
 };
 pub use guards::GuardFault;
 pub use onion_path::{OnionPath, PathReading, CHECK_LONGEST, CHECK_SPACING, READING_WAIT};
 use probe::Probe;
+pub use report::{Report, RunState};
 
 /// How long a respawn waits, and how often a failure is said again.
 ///
@@ -286,9 +286,10 @@ pub struct Launch {
 pub enum Action {
     /// Discover and pin. No spawn until this accepts.
     CheckPin,
-    /// Publish the onion-path reading on the Tor link for the connector's
-    /// path source (§4.5a): it changed.
-    PathReading(PathReading),
+    /// Tell the host that keeps facts beside this instance (the daemon's
+    /// node layer) what just happened here (`TOR_SUPERVISOR_LIFT_ROUND.md`
+    /// §3.3). Bookkeeping: it runs in this step, never behind a request.
+    Report(Report),
     /// Stop and reap the incarnation that ended, keeping its data
     /// directory for the next launch: the owning connection closes, Tor is
     /// given its grace to exit, and is killed past it. A request: the
@@ -397,10 +398,12 @@ pub enum Action {
     /// confirmed set keeps serving. Said at warn, once per attempt.
     RotationFailed(GuardFault),
     /// Say the posture. At most once per cap interval, except a recovery.
-    /// The driver logs a healthy posture at info and any other at warn.
+    /// The host renders it with its own part of the status beside this
+    /// instance's, and logs a healthy posture at info and any other at warn.
     Announce,
-    /// Say the bootstrap progress line. News, logged at info. Not
-    /// [`Self::Announce`]: a named cause and an origin-hold keep that path.
+    /// Say the progress line: the bootstrap's, or a host's quiet line
+    /// ([`SayAsk::Progress`]). News, logged at info. Not [`Self::Announce`]: a
+    /// named cause and an origin-hold keep that path.
     SayProgress,
     /// The daemon is stopping. Tear the child down and wipe.
     StopChild,
@@ -654,14 +657,6 @@ pub enum Input {
     StateFileAppeared,
     /// The daemon is stopping.
     Shutdown,
-    /// The relay's hop-0 verdict for a local origin moved (`GS-Q3`).
-    AddressHidingOrigin(OriginVerdict),
-    /// The dialer's tally of this node's Tor dials changed (§4.2). Display
-    /// only, never a cause (`TSR-Q14`).
-    DialEvidence(DialTally),
-    /// The sessions each connector holds changed (`TSR-Q12`): what the
-    /// node syncs over. Display only.
-    Sessions(Sessions),
     /// Tor's sampled view of its network. Ignored unless Running.
     NetworkView(NetworkView),
     /// [`Action::PinGuards`] was confirmed. The set's earliest expiry, when
@@ -680,44 +675,26 @@ pub enum Input {
     /// Tor says it reaches its network: `NETWORK_LIVENESS UP` or
     /// `CIRCUIT_ESTABLISHED`.
     ExternalCleared,
-    /// The Tor connector completed an outbound onion dial at `at`: the
-    /// onion path worked (§4.5a).
-    OnionDialOpened {
-        /// When the stream opened, on this core's clock.
-        at: u64,
-    },
-    /// A new inbound Tor session was established at `at`: a peer reached
-    /// this node's onion. The probe of this node's own onion is dropped in
-    /// its handshake, so it is never one (§4.5a).
-    InboundTorSession {
-        /// When the session's handshake finished, on this core's clock.
-        at: u64,
-    },
-    /// The Tor connector asks for a reading after `after`: a failed dial
-    /// waits on it (§4.5a). `draw` is a CSPRNG draw for a check's delay.
-    PathWanted {
+    /// A host wants a reading of the onion path after `after` (§4.5a): a
+    /// failed dial waits on it. `draw` is a CSPRNG draw for a check's delay.
+    /// Any host may send it; the daemon's node layer does
+    /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.4).
+    CheckWanted {
         /// The failure's instant, on this core's clock.
         after: u64,
         /// The draw for the check's delay.
         draw: u64,
     },
-}
-
-impl Input {
-    /// An answer to the pin check or a launch: what only a supervisor that
-    /// runs its Tor asks for.
-    fn answers_a_launch(&self) -> bool {
-        matches!(
-            self,
-            Self::PinAccepted { .. }
-                | Self::PinRefused
-                | Self::BundleMissing
-                | Self::Unavailable
-                | Self::DirectoryUnusable { .. }
-                | Self::Spawned
-                | Self::SpawnFailed
-        )
-    }
+    /// A host learned a fact about the onion path at `at`, on its own (an
+    /// outbound onion dial that completed, a new inbound Tor session, Tor's
+    /// own statement that it cannot reach its network): a waiting want
+    /// before it is answered.
+    CheckAnswered {
+        /// When the fact was learned, on this core's clock.
+        at: u64,
+    },
+    /// A host asks the posture line for a cadence ([`SayAsk`]).
+    Say(SayAsk),
 }
 
 /// How one upload round ended (§4.5). The three counts are one fact: how
@@ -762,11 +739,6 @@ enum AbsentDuty {
     Held,
     /// This build has no managed Tor. Nothing is spawned.
     Fixed,
-    /// Tor is not this node's to run: `tor = off`, or an operator's Tor.
-    /// Nothing is spawned and nothing is announced. The core folds the
-    /// relay's verdict, the sessions and the dialer's tally, so the status
-    /// it answers carries them under every setting (Rick, 2026-11-10).
-    Unmanaged,
 }
 
 /// A publish the running Tor still owes the driver.
@@ -819,15 +791,14 @@ enum Phase {
     Stopping,
 }
 
-/// The sans-IO supervisor.
+/// The sans-IO supervisor of one managed Tor. A node that runs no Tor of
+/// its own has none: its node layer answers alone
+/// (`TOR_SUPERVISOR_LIFT_ROUND.md` §9.1).
 #[derive(Debug)]
 pub struct Core {
     policy: Policy,
-    connectors: Connectors,
-    /// The relay's hop-0 verdict, as last folded (`GS-Q3`).
-    origin: OriginVerdict,
-    /// The sessions each connector holds, as last folded.
-    sessions: Sessions,
+    /// Whether clearnet is on beside this Tor: the install fixes read it.
+    clearnet_on: bool,
     phase: Phase,
     cause: Cause,
     /// The [`Shown`] value [`Self::since`] names. `since` moves when the
@@ -840,9 +811,7 @@ pub struct Core {
     backoff: Backoff,
     /// The bootstrap percent and the byte mark the progress line measures.
     progress: ProgressWindow,
-    /// What this node's own Tor dials show (§4.2). Display only.
-    dials: Dials,
-    /// Whether the onion path works (§4.5a).
+    /// The onion-path check a host wants (§4.5a).
     path: onion_path::PathState,
     /// When the next pin check is due. Only while [`Phase::Absent`] is
     /// [`AbsentDuty::Retry`] or [`AbsentDuty::Held`].
@@ -908,20 +877,14 @@ pub struct Core {
 }
 
 impl Core {
-    /// Start. The first action is the pin check.
+    /// Start, beside clearnet on or off. The first action is the pin check.
     #[must_use]
-    pub fn start(policy: Policy, connectors: Connectors, now: u64) -> (Self, Step) {
+    pub fn start(policy: Policy, clearnet_on: bool, now: u64) -> (Self, Step) {
         let mut core = Self {
             policy,
-            connectors,
-            origin: OriginVerdict::Absent,
-            sessions: Sessions::default(),
+            clearnet_on,
             phase: Phase::Absent {
-                duty: if connectors.tor == TorSetting::Managed {
-                    AbsentDuty::Retry
-                } else {
-                    AbsentDuty::Unmanaged
-                },
+                duty: AbsentDuty::Retry,
             },
             cause: Cause::None,
             posted: Shown::Restarting,
@@ -931,7 +894,6 @@ impl Core {
             launch_failures: 0,
             backoff: Backoff::new(),
             progress: ProgressWindow::start(now, policy.alive_every),
-            dials: Dials::new(now),
             path: onion_path::PathState::default(),
             pin_at: None,
             sample_at: None,
@@ -956,24 +918,13 @@ impl Core {
             requests: requests::Requests::default(),
             valid_after: None,
         };
-        let first = if core.managed() {
-            vec![Action::CheckPin]
-        } else {
-            Vec::new()
-        };
-        let step = core.step(now, first);
+        let step = core.step(now, vec![Action::CheckPin]);
         (core, step)
     }
 
     /// Fold one observation in.
     ///
     pub fn on(&mut self, input: Input, now: u64) -> Step {
-        // A Tor this node does not run has no pin and no launch, so their
-        // answers are not this core's: one folded would show an install or
-        // launch cause, and its fixes, against a Tor the operator runs.
-        if !self.managed() && input.answers_a_launch() {
-            return self.step(now, Vec::new());
-        }
         let actions = match input {
             Input::PinAccepted { binary } => self.pin_accepted(binary),
             Input::PinRefused => self.hold(now, Cause::PinRefused, AbsentDuty::Held),
@@ -1052,33 +1003,22 @@ impl Core {
             }
             Input::StateFileAppeared => self.state_file(),
             Input::Shutdown => self.shutdown(),
-            Input::AddressHidingOrigin(verdict) => self.origin_verdict(verdict, now),
-            Input::DialEvidence(tally) => self.dial_evidence(tally),
-            Input::Sessions(sessions) => {
-                self.sessions = sessions;
-                Vec::new()
-            }
             Input::NetworkView(view) => self.network_view(now, view),
             Input::ExternalCleared => self.external_cleared(now),
-            Input::OnionDialOpened { at } | Input::InboundTorSession { at } => {
-                self.path_fact(OnionPath::Working, at)
+            Input::CheckWanted { after, draw } => self.check_wanted(now, after, draw),
+            Input::CheckAnswered { at } => {
+                self.answered(at);
+                Vec::new()
             }
-            Input::PathWanted { after, draw } => self.path_wanted(now, after, draw),
+            Input::Say(ask) => self.say_asked(ask, now),
             Input::GuardsPinned { next_expiry, wall } => self.guards_pinned(now, next_expiry, wall),
             Input::GuardsRefused => self.guards_failed(now, GuardFault::Refused),
             Input::GuardsUnfilled => self.guards_failed(now, GuardFault::Unfilled),
         };
         let mut actions = actions;
-        // Tor's own statement that it cannot reach its network is an
-        // impaired reading, however it arrived (an event or a sample).
-        if self.tor_says_unreachable()
-            && self
-                .path
-                .latest()
-                .is_none_or(|reading| reading.path == OnionPath::Working)
-        {
-            actions.extend(self.path_fact(OnionPath::Impaired, now));
-        }
+        // The fold's close, where the node layer reads Tor's own statement
+        // that it cannot reach its network as an impaired reading.
+        actions.push(self.settled(true));
         self.step(now, actions)
     }
 
@@ -1114,29 +1054,30 @@ impl Core {
         }
     }
 
-    /// The connector settings this core runs under.
-    pub(in crate::supervisor) fn connectors(&self) -> Connectors {
-        self.connectors
+    /// The deadline fired. Each armed time is its own kind of work: a pin
+    /// check, a sample, or another announcement. The host hears where this
+    /// instance stands after it.
+    pub fn on_deadline(&mut self, now: u64) -> Step {
+        let mut actions = self.deadline_work(now);
+        actions.push(self.settled(false));
+        self.step(now, actions)
     }
 
-    /// The deadline fired. Each armed time is its own kind of work: a pin
-    /// check, a sample, or another announcement.
-    pub fn on_deadline(&mut self, now: u64) -> Step {
+    /// The work a deadline at `now` does.
+    fn deadline_work(&mut self, now: u64) -> Vec<Action> {
         // A request past its bound is a process fault, whatever else is due.
         if self.phase != Phase::Stopping && self.reply_late(now) {
-            let actions = self.process_fault(now, Cause::ReplyLate, false);
-            return self.step(now, actions);
+            return self.process_fault(now, Cause::ReplyLate, false);
         }
         if self.phase == Phase::Stopping {
             self.pin_at = None;
             self.sample_at = None;
             self.announcements.disarm();
             self.alive_at = None;
-            let dropped = self.drop_probe();
-            return self.step(now, dropped.into_iter().collect());
+            return self.drop_probe().into_iter().collect();
         }
         if self.deadline().is_none_or(|due| now < due) {
-            return self.step(now, Vec::new());
+            return Vec::new();
         }
         let mut actions = Vec::new();
         let pin_due = self.pin_at.is_some_and(|at| now >= at);
@@ -1168,7 +1109,7 @@ impl Core {
             match self.phase {
                 Phase::Running { .. } => {
                     actions.push(Action::Sample);
-                    actions.extend(self.quiet_line());
+                    actions.push(Action::Report(Report::Alive(self.run_state())));
                     self.arm_alive(now);
                 }
                 Phase::Bootstrapping { .. } => {
@@ -1212,15 +1153,7 @@ impl Core {
         if self.guards_due().is_some_and(|at| now >= at) {
             actions.extend(self.on_guards_deadline(now));
         }
-        self.step(now, actions)
-    }
-
-    /// Health's one boolean, `hiding`: an address-hiding session exists
-    /// now, the relay's verdict with no pin state (IG-Q67). Its own read, so
-    /// a caller shown only Health causes no status read.
-    #[must_use]
-    pub fn hiding(&self) -> bool {
-        self.origin.hides_address()
+        actions
     }
 
     /// The typed read.
@@ -1234,24 +1167,15 @@ impl Core {
             _ => None,
         };
         Status {
-            health: self.origin.hides_address(),
             shown,
             carriage: self.carriage(),
             cause: self.cause.clone(),
             since: self.since,
             respawn_count: self.respawn_count,
-            // What the node syncs over is the sessions it holds, not the
-            // configuration or the link (alpha.11 finding 9).
-            sync: self.sessions.syncing(),
-            own_tx: own_tx(self.origin, self.connectors),
-            fixes: fixes(&self.cause, self.connectors),
+            fixes: fixes(&self.cause, self.clearnet_on),
             progress: self.progress.percent(),
             bootstrap,
             pace: bootstrap.and_then(BootstrapLine::pace),
-            tor_quiet: match (&self.phase, &self.cause) {
-                (Phase::Running { .. }, Cause::None) => self.dials.line(),
-                _ => None,
-            },
             inbound: self.inbound,
             stuck_upload_rounds: self.stuck_rounds,
             clock_behind: self.clock_lag(),
@@ -1558,7 +1482,7 @@ impl Core {
         self.sample_at = None;
         self.alive_at = None;
         self.pin_at = match duty {
-            AbsentDuty::Fixed | AbsentDuty::Unmanaged => None,
+            AbsentDuty::Fixed => None,
             AbsentDuty::Held | AbsentDuty::Retry => Some(now.saturating_add(self.cap())),
         };
         self.set_cause(cause);
@@ -1633,9 +1557,6 @@ impl Core {
     }
 
     fn say(&mut self, now: u64, cadence: Cadence) -> Vec<Action> {
-        if !self.managed() {
-            return Vec::new();
-        }
         if self.announcements.say(
             now,
             cadence,
@@ -1660,28 +1581,23 @@ impl Core {
         announce::SayKey::new(self.shown(), &self.cause, self.inbound)
     }
 
-    /// The relay's verdict moved. Only a change in whether a local origin
-    /// leaves is said. A loss is one announcement under the cap. A recovery
-    /// is said at once, unless it retires a loss that has not been said: that
-    /// once is forgiven and nothing is said, so churn inside the cap is
-    /// silent. The first recovery, and a recovery after a loss that was said,
-    /// have no armed once, so they are said. The class moving on its own says
-    /// nothing. The same routable state again is not a change. Health still
-    /// follows the stored verdict.
-    fn origin_verdict(&mut self, verdict: OriginVerdict, now: u64) -> Vec<Action> {
-        let was_leaving = self.origin.origin_leaves();
-        let leaves = verdict.origin_leaves();
-        self.origin = verdict;
-        if was_leaving == leaves {
-            return Vec::new();
+    /// A host asked the posture line for `ask`. The daemon's node layer
+    /// asks when its relay verdict moves: a loss is one announcement under
+    /// the cap, and a recovery is said at once unless it retires a loss not
+    /// yet said, so churn inside the cap is silent. It asks for its quiet
+    /// line as the progress line, in its turn.
+    fn say_asked(&mut self, ask: SayAsk, now: u64) -> Vec<Action> {
+        match ask {
+            SayAsk::Once => self.say(now, Cadence::Once),
+            SayAsk::ForgiveElseNow => {
+                if self.announcements.forgive_once(self.repeats_announcement()) {
+                    Vec::new()
+                } else {
+                    self.say(now, Cadence::Now)
+                }
+            }
+            SayAsk::Progress => vec![Action::SayProgress],
         }
-        if !leaves {
-            return self.say(now, Cadence::Once);
-        }
-        if self.announcements.forgive_once(self.repeats_announcement()) {
-            return Vec::new();
-        }
-        self.say(now, Cadence::Now)
     }
 
     fn repeats_announcement(&self) -> bool {
@@ -1737,7 +1653,7 @@ impl Core {
             } => Shown::Usable,
             Phase::Bootstrapping { .. } | Phase::Running { .. } => Shown::Bootstrapping,
             Phase::Absent {
-                duty: AbsentDuty::Held | AbsentDuty::Fixed | AbsentDuty::Unmanaged,
+                duty: AbsentDuty::Held | AbsentDuty::Fixed,
             } => Shown::RestartingHeld,
             Phase::Absent { .. } | Phase::Launching | Phase::Stopping => Shown::Restarting,
         }
@@ -1847,9 +1763,11 @@ impl Core {
         duration_ns(self.policy.base)
     }
 
-    /// Whether this node runs its Tor (`tor = managed`).
-    fn managed(&self) -> bool {
-        self.connectors.tor == TorSetting::Managed
+    /// Whether clearnet is on beside this Tor: the posture a test composes
+    /// around this instance's part.
+    #[cfg(test)]
+    pub(super) fn clearnet_on(&self) -> bool {
+        self.clearnet_on
     }
 
     fn cap(&self) -> u64 {

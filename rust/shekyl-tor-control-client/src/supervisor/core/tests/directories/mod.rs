@@ -12,7 +12,8 @@
 
 use super::super::super::posture::{Cause, Inbound, InboundCause};
 use super::super::{
-    Action, Core, DirectoryAnswer, DirectoryFetch, Input, OnionPath, OpenUploads, PathReading, Step,
+    Action, Core, DirectoryAnswer, DirectoryFetch, Input, OnionPath, OpenUploads, PathReading,
+    Report, Step,
 };
 use super::probe::{
     arrival, count, probes, published, publishes_inbound, refetches, republishes, secs, served,
@@ -294,12 +295,12 @@ fn found_at_every_directory_and_the_probe_arrives_is_reachable() {
     );
 }
 
-/// The onion-path readings a step publishes.
+/// The onion-path facts a step's checks report to the host.
 fn path_readings(step: &Step) -> Vec<PathReading> {
     step.actions
         .iter()
         .filter_map(|action| match action {
-            Action::PathReading(reading) => Some(*reading),
+            Action::Report(Report::Checked { reading, .. }) => Some(*reading),
             _ => None,
         })
         .collect()

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use super::super::super::posture::{Inbound, InboundCause, Shown};
 use super::super::{duration_ns, Action, Core, GuardFault, Input, Policy, Step};
-use super::{announces, bring_up, managed, policy, replied, spawns};
+use super::{announces, bring_up, policy, replied, spawns};
 use crate::vanguard_rotation::VanguardsMode;
 
 /// The wall when the first pin is confirmed, in Unix seconds.
@@ -123,7 +123,7 @@ fn published(core: &mut Core) -> u64 {
 /// goes out behind the pin's reply.
 #[test]
 fn a_pin_that_fails_before_the_first_publish_withholds_the_onion() {
-    let (mut core, _) = Core::start(guarded(), managed(true), 0);
+    let (mut core, _) = Core::start(guarded(), true, 0);
     running(&mut core);
     let respawns = core.status().respawn_count;
 
@@ -191,7 +191,7 @@ fn a_pin_that_fails_before_the_first_publish_withholds_the_onion() {
 /// an unfilled set at the cap, and the same consensus is asked again.
 #[test]
 fn an_unfilled_set_waits_for_the_next_consensus() {
-    let (mut core, _) = Core::start(guarded(), managed(true), 0);
+    let (mut core, _) = Core::start(guarded(), true, 0);
     running(&mut core);
     core.on(
         Input::ConsensusClock {
@@ -241,7 +241,7 @@ fn an_unfilled_set_waits_for_the_next_consensus() {
 /// lifetime in awake time that the sleep did not count.
 #[test]
 fn an_expiry_that_passes_during_a_sleep_is_pinned_at_the_wake() {
-    let (mut core, _) = Core::start(guarded(), managed(true), 0);
+    let (mut core, _) = Core::start(guarded(), true, 0);
     published(&mut core);
     assert_eq!(
         core.guards_due(),
@@ -279,7 +279,7 @@ fn an_expiry_that_passes_during_a_sleep_is_pinned_at_the_wake() {
 /// leave `guards_due` out of the core's deadline, and no rotation is asked.
 #[test]
 fn an_expiry_without_a_sleep_is_rotated_on_time() {
-    let (mut core, _) = Core::start(guarded(), managed(true), 0);
+    let (mut core, _) = Core::start(guarded(), true, 0);
     published(&mut core);
     assert!(
         !run_until_pin(&mut core, secs(LIFETIME) - 1),
@@ -298,7 +298,7 @@ fn an_expiry_without_a_sleep_is_rotated_on_time() {
 /// published.
 #[test]
 fn a_rotation_that_fails_keeps_serving_on_the_confirmed_set() {
-    let (mut core, _) = Core::start(guarded(), managed(true), 0);
+    let (mut core, _) = Core::start(guarded(), true, 0);
     published(&mut core);
     let due = secs(LIFETIME);
     assert!(run_until_pin(&mut core, due));
@@ -333,7 +333,7 @@ fn a_rotation_that_fails_keeps_serving_on_the_confirmed_set() {
 /// waits for a request its driver never answers.
 #[test]
 fn a_per_boot_onion_publishes_without_a_pin() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     let entered = bring_up(&mut core);
     assert!(!pins(&entered), "{entered:?}");
     assert!(publishes_onion(&entered), "{entered:?}");
@@ -345,7 +345,7 @@ fn a_per_boot_onion_publishes_without_a_pin() {
 /// keep sampling whatever its guards, and the next deadline is `sample_every`.
 #[test]
 fn a_withheld_onion_does_not_hold_the_fast_sample() {
-    let (mut core, _) = Core::start(guarded(), managed(true), 0);
+    let (mut core, _) = Core::start(guarded(), true, 0);
     running(&mut core);
     core.on(Input::RouteInstalled, 0);
     // The state file's `SETCONF` waits behind the pin. The deadline is the
@@ -364,7 +364,7 @@ fn a_withheld_onion_does_not_hold_the_fast_sample() {
 /// `guards_due` is set.
 #[test]
 fn a_pin_with_no_expiry_is_not_rotated_by_the_clock() {
-    let (mut core, _) = Core::start(guarded(), managed(true), 0);
+    let (mut core, _) = Core::start(guarded(), true, 0);
     running(&mut core);
     let pinned = answer(
         &mut core,
@@ -384,7 +384,7 @@ fn a_pin_with_no_expiry_is_not_rotated_by_the_clock() {
 /// is publishing.
 #[test]
 fn a_later_tor_names_a_refused_pin_on_its_own_facet() {
-    let (mut core, _) = Core::start(guarded(), managed(true), 0);
+    let (mut core, _) = Core::start(guarded(), true, 0);
     published(&mut core);
     assert!(matches!(core.status().inbound, Inbound::Publishing { .. }));
     let ended = core.on(Input::ControlEnded, 0);
@@ -441,7 +441,7 @@ fn a_later_tor_names_a_refused_pin_on_its_own_facet() {
 /// to not offered, and the withheld pin disappears from the facet.
 #[test]
 fn a_cleared_clock_names_the_pin_that_is_still_withheld() {
-    let (mut core, _) = Core::start(guarded(), managed(true), 0);
+    let (mut core, _) = Core::start(guarded(), true, 0);
     running(&mut core);
     answer(&mut core, Input::GuardsRefused, 0);
     assert!(matches!(
