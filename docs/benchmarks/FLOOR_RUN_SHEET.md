@@ -173,7 +173,9 @@ design-load block's spends at once through as many peer doors, at each
 proof-worker count from two to the device's cores, with the block pipeline
 idle and then busy, and prints one line a burst; `the_owners_threads`
 prints the threads an owner starts, the owner's part of the A7 thread
-table. The relayed lane's wait at the design load is also `RV-Q1`'s
+table; `a_relayed_flood_leaves_the_chain_and_reads_served` floods the
+relayed lane from twenty peers and records the slowest reconcile and read
+answered meanwhile, the owner's half of the build brief's flood proof. The relayed lane's wait at the design load is also `RV-Q1`'s
 lane-wait term (`POOL_OWNER_ROUND.md` §5e, A6), derived with the
 embargo's shape term from one session.
 

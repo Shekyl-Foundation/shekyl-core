@@ -170,6 +170,67 @@ fn the_relayed_lane_at_the_design_load() {
     }
 }
 
+/// The owner's half of the brief's flood proof (§9 item 3): while the
+/// relayed lane is flooded, many peers each offering every design-load
+/// spend, the chain's reconcile and a read are still answered. Each is
+/// sampled several times while the flood drains, and the line records
+/// their slowest answer beside one proof's time: the chain's lane is
+/// served ahead of everything relayed, so a reconcile waits for at most
+/// the proofs already on workers. Handshakes and timed syncs are the
+/// transport's threads, not the owner's; their half is the live flood.
+#[test]
+#[ignore = "floor device (rule 176): the owner's half of the flood proof; the floor run sheet records the line"]
+fn a_relayed_flood_leaves_the_chain_and_reads_served() {
+    const PEERS: u64 = 20;
+    const SAMPLES: usize = 10;
+    let (path, subject) = BlockPath::replayed(DESIGN_LOAD);
+    let (store, _file, _dir) = path.into_shared();
+    let (owner, probe) = pool_owner_counted(&store, UnixSeconds::from_raw(1), &Under::harness());
+    let node = owner.node();
+    let operator = owner.operator();
+    let doors: Vec<_> = (0..PEERS)
+        .map(|peer| owner.outside(Outside::Peer(peer)))
+        .collect();
+    let (told, answers) = mpsc::channel();
+    for door in &doors {
+        for tx in &subject.transactions {
+            door.offer(tx.clone(), Carriage::Stem, Box::new(Timed(told.clone())));
+        }
+    }
+    drop(told);
+    let offered = doors.len() * subject.transactions.len();
+    let mut reconcile = Duration::ZERO;
+    let mut read = Duration::ZERO;
+    for _ in 0..SAMPLES {
+        let asked = Instant::now();
+        node.tip_moved()
+            .expect("the owner runs")
+            .recv_timeout(DRAIN_LIMIT)
+            .expect("the reconcile is answered during the flood")
+            .expect("it reconciles");
+        reconcile = reconcile.max(asked.elapsed());
+        let asked = Instant::now();
+        let _rows = operator
+            .read_held()
+            .expect("the owner runs")
+            .recv_timeout(DRAIN_LIMIT)
+            .expect("a read is answered during the flood");
+        read = read.max(asked.elapsed());
+    }
+    let runs_while_sampled = probe.runs();
+    let mut answered = 0;
+    while answers.recv_timeout(DRAIN_LIMIT).is_ok() {
+        answered += 1;
+    }
+    drop(doors);
+    println!(
+        "pool-owner-floor flood peers={PEERS} offered={offered} answered={answered} \
+         proofs_while_sampled={runs_while_sampled} slowest_reconcile={reconcile:?} \
+         slowest_read={read:?}"
+    );
+    assert_eq!(answered, offered, "every flooded offer is answered");
+}
+
 /// The threads a pool owner starts, by name, at the production worker
 /// count: the owner's part of the thread table (A7). The node's other
 /// threads are read off a running daemon on the floor device.
