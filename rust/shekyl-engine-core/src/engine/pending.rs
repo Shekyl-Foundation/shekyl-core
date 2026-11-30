@@ -106,6 +106,7 @@ use shekyl_encoding::EncodingError;
 use shekyl_engine_state::{JournalPayee, JournalRecipient, PaymentRequestId, SendDestination};
 #[cfg(test)]
 use shekyl_engine_state::{LedgerBlock, SendJournalBlock, WalletSafetyConstants};
+use shekyl_tx_builder::outputs::RecipientKeys;
 use shekyl_tx_weight::GroupSize;
 
 pub use super::group_destination::GroupDestination;
@@ -341,7 +342,8 @@ pub enum TxDestination {
     OwnPersona(PersonaDestination),
     /// A multisig group, its address read from the group's address file
     /// (rule 65; R-37). [`TxRequest::check_recipients`] refuses a group on
-    /// another network before any selection.
+    /// another network, and a group whose points or KEM cannot be paid,
+    /// before any selection.
     Group(GroupDestination),
 }
 
@@ -423,7 +425,7 @@ impl TxRequest {
     /// The refusals that need no ledger, no daemon and no permit, run
     /// first on every build path. `network` is the wallet's own, not a
     /// daemon query. An empty recipient list, more recipients than a
-    /// transaction carries beside its change, an address that cannot be
+    /// transaction carries beside its change, a payee that cannot be
     /// paid on that network, and a `rid` the label cannot echo are each
     /// refused here, at the request, not discovered after selection and
     /// proving as a signer failure: a bad address behind an empty wallet
@@ -446,23 +448,7 @@ impl TxRequest {
             ));
         }
         for recipient in &self.recipients {
-            match &recipient.destination {
-                TxDestination::Address(address) => {
-                    if let Err(err) = PaymentAddress::decode(address, network) {
-                        return Err(SendError::InvalidRecipient {
-                            reason: recipient_reason(&err),
-                        });
-                    }
-                }
-                TxDestination::Group(group) => {
-                    if group.address().network() != network {
-                        return Err(SendError::InvalidRecipient {
-                            reason: "recipient group address is for another network",
-                        });
-                    }
-                }
-                TxDestination::OwnPersona(_) => {}
-            }
+            destination_payable(&recipient.destination, network)?;
         }
         // A group output's label is always the sentinel
         // (`construct_multisig_output`), so a payment request it answers
@@ -486,6 +472,46 @@ impl TxRequest {
             });
         }
         Ok(())
+    }
+}
+
+/// The sentence for a payee whose keys no output can be built to: a solo
+/// address and a group share it. The address decodes, and the group stores
+/// its points, whatever those keys are; the refusal is the one output
+/// construction makes.
+const UNPAYABLE_RECIPIENT: &str = "recipient address carries keys no payment can be made to";
+
+/// Whether `destination` can be paid on `network`. An address that does not
+/// decode keeps [`recipient_reason`]. A persona's keys are derived points,
+/// so there is no user-supplied encoding to refuse.
+fn destination_payable(destination: &TxDestination, network: Network) -> Result<(), SendError> {
+    match destination {
+        TxDestination::Address(address) => {
+            let decoded = PaymentAddress::decode(address, network).map_err(|err| {
+                SendError::InvalidRecipient {
+                    reason: recipient_reason(&err),
+                }
+            })?;
+            RecipientKeys::of_address(decoded.as_address())
+                .and_then(|keys| keys.check())
+                .map_err(|_| SendError::InvalidRecipient {
+                    reason: UNPAYABLE_RECIPIENT,
+                })?;
+            Ok(())
+        }
+        TxDestination::Group(group) => {
+            if group.address().network() != network {
+                return Err(SendError::InvalidRecipient {
+                    reason: "recipient group address is for another network",
+                });
+            }
+            shekyl_crypto_pq::multisig_output::check_group_keys(group.address()).map_err(|_| {
+                SendError::InvalidRecipient {
+                    reason: UNPAYABLE_RECIPIENT,
+                }
+            })
+        }
+        TxDestination::OwnPersona(_) => Ok(()),
     }
 }
 
