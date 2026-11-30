@@ -11,6 +11,13 @@ that keeps its text. Ruled 2026-11-19 (Round 0 §7) and 2026-11-27. A citation
 of a vacated number points at nothing, or, once the number is reused, at the
 wrong rule; this gate fails on any.
 
+The table is keyed on the number and the repository: one number can be
+vacated in two repositories, each with its own successor (ruled 2026-11-30).
+A number vacated in any repository is never cited or reused in any of them,
+and a failure names the successor for the repository the gate runs in: that
+repository's own row, or else the other repositories' rows, each named as
+theirs.
+
 It fails on, in every tracked text file but the data file itself:
 
   - a rule file in `.cursor/rules/` whose number is vacated (reuse);
@@ -40,8 +47,8 @@ repositories (clean, one citation, one reused number); no vacated number is
 written in this file.
 
 Usage:
-  check_vacated_rule_numbers.py              check the tracked tree
-  check_vacated_rule_numbers.py --selftest   plant each form and require a failure
+  check_vacated_rule_numbers.py --repo core              check the tracked tree
+  check_vacated_rule_numbers.py --repo core --selftest   plant each form and require a failure
 """
 
 from __future__ import annotations
@@ -54,6 +61,7 @@ import sys
 import tempfile
 
 DATA = ".cursor/rules/vacated-numbers.tsv"
+REPOS = ("core", "gui", "prism")
 MIN_TRACKED_TEXT_FILES = 50
 
 # An estate rule number is two digits, matched whole so a successor such as
@@ -84,10 +92,28 @@ def load(root: str) -> list[dict[str, str]]:
                 raise SystemExit(f"FAIL: {DATA}: malformed row {line!r}")
             if status not in ("renumbered", "retired"):
                 raise SystemExit(f"FAIL: {DATA}: unknown status in {line!r}")
+            if repo not in REPOS:
+                raise SystemExit(f"FAIL: {DATA}: unknown repository in {line!r}")
+            if any(r["number"] == n and r["repo"] == repo for r in rows):
+                raise SystemExit(f"FAIL: {DATA}: a second row for number {n} in {repo}: {line!r}")
             rows.append(dict(number=n, old=old, status=status, repo=repo, successor=succ))
     if not rows:
         raise SystemExit(f"FAIL: {DATA} lists no number; the gate would pass having checked nothing")
     return rows
+
+
+def successor_note(rows: list[dict[str, str]], number: str, repo: str | None) -> str:
+    """Where a citation of `number` goes, for the repository the gate runs in.
+
+    That repository's own row when it has one. Otherwise every other
+    repository's row, each named as that repository's, since a citation of
+    another repository's vacated number cites that repository's rule.
+    """
+    held = [r for r in rows if r["number"] == number]
+    own = [r for r in held if r["repo"] == repo]
+    if own:
+        return own[0]["successor"]
+    return " or ".join(f"{r['repo']}'s {r['successor']}" for r in held)
 
 
 def rule_file_number(url: str) -> str | None:
@@ -109,9 +135,12 @@ def rule_file_number(url: str) -> str | None:
     return matched.group(1) if matched else None
 
 
-def detector(rows: list[dict[str, str]]):
+def detector(rows: list[dict[str, str]], repo: str | None = None):
     nums = {r["number"] for r in rows}
-    olds = "|".join(re.escape(r["old"]) for r in rows)
+    olds = "|".join(sorted({re.escape(r["old"]) for r in rows}))
+
+    def to(bad: list[str]) -> str:
+        return "; ".join(f"{n} -> {successor_note(rows, n, repo)}" for n in bad)
     sep = r"(?:[ \t]*[#-][ \t]*|[ \t]+|[ \t]*\n[ \t]*(?:(?:///|//!|//|#|\*|>|--)[ \t]*)?)"
     num = rf"({ESTATE_NUMBER})"
     listsep = r"(?:\s*[^\w\s]{1,2}\s*|\s+(?:and|or|to)\s+|,\s*(?:and|or)\s+)"
@@ -127,17 +156,18 @@ def detector(rows: list[dict[str, str]]):
             listed = [m.group(1)] + re.findall(ESTATE_NUMBER, m.group(2) or "")
             bad = [n for n in listed if n in nums]
             if bad:
-                yield m.start(), f"cites vacated rule {', '.join(bad)}: {m.group(0)!r}"
+                yield m.start(), f"cites vacated rule {', '.join(bad)} ({to(bad)}): {m.group(0)!r}"
         for m in gloss.finditer(text):
             found = gloss_item.findall(m.group(1))
             bad = [n for n in found if n in nums]
             if len(found) >= GLOSS_LIST_FLOOR and bad:
-                yield m.start(), f"cites vacated rule {', '.join(bad)} in a gloss list: {m.group(0)!r}"
+                yield m.start(), f"cites vacated rule {', '.join(bad)} in a gloss list ({to(bad)}): {m.group(0)!r}"
         for m in stem.finditer(text):
-            yield m.start(), f"names vacated rule file {m.group(1)!r}"
+            n = m.group(1).split("-", 1)[0]
+            yield m.start(), f"names vacated rule file {m.group(1)!r} ({to([n])})"
         for m in path.finditer(text):
             if m.group(1) in nums:
-                yield m.start(), f"path into a vacated rule number: {m.group(0)!r}"
+                yield m.start(), f"path into a vacated rule number ({to([m.group(1)])}): {m.group(0)!r}"
         for m in link.finditer(text):
             file_num = rule_file_number(m.group(2))
             if file_num is None:
@@ -180,10 +210,10 @@ def reused(root: str, nums: set[str]) -> list[str]:
     return out
 
 
-def check(root: str) -> int:
+def check(root: str, repo: str) -> int:
     rows = load(root)
     nums = {r["number"] for r in rows}
-    scan = detector(rows)
+    scan = detector(rows, repo)
     files = tracked_text_files(root)
     if len(files) < MIN_TRACKED_TEXT_FILES and not os.environ.get("VACATED_SELFTEST"):
         print(f"FAIL: only {len(files)} tracked text files; expected at least {MIN_TRACKED_TEXT_FILES}")
@@ -203,7 +233,7 @@ def check(root: str) -> int:
         print("FAIL: vacated rule numbers are cited (see .cursor/rules/vacated-numbers.tsv):")
         for f in failures:
             print("  " + f)
-        print("Fix: scripts/rules/sweep_rule_citations.py --write")
+        print(f"Fix: shekyl-core's scripts/rules/sweep_rule_citations.py --repo {repo} --write")
         print("  rewrites rule NN, rule #NN, rule-NN, rules NN/MM, rules NN and MM,")
         print("  rules NN to MM, a gloss list rules (NN …; MM …), a file stem, a")
         print("  .cursor/rules/NN-… path, and a rule link. A label on a path that")
@@ -238,10 +268,10 @@ def plants(rows: list[dict[str, str]]) -> list[tuple[str, str, str]]:
     return out
 
 
-def selftest(root: str) -> int:
+def selftest(root: str, repo: str) -> int:
     rows = load(root)
     nums = {r["number"] for r in rows}
-    scan = detector(rows)
+    scan = detector(rows, repo)
     with open(os.path.join(root, DATA), encoding="utf-8") as fh:
         data = fh.read()
     ok = True
@@ -285,7 +315,55 @@ def selftest(root: str) -> int:
             ok = False
     print(f"selftest: {count} planted citations detected in-process: {'all' if ok else 'NOT ALL'}")
 
-    def run(tree: dict[str, str]) -> int:
+    # One number vacated in two repositories (ruled 2026-11-30). Each
+    # repository's failure names its own successor and not the other's; a
+    # repository with no row of its own names every row, each as its
+    # repository's. The data must hold such a number, or this case would
+    # pass having checked nothing.
+    shared = sorted(n for n in nums if len({r["repo"] for r in rows if r["number"] == n}) > 1)
+    if not shared:
+        print(f"SELFTEST FAIL: {DATA} has no number with two repositories' rows")
+        ok = False
+    else:
+        n = shared[0]
+        held = [r for r in rows if r["number"] == n]
+        for r in held:
+            said = [why for _, why in detector(rows, r["repo"])(f"see rule {n}\n")]
+            others = [o["successor"] for o in held if o is not r]
+            if not said or r["successor"] not in said[0] or any(f" {o}" in said[0] for o in others):
+                print(f"SELFTEST FAIL: in {r['repo']}, rule {n} should go to {r['successor']}: {said}")
+                ok = False
+        rowless = [x for x in REPOS if x not in {r["repo"] for r in held}]
+        if rowless:
+            said = [why for _, why in detector(rows, rowless[0])(f"see rule {n}\n")]
+            if not said or not all(f"{r['repo']}'s {r['successor']}" in said[0] for r in held):
+                print(f"SELFTEST FAIL: in {rowless[0]}, rule {n} should name each repository's successor: {said}")
+                ok = False
+        print(f"selftest: number {n}, vacated in {', '.join(r['repo'] for r in held)}, names each one's successor: {'yes' if ok else 'NO'}")
+
+    # A second row for one number in one repository is refused; the same
+    # number in another repository is not.
+    header = "number\told_name\tstatus\trepo\tsuccessor\n"
+    for name, extra, want_refused in (
+        ("a second row in one repository", "07\t07-x\trenumbered\tcore\t107-x\n07\t07-x\trenumbered\tcore\t107-y\n", True),
+        ("one number in two repositories", "07\t07-x\trenumbered\tcore\t107-x\n07\t07-x\trenumbered\tgui\t207-x\n", False),
+        ("an unknown repository", "07\t07-x\trenumbered\tnowhere\t107-x\n", True),
+    ):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".cursor/rules"))
+            with open(os.path.join(d, DATA), "w", encoding="utf-8") as fh:
+                fh.write(header + extra)
+            try:
+                load(d)
+                refused = False
+            except SystemExit:
+                refused = True
+        if refused != want_refused:
+            print(f"SELFTEST FAIL: {name}: {'refused' if refused else 'accepted'}")
+            ok = False
+    print(f"selftest: the table's key is the number and the repository: {'yes' if ok else 'NO'}")
+
+    def run(tree: dict[str, str], as_repo: str = repo) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q", d], check=True)
             for rel, body in {DATA: data, **tree}.items():
@@ -295,18 +373,24 @@ def selftest(root: str) -> int:
                     fh.write(body)
             subprocess.run(["git", "-C", d, "add", "-A"], check=True)
             env = dict(os.environ, VACATED_SELFTEST="1")
-            return subprocess.run([sys.executable, __file__, "--root", d],
-                                  capture_output=True, text=True, env=env).returncode
+            return subprocess.run([sys.executable, __file__, "--root", d, "--repo", as_repo],
+                                  capture_output=True, text=True, env=env)
 
-    if run({"doc.md": clean}) != 0:
+    if run({"doc.md": clean}).returncode != 0:
         print("SELFTEST FAIL: a clean tree was refused end to end")
         ok = False
     first = rows[0]
     for name, tree in (("a citation", {"doc.md": f"see rule {first['number']}\n"}),
                        ("a reused number", {f".cursor/rules/{first['number']}-reused.mdc": "x\n"})):
-        if run(tree) == 0:
+        if run(tree).returncode == 0:
             print(f"SELFTEST FAIL: {name} passed end to end")
             ok = False
+    for n in shared[:1]:
+        for r in (r for r in rows if r["number"] == n):
+            got = run({"doc.md": f"see rule {n}\n"}, r["repo"])
+            if got.returncode == 0 or r["successor"] not in got.stdout:
+                print(f"SELFTEST FAIL: end to end in {r['repo']}, rule {n} did not name {r['successor']}")
+                ok = False
     print(f"selftest: end to end, clean passes and a planted citation and a reuse fail: {'yes' if ok else 'NO'}")
     return 0 if ok else 1
 
@@ -319,9 +403,11 @@ def reused_name(rel: str, nums: set[str]) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--root", default=".")
+    ap.add_argument("--repo", required=True, choices=REPOS,
+                    help="the repository this tree is: its own successor is the one a failure names")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
-    return selftest(a.root) if a.selftest else check(a.root)
+    return selftest(a.root, a.repo) if a.selftest else check(a.root, a.repo)
 
 
 if __name__ == "__main__":
