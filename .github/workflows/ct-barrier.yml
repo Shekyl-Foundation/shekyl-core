@@ -1,0 +1,39 @@
+name: ct-barrier
+
+# shekyl-ct-barrier's AUDIT.md requires its assembly check on every toolchain
+# bump and on any change to the crate: the barrier template must emit no
+# instruction, and a masked select through it must not branch, on x86_64 and
+# aarch64, on the toolchain rust/rust-toolchain.toml pins. A missing aarch64
+# standard library fails the check; it is never skipped. The crate's unit test
+# runs in the workspace test run; its copy manifest is checked in grep-gates.
+
+on:
+  push:
+    # dev/main only; PR branches are covered by the pull_request event.
+    branches: [dev, main]
+    paths: &barrier_paths
+      - 'rust/shekyl-ct-barrier/**'
+      - 'rust/rust-toolchain.toml'
+      - '.github/workflows/ct-barrier.yml'
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: *barrier_paths
+
+concurrency:
+  group: ct-barrier-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  asm:
+    name: the barrier emits no instruction, on the pinned toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # a toolchain install and two small compiles, about a minute
+    steps:
+      - uses: actions/checkout@v5
+      - name: install the pinned toolchain with the aarch64 standard library
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust/rust-toolchain.toml)" --profile minimal --target x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+      - name: the barrier's assembly, x86_64 and aarch64
+        run: rust/shekyl-ct-barrier/check-asm.sh "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust/rust-toolchain.toml)"
