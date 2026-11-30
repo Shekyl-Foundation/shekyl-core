@@ -35,7 +35,6 @@ use crate::handles::Handles;
 use crate::middleware::DEFAULT_BODY_LIMIT;
 use crate::options::{OptionsAbsent, OptionsFacts};
 use crate::shard_view::ShardViewFacts;
-use crate::submit::DaemonSubmitEngine;
 
 use crate::authority::Authority;
 use crate::hash_budget::HashBudget;
@@ -50,9 +49,6 @@ use tower_http::limit::RequestBodyLimitLayer;
 use tracing::info;
 
 pub struct AppState {
-    /// The Rust admission engine behind `tx_submit`
-    /// (`docs/design/DAEMON_SUBMIT_VERDICT.md` §3).
-    pub submit_engine: Arc<DaemonSubmitEngine>,
     /// Live connection accounting; shared with the [`LimitedListener`] and read
     /// by `daemon_status` to report `rpc_connections`.
     pub conn_tracker: Arc<ConnTracker>,
@@ -226,7 +222,6 @@ where
 /// the owner's authority ([`Authority::owner`]) through the same tracker.
 pub async fn serve_listeners(
     config: ServerConfig,
-    submit_engine: Arc<DaemonSubmitEngine>,
     listeners: Listeners,
     shutdown: watch::Receiver<bool>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -242,7 +237,6 @@ pub async fn serve_listeners(
     let coinbase_reads = Arc::new(Semaphore::new(1));
     let state_for = || {
         Arc::new(AppState {
-            submit_engine: submit_engine.clone(),
             conn_tracker: conn_tracker.clone(),
             shard_view: Arc::clone(&config.handles.shard_view),
             options: config.options.clone(),

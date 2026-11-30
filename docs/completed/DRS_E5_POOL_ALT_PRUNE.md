@@ -25,7 +25,7 @@ distinct, clear of the 126 registered families). Parent plan:
 in the §7 graph, `E2 --> E3 --> E4 --> E5`, `E5 --> X`; table 3's "4.K …
 slice 9" and "4.M … slice 10 with E5" rows). Inherits from
 [`DRS_E1_SALT.md`](../design/DRS_E1_SALT.md) §2.3 (SAL-7, SAL-13, SAL-14) and
-[`DRS_E1_SPOOL.md`](../design/DRS_E1_SPOOL.md) §2.3 (SPL-7…SPL-10, `SPL-Q5`); the
+[`DRS_E1_SPOOL.md`](DRS_E1_SPOOL.md) §2.3 (SPL-7…SPL-10, `SPL-Q5`); the
 reorg rulings it builds under are
 [`CONSENSUS_C2_R1_REORG.md`](../completed/CONSENSUS_C2_R1_REORG.md) §4b
 (Q1a–Q1c) and §5.5 (Q1a–Q3b), closed as record. Owns no FOLLOWUPS row at

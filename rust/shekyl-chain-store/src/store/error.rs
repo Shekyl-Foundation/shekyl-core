@@ -404,16 +404,6 @@ pub enum StoreCannot {
         /// The `vout` position with no commitment.
         index: u64,
     },
-    /// A pool-store refusal (DRS-E1 S-POOL, `DRS_E1_SPOOL.md` §3.2) — the
-    /// pool's decisions on its own file, none of them a fault in it.
-    Pool(PoolCannot),
-    /// The pool file at `path` is not one this store can vouch for **and**
-    /// not one it may recreate: not a redb database, a database with no
-    /// pool header, or a header that does not decode. Only a sealed pool
-    /// file at *another layout version* is recreated (`SPL-Q8` as ruled);
-    /// everything else is refused, never deleted — a wrong `--data-dir`, a
-    /// foreign file or a tampered one is an operator's to look at.
-    PoolFileForeign,
     /// An alt-chain store refusal (DRS-E1 S-ALT, `DRS_E1_SALT.md` §3.2) —
     /// the store's decisions on `alt_blocks`, none of them a fault in it.
     Alt(AltCannot),
@@ -475,19 +465,6 @@ pub enum AltCannot {
     /// is not held is a caller-contract violation — L14's insert-versus-upsert
     /// ruling applied to a remove — not an idempotent no-op.
     NotHeld,
-}
-
-/// The pool store's typed refusals — the pool's decisions, not faults
-/// (`StoreCannot`'s shape; `DRS_E1_SPOOL.md` §3.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PoolCannot {
-    /// `insert` of a transaction the pool already holds. The pool decides
-    /// whether to upsert by removing first, as the C++ `add_tx` does.
-    AlreadyHeld,
-    /// `publish` or `stand` of a transaction the pool does not hold.
-    NotHeld,
-    /// `insert` with no transaction bytes: a pool entry is a transaction.
-    EmptyBlob,
 }
 
 impl core::fmt::Display for StoreCannot {
@@ -600,39 +577,13 @@ impl core::fmt::Display for StoreCannot {
                 recorded = conflict.recorded,
                 expected = conflict.expected,
             ),
-            Self::Pool(cannot) => write!(f, "pool store: {cannot}"),
             Self::Alt(cannot) => write!(f, "alt-chain store: {cannot}"),
             Self::Queue(cannot) => write!(f, "bundle queue: {cannot}"),
-            Self::PoolFileForeign => f.write_str(
-                "pool file is not one this store wrote and not one it may recreate (no redb \
-                 database, no pool header, or a header that does not decode): refused, not \
-                 deleted — check the path, or remove the file deliberately",
-            ),
         }
     }
 }
 
 impl core::error::Error for StoreCannot {}
-
-impl core::fmt::Display for PoolCannot {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::AlreadyHeld => f.write_str("insert of a transaction the pool already holds"),
-            Self::NotHeld => {
-                f.write_str("publish or stand of a transaction the pool does not hold")
-            }
-            Self::EmptyBlob => f.write_str("insert with no transaction bytes"),
-        }
-    }
-}
-
-impl core::error::Error for PoolCannot {}
-
-impl From<PoolCannot> for StoreError {
-    fn from(cannot: PoolCannot) -> Self {
-        Self::Cannot(StoreCannot::Pool(cannot))
-    }
-}
 
 impl core::fmt::Display for AltCannot {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

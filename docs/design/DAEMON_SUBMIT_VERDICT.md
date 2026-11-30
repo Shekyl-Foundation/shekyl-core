@@ -1,21 +1,18 @@
 # Daemon Submit Verdict — Rust cutover of the transaction-submit path
 
-**Status:** CONVERGED (architecture closed) after six adversarial design rounds;
-rounds 1–5 accreted in review before this document was written, round 6 reviewed
-the document itself. The rounds' decisions (D1–D5) and findings (F1–F39 +
-minors) are recorded in §1 and folded into every section rather than appended
-as errata. The 2c design round (2026-07-04, post-convergence) added F40
-(`AlreadyInChain { height }`, §2.2 carve-out) and F41 (constant-work-on-Conceal
-invariant, §3.1) without reopening the architecture. Round 5 confirmed the Rust cutover, the wallet-owned-liveness split,
-the embargo-as-kernel resolution, and the two F22 pre-existing-defect commits
-as sound and correctly scoped. Round 6 resolved the one finding that had
-dropped through the round-2→round-3 index seam (F14, awaiting-confirmation
-durability) and hardened the freeze gate (Phase-D policy re-check, archival
-matrix rows, noise-zone threat entry, schema-evolution rule) without reopening
-structure. Further rounds, if any, accrete in this document.
+**Status:** LIVING CONTRACT. §3 and §4 last verified 2026-11-28 against
+the pool's owner (#1581); their `path:line` citations are read at
+`71f5eea234`. The wire contract (§2), the liveness hand-off (§5) and the
+threat model (§7) are the converged result of six adversarial design rounds
+and the 2c round (F40, F41); the rounds' decisions (D1–D5) and findings
+(F1–F41) are recorded in §1. §3 and §4 state the admission engine as built:
+the engine parses, sends one offer through the caller's door, and names the
+verdict; the pool's owner and its door judge (rulings in
+[`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) RV-6, RV-7, §5a and §5b). §8's
+dispositions and §12's PR table are the record the contract froze on.
 **Process rule:** [`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc)
-(FFI-boundary-moving, consensus-adjacent: the submit path shares admission
-logic with block validation, and getting the attestation seam wrong is a
+(consensus-adjacent: the submit path is judged by the same door as every
+other offer to the pool, and an entry admitted without its proofs is a
 consensus-integrity break, not a refactor).
 **Spec-first per** [`05-system-thinking.mdc`](../../.cursor/rules/05-system-thinking.mdc):
 this document freezes the contract and the parity matrix (§8) **before** any
@@ -61,9 +58,9 @@ daemon, is pre-genesis, and this is wallet↔daemon wire, not consensus: there
 is no compatibility constraint forcing inheritance of the lossy schema.
 
 **The fix at one sentence:** the daemon computes a single truthful
-`SubmitVerdict` with Rust owning parse, validation, FCMP++ verification, and
-classification against narrow C++ state shims — and the wallet's cleverness
-reduces to a projection verifiable by inspection.
+`SubmitVerdict`: Rust parses the submission, the pool's door judges it, and
+the engine names the verdict from the door's answer — and the wallet's
+cleverness reduces to a projection verifiable by inspection.
 
 ---
 
@@ -86,13 +83,13 @@ here are binding; the referenced sections carry the mechanics.
 
 | Round | Findings | Landed in |
 | --- | --- | --- |
-| 1 | F1–F12: lock-order pin, FCMP++ cost, diffused-predicate ambiguity, version skew, txid canonicalization, race testing, oracle honesty, retry policy, spent-on-submit, dual-parser honesty, FFI-vs-wire contract distinction, evicted-history bounds | §2.3, §3, §4.4, §7.3, §10, §11 |
+| 1 | F1–F12: lock-order pin, FCMP++ cost, diffused-predicate ambiguity, version skew, txid canonicalization, race testing, oracle honesty, retry policy, spent-on-submit, dual-parser honesty, FFI-vs-wire contract distinction, evicted-history bounds | §2.3, §3, §4, §7.3, §10, §11 |
 | 2 | D1–D5 above; F13–F19: F13 → F21 (reorg re-check); **F14 held open through round 5 — resolved round 6** (awaiting-confirmation durability, §2.6); F15 → Phase B takes both locks in one scope; F16 → trust rider (§7.2, via D4); F17 → moot under D3; F18 → Phase-C lock-freedom by construction (§3.1); F19 → skew test C | throughout; §2.6 |
-| 3 | F20 (liveness machinery), F21 (reorg re-check), F22 (two pre-existing defects), F23 (prune-after-accept), F24 (txid authority), F25 (attestation choke point), F26 (FFI struct tests), F27 (no `detail` on wire), F28 (`Malformed` loop-breaker), F29 (`tx_sanity_check` parity rows) | §5, §3.1, §6, §3.4, §3.5, §4.5, §2.2, §2.5, §8 |
+| 3 | F20 (liveness machinery), F21 (reorg re-check), F22 (two pre-existing defects), F23 (prune-after-accept), F24 (txid authority), F25 (attestation choke point), F26 (FFI struct tests), F27 (no `detail` on wire), F28 (`Malformed` loop-breaker), F29 (`tx_sanity_check` parity rows) | §5, §3.1, §6, §3.4, §3.5, §4, §2.2, §2.5, §8 |
 | 4 | Liveness ownership hand-off; embargo-as-kernel; health context; privacy-tiered escape ladder; `diffused` staking reopen | §5, §11 |
-| 5 | F30 (rebuild-wound mechanization — **gating**, folded from first draft), F31 (resubmit is a status query), F32 (health-metadata trust rider), F33 (certificate witness type + blob binding); minors a–d (commit-check-time wording, matrix-pending hypothesis, F22 leg interaction, O(1) template re-check) | §7.1, §5.3, §7.2, §3.3/§3.5, §3.1, §8, §6 |
-| 6 | F14 resolution (awaiting-confirmation persistence + confirmed-absent release), F34 (Phase-D dynamic-policy re-gate), F35 (noise-zone black-hole threat entry), F36 (archival-arm matrix rows, pinned at source), F37 (`FeeTooLow` loop-breaker + fee-param rider rows), F38 (schema-evolution authoring rule), F39 (Phase-C concurrency bound); minors a–d (Phase-D most-terminal-first order, watchdog present/absent branch, second-entry-point sweep, lock-freedom-by-construction sentence) | §2.6, §3.1, §7.5, §8.7.1, §2.5, §7.2, §2.3, §11, §5.3, §9 |
-| 2c (2026-07-04, post-convergence) | F40 (`AlreadyInChain { height }` — §2.2 reasoned carve-out with R1 rescan-never-release + R2 fruitless-rescan breaker), F41 (constant-work-on-Conceal invariant + transport-layer per-source rate-limit sibling + cache reversion clause; structural round same day: three-layer enforcement decomposition — `MustFullyVerify`/`FastPathEligible` disclosure-capability tokens seal the engine-cache vector at compile time, transport no-memoization becomes a named-and-tested assumption, the invocation-count tripwire guards only the irreducible battery-timing residual) | §2.1, §2.2, §2.3, §2.5, §3.1, §4.1, §7.2, §10, §11 |
+| 5 | F30 (rebuild-wound mechanization — **gating**, folded from first draft), F31 (resubmit is a status query), F32 (health-metadata trust rider), F33 (certificate witness type + blob binding); minors a–d (commit-check-time wording, matrix-pending hypothesis, F22 leg interaction, O(1) template re-check) | §7.1, §5.3, §7.2, §3.5, §3.1, §8, §6 |
+| 6 | F14 resolution (awaiting-confirmation persistence + confirmed-absent release), F34 (Phase-D dynamic-policy re-gate), F35 (noise-zone black-hole threat entry), F36 (archival-arm matrix rows, pinned at source), F37 (`FeeTooLow` loop-breaker + fee-param rider rows), F38 (schema-evolution authoring rule), F39 (Phase-C concurrency bound); minors a–d (Phase-D most-terminal-first order, watchdog present/absent branch, second-entry-point sweep, lock-freedom-by-construction sentence) | §2.6, §3.1, §4.4, §7.5, §8.7.1, §2.5, §7.2, §2.3, §11, §5.3, §9 |
+| 2c (2026-07-04, post-convergence) | F40 (`AlreadyInChain { height }` — §2.2 reasoned carve-out with R1 rescan-never-release + R2 fruitless-rescan breaker), F41 (constant-work-on-Conceal invariant + transport-layer per-source rate-limit sibling + cache reversion clause; structural round same day: three-layer enforcement decomposition — `MustFullyVerify`/`FastPathEligible` disclosure-capability tokens seal the engine-cache vector at compile time, transport no-memoization becomes a named-and-tested assumption, the invocation-count tripwire guards only the irreducible battery-timing residual) | §2.1, §2.2, §2.3, §2.5, §3.1, §3.2, §7.2, §10, §11 |
 
 The round-2 row's F13–F19 mapping was itself a round-6 fix: the index
 previously jumped from round 1 to round 3, and F14 — the one round-2 finding
@@ -147,17 +144,16 @@ pub enum RejectCause {
     /// key-image domain/order violations. Deterministically permanent for
     /// these bytes.
     Malformed,
-    /// Fee below the floor: at Phase C against the snapshot params, at the
-    /// Phase-D re-gate against fresh params (the floor is per-block dynamic,
-    /// §3.1 / F34), or admitted-then-evicted under pool pressure at the
-    /// post-prune membership check. All mean the same thing to the wallet:
-    /// not in the pool, fee is why.
+    /// Fee below the floor: the relay floor (CEN-M3) when the pool's owner
+    /// takes the offer or when it admits it (the floor is per-block dynamic,
+    /// §3.1 / F34), or no room in the pool at this rate (CEN-M10). All mean
+    /// the same thing to the wallet: not in the pool, fee is why.
     FeeTooLow,
     /// A *different* transaction (pool or chain) consumes at least one of
     /// this tx's inputs — a key image, or an archival claim slot (a bond
     /// record already posted for this P; a serve-credit already claimed for
-    /// this (P, shard, epoch); §8.7.1). Emitted from Phase D re-check (or
-    /// Phase C over chain-state facts) — never from the Phase B snapshot
+    /// this (P, shard, epoch); §8.7.1). Named from the door's refusal and
+    /// the facts at the second reading — never from the first reading
     /// alone (§3.1), so it genuinely means a competing consumption.
     DoubleSpendConflict,
     /// The FCMP++ reference block is no longer canonical (reorged away), or
@@ -342,7 +338,7 @@ Request-surface trims relative to `COMMAND_RPC_SEND_RAW_TX`:
 | `AlreadyInPool` | Same as `Accepted` (identity fact: the bytes are held). Resolves prior transport ambiguity for this txid. |
 | `AlreadyInChain{height}` | Confirmation observed by verdict; refresh remains the settlement authority (reorgs happen — the verdict authorizes lock-lifecycle transitions only). Outputs enter the awaiting-confirmation lock in **both** height cases (fund safety first: no selectable window either way); `height` decides the **release path** (F40). *(a) `height` > wallet synced height:* the ordinary §2.6 path-1 release — refresh reaches the confirming block and settles spent-marking; baseline the lock at `height`, not at current daemon height — **clamped to the wallet's own synced height** (amended 2026-08-04, `feat/w4b-submit-verdict`). The claim is untrusted (§7.2). A fresh projection is unread, and an unread sight is asked on the next chain advance without reading the baseline, so an unreachable claim (a lying remote node, a reorg-confused daemon, `u64::MAX`) cannot park the status probe. The clamp keeps that height out of the journal. An in-chain sight counts the proof-life ceiling from the baseline a probe records, and a baseline the wallet has not reached would make that wait unmeasurable if it were the one recorded. Only the persisted baseline is bounded; the raw claim still selects between (a) and (b), still rides `RescanRequest.claimed_height`, and still reaches the consumer on the verdict. *(b) `height` ≤ wallet synced height:* refresh already passed that height without observing the spend — path-1 release is unreachable by construction (the FOLLOWUPS stranded-lock wedge). Enqueue a **targeted re-scan** of the window around `height` (the reorg-heal machinery — the wallet's view of that height is stale or divergent); the re-scan re-observes the spend and settles refresh-authoritatively. A failed re-scan **never releases** (F40-R1: release is refresh- or watchdog-authoritative only); it falls through to the F31 resubmit-as-status-query for a fresh definite verdict, and consecutive fruitless daemon-directed re-scans are breaker-bounded (F40-R2, F28/F37 family) → operator alarm. Every exit is verdict, confirmation, or operator alarm — no silent strand, no daemon-steered release. |
 | `Rejected{Malformed}` | Release locks, surface, **one-shot rebuild**: if the rebuilt tx also returns `Malformed`, escalate to operator alarm — two independent builds rejected as malformed is a systematic wallet/daemon rule disagreement, not a bad tx; a third silent build burns fees and multiplies linking-tag artifacts (§7.1). Never loop. |
-| `Rejected{FeeTooLow}` | Release, re-estimate fee, rebuild — **once** (F37; the F28 logic applies verbatim): a second consecutive `FeeTooLow` on the rebuilt tx is a systematic fee-model disagreement (a KAT gap on P2, or sustained pool pressure the wallet's estimate never meets) → operator alarm, never loop. The bound is privacy-load-bearing, not just liveness hygiene: unlike `Malformed`, a fee-driven rebuild can *change the input set* — covering a higher fee may pull in an additional input, so each iteration broadcasts a new tx sharing the original key image **and** revealing a newly co-owned input (F30 linkage plus wallet-clustering, once per loop, under the malicious-relay case of §7.1). Covers static-floor, Phase-D re-gate, and pool-pressure variants; under single-egress this verdict carries proof the tx is in neither pool nor chain, so release is safe. |
+| `Rejected{FeeTooLow}` | Release, re-estimate fee, rebuild — **once** (F37; the F28 logic applies verbatim): a second consecutive `FeeTooLow` on the rebuilt tx is a systematic fee-model disagreement (a KAT gap on P2, or sustained pool pressure the wallet's estimate never meets) → operator alarm, never loop. The bound is privacy-load-bearing, not just liveness hygiene: unlike `Malformed`, a fee-driven rebuild can *change the input set* — covering a higher fee may pull in an additional input, so each iteration broadcasts a new tx sharing the original key image **and** revealing a newly co-owned input (F30 linkage plus wallet-clustering, once per loop, under the malicious-relay case of §7.1). Covers the relay floor when the offer is taken, the floor re-checked at admission, and the full pool; under single-egress this verdict carries proof the tx is in neither pool nor chain, so release is safe. |
 | `Rejected{DoubleSpendConflict}` | Terminal release. A different tx spends the input; refresh will surface which. |
 | `Rejected{StaleRoot}` | Rebuild the **proof** over the same input selection against a fresh root. This constructs the wallet's deferred `ProofStale` path and closes the `fcmp_root_stale` FOLLOWUPS criterion (its named reopen was exactly "a daemon-side stale-root signal"). |
 | `Rejected{ReferenceTooRecent}` | Timed backoff (min-age is 5 blocks; the wallet built too close to the tip), then resubmit-same-bytes. |
@@ -413,518 +409,454 @@ privacy. Binding invariant, enforced by PR-4 and tested in §10 item 8:
 
 ## 3. The Rust admission engine
 
-Lives in `rust/shekyl-daemon-rpc`, generic over the `SubmitStateShim` trait
-(§3.2). Rust owns parse, structural and semantic validation, fee arithmetic,
-FCMP++/BP+/CT/PQC verification, and verdict classification. C++ owns byte
-storage and index membership behind three narrow shims (§4).
+The engine lives in `rust/shekyl-daemon-rpc/src/submit/`. It parses the
+submission, runs one pre-gate, and sends one offer to the pool's owner
+(`shekyl-mempool`, `src/owner/`). The owner's door judges the transaction.
+The engine names the wire verdict from the door's answer and the facts the
+owner read ([`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) RV-6, §5a, §5b).
+The engine holds no consensus rule, verifies no proof and has no fee gate
+of its own (`the_engine_has_no_fee_gate_of_its_own`,
+`rust/shekyl-daemon-rpc/tests/submit_engine.rs:485`). Paths below are
+relative to `rust/`.
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| Phase A | Parse and static checks; a failure is `Rejected{Malformed}` before the pool | `shekyl-daemon-rpc/src/submit/phase_a.rs:222` |
+| Possession pre-gate | A Release's bond-slot signature, before the offer | `shekyl-daemon-rpc/src/submit/possession.rs:68` |
+| The offer | One offer through the caller's door, and a wait for its answer | `shekyl-daemon-rpc/src/submit/engine.rs:361-383` |
+| The facts | Read by the owner at two readings (§3.2) | `shekyl-daemon-rpc/src/submit/facts.rs:289-339`, `shekyl-daemon-rpc/src/submit/reply.rs:48-71` |
+| `classify` | The wire verdict from the answer and the two readings (§3.3) | `shekyl-daemon-rpc/src/submit/engine.rs:399-446` |
 
 ```mermaid
 flowchart TD
-    Wallet["wallet / RPC caller"] -->|"POST /submit_transaction (tx bytes)"| PhaseA
-    PhaseA["Phase A - Rust, no FFI:\nhex decode, size cap, shekyl-wire parse + validate,\nKI domain, coinbase-reject, canonical txid"] -->|"failure: Rejected{Malformed}, C++ never touched"| Wallet
-    PhaseA --> PhaseB
-    PhaseB["Phase B - shim 1, one short pool-then-blockchain lock:\nPOD fact snapshot (identity, KI owners, ref block, root, depth,\nfee params, weight limit, chain height)"] -->|"identity hit: AlreadyInPool / AlreadyInChain"| Wallet
-    PhaseB --> PhaseC
-    PhaseC["Phase C - Rust, NO locks held:\nref-age arithmetic, fee floor, weight rule,\nFCMP++ + BP+ + CT balance + PQC auth vs snapshot root\n=> VerificationCertificate (witness)"] -->|"failure: Rejected{cause}"| Wallet
-    PhaseC --> PhaseD
-    PhaseD["Phase D - shim 2, one short pool-then-blockchain lock:\ntxid release-check, re-check (identity, KI, hash-anchored ref,\nroot compare, fee re-gate vs fresh params),\nattested insert via add_tx tail, post-prune membership check"] -->|"raced: fresh facts -> Rust reclassifies"| PhaseC2["Rust classify (most-terminal-first):\nAlreadyInChain / DoubleSpendConflict / StaleRoot / FeeTooLow"]
-    PhaseC2 --> Wallet
-    PhaseD -->|"committed"| Relay["shim 3: relay nudge into existing\nrelay_transactions(local) - arms D++ embargo"]
-    Relay --> Wallet
+    Caller["RPC caller"] -->|"tx_submit (tx bytes)"| PhaseA
+    PhaseA["Phase A, on the caller's task:\nsize cap, shekyl-wire parse, byte-canonicality,\nvalidate(), coinbase, unlock time, key-image domain,\nReinstate refusal, canonical txid"] -->|"failure: Rejected{Malformed}"| Caller
+    PhaseA --> PreGate["Release only: possession pre-gate"]
+    PreGate -->|"failure: Rejected{Malformed}"| Caller
+    PreGate --> Offer["one offer through the caller's door:\nthe operator's for the host, the connection's own otherwise"]
+    Offer --> First
+    subgraph Owner["the pool's owner: one thread, and its proof workers"]
+        First["first reading: keyed lookups only"] --> Identity["in chain? in the pool, and the caller may know?"]
+        Identity -->|"no"| Policy["policy step: CEN-M3, M4, M5"]
+        Policy -->|"passes"| Worker["a proof worker runs step 1"]
+        Worker --> Apply["second reading; claim re-checked;\nstep 2, policy again, admit"]
+    end
+    Identity -->|"yes: answered"| Classify
+    Policy -->|"refused: answered"| Classify
+    Apply -->|"answered"| Classify["classify: the answer, both readings, the caller's tier"]
+    Classify -->|"verdict, or an internal fault"| Caller
+    Classify -->|"admitted only"| Nudge["relay nudge (§4.3)"]
 ```
 
 ### 3.1 Phase spec
 
-**Phase A — Rust-native admission (no FFI).** Hex decode; blob-size cap
-(`get_max_tx_size` equivalent, snapshot-independent constant); `shekyl-wire`
-`Transaction::read` + `validate()` (structural bounds, arm-mixing matrix,
-`Null`-ct-iff-coinbase, unlock-time rule, per-arm archival bounds); key-image
-domain check (thin-port, §8 row M8); **explicit coinbase-submit rejection**;
-canonical txid via `shekyl-wire`'s hash. Any failure → `Rejected{Malformed}`
-without touching C++. Working hypothesis, **matrix-pending, not settled**
-(round-5 minor b): coinbase-reject is the only live `tx_sanity_check` residue
-to reproduce — §8 rows S1–S3 are the gate, and if the matrix surfaces further
-non-decoy residue the engine gains those rules. (Verification note recorded in
-§8: the decoy-median heuristics are not merely obsolete but *vacuous* on
-Shekyl — they operate on `key_offsets`, which FCMP++ consensus requires empty,
-so `n_indices == 0` and the function early-returns true.)
+**Phase A — parse, on the caller's task, before the pool.**
+`parse_submission` (`shekyl-daemon-rpc/src/submit/phase_a.rs:222`) runs, in
+order: the blob-size cap (`MAX_TX_SIZE`); `shekyl-wire` parse with exact
+consumption; byte-canonicality (the bytes re-serialize to themselves, F24);
+`Transaction::validate()` (structural bounds, arm-mixing matrix,
+`Null`-ct-iff-coinbase, per-arm archival bounds); the explicit coinbase
+refusal; the pool-policy static `unlock_time == 0` (row P1); the shape class
+(spend, bond post, emission) and its statics; the key-image domain
+(canonical encoding, not the identity, in the prime-order subgroup; row M8);
+the Reinstate refusal; the canonical txid (§3.4). Any failure is
+`Rejected{Malformed}`, and nothing reaches the pool. Working hypothesis,
+**matrix-pending, not settled** (round-5 minor b): coinbase-reject is the
+only live `tx_sanity_check` residue to reproduce; §8 rows S1–S3 are the
+gate. (The decoy-median heuristics are vacuous on Shekyl: they operate on
+`key_offsets`, which FCMP++ consensus requires empty, §8.8.)
 
-**Phase B — fact snapshot (shim 1, one short lock).** POD snapshot under a
-single pool→blockchain lock scope: identity-in-pool (both at the `all` and
-`legacy` relay categories — tier-gated disclosure, see below),
-identity-in-chain (with the F40 confirming-block height, read under the
-same lock so the membership fact and its height cannot be racy — it rides
-`SubmitFactsFfi`, so the Phase-D `Raced{fresh}` reclassification carries it
-for free), per-input key-image conflict owners
-(own-txid vs other), reference-block **existence by hash** + its height,
-curve-tree root at that height, current tree depth, fee parameters
-(fee-per-byte, quantization mask), weight limit, chain height. Early return:
-`AlreadyInPool` / `AlreadyInChain` **only**. A Phase-B key-image hit is a
-re-check input, never a verdict — emitting `DoubleSpendConflict` from a
-snapshot would resurrect defect 0.4's self-duplicate race in the new
-architecture.
+**The Reinstate refusal (rule 21).** No wallet builds a Reinstate bond post.
+Phase A refuses one `Malformed` under that reopening criterion: a producer,
+and a ruled fact set for it (`phase_a.rs:450-467`;
+[`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5b point 1). The refusal is
+not a safety rule: the pool's door judges a peer's Reinstate and can admit
+it. A `HoldingsUpdate` (discriminant 3) is refused at decode.
 
-**Identity category (implementation-round pin, tier-gated disclosure).**
-Earlier drafts pinned identity-in-pool at the `legacy` relay category,
-matching `add_new_tx:1075`. Implementation surfaced the contradiction:
-`matches_category(local, legacy)` is **false** (`blockchain_db.cpp:51-80`),
-so a tx sitting in its Dandelion++ embargo window (`relay_method::local` —
-exactly the state the engine's own commit produces) would be invisible to a
-`legacy`-category identity fact. The §5.2 ladder's resubmit probe (F31)
-would then fall through Phase B, re-verify, and fault at the insert tail
-(`add_txpool_tx` throws on duplicate) instead of returning `AlreadyInPool`.
-The legacy path never hit this because its `add_tx` existing-tx arm caught
-local-state duplicates later, lossily (`OK + not_relayed`).
+**The possession pre-gate (§8.7.1.1 UB0).** For a Release, the engine
+verifies the bond slot's signature against the key the slot presents, and
+the vin statics, before it offers (`engine.rs:347-359`,
+`possession.rs:68`). It reads no daemon fact. The door's step 2 runs the
+Release's last-served scan; without the pre-gate, anyone could copy the
+record's public `bond_spend_pk`, sign with garbage and buy that scan with
+each submit. Three tests assert that no offer reaches the pool: a forged
+debit signature, a malleated funding signature and a vin the statics doom
+(`rust/shekyl-daemon-rpc/tests/submit_verifier.rs:2201`, `:2286`,
+`:2313`).
 
-The snapshot therefore carries **two** presence facts (§4.1): `in_pool` at
-`relay_category::all` (the internal truth — duplicate-safety and the owner
-status-query) and `in_pool_broadcast` at `relay_category::broadcasted` (the
-broadcast-visible, foreign-disclosable fact). They differ exactly for an
-embargoed tx, and the engine discloses by **caller tier**
-([`SubmitCaller`](../../rust/shekyl-daemon-rpc/src/submit/engine.rs)),
-derived from the endpoint's `restricted` bit:
+**The offer.** The engine sends one offer and waits for its answer
+(`engine.rs:361-383`). Who is asking is the door's, never the caller's
+claim. The host's administrator (`shekyl-daemon-rpc/src/authority.rs:119`)
+offers through the `OperatorDoor`. Any other caller offers through its
+connection's own `OutsideDoor` (`Outside::Rpc`,
+`shekyl-daemon-rpc/src/submit/mod.rs:87-95`), one submit at a time per
+connection (`mod.rs:138-149`). Both doors carry the offer as a stem
+(`engine.rs:251-262`): an admitted submission is this node's origin.
 
-- **Owner** (unrestricted/local endpoint — the daemon's own wallet) sees
-  `in_pool`: the F31 resubmit-as-status query returns `AlreadyInPool`
-  during the embargo, as intended.
-- **Foreign** (restricted/public endpoint) sees only `in_pool_broadcast`.
-  An embargoed self-tx (`in_pool && !in_pool_broadcast`) is **concealed**:
-  the submit runs the full verification battery and reports `Accepted`
-  (the commit races on `in_pool` and `classify_race` conceals it),
-  indistinguishable in verdict from a fresh submission.
+**The owner's order, for every offer from every source**
+(`shekyl-mempool/src/owner/core.rs`, `take_offer` and `apply`;
+[`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5b, rulings A to D):
 
-This closes the stem-presence oracle: without the tier gate, a Dandelion++
-stem relay (which holds the tx bytes) could probe the public
-`POST /submit_transaction` of many daemons — a fast `AlreadyInPool` vs a
-full-verify `Accepted` maps the stem path back toward the origin. Relay-state
-visibility tiers exist for *foreign* queries (the same reason
-pool-inspection RPC has them); the fix restores exactly the disclosure the
-inherited identity check gave a foreign caller, while
-keeping the owner's wider `all`-category view for its own admission engine.
-This was live in V3.0 (own-daemon still exposes the restricted public bind);
-the §11 multi-daemon reopen re-evaluates the residual timing delta (a
-concealed duplicate skips the insert, as the legacy existing-tx arm did).
+1. The first reading: keyed lookups only (§3.2).
+2. In chain: answered `Duplicate(OnChain)`.
+3. In the pool, and the caller may know it (the operator, or an entry this
+   node shows): answered `Duplicate(InPool)`. An entry this node holds
+   unpublished is no duplicate to a caller who may not know it
+   (`Pool::duplicate` under `ReadScope::Shown`): the offer falls through,
+   and the chain's read is made as for bytes the pool does not hold.
+4. The policy step (CEN-M3, M4, M5) over the relay floors, read once per
+   tip. A refusal is answered here.
+5. A proof worker runs the door's step 1: form, signatures, and the proofs
+   against the claim read off the chain.
+6. The owner reads again, re-checks step 1's claim (a claim that moved goes
+   back to a worker), and admits through `Pool::admit_from`: the duplicate
+   check, the pool's room (CEN-M10), step 2 (the chain-bound rows and the
+   key images of what the caller may know) and step 3 (the policy again),
+   walked in `Pool::walk_fresh` (`shekyl-mempool/src/pool.rs:398-446`,
+   `shekyl-mempool/src/pool/fresh.rs`, `shekyl-mempool/src/door.rs:154`).
+   After a walk that finds room, an offer from a caller who may not know
+   that is, or conflicts with, an entry held unshown is concealed and
+   nothing is held (F41, §3.1).
+   The answer carries the second reading.
 
-**Constant-work-on-Conceal (F41, 2c design round 2026-07-04 — invariant,
-not new design).** The oracle closure above holds only if `Conceal` is
-indistinguishable in *time* as well as in verdict. Today that is true by
-construction: the `Conceal` arm deliberately does not early-return — it
-falls through to the full Phase-C battery
-([`engine.rs`](../../rust/shekyl-daemon-rpc/src/submit/engine.rs), the
-`disclose_pool_presence` fall-through) — and the Rust engine has **no
-verification cache** (verified: no memoization anywhere on the submit
-path). That is a security property held by the *absence of an
-optimization*, with nothing previously asserting it — precisely the state
-that silently vacates when a well-meaning perf PR adds a txid→certificate
-or txid→verdict cache and the cached hit returns fast. A fast path for
-already-seen bytes re-opens the stem-presence oracle as a **timing**
-oracle: the foreign prober no longer needs a verdict difference, only a
-latency difference. The invariant, stated as the coupling every future
-change must satisfy:
+Before the proofs nothing runs whose answer or cost depends on what this
+node holds unpublished. A fee refusal costs no proof (§5b points 3 and 5).
+The policy step at 6 catches a floor that rose while the proofs ran (F34).
+
+**Who pays for the proofs** (ruling C, §5b). A duplicate skips them only
+when the answer is one the caller may already know: in chain, shown, or the
+operator's own. A concealed offer pays in full. The kept proof results
+of RV-8 serve a peer's resent broadcast only; no RPC offer and no stem takes
+that path (`take_offer`, the `Source::Peer` and `Carriage::Broadcast` test).
+
+**Identity category (tier-gated disclosure).** The caller's tier is the
+disclosure boundary for Dandelion++ embargo state (`SubmitCaller`,
+`engine.rs:154-163`): `Owner` for the host's administrator, `Foreign` for
+anyone else. The facts carry two presence facts (§3.2): `in_pool` (every
+entry the reading may see) and `in_pool_broadcast` (the entry is shown).
+`disclose_pool_presence` (`engine.rs:200-209`) is the single decision:
+
+- **Owner** sees every entry. The F31 resubmit-as-status query returns
+  `AlreadyInPool` during the embargo.
+- **Foreign** sees only shown entries. A duplicate held unpublished
+  (`in_pool && !in_pool_broadcast`) is **concealed**: it pays the proofs
+  (step 3 of the order falls through) and is judged as fresh bytes are.
+
+The pool judges a foreign caller's offer against what the caller may know,
+so its answer is the one these bytes would get if this node held nothing
+unshown: the walk's refusal (a reference aged out, the floor, a full pool),
+or `Accepted` when the walk found room. An offer that is, or conflicts
+with, an entry held unshown and that the walk found room for is
+`Admission::Concealed`, and the engine names it `Accepted`, what an
+admission is told (`classify`, `engine.rs:399-446`). A key image whose
+spender this node holds in its stem phase (`KeyImageConflict::Embargoed`)
+is `DoubleSpendConflict` to the owner (`engine.rs:580-585`); a foreign
+caller was judged without it. Tests:
+`a_concealed_answer_is_the_fresh_answer_under_every_public_change` and
+`an_embargoed_conflict_is_the_owners_alone`
+(`rust/shekyl-daemon-rpc/tests/submit_engine.rs:639`, `:586`), and over the
+pool's owner and the production proofs
+`a_foreign_caller_is_told_nothing_the_stem_phase_holds` and
+`a_full_pool_answers_a_stem_duplicate_as_a_fresh_spend_at_its_rate`
+(`rust/shekyl-chain-ingest/src/pool_submit_tests.rs:360`, `:450`).
+
+This closes the stem-presence oracle. A Dandelion++ stem relay holds the
+bytes; a fast `AlreadyInPool` against a full-verify `Accepted` on the public
+endpoint would map the stem path back toward the origin. Relay-state
+visibility tiers exist for foreign queries for the same reason pool reads
+have them. A residual timing delta remains, named below.
+
+**Constant-work-on-Conceal (F41, invariant).** The oracle closure holds only
+if a concealed offer is indistinguishable in time as well as in verdict.
+It is by construction: a concealed offer takes a fresh offer's path
+through steps 4 and 5, and the RPC path keeps no proof result. The coupling
+every future change must satisfy:
 
 > **F41.** Any cache, memoization, or fast path added to the submit
-> route must either **exempt** the `Conceal` path (a foreign-caller
-> submission whose bytes are pool-resident in a non-broadcast state runs
-> the full battery regardless of any cached result) or **equally delay**
-> it to full-battery cost. A perf/caching PR touching submit that does
-> not cite F41 and demonstrate one of the two is rejected on review.
+> route must either **exempt** the concealed path (a foreign caller's
+> submission whose bytes are pool-resident unpublished runs the full proofs
+> regardless of any kept result) or **equally delay** it to full-proof
+> cost. A perf/caching PR touching submit that does not cite F41 and
+> demonstrate one of the two is rejected on review.
 
-**F41 enforcement decomposition (structural round, 2026-07-04).** The
-invariant as first stated was review-plus-tripwire — the weak form, out of
-step with how this document's sibling properties are enforced (the §3.3
-witness certificate, SP-T4a §3.1 part 6's P-1/P-2). The honest boundary
-first, so nothing over-claims: **F41's core is a timing property, and type
-systems do not prove timing.** This is the same wall constant-time
-cryptography hits — `subtle`'s `Choice` enforces that constant-time
-primitives are *called*; actual data-independence is still discipline plus
-statistical testing. No Rust type makes "this branch runs data-independent
-work" a compile error, so a claim that any type "structurally enforces F41"
-in full would be false. What decomposes out of the tested residue is the
-*control-flow* half — "can a verdict be produced on the `Conceal` path
-without running the battery" — which is exactly what types enforce. Three
-layers, each vector matched to what its layer can actually prove:
+The work is counted on the proof workers: a concealed offer and a fresh
+offer of the same shape run the same number of step-1 runs (§10 item 9a).
+F41 is a timing property, and types do not prove timing. Each vector is
+held where its layer can hold it:
 
 | Vector | Enforcement | Artifact |
 | --- | --- | --- |
-| Engine-level cache / fast path short-circuiting `Conceal` before Phase C (the realistic way F41 dies) | **Structural — type error** | The disclosure-capability tokens below |
-| Transport/RPC-layer response memoization (beyond the engine's type reach) | **Named assumption + its own test** | §10 item 9b: two `Conceal` submits of the same bytes both reach the engine |
-| Battery-internal data-dependent shortcut (timing leak inside verification itself) | **Tested — the irreducible residual** | §10 item 9a invocation-count tripwire (necessary, not sufficient — the documented seam) |
+| A fast path in the owner that answers a concealed offer before the proofs, or after them and before a fresh offer's work | The order above: an answer before the proofs requires that the caller may know it (`take_offer`), and kept proof results serve peers' broadcasts only. The structural seal (`POOL_OWNER_ROUND.md` §5f): the concealed answer is `Admission::Concealed(FreshWork)`, and only a walk that found room (`Pool::walk_fresh`, `rust/shekyl-mempool/src/pool/fresh.rs`) builds a `FreshWork`. An unsealed duplicate the engine would have to conceal, and a CEN-I7 refusal told to a foreign caller on a stem spender alone, are `EngineFault`s | §10 item 9a and 9c; the compile-fail case `a_concealed_answer_needs_the_walk.rs` |
+| Response memoization in the transport, above the engine | Named assumption and its own test | §10 item 9b |
+| A data-dependent shortcut inside the proofs | Tested residual (necessary, not sufficient) | §10 item 9a |
 
-**The disclosure-capability tokens.** The substrate almost enforces layer 1
-already: an `Accepted` from the `Conceal` path requires commit, commit
-requires `&VerificationCertificate`, and the certificate is move-only,
-`!Clone`, unserializable, minted `pub(crate)` only from Phase C's success
-path ([`certificate.rs`](../../rust/shekyl-daemon-rpc/src/submit/certificate.rs))
-— so a cache cannot *retain a certificate to replay*. The remaining hole is
-a cache sitting **earlier**: memoizing the `SubmitVerdict` or the
-`SubmitFacts` and answering a `Conceal` call before Phase C is ever
-reached. Closing it is the P-1/P-2 idiom applied to a capability instead
-of bytes — mint at the decision site, carry, never reconstruct:
+DoS relief is per source, never a cache. An RPC caller is bounded by its
+own per-source bound and its connection's one-at-a-time turn (§4.4). The
+operator is one source among the others, with no priority (A1).
 
-- `disclose_pool_presence` (already the single decision point, shared by
-  Phase B and Phase D so they cannot drift) yields a **move-only token**
-  alongside its classification: the `Conceal` arm yields
-  `MustFullyVerify`; the `Reveal`/`Absent` arms yield `FastPathEligible`.
-  **Sole-origin is structural, not conventional — the tokens inherit the
-  certificate's own enforcement verbatim:** both types are `pub(crate)`
-  with private fields and a single constructor each, reachable only from
-  `disclose_pool_presence`, and they **inherit the F25 write-site
-  enumeration audit** (§3.5 item 4) — "grep token construction = grep the
-  disclosure choke point," the same collapse as "grep certificate
-  construction = grep Phase C completion." Without this pin the
-  carry-not-reconstruct defeat below answers only
-  reconstruct-by-reclassifying; a second constructor added anywhere — a
-  test helper, a `Default`, an ergonomic `From` impl — is
-  construct-by-alternate-constructor, a `Reveal`-shaped token not born of
-  this request's classification, and layer 1 degrades back to "reviewer
-  must notice," the weak form this decomposition exists to escape. Test
-  code needing tokens goes through `disclose_pool_presence` with
-  constructed facts, never through a testing constructor.
-- Verdict-producing functions are typed against the tokens: any
-  cache/fast-path lookup accepts **only `FastPathEligible`**; the
-  `Conceal` route to a terminal verdict **consumes `MustFullyVerify` by
-  exchanging it for the certificate** — i.e. through Phase C, there being
-  no other certificate mint.
-- A cache added on the `Conceal` branch is then a **compile error**, not a
-  review catch; a maintainer who wants to fast-path `Conceal` must write
-  an explicit token conversion — a named, loud, reviewable act (the
-  `// SAFETY:`-comment shape: "this conversion reopens F41") — never a
-  silent early-return.
+**After the proofs: one rule, sealed (Rick, 2026-11-29; `POOL_OWNER_ROUND.md`
+§5f).** An offer from a caller who may not know what this node holds
+unshown is judged against what it may know: step 2 reads the chain and the
+key images of the shown entries only (`ReadScope::Shown`). The pool keeps
+that map beside its whole one, so a lookup is one read either way. After a
+walk that finds room, one final check against the entries held unshown
+(`Pool::hides`, every lookup run whatever the earlier ones found): an offer
+that is one, or conflicts with one, is `Admission::Concealed(FreshWork)` and
+nothing is held; otherwise it is admitted. A conflict with a shown entry is
+public, refused at I7 and told as `DoubleSpendConflict`. A duplicate is one
+case of the rule, so the seal has one path. The operator is judged against
+everything the pool holds (`ReadScope::Held`) and is told both.
 
-Three adversarial defeats of the token, pre-answered in the P-1/P-2 shape:
+Step 2's view adds nothing but key images: one emission claim per `(P, E)`
+and one bond post per persona (CEN-G9, G10) are asked at template
+selection, never at the door (`shekyl-mempool/src/template.rs`), and the
+engine's claim-slot facts read the chain's bond record. A held entry's
+claim slot reaches neither.
 
-1. **Reconstruct rather than carry** (mint a `FastPathEligible` from a
-   fresh `Reveal`-shaped classification, present it on a `Conceal`
-   request): defeated as P-2 defeats re-wrapping — the token is carried
-   from the `disclose_pool_presence` call that classified *this* request
-   (tied to that call's caller/facts snapshot), never re-minted.
-2. **Clone the capability**: `!Clone`/`!Copy`, move-only — same as the
-   certificate, same as `PBoundBytes`.
-3. **Cache outside the engine**: beyond the type's reach by construction —
-   which is why it is a *named assumption with its own test* (layer 2),
-   not silently absorbed into the structural claim. The constant-work
-   claim is scoped to "the transport layer does not memoize submit
-   responses," and that scope is pinned and tested, not assumed.
+**The residuals, disclosed.**
 
-**Deliberate non-goal:** the tokens seal the `Conceal` branch only.
-`FastPathEligible` is freely mintable on `Reveal`/`Absent`, so the
-legitimate `Reveal`-path optimization the §11 reversion clause exists to
-permit still type-checks. Sealing everything would forbid the safe cache
-the clause anticipates, and over-constraint gets worked around — which
-reintroduces the risk out from under the type. Bad states unrepresentable;
-not all states.
+- **What the walk does not do.** A concealed offer holds nothing: no
+  insert, no eviction, no admitted-tip note. These are map writes, against
+  step 2's reads.
+- **What follows the submission.** A fresh submission is stemmed out
+  afterwards; a concealed offer sends nothing. An adversary that is both an
+  RPC caller and one of this node's peers may notice the difference. Not
+  fixed (the round's §6).
 
-The tokens are an implementation obligation with a hard ordering
-constraint (FOLLOWUPS): **they must exist before the first submit-path
-perf/cache PR** — a capability retrofitted after a cache lands is a lock
-installed after the door has been used.
+**Classification precedence.** `classify` names the verdict
+(`engine.rs:399-446`; the full map is §3.3). The door decides, and the facts
+only split one refusal into the wire causes it can stand for (§5b point 2).
+Where one refusal can have several causes the order is most terminal first,
+and the order is load-bearing (round-6 minor a):
 
-Two companions make the invariant durable rather than aspirational:
+1. **Settled identity (F40).** In chain at the second reading:
+   `AlreadyInChain { mined_height }`.
+2. **Pool identity, tier-gated.** `AlreadyInPool` where disclosed;
+   otherwise the refusal stands as it would for bytes the pool does not
+   hold.
+3. **A competing consumption.** Another transaction spends one of the key
+   images (`KeyImageConflict::Other`); a claim slot is taken (a bond record
+   exists for a JoinMarket's persona, or a Release's record held the
+   debited balance at the first reading and does not at the second; §8.7.1
+   BP3, §8.7.1.1 UB2); an emission's claim slot is taken (§8.7.2 E6).
+   `DoubleSpendConflict`.
+4. **The reference, by hash.** The facts look the reference block up by
+   hash. A block hash commits to its prefix chain, so a reorg shows as a
+   reference the chain does not hold at the second reading (F21). Unknown
+   at both readings: `ReferenceUnknown`. Known at the first reading and unknown at the second,
+   or at another height or root: `StaleRoot`. Outside the age window
+   (`ref_age_window`, `engine.rs:230-244`): `ReferenceTooRecent` or
+   `StaleRoot`. A declared tree depth of zero, or deeper than the tree at
+   the reference: `StaleRoot` (`reference_cause`, `engine.rs:468-491`).
+5. **Fee.** A relay-floor refusal (CEN-M3) is `FeeTooLow` only when the
+   reference stands; otherwise item 4 names it (ruling B). The wallet treats
+   `FeeTooLow` as terminal and releases its locks
+   (`rust/shekyl-engine-core/src/engine/transaction_submitter.rs:268`), so
+   an out-of-window reference must not reach it as a fee refusal. A full
+   pool (`PoolFull`, CEN-M10) is `FeeTooLow`.
+6. **The row.** A refusal no fact splits is its row's own cause (§3.3).
 
-- **DoS relief lives at the transport layer, not in a cache.** The
-  pressure that would motivate a verification cache is resubmit spam —
-  cheap-to-send, expensive-to-verify bytes. That pressure is relieved
-  where it does not touch the timing property: **per-source rate
-  limiting at the transport/handler layer**, tier-appropriate — **Owner
-  is never rate-limited** (the F31 status query is legitimate,
-  unbounded-in-principle wallet behavior); **Foreign has no legitimate
-  resubmit-spam case** (an honest relay submits a given tx once), so a
-  per-source limiter costs honest traffic nothing. This sits beside the
-  F39 semaphore, which bounds aggregate concurrency but not per-source
-  rate; the two are complements, not substitutes.
-- **The known residual is disclosed, not hidden by the invariant:** a
-  concealed duplicate skips the Phase-D insert (as the legacy
-  existing-tx arm did), a small timing delta at the commit tail. F41
-  guards the dominant cost (Phase-C verification, orders of magnitude
-  above the insert); the insert-skip residual stays on the §11
-  multi-daemon reopen's ledger where it already lives.
+When several premises moved at once, the wallet hears the most terminal
+fact. A reorg plus a competing spend is `DoubleSpendConflict`, never
+`StaleRoot`, which would cost a proof rebuild and a second round trip.
 
-Test obligation in §10; reversion clause (the terms under which a
-submit-path cache may land) in §11.
+**Races are facts that moved between the readings.** The first reading is
+the baseline a moved premise is measured against. A key-image conflict at
+the first reading alone is never a verdict
+(`a_first_reading_key_image_conflict_is_not_a_verdict`,
+`rust/shekyl-daemon-rpc/tests/submit_engine.rs:340`): the door's refusal
+names the rule, and the second reading names the cause. The race suite is
+§10 item 2.
 
-**Phase C — verification (Rust, no locks held anywhere).** Ref-age window
-arithmetic (min 5 / max 100, from config); fee floor against snapshot params;
-weight rule (the *limit* is a compile-time constant on Shekyl —
-`get_transaction_weight_limit` reduces to `get_min_block_weight`, which
-returns `CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE_V5` unconditionally,
-`cryptonote_basic_impl.cpp` at `ac3836de90` (lines 66–71) — so unlike the fee floor it needs no
-Phase-D re-check); the archival-arm battery for bond-post / serve-credit txs
-(§8.7.1 — already Rust in `shekyl-archival-retention`, called natively); then
-the expensive cryptography natively — FCMP++ membership (`shekyl-fcmp`, the
-same Rust crate C++ calls through `shekyl_fcmp_verify` today, minus the FFI
-hop), BP+ range proofs, CT balance, PQC hybrid auth with scheme-id
-consistency. Defect 0.5 dies here: block ingestion proceeds while proofs
-verify.
+### 3.2 The facts at two readings
 
-Phase C holds no locks **by construction**, not by discipline: it calls
-`shekyl-fcmp` and the other Rust crates natively rather than routing through
-`check_tx_inputs`, which takes the blockchain lock (`blockchain.cpp:3364+`)
-— the C++ verification path is simply not on the submit route (closes
-round-2 F18; a reader must not assume the reused C++ path is still reachable
-from RPC).
+The owner reads the facts twice for every offer and hands each reading to
+the submit's reply, on the owner's thread (`OfferReply`,
+`shekyl-mempool/src/owner/reading.rs:231`; `SubmitReply`,
+`shekyl-daemon-rpc/src/submit/reply.rs:29-71`). `gather`
+(`shekyl-daemon-rpc/src/submit/facts.rs:289-339`) builds one
+`SubmitFacts` (`facts.rs:76-105`) from each.
 
-**Concurrency bound (F39).** Moving verification outside locks (the F2 win)
-also removed the *accidental* serialization the old path imposed — FCMP++
-verification under the pool lock bounded concurrent verification to one.
-Phase C therefore runs under a **bounded semaphore sized to available cores**
-(a deliberate cap replacing the accidental one): cheap-to-submit /
-expensive-to-verify is otherwise an unbounded CPU/memory amplification. For
-own-daemon V3.0 the exposure is self-inflicted and moot; for any public-RPC
-operator it is live, so the cap ships with PR-3 and is listed as a
-multi-daemon-reopen prerequisite (§11). Success mints the
-**`VerificationCertificate`** (§3.3).
+**The first reading** happens when the owner takes the offer, before any
+signature is checked. It is handed keyed lookups only (`FirstReading`,
+`shekyl-mempool/src/owner/reading.rs:185`): the tip, a transaction's height, a key image, a block's
+height, the root and depth at a height, a bond record. Nothing that scans
+runs for a caller who has proved nothing (ruling D); the type holds it. Its
+pool view is scoped to what the caller may know: every entry for the
+operator, shown entries for anyone else (`KeyedPool`). When the chain cannot
+be read at the first reading there is no baseline, and a reference the
+second reading does not know is `ReferenceUnknown`.
 
-**Phase D — check-and-commit (shim 2, one short lock).** Under one
-pool→blockchain lock scope, re-check every mutable premise — chain-structural
-*and* dynamic-policy (F34):
+**The second reading** comes with the answer (`Facts`,
+`shekyl-mempool/src/owner/reading.rs:207`). An
+answer given before the proofs (an identity answer, a policy refusal)
+carries keyed lookups again, as far as the caller may know (`Facts::Keyed`):
+an answer that costs nothing does not read what the proofs pay for. An
+answer after the proofs carries the same keyed chain (`KeyedChain`, so a
+transaction's height is the snapshot's and never a view that cannot say)
+and every pool entry (`PoolFacts` for `RelayView`,
+`shekyl-daemon-rpc/src/submit/facts.rs:250-259`).
+The pool's room and the relay floor are the walk's to answer, not facts (§3.1).
 
-1. the release-mode txid equality check (§3.4 — internal-fault gate; runs
-   first because nothing else is trustworthy if the blobs disagree),
-2. identity-in-pool, identity-in-chain (unchanged since B?),
-3. key-image owners (a competing spend may have landed), plus the
-   archival-arm mutable premises for bond-post / serve-credit txs
-   (record-exists, duplicate-credit bit, good-through, H_close deadline —
-   §8.7.1: a block during C can flip any of them),
-4. **`block_exists(referenceBlock)` hash-anchored, age window on the returned
-   height** (F21: the reference is pinned by *hash*; a block hash commits to
-   its prefix chain, so hash-canonicality at a height within the window ⇒
-   root-canonicality — height arithmetic on a cached height cannot detect a
-   reorg),
-5. **root-at-height == certificate root** (belt-and-suspenders over 4; also
-   catches root-table maintenance bugs),
-6. **fee re-gate against fresh params (F34).** The floor is per-block
-   dynamic — `check_fee` reads `m_current_block_cumul_weight_limit`, the
-   long-term effective median, and supply at current height
-   (`blockchain.cpp:3913-3936`), all of which move every block — so across
-   a long Phase C the floor can rise with the pool *not* full, which the
-   post-prune membership check (F23) would never catch: the tx would be
-   admitted below the current floor, `Accepted`, and then neither relay nor
-   mine — exactly the zombie-`Accepted` this redesign exists to abolish.
-   The shim re-runs the existing `Blockchain::check_fee` gate against fresh
-   params before the insert tail (mirroring `add_tx`'s own order,
-   `tx_pool.cpp:176-192` before `:229`; mechanism reuse, not new logic —
-   the same reuse shape as the tail itself, and its parity with Rust's
-   Phase-C arithmetic is already KAT-pinned by row P2). Failure returns
-   `Raced{fresh}`; Rust re-runs its own floor arithmetic on the fresh
-   params and emits `FeeTooLow`.
+| Fact | Meaning | Read |
+| --- | --- | --- |
+| `in_pool` | The txid is in the pool, as far as the reading may see | both readings |
+| `in_pool_broadcast` | The txid is in the pool and shown | both readings |
+| `origin_publication` | This node's origin hold on the relay's clock: `Held`, `HeldOverdue`, or none | both readings |
+| `in_chain` | `Some(height)` iff the txid is in the main chain, confirmed at `height` (F40) | both readings |
+| `key_image_conflicts` | Per key image, in submission order: `Free`, `OwnTx`, `Other`, `Embargoed` | both readings |
+| `reference` | Height, root and tree depth at the reference, iff the block is known by hash | both readings |
+| `chain_height` | The chain's block count, the age window's basis | both readings |
+| `bond_record_exists`, `bond_record_bonded_total` | A bond post's record; a Release's balance | both readings, bond posts |
+| `emission_claim_conflict` | The emission's claim slot is taken | both readings, emissions |
 
-If clean: insert through the existing `add_tx` insert tail (meta build,
-`fcmp_verified` attestation from the certificate, key-image index, transient
-lists, `prune`) — then **re-check membership after the tail's `prune()`**
-(F23 / defect 0.7): evicted-on-insert → `Rejected{FeeTooLow}` (pool-pressure
-variant). The resulting invariant is **`Accepted ⇒ in pool at commit-check
-time`** (round-5 minor a: a concurrent insert's `prune()` can still evict
-between commit-check and the reply hitting the wire; every snapshot can be
-stale by reply — which is exactly why the wallet keys liveness on chain
-confirmation, §5.3, not on verdicts).
+A key image's class (`facts.rs:249-267`): spent on the chain is `Other`. In
+the pool, a spender that is this transaction is `OwnTx` when shown and
+`Free` when held unpublished; another transaction's spend is `Other` when
+shown and `Embargoed` when held unpublished.
 
-If raced: the shim returns fresh facts and **Rust classifies,
-most-terminal-first** (round-6 minor a; the order is load-bearing):
+### 3.3 From the door's answer to the verdict
 
-> `AlreadyInChain` (settled) → `DoubleSpendConflict` (terminal) →
-> `StaleRoot` (retryable: rebuild proof) → `FeeTooLow` (retryable:
-> re-estimate).
+`classify` (`shekyl-daemon-rpc/src/submit/engine.rs:399-446`) matches on
+the door's answer. The facts only split it. An answer that is not a
+judgement, or a cause whose facts could not be read, is an internal fault
+(§4.2), never a guessed verdict.
 
-When multiple premises moved at once, the wallet must hear the most terminal
-fact: a reorg *plus* a competing spend classified as `StaleRoot` would send
-the wallet through rebuild → resubmit → `DoubleSpendConflict` — a wasted
-round trip and a wasted proof rebuild — whereas `DoubleSpendConflict`
-directly is correct and final. The C++ never chooses a verdict.
+| The door's answer | The verdict |
+| --- | --- |
+| `Admitted` | `Accepted`; the relay is nudged (§4.3) |
+| `PoolFull` | `FeeTooLow` |
+| `Duplicate(OnChain)` | `AlreadyInChain` at the second reading's height; no height is a fault (`FactsUnread`) |
+| `Duplicate(InPool)` | `AlreadyInPool` with the disclosed relay state where the tier discloses; otherwise a fault (`Unexplained`): the pool judges a duplicate it must not disclose as fresh bytes (§3.1, F41) |
+| `Concealed` | `Accepted` to a foreign caller, what an admission is told (§3.1); a fault (`Unexplained`) to the owner, from whom the pool never conceals |
+| `Refused(Policy)`, CEN-M3 | The reference's cause (§3.1 item 4), else `FeeTooLow` |
+| `Refused(Policy)`, CEN-M4 or M5 | `Malformed`: the extra cap and the unlock time are fixed by the bytes |
+| `Refused(Stateless)`, a proof row (CEN-I15, J26, J27) | `StaleRoot` when the declared depth is not the tree's at the reference, or the reference is unknown; `Malformed` otherwise |
+| `Refused(Stateless)`, any other row | `Malformed` |
+| `Refused(Chain)` | A moved premise, in the order of §3.1 items 1 to 4; otherwise the row's own cause, below. CEN-I7 told to a foreign caller on a stem spender alone (`Embargoed`, no `Other`) is a fault (`Unexplained`): the pool judged that caller without it |
+| `Refused` carrying an admission | Fault (`Unexplained`) |
+| `Ignored` | Fault (`PastBound`): one connection's submits are taken one at a time, so this is a defect |
+| `Dropped`, `Fault` | Fault (`PoolFault`); nothing is released |
+| No answer | Fault (`PoolStopped`) |
 
-**Relay (shim 3).** Post-commit nudge into the existing
-`relay_transactions(..., relay_method::local)` dispatch — the same entry
-point that arms the Dandelion++ embargo (§5.2). The nudge is latency; the
-embargo + periodic loop are the guarantee (a lost nudge is covered:
-`add_tx`'s insert tail sets `last_relayed_time = max()` making the tx
-immediately eligible for the periodic relay pass).
+A chain row's own cause (`chain_row`, `engine.rs:627-650`):
 
-### 3.2 The `SubmitStateShim` trait — the named seam (rule 21)
+| Row | Cause |
+| --- | --- |
+| CEN-I7 | `DoubleSpendConflict` |
+| CEN-I10, I11, I13 | The reference's cause, else `StaleRoot` |
+| CEN-J14 | `DoubleSpendConflict` with a bond record present (BP3), else `Malformed` |
+| CEN-J25 | `DoubleSpendConflict` with the emission claim slot taken, else `Malformed` |
+| CEN-J13, J16 | `Malformed` |
+| CEN-J21, J27 | The reference's cause, else `Malformed` |
+| Any other row | `ConsensusRule(row)` (§2.5; Rick, 2026-10-29) |
 
-```rust
-pub trait SubmitStateShim {
-    fn snapshot_facts(&self, txid: &TxId, key_images: &[KeyImage],
-                      reference_block: &BlockHash) -> SubmitFacts;
-    fn commit(&self, blob: &[u8], txid: &TxId, meta: &TxMeta,
-              cert: &VerificationCertificate, expected: &SubmitFacts)
-              -> CommitOutcome;
-    // Committed | Raced(SubmitFacts) | PrunedOnInsert | InternalFault (§4.2)
-    fn relay(&self, txid: &TxId);
-}
-```
+A proof refused at the tree's own depth is the bytes' fault, `Malformed`: a
+depth embedded in the proof that differs from the declared depth is fixed
+garbage that no rebuild repairs. A declared depth the tree does not have at
+the reference is `StaleRoot`, rebuilt against a fresh root (§5b point 4;
+`a_declared_depth_that_is_not_the_trees_is_a_stale_root`,
+`rust/shekyl-daemon-rpc/tests/submit_engine.rs:410`).
 
-The engine is generic over this trait. Production implements it over the FFI
-shims (§4); tests implement it as a deterministic mock (§10). When the
-mempool itself migrates to Rust, the Rust mempool implements the trait and
-the engine, contract, and wallet are untouched — the seam is the reversion
-boundary, not the wire.
-
-### 3.3 The verification certificate — a witness type (F33)
-
-```rust
-/// Witness that Phase C fully verified the transaction identified by `txid`
-/// against `root` at `ref_height`. Private fields; the ONLY constructor is
-/// successful completion of Phase C. Possession ⇒ verification, by
-/// construction.
-pub struct VerificationCertificate {
-    txid: TxId,
-    reference_block: BlockHash,
-    ref_height: u64,
-    root: CurveTreeRoot,
-    // private; no Clone, no Serialize, no public field access
-}
-```
-
-Same shape as the project's `RetirementWitness` / `ExitedConfirmed` pattern:
-on the Rust side, "holds a certificate" ⇒ "Phase C verified this txid" is
-enforced by the type system, and the F25 setter-enumeration audit collapses
-to "grep certificate construction = grep Phase C completion." Only the FFI
-marshalling of the certificate's facts into `commit_tx` remains by-convention
-— bounded by §3.4/§3.5.
+The causes that release the wallet's locks (`Malformed`, `FeeTooLow`,
+`DoubleSpendConflict`) are named only from the door's refusal and facts
+that were read. An answer the engine cannot name is a fault, which releases
+nothing.
 
 ### 3.4 Txid authority (F24)
 
-The engine's `shekyl-wire` txid is authoritative for the verdict path. The
-commit shim *also* computes C++ `get_transaction_hash` over the received blob
-— required regardless, so an engine-admitted tx and a P2P-received copy of
-the same tx key identically in the pool — and performs a **release-mode**
-equality check against the engine txid. Mismatch fails the submit as an
-internal fault (logged loud, transport-level error), never as a verdict: a
-hash divergence is a wallet-and-daemon-disagree-about-bytes bug, and
-converting it into a `Rejected` would teach the wallet to rebuild over a
-daemon defect. The equality is additionally pinned by a frozen-hex KAT in
-`shekyl-rpc-types` (§10) — KAT-proven at build time, release-checked at run
-time, so "which txid is authoritative" is moot by construction. The pool
-index remains keyed by C++'s hash while pool internals remain C++.
+There is one txid: `shekyl-wire`'s (`Transaction::hash`,
+`rust/shekyl-wire/src/transaction/txid.rs:172-174`). Phase A computes it
+over bytes it has proven canonical, so no second encoding of the same
+transaction exists (`phase_a.rs:240-250`, `:470-472`). The pool keys its
+entries by the same function, and the relay's pool door refuses
+non-canonical peer bytes by the same test
+(`rust/shekyl-node/src/pool_door.rs:170-181`). The frozen-hex KAT in
+`shekyl-rpc-types` (`rust/shekyl-rpc-types/tests/txid_kat.rs`) pins the hash
+against vectors captured from the C++ daemon (§10 item 1). Faults on this
+path are internal faults, never verdicts (§4.2).
 
-### 3.5 Attestation choke point (F25 + F33)
+### 3.5 Admission choke point (F25, F33)
 
-`fcmp_verified` metadata is consumed by block-template construction
-(`is_transaction_ready_to_go` seeds `m_input_cache` from it) — an unearned
-attestation is a consensus-integrity hazard, not a perf bug. Discipline:
+What the pool holds feeds block templates, so an entry held without its
+proofs would be a consensus-integrity hazard. Discipline:
 
-1. The certificate is the only way to reach an attested insert. `commit_tx`
-   refuses attestation without one and is the **only** RPC-path caller.
-2. The P2P path never passes a certificate: it verifies inside `add_tx` as
-   today, setting `fcmp_verified` (`tx_pool.cpp:336-345`) only after its own
-   `check_tx_inputs`. This document's audit enumerates every `fcmp_verified`
-   write site; each verifies first. Post-series, the write sites are exactly
-   two: the P2P `add_tx` path and `commit_tx`.
-3. **Certificate-blob binding falls out of F24 and is load-bearing:**
-   `commit_tx` release-checks C++(blob) == engine-txid, and the certificate
-   is minted for the engine txid — so a certificate cannot be replayed
-   against a different blob: commit blob-B with tx-A's certificate →
-   C++(blob-B) ≠ cert.txid → internal fault. The txid check does double duty
-   as certificate-blob binding.
-4. **The F41 disclosure-capability tokens join the enumeration (2c
-   structural round).** `MustFullyVerify` and `FastPathEligible` (§3.1)
-   carry the same possession-⇒-provenance weight the certificate carries
-   for verification, so they inherit the same audit: each has exactly one
-   constructor, `pub(crate)`, private fields, reachable only from
-   `disclose_pool_presence`. The enumeration check is "grep token
-   construction = grep the disclosure choke point"; a construction site
-   outside `disclose_pool_presence` — including test helpers, `Default`,
-   or `From` impls — is an audit failure of the same class as an
-   un-enumerated `fcmp_verified` write. Post-implementation, the mint
-   sites are exactly two: the certificate's (Phase C success) and the
-   tokens' (`disclose_pool_presence`).
+1. The pool's owner alone holds the pool: one thread
+   (`shekyl-mempool/src/owner/core.rs`). An entry enters the pool at one
+   site, `Pool::hold`, called from `Pool::admit_from` once the door's
+   `judge` admits (`shekyl-mempool/src/pool.rs:441`,
+   `shekyl-mempool/src/door.rs:154`), and from the test-only `plant`
+   (item 5).
+2. The step-1 pass `admit_from` uses for an offer is one the owner
+   re-checked under the claim read at the second reading
+   (`StatelessPass::holds_under`, in `apply`). A pass whose claim moved
+   goes back to a worker; the owner's thread never runs a proof.
+3. The pass and the bytes do not part. A worker runs step 1 over the
+   `Arc<Transaction>` the owner holds, and the owner admits that same body,
+   so a pass cannot be presented for other bytes.
+4. Kept proof results (RV-8) are the owner's own passes for peers'
+   broadcasts. They are cleared when the tip moves and bounded
+   (`KEPT_PROOF_RESULTS_MAX`).
+5. `Pool::plant` holds an entry without the door for tests of what the pool
+   does with what it holds. It compiles only under
+   `cfg(any(test, feature = "owner-test-seams"))` (`pool.rs:665-675`), a
+   feature enabled only on dev-dependency edges.
 
 ---
 
-## 4. The C++ shims (FFI spec)
+## 4. The offer seam
 
-Three exported functions, POD-struct interfaces, zero verdict logic. Per
-[`RULE_20_RUST_VS_CPP.md`](../completed/RULE_20_RUST_VS_CPP.md)
-this is the C++-as-minimal-transport-shim shape.
+The engine and the pool's owner meet at one offer. No lock, foreign
+function or shared structure crosses between them: the pool's state is the
+owner's thread's alone, so lock order (F1), lock scope (F15, F18) and
+struct compatibility (F26) hold by construction.
 
-**FFI boundary (implementation-round pin).** These shims deliberately do
-**not** route through the single `shekyl-ffi` surface that
-[`RULE_40_FFI_DISCIPLINE.md`](../completed/RULE_40_FFI_DISCIPLINE.md) /
-[`125-rust-architecture.mdc`](../../.cursor/rules/125-rust-architecture.mdc)
-otherwise mandate. They resolve pool/blockchain/protocol from a live
-`core_rpc_server` (`core_rpc_ffi_*`), which is a daemon-only object;
-`libshekyl_ffi.a` links into the wallet and every other consumer, so pulling
-these symbols into it would drag the whole daemon RPC surface behind the FFI
-crate. The submit shims therefore own their boundary — the C++ header
-`src/rpc/daemon_submit_ffi.h`, its `#[repr(C)]` twins in
-`rust/shekyl-daemon-rpc/src/ffi.rs`, and the marshalling in
-`src/submit/ffi_shim.rs` — colocated with the daemon-RPC crate that is their
-only caller, exactly as `core_rpc_ffi_*` already does. An FFI-surface audit
-(`RULE_40_FFI_DISCIPLINE`'s enumeration, rule 35/36 secret-locality sweeps) must include this
-boundary, not only `shekyl-ffi`.
+### 4.1 The door
 
-### 4.1 `shekyl_submit_snapshot_facts`
+`OfferDoor` (`shekyl-daemon-rpc/src/submit/engine.rs:246-262`) is where a
+submit's offer goes: the `OperatorDoor` for the host's administrator, the
+connection's `OutsideDoor` for anyone else (§3.1). A door is made for one
+source and one view (`shekyl-mempool/src/owner/doors.rs` module doc). It
+charges its source's own bound, one message's worth, before anything reaches
+the owner. An `OutsideDoor` is made per connection and dropped with it, and
+its waiting offers go with it (`shekyl-daemon-rpc/src/submit/mod.rs:76-95`).
 
-In: txid, key images (flat 32B array), reference block hash.
-Out (POD `SubmitFactsFfi`): `in_pool: u8`, `in_chain: u8`,
-`in_chain_height: u64` (valid iff `in_chain` — the F40 confirming-block
-height, read under the same lock scope as the membership fact so the pair
-cannot be racy), per-KI conflict descriptor (`none | own_txid | other`),
-`ref_block_found: u8`, `ref_height: u64`, `root: [u8; 32]`,
-`tree_depth: u8`, `fee_per_byte: u64`, `weight_limit: u64`,
-`chain_height: u64` (the fee lattice is `shekyl_economics::FEE_QUANTIZATION_MASK`,
-a constant, and does not cross).
-One `CRITICAL_REGION` pair, pool→blockchain, reads only.
+### 4.2 The reply, the answer and faults
 
-For archival-arm txs the snapshot extends with the arm's stateful facts
-(§8.7.1): bond-record presence + stored pubkey, join epoch,
-good-through-at-E, duplicate-credit bit, holdings-at-H_fire, registry
-segment (subroot + leaf count), seal hash, leaf-layer scalars. The shim
-derives H_fire via the existing Rust FFI epoch/fire helpers to key the
-holdings/registry reads — exactly as `check_archival_serve_credit_input`
-does today (`blockchain.cpp:4288-4319`); the derivation is Rust either way,
-so this is fact-fetching, not logic.
+The offer carries an `OfferReply` (`shekyl-mempool/src/owner/reading.rs:231`). The owner calls
+`first_reading` when it takes the offer and `answered` with the `Answer` and
+the second reading (§3.2). The submit's reply names the verdict through
+`classify` and sends it back to the waiting engine
+(`shekyl-daemon-rpc/src/submit/reply.rs:48-71`).
 
-**PR-4b status.** The bond-post (JoinMarket) slice of that extension is
-implemented: the snapshot takes an optional `bond_p_canonical_id` (the
-vin's claimed id, non-NULL for a bond-post submission) and fills the
-validity-gated pair `bond_record_probed`/`bond_record_exists` (the BP3
-fact; `SubmitFacts::bond_record_exists: Option<bool>` Rust-side). The
-commit shim re-derives the id from the reparsed blob's bond-post vin and
-re-probes under the Phase-D lock — a record appearing during Phase C is
-`Raced{fresh}`, classified `DoubleSpendConflict` (the claim-slot leg).
-The serve-credit SC facts and the non-JoinMarket bond fact sets remain
-future work (§8.7.1 closure notes).
+An internal fault is never a verdict (`EngineFault`, `engine.rs:118-139`):
+the pool stopped, the pool could not judge the offer, the offer was past its
+connection's bound, the facts could not be read, or the answer was a refusal
+carrying an admission. The handler surfaces it as `daemon.internal`, stage
+`submit` (`mod.rs:122-161`), the client's `Err` arm. A daemon defect is
+never converted into a wallet rebuild.
 
-### 4.2 `shekyl_submit_commit_tx`
+### 4.3 The relay nudge
 
-In: blob, engine txid, meta fields (weight, fee), certificate facts
-(ref hash/height, root), `expected_facts`.
-Behavior: take pool→blockchain locks; recompute C++ txid over blob and
-release-check (§3.4); re-run the §3.1 Phase-D re-check list against
-`expected_facts`, including the `check_fee` re-gate against fresh params
-(F34 — reused mechanism, mirroring `add_tx`'s gate-before-tail order); on
-clean, execute the existing insert tail with `fcmp_verified = 1` +
-verification hash; post-prune membership check.
-Out: `Committed | Raced{fresh: SubmitFactsFfi} | PrunedOnInsert |
-InternalFault`.
+The engine calls `RelayNudge` (`engine.rs:264-267`) with the txid and bytes
+of a submission the pool admitted, and only then (`engine.rs:378-382`). The
+node supplies the nudge (`install_submit`,
+`shekyl-node/src/open_network.rs:288`). The nudge is latency only: the
+owner also emits `PoolEvent::Admitted` with its source and carriage, and the
+embargo and the periodic relay loop are the guarantee (§5.2).
 
-### 4.3 `shekyl_submit_relay_tx`
+### 4.4 What bounds the work (F39)
 
-In: txid. Behavior: enqueue into the existing
-`NOTIFY_NEW_TRANSACTIONS` / `relay_transactions(local)` dispatch. Fire and
-forget; failure is covered by the periodic loop (§5.2).
-
-### 4.4 Lock order (F1, confirmed at source)
-
-Pool → blockchain everywhere both are held: `blockchain.cpp:5181-5182`
-(`add_new_block`), `:404-405`, `:690-691`; pool-side `add_tx:155` →
-`:264/:293`, `have_tx:1372-1373`. Both locking shims follow it; neither
-holds any lock across the FFI boundary or across Phase C.
-
-### 4.5 FFI struct compatibility domain (F26)
-
-`SubmitFactsFfi` and the certificate marshalling are **same-build ABI**:
-Rust and C++ sides ship in one artifact, so the layout is free to change and
-carries no versioning. That freedom is bounded by tests, not convention:
-**bidirectional round-trip tests** (Rust-writes/C++-reads and
-C++-writes/Rust-reads) over representative and edge values (`u64::MAX`
-heights, zeroed/max hashes, every conflict-descriptor arm). Rationale: a
-width/offset mismatch in `expected_facts` would make the Phase-D re-check
-silently pass or fail wrongly — the txid KAT cannot catch it.
-
-This is deliberately **not** the wire contract: the wire (§2) is
-version-skew-tolerant and frozen; the FFI structs are same-build and fluid.
-Conflating the two compatibility domains was a round-1 finding (F11).
+Verification is bounded by the owner's proof workers
+(`shekyl-mempool/src/owner/lanes.rs:39`, `PROOF_WORKERS = 2`, provisional
+until measured on the floor device). The owner's thread never runs a proof
+(RV-3). Two lanes share the workers: the chain's, served first and holding
+one worker nothing else takes, and the relayed lane, where every peer
+session, RPC connection and the operator is one source and sources take
+turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own
+bound and no shared figure refuses anyone. An RPC caller is bounded by its
+connection's bound and its one-at-a-time turn, and the connection ceiling
+bounds the sources.
 
 ---
 
@@ -1066,8 +998,9 @@ de-risking the multi-daemon reopen in advance.
   on the probe (`AlreadyInChain`, `DoubleSpendConflict`, `Rejected{*}`)
   resolve the wait per §2.5/§2.6.
 - **Resubmit is a status query, not a relay trigger (F31, source-verified).**
-  An in-pool resubmit early-returns `AlreadyInPool` at Phase B, before
-  shim 3 — and the old path behaves identically
+  An owner's in-pool resubmit is answered `AlreadyInPool` when the pool's
+  owner takes the offer, before the proofs, and only an admission nudges
+  the relay (§4.3) — and the old path behaves identically
   (`core_rpc_server.cpp:1209-1211` is reachable only when
   `tvc.m_relay != none`; the in-pool hit takes the `:1199` branch and
   returns first). This is desirable: on-demand origin re-announcement of a
@@ -1294,11 +1227,10 @@ design does not pretend the second is the first.
 - **The Rust admission parser (Phase A) is the front-line untrusted-input
   surface** — named fuzz target (§10.6), running `shekyl-wire` parse +
   `validate()` + txid over arbitrary bytes.
-- The C++ deserializer remains reachable from P2P and from stored-blob
-  re-parse (template/relay paths); it stays in fuzz scope until the mempool
-  migration deletes it. The commit shim's C++ parse of the blob doubles as
-  the same-build tripwire (§3.4): divergence is an internal fault at
-  admission, never a verdict.
+- Peer-carried bytes reach the same `shekyl-wire` parser and the same
+  canonicality test at the relay's pool door
+  (`rust/shekyl-node/src/pool_door.rs:170-181`): one parser, one txid
+  (§3.4).
 
 ---
 
@@ -1307,10 +1239,16 @@ design does not pretend the second is the first.
 The contract (§2) freezes only when every row below has a verified
 disposition. Columns: the legacy check, its site, the legacy failure signal,
 and the Rust-cutover disposition. Dispositions: **A** = Phase A
-(Rust-native, exists today in `shekyl-wire` unless marked port), **C** =
-Phase C (Rust arithmetic/crypto over snapshot), **B/D** = shim-provided fact
-+ Rust decision, **DEL** = deleted with reason, **KEEP-P2P** = unchanged on
-the P2P path (out of scope).
+(Rust-native, in `shekyl-wire` unless marked port, §3.1); **C** = the door's
+judgement: the policy step, step 1 on a proof worker, or step 2 (§3.1, the
+owner's order); **B/D** = a fact the pool's owner reads at the first reading
+and again at the second, with the door judging and the engine naming the
+verdict from the moved fact (§3.2, §3.3); **DEL** = deleted with reason;
+**KEEP-P2P** = unchanged on the P2P path (out of scope). Each row's place
+at the door, its step and the cause the engine names, is recorded row by row
+in [`POOL_OWNER_STEP0_ROWS.md`](../completed/POOL_OWNER_STEP0_ROWS.md). The
+§8.7.1.1 and §8.7.2 notes that speak of Phases B, C and D are not
+re-verified against the door here; that record is the map.
 
 Rows marked ⚠ **resolve-before-freeze** carry an implementation-time
 verification obligation (where exactly the Rust equivalent lives, or a KAT
@@ -1324,7 +1262,7 @@ against the C++ behavior); the matrix is the gate, per round-5 minor (b).
 | T2 | Hex parse | `:1146` | `Failed` | **A** (hex decode) |
 | T3 | `tx_sanity_check` gate (`do_sanity_checks`) | `:1153` | `Failed`, `sanity_check_failed` | **DEL** — see S1–S3 |
 | T4 | tvc→booleans reply mapping | `:1169-1206` | lossy | **DEL** — replaced by §2 contract |
-| T5 | Relay dispatch on accept | `:1209-1211` | — | shim 3 (§3.1), same entry point |
+| T5 | Relay dispatch on accept | `:1209-1211` | — | the relay nudge, on an admission only (§4.3) |
 
 ### 8.2 Core ingestion (`handle_incoming_tx`, `cryptonote_core.cpp:791-840`; `add_new_tx` `:1075-1085`)
 
@@ -1380,11 +1318,11 @@ against the C++ behavior); the matrix is the gate, per round-5 minor (b).
 | --- | --- | --- | --- | --- |
 | P0 | `m_timed_out_transactions` gate | `:161-167` | flagless `Failed` (defect 0.2) | **DEL** — D3; set deleted (§9.1) |
 | P1 | `unlock_time == 0` | `:204-211` | `nonzero_unlock_time` | **A** — `Malformed` |
-| P2 | Fee floor (`get_tx_fee` + `check_fee`) | `:176-192`, `blockchain.cpp:3913-3936` | `fee_too_low` | **C + D re-gate (F34)** — `fee_meets_floor` is `relay_floor_admits` over the snapshot tip floor alone (FL-R23, FL-R27): the commit's predicate on a one-element window, so Phase C is never looser than the window minimum and is stricter when that minimum sits below the tip. The commit shim re-runs `check_fee` against fresh params at D because the floor is per-block dynamic (§3.1 item 6) |
+| P2 | Fee floor (`get_tx_fee` + `check_fee`) | `:176-192`, `blockchain.cpp:3913-3936` | `fee_too_low` | **C + D re-gate (F34)** — the door's policy step (CEN-M3, `relay_floor_admits` over the relay floor window) runs when the owner takes the offer, over floors read once per tip, and again at admission, because the floor is per-block dynamic (§3.1, the owner's order, item 6). The engine has no fee gate of its own (§3) |
 | P3 | `tx.extra` ≤ `MAX_TX_EXTRA_SIZE` | `:194-201` | `tx_extra_too_big` | **A** — `Malformed` |
-| P4 | Pool KI spent (relay-category-aware) | `:216-227` | `double_spend` | **B/D** — snapshot fact + Phase-D re-check; verdict decided by Rust only at D (§3.1) |
-| P5 | Insert tail (meta, KI index, transient lists, DB) | `:229-366` | — | **KEEP** behind `commit_tx` (shim 2) — mechanism, not logic |
-| P6 | `fcmp_verified` attestation | `:336-345` | — | certificate-gated (§3.5) |
+| P4 | Pool KI spent (relay-category-aware) | `:216-227` | `double_spend` | **B/D** — first-reading fact + the door's step 2 (CEN-I7); the verdict is named only from the second reading (§3.1) |
+| P5 | Insert tail (meta, KI index, transient lists, DB) | `:229-366` | — | `Pool::admit_from`, the one admission site (§3.5) — mechanism, not logic |
+| P6 | `fcmp_verified` attestation | `:336-345` | — | no attestation flag: an entry is held only with the step-1 pass the owner re-checked (§3.5) |
 | P7 | Post-insert `prune()` | `:376` | silent eviction (defect 0.7) | **D** — post-prune membership check → `FeeTooLow` |
 
 ### 8.7 Input consensus (`Blockchain::check_tx_inputs`, `blockchain.cpp:3364-3892`, regular FCMP++ spend path)
@@ -1408,6 +1346,9 @@ against the C++ behavior); the matrix is the gate, per round-5 minor (b).
 | K14 | Bond-post / serve-credit input legs | `:3474-3530`, `:3565-3730` | flagless fail | expanded to §8.7.1 (F36) — the archival arms carry economic/semantic consensus checks that a one-line row was silently compressing |
 
 ### 8.7.1 Archival-arm legs (F36 — pinned at source)
+
+*The dispositions below name the engine's phases before the pool's owner;
+§8.7.3 maps each archival row onto the door.*
 
 **Completeness pin.** The submit call chain is `on_send_raw_tx` →
 `handle_incoming_tx` → `add_new_tx` → `add_tx` → the four enumerated
@@ -1436,30 +1377,19 @@ called at `:3614`; funding spend inputs run the regular K battery over
 | BP5 | `pqc_auths[i].hybrid_public_key == bond.hybrid_public_key` | `:3620-3626` | **A** — structural cross-field check; `Malformed` |
 | BP6 | A JoinMarket's `receipt_sign_pk` parses as a scheme-3 key (`FnDsaHybridPublicKey::from_receipt_sign_pk`) | none: the C++ decoder has no JoinMarket form that carries one (`FN_DSA_HYBRID.md` `FND-20`); the connect-side row is CEN-J28 (`shekyl-chain-rules` `rules/tx_inputs.rs`) | **C** — `verify_credit_arm` calls `FnDsaHybridPublicKey::from_receipt_sign_pk`, the predicate CEN-J28 runs, after BP5 and before the BP3 record fact and `verify_join_market_bond_post`. The key rides on `BondArm::Credit`, so the arm cannot be built without one. A key that does not parse is `Malformed` and never the claim-slot conflict. J14's function does not read the key |
 
-**PR-4b closure (the BP rows are wired).** `verifier.rs::verify_bond_post`
-runs the battery natively for the **JoinMarket** kind: O6 → the bond CT
-balance (`verify_bond_post_ct_balance`, the `(credit, debit) → BondTerm`
-conversion at the battery edge mirroring the FFI boundary's) → BP2 → BP5 →
-BP6 (`FnDsaHybridPublicKey::from_receipt_sign_pk` in `verify_credit_arm`,
-before the record fact) →
-BP3+BP4 (`verify_join_market_bond_post` over the Phase-B
-`bond_record_exists` fact; `RecordExists → DoubleSpendConflict`, all else
-`Malformed`) → Bp+ → the **funding-arm K12** (FCMP++ over the `ToKey`
-subset — key images, pseudo-outs, and leaf hashes from `spend_indices`
-only, the `blockchain.cpp:3762-3800` shape) → K13 over every input (the
-bond slot's identity-key signature included). The deterministic archival
-legs run before the expensive proofs; the check *set* is the C++ oracle's
-(which also probes the record before its FCMP/PQC legs — only the
-balance/Bp+ placement differs), and the BP3 conflict **deliberately
-outranks the proof legs**: a consumed claim slot is terminal for this `P`
-regardless of proof validity (a resubmission with repaired proofs fails
-BP3 again), so `DoubleSpendConflict` is the more actionable verdict even
-when a later proof leg would also have refused — the most-terminal-first
-doctrine applied inside the battery. Every other leg is `Malformed`, so
-the internal order is otherwise verdict-invisible. Semantic legs are the **same
-`shekyl-archival-retention` functions** the C++
-`check_archival_bond_post_input` dispatches to over FFI, so the two paths
-share the verifying code.
+**The BP rows at the door (wired at PR-4b).** The pool's door judges a
+JoinMarket bond post in its order (§3.1): step 1 on a proof worker (BP1 and
+BP2 as CEN-J11, BP6's key parse as CEN-J28, the signatures, Bp+, and the
+**funding-arm K12**, FCMP++ over the `ToKey` subset), then step 2: CEN-J14
+(`verify_join_market_bond_post` over the record read, BP3 and BP4), the
+holding (CEN-J15) and the identity signature (CEN-J13, BP5)
+(`rust/shekyl-chain-rules/src/rules/tx_bond.rs:319-345`). A proof refusal
+is answered before the record is read, so it is `Malformed` (§3.3). CEN-J14
+stands for both BP3 and BP4: the engine names it `DoubleSpendConflict` when
+the second reading holds a record and `Malformed` otherwise (§3.3;
+[`POOL_OWNER_STEP0_ROWS.md`](../completed/POOL_OWNER_STEP0_ROWS.md) §8.7.1,
+BP3 and BP4 COVERED-AMBIGUOUS). The semantic legs are the **same
+`shekyl-archival-retention` functions** block validation calls.
 
 **Non-JoinMarket kinds — Release is now covered; Reinstate is not; and
 `HoldingsUpdate` is REJECTED (2026-09-20), so there is nothing left to
@@ -1469,14 +1399,14 @@ cover.** The block path verifies Release and Reinstate today
 not".)* **Release's reopening criterion (rule 21) fired at
 PR-P4** — `build_release_vin` / `AssembleRelease` are the construction leg — and
 this section's §8.7.1.1 UB rows discharge it: `SubmitFacts` carries the Release
-fact set and the battery dispatches `verify_release_bond_post`, the same
-function the block path calls. **Reinstate has no producer** (and
+facts the classification needs, and the door's step 2 runs
+`verify_release_bond_post`, the function block validation calls. **Reinstate has no producer** (and
 `HoldingsUpdate` no longer has a kind), so its fact set is deliberately *not*
 built: a fact bundle with no
 submitter is pre-provisioned flexibility (rule 21), and its Phase-D race
-classification would be unverifiable guesswork. The battery still refuses it
-`Malformed` (loud, logged) under its own reopening criterion — a producer; a
-kind-3 vin is refused one layer earlier, at decode.
+classification would be unverifiable guesswork. Phase A refuses it
+`Malformed` (loud, logged) under its own reopening criterion — a producer
+(§3.1); a kind-3 vin is refused at decode.
 
 #### 8.7.1.1 Release rows (the debit arm; `check_archival_bond_post_input`, the `archival_bond_post_kind::Release` arm)
 
@@ -1517,16 +1447,16 @@ needs a discriminating argument, not a line number.
 | UB1 | Vin carries **no** `bond_spend_pk` (§9.11 coupling belt — only JoinMarket carries the debit authorizer; a vin-borne key would be a forgeable self-assertion) | `"vin carries a bond_spend_pk"` belt | **A** — `shekyl-wire` refuses the field on `BondPostKind::Other` at parse, so a `ParsedSubmission` cannot carry a violation; the belt is retained for non-parse callers; `Malformed` |
 | UB2 | Bond record **exists** for `p_canonical_id` (the inverse of BP3) **and its `bonded_total_atomic`** — the balance, not just the row | `get_archival_bond_value` (Release arm) | **B facts; the D re-check is on the BALANCE.** Phase B/C requires presence (absent → `Malformed`). Phase D compares the fresh total against the vin's `bond_debit` — gone, zeroed by a competing exit, or raised by a credit → `DoubleSpendConflict`. Presence is *not* the D predicate: the row survives an exit, so a presence-keyed check is inert (see the exit-shape note below) |
 | UB3 | Cold authority: the record commits a canonical-length `bond_spend_pk`, **and** the bond slot's `pqc_auths` pubkey equals it | `archival_cold_authority_pin(record, post_kind, bond_debit, auth_pubkey, "Release")` (2026-09-11; was `archival_debit_auth_pin(record, auth_pubkey, "Release")` — same pin, the selector moved into Rust) | **C over a B fact** — native `cold_authority_pin` (`shekyl-archival-retention`), the same composed gate the block path calls over FFI: `requires_cold_authority` (Release is **unconditional** there, which is why this row sits ahead of UB9's debit-term guards) then the pin; both pin arms `Malformed`. A record committing **no** key authorizes nothing — fail closed, never an identity-key fallback |
-| UB4 | Per-shard last-served epochs, gathered by the scan `HoldingsKind::last_served_scan()` selects (`HeldShards` / `AllShards`) | `shekyl_archival_last_served_scan` (deleted, `DEL-008`) → `archival_bond_{all_,}last_served_epochs` | **B fact, no D re-check** (see the Phase-D scope note) — the shim echoes the scan discriminant it ran and the engine pins the echo against the record's `holdings_kind`; a mismatch is `ShimContract`, never a fold (see the permissive-direction note) |
+| UB4 | Per-shard last-served epochs, gathered by the scan `HoldingsKind::last_served_scan()` selects (`HeldShards` / `AllShards`) | `shekyl_archival_last_served_scan` (deleted, `DEL-008`) → `archival_bond_{all_,}last_served_epochs` | **C**, no D re-check (see the Phase-D scope note) — the door's step 2 runs `release_last_served` (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:584`), the function block validation calls; never at the first reading (ruling D, §3.2); see the permissive-direction note |
 | UB5 | Whole-record cooldown anchor = the fold of UB4's slice; release cooldown elapsed vs the current settlement epoch | `whole_record_last_served` → `release_cooldown_elapsed` | **C**, no D re-check — native fold; `Malformed`. **Contingent** in both directions: a serve landing during C re-closes the window (see the Phase-D scope note), and a later resubmission of the same bytes can pass once the window reopens |
 | UB6 | Slash-settlement watermark (`get_archival_last_slash_epoch`), `u64::MAX` = nothing settled | `get_archival_last_slash_epoch` | **B fact, no D re-check** — the watermark only advances, so a Phase-B read can only be *behind* the truth, which fails **closed**; `Malformed`, contingent |
 | UB7 | Interval log not full (`record_bad_interval_count < MAX_BOND_BAD_INTERVALS`) — a full log makes the tx unconnectable, so it is unverifiable | `record.bad_intervals.size()` → `bond_post.rs` | **B fact** — no D re-check: the count only grows, and growth can only keep it full; `Malformed` |
 | UB8 | Current settlement epoch = `settlement_epoch_at_height(chain_height)` | `shekyl_archival_settlement_epoch_at_height` (deleted, `DEL-008`) | **C over the existing `chain_height` fact** — no new fact. **The raw `m_db->height()` count is fed to an "at height" helper deliberately**: that is the consensus shape (the same count-into-height posture the ref-age window documents), and the engine mirrors it rather than correcting it |
 | UB9 | Economic battery: post-kind, `bond_credit == 0`, floor equality on the post-connect state, full-exit (`bonded_total_atomic == 0`), `bond_debit ==` the record's whole balance, UB5/UB6/UB7 | `shekyl_archival_verify_release_bond_post` (deleted, `DEL-008`) → `verify_release_bond_post` | **C** — already Rust, native call; the identical function the C++ oracle dispatches to, so the two paths cannot diverge semantically |
 
-**Why UB0 exists, and why it is not redundant with UB3.** The gather that
-produces UB2/UB4's facts runs a per-shard last-served scan — two LMDB seeks
-per served shard — with the pool and blockchain locks held. The size of that
+**Why UB0 exists, and why it is not redundant with UB3.** J16 runs a
+per-shard last-served scan in step 2, on the pool owner's thread, the thread
+every door waits on (§8.7.3). The size of that
 is not a constant: a `HeldShards` record is bounded by the codec cap
 (`MAX_HOLDINGS_SHARDS` = 4096 shards, so ≤ 8192 seeks), but a `CompleteTree`
 record's all-shards form walks every shard carrying a serve-credit row under
@@ -1565,11 +1495,11 @@ it, and every such guard belongs in front of the gather:
 
 | UB9 guard | Decidable from | Enforced before the scan by |
 | --- | --- | --- |
-| `RecordMissing` | the probe | the gather's absent-record early return |
-| `NothingToRelease` (balance 0) | a cheap record read | gather skip clause |
-| `ReleaseCreditNonzero`, `ReleaseHoldingsNotEmpty`, `ReleaseFloorMismatch`, `NotFullRelease` | the **vin alone** | `release_vin_statics`, run in the UB0 pre-gate |
-| `DebitNotFullBalance` | a cheap record read | gather skip clause |
-| `IntervalLogFull` | a cheap record read | gather skip clause |
+| `RecordMissing` | the record read | J16's no-record arm, which reads nothing further |
+| `NothingToRelease` (balance 0) | a cheap record read | `release_pre_cooldown_guards`, in J16 ahead of `release_last_served` (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:502`) |
+| `ReleaseCreditNonzero`, `ReleaseHoldingsNotEmpty`, `ReleaseFloorMismatch`, `NotFullRelease` | the **vin alone** | `release_vin_statics`: in the UB0 pre-gate for an RPC caller, and inside the same J16 guard call for every offer |
+| `DebitNotFullBalance` | a cheap record read | the same J16 guard call |
+| `IntervalLogFull` | a cheap record read | the same J16 guard call |
 | `CooldownNotElapsed` | **the scan** | — this is what the scan is *for* |
 
 The vin-only guards are the shared consensus function, not a restatement: the
@@ -1656,18 +1586,16 @@ re-check). It is the *balance* that carries it, not presence. (An earlier
 revision said "present at B and gone at D". The row does not go away, and a
 check written to that description is inert.)
 
-**Why UB4 carries the scan discriminant instead of just the epochs.** The
+**Why UB4's scan is chosen in one place (the permissive direction).** The
 kind→scan decision is Rust's (`HoldingsKind::last_served_scan`, exhaustive on
-the enum) precisely because the two C++ gather sites once branched on
-`is_complete_tree()` independently, coupled only by comments. The submit shim
-is a *third* gather site, and the failure it can introduce is silent and
+the enum) because gather sites that each branch on `is_complete_tree()` drift
+apart, and the failure a drifted site introduces is silent and
 **permissive**: a `CompleteTree` record gathered with the held-shards accessor
 yields an empty slice, which folds to "never served", which makes the release
-cooldown *elapse* for a record that has been serving. So the fact is
-self-describing — the shim reports which accessor it ran, and the engine pins
-that byte against `holdings_kind.last_served_scan()`. A mismatch is a
-[`ShimContract`] fault, never a guessed fold. The bite: a serving
-`CompleteTree` record gathered as `HeldShards` must be observed refusing.
+cooldown *elapse* for a record that has been serving. The pool's door has no
+gather site of its own: its step 2 calls `release_last_served`
+(`rust/shekyl-chain-rules/src/rules/tx_bond.rs:584`), the function block
+validation calls, so the scan is chosen in one place for both paths.
 
 **Phase-D scope: the terminal fact only, and why the rest do not need it.**
 The commit re-check re-gathers the POD, not the bundle — so UB2 is re-checked
@@ -1803,6 +1731,66 @@ consumed/extended claim slot — → `DoubleSpendConflict`; every
 window/shape/proof failure → `Malformed`; snapshot-root drift classes →
 `StaleRoot` exactly as the spend arm maps them.
 
+### 8.7.3 The archival rows against the pool's door (re-checked 2026-11-30, #1581)
+
+§8.7.1, §8.7.1.1 and §8.7.2 were written for the engine before the pool's
+owner, and their dispositions name its phases. The rows stand; where each is
+judged now is below. **The phases map onto the owner's order (§3.1) one to
+one:** Phase A is the engine's parse and pre-gate, unchanged. Phase B is the
+first reading, keyed lookups only. Phase C is the door: step 1 on a proof
+worker (`tx_form`'s H rows, the signatures I17/I18 = K13, the proofs I15/J26/J27
+= K12), step 2 (`tx_against`, the J rows among it), step 3 (the policy).
+Phase D is the second reading's moved premises (`moved`, §3.1 items 1 to 4),
+read on the owner's thread from the snapshot step 2 read.
+
+**No lock crosses, and one snapshot answers.** The "one lock scope, whole
+bundle" rule holds as one read snapshot: the owner judges step 2 and gathers
+the second reading from the same `ReadSnapshot` (`apply`,
+`rust/shekyl-mempool/src/owner/core.rs`). The bundle is no longer a fact:
+J16 reads the record, the last-served slice and the watermark itself, inside
+step 2. The facts carry only what classification needs: UB2's presence and
+balance (`bond_record_exists`, `bond_record_bonded_total`) and E6's
+`emission_claim_conflict`.
+
+**The work order, and the finding.** The scan's guards ran in the deleted
+shim's gather (`release_pre_cooldown_guards` before its skip clause). At the
+door J16 ran `release_last_served` whenever a record existed and the J13 pin
+passed, ahead of the record-keyed guards, so a broadcast Release replayed
+against an exited record, a moved balance or a full log bought the scan with
+genuine signatures. J16 now runs the same guard call first; every guard in it
+refuses as J16 either way, so no verdict moved (#1581,
+`j16_a_release_its_record_already_refuses_buys_no_scan`). The Step 0 row table
+had flagged it (UB0, "ordering has no full twin"). The identity clause holds
+by the order: a duplicate the caller may know is answered before the proofs.
+A duplicate held unshown, offered by a caller who may not know it, walks step
+2, the scan included: that is F41's equal work (§3.1), not a replay.
+
+| Row | Judged now | Wire cause |
+| --- | --- | --- |
+| UB0 | The engine's pre-gate, before the offer (`verify_debit_slot_possession`, `shekyl-daemon-rpc/src/submit/possession.rs:68`): an RPC caller who cannot sign every slot reaches no proof and no scan. A peer's Release meets the same signatures at I18 in step 1, before step 2 reads a record | `Malformed` |
+| UB1 | The wire parse (`BondPostKind::Other` carries no `bond_spend_pk`) | `Malformed` |
+| UB2 | J16: `RecordMissing`, `DebitNotFullBalance`. At the second reading a balance that stood at the first and does not now is `DoubleSpendConflict` (`moved` 3b); one that never stood is J16's own cause | `Malformed`, or `DoubleSpendConflict` when it moved |
+| UB3 | J13 (`cold_authority_pin`), before J16 | `Malformed` |
+| UB4 | J16's `release_last_served`, after the guards | via UB5 |
+| UB5 | J16 (`CooldownNotElapsed`) | `Malformed` |
+| UB6 | J16 (`SlashSettlementPending`), the watermark read in the same snapshot | `Malformed` |
+| UB7 | J16 (`IntervalLogFull`), before the scan | `Malformed` |
+| UB8 | J16: the rule set's schedule at the connecting height, which is the C++'s block count | (operand) |
+| UB9 | J16 (`verify_release_bond_post`) | `Malformed` |
+| EV1, EV2 | The wire parse | `Malformed` |
+| EV3 | The engine's static (Phase A) | `Malformed` |
+| EV4 | H22 in step 1 (`archival_balance`, J24's reward total as the debit) | `Malformed` |
+| E1 | J19 in step 1 (parse and exact length); `validate()` surfaces at J25 | `Malformed` |
+| E2 | J20 in step 1 (derived ids equal) | `Malformed` |
+| E3, E4 | J21, the reference context | the reference's cause (§3.1 item 4) |
+| E5 | J22's signable hash, consumed by J25 | (operand) |
+| E6 | J25. At the second reading a claimed epoch or a gone record is `DoubleSpendConflict` (`moved` 3c; `chain_row` J25 with the conflict) | `DoubleSpendConflict` |
+| E7 | J23 (no budget or no `Σwork`); an expired epoch is J25 | `ConsensusRule("CEN-J23")`, terminal as `Malformed` is (§2.5): J23 is not one of the rows `chain_row` splits, where E7's text says `Malformed` |
+| E8, E9, E10 | J25 (claims, backing proof, both auths) | `Malformed`; a record-dedup overlap is E6's |
+| E11 | J26 over the `ToKey` subset; the empty-proof coupling is H22's shape in step 1 | `Malformed`, or the reference's cause |
+| E12 | I17/I18 in step 1 | `Malformed` |
+| E13 | Out of submit scope: block-level G9, and one claim per `(P, E)` at template selection | — |
+
 ### 8.8 `tx_sanity_check` (`tx_sanity_check.cpp:42-102`) — F29
 
 | # | Check | Site | Disposition |
@@ -1858,7 +1846,7 @@ deletes clean. PR-5's re-grep remains the backstop.
 | `src/rpc/core_rpc_server.h`, `:199` | route maps + declaration | delete |
 | `src/rpc/core_rpc_server_commands_defs.h` | `COMMAND_RPC_SEND_RAW_TX` epee defs | delete |
 | `src/rpc/core_rpc_ffi.cpp` | `DJSON` legacy-route dispatch entries | delete |
-| `rust/shekyl-daemon-rpc/src/server.rs:98-103`, `handlers/json.rs:70` | axum proxy routes for the legacy endpoint | replaced by the native typed route (PR-3); deleted PR-5 |
+| `rust/shekyl-daemon-rpc/src/server.rs:94-99`, `handlers/json.rs:70` | axum proxy routes for the legacy endpoint | replaced by the native typed route (PR-3); deleted PR-5 |
 | `rust/shekyl-rpc-client/src/lib.rs:191-`, `:488-522` | `TxRelayResponse` + string-keyed `publish_transaction` | replaced by typed verdict (PR-4) |
 | `src/wallet/wallet2.cpp:196`, `:7681-7690` | legacy C++ wallet caller (`get_text_reason`, `commit_tx`) | ports to the new endpoint as a minimal epee marshaling shim (transport-only per `RULE_20_RUST_VS_CPP`); its richer error text comes from the verdict cause |
 | `tests/trezor/daemon.{h,cpp}:59-66`, `:36-38` | mock RPC daemon for trezor tests | follows wallet2's port |
@@ -1873,7 +1861,7 @@ deletes clean. PR-5's re-grep remains the backstop.
   remains an internal P2P one.
 - The **P2P `add_tx` path** including its own `ver_non_input_consensus` +
   `check_tx_inputs` verification — unchanged (§3.5).
-- **Dandelion++ / levin relay machinery** — inherited by shim 3, not
+- **Dandelion++ / levin relay machinery** — reached through the relay nudge (§4.3), not
   modified (§5.2).
 - **`on_relay_tx`** (`core_rpc_server.cpp:3047-3096`) — kept, with its
   nature named: it is **relay-only, not a second submit entry** (requires
@@ -1899,8 +1887,8 @@ enumeration above is the complete submit surface.
    variant; skew test A (unknown `cause` → `Unrecognized`); skew test B
    (unknown verdict tag → error/`Err` arm); skew test C (unknown fields
    inside known variants accepted); frozen-hex txid KAT (a fixed tx blob's
-   txid pinned as hex — build-time proof that `shekyl-wire` and C++
-   `get_transaction_hash` agree, alongside §3.4's runtime check). *F40
+   txid pinned as hex — build-time proof that `shekyl-wire`'s txid equals
+   the vectors captured from the C++ daemon, §3.4). *F40
    amendment (landed 2026-07-05, #254):* the `AlreadyInChain` frozen
    JSON fixture gains `height`; skew test D — a field-less
    `already_in_chain` deserializes to the `Err` arm (the §2.3
@@ -1917,21 +1905,33 @@ enumeration above is the complete submit surface.
    `above_synced_never_fruitless_until_scanned` and
    `missing_ledger_hash_defers_without_counting`, and the divergence path
    by `divergent_hash_never_counts_or_releases`.
-2. **Race suite (PR-3, pure Rust via mock `SubmitStateShim`):**
-   deterministic interleavings — (i) block containing the tx lands during
-   Phase C → `AlreadyInChain`; (ii) competing spend lands during C →
-   `DoubleSpendConflict`; (iii) reorg during C orphans the reference block →
-   `StaleRoot`; (iv) pool fills during C → post-prune eviction →
-   `FeeTooLow`; (v) **fee floor rises during C with the pool *not* full**
-   (F34) → Phase-D re-gate → `FeeTooLow` — the case the post-prune check
-   cannot catch; (vi) multiple premises move at once (reorg + competing
-   spend) → classification is most-terminal-first → `DoubleSpendConflict`,
-   never `StaleRoot` (round-6 minor a). Plus one C++ latch-based
-   integration test driving a real commit shim, and the old-path
-   `m_double_spend` regression pin captured **before** PR-5 deletes the
-   legacy path.
-3. **FFI struct round-trips (PR-3):** bidirectional (Rust-writes/C++-reads,
-   C++-writes/Rust-reads) over edge values (§4.5).
+2. **Race suite (pure Rust, `rust/shekyl-daemon-rpc/tests/submit_engine.rs`):**
+   the door's answer scripted with the facts at the two readings, through
+   `classify` and a scripted `OfferDoor` — (i) the transaction is mined
+   between the readings → `AlreadyInChain`
+   (`raced_in_chain_wins_over_every_other_premise`); (ii) a competing spend
+   lands → `DoubleSpendConflict`
+   (`a_public_conflict_under_a_chain_row_is_told_to_every_caller`); (iii) a
+   reorg orphans the reference → `StaleRoot`
+   (`a_reference_that_moved_between_the_readings_is_a_stale_root`,
+   `an_unknown_reference_is_unknown_and_a_vanished_one_is_stale`); (iv) the
+   pool fills → `PoolFull` → `FeeTooLow`
+   (`a_full_pool_is_fee_too_low_and_never_nudged`); (v) **the fee floor
+   rises with the pool *not* full** (F34) → the door's policy refusal at
+   admission → `FeeTooLow` with the reference in window, its cause
+   otherwise, pinned at `classify`
+   (`a_fee_refusal_with_nothing_moved_is_fee_too_low`,
+   `the_age_window_splits_a_fee_refusal_at_its_edges`); (vi) multiple
+   premises move at once (reorg + competing spend) → classification is
+   most-terminal-first → `DoubleSpendConflict`, never `StaleRoot` (round-6
+   minor a; `raced_key_image_conflict_beats_stale_root`). The foreign tier
+   over the pool's owner and the production proofs is
+   `rust/shekyl-chain-ingest/src/pool_submit_tests.rs`.
+3. **Production-judge oracle (`rust/shekyl-daemon-rpc/tests/submit_verifier.rs`):**
+   the pool's door over a real consensus-valid FCMP++ spend built through
+   the production stack; every negative case is a single-field mutation of
+   that spend, its refusal named through `classify`; the Release pre-gate
+   cases assert that no offer reaches the pool (§3.1).
 4. **Embargo arming (PR-3):** engine-admitted tx dispatched over a public
    zone ends in `dandelionpp_stem` state with a *future*
    `last_relayed_time`; forcing expiry routes it into the origin-fluff path
@@ -1986,27 +1986,45 @@ enumeration above is the complete submit surface.
    dispatch save and the send is
    `a_crash_between_the_dispatch_save_and_the_send_reopens_held`.
 9. **Conceal constant-work (F41), one obligation per enforcement layer
-   (§3.1 decomposition):
-   (a) invocation-count tripwire** — a foreign-caller submit of
-   embargoed-pool-resident bytes (the `Conceal` path) and a foreign-caller
-   submit of fresh never-seen bytes of the same shape both run the full
-   battery, asserted by mock-verifier invocation counting, not wall-clock
-   (deterministic red the day a fast path lands on `Conceal`; a wall-clock
-   test is flaky and gets muted). This guards the layer-3 residual only and
-   is **necessary, not sufficient** — it does not see a cache that keeps
-   invocation parity while leaking through another observable; that seam is
-   documented at the §3.1 decomposition table, and the structural token is
-   what shrinks it.
+   (§3.1):
+   (a) step-1 count on the proof workers** — a foreign caller's submit of
+   bytes this node holds unpublished (the concealed path) and a foreign
+   caller's submit of fresh never-seen bytes of the same shape run the same
+   number of step-1 runs, counted where they run, on the workers
+   (`spawn_counting`, `rust/shekyl-mempool/src/owner/core.rs:437`;
+   `a_foreign_caller_is_told_nothing_the_stem_phase_holds`,
+   `rust/shekyl-chain-ingest/src/pool_submit_tests.rs:360`), not by wall
+   clock (deterministic red the day a fast path lands on the concealed
+   path; a wall-clock test is flaky and gets muted). This guards the
+   residual inside the proofs only and is **necessary, not sufficient** — it
+   does not see a cache that keeps the count while leaking through another
+   observable; that seam is documented at the §3.1 enforcement table.
    **(b) transport no-memoization** — two consecutive foreign-caller
-   submits of the same `Conceal`-classified bytes both **reach the engine**
-   (engine-entry counting), pinning the layer-2 named assumption that no
-   transport/RPC-framework response cache sits above the engine. Green
-   engine types with a memoizing transport would reopen the oracle; this
-   test is what makes that configuration red.
-   *(Token compile-enforcement needs no runtime test — layer 1's property
-   is that violation does not compile; its "test" is a compile-fail case
-   (`trybuild`-style) pinning that a cache lookup cannot accept
-   `MustFullyVerify`.)*
+   submits of the same concealed bytes both **reach the engine**
+   (engine-entry counting), pinning the named assumption that no
+   transport/RPC-framework response cache sits above the engine. A correct
+   engine under a memoizing transport would reopen the oracle; this test is
+   what makes that configuration red.
+   **(c) one rule after the proofs, and its seal** — an offer from a
+   caller who may not know is judged against what it may know, and an
+   unshown entry is no duplicate to it
+   (`an_unshown_entry_offered_by_a_caller_who_may_not_know_is_judged_fresh`,
+   `an_unshown_entry_is_a_duplicate_only_to_a_caller_who_may_know`,
+   `the_final_check_hides_an_unshown_entry_and_its_conflicts_only` and
+   `the_shown_map_follows_every_write` in
+   `rust/shekyl-mempool/src/pool_tests.rs`); over a real spend, a duplicate
+   and a conflict of a stem entry find room and are concealed while the
+   operator and a shown entry's caller are told the conflict
+   (`the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor`,
+   `a_peers_duplicate_pays_for_its_proofs_until_the_transaction_is_shown`,
+   `a_conflict_with_an_unshown_spend_is_concealed_from_a_peer_only`). The
+   seal needs no runtime test: building a `FreshWork` outside the walk does
+   not compile (`a_concealed_answer_needs_the_walk.rs`, nightly by
+   `trybuild-ignored`); a duplicate the engine would have to conceal, a
+   concealed answer to the owner and a CEN-I7 on a stem spender told to a
+   foreign caller are faults (`an_unsealed_duplicate_to_conceal_is_a_fault`,
+   `a_concealed_answer_to_the_owner_is_a_fault`,
+   `an_embargoed_conflict_is_the_owners_alone`).
 
 ---
 
@@ -2018,12 +2036,11 @@ enumeration above is the complete submit surface.
 | `PreviouslyEvicted` deleted (D3) | FCMP++ ref-age mechanics change such that aged-out resubmits stop resolving to definite verdicts (e.g., unbounded reference validity in a V4 proof system) | Contract amendment round against the then-current §8 matrix |
 | Dedicated txid-status RPC rejected | A consumer emerges that legitimately cannot hold tx bytes (hardware-wallet flow where the host discards them) **and** own-daemon deployment | Threat-model review (§7.3 oracle analysis re-run); privacy sign-off gate |
 | `do_not_relay` deleted | A staged-broadcast design (SP-T2/T4 successors) needs admit-without-announce as a wire-level operation rather than a regtest configuration | Design round in the staged-broadcast doc, citing this table |
-| Rebuild cool-off default 0 | Multi-daemon egress or third-party-daemon support lands (the single-egress theorem dissolves) | The multi-daemon design round must, before shipping: set a nonzero cool-off default, activate §7.2's untrusted rider (all five rows), and verify the Phase-C concurrency cap (F39) against public-RPC load — the three are one prerequisite bundle |
+| Rebuild cool-off default 0 | Multi-daemon egress or third-party-daemon support lands (the single-egress theorem dissolves) | The multi-daemon design round must, before shipping: set a nonzero cool-off default, activate §7.2's untrusted rider (all five rows), and verify the proof workers' count and the per-source bound (F39, §4.4) against public-RPC load — the three are one prerequisite bundle |
 | C++ interim anything (there is none — the verdict is born in Rust) | n/a — recorded to memorialize round 2's rejection of the patch-C++ shape | n/a |
-| `SubmitStateShim` over C++ FFI | The Rust mempool lands | Swap the trait impl; engine, contract, wallet untouched (§3.2). This is the *planned* reversion. **PREPARED 2026-10-17 (DRS-E5 PR-b, CEN-M9):** `shekyl_daemon_rpc::RustPoolShim` implements the trait over `shekyl-mempool`, its commit the pool door; not routed — production still constructs `FfiSubmitShim` until the DRS-X flip. What the swap still decides is `DRS_E5_POOL_ALT_PRUNE.md` §9 (the engine's Phase C beside the door, its fee gate beside M3) |
 | Health-based wallet branching own-daemon-gated (F32) | Multi-daemon reopen | Same round as the cool-off row; peer count + sync height + fee params + construction-time chain view enter as untrusted remote metadata |
 | New top-level `SubmitVerdict` tags rejected (F38 — additive rejection semantics go under `RejectCause`) | A genuinely new **non-rejection** disposition emerges that no `RejectCause` variant can express (a new stable state of the submitted bytes, not a new reason for refusing them) | Coordinated wire-version bump: contract amendment round, skew-test extension, dual-version deployment window — never a silent tag addition |
-| Submit-path verification cache rejected (F41 — constant-work-on-Conceal) | Measured Phase-C load on a production-shaped workload that the transport-layer per-source rate limiter + F39 semaphore demonstrably cannot absorb (the DoS-relief siblings must be shown insufficient first, not skipped) | Perf design round that cites F41. A `Reveal`/`Absent`-path cache is the anticipated safe form: it takes `FastPathEligible` and **type-checks without touching this clause**. Touching the `Conceal` path requires **converting a `MustFullyVerify` token — a compile-visible act** that names F41 at the conversion site; the round must justify that conversion (equal-delay being the only admissible shape, since exemption *is* the token's default), and the §10 item-9 obligations stay green through the change — a red is a rejected PR, not a test to update |
+| Submit-path verification cache rejected (F41 — constant-work-on-Conceal): no kept proof result and no cache on the RPC path | Measured proof-worker load on a production-shaped workload that the per-source bound and the proof workers' count (F39, §4.4) demonstrably cannot absorb (the DoS-relief siblings must be shown insufficient first, not skipped) | Perf design round that cites F41. A fast path for an answer the caller may already know (in chain, shown, the operator's own) is the anticipated safe form; those duplicates skip the proofs already (§3.1, ruling C). Touching the concealed path requires **equal delay** (exemption is the default), and the §10 item-9 obligations stay green through the change — a red is a rejected PR, not a test to update |
 
 ---
 
@@ -2055,10 +2072,11 @@ seam (rides the 2c-2b request path per decision 5 of the driver plan).
 
 - **Priority 1 (security/PQC) — advanced and binding for:** untrusted-input
   parsing and amount/fee arithmetic move to Rust (`RULE_20_RUST_VS_CPP` categories 3 and
-  4); consensus-critical locks are held strictly shorter (verification
-  outside all locks); the F22 leg-2 fix removes a live
-  mine-an-invalid-block defect; the attestation choke point (§3.5) closes an
-  unearned-`fcmp_verified` consensus hazard.
+  4); proofs run on the pool's proof workers, never on the thread every
+  door waits on (§4.4); the F22 leg-2 fix removes a live
+  mine-an-invalid-block defect; the admission choke point (§3.5) holds an
+  entry only with the door's own proofs, so no unearned entry reaches a
+  template.
 - **Priority 2 (privacy) — binding for:** the txid-status-RPC rejection
   (§7.3), wire minimalism (§2.2), the `diffused` deletion (chain-confirmation
   keying is trustless where a relay claim was trusted metadata), the escape
@@ -2071,7 +2089,7 @@ seam (rides the 2c-2b request path per decision 5 of the driver plan).
 - **Priority 3 (outlast the team) — binding for:** the single-Rust-definition
   contract with named skew rules and the F38 schema-evolution rule that
   keeps the skew guarantee durable rather than incidental (§2.3), the
-  `SubmitStateShim` seam that survives the mempool migration, the liveness
+  one-offer seam to the pool's owner (§4), the liveness
   hand-off sentence that survives the plan boundary, and this document's
   decision record.
 

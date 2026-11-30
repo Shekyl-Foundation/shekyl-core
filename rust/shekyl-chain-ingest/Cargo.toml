@@ -346,6 +346,10 @@ sha2 = { workspace = true }
 # the manifest's formats). That crate's test-kind targets depend on this
 # one; its library does not, so the edge makes no cycle.
 shekyl-chain-forge = { path = "../shekyl-chain-forge" }
+# The pool's owner with its step-1 runs counted (`owner-test-seams`), for
+# the constant-work test. Dev edge only; check_test_only_features.py holds
+# that the normal dependency above leaves it off.
+shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
 shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 # The budget a test starts its own hasher over, and the one the service
 # tests' gate takes its jobs' permits from. The library names no budget.

@@ -3,35 +3,35 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Pool-file paths for this crate's tests.
+//! Chain-store paths for this crate's tests.
 
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-/// A pool-file path inside a directory the test owns.
+/// A chain-store path inside a directory the test owns.
 ///
 /// The directory is created under the system temp directory with a random
 /// name, by a `mkdir` that refuses an existing path, so a test never opens a
 /// file another test or an earlier run left behind. When this drops, the
-/// directory goes with everything in it: the pool file and the
+/// directory goes with everything in it: the store file and the
 /// `.creation-lock` the store keeps beside it. A panicking test drops it
 /// too.
 ///
-/// The directory outlives the open pool.
+/// The directory outlives the open store.
 ///
-/// - A local is declared before the pool. Locals drop in reverse
-///   declaration order, so the pool drops first.
-/// - A field is declared after the pool. Fields drop in declaration
-///   order, so the pool drops first.
+/// - A local is declared before the store. Locals drop in reverse
+///   declaration order, so the store drops first.
+/// - A field is declared after the store. Fields drop in declaration
+///   order, so the store drops first.
 ///
 /// An owner that holds both stays whole. A struct pattern drops its
 /// bindings in reverse pattern order, so naming the directory last in the
-/// pattern removes it before the pool. A stored `(TestPath, Pool)` is that
-/// field order: dropping the tuple removes the directory while the pool
+/// pattern removes it before the store. A stored `(TestPath, ChainStore)` is that
+/// field order: dropping the tuple removes the directory while the store
 /// file is still open.
 ///
-/// [`AsRef<Path>`] is the pool file. Bind this value, then borrow it:
+/// [`AsRef<Path>`] is the store file. Bind this value, then borrow it:
 /// chaining on the temporary ends the directory at the end of that
 /// statement.
 pub(crate) struct TestPath {

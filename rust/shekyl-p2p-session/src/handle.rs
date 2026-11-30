@@ -25,6 +25,7 @@ use shekyl_levin::{
     notify, Command, GetTxpoolComplement, NewBundle, NewCompactBlock, NewTransactions,
     PayloadError, PortableMap, RequestBodies, RequestBundleBodies, RequestCompactMissingTx,
     RequestHeaders, ResponseBodies, ResponseBundleBodies, ResponseHeaders,
+    ResponseTxpoolComplement,
 };
 use shekyl_transport_layer::{CloseCause, ConnectorId, Direction, SocketId};
 
@@ -57,6 +58,8 @@ pub enum Message {
     RequestBundleBodies(RequestBundleBodies),
     /// 2017: the bundle bodies held.
     ResponseBundleBodies(ResponseBundleBodies),
+    /// 2018: one batch answering a 2010.
+    ResponseTxpoolComplement(ResponseTxpoolComplement),
 }
 
 impl Message {
@@ -75,6 +78,7 @@ impl Message {
             Self::NewBundle(_) => Command::NewBundle,
             Self::RequestBundleBodies(_) => Command::RequestBundleBodies,
             Self::ResponseBundleBodies(_) => Command::ResponseBundleBodies,
+            Self::ResponseTxpoolComplement(_) => Command::ResponseTxpoolComplement,
         }
     }
 
@@ -99,6 +103,7 @@ impl Message {
             Self::NewBundle(m) => m.store()?,
             Self::RequestBundleBodies(m) => m.store()?,
             Self::ResponseBundleBodies(m) => m.store()?,
+            Self::ResponseTxpoolComplement(m) => m.store()?,
         };
         let command = self.command();
         let max = usize::try_from(command.payload_cap()).unwrap_or(usize::MAX);

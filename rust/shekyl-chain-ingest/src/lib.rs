@@ -200,6 +200,16 @@ pub mod plan_form;
 mod pool_block_tests;
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_door_tests;
+/// The pool owner's floor figures (A6, A7), run on the floor device.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_owner_floor_tests;
+/// A pool's owner over a test's store, as the node starts one.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_owner_support;
+/// The pool's owner over real spends: who pays for proofs, what a
+/// malformed verdict takes with it, and a held lane that still serves.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_owner_tests;
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_restart_tests;
 #[cfg(all(test, feature = "pipeline"))]

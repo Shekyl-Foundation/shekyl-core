@@ -159,3 +159,23 @@ bench against it.
 | Constant | What the session reads |
 | --- | --- |
 | `randomx_cache_derivation_target_ms` | one cache derivation on the floor |
+
+## 10. The pool's owner (`BA-T48`)
+
+**Instrument.** `shekyl-chain-ingest`'s `pool_owner_floor_tests` (both
+`#[ignore]`d): `the_relayed_lane_at_the_design_load` offers the committed
+design-load block's spends at once through as many peer doors, at each
+proof-worker count from two to the device's cores, with the block pipeline
+idle and then busy, and prints one line a burst; `the_owners_threads`
+prints the threads an owner starts, the owner's part of the A7 thread
+table; `a_relayed_flood_leaves_the_chain_and_reads_served` floods the
+relayed lane from twenty peers and records the slowest reconcile and read
+answered meanwhile, the owner's half of the build brief's flood proof. The relayed lane's wait at the design load is also `RV-Q1`'s
+lane-wait term (`POOL_OWNER_ROUND.md` §5e, A6), derived with the
+embargo's shape term from one session.
+
+**Preconditions.** None beyond the device: the fixture is in the tree.
+
+| Constant | What the session reads |
+| --- | --- |
+| `pool_owner_proof_workers` | the relayed lane's wait at the design load by worker count, the block pipeline idle and busy |

@@ -7,21 +7,16 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use shekyl_chain_rules::{AdmissionPolicy, RuleSet};
-use shekyl_chain_store::store::{ChainStore, SnapshotView};
-use shekyl_mempool::Pool;
 use shekyl_rpc_channel::handshake::{Client, StaticKeypair, StaticPublic, MESSAGE2_LEN};
 use shekyl_rpc_channel::NetworkId;
 use shekyl_rpc_grants::{Grant, GrantSet, Preset};
 use shekyl_rpc_stream::RecordStream;
 use shekyl_rpc_transport::channel as client;
 use shekyl_rpc_types::wire::rpc::CeilingWord;
-use shekyl_types::archival::SettlementEpochBlocks;
-use shekyl_types::{BlockHeight, UnixSeconds};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{watch, Semaphore};
@@ -35,8 +30,6 @@ use crate::hash_budget::HashBudget;
 use crate::options::OptionsAbsent;
 use crate::server::AppState;
 use crate::shard_view::ShardViewAbsent;
-use crate::store_facts::RulesAt;
-use crate::submit::{DaemonTxVerifier, RustPoolShim, StoreChain, SubmitEngine};
 
 fn network_id() -> NetworkId {
     shekyl_network::Network::Regtest.network_id()
@@ -81,7 +74,7 @@ impl Served {
             instance: shekyl_rpc_rendezvous::Instance::Default,
         })
         .expect("the channel opens");
-        let state = app_state(&data_dir, Arc::clone(&channel));
+        let state = app_state(Arc::clone(&channel));
         let router = crate::server::channel_router(state, &[]);
         let bound = crate::bind::bind_channel_listener("127.0.0.1:0".parse().unwrap())
             .await
@@ -127,34 +120,10 @@ impl Served {
     }
 }
 
-/// The state the router serves: a real submit engine over an empty store
-/// and pool, every node handle absent, and `channel`.
-fn app_state(dir: &std::path::Path, channel: Arc<Channel>) -> Arc<AppState> {
-    let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero epoch");
-    let store = Arc::new(ChainStore::create(dir.join("chain.redb"), epoch).expect("store"));
-    let pool = {
-        let snapshot = store.begin_read().expect("a snapshot");
-        Pool::open(
-            dir.join("pool.redb"),
-            UnixSeconds::from_raw(1),
-            &SnapshotView::new(&snapshot),
-            &RuleSet::GENESIS,
-            &shekyl_network::HARNESS_NETWORK_ID,
-            &AdmissionPolicy::GENESIS,
-        )
-        .expect("pool")
-        .0
-    };
-    let rules: Arc<dyn RulesAt> = Arc::new(|_: BlockHeight| RuleSet::GENESIS);
-    let shim = RustPoolShim::new(
-        StoreChain::new(store, rules),
-        Arc::new(Mutex::new(pool)),
-        AdmissionPolicy::GENESIS,
-        || UnixSeconds::from_raw(1),
-        shekyl_network::HARNESS_NETWORK_ID,
-    );
+/// The state the router serves: every node handle absent, no submit engine
+/// installed, and `channel`.
+fn app_state(channel: Arc<Channel>) -> Arc<AppState> {
     Arc::new(AppState {
-        submit_engine: Arc::new(SubmitEngine::new(shim, DaemonTxVerifier)),
         conn_tracker: ConnTracker::new(ConnLimits::default()),
         shard_view: Arc::new(ShardViewAbsent),
         options: Arc::new(OptionsAbsent),
@@ -738,13 +707,7 @@ async fn the_console_leg_serves_the_console_key_alone_from_its_reserve() {
         .mode()
         & 0o777;
     assert_eq!(mode, 0o600);
-    // The router's own chain store: `Served` holds the one in its data
-    // directory.
-    let store_dir = tempfile::tempdir().expect("a directory");
-    let router = crate::server::channel_router(
-        app_state(store_dir.path(), Arc::clone(&served.channel)),
-        &[],
-    );
+    let router = crate::server::channel_router(app_state(Arc::clone(&served.channel)), &[]);
     let (stop, stopped) = watch::channel(false);
     let serving = tokio::spawn(crate::server::serve_bound(
         Vec::new(),

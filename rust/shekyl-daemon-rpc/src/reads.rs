@@ -518,7 +518,7 @@ fn tx_entry(
     chain_height: u64,
 ) -> Option<shared::OrArchived<tx::TxEntry>> {
     let (body, pooled, mined, public) = match slot {
-        TxSlot::Missed | TxSlot::PoolUnavailable => return None,
+        TxSlot::Missed => return None,
         TxSlot::Chain {
             body,
             block_height,
@@ -600,28 +600,14 @@ pub fn tx_show(
             )
             .param("id", request.id.to_string()),
         ))),
-        TxSlot::PoolUnavailable => Err(RpcFault::Refused(txpool_retired())),
         _ => tx_entry(id, slot, request.prune, gathered.chain_height)
             .ok_or(RpcFault::Facts(FactsFault::Inconsistent)),
     }
 }
 
-/// The refusal while the pool is retired (IG-Q74).
-#[must_use]
-pub fn txpool_retired() -> RpcError {
-    RpcError::new(
-        ErrorClass::NotReady,
-        Diagnostic::new(
-            codes::TXPOOL_RETIRED,
-            "this node's pool file faulted; it holds no pool until it restarts",
-        ),
-    )
-}
-
 /// `tx_list`: transactions by id in request order. Each slot is the entry,
-/// the archived state, `{"missing": null}` where the chain and the pool the
-/// caller may see hold none, or `null` where the chain does not hold it and
-/// the pool could not be asked (IG-Q73).
+/// the archived state, or `{"missing": null}` where the chain and the pool
+/// the caller may see hold none.
 ///
 /// # Errors
 ///
@@ -648,17 +634,15 @@ pub fn tx_list(
     Ok(ids
         .iter()
         .zip(gathered.slots.iter())
-        .map(|(id, slot)| match slot {
-            TxSlot::Missed => shared::Slot::State(shared::SlotState::Missing(shared::Null)),
-            TxSlot::PoolUnavailable => shared::Slot::Unasked,
-            _ => match tx_entry(*id, slot, request.prune, gathered.chain_height) {
+        .map(
+            |(id, slot)| match tx_entry(*id, slot, request.prune, gathered.chain_height) {
                 Some(shared::OrArchived::Item(entry)) => shared::Slot::Item(entry),
                 Some(shared::OrArchived::Archived(shared::ArchivedState::Archived(state))) => {
                     shared::Slot::State(shared::SlotState::Archived(state))
                 }
-                None => shared::Slot::Unasked,
+                None => shared::Slot::State(shared::SlotState::Missing(shared::Null)),
             },
-        })
+        )
         .collect())
 }
 

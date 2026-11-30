@@ -34,7 +34,7 @@ use shekyl_chain_sync_runtime::executor::Executor;
 use shekyl_chain_sync_runtime::owner::{self, OwnerParts, Running};
 use shekyl_chain_sync_runtime::port;
 use shekyl_draw_rng::RelayRng;
-use shekyl_levin::{GetTxpoolComplement, NewTransactions, PeerlistEntry};
+use shekyl_levin::{GetTxpoolComplement, NewTransactions, PeerlistEntry, ResponseTxpoolComplement};
 use shekyl_miner::{FoundBlocks, JobBoard};
 use shekyl_p2p_session::{
     CoreSyncData, DialAim, DialOutcome, Endpoint, Established, Intervals, Owners, Parts, PeerOwner,
@@ -110,6 +110,14 @@ impl RelayOwner for Recorder {
         &self,
         _session: &Established,
         _request: GetTxpoolComplement,
+        taken: Taken,
+    ) {
+        drop(taken);
+    }
+    fn txpool_refill(
+        &self,
+        _session: &Established,
+        _reply: ResponseTxpoolComplement,
         taken: Taken,
     ) {
         drop(taken);
@@ -325,7 +333,6 @@ impl Node {
             // so it has no view until its opening resolves.
             declaration: shekyl_chain_sync::Declaration::Open,
             rng,
-            pool_hashes: Arc::new(Vec::new),
             inbound,
             state: state.clone(),
             // The owner publishes on the chain's own channel; the chain

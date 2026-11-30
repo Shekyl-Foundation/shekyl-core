@@ -1,6 +1,8 @@
 # DRS-E1 S-POOL — the transaction pool's store: increment plan and Round-0 pre-flight
 
-**Status:** LANDED — **implemented 2026-09-24** on the S-POOL increment PR,
+**Status:** ⛔ **RETIRED (2026-11-28)** — the pool has no file (Rick, 2026-11-28; [`POOL_OWNER_ROUND.md`](../design/POOL_OWNER_ROUND.md) §5c). #1581 deletes `shekyl-chain-store::pool::PoolStore` and every table this plan built; the pool is held in memory by its owner and starts empty. This document is the record of the file store it specified.
+
+**Was:** LANDED — **implemented 2026-09-24** on the S-POOL increment PR,
 stacked on the pre-flight (#849) and cut at `f099d70df` (three commits, §7
 as executed; layout **11 → 12**; `shekyl-chain-store::pool::PoolStore`, the
 pool's own file with P1–P7 and SI-16 built; `txpool_meta` / `txpool_blob`
@@ -46,7 +48,7 @@ so a disarm or a phase step is not an origin change (§11).
 **The increment may now be cut
 from `dev` (§7).** This file stays in `design/` as the E1/E5 boundary statement
 (§0, §2.2, §2.3) until E5's plan owns it. Implements *from*
-[`DAEMON_REDB_STORE.md`](DAEMON_REDB_STORE.md) §5 (the S-POOL row:
+[`DAEMON_REDB_STORE.md`](../design/DAEMON_REDB_STORE.md) §5 (the S-POOL row:
 extraction order **8**, "no consensus state and no dependency on the chain
 surfaces … privacy-sensitive (Dandelion++)"), **§5.1** (the DRS-0 slice-C
 pick, `ba4b3c73a`: *"the pool does not live in the consensus store file"* —
@@ -62,7 +64,7 @@ record re-specified rather than ported); and from
 (fourteen `LockedTXN` constructions, thirteen commits; wart **DRS-W2**, the
 commit that cannot fail loudly). Process per `126-sub-pr-design-discipline.mdc`;
 identifier families **`SPL-`** (findings) and **`SPL-Q`** (round questions)
-registered in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 by the
+registered in [`IMPLEMENTATION_INDEX.md`](../design/IMPLEMENTATION_INDEX.md) §2 by the
 PR that adds this file (rule 194 §1; `check_index_prefix_uniqueness.py`
 branch (a): the two parse to distinct prefixes — `SPL-`, `SPL-Q` — and clear
 the 97 registered; `SP-` and `SP-T` are different prefixes by the gate's own
@@ -466,7 +468,7 @@ codec refuses what they would observe, SI-14's shape.
 - **BUILT 2026-10-17 (DRS-E5 PR-b b2/b5, [`DRS_E5_POOL_ALT_PRUNE.md`](../completed/DRS_E5_POOL_ALT_PRUNE.md) §2.2):** the reconcile is `shekyl_mempool::Pool::open` → `Pool::reconcile` — every held transaction offered to the pool door again, against the chain as it stands, in the order the pool first held them: a mined entry leaves, an entry the door now refuses leaves whatever refused it, and a row that does not read, does not parse or is not the transaction its key names is dropped by itself. One function, the door, at open and after any chain movement. **SPL-7 — a separate file loses an atomicity the C++ has, and §5.1 already
   paid for it.** *(Which `LockedTXN` property this row is about, stated
   because the other one is the known bug — SPL-16,
-  [`RELAY_STATE_REFERENCE_SHAPES.md`](RELAY_STATE_REFERENCE_SHAPES.md) §1:
+  [`RELAY_STATE_REFERENCE_SHAPES.md`](../design/RELAY_STATE_REFERENCE_SHAPES.md) §1:
   the batch-**nesting**, lost and accepted here; **not** the abort-on-drop,
   which is refused.)* Today the pool's `LockedTXN` nests under an active block
   batch (audit §4: "writes piggyback on the outer transaction"), so
@@ -565,7 +567,7 @@ codec refuses what they would observe, SI-14's shape.
   follow it rather than the principle: `shekyl-relay-privacy/src/stem_map/mod.rs:9–13`
   removed `boost::uuids::nil_uuid()` because the C++ used one sentinel in
   three roles and every caller had to know which; each became an `Option`
-  in a distinct position ([`RELAY_STATE_REFERENCE_SHAPES.md`](RELAY_STATE_REFERENCE_SHAPES.md)
+  in a distinct position ([`RELAY_STATE_REFERENCE_SHAPES.md`](../design/RELAY_STATE_REFERENCE_SHAPES.md)
   §4). **Scenario for the relay-privacy lane**
   (`SPL-Q7`): a persisted stem-phase entry whose embargo deadline passed
   during downtime — SPL-5's `RelayClock` and this finding meeting in one
@@ -633,7 +635,7 @@ codec refuses what they would observe, SI-14's shape.
   the class bits have no Rust twin at all. The test the maintainer gave for
   each field — *if this value disagreed with the Zone's, which one would be
   right?* — has no Zone-side value to name for any of them
-  ([`RELAY_STATE_REFERENCE_SHAPES.md`](RELAY_STATE_REFERENCE_SHAPES.md) §2).
+  ([`RELAY_STATE_REFERENCE_SHAPES.md`](../design/RELAY_STATE_REFERENCE_SHAPES.md) §2).
   **Answer:** every relay field is *evidence*, not policy state; the pool
   record is the *sole persistent home* of these facts, not a second copy;
   `SPL-Q7`'s persist-whole stands on that ground and only on it. **Forward
@@ -789,9 +791,9 @@ No fold commit: the surface has no computation.
   closed for the pool file (SPL-11).
 - `DAEMON_RELAY_PRIVACY.md`: `SPL-Q7`'s forward-action, at the section that
   owns the `local` class's lifecycle. *(§92.4 gained a pointer to
-  [`RELAY_STATE_REFERENCE_SHAPES.md`](RELAY_STATE_REFERENCE_SHAPES.md) §3,
+  [`RELAY_STATE_REFERENCE_SHAPES.md`](../design/RELAY_STATE_REFERENCE_SHAPES.md) §3,
   the pool-side consequence, on the pre-flight PR — 2026-09-24.)*
-- [`RELAY_STATE_REFERENCE_SHAPES.md`](RELAY_STATE_REFERENCE_SHAPES.md) —
+- [`RELAY_STATE_REFERENCE_SHAPES.md`](../design/RELAY_STATE_REFERENCE_SHAPES.md) —
   **landed 2026-09-24 on the pre-flight PR:** the five shapes (`LockedTXN`,
   relay-state ownership, `Local`'s three properties, SPL-14's decoder, the
   peerlist → outbound → stem-map chain) with the ruling each comes from and

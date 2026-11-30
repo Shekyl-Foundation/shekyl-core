@@ -89,7 +89,9 @@ fn handle_connection<S>(
     let io = TokioIo::new(io);
     // `Router<()>` serves `http::Request<Incoming>` directly: its body
     // bound accepts hyper's incoming body.
-    let hyper_service = TowerToHyperService::new(make_service);
+    // The connection's own door at the pool: its submits are charged to it
+    // alone, and its waiting offers go when it closes.
+    let hyper_service = TowerToHyperService::new(crate::submit::per_connection(make_service));
     let signal_tx = signal_tx.clone();
     let close_rx = close_rx.clone();
     tokio::spawn(async move {

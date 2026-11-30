@@ -324,7 +324,7 @@ disposition = "floor"
 id = "relay-verify-cell"
 spec = [
   "rust/shekyl-fcmp/src",
-  "rust/shekyl-daemon-rpc/src/submit/verifier.rs",
+  "rust/shekyl-chain-rules/src/rules/proofs.rs",
   "rust/shekyl-ct-balance/src",
 ]
 cleared = [
@@ -894,6 +894,7 @@ stale_through = [
   { through = "625bbc9cb1037388390fb03d8398e091dc534f96", note = "The reader waits until the socket is readable, then takes a grant and reads at most that; drop returns what the socket did not take. The clearnet handshake uses that read, and its write drops the same grant when the deadline cancels it. With no rate configured, as in the capture and by default, a grant is immediate, so the dial, the handshake and the gap do the same I/O. Not re-measured; the Noise flip (#1560) re-measures these spans." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", note = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
   { through = "b783a10ddba59467bb674906ab0ffa9cbc1ab59f", note = "TSR-W1, a persistent onion's guards (Rick, 2026-11-27): link.rs's InboundCause gains GuardsRefused and GuardsUnfilled, values the Tor supervisor publishes on the link's inbound facet while an onion is withheld for its guards. Enum variants only; no dial, handshake or gap I/O changes. Not re-measured; the rows stay stale." },
+  { through = "43423d596cf8833dd7ed96aad22d8a1abf87c36f", note = "The pool refill (the pool has no file, Rick 2026-11-28): cause.rs gains a close kind (RefillUnasked, 24, the session-refusal class) the relay closes a session with when a pool refill answer arrives unasked, from another session, twice or late; the session layer gains a dispatch arm for the new 2018 notification, a message between established peers. No dial, handshake or gap I/O changes. Not re-measured; the rows stay stale." },
 ]
 
 [[constant]]
@@ -1046,6 +1047,7 @@ cleared = [
   { through = "625bbc9cb1037388390fb03d8398e091dc534f96", reason = "The reader waits until the socket is readable before it takes a grant, and a write's grant returns on drop the bytes the socket did not take. The Tor dial and the gap use that copy. With no rate configured, as in the capture and by default, a grant is immediate, so the Tor dial and the gap do the same I/O at the same times. The capture still prices this tree." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", reason = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
   { through = "b783a10ddba59467bb674906ab0ffa9cbc1ab59f", reason = "TSR-W1, a persistent onion's guards (Rick, 2026-11-27): link.rs's InboundCause gains GuardsRefused and GuardsUnfilled, values the Tor supervisor publishes on the link's inbound facet while an onion is withheld for its guards. Enum variants only; the Tor dial, the gap, the shutdown wait and their I/O are unchanged, so the 2026-10-14 capture still prices this tree." },
+  { through = "43423d596cf8833dd7ed96aad22d8a1abf87c36f", reason = "The pool refill (the pool has no file, Rick 2026-11-28): cause.rs gains a close kind (RefillUnasked, 24, the session-refusal class) the relay closes a session with when a pool refill answer arrives unasked, from another session, twice or late; the session layer gains a dispatch arm for the new 2018 notification, a message between established peers. No dial, handshake or gap I/O changes." },
 ]
 
 [[constant]]
@@ -1916,3 +1918,26 @@ path_set = "block-path"
 bench = "shekyl-chain-ingest::emission_claim_iai"
 measured_by = ["BA-T2", "BA-T41"]
 path_set = "block-path"
+
+# The pool's owner (POOL_OWNER_ROUND.md, #1581): how many proof workers
+# it feeds, one always the chain's. Provisional at two until the floor
+# session reads the relayed lane at the design load (BA-T48).
+
+[[path_set]]
+id = "pool-owner"
+spec = [
+  "rust/shekyl-mempool/src/owner",
+  "rust/shekyl-mempool/src/door.rs",
+  "rust/shekyl-mempool/src/pool",
+  "rust/shekyl-mempool/src/pool.rs",
+]
+
+[[constant]]
+name = "pool_owner_proof_workers"
+defined_in = "rust/shekyl-mempool/src/owner/lanes.rs"
+needle = "pub const PROOF_WORKERS: usize = 2;"
+measured_by = ["BA-T48"]
+status = "unmeasured"
+carrier = "BA-T48. Read on the floor device 2026-11-30 (docs/benchmarks/pool_owner_floor_pi4_20261130.md): the design load drains in 5.4 s at two workers, 2.8 s at three and 2.1 s at four. Two stays provisional until the worker count is decided from those figures."
+path_set = "pool-owner"
+disposition = "floor"

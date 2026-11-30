@@ -452,7 +452,7 @@ struct RegtestSpawn {
     /// yet bound can otherwise come back as this daemon's RPC port, its
     /// view listener, or the unanswered closed peer.
     taken: Vec<u16>,
-    /// A directory for the chain and pool files, apart from the logs. The
+    /// A directory for the chain file, apart from the logs. The
     /// full-disk gate puts it on a small filesystem and keeps the daemon's
     /// log off it, so the line that says the disk filled has somewhere to
     /// be written.
@@ -498,7 +498,7 @@ impl RegtestSpawn {
         self
     }
 
-    /// Keep the chain and pool files under `dir`, and the logs where every
+    /// Keep the chain file under `dir`, and the logs where every
     /// spawn keeps them. The full-disk gate is the caller, and it is
     /// Linux-only, so the method is too: a Windows build has no caller.
     #[cfg(target_os = "linux")]
@@ -1437,15 +1437,11 @@ impl RegtestDaemon {
             .txpool_private_count
             .shown()
             .expect("the harness is the host, and is told the host-only part")
-            .0
-            .expect("the harness's pool is live")
             .0;
         status
             .txpool_count
             .shown()
             .expect("the harness is the host, and is told the pool part")
-            .0
-            .expect("the harness's pool is live")
             .0
             .checked_add(private)
             .expect("two pool counts fit a u64")
@@ -1830,15 +1826,11 @@ impl RegtestDaemon {
                 .txpool_private_count
                 .shown()
                 .expect("the harness is the host, and is told the host-only part")
-                .0
-                .expect("the harness's pool is live")
                 .0;
             let broadcast = status
                 .txpool_count
                 .shown()
                 .expect("the harness is the host, and is told the pool part")
-                .0
-                .expect("the harness's pool is live")
                 .0;
             let returned = !self.shown_pool.covers_origins || unbroadcast == 0;
             if returned && broadcast == 0 {
@@ -8097,6 +8089,9 @@ mod origin;
 
 #[path = "regtest_e2e_peer.rs"]
 mod peer;
+
+#[path = "regtest_e2e_pool_owner.rs"]
+mod pool_owner;
 
 #[path = "regtest_e2e_rt_p5.rs"]
 mod rt_p5;

@@ -634,8 +634,11 @@ jobs:
           # shard-fill fetched: chain-ingest lib 327 (29 ignored),
           # chain-store lib 525 (2 ignored), curve-tree lib 220 and its
           # store_kat 3, mempool lib 28, node lib 58, store-codec lib 17.
+          # chain-store lib recounted by this job at #1581's head dc2b60cfa3
+          # (2026-11-30): 504 (2 ignored), after the pool file's 27 tests
+          # went with the pool file (531 at dev 30c648a8d2).
           # No test of theirs is unix-only.
-          $floors = @{ 'shekyl_options-' = 25; 'shekyl_daemon-' = 30; 'shekyl_daemon_config-' = 60; 'shekyl_daemon_rpc-' = 164; 'dc_q21_a_fault_ends_with_its_code-' = 4; 'shekyl_spawn-' = 3; 'shekyl_rpc_transport-' = 40; 'local_peer_check-' = 1; 'shekyl_os_account-' = 8; 'shekyl_win_sec-' = 7; 'shekyl_chain_ingest-' = 327; 'shekyl_chain_store-' = 525; 'shekyl_curve_tree-' = 220; 'store_kat-' = 3; 'shekyl_mempool-' = 28; 'shekyl_node-' = 58; 'shekyl_store_codec-' = 17 }
+          $floors = @{ 'shekyl_options-' = 25; 'shekyl_daemon-' = 30; 'shekyl_daemon_config-' = 60; 'shekyl_daemon_rpc-' = 164; 'dc_q21_a_fault_ends_with_its_code-' = 4; 'shekyl_spawn-' = 3; 'shekyl_rpc_transport-' = 40; 'local_peer_check-' = 1; 'shekyl_os_account-' = 8; 'shekyl_win_sec-' = 7; 'shekyl_chain_ingest-' = 327; 'shekyl_chain_store-' = 504; 'shekyl_curve_tree-' = 220; 'store_kat-' = 3; 'shekyl_mempool-' = 28; 'shekyl_node-' = 58; 'shekyl_store_codec-' = 17 }
           $lines = Get-Content daemon-crates.out
           foreach ($binary in $floors.Keys) {
             $at = ($lines | Select-String -Pattern ("Running .*\\deps\\" + [regex]::Escape($binary)) | Select-Object -First 1).LineNumber
