@@ -79,7 +79,7 @@ user-behavior only):
 |----|---------|------------------|--------|
 | **T6** | Quantum observer + off-chain address → view-tag receive clustering | **Closed on account-output path** at genesis (FA-6 PQ-keyed `view_tag_prefilter`) | Multisig outputs carry no per-member hints (`0x09` retired): a group scans its one `0x06` ciphertext with the same PQ-keyed `view_tag_prefilter` ([`PQC_MULTISIG.md`](PQC_MULTISIG.md) §8.1) |
 | **T7** | Leaked receive address — phishing, dust, substitution, liveness | **R2-F9 pinned** | Dust **receive/spend oracle closed** (FCMP++); substitution + T6 harvest + app-layer probes **named** below |
-| **T8** | A process on the proving machine timing the FCMP++ prover (`CA-2`) | **Open; a fix is in progress** | Operand-dependent timing in the prover's field arithmetic on some x86_64 processors; local only, not remote. Named below |
+| **T8** | A process on the proving machine timing the FCMP++ prover (`CA-2`) | **Fixed in the release after 3.1.0-alpha.12; open in alpha.12 and earlier** | Operand-dependent timing in the prover's field arithmetic on some x86_64 processors; local only, not remote. Named below |
 
 ### T6 after FA-6
 
@@ -136,10 +136,14 @@ the values it works on.
   Verification works on public data only.
 - **What it affects:** the proof built when you spend. The timing relates to the values the
   proof hides.
-- **Until the fix ships:** build transactions on a machine whose CPU you do not share with
-  software you do not trust.
-- **Status:** a fix is in progress; this row records the releases before it. The finding and
-  its measurements: [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2 (`CA-2`).
+- **The cause:** the field's carry masks are written to run in constant time, but on x86_64 the
+  compiler turned them back into branches where they were inlined into loops. The fix makes
+  the masks opaque to the compiler, through a value barrier, so they stay branch-free in every
+  release binary. Arm (aarch64) builds were never affected.
+- **In 3.1.0-alpha.12 and earlier:** build transactions on a machine whose CPU you do not share
+  with software you do not trust.
+- **Status:** fixed in the release after alpha.12. The finding, the fix and its measurements:
+  [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (`CA-2`).
 
 ---
 

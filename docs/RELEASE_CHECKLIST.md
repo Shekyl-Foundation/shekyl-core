@@ -94,6 +94,10 @@
   - [ ] RPC consumer regression testing for larger transactions
 - [ ] CLI reproducible builds validated
 - [ ] Rust/PQC reproducible build inputs documented
+- [ ] **The constant-time gate passes at the release commit** (`docs/design/CRYPTO_AUDIT.md` §2.2; ruled 2026-11-29 and 2026-11-30). A fail stops the release; it is never re-run for a better result.
+  - [ ] Dispatch `depends.yml` on the release commit with `ct_gate` on. Every depends leg builds its line-table twin with the release recipe and gates each binary it ships; the x86_64 Linux leg also runs the divisor path under Memcheck.
+  - [ ] Dispatch `ct-barrier.yml` on the release commit: the barrier's assembly check on the pinned toolchain, aarch64 standard library included.
+  - [ ] **Windows MSVC, on the Windows seat** (CI builds no MSVC binary): the gate's strict rule over the Windows MSVC release binaries and the GUI wallet's MSVC build, recorded in shekyl-dev's captures with the core commit, the GUI commit and the verdict per binary.
 - [ ] **Bundled Tor pin current** (2d-2 archival firewall, SP-T0c; `TOR_BUNDLE_DISTRIBUTION.md` `TB-6`…`TB-10` — the pin of record is `config/tor_pins.json`)
   - Every managed tor launch, the daemon's and the wallet's, is gated on the pin: `rust/shekyl-tor-control-client/src/binary.rs` mints the `VerifiedTorBinary` witness a launch requires only when tor's directory holds exactly the pinned files and each hashes to its pin. Release artifacts carry that bundle. A stale or unverified pin is a mission-#1 (security-precondition) gap, so this is a **recurring** duty, not a one-time step.
   - [ ] Watch <https://www.torproject.org/download/tor/> for a new **stable Tor Expert Bundle** or a security advisory since the recorded pin (and the alpha line, for `linux-aarch64`).
@@ -118,6 +122,7 @@
   - [ ] Update redirects on downloads box
   - [ ] Update seed nodes
 - [ ] GUI released (if applicable)
+  - [ ] **Blocking: the Windows seat's recorded MSVC scan of this GUI build passes** (the constant-time gate above). The GUI wallet is the shipped Windows prover, and its release does not publish without that record.
   - [ ] Project downloads page updated
   - [ ] Update hashes.txt on website
   - [ ] Update hashes.txt.sig on website
