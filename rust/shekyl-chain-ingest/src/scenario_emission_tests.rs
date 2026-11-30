@@ -696,7 +696,7 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
         Under {
             rules,
             network,
-            limits: None,
+            ..Under::harness()
         },
     )
     .await;

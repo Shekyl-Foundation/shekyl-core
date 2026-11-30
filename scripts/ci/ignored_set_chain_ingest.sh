@@ -72,7 +72,7 @@ subjects=(
   'miner_tests::a_chain_at_the_difficulty_floor_mines_its_way_back'
   'miner_tests::the_miner_extends_the_chain_block_after_block'
   'miner_tests::the_miners_rate_per_worker'
-  'pool_submit_tests::join_posts_are_accepted_through_the_rust_pool_shim'
+  'pool_submit_tests::join_posts_are_accepted_through_the_pools_owner'
   'pool_submit_tests::two_posts_by_one_persona_are_held_and_the_template_selects_one'
   'rpc_store_facts_tests::below_horizon::the_wallet_and_the_rpc_read_a_spend_whose_shard_the_store_discarded'
   'resident_tests::a_connect_past_the_windows_end_frees_the_previous_epochs_cache'
@@ -92,6 +92,10 @@ subjects=(
 
 helpers=(
   'bench_fixture_tests::regenerate_block_path_fixtures'
+  # The pool owner's floor figures (A6, A7): run on the floor device by the
+  # floor run sheet, not on a CI runner (rule 176).
+  'pool_owner_floor_tests::the_owners_threads'
+  'pool_owner_floor_tests::the_relayed_lane_at_the_design_load'
 )
 listed_here=("${subjects[@]}" "${helpers[@]}")
 list=$(cargo test --locked "${ignored_set_profile[@]}" -p shekyl-chain-ingest --features pipeline --lib -- --list --ignored)

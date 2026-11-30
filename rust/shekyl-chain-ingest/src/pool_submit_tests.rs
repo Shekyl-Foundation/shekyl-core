@@ -226,7 +226,7 @@ async fn join_posts_are_accepted_through_the_pools_owner() {
         Under {
             rules,
             network,
-            limits: None,
+            ..Under::harness()
         },
     )
     .await;

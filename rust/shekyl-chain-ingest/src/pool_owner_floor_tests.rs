@@ -1,0 +1,209 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The pool owner's floor figures (the build brief's §10;
+//! `POOL_OWNER_ROUND.md` A6), measured where rule 176 says they are
+//! provisioned: on the stated minimum device. Ignored everywhere else; the
+//! floor run sheet runs them and records what they print.
+//!
+//! The load is the design load (`CHAIN_FORGE.md` `CF-R21`): the committed
+//! design-load block's 2-in/2-out spends (`benches/fixtures/
+//! block_path_spend_2in_2out_design.corpus`, the block one template holds at
+//! the genesis median), offered at once by as many peers. The relayed lane
+//! serves them in turn, so the last one's wait is the lane's wait at that
+//! load: what `RV-Q1`'s derivation takes as the lane-wait term (A6).
+//!
+//! Each measurement runs at a proof-worker count, one worker always the
+//! chain's, with the block pipeline idle and then busy: a second thread
+//! judges and connects the same block in a loop on its own store, the block
+//! path's work on the same cores. The proof worker count is chosen from
+//! these figures (`PROOF_WORKERS`, provisional until then).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use shekyl_mempool::owner::{Answer, Carriage, Facts, OfferReply, Outside};
+use shekyl_mempool::Admission;
+use shekyl_types::UnixSeconds;
+
+use crate::bench_support::BlockPath;
+use crate::pool_owner_support::{pool_owner_counted, Under};
+
+const DESIGN_LOAD: &[u8] =
+    include_bytes!("../benches/fixtures/block_path_spend_2in_2out_design.corpus");
+
+/// How long one burst may take to drain on the floor device before the
+/// run is called stuck rather than slow.
+const DRAIN_LIMIT: Duration = Duration::from_secs(1_800);
+
+/// An answer, with when it came.
+struct Timed(mpsc::Sender<(Instant, Answer)>);
+
+impl OfferReply for Timed {
+    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
+        let _gone = self.0.send((Instant::now(), answer));
+    }
+}
+
+/// One burst's figures.
+#[derive(Debug)]
+struct Burst {
+    workers: usize,
+    pipeline_busy: bool,
+    offered: usize,
+    /// From the burst's start to each answer, sorted.
+    latencies: Vec<Duration>,
+    /// Blocks the busy pipeline judged and connected during the burst.
+    blocks: u64,
+}
+
+impl Burst {
+    /// The longest wait in the lane: the last answer less the first, the
+    /// first being one offer's own proof with nothing ahead of it.
+    fn lane_wait(&self) -> Duration {
+        self.latencies[self.latencies.len() - 1].saturating_sub(self.latencies[0])
+    }
+
+    /// The median gap between successive answers: one proof's time, as
+    /// the lane serves them.
+    fn per_proof(&self) -> Duration {
+        let mut gaps: Vec<Duration> = self
+            .latencies
+            .windows(2)
+            .map(|pair| pair[1].saturating_sub(pair[0]))
+            .collect();
+        gaps.sort();
+        gaps[gaps.len() / 2]
+    }
+}
+
+/// The design-load burst through an owner with `workers` proof workers,
+/// with the block pipeline `busy` or idle.
+fn burst(workers: usize, busy: bool) -> Burst {
+    let (path, subject) = BlockPath::replayed(DESIGN_LOAD);
+    let (store, _file, _dir) = path.into_shared();
+    let (owner, _probe) = pool_owner_counted(
+        &store,
+        UnixSeconds::from_raw(1),
+        &Under {
+            workers,
+            ..Under::harness()
+        },
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let pipeline = busy.then(|| {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let (mut path, candidate) = BlockPath::replayed(DESIGN_LOAD);
+            let mut blocks = 0;
+            while !stop.load(Ordering::Relaxed) {
+                let claimed = path.claims(&candidate);
+                let formed = path.form(candidate.clone(), &claimed);
+                path.connect(formed, &claimed);
+                path.pop();
+                blocks += 1;
+            }
+            blocks
+        })
+    });
+    let doors: Vec<_> = (0..subject.transactions.len())
+        .map(|peer| owner.outside(Outside::Peer(u64::try_from(peer).expect("a few peers"))))
+        .collect();
+    let (told, answers) = mpsc::channel();
+    let start = Instant::now();
+    for (door, tx) in doors.iter().zip(&subject.transactions) {
+        door.offer(tx.clone(), Carriage::Stem, Box::new(Timed(told.clone())));
+    }
+    drop(told);
+    let mut latencies = Vec::with_capacity(doors.len());
+    for _ in &doors {
+        let (at, answer) = answers
+            .recv_timeout(DRAIN_LIMIT)
+            .expect("each offer is answered within the drain limit");
+        assert!(
+            matches!(answer, Answer::Settled(Admission::Admitted { .. })),
+            "the design load is admitted, or the burst measures refusals: {answer:?}"
+        );
+        latencies.push(at.saturating_duration_since(start));
+    }
+    stop.store(true, Ordering::Relaxed);
+    let blocks = pipeline.map_or(0, |thread| thread.join().expect("the pipeline ran"));
+    latencies.sort();
+    drop(doors);
+    drop(owner);
+    Burst {
+        workers,
+        pipeline_busy: busy,
+        offered: subject.transactions.len(),
+        latencies,
+        blocks,
+    }
+}
+
+/// The relayed lane's wait at the design load, at each proof-worker count
+/// from the floor's two to the floor's cores, idle and with the block
+/// pipeline busy. Prints one line a burst for the run sheet.
+#[test]
+#[ignore = "floor device (rule 176): the relayed lane at the design load; the floor run sheet runs it and records the lines"]
+fn the_relayed_lane_at_the_design_load() {
+    let cores = std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get);
+    for workers in 2..=cores.max(2) {
+        for busy in [false, true] {
+            let figures = burst(workers, busy);
+            println!(
+                "pool-owner-floor workers={} pipeline_busy={} offered={} first={:?} \
+                 per_proof={:?} lane_wait={:?} drained={:?} pipeline_blocks={}",
+                figures.workers,
+                figures.pipeline_busy,
+                figures.offered,
+                figures.latencies[0],
+                figures.per_proof(),
+                figures.lane_wait(),
+                figures.latencies[figures.latencies.len() - 1],
+                figures.blocks,
+            );
+        }
+    }
+}
+
+/// The threads a pool owner starts, by name, at the production worker
+/// count: the owner's part of the thread table (A7). The node's other
+/// threads are read off a running daemon on the floor device.
+#[test]
+#[ignore = "floor device (rule 176): the owner's threads for the A7 table; the floor run sheet records the line"]
+fn the_owners_threads() {
+    let (path, _subject) = BlockPath::replayed(DESIGN_LOAD);
+    let (store, _file, _dir) = path.into_shared();
+    let before = thread_names();
+    let (owner, _probe) = pool_owner_counted(&store, UnixSeconds::from_raw(1), &Under::harness());
+    std::thread::sleep(Duration::from_millis(200));
+    let mut started: Vec<String> = thread_names();
+    for name in &before {
+        if let Some(at) = started.iter().position(|seen| seen == name) {
+            started.remove(at);
+        }
+    }
+    drop(owner);
+    started.sort();
+    println!("pool-owner-floor threads={started:?}");
+    assert!(
+        !started.is_empty(),
+        "the owner starts its thread and its workers"
+    );
+}
+
+/// The names of this process's threads (`/proc/self/task/*/comm`).
+fn thread_names() -> Vec<String> {
+    let mut names = Vec::new();
+    for task in std::fs::read_dir("/proc/self/task").expect("a Linux process") {
+        let comm = task.expect("a task").path().join("comm");
+        if let Ok(name) = std::fs::read_to_string(comm) {
+            names.push(name.trim().to_owned());
+        }
+    }
+    names
+}

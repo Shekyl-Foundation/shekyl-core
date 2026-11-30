@@ -40,6 +40,9 @@ pub(crate) struct Under {
     pub(crate) rules: ChainRules,
     pub(crate) network: shekyl_network::NetworkId,
     pub(crate) limits: Option<shekyl_mempool::Limits>,
+    /// The owner's proof workers, one of them the chain's
+    /// ([`PROOF_WORKERS`] unless a floor measurement varies it).
+    pub(crate) workers: usize,
 }
 
 impl Under {
@@ -50,6 +53,7 @@ impl Under {
             rules: RULES,
             network: shekyl_network::HARNESS_NETWORK_ID,
             limits: None,
+            workers: PROOF_WORKERS,
         }
     }
 }
@@ -64,7 +68,7 @@ pub(crate) fn pool_owner_under(
 }
 
 /// [`pool_owner_under`], with each step-1 run counted on the workers.
-fn pool_owner_counted(
+pub(crate) fn pool_owner_counted(
     store: &Arc<ChainStore>,
     wall: UnixSeconds,
     under: &Under,
@@ -89,8 +93,8 @@ fn owner_parts(store: &Arc<ChainStore>, wall: UnixSeconds, under: &Under) -> Own
         wall: Arc::new(move || wall),
         events: Arc::new(|_| {}),
         source_budget: 1 << 20,
-        workers: Capacity::new(PROOF_WORKERS).expect("two"),
-        worker_count: PROOF_WORKERS,
+        workers: Capacity::new(under.workers).expect("at least two workers"),
+        worker_count: under.workers,
     }
 }
 
