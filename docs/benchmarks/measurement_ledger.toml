@@ -1919,6 +1919,6 @@ defined_in = "rust/shekyl-mempool/src/owner/lanes.rs"
 needle = "pub const PROOF_WORKERS: usize = 2;"
 measured_by = ["BA-T48"]
 status = "unmeasured"
-carrier = "BA-T48. Two is the structural floor: one worker reserved for the chain, one for everything relayed. The floor session reads the relayed lane's wait at the design load at each worker count, with the block pipeline idle and busy."
+carrier = "BA-T48. Read on the floor device 2026-11-30 (docs/benchmarks/pool_owner_floor_pi4_20261130.md): the design load drains in 5.4 s at two workers, 2.8 s at three and 2.1 s at four. Two stays provisional until the worker count is decided from those figures."
 path_set = "pool-owner"
 disposition = "floor"
