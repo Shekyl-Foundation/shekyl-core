@@ -507,10 +507,10 @@ secret-dependent jump laid out backwards is a back-edge too.
   run. Core ships no MSVC binary: its Windows release is gitian's windows-gnu
   build, gated on the mingw depends leg; the per-PR MSVC daemon build is a CI
   check, not an artifact.
-  - The mode reads the PDB with LLVM's native reader (`llvm-symbolizer`, which Visual Studio's LLVM ships), which
-    has no Windows dependency. On PR C's MSVC twins (LLVM 22.1.3) it gives
-    inline frames at about 95 % of jump addresses, and every gate key the
-    strict rule needs. DIA drops inner frames at about 40 %. The GUI step
+  - The mode reads the PDB through `llvm-symbolizer`, which Visual Studio's LLVM
+    ships. Its native PDB reader has no Windows dependency. On PR C's MSVC
+    twins (LLVM 22.1.3) it gives inline frames at about 95 % of jump addresses,
+    and every gate key the strict rule needs. DIA drops inner frames at about 40 %. The GUI step
     refuses an LLVM older than 22.
   - The Windows seat's scan at a release stays as a second check, not the
     gate.
