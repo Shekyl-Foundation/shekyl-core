@@ -231,6 +231,9 @@ pub fn construct_multisig_output(
     amount: u64,
     network: &NetworkId,
 ) -> Result<MultisigOutputData, CryptoError> {
+    // The address's refusals first, the ones a sender checks before it
+    // selects inputs: an output is built only to a group that check passes.
+    check_group_keys(address)?;
     let tx_key = position.tx_key();
     let output_index = position.index();
     let out_idx = u8::try_from(output_index)

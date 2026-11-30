@@ -148,34 +148,100 @@ fn member_sign(
     )
 }
 
-/// [`check_group_keys`] accepts a group construction pays, and refuses a
-/// group point construction refuses, with the same error.
+/// [`check_group_keys`] makes exactly the refusals
+/// [`construct_multisig_output`] makes on an address, whatever the
+/// transaction key: it accepts the group construction pays, and refuses
+/// each bad address with the error construction reports.
 #[test]
-fn check_group_keys_accepts_a_group_construction_can_pay() {
+fn check_group_keys_agrees_with_construct_multisig_output() {
     let g = group(3, 2);
-    check_group_keys(&g.address).expect("a dealer-shaped group is payable");
-
-    let bad = MultisigAddressPayload::new(
-        Network::Testnet,
-        g.address.n_total(),
-        g.address.m_required(),
-        [0u8; 32],
-        *g.address.y_group(),
-        g.address.group_kem_pubkey().to_vec(),
-        g.address.hybrid_kem_pubkeys().to_vec(),
-    )
-    .expect("the address crate stores the points unchecked");
-    let checked = check_group_keys(&bad).expect_err("an order-4 group point");
-    let Err(built) =
-        construct_multisig_output(tx_key().output_positions(1).at(0).unwrap(), &bad, 1, &NET)
-    else {
-        panic!("construction refuses the same point");
+    let a = &g.address;
+    let with = |b: [u8; 32], y: [u8; 32], group_kem: Vec<u8>, members: Vec<Vec<u8>>| {
+        MultisigAddressPayload::new(
+            Network::Testnet,
+            a.n_total(),
+            a.m_required(),
+            b,
+            y,
+            group_kem,
+            members,
+        )
+        .expect("the address crate stores the points and KEM keys unchecked")
     };
-    assert_eq!(
-        core::mem::discriminant(&checked),
-        core::mem::discriminant(&built),
-        "{checked} against {built}"
-    );
+    let group_kem = a.group_kem_pubkey().to_vec();
+    let members = a.hybrid_kem_pubkeys().to_vec();
+    // y = 2: not a point.
+    let mut not_a_point = [0u8; 32];
+    not_a_point[0] = 2;
+    // -B: each point prime-order, their sum the identity.
+    let minus_b = (-curve25519_dalek::edwards::CompressedEdwardsY(*a.b_group())
+        .decompress()
+        .unwrap())
+    .compress()
+    .to_bytes();
+    // A low-order X25519 half (u = 0) on the group KEM key.
+    let mut low_order_group = group_kem.clone();
+    low_order_group[..32].fill(0);
+    // An ML-KEM half that does not parse: every coefficient above q.
+    let mut bad_ml_kem = group_kem.clone();
+    bad_ml_kem[32..].fill(0xff);
+    let mut bad_member = members.clone();
+    bad_member[1][32..].fill(0xff);
+
+    let cases = [
+        ("payable", a.clone()),
+        (
+            "order-4 b_group",
+            with([0u8; 32], *a.y_group(), group_kem.clone(), members.clone()),
+        ),
+        (
+            "y_group not a point",
+            with(
+                *a.b_group(),
+                not_a_point,
+                group_kem.clone(),
+                members.clone(),
+            ),
+        ),
+        (
+            "y_group = -b_group",
+            with(*a.b_group(), minus_b, group_kem.clone(), members.clone()),
+        ),
+        (
+            "low-order group X25519",
+            with(*a.b_group(), *a.y_group(), low_order_group, members.clone()),
+        ),
+        (
+            "bad group ML-KEM",
+            with(*a.b_group(), *a.y_group(), bad_ml_kem, members.clone()),
+        ),
+        (
+            "bad member ML-KEM",
+            with(*a.b_group(), *a.y_group(), group_kem.clone(), bad_member),
+        ),
+    ];
+    let tx_key = tx_key();
+    for (name, address) in &cases {
+        let checked = check_group_keys(address);
+        let built =
+            construct_multisig_output(tx_key.output_positions(1).at(0).unwrap(), address, 1, &NET);
+        match (&checked, &built) {
+            (Ok(()), Ok(_)) => assert_eq!(*name, "payable"),
+            (Err(c), Err(b)) => {
+                assert_ne!(*name, "payable");
+                assert_eq!(
+                    core::mem::discriminant(c),
+                    core::mem::discriminant(b),
+                    "{name}: {c} against {b}"
+                );
+            }
+            _ => panic!(
+                "{name}: check {:?} disagrees with construction {:?}",
+                checked.as_ref().err(),
+                built.as_ref().err().map(ToString::to_string)
+            ),
+        }
+    }
 }
 
 /// The receive positive and the spend positive together: every member opens
