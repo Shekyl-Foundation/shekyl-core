@@ -499,6 +499,12 @@ secret-dependent jump laid out backwards is a back-edge too.
   batch inversion, ML-KEM (fips203) and fips204's coefficient helpers.
 - **Report-only until CA-5's review:** the prover's own code and the rest of
   fips204 (§5).
+- **Windows MSVC, at each release on the Windows seat:** CI has no reader for
+  MSVC's PDB debug info. The seat runs the strict rule over the MSVC release
+  binaries and the GUI wallet, and the GUI release, the shipped Windows
+  prover, does not publish without that record (`docs/RELEASE_CHECKLIST.md`).
+  It moves into CI if LLVM's native PDB reader gives the inline frames the
+  gate needs.
 
 ## 3. `CA-3` — no constant-time evidence for post-quantum signing
 
