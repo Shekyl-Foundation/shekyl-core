@@ -1197,7 +1197,7 @@ at `c72048125560c11112daaf464a6acfa65cc3e1da`     curve-tree root CEN-B5 compare
     then hand zeros to `shekyl_fcmp_verify`. (d) Zeros are not rejected at
     decode: `deserialize_tree_root` (`rust/shekyl-fcmp/src/proof.rs:1184`)
     goes through `shekyl_helioselene`'s `from_bytes`, which maps `x = 0` to the
-    **identity point** (`rust/shekyl-helioselene/src/point.rs:383`–`:418`),
+    **identity point** (at `1a7ae09f18`, where the crate had moved, `rust/shekyl-helioselene/src/point.rs:383`–`:418`),
     so a proof anchored at genesis is verified against root = *O*.
     **Why this is consequence-free and the verdict stands:** the state at
     height 0 is the empty tree, which has no members, so no honest proof
