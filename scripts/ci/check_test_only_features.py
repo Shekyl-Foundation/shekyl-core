@@ -512,6 +512,29 @@ CONSUMER_OWNED: dict[tuple[str, str], tuple[str, str]] = {
 # false`; `shekyl-chain-sync` takes none).
 PERMANENT: dict[tuple[str, str], str] = {
     (
+        "shekyl-helioselene",
+        "std",
+    ): "the std build of the Helios/Selene curve cycle, which every shipped "
+    "consumer takes (shekyl-curve-generators and shekyl-fcmp-proofs forward "
+    "their own `std` to it). A production surface, inherited with the crate "
+    "when it became first-party (2026-11-29)",
+    (
+        "shekyl-helioselene",
+        "alloc",
+    ): "the alloc build without std: the divisor-backed curve operations and "
+    "std-shims' collections. `std` turns it on. A production surface",
+    (
+        "shekyl-helioselene",
+        "ec-divisors",
+    ): "the implicit feature of the optional ec-divisors dependency, which "
+    "`alloc` switches on: the divisors the FCMP++ prover's curve gadgets use. "
+    "A production surface",
+    (
+        "shekyl-helioselene",
+        "std-shims",
+    ): "the implicit feature of the optional std-shims dependency, which "
+    "`alloc` switches on: the no_std collections. A production surface",
+    (
         "shekyl-mempool",
         "pool",
     ): "the pool itself: the store, the door, the relay bit, the reconcile "
@@ -674,6 +697,7 @@ GOVERNED_OWNERS: frozenset[str] = frozenset(
         "shekyl-p-store",
         "shekyl-os-account",
         "shekyl-logging",
+        "shekyl-helioselene",
     }
 )
 
