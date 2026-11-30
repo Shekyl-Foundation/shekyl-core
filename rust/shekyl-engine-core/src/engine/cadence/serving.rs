@@ -10,7 +10,6 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 
 use shekyl_engine_file::WalletFile;
-use shekyl_operator_alarm::AlarmCondition;
 
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::serving::ServingStartError;
@@ -75,10 +74,11 @@ where
         "serving-liveness"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        // Each serving lifecycle carries its own alarm board on its handle
-        // (`ServingHandle::alarms`); the driver has no condition to park.
-        None
+    fn park_conditions(&self) -> shekyl_operator_alarm::WatchedRows {
+        // The serving rows are the serving task's to report, on the
+        // engine's board, under the task's own guard and its probes'; this
+        // leg only restarts the task, so it watches no row to park.
+        shekyl_operator_alarm::WatchedRows::NONE
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -118,9 +118,10 @@ where
                 Ok(None) | Err(ServingStartError::AlreadyRunning) => {}
                 Err(e) => {
                     // Named rather than silent (rule 82); the leg retries on
-                    // the next chain advance, and repeated failure alarms
-                    // through the serving lifecycle's own board once a task
-                    // does start and then faults.
+                    // the next chain advance. Until a task starts, the
+                    // serving rows on the engine's board stay as they were
+                    // last reported, never armed: a task that never started
+                    // never armed them.
                     tracing::warn!(
                         error = %e,
                         "serving-liveness leg: start attempt failed; \

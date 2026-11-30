@@ -293,7 +293,7 @@ pub const PQC_MAX_SIGNATURE_BLOB: usize = 32768;
 /// already-bounded `n_padded_outputs` (≤ [`MAX_OUTPUTS`] for any valid tx);
 /// `saturating_mul` keeps it overflow-safe.
 #[must_use]
-pub fn bp_plus_weight_clawback(n_padded_outputs: usize) -> usize {
+pub const fn bp_plus_weight_clawback(n_padded_outputs: usize) -> usize {
     if n_padded_outputs <= 2 {
         return 0;
     }
@@ -1490,6 +1490,10 @@ pub use txid::{
 
 mod signing_preimage;
 pub use signing_preimage::{tx_signable, PqcSigningPreimage, FCMP_SPEND_SIGNING, TX_SIGNABLE};
+
+pub mod weight;
+#[cfg(test)]
+mod weight_tests;
 
 /// A transaction's bytes as the chain store's three segments.
 ///

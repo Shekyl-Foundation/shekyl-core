@@ -15,7 +15,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use shekyl_engine_file::WalletFile;
-use shekyl_operator_alarm::{AlarmCondition, OperatorAlarms};
+use shekyl_operator_alarm::{CadencePark, OperatorAlarms, WatchedRows};
 
 use super::super::claim_dispatch::ClaimTickOutcome;
 use super::super::signer::EngineSignerKind;
@@ -25,7 +25,8 @@ use super::super::traits::{
 use super::super::Engine;
 use super::{CadenceLeg, WeakEngine};
 
-/// Consecutive claim-leg faults before [`AlarmCondition::EpochClaim`]
+/// Consecutive claim-leg faults before
+/// [`EpochClaim`](shekyl_operator_alarm::AlarmCondition::EpochClaim)
 /// raises (rule 175: rationale + bounds).
 ///
 /// **Rationale.** One fault is routine (a daemon restart, a transient
@@ -141,7 +142,8 @@ where
     /// computer, or a loopback address) — the same embedder-supplied target
     /// leg 2 serves over.
     pub(crate) daemon: shekyl_rpc_transport::DaemonTarget,
-    /// The driver's shared board ([`super::CadenceHandle::alarms`]).
+    /// The wallet's board ([`Engine::operator_alarms`](crate::engine::Engine::operator_alarms)),
+    /// which the driver and every serving start share.
     pub(crate) alarms: Arc<OperatorAlarms>,
     pub(crate) state: Arc<std::sync::Mutex<ClaimLegState>>,
 }
@@ -189,6 +191,10 @@ pub(crate) fn claim_complete(
     s.held = new_held;
     s.evaluated_at_epoch = Some(settled);
     s.consecutive_faults = 0;
+    // The sweep above is the forfeit floor. Arm the row even when nothing
+    // was forfeited, so "checked, nothing forfeited" is a reading this
+    // evaluation earned. A faulted fire does not reach here.
+    shekyl_operator_alarm::cadence::report_forfeit_evaluated(alarms);
     shekyl_operator_alarm::cadence::apply_claim(
         alarms,
         shekyl_operator_alarm::cadence::ClaimObservation::Current,
@@ -241,8 +247,8 @@ where
         "epoch-claim"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        Some(AlarmCondition::EpochClaim)
+    fn park_conditions(&self) -> WatchedRows {
+        WatchedRows::parked_by(CadencePark::Claim)
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

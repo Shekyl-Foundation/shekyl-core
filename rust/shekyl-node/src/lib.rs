@@ -1010,7 +1010,9 @@ impl StoreSites {
             horizons,
             genesis: genesis_pin_of(rules),
             directory: config.data_dir.clone(),
-            chain: config.data_dir.join("chain.db"),
+            chain: config
+                .data_dir
+                .join(shekyl_daemon_config::marker::CHAIN_STORE_FILE),
             pool: config.data_dir.join("pool.db"),
         })
     }
@@ -1097,14 +1099,17 @@ fn open_pool(
     .map_err(|error| OpenError::Pool(format!("{error:?}")))?;
     match opened {
         PoolOpen::Recreated { from } => tracing::warn!(
+            target: "txpool",
             %from,
             "the pool file is a layout this release does not speak; it was recreated empty"
         ),
         PoolOpen::Finished => tracing::info!(
+            target: "txpool",
             "the pool file's creation was cut short (a power loss on an earlier start); \
              it was finished empty"
         ),
         PoolOpen::SetAside { to } => tracing::warn!(
+            target: "txpool",
             moved_to = %to.display(),
             "the pool file was a creation cut short before the engine finished it (a power \
              loss on an earlier start); it was moved aside and a fresh pool created"

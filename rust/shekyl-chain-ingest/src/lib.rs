@@ -149,6 +149,13 @@ mod cache_window;
 pub mod chain_drive;
 #[cfg(feature = "pipeline")]
 mod chain_facts;
+#[cfg(all(test, feature = "pipeline"))]
+mod chain_l;
+/// Chain L's snapshot at a named event, for a reader outside this crate:
+/// the emission-claim bench row and the wallet's body-fill walks
+/// (`CHAIN_FORGE.md` §8). Behind the TEST_ONLY `chain-l` feature.
+#[cfg(all(feature = "pipeline", any(test, feature = "chain-l")))]
+pub mod chain_l_snapshot;
 #[cfg(feature = "pipeline")]
 pub mod connector;
 pub mod corpus;
@@ -255,6 +262,11 @@ pub mod schedule;
 pub mod seed;
 #[cfg(feature = "pipeline")]
 pub mod sequencer;
+#[cfg(all(
+    feature = "pipeline",
+    any(test, feature = "bench-internals", feature = "chain-l")
+))]
+pub(crate) mod snapshot;
 // The live arrival path: one door, the router, the connector.
 #[cfg(feature = "pipeline")]
 pub mod service;

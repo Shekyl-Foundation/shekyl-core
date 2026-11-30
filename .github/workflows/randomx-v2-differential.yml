@@ -56,10 +56,10 @@
 #   dispatch can still produce a green run while the T5 budget
 #   question is open.
 #
-# * Weekly cron (`0 6 * * 1`): the FULL 1024-pin `full-parity` sweep.
-#   The daily 05:00 cron runs that job's 19-dataset subset; the Monday
+# * Weekly cron (`13 6 * * 1`): the FULL 1024-pin `full-parity` sweep.
+#   The daily 05:11 cron runs that job's 19-dataset subset; the Monday
 #   cron is what selects the full scope (see `PARITY_SEED_COUNT`,
-#   which keys on `schedule != '0 5 * * *'`). This cron previously also
+#   which keys on `schedule != '11 5 * * *'`). This cron previously also
 #   drove the weekly `cargo-mutants` sweep; that job is DELETED (see
 #   below), but the cron is deliberately KEPT because full-parity's
 #   full sweep is its other consumer — removing it alongside the job
@@ -91,8 +91,8 @@
 # `nightly.yml` 03:17 UTC + `codeql.yml` Monday 04:29 UTC to avoid
 # resource collisions).
 #
-# Cron offset: `0 5 * * *` for daily structural-validate runs;
-# `0 6 * * 1` for the weekly full-parity sweep (formerly also the
+# Cron offset: `11 5 * * *` for daily structural-validate runs;
+# `13 6 * * 1` for the weekly full-parity sweep (formerly also the
 # cargo-mutants run, deleted with the T18 re-scope).
 
 name: randomx-v2-differential
@@ -252,10 +252,10 @@ jobs:
     # draft (ruled 2026-11-16: a draft skips this lane, and marking it ready
     # runs it). The verdict ratchet and native-arm carry the same condition,
     # written out: actionlint cannot check an expression behind a YAML alias.
-    if: (github.event_name != 'schedule' || github.event.schedule == '0 5 * * *') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: (github.event_name != 'schedule' || github.event.schedule == '11 5 * * *') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     env:
       # Runtime-mode sizing: per-PR/push/dispatch events run the R1-D4
-      # §F2 per-PR subset (16×8 = 128 pairs); the daily 05:00 cron (the
+      # §F2 per-PR subset (16×8 = 128 pairs); the daily 05:11 cron (the
       # only schedule that reaches this job, per the `if:` above) runs
       # full nightly sizing (32×32 = 1024). Same fail-safe shape as
       # full-parity's scope selector.
@@ -409,6 +409,32 @@ jobs:
         # production code path branches on `test-internals`, per
         # §5.6 + R1-D10 (b) close).
         run: cargo test --locked -p shekyl-pow-randomx --features test-internals
+      - name: 'nightly: rounding blocks against both oracles, long tier (x86_64)'
+        # fpu_rounding's asm! blocks against the test-only oracles, per
+        # operation and mode, at 20 million rounds per operand class
+        # (docs/design/RANDOMX_ROUNDING_DECISION.md §2, §4); the quick tier
+        # runs in every cargo test of the crate. Scheduled runs only, keyed
+        # on the event rather than a cron string. Measured 2026-11-28 on a
+        # shared x86 build VM: 374 s for this step, 550 s for the census below.
+        if: github.event_name == 'schedule'
+        working-directory: rust
+        env:
+          RANDOMX_FP_FUZZ_N: "20000000"
+        run: |
+          cargo test --release --locked -p shekyl-pow-randomx --lib -- \
+            --ignored --exact fpu_rounding::tests::blocks_match_both_oracles_long --nocapture
+      - name: 'nightly: subnormal census, long tier (x86_64)'
+        # No subnormal or NaN reaches or leaves a floating-point
+        # instruction over 8 seedhashes x 64 hashes, and the two program
+        # shapes the proof rests on hold (decision record §5; spec anchor
+        # in RANDOMX_V2_SPEC_ANCHORS.md Tier 4). Scheduled runs only.
+        if: github.event_name == 'schedule'
+        working-directory: rust
+        env:
+          RANDOMX_FP_CENSUS_SEEDHASHES: "8"
+        run: |
+          cargo test --release --locked -p shekyl-pow-randomx --lib -- \
+            --ignored --exact vm::subnormal_tests::no_subnormal_reaches_or_leaves_an_instruction_long --nocapture
       - name: extended crate-invariant script
         # Per §5.5.4 + R1-D13 + the C10 script extension: assert
         # the workspace-wide crate-isolation invariants extend to
@@ -427,7 +453,7 @@ jobs:
     #   class — 1.817× recorded 2026-07-04 — but it is a tripwire and
     #   tripwires fire) cannot abort the merge-blocking gates ordered
     #   after it (test-internals, crate invariants).
-    # * Cadence: daily 05:00 cron, plus dispatch ONLY when the
+    # * Cadence: daily 05:11 cron, plus dispatch ONLY when the
     #   `runtime_modes` input is set — a parity-recovery dispatch
     #   (parity_scope=full) must be able to produce a green run while
     #   the T5 budget question is open.
@@ -446,7 +472,7 @@ jobs:
     # ≈ 10–20 min; 90 leaves shared-runner margin — measure the first
     # crons before tightening.
     timeout-minutes: 90
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.runtime_modes)
+    if: (github.event_name == 'schedule' && github.event.schedule == '11 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.runtime_modes)
     strategy:
       fail-fast: false
       matrix:
@@ -543,7 +569,7 @@ jobs:
     # Dominated by the C-reference build and the cargo build, not by
     # the 36 s ratchet itself.
     timeout-minutes: 30
-    if: (github.event_name != 'schedule' || github.event.schedule == '0 5 * * *') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: (github.event_name != 'schedule' || github.event.schedule == '11 5 * * *') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     steps:
       - uses: actions/checkout@v5
         with:
@@ -794,7 +820,7 @@ jobs:
     # not transfer uniformly to this workload either, which is the same
     # lesson as the extrapolation it replaced. 40 stays.
     timeout-minutes: 40
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.rotation_index != '')
+    if: (github.event_name == 'schedule' && github.event.schedule == '11 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.rotation_index != '')
     strategy:
       fail-fast: false
       matrix:
@@ -934,7 +960,7 @@ jobs:
     # action as every other lane in this workflow. Each mode is its own
     # process, so peak memory is one ~2 080 MiB dataset.
     #
-    # Scope: the daily 05:00 cron and a "daily" dispatch run genesis,
+    # Scope: the daily 05:11 cron and a "daily" dispatch run genesis,
     # canonical, the miner known answer and corpus seeds 0-15 (19
     # datasets); the Monday cron and a "full" dispatch run all 32 seeds,
     # every one of the 1024 canonical pins. A divergence is halt-on-red
@@ -952,7 +978,7 @@ jobs:
       env:
         DEBIAN_FRONTEND: noninteractive
     env:
-      PARITY_SEED_COUNT: ${{ ((github.event_name == 'workflow_dispatch' && inputs.parity_scope == 'full') || (github.event_name == 'schedule' && github.event.schedule != '0 5 * * *')) && '32' || '16' }}
+      PARITY_SEED_COUNT: ${{ ((github.event_name == 'workflow_dispatch' && inputs.parity_scope == 'full') || (github.event_name == 'schedule' && github.event.schedule != '11 5 * * *')) && '32' || '16' }}
     steps:
       - name: set apt conf
         run: |
@@ -1063,7 +1089,7 @@ jobs:
     # T2 + pins + the SERIAL three-leg correctness mode sum to ~75+ min
     # on a 4-vCPU runner; measure the first runs before tightening.
     timeout-minutes: 120
-    if: (github.event_name != 'schedule' || github.event.schedule == '0 5 * * *') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: (github.event_name != 'schedule' || github.event.schedule == '11 5 * * *') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     steps:
       - uses: actions/checkout@v5
         with:
@@ -1089,6 +1115,33 @@ jobs:
       - name: cargo test --release verifier crate (native arm)
         working-directory: rust
         run: cargo test --release --locked -p shekyl-pow-randomx
+      - name: 'nightly: rounding blocks against both oracles, long tier (native arm)'
+        # fpu_rounding's asm! blocks against the test-only oracles, per
+        # operation and mode, at 20 million rounds per operand class
+        # (docs/design/RANDOMX_ROUNDING_DECISION.md §2, §4); the quick tier
+        # runs in every cargo test of the crate. Scheduled runs only, keyed
+        # on the event rather than a cron string. The release build is the
+        # step above's; this adds the run alone (minutes on the floor device;
+        # see the decision record §7).
+        if: github.event_name == 'schedule'
+        working-directory: rust
+        env:
+          RANDOMX_FP_FUZZ_N: "20000000"
+        run: |
+          cargo test --release --locked -p shekyl-pow-randomx --lib -- \
+            --ignored --exact fpu_rounding::tests::blocks_match_both_oracles_long --nocapture
+      - name: 'nightly: subnormal census, long tier (native arm)'
+        # No subnormal or NaN reaches or leaves a floating-point
+        # instruction over 8 seedhashes x 64 hashes, and the two program
+        # shapes the proof rests on hold (decision record §5; spec anchor
+        # in RANDOMX_V2_SPEC_ANCHORS.md Tier 4). Scheduled runs only.
+        if: github.event_name == 'schedule'
+        working-directory: rust
+        env:
+          RANDOMX_FP_CENSUS_SEEDHASHES: "8"
+        run: |
+          cargo test --release --locked -p shekyl-pow-randomx --lib -- \
+            --ignored --exact vm::subnormal_tests::no_subnormal_reaches_or_leaves_an_instruction_long --nocapture
       - name: cargo test --release T2 adversarial_corpus_byte_equality (native arm)
         working-directory: rust
         run: |

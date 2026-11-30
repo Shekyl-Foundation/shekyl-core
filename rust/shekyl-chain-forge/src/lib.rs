@@ -28,12 +28,15 @@ pub mod seed;
 pub use hosted::{
     Fetched, HostedChain, HostedFault, Layer, LayerMismatch, MissingLayer, OrasPin, Pins,
 };
-pub use ledger::{BlocksTxt, Branch, Difference, LedgerFault, Line};
+pub use ledger::{BlocksTxt, Branch, Difference, LedgerFault, Line, MAIN_BRANCH};
 pub use manifest::{
     sha256_hex, EventRecord, Manifest, ManifestFault, PlanRef, ScheduleRecord, SwitchRecord,
     MANIFEST_FORMAT_VERSION,
 };
-pub use plan::{close_event, is_close_event, Action, EpochBlocks, Plan, PlanFault, Schedule, Step};
+pub use plan::{
+    close_event, close_shard, is_close_event, Action, Check, EpochBlocks, FillTo, Plan, PlanFault,
+    Schedule, Step,
+};
 pub use seed::{
     message_id, seed_for, seed_for_message, PlanSeed, Role, SeedFault, SEED_CUSTOMIZATION,
 };

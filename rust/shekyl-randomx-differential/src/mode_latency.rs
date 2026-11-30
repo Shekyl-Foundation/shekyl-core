@@ -72,7 +72,7 @@
 //! ## Cadence
 //!
 //! **Wired** (test-regime hardening runtime-mode change, 2026-07):
-//! the daily 05:00 cron in `randomx-v2-differential.yml`'s dedicated
+//! the daily 05:11 cron in `randomx-v2-differential.yml`'s dedicated
 //! `runtime-modes` job (main + dev matrix), plus opt-in
 //! `workflow_dispatch` via the `runtime_modes` input — and not the
 //! per-PR workflow (per R1-D12 (c) + R1-D7's per-PR budget). History:

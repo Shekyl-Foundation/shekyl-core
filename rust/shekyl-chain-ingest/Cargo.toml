@@ -67,7 +67,29 @@ fetch = ["dep:shekyl-rpc-client", "dep:shekyl-rpc-types"]
 # it: `harness` is TEST_ONLY and no feature of this crate may turn it on
 # (check_test_only_features.py). The bench target requires both, and the
 # capture script names both on its command line.
-bench-internals = ["pipeline", "dep:tempfile"]
+bench-internals = ["pipeline", "dep:tempfile", "dep:sha2", "dep:shekyl-hash-budget"]
+# chain-l: Chain L's snapshot at a named event (`chain_l_snapshot.rs`,
+# CHAIN_FORGE.md §8) for a reader outside this crate: the emission-claim
+# bench row and shekyl-engine-core's body-fill walks, which open it as a
+# daemon's chain store before the daemon starts. A TEST_ONLY feature
+# (check_test_only_features.py): no feature here enables it. The enablers
+# are shekyl-engine-core's [dev-dependencies] edge and the emission-claim
+# bench's required-features. shekyl-chain-forge's own dev edge to this
+# crate does not name it, but a workspace build (`cargo test --workspace`,
+# `cargo clippy --workspace`) unifies features across the selected
+# packages' dev edges, so engine-core's edge turns it on for chain-forge's
+# tests too, and that test binary links a second chain-forge copy. The
+# executor already uses this crate. The second copy stays harmless because
+# this feature's public types are this crate's own: a record, a height, the
+# rules, a sealed directory. No chain-forge type crosses the edge, and
+# `snapshot` stays crate-private, so a consumer opens a store only through
+# the event, which holds the copy to the seal and the pinned digest.
+chain-l = [
+    "pipeline",
+    "dep:sha2",
+    "dep:shekyl-hash-budget",
+    "dep:shekyl-chain-forge",
+]
 replay-cli = [
     "pipeline",
     "fetch",
@@ -146,6 +168,14 @@ required-features = ["bench-internals", "harness"]
 name = "block_path_full_iai"
 harness = false
 required-features = ["bench-internals", "harness"]
+
+# An emission claim's block connected (BA-T2's emission-claim shape, as
+# BA-T41 counts a connect), over Chain L's first-settled-epoch snapshot:
+# a 34 MB store and the pinned chain, so the nightly capture's.
+[[bench]]
+name = "emission_claim_iai"
+harness = false
+required-features = ["bench-internals", "harness", "chain-l"]
 
 # One body response built from the store (BA-T44): the sync owner's
 # `serve_bodies`, over the block-path driver's store.
@@ -276,6 +306,13 @@ shekyl-archival-fetch-sched = { path = "../shekyl-archival-fetch-sched", optiona
 
 # bench-internals: the bench store's own directory (`bench_support.rs`).
 tempfile = { workspace = true, optional = true }
+# The snapshot cache's file digest (`snapshot.rs`, bench-internals and tests).
+sha2 = { workspace = true, optional = true }
+# Chain L's pin and fetched files, for the TEST_ONLY `chain-l` feature
+# alone. shekyl-chain-forge's own edge to this crate is a dev edge, so the
+# library graph has no cycle. A workspace test build that also enables
+# `chain-l` links a second chain-forge copy; see the feature comment.
+shekyl-chain-forge = { path = "../shekyl-chain-forge", optional = true }
 
 # replay-cli: argument parsing as shekyl-cli does it; HTTP transport for
 # `fetch`; SETTLEMENT_EPOCH_BLOCKS — a consensus constant, not a flag.
@@ -300,6 +337,7 @@ curve25519-dalek = { version = "4", default-features = false, features = ["alloc
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
+sha2 = { workspace = true }
 # The hosted shard-fill chain's pin and the check a fetched copy passes
 # (`forged_fill`, CHAIN_FORGE.md CF-4a). The forge's library only: no
 # driver, no seeded entry point (its own normal edges are the plan's and

@@ -388,8 +388,18 @@ pub(super) async fn fill_closed_shard(
     arc: &Arc<RwLock<super::super::Engine<super::super::SoloSigner>>>,
     closed: &Closed,
 ) {
-    let shard = closed.shard;
-    let started = closed.started;
+    fill_shard(daemon, arc, closed.shard, closed.started).await;
+}
+
+/// Fill `shard` into the persona body store through the market fill, the
+/// bond's own path, while the node still holds its bodies. `started` is
+/// when the walk began, for the elapsed time it logs.
+pub(super) async fn fill_shard(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::super::Engine<super::super::SoloSigner>>>,
+    shard: ShardId,
+    started: Instant,
+) {
     let holdings = shekyl_archival_retention::HoldingsDescriptor {
         kind: shekyl_archival_retention::HoldingsKind::ShardSetCompact,
         shard_ids: shekyl_archival_retention::ShardSet::new(vec![shard.to_raw()])
@@ -413,7 +423,6 @@ pub(super) async fn price_closed_shard(
     closed: &Closed,
     schedule: RegtestSchedule,
 ) -> ClosedShard {
-    use shekyl_archival_retention::{SettlementEpochBlocks, SettlementSchedule};
     let Closed {
         shard,
         close_height,
@@ -422,6 +431,42 @@ pub(super) async fn price_closed_shard(
         cap,
         started,
     } = *closed;
+    let Priced {
+        priced_by_epoch,
+        pass_height,
+    } = price_shard(daemon, shard, close_height, cap, schedule, started).await;
+    ClosedShard {
+        shard,
+        close_height,
+        priced_by_epoch,
+        pass_height,
+        spends,
+        archival_bytes,
+    }
+}
+
+/// The slash pass that priced a closed shard.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Priced {
+    /// The settled epoch whose pass first found the shard final.
+    pub(super) priced_by_epoch: u64,
+    /// The block that ran that pass; a compact join is admissible above it.
+    pub(super) pass_height: u64,
+}
+
+/// Mine through the slash pass that prices `shard` (closed at
+/// `close_height`, final `cap` blocks later), so a compact join onto it is
+/// admissible, and read the watermark back. `started` is when the walk
+/// began, for the elapsed time it logs.
+pub(super) async fn price_shard(
+    daemon: &RegtestDaemon,
+    shard: ShardId,
+    close_height: u64,
+    cap: u64,
+    schedule: RegtestSchedule,
+    started: Instant,
+) -> Priced {
+    use shekyl_archival_retention::{SettlementEpochBlocks, SettlementSchedule};
     let sched = SettlementSchedule::new(
         SettlementEpochBlocks::new(schedule.seb).expect("a schedule's epoch is non-zero"),
     );
@@ -470,12 +515,8 @@ pub(super) async fn price_closed_shard(
         daemon.height().await,
         started.elapsed()
     );
-    ClosedShard {
-        shard,
-        close_height,
+    Priced {
         priced_by_epoch,
         pass_height,
-        spends,
-        archival_bytes,
     }
 }

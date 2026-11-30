@@ -56,30 +56,56 @@ use super::{AlarmCondition, DegradedCause, DisarmedReason, OperatorAlarm, Operat
 /// clean-shutdown signal ("a clean caller-initiated shutdown has no posture
 /// state, deliberately"). On the way out it disarms both conditions rather than
 /// clearing them: a supervisor that is gone is not a transport that is well.
+///
+/// `stop` is the serving task saying the host is going away. It is preferred
+/// over the sender dropping: the rows then read not-serving, which is the
+/// host, not a transport that failed. The caller awaits this task. Aborting
+/// it would drop the guard as [`DisarmedReason::CheckStopped`] and skip the
+/// reason.
+///
+/// It holds a [`CheckGuard`](super::CheckGuard) over both conditions for its
+/// whole run. A panic leaves them reading [`DisarmedReason::CheckStopped`].
+/// A clean exit writes its reason and defuses the guard.
 pub fn spawn_tor_posture_translator(
     posture: watch::Receiver<TorPosture>,
     alarms: Arc<OperatorAlarms>,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move { translate(posture, &alarms).await })
+    tokio::spawn(async move {
+        let guard = alarms.check_guard(super::CheckOwner::Tor);
+        let stop = std::pin::pin!(stop);
+        translate(posture, &alarms, stop, guard).await;
+    })
 }
 
-async fn translate(mut posture: watch::Receiver<TorPosture>, alarms: &OperatorAlarms) {
+async fn translate(
+    mut posture: watch::Receiver<TorPosture>,
+    alarms: &OperatorAlarms,
+    mut stop: std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
+    guard: super::CheckGuard,
+) {
     loop {
         // Scoped so the watch borrow is released before the await below.
         let current = posture.borrow_and_update().clone();
         apply(alarms, &current);
-        if posture.changed().await.is_err() {
-            break;
+        tokio::select! {
+            biased;
+            () = &mut stop => {
+                // The host is stopping. Not-serving, not a failed transport,
+                // and not CheckStopped: this exit is the caller's.
+                alarms.disarm_owner(super::CheckOwner::Tor, DisarmedReason::NotServing);
+                guard.defuse();
+                return;
+            }
+            changed = posture.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
         }
     }
-    alarms.disarm(
-        AlarmCondition::TransportLiveness,
-        DisarmedReason::TransportStopped,
-    );
-    alarms.disarm(
-        AlarmCondition::VanguardIntegrity,
-        DisarmedReason::TransportStopped,
-    );
+    alarms.disarm_owner(super::CheckOwner::Tor, DisarmedReason::TransportStopped);
+    guard.defuse();
 }
 
 /// Map one published posture onto the board.
@@ -176,7 +202,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::{AlarmLifetime, Arming, ConditionState, IncidentId, RaisedAlarm};
+    use crate::{AlarmLifetime, Arming, IncidentId, RaisedAlarm};
 
     fn socks() -> SocketAddr {
         "127.0.0.1:9050".parse().expect("loopback addr")
@@ -197,10 +223,7 @@ mod tests {
     }
 
     fn live(alarms: &OperatorAlarms, condition: AlarmCondition) -> Option<RaisedAlarm> {
-        alarms
-            .board()
-            .condition(condition)
-            .and_then(ConditionState::live)
+        alarms.board().condition(condition).live()
     }
 
     fn queued(alarms: &OperatorAlarms) -> Vec<OperatorAlarm> {
@@ -212,11 +235,8 @@ mod tests {
             .collect()
     }
 
-    fn arming(alarms: &OperatorAlarms, condition: AlarmCondition) -> Option<Arming> {
-        alarms
-            .board()
-            .condition(condition)
-            .map(ConditionState::arming)
+    fn arming(alarms: &OperatorAlarms, condition: AlarmCondition) -> Arming {
+        alarms.board().condition(condition).arming()
     }
 
     fn transport_incident(alarms: &OperatorAlarms) -> Option<IncidentId> {
@@ -308,7 +328,7 @@ mod tests {
         assert!(transport_incident(&alarms).is_none());
         assert_eq!(
             arming(&alarms, AlarmCondition::TransportLiveness),
-            Some(Arming::Armed),
+            Arming::Armed,
             "the liveness check is running the whole time — that is why it can say nothing",
         );
     }
@@ -328,7 +348,7 @@ mod tests {
             apply(&alarms, &posture);
             assert_eq!(
                 arming(&alarms, AlarmCondition::VanguardIntegrity),
-                Some(Arming::Disarmed(DisarmedReason::TransportNotReady)),
+                Arming::Disarmed(DisarmedReason::TransportNotReady),
                 "no incarnation means the guard topology is unknown, not known-good: {posture:?}",
             );
         }
@@ -340,7 +360,7 @@ mod tests {
         apply(&alarms, &ready(false, None));
         assert_eq!(
             arming(&alarms, AlarmCondition::VanguardIntegrity),
-            Some(Arming::Armed),
+            Arming::Armed,
         );
         assert!(live(&alarms, AlarmCondition::VanguardIntegrity).is_none());
     }
@@ -488,7 +508,7 @@ mod tests {
         ));
         let alarms = Arc::new(OperatorAlarms::new());
         let mut board = alarms.subscribe();
-        let task = spawn_tor_posture_translator(rx, Arc::clone(&alarms));
+        let task = spawn_tor_posture_translator(rx, Arc::clone(&alarms), std::future::pending());
 
         // The supervisor shuts down cleanly: §3c's sender-drop signal.
         drop(tx);
@@ -500,7 +520,7 @@ mod tests {
         ] {
             assert_eq!(
                 arming(&alarms, condition),
-                Some(Arming::Disarmed(DisarmedReason::TransportStopped)),
+                Arming::Disarmed(DisarmedReason::TransportStopped),
                 "a supervisor that is gone is not a transport that is well",
             );
         }
@@ -517,9 +537,12 @@ mod tests {
 
         // The board really was published, not just mutated in place.
         assert!(board.has_changed().expect("channel alive"));
-        assert!(board
-            .borrow_and_update()
-            .condition(AlarmCondition::TransportLiveness)
-            .is_some());
+        assert!(
+            board
+                .borrow_and_update()
+                .condition(AlarmCondition::TransportLiveness)
+                .arming()
+                == Arming::Disarmed(DisarmedReason::TransportStopped)
+        );
     }
 }

@@ -22,7 +22,7 @@ use std::sync::{Arc, Weak};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::OutcomeKind;
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_operator_alarm::{AlarmCondition, OperatorAlarms};
+use shekyl_operator_alarm::{CadencePark, OperatorAlarms, WatchedRows};
 
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::staking_outcomes::held_spent_stakes;
@@ -111,8 +111,8 @@ where
         "pending-outcomes"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        Some(AlarmCondition::PendingFundsIntegrity)
+    fn park_conditions(&self) -> WatchedRows {
+        WatchedRows::parked_by(CadencePark::Outcomes)
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -164,7 +164,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use shekyl_operator_alarm::OperatorAlarm;
+    use shekyl_operator_alarm::{AlarmCondition, OperatorAlarm};
     use tokio::sync::RwLock;
 
     use super::*;
@@ -214,7 +214,7 @@ mod tests {
             alarms
                 .board()
                 .condition(AlarmCondition::PendingFundsIntegrity)
-                .and_then(shekyl_operator_alarm::ConditionState::live)
+                .live()
                 .map(shekyl_operator_alarm::RaisedAlarm::alarm)
         }
 
@@ -330,8 +330,12 @@ mod tests {
         leg_on(&after).fire(4).await;
         let row = after
             .board()
-            .condition(AlarmCondition::PendingFundsIntegrity)
-            .expect("a staker's seal still arms the row");
+            .condition(AlarmCondition::PendingFundsIntegrity);
+        assert_eq!(
+            row.arming(),
+            shekyl_operator_alarm::Arming::Armed,
+            "a staker's seal still arms the row"
+        );
         assert!(row.live().is_none(), "acknowledged: armed and quiet");
 
         // A stake reaches its end date (reference 94 + 100) with its one input

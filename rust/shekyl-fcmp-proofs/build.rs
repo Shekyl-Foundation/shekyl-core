@@ -171,8 +171,7 @@ fn generators() {
     File::create(&path)
         .expect("failed to create file in $OUT_DIR")
         .write_all(
-            format!(
-                "
+            b"
           /// The FCMP generators for Helios.
           pub static HELIOS_FCMP_GENERATORS: LazyLock<shekyl_curve_generators::FcmpGenerators<Helios>> =
             LazyLock::new(shekyl_curve_generators::FcmpGenerators::<Helios>::new);
@@ -180,8 +179,6 @@ fn generators() {
           pub static SELENE_FCMP_GENERATORS: LazyLock<shekyl_curve_generators::FcmpGenerators<Selene>> =
             LazyLock::new(shekyl_curve_generators::FcmpGenerators::<Selene>::new);
       ",
-            )
-            .as_bytes(),
         )
         .expect("couldn't write generated source code to file on disk");
 }
