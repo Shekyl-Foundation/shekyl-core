@@ -297,6 +297,8 @@ mod economics_differential;
 pub(crate) mod economics_snapshot;
 // Emission claim assembly (`EMISSION_CLAIM_BUILDER.md` §2, PR 2): the pure,
 // KAT-able derivation/assembly core the PR-3 `StakeEngine` handler drives.
+// The claims-leg weight envelope. The assembler reads it; it does not own it.
+pub(crate) mod emission_budget;
 pub(crate) mod emission_claim;
 // Emission claim-source RPC decode (`EMISSION_CLAIM_BUILDER.md` §7, PR 1):
 // the wallet-side twin of the daemon's claim-source serializer, producing

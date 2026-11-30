@@ -58,7 +58,26 @@
 # (c) a static or dynamic row on a shipped target shows a branch or a
 # class difference in an operation we reach with a secret -- the pin
 # becomes blocking for the next release, not optional.
-ignore = ["RUSTSEC-2026-0387"]
+#
+# curve25519-dalek 4.1.3 -- RUSTSEC-2026-0620 (2026-11-29), crypto audit row
+# CA-6 (docs/design/CRYPTO_AUDIT.md), ignored by Rick's ruling of 2026-11-29:
+# the AVX-512 backend can compute a scalar multiplication on an
+# attacker-chosen Edwards or Ristretto point wrongly. Affects 1.1.0-5.0.0;
+# fixed in 5.1.0.
+# Exposure: on 4.0.0-4.1.3 that backend is compiled in only by a nightly
+# toolchain, and then used only on a CPU with avx512ifma and avx512vl. Every
+# binary we ship is built on the stable toolchain rust/rust-toolchain.toml
+# pins, so none contains it. The nightly builds are not shipped: the fuzz
+# tier, and the checkct harness. A fuzz run on an AVX-512 runner could
+# exercise the backend, so a fuzz finding in curve25519-dalek arithmetic
+# there is checked against the serial backend before it is believed.
+# Why it cannot be bumped: 5.1.0 is a major version; dalek-ff-group 0.4.6 /
+# 0.5.0, ed25519-dalek 2.2 and x25519-dalek take 4.x only.
+# Reopen when ANY of: (a) the move to curve25519-dalek 5.x, queued by Rick's
+# ruling for the end of the crypto audit -- bump, drop this; (b) a shipped
+# binary is built on a nightly toolchain, or with
+# --cfg curve25519_dalek_backend; (c) a 4.x release fixes it -- bump, drop this.
+ignore = ["RUSTSEC-2026-0387", "RUSTSEC-2026-0620"]
 
 [output]
 # An "unsound" informational advisory fails the audit, as a vulnerability

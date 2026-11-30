@@ -17,6 +17,8 @@ use super::test_fixtures::{
 };
 use super::*;
 
+use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
+
 /// The size loop, then the value gate at `fee`: the order the stake engine
 /// runs them in, with the claim's own fee priced between them. The tests
 /// here name the fee directly.

@@ -1,7 +1,7 @@
 #![allow(clippy::many_single_char_names)]
 
+use alloc::vec::Vec;
 use core::ops::{Add, Neg};
-use std_shims::vec::Vec;
 
 use ff::{BatchInvert as _, Field};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};

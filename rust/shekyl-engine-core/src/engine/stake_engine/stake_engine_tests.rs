@@ -1321,9 +1321,10 @@ mod emission_claim_assembly {
 
     use crate::engine::backing_set::{BackingSet, ClaimOperands, MembershipPath};
     use crate::engine::bond_assembly::SpentRecordsDurablyPruned;
+    use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
     use crate::engine::emission_claim::test_fixtures::{snapshot, source_with};
     use crate::engine::emission_claim::{
-        derive_claimable_epochs, size_claims, EmissionClaimError, EMISSION_CLAIMS_SIZE_BUDGET,
+        derive_claimable_epochs, size_claims, EmissionClaimError,
     };
     use crate::engine::emission_source::EmissionClaimSource;
     use crate::engine::stake_engine::helpers::derive_spend_parts;

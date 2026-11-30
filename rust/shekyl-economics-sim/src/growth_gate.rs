@@ -620,19 +620,19 @@ mod tests {
             .iter()
             .map(|agg| fee_gate(&GateBlock::from_agg(agg), &params, economic))
             .collect();
-        assert_eq!(format!("{:.3}", gates[0].rho), "0.879");
+        assert_eq!(format!("{:.3}", gates[0].rho), "0.880");
         assert_eq!(format!("{:.3}", gates[0].theta_at_equal_medians), "1.188");
         let crossing = aggs
             .iter()
             .zip(&gates)
             .find(|(_, gate)| gate.rho >= gate.theta_at_equal_medians)
             .map(|(agg, _)| agg.year);
-        assert_eq!(crossing, Some(19), "rho reaches theta in year 19");
+        assert_eq!(crossing, Some(18), "rho reaches theta in year 18");
         let traffic: Vec<BlockTraffic> = aggs.iter().map(BlockTraffic::of).collect();
         assert_eq!(
             congestion_escape_year(&traffic, params.blocks_per_year()),
-            Some(19),
-            "blocks grow in year 19"
+            Some(18),
+            "blocks grow in year 18"
         );
     }
 }

@@ -515,8 +515,11 @@ impl crate::engine::output_selector::OutputSelector for OutOfSetSelector {
         _max_inputs: usize,
     ) -> Result<crate::engine::output_selector::SelectedOutputs, Self::Error> {
         Ok(crate::engine::output_selector::SelectedOutputs {
-            indices: crate::engine::output_selector::SelectedInputs::within_cap(vec![usize::MAX])
-                .expect("one index fits in a transaction"),
+            indices: crate::engine::output_selector::SelectedInputs::within_limit(
+                vec![usize::MAX],
+                1,
+            )
+            .expect("one index fits in a transaction"),
             total_covered: target,
         })
     }

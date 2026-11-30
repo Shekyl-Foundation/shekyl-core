@@ -421,7 +421,7 @@ mod tests {
         emission_share_at, relay_fee_floor, FeeCorrection, FEE_QUANTIZATION_MASK,
         RELAY_FLOOR_REFERENCE_TX_WEIGHT,
     };
-    use shekyl_tx_weight::{predict_weight, ProofLayers};
+    use shekyl_tx_weight::predict_weight;
 
     use crate::burden::normal_tx_shape;
     use crate::calibration::tree_depth_for_leaves;
@@ -469,7 +469,7 @@ mod tests {
         let weight = predict_weight(
             n_in,
             n_out,
-            ProofLayers::known(tree_depth_for_leaves(1)),
+            crate::calibration::spend_layers(tree_depth_for_leaves(1)).as_proof(),
             paid,
         ) as u64;
         let product = weight * 4 * floor;
@@ -511,8 +511,12 @@ mod tests {
         let depth = tree_depth_for_leaves(at.chain_leaves);
         for milli in [MILLI / 2, MILLI, 2 * MILLI] {
             let paid = standard_fee_of(arm(milli), &at);
-            let weight =
-                u128::from(predict_weight(n_in, n_out, ProofLayers::known(depth), paid) as u64);
+            let weight = u128::from(predict_weight(
+                n_in,
+                n_out,
+                crate::calibration::spend_layers(depth).as_proof(),
+                paid,
+            ) as u64);
             let rate = u128::from(4 * floor) * u128::from(milli) / u128::from(MILLI);
             let product = weight * rate;
             assert!(u128::from(paid) >= product, "under-pay at milli {milli}");

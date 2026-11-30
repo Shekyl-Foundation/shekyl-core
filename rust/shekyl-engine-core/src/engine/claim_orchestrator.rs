@@ -286,7 +286,7 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     // other fee, naming its own. From the lower-bound seed the fee rises
     // with the swept count, so the rounds are bounded by the counts the
     // claim can carry, plus the round that settles.
-    let rounds = super::emission_claim::emission_fee_spend_limit(anchored.layers) + 1;
+    let rounds = super::emission_budget::emission_fee_spend_limit(anchored.layers) + 1;
     let mut handle = Some(handle);
     for _ in 0..rounds {
         let handle = match handle.take() {
@@ -442,7 +442,7 @@ async fn build_claim(
 
     // How many fee spends fit beside the claims vin at the reference depth,
     // so the sweep refuses a set the weight limit will not carry.
-    let funding_limit = super::emission_claim::emission_fee_spend_limit(anchored.layers);
+    let funding_limit = super::emission_budget::emission_fee_spend_limit(anchored.layers);
 
     // 4. Fee sweep through the designated backing (the Q11-excluding sole
     //    fee entry), over the same provable set and spendability anchor —
@@ -525,7 +525,7 @@ mod tests {
         for depth in SpendLayers::SHALLOWEST.get()..=shekyl_curve_generators::MAX_TREE_DEPTH {
             let layers = SpendLayers::new(depth).expect("a spend depth");
             assert!(
-                super::super::emission_claim::emission_fee_spend_limit(layers) >= 1,
+                super::super::emission_budget::emission_fee_spend_limit(layers) >= 1,
                 "depth {depth}"
             );
         }
