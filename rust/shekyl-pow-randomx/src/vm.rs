@@ -100,6 +100,8 @@
 
 use core::mem::MaybeUninit;
 
+use crate::fpu_rounding::FpEnv;
+
 /// IEEE-754 binary64 register-pair carrying a single RandomX FP
 /// register's two `double` lanes.
 ///
@@ -138,24 +140,27 @@ impl core::ops::IndexMut<usize> for F128 {
 }
 
 impl F128 {
-    fn add_unrestricted(self, rhs: Self) -> Self {
-        Self([self[0] + rhs[0], self[1] + rhs[1]])
+    // RandomX's five floating-point operations, each rounded by `mode`
+    // (the `fprc` CFROUND last set) through `fp`'s blocks.
+
+    fn add_unrestricted<const PLAIN: bool>(self, rhs: Self, fp: &FpEnv, mode: u32) -> Self {
+        Self(fp.add::<PLAIN>(self.0, rhs.0, mode))
     }
 
-    fn sub_unrestricted(self, rhs: Self) -> Self {
-        Self([self[0] - rhs[0], self[1] - rhs[1]])
+    fn sub_unrestricted<const PLAIN: bool>(self, rhs: Self, fp: &FpEnv, mode: u32) -> Self {
+        Self(fp.sub::<PLAIN>(self.0, rhs.0, mode))
     }
 
-    fn mul_unrestricted(self, rhs: Self) -> Self {
-        Self([self[0] * rhs[0], self[1] * rhs[1]])
+    fn mul_unrestricted<const PLAIN: bool>(self, rhs: Self, fp: &FpEnv, mode: u32) -> Self {
+        Self(fp.mul::<PLAIN>(self.0, rhs.0, mode))
     }
 
-    fn div_masked(self, rhs: Self) -> Self {
-        Self([self[0] / rhs[0], self[1] / rhs[1]])
+    fn div_masked<const PLAIN: bool>(self, rhs: Self, fp: &FpEnv, mode: u32) -> Self {
+        Self(fp.div::<PLAIN>(self.0, rhs.0, mode))
     }
 
-    fn sqrt_unrestricted(self) -> Self {
-        Self([self[0].sqrt(), self[1].sqrt()])
+    fn sqrt_unrestricted<const PLAIN: bool>(self, fp: &FpEnv, mode: u32) -> Self {
+        Self(fp.sqrt::<PLAIN>(self.0, mode))
     }
 
     fn swap_lanes(self) -> Self {
@@ -832,6 +837,23 @@ fn fp_reg(index: u8) -> usize {
     usize::from(index) % REGISTER_COUNT_FLT
 }
 
+/// The most FDIV_M instructions this program has on one E register.
+/// The program does not change during a run, so the census records
+/// this once per [`VmState::execute_program`].
+#[cfg(test)]
+fn max_fdiv_m_on_one_e_register(program: &Program) -> u32 {
+    let mut on_register = [0u32; REGISTER_COUNT_FLT];
+    for instruction in &program.instructions {
+        if matches!(
+            decode_instruction_type(instruction.opcode),
+            InstructionType::FDivM
+        ) {
+            on_register[fp_reg(instruction.dst)] += 1;
+        }
+    }
+    on_register.into_iter().max().unwrap_or(0)
+}
+
 fn mod_mem(instr: &Instruction) -> bool {
     !instr.mod_.is_multiple_of(4)
 }
@@ -894,7 +916,6 @@ fn execute_cfround(instr: &Instruction, state: &mut VmState) {
 
     if (isrc & 60) == 0 {
         let mode = (isrc & 3) as u32;
-        crate::fpu_rounding::set_rounding_mode(mode);
         state.fprc = mode;
     }
 }
@@ -1120,14 +1141,17 @@ pub(crate) struct VmState {
     /// init: never mutated by any bytecode opcode (only consumed as
     /// `fsrc` by FADD_R, FSUB_R, FMUL_R).
     pub(crate) a: [F128; 4],
-    /// FPU rounding-mode register. Spec §5.2.5 + `randomx_vm::fprc`
-    /// (the field is on `randomx_vm`, not `NativeRegisterFile`, per
-    /// the spec's separation of FP state from architectural state).
-    /// Read by CFROUND; written by CFROUND. Per
-    /// [`RANDOMX_V2_PHASE2C_PLAN.md`](../../../docs/design/RANDOMX_V2_PHASE2C_PLAN.md)
-    /// §5.2 F2, Phase 2c's stub-NOP dispatch does not read or write
-    /// `fprc`; the actual rounding-mode plumbing lands in 2d.
+    /// Rounding mode the last CFROUND published (`0` nearest, `1` down,
+    /// `2` up, `3` toward zero). Spec §5.2.5 + `randomx_vm::fprc`
+    /// (the field is on `randomx_vm`, not `NativeRegisterFile`).
+    /// Each floating-point instruction reads it and applies it inside
+    /// its own block ([`crate::fpu_rounding`]).
     pub(crate) fprc: u32,
+    /// Rounding environment for this program run: the caller's control
+    /// word, captured at the start of every [`VmState::execute_program`]
+    /// ([`FpEnv::capture`]), and whether nearest mode may run as plain
+    /// Rust. The fixed control words are not stored here.
+    pub(crate) fp: FpEnv,
     /// 2 MiB scratchpad. Spec §5.2.7 + `VmBase::scratchpad`. Backing
     /// storage for all M-form opcodes (IADD_M, ISUB_M, IMUL_M,
     /// IMULH_M, ISMULH_M, IXOR_M, FADD_M, FSUB_M, FDIV_M) and
@@ -1278,6 +1302,7 @@ impl VmState {
             e: [F128::default(); 4],
             a: [F128::default(); 4],
             fprc: 0,
+            fp: FpEnv::DEFAULT,
             scratchpad,
             e_mask: [0u64; 2],
             ma: 0,
@@ -1613,6 +1638,18 @@ impl VmState {
         // returns `self.r = [0; 8]` already.
         self.r = [0; 8];
 
+        // The calling thread's control word, read once for the run;
+        // every floating-point block writes it back as it ends.
+        self.fp = FpEnv::capture();
+        // FDIV_M per E register is a property of the program, so the
+        // census records it once here, not once per iteration.
+        #[cfg(test)]
+        if self.fp.records_census() {
+            crate::fpu_rounding::fp_census::note_program(max_fdiv_m_on_one_e_register(
+                &self.program,
+            ));
+        }
+
         // Spec §4.6.1: initial sp_addr derivation from mem.mx / mem.ma.
         // The two addresses drive the per-iteration scratchpad reads
         // and writes; both reset to 0 at the end of each iteration
@@ -1631,6 +1668,40 @@ impl VmState {
             sp_addr0 = 0;
             sp_addr1 = 0;
         }
+    }
+
+    /// Spec §4.6.4: the 384 parsed instructions, once, under the
+    /// branch targets CBRANCH sets. `PLAIN` is
+    /// [`FpEnv::plain_nearest`] for this run: nearest-mode
+    /// floating-point instructions run as plain Rust only when it
+    /// holds ([`Self::execute_iteration`] picks the loop).
+    ///
+    /// A test build watches the loop only while a census recording or
+    /// a panic probe is armed (`vm/iteration_watch.rs`). A disarmed
+    /// iteration pays one branch.
+    fn run_instructions<const PLAIN: bool>(&mut self) {
+        #[cfg(test)]
+        let mut watch = iteration_watch::IterationWatch::start(self.fp.records_census());
+        let mut instr_idx = 0usize;
+        while instr_idx < PROGRAM_SIZE {
+            self.exec_pc = u16::try_from(instr_idx).expect("PROGRAM_SIZE fits in u16");
+            self.branch_pc = u16::MAX;
+            let instr = self.program.instructions[instr_idx];
+            #[cfg(test)]
+            if watch.active() {
+                watch.observe(self.fprc, instr_idx);
+            }
+            dispatch_instruction::<PLAIN>(&instr, self);
+            if self.branch_pc == u16::MAX {
+                instr_idx += 1;
+            } else {
+                instr_idx = usize::from(self.branch_pc);
+            }
+        }
+        self.exec_pc = u16::MAX;
+        self.branch_pc = u16::MAX;
+        #[cfg(test)]
+        watch.finish();
     }
 
     /// Run **one** iteration of the spec §4.6 loop body.
@@ -1721,24 +1792,15 @@ impl VmState {
             self.e[i] = mask_register_exponent_mantissa(raw, self.e_mask);
         }
 
-        // Spec §4.6.4: dispatch through the 384 parsed instructions.
-        // In Phase 2c the body is NOP per §5.1.1 frozen surface 1;
-        // Phase 2d replaces dispatch_instruction's body with the
-        // 28 opcode-handler dispatch table.
-        let mut instr_idx = 0usize;
-        while instr_idx < PROGRAM_SIZE {
-            self.exec_pc = u16::try_from(instr_idx).expect("PROGRAM_SIZE fits in u16");
-            self.branch_pc = u16::MAX;
-            let instr = self.program.instructions[instr_idx];
-            dispatch_instruction(&instr, self);
-            if self.branch_pc == u16::MAX {
-                instr_idx += 1;
-            } else {
-                instr_idx = usize::from(self.branch_pc);
-            }
+        // Spec §4.6.4: the 384 instructions, under the branch targets
+        // CBRANCH sets. The caller's word is fixed for the run, so
+        // whether nearest mode may run as plain Rust is chosen here,
+        // once per iteration, and each instruction tests only its mode.
+        if self.fp.plain_nearest() {
+            self.run_instructions::<true>();
+        } else {
+            self.run_instructions::<false>();
         }
-        self.exec_pc = u16::MAX;
-        self.branch_pc = u16::MAX;
 
         // Spec §4.6.5: dataset read prep — capture read_ptr from
         // the pre-mutation `ma`, then XOR-mutate `ma` from
@@ -1923,7 +1985,7 @@ impl Drop for VmState {
 /// Pure NOP function. No-ops on every input. Phase 2d's body
 /// inherits the constant-time-or-explicit-rejection discipline per
 /// `30-cryptography.mdc` for per-opcode timing equivalence.
-fn dispatch_instruction(instr: &Instruction, state: &mut VmState) {
+fn dispatch_instruction<const PLAIN: bool>(instr: &Instruction, state: &mut VmState) {
     let dst = int_reg(instr.dst);
     let src = int_reg(instr.src);
     let imm = sign_extend_i32_to_i64(instr.imm32);
@@ -2059,7 +2121,8 @@ fn dispatch_instruction(instr: &Instruction, state: &mut VmState) {
         InstructionType::FAddR => {
             let dst = fp_reg(instr.dst);
             let src = fp_reg(instr.src);
-            state.f[dst] = state.f[dst].add_unrestricted(state.a[src]);
+            state.f[dst] =
+                state.f[dst].add_unrestricted::<PLAIN>(state.a[src], &state.fp, state.fprc);
         }
         InstructionType::FAddM => {
             let dst = fp_reg(instr.dst);
@@ -2070,12 +2133,13 @@ fn dispatch_instruction(instr: &Instruction, state: &mut VmState) {
                 SCRATCHPAD_L2_MASK
             };
             let value = load_scratchpad_f128(state, state.r[src], imm, mask);
-            state.f[dst] = state.f[dst].add_unrestricted(value);
+            state.f[dst] = state.f[dst].add_unrestricted::<PLAIN>(value, &state.fp, state.fprc);
         }
         InstructionType::FSubR => {
             let dst = fp_reg(instr.dst);
             let src = fp_reg(instr.src);
-            state.f[dst] = state.f[dst].sub_unrestricted(state.a[src]);
+            state.f[dst] =
+                state.f[dst].sub_unrestricted::<PLAIN>(state.a[src], &state.fp, state.fprc);
         }
         InstructionType::FSubM => {
             let dst = fp_reg(instr.dst);
@@ -2086,7 +2150,7 @@ fn dispatch_instruction(instr: &Instruction, state: &mut VmState) {
                 SCRATCHPAD_L2_MASK
             };
             let value = load_scratchpad_f128(state, state.r[src], imm, mask);
-            state.f[dst] = state.f[dst].sub_unrestricted(value);
+            state.f[dst] = state.f[dst].sub_unrestricted::<PLAIN>(value, &state.fp, state.fprc);
         }
         InstructionType::FScalR => {
             let dst = fp_reg(instr.dst);
@@ -2095,7 +2159,8 @@ fn dispatch_instruction(instr: &Instruction, state: &mut VmState) {
         InstructionType::FMulR => {
             let dst = fp_reg(instr.dst);
             let src = fp_reg(instr.src);
-            state.e[dst] = state.e[dst].mul_unrestricted(state.a[src]);
+            state.e[dst] =
+                state.e[dst].mul_unrestricted::<PLAIN>(state.a[src], &state.fp, state.fprc);
         }
         InstructionType::FDivM => {
             let dst = fp_reg(instr.dst);
@@ -2107,11 +2172,11 @@ fn dispatch_instruction(instr: &Instruction, state: &mut VmState) {
             };
             let value = load_scratchpad_f128(state, state.r[src], imm, mask);
             let value = mask_register_exponent_mantissa(value, state.e_mask);
-            state.e[dst] = state.e[dst].div_masked(value);
+            state.e[dst] = state.e[dst].div_masked::<PLAIN>(value, &state.fp, state.fprc);
         }
         InstructionType::FSqrtR => {
             let dst = fp_reg(instr.dst);
-            state.e[dst] = state.e[dst].sqrt_unrestricted();
+            state.e[dst] = state.e[dst].sqrt_unrestricted::<PLAIN>(&state.fp, state.fprc);
         }
     }
 }
@@ -2333,9 +2398,9 @@ pub fn compute_hash(prepared: &crate::PreparedCache, data: &[u8]) -> [u8; 32] {
 /// [`VmState::fprc`], the FPU rounding-mode tracker that Phase 2d's
 /// CFROUND handler writes. The C reference's `nreg.fprc` resets to
 /// 0 at chain entry; the Rust port mirrors that here at function
-/// entry for pool-reuse safety. The hardware FPU rounding-mode
-/// register is independently reset via
-/// [`crate::fpu_rounding::set_rounding_mode`].
+/// entry for pool-reuse safety. The hardware rounding mode is never
+/// left set: each floating-point instruction sets and restores it
+/// inside its own block ([`crate::fpu_rounding`]).
 pub(crate) fn compute_hash_inner(
     state: &mut VmState,
     prepared: &crate::PreparedCache,
@@ -2355,15 +2420,11 @@ pub(crate) fn compute_hash_inner(
     use blake2::digest::consts::U32;
     use blake2::{Blake2b, Blake2b512, Digest};
 
-    crate::fpu_rounding::set_rounding_mode(0);
-
     // Pool-reuse safety: reset `fprc` so a recycled `VmState` from
     // [`crate::vm_pool::VmStatePool`] does not carry forward the
-    // prior call's CFROUND mode in the in-memory tracker. The
-    // hardware FPU register is reset by `set_rounding_mode(0)` above;
-    // this line keeps the in-memory shadow consistent. For a
-    // freshly-constructed [`VmState`] from [`VmState::new`] the
-    // assignment is a no-op (the field already starts at 0).
+    // prior call's CFROUND mode. For a freshly-constructed
+    // [`VmState`] from [`VmState::new`] the assignment is a no-op
+    // (the field already starts at 0).
     state.fprc = 0;
 
     // Step 1: temp_hash = Blake2b-512(data). Output is 64 bytes,
@@ -2429,7 +2490,6 @@ pub(crate) fn compute_hash_inner(
     let out = hasher.finalize();
     let mut output = [0u8; 32];
     output.copy_from_slice(&out);
-    crate::fpu_rounding::set_rounding_mode(0);
     output
 }
 
@@ -2783,7 +2843,7 @@ mod tests {
     /// every test in this module) reuses the same instance. Per
     /// the [`std::sync::OnceLock`] contract, concurrent first-
     /// callers race once and exactly one initialization runs.
-    fn shared_prepared_cache() -> &'static PreparedCache {
+    pub(super) fn shared_prepared_cache() -> &'static PreparedCache {
         static PREPARED: OnceLock<PreparedCache> = OnceLock::new();
         PREPARED.get_or_init(|| PreparedCache::derive(Seedhash::from_bytes(TEST_SEEDHASH_BYTES)))
     }
@@ -2823,9 +2883,7 @@ mod tests {
         vm1.init_program(&TEST_PROGRAM_SEED);
         vm2.init_program(&TEST_PROGRAM_SEED);
 
-        crate::fpu_rounding::set_rounding_mode(0);
         vm1.execute_program(cache);
-        crate::fpu_rounding::set_rounding_mode(0);
         vm2.execute_program(cache);
 
         assert!(
@@ -2860,9 +2918,7 @@ mod tests {
         vm1.init_program(&TEST_PROGRAM_SEED);
         vm2.init_program(&TEST_PROGRAM_SEED);
 
-        crate::fpu_rounding::set_rounding_mode(0);
         vm1.execute_program(cache);
-        crate::fpu_rounding::set_rounding_mode(0);
         vm2.execute_program(cache);
 
         assert_eq!(vm1.r, vm2.r, "execute_program(SAME_INPUTS) `r` divergent");
@@ -3111,8 +3167,6 @@ mod tests {
             state.fprc, 2,
             "CFROUND should not update fprc when isrc & 60 is nonzero",
         );
-
-        crate::fpu_rounding::set_rounding_mode(0);
     }
 
     // -----------------------------------------------------------------
@@ -3609,10 +3663,9 @@ mod tests {
             let mixed = i.wrapping_mul(0x9E).wrapping_add(0x37);
             *byte = u8::try_from(mixed & 0xff).expect("masked u8");
         }
-        // Pin the FPU rounding mode to RN before each probe so the
-        // helper is rounding-mode-clean across tests. Per-probe FP
-        // matrix tests overwrite this immediately before dispatch.
-        crate::fpu_rounding::set_rounding_mode(0);
+        // The probe dispatches instructions directly, without
+        // `execute_program`, so it captures this thread's word itself.
+        state.fp = FpEnv::capture();
         state
     }
 
@@ -3627,18 +3680,15 @@ mod tests {
         }
     }
 
-    /// Drive `dispatch_instruction` for one probe under MXCSR mode
+    /// Drive `dispatch_instruction` for one probe under RandomX mode
     /// `fprc` and return the 256-byte post-execution register-file
-    /// snapshot. Resets the FPU mode to RN on exit so subsequent
-    /// probes start clean.
+    /// snapshot.
     fn run_probe(opcode: u8, dst: u8, src: u8, mod_: u8, imm32: u32, fprc: u32) -> [u8; 256] {
         let mut state = canonical_phase2d_state();
-        crate::fpu_rounding::set_rounding_mode(fprc);
+        state.fprc = fprc;
         let i = instr(opcode, dst, src, mod_, imm32);
-        dispatch_instruction(&i, &mut state);
-        let snap = register_file_snapshot(&state);
-        crate::fpu_rounding::set_rounding_mode(0);
-        snap
+        dispatch_instruction::<true>(&i, &mut state);
+        register_file_snapshot(&state)
     }
 
     /// T9 spec-vector: single-opcode integer dispatch matches the v2
@@ -3801,12 +3851,10 @@ mod tests {
         for (case_idx, &src_value) in [0x0Cu64, 0x00, 0x03].iter().enumerate() {
             let mut state = canonical_phase2d_state();
             state.r[1] = src_value;
-            crate::fpu_rounding::set_rounding_mode(0);
             let i = instr(239, 0, 1, 0, 0);
-            dispatch_instruction(&i, &mut state);
+            dispatch_instruction::<true>(&i, &mut state);
             let snap = register_file_snapshot(&state);
             let mode = state.fprc;
-            crate::fpu_rounding::set_rounding_mode(0);
 
             let off = case_idx * (256 + 4);
             actual[off..off + 256].copy_from_slice(&snap);
@@ -3820,3 +3868,12 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod iteration_watch;
+
+#[cfg(test)]
+mod fp_control_word_tests;
+
+#[cfg(test)]
+mod subnormal_tests;

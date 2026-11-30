@@ -10,8 +10,8 @@ scope: core
 
 # Device Provisioning Floor
 
-**The minimum supported device is `Raspberry Pi 4 Model B, 4 GB` (Cortex-A72,
-aarch64, 64-bit userland, 4 GB of RAM).**
+**The minimum supported device is `Raspberry Pi 4 Model B, 4 GB` (Cortex-A72
+at 1.8 GHz, aarch64, 64-bit userland, 4 GB of RAM).**
 
 The memory is part of the floor (Rick, 2026-11-01: "no one is running 64-bit
 code with less than 4 G RAM"). The board ships with 1, 2, 4 or 8 GB, so naming
