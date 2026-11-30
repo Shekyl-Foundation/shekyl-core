@@ -168,20 +168,40 @@ fn actor_beside_an_instance(
     (NodeOwner, super::super::super::inbox::Owner),
     shekyl_node::Network,
 ) {
+    actor_in(dir, true)
+}
+
+/// A node layer's actor over a network in `dir`, beside a managed Tor's
+/// inbox the test reads when `beside` is set, or alone (`off`) when not.
+#[cfg(unix)]
+fn actor_in(
+    dir: &std::path::Path,
+    beside: bool,
+) -> (
+    super::NodeActor,
+    super::super::super::inbox::Inbox,
+    (NodeOwner, super::super::super::inbox::Owner),
+    shekyl_node::Network,
+) {
     let (node_owner, node_inbox_end) = node_inbox();
     let (instance_owner, instance) = inbox();
     let feeds = feeds(&node_inbox_end.poster(), instance.poster());
     let network = super::super::super::loop_tests::network(dir, feeds);
     let actor = super::NodeActor::new(
         super::super::Connectors {
-            tor: super::super::TorSetting::Managed,
+            tor: if beside {
+                super::super::TorSetting::Managed
+            } else {
+                super::super::TorSetting::Off
+            },
             clearnet_on: true,
         },
         node_inbox_end,
         network.clone(),
-        Some(instance.poster()),
+        beside.then(|| instance.poster()),
         dir.join("data"),
-    );
+    )
+    .expect("the node layer's actor");
     (actor, instance, (node_owner, instance_owner), network)
 }
 
@@ -260,5 +280,110 @@ fn the_node_actor_speaks_beside_its_own_part_at_the_postures_level() {
         tokio::task::spawn_blocking(move || drop((actor, owners, network)))
             .await
             .expect("the network drops");
+    });
+}
+
+/// **A wake the node layer sees itself is folded before the dial result its
+/// pass finds** (Rick, 2026-11-30; `DIALER_OUTAGE_EVIDENCE.md` §6.1). The
+/// reading was impaired before the sleep, and a Tor dial launched after it
+/// failed at the wake: its result waits in the tally's cell. Folded behind the
+/// wake, that failure is from before the quiet stretch, and no line stands or
+/// is asked for. Folded ahead of it, as the second actor does with no wake,
+/// the line stands and is asked for: what a laptop would say at every wake.
+/// Red edit: fold the cells ahead of the wake in `led`.
+#[cfg(unix)]
+#[test]
+fn a_wake_the_node_layer_sees_is_folded_before_the_dial_result_it_finds() {
+    use shekyl_p2p::LinkCensus;
+    use shekyl_tor_control_client::supervisor::{
+        Input, OnionPath, PathReading, Report, RunState, SayAsk,
+    };
+
+    use super::super::NodeEffect;
+
+    const SECOND: u64 = 1_000_000_000;
+    super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
+        let running = RunState {
+            running: true,
+            cause_named: false,
+            unreachable: false,
+        };
+        let mut said = Vec::new();
+        for (name, woke) in [("wake first", true), ("no wake", false)] {
+            let (mut actor, _instance, owners, network) =
+                actor_beside_an_instance(&dir.path().join(name));
+            let base = actor.now();
+            let verdict_at = base + 10 * SECOND;
+            actor.node.report(
+                Report::Settled {
+                    tor: running,
+                    input: true,
+                },
+                base,
+            );
+            actor.node.report(
+                Report::Checked {
+                    reading: PathReading {
+                        path: OnionPath::Impaired,
+                        at: verdict_at,
+                    },
+                    tor: running,
+                },
+                verdict_at,
+            );
+            let wake = verdict_at + 600 * SECOND;
+            let stamp = |nanos| ManualClock::new(Tick::new(nanos)).stamp();
+            actor.inbox.poster().set(|cells| {
+                cells.tally = Some(LinkTally {
+                    failed_attempt_began: Some(stamp(verdict_at + SECOND)),
+                    census: LinkCensus::Held {
+                        seats: 1,
+                        since: stamp(base),
+                    },
+                });
+            });
+            let late = woke.then_some(Duration::from_secs(600));
+            let effects = actor.led(late, wake);
+            let asks = effects
+                .iter()
+                .filter(|effect| {
+                    matches!(effect, NodeEffect::Instance(Input::Say(SayAsk::Progress)))
+                })
+                .count();
+            said.push((name, asks, actor.node.tor_quiet().is_some()));
+            // The network owns a runtime, which is not dropped on an async thread.
+            tokio::task::spawn_blocking(move || drop((actor, owners, network)))
+                .await
+                .expect("the network drops");
+        }
+        assert_eq!(
+            said,
+            [("wake first", 0, false), ("no wake", 1, true)],
+            "the wake restarts the quiet line before the failure is read"
+        );
+    });
+}
+
+/// **With no managed Tor the node layer says the wake itself; beside one, it
+/// does not.** Under `off` a sleep is said once, as the managed Tor's loop
+/// says its own; beside a managed Tor that loop says it, and a second line
+/// would say one wake twice. Red edits: say it whatever the setting, or
+/// never.
+#[cfg(unix)]
+#[test]
+fn the_node_layer_says_a_wake_only_with_no_managed_tor() {
+    super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
+        for (name, beside) in [("off", false), ("managed", true)] {
+            let (mut actor, _instance, owners, network) = actor_in(&dir.path().join(name), beside);
+            let wake = actor.now();
+            let log = crate::logged(|| {
+                actor.led(Some(Duration::from_secs(600)), wake);
+            });
+            assert_eq!(log.contains("came due late"), !beside, "{name}: {log}");
+            // The network owns a runtime, which is not dropped on an async thread.
+            tokio::task::spawn_blocking(move || drop((actor, owners, network)))
+                .await
+                .expect("the network drops");
+        }
     });
 }

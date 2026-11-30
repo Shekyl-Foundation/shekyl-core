@@ -360,6 +360,20 @@ The ruling's two conditions bind L1:
   quiet line are gated on them as they happen; a status read later would
   miss the instant. A persona host has no node layer, and nothing it needs
   rests on a report it would have to fake.
+
+  Two actors lose the single pass's order between their inputs. Where that
+  mattered it is restored, and where it is cheap it is accepted (Rick,
+  2026-11-30):
+  - **A wake is the node layer's own to see.** Its actor keeps a deadline
+    armed (`WAKE_WATCH`) and reads its own lateness by the instance's rule,
+    and each pass folds the wake before the dial results it finds. So a
+    sleep never stands the quiet line on failures it caused, as the single
+    pass ensured. With no managed Tor the node layer also says the wake.
+  - **A want can reach the instance just before Tor's own statement that it
+    cannot reach its network.** The instance may then start one check that
+    statement would have pre-empted; the reading still ends impaired, and
+    checks stay at least `CHECK_SPACING` apart, so the cost is one check.
+    Accepted.
 - **Two answers, each with its age.** `daemon_status` and Health's `hiding`
   are composed from two answers, the node layer's facts and the instance's
   status. Each part carries the time it was read, and no field presents the

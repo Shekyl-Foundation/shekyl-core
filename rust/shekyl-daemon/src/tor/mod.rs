@@ -543,6 +543,21 @@ pub fn begin(
     }
 }
 
+/// Say once that a wait came due `late_by` late: the machine slept. The
+/// managed Tor's loop says it for its own windows; with no managed Tor, the
+/// node layer says it for its own.
+fn say_resumed(late_by: Duration) {
+    // Milliseconds, not whole seconds: a wake 10 s and a fraction late is
+    // past the threshold, and whole seconds would record it as the
+    // threshold itself.
+    let late_by_ms = u64::try_from(late_by.as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(
+        target: "tor",
+        late_by_ms,
+        "a timer the supervisor was waiting on came due late: this machine slept, and its windows start again from the wake"
+    );
+}
+
 /// Tor's log line in the daemon's log, under `tor` at Tor's severity
 /// (§4.10). `TSR-M9` found no onion address in these lines at `notice`.
 fn say_tor_log(line: &LogEvent) {
@@ -691,7 +706,7 @@ async fn drive(
     };
     let Inboxes { node, instance } = inboxes;
     let Supervises::Managed { pin, onion } = supervises else {
-        NodeActor::new(connectors, node, network, None, data_dir)
+        NodeActor::new(connectors, node, network, None, data_dir)?
             .run()
             .await;
         return Ok(());
@@ -707,7 +722,7 @@ async fn drive(
         data_dir: data_dir.clone(),
     };
     let managed = Drive::start(start, instance, to_node, network.clone())?.run();
-    let node = NodeActor::new(connectors, node, network, Some(to_instance), data_dir).run();
+    let node = NodeActor::new(connectors, node, network, Some(to_instance), data_dir)?.run();
     tokio::pin!(managed, node);
     tokio::select! {
         ended = &mut managed => ended,
@@ -1136,15 +1151,7 @@ impl Drive {
             }
             Action::RoundStuck { descriptor } => Acted::fold(self.round_stuck(descriptor)),
             Action::Resumed { late_by } => {
-                // Milliseconds, not whole seconds: a wake 10 s and a
-                // fraction late is past the threshold, and whole seconds
-                // would record it as the threshold itself.
-                let late_by_ms = u64::try_from(late_by.as_millis()).unwrap_or(u64::MAX);
-                tracing::info!(
-                    target: "tor",
-                    late_by_ms,
-                    "a timer the supervisor was waiting on came due late: this machine slept, and its windows start again from the wake"
-                );
+                say_resumed(late_by);
                 Acted::fold(Vec::new())
             }
             Action::ProbeAfterJump => Acted::fold(vec![probe::jump_probe(&self.network)]),

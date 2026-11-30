@@ -358,6 +358,19 @@ pub(super) struct Wanted {
     pub(super) at: u64,
 }
 
+/// Where a [`Timer`] posts the deadline it was armed for: a loop's inbox.
+/// The managed Tor's loop and the node layer's each keep one.
+pub(super) trait DeadlinePost: Clone + Send + Sync + 'static {
+    /// The deadline the loop gave `generation` came due.
+    fn deadline(&self, generation: u64);
+}
+
+impl DeadlinePost for Poster {
+    fn deadline(&self, generation: u64) {
+        self.post(Arrival::Deadline { generation });
+    }
+}
+
 /// The producer that keeps the engine armed for the loop's deadline and
 /// posts it when due.
 pub(super) struct Timer {
@@ -371,7 +384,7 @@ impl Timer {
     /// deadline, and nothing waits on that end.
     pub(super) fn start<C: Clock + Send + Sync + 'static>(
         owner: OwnerHandle<C>,
-        poster: Poster,
+        poster: impl DeadlinePost,
     ) -> Self {
         let (wanted, watched) = watch::channel(None);
         tokio::spawn(keep_armed(owner, watched, poster));
@@ -423,7 +436,7 @@ impl Timer {
 async fn keep_armed<C: Clock + Send + Sync + 'static>(
     owner: OwnerHandle<C>,
     mut wanted: watch::Receiver<Option<Wanted>>,
-    poster: Poster,
+    poster: impl DeadlinePost,
 ) {
     let mut posted = None;
     loop {
@@ -447,7 +460,7 @@ async fn keep_armed<C: Clock + Send + Sync + 'static>(
                 let now = owner.clock().now().get();
                 if let Some(Wanted { generation, at }) = armed {
                     if now >= at {
-                        poster.post(Arrival::Deadline { generation });
+                        poster.deadline(generation);
                         posted = Some(generation);
                     }
                 }

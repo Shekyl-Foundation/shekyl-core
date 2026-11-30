@@ -17,6 +17,15 @@
 //!   each connector holds. A change rings the doorbell; a value not yet
 //!   taken is replaced, never queued.
 //!
+//! A wake is the node layer's own to see (Rick, 2026-11-30). It keeps one
+//! deadline armed at all times ([`WAKE_WATCH`]), and a wait that returns
+//! more than `control::RESUMED_AFTER` past it is a sleep, read by the rule
+//! the managed Tor's loop reads its own by (`super::super::slept`). Each pass
+//! folds that wake first, then the cells, then the arrival: a dial result
+//! waiting in its cell at a wake is judged on a quiet line that starts at the
+//! wake, so a sleep never says "no peer answers" from failures it caused
+//! (`DIALER_OUTAGE_EVIDENCE.md` §6.1).
+//!
 //! Only the [`NodeOwner`], which `Supervisor` holds, keeps the queue open;
 //! every other producer, the instance among them, holds it weakly. The queue
 //! closing is the stop. Nothing on this loop waits on Tor: a status ask asks
@@ -31,12 +40,13 @@ use shekyl_p2p::{
     LinkCensus, LinkTally, OriginVerdict as RelayVerdict, PathFact, PathReading as Reading,
     PerConnector,
 };
-use shekyl_timing_engine::{Clock, MonotonicClock};
-use shekyl_tor_control_client::supervisor::{OnionPath, PathReading, Report};
+use shekyl_timing_engine::{Clock, MonotonicClock, OwnerClass};
+use shekyl_tor_control_client::supervisor::{OnionPath, PathReading, Policy, Report};
 use shekyl_tor_status::{render, ManagedTor, TorStatus};
 use tokio::sync::{mpsc, oneshot, Notify};
 
-use super::super::inbox::{self as instance, Arrival as InstanceArrival};
+use super::super::inbox::{self as instance, Arrival as InstanceArrival, DeadlinePost, Timer};
+use super::super::{say_resumed, slept, SupervisorEnd};
 use super::{
     Connectors, DialTally, NodeEffect, NodeFact, NodeLayer, OriginVerdict, Sessions, TorCensus,
 };
@@ -64,9 +74,21 @@ pub(in crate::tor) enum NodeArrival {
     /// A caller asks Health's one boolean, `hiding`. The loop answers in
     /// the pass that takes this, and builds no status for it.
     Hiding(oneshot::Sender<bool>),
+    /// The wake watch the loop gave `generation` came due.
+    Deadline {
+        /// The generation the loop gave it.
+        generation: u64,
+    },
     /// The daemon is stopping.
     Stop,
 }
+
+/// How long the node layer's wake watch waits before it is armed again: the
+/// managed Tor's live check (`Policy::alive_every`). A sleep is a wait that
+/// returns more than `control::RESUMED_AFTER` past the deadline it was armed
+/// with, so a deadline is armed at all times; this sets only how often the
+/// loop wakes when nothing else happens.
+pub(in crate::tor) const WAKE_WATCH: std::time::Duration = Policy::provisional().alive_every;
 
 /// A line the instance asks the daemon's log for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +230,12 @@ impl NodePoster {
     }
 }
 
+impl DeadlinePost for NodePoster {
+    fn deadline(&self, generation: u64) {
+        self.post(NodeArrival::Deadline { generation });
+    }
+}
+
 /// What ended a wait: the next arrival, or the doorbell.
 #[derive(Debug)]
 pub(in crate::tor) enum NodeWoken {
@@ -318,39 +346,62 @@ pub(in crate::tor) struct NodeActor {
     instance: Option<instance::Poster>,
     /// The daemon's data directory, which its log names.
     data_dir: PathBuf,
+    /// The wake watch's producer.
+    timer: Timer,
+    /// When the wake watch is next due, on the process clock.
+    watch_at: u64,
 }
 
 impl NodeActor {
     /// The actor under `connectors`, beside the managed Tor whose inbox
-    /// `instance` posts into, or alone.
+    /// `instance` posts into, or alone. The supervisor's end when the
+    /// node's timing engine refuses its wake watch.
     pub(in crate::tor) fn new(
         connectors: Connectors,
         inbox: NodeInbox,
         network: Network,
         instance: Option<instance::Poster>,
         data_dir: PathBuf,
-    ) -> Self {
-        let clock = network.engine().clock().clone();
-        let node = NodeLayer::start(connectors, clock.now().get());
-        Self {
+    ) -> Result<Self, SupervisorEnd> {
+        let owner = network
+            .engine()
+            .register(OwnerClass::Housekeeping)
+            .map_err(SupervisorEnd::NoScheduler)?;
+        let clock = owner.clock().clone();
+        let timer = Timer::start(owner, inbox.poster());
+        let now = clock.now().get();
+        let node = NodeLayer::start(connectors, now);
+        Ok(Self {
             node,
             inbox,
             clock,
             network,
             instance,
             data_dir,
-        }
+            timer,
+            watch_at: now.saturating_add(duration_ns(WAKE_WATCH)),
+        })
     }
 
-    /// Run until the stop. Each pass folds the cells that changed, then the
-    /// arrival that woke it, and performs what they produced.
+    /// Run until the stop. Each pass folds the wake its wait observed, then
+    /// the cells that changed, then the arrival that woke it, and performs
+    /// what they produced.
     pub(in crate::tor) async fn run(mut self) {
         loop {
+            let armed = self.watch_at;
+            let wanted = self.timer.want(Some(armed));
+            let entered = self.now();
             let woken = self.inbox.wait().await;
             let now = self.now();
-            let mut effects = self.changed(now);
+            let mut effects = self.led(slept(Some(armed), entered, now), now);
             match woken {
                 NodeWoken::Rang => {}
+                NodeWoken::Arrived(NodeArrival::Deadline { generation }) => {
+                    if wanted.is_some_and(|wanted| wanted.generation == generation) {
+                        self.timer.spent();
+                        self.watch_at = now.saturating_add(duration_ns(WAKE_WATCH));
+                    }
+                }
                 NodeWoken::Arrived(NodeArrival::Path(fact)) => {
                     let fact = path_fact(fact, &self.network);
                     effects.extend(self.node.on(fact, now));
@@ -375,6 +426,21 @@ impl NodeActor {
             }
             self.perform(effects);
         }
+    }
+
+    /// A pass's first folds: the sleep the wait observed, `late_by` late,
+    /// then the cells that changed. The wake restarts the quiet line before
+    /// any dial result the pass finds waiting is read against it. With no
+    /// managed Tor the node layer says the wake itself; beside one, that
+    /// Tor's loop says it for both.
+    fn led(&mut self, late_by: Option<std::time::Duration>, now: u64) -> Vec<NodeEffect> {
+        if let Some(late_by) = late_by {
+            self.node.restart(now);
+            if self.instance.is_none() {
+                say_resumed(late_by);
+            }
+        }
+        self.changed(now)
     }
 
     /// The cells' values not yet folded, folded: the relay's verdict, the
@@ -443,6 +509,10 @@ impl NodeActor {
     fn now(&self) -> u64 {
         self.clock.now().get()
     }
+}
+
+fn duration_ns(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

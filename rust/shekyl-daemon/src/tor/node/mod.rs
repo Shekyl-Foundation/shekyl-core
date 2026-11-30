@@ -143,7 +143,7 @@ impl NodeLayer {
                 self.quiet_line()
             }
             Report::Restarted { at } => {
-                self.dials.restart(at);
+                self.restart(at);
                 Vec::new()
             }
             Report::Settled { tor, input } => {
@@ -155,6 +155,15 @@ impl NodeLayer {
                 }
             }
         }
+    }
+
+    /// A Tor reached Running, or the machine woke, at `at`: a reading or a
+    /// dial failure from before it does not stand the quiet line
+    /// (`DIALER_OUTAGE_EVIDENCE.md` §6.1). The instance reports its own
+    /// restarts; the node layer's actor folds the wakes it sees itself, ahead
+    /// of what that wake's pass finds.
+    pub(super) fn restart(&mut self, at: u64) {
+        self.dials.restart(at);
     }
 
     /// Health's one boolean, `hiding`: an address-hiding session exists now,
