@@ -134,6 +134,11 @@ members = [
     # do it. See docs/design/P2P_TRANSPORT_LAYER.md.
     "shekyl-thread-ledger",
 
+    # The value barrier for constant-time code: an empty asm! register
+    # identity. Canonical here; another repository carries a hash-checked
+    # copy (COPY_MANIFEST). See rust/shekyl-ct-barrier/AUDIT.md.
+    "shekyl-ct-barrier",
+
     # The daemon's built-in miner loop (DRS-X DX-Q4): workers over the
     # RandomX verifier, one ledger row each, below the daemon's priority
     # (SH-3). Staged; the store flip connects it.

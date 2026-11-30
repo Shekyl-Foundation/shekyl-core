@@ -1,0 +1,6 @@
+# shekyl-ct-barrier's canonical files, copied verbatim into another repository's
+# copy of the barrier. sha256 and path (relative to the crate), one per line.
+# Generated: scripts/ci/check_estate_manifest.py --set ct-barrier --write. Never edit by hand.
+6b631e69ff5ce02e700cb3d326df6895cbb79cc248ee8f8ad67167e7a02b9a33  AUDIT.md
+30ec0eda4ebd52dad5f24f7dd82fab8ee8cc7a114909ee6e689f8bf0a46c7c5d  LICENSE
+4279b2f9860ed82a2b075469ddc7a38712b16e0274044147e40763edef92173b  src/lib.rs
