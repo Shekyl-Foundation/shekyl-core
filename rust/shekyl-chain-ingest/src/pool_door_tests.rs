@@ -550,3 +550,64 @@ async fn a_spend_at_its_price_is_admitted_and_one_lattice_step_under_the_floor_i
     assert_eq!(empty[0].pool_passage, PoolPassage::NotOffered);
     assert!(empty[0].pool_passage_agrees());
 }
+
+/// A spend its form refuses verifies no signature and no proof: step 1 runs
+/// `tx_form`'s rows before either. A real spend with its extra padded past
+/// `MAX_TX_SIZE`, so over the size and the weight limits, is refused on its
+/// form with nothing verified; the same spend unpadded verifies both, so
+/// the probes read the work. Red edit: run the signatures ahead of the
+/// form in `judge_slot_stateless`; the first count is not zero.
+#[tokio::test]
+async fn an_over_weight_spend_is_refused_on_its_form_and_verifies_nothing() {
+    use shekyl_chain_rules::probes;
+
+    let (mut scenario, mined) = matured("form-before-proofs").await;
+    let good = paying_the_floor(&mut scenario, &mined, 0).await;
+    let mut heavy = good.clone();
+    heavy.prefix.extra.extend(std::iter::repeat_n(
+        0u8,
+        shekyl_wire::transaction::MAX_TX_SIZE,
+    ));
+    let (refused, control, refused_counts, control_counts) = scenario
+        .read_chain(|view, rule_set| {
+            let count = || (probes::signature_verifies(), probes::fcmp_verifies());
+            let judge = |tx: &Transaction| {
+                shekyl_mempool::stateless(
+                    tx,
+                    view,
+                    rule_set,
+                    &shekyl_network::HARNESS_NETWORK_ID,
+                    None,
+                )
+                .expect("judged")
+            };
+            let before = count();
+            let refused = judge(&heavy);
+            let mid = count();
+            let control = judge(&good);
+            let after = count();
+            (
+                refused,
+                control,
+                (mid.0 - before.0, mid.1 - before.1),
+                (after.0 - mid.0, after.1 - mid.1),
+            )
+        })
+        .await;
+    scenario.close().await;
+    let rule = refused.expect_err("the padded spend is refused").rule;
+    assert!(
+        matches!(rule, CenRow::H1 | CenRow::H3),
+        "refused on its size or weight: {rule:?}"
+    );
+    assert_eq!(
+        refused_counts,
+        (0, 0),
+        "nothing verified for a form refusal"
+    );
+    assert!(control.is_ok(), "the unpadded spend passes step 1");
+    assert!(
+        control_counts.0 > 0 && control_counts.1 > 0,
+        "the unpadded spend verifies its signatures and proof: {control_counts:?}"
+    );
+}

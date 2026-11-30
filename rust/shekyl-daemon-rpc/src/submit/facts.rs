@@ -323,3 +323,7 @@ pub fn gather(
     }
     Ok(facts)
 }
+
+#[cfg(test)]
+#[path = "facts_tests.rs"]
+mod facts_tests;

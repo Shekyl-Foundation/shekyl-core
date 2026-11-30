@@ -141,11 +141,21 @@ pub struct FakePool {
     /// While `Some`, offers are answered later, as the real pool answers
     /// from its own thread: each waits here until [`FakePool::answer_deferred`].
     deferred: Mutex<Option<Vec<Deferred>>>,
+    /// The session doors made and not yet dropped.
+    doors_open: std::sync::atomic::AtomicUsize,
 }
 
 /// One session's door to the fake pool.
 struct FakeSession {
     pool: Arc<FakePool>,
+}
+
+impl Drop for FakeSession {
+    fn drop(&mut self) {
+        self.pool
+            .doors_open
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl SessionPool for FakeSession {
@@ -171,7 +181,13 @@ impl FakePool {
             asked: Mutex::new(Vec::new()),
             gate: (Mutex::new(true), Condvar::new()),
             deferred: Mutex::new(None),
+            doors_open: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    /// How many session doors are open: made and not yet dropped.
+    pub fn doors_open(&self) -> usize {
+        self.doors_open.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// From now on, offers are answered only at [`Self::answer_deferred`].
@@ -286,6 +302,8 @@ impl FakePool {
 
 impl PoolDoor for FakePool {
     fn session(&self, _id: SocketId) -> Arc<dyn SessionPool> {
+        self.doors_open
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Arc::new(FakeSession {
             pool: self.me.upgrade().expect("the pool is alive"),
         })

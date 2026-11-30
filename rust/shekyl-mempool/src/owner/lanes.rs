@@ -320,6 +320,15 @@ mod tests {
         assert_eq!((a.held(), b.held()), (10, 10));
     }
 
+    /// A charge that would wrap the held total is refused, never taken as
+    /// a small total. Red edit: `wrapping_add` in `charged_with`; the first
+    /// case is taken.
+    #[test]
+    fn a_charge_that_would_wrap_is_refused() {
+        assert_eq!(charged_with(usize::MAX, 1, usize::MAX), None);
+        assert_eq!(charged_with(usize::MAX - 1, 1, usize::MAX), Some(usize::MAX));
+    }
+
     /// A source that holds nothing has one message taken whatever its
     /// charge: it came in under the cap.
     #[test]

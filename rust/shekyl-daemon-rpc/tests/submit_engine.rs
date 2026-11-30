@@ -913,6 +913,28 @@ fn the_owner_is_told_the_hold() {
     }
 }
 
+/// A shown entry is public whatever the origin's stale hold says, and a
+/// foreign caller is told so: broadcast presence outranks `HeldOverdue` for
+/// every tier, and the hold itself is the owner's alone. Red edit: read the
+/// origin row before broadcast presence in `disclosed_relay`; the foreign
+/// caller is told `Overdue`.
+#[test]
+fn broadcast_outranks_a_stale_hold_for_a_foreign_caller() {
+    let mut fresh = base_facts();
+    fresh.in_pool = true;
+    fresh.in_pool_broadcast = true;
+    fresh.origin_publication = Some(OriginPublication::HeldOverdue);
+    assert_eq!(
+        verdict(
+            &Answer::Settled(Admission::Duplicate(Duplicate::InPool)),
+            &base_facts(),
+            &fresh,
+            SubmitCaller::Foreign
+        ),
+        Ok(already_in_pool(Publication::Public))
+    );
+}
+
 // ── The emission arm (§8.7.2 E6/E7) ─────────────────────────────────────
 
 /// The probe is derived from the decoded vin: the claimant and the claimed

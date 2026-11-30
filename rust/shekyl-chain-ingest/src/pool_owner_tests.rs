@@ -385,3 +385,219 @@ async fn a_worker_held_mid_proof_leaves_the_owner_serving() {
     assert!(admitted(&answers.0) && admitted(&answers.1), "{answers:?}");
     assert_eq!(after, 2, "both are held once judged");
 }
+
+/// Wait until the owner's workers have started `runs` proofs.
+fn await_runs(pool: &OnCopy, runs: u64) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while pool.probe.runs() < runs {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "proof {runs} never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// A4 with an offer already on a worker: the node falls behind while a
+/// peer's proof runs. That offer finishes and is answered; another
+/// source's offer, waiting in the relayed lane, is not judged while the
+/// node is behind, and is once it is synchronised again. Red edit: let
+/// `behind` stop an offer already dispatched (drop its answer): the first
+/// is never answered.
+#[tokio::test]
+async fn an_offer_on_a_worker_finishes_when_the_node_falls_behind_and_the_rest_wait() {
+    let (mut scenario, mined) = matured("owner-behind-mid-proof").await;
+    let first = paying_the_floor(&mut scenario, &mined, 0).await;
+    let second = paying_the_floor(&mut scenario, &mined, 1).await;
+    let pool = OnCopy::of(&mut scenario, "owner-behind-mid-proof-copy").await;
+    let node = pool.owner.node();
+    let operator = pool.owner.operator();
+    let (a, b) = (
+        pool.owner.outside(Outside::Peer(1)),
+        pool.owner.outside(Outside::Peer(2)),
+    );
+    pool.probe.hold();
+    let on_worker = offer_through(&a, first, Carriage::Stem);
+    await_runs(&pool, 1);
+    let waiting = offer_through(&b, second, Carriage::Stem);
+    let _round_trip = held(&operator);
+    node.set_behind(true);
+    let _round_trip = held(&operator);
+    pool.probe.release();
+    let finished = on_worker
+        .recv_timeout(WAIT)
+        .expect("the dispatched offer answers");
+    let while_behind = waiting.recv_timeout(std::time::Duration::from_millis(500));
+    let runs_behind = pool.probe.runs();
+    node.set_behind(false);
+    let served = waiting
+        .recv_timeout(WAIT)
+        .expect("served once synchronised");
+    drop((a, b, operator, node));
+    drop(pool);
+    scenario.close().await;
+    assert!(admitted(&finished), "{finished:?}");
+    assert!(
+        while_behind.is_err(),
+        "nothing waiting is judged while behind: {while_behind:?}"
+    );
+    assert_eq!(runs_behind, 1, "no second proof while behind");
+    assert!(admitted(&served), "{served:?}");
+}
+
+/// A5 in a running owner, and the worker a closed source holds: a peer
+/// whose session closes while its first offer is on a worker has the
+/// offer behind it answered `Dropped` at once. The proof already running
+/// is not given back early: another source's offer waits for that worker
+/// until the proof returns, and only then is judged (the RPC gate's
+/// "the permit is held until the work returns, not the handler"). Red
+/// edits: free the capacity when the source closes (the third offer is
+/// judged while the proof runs); keep a closed source's waiting offers
+/// (the second is never dropped).
+#[tokio::test]
+async fn a_closed_source_loses_its_waiting_offers_and_keeps_its_worker_to_the_end() {
+    let (mut scenario, mined) = matured("owner-closed-mid-proof").await;
+    let first = paying_the_floor(&mut scenario, &mined, 0).await;
+    let second = paying_the_floor(&mut scenario, &mined, 1).await;
+    let third = paying_the_floor(&mut scenario, &mined, 2).await;
+    let pool = OnCopy::of(&mut scenario, "owner-closed-mid-proof-copy").await;
+    let operator = pool.owner.operator();
+    let closing = pool.owner.outside(Outside::Peer(1));
+    let other = pool.owner.outside(Outside::Peer(2));
+    pool.probe.hold();
+    let on_worker = offer_through(&closing, first, Carriage::Stem);
+    await_runs(&pool, 1);
+    let behind_it = offer_through(&closing, second, Carriage::Stem);
+    let _round_trip = held(&operator);
+    drop(closing);
+    let dropped = behind_it
+        .recv_timeout(WAIT)
+        .expect("the waiting offer answers");
+    let later = offer_through(&other, third, Carriage::Stem);
+    let _round_trip = held(&operator);
+    let still = later.try_recv().err();
+    let runs_while_held = pool.probe.runs();
+    pool.probe.release();
+    let finished = on_worker
+        .recv_timeout(WAIT)
+        .expect("the running proof answers");
+    let served = later
+        .recv_timeout(WAIT)
+        .expect("the other source is served");
+    drop((other, operator));
+    drop(pool);
+    scenario.close().await;
+    assert!(matches!(dropped, Answer::Dropped), "{dropped:?}");
+    assert_eq!(
+        (still, runs_while_held),
+        (Some(TryRecvError::Empty), 1),
+        "the closed source's proof still holds its worker"
+    );
+    assert!(
+        matches!(finished, Answer::Settled(_)),
+        "the running proof is answered: {finished:?}"
+    );
+    assert!(admitted(&served), "{served:?}");
+}
+
+/// What runs no proof (ruling C; `POOL_OWNER_ROUND.md` §5b point 3): the
+/// operator's duplicate is answered before the proofs, and so is a fee
+/// the policy step refuses. Red edits: answer the operator's duplicate
+/// after the proofs (the second count is 1); run the policy step after
+/// step 1 (the third count is 1).
+#[tokio::test]
+async fn the_operators_duplicate_and_a_refused_fee_run_no_proof() {
+    use shekyl_chain_rules::PolicyRow;
+
+    let (mut scenario, mined) = matured("owner-no-proof").await;
+    let paid = paying_the_floor(&mut scenario, &mined, 0).await;
+    let cheap = Spender::on(scenario.network_id(), &mined).spend_coinbase(
+        scenario.wallet(),
+        h(1),
+        h(AT),
+        1,
+    );
+    let pool = OnCopy::of(&mut scenario, "owner-no-proof-copy").await;
+    let operator = pool.owner.operator();
+    let counted = |tx: &Transaction| {
+        let before = pool.proofs_run();
+        let answer = offer(&operator, tx.clone());
+        (answer, pool.proofs_run() - before)
+    };
+    let first = counted(&paid);
+    let again = counted(&paid);
+    let refused = counted(&cheap);
+    drop(operator);
+    drop(pool);
+    scenario.close().await;
+    assert!(admitted(&first.0), "{:?}", first.0);
+    assert_eq!(first.1, 1, "an admission runs its proofs");
+    assert!(
+        matches!(
+            again.0,
+            Answer::Settled(Admission::Duplicate(Duplicate::InPool))
+        ),
+        "{:?}",
+        again.0
+    );
+    assert_eq!(again.1, 0, "the operator's duplicate runs none");
+    assert!(
+        matches!(
+            &refused.0,
+            Answer::Settled(Admission::Refused(Judged::Policy(r))) if r.rule == PolicyRow::M3
+        ),
+        "{:?}",
+        refused.0
+    );
+    assert_eq!(refused.1, 0, "a refused fee runs none");
+}
+
+/// A pass is used only under the claim it was proved against
+/// (`DAEMON_SUBMIT_VERDICT.md` §3.5 item 2, the deleted certificate's
+/// binding): while a peer's proof runs, the chain under the owner is
+/// rewound below the spend's reference block. The owner, applying the
+/// pass, finds the claim gone, proves the spend again against the chain as
+/// it is, and answers that judgement, a refusal. Red edit: drop the
+/// `holds_under` re-check in `apply`; one proof runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_whose_claim_moved_under_it_is_proved_again() {
+    use crate::service::{Follow, PoolWiring, Service};
+
+    let (mut scenario, mined) = matured("owner-claim-moved").await;
+    let spend = paying_the_floor(&mut scenario, &mined, 0).await;
+    let pool = OnCopy::of(&mut scenario, "owner-claim-moved-copy").await;
+    let service = Service::start(
+        std::sync::Arc::clone(&pool.store),
+        crate::scenario::RULES,
+        std::sync::Arc::new(crate::service::service_tests::Gated::new()),
+        crate::service::ServiceConfig::default(),
+        Follow {
+            job: None,
+            pool: Some(PoolWiring {
+                node: pool.owner.node(),
+            }),
+            ..Default::default()
+        },
+    );
+    let peer = pool.owner.outside(Outside::Peer(1));
+    pool.probe.hold();
+    let answered = offer_through(&peer, spend, Carriage::Stem);
+    await_runs(&pool, 1);
+    service
+        .rewinder()
+        .pop_blocks(8)
+        .await
+        .expect("the chain under the owner rewinds");
+    pool.probe.release();
+    let answer = answered.recv_timeout(WAIT).expect("answered");
+    let runs = pool.probe.runs();
+    drop(peer);
+    drop(service);
+    drop(pool);
+    scenario.close().await;
+    assert_eq!(runs, 2, "the moved claim was proved again");
+    assert!(
+        matches!(answer, Answer::Settled(Admission::Refused(_))),
+        "the spend's reference is gone: {answer:?}"
+    );
+}

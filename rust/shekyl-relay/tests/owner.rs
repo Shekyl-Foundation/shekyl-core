@@ -611,3 +611,118 @@ fn falling_behind_gives_back_a_waiting_batchs_permit() {
     });
     rig.pool.answer_deferred();
 }
+
+/// The next 2002 `wire` reads within `steps` minutes of the test's clock,
+/// passing over any other frame (the refill request a turn to
+/// synchronised may draw this session for).
+fn next_batch(rig: &Rig, wire: &mut Wire, steps: u32) -> shekyl_levin::NewTransactions {
+    let mut stepped = 0;
+    loop {
+        if let Some(received) = rig.read_within(wire, SETTLE) {
+            if matches!(
+                &received,
+                shekyl_levin::Received::Notification { command, .. }
+                    if *command == shekyl_levin::NOTIFY_NEW_TRANSACTIONS
+            ) {
+                return support::batch_of(received);
+            }
+            continue;
+        }
+        assert!(stepped < steps, "no batch within {steps} minutes");
+        rig.advance(Duration::from_secs(60));
+        stepped += 1;
+    }
+}
+
+/// A batch with no transactions reaches nothing and costs the session
+/// nothing: the pool is not asked, the session stays, and its next batch
+/// is read. The early return in `new_transactions` only saves the work: an
+/// empty batch's state drops at once and gives the permit back, so this
+/// pins the behaviour, not that line.
+#[test]
+fn an_empty_batch_reaches_nothing_and_the_session_reads_on() {
+    let rig = Rig::build(Build::default());
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(Vec::new(), false));
+    peer.inject_blocking(new_transactions(vec![blob(8)], false));
+    support::wait_until("the next batch reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    assert_eq!(
+        rig.pool.admits(),
+        vec![blob(8)],
+        "the empty one asked nothing"
+    );
+    assert!(
+        rig.layer.board().get(peer.id).is_some(),
+        "the session stays"
+    );
+}
+
+/// A stem received while the node is behind waits at the pool, and once
+/// the node is synchronised and the pool admits it, it goes on to an
+/// outbound successor as a stem, not shown: the relay's plan for a batch
+/// does not depend on when the pool answers it.
+#[test]
+fn a_stem_that_waited_while_behind_is_stemmed_on_once_synchronised() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    rig.pool.defer_answers();
+    let mut successor = rig.outbound(1);
+    let sender = rig.inbound(1);
+    sender.inject_blocking(new_transactions(vec![blob(9)], false));
+    support::wait_until("the stem reached the pool", || rig.pool.admits().len() == 1);
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    rig.pool.answer_deferred();
+    let batch = next_batch(&rig, &mut successor, 1);
+    assert!(!batch.dandelionpp_fluff, "it leaves as a stem");
+    assert_eq!(batch.txs, vec![blob(9)]);
+    assert!(rig.pool.shown().is_empty(), "a stem is not shown");
+}
+
+/// A fluff received while the node is behind waits at the pool, and once
+/// the pool admits it after the turn it is shown and fluffed to the other
+/// peers, as one admitted at once would be.
+#[test]
+fn a_fluff_that_waited_while_behind_is_shown_and_fluffed_once_synchronised() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    rig.pool.defer_answers();
+    let sender = rig.inbound(1);
+    let mut other = rig.inbound(2);
+    sender.inject_blocking(new_transactions(vec![blob(10)], true));
+    support::wait_until("the fluff reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    rig.pool.answer_deferred();
+    support::wait_until("it was shown", || {
+        rig.pool.shown() == vec![id_of(&blob(10))]
+    });
+    let batch = next_batch(&rig, &mut other, 10);
+    assert!(batch.dandelionpp_fluff, "it leaves as a fluff");
+    assert_eq!(batch.txs, vec![blob(10)]);
+}
+
+/// A session that closes drops its pool door, and with it whatever it has
+/// waiting at the pool (A5, the relay's half; the owner's half is a closed
+/// source's waiting offers answered `Dropped`). Red edit: keep the door in
+/// `Port::on_closed`; it stays open.
+#[test]
+fn a_closed_session_drops_its_pool_door() {
+    let rig = Rig::build(Build::default());
+    let peer = rig.inbound(1);
+    let id = peer.id;
+    support::wait_until("the session's door was made", || rig.pool.doors_open() == 1);
+    drop(peer);
+    rig.wait_closed(id);
+    support::wait_until("the door was dropped", || rig.pool.doors_open() == 0);
+}
