@@ -1161,7 +1161,6 @@ dependencies = [
  "shekyl-curve-generators",
  "shekyl-curve-primitives",
  "shekyl-heap-secret",
- "shekyl-helioselene",
  "shekyl-network",
  "shekyl-onion-key",
  "shekyl-types",
