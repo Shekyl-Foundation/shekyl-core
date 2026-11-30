@@ -190,8 +190,8 @@ jobs:
     # Monday run of the daily schedule (weekly, without a second matrix run) and on a dispatch
     # with `ct_gate` (the release gate; a toolchain bump). The twin is this leg's release recipe
     # with line tables (scripts/ci/ct_twin_build.sh, from `cargo xtask plan`); each binary the leg
-    # ships is gated in its own object format. Windows MSVC is not a depends leg: its binaries
-    # carry PDB debug information, which this gate does not read yet.
+    # ships is gated in its own object format. Windows MSVC is not a depends leg, and core ships no
+    # MSVC binary; the GUI wallet's release job gates the one that ships (x86_64-msvc).
     - name: "ct-gate: weekly, or on request"
       id: ctgate
       shell: bash
