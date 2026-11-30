@@ -509,7 +509,7 @@ mod check_workflows {
     /// at vout 0 and 1, and a mock daemon serving that tx.
     fn make_fixture(spent_status: Vec<u64>) -> CheckFixture {
         let local = LocalKeys::from_test_seed(TEST_SEED);
-        let keys = &local.keys;
+        let keys = local.keys();
 
         let tx_key = shekyl_crypto_pq::TxKey::seeded(TX_KEY_SECRET);
         let positions = tx_key.output_positions(AMOUNTS.len());
@@ -647,7 +647,7 @@ mod check_workflows {
     /// the same chain the claim path runs.
     fn key_image_of(fx: &CheckFixture, vout: u64) -> KeyImage {
         let od = &fx.outputs[usize::try_from(vout).unwrap()];
-        let keys = &fx.local.keys;
+        let keys = &fx.local.keys();
         let ss = recover_combined_ss(
             keys.view_sk.as_canonical_bytes(),
             keys.ml_kem_dk.as_canonical_bytes(),
@@ -725,7 +725,7 @@ mod check_workflows {
     #[tokio::test]
     async fn check_outbound_tx_proof_round_trips_over_the_mock_daemon() {
         let fx = make_fixture(vec![]);
-        let keys = &fx.local.keys;
+        let keys = &fx.local.keys();
         // The sender's side: sign with the (retained) tx key over
         // both outputs, exactly what `generate_outbound` produces
         // after vout discovery.
@@ -777,7 +777,7 @@ mod check_workflows {
 
         // A different wallet's address: same network, wrong keys.
         let other = LocalKeys::from_test_seed([0x5C; 32]);
-        let wrong = other.keys.to_address(Network::Testnet);
+        let wrong = other.keys().to_address(Network::Testnet);
 
         let checked = check_tx_proof(&fx.rpc, fx.txid, &wrong, MSG, &proof)
             .await
@@ -1205,7 +1205,7 @@ mod check_workflows {
         // derive-again entry point outside the randomized 64-byte
         // Schnorr signature at [33..97), and must verify.
         let fx = make_fixture(vec![]);
-        let keys = &fx.local.keys;
+        let keys = &fx.local.keys();
         let fetched = fetch_proof_tx(&fx.rpc, fx.txid)
             .await
             .expect("fixture tx fetches");
@@ -1274,7 +1274,10 @@ mod check_workflows {
         let (_, blob) =
             shekyl_crypto_pq::account::account_from_seed(&SENDER_SEED, Network::Testnet)
                 .expect("the sender's account derives");
-        let key = KeyEngineHandle::spawn(blob);
+        let key = KeyEngineHandle::spawn(
+            crate::engine::local_keys::CheckedKeys::check(blob)
+                .expect("a seed derives a valid spend key"),
+        );
         let sender = LocalKeys::from_test_seed(SENDER_SEED);
         let ledger = LocalLedger::from_test_blocks(Vec::new());
         if let Some(retained) = retained {
@@ -1287,7 +1290,7 @@ mod check_workflows {
             key: &key,
             daemon: &fx.rpc,
             ledger: &ledger,
-            primary_address: sender.keys.to_address(Network::Testnet),
+            primary_address: sender.keys().to_address(Network::Testnet),
         };
         get_tx_proof(&ctx, TxHash::from_bytes(fx.txid), &fx.address, MSG).await
     }

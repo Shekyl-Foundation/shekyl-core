@@ -34,7 +34,6 @@ use ciphersuite::group::{Group, GroupEncoding};
 use ciphersuite::Ciphersuite;
 use dalek_ff_group::{EdwardsPoint, Scalar};
 use ec_divisors::DivisorCurve;
-use helioselene::Selene;
 use multiexp::multiexp_vartime;
 use rand_core::{CryptoRng, RngCore};
 use shekyl_ct_balance::{check_commitment_masks, MaskSubject, OutputPointsError};
@@ -49,6 +48,7 @@ use shekyl_fcmp::tree::{
 };
 use shekyl_fcmp::PqcKeyScalar;
 use shekyl_fcmp_proofs::SELENE_FCMP_GENERATORS;
+use shekyl_helioselene::Selene;
 use shekyl_types::{CurveTreeRoot, TxSignableHash};
 
 /// Both admission checks' results, kept apart.

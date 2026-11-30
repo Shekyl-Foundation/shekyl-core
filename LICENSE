@@ -50,8 +50,11 @@ Their upstream project and snapshot metadata are tracked in:
 Per-crate upstream license files are preserved in the vendored tree:
 
     rust/shekyl-oxide/crypto/divisors/LICENSE
-    rust/shekyl-oxide/crypto/helioselene/LICENSE
     rust/shekyl-oxide/crypto/generalized-bulletproofs/LICENSE
     rust/shekyl-oxide/crypto/fcmps/LICENSE
     rust/shekyl-oxide/crypto/fcmps/circuit-abstraction/LICENSE
     rust/shekyl-oxide/crypto/fcmps/ec-gadgets/LICENSE
+
+First-party crates that came from that tree keep their original licence file:
+
+    rust/shekyl-helioselene/LICENSE (MIT; first-party since 2026-11-29)

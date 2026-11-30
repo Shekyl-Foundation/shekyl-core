@@ -67,7 +67,7 @@ pub(crate) mod support {
         let keys = LocalKeys::from_test_seed(TEST_SEED);
         // Base spend key `b·G` — the witness is `ho + b` (no claim offset), so the
         // synthetic output must be paid to the base key for the SAL open to hold.
-        let recipient = *keys.keys.spend_pk.as_canonical_bytes();
+        let recipient = *keys.keys().spend_pk.as_canonical_bytes();
 
         let mut leaf_chunk = Vec::with_capacity(n_in);
         let mut spend_inputs = Vec::with_capacity(n_in);
@@ -82,8 +82,8 @@ pub(crate) mod support {
                 .ok_or("input amount overflow")?;
             let constructed = construct_output(
                 positions.at(u64::try_from(i).unwrap()).unwrap(),
-                &keys.keys.x25519_pk,
-                &keys.keys.ml_kem_ek,
+                &keys.keys().x25519_pk,
+                &keys.keys().ml_kem_ek,
                 &recipient,
                 amount,
             )
@@ -166,8 +166,8 @@ pub(crate) mod support {
                     .output_positions(usize::try_from(recipient_output_index + j).unwrap() + 1)
                     .at(recipient_output_index + j)
                     .unwrap(),
-                &keys.keys.x25519_pk,
-                &keys.keys.ml_kem_ek,
+                &keys.keys().x25519_pk,
+                &keys.keys().ml_kem_ek,
                 &recipient,
                 amount,
             )
@@ -206,7 +206,7 @@ pub(crate) mod support {
                 let ki = shekyl_crypto_pq::output::compute_output_key_image(
                     &combined,
                     inp.output_index,
-                    keys.keys.spend_sk.as_canonical_bytes(),
+                    keys.keys().spend_sk.as_canonical_bytes(),
                     &biased_hash_to_point(inp.output_key).compress().to_bytes(),
                 )
                 .expect("key image");

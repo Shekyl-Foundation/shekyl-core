@@ -21,9 +21,10 @@
 //! - [`LocalKeys::account_public_address`]: cached at construction;
 //!   trait-method [`KeyEngine::account_public_address`] returns a borrow.
 //!
-//! The claim path compares `spend_pk` bytes. Signing decompresses its own
-//! spend point at the call (`sign_bridge`). Neither path stores a second
-//! view scalar or a decompressed point on this type.
+//! The claim path compares `spend_pk` bytes. Change is paid those bytes.
+//! The decompressed spend point is held on [`CheckedKeys`] and copied into
+//! `ViewMaterial` once, at assembly. Signing does not decompress it.
+//! Neither path stores a second view scalar on this type.
 //!
 //! # Primary-account claim contract (FA-2)
 //!
@@ -55,6 +56,7 @@
 //! [`docs/design/STAGE_1_PR_3_KEY_ENGINE.md`]: ../../../../../docs/design/STAGE_1_PR_3_KEY_ENGINE.md
 //! [`KeyEngine`]: super::traits::key::KeyEngine
 
+use curve25519_dalek::edwards::EdwardsPoint;
 use curve25519_dalek::Scalar;
 use shekyl_crypto_pq::account::AllKeysBlob;
 use shekyl_crypto_pq::derivation::derive_output_secrets;
@@ -68,7 +70,7 @@ use shekyl_curve_generators::biased_hash_to_point;
 use shekyl_units::AtomicUnits;
 use zeroize::Zeroizing;
 
-use super::error::KeyEngineError;
+use super::error::{KeyEngineError, KeyError};
 use super::traits::key::{
     AccountPublicAddress, KeyEngine, OutputClaim, OutputClaimResult, OutputDetectionInput,
     SourceSecretsBundle, TxSignatures, TxToSign,
@@ -100,27 +102,95 @@ use super::traits::key::{
 /// exactly: bench-only `pub` widening under a feature flag the
 /// public API contract explicitly disclaims.
 pub struct LocalKeys {
-    /// Wallet key material. `AllKeysBlob` is `ZeroizeOnDrop` so this
-    /// field is wiped on drop.
-    pub(crate) keys: AllKeysBlob,
+    /// Wallet key material, checked ([`CheckedKeys`]) and private, so
+    /// nothing replaces it with a key that was not. `AllKeysBlob` is
+    /// `ZeroizeOnDrop` so this field is wiped on drop.
+    keys: AllKeysBlob,
 
     /// Cached account-level public address material. Returned by
     /// reference from [`KeyEngine::account_public_address`].
     account_public_address: AccountPublicAddress,
 }
 
+/// Key material whose spend public key is a prime-order point: the only
+/// key material [`LocalKeys`] and the key actor
+/// ([`KeyEngineHandle::spawn`](super::key_actor::KeyEngineHandle::spawn))
+/// take.
+///
+/// Signing pays a send's change to the spend key's bytes as they are
+/// (`sign_bridge::change_spend_pk`). That is sound only for a key that is a
+/// prime-order point, whose encoding is its own compression. The check is
+/// made here, once, by the only constructor, [`Self::check`], so no path
+/// into the key engine can skip it. The point is kept: assembly copies it
+/// into `ViewMaterial` and does not decompress the key again. Create and
+/// open make the check right after they derive the keys, and refuse with
+/// [`KeyError::SpendKeyNotPrimeOrder`]. The blob is `ZeroizeOnDrop`, so a
+/// refused one is wiped when it drops. The point is public and is not wiped.
+pub(crate) struct CheckedKeys {
+    keys: AllKeysBlob,
+    spend_point: EdwardsPoint,
+}
+
+impl CheckedKeys {
+    /// `keys`, if its spend public key is a prime-order point
+    /// (`SpendPublicKey::prime_order_point`).
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::SpendKeyNotPrimeOrder`] otherwise.
+    pub(crate) fn check(keys: AllKeysBlob) -> Result<Self, KeyError> {
+        let spend_point = Self::point_of(&keys)?;
+        Ok(Self { keys, spend_point })
+    }
+
+    /// The spend public key as the prime-order point [`Self::check`] stores.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::SpendKeyNotPrimeOrder`] when the bytes are not one.
+    pub(crate) fn point_of(keys: &AllKeysBlob) -> Result<EdwardsPoint, KeyError> {
+        keys.spend_pk
+            .prime_order_point()
+            .map_err(|_| KeyError::SpendKeyNotPrimeOrder)
+    }
+
+    /// The checked key material.
+    pub(crate) fn keys(&self) -> &AllKeysBlob {
+        &self.keys
+    }
+
+    /// The spend public key's prime-order point.
+    pub(crate) fn spend_point(&self) -> EdwardsPoint {
+        self.spend_point
+    }
+}
+
 impl LocalKeys {
-    /// Construct a [`LocalKeys`] from a fully-derived [`AllKeysBlob`].
+    /// The wallet's key material, read only.
+    pub(crate) fn keys(&self) -> &AllKeysBlob {
+        &self.keys
+    }
+
+    /// Wipe the key material in place (the key actor's `on_stop`).
+    pub(crate) fn wipe(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.keys);
+    }
+
+    /// Construct a [`LocalKeys`] from fully-derived, checked key material
+    /// ([`CheckedKeys`]).
     ///
     /// Production constructor — called by
     /// [`KeyActor`](super::key_actor::KeyActor)'s `on_start` with a keys
     /// blob re-derived from the master seed via
     /// [`shekyl_crypto_pq::account::rederive_account`].
     ///
-    /// Caches the account-public-address aggregate and returns. The claim
-    /// path and the signing path read `keys` directly, so construction
-    /// does no decompression and holds no second copy of the view secret.
-    pub(crate) fn from_keys_blob(keys: AllKeysBlob) -> Self {
+    /// Caches the account-public-address aggregate and returns. The spend
+    /// point was taken when the blob became [`CheckedKeys`] and copied into
+    /// `ViewMaterial` before this call, so construction does not decompress
+    /// it again and holds no second copy of the view secret. The claim path
+    /// and the signing path read the bytes.
+    pub(crate) fn from_keys_blob(keys: CheckedKeys) -> Self {
+        let CheckedKeys { keys, .. } = keys;
         let account_public_address = AccountPublicAddress {
             pqc_public_key: keys.pqc_public_key.to_vec(),
             classical_address_bytes: keys.classical_address_bytes.to_vec(),
@@ -154,7 +224,7 @@ impl LocalKeys {
 
         let (_master_seed, blob) = account_from_seed(&seed, Network::Testnet)
             .expect("test derivation succeeds for a testnet seed");
-        Self::from_keys_blob(blob)
+        Self::from_keys_blob(CheckedKeys::check(blob).expect("a seed derives a valid spend key"))
     }
 
     /// Re-derive the per-input [`SourceSecretsBundle`] from the

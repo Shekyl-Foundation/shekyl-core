@@ -512,6 +512,20 @@ CONSUMER_OWNED: dict[tuple[str, str], tuple[str, str]] = {
 # false`; `shekyl-chain-sync` takes none).
 PERMANENT: dict[tuple[str, str], str] = {
     (
+        "shekyl-helioselene",
+        "std",
+    ): "the std build of the Helios/Selene curve cycle, which every shipped "
+    "consumer takes (shekyl-curve-generators and shekyl-fcmp-proofs forward "
+    "their own `std` to it). A production surface, inherited with the crate "
+    "when it became first-party (2026-11-29)",
+    (
+        "shekyl-helioselene",
+        "alloc",
+    ): "the alloc build without std: the divisor-backed curve operations and "
+    "std-shims' collections. `std` turns it on. The optional `std-shims` and "
+    "`ec-divisors` dependencies are enabled with `dep:` and are not features. "
+    "A production surface",
+    (
         "shekyl-mempool",
         "pool",
     ): "the pool itself: the store, the door, the relay bit, the reconcile "
@@ -632,6 +646,11 @@ PERMANENT: dict[tuple[str, str], str] = {
 # `shekyl-logging` joined 2026-11-28, the commit that declared `audit` for
 # the four binaries' log-category tests. That is its only feature, and it is
 # test-only.
+# `shekyl-helioselene` joined 2026-11-29, when the move into the workspace
+# made `std` a feature other crates enable (`shekyl-curve-generators` and
+# `shekyl-fcmp-proofs` forward it). Its features are `std` and `alloc`.
+# The optional `std-shims` and `ec-divisors` dependencies are `dep:` names,
+# not features: the code is cfg'd on `alloc`.
 #
 # This set is opt-in — the crates named below, out of a workspace approaching
 # seventy — so exhaustiveness holds *within* governance. The rule for joining: **a crate
@@ -674,6 +693,7 @@ GOVERNED_OWNERS: frozenset[str] = frozenset(
         "shekyl-p-store",
         "shekyl-os-account",
         "shekyl-logging",
+        "shekyl-helioselene",
     }
 )
 

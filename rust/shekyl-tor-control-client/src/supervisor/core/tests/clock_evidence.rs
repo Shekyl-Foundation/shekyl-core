@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use super::super::super::posture::{Cause, ReportedSkew, Shown};
 use super::super::{duration_ns, Action, Core, Input};
-use super::{managed, policy};
+use super::policy;
 use super::{said, said_of};
 use crate::control::RelayFingerprint;
 
@@ -24,7 +24,7 @@ fn relay(n: u8) -> RelayFingerprint {
 }
 
 fn bootstrapping() -> Core {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     core
@@ -158,7 +158,7 @@ fn an_unreachable_directory_leaves_the_verdict() {
     }
     let step = core.on(Input::DirectoryUnreachable, secs(10));
     assert!(
-        !step.actions.contains(&Action::Announce),
+        !step.actions().contains(&Action::Announce),
         "said: {}",
         said(&core)
     );
@@ -179,19 +179,19 @@ fn the_count_does_not_say_a_clock_the_check_named() {
         secs(1),
     );
     assert!(
-        named.actions.contains(&Action::Announce),
+        named.actions().contains(&Action::Announce),
         "the check names it"
     );
     let mut heard = Vec::new();
     for i in 0..3 {
         let step = core.on(Input::CertificateOutOfDate, secs(2 + i));
-        if step.actions.contains(&Action::Announce) {
+        if step.actions().contains(&Action::Announce) {
             heard.push(said(&core));
         }
     }
     for n in 1..=3 {
         let step = closed_step(&mut core, n, secs(6));
-        if step.actions.contains(&Action::Announce) {
+        if step.actions().contains(&Action::Announce) {
             heard.push(said(&core));
         }
     }

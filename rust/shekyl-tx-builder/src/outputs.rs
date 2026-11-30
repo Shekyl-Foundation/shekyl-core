@@ -151,6 +151,21 @@ impl<'a> RecipientKeys<'a> {
         &self.ml_kem_ek
     }
 
+    /// Whether an output can be built to these keys: the refusals output
+    /// construction would make, before any input is selected
+    /// ([`shekyl_crypto_pq::output::check_recipient_keys`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`shekyl_crypto_pq::output::check_recipient_keys`].
+    pub fn check(&self) -> Result<(), CryptoError> {
+        shekyl_crypto_pq::output::check_recipient_keys(
+            &self.spend_key,
+            &self.view_x25519,
+            &self.ml_kem_ek,
+        )
+    }
+
     /// This recipient as the payee of an output whose label encrypts
     /// `label_plaintext`.
     #[must_use]

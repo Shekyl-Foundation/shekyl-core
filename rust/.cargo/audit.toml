@@ -22,8 +22,9 @@
 # Lockfile consumers:
 #   dalek-ff-group 0.4.6 and 0.5.0 (crates.io, serai)
 #   elliptic-curve 0.13.8 and minimal-ed448 0.4.2 (via ciphersuite 0.4.2)
-#   helioselene, ec-divisors (vendored shekyl-oxide), shekyl-curve-generators
-# Where it matters: `helioselene::Field25519` IS
+#   shekyl-helioselene (first-party), ec-divisors (vendored shekyl-oxide),
+#   shekyl-curve-generators
+# Where it matters: `shekyl_helioselene::Field25519` IS
 # `dalek_ff_group::FieldElement`, whose arithmetic is crypto-bigint's
 # `Residue` (Montgomery mul/sub) and whose wide reduction is `U512::rem`.
 # That field carries the FCMP++ prover's secret witness on the wallet
