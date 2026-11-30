@@ -26,7 +26,10 @@ pub(super) fn secs(seconds: u64) -> u64 {
 }
 
 pub(super) fn count(step: &Step, wanted: fn(&Action) -> bool) -> usize {
-    step.actions.iter().filter(|action| wanted(action)).count()
+    step.actions()
+        .iter()
+        .filter(|action| wanted(action))
+        .count()
 }
 
 pub(super) fn probes(step: &Step) -> usize {
@@ -111,7 +114,7 @@ pub(super) fn republishes(step: &Step) -> usize {
 }
 
 pub(super) fn publishes_inbound(step: &Step) -> Vec<Inbound> {
-    step.actions
+    step.actions()
         .iter()
         .filter_map(|action| match action {
             Action::PublishInbound(inbound) => Some(*inbound),
@@ -188,9 +191,9 @@ fn answer_requests(core: &mut Core, at: u64, actions: &mut Vec<Action>) {
         if checked {
             fold_unnamed_directories(core, at);
         }
-        let next = replied(core, at);
-        (sampled, checked) = sent(&next.actions);
-        actions.extend(next.actions);
+        let next = replied(core, at).into_actions();
+        (sampled, checked) = sent(&next);
+        actions.extend(next);
     }
 }
 
@@ -200,35 +203,26 @@ fn answer_requests(core: &mut Core, at: u64, actions: &mut Vec<Action>) {
 /// directory check is answered with `Replied` alone: what its reply carries
 /// is the test's to fold.
 pub(super) fn served(core: &mut Core, step: Step, at: u64) -> Step {
-    let mut actions = step.actions;
+    let mut actions = step.into_actions();
     answer_requests(core, at, &mut actions);
-    Step {
-        actions,
-        deadline: core.deadline(),
-    }
+    Step::from_actions(actions, core.deadline())
 }
 
 /// [`run_to`], with the time of the step it returns.
 pub(super) fn run_timed(core: &mut Core, at: u64) -> (u64, Step) {
     // A check asked before this wait, by a round ending.
     fold_unnamed_directories(core, at);
-    let mut last = Step {
-        actions: Vec::new(),
-        deadline: None,
-    };
+    let mut last = Step::from_actions(Vec::new(), None);
     let mut when = 0;
     while let Some(due) = core.deadline().filter(|due| *due <= at) {
         when = due;
         let step = core.on_deadline(due);
-        let mut actions = step.actions;
+        let mut actions = step.into_actions();
         // A sample or a check asked by this deadline, the round's wait
         // among them: answered before the next deadline, as the driver
         // does, each with `Replied`.
         answer_requests(core, due, &mut actions);
-        last = Step {
-            actions,
-            deadline: core.deadline(),
-        };
+        last = Step::from_actions(actions, core.deadline());
         if probes(&last) > 0 || cancels(&last) > 0 {
             return (when, last);
         }
@@ -495,7 +489,11 @@ fn a_respawn_resets_inbound_and_a_stale_arrival_is_ignored() {
     assert_eq!(cancels(&died), 1, "the fault drops the probe");
     assert!(takes_down(&died));
     // The ended Tor is reaped off the loop before the next launch.
-    assert!(died.actions.contains(&Action::Reap), "{:?}", died.actions);
+    assert!(
+        died.actions().contains(&Action::Reap),
+        "{:?}",
+        died.actions()
+    );
     replied(&mut core, secs(116));
 
     // The respawn reaches Running again; the onion is republished.
@@ -517,7 +515,7 @@ fn a_respawn_resets_inbound_and_a_stale_arrival_is_ignored() {
     );
     replied(&mut core, due);
     let running = core.on(Input::BootstrapComplete, due);
-    assert!(running.actions.contains(&Action::RepublishOnion));
+    assert!(running.actions().contains(&Action::RepublishOnion));
     assert!(
         matches!(core.status().inbound, Inbound::Publishing { .. }),
         "{:?}",

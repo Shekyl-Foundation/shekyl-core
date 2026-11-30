@@ -10,11 +10,10 @@
 //! onion-path state out of the supervisor's core and gives them to the
 //! daemon's node layer. The proof is that the host sees the same thing
 //! before and after: every effect, in order, and the status after every
-//! input. This module drives the supervisor through [`Composition`], which
-//! is the boundary that survives the split: the world's inputs (Tor's and
-//! the node's) and deadlines go in; actions, onion-path readings, the
-//! posture line as the log says it, and the status in the wire's shape come
-//! out.
+//! input. This module drives the node layer and the managed Tor's core,
+//! coupled, through the world's inputs (Tor's and the node's) and its
+//! deadlines. Actions, onion-path readings, the posture line as the log
+//! says it, and the status in the wire's shape come out.
 //!
 //! Each run is a seeded world: a stand-in driver answers the supervisor's
 //! requests as the real driver does (one in flight, its answer's decisions
@@ -38,29 +37,23 @@
 //! directory and names it. The pinned file changes only by copying a
 //! summary in by hand; there is no switch that rewrites it.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use shekyl_tor_control_client::binary::VerifiedTorBinary;
-use shekyl_tor_control_client::control::{
-    DescriptorKey, RelayFingerprint, RoundUpload, ServiceDescriptor, UploadEnd,
-};
-use shekyl_tor_control_client::supervisor::{
-    Action, Core, DirectoryAnswer, DirectoryFetch, Input, OnionPath, OpenUploads, Policy,
-    RoundTally,
-};
+use shekyl_tor_control_client::control::RelayFingerprint;
+use shekyl_tor_control_client::supervisor::{Action, Core, Input, OnionPath, Policy};
 use shekyl_tor_control_client::vanguard_rotation::VanguardsMode;
-use shekyl_tor_status::{render, TorStatus};
 
 use super::node::coupled::{Coupled, Seen};
 use super::node::{
     Connectors, DialTally, NodeFact, OriginVerdict, Sessions, TorCensus, TorSetting,
 };
 
+mod driver;
+
 /// The pinned digests and reach counts, recorded from the unsplit core.
-const PINNED: &str = include_str!("testdata/node_layer_trace.txt");
+const PINNED: &str = include_str!("../testdata/node_layer_trace.txt");
 
 /// The data directory the posture line names.
 const DATA_DIR: &str = "/data";
@@ -82,7 +75,7 @@ const REVISION: u64 = 7;
 
 /// What the node learns: the node layer's facts. Before the split they were
 /// the core's own inputs, and the pinned trace names them so.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum NodeEvent {
     /// The relay's hop-0 verdict moved.
     Origin(OriginVerdict),
@@ -107,76 +100,24 @@ enum Event {
     Node(NodeEvent),
 }
 
-/// The supervisor as the host drives it. Today it is the one core; after
-/// the split it is the node layer and the instance together.
-trait Composition {
-    /// Fold one event at `now`.
-    fn on(&mut self, event: Event, now: u64) -> Vec<Seen>;
-    /// The deadline fired at `now`.
-    fn on_deadline(&mut self, now: u64) -> Vec<Seen>;
-    /// When the next deadline is due.
-    fn deadline(&self) -> Option<u64>;
-    /// The request in flight.
-    fn in_flight(&self) -> Option<u64>;
-    /// The in-flight request's answer is about to be folded.
-    fn begin_reply_fold(&mut self);
-    /// Whether `action` still stands at its turn.
-    fn action_stands(&self, action: &Action) -> bool;
-    /// The status in the wire's shape, asked at `now`.
-    fn view(&self, now: u64) -> TorStatus;
-    /// Health's one boolean.
-    fn hiding(&self) -> bool;
+/// Fold one world event into the coupled node layer and instance.
+fn fold_event(coupled: &mut Coupled, event: Event, now: u64) -> Vec<Seen> {
+    match event {
+        Event::Tor(input) => coupled.on_tor(input, now),
+        Event::Node(event) => coupled.on_node(node_fact(&event), now),
+    }
 }
 
-/// The split: the node layer and the managed Tor's instance, coupled as
-/// their two actors deliver messages, with nothing else in between.
-impl Composition for Coupled {
-    fn on(&mut self, event: Event, now: u64) -> Vec<Seen> {
-        match event {
-            Event::Tor(input) => self.on_tor(input, now),
-            Event::Node(event) => self.on_node(
-                match event {
-                    NodeEvent::Origin(verdict) => NodeFact::Origin(verdict),
-                    NodeEvent::Sessions(sessions) => NodeFact::Sessions(sessions),
-                    NodeEvent::Dials(tally) => NodeFact::Dials(tally),
-                    NodeEvent::DialOpened { at } | NodeEvent::InboundSession { at } => {
-                        NodeFact::PathWorked { at }
-                    }
-                    NodeEvent::PathWanted { after, draw } => NodeFact::PathWanted { after, draw },
-                },
-                now,
-            ),
+/// A node event as the fact the node layer folds.
+fn node_fact(event: &NodeEvent) -> NodeFact {
+    match *event {
+        NodeEvent::Origin(verdict) => NodeFact::Origin(verdict),
+        NodeEvent::Sessions(sessions) => NodeFact::Sessions(sessions),
+        NodeEvent::Dials(tally) => NodeFact::Dials(tally),
+        NodeEvent::DialOpened { at } | NodeEvent::InboundSession { at } => {
+            NodeFact::PathWorked { at }
         }
-    }
-
-    fn on_deadline(&mut self, now: u64) -> Vec<Seen> {
-        Coupled::on_deadline(self, now)
-    }
-
-    fn deadline(&self) -> Option<u64> {
-        Coupled::deadline(self)
-    }
-
-    fn in_flight(&self) -> Option<u64> {
-        self.core().and_then(Core::in_flight)
-    }
-
-    fn begin_reply_fold(&mut self) {
-        if let Some(core) = self.core_mut() {
-            core.begin_reply_fold();
-        }
-    }
-
-    fn action_stands(&self, action: &Action) -> bool {
-        self.core().is_some_and(|core| core.action_stands(action))
-    }
-
-    fn view(&self, now: u64) -> TorStatus {
-        Coupled::view(self, now)
-    }
-
-    fn hiding(&self) -> bool {
-        Coupled::hiding(self)
+        NodeEvent::PathWanted { after, draw } => NodeFact::PathWanted { after, draw },
     }
 }
 
@@ -300,8 +241,8 @@ const REACHED: [&str; 10] = [
 ];
 
 /// One world, driven to its end.
-struct World<C: Composition> {
-    composition: C,
+struct World {
+    coupled: Coupled,
     draws: Draws,
     managed: bool,
     queue: Vec<(u64, u64, Later)>,
@@ -317,10 +258,10 @@ struct World<C: Composition> {
     stopped: bool,
 }
 
-impl<C: Composition> World<C> {
-    fn new(composition: C, seed: u64, managed: bool) -> Self {
+impl World {
+    fn new(coupled: Coupled, seed: u64, managed: bool) -> Self {
         Self {
-            composition,
+            coupled,
             draws: Draws(seed),
             managed,
             queue: Vec::new(),
@@ -426,9 +367,8 @@ impl<C: Composition> World<C> {
     }
 
     fn record_status(&mut self, now: u64) {
-        let status =
-            serde_json::to_string(&self.composition.view(now)).expect("the status serialises");
-        let hiding = self.composition.hiding();
+        let status = serde_json::to_string(&self.coupled.view(now)).expect("the status serialises");
+        let hiding = self.coupled.hiding();
         note(
             &mut self.trace,
             format_args!("  status hiding={hiding} {status}"),
@@ -439,8 +379,8 @@ impl<C: Composition> World<C> {
     fn fold(&mut self, event: Event, now: u64) -> Vec<Seen> {
         self.folds += 1;
         note(&mut self.trace, format_args!("t={now} fold {event:?}"));
-        let kind = Kind::of(&event, self.composition.hiding());
-        let seen = self.composition.on(event, now);
+        let kind = Kind::of(&event, self.coupled.hiding());
+        let seen = fold_event(&mut self.coupled, event, now);
         self.count(&kind, &seen, now);
         self.record_status(now);
         seen
@@ -450,7 +390,7 @@ impl<C: Composition> World<C> {
     /// something the host sees, and the split may move one; only a deadline
     /// that produced an effect is part of the trace.
     fn fold_deadline(&mut self, now: u64) -> Vec<Seen> {
-        let seen = self.composition.on_deadline(now);
+        let seen = self.coupled.on_deadline(now);
         if seen.is_empty() {
             return seen;
         }
@@ -485,7 +425,7 @@ impl<C: Composition> World<C> {
                 }
             }
             Kind::Origin { before } => {
-                if self.managed && *before != self.composition.hiding() {
+                if self.managed && *before != self.coupled.hiding() {
                     if announced {
                         self.reach.hit("origin_said");
                     } else {
@@ -512,343 +452,12 @@ impl<C: Composition> World<C> {
                 }
             }
         }
-        let quiet = self.composition.view(now).tor_quiet.is_some();
+        let quiet = self.coupled.view(now).tor_quiet.is_some();
         if quiet {
             self.reach.hit("quiet_line_stands");
             if progress {
                 self.reach.hit("quiet_line_said");
             }
-        }
-    }
-
-    /// Perform what a fold produced, as the driver does: an action's own
-    /// answers are folded at once and their actions run ahead of the rest.
-    fn perform(&mut self, seen: Vec<Seen>, now: u64) {
-        let mut queue: VecDeque<Seen> = seen.into();
-        while let Some(item) = queue.pop_front() {
-            if self.stopped {
-                return;
-            }
-            let inline = self.act(item, now);
-            let mut produced = Vec::new();
-            for input in inline {
-                produced.extend(self.fold(Event::Tor(input), now));
-            }
-            for item in produced.into_iter().rev() {
-                queue.push_front(item);
-            }
-        }
-    }
-
-    /// Act on one item: say it, answer it at once, or send it and answer
-    /// it later.
-    fn act(&mut self, item: Seen, now: u64) -> Vec<Input> {
-        let action = match item {
-            Seen::Path(reading) => {
-                note(&mut self.trace, format_args!("  path {reading:?}"));
-                return Vec::new();
-            }
-            Seen::Act(action) => action,
-        };
-        match action {
-            Action::Announce => {
-                let warn = !self.composition.hiding();
-                let text = render(&self.composition.view(now), Some(DATA_DIR));
-                note(
-                    &mut self.trace,
-                    format_args!("  announce warn={warn} {text}"),
-                );
-                Vec::new()
-            }
-            Action::SayProgress => {
-                let text = render(&self.composition.view(now), Some(DATA_DIR));
-                note(&mut self.trace, format_args!("  progress {text}"));
-                Vec::new()
-            }
-            Action::StopChild => {
-                note(&mut self.trace, format_args!("  act StopChild"));
-                self.stopped = true;
-                Vec::new()
-            }
-            Action::Probe if !self.composition.action_stands(&Action::Probe) => {
-                note(&mut self.trace, format_args!("  withheld Probe"));
-                Vec::new()
-            }
-            action @ (Action::Reap
-            | Action::Spawn(_)
-            | Action::SubscribeEvents
-            | Action::Sample
-            | Action::SetConfAvoidDiskWrites
-            | Action::RepublishOnion
-            | Action::AddOnion
-            | Action::RefetchDescriptor
-            | Action::CheckDirectories
-            | Action::FetchFromDirectory { .. }
-            | Action::PinGuards) => {
-                note(&mut self.trace, format_args!("  send {action:?}"));
-                self.send(&action, now);
-                Vec::new()
-            }
-            other => {
-                note(&mut self.trace, format_args!("  act {other:?}"));
-                self.answer_at_once(&other, now)
-            }
-        }
-    }
-
-    /// The answers the driver folds in the same pass.
-    fn answer_at_once(&mut self, action: &Action, now: u64) -> Vec<Input> {
-        match action {
-            Action::CheckPin => match self.draws.within(0, 19) {
-                0 => vec![Input::PinRefused],
-                1 => vec![Input::BundleMissing],
-                _ => vec![Input::PinAccepted {
-                    binary: VerifiedTorBinary::unchecked_for_test(PathBuf::from(
-                        "/opt/shekyl/tor/tor",
-                    )),
-                }],
-            },
-            Action::Publish(_) => {
-                if self.draws.chance(5) {
-                    self.later(
-                        now + 5 * SECOND,
-                        Later::Incarnation {
-                            generation: self.generation,
-                            input: Input::EndpointReady,
-                        },
-                    );
-                    vec![Input::HostAbsent]
-                } else {
-                    vec![Input::RouteInstalled]
-                }
-            }
-            Action::Probe => {
-                if self.draws.chance(10) {
-                    return vec![Input::ProbeNotDialed];
-                }
-                if self.draws.chance(70) {
-                    let travel = self.draws.within(2 * SECOND, 75 * SECOND);
-                    self.later(
-                        now + travel,
-                        Later::Incarnation {
-                            generation: self.generation,
-                            input: Input::ProbeArrived {
-                                minted_at: now,
-                                arrived_at: now + travel,
-                            },
-                        },
-                    );
-                }
-                vec![Input::ProbeDialed { minted_at: now }]
-            }
-            Action::ProbeAfterJump => vec![Input::JumpProbeDrawn {
-                draw: self.draws.next(),
-            }],
-            Action::WatchState => {
-                let at = now + self.draws.within(2 * SECOND, 20 * SECOND);
-                self.later(
-                    at,
-                    Later::Incarnation {
-                        generation: self.generation,
-                        input: Input::StateFileAppeared,
-                    },
-                );
-                Vec::new()
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    /// Send a request: its answer comes later, tagged with its number.
-    fn send(&mut self, action: &Action, now: u64) {
-        let Some(number) = self.composition.in_flight() else {
-            return;
-        };
-        let latency = self.draws.within(SECOND / 50, SECOND / 3);
-        let inputs = match action {
-            Action::Spawn(_) => {
-                self.generation += 1;
-                self.progress = 0;
-                if self.draws.chance(5) {
-                    vec![Input::SpawnFailed]
-                } else {
-                    self.bootstrap(now + latency);
-                    vec![Input::Spawned]
-                }
-            }
-            Action::Sample => {
-                if self.draws.chance(2) {
-                    // No answer: the reply bound decides.
-                    return;
-                }
-                self.read += self.draws.within(1_000, 200_000);
-                let wall = Self::wall(now);
-                vec![
-                    Input::DirectorySample {
-                        progress: Some(self.progress),
-                        socks: Some("127.0.0.1:9150".parse().expect("socks")),
-                        read: Some(self.read),
-                    },
-                    Input::ConsensusClock {
-                        valid_after: wall.saturating_sub(self.draws.within(0, 3_000)),
-                        wall,
-                    },
-                ]
-            }
-            Action::AddOnion => match self.draws.within(0, 24) {
-                0 => vec![Input::OnionRejected],
-                1 => vec![Input::ForwardAbsent],
-                _ => {
-                    self.rounds(now + latency);
-                    vec![Input::OnionPublished]
-                }
-            },
-            Action::RefetchDescriptor => vec![Input::DescriptorRefetched {
-                draw: self.draws.next(),
-            }],
-            Action::CheckDirectories => {
-                let count = self.draws.within(0, 4);
-                let fetches = (0..count)
-                    .map(|place| DirectoryFetch {
-                        upload: RoundUpload {
-                            hsdir: fingerprint(place),
-                            descriptor_id: DESCRIPTOR_ID.to_owned(),
-                            descriptor: DescriptorKey::new(0),
-                            ended: if self.draws.chance(85) {
-                                UploadEnd::Uploaded
-                            } else {
-                                UploadEnd::Failed
-                            },
-                        },
-                        draw: self.draws.next(),
-                    })
-                    .collect();
-                vec![Input::DirectoriesDrawn {
-                    fetches,
-                    ours: self.draws.chance(90).then(|| ServiceDescriptor {
-                        descriptor_id: DESCRIPTOR_ID.to_owned(),
-                        revision_counter: REVISION,
-                    }),
-                    open_uploads: OpenUploads::default(),
-                }]
-            }
-            Action::FetchFromDirectory { hsdir } => {
-                let hsdir = *hsdir;
-                let asked = now + latency + SECOND / 2;
-                self.later(
-                    asked,
-                    Later::Incarnation {
-                        generation: self.generation,
-                        input: Input::DirectoryAsked {
-                            hsdir,
-                            descriptor_id: DESCRIPTOR_ID.to_owned(),
-                        },
-                    },
-                );
-                if !self.draws.chance(15) {
-                    let answer = match self.draws.within(0, 9) {
-                        0 | 1 => DirectoryAnswer::NotFound,
-                        2 => DirectoryAnswer::Other,
-                        _ => DirectoryAnswer::Received {
-                            revision_counter: Some(REVISION),
-                        },
-                    };
-                    let at = asked + self.draws.within(SECOND, 70 * SECOND);
-                    self.later(
-                        at,
-                        Later::Incarnation {
-                            generation: self.generation,
-                            input: Input::DirectoryAnswered {
-                                hsdir,
-                                descriptor_id: Some(DESCRIPTOR_ID.to_owned()),
-                                answer,
-                            },
-                        },
-                    );
-                }
-                vec![Input::DirectoryFetchAccepted { hsdir }]
-            }
-            Action::PinGuards => {
-                if self.draws.chance(10) {
-                    vec![Input::GuardsUnfilled]
-                } else {
-                    let wall = Self::wall(now);
-                    vec![Input::GuardsPinned {
-                        next_expiry: Some(wall + 24 * 3_600),
-                        wall,
-                    }]
-                }
-            }
-            _ => Vec::new(),
-        };
-        self.later(now + latency, Later::Reply { number, inputs });
-    }
-
-    /// A launched Tor's bootstrap: its progress, then the ready gate.
-    fn bootstrap(&mut self, from: u64) {
-        let generation = self.generation;
-        let mut at = from;
-        for progress in [10_u8, 45, 75, 90] {
-            at += self.draws.within(SECOND, 8 * SECOND);
-            self.later(
-                at,
-                Later::Incarnation {
-                    generation,
-                    input: Input::BootstrapNoted { progress },
-                },
-            );
-        }
-        at += self.draws.within(SECOND, 20 * SECOND);
-        self.later(
-            at,
-            Later::Incarnation {
-                generation,
-                input: Input::BootstrapComplete,
-            },
-        );
-    }
-
-    /// The descriptor rounds a publish starts, and the later rounds Tor
-    /// uploads on its own while the incarnation lives.
-    fn rounds(&mut self, from: u64) {
-        let generation = self.generation;
-        let mut start = from;
-        for _ in 0..3 {
-            for place in [0_u64, 1] {
-                let descriptor = DescriptorKey::new(place);
-                let began = start + self.draws.within(SECOND, 4 * SECOND);
-                let first = began + self.draws.within(SECOND / 2, 3 * SECOND);
-                let ended = first + self.draws.within(2 * SECOND, 15 * SECOND);
-                let begun = 6;
-                let uploaded = u32::try_from(self.draws.within(0, 6)).expect("small");
-                let refused = u32::try_from(self.draws.within(0, u64::from(begun - uploaded)))
-                    .expect("small");
-                for (at, input) in [
-                    (began, Input::UploadRoundStarted { descriptor }),
-                    (
-                        first,
-                        Input::FirstUploaded {
-                            descriptor,
-                            draw: self.draws.next(),
-                        },
-                    ),
-                    (
-                        ended,
-                        Input::UploadRoundEnded {
-                            descriptor,
-                            tally: RoundTally {
-                                uploaded,
-                                refused,
-                                begun,
-                            },
-                            draw: self.draws.next(),
-                        },
-                    ),
-                ] {
-                    self.later(at, Later::Incarnation { generation, input });
-                }
-            }
-            start += self.draws.within(30 * MINUTE, 90 * MINUTE);
         }
     }
 
@@ -864,7 +473,7 @@ impl<C: Composition> World<C> {
             self.queue
                 .sort_by_key(|(at, sequence, _)| std::cmp::Reverse((*at, *sequence)));
             let next_at = self.queue.last().map(|(at, _, _)| *at);
-            let due = self.composition.deadline();
+            let due = self.coupled.deadline();
             let stop_at = (!stop_sent).then_some(HORIZON);
             let Some(at) = [next_at, due, stop_at].into_iter().flatten().min() else {
                 break;
@@ -897,14 +506,16 @@ impl<C: Composition> World<C> {
     fn deliver(&mut self, later: Later, now: u64) {
         match later {
             Later::Reply { number, inputs } => {
-                if self.composition.in_flight() != Some(number) {
+                if self.coupled.core().and_then(Core::in_flight) != Some(number) {
                     note(
                         &mut self.trace,
                         format_args!("t={now} stale reply {number}"),
                     );
                     return;
                 }
-                self.composition.begin_reply_fold();
+                if let Some(core) = self.coupled.core_mut() {
+                    core.begin_reply_fold();
+                }
                 let mut produced = Vec::new();
                 for input in inputs {
                     produced.extend(self.fold(Event::Tor(input), now));
@@ -1105,8 +716,8 @@ const SETTINGS: [Setting; 16] = [
 ];
 
 /// Run every world through `start` and summarise it as the pinned file does.
-fn summarise<C: Composition>(
-    start: impl Fn(Policy, Connectors) -> (C, Vec<Seen>),
+fn summarise(
+    start: impl Fn(Policy, Connectors) -> (Coupled, Vec<Seen>),
 ) -> (String, Vec<(&'static str, String)>) {
     let mut summary = String::from(
         "# The node layer's action trace (TOR_SUPERVISOR_LIFT_ROUND.md §9.1, L1).\n\
@@ -1125,12 +736,8 @@ fn summarise<C: Composition>(
             tor: setting.tor,
             clearnet_on: setting.clearnet_on,
         };
-        let (composition, first) = start(policy, connectors);
-        let mut world = World::new(
-            composition,
-            setting.seed,
-            setting.tor == TorSetting::Managed,
-        );
+        let (coupled, first) = start(policy, connectors);
+        let mut world = World::new(coupled, setting.seed, setting.tor == TorSetting::Managed);
         world.run(first);
         assert!(
             world.stopped,

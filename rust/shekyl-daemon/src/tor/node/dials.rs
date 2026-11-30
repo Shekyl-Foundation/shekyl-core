@@ -76,11 +76,25 @@ impl Dials {
         self.last = tally;
     }
 
-    /// A Tor reached Running, or the node woke: a reading or a failure from
-    /// before it does not stand the line.
-    pub(super) fn restart(&mut self, now: u64) {
-        self.running_at = now;
+    /// A Tor reached Running, or the node woke, at `at`. A reading or a
+    /// failure from before `at` does not stand the line. An `at` that is not
+    /// later than the stretch already open does nothing, and neither does
+    /// one that arrives after the line has stood on a reading at or after
+    /// it: that line belongs to the stretch this wake would open.
+    pub(super) fn restart(&mut self, at: u64) {
+        if at <= self.running_at {
+            return;
+        }
+        if self.line_since().is_some_and(|since| since >= at) {
+            return;
+        }
+        self.running_at = at;
         self.line = None;
+    }
+
+    /// The reading's instant, while the line stands.
+    fn line_since(&self) -> Option<u64> {
+        self.line.map(|TorQuiet::Unreached { since }| since)
     }
 
     /// Re-read the line against the node layer's `path` reading.

@@ -72,7 +72,7 @@ fn bootstrapping() -> Core {
     replied(&mut core, 0);
     let subscribed = replied(&mut core, 0);
     assert!(
-        subscribed.actions.contains(&Action::Sample),
+        subscribed.actions().contains(&Action::Sample),
         "the first sample follows the subscription: {subscribed:?}"
     );
     core
@@ -87,8 +87,8 @@ struct Said {
 
 impl Said {
     /// Render each line `actions` asks to say.
-    fn hear(&mut self, core: &Core, actions: &[Action]) {
-        for action in actions {
+    fn hear(&mut self, core: &Core, actions: super::super::Acts<'_>) {
+        for action in actions.iter() {
             if matches!(action, Action::Announce | Action::SayProgress) {
                 let line = said(core);
                 if matches!(action, Action::Announce) {
@@ -136,13 +136,13 @@ fn run(
                 },
                 at,
             );
-            said.hear(core, &folded.actions);
+            said.hear(core, folded.actions());
             let (valid_after, wall) = wall_at(at);
             let read = core.on(Input::ConsensusClock { valid_after, wall }, at);
-            said.hear(core, &read.actions);
+            said.hear(core, read.actions());
             let next = replied(core, at);
-            said.hear(core, &next.actions);
-            sampled = next.actions.contains(&Action::Sample);
+            said.hear(core, next.actions());
+            sampled = next.actions().contains(&Action::Sample);
         }
     };
     let first = core.in_flight().is_some();
@@ -169,8 +169,13 @@ fn run(
         } else {
             core.on_deadline(at)
         };
-        said.hear(core, &step.actions);
-        answer(core, &mut said, at, step.actions.contains(&Action::Sample));
+        said.hear(core, step.actions());
+        answer(
+            core,
+            &mut said,
+            at,
+            step.actions().contains(&Action::Sample),
+        );
     }
     said
 }
@@ -315,7 +320,7 @@ fn correcting_the_clock_says_the_recovery_once() {
         Input::RouteInstalled,
     ] {
         let step = core.on(input, up);
-        if step.actions.contains(&Action::Announce) {
+        if step.actions().contains(&Action::Announce) {
             recovery.push(said(&core));
         }
     }
@@ -448,19 +453,19 @@ fn a_lag_the_sample_rewrites_is_not_a_change() {
     let clock = |wall| Input::ConsensusClock { valid_after, wall };
     let named = core.on(clock(WALL_AT_START), secs(5));
     assert!(
-        named.actions.contains(&Action::Announce),
+        named.actions().contains(&Action::Announce),
         "the clock, named"
     );
     let blocked = core.on(Input::ExternalBlocked, secs(6));
     assert!(
-        blocked.actions.contains(&Action::Announce),
+        blocked.actions().contains(&Action::Announce),
         "the block, named"
     );
     let mut heard = Vec::new();
     for second in 7..13 {
         for input in [clock(WALL_AT_START + second), Input::ExternalBlocked] {
             let step = core.on(input, secs(second));
-            if step.actions.contains(&Action::Announce) {
+            if step.actions().contains(&Action::Announce) {
                 heard.push((second, said(&core)));
             }
         }
@@ -490,7 +495,7 @@ fn unreachable_directories_leave_a_named_clock() {
     core.on(Tor::Skew(-259_201).input(), SECOND);
     let step = core.on(Input::DirectoryUnreachable, 2 * SECOND);
     assert!(
-        !step.actions.contains(&Action::Announce),
+        !step.actions().contains(&Action::Announce),
         "said: {}",
         said(&core)
     );
@@ -519,7 +524,7 @@ fn a_kept_figure_is_the_same_kind() {
         2 * SECOND,
     );
     assert!(
-        !kept.actions.contains(&Action::Announce),
+        !kept.actions().contains(&Action::Announce),
         "the figure was said again"
     );
     let again = core.say(3 * SECOND, Cadence::Due);
@@ -544,14 +549,14 @@ fn an_aging_consensus_does_not_retire_tors_report() {
     let start_gap_i = i64::try_from(start_gap).expect("the gap fits in i64");
     let report = ReportedSkew::Measured(-start_gap_i);
     let skew = core.on(Input::ClockSkew { skew: report }, SECOND);
-    assert!(skew.actions.contains(&Action::Announce), "the report");
+    assert!(skew.actions().contains(&Action::Announce), "the report");
     let mut heard = Vec::new();
     let last = start_gap - tolerance;
     for step in 0..=last {
         let at = (2 + step) * SECOND;
         let wall = valid_after - start_gap + step;
         let sample = core.on(Input::ConsensusClock { valid_after, wall }, at);
-        if sample.actions.contains(&Action::Announce) {
+        if sample.actions().contains(&Action::Announce) {
             heard.push((step, said(&core)));
         }
     }
@@ -564,12 +569,12 @@ fn an_aging_consensus_does_not_retire_tors_report() {
     assert_eq!(core.status().clock_behind, None, "the bound did age out");
     let repeated = core.on(Input::ClockSkew { skew: report }, (3 + last) * SECOND);
     assert!(
-        !repeated.actions.contains(&Action::Announce),
+        !repeated.actions().contains(&Action::Announce),
         "the same report was a new line"
     );
     let blocked = core.on(Input::ExternalBlocked, (4 + last) * SECOND);
     assert!(
-        !blocked.actions.contains(&Action::Announce),
+        !blocked.actions().contains(&Action::Announce),
         "aging gave the line to the block: {}",
         said(&core)
     );
@@ -593,7 +598,7 @@ fn a_sleep_does_not_retire_tors_report() {
     let valid_after = WALL_AT_START + 900;
     let report = ReportedSkew::Measured(-900);
     let skew = core.on(Input::ClockSkew { skew: report }, SECOND);
-    assert!(skew.actions.contains(&Action::Announce), "the report");
+    assert!(skew.actions().contains(&Action::Announce), "the report");
     let before = core.on(
         Input::ConsensusClock {
             valid_after,
@@ -611,7 +616,7 @@ fn a_sleep_does_not_retire_tors_report() {
     let repeated = core.on(Input::ClockSkew { skew: report }, 8 * SECOND);
     for (name, step) in [("before", before), ("after", after), ("repeated", repeated)] {
         assert!(
-            !step.actions.contains(&Action::Announce),
+            !step.actions().contains(&Action::Announce),
             "{name}: {}",
             said(&core)
         );
@@ -623,7 +628,7 @@ fn a_sleep_does_not_retire_tors_report() {
     );
     let blocked = core.on(Input::ExternalBlocked, 9 * SECOND);
     assert!(
-        !blocked.actions.contains(&Action::Announce),
+        !blocked.actions().contains(&Action::Announce),
         "a sleep gave the line to the block: {}",
         said(&core)
     );
@@ -690,18 +695,18 @@ fn a_jump_after_an_ahead_report_gives_the_line_to_a_block() {
     let mut core = bootstrapping();
     let report = ReportedSkew::Measured(7_200);
     let named = core.on(Input::ClockSkew { skew: report }, SECOND);
-    assert!(named.actions.contains(&Action::Announce), "the report");
+    assert!(named.actions().contains(&Action::Announce), "the report");
     wall_inside_tolerance(&mut core, 2 * SECOND);
     assert!(core.status().clock_behind.is_none(), "the check tripped");
     core.on(Input::ClockJumped, 3 * SECOND);
     let repeated = core.on(Input::ClockSkew { skew: report }, 4 * SECOND);
     assert!(
-        !repeated.actions.contains(&Action::Announce),
+        !repeated.actions().contains(&Action::Announce),
         "the repeat inside the stretch was said"
     );
     let blocked = core.on(Input::ExternalBlocked, 5 * SECOND);
     assert!(
-        blocked.actions.contains(&Action::Announce),
+        blocked.actions().contains(&Action::Announce),
         "the block was not named: {}",
         said(&core)
     );
@@ -721,7 +726,7 @@ fn a_skew_already_in_flight_does_not_take_the_line_back() {
     core.on(Input::ClockSkew { skew: report }, SECOND);
     core.on(Input::ClockJumped, 2 * SECOND);
     let blocked = core.on(Input::ExternalBlocked, 3 * SECOND);
-    assert!(blocked.actions.contains(&Action::Announce), "the block");
+    assert!(blocked.actions().contains(&Action::Announce), "the block");
     let tail = core.on(Input::ClockSkew { skew: report }, 4 * SECOND);
     assert!(
         super::acts(&tail).is_empty(),
@@ -760,7 +765,7 @@ fn a_consensus_clear_leaves_the_block_with_the_clock() {
     );
     let blocked = core.on(Input::ExternalBlocked, 4 * SECOND);
     assert!(
-        !blocked.actions.contains(&Action::Announce),
+        !blocked.actions().contains(&Action::Announce),
         "the clear gave the line to the block: {}",
         said(&core)
     );
@@ -779,7 +784,7 @@ fn a_repeat_of_the_yielded_figure_does_not_take_the_line_back() {
     let mut core = bootstrapping();
     let report = ReportedSkew::Measured(-258_357);
     let named = core.on(Input::ClockSkew { skew: report }, SECOND);
-    assert!(named.actions.contains(&Action::Announce), "the report");
+    assert!(named.actions().contains(&Action::Announce), "the report");
     core.on(
         Input::ConsensusClock {
             valid_after: VALID_AFTER,
@@ -795,12 +800,12 @@ fn a_repeat_of_the_yielded_figure_does_not_take_the_line_back() {
     );
     let repeated = core.on(Input::ClockSkew { skew: report }, 5 * SECOND);
     assert!(
-        !repeated.actions.contains(&Action::Announce),
+        !repeated.actions().contains(&Action::Announce),
         "the repeat was said"
     );
     let blocked = core.on(Input::ExternalBlocked, 6 * SECOND);
     assert!(
-        blocked.actions.contains(&Action::Announce),
+        blocked.actions().contains(&Action::Announce),
         "the block was not named: {}",
         said(&core)
     );
@@ -825,12 +830,12 @@ fn a_figure_that_outlasts_the_handshake_stretch_owns_the_block_again() {
     let later = jumped_at + stretch() + SECOND;
     let again = core.on(Input::ClockSkew { skew: report }, later);
     assert!(
-        !again.actions.contains(&Action::Announce),
+        !again.actions().contains(&Action::Announce),
         "a kept figure was said"
     );
     let blocked = core.on(Input::ExternalBlocked, later + SECOND);
     assert!(
-        !blocked.actions.contains(&Action::Announce),
+        !blocked.actions().contains(&Action::Announce),
         "the stretch never ended: {}",
         said(&core)
     );
@@ -850,7 +855,7 @@ fn a_new_figure_takes_the_line_back_from_the_block() {
     core.on(Input::ClockSkew { skew: report }, SECOND);
     core.on(Input::ClockJumped, 2 * SECOND);
     let blocked = core.on(Input::ExternalBlocked, 3 * SECOND);
-    assert!(blocked.actions.contains(&Action::Announce), "the block");
+    assert!(blocked.actions().contains(&Action::Announce), "the block");
     let again = core.on(
         Input::ClockSkew {
             skew: ReportedSkew::Measured(-3_600),
@@ -858,12 +863,12 @@ fn a_new_figure_takes_the_line_back_from_the_block() {
         4 * SECOND,
     );
     assert!(
-        again.actions.contains(&Action::Announce),
+        again.actions().contains(&Action::Announce),
         "the new figure was not said"
     );
     assert_eq!(
         again
-            .actions
+            .actions()
             .iter()
             .filter(|action| matches!(action, Action::Announce))
             .count(),
@@ -875,7 +880,7 @@ fn a_new_figure_takes_the_line_back_from_the_block() {
     assert!(!line.contains("cannot reach"), "{line}");
     let later = core.on(Input::ExternalBlocked, 5 * SECOND);
     assert!(
-        !later.actions.contains(&Action::Announce),
+        !later.actions().contains(&Action::Announce),
         "the block took the line back: {}",
         said(&core)
     );

@@ -37,8 +37,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use shekyl_node::Network;
 use shekyl_p2p::{
-    LinkCensus, LinkTally, OriginVerdict as RelayVerdict, PathFact, PathReading as Reading,
-    PerConnector,
+    LinkCensus, LinkTally, OriginVerdict, PathFact, PathReading as Reading, PerConnector,
 };
 use shekyl_timing_engine::{Clock, MonotonicClock, OwnerClass};
 use shekyl_tor_control_client::supervisor::{OnionPath, PathReading, Policy, Report};
@@ -47,9 +46,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 
 use super::super::inbox::{self as instance, Arrival as InstanceArrival, DeadlinePost, Timer};
 use super::super::{say_resumed, slept, SupervisorEnd};
-use super::{
-    Connectors, DialTally, NodeEffect, NodeFact, NodeLayer, OriginVerdict, Sessions, TorCensus,
-};
+use super::{Connectors, DialTally, NodeEffect, NodeFact, NodeLayer, Sessions, TorCensus};
 
 /// One thing that happened, in the order it was posted.
 #[derive(Debug)]
@@ -106,7 +103,7 @@ pub(in crate::tor) struct NodeCells {
     /// The Tor connector's copy of the dialer's tally.
     pub(in crate::tor) tally: Option<LinkTally>,
     /// The relay's hop-0 verdict for a local origin.
-    pub(in crate::tor) verdict: Option<RelayVerdict>,
+    pub(in crate::tor) verdict: Option<OriginVerdict>,
     /// The sessions each connector holds.
     pub(in crate::tor) sessions: Option<PerConnector<u32>>,
 }
@@ -286,16 +283,6 @@ impl NodeInbox {
     }
 }
 
-/// The relay's published verdict as the node layer's: the same three
-/// states, mapped one for one.
-fn verdict_fact(verdict: RelayVerdict) -> NodeFact {
-    NodeFact::Origin(match verdict {
-        RelayVerdict::Absent => OriginVerdict::Absent,
-        RelayVerdict::Connected => OriginVerdict::Connected,
-        RelayVerdict::Routable => OriginVerdict::Routable,
-    })
-}
-
 /// The Tor connector's tally on the process clock (§4.2). Display only
 /// (`TSR-Q14`).
 pub(in crate::tor) fn dial_tally(tally: LinkTally) -> DialTally {
@@ -393,9 +380,12 @@ impl NodeActor {
             let entered = self.now();
             let woken = self.inbox.wait().await;
             let now = self.now();
-            let mut effects = self.led(slept(Some(armed), entered, now), now);
+            let mut effects = self.led(slept(Some(armed), entered, now), &woken, now);
             match woken {
-                NodeWoken::Rang => {}
+                NodeWoken::Rang
+                | NodeWoken::Arrived(NodeArrival::Report(
+                    Report::Running { .. } | Report::Woke { .. },
+                )) => {}
                 NodeWoken::Arrived(NodeArrival::Deadline { generation }) => {
                     if wanted.is_some_and(|wanted| wanted.generation == generation) {
                         self.timer.spent();
@@ -429,16 +419,27 @@ impl NodeActor {
     }
 
     /// A pass's first folds: the sleep the wait observed, `late_by` late,
-    /// then the cells that changed. The wake restarts the quiet line before
-    /// any dial result the pass finds waiting is read against it. With no
-    /// managed Tor the node layer says the wake itself; beside one, that
-    /// Tor's loop says it for both.
-    fn led(&mut self, late_by: Option<std::time::Duration>, now: u64) -> Vec<NodeEffect> {
+    /// then a [`Report::Running`] or [`Report::Woke`] that woke the pass,
+    /// then the cells that changed. Each restart is ahead of any dial result
+    /// the pass finds waiting. With no managed Tor the node layer says its
+    /// own wake; beside one, that Tor's loop says it for both.
+    fn led(
+        &mut self,
+        late_by: Option<std::time::Duration>,
+        woken: &NodeWoken,
+        now: u64,
+    ) -> Vec<NodeEffect> {
         if let Some(late_by) = late_by {
             self.node.restart(now);
             if self.instance.is_none() {
                 say_resumed(late_by);
             }
+        }
+        if let NodeWoken::Arrived(NodeArrival::Report(
+            Report::Running { at } | Report::Woke { at },
+        )) = woken
+        {
+            self.node.restart(*at);
         }
         self.changed(now)
     }
@@ -452,7 +453,7 @@ impl NodeActor {
             sessions,
         } = self.inbox.take_changed();
         let facts = verdict
-            .map(verdict_fact)
+            .map(NodeFact::Origin)
             .into_iter()
             .chain(tally.map(|tally| NodeFact::Dials(dial_tally(tally))))
             .chain(sessions.map(sessions_fact));

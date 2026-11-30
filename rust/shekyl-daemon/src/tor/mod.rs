@@ -45,7 +45,7 @@ use shekyl_tor_control_client::directory_cache::GuardState;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{
     clock_evidence_of, directory_content_input_of, input_of, wire_cause, Action, Cause, Core,
-    Input, ManagedRunning, NetworkView, Policy, Space, Step, READING_WAIT,
+    Input, ManagedRunning, NetworkView, Policy, Produced, Space, Step, READING_WAIT,
 };
 use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMode};
 use shekyl_tor_control_daemon::{
@@ -1026,14 +1026,14 @@ impl Drive {
         let start = std::mem::replace(
             &mut self.step,
             Step {
-                actions: Vec::new(),
+                items: Vec::new(),
                 deadline: None,
             },
         );
         self.fold_at(inputs, at);
         let folded = std::mem::replace(&mut self.step, start);
-        if !folded.actions.is_empty() || folded.deadline.is_some() {
-            self.step.actions.extend(folded.actions);
+        if !folded.items.is_empty() || folded.deadline.is_some() {
+            self.step.items.extend(folded.items);
             self.step.deadline = folded.deadline;
         }
     }
@@ -1047,8 +1047,15 @@ impl Drive {
         if let Some(end) = self.ending.take() {
             return Performed::Ending(end);
         }
-        let mut queue: VecDeque<Action> = self.step.actions.drain(..).collect();
-        while let Some(action) = queue.pop_front() {
+        let mut queue: VecDeque<Produced> = self.step.items.drain(..).collect();
+        while let Some(item) = queue.pop_front() {
+            let action = match item {
+                Produced::Report(report) => {
+                    self.node.post(NodeArrival::Report(report));
+                    continue;
+                }
+                Produced::Act(action) => action,
+            };
             let inputs = match self.act(action) {
                 Ok(Acted::Fold(inputs)) => inputs,
                 Ok(Acted::Stop) => return Performed::Stopping,
@@ -1057,10 +1064,10 @@ impl Drive {
             let mut produced = Vec::new();
             for input in inputs {
                 self.fold(input);
-                produced.append(&mut self.step.actions);
+                produced.append(&mut self.step.items);
             }
-            for action in produced.into_iter().rev() {
-                queue.push_front(action);
+            for item in produced.into_iter().rev() {
+                queue.push_front(item);
             }
         }
         Performed::Waiting
@@ -1085,14 +1092,14 @@ impl Drive {
         if inputs.is_empty() {
             return;
         }
-        let mut actions = Vec::new();
+        let mut items = Vec::new();
         let mut deadline = None;
         for input in inputs {
             let step = self.core.on(input, at);
-            actions.extend(step.actions);
+            items.extend(step.items);
             deadline = step.deadline;
         }
-        self.step = Step { actions, deadline };
+        self.step = Step { items, deadline };
     }
 
     /// A probe this core no longer wants is dropped. A request that no
@@ -1118,10 +1125,6 @@ impl Drive {
             // cause is set, so the line does not re-read the posture.
             Action::SayProgress => {
                 self.speak(Line::Progress);
-                Acted::fold(Vec::new())
-            }
-            Action::Report(report) => {
-                self.node.post(NodeArrival::Report(report));
                 Acted::fold(Vec::new())
             }
             Action::CheckPin => Acted::fold(vec![self.pin()]),
@@ -1218,7 +1221,7 @@ impl Drive {
                 if wanted.is_some_and(|wanted| wanted.generation == generation) {
                     self.timer.spent();
                     let due = self.core.on_deadline(woke);
-                    self.step.actions.extend(due.actions);
+                    self.step.items.extend(due.items);
                     self.step.deadline = due.deadline;
                 }
                 return;

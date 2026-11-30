@@ -13,11 +13,11 @@
 use std::net::SocketAddr;
 
 use super::super::posture::{Cause, Inbound};
-use super::{Action, Core, Disk, Duty, Link, ManagedRunning, Phase, Probe, Report};
+use super::{Action, Core, Disk, Duty, Link, ManagedRunning, Phase, Probe, Produced, Report};
 
 impl Core {
     /// Enter Running.
-    pub(super) fn enter_running(&mut self, now: u64, socks: SocketAddr) -> Vec<Action> {
+    pub(super) fn enter_running(&mut self, now: u64, socks: SocketAddr) -> Vec<Produced> {
         self.phase = Phase::Running {
             socks,
             route: Duty::Owed,
@@ -52,13 +52,13 @@ impl Core {
         // An onion that keeps its guards waits for them: the publish below
         // is withheld until the pin is confirmed (`guards`).
         // A reading or a dial failure from before this Tor does not stand
-        // the quiet line: the host hears the restart first.
-        let mut actions = vec![
-            Action::Report(Report::Restarted { at: now }),
-            Action::Publish(ManagedRunning { socks }),
+        // the quiet line: the host hears this Tor reached Running first.
+        let mut items = vec![
+            Produced::Report(Report::Running { at: now }),
+            Produced::Act(Action::Publish(ManagedRunning { socks })),
         ];
-        actions.extend(self.pin_on_entry());
-        actions.push(Action::RepublishOnion);
-        actions
+        items.extend(self.pin_on_entry().map(Produced::Act));
+        items.push(Produced::Act(Action::RepublishOnion));
+        items
     }
 }

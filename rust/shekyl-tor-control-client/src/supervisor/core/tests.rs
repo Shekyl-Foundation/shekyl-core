@@ -12,8 +12,8 @@ use shekyl_timing_engine::{Clock, ManualClock, Tick};
 
 use super::super::posture::{Cause, ManagedTorFix, Shown, Status};
 use super::{
-    duration_ns, Action, Core, DirectoryPlan, Input, LaunchDirectory, Policy, Report, RunState,
-    SayAsk, Step,
+    duration_ns, Action, Core, DirectoryPlan, Input, LaunchDirectory, Policy, Produced, Report,
+    RunState, SayAsk, Step,
 };
 
 /// The first descriptor a tracker sees: the key every single-descriptor
@@ -171,37 +171,41 @@ fn verdict_lost() -> Input {
     Input::Say(SayAsk::Once)
 }
 
-/// The actions a step asks the driver to perform on Tor or to say: every
-/// one but the reports to the host, whose places
-/// [`the_host_hears_each_fold_where_it_happens`] pins.
+/// `head`'s driver actions, then `tail`'s. The deadline is `tail`'s when it
+/// has one.
+pub(super) fn and_then(head: Step, tail: Step) -> Step {
+    let deadline = tail.deadline.or(head.deadline);
+    let mut actions = head.into_actions();
+    actions.extend(tail.into_actions());
+    Step::from_actions(actions, deadline)
+}
+
+/// The actions a step asks the driver to perform.
 pub(super) fn acts(step: &Step) -> Vec<&Action> {
-    step.actions
-        .iter()
-        .filter(|action| !matches!(action, Action::Report(_)))
-        .collect()
+    step.actions().iter().collect()
 }
 
 fn announces(step: &Step) -> usize {
-    step.actions
+    step.actions()
         .iter()
         .filter(|action| matches!(action, Action::Announce))
         .count()
 }
 
 fn spawns(step: &Step) -> bool {
-    step.actions
+    step.actions()
         .iter()
         .any(|action| matches!(action, Action::Spawn(_)))
 }
 
 fn publishes(step: &Step) -> bool {
-    step.actions
+    step.actions()
         .iter()
         .any(|action| matches!(action, Action::Publish(_)))
 }
 
 fn takes_down(step: &Step) -> bool {
-    step.actions
+    step.actions()
         .iter()
         .any(|action| matches!(action, Action::TakeDown))
 }
@@ -222,7 +226,7 @@ fn a_launch_directory_plans_against_what_is_held() {
 }
 
 fn launch_directory(step: &Step) -> LaunchDirectory {
-    step.actions
+    step.actions()
         .iter()
         .find_map(|action| match action {
             Action::Spawn(launch) => Some(launch.directory),
@@ -240,7 +244,7 @@ fn launch_directory(step: &Step) -> LaunchDirectory {
 fn a_launch_carries_the_binary_its_pin_accepted() {
     use crate::binary::VerifiedTorBinary;
     let launched = |step: &Step| {
-        step.actions.iter().find_map(|action| match action {
+        step.actions().iter().find_map(|action| match action {
             Action::Spawn(launch) => Some(launch.binary.clone()),
             _ => None,
         })
@@ -258,7 +262,7 @@ fn a_launch_carries_the_binary_its_pin_accepted() {
     let mut step = core.on(Input::SpawnFailed, 0);
     let mut now = 0;
     while !step
-        .actions
+        .actions()
         .iter()
         .any(|action| matches!(action, Action::CheckPin))
     {
@@ -279,10 +283,7 @@ fn a_launch_carries_the_binary_its_pin_accepted() {
 fn replied(core: &mut Core, at: u64) -> Step {
     match core.in_flight() {
         Some(number) => core.on(Input::Replied { number }, at),
-        None => Step {
-            actions: Vec::new(),
-            deadline: core.deadline(),
-        },
+        None => Step::from_actions(Vec::new(), core.deadline()),
     }
 }
 
@@ -296,7 +297,7 @@ fn bring_up(core: &mut Core) -> Step {
     replied(core, 0);
     let subscribed = replied(core, 0);
     assert!(
-        subscribed.actions.contains(&Action::Sample),
+        subscribed.actions().contains(&Action::Sample),
         "the first sample follows the subscription: {subscribed:?}"
     );
     core.on(
@@ -323,7 +324,7 @@ fn reach_usable(core: &mut Core) {
     // The publish's `DEL_ONION`, then its `ADD_ONION`.
     let deleted = replied(core, 0);
     assert!(
-        deleted.actions.contains(&Action::AddOnion),
+        deleted.actions().contains(&Action::AddOnion),
         "the add follows the delete: {deleted:?}"
     );
     core.on(Input::OnionPublished, 0);
@@ -344,7 +345,7 @@ fn reach_usable(core: &mut Core) {
 fn a_respawn_backs_off_and_announces_once_per_cap() {
     let clock = clock();
     let (mut core, step) = Core::start(policy(), true, ns(&clock));
-    assert!(matches!(step.actions[0], Action::CheckPin));
+    assert!(matches!(step.actions().get(0), Some(Action::CheckPin)));
     let mut step = core.on(Input::accepted(), ns(&clock));
     assert_eq!(launch_directory(&step), LaunchDirectory::Kept);
     step = core.on(Input::SpawnFailed, ns(&clock));
@@ -358,7 +359,7 @@ fn a_respawn_backs_off_and_announces_once_per_cap() {
         step = core.on_deadline(ns(&clock));
         told += announces(&step);
         if step
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::CheckPin))
         {
@@ -483,7 +484,7 @@ fn an_open_file_limit_degrades_without_a_respawn() {
     let mut due = step.deadline.expect("the facet is said again");
     let step = loop {
         let step = core.on_deadline(due);
-        if step.actions.contains(&Action::Sample) {
+        if step.actions().contains(&Action::Sample) {
             core.on(
                 Input::DirectorySample {
                     progress: Some(100),
@@ -502,7 +503,7 @@ fn an_open_file_limit_degrades_without_a_respawn() {
     assert_eq!(announces(&step), 1);
     assert!(!takes_down(&step));
     assert!(!step
-        .actions
+        .actions()
         .iter()
         .any(|action| matches!(action, Action::CheckPin)));
     assert!(!spawns(&step));
@@ -519,7 +520,7 @@ fn a_clock_jump_is_one_sample_and_the_reply_restores_the_line() {
     reach_usable(&mut core);
     let jumped = core.on(Input::ClockJumped, 5_000);
     assert!(jumped
-        .actions
+        .actions()
         .iter()
         .any(|action| matches!(action, Action::Sample)));
     assert_eq!(core.status().shown, Shown::Bootstrapping);
@@ -560,7 +561,7 @@ fn a_pin_failure_does_not_spawn_and_retries_at_the_cap() {
     let during = core.on_deadline(due);
     assert!(
         !during
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::CheckPin)),
         "the pin waits for the reap: {during:?}"
@@ -579,7 +580,7 @@ fn a_pin_failure_does_not_spawn_and_retries_at_the_cap() {
         step = core.on_deadline(next);
         assert!(!spawns(&step), "the hold never executes the binary");
         if step
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::CheckPin))
         {
@@ -629,7 +630,7 @@ fn an_unavailable_platform_is_fixed_and_announced_once_per_cap() {
         assert!(!spawns(&step));
         assert!(
             !step
-                .actions
+                .actions()
                 .iter()
                 .any(|action| matches!(action, Action::CheckPin)),
             "nothing at runtime changes an unavailable platform"
@@ -677,7 +678,7 @@ fn a_route_waits_for_its_host_and_a_fault_withdraws_only_an_installed_one() {
     let ready = core.on(Input::EndpointReady, 2);
     assert_eq!(
         ready
-            .actions
+            .actions()
             .iter()
             .filter(|action| matches!(action, Action::Publish(_)))
             .count(),
@@ -713,7 +714,7 @@ fn a_repeated_death_names_the_last_exit_code() {
     let during = core.on_deadline(due);
     assert!(
         !during
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::CheckPin)),
         "the pin waits for the reap: {during:?}"
@@ -753,17 +754,16 @@ fn an_onion_retries_on_the_sample() {
     core.on(Input::RouteInstalled, 0);
     // The publish's `DEL_ONION` is answered; its `ADD_ONION` is refused.
     let deleted = replied(&mut core, 0);
-    assert!(deleted.actions.contains(&Action::AddOnion));
-    let mut rejected = core.on(Input::OnionRejected, 0);
-    rejected.actions.extend(replied(&mut core, 0).actions);
+    assert!(deleted.actions().contains(&Action::AddOnion));
+    let rejected = and_then(core.on(Input::OnionRejected, 0), replied(&mut core, 0));
     assert!(!rejected
-        .actions
+        .actions()
         .iter()
         .any(|action| matches!(action, Action::RepublishOnion)));
     let due = core.deadline().expect("the sample is armed");
     let step = core.on_deadline(due);
     assert_eq!(
-        step.actions
+        step.actions()
             .iter()
             .filter(|action| matches!(action, Action::RepublishOnion))
             .count(),
@@ -784,7 +784,7 @@ fn a_state_file_defers_writes_and_ends_the_sample() {
     replied(&mut core, 0);
     let step = core.on(Input::StateFileAppeared, 1);
     assert!(step
-        .actions
+        .actions()
         .iter()
         .any(|action| matches!(action, Action::SetConfAvoidDiskWrites)));
     replied(&mut core, 1);
@@ -820,7 +820,7 @@ fn a_ready_gate_without_a_listener_waits_for_the_sample() {
     let asked = core.on(Input::BootstrapComplete, 0);
     assert_eq!(
         asked
-            .actions
+            .actions()
             .iter()
             .filter(|action| matches!(action, Action::Sample))
             .count(),
@@ -836,44 +836,34 @@ fn a_ready_gate_without_a_listener_waits_for_the_sample() {
         0,
     );
     assert!(!waited
-        .actions
+        .actions()
         .iter()
         .any(|action| matches!(action, Action::Sample)));
     let due = waited.deadline.expect("the next sample is armed");
     assert_eq!(due, duration_ns(policy().sample_every));
     let answered = replied(&mut core, 0);
     assert!(!answered
-        .actions
+        .actions()
         .iter()
         .any(|action| matches!(action, Action::Sample)));
     let step = core.on_deadline(due);
     assert!(step
-        .actions
+        .actions()
         .iter()
         .any(|action| matches!(action, Action::Sample)));
 }
 
 /// **The host hears where this Tor stands after every fold, and what
 /// happened at its folds, where it happened** (`TOR_SUPERVISOR_LIFT_ROUND.md`
-/// §3.3). The start reports nothing: the host starts where the instance
-/// does. An input's fold closes with `Settled { input: true }`, a
-/// deadline's with `Settled { input: false }`, each carrying the instance
-/// as it stands. Reaching Running reports the restart ahead of the route's
-/// publish, and the live check reports `Alive` in its own step. Dropping
-/// a report, or reporting where the instance stood before the fold, fails
-/// this.
+/// §3.3). The start reports nothing, and a fold whose gate state did not
+/// change reports nothing. Reaching Running is reported before the route is
+/// published, with the gate state that Running is. An input that ends with
+/// Tor saying it cannot reach its network reports that. The live check
+/// reports `Alive`. Dropping a report, or reporting where the instance
+/// stood before the fold, fails this.
 #[test]
 fn the_host_hears_each_fold_where_it_happens() {
-    let reports = |step: &Step| -> Vec<Report> {
-        step.actions
-            .iter()
-            .filter_map(|action| match action {
-                Action::Report(report) => Some(*report),
-                _ => None,
-            })
-            .collect()
-    };
-    let settled = |tor, input| Report::Settled { tor, input };
+    let reports = |step: &Step| -> Vec<Report> { step.reports().copied().collect() };
     let running = RunState {
         running: true,
         cause_named: false,
@@ -882,47 +872,46 @@ fn the_host_hears_each_fold_where_it_happens() {
     let (mut core, start) = Core::start(policy(), true, 0);
     assert!(reports(&start).is_empty(), "{start:?}");
     let pinned = core.on(Input::accepted(), 0);
-    assert_eq!(reports(&pinned), [settled(RunState::default(), true)]);
+    assert!(
+        reports(&pinned).is_empty(),
+        "the pin does not move the gate state: {pinned:?}"
+    );
 
     let (mut core, _) = Core::start(policy(), true, 0);
     let running_now = bring_up(&mut core);
     assert_eq!(
         reports(&running_now),
-        [Report::Restarted { at: 0 }, settled(running, true)],
+        [Report::Running { at: 0 }, Report::Standing(running)],
         "{running_now:?}"
     );
     let restart = running_now
-        .actions
+        .items
         .iter()
-        .position(|action| matches!(action, Action::Report(Report::Restarted { .. })));
+        .position(|item| matches!(item, Produced::Report(Report::Running { .. })));
     let publish = running_now
-        .actions
+        .items
         .iter()
-        .position(|action| matches!(action, Action::Publish(_)));
+        .position(|item| matches!(item, Produced::Act(Action::Publish(_))));
     assert!(restart < publish, "{running_now:?}");
 
     let blocked = core.on(Input::ExternalBlocked, 1);
     assert_eq!(
         reports(&blocked),
-        [settled(
-            RunState {
+        [
+            Report::Standing(RunState {
                 running: true,
                 cause_named: true,
                 unreachable: true,
-            },
-            true
-        )]
+            }),
+            Report::Unreachable,
+        ]
     );
     core.on(Input::ExternalCleared, 2);
     let alive = duration_ns(policy().alive_every);
     // The live check's sample waits behind the publish still in flight; its
     // report does not.
     let due = core.on_deadline(alive);
-    assert_eq!(
-        reports(&due),
-        [Report::Alive(running), settled(running, false)],
-        "{due:?}"
-    );
+    assert_eq!(reports(&due), [Report::Alive(running)], "{due:?}");
 }
 
 /// Shutdown takes an installed route down and says nothing. The child is
@@ -1020,9 +1009,9 @@ fn a_held_repeat_yields_to_its_pin_check_and_ends_with_the_spawn() {
     let cap = duration_ns(policy().cap);
     let step = core.on_deadline(cap);
     assert!(
-        step.actions.contains(&Action::CheckPin),
+        step.actions().contains(&Action::CheckPin),
         "{:?}",
-        step.actions
+        step.actions()
     );
     assert_eq!(announces(&step), 0, "the check speaks for itself");
     core.on(Input::accepted(), cap);
@@ -1046,7 +1035,7 @@ fn a_repeat_armed_before_spawn_is_not_said_into_the_bootstrap() {
     let cap = duration_ns(policy().cap);
     assert!(pin_at < cap, "pin and repeat are different ticks");
     let step = core.on_deadline(pin_at);
-    assert!(step.actions.contains(&Action::CheckPin), "{step:?}");
+    assert!(step.actions().contains(&Action::CheckPin), "{step:?}");
     assert_eq!(announces(&step), 0);
     core.on(Input::accepted(), pin_at);
     core.on(Input::Spawned, pin_at);

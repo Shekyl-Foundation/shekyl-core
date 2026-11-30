@@ -39,10 +39,9 @@ fn ran(core: &mut Core, at: u64) -> (Step, bool) {
 
 /// The onion-path facts a step's checks report to the host.
 fn readings(step: &Step) -> Vec<PathReading> {
-    step.actions
-        .iter()
-        .filter_map(|action| match action {
-            Action::Report(Report::Checked { reading, .. }) => Some(*reading),
+    step.reports()
+        .filter_map(|report| match report {
+            Report::Checked { reading, .. } => Some(*reading),
             _ => None,
         })
         .collect()
@@ -89,7 +88,7 @@ fn checks_never_run_closer_together_than_the_spacing() {
         // The driver answers a first miss's refetch, as it does in the
         // daemon, so the check goes on to its second probe. That probe is
         // the same check: it begins no new one.
-        let refetch_began = step.actions.contains(&Action::RefetchDescriptor)
+        let refetch_began = step.actions().contains(&Action::RefetchDescriptor)
             && began(&mut core, Input::DescriptorRefetched { draw: 0 }, at).1;
         let (_, asked) = began(&mut core, want(at - secs(1)), at);
         if deadline_began || refetch_began || asked {

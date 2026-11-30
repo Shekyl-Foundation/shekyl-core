@@ -8,6 +8,12 @@
 //! the quiet line's value. None is a remedy for a Tor; each is status or
 //! the Tor connector's input. A persona has none of them, so none lives in
 //! the managed Tor's core.
+//!
+//! The hop-0 verdict is the relay's own [`shekyl_p2p::OriginVerdict`]: the
+//! three states and `hides_address` / `origin_leaves` have one home. This
+//! layer folds that type. It does not keep a second copy.
+
+use shekyl_p2p::OriginVerdict;
 
 /// The Tor setting the posture is read from. Not a config key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,45 +33,6 @@ pub struct Connectors {
     pub tor: TorSetting,
     /// Whether clearnet is on.
     pub clearnet_on: bool,
-}
-
-/// The relay's hop-0 verdict for a local origin, folded into the node layer.
-///
-/// The relay names the same three states; the node layer maps one onto the
-/// other, variant for variant, so what it folds carries its own meaning.
-///
-/// [`Self::Absent`]: no outbound session hides this node's address.
-/// [`Self::Connected`]: one does, and a local origin does not leave on it.
-/// [`Self::Routable`]: a local origin leaves on one.
-///
-/// Health is [`Self::hides_address`]. `OwnTx` reads [`Self::origin_leaves`].
-/// The pin stays off health (`RPC_CHANNEL.md` §6.1): a peer who held `health`
-/// and was this node's own edge could otherwise watch the boolean flip on
-/// its own disconnect.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OriginVerdict {
-    /// No outbound session hides this node's address.
-    #[default]
-    Absent,
-    /// An outbound session hides this node's address, and a local origin
-    /// does not leave on it.
-    Connected,
-    /// A local origin leaves on a session that hides this node's address.
-    Routable,
-}
-
-impl OriginVerdict {
-    /// An outbound session hides this node's address now.
-    #[must_use]
-    pub const fn hides_address(self) -> bool {
-        !matches!(self, Self::Absent)
-    }
-
-    /// A local origin leaves on such a session now.
-    #[must_use]
-    pub const fn origin_leaves(self) -> bool {
-        matches!(self, Self::Routable)
-    }
 }
 
 /// What the node does with its own transactions (`TSR-Q11`).

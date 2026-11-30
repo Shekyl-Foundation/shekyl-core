@@ -30,7 +30,7 @@ use shekyl_p2p::{
 };
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{ReplyFramer, SocksTimeout};
-use shekyl_tor_control_client::supervisor::{Action, Input, Report};
+use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
 use shekyl_tor_control_daemon::{DaemonTorConfig, DaemonTorControl};
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
 use tokio::sync::watch;
@@ -734,21 +734,25 @@ fn an_off_supervisor_answers_and_runs_until_its_stop() {
 }
 
 /// **The driver tells the node layer what happened, and asks it for its
-/// lines** (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). A report the core hands
-/// the driver arrives in the node layer's inbox as it was; the posture and
-/// the progress line arrive as asks, each with the managed Tor's own part of
-/// the status as the driver read it. Red edits: drop `Action::Report` in
-/// `act`, or say a line on the driver instead of asking.
+/// lines** (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). A report in the step
+/// arrives in the node layer's inbox as it was, ahead of the step's
+/// actions; the posture and the progress line arrive as asks, each with the
+/// managed Tor's own part of the status as the driver read it. Red edits:
+/// drop a report while performing the step, or say a line on the driver
+/// instead of asking.
 #[test]
 fn the_driver_reports_to_the_node_layer_and_asks_it_for_its_lines() {
     on_the_loops_runtime(|dir| async move {
         let (mut drive, mut node, _node_owner) =
             start_drive_reporting(dir.path(), PinSource::Discover(None), OnionSource::PerBoot);
-        let restarted = Report::Restarted { at: 5 };
-        assert!(drive.act(Action::Report(restarted)).is_ok());
+        let running = Report::Running { at: 5 };
+        // This step is the report alone. Performing the pin check that the
+        // start left queued would move the phase before the line is asked.
+        drive.step.items = vec![Produced::Report(running)];
+        let _performed = drive.perform();
         let reported = node.wait().await;
         assert!(
-            matches!(&reported, NodeWoken::Arrived(NodeArrival::Report(report)) if *report == restarted),
+            matches!(&reported, NodeWoken::Arrived(NodeArrival::Report(report)) if *report == running),
             "{reported:?}"
         );
         for (action, line) in [

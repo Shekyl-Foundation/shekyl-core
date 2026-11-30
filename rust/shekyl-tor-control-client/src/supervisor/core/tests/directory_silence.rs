@@ -244,7 +244,7 @@ fn a_late_answer_counts_for_the_earlier_silent_ones() {
     let window = served(&mut core, window, secs(75));
     assert!(
         !window
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::DirectoriesSettled(_))),
         "the fourth is still out"

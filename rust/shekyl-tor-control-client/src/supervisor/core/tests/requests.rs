@@ -26,7 +26,7 @@ fn launching() -> Core {
     let (mut core, _) = Core::start(policy(), true, 0);
     let step = core.on(Input::accepted(), 0);
     assert!(
-        step.actions
+        step.actions()
             .iter()
             .any(|action| matches!(action, Action::Spawn(_))),
         "the launch is sent: {step:?}"
@@ -101,20 +101,20 @@ fn a_launch_is_followed_by_its_subscription_then_its_first_sample() {
     let spawned = core.on(Input::Spawned, 0);
     assert!(
         !spawned
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::SubscribeEvents | Action::Sample)),
         "nothing goes while the launch is in flight: {spawned:?}"
     );
     let launch_answered = replied(&mut core, 0);
     assert!(
-        launch_answered.actions.contains(&Action::SubscribeEvents),
+        launch_answered.actions().contains(&Action::SubscribeEvents),
         "{launch_answered:?}"
     );
-    assert!(!launch_answered.actions.contains(&Action::Sample));
+    assert!(!launch_answered.actions().contains(&Action::Sample));
     let subscribed = replied(&mut core, 0);
     assert!(
-        subscribed.actions.contains(&Action::Sample),
+        subscribed.actions().contains(&Action::Sample),
         "{subscribed:?}"
     );
 }
@@ -130,13 +130,13 @@ fn a_refused_delete_sends_no_add() {
     bring_up(&mut core);
     let installed = core.on(Input::RouteInstalled, 0);
     assert!(
-        installed.actions.contains(&Action::RepublishOnion) || core.in_flight().is_some(),
+        installed.actions().contains(&Action::RepublishOnion) || core.in_flight().is_some(),
         "the publish's delete is sent: {installed:?}"
     );
     core.on(Input::OnionRejected, 0);
     let answered = replied(&mut core, 0);
     assert!(
-        !answered.actions.contains(&Action::AddOnion),
+        !answered.actions().contains(&Action::AddOnion),
         "an add after a refused delete: {answered:?}"
     );
     assert_eq!(core.in_flight(), None);
@@ -159,9 +159,9 @@ fn a_sample_due_while_one_waits_is_not_queued_again() {
     assert_eq!(core.in_flight(), None);
     let alive = duration_ns(policy().alive_every);
     let first = core.on_deadline(alive);
-    assert!(first.actions.contains(&Action::Sample), "{first:?}");
+    assert!(first.actions().contains(&Action::Sample), "{first:?}");
     let second = core.on_deadline(2 * alive);
-    assert!(!second.actions.contains(&Action::Sample), "{second:?}");
+    assert!(!second.actions().contains(&Action::Sample), "{second:?}");
     core.on(
         Input::DirectorySample {
             progress: Some(100),
@@ -172,7 +172,7 @@ fn a_sample_due_while_one_waits_is_not_queued_again() {
     );
     let answered = replied(&mut core, 2 * alive);
     assert!(
-        !answered.actions.contains(&Action::Sample),
+        !answered.actions().contains(&Action::Sample),
         "a second sample was queued: {answered:?}"
     );
 }
@@ -190,36 +190,40 @@ fn an_ended_tor_is_reaped_before_the_next_launch() {
     replied(&mut core, 0);
     replied(&mut core, 0);
     let ended = core.on(Input::ControlEnded, secs(1));
-    assert!(ended.actions.contains(&Action::Reap), "{:?}", ended.actions);
+    assert!(
+        ended.actions().contains(&Action::Reap),
+        "{:?}",
+        ended.actions()
+    );
     let due = core.deadline().expect("the respawn wait");
     core.on_deadline(due);
     let pinned = core.on(Input::accepted(), due);
     assert!(
         !pinned
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::Spawn(_))),
         "the launch waits for the reap: {:?}",
-        pinned.actions
+        pinned.actions()
     );
     let reaped = replied(&mut core, due);
     assert!(
         reaped
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::Spawn(_))),
         "the reap's answer sends the launch: {:?}",
-        reaped.actions
+        reaped.actions()
     );
     let failed = core.on(Input::SpawnFailed, due);
     assert!(
-        !failed.actions.contains(&Action::Reap),
+        !failed.actions().contains(&Action::Reap),
         "a launch that failed has no Tor to reap: {:?}",
-        failed.actions
+        failed.actions()
     );
 }
 
-fn deletes(actions: &[Action]) -> usize {
+fn deletes(actions: super::super::Acts<'_>) -> usize {
     actions
         .iter()
         .filter(|action| matches!(action, Action::RepublishOnion))
@@ -238,20 +242,20 @@ fn a_publication_spanning_a_sample_deadline_is_sent_once() {
     let (mut core, _) = Core::start(policy(), true, 0);
     let up = bring_up(&mut core);
     let installed = core.on(Input::RouteInstalled, 0);
-    let mut sent = deletes(&up.actions) + deletes(&installed.actions);
+    let mut sent = deletes(up.actions()) + deletes(installed.actions());
     assert_eq!(sent, 1, "the publish's delete: {up:?} {installed:?}");
     let mut at = 0;
     for _ in 0..2 {
         at = core.deadline().expect("a sample is due");
         assert!(at < bound(), "a sample comes due before the delete is late");
-        sent += deletes(&core.on_deadline(at).actions);
+        sent += deletes(core.on_deadline(at).actions());
     }
     let deleted = replied(&mut core, at);
-    assert!(deleted.actions.contains(&Action::AddOnion), "{deleted:?}");
-    sent += deletes(&deleted.actions);
+    assert!(deleted.actions().contains(&Action::AddOnion), "{deleted:?}");
+    sent += deletes(deleted.actions());
     core.on(Input::OnionPublished, at);
     let added = replied(&mut core, at);
-    sent += deletes(&added.actions);
+    sent += deletes(added.actions());
     assert_eq!(sent, 1, "a second publication: {added:?}");
     assert_eq!(core.in_flight(), None);
 }
@@ -268,12 +272,16 @@ fn a_late_reply_reaps_the_tor_it_was_asked_of() {
     core.on(Input::Spawned, 0);
     let subscribing = replied(&mut core, 0);
     assert!(
-        subscribing.actions.contains(&Action::SubscribeEvents),
+        subscribing.actions().contains(&Action::SubscribeEvents),
         "{subscribing:?}"
     );
     let late = core.on_deadline(bound());
     assert_eq!(core.status().cause, Cause::ReplyLate);
-    assert!(late.actions.contains(&Action::Reap), "{:?}", late.actions);
+    assert!(
+        late.actions().contains(&Action::Reap),
+        "{:?}",
+        late.actions()
+    );
 }
 
 /// **A hold while Tor runs reaps it.** Holds come from the pin check and
@@ -285,7 +293,11 @@ fn a_hold_while_tor_runs_reaps_it() {
     let (mut core, _) = Core::start(policy(), true, 0);
     bring_up(&mut core);
     let held = core.on(Input::PinRefused, secs(1));
-    assert!(held.actions.contains(&Action::Reap), "{:?}", held.actions);
+    assert!(
+        held.actions().contains(&Action::Reap),
+        "{:?}",
+        held.actions()
+    );
 }
 
 /// Running, the onion published, nothing in flight.
@@ -296,7 +308,7 @@ fn published_onion() -> Core {
     // route publish is ahead of the delete; answer the delete and the add.
     let deleted = replied(&mut core, 0);
     assert!(
-        deleted.actions.contains(&Action::AddOnion),
+        deleted.actions().contains(&Action::AddOnion),
         "the add follows the publish's delete: {deleted:?}"
     );
     core.on(Input::OnionPublished, 0);
@@ -306,7 +318,7 @@ fn published_onion() -> Core {
 }
 
 fn contains(step: &super::super::Step, action: &Action) -> bool {
-    step.actions.iter().any(|queued| queued == action)
+    step.actions().iter().any(|queued| queued == action)
 }
 
 /// **The sample is folded before the draw and the route publish queued
@@ -364,7 +376,7 @@ fn a_sample_is_folded_before_the_probe_the_publish_and_the_draw_it_queues() {
     );
     assert!(
         !step
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::Publish(_))),
         "the route publish waits for the sample: {step:?}"
@@ -373,7 +385,7 @@ fn a_sample_is_folded_before_the_probe_the_publish_and_the_draw_it_queues() {
     let answered = replied(&mut core, due);
     assert!(
         answered
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::Publish(_))),
         "the publish follows the sample's reply: {answered:?}"

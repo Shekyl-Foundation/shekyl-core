@@ -5,9 +5,11 @@
 
 //! The managed Tor's phase machine.
 //!
-//! One [`Input`] moves the [`Phase`]. The [`Action`]s that come back are
-//! the whole instruction to the driver. A publish the driver could not
-//! perform comes back as an input, and the phase keeps the duty.
+//! One [`Input`] moves the [`Phase`]. What comes back is a [`Step`]: the
+//! [`Action`]s the driver performs, and the [`Report`]s for the host that
+//! keeps facts beside this instance, in the order the fold produced them.
+//! A publish the driver could not perform comes back as an input, and the
+//! phase keeps the duty.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -286,10 +288,6 @@ pub struct Launch {
 pub enum Action {
     /// Discover and pin. No spawn until this accepts.
     CheckPin,
-    /// Tell the host that keeps facts beside this instance (the daemon's
-    /// node layer) what just happened here (`TOR_SUPERVISOR_LIFT_ROUND.md`
-    /// §3.3). Bookkeeping: it runs in this step, never behind a request.
-    Report(Report),
     /// Stop and reap the incarnation that ended, keeping its data
     /// directory for the next launch: the owning connection closes, Tor is
     /// given its grace to exit, and is killed past it. A request: the
@@ -720,14 +718,115 @@ impl RoundTally {
     }
 }
 
-/// Actions and the next absolute deadline, in the caller's clock units.
-/// `None` waits until the next input.
+/// One thing a fold produced, in order. A [`Produced::Report`] is not driver
+/// work: the driver posts it to the host that keeps facts beside this
+/// instance and does nothing else for it. It keeps its place among the
+/// actions so a report is heard before the later actions of the same fold.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Produced {
+    /// The driver performs this.
+    Act(Action),
+    /// The host hears this.
+    Report(Report),
+}
+
+/// What a fold produced, and the next absolute deadline, in the caller's
+/// clock units. `None` waits until the next input.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Step {
-    /// What to perform, in order.
-    pub actions: Vec<Action>,
+    /// Reports and driver actions, in the order the fold produced them.
+    pub items: Vec<Produced>,
     /// When to call [`Core::on_deadline`], if anything is waiting.
     pub deadline: Option<u64>,
+}
+
+/// The driver's actions of a [`Step`], reports omitted, order kept.
+#[derive(Clone, Copy)]
+pub struct Acts<'a> {
+    items: &'a [Produced],
+}
+
+impl Step {
+    /// Driver work, in order.
+    #[must_use]
+    pub fn actions(&self) -> Acts<'_> {
+        Acts { items: &self.items }
+    }
+
+    /// Driver work, owned. Reports are dropped: a caller that continues the
+    /// driver's queue does not perform them again.
+    #[must_use]
+    pub fn into_actions(self) -> Vec<Action> {
+        self.items
+            .into_iter()
+            .filter_map(|item| match item {
+                Produced::Act(action) => Some(action),
+                Produced::Report(_) => None,
+            })
+            .collect()
+    }
+
+    /// The reports, in order.
+    pub fn reports(&self) -> impl Iterator<Item = &Report> {
+        self.items.iter().filter_map(|item| match item {
+            Produced::Report(report) => Some(report),
+            Produced::Act(_) => None,
+        })
+    }
+
+    /// A step whose items are `actions` and nothing reported.
+    #[must_use]
+    pub fn from_actions(actions: Vec<Action>, deadline: Option<u64>) -> Self {
+        Self {
+            items: produced(actions),
+            deadline,
+        }
+    }
+}
+
+impl std::fmt::Debug for Acts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<'a> Acts<'a> {
+    /// Whether the driver was asked for `action`.
+    #[must_use]
+    pub fn contains(&self, action: &Action) -> bool {
+        self.iter().any(|item| item == action)
+    }
+
+    /// The driver was asked for nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    /// The driver's actions, in order.
+    pub fn iter(&self) -> impl Iterator<Item = &'a Action> {
+        self.items.iter().filter_map(|item| match item {
+            Produced::Act(action) => Some(action),
+            Produced::Report(_) => None,
+        })
+    }
+
+    /// How many actions the driver was asked for.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.iter().count()
+    }
+
+    /// The action at `index` among the driver's actions.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&'a Action> {
+        self.iter().nth(index)
+    }
+}
+
+/// `actions` as fold output, each one driver work.
+pub(super) fn produced(actions: Vec<Action>) -> Vec<Produced> {
+    actions.into_iter().map(Produced::Act).collect()
 }
 
 /// Why there is no process, and what the next deadline may do.
@@ -801,6 +900,9 @@ pub struct Core {
     clearnet_on: bool,
     phase: Phase,
     cause: Cause,
+    /// The gate state last told to the host. The fold's close says
+    /// [`Report::Standing`] only when [`Self::run_state`] has moved past it.
+    told: RunState,
     /// The [`Shown`] value [`Self::since`] names. `since` moves when the
     /// projection changes, which is not the same event as a new cause.
     posted: Shown,
@@ -887,6 +989,7 @@ impl Core {
                 duty: AbsentDuty::Retry,
             },
             cause: Cause::None,
+            told: RunState::default(),
             posted: Shown::Restarting,
             since: now,
             announcements: Announcements::new(),
@@ -918,60 +1021,72 @@ impl Core {
             requests: requests::Requests::default(),
             valid_after: None,
         };
-        let step = core.step(now, vec![Action::CheckPin]);
+        let step = core.step(now, produced(vec![Action::CheckPin]));
         (core, step)
     }
 
     /// Fold one observation in.
     ///
     pub fn on(&mut self, input: Input, now: u64) -> Step {
-        let actions = match input {
-            Input::PinAccepted { binary } => self.pin_accepted(binary),
-            Input::PinRefused => self.hold(now, Cause::PinRefused, AbsentDuty::Held),
-            Input::BundleMissing => self.hold(now, Cause::BundleMissing, AbsentDuty::Held),
-            Input::Unavailable => self.hold(now, Cause::Unavailable, AbsentDuty::Fixed),
-            Input::DirectoryUnusable { space } => {
-                self.hold(now, Cause::DirectoryUnusable { space }, AbsentDuty::Held)
+        let mut items = match input {
+            Input::PinAccepted { binary } => produced(self.pin_accepted(binary)),
+            Input::PinRefused => produced(self.hold(now, Cause::PinRefused, AbsentDuty::Held)),
+            Input::BundleMissing => {
+                produced(self.hold(now, Cause::BundleMissing, AbsentDuty::Held))
             }
-            Input::Spawned => self.spawned(now),
-            Input::SpawnFailed => self.launch_failed(now),
+            Input::Unavailable => produced(self.hold(now, Cause::Unavailable, AbsentDuty::Fixed)),
+            Input::DirectoryUnusable { space } => {
+                produced(self.hold(now, Cause::DirectoryUnusable { space }, AbsentDuty::Held))
+            }
+            Input::Spawned => produced(self.spawned(now)),
+            Input::SpawnFailed => produced(self.launch_failed(now)),
             Input::BootstrapComplete => self.bootstrap_complete(now),
             Input::DirectorySample {
                 progress,
                 socks,
                 read,
             } => self.note_sample(now, progress, socks, read),
-            Input::BootstrapNoted { progress } => self.note_bootstrap(now, progress),
-            Input::Replied { number } => self.replied(number),
+            Input::BootstrapNoted { progress } => produced(self.note_bootstrap(now, progress)),
+            Input::Replied { number } => produced(self.replied(number)),
             Input::ProcessEnded { exit_code } => {
-                self.process_fault(now, Cause::Died { exit_code }, false)
+                produced(self.process_fault(now, Cause::Died { exit_code }, false))
             }
-            Input::ControlEnded => self.process_fault(now, Cause::Died { exit_code: None }, false),
-            Input::HostAbsent => self.host_absent(),
-            Input::RouteInstalled => self.route_installed(now),
-            Input::ForwardAbsent => self.forward_absent(),
-            Input::OnionPublished => self.onion_published(now),
-            Input::UploadRoundStarted { descriptor } => self.round_started(now, descriptor),
-            Input::FirstUploaded { descriptor, draw } => self.first_uploaded(now, descriptor, draw),
+            Input::ControlEnded => {
+                produced(self.process_fault(now, Cause::Died { exit_code: None }, false))
+            }
+            Input::HostAbsent => produced(self.host_absent()),
+            Input::RouteInstalled => produced(self.route_installed(now)),
+            Input::ForwardAbsent => produced(self.forward_absent()),
+            Input::OnionPublished => produced(self.onion_published(now)),
+            Input::UploadRoundStarted { descriptor } => {
+                produced(self.round_started(now, descriptor))
+            }
+            Input::FirstUploaded { descriptor, draw } => {
+                produced(self.first_uploaded(now, descriptor, draw))
+            }
             Input::UploadRoundEnded {
                 descriptor,
                 tally,
                 draw,
-            } => self.round_ended(now, descriptor, tally, draw),
-            Input::UploadRoundForgotten { descriptor } => self.round_forgotten(now, descriptor),
+            } => produced(self.round_ended(now, descriptor, tally, draw)),
+            Input::UploadRoundForgotten { descriptor } => {
+                produced(self.round_forgotten(now, descriptor))
+            }
             Input::ConsensusClock { valid_after, wall } => {
                 let mut actions = self.consensus_clock(now, valid_after, wall);
                 actions.extend(self.guards_on_consensus(valid_after, wall));
-                actions
+                produced(actions)
             }
-            Input::DescriptorRefetched { draw } => self.refetched(now, draw),
-            Input::JumpProbeDrawn { draw } => self.jump_probe_drawn(now, draw),
+            Input::DescriptorRefetched { draw } => produced(self.refetched(now, draw)),
+            Input::JumpProbeDrawn { draw } => produced(self.jump_probe_drawn(now, draw)),
             Input::DirectoriesDrawn {
                 fetches,
                 ours,
                 open_uploads,
             } => self.directories_drawn(now, fetches, ours, &open_uploads),
-            Input::DirectoryFetchAccepted { hsdir } => self.directory_fetch_accepted(now, hsdir),
+            Input::DirectoryFetchAccepted { hsdir } => {
+                produced(self.directory_fetch_accepted(now, hsdir))
+            }
             Input::DirectoryAsked {
                 hsdir,
                 descriptor_id,
@@ -981,45 +1096,46 @@ impl Core {
                 descriptor_id,
                 answer,
             } => self.directory_answered(now, hsdir, descriptor_id.as_deref(), answer),
-            Input::ProbeDialed { minted_at } => self.probe_dialed(minted_at),
-            Input::ProbeNotDialed => self.probe_not_dialed(),
+            Input::ProbeDialed { minted_at } => produced(self.probe_dialed(minted_at)),
+            Input::ProbeNotDialed => produced(self.probe_not_dialed()),
             Input::ProbeArrived {
                 minted_at,
                 arrived_at,
             } => self.probe_arrived(now, minted_at, arrived_at),
-            Input::OnionRejected => self.onion_refused(now),
-            Input::EndpointReady => self.endpoint_ready(),
-            Input::ExternalBlocked => self.blocked(now),
-            Input::DirectoryUnreachable => self.unreachable_directories(now),
-            Input::ClockSkew { skew } => self.clock_skew(now, skew),
-            Input::ClockJumped => self.clock_jumped(now),
+            Input::OnionRejected => produced(self.onion_refused(now)),
+            Input::EndpointReady => produced(self.endpoint_ready()),
+            Input::ExternalBlocked => produced(self.blocked(now)),
+            Input::DirectoryUnreachable => produced(self.unreachable_directories(now)),
+            Input::ClockSkew { skew } => produced(self.clock_skew(now, skew)),
+            Input::ClockJumped => produced(self.clock_jumped(now)),
             Input::Resumed { late_by } => self.resumed(now, late_by),
-            Input::CertificateOutOfDate => self.line_logged(now),
-            Input::HandshakeClosed { relay } => self.handshake_closed(relay, now),
-            Input::TooManyFiles { open } => self.too_many_files(now, open),
+            Input::CertificateOutOfDate => produced(self.line_logged(now)),
+            Input::HandshakeClosed { relay } => produced(self.handshake_closed(relay, now)),
+            Input::TooManyFiles { open } => produced(self.too_many_files(now, open)),
             Input::DangerousVersion => {
                 self.set_cause(Cause::DangerousVersion);
-                self.say(now, Cadence::Due)
+                produced(self.say(now, Cadence::Due))
             }
-            Input::StateFileAppeared => self.state_file(),
-            Input::Shutdown => self.shutdown(),
-            Input::NetworkView(view) => self.network_view(now, view),
-            Input::ExternalCleared => self.external_cleared(now),
-            Input::CheckWanted { after, draw } => self.check_wanted(now, after, draw),
+            Input::StateFileAppeared => produced(self.state_file()),
+            Input::Shutdown => produced(self.shutdown()),
+            Input::NetworkView(view) => produced(self.network_view(now, view)),
+            Input::ExternalCleared => produced(self.external_cleared(now)),
+            Input::CheckWanted { after, draw } => produced(self.check_wanted(now, after, draw)),
             Input::CheckAnswered { at } => {
                 self.answered(at);
                 Vec::new()
             }
-            Input::Say(ask) => self.say_asked(ask, now),
-            Input::GuardsPinned { next_expiry, wall } => self.guards_pinned(now, next_expiry, wall),
-            Input::GuardsRefused => self.guards_failed(now, GuardFault::Refused),
-            Input::GuardsUnfilled => self.guards_failed(now, GuardFault::Unfilled),
+            Input::Say(ask) => produced(self.say_asked(ask, now)),
+            Input::GuardsPinned { next_expiry, wall } => {
+                produced(self.guards_pinned(now, next_expiry, wall))
+            }
+            Input::GuardsRefused => produced(self.guards_failed(now, GuardFault::Refused)),
+            Input::GuardsUnfilled => produced(self.guards_failed(now, GuardFault::Unfilled)),
         };
-        let mut actions = actions;
-        // The fold's close, where the node layer reads Tor's own statement
-        // that it cannot reach its network as an impaired reading.
-        actions.push(self.settled(true));
-        self.step(now, actions)
+        // The fold's close. An input that ends with Tor saying it cannot
+        // reach its network is an impaired reading; a deadline is not.
+        self.close(true, &mut items);
+        self.step(now, items)
     }
 
     /// Whether `action` still names work this core is waiting on.
@@ -1055,31 +1171,31 @@ impl Core {
     }
 
     /// The deadline fired. Each armed time is its own kind of work: a pin
-    /// check, a sample, or another announcement. The host hears where this
-    /// instance stands after it.
+    /// check, a sample, or another announcement. The host hears a gate state
+    /// that changed. A deadline does not republish an impaired reading.
     pub fn on_deadline(&mut self, now: u64) -> Step {
-        let mut actions = self.deadline_work(now);
-        actions.push(self.settled(false));
-        self.step(now, actions)
+        let mut items = self.deadline_work(now);
+        self.close(false, &mut items);
+        self.step(now, items)
     }
 
     /// The work a deadline at `now` does.
-    fn deadline_work(&mut self, now: u64) -> Vec<Action> {
+    fn deadline_work(&mut self, now: u64) -> Vec<Produced> {
         // A request past its bound is a process fault, whatever else is due.
         if self.phase != Phase::Stopping && self.reply_late(now) {
-            return self.process_fault(now, Cause::ReplyLate, false);
+            return produced(self.process_fault(now, Cause::ReplyLate, false));
         }
         if self.phase == Phase::Stopping {
             self.pin_at = None;
             self.sample_at = None;
             self.announcements.disarm();
             self.alive_at = None;
-            return self.drop_probe().into_iter().collect();
+            return self.drop_probe().map(Produced::Act).into_iter().collect();
         }
         if self.deadline().is_none_or(|due| now < due) {
             return Vec::new();
         }
-        let mut actions = Vec::new();
+        let mut items = Vec::new();
         let pin_due = self.pin_at.is_some_and(|at| now >= at);
         if self.announcements.on_deadline(
             now,
@@ -1088,7 +1204,7 @@ impl Core {
             self.repeats_announcement(),
             pin_due,
         ) {
-            actions.push(Action::Announce);
+            items.push(Produced::Act(Action::Announce));
         }
         if pin_due {
             self.pin_at = None;
@@ -1098,7 +1214,7 @@ impl Core {
                     duty: AbsentDuty::Retry | AbsentDuty::Held
                 }
             ) {
-                actions.push(Action::CheckPin);
+                items.push(Produced::Act(Action::CheckPin));
             }
         }
         // The liveness sample is first. The driver folds it before the
@@ -1108,8 +1224,10 @@ impl Core {
             self.alive_at = None;
             match self.phase {
                 Phase::Running { .. } => {
-                    actions.push(Action::Sample);
-                    actions.push(Action::Report(Report::Alive(self.run_state())));
+                    items.push(Produced::Act(Action::Sample));
+                    let tor = self.run_state();
+                    self.told = tor;
+                    items.push(Produced::Report(Report::Alive(tor)));
                     self.arm_alive(now);
                 }
                 Phase::Bootstrapping { .. } => {
@@ -1119,7 +1237,7 @@ impl Core {
                     // it cannot say the cause again; nor the clock, which
                     // the consensus check names beside no cause.
                     if self.cause == Cause::None && !self.clock_is_behind() {
-                        actions.push(Action::SayProgress);
+                        items.push(Produced::Act(Action::SayProgress));
                     }
                     self.arm_alive(now);
                 }
@@ -1130,30 +1248,30 @@ impl Core {
         }
         if self.sample_at.is_some_and(|at| now >= at) {
             self.sample_at = None;
-            actions.extend(self.on_sample_deadline(now));
+            items.extend(produced(self.on_sample_deadline(now)));
         }
         if self.round_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_round_deadline(now));
+            items.extend(produced(self.on_round_deadline(now)));
         }
         if self.overdue_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_overdue_deadline(now));
+            items.extend(produced(self.on_overdue_deadline(now)));
         }
         if self.probe.due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_probe_deadline(now));
+            items.extend(self.on_probe_deadline(now));
         }
         if self.directories_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_directories_deadline(now));
+            items.extend(self.on_directories_deadline(now));
         }
         if self.republish_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_republish_deadline(now));
+            items.extend(produced(self.on_republish_deadline(now)));
         }
         if self.path_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_path_deadline(now));
+            items.extend(produced(self.on_path_deadline(now)));
         }
         if self.guards_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_guards_deadline(now));
+            items.extend(produced(self.on_guards_deadline(now)));
         }
-        actions
+        items
     }
 
     /// The typed read.
@@ -1234,7 +1352,7 @@ impl Core {
         vec![Action::Sample]
     }
 
-    fn bootstrap_complete(&mut self, now: u64) -> Vec<Action> {
+    fn bootstrap_complete(&mut self, now: u64) -> Vec<Produced> {
         let bound = match &mut self.phase {
             Phase::Bootstrapping { ready, socks } => {
                 *ready = true;
@@ -1247,7 +1365,7 @@ impl Core {
         } else {
             // One ask for the listener. A reply that still omits it waits
             // out the sample interval instead of asking again.
-            vec![Action::Sample]
+            produced(vec![Action::Sample])
         }
     }
 
@@ -1257,14 +1375,14 @@ impl Core {
         progress: Option<u8>,
         socks: Option<SocketAddr>,
         read: Option<u64>,
-    ) -> Vec<Action> {
+    ) -> Vec<Produced> {
         if let Some(progress) = progress {
             self.progress.note_percent(progress, now);
         }
         self.progress.note_read(read, now);
         self.jump.note_read(read, now);
         if let Some(fault) = self.stranded_after_jump(now) {
-            return fault;
+            return produced(fault);
         }
         if let Phase::Running { link, .. } = &mut self.phase {
             *link = Link::Open;
@@ -1745,16 +1863,16 @@ impl Core {
         }
     }
 
-    fn step(&mut self, now: u64, actions: Vec<Action>) -> Step {
-        let mut actions = self.route_requests(now, actions);
+    fn step(&mut self, now: u64, items: Vec<Produced>) -> Step {
+        let mut items = self.route_requests(now, items);
         self.settle_shown(now);
         let inbound = self.inbound;
         if inbound != self.published_inbound {
             self.published_inbound = inbound;
-            actions.push(Action::PublishInbound(inbound));
+            items.push(Produced::Act(Action::PublishInbound(inbound)));
         }
         Step {
-            actions,
+            items,
             deadline: self.deadline(),
         }
     }

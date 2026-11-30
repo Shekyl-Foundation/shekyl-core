@@ -314,13 +314,7 @@ fn a_wake_the_node_layer_sees_is_folded_before_the_dial_result_it_finds() {
                 actor_beside_an_instance(&dir.path().join(name));
             let base = actor.now();
             let verdict_at = base + 10 * SECOND;
-            actor.node.report(
-                Report::Settled {
-                    tor: running,
-                    input: true,
-                },
-                base,
-            );
+            actor.node.report(Report::Standing(running), base);
             actor.node.report(
                 Report::Checked {
                     reading: PathReading {
@@ -343,7 +337,7 @@ fn a_wake_the_node_layer_sees_is_folded_before_the_dial_result_it_finds() {
                 });
             });
             let late = woke.then_some(Duration::from_secs(600));
-            let effects = actor.led(late, wake);
+            let effects = actor.led(late, &NodeWoken::Rang, wake);
             let asks = effects
                 .iter()
                 .filter(|effect| {
@@ -364,6 +358,66 @@ fn a_wake_the_node_layer_sees_is_folded_before_the_dial_result_it_finds() {
     });
 }
 
+/// **A Tor reaching Running is folded before the dial result that pass
+/// finds.** The failure was launched before this Tor. Folded behind the
+/// report, it does not stand the quiet line and nothing is asked. Folded
+/// ahead of the report, the line stands. Red edit: fold the cells before
+/// `Report::Running` in `led`.
+#[cfg(unix)]
+#[test]
+fn a_new_tor_is_folded_before_the_dial_result_the_pass_finds() {
+    use shekyl_p2p::LinkCensus;
+    use shekyl_tor_control_client::supervisor::{
+        Input, OnionPath, PathReading, Report, RunState, SayAsk,
+    };
+
+    use super::super::NodeEffect;
+
+    const SECOND: u64 = 1_000_000_000;
+    super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
+        let (mut actor, _instance, owners, network) = actor_beside_an_instance(dir.path());
+        let base = actor.now();
+        let wake = base + 30 * SECOND;
+        let stamp = |nanos| ManualClock::new(Tick::new(nanos)).stamp();
+        actor.inbox.poster().set(|cells| {
+            cells.tally = Some(LinkTally {
+                failed_attempt_began: Some(stamp(base + 6 * SECOND)),
+                census: LinkCensus::Held {
+                    seats: 1,
+                    since: stamp(base),
+                },
+            });
+        });
+        // A reading from before this Tor, and a failure launched after that
+        // reading: the tally stands the line if it is read before the restart.
+        actor.node.report(
+            Report::Checked {
+                reading: PathReading {
+                    path: OnionPath::Impaired,
+                    at: base + 5 * SECOND,
+                },
+                tor: RunState {
+                    running: true,
+                    cause_named: false,
+                    unreachable: false,
+                },
+            },
+            base + 2 * SECOND,
+        );
+        let woken = NodeWoken::Arrived(NodeArrival::Report(Report::Running { at: wake }));
+        let effects = actor.led(None, &woken, wake);
+        let asks = effects
+            .iter()
+            .filter(|effect| matches!(effect, NodeEffect::Instance(Input::Say(SayAsk::Progress))))
+            .count();
+        assert_eq!(asks, 0, "{effects:?}");
+        assert!(actor.node.tor_quiet().is_none());
+        tokio::task::spawn_blocking(move || drop((actor, owners, network)))
+            .await
+            .expect("the network drops");
+    });
+}
+
 /// **With no managed Tor the node layer says the wake itself; beside one, it
 /// does not.** Under `off` a sleep is said once, as the managed Tor's loop
 /// says its own; beside a managed Tor that loop says it, and a second line
@@ -377,7 +431,7 @@ fn the_node_layer_says_a_wake_only_with_no_managed_tor() {
             let (mut actor, _instance, owners, network) = actor_in(&dir.path().join(name), beside);
             let wake = actor.now();
             let log = crate::logged(|| {
-                actor.led(Some(Duration::from_secs(600)), wake);
+                actor.led(Some(Duration::from_secs(600)), &NodeWoken::Rang, wake);
             });
             assert_eq!(log.contains("came due late"), !beside, "{name}: {log}");
             // The network owns a runtime, which is not dropped on an async thread.

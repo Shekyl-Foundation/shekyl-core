@@ -40,7 +40,8 @@ mod facts;
 
 pub(super) use dials::{DialTally, TorCensus};
 use facts::TorQuiet;
-pub(super) use facts::{own_tx, Connectors, OriginVerdict, OwnTx, Sessions, TorSetting};
+pub(super) use facts::{own_tx, Connectors, OwnTx, Sessions, TorSetting};
+pub(super) use shekyl_p2p::OriginVerdict;
 
 /// What the node itself learns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,26 +143,25 @@ impl NodeLayer {
                 self.tor = tor;
                 self.quiet_line()
             }
-            Report::Restarted { at } => {
+            Report::Running { at } | Report::Woke { at } => {
                 self.restart(at);
                 Vec::new()
             }
-            Report::Settled { tor, input } => {
+            Report::Standing(tor) => {
                 self.tor = tor;
-                if input {
-                    self.unreachable_impairs(now)
-                } else {
-                    Vec::new()
-                }
+                Vec::new()
             }
+            Report::Unreachable => self.unreachable_impairs(now),
         }
     }
 
     /// A Tor reached Running, or the machine woke, at `at`: a reading or a
     /// dial failure from before it does not stand the quiet line
-    /// (`DIALER_OUTAGE_EVIDENCE.md` §6.1). The instance reports its own
-    /// restarts; the node layer's actor folds the wakes it sees itself, ahead
-    /// of what that wake's pass finds.
+    /// (`DIALER_OUTAGE_EVIDENCE.md` §6.1). A wake the quiet line already
+    /// started at or after is left as it is, so a second report of the same
+    /// sleep does not take down a line that stood on a later reading. The
+    /// actor folds a [`Report::Running`] or [`Report::Woke`] before the
+    /// cells of that pass; this is the same restart.
     pub(super) fn restart(&mut self, at: u64) {
         self.dials.restart(at);
     }

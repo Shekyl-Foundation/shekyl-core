@@ -7,13 +7,15 @@
 //! message is delivered at the point it is sent, depth first, as the two
 //! actors would deliver it with nothing else in between.
 //!
-//! An instance's [`Action::Report`] reaches the node layer where it stands
+//! An instance's [`Produced::Report`] reaches the node layer where it stands
 //! in the instance's step; the node layer's effects follow in place, and an
 //! input it sends the instance is folded there, its own step expanded the
-//! same way. What comes out is what a host sees: the instance's other
-//! actions and the node layer's readings, in order.
+//! same way. What comes out is what a host sees: the instance's actions and
+//! the node layer's readings, in order.
 
-use shekyl_tor_control_client::supervisor::{Action, Core, Input, PathReading, Policy, Step};
+use shekyl_tor_control_client::supervisor::{
+    Action, Core, Input, PathReading, Policy, Produced, Step,
+};
 use shekyl_tor_status::TorStatus;
 
 use super::{Connectors, NodeEffect, NodeFact, NodeLayer, TorSetting};
@@ -123,13 +125,13 @@ impl Coupled {
 
     fn expand_step(&mut self, step: Step, now: u64, seen: &mut Vec<Seen>) {
         self.deadline = step.deadline;
-        for action in step.actions {
-            match action {
-                Action::Report(report) => {
+        for item in step.items {
+            match item {
+                Produced::Report(report) => {
                     let effects = self.node.report(report, now);
                     self.expand_effects(effects, now, seen);
                 }
-                other => seen.push(Seen::Act(other)),
+                Produced::Act(action) => seen.push(Seen::Act(action)),
             }
         }
     }

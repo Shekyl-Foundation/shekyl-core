@@ -36,23 +36,21 @@ fn secs(seconds: u64) -> u64 {
 /// Whether `step` sends a publish: a republish's `DEL_ONION` goes out as
 /// [`Action::RepublishOnion`], its `ADD_ONION` as [`Action::AddOnion`].
 fn publishes_onion(step: &Step) -> bool {
-    step.actions
+    step.actions()
         .iter()
         .any(|action| matches!(action, Action::RepublishOnion | Action::AddOnion))
 }
 
 fn pins(step: &Step) -> bool {
-    step.actions.contains(&Action::PinGuards)
+    step.actions().contains(&Action::PinGuards)
 }
 
 /// Fold `input` as the answer to the request in flight, then `Replied`, as
 /// the driver does. The two steps' actions, in order.
 fn answer(core: &mut Core, input: Input, at: u64) -> Step {
-    let mut step = core.on(input, at);
+    let step = core.on(input, at);
     let tail = replied(core, at);
-    step.actions.extend(tail.actions);
-    step.deadline = tail.deadline;
-    step
+    super::and_then(step, tail)
 }
 
 /// Fire every deadline up to `to`, answering each request but a pin with
@@ -107,7 +105,7 @@ fn published(core: &mut Core) -> u64 {
         "the confirmed pin publishes the owed onion: {pinned:?}"
     );
     let deleted = replied(core, 0);
-    assert!(deleted.actions.contains(&Action::AddOnion));
+    assert!(deleted.actions().contains(&Action::AddOnion));
     core.on(Input::OnionPublished, 0);
     replied(core, 0);
     assert!(matches!(core.status().inbound, Inbound::Publishing { .. }));
@@ -157,7 +155,7 @@ fn a_pin_that_fails_before_the_first_publish_withholds_the_onion() {
         let step = core.on_deadline(due);
         assert!(!publishes_onion(&step), "the sample's re-ask: {step:?}");
         assert!(!pins(&step), "no pin before the cap: {step:?}");
-        if step.actions.contains(&Action::Sample) {
+        if step.actions().contains(&Action::Sample) {
             replied(&mut core, due);
         }
     }
@@ -257,7 +255,7 @@ fn an_expiry_that_passes_during_a_sleep_is_pinned_at_the_wake() {
         woke,
     );
     assert!(
-        resumed.actions.contains(&Action::Sample),
+        resumed.actions().contains(&Action::Sample),
         "the wake asks a sample: {resumed:?}"
     );
     let rotated = core.on(
@@ -267,8 +265,7 @@ fn an_expiry_that_passes_during_a_sleep_is_pinned_at_the_wake() {
         },
         woke,
     );
-    let mut rotated = rotated;
-    rotated.actions.extend(replied(&mut core, woke).actions);
+    let rotated = super::and_then(rotated, replied(&mut core, woke));
     assert!(
         pins(&rotated),
         "the expired set is rotated at the wake: {rotated:?}"
@@ -306,13 +303,13 @@ fn a_rotation_that_fails_keeps_serving_on_the_confirmed_set() {
     let failed = answer(&mut core, Input::GuardsRefused, due);
     assert!(
         failed
-            .actions
+            .actions()
             .contains(&Action::RotationFailed(GuardFault::Refused)),
         "{failed:?}"
     );
     assert!(!publishes_onion(&failed) && !spawns(&failed));
     assert!(
-        !failed.actions.contains(&Action::TakeDown),
+        !failed.actions().contains(&Action::TakeDown),
         "the onion stays up: {failed:?}"
     );
     assert!(matches!(core.status().inbound, Inbound::Publishing { .. }));
@@ -388,11 +385,11 @@ fn a_later_tor_names_a_refused_pin_on_its_own_facet() {
     published(&mut core);
     assert!(matches!(core.status().inbound, Inbound::Publishing { .. }));
     let ended = core.on(Input::ControlEnded, 0);
-    assert!(ended.actions.contains(&Action::Reap), "{ended:?}");
+    assert!(ended.actions().contains(&Action::Reap), "{ended:?}");
     super::replied(&mut core, 0);
     let due = core.deadline().expect("the respawn wait");
     let step = core.on_deadline(due);
-    assert!(step.actions.contains(&Action::CheckPin), "{step:?}");
+    assert!(step.actions().contains(&Action::CheckPin), "{step:?}");
     core.on(Input::accepted(), due);
     core.on(Input::Spawned, due);
     super::replied(&mut core, due);

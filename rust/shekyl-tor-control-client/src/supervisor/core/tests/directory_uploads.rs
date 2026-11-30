@@ -40,7 +40,7 @@ pub(super) fn ours_held() -> DirectoryAnswer {
 
 /// The lines a judged check said, from the step that judged it.
 pub(super) fn settled(step: &Step) -> Vec<DirectoryReport> {
-    step.actions
+    step.actions()
         .iter()
         .find_map(|action| match action {
             Action::DirectoriesSettled(report) => Some(report.clone()),
@@ -185,10 +185,12 @@ fn a_second_probe_waits_out_a_new_rounds_wait() {
         },
         secs(19),
     );
-    let mut again = core.on(Input::DescriptorRefetched { draw: 0 }, secs(20));
-    again.actions.extend(replied(&mut core, secs(20)).actions);
+    let again = super::and_then(
+        core.on(Input::DescriptorRefetched { draw: 0 }, secs(20)),
+        replied(&mut core, secs(20)),
+    );
     assert!(
-        !again.actions.contains(&Action::CheckDirectories),
+        !again.actions().contains(&Action::CheckDirectories),
         "the list waits for the probe"
     );
     let mut fetches = sent(1..=4, "cur", 0);
@@ -255,7 +257,7 @@ fn a_republish_the_check_drives_waits_out_the_backoff() {
     let (at, verdict) = missed_twice_by_directories(&mut core, 0);
     assert_eq!(republishes(&verdict), 1, "the first republish goes out");
     let deleted = replied(&mut core, at);
-    assert!(deleted.actions.contains(&Action::AddOnion));
+    assert!(deleted.actions().contains(&Action::AddOnion));
     core.on(Input::OnionPublished, at);
     replied(&mut core, at);
 
@@ -297,7 +299,7 @@ fn an_add_onion_forgets_the_rounds_open_then() {
     );
     assert!(!core.rounds.is_empty());
     let deleted = replied(&mut core, at);
-    assert!(deleted.actions.contains(&Action::AddOnion));
+    assert!(deleted.actions().contains(&Action::AddOnion));
     assert!(core.rounds.is_empty());
 }
 
@@ -338,7 +340,7 @@ fn an_add_onion_retires_the_publications_refusals() {
         core.status().inbound
     );
     let deleted = replied(&mut core, at);
-    assert!(deleted.actions.contains(&Action::AddOnion));
+    assert!(deleted.actions().contains(&Action::AddOnion));
     assert!(
         matches!(core.status().inbound, Inbound::Publishing { .. }),
         "the publication's refusal left with its keys: {:?}",
@@ -761,7 +763,7 @@ fn an_open_upload_is_asked_from_the_reading_taken_with_the_list() {
     while let Some(due) = core.deadline().filter(|due| *due <= until) {
         assert_ne!(served_at, Some(due), "the deadline at {due} did not move");
         served_at = Some(due);
-        let mut actions = core.on_deadline(due).actions;
+        let mut actions = core.on_deadline(due).into_actions();
         loop {
             if actions.contains(&Action::Sample) {
                 core.on(
@@ -787,7 +789,7 @@ fn an_open_upload_is_asked_from_the_reading_taken_with_the_list() {
                 assert!(
                     super::acts(&next).is_empty(),
                     "a round's start sends nothing ahead of the list: {:?}",
-                    next.actions
+                    next.actions()
                 );
                 assert_eq!(
                     core.open_uploads(due),
@@ -807,14 +809,11 @@ fn an_open_upload_is_asked_from_the_reading_taken_with_the_list() {
             if core.in_flight().is_none() {
                 break;
             }
-            actions = replied(&mut core, due).actions;
+            actions = replied(&mut core, due).into_actions();
         }
     }
     assert!(saw_check, "the wait's check drew the list");
-    let step = Step {
-        actions: taken,
-        deadline: core.deadline(),
-    };
+    let step = Step::from_actions(taken, core.deadline());
     assert_eq!(
         fetched(&step).len(),
         8,

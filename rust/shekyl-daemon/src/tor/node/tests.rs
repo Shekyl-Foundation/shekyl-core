@@ -455,13 +455,7 @@ fn running() -> RunState {
 /// A node layer beside a managed Tor that runs and names no cause.
 fn beside_running(at: u64) -> NodeLayer {
     let mut node = NodeLayer::start(managed(true), 0);
-    node.report(
-        Report::Settled {
-            tor: running(),
-            input: true,
-        },
-        at,
-    );
+    node.report(Report::Standing(running()), at);
     node
 }
 
@@ -548,17 +542,15 @@ fn while_tor_says_it_cannot_reach_its_network_no_check_runs() {
     );
 
     let mut node = beside_running(0);
-    let blocked = node.report(
-        Report::Settled {
-            tor: RunState {
-                running: true,
-                cause_named: true,
-                unreachable: true,
-            },
-            input: true,
-        },
+    node.report(
+        Report::Standing(RunState {
+            running: true,
+            cause_named: true,
+            unreachable: true,
+        }),
         secs(10),
     );
+    let blocked = node.report(Report::Unreachable, secs(10));
     assert_eq!(readings(&blocked), [impaired_at(secs(10))]);
     let asked = node.on(want(secs(11)), secs(12));
     assert!(!asks_for_check(&asked), "no check while Tor says so");
@@ -730,6 +722,24 @@ fn a_working_fact_takes_the_line_down() {
     assert_eq!(node.tor_quiet(), None);
 }
 
+/// A wake whose instant is not later than the reading the line already
+/// stands on leaves that line. A second report of a sleep the stretch
+/// already started at does not take the line down.
+#[test]
+fn a_wake_at_the_readings_instant_leaves_the_line() {
+    let (mut node, verdict_at) = impaired();
+    node.on(
+        held_failing(Some(verdict_at + secs(1))),
+        verdict_at + secs(1),
+    );
+    assert!(node.tor_quiet().is_some());
+    node.report(Report::Woke { at: verdict_at }, verdict_at);
+    assert!(
+        node.tor_quiet().is_some(),
+        "the reading is not from before this wake"
+    );
+}
+
 /// A wake restarts the quiet line: an impaired reading from before the
 /// sleep does not stand it after the wake, even with a dial failed since.
 /// Before the sleep the same tally stands it. Leaving the restart's start
@@ -741,7 +751,7 @@ fn a_reading_from_before_a_wake_does_not_stand_the_line() {
     node.on(held_failing(Some(failed)), failed);
     assert!(node.tor_quiet().is_some(), "it stands before the sleep");
     let wake = failed + secs(600);
-    node.report(Report::Restarted { at: wake }, wake);
+    node.report(Report::Woke { at: wake }, wake);
     node.on(held_failing(Some(wake + secs(1))), wake + secs(1));
     assert_eq!(
         node.tor_quiet(),

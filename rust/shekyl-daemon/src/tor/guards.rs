@@ -325,7 +325,7 @@ mod tests {
         replied(core, 0);
         let running = core.on(Input::BootstrapComplete, 0);
         assert!(
-            running.actions.contains(&Action::PinGuards),
+            running.actions().contains(&Action::PinGuards),
             "entry asks the pin: {running:?}"
         );
         core.in_flight().expect("the pin is in flight")

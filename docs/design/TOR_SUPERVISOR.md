@@ -1206,7 +1206,7 @@ setting. The check is the managed Tor's
 layer asks for it (`Input::CheckWanted`), tells it a fact it learned
 (`Input::CheckAnswered`), and hears its verdict and whether Tor says it
 cannot reach its network as the managed Tor's reports (`Report::Checked`,
-`Report::Settled`).
+`Report::Unreachable`).
 
 | Reading | From |
 | --- | --- |

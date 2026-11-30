@@ -73,7 +73,7 @@ pub(super) fn sent_ended(
 }
 
 pub(super) fn fetched(step: &Step) -> Vec<RelayFingerprint> {
-    step.actions
+    step.actions()
         .iter()
         .filter_map(|action| match action {
             Action::FetchFromDirectory { hsdir } => Some(*hsdir),
@@ -107,12 +107,12 @@ fn checking_in_flight_with(fetches: Vec<DirectoryFetch>, while_drawn: Vec<Input>
     let mut core = published();
     let ended = core.on(uploaded(0), 0);
     assert!(
-        !ended.actions.contains(&Action::CheckDirectories),
+        !ended.actions().contains(&Action::CheckDirectories),
         "the check's list waits for the probe"
     );
     let mut step = core.on_deadline(secs(15));
     assert!(
-        step.actions.contains(&Action::Sample),
+        step.actions().contains(&Action::Sample),
         "the liveness sample goes first"
     );
     core.on(
@@ -125,12 +125,12 @@ fn checking_in_flight_with(fetches: Vec<DirectoryFetch>, while_drawn: Vec<Input>
     );
     let fired = replied(&mut core, secs(15));
     assert!(
-        fired.actions.contains(&Action::CheckDirectories),
+        fired.actions().contains(&Action::CheckDirectories),
         "the probe asks for its check's list as it goes out"
     );
-    step.actions.extend(fired.actions);
+    step = super::and_then(step, fired);
     for input in while_drawn {
-        step.actions.extend(core.on(input, secs(15)).actions);
+        step = super::and_then(step, core.on(input, secs(15)));
     }
     let drawn = core.on(
         Input::DirectoriesDrawn {
@@ -140,8 +140,8 @@ fn checking_in_flight_with(fetches: Vec<DirectoryFetch>, while_drawn: Vec<Input>
         },
         secs(15),
     );
-    step.actions.extend(drawn.actions);
-    step.actions.extend(replied(&mut core, secs(15)).actions);
+    step = super::and_then(step, drawn);
+    step = super::and_then(step, replied(&mut core, secs(15)));
     assert_eq!(probes(&step), 1, "the probe at the delay's floor");
     (core, step)
 }
@@ -161,7 +161,7 @@ pub(super) fn drive(
     while let Some(due) = core.deadline().filter(|due| *due <= until) {
         assert_ne!(served_at, Some(due), "the deadline at {due} did not move");
         served_at = Some(due);
-        let mut actions = core.on_deadline(due).actions;
+        let mut actions = core.on_deadline(due).into_actions();
         loop {
             if actions.contains(&Action::Sample) {
                 core.on(
@@ -187,13 +187,10 @@ pub(super) fn drive(
             if core.in_flight().is_none() {
                 break;
             }
-            actions = replied(core, due).actions;
+            actions = replied(core, due).into_actions();
         }
     }
-    Step {
-        actions: taken,
-        deadline: core.deadline(),
-    }
+    Step::from_actions(taken, core.deadline())
 }
 
 /// [`checking_in_flight`], with every fetch sent and answered at 15 s, one
@@ -214,14 +211,7 @@ pub(super) fn checking_with(
     let (mut core, step) = checking_in_flight_with(fetches, while_drawn);
     // The sample is answered already: what is left in flight is fetches.
     let mut asked = fetched(&step);
-    let rest = served(
-        &mut core,
-        Step {
-            actions: Vec::new(),
-            deadline: None,
-        },
-        secs(15),
-    );
+    let rest = served(&mut core, Step::from_actions(Vec::new(), None), secs(15));
     asked.extend(fetched(&rest));
     core.on(
         Input::ProbeDialed {
@@ -297,10 +287,9 @@ fn found_at_every_directory_and_the_probe_arrives_is_reachable() {
 
 /// The onion-path facts a step's checks report to the host.
 fn path_readings(step: &Step) -> Vec<PathReading> {
-    step.actions
-        .iter()
-        .filter_map(|action| match action {
-            Action::Report(Report::Checked { reading, .. }) => Some(*reading),
+    step.reports()
+        .filter_map(|report| match report {
+            Report::Checked { reading, .. } => Some(*reading),
             _ => None,
         })
         .collect()
@@ -334,7 +323,7 @@ fn the_probe_arriving_from_our_cache_with_the_directories_empty_is_a_miss() {
         &ours(),
     );
     assert!(
-        launched.actions.contains(&Action::CheckDirectories),
+        launched.actions().contains(&Action::CheckDirectories),
         "a new check"
     );
     assert_eq!(probes(&launched), 1);
@@ -616,9 +605,9 @@ fn a_draw_that_arrives_while_judging_still_installs() {
     let mut step = core.on_deadline(secs(15));
     // The directory check, then the liveness sample, then the dial.
     if core.in_flight().is_some() {
-        step.actions.extend(replied(&mut core, secs(15)).actions);
+        step = super::and_then(step, replied(&mut core, secs(15)));
     }
-    if step.actions.contains(&Action::Sample) {
+    if step.actions().contains(&Action::Sample) {
         core.on(
             Input::DirectorySample {
                 progress: Some(100),
@@ -627,7 +616,7 @@ fn a_draw_that_arrives_while_judging_still_installs() {
             },
             secs(15),
         );
-        step.actions.extend(replied(&mut core, secs(15)).actions);
+        step = super::and_then(step, replied(&mut core, secs(15)));
     }
     assert_eq!(probes(&step), 1, "the dial follows the sample: {step:?}");
     core.on(
@@ -726,7 +715,7 @@ fn a_fetch_waits_from_when_tor_accepts_it() {
     let early = served(&mut core, early, secs(75));
     assert!(
         !early
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::DirectoriesSettled(_))),
         "the accepted fetch is still out"
@@ -901,7 +890,7 @@ fn without_our_counter_the_check_counts_nothing_and_the_probe_decides() {
     let mut core = published();
     core.on(uploaded(0), 0);
     let mut launched = core.on_deadline(secs(15));
-    if launched.actions.contains(&Action::Sample) {
+    if launched.actions().contains(&Action::Sample) {
         core.on(
             Input::DirectorySample {
                 progress: Some(100),
@@ -910,11 +899,9 @@ fn without_our_counter_the_check_counts_nothing_and_the_probe_decides() {
             },
             secs(15),
         );
-        launched
-            .actions
-            .extend(replied(&mut core, secs(15)).actions);
+        launched = super::and_then(launched, replied(&mut core, secs(15)));
     }
-    assert!(launched.actions.contains(&Action::CheckDirectories));
+    assert!(launched.actions().contains(&Action::CheckDirectories));
     let drawn = core.on(
         Input::DirectoriesDrawn {
             fetches: sent(1..=8, "cur", 0),
@@ -923,10 +910,8 @@ fn without_our_counter_the_check_counts_nothing_and_the_probe_decides() {
         },
         secs(15),
     );
-    launched.actions.extend(drawn.actions);
-    launched
-        .actions
-        .extend(replied(&mut core, secs(15)).actions);
+    let launched = super::and_then(launched, drawn);
+    let launched = super::and_then(launched, replied(&mut core, secs(15)));
     assert_eq!(
         probes(&launched),
         1,

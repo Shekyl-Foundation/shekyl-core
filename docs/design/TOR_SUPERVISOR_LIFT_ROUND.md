@@ -351,8 +351,10 @@ The ruling's two conditions bind L1:
   | node → instance | `Input::Say(SayAsk)` | a cadence for the posture line, never content: `Once` for a loss; `ForgiveElseNow` for a recovery, one request because whether a once is armed is the instance's to know; `Progress` for the quiet line, in its turn behind a request in flight, as the progress line always was |
   | node → instance | a status ask (`Arrival::View`) | the instance's part of the status, `ManagedTor`, its ages taken by the instance when it answers |
   | instance → node | `Report::Checked { reading, tor }` | a check's verdict, a fact about the onion path, with the instance as the verdict found it |
-  | instance → node | `Report::Settled { tor, input }` | where the instance stands after each fold: running, a cause named, Tor saying it cannot reach its network. After an input, that statement is an impaired reading |
-  | instance → node | `Report::Restarted { at }` | this Tor reached Running, or the node woke: the quiet line starts again |
+  | instance → node | `Report::Standing(tor)` | the gate state changed: running, a cause named, Tor saying it cannot reach its network. Only when it changed |
+  | instance → node | `Report::Unreachable` | an input fold ended with Tor saying it cannot reach its network: an impaired reading. A deadline does not say it |
+  | instance → node | `Report::Running { at }` | this Tor reached Running: the quiet line starts again, before the route is published |
+  | instance → node | `Report::Woke { at }` | the machine woke. The node layer's actor also sees a wake itself and folds it before that pass's dial results; this report covers a composition with no actor, and a wake that actor's own deadline did not call late |
   | instance → node | `Report::Alive(tor)` | the live check fired: the quiet line is read again |
   | instance → node | a line to say, with the instance's part as it read it then | the posture or the progress line, which the node layer renders beside its own part |
 

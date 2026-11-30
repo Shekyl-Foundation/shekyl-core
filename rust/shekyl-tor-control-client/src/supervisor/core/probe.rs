@@ -529,7 +529,7 @@ impl Core {
         fetches: Vec<DirectoryFetch>,
         ours: Option<ServiceDescriptor>,
         open_uploads: &OpenUploads,
-    ) -> Vec<Action> {
+    ) -> Vec<super::Produced> {
         let Some(DirectoryHalf::AwaitingDraw { republished }) = &mut self.directories else {
             return Vec::new();
         };
@@ -590,20 +590,21 @@ impl Core {
     /// sent while a republish cannot help: the facet already says what the
     /// fetch cannot change, and a fetch this deadline would have sent is
     /// dropped with the check.
-    pub(super) fn on_directories_deadline(&mut self, now: u64) -> Vec<Action> {
+    pub(super) fn on_directories_deadline(&mut self, now: u64) -> Vec<super::Produced> {
         if self.republish_cannot_help() {
-            return self.stand_down_probe();
+            return super::produced(self.stand_down_probe());
         }
         let Some(DirectoryHalf::Open(check)) = &mut self.directories else {
             return Vec::new();
         };
-        let mut actions: Vec<Action> = check
+        let fetches: Vec<Action> = check
             .on_deadline(now)
             .into_iter()
             .map(|hsdir| Action::FetchFromDirectory { hsdir })
             .collect();
-        actions.extend(self.judge(now));
-        actions
+        let mut items = super::produced(fetches);
+        items.extend(self.judge(now));
+        items
     }
 
     /// The fetch of `hsdir` was sent at `now`: its answer window starts.
@@ -637,7 +638,7 @@ impl Core {
         now: u64,
         hsdir: RelayFingerprint,
         descriptor_id: &str,
-    ) -> Vec<Action> {
+    ) -> Vec<super::Produced> {
         if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
             check.requested(hsdir, descriptor_id);
         }
@@ -650,7 +651,7 @@ impl Core {
         hsdir: RelayFingerprint,
         descriptor_id: Option<&str>,
         answer: DirectoryAnswer,
-    ) -> Vec<Action> {
+    ) -> Vec<super::Produced> {
         if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
             check.answered(hsdir, descriptor_id, answer);
         }
@@ -669,7 +670,7 @@ impl Core {
     /// Outbound must still be usable. A link that dropped while the
     /// directories were out discards the check, the same way a probe in
     /// flight is dropped at its bound: no refetch, and no inbound verdict.
-    fn judge(&mut self, now: u64) -> Vec<Action> {
+    fn judge(&mut self, now: u64) -> Vec<super::Produced> {
         let Probe::Judging { arrived, attempt } = self.probe else {
             return Vec::new();
         };
@@ -693,16 +694,18 @@ impl Core {
         // Idle for the moment. A first miss becomes `Refetching` and keeps
         // `probe_confirms`, so the second probe is still this republish's.
         self.probe = Probe::Idle;
-        let mut actions = vec![Action::DirectoriesSettled(report)];
+        let mut items = vec![super::Produced::Act(Action::DirectoriesSettled(report))];
         if verdict == DirectoryVerdict::Unmatched {
-            actions.push(Action::DirectoriesUnmatched);
+            items.push(super::Produced::Act(Action::DirectoriesUnmatched));
         }
         // The onion path worked only when the probe came back and the
         // directory check passed in the same check (§4.5a). The probe alone
         // (`Unmatched`) is answered from Tor's own cached descriptor, so it
         // is no fact about the path.
         if arrived.is_some() && verdict == DirectoryVerdict::Held {
-            actions.push(self.checked(OnionPath::Working, now));
+            items.push(super::Produced::Report(
+                self.checked(OnionPath::Working, now),
+            ));
         }
         // A newer copy this node did not publish is decided at once, probe
         // or not, first miss or not. A named clock or a standing refused
@@ -718,9 +721,9 @@ impl Core {
             }
             if !self.clock_is_behind() && !self.any_refused() && !self.published_elsewhere() {
                 self.inbound_unreachable(now, InboundCause::PublishedElsewhere);
-                actions.extend(self.say(now, Cadence::Due));
+                items.extend(super::produced(self.say(now, Cadence::Due)));
             }
-            return actions;
+            return items;
         }
         match (arrived, verdict) {
             (Some(evidence_at), DirectoryVerdict::Held | DirectoryVerdict::Unmatched) => {
@@ -735,7 +738,7 @@ impl Core {
                 }
                 self.probe_confirms = false;
                 if recovered {
-                    actions.extend(self.say(now, Cadence::Now));
+                    items.extend(super::produced(self.say(now, Cadence::Now)));
                 }
             }
             _ => match attempt {
@@ -743,22 +746,24 @@ impl Core {
                 // this address, then check once more.
                 Attempt::First => {
                     self.probe = Probe::Refetching;
-                    actions.push(Action::RefetchDescriptor);
+                    items.push(super::Produced::Act(Action::RefetchDescriptor));
                 }
                 Attempt::AfterRefetch => {
                     // The two-miss verdict is a failed check (§4.5a).
-                    actions.push(self.checked(OnionPath::Impaired, now));
+                    items.push(super::Produced::Report(
+                        self.checked(OnionPath::Impaired, now),
+                    ));
                     self.probe_confirms = false;
                     let cause = if arrived.is_some() {
                         InboundCause::DescriptorNotFound
                     } else {
                         InboundCause::ProbeTimedOut
                     };
-                    actions.extend(self.inbound_down(now, cause));
+                    items.extend(super::produced(self.inbound_down(now, cause)));
                 }
             },
         }
-        actions
+        items
     }
 
     /// The driver minted the probe's nonce and launched the dial.
@@ -789,7 +794,12 @@ impl Core {
     /// the evidence. A nonce taken at or after the bound leaves the probe
     /// in flight, so the deadline still misses it. One from before a
     /// respawn, or one given up on, is stale and changes nothing.
-    pub(super) fn probe_arrived(&mut self, now: u64, minted: u64, arrived_at: u64) -> Vec<Action> {
+    pub(super) fn probe_arrived(
+        &mut self,
+        now: u64,
+        minted: u64,
+        arrived_at: u64,
+    ) -> Vec<super::Produced> {
         let Probe::InFlight {
             bound_at,
             minted_at: Some(current),
@@ -817,7 +827,7 @@ impl Core {
     /// `Policy::round_wait` waits until every open round is that old. When
     /// it goes out, its check's directories are asked for: the list is
     /// drawn now, not when the probe was scheduled.
-    pub(super) fn on_probe_deadline(&mut self, now: u64) -> Vec<Action> {
+    pub(super) fn on_probe_deadline(&mut self, now: u64) -> Vec<super::Produced> {
         match self.probe {
             Probe::Scheduled { at, attempt } if now >= at => {
                 if !self.probe_may_run() {
@@ -843,7 +853,7 @@ impl Core {
                 self.directories = Some(DirectoryHalf::AwaitingDraw {
                     republished: Vec::new(),
                 });
-                vec![Action::Probe, Action::CheckDirectories]
+                super::produced(vec![Action::Probe, Action::CheckDirectories])
             }
             Probe::InFlight {
                 bound_at, attempt, ..
@@ -852,18 +862,18 @@ impl Core {
                 // `probe_confirms` here would drop it before `Refetching`
                 // copies it onto the second probe.
                 self.probe = Probe::Idle;
-                let mut actions = vec![Action::CancelProbe];
+                let mut items = vec![super::Produced::Act(Action::CancelProbe)];
                 if !self.probe_may_run() {
                     self.probe_confirms = false;
                     self.directories = None;
-                    return actions;
+                    return items;
                 }
                 self.probe = Probe::Judging {
                     arrived: None,
                     attempt,
                 };
-                actions.extend(self.judge(now));
-                actions
+                items.extend(self.judge(now));
+                items
             }
             _ => Vec::new(),
         }

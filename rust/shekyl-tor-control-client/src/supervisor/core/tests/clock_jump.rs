@@ -167,7 +167,7 @@ fn a_deadline_past_the_bound_samples_before_it_judges() {
     let due = secs(10) + secs(301);
     let step = core.on_deadline(due);
     assert!(!takes_down(&step), "a deadline does not judge cached marks");
-    assert!(step.actions.contains(&super::super::Action::Sample));
+    assert!(step.actions().contains(&super::super::Action::Sample));
     let step = sample(&mut core, due, 14, 250_000);
     assert!(!takes_down(&step), "bytes arrived: a slow mirror");
     let step = replied(&mut core, due);

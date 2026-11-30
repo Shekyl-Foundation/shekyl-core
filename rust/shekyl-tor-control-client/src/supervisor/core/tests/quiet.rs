@@ -99,14 +99,14 @@ fn a_blocked_link_still_respawns_when_the_control_connection_fails() {
     let due = core.deadline().expect("the respawn wait");
     let during = core.on_deadline(due);
     assert!(
-        !during.actions.contains(&Action::CheckPin),
+        !during.actions().contains(&Action::CheckPin),
         "the pin waits for the reap: {during:?}"
     );
     let step = replied(&mut core, due);
     assert!(
-        step.actions.contains(&Action::CheckPin),
+        step.actions().contains(&Action::CheckPin),
         "{:?}",
-        step.actions
+        step.actions()
     );
 }
 

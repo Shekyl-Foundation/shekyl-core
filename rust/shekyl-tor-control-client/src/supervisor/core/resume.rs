@@ -23,9 +23,11 @@
 //!
 //! On a resume every window starts again from the wake: the bootstrap's
 //! stall window and the stranded check's byte mark, the probe's bound, an
-//! open round's waits, and the reply bound of the request in flight; the
-//! host hears the restart ([`super::Report::Restarted`]), so the node
-//! layer's quiet stretch starts again too. The sample and liveness
+//! open round's waits, and the reply bound of the request in flight. The
+//! host hears [`super::Report::Woke`], so a composition with no actor
+//! restarts the node layer's quiet stretch here too. The node layer's actor
+//! also sees the sleep itself, and a wake it already folded does not move
+//! the stretch again. The sample and liveness
 //! cadences re-arm from the wake, so nothing that came due in the sleep
 //! fires, and one sample is asked at once: the §5 row's "re-evaluate now".
 //! A respawn backoff and a repeated announcement are left as they are: a
@@ -34,12 +36,12 @@
 
 use std::time::Duration;
 
-use super::{Action, Core, Phase, Report};
+use super::{Action, Core, Phase, Produced, Report};
 
 impl Core {
     /// The machine slept. Restart the windows from `now`. `late_by` is how
     /// late the waited timer was, and it is said once.
-    pub(super) fn resumed(&mut self, now: u64, late_by: Duration) -> Vec<Action> {
+    pub(super) fn resumed(&mut self, now: u64, late_by: Duration) -> Vec<Produced> {
         if self.sample_at.is_some() {
             self.arm_sample(now);
         }
@@ -50,16 +52,16 @@ impl Core {
         self.jump.resumed(now);
         self.probe_resumed(now);
         self.requests.restart(now);
-        let mut actions = vec![
-            Action::Report(Report::Restarted { at: now }),
-            Action::Resumed { late_by },
+        let mut items = vec![
+            Produced::Report(Report::Woke { at: now }),
+            Produced::Act(Action::Resumed { late_by }),
         ];
         if matches!(
             self.phase,
             Phase::Bootstrapping { .. } | Phase::Running { .. }
         ) {
-            actions.push(Action::Sample);
+            items.push(Produced::Act(Action::Sample));
         }
-        actions
+        items
     }
 }
