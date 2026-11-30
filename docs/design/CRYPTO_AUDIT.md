@@ -423,7 +423,7 @@ follow-up from this PR. The [desktop results](../formal/checkct/results/2026-11-
 are flat: ordinary-release halves ≤2.50, fat-LTO halves ≤1.95,
 Montgomery-sparse square 3.16 and mul 1.18. The nulls and positive
 controls met their lines. These results do not localise the previously
-observed field timing effect, and CA-2 remains open.
+observed field timing effect; §2.2 names the mechanism.
 
 The ML-KEM-768 validity gap this registration also covered is its own row
 since 2026-11-22: `CA-4` (§4).
@@ -499,12 +499,16 @@ secret-dependent jump laid out backwards is a back-edge too.
   batch inversion, ML-KEM (fips203) and fips204's coefficient helpers.
 - **Report-only until CA-5's review:** the prover's own code and the rest of
   fips204 (§5).
-- **Windows MSVC, at each release on the Windows seat:** CI has no reader for
-  MSVC's PDB debug info. The seat runs the strict rule over the MSVC release
-  binaries and the GUI wallet, and the GUI release, the shipped Windows
-  prover, does not publish without that record (`docs/RELEASE_CHECKLIST.md`).
-  It moves into CI if LLVM's native PDB reader gives the inline frames the
-  gate needs.
+- **Windows MSVC, at each release on the Windows seat:** CI builds no MSVC
+  binary. The seat runs the strict rule over the MSVC release binaries and the
+  GUI wallet, and the GUI release, the shipped Windows prover, does not
+  publish without that record (`docs/RELEASE_CHECKLIST.md`).
+  - The seat's scan reads the PDB with LLVM's native reader, `llvm-symbolizer`'s
+    default (LLVM 22.1.3), which has no Windows dependency. On PR C's MSVC twins
+    it gives inline frames at about 95 % of jump addresses, and every gate key
+    the strict rule needs. DIA drops inner frames at about 40 % of them.
+  - What remains before the scan can move into CI is an MSVC build there, and a
+    run of the same reader on Linux.
 
 ## 3. `CA-3` — no constant-time evidence for post-quantum signing
 

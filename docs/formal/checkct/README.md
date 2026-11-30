@@ -43,7 +43,7 @@ retired in alpha.5. BINSEC decodes x86_64, 32-bit RISC-V and Thumb, so:
 
 | Shipped target | Static (BINSEC) | What stands in | Dynamic |
 | --- | --- | --- | --- |
-| x86_64 | **verdict**, both toolchains | — | *dynamic* on two hosts: `CA-2` (operand-dependent timing in `HelioseleneField`, mechanism open) |
+| x86_64 | **verdict**, both toolchains | — | *dynamic* on two hosts: `CA-2` (operand-dependent timing in `HelioseleneField`; mechanism named and fixed, `CRYPTO_AUDIT.md` §2.2) |
 | aarch64 | no decoder | `thumbv7em` (conditional execution, like `csel`): ISA proxy only, not the Cortex-A LLVM backend | *dynamic* row on the Pi floor device 2026-10-24 (`results/2026-10-24/dynamic-aarch64-floor-device.txt`): every field row flat at 20k and 200k, controls detected; bounds, does not clear, while the method check is open |
 | riscv64 (switched off 2026-10-24, #1184) | no decoder | `riscv32imac`: same ISA family, no conditional move; the `pow` select became a branch there under **both** toolchains, so riscv64 was the shipped target most likely to inherit it | no board; **not assessed**; no longer shipped until a user asks and it can be measured |
 
@@ -297,7 +297,7 @@ difference that grows with the sample (square −7 → −35 → −106 for 20k 
 whose equal-familiarity `[fixed-pair]` companion itself crossed at 200k:
 two different fixed operand sets time differently. That is operand
 dependence, outside BINSEC's model, and it is
-[`CA-2`](../../design/CRYPTO_AUDIT.md) §2 (mechanism narrowed to the core:
+[`CA-2`](../../design/CRYPTO_AUDIT.md) §2 (named in §2.2: LLVM's x86 CMOV converter turns the field's carry masks into branches inside loops. Narrowed on 2026-10-25 to the core:
 equal clock, fewer cycles; not the P-state controller, SLP vectorisation
 or anything DOITM governs; for square and mul it needs the operation
 inlined into the loop, and behind a call boundary they are flat at 1M
@@ -308,9 +308,10 @@ device shows nothing on any row.
 The `[fixed-pair]` companion stays: the crossing is what made this a
 finding rather than a label. Two harness lessons are settled and built in
 (generate every input before the timing loop; never repeat a value inside a
-timed batch; a borderline `t` is settled by growing the sample). Until
-CA-2's mechanism is named, no dynamic row is a verdict about the code's
-security and the `dynamic/` crate is not offered upstream.
+timed batch; a borderline `t` is settled by growing the sample). CA-2's
+mechanism is named (`CRYPTO_AUDIT.md` §2.2). A dynamic row is evidence,
+not a verdict about the code's security: the verdict on shipped code is
+the branch gate. The `dynamic/` crate is not offered upstream.
 
 ## Record table 2026-10-24
 
