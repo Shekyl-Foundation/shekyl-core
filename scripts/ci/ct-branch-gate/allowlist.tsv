@@ -1,0 +1,175 @@
+# ct_branch_gate.py: reviewed conditional-branch lines in the secret-handling subjects (CA-2,
+# CRYPTO_AUDIT.md §2.2). KEY<TAB>LINEHASH<TAB>REASON; LINEHASH is the first 12 hex digits of the
+# SHA-256 of the stripped source line, so an edited or moved line fails until it is reviewed again.
+# Keys name the crate directory as addr2line reports it (a registry crate by name-version, a git
+# dependency by its revision). A key may repeat with different hashes (a line-0 key per inlining line).
+shekyl-helioselene/src/field/verified/invert.rs:193	61c9fc90afb9	loop exit of `for _ in 2..=U256::LIMBS` (a constant count)
+shekyl-helioselene/src/field/verified/sqrt.rs:41	4382c1cefbe1	loop exit of `for _ in 0..8` (a constant count)
+shekyl-helioselene/src/field/verified/sqrt.rs:47	55c2084d4d48	loop exit of `for _ in 0..16` (a constant count)
+shekyl-helioselene/src/field/verified/sqrt.rs:53	70e438f22555	loop exit of `for _ in 0..32` (a constant count)
+shekyl-helioselene/src/field/verified/sqrt.rs:59	b65a38418f72	loop exit of `for _ in 0..64` (a constant count)
+shekyl-helioselene/src/field/verified/sqrt.rs:65	b7317d8c34b4	the walk over the constant exponent's bits, MODULUS_PLUS_ONE_DIV_FOUR (public)
+shekyl-helioselene/src/field/mod.rs:92	9f89030166a7	`Sum`: the iterator's end (the slice length is public)
+shekyl-helioselene/src/field/mod.rs:207	be1c3ff6d0c1	`random`: `fill_bytes` chunking over a fixed 32-byte buffer (length, not data)
+shekyl-helioselene/src/field/mod.rs:209	d5c08e7d1727	`random`: `fill_bytes` chunking over a fixed 32-byte buffer (length, not data)
+fips203-0.5.0/src/byte_fns.rs:44	f2b62645d726	byte_encode: loop over the coefficients (fixed count)
+fips203-0.5.0/src/byte_fns.rs:92	fddfdf4e1b8c	byte_decode: loop over the input bytes (fixed count)
+fips203-0.5.0/src/byte_fns.rs:99	c2f0ac3df097	byte_decode: `while bit_index >= d`, a counter that depends only on d (public)
+fips203-0.5.0/src/byte_fns.rs:116	54808ff44412	byte_decode range check (`.all`): on a public input, public; on the decapsulation key, the outcome is constant for every valid key
+fips203-0.5.0/src/helpers.rs:125	5615c31065f0	shake256_wiped: loop over the input slices (public lengths)
+fips203-0.5.0/src/helpers.rs:126	0fd437db99a9	shake256_wiped: digest_blocks over an input (length, not data)
+fips203-0.5.0/src/helpers.rs:130	110a38d4caea	shake256_wiped: output chunking (fixed length)
+fips203-0.5.0/src/helpers.rs:196	060786e081fc	sha3_512_wiped: loop over the input slices (public lengths)
+fips203-0.5.0/src/helpers.rs:197	aa13ea84ed97	sha3_512_wiped: digest_blocks over an input (length, not data)
+fips203-0.5.0/src/helpers.rs:219	49729345f2db	h: SHA3-256 update over an input (length, not data)
+fips203-0.5.0/src/k_pke.rs:85	81cc7dca7d86	key gen: loop over K (constant)
+fips203-0.5.0/src/k_pke.rs:91	a34223bff670	key gen: loop over K (constant)
+fips203-0.5.0/src/k_pke.rs:144	3c7b1042883c	encrypt: loop over ek's chunks (fixed count)
+fips203-0.5.0/src/k_pke.rs:145	27d038e4951e	encrypt: `?` on decoding the public encapsulation key
+fips203-0.5.0/src/k_pke.rs:202	16a82143eb04	encrypt: `?` on decoding m at d = 1 (cannot fail; constant outcome)
+fips203-0.5.0/src/k_pke.rs:214	25783dd66c27	encrypt: loop over the ciphertext's K chunks (constant)
+fips203-0.5.0/src/k_pke.rs:260	c588672d37af	decrypt: `c1.chunks(32 * du)`'s chunk-size check (du is the public parameter set); seen in the MSVC build
+fips203-0.5.0/src/k_pke.rs:261	9b320a78983d	decrypt: `?` on decoding the public ciphertext's c1
+fips203-0.5.0/src/k_pke.rs:267	2d8c5b8ddabd	decrypt: `?` on decoding the public ciphertext's c2
+fips203-0.5.0/src/k_pke.rs:275	6d9bc331d16a	decrypt: loop over the decapsulation key's K chunks (constant)
+fips203-0.5.0/src/k_pke.rs:276	5910896acb0d	decrypt: `?` on decoding the decapsulation key (constant outcome for a valid key)
+fips203-0.5.0/src/lib.rs:169	44c2712e35f1	try_keygen_with_rng: RNG error propagation (not data)
+fips203-0.5.0/src/lib.rs:224	e2c215638094	try_encaps_with_rng: RNG error propagation (not data)
+fips203-0.5.0/src/lib.rs:283	b60aed1fc32a	DecapsKey::try_from_bytes: length/validity of the stored key (constant for a valid key)
+fips203-0.5.0/src/lib.rs:296	f20ebd59cd24	DecapsKey::try_from_bytes: the stored hash check (constant for a valid key)
+fips203-0.5.0/src/ml_kem.rs:66	c8baa6e5f41d	encaps_internal: `?` on the public key's decode
+fips203-0.5.0/src/ml_kem.rs:120	cec146069490	decaps_internal: `?` from K-PKE decrypt (the ciphertext's decode; public)
+fips203-0.5.0/src/ml_kem.rs:132	0503de697761	decaps_internal: `?` from the re-encryption (the public key's decode)
+fips203-0.5.0/src/ml_kem.rs:172	bc8baa3bb80c	key gen: RNG error propagation (not data)
+fips203-0.5.0/src/ml_kem.rs:176	264956fd0b06	key gen: RNG error propagation (not data)
+fips203-0.5.0/src/ml_kem.rs:243	0b537ffda225	encaps: RNG error propagation (not data)
+fips203-0.5.0/src/ml_kem.rs:246	2f2f29b1ec94	encaps: RNG error propagation (not data)
+fips203-0.5.0/src/ntt.rs:22	2975f51923a9	NTT: loop over len (constant)
+fips203-0.5.0/src/ntt.rs:25	8408079d1140	NTT: loop over start (constant)
+fips203-0.5.0/src/ntt.rs:74	d33478aa864a	inverse NTT: loop over len (constant)
+fips203-0.5.0/src/ntt.rs:77	8408079d1140	inverse NTT: loop over start (constant)
+fips203-0.5.0/src/sampling.rs:27	8e6afb58dee8	sample_ntt: rejection loop on the public seed rho (documented in the source)
+fips203-0.5.0/src/sampling.rs:30	36d49d0442b9	sample_ntt: rejection on the public seed rho
+fips203-0.5.0/src/sampling.rs:39	a07b70c73be0	sample_ntt: rejection on the public seed rho
+fips203-0.5.0/src/sampling.rs:82	3cd286fd4c57	sample_poly_cbd: `u32::try_from(byte_array_b.len()).unwrap()` on a public length; seen in the MSVC build
+fips203-0.5.0/src/sampling.rs:87	c350b2f14465	sample_poly_cbd: loop over the input bytes (fixed count)
+fips203-0.5.0/src/sampling.rs:90	98d8154520d3	sample_poly_cbd: `while bit_index >= 2*eta`, a counter that depends only on eta
+fips203-0.5.0/src/byte_fns.rs:103	80c8960c5d41	byte_decode: `bit_index -= d` in the counter loop, a count that depends only on d (public); seen in the aarch64 build
+fips203-0.5.0/src/ml_kem.rs:104	9436cc39071f	decaps_internal: bounds check of `dk[0..384*K]` on the stored key's fixed length (constant for a valid key); seen in the aarch64 build
+fips203-0.5.0/src/ml_kem.rs:107	9ca492b0c02b	decaps_internal: bounds check of `dk[384*K..768*K+32]` (fixed length, constant for a valid key); seen in the aarch64 build
+fips203-0.5.0/src/ml_kem.rs:110	705198db4c6f	decaps_internal: bounds check of `dk[768*K+32..768*K+64]` (fixed length, constant for a valid key); seen in the aarch64 build
+fips203-0.5.0/src/ml_kem.rs:113	5db5e7397e47	decaps_internal: bounds check of `dk[768*K+64..768*K+96]` (fixed length, constant for a valid key); seen in the aarch64 build
+fips203-0.5.0/src/traits.rs:325	bdfec3d1d186	DummyRng::try_fill_bytes: `copy_from_slice` length check (lengths public); seen in the aarch64 build
+54b76cf/src/high_low.rs:79	5fd083a4e3e4	the public parameter gamma2 (ML-DSA-44 against 65/87); the fork's own gate allows it
+54b76cf/src/helpers.rs:26	a01a4af62da0	is_in_range in bit_unpack: decode validity; on a secret key the outcome is constant for every valid key, otherwise public (a signature)
+54b76cf/src/helpers.rs:85	979413317c09	bit_length on the fixed security parameters (public, documented in the source)
+fips203-0.5.0/src/byte_fns.rs:53	5eeec5ffdd56	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/helpers.rs:147	9d2938e8d4e5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/helpers.rs:256	29210643de7c	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/helpers.rs:30	35f0ef784a80	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/k_pke.rs:226	d10b36aa74a5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/k_pke.rs:287	1717d0e279ee	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/k_pke.rs:297	d10b36aa74a5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/k_pke.rs:96	d10b36aa74a5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/lib.rs:294	a1e6d6aed5f2	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/ml_kem.rs:144	dd758b41b70a	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/ml_kem.rs:148	d10b36aa74a5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/ntt.rs:109	2ea42ae0c949	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/ntt.rs:129	644b0b7d8855	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/ntt.rs:34	d24390bca2d7	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/ntt.rs:86	d24390bca2d7	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/sampling.rs:53	b712292f6674	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/types.rs:12	dd73dcb5ae81	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/types.rs:18	dd73dcb5ae81	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/types.rs:39	e595fe14ca44	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+fips203-0.5.0/src/types.rs:6	dd73dcb5ae81	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
+54b76cf/src/helpers.rs:110	ca1b3e361c13	loop back-edge over a fixed count (K or L, the 256 coefficients)
+54b76cf/src/helpers.rs:113	833e02d07bcc	loop back-edge over a fixed count (K or L, the 256 coefficients)
+54b76cf/src/helpers.rs:119	d10b36aa74a5	loop back-edge over a fixed count (K or L, the 256 coefficients)
+54b76cf/src/helpers.rs:131	cc5725f51b3d	loop back-edge over a fixed count (K or L, the 256 coefficients)
+54b76cf/src/helpers.rs:137	db3c8fbb3848	loop back-edge over a fixed count (K or L, the 256 coefficients)
+54b76cf/src/helpers.rs:157	dc8187cb6886	loop back-edge over a fixed count (K or L, the 256 coefficients)
+54b76cf/src/high_low.rs:27	dbf8fe118240	loop back-edge over a fixed count (K or L, the 256 coefficients)
+54b76cf/src/high_low.rs:31	ac40ddd73f67	loop back-edge over a fixed count (K or L, the 256 coefficients)
+shekyl-helioselene/src/field/verified/invert.rs:194	9508bf7475bf	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
+shekyl-helioselene/src/field/verified/invert.rs:198	6dcc48b22168	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
+shekyl-helioselene/src/field/verified/sqrt.rs:78	3490dad0c522	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
+fips203-0.5.0/src/byte_fns.rs:49	9202b33d5e0f	loop back-edge of byte_encode's packing loop (fixed count); seen in the aarch64 build
+fips203-0.5.0/src/byte_fns.rs:94	66c5464e14cc	loop back-edge of byte_decode's byte loop (fixed count); seen in the aarch64 build
+fips203-0.5.0/src/k_pke.rs:133	ee5fd9714843	loop back-edge attributed to k_pke_encrypt's signature line: its loops over K and the 256 coefficients (fixed counts); seen in the aarch64 build
+fips203-0.5.0/src/sampling.rs:88	66c5464e14cc	loop back-edge of sample_poly_cbd's byte loop (fixed count); seen in the aarch64 build
+54b76cf/src/helpers.rs:105	53cacbdd6b99	loop back-edge attributed to mat_vec_mul's signature line: its loops over K, L and the 256 coefficients (fixed counts); seen in the aarch64 build
+54b76cf/src/high_low.rs:15	c81cef007bf3	loop back-edge attributed to power2round's signature line: its loop over K and the 256 coefficients (fixed counts); seen in the aarch64 build
+fips203-0.5.0/src/byte_fns.rs:55	f86db0d3ebdb	never-taken bounds check on byte_encode's output index (fixed length)
+fips203-0.5.0/src/helpers.rs:257	2f8831bd4875	never-taken overflow check in compress: (coefficient < Q) << d plus Q/2 fits u32 for d <= 11 (constant direction)
+fips203-0.5.0/src/helpers.rs:276	f339518d9cbe	never-taken overflow check in decompress: Q * y + 2^(d-1) fits u32 for y < 2^d (constant direction)
+fips203-0.5.0/src/helpers.rs:277	87158ee57f4a	never-taken narrowing check in decompress (the result is below Q)
+fips203-0.5.0/src/k_pke.rs:149	91bb33762b4a	never-taken bounds/length check slicing rho from the public key (fixed layout)
+fips203-0.5.0/src/k_pke.rs:222	6d61df237b43	never-taken bounds check slicing the ciphertext (fixed layout)
+fips203-0.5.0/src/k_pke.rs:253	7c235a83b423	never-taken bounds check slicing c1 (fixed layout)
+fips203-0.5.0/src/k_pke.rs:256	0205ef1bc665	never-taken bounds check slicing c2 (fixed layout)
+fips203-0.5.0/src/k_pke.rs:88	4f1c3e2eeab9	never-taken bounds check writing rho into the key (fixed layout)
+fips203-0.5.0/src/ml_kem.rs:27	81322c2bb9c4	never-taken bounds check slicing dk (fixed layout)
+fips203-0.5.0/src/ml_kem.rs:33	88a5da5b1085	never-taken bounds check slicing dk (fixed layout)
+fips203-0.5.0/src/ml_kem.rs:34	aabe669ddbef	never-taken bounds check slicing dk (fixed layout)
+fips203-0.5.0/src/ml_kem.rs:35	8514d8b73d9a	never-taken bounds check slicing dk (fixed layout)
+fips203-0.5.0/src/ntt.rs:28	1cd3d31c91fe	never-taken bounds check on the public zeta table index (a counter)
+fips203-0.5.0/src/ntt.rs:31	48eb3131a719	never-taken overflow check on the NTT's public counter
+fips203-0.5.0/src/ntt.rs:37	8c4b91fb993c	never-taken bounds check on a public index (j + len < 256)
+fips203-0.5.0/src/ntt.rs:80	1cd3d31c91fe	never-taken bounds check on the public zeta table index (a counter)
+fips203-0.5.0/src/ntt.rs:83	cc48985f07d5	never-taken underflow check on the inverse NTT's public counter
+fips203-0.5.0/src/ntt.rs:89	d4329b642838	never-taken bounds check on a public index
+fips203-0.5.0/src/ntt.rs:92	17d30002e4ef	never-taken bounds check on a public index (j + len < 256)
+fips203-0.5.0/src/sampling.rs:98	5c2289afea1a	never-taken bounds check on the output index (a counter over 256)
+fips203-0.5.0/src/types.rs:104	321132151aee	never-taken overflow check in Z's base-case multiply: products of values below Q fit u32 (constant direction)
+fips203-0.5.0/src/types.rs:106	a7a683275fce	never-taken underflow check in the Barrett step: quot * Q <= prod by construction (constant direction)
+fips203-0.5.0/src/types.rs:72	a7a683275fce	never-taken underflow check in Z::mul's Barrett step: quot * Q <= prod by construction (constant direction)
+fips203-0.5.0/src/types.rs:89	328504ba8cac	never-taken overflow check in the Barrett quotient (u128 arithmetic on a u32 product; constant direction)
+fips203-0.5.0/src/types.rs:90	6a00f4b5d637	never-taken underflow check in the Barrett step (constant direction)
+shekyl-helioselene/src/field/verified/sqrt.rs:79	b10c9596d1cf	never-taken bounds check on the table index: bits of the public constant exponent (below 16)
+shekyl-helioselene/src/field/verified/sqrt.rs:85	b10c9596d1cf	never-taken bounds check on the table index: bits of the public constant exponent (below 16)
+ff-0.13.1/src/batch.rs:36	6c4546f3fc6a	allocation sized by the iterator's public length
+ff-0.13.1/src/batch.rs:37	88ea2f0c444c	loop over the batch (public length)
+ff-0.13.1/src/batch.rs:39	f8f766dc9716	loop back-edge / push over the batch (public length)
+ff-0.13.1/src/batch.rs:42	ead924d0b42d	never-taken panic: unwrap of the inverse of a product that skips zero elements, so is never zero
+ff-0.13.1/src/batch.rs:45	00dfc1613bff	reverse loop over the batch (public length)
+ff-0.13.1/src/batch.rs:51	d10b36aa74a5	end of the reverse loop (public length)
+ff-0.13.1/src/batch.rs:75	e6cc8d997216	length assertion on public sizes
+ff-0.13.1/src/batch.rs:78	746cf79e8d55	loop over the batch (public length)
+ff-0.13.1/src/batch.rs:82	ead924d0b42d	never-taken panic: unwrap of the inverse of a product that skips zero elements, so is never zero
+ff-0.13.1/src/batch.rs:85	d989cd388c2f	reverse loop over the batch (public length)
+fips203-0.5.0/src/helpers.rs:170	d10b36aa74a5	end of a hash helper: drop/zeroize of its fixed-size state (public length); seen in the GUI's MSVC build
+fips203-0.5.0/src/helpers.rs:222	d10b36aa74a5	end of a hash helper: drop/zeroize of its fixed-size state (public length); seen in the GUI's MSVC build
+fips203-0.5.0/src/helpers.rs:42	3514ecbf57da	loop over the 256 coefficients (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:112	467303fa3660	sample_ntt over the public seed rho for each matrix entry (fixed count; rejection on public data); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:164	2429fce7176f	loop over K (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:176	c17824d4d1ed	loop over K (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:188	2429fce7176f	loop over K (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:195	bbefcf8a717e	loop over K (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:281	e688675703f2	loop over K (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:50	12cc47c90f5e	loop over K (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:62	988e30005381	loop over K (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:69	12cc47c90f5e	loop over K (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/k_pke.rs:74	988e30005381	loop over K (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/ntt.rs:110	5fe140952099	loop over the 256 coefficients (fixed count); seen in the GUI's MSVC build
+fips203-0.5.0/src/ntt.rs:40	2f42de98ce28	never-taken bounds check on a public index (j + len < 256); seen in the GUI's MSVC build
+fips203-0.5.0/src/ntt.rs:43	5c466474c0ad	NTT inner loop (public counters); seen in the GUI's MSVC build
+fips203-0.5.0/src/ntt.rs:95	f3bf3595db0f	inverse NTT inner loop (public counters); seen in the GUI's MSVC build
+fips203-0.5.0/src/lib.rs:1	3c04c282fdfe	MSVC line-table artifact: ml_kem_decaps_internal's slice bounds checks on the stored key's fixed layout and its `?` on decoding results (public ciphertext, valid key), attributed to line 1
+54b76cf/src/helpers.rs:37	deca1211e0c9	never-taken overflow check in partial_reduce64 (input bound stated by its debug_assert; constant direction)
+54b76cf/src/helpers.rs:39	deca1211e0c9	never-taken overflow check in partial_reduce64 (constant direction)
+54b76cf/src/helpers.rs:40	03bd95920b23	never-taken overflow check in partial_reduce64 (constant direction)
+54b76cf/src/helpers.rs:114	5fb078244748	never-taken overflow check on mat_vec_mul's accumulation of L bounded Montgomery products (constant direction)
+ff-0.13.1/src/batch.rs:54	d10b36aa74a5	MSVC unwind cleanup funclets of batch_invert/Interpolator::new (panic = unwind builds): a drop-flag test and the scratch Vec capacity test before __rust_dealloc; no element store (gate-windows-shipped/batch54/)
+shekyl-helioselene/src/field/verified/pow.rs:29	cedbbb12027b	pow's loop over the exponent's bit iterator (fixed length) and its bounds check; the bits themselves go only through ct_eq/conditional_select; seen in the windows-gnu build
+shekyl-helioselene/src/field/verified/pow.rs:35	3cad9387bd65	pow: `(i + 1) % 4 == 0` on the public loop counter; seen in the windows-gnu build
+shekyl-helioselene/src/field/verified/pow.rs:36	be09da580c23	pow: `i != 3` on the public loop counter; seen in the windows-gnu build
+shekyl-helioselene/src/field/verified/pow.rs:37	37af1af9bd26	pow: `for _ in 0..4` (constant count); seen in the windows-gnu build
+shekyl-helioselene/src/field/verified/pow.rs:54	d10b36aa74a5	pow: the end of its window loop over the bits (public counters) and a bounds check; seen in the windows-gnu build
+54b76cf/src/helpers.rs:25	813d47b4664d	is_in_range: never-taken overflow check negating the public bound `lo`; seen in the windows-gnu build
+54b76cf/src/high_low.rs:166	04e9647f6c9b	use_hint: called only from verify_internal (public signature and hints); seen in the windows-gnu build
+54b76cf/src/high_low.rs:172	5fd083a4e3e4	use_hint: on the public parameter set gamma2 and verification data (verify_internal only); seen in the windows-gnu build
+54b76cf/src/high_low.rs:174	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
+54b76cf/src/high_low.rs:186	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
+fips203-0.5.0/src/byte_fns.rs:0	98c78336612f	byte_encode inlined at k_pke.rs:216 (line 0 in DWARF): cbz on the remaining output length, computed from public slice lengths, leaving the byte-store loop for the bounds-check panic. Public; never taken for valid lengths. aarch64-apple-darwin and aarch64-unknown-linux-gnu, 2026-11-29.
+fips203-0.5.0/src/k_pke.rs:20	c4902857c74a	k_pke_key_gen's prologue stack probe (sub sp, #0x1000; str xzr, [sp]; cmp sp, x9; b.ne): a loop over the constant frame size. Public. aarch64-apple-darwin, 2026-11-29.
