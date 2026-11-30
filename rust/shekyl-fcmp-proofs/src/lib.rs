@@ -26,7 +26,7 @@ use ciphersuite::{
     Ciphersuite,
 };
 use dalek_ff_group::{Ed25519, EdwardsPoint};
-use helioselene::{Helios, Selene};
+use shekyl_helioselene::{Helios, Selene};
 
 pub use fcmps;
 use fcmps::*;

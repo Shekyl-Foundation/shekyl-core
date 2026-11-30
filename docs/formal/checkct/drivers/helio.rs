@@ -3,7 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-// helioselene::HelioseleneField (vendored shekyl-oxide), the Helios scalar / Selene base field.
+// shekyl_helioselene::HelioseleneField, imported below as helioselene::
+// (package alias). The Helios scalar / Selene base field.
 // Operands are secret elements of the full field (64 secret bytes through
 // the field's wide reduction); from_repr takes unrestricted secret bytes and
 // resolves its CtOption with the constant-time `unwrap_or`, and is its own

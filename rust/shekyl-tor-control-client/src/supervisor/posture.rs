@@ -7,81 +7,6 @@
 //! supervisor's snapshot puts this read in the wire's shape, and that
 //! crate's renderer is the one place it becomes words (`TSR-Q13`).
 
-/// The connector settings the posture is read from. Not a config key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TorSetting {
-    /// `Tor::Off`.
-    Off,
-    /// `Tor::Managed`.
-    Managed,
-    /// `Tor::Operator`.
-    Operator,
-}
-
-/// What the node was configured to connect with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Connectors {
-    /// The Tor setting.
-    pub tor: TorSetting,
-    /// Whether clearnet is on.
-    pub clearnet_on: bool,
-}
-
-/// The relay's hop-0 verdict for a local origin, folded into this supervisor.
-///
-/// The relay names the same three states. This crate does not depend on the
-/// relay: the daemon maps one onto the other, variant for variant.
-///
-/// [`Self::Absent`]: no outbound session hides this node's address.
-/// [`Self::Connected`]: one does, and a local origin does not leave on it.
-/// [`Self::Routable`]: a local origin leaves on one.
-///
-/// Health is [`Self::hides_address`]. `OwnTx` reads [`Self::origin_leaves`].
-/// The pin stays off health (`RPC_CHANNEL.md` §6.1): a peer who held `health`
-/// and was this node's own edge could otherwise watch the boolean flip on
-/// its own disconnect.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OriginVerdict {
-    /// No outbound session hides this node's address.
-    #[default]
-    Absent,
-    /// An outbound session hides this node's address, and a local origin
-    /// does not leave on it.
-    Connected,
-    /// A local origin leaves on a session that hides this node's address.
-    Routable,
-}
-
-impl OriginVerdict {
-    /// An outbound session hides this node's address now.
-    #[must_use]
-    pub const fn hides_address(self) -> bool {
-        !matches!(self, Self::Absent)
-    }
-
-    /// A local origin leaves on such a session now.
-    #[must_use]
-    pub const fn origin_leaves(self) -> bool {
-        matches!(self, Self::Routable)
-    }
-}
-
-/// What the node does with its own transactions (`TSR-Q11`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OwnTx {
-    /// [`OriginVerdict::Routable`]: a local origin leaves on a session that
-    /// hides this node's address.
-    AddressHiding,
-    /// The verdict does not route, and Tor is managed or an operator's Tor.
-    /// Health may still be true ([`OriginVerdict::Connected`]). The
-    /// transaction is held on this node, not sent.
-    Held,
-    /// The operator set Tor off and clearnet on.
-    ClearnetOnly,
-    /// Tor off and clearnet off.
-    Offline,
-}
-
 /// A fix the posture offers. The wire carries the variant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ManagedTorFix {
@@ -272,39 +197,6 @@ pub struct Space {
     pub available: u64,
     /// Bytes the spawn needs.
     pub needed: u64,
-}
-
-/// Whether the node is syncing, and over what (`TSR-Q12`): each connector
-/// that holds a session now. Every session runs the timed sync, so one
-/// held is the node in sync with a peer over that connector. Read live
-/// from the session layer, never from the configuration: a clearnet that
-/// is on and that no peer accepts carries nothing (alpha.11 finding 9).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Syncing {
-    /// A clearnet session is held.
-    pub clearnet: bool,
-    /// A Tor session is held.
-    pub tor: bool,
-}
-
-/// The sessions each connector holds, as the session layer reports them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sessions {
-    /// Clearnet sessions whose handshake has finished.
-    pub clearnet: u32,
-    /// Tor sessions whose handshake has finished.
-    pub tor: u32,
-}
-
-impl Sessions {
-    /// What the node syncs over: each connector that holds one.
-    #[must_use]
-    pub const fn syncing(self) -> Syncing {
-        Syncing {
-            clearnet: self.clearnet > 0,
-            tor: self.tor > 0,
-        }
-    }
 }
 
 /// How a bootstrap is going, as of the last progress line (`TOR_SUPERVISOR.md`
@@ -522,25 +414,12 @@ impl ProgressWindow {
     }
 }
 
-/// What the quiet line says (`TOR_SUPERVISOR.md` §4.2; Rick, 2026-11-15).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TorQuiet {
-    /// Peers are known, the manager's onion-path reading has been impaired
-    /// since `since`, in nanoseconds on the core's clock, and a Tor dial
-    /// launched since failed. A reading, so the span is taken at the ask.
-    Unreached {
-        /// When the impaired reading was learned.
-        since: u64,
-    },
-}
-
-/// One typed read of the supervisor (`TSR-Q12`). No message text.
+/// One typed read of the managed Tor (`TSR-Q12`). No message text. What
+/// only a node has (the relay's verdict, the sessions, the quiet line) is
+/// the daemon's node layer's, beside this read (`TOR_SUPERVISOR_LIFT_ROUND.md`
+/// §3.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
-    /// [`OriginVerdict::hides_address`]: an outbound session hides this
-    /// node's address now. Not the link: [`Self::shown`] is the link.
-    /// `health` can be true while [`Self::own_tx`] is [`OwnTx::Held`].
-    pub health: bool,
     /// The §4.3 projection.
     pub shown: Shown,
     /// What the Tor behind the link carries now: the outbound facet, not
@@ -553,10 +432,6 @@ pub struct Status {
     pub since: u64,
     /// Process-fault respawns this boot.
     pub respawn_count: u32,
-    /// What the node is syncing over.
-    pub sync: Syncing,
-    /// What happens to the node's own transactions.
-    pub own_tx: OwnTx,
     /// Fixes offered for an install cause. Empty otherwise.
     pub fixes: Vec<ManagedTorFix>,
     /// The last bootstrap percent. Telemetry for the posture line.
@@ -567,10 +442,6 @@ pub struct Status {
     /// How the bootstrap is going, beside [`Self::cause`], never instead of
     /// it. Only while bootstrapping, once the first window has passed.
     pub pace: Option<BootstrapPace>,
-    /// The quiet line, while Tor runs and names no cause (§4.2): the
-    /// manager's onion-path reading is impaired, peers are known, and a Tor
-    /// dial launched since failed. A neutral fact, never a cause.
-    pub tor_quiet: Option<TorQuiet>,
     /// Whether peers can reach this node's onion (§4.1). Its cause stands
     /// beside [`Self::cause`], never instead of it.
     pub inbound: Inbound,
@@ -584,31 +455,16 @@ pub struct Status {
     pub clock_behind: Option<std::time::Duration>,
 }
 
-/// `OwnTx` from the relay's hop-0 verdict and the connector settings.
-///
-/// [`OriginVerdict::Routable`] is [`OwnTx::AddressHiding`]. Every other
-/// state follows the connector pair.
+/// Fixes for an install cause (§5), for a managed Tor beside clearnet on or
+/// off. Empty for every other cause, including a Tor that is bootstrapping,
+/// degraded, or restarting after a process fault.
 #[must_use]
-pub fn own_tx(verdict: OriginVerdict, connectors: Connectors) -> OwnTx {
-    if verdict.origin_leaves() {
-        return OwnTx::AddressHiding;
-    }
-    match (connectors.tor, connectors.clearnet_on) {
-        (TorSetting::Off, true) => OwnTx::ClearnetOnly,
-        (TorSetting::Off, false) => OwnTx::Offline,
-        (TorSetting::Managed | TorSetting::Operator, _) => OwnTx::Held,
-    }
-}
-
-/// Fixes for an install cause (§5). Empty for every other cause, including
-/// a Tor that is bootstrapping, degraded, or restarting after a process fault.
-#[must_use]
-pub fn fixes(cause: &Cause, connectors: Connectors) -> Vec<ManagedTorFix> {
-    if connectors.tor != TorSetting::Managed || !install_cause(cause) {
+pub fn fixes(cause: &Cause, clearnet_on: bool) -> Vec<ManagedTorFix> {
+    if !install_cause(cause) {
         return Vec::new();
     }
     let mut offered = vec![ManagedTorFix::RestoreManaged, ManagedTorFix::Operator];
-    if !connectors.clearnet_on {
+    if !clearnet_on {
         offered.push(ManagedTorFix::ClearnetOn);
     }
     offered.push(ManagedTorFix::ClearnetOnly);

@@ -83,7 +83,7 @@ ciphersuite = "0.4"
 # the consensus window, measured from the connecting height, or the test
 # fails. Test-only; `shekyl-chain-rules` does not reach this crate.
 shekyl-chain-rules = { path = "../shekyl-chain-rules" }
-helioselene = { path = "../shekyl-oxide/crypto/helioselene" }
+shekyl-helioselene = { path = "../shekyl-helioselene" }
 rand_chacha = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3.27.0"

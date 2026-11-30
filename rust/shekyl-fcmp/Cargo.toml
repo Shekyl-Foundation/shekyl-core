@@ -27,9 +27,10 @@ shekyl-types = { path = "../shekyl-types" }
 # un-vendor; no longer tracked upstream).
 shekyl-fcmp-proofs = { path = "../shekyl-fcmp-proofs", default-features = false, features = ["std", "compile-time-generators"] }
 shekyl-curve-generators = { path = "../shekyl-curve-generators" }
+# First-party Helios/Selene cycle (workspace member since 2026-11-29).
+shekyl-helioselene = { path = "../shekyl-helioselene" }
 # Vendored FCMP++ research crypto, kept pristine and tracked in
 # Shekyl-Foundation/monero-oxide (workspace-excluded; A1 content gate).
-helioselene = { path = "../shekyl-oxide/crypto/helioselene" }
 generalized-bulletproofs = { path = "../shekyl-oxide/crypto/generalized-bulletproofs" }
 dalek-ff-group = "0.5"
 ciphersuite = "0.4"

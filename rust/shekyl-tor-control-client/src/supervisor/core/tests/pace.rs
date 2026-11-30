@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use super::super::super::posture::{BootstrapLine, BootstrapPace, Cause};
 use super::super::{duration_ns, Core, Input};
-use super::{managed, policy, socks};
+use super::{policy, socks};
 use super::{said, said_of};
 
 fn secs(n: u64) -> u64 {
@@ -27,7 +27,7 @@ fn sample(progress: u8, read: Option<u64>) -> Input {
 
 /// A core bootstrapping since 0, with a first count at 0.
 fn bootstrapping() -> Core {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     core.on(sample(10, Some(0)), 0);
@@ -124,7 +124,7 @@ fn the_pace_reads_advancing_slow_and_stalled() {
         "a percent that moved with no new bytes does not claim a transfer: {text}"
     );
 
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     core.on(sample(30, None), 1);
@@ -132,7 +132,7 @@ fn the_pace_reads_advancing_slow_and_stalled() {
     core.on(sample(30, None), secs(9));
     assert_eq!(core.status().pace, None, "no count: unknown, never stalled");
 
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The percent stays at the incarnation's 0, so only the window decides.

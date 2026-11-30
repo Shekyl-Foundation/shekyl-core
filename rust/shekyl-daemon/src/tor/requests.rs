@@ -159,11 +159,11 @@ impl Drive {
         };
         let answered = match action {
             Action::Reap => self.send_reap(number),
-            Action::Spawn(launch) => self.send_launch(number, launch)?,
+            Action::Spawn(launch) => self.send_launch(number, launch),
             Action::SubscribeEvents => self.send_subscribe(number),
             Action::Sample => self.send_sample(number),
             Action::SetConfAvoidDiskWrites => self.send_defer(number),
-            Action::RepublishOnion => self.send_delete(number)?,
+            Action::RepublishOnion => self.send_delete(number),
             Action::AddOnion => self.send_add(number)?,
             Action::RefetchDescriptor => self.send_refetch(number),
             Action::CheckDirectories => self.send_check(number),
@@ -275,16 +275,10 @@ impl Drive {
     /// driver abandons the launch, and the task then stops that Tor and
     /// retires its directory itself, so the next launch, which waits for
     /// this task, finds nothing of it.
-    fn send_launch(
-        &mut self,
-        number: u64,
-        launch: Launch,
-    ) -> Result<Option<Vec<Input>>, super::SupervisorEnd> {
+    fn send_launch(&mut self, number: u64, launch: Launch) -> Option<Vec<Input>> {
         let Launch { binary, directory } = launch;
-        // The guards are this boot's, read before anything a launch changes:
-        // a missing boot returns here, and the control and the kept directory
-        // stay where they are.
-        let guard_state = self.boot_for(super::TorAsk::Launch)?.guard_state.clone();
+        // The guards are this boot's, read before anything a launch changes.
+        let guard_state = self.managed.guard_state.clone();
         // The core reaps an incarnation before the next launch, so none is
         // held here; one that is would be lost by the launch, so it is
         // stopped first, in the same order.
@@ -370,7 +364,7 @@ impl Drive {
             }
             answer
         });
-        Ok(None)
+        None
     }
 
     fn send_subscribe(&self, number: u64) -> Option<Vec<Input>> {
@@ -434,13 +428,13 @@ impl Drive {
 
     /// `DEL_ONION`, the first half of a (re)publish. No forward listener
     /// means nothing to publish to: the core sends no `ADD_ONION` after it.
-    fn send_delete(&mut self, number: u64) -> Result<Option<Vec<Input>>, super::SupervisorEnd> {
-        let onion = Arc::clone(&self.boot_for(super::TorAsk::Publish)?.onion);
+    fn send_delete(&mut self, number: u64) -> Option<Vec<Input>> {
+        let onion = Arc::clone(&self.managed.onion);
         let Some(asker) = self.asker() else {
-            return Ok(Some(vec![Input::ControlEnded]));
+            return Some(vec![Input::ControlEnded]);
         };
         if self.forward.is_none() {
-            return Ok(Some(vec![Input::ForwardAbsent]));
+            return Some(vec![Input::ForwardAbsent]);
         }
         tracing::info!(target: "tor", "publishing this node's onion again");
         self.answer_later(number, async move {
@@ -452,7 +446,7 @@ impl Drive {
                 }
             })
         });
-        Ok(None)
+        None
     }
 
     /// `ADD_ONION`, the second half. The service and a fresh round
@@ -465,7 +459,7 @@ impl Drive {
         &mut self,
         number: u64,
     ) -> Result<Option<Vec<Input>>, super::SupervisorEnd> {
-        let boot = self.boot_for(super::TorAsk::Publish)?;
+        let boot = &self.managed;
         let onion = Arc::clone(&boot.onion);
         // An onion that keeps its guards is published only through the pin
         // confirmed on this Tor (`TSR-W1`); a per-boot onion's Tor keeps its

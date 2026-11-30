@@ -4,7 +4,7 @@
 birth in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2). `CA-1` is
 ignored in `cargo audit` by ruling (Rick, 2026-10-24); its long-term fix is
 not yet designed. `CA-2` opened 2026-10-24 from CA-1's dynamic measurement:
-operand-dependent timing in the vendored `HelioseleneField` on x86_64,
+operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64,
 mechanism open (§2). `CA-3` opened 2026-11-21 by Rick's ruling: no
 registered timing evidence then covered any of Shekyl's post-quantum signers (§3).
 All three signers have since passed their registered runs. CA-3 closed on
@@ -29,7 +29,7 @@ bump's commit is its record.
 | Id | Finding | Status |
 | --- | --- | --- |
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
-| `CA-2` | Operand-dependent timing in the vendored `HelioseleneField` on x86_64, outside BINSEC's model | **OPEN 2026-10-24** — mechanism open (§2) |
+| `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **OPEN 2026-10-24** — mechanism open (§2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
@@ -45,10 +45,10 @@ affected functions, so it covers every 0.5.x release.
 
 **Consumers in `rust/Cargo.lock`.** `dalek-ff-group` 0.4.6 and 0.5.0
 (crates.io, serai), `elliptic-curve` 0.13.8 and `minimal-ed448` 0.4.2 (both
-via `ciphersuite` 0.4.2), and our `helioselene`, `ec-divisors` (vendored
-`shekyl-oxide`) and `shekyl-curve-generators`.
+via `ciphersuite` 0.4.2), and our `shekyl-helioselene` (first-party),
+`ec-divisors` (vendored `shekyl-oxide`) and `shekyl-curve-generators`.
 
-**Where secrets meet it.** `helioselene::Field25519` is
+**Where secrets meet it.** `shekyl_helioselene::Field25519` is
 `dalek_ff_group::FieldElement`, whose arithmetic is crypto-bigint's
 `Residue` (Montgomery mul/sub). `Field25519` is the Ed25519 base field (the
 coordinates of the output being spent) and Selene's scalar field (that
@@ -186,7 +186,7 @@ row in [`FOLLOWUPS.md`](../FOLLOWUPS.md).
    `drivers/dfg050.rs`, or a new secret-exponent path into `Residue::pow`) —
    the pin becomes blocking for the next release.
 
-## 2. `CA-2` — operand-dependent timing in the vendored `HelioseleneField` on x86_64
+## 2. `CA-2` — operand-dependent timing in `HelioseleneField` on x86_64
 
 **Finding (2026-10-24).** CA-1's dynamic test (dudect's method, the
 harness's `dynamic/` crate) shows that `HelioseleneField` mul, square and
