@@ -1145,6 +1145,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ff-group-tests"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2afc03ebbfbdd2097d4534ee03d68e8ab4166b49b56a23169d849f0f3270cabc"
+dependencies = [
+ "ff",
+ "group",
+ "rand_core 0.6.4",
+ "subtle",
+]
+
+[[package]]
 name = "fiat-crypto"
 version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1610,7 +1622,9 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "ec-divisors",
  "ff",
+ "ff-group-tests",
  "group",
+ "hex",
  "rand_core 0.6.4",
  "std-shims",
  "subtle",

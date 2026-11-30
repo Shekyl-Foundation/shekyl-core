@@ -134,6 +134,12 @@ members = [
     # do it. See docs/design/P2P_TRANSPORT_LAYER.md.
     "shekyl-thread-ledger",
 
+    # The Helios/Selene curve cycle (FCMP++'s tower over Ed25519). First-party
+    # since 2026-11-29: it left the vendored crypto set, the first crate of the
+    # first-party round. src/field/verified/ is the Veridise-assessed code; see
+    # its README.
+    "shekyl-helioselene",
+
     # The daemon's built-in miner loop (DRS-X DX-Q4): workers over the
     # RandomX verifier, one ledger row each, below the daemon's priority
     # (SH-3). Staged; the store flip connects it.
@@ -568,7 +574,6 @@ exclude = [
     # gate (it builds as a path-dep of consumers; `cargo fmt --all` still formats
     # it to workspace style). The A1 content gate (CRYPTO_CONTENT_MANIFEST.sha256)
     # verifies its integrity. See docs/design/SHEKYL_OXIDE_UNVENDOR.md §6 (A0/A1).
-    "shekyl-oxide/crypto/helioselene",
     "shekyl-oxide/crypto/divisors",
     "shekyl-oxide/crypto/generalized-bulletproofs",
     "shekyl-oxide/crypto/fcmps/circuit-abstraction",
