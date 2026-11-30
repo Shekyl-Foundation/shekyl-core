@@ -67,7 +67,7 @@ use shekyl_curve_generators::biased_hash_to_point;
 use shekyl_units::AtomicUnits;
 
 use super::error::KeyEngineError;
-use super::local_keys::LocalKeys;
+use super::local_keys::{CheckedKeys, LocalKeys};
 use super::proof_bridge::{self, InboundProofRequest, ReserveProofRequest};
 use super::sign_bridge;
 use super::traits::key::{
@@ -91,11 +91,11 @@ pub(crate) struct KeyActor {
 }
 
 impl Actor for KeyActor {
-    type Args = AllKeysBlob;
+    type Args = CheckedKeys;
     type Error = Infallible;
 
-    /// Build the actor from the moved-in [`AllKeysBlob`].
-    async fn on_start(keys: AllKeysBlob, _actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
+    /// Build the actor from the moved-in, checked key material.
+    async fn on_start(keys: CheckedKeys, _actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
         Ok(Self {
             local: LocalKeys::from_keys_blob(keys),
         })
@@ -123,7 +123,7 @@ impl Actor for KeyActor {
         _actor_ref: WeakActorRef<Self>,
         _reason: ActorStopReason,
     ) -> Result<(), Self::Error> {
-        self.local.keys.zeroize();
+        self.local.wipe();
         Ok(())
     }
 }
@@ -165,8 +165,8 @@ impl Message<ClaimOutput> for KeyActor {
         // cryptographic-level rejection maps to `NotMine` per the trait
         // contract, not to a structural error.
         let Ok(recovered) = scan_output_recover(
-            self.local.keys.view_sk.as_canonical_bytes(),
-            self.local.keys.ml_kem_dk.as_canonical_bytes(),
+            self.local.keys().view_sk.as_canonical_bytes(),
+            self.local.keys().ml_kem_dk.as_canonical_bytes(),
             &input.ciphertext.x25519,
             &input.ciphertext.ml_kem,
             &input.output_key,
@@ -186,7 +186,7 @@ impl Message<ClaimOutput> for KeyActor {
         // public key (`AllKeysBlob::spend_pk`).
         let recovered_spend_pk =
             SpendPublicKey::from_canonical_bytes(recovered.recovered_spend_key);
-        if recovered_spend_pk != self.local.keys.spend_pk {
+        if recovered_spend_pk != self.local.keys().spend_pk {
             return Ok(OutputClaimResult::NotMine);
         }
 
@@ -201,7 +201,7 @@ impl Message<ClaimOutput> for KeyActor {
         let Ok(ki_result) = compute_output_key_image(
             &recovered.combined_ss,
             input.output_index,
-            self.local.keys.spend_sk.as_canonical_bytes(),
+            self.local.keys().spend_sk.as_canonical_bytes(),
             &hp_bytes,
         ) else {
             return Ok(OutputClaimResult::NotMine);
@@ -212,7 +212,7 @@ impl Message<ClaimOutput> for KeyActor {
         // view secret; same `(view_secret, tx_hash, output_index)` -> same
         // handle).
         let handle = derive_output_handle(
-            self.local.keys.view_sk.as_canonical_bytes(),
+            self.local.keys().view_sk.as_canonical_bytes(),
             &input.tx_hash,
             input.output_index,
         );
@@ -266,7 +266,7 @@ impl Message<SignMessageOuter> for KeyActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         shekyl_crypto_pq::message_signing::sign_outer_with_spend_scalar(
-            self.local.keys.spend_sk.as_canonical_bytes(),
+            self.local.keys().spend_sk.as_canonical_bytes(),
             &msg.preimage,
             &msg.sig_pq,
         )
@@ -439,7 +439,7 @@ impl KeyEngineHandle {
     ///   (`#[tokio::test]` / run inside a runtime) so a missing-runtime caller
     ///   fails loudly at the call site rather than via `kameo`'s lower-level
     ///   "no reactor running" panic.
-    pub(crate) fn spawn(keys: AllKeysBlob) -> Self {
+    pub(crate) fn spawn(keys: CheckedKeys) -> Self {
         assert!(
             tokio::runtime::Handle::try_current().is_ok(),
             "KeyEngineHandle::spawn requires an ambient Tokio runtime: the \
@@ -450,10 +450,11 @@ impl KeyEngineHandle {
         );
 
         // Derive the public projection from `&keys` BEFORE moving it into the actor.
+        let blob = keys.keys();
         let public = Arc::new(KeyPublicProjection {
             account_public_address: AccountPublicAddress {
-                pqc_public_key: keys.pqc_public_key.to_vec(),
-                classical_address_bytes: keys.classical_address_bytes.to_vec(),
+                pqc_public_key: blob.pqc_public_key.to_vec(),
+                classical_address_bytes: blob.classical_address_bytes.to_vec(),
             },
         });
 
@@ -628,6 +629,11 @@ mod tests {
         blob
     }
 
+    fn checked(blob: AllKeysBlob) -> crate::engine::local_keys::CheckedKeys {
+        crate::engine::local_keys::CheckedKeys::check(blob)
+            .expect("a seed derives a valid spend key")
+    }
+
     /// Build a synthetic on-chain output paid to `recipient`'s primary address,
     /// packaged as the `OutputDetectionInput` the trait surface consumes.
     fn build_output_paid_to(
@@ -690,7 +696,7 @@ mod tests {
         );
 
         // Actor: same input, reached through the mailbox.
-        let handle = KeyEngineHandle::spawn(actor_blob);
+        let handle = KeyEngineHandle::spawn(checked(actor_blob));
         let actor_claim = expect_mine(
             handle
                 .try_claim_output(&input)
@@ -731,7 +737,7 @@ mod tests {
             .expect("LocalKeys claim succeeds");
         assert!(matches!(local_result, OutputClaimResult::NotMine));
 
-        let handle = KeyEngineHandle::spawn(make_blob(TEST_SEED));
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
         let actor_result = handle
             .try_claim_output(&input)
             .await
@@ -749,7 +755,7 @@ mod tests {
     fn spawn_without_ambient_runtime_panics() {
         // No `#[tokio::test]` here: no ambient runtime → the assert in `spawn`
         // fires before any actor task is scheduled.
-        let _handle = KeyEngineHandle::spawn(make_blob(TEST_SEED));
+        let _handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
     }
 
     // §5.2 test 2 — Mailbox `Send` contract (structural): message + reply types
@@ -782,7 +788,7 @@ mod tests {
     // (no actor interaction; served from the public projection).
     #[tokio::test]
     async fn account_public_address_resolves_after_stop() {
-        let handle = KeyEngineHandle::spawn(make_blob(TEST_SEED));
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
         let oracle = LocalKeys::from_test_seed(TEST_SEED);
         let oracle_addr = oracle.account_public_address().clone();
 
@@ -893,7 +899,7 @@ mod tests {
     #[tokio::test]
     async fn reply_path_wipes_on_drop() {
         PROBE_REPLY_WIPED.store(false, Ordering::SeqCst);
-        let handle = KeyEngineHandle::spawn(make_blob(TEST_SEED));
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
 
         let reply = handle
             .actor
@@ -919,7 +925,7 @@ mod tests {
     // never recovers), pinning the §2.6 "abort, don't retry" contract.
     #[tokio::test]
     async fn panic_fail_stops_and_asks_are_terminally_unavailable() {
-        let handle = KeyEngineHandle::spawn(make_blob(TEST_SEED));
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
         let input = build_output_paid_to(&make_blob(TEST_SEED), 0, 7, [5u8; 32]);
 
         // Sanity: a live ask works before the panic.
@@ -963,7 +969,7 @@ mod tests {
     // empty input list before touching secrets.
     #[tokio::test]
     async fn sign_transaction_live_rejects_empty_inputs() {
-        let handle = KeyEngineHandle::spawn(make_blob(TEST_SEED));
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
         let err = handle
             .sign_transaction(dummy_tx_to_sign())
             .await
@@ -1003,7 +1009,7 @@ mod tests {
             ml_kem_ct: input.ciphertext.ml_kem.clone(),
         };
 
-        let handle = KeyEngineHandle::spawn(blob);
+        let handle = KeyEngineHandle::spawn(checked(blob));
         let proof = handle
             .generate_inbound_proof(InboundProofRequest {
                 network_id: shekyl_network::HARNESS_NETWORK_ID,
@@ -1048,7 +1054,7 @@ mod tests {
             enc_amount: input.enc_amount,
         };
 
-        let handle = KeyEngineHandle::spawn(blob);
+        let handle = KeyEngineHandle::spawn(checked(blob));
         // The wallet's canonical key image for the output, via the claim path.
         let claim = expect_mine(
             handle
