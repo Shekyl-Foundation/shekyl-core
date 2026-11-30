@@ -122,10 +122,11 @@ scripts/ci/check_workflow_fetch_guard.py	grep-gates:grep-gates
 scripts/ci/check_workflows_parse.py	grep-gates:grep-gates,nightly-live-daemon-slow:plan,nightly-live-daemon-slow:report-red,nightly:plan,nightly:report-red,rust-audit-test:rust-audit-and-test
 scripts/ci/check_zeroize.sh	grep-gates:grep-gates
 scripts/ci/count_engine_pub_methods.py	grep-gates:grep-gates
-scripts/ci/ct-branch-gate/allowlist-divisors.tsv	ct-gate:gate
-scripts/ci/ct-branch-gate/allowlist.tsv	ct-gate:gate
-scripts/ci/ct_branch_gate.py	ct-gate:gate
+scripts/ci/ct-branch-gate/allowlist-divisors.tsv	ct-gate:gate,depends:build-cross
+scripts/ci/ct-branch-gate/allowlist.tsv	ct-gate:gate,depends:build-cross
+scripts/ci/ct_branch_gate.py	ct-gate:gate,depends:build-cross
 scripts/ci/ct_gate_scope.py	ct-gate:gate,ct-gate:scope
+scripts/ci/ct_twin_build.sh	depends:build-cross
 scripts/ci/daemon_boot_stop_smoke.ps1	build:build-windows-msvc
 scripts/ci/depends_legs.py	depends:legs,grep-gates:grep-gates
 scripts/ci/domain_registry_gate.sh	grep-gates:grep-gates

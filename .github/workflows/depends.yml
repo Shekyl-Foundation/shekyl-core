@@ -22,6 +22,11 @@ on:
   schedule:
     - cron: "7 4 * * *"   # daily 04:07 UTC — the rest of the matrix
   workflow_dispatch:
+    inputs:
+      ct_gate:
+        description: 'Also run the shipped-binary branch gate on every leg (the release gate, a toolchain bump; CRYPTO_AUDIT.md §2.2)'
+        type: boolean
+        default: false
 
 # Superseded-run cancellation (house pattern: build.yml).
 # Without a concurrency group, every push to an open PR stacks a full new
@@ -76,7 +81,7 @@ jobs:
     needs: legs
     if: needs.legs.outputs.legs != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 70  # slowest leg 30.7 min over 2 runs (Cross-Mac x86_64)
+    timeout-minutes: 150  # slowest leg 30.7 min over 2 runs (Cross-Mac x86_64); the weekly ct-gate run adds a twin build and the gate (estimated ~45 min more on the slowest leg)
     # A nightly red reaches a human: the on-failure step opens or comments
     # on a tracking issue (the slow-gate nightly's route).
     permissions:
@@ -180,6 +185,68 @@ jobs:
         esac
         # shellcheck disable=SC2086
         scripts/ci/check_binary_hardening.sh --tool-prefix "contrib/depends/$host/native/bin/$host-" $bins
+    # The shipped-binary branch gate on this leg's binaries (CA-2, CRYPTO_AUDIT.md §2.2), the
+    # cross-target tier of the ct-gate workflow's per-PR Linux x86_64 check. It runs on the
+    # Monday run of the daily schedule (weekly, without a second matrix run) and on a dispatch
+    # with `ct_gate` (the release gate; a toolchain bump). The twin is this leg's release recipe
+    # with line tables (scripts/ci/ct_twin_build.sh, from `cargo xtask plan`); each binary the leg
+    # ships is gated in its own object format. Windows MSVC is not a depends leg: its binaries
+    # carry PDB debug information, which this gate does not read yet.
+    - name: "ct-gate: weekly, or on request"
+      id: ctgate
+      shell: bash
+      run: |
+        on=false
+        if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.ct_gate }}" = "true" ]; then on=true; fi
+        if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date -u +%u)" = "1" ]; then on=true; fi
+        echo "on=$on" >> "$GITHUB_OUTPUT"
+        echo "ct-gate on this run: $on"
+    - name: "ct-gate: the Mach-O tools (llvm-objdump, llvm-addr2line, llvm-nm, dsymutil)"
+      if: ${{ steps.ctgate.outputs.on == 'true' && contains(matrix.toolchain.host, 'apple-darwin') }}
+      shell: bash
+      run: |
+        apt -y install llvm-14
+        mkdir -p /usr/local/ct-bin
+        for t in llvm-objdump llvm-addr2line llvm-nm dsymutil; do ln -sf "$(command -v $t-14)" /usr/local/ct-bin/$t; done
+        echo /usr/local/ct-bin >> "$GITHUB_PATH"
+    - name: "ct-gate: build the twin and gate each shipped binary"
+      if: ${{ steps.ctgate.outputs.on == 'true' }}
+      shell: bash
+      run: |
+        set -u
+        host=${{ matrix.toolchain.host }}
+        twin="$PWD/build/ct-twin/$host"
+        scripts/ci/ct_twin_build.sh "$host" "$twin"
+        triple=$(cd rust && cargo xtask triple --host "$host")
+        rel="$twin/$triple/release"
+        case "$host" in
+          aarch64-linux-gnu) arch=aarch64; ext="" ;;
+          x86_64-w64-mingw32) arch=x86_64-pe; ext=".exe" ;;
+          x86_64-apple-darwin11) arch=x86_64-macho; ext="" ;;
+          aarch64-apple-darwin11) arch=aarch64-macho; ext="" ;;
+          *) arch=x86_64; ext="" ;;
+        esac
+        case "$host" in
+          *-w64-mingw32) full="shekyld" ;;
+          *) full="shekyld shekyl-cli shekyl-wallet-rpc" ;;
+        esac
+        allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv"
+        enforce="--subject helioselene-field --subject fips203 --subject fips204-helpers --subject divisors --subject ff-batch"
+        report="--report-only prover --report-only fips204"
+        status=0
+        for bin in $full shekyl-rpc-tunnel; do
+          b="$rel/$bin$ext"
+          case "$arch" in *-macho) dsymutil "$b" -o "$b.dSYM" ;; esac
+          if [ "$bin" = shekyl-rpc-tunnel ]; then
+            # The release link keeps only ML-KEM's code in the tunnel.
+            # shellcheck disable=SC2086
+            python3 scripts/ci/ct_branch_gate.py "$b" "$arch" --subject fips203 $allow || status=1
+          else
+            # shellcheck disable=SC2086
+            python3 scripts/ci/ct_branch_gate.py "$b" "$arch" $enforce $report $allow || status=1
+          fi
+        done
+        exit $status
     - uses: actions/upload-artifact@v6
       if: ${{ matrix.toolchain.host == 'x86_64-w64-mingw32' || matrix.toolchain.host == 'x86_64-apple-darwin11' || matrix.toolchain.host == 'aarch64-apple-darwin11' || matrix.toolchain.host == 'x86_64-linux-gnu' || matrix.toolchain.host == 'aarch64-linux-gnu' }}
       with:
