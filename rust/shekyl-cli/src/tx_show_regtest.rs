@@ -708,7 +708,7 @@ fn this_spawn_announced(logs: &[PathBuf]) -> bool {
 }
 
 async fn await_ready(rpc: &LocalRpc, logs: &[PathBuf]) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
     let mut last = String::new();
     while Instant::now() < deadline {
         match rpc.call::<wire::DaemonStatus>(NoParams).await {
@@ -735,7 +735,9 @@ async fn await_ready(rpc: &LocalRpc, logs: &[PathBuf]) {
 }
 
 async fn await_template(rpc: &LocalRpc) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    // The first template is the end of a regtest start: it posts once the
+    // follower reads `Synced`.
+    let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
     let mut last = String::new();
     while Instant::now() < deadline {
         match rpc.call::<wire::BlockTemplate>(NoParams).await {

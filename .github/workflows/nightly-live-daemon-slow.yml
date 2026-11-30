@@ -23,9 +23,9 @@ name: nightly/live-daemon-slow-gates
 # GATE_LANE=body-fill-market, run the persona body-store fill's two walks
 # (ARMED_BODY_FILL_*), one walk each, with a timeout of their own. In the
 # slow leg they took it past its limit: on 2026-11-21 the CompleteTree walk passed in 7,214 s and the
-# market walk was then cut at the job's 240 minutes. Until they start from
-# a forged chain (ruled 2026-11-21), most of each walk is that chain being
-# built with real spends.
+# market walk was then cut at the job's 240 minutes, while each walk built
+# its chain with real spends. They now start on Chain L's snapshots
+# (run_live_daemon_gates.sh fetches L in their lanes).
 #
 # A leg runs a lane only where the CHECKED-OUT revision has it. The matrix
 # is this file's, but each leg checks out matrix.branch and runs that
@@ -104,7 +104,8 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   BUILD_LINUX: 'cd rust && cargo xtask build --out ../build/bin'
-  APT_INSTALL_LINUX: 'apt -y install build-essential git curl clang libclang-dev'
+  # python3: the body-fill lanes fetch Chain L (scripts/ci/fetch_test_chain.py).
+  APT_INSTALL_LINUX: 'apt -y install build-essential git curl clang libclang-dev python3'
   APT_SET_CONF: |
     tee -a /etc/apt/apt.conf.d/80-custom << EOF
     Acquire::Retries "3";

@@ -1010,7 +1010,9 @@ impl StoreSites {
             horizons,
             genesis: genesis_pin_of(rules),
             directory: config.data_dir.clone(),
-            chain: config.data_dir.join("chain.db"),
+            chain: config
+                .data_dir
+                .join(shekyl_daemon_config::marker::CHAIN_STORE_FILE),
             pool: config.data_dir.join("pool.db"),
         })
     }

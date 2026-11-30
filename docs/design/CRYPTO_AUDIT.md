@@ -11,7 +11,12 @@ All three signers have since passed their registered runs. CA-3 closed on
 2026-11-25 (§3.1–§3.3). `CA-4` was split from CA-2 by Rick's ruling of
 2026-11-22: ML-KEM-768 decapsulates invalid ciphertexts slower than valid
 ones on one Tiger Lake laptop, accepted under `RPC_CHANNEL.md` §4.3's
-bounds (§4).
+bounds (§4). `CA-5` was registered by Rick's ruling of 2026-11-29: the
+prover's own code and the rest of fips204, widened into the shipped-binary
+branch gate by CA-2's fix, are reviewed under it (§5). `CA-6` is
+RUSTSEC-2026-0620 in curve25519-dalek 4.1.3, ignored in `cargo audit` by
+Rick's ruling of 2026-11-29; the move to 5.x is queued for the end of the
+crypto audit (§6).
 
 One row per advisory or audit finding that touches a cryptographic
 dependency or primitive and cannot be closed by a routine lockfile bump. A
@@ -26,6 +31,8 @@ bump's commit is its record.
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
 | `CA-2` | Operand-dependent timing in the vendored `HelioseleneField` on x86_64, outside BINSEC's model | **OPEN 2026-10-24** — mechanism open (§2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
+| `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
+| `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
 ## 1. `CA-1` — crypto-bigint 0.5.5, RUSTSEC-2026-0387
@@ -929,14 +936,100 @@ laptop. `CA-2`'s direct rows were not run on the desktop: its
 localisation run there timed only their nulls, beside the halves and the
 sparse Montgomery rows. `CA-2` has shown up on a Tiger Lake workstation
 and on a fleet VM whose physical CPU is not recorded (QEMU's generic
-model). The
-before-measurement of the `CA-1`/`CA-2` Round 0 runs RT-P4's
-two validity comparisons in the same session as `CA-2`'s direct rows, on
-a Tiger Lake host, and is the next observation of this row.
+model). 
+
+**The static half (2026-11-29).** A shipped-binary branch gate checked
+every conditional jump in fips203, with each reviewed line bound to a hash
+of its text. It found none that depends on a secret, in:
+- Linux x86_64 (`shekyld`, `shekyl-cli`);
+- MSVC (`shekyld` and the GUI wallet);
+- windows-gnu `shekyld`;
+- alpha.12's fips203 0.4.3;
+- the release recipe's macOS (x86_64, aarch64), FreeBSD and aarch64 Linux
+  builds, all four binaries each.
+
+`Z::add` and `Z::sub` compile to no jump in any of them.
+
+**The band (2026-11-29).** A single figure cannot be the criterion: one
+binary read 6 ns apart within an hour on 2026-11-28, and the cut-off that
+maximises `|t|` moves from run to run. So the harness prints every
+cut-off (H3, shekyl-core `eb84509d67`, an output-only change), and the
+criterion is a band from repeated runs read at one fixed cut-off, chosen
+before the runs. The runs:
+- 8 runs of H3 (SHA-256 `a5c68d0b…`, `+crt-static`) on the laptop, 500,000
+  samples per class, seed 20261128;
+- the quiet gate before each run;
+- read at crop index 30 (quantile ≈ 0.884).
+
+Every run passed its own checks. `valid-vs-invalid` read 15.5 to 32.4 ns
+(mean 22.25, standard deviation 5.39), invalid always the slower class,
+`|t|` 9.4 to 30. `fixed-vs-bitflip` read 6.3 to 12.3 ns. The
+registration, the outputs and two independent readings are in
+shekyl-dev (`claude/CA4_BAND_REGISTRATION_2026-11-29.md`,
+`claude/CA4_BAND_RESULTS_2026-11-29.md`).
 
 **Reopen when any of:**
 1. the gap appears on other silicon;
-2. it grows past the accepted figure (`valid-vs-invalid` about 36 ns, `|t|`
-   45.41, on the laptop);
-3. `RPC_CHANNEL.md` §4.3's bounds change, mac1 or the handshake budget
+2. a run of H3 (`a5c68d0b…`) on the laptop reads `valid-vs-invalid` above
+   **43.18 ns at crop 30**, the band's maximum plus two standard
+   deviations;
+3. the static scan finds a secret-dependent branch in fips203's
+   decapsulation path;
+4. `RPC_CHANNEL.md` §4.3's bounds change, mac1 or the handshake budget
    among them.
+
+## 5. `CA-5` — the prover's own code and the rest of fips204, not yet reviewed under the gate
+
+**Scope (Rick's ruling, 2026-11-29).** CA-2's fix brings a shipped-binary branch gate: every
+conditional jump attributed to a secret-handling subject must sit on a reviewed line, bound to a hash
+of that line's text. It enforces on:
+- the field, including its copies inlined into prover, divisor and curve functions;
+- the divisor crate;
+- `ff`'s batch inversion;
+- ML-KEM (fips203);
+- fips204's coefficient helpers.
+
+Two subjects are in the gate but not yet reviewed, and run **report-only**:
+
+| Subject | Source | Lines to review (dev, Linux x86_64 release, 2026-11-29) |
+| --- | --- | --- |
+| `prover` | `generalized-bulletproofs` and `fcmps` | about 800 |
+| `fips204` beyond the helpers | the ML-DSA crate | about 160 |
+
+**Method.** Each line is classified as one of three:
+- **public:** the branch depends only on public data (lengths, indices, public parameters);
+- **never-taken panic:** an overflow or bounds check whose condition cannot hold for valid internal
+  state;
+- **secret-dependent:** a finding.
+
+Each reviewed line goes on the gate's allowlist with its reason. When the review completes,
+report-only becomes enforcing in its own pull request.
+
+**A secret-dependent branch is a finding.** It is kept private and the upstream's tracker is searched
+(issues open and closed, advisories). It is reported privately upstream only if it is new there, and
+the plan goes to Rick. This row does not hold CA-2's fix.
+
+## 6. `CA-6` — curve25519-dalek 4.1.3, RUSTSEC-2026-0620
+
+**The advisory (2026-11-29).** `curve25519-dalek`'s AVX-512 backend can compute a scalar
+multiplication on an attacker-chosen Edwards or Ristretto point wrongly. Versions 1.1.0 to 5.0.0 are
+affected; 5.1.0 fixes it. The `serial`, `fiat` and AVX2 (`simd`) backends are not affected.
+
+**Exposure.** On 4.0.0 to 4.1.3 the AVX-512 backend is compiled in only by a nightly toolchain, and
+used only on a CPU with `avx512ifma` and `avx512vl`.
+- **Every binary Shekyl ships is built on the stable toolchain** `rust/rust-toolchain.toml` pins, so
+  none contains the backend.
+- **The nightly builds are not shipped:** the fuzz tier, and the checkct harness. A fuzz run on an
+  AVX-512 runner could exercise the backend, so a fuzz finding in curve25519-dalek arithmetic there
+  is checked against the serial backend before it is believed.
+
+**Why it is not bumped.** 5.1.0 is a major version. `dalek-ff-group` 0.4.6 and 0.5.0, `ed25519-dalek`
+2.2 and `x25519-dalek` take 4.x only, so no lockfile bump reaches it.
+
+**Ruling (Rick, 2026-11-29).** Ignored in `cargo audit` (`rust/.cargo/audit.toml`) and in the
+monero-oxide fork's `deny.toml`. **The move to 5.x is queued for the end of the crypto audit.**
+
+**Reopen when any of:**
+- (a) the 5.x move: bump, then drop the ignore;
+- (b) a shipped binary is built on a nightly toolchain, or with `--cfg curve25519_dalek_backend`;
+- (c) a 4.x release fixes it: bump, then drop the ignore.

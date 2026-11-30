@@ -33,7 +33,8 @@ const CHILD_LISTEN: &str = "SHEKYL_TEST_SERVICE_CHILD_LISTEN";
 const CHILD_ADMIN: &str = "SHEKYL_TEST_SERVICE_CHILD_ADMIN";
 const CHILD_VIEW: &str = "SHEKYL_TEST_SERVICE_CHILD_VIEW";
 
-const READY: Duration = Duration::from_secs(120);
+/// How long the record may take to appear: the daemon's start.
+const READY: Duration = shekyl_os_account::test_fixture::DAEMON_START;
 const STOP_ARRIVES: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 

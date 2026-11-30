@@ -91,7 +91,7 @@ impl WalletServer {
             log,
             _config_dir: config_dir,
         };
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
         loop {
             if server.call("get_version", json!({})).is_ok() {
                 return server;
@@ -104,7 +104,8 @@ impl WalletServer {
             }
             assert!(
                 Instant::now() < deadline,
-                "shekyl-wallet-rpc did not answer within 60 s; log:\n{}",
+                "shekyl-wallet-rpc did not answer within {} s; log:\n{}",
+                shekyl_os_account::test_fixture::DAEMON_START.as_secs(),
                 server.log_text()
             );
             std::thread::sleep(Duration::from_millis(200));

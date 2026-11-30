@@ -40,7 +40,11 @@ use shekyl_rpc_types::wire::rpc::{CeilingWord, ClientCeiling};
 
 const CHILD_DIR: &str = "SHEKYL_TEST_TUNNEL_CHILD_DIR";
 const CHILD_LISTEN: &str = "SHEKYL_TEST_TUNNEL_CHILD_LISTEN";
-const READY: Duration = Duration::from_secs(120);
+/// How long the daemon, or the tunnel, may take to come up.
+const READY: Duration = shekyl_os_account::test_fixture::DAEMON_START;
+/// How long a revoked client's tunnel may keep being served before the
+/// revocation answers or ends it.
+const REVOCATION_ENDS: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(50);
 
 fn run_child_if_requested() {
@@ -509,7 +513,7 @@ fn enroll_dial_call_revoke_and_a_refused_call_after() {
     // The revocation ends the tunnel. A call that meets it is answered
     // with the node's reason. A tunnel with no further call ends the same
     // way, from the pool's keeper, once the daemon has closed the session.
-    let deadline = Instant::now() + READY;
+    let deadline = Instant::now() + REVOCATION_ENDS;
     let refused = loop {
         if tunnel_run.child.try_wait().expect("the tunnel").is_some() {
             break None;

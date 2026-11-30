@@ -351,6 +351,18 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "whose example and integration test are the forge; a driver in a "
     "shipped build would be a second producer",
     (
+        "shekyl-chain-ingest",
+        "chain-l",
+    ): "Chain L's snapshot at a named event (chain_l_snapshot.rs, "
+    "CHAIN_FORGE.md §8): the cache key, the pinned digest and the rules one "
+    "event's snapshot is built, found and opened under. The public surface "
+    "is this crate's own types; the forge document stays private, and "
+    "snapshot stays crate-private, over an optional edge to "
+    "shekyl-chain-forge's pin. Enabled from shekyl-engine-core's dev edge, "
+    "whose body-fill walks open the snapshot as a daemon's chain store "
+    "before the daemon starts, and from the emission-claim bench row's "
+    "required-features. A shipped build opens no forged chain",
+    (
         "shekyl-p2p-session",
         "harness",
     ): "the in-memory peer and the scripted frames (Loopback, Wire, the "
@@ -720,8 +732,11 @@ MET_TRIGGER_UNGOVERNED_AT_REGISTRATION: dict[str, tuple[str, frozenset[Hit]]] = 
         }),
     ),
     "shekyl-fcmp-proofs": (
-        "categorization only",
+        "categorization only. The shekyl-wire normal `std` edge (CEN-I4's move, "
+        "ICD-R1, 2026-11-23) is the transaction weight model's: shekyl-wire calls "
+        "the const proof-size functions, and `std` is not a test feature.",
         frozenset({
+            ("std", "shekyl-wire", "normal"),
             ("compile-time-generators", "shekyl-engine-core", "dev"),
             ("compile-time-generators", "shekyl-engine-core", "normal"),
             ("compile-time-generators", "shekyl-fcmp", "normal"),
