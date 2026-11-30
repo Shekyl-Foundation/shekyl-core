@@ -384,6 +384,7 @@ path_set = "bp-verify"
 id = "relay-aes"
 spec = ["rust/shekyl-relay-privacy/src/verify_cost.rs"]
 cleared = [
+  { through = "3c9bc3066208b842ca30d536ac6bf998b811c25a", reason = "Documentation only: #1543's review round re-points the verify cell's doc links at the door operands. No code line changed, and the rate is the device's OpenSSL; the AES throughput this row prices does not move." },
   { through = "be825c7191c60a5986d061d8b9e3f6a3ad8fb21f", reason = "#1543's review round moves the embargo rows out of verify_cost.rs into verify_cost/rows.rs. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the device's OpenSSL, which no code here changes, so the throughput this row prices does not move." },
 ]
 
