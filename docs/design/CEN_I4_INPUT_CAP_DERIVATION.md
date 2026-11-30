@@ -413,9 +413,9 @@ them), the hybrid signatures, the FCMP++ proof, and the lone range proof
 (`judge_slot_stateless`, `rust/shekyl-chain-rules/src/validate.rs:342-362`).
 So the count and weight refusals are cheap and come first; a transaction that
 passes them buys a full verification. One that then fails is
-`Admit::RefusedForm` (`rust/shekyl-node/src/pool_door.rs:156-160`, `:169`), and
+`Admit::RefusedForm` (`rust/shekyl-node/src/pool_door.rs:159`; a blob that does not parse, `:128-130`), and
 the relay owner closes that session at the first such refusal in a batch
-(`rust/shekyl-relay/src/owner/port.rs:150-165`). So a transaction whose proof
+(`rust/shekyl-relay/src/owner/port.rs:100`, `:115-122`). So a transaction whose proof
 *fails* buys one verification per session, and a peer that wants another needs
 a new session.
 
@@ -426,7 +426,7 @@ policy step: a key image already spent, or a fee under the relay floor. It
 comes back `Admit::RefusedState` and the session stays open
 (`pool_door.rs:169-170`, `port.rs:149`). Nothing remembers the refusal: the
 door's duplicate check asks only whether the pool or the chain holds the
-transaction (`rust/shekyl-mempool/src/pool.rs:343-358`), and a refused one is
+transaction (`rust/shekyl-mempool/src/pool.rs:364-384`), and a refused one is
 in neither. So a peer that built one valid transaction once (one input: about
 3.4 s of proving on the diagnostic Pi) can send the same bytes in notification
 after notification, and each costs a full verification (0.18 to 1.65 s of a
@@ -436,7 +436,7 @@ is the cheapest form: the transaction never needs to be spendable.
 
 **`ICD-F13` — the verification runs on the transport runtime.** The session's
 read loop dispatches a `NewTransactions` notification straight into the relay
-owner (`rust/shekyl-p2p-session/src/session.rs:588-594`), which calls the pool
+owner (`rust/shekyl-p2p-session/src/session.rs:589-595`), which calls the pool
 door inline (`port.rs:139`). Session tasks run on the transport runtime
 (`rust/shekyl-p2p-session/src/layer.rs:246`), whose worker count is
 `spans::WORKERS = 2` (`rust/shekyl-transport-layer/src/spans.rs:83`, a recorded

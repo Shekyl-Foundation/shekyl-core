@@ -421,7 +421,7 @@ relative to `rust/`.
 
 | Part | What it does | Where |
 | --- | --- | --- |
-| Phase A | Parse and static checks; a failure is `Rejected{Malformed}` before the pool | `shekyl-daemon-rpc/src/submit/phase_a.rs:223` |
+| Phase A | Parse and static checks; a failure is `Rejected{Malformed}` before the pool | `shekyl-daemon-rpc/src/submit/phase_a.rs:222` |
 | Possession pre-gate | A Release's bond-slot signature, before the offer | `shekyl-daemon-rpc/src/submit/possession.rs:68` |
 | The offer | One offer through the caller's door, and a wait for its answer | `shekyl-daemon-rpc/src/submit/engine.rs:361-383` |
 | The facts | Read by the owner at two readings (§3.2) | `shekyl-daemon-rpc/src/submit/facts.rs:289-339`, `shekyl-daemon-rpc/src/submit/reply.rs:48-71` |
@@ -451,7 +451,7 @@ flowchart TD
 ### 3.1 Phase spec
 
 **Phase A — parse, on the caller's task, before the pool.**
-`parse_submission` (`shekyl-daemon-rpc/src/submit/phase_a.rs:223`) runs, in
+`parse_submission` (`shekyl-daemon-rpc/src/submit/phase_a.rs:222`) runs, in
 order: the blob-size cap (`MAX_TX_SIZE`); `shekyl-wire` parse with exact
 consumption; byte-canonicality (the bytes re-serialize to themselves, F24);
 `Transaction::validate()` (structural bounds, arm-mixing matrix,
@@ -481,8 +481,8 @@ Release's last-served scan; without the pre-gate, anyone could copy the
 record's public `bond_spend_pk`, sign with garbage and buy that scan with
 each submit. Three tests assert that no offer reaches the pool: a forged
 debit signature, a malleated funding signature and a vin the statics doom
-(`rust/shekyl-daemon-rpc/tests/submit_verifier.rs:2203`, `:2288`,
-`:2315`).
+(`rust/shekyl-daemon-rpc/tests/submit_verifier.rs:2201`, `:2286`,
+`:2313`).
 
 **The offer.** The engine sends one offer and waits for its answer
 (`engine.rs:361-383`). Who is asking is the door's, never the caller's
@@ -512,7 +512,7 @@ connection (`mod.rs:138-149`). Both doors carry the offer as a stem
    back to a worker), and admits through `Pool::admit_from`: the duplicate
    check, the pool's room (CEN-M10), step 2 (the chain-bound rows and the
    key images of what the caller may know) and step 3 (the policy again),
-   walked in `Pool::walk_fresh` (`shekyl-mempool/src/pool.rs:397-445`,
+   walked in `Pool::walk_fresh` (`shekyl-mempool/src/pool.rs:398-446`,
    `shekyl-mempool/src/pool/fresh.rs`, `shekyl-mempool/src/door.rs:154`).
    After a walk that finds room, an offer from a caller who may not know
    that is, or conflicts with, an entry held unshown is concealed and
@@ -771,7 +771,7 @@ over bytes it has proven canonical, so no second encoding of the same
 transaction exists (`phase_a.rs:240-250`, `:470-472`). The pool keys its
 entries by the same function, and the relay's pool door refuses
 non-canonical peer bytes by the same test
-(`rust/shekyl-node/src/pool_door.rs:168-177`). The frozen-hex KAT in
+(`rust/shekyl-node/src/pool_door.rs:170-181`). The frozen-hex KAT in
 `shekyl-rpc-types` (`rust/shekyl-rpc-types/tests/txid_kat.rs`) pins the hash
 against vectors captured from the C++ daemon (§10 item 1). Faults on this
 path are internal faults, never verdicts (§4.2).
@@ -784,7 +784,7 @@ proofs would be a consensus-integrity hazard. Discipline:
 1. The pool's owner alone holds the pool: one thread
    (`shekyl-mempool/src/owner/core.rs`). An entry enters the pool at one
    site, `Pool::hold`, called from `Pool::admit_from` once the door's
-   `judge` admits (`shekyl-mempool/src/pool.rs:440`,
+   `judge` admits (`shekyl-mempool/src/pool.rs:441`,
    `shekyl-mempool/src/door.rs:154`), and from the test-only `plant`
    (item 5).
 2. The step-1 pass `admit_from` uses for an offer is one the owner
@@ -1229,7 +1229,7 @@ design does not pretend the second is the first.
   `validate()` + txid over arbitrary bytes.
 - Peer-carried bytes reach the same `shekyl-wire` parser and the same
   canonicality test at the relay's pool door
-  (`rust/shekyl-node/src/pool_door.rs:168-177`): one parser, one txid
+  (`rust/shekyl-node/src/pool_door.rs:170-181`): one parser, one txid
   (§3.4).
 
 ---
@@ -1846,7 +1846,7 @@ deletes clean. PR-5's re-grep remains the backstop.
 | `src/rpc/core_rpc_server.h`, `:199` | route maps + declaration | delete |
 | `src/rpc/core_rpc_server_commands_defs.h` | `COMMAND_RPC_SEND_RAW_TX` epee defs | delete |
 | `src/rpc/core_rpc_ffi.cpp` | `DJSON` legacy-route dispatch entries | delete |
-| `rust/shekyl-daemon-rpc/src/server.rs:98-103`, `handlers/json.rs:70` | axum proxy routes for the legacy endpoint | replaced by the native typed route (PR-3); deleted PR-5 |
+| `rust/shekyl-daemon-rpc/src/server.rs:94-99`, `handlers/json.rs:70` | axum proxy routes for the legacy endpoint | replaced by the native typed route (PR-3); deleted PR-5 |
 | `rust/shekyl-rpc-client/src/lib.rs:191-`, `:488-522` | `TxRelayResponse` + string-keyed `publish_transaction` | replaced by typed verdict (PR-4) |
 | `src/wallet/wallet2.cpp:196`, `:7681-7690` | legacy C++ wallet caller (`get_text_reason`, `commit_tx`) | ports to the new endpoint as a minimal epee marshaling shim (transport-only per `RULE_20_RUST_VS_CPP`); its richer error text comes from the verdict cause |
 | `tests/trezor/daemon.{h,cpp}:59-66`, `:36-38` | mock RPC daemon for trezor tests | follows wallet2's port |
@@ -1991,7 +1991,7 @@ enumeration above is the complete submit surface.
    bytes this node holds unpublished (the concealed path) and a foreign
    caller's submit of fresh never-seen bytes of the same shape run the same
    number of step-1 runs, counted where they run, on the workers
-   (`spawn_counting`, `rust/shekyl-mempool/src/owner/core.rs:435`;
+   (`spawn_counting`, `rust/shekyl-mempool/src/owner/core.rs:437`;
    `a_foreign_caller_is_told_nothing_the_stem_phase_holds`,
    `rust/shekyl-chain-ingest/src/pool_submit_tests.rs:360`), not by wall
    clock (deterministic red the day a fast path lands on the concealed
