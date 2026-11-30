@@ -13,12 +13,12 @@ use ciphersuite::{
     group::ff::{Field, PrimeField},
     Ciphersuite,
 };
-use helioselene::Selene;
 use rand_chacha::rand_core::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use shekyl_curve_tree::segment::outputs_per_node;
 use shekyl_curve_tree::store::mixed_composition_root;
 use shekyl_fcmp::tree::{build_layers, build_upper_layers, SCALARS_PER_LEAF};
+use shekyl_helioselene::Selene;
 
 const TEST_LAYER_J: u8 = 0;
 

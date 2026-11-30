@@ -8,7 +8,9 @@ name: vendored crypto staleness
 # crypto subtree", not a build failure. (Scope is the kept-vendored crypto: that is
 # what the pin tracks; the former residual application crates under shekyl-oxide/ have
 # been un-vendored — relocated to first-party shekyl-* crates / dissolved — and are no
-# longer tracked against upstream.)
+# longer tracked against upstream. helioselene is first-party too, as shekyl-helioselene,
+# since 2026-11-29: the pin does not cover it, and upstream helioselene is watched by
+# review (docs/SHEKYL_OXIDE_VENDORING.md, "Leaving the vendored set").)
 
 on:
   schedule:

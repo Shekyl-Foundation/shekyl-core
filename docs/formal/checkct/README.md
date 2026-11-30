@@ -12,10 +12,10 @@ docs/formal/checkct/
 ├── run.sh <workspace>  verifies one workspace; log + compact record in results/<date>/
 ├── drivers/cb055.rs    crypto-bigint 0.5.5 as dalek-ff-group uses it: U256 add/sub mod,
 │                       Residue new/retrieve/add/sub/neg/mul/square/invert/pow, U512 rem, ct_lt
-├── drivers/dfg050.rs   dalek_ff_group::FieldElement 0.5.0 (= helioselene::Field25519):
+├── drivers/dfg050.rs   dalek_ff_group::FieldElement 0.5.0 (= shekyl_helioselene::Field25519):
 │                       from/to_repr, add, sub, neg, mul, square, invert, sqrt, sqrt_ratio_i,
 │                       is_odd, pow with a secret exponent, wide_reduce
-├── drivers/helio.rs    the vendored HelioseleneField: the same operations
+├── drivers/helio.rs    shekyl_helioselene::HelioseleneField (package alias `helioselene`): the same operations
 ├── drivers/ctl.rs      controls: crypto-bigint 0.7.x sub_mod, a branch on a secret bit,
 │                       a table lookup indexed by a secret
 ├── drivers/fpprobe.rs  CA-3's probe: SSE2 mulsd, divsd, sqrtsd and cvtsd2si on secret

@@ -12,7 +12,7 @@
 # Workspaces (each a cargo-checkct workspace with its own lockfile):
 #   subject        crypto-bigint =0.5.5 (cb055) and dalek-ff-group =0.5.0 (dfg050)
 #   subject-noslp  the same, x86_64 only, with SLP vectorisation off (see README)
-#   helio          the vendored helioselene (rust/shekyl-oxide/crypto/helioselene)
+#   helio          helioselene (rust/shekyl-helioselene, first-party since 2026-11-29)
 #   fpprobe        CA-3's probe: can BINSEC model FN-DSA's SSE2 floating point?
 #   fips204-tag    CA-3: fips204's coefficient helpers at tag v0.5.0 (the control)
 #   fips204-fix    the same driver on the Shekyl fork, which must be secure
@@ -183,7 +183,7 @@ subtle = { version = "2", default-features = false }'
 DFG050='dalek-ff-group = { version = "=0.5.0", default-features = false }
 ff = { version = "0.13", default-features = false, features = ["bits"] }
 subtle = { version = "2", default-features = false }'
-HELIO='helioselene = { path = "/repo/rust/shekyl-oxide/crypto/helioselene", default-features = false }
+HELIO='helioselene = { package = "shekyl-helioselene", path = "/repo/rust/shekyl-helioselene", default-features = false }
 ff = { version = "0.13", default-features = false, features = ["bits"] }
 subtle = { version = "2", default-features = false }'
 

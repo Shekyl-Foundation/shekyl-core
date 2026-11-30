@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 // crypto-bigint 0.5.5, the operations dalek-ff-group 0.5.0's FieldElement
-// (helioselene::Field25519) is built from, over p = 2^255 - 19 with secret
+// (shekyl_helioselene::Field25519) is built from, over p = 2^255 - 19 with secret
 // operands and the public modulus.
 use crate::rng::{PrivateRng, PublicRng};
 use checkct_macros::checkct;
