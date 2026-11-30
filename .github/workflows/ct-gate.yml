@@ -1,0 +1,109 @@
+name: ct-gate
+
+# The constant-time branch gate on the shipped binaries, per pull request (CA-2,
+# docs/design/CRYPTO_AUDIT.md §2.2). The field's carry masks became branches only
+# where LLVM inlined them into callers, so the check reads the release binaries
+# themselves: a line-table twin of the four binaries the release plan builds
+# together, every conditional jump attributed to source through its inline frames
+# (scripts/ci/ct_branch_gate.py). Enforcing on the field, the divisors, ff's batch
+# inversion, ML-KEM and fips204's coefficient helpers; report-only on the prover's
+# own code and the rest of fips204 until CA-5's review. Beside it, the Memcheck
+# taint probe runs the field's batch loops over operands marked undefined
+# (docs/formal/checkct/ctprobe).
+#
+# Linux x86_64 only, and only when the change reaches the subjects
+# (scripts/ci/ct_gate_scope.py: the reverse-dependency closure of the subject
+# crates, the lockfile, the toolchain, the profiles, Cargo config, the matrix).
+# It replaces the nightly fips204-branch-count job.
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    # `ready_for_review`: the gate skips a draft and runs when it leaves draft.
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ct-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    name: 'Change scope (ct-gate)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # a full-history checkout and one cargo metadata
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/install-rust
+      - id: scope
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          head="${{ github.sha }}"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base=$(python3 scripts/ci/change_scope.py --pr-base "$head" "${{ github.event.pull_request.head.sha }}")
+          else
+            base=$(scripts/ci/push_scope_base.sh ct-gate.yml "${{ github.ref_name }}" "$head")
+          fi
+          # Fails closed: no base, or a git or cargo failure, writes run=true.
+          python3 scripts/ci/ct_gate_scope.py --base "$base" --head "$head" || echo "run=true" >> "$GITHUB_OUTPUT"
+
+  gate:
+    name: 'ct-gate: shipped-binary branch gate and Memcheck probe (Linux x86_64)'
+    needs: scope
+    if: >-
+      needs.scope.outputs.run != 'false'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    # Estimated, not yet measured on a runner. On a 16-core build host under load:
+    # the twin release build of the four binaries 4 min, the gate 7, 6, 4 and 1 min
+    # (single-threaded, so a runner's core takes about as long), the probe build and
+    # its five Memcheck runs under 1 min. A 4-core runner: about 15-20 min to build,
+    # 20-30 min of gate, so 40-55 min in all. The first runs set the figure.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/install-rust
+      - name: install valgrind
+        run: sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y -o Acquire::Retries=3 valgrind
+      - name: the self-tests
+        run: |
+          python3 scripts/ci/ct_branch_gate.py --selftest
+          python3 scripts/ci/ct_gate_scope.py --selftest
+      - name: build the release binaries with line tables (the plan's four, together)
+        working-directory: rust
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+        run: cargo build --locked --release -p shekyld -p shekyl-cli -p shekyl-wallet-rpc -p shekyl-rpc-tunnel
+      - name: the branch gate on each binary
+        run: |
+          set -u
+          allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv"
+          enforce="--subject helioselene-field --subject fips203 --subject fips204-helpers --subject divisors --subject ff-batch"
+          report="--report-only prover --report-only fips204"
+          status=0
+          for bin in shekyld shekyl-cli shekyl-wallet-rpc; do
+            python3 scripts/ci/ct_branch_gate.py rust/target/release/$bin x86_64 $enforce $report $allow || status=1
+          done
+          # The release link keeps only ML-KEM's code in the tunnel.
+          python3 scripts/ci/ct_branch_gate.py rust/target/release/shekyl-rpc-tunnel x86_64 --subject fips203 $allow || status=1
+          exit $status
+      - name: the probe's lock holds the crypto closure
+        run: python3 scripts/ci/check_crypto_closure.py --lock docs/formal/checkct/ctprobe/Cargo.lock
+      - name: build the Memcheck probe
+        working-directory: docs/formal/checkct/ctprobe
+        run: cargo build --locked --release
+      - name: the Memcheck taint probe over the field's batch loops
+        run: python3 docs/formal/checkct/ctprobe/memcheck.py docs/formal/checkct/ctprobe/target/release/ct-probe --ops square,mul,invert,sqrt,sub

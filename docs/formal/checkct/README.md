@@ -43,7 +43,7 @@ retired in alpha.5. BINSEC decodes x86_64, 32-bit RISC-V and Thumb, so:
 
 | Shipped target | Static (BINSEC) | What stands in | Dynamic |
 | --- | --- | --- | --- |
-| x86_64 | **verdict**, both toolchains | — | *dynamic* on two hosts: `CA-2` (operand-dependent timing in `HelioseleneField`, mechanism open) |
+| x86_64 | **verdict**, both toolchains | — | *dynamic* on two hosts: `CA-2` (operand-dependent timing in `HelioseleneField`; mechanism named and fixed, `CRYPTO_AUDIT.md` §2.2) |
 | aarch64 | no decoder | `thumbv7em` (conditional execution, like `csel`): ISA proxy only, not the Cortex-A LLVM backend | *dynamic* row on the Pi floor device 2026-10-24 (`results/2026-10-24/dynamic-aarch64-floor-device.txt`): every field row flat at 20k and 200k, controls detected; bounds, does not clear, while the method check is open |
 | riscv64 (switched off 2026-10-24, #1184) | no decoder | `riscv32imac`: same ISA family, no conditional move; the `pow` select became a branch there under **both** toolchains, so riscv64 was the shipped target most likely to inherit it | no board; **not assessed**; no longer shipped until a user asks and it can be measured |
 
@@ -89,6 +89,22 @@ code is a `cmp`/`sbb` mask, branchless by inspection), so `subject-noslp`
 repeats x86_64 with `-C no-vectorize-slp`; and the template's `thumbv6m`
 cannot build our stack (`spin` needs compare-and-swap), so the low-end
 targets are `riscv32imac` and `thumbv7em`.
+
+**Scope: a verdict covers the driver's compilation, not the shipped one
+(lesson, 2026-11-28).** Each `#[checkct]` entrypoint is compiled as a
+function of its own. In the shipped binaries the same source is mostly
+inlined into its callers: loops over vectors of field elements, the
+prover's arithmetic. There it is compiled again, in the caller's context,
+and the optimiser is free to produce different machine code for it. A
+`secure` here is therefore a statement about the driver's machine code
+only, and does not carry to the release binary, even with an identical
+profile and toolchain. `CA-2` is the case: BINSEC ruled `HelioseleneField`
+branch-free while LLVM's CMOV converter turned its carry masks into jumps
+wherever it was inlined into a loop (`CRYPTO_AUDIT.md` §2.2). The check
+that covers the shipped code reads the release binary itself, or a
+line-table twin of it, and attributes what it finds to source through the
+inline frames: `scripts/ci/ct_branch_gate.py`. A BINSEC verdict on a
+primitive is read as evidence about that primitive compiled alone.
 
 **Operand domain (review, 2026-10-24).** The first records sampled operands
 by clearing the top two bits of a 32-byte encoding, which never reaches
@@ -281,7 +297,7 @@ difference that grows with the sample (square −7 → −35 → −106 for 20k 
 whose equal-familiarity `[fixed-pair]` companion itself crossed at 200k:
 two different fixed operand sets time differently. That is operand
 dependence, outside BINSEC's model, and it is
-[`CA-2`](../../design/CRYPTO_AUDIT.md) §2 (mechanism narrowed to the core:
+[`CA-2`](../../design/CRYPTO_AUDIT.md) §2 (named in §2.2: LLVM's x86 CMOV converter turns the field's carry masks into branches inside loops. Narrowed on 2026-10-25 to the core:
 equal clock, fewer cycles; not the P-state controller, SLP vectorisation
 or anything DOITM governs; for square and mul it needs the operation
 inlined into the loop, and behind a call boundary they are flat at 1M
@@ -292,9 +308,10 @@ device shows nothing on any row.
 The `[fixed-pair]` companion stays: the crossing is what made this a
 finding rather than a label. Two harness lessons are settled and built in
 (generate every input before the timing loop; never repeat a value inside a
-timed batch; a borderline `t` is settled by growing the sample). Until
-CA-2's mechanism is named, no dynamic row is a verdict about the code's
-security and the `dynamic/` crate is not offered upstream.
+timed batch; a borderline `t` is settled by growing the sample). CA-2's
+mechanism is named (`CRYPTO_AUDIT.md` §2.2). A dynamic row is evidence,
+not a verdict about the code's security: the verdict on shipped code is
+the branch gate. The `dynamic/` crate is not offered upstream.
 
 ## Record table 2026-10-24
 
@@ -385,11 +402,10 @@ wallet ships, fips204 0.5.0 branches on secret coefficients in `infinity_norm`,
   assume the valid range.
 - **What it does not cover.** It runs on x86_64 with checkct's toolchain
   (`nightly-2025-12-04`, the closest to the shipped LLVM) and its freestanding
-  target, not the shipped binary. The shipped-profile aarch64 and x86_64 builds are
-  checked by `scripts/ci/check_fips204_branch_counts.py`, which runs the fork's
-  `shekyl/check_branch_counts.py` with the pair recorded for
-  `ca3_pq_sign_timing`. The nightly `fips204-branch-count` job runs the
-  x86_64 pair.
+  target, not the shipped binary. The shipped binaries are checked by
+  `scripts/ci/ct_branch_gate.py` (its `fips204-helpers` subject, enforcing, and
+  `fips204`, report-only until `CA-5`'s review), per pull request on Linux x86_64
+  and on every release target in the full-matrix tier.
 
 ```bash
 CHECKCT_NIGHTLY=nightly-2025-12-04 CHECKCT_ONLY="fips204-tag fips204-fix" docs/formal/checkct/setup.sh

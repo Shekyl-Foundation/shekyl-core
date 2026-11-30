@@ -1301,10 +1301,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`P2P_3_IMPLEMENTATION_ROUND.md`](design/P2P_3_IMPLEMENTATION_ROUND.md) — fleet reachability is the round's operational surface
 
-- **`HelioseleneField` mul, square and sqrt take operand-dependent time on x86_64 (`CA-2`, found 2026-10-24), outside BINSEC's model; the mechanism is narrowed, not named.** Two x86_64 hosts reproduce it, the floor device does not; it is an operand-dependent cycle count of the core (turbostat: equal clock, fewer cycles), not P-state, not SLP, not governed by DOITM, and for square and mul it needs the operation inlined among its neighbours (flat behind a call boundary at 1M; sqrt's crossing fits familiarity). The platform offers no mitigation, so the fix is code-side. Reported upstream (monero-oxide/monero-oxide#210). Next PR: the inlined halves and the sparse-Montgomery Field25519 row.
-  - Owner: `CA-2` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2
-  - Target: pre-genesis
-
 - **The rest of the first-party round: divisors, generalized-bulletproofs, fcmps, ec-gadgets and circuit-abstraction leave the vendored set, and an upstream watch replaces the content manifest and the fork-tip canary.** `helioselene` went first (2026-11-29, as `shekyl-helioselene`) and set the template: move, rename and edit as separate commits; workspace lints with scoped allows only; provenance stamped; minimal lockfiles. Still open for Rick's round: crate names, the upstream watch, the fork repository's fate, licence notices, the Veridise provenance labels, and CA-1's crypto-bigint 0.5 plan.
   - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
   - Target: pre-genesis
@@ -1317,8 +1313,8 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `CA-6` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
   - Target: pre-genesis
 
-- **The 1.97 toolchain PR must re-pin the fips204 branch counts, on x86_64 and on the floor device.** A compiler change moves the counts in `scripts/ci/check_fips204_branch_counts.py`, and the nightly `fips204-branch-count` job goes red until they are read and re-pinned; a branch on a coefficient is a finding, not a re-pin.
-  - Owner: the toolchain PR, with `CA-3` — [`ca3_pq_branch_sweep_20261123.md`](benchmarks/ca3_pq_branch_sweep_20261123.md)
+- **The 1.97 toolchain PR must pass the shipped-binary branch gate on every release target and `shekyl-ct-barrier`'s assembly check, and re-review any gate line the new compiler moves.** The toolchain bump triggers the per-PR `ct-gate` workflow (Linux x86_64) and the `ct-barrier` workflow, and the full-matrix tier runs on it too; a moved line is reviewed again, and a branch on a secret is a finding, not a re-key.
+  - Owner: `CA-2` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2
   - Target: pre-genesis (trigger: the toolchain moves to 1.97)
 
 - **S interim: `block_weight_short_term_surge_factor` re-derived at BA-T10 (floor re-run of the batched Bp+ term); closes when the measured d24 `surge_max` is recorded and S re-signed.** The Bp+ term is measured (BA-Q9, #1319): with `Â` folded into the batch the floor device reads 3.659 ms per batched proof, so d24 is about 3.93, and the conservative bracket (the folded lone proof, 18.84 ms) is 3.67. S = 3, the integer below that bracket, is the signed value (C2-R2 Q3 re-signed 2026-11-08) and stays an Assumption: the rest of the composition is the 2026-09-05 capture's, BA-T10 re-runs the full sweep, and S is re-signed on its d24 value.

@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+"""Constant-time branch gate over a shipped binary (CA-2, CRYPTO_AUDIT.md §2.2).
+
+It reads a release binary built with line tables (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`,
+the shipped build's code with a line table beside it), attributes every conditional branch to the
+source frames inlined at it (`addr2line -i`), and classifies every branch any of whose frames lies in
+a SUBJECT, a secret-handling source region:
+
+- `loop`: a back-edge (target inside the function, at or before the branch) on a reviewed line. A
+  secret-dependent jump laid out backwards is a back-edge too, so the line must be reviewed;
+- `panic`: the taken or fall-through block reaches a panic within a few instructions (a never-taken
+  overflow or bounds check), on a reviewed line (the panic test is a heuristic);
+- `allowed`: its innermost subject frame (file:line) is in the reviewed allowlist with a reason, and
+  the source line still hashes to the entry's LINEHASH (a moved or edited line fails until reviewed);
+- `UNCLASSIFIED`: anything else. That fails, unless the subject is `--report-only`.
+
+An enforcing subject that matches no branch at all fails too: a gate asserts its subject exists
+(rule 47). Why it reads the shipped binary and not the primitive compiled alone:
+`docs/formal/checkct/README.md`, "Scope".
+
+Usage:
+  ct_branch_gate.py BINARY ARCH [--subject NAME ...] [--report-only NAME ...] [--allow FILE ...] [--list]
+  ct_branch_gate.py --selftest
+ARCH: x86_64 | aarch64 | x86_64-pe (windows-gnu) | x86_64-macho | aarch64-macho
+"""
+
+import argparse
+import collections
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+# Secret-handling source regions, by the path addr2line reports.
+SUBJECTS = {
+    # HelioseleneField's arithmetic (red256/red512/red1, Sub, invert, pow, sqrt) and its wrappers.
+    "helioselene-field": re.compile(r"helioselene/src/field/"),
+    # ML-KEM (fips203): decapsulation's K-PKE decrypt/encrypt, NTT, compress/decompress, the compare.
+    "fips203": re.compile(r"fips203[^ ]*/src/"),
+    # ML-DSA (fips204): the coefficient helpers its fork made branch-free.
+    # A git dependency (the Shekyl fork) sits at `fips204-<hash>/<rev>/src/`, a registry one at
+    # `fips204-<version>/src/`.
+    "fips204-helpers": re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"),
+    # ec-divisors (FCMP++'s divisor code: `Divisor::merge`, the polynomial arithmetic). Its own
+    # selects go through `subtle`; this subject counts the branches its source lines carry.
+    "divisors": re.compile(r"crypto/divisors/src/"),
+    # ff's batch inversion (inlined copies of the field arithmetic).
+    "ff-batch": re.compile(r"/ff-0\.13[^/]*/src/batch\.rs"),
+    # The prover: generalized-bulletproofs and its circuit abstraction and EC gadgets, and FCMP++.
+    "prover": re.compile(r"crypto/(?:generalized-bulletproofs[^/]*|fcmps)/"),
+    # ML-DSA signing (fips204), all of it (the `fips204-helpers` subject is its old, narrower form).
+    "fips204": re.compile(r"fips204[^ ]*/src/"),
+    # subtle, when inlined under a subject (ct_ne, conditional_assign): judged by its caller's frame.
+    "subtle": re.compile(r"subtle-[0-9.]+/src/"),
+}
+TOOLS = {
+    "aarch64": ("aarch64-linux-gnu-objdump", "aarch64-linux-gnu-addr2line"),
+    "x86_64": ("objdump", "addr2line"),
+    # windows-gnu: a PE with DWARF line tables, read with the mingw-w64 binutils.
+    "x86_64-pe": ("x86_64-w64-mingw32-objdump", "x86_64-w64-mingw32-addr2line"),
+    # x86_64-apple-darwin: a Mach-O image with its DWARF in a .dSYM beside it (dsymutil), read with
+    # the LLVM tools (llvm-addr2line finds <image>.dSYM by itself).
+    "x86_64-macho": ("llvm-objdump", "llvm-addr2line"),
+    "aarch64-macho": ("llvm-objdump", "llvm-addr2line"),
+}
+SECTION = {"x86_64-macho": "__text", "aarch64-macho": "__text"}
+NM = {"x86_64-pe": "x86_64-w64-mingw32-nm", "x86_64-macho": "llvm-nm", "aarch64-macho": "llvm-nm"}
+CONDITIONAL = {
+    "aarch64": re.compile(r"^(b\.[a-z]+|cbz|cbnz|tbz|tbnz)$"),
+    "x86_64": re.compile(r"^j(?!mp)[a-z]+$"),
+    "x86_64-pe": re.compile(r"^j(?!mp)[a-z]+$"),
+    "x86_64-macho": re.compile(r"^j(?!mp)[a-z]+$"),
+    "aarch64-macho": re.compile(r"^(b\.[a-z]+|cbz|cbnz|tbz|tbnz)$"),
+}
+# A jump or call operand's target: GNU objdump prints `401234 <f+0x4>`, llvm-objdump `0x401234 <f+0x4>`.
+TARGET = re.compile(r"\b(?:0x)?([0-9a-f]+)(?: <|$)")
+PANIC_WINDOW = 6
+
+
+def disassemble(binary, arch):
+    text = subprocess.run(
+        [TOOLS[arch][0], "-d", "--no-show-raw-insn", "-C", "-j", SECTION.get(arch, ".text"), binary],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    functions, current = [], None
+    for line in text.splitlines():
+        header = re.match(r"^([0-9a-f]+) <(.+)>:$", line)
+        if header:
+            current = (int(header.group(1), 16), header.group(2), [])
+            functions.append(current)
+            continue
+        row = re.match(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$", line)
+        if row and current is not None:
+            current[2].append((int(row.group(1), 16), row.group(2), row.group(3).strip()))
+    return functions
+
+
+def panic_targets(binary, arch="x86_64"):
+    """Addresses of panic entry points (by symbol), to recognise GOT-indirect calls too."""
+    names = subprocess.run([NM.get(arch, "nm"), "-C", "--defined-only", binary], capture_output=True, text=True).stdout
+    panics = set()
+    for line in names.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) == 3 and re.search(r"core::panicking|panic_const|panic_bounds_check|slice_.*_fail|unwrap_failed|expect_failed|handle_alloc_error", parts[2]):
+            panics.add(int(parts[0], 16))
+    got = {}
+    if arch.endswith("-macho"):
+        return panics, got  # no GOT-relative panic calls to resolve: the panic paths are local symbols
+    relocs = subprocess.run(["readelf", "-rW", binary], capture_output=True, text=True).stdout
+    for line in relocs.splitlines():
+        m = re.match(r"^([0-9a-f]+)\s+[0-9a-f]+\s+R_(?:X86_64|AARCH64)_RELATIVE\s+([0-9a-f]+)", line.strip())
+        if m and int(m.group(2), 16) in panics:
+            got[int(m.group(1), 16)] = True
+    return panics, got
+
+
+def reaches_panic(body, index, panics, got):
+    """Does the block starting at body[index] call a panic within PANIC_WINDOW instructions?"""
+    for _, mnemonic, operands in body[index:index + PANIC_WINDOW]:
+        if mnemonic in ("call", "callq", "bl"):
+            direct = re.search(r"\b(?:0x)?([0-9a-f]+) <", operands)
+            if direct and int(direct.group(1), 16) in panics:
+                return True
+            indirect = re.search(r"# ([0-9a-f]+)", operands)
+            if indirect and int(indirect.group(1), 16) in got:
+                return True
+            if re.search(r"panic", operands):
+                return True
+        if mnemonic in ("ret", "jmp", "b"):
+            return False
+    return False
+
+
+def frames(binary, arch, addresses):
+    result = {}
+    for start in range(0, len(addresses), 2000):
+        chunk = addresses[start:start + 2000]
+        out = subprocess.run(
+            [TOOLS[arch][1], "-a", "-f", "-i", "-C", "-e", binary] + [hex(a) for a in chunk],
+            check=True, capture_output=True, text=True,
+        ).stdout.splitlines()
+        current, i = None, 0
+        while i < len(out):
+            if re.match(r"^0x[0-9a-f]+$", out[i]):
+                current = int(out[i], 16)
+                result[current] = []
+                i += 1
+                continue
+            result[current].append((out[i], out[i + 1]))
+            i += 2
+    return result
+
+
+def load_allowlist(paths):
+    allowed = {}
+    for path in paths:
+        for key, hashes in load_one(path).items():
+            allowed.setdefault(key, {}).update(hashes)
+    return allowed
+
+
+def load_one(path):
+    """KEY<TAB>LINEHASH<TAB>REASON. LINEHASH binds the entry to the reviewed source text.
+
+    A key may repeat with different hashes: a line-0 key (`<file>:0@<function>`) is bound to the
+    line that inlined it, and one function is inlined from several lines. Returns
+    {key: {linehash: reason}}."""
+    allowed = {}
+    for line in open(path):
+        line = line.rstrip("\n")
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3 or not re.fullmatch(r"[0-9a-f]{12}", parts[1]) or not parts[2].strip():
+            raise SystemExit(f"allowlist entry is not KEY<TAB>LINEHASH<TAB>REASON: {line}")
+        allowed.setdefault(parts[0], {})[parts[1]] = parts[2]
+    return allowed
+
+
+def line_hash(text):
+    return hashlib.sha256(text.strip().encode()).hexdigest()[:12]
+
+
+_SOURCE = {}
+
+
+def source_line(path_line):
+    """The source text at `path:line` as addr2line reported it, or None if the file can't be read."""
+    path, _, rest = path_line.partition(":")
+    m = re.match(r"(\d+)", rest)
+    if not m:
+        return None
+    if path not in _SOURCE:
+        try:
+            _SOURCE[path] = open(path, encoding="utf-8", errors="replace").read().split("\n")
+        except OSError:
+            _SOURCE[path] = None
+    lines = _SOURCE[path]
+    n = int(m.group(1))
+    return lines[n - 1] if lines and 0 < n <= len(lines) else None
+
+
+def line_matches(path_line, expected):
+    """Does the text at path_line hash to one of `expected` (a hash, or a collection of hashes)?"""
+    text = source_line(path_line)
+    if text is None:
+        return False
+    h = line_hash(text)
+    return h == expected if isinstance(expected, str) else h in expected
+
+
+def short(path_line):
+    """`<crate dir>/src/<path>:<line>`, the crate dir being the segment before the LAST `/src/`.
+
+    Registry crates sit under cargo's own `registry/src/`, so the first `/src/` is not the crate's.
+    """
+    path, _, rest = path_line.partition(":")
+    if "/src/" in path:
+        head, tail = path.rsplit("/src/", 1)
+        return f"{head.rsplit('/', 1)[-1]}/src/{tail}:{rest.split(' ')[0]}"
+    return path_line
+
+
+def classify(branches, where, subjects, allowed, want_list=False):
+    """Classify each branch by the first subject frame inlined at it.
+
+    `branches`: (addr, function name, is back-edge, reaches panic, mnemonic);
+    `where`: addr -> [(function, "path:line"), ...] innermost first (addr2line -i order).
+    Returns (tally, unclassified, examples, listing)."""
+    tally = {s: collections.Counter() for s in subjects}
+    unclassified = collections.Counter()
+    examples = {}
+    listing = []
+    for addr, name, back, panic, mnemonic in branches:
+        fs = where.get(addr, [])
+        hit = [(s, f) for f in fs for s in subjects if SUBJECTS[s].search(f[1])]
+        if not hit:
+            continue
+        subject, frame = hit[0]
+        key = short(frame[1])
+        # Line 0: code the compiler emitted with no source line (in an inlined function, often its
+        # bounds checks); llvm-addr2line prints it as `:0`, GNU addr2line as `:?`. It has no text to
+        # hash, so it is reviewed as `<file>:0`, bound to the text of the line that inlined it (the
+        # next frame out). The tools name such a frame's function differently, so the key carries
+        # none. With no outer frame it cannot match, and stays UNCLASSIFIED.
+        if re.search(r":(?:0|\?)(?:\D|$)", frame[1]):
+            key = re.sub(r":\?$", ":0", key.split(" ")[0])
+            outer = fs[fs.index(frame) + 1][1] if fs.index(frame) + 1 < len(fs) else None
+            frame = (frame[0], outer if outer else frame[1])
+        # A back-edge is a loop only on a reviewed line: a secret-dependent jump laid out backwards
+        # is a back-edge too (53 of CA-2's carry jumps at red.rs were). A never-taken panic passes
+        # only on a reviewed line too: the six-instruction panic test is a heuristic.
+        ok = key in allowed and line_matches(frame[1], allowed[key])
+        if back and ok:
+            cls = "loop"
+        elif panic and ok:
+            cls = "panic"
+        elif ok:
+            cls = "allowed"
+        else:
+            cls = "UNCLASSIFIED"
+            tag = (" (back-edge)" if back else "") + (" (panic)" if panic else "") + (" (line changed)" if key in allowed else "")
+            unclassified[(subject, key + tag, frame[0].split("::h")[0][-80:])] += 1
+            examples.setdefault((subject, key + tag), (hex(addr), name[:100], mnemonic))
+        tally[subject][cls] += 1
+        if want_list and cls not in ("loop", "panic", "allowed"):
+            text = source_line(frame[1])
+            listing.append((subject, cls, hex(addr), mnemonic, key, line_hash(text) if text is not None else "no-source", name[:90]))
+    return tally, unclassified, examples, listing
+
+
+def verdict(tally, unclassified, examples, listing, subjects, report_only, out=print):
+    """Print the tallies and return the exit code: unclassified branches in an enforcing subject,
+    or an enforcing subject with no branch at all, fail."""
+    for s in subjects:
+        t = tally[s]
+        mode = " (report-only)" if s in report_only else ""
+        out(f"  {s:<17} loop={t['loop']} panic={t['panic']} allowed={t['allowed']} UNCLASSIFIED={t['UNCLASSIFIED']}{mode}")
+    for (subject, key, fn), n in sorted(unclassified.items(), key=lambda x: (-x[1], x[0])):
+        ex = examples[(subject, key)]
+        label = "REPORTED" if subject in report_only else "UNCLASSIFIED"
+        out(f"  {label} {subject} {key} x{n}  ({fn}; e.g. {ex[2]} at {ex[0]} in {ex[1]})")
+    for row in listing:
+        out("  list " + " ".join(map(str, row)))
+    enforcing = [s for s in subjects if s not in report_only]
+    missing = [s for s in enforcing if sum(tally[s].values()) == 0]
+    if missing:
+        out(f"FAIL: no branch attributed to subject(s) {missing}: is the subject in this binary?")
+        return 1
+    if any(subject not in report_only for (subject, _, _) in unclassified):
+        out("FAIL: unclassified conditional branch(es) in a secret-handling subject")
+        return 1
+    out("PASS")
+    return 0
+
+
+def selftest():
+    """Plant source files and synthetic branches; require each rule to hold."""
+    ok = True
+    with tempfile.TemporaryDirectory() as t:
+        src = os.path.join(t, "shekyl-helioselene", "src", "field", "verified")
+        os.makedirs(src)
+        red = os.path.join(src, "red.rs")
+        lines = ["fn red512() {", "    let carry = carry.wrapping_neg();", "    for j in 0..4 {", "    }", "}"]
+        open(red, "w").write("\n".join(lines) + "\n")
+        key = lambda n: f"shekyl-helioselene/src/field/verified/red.rs:{n}"
+        allowed = {key(3): {line_hash(lines[2]): "loop over a fixed count"}}
+        fr = lambda n: [("red512", f"{red}:{n}")]
+        subj = ["helioselene-field"]
+
+        def run(branches, where, allow=allowed, report_only=(), subjects=subj):
+            res = classify(branches, where, subjects, allow)
+            return verdict(*res, subjects, set(report_only), out=lambda *_: None)
+
+        cases = [
+            ("a carry jump on an unreviewed line fails", run([(1, "f", False, False, "jb")], {1: fr(2)}) == 1),
+            ("a back-edge on an unreviewed line fails", run([(1, "f", True, False, "jb")], {1: fr(2)}) == 1),
+            ("a back-edge on a reviewed line passes", run([(1, "f", True, False, "jne")], {1: fr(3)}) == 0),
+            ("a reviewed key whose text changed fails",
+             run([(1, "f", True, False, "jne")], {1: fr(3)}, {key(3): {"000000000000": "stale"}}) == 1),
+            ("an enforcing subject with no branch fails", run([], {}) == 1),
+            ("a report-only subject's unclassified branch does not fail",
+             run([(1, "f", True, False, "jne")], {1: fr(3)}) == 0
+             and run([(2, "g", False, False, "jb")], {2: [("p", "/x/crypto/fcmps/src/lib.rs:9")]},
+                     report_only=("prover",), subjects=["helioselene-field", "prover"]) == 1
+             and run([(1, "f", True, False, "jne"), (2, "g", False, False, "jb")],
+                     {1: fr(3), 2: [("p", "/x/crypto/fcmps/src/lib.rs:9")]},
+                     report_only=("prover",), subjects=["helioselene-field", "prover"]) == 0),
+            ("a line-0 frame binds to the line that inlined it",
+             run([(1, "f", False, False, "jb")], {1: [("inner", f"{red}:0"), ("outer", f"{red}:3")]},
+                 {key(0): {line_hash(lines[2]): "bounds check inlined at line 3"}}) == 0),
+        ]
+    for name, passed in cases:
+        print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
+        ok &= passed
+    return 0 if ok else 1
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("binary", nargs="?")
+    p.add_argument("arch", nargs="?", choices=sorted(TOOLS))
+    p.add_argument("--subject", action="append", choices=sorted(SUBJECTS))
+    p.add_argument("--report-only", action="append", default=[], choices=sorted(SUBJECTS),
+                   help="a subject that is printed but never fails (under review)")
+    p.add_argument("--allow", action="append", default=[], help="allowlist file; may repeat")
+    p.add_argument("--list", action="store_true", help="print every unclassified branch with its frames")
+    p.add_argument("--selftest", action="store_true")
+    a = p.parse_args(argv)
+    if a.selftest:
+        return selftest()
+    if not a.binary or not a.arch:
+        p.error("BINARY and ARCH are required")
+    subjects = (a.subject or []) + [s for s in a.report_only if s not in (a.subject or [])]
+    if not subjects:
+        p.error("name at least one --subject")
+    allowed = load_allowlist(a.allow)
+    functions = disassemble(a.binary, a.arch)
+    panics, got = panic_targets(a.binary, a.arch)
+    branches = []
+    for start, name, body in functions:
+        index_of = {addr: i for i, (addr, _, _) in enumerate(body)}
+        end = body[-1][0] if body else start
+        for i, (addr, mnemonic, operands) in enumerate(body):
+            if not CONDITIONAL[a.arch].match(mnemonic):
+                continue
+            t = TARGET.search(operands)
+            target = int(t.group(1), 16) if t else None
+            back = target is not None and start <= target <= addr <= end
+            panic = reaches_panic(body, i + 1, panics, got) or (
+                target in index_of and reaches_panic(body, index_of[target], panics, got))
+            branches.append((addr, name, back, panic, mnemonic))
+    where = frames(a.binary, a.arch, [b[0] for b in branches])
+    if not any(where.values()) or all(f[0][1].startswith("??") for f in where.values() if f):
+        print("FAIL: the binary has no line tables")
+        return 1
+    print(f"{a.arch} {os.path.basename(a.binary)}")
+    return verdict(*classify(branches, where, subjects, allowed, a.list), subjects, set(a.report_only))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

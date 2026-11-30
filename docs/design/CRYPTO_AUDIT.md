@@ -4,8 +4,11 @@
 birth in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2). `CA-1` is
 ignored in `cargo audit` by ruling (Rick, 2026-10-24); its long-term fix is
 not yet designed. `CA-2` opened 2026-10-24 from CA-1's dynamic measurement:
-operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64,
-mechanism open (§2). `CA-3` opened 2026-11-21 by Rick's ruling: no
+operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64.
+Its mechanism is LLVM's x86 CMOV converter turning the field's carry masks into
+branches inside loops, and its fix passes the masks through a value barrier
+(§2.2). CA-2 closes with that fix's merge, by Rick's ruling of 2026-11-30.
+`CA-3` opened 2026-11-21 by Rick's ruling: no
 registered timing evidence then covered any of Shekyl's post-quantum signers (§3).
 All three signers have since passed their registered runs. CA-3 closed on
 2026-11-25 (§3.1–§3.3). `CA-4` was split from CA-2 by Rick's ruling of
@@ -29,7 +32,7 @@ bump's commit is its record.
 | Id | Finding | Status |
 | --- | --- | --- |
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
-| `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **OPEN 2026-10-24** — mechanism open (§2) |
+| `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **CLOSED with the fix's merge (#1599)**, by Rick's ruling of 2026-11-30: mechanism named, masks behind a value barrier, the shipped-binary branch gate holding it on every release target (§2.2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
@@ -420,10 +423,92 @@ follow-up from this PR. The [desktop results](../formal/checkct/results/2026-11-
 are flat: ordinary-release halves ≤2.50, fat-LTO halves ≤1.95,
 Montgomery-sparse square 3.16 and mul 1.18. The nulls and positive
 controls met their lines. These results do not localise the previously
-observed field timing effect, and CA-2 remains open.
+observed field timing effect; §2.2 names the mechanism.
 
 The ML-KEM-768 validity gap this registration also covered is its own row
 since 2026-11-22: `CA-4` (§4).
+
+### 2.2 The mechanism and the fix (2026-11-30)
+
+**The mechanism.** `red512` reduces a 512-bit product with masks written
+branch-free: `carry.wrapping_neg() & TWO_MODULUS_255_DISTANCE`, for the
+384th- and 256th-bit carries (`red.rs`). Standalone, the field functions
+compile to `cmov`/`setb` selects, which is what BINSEC verified. Inlined
+into a loop (a direct square or mul loop, the prover's vector arithmetic,
+`Divisor::merge`, batch inversion), LLVM's x86 CMOV converter turns the
+select back into a conditional jump on the carry: a `jb` over two register
+zeroings, some of them laid out as loop back-edges. The time then follows
+the carry. aarch64 compiles the same masks to `csel`, which is why the
+floor device was always flat.
+
+**Prior public report.** monero-oxide#207 (open since 2026-10-13) reports
+the masks becoming branches. Shekyl's additions:
+- **The cause:** the CMOV converter. With `-C llvm-args=-x86-cmov-converter=false`
+  the jumps go, and so does the timing difference (Round 0's four-arm session,
+  the converter-off arm flat).
+- **The reach:** the shape is inlined into the prover, divisor and curve code of
+  the shipped binaries: about 30 functions and 180 sites in a release
+  `shekyl-cli`, 33 functions and 200 sites in alpha.12's.
+- **`invert.rs`'s loop masks:** four more 0-or-all-ones masks in the same family.
+- **A shipped-binary gate** that finds the shape (below).
+
+**The fix.** Each of the field's nine 0-or-all-ones masks passes through
+`shekyl-ct-barrier`'s `value_barrier_u64`, an empty `asm!` register identity
+that no LLVM pass sees through:
+- `red256`'s `high_bit`, and `red512`'s two carries;
+- `red1`'s `borrow` and `Sub`'s `underflowed`;
+- `invert`'s `a_is_odd`, `a_lt_b`, `u_sub_v_neg` and `result_is_odd`.
+
+The divisor code gets no barrier: a Memcheck taint probe of the divisor path
+found only validity exits and overflow checks that are never taken. Every
+value is the one the verified code computes. A 1,000,000-iteration
+equivalence against the field before the change is bit-identical, and the
+change to `src/field/verified/` is logged in the crate's README.
+
+**The measurements** (Round 0, shekyl-dev records; registered before each
+run):
+- **dudect on the Tiger Lake laptop where CA-2 was found** (session 2,
+  500,000 per class): the current field crosses (|t| 39.5 and 21.8 on the
+  constant rows), and the fix reads flat (worst row 2.32).
+- **dudect on a bare-metal Core Ultra 7 under Linux:** the current field
+  crosses (|t| 33 to 191), and the fix reads flat (worst 2.07).
+- **Cost on the floor device:** +0.0 % to +2.2 % per field operation against
+  the current field.
+- **The shipped binaries:** no carry jump on any release target.
+  - Linux x86_64 and aarch64, windows-gnu, windows-msvc (`shekyld` and the GUI
+    wallet), macOS x86_64 and aarch64, and FreeBSD x86_64.
+  - The cross targets were built to `cargo xtask plan`'s recipe: the Rust flags,
+    the four binaries together, and macOS's deployment target.
+
+**Status: CLOSED** with this fix's merge (#1599), by Rick's ruling of
+2026-11-30. The original close criterion asked for flat on both x86_64 hosts
+of the finding: the Tiger Lake workstation and a fleet VM whose CPU was not
+recorded. The fix is measured flat on the Tiger Lake laptop and on the
+bare-metal Core Ultra 7, which is a stronger second host than the fleet VM
+would have been: known silicon, no hypervisor noise, and a different Intel
+generation from Tiger Lake. The lasting evidence is the gate on all seven
+release targets; dudect confirms it.
+
+**The gate.** `scripts/ci/ct_branch_gate.py` reads a release binary's
+line-table twin. It attributes every conditional jump to source through the
+inline frames and fails on any jump in a secret-handling subject that is not
+on a reviewed line. Each reviewed line is bound to a hash of its text, and a
+loop back-edge or a panic passes only on a reviewed line, because a
+secret-dependent jump laid out backwards is a back-edge too.
+- **Enforcing:** the field (including its inlined copies), the divisors, `ff`'s
+  batch inversion, ML-KEM (fips203) and fips204's coefficient helpers.
+- **Report-only until CA-5's review:** the prover's own code and the rest of
+  fips204 (§5).
+- **Windows MSVC, at each release on the Windows seat:** CI builds no MSVC
+  binary. The seat runs the strict rule over the MSVC release binaries and the
+  GUI wallet, and the GUI release, the shipped Windows prover, does not
+  publish without that record (`docs/RELEASE_CHECKLIST.md`).
+  - The seat's scan reads the PDB with LLVM's native reader, `llvm-symbolizer`'s
+    default (LLVM 22.1.3), which has no Windows dependency. On PR C's MSVC twins
+    it gives inline frames at about 95 % of jump addresses, and every gate key
+    the strict rule needs. DIA drops inner frames at about 40 % of them.
+  - What remains before the scan can move into CI is an MSVC build there, and a
+    run of the same reader on Linux.
 
 ## 3. `CA-3` — no constant-time evidence for post-quantum signing
 

@@ -18,6 +18,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths: *barrier_paths
+  # The release checklist dispatches it on the release commit.
+  workflow_dispatch:
 
 concurrency:
   group: ct-barrier-${{ github.ref }}

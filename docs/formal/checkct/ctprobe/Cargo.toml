@@ -1,0 +1,27 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# Memcheck taint probe for CA-2's fix (CRYPTO_AUDIT.md §2.2): the field's batch loops and the
+# divisor code's scalar path over operands Memcheck has marked undefined. Not a workspace member:
+# it is a measurement harness, built and run by the ct-gate workflow beside ct-dynamic.
+[package]
+name = "ct-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+ff = { version = "0.13", default-features = false }
+group = { version = "0.13", default-features = false }
+helioselene = { package = "shekyl-helioselene", path = "../../../../rust/shekyl-helioselene" }
+ec-divisors = { path = "../../../../rust/shekyl-oxide/crypto/divisors", default-features = false }
+
+[profile.release]
+# Parity with rust/Cargo.toml [profile.release], plus line tables for Memcheck's reports.
+panic = "abort"
+overflow-checks = true
+debug = "line-tables-only"
