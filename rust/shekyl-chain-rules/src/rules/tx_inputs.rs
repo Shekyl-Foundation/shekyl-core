@@ -87,7 +87,7 @@ impl TxRule for I1 {
 /// CSR-3a register as DIVERGENT with identity-on-Fakechain as the failure.
 ///
 /// **The number is derived.** [`MAX_FCMP_INPUTS`] is
-/// [`shekyl_wire::transaction::weight::derive_input_cap`]: the most inputs
+/// `shekyl-wire`'s `derive_input_cap` (crate-private): the most inputs
 /// `TX_WEIGHT_LIMIT` admits at
 /// the lightest legal shape, over every legal tree depth (`ICD-R1`). It
 /// counts the whole `vin`. A count past it is this row. The check sits

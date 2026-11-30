@@ -384,7 +384,7 @@ pub trait OutputSelector: Send + Sync + 'static {
 /// `layers` is `None` when the build has no spend depth yet (no tree, or a
 /// tree with nothing to spend). Selection then uses the consensus count cap.
 /// It does not invent the shallowest tree: that path classifies sync and does
-/// not assemble. A resolved depth uses [`max_buildable_inputs`], which falls
+/// not assemble. A resolved depth uses [`max_buildable_inputs`](shekyl_tx_weight::max_buildable_inputs), which falls
 /// as the tree deepens. The with-change shape is the heavier one.
 #[must_use]
 pub(crate) fn transfer_input_limit(recipients: usize, layers: Option<SpendLayers>) -> usize {
