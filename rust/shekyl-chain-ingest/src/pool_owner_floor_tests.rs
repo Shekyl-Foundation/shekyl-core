@@ -23,6 +23,11 @@
 //! store, the block path's work on the same cores. The proof worker count is chosen from
 //! these figures (`PROOF_WORKERS`, provisional until then).
 
+// The production debug-macro lint treats a file as test code only when the
+// file itself carries this attribute; the figures are printed for the run
+// sheet.
+#![cfg(test)]
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
