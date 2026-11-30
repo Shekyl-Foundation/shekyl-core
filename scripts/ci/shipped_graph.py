@@ -100,6 +100,8 @@ class GraphError(ValueError):
 # Crates that will ship and no shipped build links yet (CF-R26). Each leaves
 # this table in the change that adds it to a shipped graph.
 HEADED_FOR_PRODUCTION: dict[str, str] = {
+    "shekyl-ct-barrier": "the constant-time value barrier; helioselene's field links it with "
+    "CA-2's fix (CRYPTO_AUDIT.md §2), the PR after it",
     "shekyl-multisig": "the multisig wallet's signing ceremony; the wallet engine links it in "
     "multisig slice 4a-2 (MULTISIG_SLICE4A_BRIEF)",
 }
