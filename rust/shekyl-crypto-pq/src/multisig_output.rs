@@ -32,7 +32,7 @@
 use crate::secret_scalar::canonical_secret_scalar;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
-use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
+use curve25519_dalek::edwards::EdwardsPoint;
 use hkdf::Hkdf;
 use sha2::Sha512;
 use shekyl_address::multisig_address::{MultisigAddressPayload, HYBRID_KEM_PUBKEY_LEN};
@@ -46,6 +46,7 @@ use crate::encrypted_output_field::EncryptedOutputField;
 use crate::error::CryptoError;
 use crate::kem::{HybridKemSecretKey, X25519_KEM_CT_LEN};
 use crate::key_image::KeyImage;
+use crate::keys::SpendPublicKey;
 use crate::leaf_commitment::{
     pqc_leaf_commitment, PqcLeafCommitment, PqcLeafCommitmentError, PQC_LEAF_ENTRY_LEN,
     PQC_LEAF_POINT_LEN,
@@ -112,13 +113,35 @@ fn split_kem_pubkey(pubkey: &[u8]) -> Result<([u8; 32], &[u8]), CryptoError> {
 }
 
 fn group_point(bytes: &[u8; 32]) -> Result<EdwardsPoint, CryptoError> {
-    let point = CompressedEdwardsY(*bytes)
-        .decompress()
-        .ok_or(CryptoError::InvalidKeyMaterial)?;
-    if point == EdwardsPoint::default() || !point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
+    SpendPublicKey::from_canonical_bytes(*bytes).prime_order_point()
+}
+
+/// Whether an output can be built to this group: the points, the spend key
+/// their sum compresses to, and every KEM key. These are the refusals
+/// [`construct_multisig_output`] makes on the address, and none of the
+/// transaction work. A sender checks a group here before it selects inputs.
+///
+/// The address crate stores `b_group` and `y_group` as opaque bytes. Their
+/// prime-order check, and the ML-KEM parse the address crate does not make,
+/// live here because this is where the points are used.
+///
+/// # Errors
+///
+/// [`CryptoError::InvalidKeyMaterial`] when a group point is not
+/// prime-order, when the points' sum is the identity, or when a KEM key is
+/// the wrong length. [`CryptoError::LowOrderPoint`] and
+/// [`CryptoError::EncapsulationFailed`] when a KEM key cannot be
+/// encapsulated to.
+pub fn check_group_keys(address: &MultisigAddressPayload) -> Result<(), CryptoError> {
+    let spend = group_point(address.b_group())? + group_point(address.y_group())?;
+    let spend_key = spend.compress().to_bytes();
+    let (group_x25519, group_ml_kem) = split_kem_pubkey(address.group_kem_pubkey())?;
+    crate::output::check_recipient_keys(&spend_key, &group_x25519, group_ml_kem)?;
+    for member in address.hybrid_kem_pubkeys() {
+        let (x25519, ml_kem) = split_kem_pubkey(member)?;
+        crate::output::parse_recipient_kem(&x25519, ml_kem)?;
     }
-    Ok(point)
+    Ok(())
 }
 
 fn hashes_aad(out_idx: u8, n: u8) -> [u8; 2] {
@@ -199,18 +222,18 @@ impl MultisigOutputData {
 ///
 /// # Errors
 ///
-/// [`CryptoError::InvalidKeyMaterial`] for an address point that is not a
-/// prime-order, non-identity point. The KEM keys need no check here: a
-/// [`MultisigAddressPayload`] exists only once its keys are the right
-/// shape, canonical and pairwise different.
-/// [`CryptoError::InvalidInput`] for an output index above 255 (the `0x0D`
-/// entry names its output in one byte); the solo core's own errors.
+/// As [`check_group_keys`] for the address, then the solo core's own
+/// errors. [`CryptoError::InvalidInput`] for an output index above 255
+/// (the `0x0D` entry names its output in one byte).
 pub fn construct_multisig_output(
     position: OutputPosition<'_>,
     address: &MultisigAddressPayload,
     amount: u64,
     network: &NetworkId,
 ) -> Result<MultisigOutputData, CryptoError> {
+    // The address's refusals first, the ones a sender checks before it
+    // selects inputs: an output is built only to a group that check passes.
+    check_group_keys(address)?;
     let tx_key = position.tx_key();
     let output_index = position.index();
     let out_idx = u8::try_from(output_index)
