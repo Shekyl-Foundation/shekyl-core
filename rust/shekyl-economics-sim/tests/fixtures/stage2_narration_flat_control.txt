@@ -2,7 +2,7 @@ Traffic: standard, at seed 1 (ECONOMICS_SIM_PRODUCTION_REBASE.md §5.35): each b
 FEE ARM: CONTROL — flat 0.100 SKL per transaction at every height. A declared divergence: the chain charges no flat fee (ECONOMICS_SIM_PRODUCTION_REBASE.md §4).
 
 Stage-2 archival burden trajectory (§12.1 checkpoint 1)
-outputs = carried txs x 2 (1in/2out normal traffic, drives tree depth); archival bytes = Σ carried txs x archival_len(1in/2out @ depth) (9939..12627 B/tx shallow..deep);
+outputs = carried txs x 2 (1in/2out normal traffic, drives tree depth); archival bytes = Σ carried txs x archival_len(1in/2out @ depth) (10579..12627 B/tx shallow..deep);
 carried = what the producer's fill rule admits at the effective median (ESR-6), not the schedule's demand;
 n = shard_of(cumulative archival bytes), W = 3.0 MB/shard (SHT-Q2)
 burden = n x W x storage($/B/yr, Kryder); base = 1e-11 $/B/yr; funding + clearance (A1) land next
@@ -13,15 +13,15 @@ Kryder band swept (DQ-2B):
   - 25%/yr (long-run historical $/GB decline)
 
 scenario                years  final_outputs       final_GB    final_n final_burden$/yr@0%
-baseline_steady_state      10      105987292         631.67     210555             6.32
-boom_bust_cycle            10       92586196         551.35     183782             5.51
-sustained_growth           20      211107292        1261.70     420567            12.62
-stuffing_attack             2       21891402         127.64      42545             1.28
-stake_concentration        10      105987292         631.67     210555             6.32
-mass_unstaking              5       53427292         316.65     105549             3.17
+baseline_steady_state      10      105987200         631.67     210555             6.32
+boom_bust_cycle            10       92585990         551.35     183781             5.51
+sustained_growth           20      211107202        1261.70     420567            12.62
+stuffing_attack             2       21891204         127.64      42545             1.28
+stake_concentration        10      105987200         631.67     210555             6.32
+mass_unstaking              5       53427200         316.65     105549             3.17
 chain_bootstrap             5       39888696         235.50      78501             2.36
-late_chain_tail             5      603557010        3704.58    1234861            37.05
-high_history_low_activity     60      526628720        3218.90    1072965            32.19
+late_chain_tail             5      603557360        3704.59    1234862            37.05
+high_history_low_activity     60      526628522        3218.90    1072965            32.19
 
 Reading: `final_n` is the D2 operand at horizon; `final_burden` is the
 whole-corpus annual storage cost under the BINDING 0%/yr Kryder case.
@@ -91,7 +91,7 @@ Knee band [500000, 2250000, 10000000] closed shards; the shipped middle is 6.75 
 scenario                best-cand        flat-25 ratio @rate      best-cand ratio @rate    R sustained @10%
                                                                                               flat     best
 baseline_steady_stat   90%/500000    382.96  155.01   77.81    384.38  155.58   78.10     466.87   468.60
-boom_bust_cycle        90%/500000    438.42  177.45   89.08    439.39  177.85   89.28     534.48   535.67
+boom_bust_cycle        90%/500000    438.42  177.46   89.08    439.39  177.85   89.28     534.49   535.68
 sustained_growth       90%/500000     41.08   16.63    8.35     42.68   17.28    8.67      50.08    52.03
 stuffing_attack      90%/10000000       inf     inf     inf       inf     inf     inf        inf      inf
 stake_concentration    90%/500000    382.96  155.01   77.81    384.38  155.58   78.10     466.87   468.60
@@ -130,13 +130,13 @@ its fee burn has destroyed the circulating supply, so burn_pct -> 0 and the fee
 leg with it) and is read for shape only.
 scenario                final_n  xover    flat@2  best@2    flat@5  best@5   flat@10 best@10   flat-25 ratio @10% at y10/20/30/40/50/60
 baseline_steady_stat    1293851    y31       y43   never       y36     y41       y32     y34   77.81 8.35 1.27 0.27 0.11 0.07
-boom_bust_cycle         1127684    y32       y44    y58*       y37    y40*       y32     y34   89.08 9.50 1.41 0.28 0.09 0.06
+boom_bust_cycle         1127683    y32       y44    y58*       y37    y40*       y32     y34   89.08 9.50 1.41 0.28 0.09 0.06
 sustained_growth        1293851    y31       y43   never       y36     y41       y32     y34   77.81 8.35 1.27 0.27 0.11 0.07
 stuffing_attack         1293851    y31       y43   never       y36     y41       y32     y34   77.81 8.35 1.27 0.27 0.11 0.07
 stake_concentration     1293851    y31       y43   never       y36     y41       y32     y34   77.81 8.35 1.27 0.27 0.11 0.07
 mass_unstaking          1293851    y31       y43   never       y36     y41       y32     y34   77.81 8.35 1.27 0.27 0.11 0.07
 chain_bootstrap         1265359    y31       y43   never       y36     y41       y32     y34   89.28 8.92 1.33 0.28 0.11 0.07
-late_chain_tail        14618121     y3       y59   never       y24   never       y12     y43   1.19 0.59 0.39 0.30 0.24 0.20
+late_chain_tail        14618122     y3       y59   never       y24   never       y12     y43   1.19 0.59 0.39 0.30 0.24 0.20
 high_history_low_act    1072965    y32       y43     y59       y36     y39       y32     y34   77.81 8.35 1.34 0.28 0.10 0.06
   -> ORDINARY FEE per transaction, mean over the year (SKL), at y10/20/30/40/50/60.
 The run's fee arm made visible: a year's fees are its traffic times this.
@@ -438,7 +438,7 @@ stuffing_attack          0.0000         0.0000         0.0000          0/    0/ 
 stake_concentration      0.0000         0.2469         0.4876      84548/100000/10
 mass_unstaking           0.0000         0.2469         0.4876      84548/100000/10
 chain_bootstrap          0.0000         0.3496         0.6609      36499/100000/10
-late_chain_tail          0.0000         1.7489         8.6989     991720/100000/10
+late_chain_tail          0.0000         1.7489         8.6989     991721/100000/10
 high_history_low_act     0.0000         0.2469         0.4876      84548/100000/10
   -> W9 gate (realistic hHold=4 end): FAIL — rule-21 per-output fee-floor reopen (§11.3), NOT a D2 redesign (§8). Flat-25 = 0 (no share lever): the
 premium is purely the escalation's. A steeper share (higher asymptote /
@@ -460,7 +460,7 @@ sustained_growth            4880.3  54.21%   1.0     26456.3   92148.1 15000.00 
 stake_concentration         4880.3  54.21%   1.0     26456.3   92148.1 15000.00      0.1      0.08
 mass_unstaking              4880.3  54.21%   1.0     26456.3   92148.1 15000.00      0.1      0.08
 chain_bootstrap             5111.7  73.28%   1.0     37458.3   92148.1 15000.00      0.2      0.12
-late_chain_tail           204305.3   9.17%   1.0    187306.6   92098.4 15000.00      1.9      0.58
+late_chain_tail           204305.3   9.17%   1.0    187306.5   92098.4 15000.00      1.9      0.58
 high_history_low_act        4880.3  54.21%   1.0     26456.3   92148.1 15000.00      0.1      0.08
   -> Read: prem≈1.0 at the realistic end ⇒ NO concentration premium — the attack is
 pure fee-flow-volume leverage (cheap stuffing unlocks a large Δpool; the attacker

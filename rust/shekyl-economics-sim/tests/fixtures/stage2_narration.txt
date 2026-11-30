@@ -4,7 +4,7 @@ The paragraphs below were written against the flat control fee. Where one states
 result, the table beside it governs.
 
 Stage-2 archival burden trajectory (§12.1 checkpoint 1)
-outputs = carried txs x 2 (1in/2out normal traffic, drives tree depth); archival bytes = Σ carried txs x archival_len(1in/2out @ depth) (9939..12627 B/tx shallow..deep);
+outputs = carried txs x 2 (1in/2out normal traffic, drives tree depth); archival bytes = Σ carried txs x archival_len(1in/2out @ depth) (10579..12627 B/tx shallow..deep);
 carried = what the producer's fill rule admits at the effective median (ESR-6), not the schedule's demand;
 n = shard_of(cumulative archival bytes), W = 3.0 MB/shard (SHT-Q2)
 burden = n x W x storage($/B/yr, Kryder); base = 1e-11 $/B/yr; funding + clearance (A1) land next
@@ -15,15 +15,15 @@ Kryder band swept (DQ-2B):
   - 25%/yr (long-run historical $/GB decline)
 
 scenario                years  final_outputs       final_GB    final_n final_burden$/yr@0%
-baseline_steady_state      10      120907748         721.09     240364             7.21
-boom_bust_cycle            10       96263400         573.39     191128             5.73
-sustained_growth           20     1224482170        7624.80    2541598            76.25
-stuffing_attack             2       26298384         154.05      51350             1.54
-stake_concentration        10      120907748         721.09     240364             7.21
-mass_unstaking              5       60463748         358.82     119607             3.59
+baseline_steady_state      10      115652342         689.59     229864             6.90
+boom_bust_cycle            10       95213142         567.09     189030             5.67
+sustained_growth           20      782835070        4836.46    1612152            48.36
+stuffing_attack             2       23146742         135.16      45053             1.35
+stake_concentration        10      115652342         689.59     229864             6.90
+mass_unstaking              5       57836342         343.07     114357             3.43
 chain_bootstrap             5       40994036         242.13      80709             2.42
-late_chain_tail             5      603060256        3701.45    1233815            37.01
-high_history_low_activity     60      692353974        4265.20    1421734            42.65
+late_chain_tail             5      603081416        3701.58    1233860            37.02
+high_history_low_activity     60      622975056        3827.18    1275726            38.27
 
 Reading: `final_n` is the D2 operand at horizon; `final_burden` is the
 whole-corpus annual storage cost under the BINDING 0%/yr Kryder case.
@@ -56,11 +56,11 @@ operand counts; outputs carry unprunable prefix it does not), NOT decoy poisonin
 (FCMP++ has no rings). 'sustained' prices the cheapest output-conserving
 producer/consumer cycle — what a campaign that must mint its own inputs pays.
 chain n(shards) depth        shape   fee/tx (SKL)  tx/shard   cost/shard (SKL)      sustained (SKL)  floor (atomic/B)
-1                   1  22-in/2-out       2.702159        22            59.4475              65.1206             18954
-100000              5  21-in/2-out       2.372156        22            52.1874              56.2739             16482
-500000              5  21-in/2-out       0.244670        22             5.3827               5.8040              1700
-2250000             6  21-in/2-out       0.039758        21             0.8349               0.9230               270
-10000000            6  21-in/2-out       0.022677        21             0.4762               0.5264               154
+1                   1  22-in/2-out       2.951218        22            64.9268              71.1229             20701
+100000              5  21-in/2-out       2.587034        22            56.9147              61.3713             17975
+500000              5  21-in/2-out       0.261221        22             5.7469               6.1967              1815
+2250000             6  21-in/2-out       0.036224        21             0.7607               0.8410               246
+10000000            6  21-in/2-out       0.022824        21             0.4793               0.5299               155
   -> Depth moves the archival/weight ratio by only a few percent (the FCMP proof grows
 with depth, and it is archival good the stuffer is buying). The rate is the relay floor at each row, and it follows the block reward, so a shard is dear to stuff early and cheap late. Rows are the baseline chain at the year it reaches that shard count, and past its last year they hold that year's rate. The A4 ROI gate
 below weighs the one-shot (binding, attacker-favouring) cost against the escalation
@@ -74,16 +74,16 @@ the cheapest integer packing of the block; miner E = the same paying the floor
 100 holders, and as the whole holder set. 'today' / 'fixed' = the minimum over the
 attackers on each chain.
 scenario       y era          M (KB)   room       relay      miner U   (placement)     miner E  self 1/100    self all       today       fixed
-baseline_ste   5 constrained     338      0    208.7529     182.5980         Mixed    186.6731    186.6630    185.6599    182.5980    185.6599
-baseline_ste  20 carried         997      0     21.5342      11.6860  Displacement     13.5749     13.5702     13.1033     11.6860     13.1033
-baseline_ste  45 tail           1056      0      4.6168       1.8673  Displacement      2.4538      2.4524      2.3073      1.8673      2.3073
-high_history  50 below zone      307    214      8.0771       0.0000      FreeRoom      2.0099      2.0048      1.5074      0.0000      1.5074
+baseline_ste   5 constrained     324      0    227.6622     199.4947         Mixed    203.8418    203.8309    202.7611    199.4947    202.7611
+baseline_ste  20 carried         982      0     22.9907      12.7942  Displacement     14.8029     14.7979     14.3014     12.7942     14.3014
+baseline_ste  45 tail           1056      0      4.6539       1.8764  Displacement      2.4673      2.4658      2.3197      1.8764      2.3197
+high_history  50 below zone      307    214      8.3276       0.0000      FreeRoom      2.0664      2.0612      1.5498      0.0000      1.5498
   -> Shards a miner stuffs at the U price within a budget: share x budget / blocks per shard.
 Hashrate and time set a rate, not a price; a larger campaign raises the overshoot and the price.
-       baseline_ste y5      93 blocks/shard; relay at 65929 atomic/B (outranking honest): 10%/epoch 10, 10%/year 282, 10%/decade 2825, 33%/epoch 35, 33%/year 932, 33%/decade 9325
-       baseline_ste y20    154 blocks/shard; relay at 6801 atomic/B (outranking honest): 10%/epoch 6, 10%/year 170, 10%/decade 1706, 33%/epoch 21, 33%/year 563, 33%/decade 5631
-       baseline_ste y45    156 blocks/shard; relay at 1493 atomic/B (outranking honest): 10%/epoch 6, 10%/year 168, 10%/decade 1684, 33%/epoch 21, 33%/year 555, 33%/decade 5559
-       high_history y50     16 blocks/shard; relay at 2612 atomic/B (the floor): 10%/epoch 62, 10%/year 1642, 10%/decade 16425, 33%/epoch 206, 33%/year 5420, 33%/decade 54202
+       baseline_ste y5      93 blocks/shard; relay at 71901 atomic/B (outranking honest): 10%/epoch 10, 10%/year 282, 10%/decade 2825, 33%/epoch 35, 33%/year 932, 33%/decade 9325
+       baseline_ste y20    154 blocks/shard; relay at 7261 atomic/B (outranking honest): 10%/epoch 6, 10%/year 170, 10%/decade 1706, 33%/epoch 21, 33%/year 563, 33%/decade 5631
+       baseline_ste y45    156 blocks/shard; relay at 1505 atomic/B (outranking honest): 10%/epoch 6, 10%/year 168, 10%/decade 1684, 33%/epoch 21, 33%/year 555, 33%/decade 5559
+       high_history y50     16 blocks/shard; relay at 2693 atomic/B (the floor): 10%/epoch 62, 10%/year 1642, 10%/decade 16425, 33%/epoch 206, 33%/year 5420, 33%/decade 54202
 
 A1 — burden clearance (§12.2, F-G): min budget / (bond-opp-cost + storage) ratio.
 budget = emission_leg + fee_burn x share(n) [SKL]; binding burden = bond_floor 0.75 x R6 x n x rate.
@@ -92,15 +92,15 @@ Storage is a minor add-on (F-G: ~100x smaller); the binding term is PRICE-INDEPE
 Knee band [500000, 2250000, 10000000] closed shards; the shipped middle is 6.75 TB of archival at W = 3000000 B/shard.
 scenario                best-cand        flat-25 ratio @rate      best-cand ratio @rate    R sustained @10%
                                                                                               flat     best
-baseline_steady_stat   90%/500000    342.19  138.50   69.53    356.32  144.23   72.40     417.17   434.40
-boom_bust_cycle        90%/500000    426.74  172.73   86.71    436.20  176.56   88.63     520.25   531.78
-sustained_growth      90%/2250000     11.47    4.64    2.33     14.42    5.84    2.93      13.99    17.58
+baseline_steady_stat   90%/500000    357.97  144.89   72.73    372.59  150.81   75.71     436.40   454.23
+boom_bust_cycle        90%/500000    431.48  174.64   87.67    440.98  178.49   89.60     526.02   537.61
+sustained_growth       90%/500000     23.03    9.32    4.68     39.83   16.12    8.09      28.07    48.56
 stuffing_attack      90%/10000000       inf     inf     inf       inf     inf     inf        inf      inf
-stake_concentration    90%/500000    342.19  138.50   69.53    356.32  144.23   72.40     417.17   434.40
-mass_unstaking         90%/500000   1472.99  596.21  299.29   1484.43  600.84  301.62    1795.75  1809.70
+stake_concentration    90%/500000    357.97  144.89   72.73    372.59  150.81   75.71     436.40   454.23
+mass_unstaking         90%/500000   1540.81  623.66  313.07   1552.48  628.38  315.44    1878.43  1892.67
 chain_bootstrap        90%/500000   2183.48  883.79  443.65   2195.40  888.62  446.08    2661.93  2676.47
 late_chain_tail        90%/500000      0.90    0.36    0.18      2.13    0.86    0.43       1.09     2.59
-high_history_low_act   90%/500000      0.22    0.09    0.04      0.74    0.30    0.15       0.27     0.90
+high_history_low_act   90%/500000      0.25    0.10    0.05      0.85    0.34    0.17       0.31     1.03
   -> rate cols each = [0.02, 0.05, 0.1] (10% binding, last). The D2 case is where the
 best candidate clears (>=1.0) at 10% while flat-25 does NOT — escalation
 earning its keep. A4/A5 then drop any winner that fails W9/W10.
@@ -130,60 +130,60 @@ the scenarios' own closures past their horizons: constant, cyclic, or growing �
 sustained_growth's 20%/yr to 60 y is unphysical (block weight caps it) and is read
 for shape only.
 scenario                final_n  xover    flat@2  best@2    flat@5  best@5   flat@10 best@10   flat-25 ratio @10% at y10/20/30/40/50/60
-baseline_steady_stat    2752358    y29       y39     y44       y33     y36       y30     y31   69.53 8.21 0.87 0.15 0.04 0.01
-boom_bust_cycle         3153869    y28      y36*    y38*      y32*    y34*      y30*    y30*   86.71 9.63 0.66 0.09 0.02 0.01
-sustained_growth     15644263787    y21       y24     y25       y23     y23       y21     y22   69.53 2.33 0.02 0.00 0.00 0.00
-stuffing_attack         2816646    y29       y38     y44       y33     y36       y29     y31   63.90 7.28 0.81 0.15 0.04 0.01
-stake_concentration     2752358    y29       y39     y44       y33     y36       y30     y31   69.53 8.21 0.87 0.15 0.04 0.01
-mass_unstaking          2752358    y29       y39     y44       y33     y36       y30     y31   69.53 8.21 0.87 0.15 0.04 0.01
+baseline_steady_stat    2716518    y29       y39     y44       y34     y36       y30     y32   72.73 8.86 0.91 0.16 0.04 0.01
+boom_bust_cycle         3151595    y28      y36*    y38*      y32*    y34*      y30*    y30*   87.67 9.68 0.66 0.09 0.02 0.01
+sustained_growth     15643334413    y22       y25     y25       y23     y23       y22     y22   72.73 4.68 0.02 0.00 0.00 0.00
+stuffing_attack         2716518    y29       y39     y44       y34     y36       y30     y32   72.73 8.86 0.91 0.16 0.04 0.01
+stake_concentration     2716518    y29       y39     y44       y34     y36       y30     y32   72.73 8.86 0.91 0.16 0.04 0.01
+mass_unstaking          2716518    y29       y39     y44       y34     y36       y30     y32   72.73 8.86 0.91 0.16 0.04 0.01
 chain_bootstrap         3781077    y29       y37     y42       y33     y35       y30     y31   87.59 13.33 0.80 0.11 0.02 0.01
-late_chain_tail        14617076     y3        y5      y6        y3      y4        y3      y3   0.05 0.01 0.00 0.00 0.00 0.00
-high_history_low_act    1421734    y29       y43     y56       y35     y42       y30     y34   66.59 7.34 0.94 0.26 0.10 0.04
+late_chain_tail        14617120     y3        y5      y6        y3      y4        y3      y3   0.05 0.01 0.00 0.00 0.00 0.00
+high_history_low_act    1275726    y30       y44     y58       y36     y45       y31     y36   72.73 9.46 1.15 0.31 0.11 0.05
   -> ORDINARY FEE per transaction, mean over the year (SKL), at y10/20/30/40/50/60.
 The run's fee arm made visible: a year's fees are its traffic times this.
-       baseline_steady_stat 0.8473 0.1049 0.0559 0.0324 0.0182 0.0099
+       baseline_steady_stat 0.9228 0.1154 0.0562 0.0326 0.0184 0.0100
        boom_bust_cycle      0.9878 0.6712 0.1340 0.0733 0.0395 0.0213
-       sustained_growth     0.8473 0.0029 0.0001 0.0001 0.0001 0.0001
-       stuffing_attack      0.7222 0.0961 0.0554 0.0321 0.0181 0.0098
-       stake_concentration  0.8473 0.1049 0.0559 0.0324 0.0182 0.0099
-       mass_unstaking       0.8473 0.1049 0.0559 0.0324 0.0182 0.0099
+       sustained_growth     0.9228 0.0166 0.0001 0.0001 0.0001 0.0001
+       stuffing_attack      0.9228 0.1154 0.0562 0.0326 0.0184 0.0100
+       stake_concentration  0.9228 0.1154 0.0562 0.0326 0.0184 0.0100
+       mass_unstaking       0.9228 0.1154 0.0562 0.0326 0.0184 0.0100
        chain_bootstrap      1.0090 0.2040 0.0327 0.0163 0.0077 0.0035
        late_chain_tail      0.0026 0.0012 0.0005 0.0002 0.0001 0.0001
-       high_history_low_act 0.7809 0.0343 0.4243 0.2660 0.1645 0.1008
+       high_history_low_act 0.9228 0.0439 0.4368 0.2741 0.1696 0.1040
   -> LATTICE STEP, basis points of that year's mean ordinary fee (1 000 atomic / fee), at y1/10/20/30/40/50/60.
-       baseline_steady_stat 0.0092 0.0118 0.0953 0.1789 0.3083 0.5481 1.0061
-       boom_bust_cycle      0.0100 0.0101 0.0149 0.0746 0.1364 0.2529 0.4689
-       sustained_growth     0.0092 0.0118 3.4342 169.4915 169.4915 161.2903 161.2903
-       stuffing_attack      0.0108 0.0138 0.1041 0.1806 0.3115 0.5540 1.0172
-       stake_concentration  0.0092 0.0118 0.0953 0.1789 0.3083 0.5481 1.0061
-       mass_unstaking       0.0092 0.0118 0.0953 0.1789 0.3083 0.5481 1.0061
+       baseline_steady_stat 0.0084 0.0108 0.0866 0.1779 0.3064 0.5446 0.9995
+       boom_bust_cycle      0.0084 0.0101 0.0149 0.0746 0.1364 0.2529 0.4689
+       sustained_growth     0.0084 0.0108 0.6017 169.4915 169.4915 161.2903 161.2903
+       stuffing_attack      0.0084 0.0108 0.0866 0.1779 0.3064 0.5446 0.9995
+       stake_concentration  0.0084 0.0108 0.0866 0.1779 0.3064 0.5446 0.9995
+       mass_unstaking       0.0084 0.0108 0.0866 0.1779 0.3064 0.5446 0.9995
        chain_bootstrap      0.0077 0.0099 0.0490 0.3055 0.6127 1.2951 2.8695
-       late_chain_tail      0.8599 3.8219 8.6811 20.4499 54.3355 161.2903 161.2903
-       high_history_low_act 0.0100 0.0128 0.2917 0.0236 0.0376 0.0608 0.0992
+       late_chain_tail      0.8647 3.8219 8.6811 20.4499 54.3355 161.2903 161.2903
+       high_history_low_act 0.0084 0.0108 0.2279 0.0229 0.0365 0.0590 0.0962
   -> BLOCK SPACE (ESR-6) at y1/4/8/10/12/15/20/30/40/60: carried/demanded transactions per block, the long-term
 median at year end (KB), and transactions per block dropped unserved (expired, evicted
 or refused, below). Blocks take what the producer's fill rule admits at the effective median.
-       baseline_steady_stat  23.0/50.1   329K 27.0 | 23.0/50.2   338K 27.2 | 23.0/50.2   338K 27.2 | 23.0/50.0   338K 27.0 | 23.0/50.0   338K 27.0 | 23.0/50.0   338K 27.0 | 50.0/50.0   982K  0.0 | 50.0/50.0  1041K  0.0 | 50.2/50.2  1041K  0.0 | 50.1/50.1  1056K  0.0
-       boom_bust_cycle       24.0/150.3  344K 126.2 | 15.1/15.1   309K  0.0 | 15.1/15.1   309K  0.0 | 15.0/15.0   309K  0.0 | 15.0/15.0   309K  0.0 | 21.0/150.1  309K 129.1 | 15.0/15.0   309K  0.0 | 15.0/15.0   300K  0.0 | 15.1/15.1   300K  0.0 | 15.0/15.0   304K  0.0
-       sustained_growth      23.0/50.1   329K 27.0 | 23.0/86.3   338K 63.3 | 23.0/179.9  338K 156.9 | 23.0/257.1  338K 234.1 | 23.0/370.9  338K 347.9 | 23.0/641.5  338K 618.5 |1537.2/1597.8 27354K 61.0 |9894.3/9901.2 164977K  7.0 |61410.7/61410.7 1161005K  0.0 |2353708.2/2353708.2 32498609K  0.0
-       stuffing_attack       25.0/66.5   358K 41.4 | 25.0/50.2   367K 25.2 | 25.0/50.2   367K 25.2 | 25.0/50.0   367K 25.0 | 25.0/50.0   367K 25.0 | 25.0/50.0   367K 25.0 | 50.0/50.0   997K  0.0 | 50.0/50.0  1041K  0.0 | 50.2/50.2  1041K  0.0 | 50.1/50.1  1056K  0.0
-       stake_concentration   23.0/50.1   329K 27.0 | 23.0/50.2   338K 27.2 | 23.0/50.2   338K 27.2 | 23.0/50.0   338K 27.0 | 23.0/50.0   338K 27.0 | 23.0/50.0   338K 27.0 | 50.0/50.0   982K  0.0 | 50.0/50.0  1041K  0.0 | 50.2/50.2  1041K  0.0 | 50.1/50.1  1056K  0.0
-       mass_unstaking        23.0/50.1   329K 27.0 | 23.0/50.2   338K 27.2 | 23.0/50.2   338K 27.2 | 23.0/50.0   338K 27.0 | 23.0/50.0   338K 27.0 | 23.0/50.0   338K 27.0 | 50.0/50.0   982K  0.0 | 50.0/50.0  1041K  0.0 | 50.2/50.2  1041K  0.0 | 50.1/50.1  1056K  0.0
+       baseline_steady_stat  22.0/50.1   315K 28.0 | 22.0/50.2   324K 28.2 | 22.0/50.2   324K 28.2 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 50.0/50.0   953K  0.0 | 50.0/50.0  1041K  0.0 | 50.2/50.2  1041K  0.0 | 50.1/50.1  1056K  0.0
+       boom_bust_cycle       22.0/150.3  315K 128.2 | 15.1/15.1   309K  0.0 | 15.1/15.1   309K  0.0 | 15.0/15.0   309K  0.0 | 15.0/15.0   309K  0.0 | 21.0/150.1  309K 129.1 | 15.0/15.0   309K  0.0 | 15.0/15.0   300K  0.0 | 15.1/15.1   300K  0.0 | 15.0/15.0   304K  0.0
+       sustained_growth      22.0/50.1   315K 28.0 | 22.0/86.3   324K 64.3 | 22.0/179.9  324K 157.9 | 22.0/257.1  324K 235.1 | 22.0/370.9  324K 348.9 | 22.0/641.5  324K 619.5 |1006.7/1597.8 22569K 591.2 |9892.9/9901.2 164786K  8.4 |61410.7/61410.7 1160108K  0.0 |2353708.2/2353708.2 32498609K  0.0
+       stuffing_attack       22.0/66.5   315K 44.4 | 22.0/50.2   324K 28.2 | 22.0/50.2   324K 28.2 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 50.0/50.0   953K  0.0 | 50.0/50.0  1041K  0.0 | 50.2/50.2  1041K  0.0 | 50.1/50.1  1056K  0.0
+       stake_concentration   22.0/50.1   315K 28.0 | 22.0/50.2   324K 28.2 | 22.0/50.2   324K 28.2 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 50.0/50.0   953K  0.0 | 50.0/50.0  1041K  0.0 | 50.2/50.2  1041K  0.0 | 50.1/50.1  1056K  0.0
+       mass_unstaking        22.0/50.1   315K 28.0 | 22.0/50.2   324K 28.2 | 22.0/50.2   324K 28.2 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 50.0/50.0   953K  0.0 | 50.0/50.0  1041K  0.0 | 50.2/50.2  1041K  0.0 | 50.1/50.1  1056K  0.0
        chain_bootstrap        5.0/5.0    300K  0.0 | 21.0/50.2   309K 29.2 | 21.0/75.4   309K 54.4 | 21.0/75.0   309K 54.0 | 21.0/75.0   309K 54.0 | 21.0/75.1   309K 54.1 | 73.4/75.0  1319K  1.7 | 75.1/75.1  1575K  0.0 | 75.2/75.2  1575K  0.0 | 75.2/75.2  1591K  0.0
-       late_chain_tail      197.8/199.9 3691K  2.1 |299.0/299.0 5625K  0.1 |219.6/219.6 4540K  0.0 |220.6/220.6 4601K  0.0 |219.5/219.5 4571K  0.0 |219.8/219.8 4601K  0.0 |220.5/220.5 4586K  0.0 |220.5/220.5 4616K  0.0 |220.0/220.1 4586K  0.0 |219.5/219.5 4525K  0.0
-       high_history_low_act  24.0/150.3  344K 126.2 | 24.0/150.6  353K 126.6 | 24.0/251.2  353K 227.2 | 24.0/250.1  353K 226.1 | 24.0/249.9  353K 225.9 | 24.0/250.2  353K 226.2 |120.0/120.1 2294K  0.0 | 15.0/15.0   307K  0.0 | 15.1/15.1   307K  0.0 | 15.0/15.0   307K  0.0
+       late_chain_tail      197.9/199.9 3691K  2.0 |299.0/299.0 5625K  0.1 |219.6/219.6 4540K  0.0 |220.6/220.6 4601K  0.0 |219.5/219.5 4571K  0.0 |219.8/219.8 4601K  0.0 |220.5/220.5 4586K  0.0 |220.5/220.5 4616K  0.0 |220.0/220.1 4586K  0.0 |219.5/219.5 4525K  0.0
+       high_history_low_act  22.0/150.3  315K 128.2 | 22.0/150.6  324K 128.6 | 22.0/251.2  324K 229.2 | 22.0/250.1  324K 228.1 | 22.0/249.9  324K 227.9 | 22.0/250.2  324K 228.2 |119.7/120.1 2124K  0.4 | 15.0/15.0   307K  0.0 | 15.1/15.1   307K  0.0 | 15.0/15.0   307K  0.0
   -> POOL (ESR-17) at y1/4/8/10/12/15/20/30/40/60: per block, expired (reference out of CEN-I11's window) /
 evicted (CEN-M10, for a richer arrival or the limit) / refused (no room); waiting after
 the year's last block; age at inclusion in blocks, median/p95 ('-' when nothing was listed).
-       baseline_steady_stat  24.2/  0.0/  2.8   3915 85/93 | 24.2/  0.0/  3.0   4551 85/93 | 24.2/  0.0/  3.0   4428 85/93 | 24.2/  0.0/  2.8   4210 85/93 | 24.2/  0.0/  2.8   4574 85/93 | 24.1/  0.0/  2.9   3873 85/93 |  0.0/  0.0/  0.0     78  0/ 6 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
-       boom_bust_cycle       29.3/  0.3/ 96.5   4765 86/93 |  0.0/  0.0/  0.0     36  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0     25  0/ 5 | 25.6/  0.4/103.1   4120 86/93 |  0.0/  0.0/  0.0     30  0/ 5 |  0.0/  0.0/  0.0      0  0/ 1 |  0.0/  0.0/  0.0      0  0/ 1 |  0.0/  0.0/  0.0      0  0/ 1
-       sustained_growth      24.2/  0.0/  2.8   3915 85/93 | 27.7/  0.1/ 35.5   4557 86/93 | 28.1/  0.1/128.6   4567 86/93 | 28.2/  0.1/205.8   4595 86/93 | 28.2/  0.1/319.6   4588 86/93 | 28.2/  0.1/590.1   4584 86/93 | 61.0/  0.0/  0.0   5631  3/80 |  7.0/  0.0/  0.0      0  2/40 |  0.0/  0.0/  0.0      0  0/ 7 |  0.0/  0.0/  0.0      0  0/ 2
-       stuffing_attack       24.6/  0.0/ 16.8   3939 85/93 | 24.0/  0.0/  1.2   4945 85/93 | 24.1/  0.0/  1.2   4394 85/93 | 23.9/  0.0/  1.1   4293 85/93 | 23.9/  0.0/  1.1   4649 85/93 | 23.9/  0.0/  1.1   3842 85/93 |  0.0/  0.0/  0.0     76  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
-       stake_concentration   24.2/  0.0/  2.8   3915 85/93 | 24.2/  0.0/  3.0   4551 85/93 | 24.2/  0.0/  3.0   4428 85/93 | 24.2/  0.0/  2.8   4210 85/93 | 24.2/  0.0/  2.8   4574 85/93 | 24.1/  0.0/  2.9   3873 85/93 |  0.0/  0.0/  0.0     78  0/ 6 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
-       mass_unstaking        24.2/  0.0/  2.8   3915 85/93 | 24.2/  0.0/  3.0   4551 85/93 | 24.2/  0.0/  3.0   4428 85/93 | 24.2/  0.0/  2.8   4210 85/93 | 24.2/  0.0/  2.8   4574 85/93 | 24.1/  0.0/  2.9   3873 85/93 |  0.0/  0.0/  0.0     78  0/ 6 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
+       baseline_steady_stat  23.9/  0.0/  4.1   3834 85/93 | 23.9/  0.0/  4.2   4353 85/93 | 23.9/  0.0/  4.3   4264 85/93 | 23.9/  0.0/  4.1   4026 85/93 | 23.9/  0.0/  4.1   4376 85/93 | 23.9/  0.0/  4.2   3884 85/93 |  0.0/  0.0/  0.0     80  0/ 7 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
+       boom_bust_cycle       26.9/  0.4/100.9   4369 86/93 |  0.0/  0.0/  0.0     36  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0     25  0/ 5 | 25.6/  0.4/103.1   4124 86/93 |  0.0/  0.0/  0.0     30  0/ 5 |  0.0/  0.0/  0.0      0  0/ 1 |  0.0/  0.0/  0.0      0  0/ 1 |  0.0/  0.0/  0.0      0  0/ 1
+       sustained_growth      23.9/  0.0/  4.1   3834 85/93 | 26.6/  0.1/ 37.6   4361 86/93 | 26.9/  0.2/130.8   4372 86/93 | 27.0/  0.1/208.0   4396 86/93 | 27.0/  0.1/321.8   4390 86/93 | 27.0/  0.1/592.4   4384 86/93 |332.0/ 20.8/238.4   7195 23/91 |  8.4/  0.0/  0.0      0  2/42 |  0.0/  0.0/  0.0      0  0/ 7 |  0.0/  0.0/  0.0      0  0/ 2
+       stuffing_attack       24.2/  0.1/ 20.1   3834 85/93 | 23.9/  0.0/  4.2   4353 85/93 | 23.9/  0.0/  4.3   4264 85/93 | 23.9/  0.0/  4.1   4026 85/93 | 23.9/  0.0/  4.1   4376 85/93 | 23.9/  0.0/  4.2   3884 85/93 |  0.0/  0.0/  0.0     80  0/ 7 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
+       stake_concentration   23.9/  0.0/  4.1   3834 85/93 | 23.9/  0.0/  4.2   4353 85/93 | 23.9/  0.0/  4.3   4264 85/93 | 23.9/  0.0/  4.1   4026 85/93 | 23.9/  0.0/  4.1   4376 85/93 | 23.9/  0.0/  4.2   3884 85/93 |  0.0/  0.0/  0.0     80  0/ 7 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
+       mass_unstaking        23.9/  0.0/  4.1   3834 85/93 | 23.9/  0.0/  4.2   4353 85/93 | 23.9/  0.0/  4.3   4264 85/93 | 23.9/  0.0/  4.1   4026 85/93 | 23.9/  0.0/  4.1   4376 85/93 | 23.9/  0.0/  4.2   3884 85/93 |  0.0/  0.0/  0.0     80  0/ 7 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
        chain_bootstrap        0.0/  0.0/  0.0      0  0/ 0 | 23.4/  0.0/  5.7   4156 86/93 | 25.3/  0.1/ 29.0   4066 86/93 | 25.3/  0.1/ 28.7   4007 86/93 | 25.3/  0.0/ 28.7   4171 86/93 | 25.3/  0.0/ 28.8   4077 86/93 |  1.7/  0.0/  0.0    145  1/65 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4 |  0.0/  0.0/  0.0      0  0/ 4
        late_chain_tail        1.3/  0.5/  0.2      0  1/ 8 |  0.1/  0.0/  0.0      0  1/13 |  0.0/  0.0/  0.0     11  0/ 5 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0     68  0/ 5 |  0.0/  0.0/  0.0    178  0/ 4 |  0.0/  0.0/  0.0      0  0/ 4 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0    942  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
-       high_history_low_act  29.3/  0.3/ 96.5   4765 86/93 | 29.3/  0.2/ 97.0   4773 86/93 | 29.4/  0.1/197.6   4774 86/93 | 29.4/  0.1/196.6   4794 86/93 | 29.4/  0.1/196.4   4789 86/93 | 29.4/  0.1/196.7   4719 86/93 |  0.0/  0.0/  0.0    219  0/ 7 |  0.0/  0.0/  0.0      0  0/ 6 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
+       high_history_low_act  26.9/  0.4/100.9   4369 86/93 | 26.9/  0.2/101.4   4377 86/93 | 26.9/  0.2/202.1   4378 86/93 | 27.0/  0.1/201.0   4396 86/93 | 27.0/  0.1/200.9   4387 86/93 | 27.0/  0.1/201.2   4330 86/93 |  0.4/  0.0/  0.0    254  0/11 |  0.0/  0.0/  0.0      0  0/ 6 |  0.0/  0.0/  0.0      0  0/ 5 |  0.0/  0.0/  0.0      0  0/ 4
   -> GROWTH GATE (reading-pass finding 2), production Standard rung.
      Admitted when w*M^2 <= 4*rho*w_ref*m^2. rho = (1-sigma)/(1-b),
      from fee_correction / M_r. theta = w/(4*w_ref) is that test at m = M.
@@ -193,40 +193,40 @@ the year's last block; age at inclusion in blocks, median/p95 ('-' when nothing 
      blocks grow: carried exceeds the constrained ceiling by more than one tx/block
      ('-' when no year dropped more than one tx/block unserved).
          year  carried  LTM KB   sigma       s       b     rho   theta     m/M admits
-            1     23.0     329   0.135   0.049   0.017   0.880   1.188   1.000     no
-            2     23.0     338   0.122   0.095   0.032   0.908   1.220   1.000     no
-            3     23.0     338   0.109   0.140   0.047   0.935   1.220   1.000     no
-            4     23.0     338   0.098   0.182   0.062   0.961   1.220   1.000     no
-            5     23.0     338   0.089   0.221   0.075   0.985   1.220   1.000     no
-            6     23.0     338   0.080   0.259   0.088   1.009   1.220   1.000     no
-            7     23.0     338   0.072   0.296   0.100   1.032   1.220   1.000     no
-            8     23.0     338   0.065   0.330   0.112   1.053   1.220   1.000     no
-            9     23.0     338   0.058   0.362   0.123   1.074   1.220   1.000     no
-           10     23.0     338   0.052   0.394   0.133   1.094   1.220   1.000     no
-           11     23.0     338   0.047   0.423   0.143   1.113   1.220   1.000     no
-           12     23.0     338   0.042   0.451   0.153   1.131   1.220   1.000     no
-           13     23.0     338   0.038   0.478   0.162   1.148   1.220   1.000     no
-           14     23.0     338   0.034   0.503   0.171   1.164   1.220   1.000     no
-           15     23.0     338   0.031   0.527   0.179   1.180   1.220   1.000     no
-           16     23.0     338   0.028   0.550   0.187   1.195   1.220   1.000     no
-           17     23.0     338   0.025   0.572   0.194   1.210   1.220   1.000     no
-           18     28.7     575   0.023   0.593   0.300   1.396   1.220   1.301    yes
-           19     49.7     924   0.020   0.618   0.309   1.417   1.220   1.032    yes
-           20     50.0     982   0.018   0.641   0.325   1.454   1.220   1.015    yes
-           21     50.0     997   0.016   0.662   0.331   1.469   1.220   1.015    yes
-           22     49.9    1012   0.015   0.683   0.336   1.484   1.274   1.044    yes
-           23     50.3    1056   0.013   0.702   0.350   1.518   1.274   1.029    yes
-           24     50.0    1041   0.012   0.720   0.374   1.580   1.274   1.059    yes
-           25     49.9    1041   0.011   0.737   0.357   1.537   1.274   1.029    yes
-       baseline_steady_stat zone theta from y18, admitted from y18, blocks grow from y18
-       boom_bust_cycle      zone theta from y19, admitted from y19, blocks grow from y21
-       sustained_growth     zone theta from y18, admitted from y18, blocks grow from y18
-       stuffing_attack      zone theta from y17, admitted from y17, blocks grow from y17
-       stake_concentration  zone theta from y18, admitted from y18, blocks grow from y18
-       mass_unstaking       zone theta from y18, admitted from y18, blocks grow from y18
+            1     22.0     315   0.135   0.049   0.016   0.879   1.188   1.000     no
+            2     22.0     324   0.122   0.095   0.032   0.907   1.220   1.000     no
+            3     22.0     324   0.109   0.140   0.046   0.934   1.220   1.000     no
+            4     22.0     324   0.098   0.182   0.060   0.959   1.220   1.000     no
+            5     22.0     324   0.089   0.221   0.073   0.984   1.220   1.000     no
+            6     22.0     324   0.080   0.259   0.086   1.007   1.220   1.000     no
+            7     22.0     324   0.072   0.296   0.098   1.029   1.220   1.000     no
+            8     22.0     324   0.065   0.330   0.109   1.050   1.220   1.000     no
+            9     22.0     324   0.058   0.362   0.120   1.071   1.220   1.000     no
+           10     22.0     324   0.052   0.394   0.131   1.090   1.220   1.000     no
+           11     22.0     324   0.047   0.423   0.140   1.108   1.220   1.000     no
+           12     22.0     324   0.042   0.451   0.150   1.126   1.220   1.000     no
+           13     22.0     324   0.038   0.478   0.158   1.143   1.220   1.000     no
+           14     22.0     324   0.034   0.503   0.167   1.159   1.220   1.000     no
+           15     22.0     324   0.031   0.527   0.175   1.174   1.220   1.000     no
+           16     22.0     324   0.028   0.550   0.182   1.189   1.220   1.000     no
+           17     22.0     324   0.025   0.572   0.190   1.203   1.220   1.000     no
+           18     22.0     324   0.023   0.593   0.197   1.217   1.220   1.000     no
+           19     40.9     851   0.020   0.615   0.307   1.414   1.220   1.052    yes
+           20     50.0     953   0.018   0.638   0.324   1.451   1.220   1.031    yes
+           21     50.0     997   0.016   0.660   0.329   1.467   1.220   1.015    yes
+           22     49.9     997   0.015   0.680   0.335   1.482   1.220   1.029    yes
+           23     50.3    1041   0.013   0.700   0.349   1.515   1.274   1.029    yes
+           24     50.0    1056   0.012   0.718   0.373   1.577   1.274   1.043    yes
+           25     49.9    1041   0.011   0.735   0.356   1.535   1.274   1.029    yes
+       baseline_steady_stat zone theta from y19, admitted from y19, blocks grow from y19
+       boom_bust_cycle      zone theta from y19, admitted from y19, blocks grow from y19
+       sustained_growth     zone theta from y19, admitted from y19, blocks grow from y19
+       stuffing_attack      zone theta from y19, admitted from y19, blocks grow from y19
+       stake_concentration  zone theta from y19, admitted from y19, blocks grow from y19
+       mass_unstaking       zone theta from y19, admitted from y19, blocks grow from y19
        chain_bootstrap      zone theta from y19, admitted from y19, blocks grow from y19
        late_chain_tail      zone theta from y1, admitted from y1, blocks grow from y2
-       high_history_low_act zone theta from y18, admitted from y18, blocks grow from y18
+       high_history_low_act zone theta from y19, admitted from y19, blocks grow from y19
   -> FEE HORIZON: no closed form on this fee arm. H = fee x base x share x W /
 (bond x R x rate x bytes/tx) needs a fee that is constant in height; the
 production fee follows the block reward. The control arm prints it.
@@ -238,31 +238,31 @@ the fee-era PoW security budget; that trade needs its own wargame, not a paramet
 'tail floor p%' = staker leg floored at p% of ALL block emission, non-decaying (at the
 tail: p% of 157680 SKL/yr). 'decay' re-pins shekyl_staker_emission_decay.
 
-  high_history_low_activity (n = 1421734 at 60 y; best band cand. 90%/500000)
+  high_history_low_activity (n = 1275726 at 60 y; best band cand. 90%/500000)
   lever                          @2%     @5%    @10%       R@10%   onset
-  shipped: burn x flat 25%      0.22    0.09    0.04        0.27     y30
-  burn x best band cand.        0.74    0.30    0.15        0.90     y34
-  burn x 100%                   0.82    0.33    0.17        1.00     y35
-  ALL fees x 25%                0.78    0.32    0.16        0.96     y36
-  ALL fees x 100% (PoW)         3.07    1.24    0.62        3.75     y53
-  flat + tail floor 15%        11.77    4.76    2.39       14.35   never
-  flat + tail floor 50%        38.77   15.69    7.88       47.27   never
-  flat + WHOLE tail (100%)     77.34   31.30   15.71       94.29   never
-  flat + decay 0.95/yr          0.75    0.30    0.15        0.91     y42
-  flat + NO decay              11.77    4.76    2.39       14.35   never
+  shipped: burn x flat 25%      0.25    0.10    0.05        0.31     y31
+  burn x best band cand.        0.85    0.34    0.17        1.03     y36
+  burn x 100%                   0.94    0.38    0.19        1.14     y37
+  ALL fees x 25%                0.90    0.37    0.18        1.10     y38
+  ALL fees x 100% (PoW)         3.53    1.43    0.72        4.31     y55
+  flat + tail floor 15%        13.54    5.48    2.75       16.50   never
+  flat + tail floor 50%        44.59   18.05    9.06       54.36   never
+  flat + WHOLE tail (100%)     88.95   36.01   18.07      108.45   never
+  flat + decay 0.95/yr          0.86    0.35    0.17        1.04     y44
+  flat + NO decay              13.54    5.48    2.75       16.50   never
 
-  baseline_steady_state (n = 2752358 at 60 y; best band cand. 90%/2250000)
+  baseline_steady_state (n = 2716518 at 60 y; best band cand. 90%/2250000)
   lever                          @2%     @5%    @10%       R@10%   onset
   shipped: burn x flat 25%      0.07    0.03    0.01        0.09     y30
-  burn x best band cand.        0.23    0.10    0.05        0.29     y31
-  burn x 100%                   0.26    0.11    0.05        0.32     y32
+  burn x best band cand.        0.24    0.10    0.05        0.29     y32
+  burn x 100%                   0.27    0.11    0.05        0.32     y33
   ALL fees x 25%                0.14    0.06    0.03        0.17     y31
-  ALL fees x 100% (PoW)         0.53    0.21    0.11        0.64     y37
-  flat + tail floor 15%         4.87    1.97    0.99        5.94     y60
-  flat + tail floor 50%        16.10    6.52    3.27       19.63   never
-  flat + WHOLE tail (100%)     32.14   13.01    6.53       39.19   never
-  flat + decay 0.95/yr          0.29    0.12    0.06        0.35     y39
-  flat + NO decay               4.87    1.97    0.99        5.94     y60
+  ALL fees x 100% (PoW)         0.54    0.22    0.11        0.66     y37
+  flat + tail floor 15%         4.97    2.01    1.01        6.06   never
+  flat + tail floor 50%        16.43    6.65    3.34       20.03   never
+  flat + WHOLE tail (100%)     32.79   13.27    6.66       39.97   never
+  flat + decay 0.95/yr          0.30    0.12    0.06        0.36     y39
+  flat + NO decay               4.97    2.01    1.01        6.06   never
   -> The WHOLE perpetual tail (157680 SKL/yr) funds the bond opp cost of 1.75 M @2%, 0.70 M @5%, 0.35 M @10% shards,
 and it is a CONSTANT flow against a corpus that keeps growing — the fee share's
 shape with a longer fuse, not a structural answer. The lever is the bond itself
@@ -271,24 +271,24 @@ shape with a longer fuse, not a structural answer. The lever is the bond itself
 A3 — budget stranding (§12.2): fraction of budget(E) that NEVER MINTS.
 budget is a minting ENTITLEMENT — unclaimed past MAX_CLAIM_AGE_W=26 is "supply
 never created" (ARCHIVAL_BUDGET_SCHEDULE §4). A class claims iff its reward
-covers one claim tx (0.270266..0.208444 SKL early..late @ the production relay
+covers one claim tx (0.295176..0.226981 SKL early..late @ the production relay
 floor, via the production predictor at each year's tree depth). PRE-D1 vs
 POST-D1 scoring = the §1 Stage-0 coupling claim, measured: pre-D1 zeroes bulk
 holders past the co-holder cliff (r_market > g_milli = 1000), and a
 structural-zero cohort's slice never mints.
 archivers    mean_r        n  pre strand pre zero%  post strand post zero% post noclm%
-2000             23    23364       0.00%      0.0%        0.00%      0.0%       0.0%  early
-20000           239    23364       0.00%      0.0%        0.00%      0.0%       0.0%  early
-60000           719    23364       0.00%      0.0%        0.00%      0.0%       0.0%  early
-2000              3   143758       0.00%      0.0%        0.00%      0.0%       0.0%  mid
-20000            38   143758       0.00%      0.0%        0.00%      0.0%       0.0%  mid
-60000           116   143758       0.00%      0.0%        0.00%      0.0%       0.0%  mid
-2000              2   240364       0.00%      0.0%        0.00%      0.0%       0.0%  late
-20000            23   240364       0.00%      0.0%        0.00%      0.0%       0.0%  late
-60000            69   240364       0.00%      0.0%        0.00%      0.0%       0.0%  late
+2000             25    22349       0.00%      0.0%        0.00%      0.0%       0.0%  early
+20000           250    22349       0.00%      0.0%        0.00%      0.0%       0.0%  early
+60000           751    22349       0.00%      0.0%        0.00%      0.0%       0.0%  early
+2000              4   137459       0.00%      0.0%        0.00%      0.0%       0.0%  mid
+20000            40   137459       0.00%      0.0%        0.00%      0.0%       0.0%  mid
+60000           122   137459       0.00%      0.0%        0.00%      0.0%       0.0%  mid
+2000              2   229864       0.00%      0.0%        0.00%      0.0%       0.0%  late
+20000            24   229864       0.00%      0.0%        0.00%      0.0%       0.0%  late
+60000            73   229864       0.00%      0.0%        0.00%      0.0%       0.0%  late
   -> Read: on this corpus no row reaches the co-holder cliff (g_milli = 1000): the
-largest mean_r in the table is 719, the largest pre-D1 stranded fraction 0.00%.
-The §1 Stage-0 claim, shown rather than asserted at 120000 archivers (mean_r 1438, past
+largest mean_r in the table is 751, the largest pre-D1 stranded fraction 0.00%.
+The §1 Stage-0 claim, shown rather than asserted at 120000 archivers (mean_r 1503, past
 the cliff) on the early corpus: pre-D1 zero-work 100% and stranded 100% —
 EVERY class floors to zero, so the whole epoch's entitlement is supply-never-created;
 post-D1 zero-work 0%. Replication = archivers x holdings / n, so this is an
@@ -345,15 +345,15 @@ archivers          n    mean_r   min_viable_h split-loss@4096
 2000            4096       136              1           1441
 20000           4096      1367              2            946
 60000           4096      4101              5            176
-2000           23364        23              1           1957
-20000          23364       239              1            753
-60000          23364       719              1           1597
-2000          119607         4              1              0
-20000         119607        46              1           3026
-60000         119607       140              1            581
-2000          240364         2              1              0
-20000         240364        23              1           1957
-60000         240364        69              1           2015
+2000           22349        25              1              0
+20000          22349       250              1              0
+60000          22349       751              1           1355
+2000          114357         4              1              0
+20000         114357        48              1           3411
+60000         114357       146              1           3477
+2000          229864         2              1              0
+20000         229864        24              1           2727
+60000         229864        73              1           2859
   -> RECOMMENDED provisional min_holding = 10 shards (2x the worst swept
 boundary). Composes with the wire cap: true (must sit strictly below
 MAX_HOLDINGS_SHARDS = 4096). Genesis-provisional NUMBER under a frozen SHAPE
@@ -367,12 +367,12 @@ floors independently, so splitting discards sub-milli remainders (the
 split-loss column). Consolidation is weakly preferred; nobody is pushed to sit
 at exactly the floor.
 
-OQ-4 (D3 round §12.8) — A4 gate under PLATEAU DELETION (scenario baseline_steady_stat, n=240364,
+OQ-4 (D3 round §12.8) — A4 gate under PLATEAU DELETION (scenario baseline_steady_stat, n=229864,
 steepest candidate, Δn=10000, H=10y). Prediction: the capped column vanishes and
 the realistic-end numbers become the only numbers.
 honest regime                       ROI     fee x -> 1
 kept, small bonds (h=4)          0.0076            0.0
-kept, capped (h=512)             0.0491            0.0
+kept, capped (h=512)             0.0484            0.0
 DELETED (h irrelevant)           0.0076            0.0
   -> Read: deletion reproduces the small-bond row exactly — under R2 there is no
 cap to dodge, so the honest-holdings axis stops mattering and A4 has ONE number
@@ -388,20 +388,20 @@ DQ-2H size classes x holding-scarcity bands [(100, 2), (600, 6), (200, 50), (100
 band sits PAST the co-holder cliff — a structural zero pre-D1, paid post-D1,
 which is the whole mechanism. Regime = PLATEAU DELETED (D3/R2), the sole live
 regime: no curve, so credited work IS work and there is no naive/rational axis.
-Margin = reward - (bond opp cost @ 10% + storage), SKL/epoch, at baseline_steady_st n=240364.
+Margin = reward - (bond opp cost @ 10% + storage), SKL/epoch, at baseline_steady_st n=229864.
  shards        r  work_mil    share PRE   share POST    reward SKL      cost SKL    margin
-     16        2      8000      0.01302      0.01298      2.774773      0.045845        ok
-     16        6      2666      0.02594      0.02596      0.924693      0.045845        ok
-     16       50       320      0.00104      0.00104      0.110991      0.045845        ok
+     16        2      8000      0.01302      0.01298      2.774702      0.045845        ok
+     16        6      2666      0.02594      0.02596      0.924670      0.045845        ok
+     16       50       320      0.00104      0.00104      0.110988      0.045845        ok
      16     3000         5      0.00000      0.00001      0.001734      0.045845     UNDER
-    256        2    128000      0.07441      0.07420     44.396367      0.733516        ok
-    256        6     42666      0.14822      0.14839     14.798558      0.733516        ok
-    256       50      5120      0.00595      0.00594      1.775855      0.733516        ok
-    256     3000        85      0.00000      0.00005      0.029482      0.733516     UNDER
-   4096        2   2048000      0.23810      0.23743    710.341870     11.736256        ok
-   4096        6    682663      0.47429      0.47486    236.779351     11.736256        ok
-   4096       50     81920      0.01905      0.01899     28.413675     11.736256        ok
-   4096     3000      1363      0.00000      0.00016      0.472752     11.736256     UNDER
+    256        2    128000      0.07441      0.07420     44.395237      0.733516        ok
+    256        6     42666      0.14822      0.14839     14.798181      0.733516        ok
+    256       50      5120      0.00595      0.00594      1.775809      0.733516        ok
+    256     3000        85      0.00000      0.00005      0.029481      0.733516     UNDER
+   4096        2   2048000      0.23810      0.23743    710.323787     11.736256        ok
+   4096        6    682663      0.47429      0.47486    236.773324     11.736256        ok
+   4096       50     81920      0.01905      0.01899     28.412951     11.736256        ok
+   4096     3000      1363      0.00000      0.00016      0.472740     11.736256     UNDER
   -> Scarce-holder (r<=50) aggregate share: PRE-D1 1.0000 -> POST-D1 0.9998
 (dilution 0.02% of their former share — the W6 quantum, DESCRIPTIVE).
 Cells under water post-D1: 3 of 12 (0 of them scarce-holders).
@@ -439,7 +439,7 @@ the ceiling a flood can force at maximum effort. A rate, not a cliff,
 and it is bounded, monotone and one-directional — but it is NOT invisible,
 which is the honest correction to a purely structural reading of §6.0.
 It is also PRICED, and the legal-limit price is dominated by a term that is
-NOT the fees: 1815 to 224855 SKL/epoch in stuffing fees at the A4 rate
+NOT the fees: 1827 to 245580 SKL/epoch in stuffing fees at the A4 rate
 across the sampled chain sizes (lowest at n = 10000000, highest at n = 0), PLUS
 ~5120000 SKL/epoch of miner-reward penalty compensation — at B = 2M the
 production penalty formula (get_block_reward) pays the miner EXACTLY ZERO,
@@ -459,15 +459,15 @@ honest-holdings ends: hHold=4 (rational small bonds — the gate) and hHold=512
 Flat-25 has no share lever ⇒ 0. Attacker-favouring: min opp-rate 0.02, storage
 omitted, age-0. PASS iff realistic-end (hHold=4) ROI < 1 everywhere.
 scenario                flat-25    best@hHold4  best@hHold512     worst (n/Δn/H)
-baseline_steady_stat     0.0000         0.0546         0.1100      95455/100000/10
-boom_bust_cycle          0.0000         0.0567         0.1121      99707/100000/10
-sustained_growth         0.0000         1.7656         8.2526     841254/100000/10
+baseline_steady_stat     0.0000         0.0539         0.1060      91256/100000/10
+boom_bust_cycle          0.0000         0.0582         0.1137      97609/100000/10
+sustained_growth         0.0000         1.4054         8.1784    1612152/100000/10
 stuffing_attack          0.0000         0.0000         0.0000          0/    0/ 0
-stake_concentration      0.0000         0.0546         0.1100      95455/100000/10
-mass_unstaking           0.0000         0.0546         0.1065      95455/100000/10
+stake_concentration      0.0000         0.0539         0.1060      91256/100000/10
+mass_unstaking           0.0000         0.0539         0.1058      91256/100000/10
 chain_bootstrap          0.0000         0.0757         0.1427      58658/100000/10
-late_chain_tail          0.0000         0.2783         1.3840     990675/100000/10
-high_history_low_act     0.0000         0.5240         1.9624     500463/100000/10
+late_chain_tail          0.0000         0.2783         1.3839     990719/100000/10
+high_history_low_act     0.0000         0.5255         1.9442     487399/100000/10
   -> W9 gate (realistic hHold=4 end): FAIL — rule-21 per-output fee-floor reopen (§11.3), NOT a D2 redesign (§8). Flat-25 = 0 (no share lever): the
 premium is purely the escalation's. A steeper share (higher asymptote /
 tighter knee) lets the marginal stuffed shard's Δpool slice out-earn its
@@ -482,18 +482,18 @@ proportional (first-mover premium); 'fee×→1' = the per-output fee multiplier 
 would drive ROI to 1 in THIS regime; 'ROI(resp)' = ROI once honest replicas answer
 (r:1→6 after 2y lag; first-order, NOT gating).
 scenario              Δpool/yr SKL   capt%  prem     revenue      fees    bond   fee×→1 ROI(resp)
-baseline_steady_stat       55504.4  51.19%   1.0    284110.4 5189204.6 15000.00      0.1      0.02
-boom_bust_cycle            68570.9  50.10%   1.0    343524.5 6046187.9 15000.00      0.1      0.02
-sustained_growth          136033.2  10.63%   1.0    144649.4   66925.4 15000.00      1.9      0.59
-stake_concentration        55504.4  51.19%   1.0    284110.4 5189204.6 15000.00      0.1      0.02
-mass_unstaking             55504.4  51.19%   1.0    284110.4 5189204.6 15000.00      0.1      0.02
+baseline_steady_stat       58494.7  52.31%   1.0    305987.0 5661620.2 15000.00      0.1      0.02
+boom_bust_cycle            69719.2  50.63%   1.0    352983.9 6046187.9 15000.00      0.1      0.02
+sustained_growth           55252.4   5.85%   1.0     32300.4    7982.9 15000.00      2.2      0.47
+stake_concentration        58494.7  52.31%   1.0    305987.0 5661620.2 15000.00      0.1      0.02
+mass_unstaking             58494.7  52.31%   1.0    305987.0 5661620.2 15000.00      0.1      0.02
 chain_bootstrap            74662.8  63.05%   1.0    470759.1 6201918.3 15000.00      0.1      0.03
-late_chain_tail             8740.5   9.18%   1.0      8021.0   13816.2 15000.00      0.0      0.09
-high_history_low_act       98284.9  16.67%   1.0    163815.0  297639.7 15000.00      0.5      0.17
+late_chain_tail             8740.4   9.18%   1.0      8020.5   13816.2 15000.00      0.0      0.09
+high_history_low_act      111385.9  17.04%   1.0    189779.1  346171.3 15000.00      0.5      0.18
   -> Read: prem≈1.0 at the realistic end ⇒ NO concentration premium — the attack is
 pure fee-flow-volume leverage (cheap stuffing unlocks a large Δpool; the attacker
 takes only their proportional slice, but the pool dwarfs the stuffing cost). The
-fee-RATE cancels in fee×→1, so its 0.0→1.9x spread is volume/share-slope
+fee-RATE cancels in fee×→1, so its 0.0→2.2x spread is volume/share-slope
 variation: one fee-floor sized for the worst regime over-charges benign traffic
 ~infx in the mildest — the remedy's real cost. Denominate it in WEIGHT (a
 virtual-weight surcharge rides the fee market over time; an atomic constant rots)
@@ -520,7 +520,7 @@ q            T_risk bond-only     T_risk +reward
 0.010                0.000000           0.000000
 0.050                0.000000           0.000002
 0.100                0.000000           0.002898
-0.278                0.004978         109.907169
+0.278                0.004978         109.908271
   -> q_risk* (T_risk alone covers S; storage cheap-side worst case): bond-only 0.2762,
 +reward 0.1046. The slash model is payload-independent: the zero-payload crossover
 EQUALS q_risk* identically (welded by test).
@@ -547,8 +547,8 @@ OPERAND DIRECTION (labelled at the number): A5 uses the scenario-family MAX
 per-shard pool because there a larger forfeit is a STRONGER deterrent, so
 max is conservative. For TJ-4/TJ-7 it runs the OTHER WAY -- a larger reward
 makes the slash/Reinstate cycle and the dilution MORE profitable -- so max is
-the ALARM-RAISING end. Tables below run the MEDIAN (0.8947 SKL/shard/epoch);
-the max (278.2248) is reported as the bound beneath each.
+the ALARM-RAISING end. Tables below run the MEDIAN (0.9774 SKL/shard/epoch);
+the max (278.2275) is reported as the bound beneath each.
   TJ-4 CORRECTION (reward path, verified): a ZERO-service P earns NOTHING
 (shard_work_micro returns 0 without serve credit; reward pays on credited
 work), so the m-1 unslashable epochs are free of SLASH, not free MONEY.
@@ -580,12 +580,12 @@ making every break-even below a LOWER BOUND. Table and break-evens run
 downtime = 2.
 f               E[epochs]     earnings SKL   friction SKL    cycle net SKL
 0.000               11.00           0.0000         0.0000          -0.7500
-0.020               11.23           0.2010         0.0358          -0.5848
-0.050               11.66           0.5215         0.0895          -0.3179
-0.100               12.80           1.1452         0.1789           0.2162
-0.150               14.79           1.9849         0.2684           0.9665
-0.200               18.11           3.2406         0.3579           2.1327
-  -> TJ-4 break-even f = 0.0814 (downtime at the structural floor of
+0.020               11.23           0.2195         0.0391          -0.5696
+0.050               11.66           0.5697         0.0977          -0.2780
+0.100               12.80           1.2509         0.1955           0.3055
+0.150               14.79           2.1682         0.2932           1.1250
+0.200               18.11           3.5399         0.3909           2.3989
+  -> TJ-4 break-even f = 0.0756 (downtime at the structural floor of
 2 epochs; a cooldown only raises it — curve below). Below it the
 burned bond is not covered and the window is NOT a subscription fee;
 above it the cycle pays and attestation-resistance is what must carry
@@ -594,11 +594,11 @@ NOTE: 0.2308 is the DETERMINISTIC no-slash fraction, which bounds an
 adversary that can PLACE its passing epochs. Under SS 8.2's unchooseable
 draw the cartel cannot place them, so absorption still occurs above it
 — deferred, not prevented.
-     bound at the MAX operand (278.2248 SKL/shard/epoch): break-even f = 0.0003.
+     bound at the MAX operand (278.2275 SKL/shard/epoch): break-even f = 0.0003.
 Both ends of the family are reported so the verdict is a RANGE, not a
 point chosen by which operand happened to be at hand.
-  -> WHY it breaks even so low: the burned bond is worth 0.84 EPOCHS of the
-per-shard reward it secures (0.750 SKL vs 0.8947 SKL/epoch at the median).
+  -> WHY it breaks even so low: the burned bond is worth 0.77 EPOCHS of the
+per-shard reward it secures (0.750 SKL vs 0.9774 SKL/epoch at the median).
 A slash that costs a fraction of one epoch's earnings is not a penalty, which is TJ-4's BOND_FLOOR coupling made quantitative: the (m,n) re-pin cannot carry attestation-resistance while the collateral it forfeits is this cheap relative to the flow. Raising m/lowering n does not fix a floor problem.
 
   REMEDY CURVE — break-even f vs a hypothetical POST-SLASH COOLDOWN c
@@ -608,14 +608,14 @@ hashrate share — so each row reads 'the cycle pays only above this
 fraction of network hashrate'. 'none' = the cycle never pays anywhere
 absorption is measurable within the horizon.
 cooldown     ~weeks   break-even f (med)   break-even f (max)
-0               0.0               0.0814               0.0003
-1               2.0               0.0885               0.0003
-2               4.0               0.0964               0.0004
-4               7.9               0.1150               0.0005
-8              15.8               0.1590               0.0026
-16             31.7               0.2344               0.1989
-32             63.3               0.3144               0.3046
-64            126.6               0.3837               0.3806
+0               0.0               0.0756               0.0003
+1               2.0               0.0824               0.0003
+2               4.0               0.0901               0.0004
+4               7.9               0.1086               0.0005
+8              15.8               0.1538               0.0026
+16             31.7               0.2321               0.1989
+32             63.3               0.3136               0.3046
+64            126.6               0.3835               0.3806
   -> READING THE CURVE (the false dichotomy dissolved): BOND_FLOOR is
 f-INDEPENDENT, so it bounds the low-f attacker; the downtime term d*f*R
 SCALES with f, so it does its work at high f. 'Floor problem vs cooldown
@@ -654,24 +654,24 @@ multiplication. Tables report MARGINAL gain over one bond
 Cost is linear in N. Break-even = the ANNUAL return on locked capital
 below which it pays. Same operand-direction rule as TJ-4: median first,
 max as the alarm-raising bound.
-  TJ-7 at MEDIAN pool g = 0.8947 SKL/epoch (sole credited holder; pool is
+  TJ-7 at MEDIAN pool g = 0.9774 SKL/epoch (sole credited holder; pool is
 CONSERVED — N sybils vs h honest take N/(N+h)*g, NOT N*g):
 N               h   gain SKL/epoch     break-even rate/yr
-2               1          0.14912                 522.5%
-5               1          0.29825                 261.3%
-5               5          0.29825                 261.3%
-20              5          0.56667                 104.5%
-100             5          0.70301                  24.9%
-100            50          0.57895                  20.5%
-  TJ-7 at MAX pool g = 278.2248 SKL/epoch (sole credited holder; pool is
+2               1          0.16289                 570.8%
+5               1          0.32579                 285.4%
+5               5          0.32579                 285.4%
+20              5          0.61899                 114.2%
+100             5          0.76793                  27.2%
+100            50          0.63241                  22.4%
+  TJ-7 at MAX pool g = 278.2275 SKL/epoch (sole credited holder; pool is
 CONSERVED — N sybils vs h honest take N/(N+h)*g, NOT N*g):
 N               h   gain SKL/epoch     break-even rate/yr
-2               1         46.37079              162483.3%
-5               1         92.74158               81241.6%
-5               5         92.74158               81241.6%
-20              5        176.20901               32496.7%
-100             5        218.60516                7737.3%
-100            50        180.02778                6371.9%
+2               1         46.37126              162484.9%
+5               1         92.74251               81242.4%
+5               5         92.74251               81242.4%
+20              5        176.21078               32497.0%
+100             5        218.60735                7737.4%
+100            50        180.02959                6372.0%
   -> the attack pays iff the cartel's real cost of locked capital is BELOW
 the listed rate. Marginal gain saturating at h/(1+h)*g while cost grows
 linearly gives a finite optimal N — priceable, not unbounded. NOTE
