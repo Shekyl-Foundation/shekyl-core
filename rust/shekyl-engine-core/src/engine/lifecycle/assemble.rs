@@ -186,23 +186,14 @@ impl Engine<SoloSigner> {
         let p_store_key =
             opens_stake.then(|| shekyl_p_store::derive_store_key(&file.opened_keys().file_kek));
         file.zeroize_transient_file_kek();
-        // Construct the producer's view-and-spend material once, from
-        // the freshly-derived `AllKeysBlob`, and move it into the
-        // `LocalRefresh` aggregate per
-        // [`docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md`] §5.4.7 R4
-        // (a-instance-scoped) + §7.X C5. `ViewMaterial` does not
-        // implement `Clone`; the orchestrator never holds a second
-        // copy after the move. The construction site is unique to
-        // `assemble` so future open paths inherit the wiring
-        // automatically.
-        let view_material = crate::engine::view_material::ViewMaterial::try_from_keys(keys.keys())
+        // The producer's view-and-spend material, from the checked keys.
+        // The spend point is the one `CheckedKeys` holds; the only error
+        // left is a non-canonical view scalar. Moved into `LocalRefresh`.
+        // `ViewMaterial` is not `Clone`. Borrow the keys here, then spawn
+        // moves them below.
+        let view_material = crate::engine::view_material::ViewMaterial::try_from_checked(&keys)
             .map_err(|e| match e {
                 crate::engine::error::RefreshError::Io(io) => OpenError::Io(io),
-                // `try_from_keys` constructs only `RefreshError::Io(IoError::Scanner)`,
-                // but the exhaustive match keeps the mapping
-                // robust if `try_from_keys`'s error surface ever
-                // widens (and surfaces a defensive translation
-                // rather than a panic).
                 other => OpenError::Io(IoError::Scanner {
                     detail: format!("ViewMaterial construction failed: {other:?}"),
                 }),

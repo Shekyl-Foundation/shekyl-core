@@ -131,18 +131,6 @@ pub(crate) enum KeyEngineError {
     )]
     KeyActorUnavailable,
 
-    /// The crypto crate refused to build an output to a payee's keys.
-    /// A send's addresses are refused at the request when their keys
-    /// cannot be paid (`TxRequest::check_recipients`, `-29100`), and the
-    /// wallet's own keys are checked at open, so reaching this is a bug.
-    #[error("an output to payee {payee} was refused: {source}")]
-    OutputRefused {
-        /// The payee's place in the send's list (the log names it).
-        payee: usize,
-        /// The crypto crate's refusal.
-        source: shekyl_crypto_pq::CryptoError,
-    },
-
     /// Dust-fold pre-prove variant selection failed (§3.8.2 F4/F8).
     #[error("insufficient funds for fee variant: shortfall {shortfall} atomic units")]
     InsufficientFunds { shortfall: u64 },

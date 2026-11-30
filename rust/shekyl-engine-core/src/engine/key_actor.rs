@@ -629,6 +629,11 @@ mod tests {
         blob
     }
 
+    fn checked(blob: AllKeysBlob) -> crate::engine::local_keys::CheckedKeys {
+        crate::engine::local_keys::CheckedKeys::check(blob)
+            .expect("a seed derives a valid spend key")
+    }
+
     /// Build a synthetic on-chain output paid to `recipient`'s primary address,
     /// packaged as the `OutputDetectionInput` the trait surface consumes.
     fn build_output_paid_to(
@@ -691,10 +696,7 @@ mod tests {
         );
 
         // Actor: same input, reached through the mailbox.
-        let handle = KeyEngineHandle::spawn(
-            crate::engine::local_keys::CheckedKeys::check(actor_blob)
-                .expect("a seed derives a valid spend key"),
-        );
+        let handle = KeyEngineHandle::spawn(checked(actor_blob));
         let actor_claim = expect_mine(
             handle
                 .try_claim_output(&input)
@@ -735,10 +737,7 @@ mod tests {
             .expect("LocalKeys claim succeeds");
         assert!(matches!(local_result, OutputClaimResult::NotMine));
 
-        let handle = KeyEngineHandle::spawn(
-            crate::engine::local_keys::CheckedKeys::check(make_blob(TEST_SEED))
-                .expect("a seed derives a valid spend key"),
-        );
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
         let actor_result = handle
             .try_claim_output(&input)
             .await
@@ -756,10 +755,7 @@ mod tests {
     fn spawn_without_ambient_runtime_panics() {
         // No `#[tokio::test]` here: no ambient runtime → the assert in `spawn`
         // fires before any actor task is scheduled.
-        let _handle = KeyEngineHandle::spawn(
-            crate::engine::local_keys::CheckedKeys::check(make_blob(TEST_SEED))
-                .expect("a seed derives a valid spend key"),
-        );
+        let _handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
     }
 
     // §5.2 test 2 — Mailbox `Send` contract (structural): message + reply types
@@ -792,10 +788,7 @@ mod tests {
     // (no actor interaction; served from the public projection).
     #[tokio::test]
     async fn account_public_address_resolves_after_stop() {
-        let handle = KeyEngineHandle::spawn(
-            crate::engine::local_keys::CheckedKeys::check(make_blob(TEST_SEED))
-                .expect("a seed derives a valid spend key"),
-        );
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
         let oracle = LocalKeys::from_test_seed(TEST_SEED);
         let oracle_addr = oracle.account_public_address().clone();
 
@@ -906,10 +899,7 @@ mod tests {
     #[tokio::test]
     async fn reply_path_wipes_on_drop() {
         PROBE_REPLY_WIPED.store(false, Ordering::SeqCst);
-        let handle = KeyEngineHandle::spawn(
-            crate::engine::local_keys::CheckedKeys::check(make_blob(TEST_SEED))
-                .expect("a seed derives a valid spend key"),
-        );
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
 
         let reply = handle
             .actor
@@ -935,10 +925,7 @@ mod tests {
     // never recovers), pinning the §2.6 "abort, don't retry" contract.
     #[tokio::test]
     async fn panic_fail_stops_and_asks_are_terminally_unavailable() {
-        let handle = KeyEngineHandle::spawn(
-            crate::engine::local_keys::CheckedKeys::check(make_blob(TEST_SEED))
-                .expect("a seed derives a valid spend key"),
-        );
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
         let input = build_output_paid_to(&make_blob(TEST_SEED), 0, 7, [5u8; 32]);
 
         // Sanity: a live ask works before the panic.
@@ -982,10 +969,7 @@ mod tests {
     // empty input list before touching secrets.
     #[tokio::test]
     async fn sign_transaction_live_rejects_empty_inputs() {
-        let handle = KeyEngineHandle::spawn(
-            crate::engine::local_keys::CheckedKeys::check(make_blob(TEST_SEED))
-                .expect("a seed derives a valid spend key"),
-        );
+        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
         let err = handle
             .sign_transaction(dummy_tx_to_sign())
             .await
@@ -1025,10 +1009,7 @@ mod tests {
             ml_kem_ct: input.ciphertext.ml_kem.clone(),
         };
 
-        let handle = KeyEngineHandle::spawn(
-            crate::engine::local_keys::CheckedKeys::check(blob)
-                .expect("a seed derives a valid spend key"),
-        );
+        let handle = KeyEngineHandle::spawn(checked(blob));
         let proof = handle
             .generate_inbound_proof(InboundProofRequest {
                 network_id: shekyl_network::HARNESS_NETWORK_ID,
@@ -1073,10 +1054,7 @@ mod tests {
             enc_amount: input.enc_amount,
         };
 
-        let handle = KeyEngineHandle::spawn(
-            crate::engine::local_keys::CheckedKeys::check(blob)
-                .expect("a seed derives a valid spend key"),
-        );
+        let handle = KeyEngineHandle::spawn(checked(blob));
         // The wallet's canonical key image for the output, via the claim path.
         let claim = expect_mine(
             handle

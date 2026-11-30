@@ -643,10 +643,11 @@ info:
   # before the wallet file is created and before the wallet opens, and a key
   # that is not valid is refused with its own code; the wallet and its seed
   # are not at fault. -29100 INVALID_RECIPIENT now also refuses, before
-  # selection, an address whose keys no payment can be made to; those
-  # reached the signer and returned -29119 with data.fault
-  # source-decapsulation. -29119 gains the keyword output-refused, for an
-  # output the crypto crate refuses after those checks. api_version stays 1.
+  # selection, a solo address or a group whose points or KEM cannot be
+  # paid. A solo address of that kind reached the signer and returned
+  # -29119 with data.fault source-decapsulation. A later crypto refusal is
+  # the existing primitive fault; the wallet log names the payee.
+  # api_version stays 1.
   version: 0.29.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -1183,7 +1184,8 @@ components:
 
           -29100 INVALID_RECIPIENT        build/proofs: the address is not
                                           one this wallet can pay, including
-                                          one whose keys no payment can be
+                                          a solo address or a group whose
+                                          points or KEM no payment can be
                                           made to (refused before selection)
           -29101 INSUFFICIENT_FUNDS       build: spendable balance too low
           -29102 FEE_ESTIMATION_FAILED    build: daemon fee query failed
@@ -1303,7 +1305,7 @@ components:
                                           source-decapsulation,
                                           rid-not-encodable, proof,
                                           bulletproof-parse,
-                                          randomness, output-refused).
+                                          randomness).
                                           Report it; the wallet log has the
                                           detail (A16). A stake refused here
                                           keeps its durable slot, and calling

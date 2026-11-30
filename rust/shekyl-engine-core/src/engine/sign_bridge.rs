@@ -50,6 +50,20 @@ fn change_spend_pk(keys: &AllKeysBlob) -> [u8; 32] {
     *keys.spend_pk.as_canonical_bytes()
 }
 
+/// An output the request had already checked was refused. The payee and
+/// the crypto error stay in the log. [`KeyEngineError::Primitive`]'s detail
+/// is a static string, so the error itself cannot travel on the fault.
+fn refused_output(payee: usize, source: &impl core::fmt::Display) -> KeyEngineError {
+    tracing::debug!(
+        payee,
+        error = %source,
+        "an output the request had already checked was refused"
+    );
+    KeyEngineError::Primitive {
+        detail: "an output the request had already checked was refused",
+    }
+}
+
 /// The transaction builder's refusal as the key engine reports it: the inner
 /// text (a prover's or encoder's message) stays in the local log, and the
 /// fault that leaves is the variant, bounded.
@@ -172,9 +186,14 @@ fn decode_recipient(address: &str, network: Network) -> Result<ShekylAddress, Ke
 /// Resolve a payment's destination to the keys its output is built to. An
 /// address goes through [`shekyl_address::PaymentAddress`]; the request
 /// was already refused before selection if it cannot be paid
-/// ([`super::pending::TxRequest::check_recipients`]), so a failure here is
-/// a signer fault, not a user's typo. A persona's keys are used exactly as
-/// the stake engine handed them over, with nothing encoded or decoded.
+/// ([`super::pending::TxRequest::check_recipients`]), and so was a group,
+/// so a failure here is an internal fault. A persona's keys are used
+/// exactly as the stake engine handed them over, with nothing encoded or
+/// decoded.
+///
+/// The payee and the crypto error stay in the log. The fault is
+/// [`KeyEngineError::Primitive`]: its detail is a static string and cannot
+/// carry the error.
 fn recipient_keys(
     payee: usize,
     destination: &TxDestination,
@@ -200,7 +219,7 @@ fn recipient_keys(
     };
     RecipientKeys::from_edwards(spend_key, &view_key, ml_kem_ek)
         .map(PaymentKeys::Single)
-        .map_err(|source| KeyEngineError::OutputRefused { payee, source })
+        .map_err(|source| refused_output(payee, &source))
 }
 
 /// What one payment's output is built to: a single signer's keys, or a
@@ -293,10 +312,7 @@ impl From<BuildSpendError> for KeyEngineError {
             BuildSpendError::TooManyOutputs { count } => {
                 Self::Sign(SignFault::TooManyOutputs { count })
             }
-            BuildSpendError::Output { recipient, source } => Self::OutputRefused {
-                payee: recipient,
-                source,
-            },
+            BuildSpendError::Output { recipient, source } => refused_output(recipient, &source),
             BuildSpendError::Extra(_) => Self::Primitive {
                 detail: "tx_extra does not encode",
             },

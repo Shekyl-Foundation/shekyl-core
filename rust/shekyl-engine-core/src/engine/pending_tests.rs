@@ -22,8 +22,8 @@ use shekyl_units::AtomicUnits;
 
 use super::{
     build_pending_tx_in_state, discard_pending_tx_in_state, submit_pending_tx_in_state,
-    FeePriority, PendingTxError, Reservation, ReservationId, SendError, TxDestination, TxRecipient,
-    TxRequest, STUB_FEE_ATOMIC_UNITS,
+    FeePriority, GroupDestination, PendingTxError, Reservation, ReservationId, SendError,
+    TxDestination, TxRecipient, TxRequest, STUB_FEE_ATOMIC_UNITS,
 };
 
 fn make_recovered_output(seed: u8, global_index: u64, amount: u64) -> RecoveredWalletOutput {
@@ -545,6 +545,33 @@ fn an_address_whose_keys_cannot_be_paid_is_refused_at_the_request() {
             "{name}"
         );
     }
+}
+
+/// A group address stores its points unchecked. One whose points no output
+/// can be built to is the same `-29100` as a solo address, before selection.
+#[test]
+fn a_group_whose_keys_cannot_be_paid_is_refused_at_the_request() {
+    use shekyl_address::multisig_address::{MultisigAddressPayload, HYBRID_KEM_PUBKEY_LEN};
+
+    let kem = |byte: u8| vec![byte; HYBRID_KEM_PUBKEY_LEN];
+    let address = MultisigAddressPayload::new(
+        Network::Mainnet,
+        3,
+        2,
+        [0u8; 32],
+        [0x11; 32],
+        kem(0x21),
+        vec![kem(0x31), kem(0x41), kem(0x51)],
+    )
+    .expect("the address crate stores the points unchecked");
+    let mut req = standard_request(1_000);
+    req.recipients[0].destination = TxDestination::Group(GroupDestination::new(address));
+    assert!(matches!(
+        req.check_recipients(Network::Mainnet),
+        Err(SendError::InvalidRecipient {
+            reason: "recipient address carries keys no payment can be made to"
+        })
+    ));
 }
 
 /// `check_recipients` names why an address cannot be paid. The sentences

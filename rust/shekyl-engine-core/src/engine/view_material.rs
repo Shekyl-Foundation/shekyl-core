@@ -35,11 +35,10 @@
 //!
 //! # Field shape (Phase 0a binding form per §4)
 //!
-//! The five fields are derived from `&AllKeysBlob` at engine
-//! assembly time via [`ViewMaterial::try_from_keys`] (the C5a
-//! `Engine::create` site) and per-attempt via the
-//! `pub(crate) Engine::replace_refresh` test-only setter for
-//! the test substrate. They are the exact set previously
+//! The five fields are derived at engine assembly. The spend point is
+//! the one the open-time check stored; [`ViewMaterial::try_from_keys`]
+//! is that construction for a blob open has already accepted, and tests
+//! use it. They are the exact set previously
 //! extracted by the C5β-retired free function
 //! `build_scanner_from_keys` in `crate::engine::refresh` (deleted
 //! in C5β = `b6a1274de` alongside the legacy `produce_scan_result`
@@ -122,6 +121,7 @@ use shekyl_crypto_pq::account::AllKeysBlob;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::error::{IoError, RefreshError};
+use super::local_keys::CheckedKeys;
 
 /// Per-instance view-and-spend material handed to
 /// [`RefreshEngine`](super::traits::RefreshEngine) implementors at
@@ -170,28 +170,22 @@ pub struct ViewMaterial {
 }
 
 impl ViewMaterial {
-    /// Construct a [`ViewMaterial`] from the wallet's
-    /// [`AllKeysBlob`].
+    /// Construct a [`ViewMaterial`] from keys open has already checked.
     ///
-    /// Per [`docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md`] §5.4.7 R4
-    /// (a-instance-scoped), this is the orchestrator's single
-    /// construction site: called from `Engine::assemble` (and the
-    /// test-only `replace_*` helpers) under the freshly-derived
-    /// `AllKeysBlob`, then moved into
-    /// `LocalRefresh::new` for the refresh-instance's lifetime.
-    /// After the move the orchestrator never reads the constructed
-    /// `ViewMaterial` again; it is exposed to the producer only
-    /// through the [`RefreshEngine`](super::traits::RefreshEngine)
-    /// trait surface.
+    /// This is the orchestrator's construction site: `Engine::assemble`
+    /// calls it, then moves the value into `LocalRefresh::new`. The
+    /// spend point is the one [`CheckedKeys`] holds, so assembly does
+    /// not decompress the key again. After the move the orchestrator
+    /// never reads the constructed `ViewMaterial` again; it is exposed
+    /// to the producer only through the
+    /// [`RefreshEngine`](super::traits::RefreshEngine) trait surface.
     ///
     /// # Field derivation
     ///
-    /// The five fields are extracted verbatim from `keys`:
+    /// The five fields are extracted from `keys`. `spend_pub` is the
+    /// point `CheckedKeys` holds.
     ///
-    /// - `spend_pub`: `keys.spend_pk` as a prime-order point, once
-    ///   (`SpendPublicKey::prime_order_point`) — fails with
-    ///   [`RefreshError::Io`] if the bytes are not one.
-    /// - `view_scalar`: `Scalar::from_canonical_bytes(keys.view_sk
+    /// - `view_scalar`: `Scalar::from_canonical_bytes(keys.view_sk`
     ///   bytes)` — `view_sk` is stored as canonical 32-byte little-
     ///   endian; `from_canonical_bytes` succeeds on canonical input
     ///   and rejects (returns `None`) on non-canonical / corrupted
@@ -211,34 +205,39 @@ impl ViewMaterial {
     ///
     /// # Errors
     ///
-    /// - [`RefreshError::Io`] with [`IoError::Scanner`] when
-    ///   `keys.spend_pk` is not a prime-order point. Defensive:
-    ///   `AllKeysBlob` construction does not validate the key, but
-    ///   `assemble` takes only `CheckedKeys`, whose constructor refuses
-    ///   such a key (`KeyError::SpendKeyNotPrimeOrder`), so on the open
-    ///   path this branch is not reached.
-    /// - [`RefreshError::Io`] with [`IoError::Scanner`] when
-    ///   `keys.view_sk` is not a canonical 32-byte little-endian
-    ///   scalar (high bit set or value ≥ ℓ). Defensive: the view
-    ///   secret is stored canonical at derivation time, so reaching
-    ///   this branch indicates in-memory corruption.
-    ///   `Scalar::from_canonical_bytes` is preferred over
-    ///   `from_bytes_mod_order` here per
-    ///   `30-cryptography.mdc`'s constant-time-or-explicit-rejection
-    ///   discipline: silent reduction of corrupted bytes would
-    ///   mask the corruption and surface a different scalar than
-    ///   the wallet's actual view key, with downstream
-    ///   correctness implications for view-tag matching and
-    ///   shared-secret derivation.
+    /// [`RefreshError::Io`] with [`IoError::Scanner`] when
+    /// `keys.view_sk` is not a canonical 32-byte little-endian
+    /// scalar (high bit set or value ≥ ℓ). Defensive: the view
+    /// secret is stored canonical at derivation time, so reaching
+    /// this branch indicates in-memory corruption.
+    /// `Scalar::from_canonical_bytes` is preferred over
+    /// `from_bytes_mod_order` here per
+    /// `30-cryptography.mdc`'s constant-time-or-explicit-rejection
+    /// discipline: silent reduction of corrupted bytes would
+    /// mask the corruption and surface a different scalar than
+    /// the wallet's actual view key, with downstream
+    /// correctness implications for view-tag matching and
+    /// shared-secret derivation.
     ///
     /// [`docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md`]: ../../../../docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md
-    pub fn try_from_keys(keys: &AllKeysBlob) -> Result<Self, RefreshError> {
-        let spend_pub = keys.spend_pk.prime_order_point().map_err(|_| {
-            RefreshError::Io(IoError::Scanner {
-                detail: "AllKeysBlob.spend_pk is not a prime-order point".to_string(),
-            })
-        })?;
+    pub(crate) fn try_from_checked(keys: &CheckedKeys) -> Result<Self, RefreshError> {
+        Self::from_blob(keys.keys(), keys.spend_point())
+    }
 
+    /// [`Self::try_from_checked`] for a blob whose spend key open has
+    /// already accepted. A spend key that is not a prime-order point
+    /// panics: that refusal is `-29019` at open, not a scanner error.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_from_checked`]: a non-canonical view scalar.
+    pub fn try_from_keys(keys: &AllKeysBlob) -> Result<Self, RefreshError> {
+        let spend_pub = CheckedKeys::point_of(keys)
+            .expect("spend key is a prime-order point; open refuses one that is not (-29019)");
+        Self::from_blob(keys, spend_pub)
+    }
+
+    fn from_blob(keys: &AllKeysBlob, spend_pub: EdwardsPoint) -> Result<Self, RefreshError> {
         let view_scalar = Zeroizing::new(
             Option::<Scalar>::from(Scalar::from_canonical_bytes(
                 *keys.view_sk.as_canonical_bytes(),
