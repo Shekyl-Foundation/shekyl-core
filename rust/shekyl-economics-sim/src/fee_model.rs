@@ -417,14 +417,11 @@ fn ladder_at(at: &FeePoint<'_>) -> FeeLadder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::burden::ordinary_tx_weight;
     use shekyl_economics::{
         emission_share_at, relay_fee_floor, FeeCorrection, FEE_QUANTIZATION_MASK,
         RELAY_FLOOR_REFERENCE_TX_WEIGHT,
     };
-    use shekyl_tx_weight::predict_weight;
-
-    use crate::burden::normal_tx_shape;
-    use crate::calibration::tree_depth_for_leaves;
 
     /// What one Standard transaction pays on `arm` at `at`.
     fn standard_fee_of(arm: FeeModel, at: &FeePoint<'_>) -> u64 {
@@ -464,14 +461,9 @@ mod tests {
             FeeCorrection::UNITY,
             &params,
         );
-        let (n_in, n_out) = normal_tx_shape();
         let paid = standard_fee_of(FeeModel::PRODUCTION_DEFAULT, &at);
-        let weight = predict_weight(
-            n_in,
-            n_out,
-            crate::calibration::spend_layers(tree_depth_for_leaves(1)).as_proof(),
-            paid,
-        ) as u64;
+        // The weight the arm writes for the transaction it priced.
+        let weight = ordinary_tx_weight(at.chain_leaves, paid);
         let product = weight * 4 * floor;
         assert!(paid >= product, "under-pay: {paid} < {product}");
         assert!(paid - product < FEE_QUANTIZATION_MASK);
@@ -507,16 +499,9 @@ mod tests {
             FeeCorrection::UNITY,
             &params,
         );
-        let (n_in, n_out) = normal_tx_shape();
-        let depth = tree_depth_for_leaves(at.chain_leaves);
         for milli in [MILLI / 2, MILLI, 2 * MILLI] {
             let paid = standard_fee_of(arm(milli), &at);
-            let weight = u128::from(predict_weight(
-                n_in,
-                n_out,
-                crate::calibration::spend_layers(depth).as_proof(),
-                paid,
-            ) as u64);
+            let weight = u128::from(ordinary_tx_weight(at.chain_leaves, paid));
             let rate = u128::from(4 * floor) * u128::from(milli) / u128::from(MILLI);
             let product = weight * rate;
             assert!(u128::from(paid) >= product, "under-pay at milli {milli}");
