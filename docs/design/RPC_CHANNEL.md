@@ -1240,7 +1240,7 @@ internals); the log may be specific.
 | Target "this computer", no rendezvous for this user or the machine on this network | "No Shekyl node is running on this computer for NETWORK." If a rendezvous exists for another network: "A node is running for OTHER_NETWORK." | — |
 | Rendezvous present, nothing listening (the daemon stopped without cleaning up) | "The Shekyl node on this computer is not running (it stopped unexpectedly). Start it again." The stale rendezvous is reported, not treated as a fault | The next start replaces it |
 | A daemon was just started and has not published its rendezvous yet | Nothing — the client waits for the publication (an event, not a poll that fails), bounded by the daemon's startup; on expiry: "The node did not finish starting. Its log records why." | Startup progress |
-| Unix: no per-user session directory (started under `sudo -u`, cron, or a container) | (Daemon, at start) "This node has no place for its local socket: there is no login session. Install it as a service, keep your session alive after logout (`loginctl enable-linger`), or name a socket directory." Refuses to start | Same line |
+| Unix: no per-user session directory (started under `sudo -u`, cron, or a container; on FreeBSD, always) | (Daemon, at start) "This node has no place for its local socket: there is no login session." Then the ways forward this platform has. On Linux: install it as a service, name a socket directory, or, if the host runs systemd-logind, keep your session alive after logout (`loginctl enable-linger`). On macOS and FreeBSD: install it as a service, or name a socket directory. Refuses to start | Same line |
 | An explicit socket directory is not owned by this user, is not private to it, or cannot hold a socket | (Daemon, at start) "The socket directory PATH cannot be used: REASON." Refuses to start; never adopts or repairs it | Same line |
 | An instance name that breaks the naming rule (§7.1) | (Daemon, at start) "An instance name is 1 to 16 lower-case letters, digits or hyphens, starting with a letter or digit." For `default`: "'default' names the default instance and cannot be an instance name." Refuses to start | Same line |
 | Unix: the daemon's socket or its directory disappears while it runs (the session ended, or something removed it) | Clients: "No Shekyl node is running on this computer for NETWORK." — accurate, because the daemon has stopped | "local socket PATH is gone (REASON); shutting down" then a clean shutdown |
@@ -2085,15 +2085,17 @@ client never reaches the wrong network's node.
   object there — so the name needs no secret component. **RULED (2026-10-09): the directory lives under
   the per-user session directory, and the daemon's life is its
   rendezvous's.**
-  - **Where.** Linux: `XDG_RUNTIME_DIR`. macOS:
-    `confstr(_CS_DARWIN_USER_TEMP_DIR)`, which has no `XDG_RUNTIME_DIR`.
-    Each is local to the machine, private to the user, and cleared with
-    the session or at reboot — run-as-me's own lifetime (RT-16).
-  - **Neither exists** — under `sudo -u`, cron, and most containers. The
-    daemon refuses to start and names the three ways forward: service mode,
-    for a daemon meant to run unattended; `loginctl enable-linger`, for an
-    operator deliberately keeping a run-as-me daemon past logout; or an
-    explicit socket directory.
+  - **Where.** Linux: `/run/user/<uid>`, read from the platform and never
+    from `XDG_RUNTIME_DIR` (IG-Q14). macOS:
+    `confstr(_CS_DARWIN_USER_TEMP_DIR)`. FreeBSD has none. Each is local
+    to the machine, private to the user, and cleared with the session or
+    at reboot — run-as-me's own lifetime (RT-16).
+  - **Neither exists** — under `sudo -u`, cron, most containers, and
+    always on FreeBSD. The daemon refuses to start and names the ways
+    forward this platform has (IG-Q104): service mode, for a daemon meant
+    to run unattended, or an explicit socket directory, everywhere; and on
+    Linux, if the host runs systemd-logind, `loginctl enable-linger`, for
+    an operator deliberately keeping a run-as-me daemon past logout.
   - **An explicit, operator-named socket directory — RULED (decision
     authority, 2026-10-09).** CI runners and other session-less test hosts
     have no runtime directory, and the regtest harnesses start `shekyld`
