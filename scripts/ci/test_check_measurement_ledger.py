@@ -38,6 +38,38 @@ CARRIER = 'carrier = "BA-T1 floor re-run, owed"\n' + DISPOSED
 SENTENCE = "selftest: cost effect noted"
 
 
+class StubGraph:
+    """A crate graph for the throwaway trees, in `Workspace`'s shape: crate
+    directories (repository-relative, trailing slash) and the edges between
+    them. Every scenario reads `GRAPH`; the crypto-closure scenario plants
+    its own."""
+
+    def __init__(self, crates: dict[str, str] | None = None, links: dict[str, set[str]] | None = None) -> None:
+        self.crates = crates or {}          # directory -> package name
+        self.links = links or {}            # directory -> directories it links
+        self.dir_of = {name: d for d, name in self.crates.items()}
+
+    def crate_dir(self, path: str) -> str | None:
+        best = None
+        for d in self.crates:
+            if (path.rstrip("/") + "/").startswith(d) and (best is None or len(d) > len(best)):
+                best = d
+        return best
+
+    def linked_closure(self, dirs: set[str]) -> dict[str, str]:
+        out, todo = {}, list(dirs)
+        while todo:
+            d = todo.pop()
+            if d not in out:
+                out[d] = self.crates[d]
+                todo.extend(self.links.get(d, ()))
+        return out
+
+
+GRAPH = StubGraph()
+gate.load_crate_graph = lambda root: GRAPH
+
+
 class Results:
     def __init__(self) -> None:
         self.failures: list[str] = []
@@ -1344,8 +1376,76 @@ def scenario_full_ids(results: Results) -> None:
         )
 
 
+def scenario_crypto_closure(results: Results) -> None:
+    """A path set whose closure reaches a cost-bearing crate covers it in its
+    spec or exempts it with a reason; an exemption is never stale or
+    redundant; the list is asserted against the graph (rule 47)."""
+    global GRAPH
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        rev = init_tree(root)
+        write(root, "vendor/field/src/lib.rs", "fn mul() {}\n")
+        field = commit(root, "the field crate lands")
+        GRAPH = StubGraph(
+            {"src/hot/": "hot", "vendor/field/": "shekyl-helioselene", "src/cold/": "cold"},
+            {"src/hot/": {"vendor/field/"}},
+        )
+        current = constant("control", "current", rev["c1"])
+        reason = "the hot path frames bytes and runs no field arithmetic"
+        exempt = f'crypto_exempt = [{{ crates = ["shekyl-helioselene"], reason = "{reason}" }}]\n'
+        try:
+            results.expect(
+                root, document(path_set(), current), 1,
+                "a closure reaching a cost-bearing crate the spec does not cover is refused",
+                "cost-bearing crate shekyl-helioselene",
+            )
+            results.expect(
+                root, document(path_set(body=exempt), current), 0,
+                "an exemption with a reason passes",
+            )
+            results.expect(
+                root, document(path_set(spec='["src/hot", "vendor/field/src"]', body=cleared(field)), current), 0,
+                "a spec that covers the crate's src passes",
+            )
+            results.expect(
+                root, document(path_set(spec='["src/hot", "vendor/field/src"]', body=cleared(field) + exempt), current), 1,
+                "an exemption the spec makes redundant is refused", "which its spec covers",
+            )
+            terse = 'crypto_exempt = [{ crates = ["shekyl-helioselene"], reason = "n/a" }]\n'
+            results.expect(
+                root, document(path_set(body=terse), current), 1,
+                "an exemption without a judgeable reason is refused", "needs a reason",
+            )
+            GRAPH = StubGraph({"src/hot/": "hot", "vendor/field/": "shekyl-helioselene"})
+            results.expect(
+                root, document(path_set(body=exempt), current), 1,
+                "an exemption the closure no longer reaches is stale", "does not reach",
+            )
+            other = f'crypto_exempt = [{{ crates = ["serde"], reason = "{reason}" }}]\n'
+            results.expect(
+                root, document(path_set(body=other), current), 1,
+                "an exemption naming a crate outside COST_CRATES is refused", "not a cost-bearing crate",
+            )
+            try:
+                gate.assert_cost_crates(GRAPH)
+                results.failures.append("a graph that lacks the cost crates must fail the subject assertion")
+            except gate.GateError:
+                results.passed += 1
+            def unreadable(_root: Path):
+                raise gate.GateError("the crate graph could not be read: planted")
+            gate.load_crate_graph = unreadable
+            results.expect(
+                root, document(path_set(), current), 2,
+                "an unreadable crate graph is a gate that could not ask (exit 2)", "could not be read",
+            )
+        finally:
+            GRAPH = StubGraph()
+            gate.load_crate_graph = lambda _root: GRAPH
+
+
 def selftest() -> int:
     results = Results()
+    scenario_crypto_closure(results)
     scenario_full_ids(results)
     scenario_dispositions(results)
     scenario_gated_rows(results)

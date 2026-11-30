@@ -83,6 +83,13 @@
 # A path-set entry names a commit whose history the path set has heard
 # (`through`). Those are different facts and stay different keys.
 #
+# `crypto_exempt` on a path set names cost-bearing crates (`COST_CRATES` in
+# the check: the field, its barrier, the FCMP++ crates and the first-party
+# proof crates) that the path set's dependency closure reaches and its
+# measured cost does not run, each with the reason. Every other cost-bearing
+# crate in the closure must be under the spec (README.md, "The cost-bearing
+# crates").
+#
 # NOT IN THIS LEDGER, by class, so that an absent constant can be told from a
 # forgotten one (the register is section 4 of the tracked-set document):
 #
@@ -149,10 +156,12 @@ spec = [
   "rust/shekyl-helioselene/src",
   "rust/shekyl-ct-barrier/src",
   "rust/shekyl-oxide/crypto/generalized-bulletproofs",
+  "rust/shekyl-oxide/crypto/divisors/src",
 ]
 stale_through = [
   { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", note = "shekyl-ct-barrier created (#1597): the value barrier, an empty asm register identity. Nothing on the verify path calls it at this commit, so no cost moved." },
   { through = "1a7ae09f18c429bd8ca3127eaac50e229efaf7ed", note = "shekyl-helioselene: workspace lint allows and provenance header comments only. A release shekyl-cli built before and after #1598 has identical machine code in every function holding the field, so no cost moved." },
+  { through = "983b4946798082ac732f25f80d3d57fcd46ab4f4", note = "The crypto-closure check (Rick, 2026-11-30): the spec gains ec-divisors' src. The verifier's curve operations come through its DivisorCurve trait (fcmps' lib.rs and params.rs), so its cost is on the verify path. Its commits since the capture were already heard through the re-vendor entries. Not re-measured; the rows stay stale from PL-D3." },
   { through = "bfbe41e7d023807e5f3d2f30a9f10a2a0866f802", note = "shekyl-helioselene (#1598 review): the optional std-shims and ec-divisors dependencies are enabled with dep: (the code was already cfg'd on alloc, so the same code compiles), and the verified field's doc comments wrap their URLs as rustdoc links. No arithmetic changed, no cost moved." },
   { through = "e296b623c1c29167df6fc4f44f1d1004d17f14b3", note = "CA-2 fix (#1599): the field's nine carry and borrow masks pass through shekyl-ct-barrier, so the verifier's field operations pay one register identity per mask, measured at +0.0% to +2.2% per field operation on the floor device. The block weight rows are not re-measured here; they stay stale from PL-D3, whose re-measurement carries this. #1599 also adds the field crate, the barrier and generalized-bulletproofs (its BatchVerifier::verify is on the verify path) to this spec, which never covered the vendored field either." },
   { through = "e21bc63eef3e7027600d18b8decfaff4a3e12bce", note = "helioselene moved to rust/shekyl-helioselene (git mv) and joined the workspace; path dependencies follow it, fcmps' manifest among them. No source changed. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so no cost moved." },
@@ -270,6 +279,9 @@ id = "bp-verify"
 spec = [
   "rust/shekyl-bulletproofs/src",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction"], reason = "Bulletproof+ range-proof verification is Ed25519 arithmetic in shekyl-bulletproofs; the Helios/Selene crates and the FCMP++ stack are linked through shekyl-curve-generators' generator tables and are not on the measured path." },
+]
 stale_through = [
   { through = "ccc7c5f79a4e71f88d7e91a2ad654b5fd93ea835", note = "3f2922f1ce replaces the folded verifier's variable-time multiexp of single-term (INV_EIGHT, P) pairs with one constant-time scalar multiplication per commitment, the product the prover already used. The points are unchanged; the lone cell's time moves by that difference and has not been re-measured. ccc7c5f79a names that padded bit-length once for the prover and both verifiers and asserts reduce returns it. No multiplication is added. d6e8da7d44, in this history, is #![deny(unsafe_code)] at the crate root and compiles to nothing. The 2026-11-08 capture priced the previous opening, so the lone operands go stale here; BA-T10 re-runs them." },
 ]
@@ -279,6 +291,13 @@ id = "fcmp-inputs"
 spec = [
   "rust/shekyl-fcmp/src",
   "rust/shekyl-wire/tests/input_cap_cost.rs",
+  "rust/shekyl-helioselene/src",
+  "rust/shekyl-ct-barrier/src",
+  "rust/shekyl-oxide/crypto/divisors/src",
+  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
+  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-fcmp-proofs/src",
+  "rust/shekyl-bulletproofs/src",
 ]
 
 [[constant]]
@@ -294,7 +313,16 @@ disposition = "floor"
 
 [[path_set]]
 id = "fcmp-tree-depth"
-spec = ["rust/shekyl-fcmp/src", "rust/shekyl-curve-generators/src"]
+spec = [
+  "rust/shekyl-fcmp/src",
+  "rust/shekyl-curve-generators/src",
+  "rust/shekyl-helioselene/src",
+  "rust/shekyl-ct-barrier/src",
+  "rust/shekyl-oxide/crypto/divisors/src",
+  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
+  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-fcmp-proofs/src",
+]
 
 [[constant]]
 name = "fcmp_max_tree_depth"
@@ -315,6 +343,13 @@ spec = [
   "rust/shekyl-fcmp/src",
   "rust/shekyl-daemon-rpc/src/submit/verifier.rs",
   "rust/shekyl-ct-balance/src",
+  "rust/shekyl-helioselene/src",
+  "rust/shekyl-ct-barrier/src",
+  "rust/shekyl-oxide/crypto/divisors/src",
+  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
+  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-fcmp-proofs/src",
+  "rust/shekyl-bulletproofs/src",
 ]
 
 [[constant]]
@@ -409,6 +444,9 @@ spec = [
   "rust/shekyl-relay/src/graph",
   "rust/shekyl-tor/src",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp-proofs", "shekyl-bulletproofs"], reason = "Relay transit latency over Tor: the measured path frames and forwards bytes and proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[constant]]
 name = "anon_zone_transit_assumption_ms"
@@ -426,6 +464,9 @@ id = "relay-adopted-transit"
 spec = [
   "rust/shekyl-relay/src/graph",
   "rust/shekyl-clearnet/src",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp-proofs", "shekyl-bulletproofs"], reason = "Relay transit latency over clearnet: the measured path frames and forwards bytes and proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
 ]
 
 [[constant]]
@@ -462,6 +503,9 @@ spec = [
   "rust/shekyl-p-serve/src",
   ":(exclude,glob)rust/shekyl-p-serve/src/*_tests.rs",
   "rust/shekyl-engine-core/src/engine/stake_engine/body_store_actor.rs",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "Shard serving: the measured path reads, frames and sends shard bytes and proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
 ]
 stale_through = [
   { through = "155e85a1307c7d920b1bc8b8db28ff07f61cae68", note = "PR #995. Its code commit, bfcf46c092, is arm B of the same capture: every line of the verdict was read on it beside arm A and holds there, with an abandoned full segment at 3.8 ms against 3.9. The two commits after it reword doc comments in delivery.rs and serve.rs and change no code." },
@@ -505,6 +549,9 @@ spec = [
   "rust/shekyl-p-fetch/src",
   ":(exclude,glob)rust/shekyl-p-fetch/src/*_tests.rs",
   "rust/shekyl-engine-core/src/engine/stake_engine/body_store_actor.rs",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "Archival serve and fetch: the measured path moves shard bytes and proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
 ]
 stale_through = [
   { through = "765d6991bad2219dd5510d2ab083c7e531b775a6", note = "PR #969 (dev, 2026-10-05): the pass-digest audit bound to its types — a rewritten doc comment in served_frame.rs and pass_anchor.rs and a new test in delivery.rs. No production code path changed, so no cost moved. Heard here by the next branch to merge it, since the gate landed between the two." },
@@ -656,6 +703,9 @@ spec = [
   "rust/shekyl-thread-priority/src",
   "rust/shekyl-p-host/src/runtime.rs",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-ct-balance"], reason = "The serving runtime's thread priority and scheduling: the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 cleared = [
   { through = "2fb779723ea04ce06f65d3547c51f3e89661de17", reason = "The Android target_os gates are deleted. Linux still calls setpriority with SERVING_NICE 19, and the serving runtime's Linux test still reads that value back. The BA-T5 session 3 T1 capture still prices this tree." },
   { through = "b0cbd52d721ca83c78271234e335e9e138ea1b00", reason = "runtime.rs changes only a test: the accept-loop test names the receipt width on signer_at_synced_tip. SERVING_NICE and the runtime are unchanged. The BA-T5 session 3 T1 capture still prices this tree." },
@@ -721,6 +771,9 @@ spec = [
   "rust/shekyl-p-serve/src",
   ":(exclude,glob)rust/shekyl-p-serve/src/*_tests.rs",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-ct-balance"], reason = "The P-serve path reads, frames and sends shard bytes and proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[constant]]
 name = "p_serve_max_inflight"
@@ -738,6 +791,9 @@ id = "p-fetch"
 spec = [
   "rust/shekyl-p-fetch/src",
   ":(exclude,glob)rust/shekyl-p-fetch/src/*_tests.rs",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "The P-fetch path requests and checks shard bytes and proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
 ]
 
 [[constant]]
@@ -761,6 +817,9 @@ spec = [
   "rust/shekyl-noise/src",
   "rust/shekyl-p2p-transport/src",
   "rust/shekyl-transport-layer/src",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp-proofs", "shekyl-bulletproofs"], reason = "Clearnet dial, handshake and gap spans: the handshake's cryptography is Noise and ML-KEM, and the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
 ]
 stale_through = [
   { through = "240041ee2db6030a32281630d61436c246d65296", note = "Structural PR 3: two doc comments in sizes.rs name `cargo xtask` for the deleted CMake option, on the same lines. No code changes, so the cost does not move." },
@@ -943,6 +1002,9 @@ spec = [
   "rust/shekyl-tor/src",
   "rust/shekyl-transport-layer/src",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp-proofs", "shekyl-bulletproofs"], reason = "Tor dial spans: the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 stale_through = [
   { through = "b5e7dbfed5ecbcc69ed954151c481cb9d6a54253", note = "Seeded at this merge, 2026-10-05. The other commits to these paths since the capture were not individually reviewed for cost." },
   { through = "5838269c20e83b19134d45d26c8bc9a9a439a842", note = "A Tor dial that does not open, and a wake that is dropped, are LocalClose instead of DialFailed. A SOCKS reply that is this node's request is logged. The dial and the gap wait do the same I/O. Not re-measured." },
@@ -1083,6 +1145,9 @@ spec = [
   "rust/shekyl-transport-layer/src",
   "rust/shekyl-timing-engine/src",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction"], reason = "The transport layer's timing budget: the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[constant]]
 name = "transport_workers"
@@ -1114,6 +1179,9 @@ spec = [
   "rust/shekyl-crypto-pq/src/output.rs",
   "rust/shekyl-crypto-pq/src/kem.rs",
   "rust/shekyl-scanner/src/scan.rs",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "The FA-6 scan budget: ML-KEM decapsulation and output scanning; the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
 ]
 stale_through = [
   { through = "556c473fd3dcb5259846b679d00e8c610f8ec30b", note = "In this path set, output.rs decodes its secret scalars through canonical_secret_scalar, on the scan's owned-output path among others: one 64-byte wide reduction and a 32-byte constant-time compare in place of the library's canonical decode, per scalar. Decapsulation and the view-tag prefilter decode no scalar, so an output the prefilter rejects, which is what the FA-6 budget prices, costs the same; only an output past the scan's tag checks reaches these decodes. Not re-measured; the rows stay stale." },
@@ -1206,6 +1274,9 @@ spec = [
   "rust/shekyl-crypto-pq/src/wallet_envelope.rs",
   "rust/shekyl-engine-file/src",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs"], reason = "The wallet envelope's key derivation: the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[constant]]
 name = "wallet_default_kdf_m_log2"
@@ -1235,8 +1306,14 @@ spec = [
   "rust/shekyl-curve-tree/src",
   "rust/shekyl-fcmp/src",
   "rust/shekyl-oxide/crypto/divisors/src",
+  "rust/shekyl-helioselene/src",
+  "rust/shekyl-ct-barrier/src",
+  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
+  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "983b4946798082ac732f25f80d3d57fcd46ab4f4", note = "The crypto-closure check (Rick, 2026-11-30): the spec gains the field (shekyl-helioselene), its barrier (shekyl-ct-barrier), generalized-bulletproofs, fcmps and shekyl-fcmp-proofs, which the spend edge's proving runs on. Heard here: the barrier's creation (1d3742ecf0) and the field's lint and provenance commit (1a7ae09f18), no cost moved; the CA-2 fix (e296b623c1), +0.0% to +2.2% per field operation on the floor device; #1598's review (bfbe41e7d0), dep: names and doc-link wraps, no arithmetic changed. Not re-measured; the rows stay stale." },
   { through = "9e08c032f69b27c50e177bf7536eda1469859167", note = "helioselene renamed shekyl-helioselene: dependency keys and import paths (helioselene:: to shekyl_helioselene::) only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so no cost moved." },
   { through = "249412e594ab1536b0113b801ef5b6d564118de8", note = "The re-vendor of fork PR #13 (pin 100473a1667e). The divisor's degree bound has one source; the interpolator has the same evaluation points as before (129 for Helios and Selene, 128 for Ed25519), and the calculator does the same arithmetic. The trim now checks in every build that the dropped coefficients are zero, a few comparisons per divisor where release builds dropped them unchecked. The core-only test driver goes for the fork's. Timed against dev on the floor device, a Raspberry Pi 4, over nine shapes (capture `fcmp-prover-multiexp/2026-11-29-pi4-1-divisor-degree-one-source`, median of 5): the spend signs within 1.1% to 3.1% of dev, 1 input at depth 1 in 3.2 s against 3.1 s, and 8 inputs at depth 24 in 145 s against 143 s. Against #1577 at 137b1a024c, the calculator before #13, it reads 0.994 to 1.007: #13 costs nothing. A signing wall time and a same-host comparison, not this row's measurement; the row stays ungraded." },
   { through = "06860d7f97fe5492c8fc046d9b852d58a55453ef", note = "Tests only. Helios, Selene and Ed25519 call assert_calculator_matches_reference, one driver for the calculator checks. The production calculator is unchanged. No cost moved." },
@@ -1333,6 +1410,9 @@ disposition = "floor"
 [[path_set]]
 id = "wss-open"
 spec = ["rust/shekyl-engine-core/src/engine/daemon"]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "Wallet-side store open against the daemon: the open edge refetches 790 blocks in RPC round trips (WSS_Q1B_BENCH_SPEC.md section 4) and hashes no curve-tree layer; the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[constant]]
 name = "wss_open_edge_ceiling_s"
@@ -1436,6 +1516,9 @@ path_set = "randomx-vm"
 [[path_set]]
 id = "chain-store-ibd"
 spec = ["rust/shekyl-chain-store/src"]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "Chain-store write throughput during IBD: the store writes validated blocks and proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path; verification is block-path's." },
+]
 
 [[constant]]
 name = "ibd_floor_ratio"
@@ -1584,6 +1667,9 @@ spec = [
   # constant; this tree is the work the capture timed (BA-Q23).
   "rust/shekyl-pow-randomx/src",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "The RPC hash budget: RandomX hashing; the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 cleared = [
   { through = "e44ab0a578daaa4f45f079f5f713b521a1bdd40b", reason = "Introduces the hash budget and sets HASH_CPU_NANOS from the floor run at 3d0bf6844c. The instrument that produced the capture is not this file, and this commit does not change it." },
   { through = "b257c61a6f5c43887c7ddff3a34b287d416d326d", reason = "fill_pow_hash reads the hash recorded at validation and no longer charges this budget. The module comment says so, and a test reads the balance. HASH_CPU_NANOS is unchanged, and the instrument the capture timed is unchanged." },
@@ -1664,6 +1750,10 @@ spec = [
   "rust/shekyl-archival-retention/src",
   "rust/shekyl-economics/src",
   "rust/shekyl-difficulty/src",
+  "rust/shekyl-helioselene/src",
+  "rust/shekyl-ct-barrier/src",
+  "rust/shekyl-oxide/crypto/divisors/src",
+  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
 ]
 
 [[gated_row]]
@@ -1724,6 +1814,9 @@ spec = [
   "rust/shekyl-chain-ingest",
   "rust/shekyl-chain-sync-runtime",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "Block-body serving and Levin framing (serve_bodies_iai, levin_bodies_iai): the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path; verification is block-path's." },
+]
 
 [[gated_row]]
 bench = "shekyl-chain-ingest::serve_bodies_iai"
@@ -1740,6 +1833,9 @@ id = "block-template-build"
 spec = [
   "rust/shekyl-chain-ingest",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "Block-template assembly from an already-verified pool: the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[gated_row]]
 bench = "shekyl-chain-ingest::block_template_iai"
@@ -1752,6 +1848,9 @@ spec = [
   "rust/shekyl-chain-ingest",
   "rust/shekyl-daemon-rpc",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "The wallet block read over RPC: the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[gated_row]]
 bench = "shekyl-chain-ingest::wallet_block_read_iai"
@@ -1762,6 +1861,9 @@ path_set = "rpc-block-list"
 id = "p2p-transport-c5"
 spec = [
   "rust/shekyl-p2p-transport",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction"], reason = "The P2P transport's C5 bench: the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
 ]
 
 [[gated_row]]
@@ -1783,6 +1885,9 @@ spec = [
   "rust/shekyl-engine-state/src",
   "rust/shekyl-engine-state/benches",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs"], reason = "The wallet engine's ledger and balance benches: the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[gated_row]]
 bench = "shekyl-engine-state::ledger_iai"
@@ -1800,6 +1905,9 @@ spec = [
   "rust/shekyl-engine-file/src",
   "rust/shekyl-engine-file/benches",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs"], reason = "The wallet file open bench: the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[gated_row]]
 bench = "shekyl-engine-file::open_iai"
@@ -1812,6 +1920,9 @@ spec = [
   "rust/shekyl-scanner/src",
   "rust/shekyl-scanner/benches",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "scan_block_iai: view-tag and ML-KEM output scanning; the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[gated_row]]
 bench = "shekyl-scanner::scan_block_iai"
@@ -1823,6 +1934,10 @@ id = "bench-tx-builder"
 spec = [
   "rust/shekyl-tx-builder/src",
   "rust/shekyl-tx-builder/benches",
+  "rust/shekyl-bulletproofs/src",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-ct-balance"], reason = "transfer_e2e measures the BP+ 2-output range proof and one hybrid signature, not the FCMP++ membership proof (shekyl_rust_v0.manifest.md section 6.1); the Helios/Selene crates and the FCMP++ stack are linked and not measured." },
 ]
 
 [[gated_row]]
@@ -1835,6 +1950,9 @@ id = "bench-engine-core"
 spec = [
   "rust/shekyl-engine-core/src",
   "rust/shekyl-engine-core/benches",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-bulletproofs", "shekyl-ct-balance"], reason = "The wallet engine trait benches (ledger height, balance, key dispatch, merge projection): the measured path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
 ]
 
 [[gated_row]]
@@ -1862,6 +1980,15 @@ id = "bench-verify-cost"
 spec = [
   "rust/shekyl-verify-cost/src",
   "rust/shekyl-verify-cost/benches",
+  "rust/shekyl-helioselene/src",
+  "rust/shekyl-ct-barrier/src",
+  "rust/shekyl-oxide/crypto/divisors/src",
+  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
+  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-fcmp/src",
+  "rust/shekyl-fcmp-proofs/src",
+  "rust/shekyl-bulletproofs/src",
+  "rust/shekyl-ct-balance/src",
 ]
 
 [[gated_row]]
@@ -1875,6 +2002,9 @@ spec = [
   "rust/shekyl-p-serve/src",
   "rust/shekyl-p-serve/benches",
 ]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction", "shekyl-fcmp", "shekyl-fcmp-proofs", "shekyl-ct-balance"], reason = "serve_response_iai: the P-serve response path proves and verifies nothing: the cost-bearing crates arrive through shared types (shekyl-crypto-pq and shekyl-wire link shekyl-curve-generators, the curve tree links shekyl-fcmp), not on the measured path." },
+]
 
 [[gated_row]]
 bench = "shekyl-p-serve::serve_response_iai"
@@ -1886,6 +2016,9 @@ id = "bench-crypto-pq"
 spec = [
   "rust/shekyl-crypto-pq/src",
   "rust/shekyl-crypto-pq/benches",
+]
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "shekyl-ct-barrier", "ec-divisors", "generalized-bulletproofs", "full-chain-membership-proofs", "generalized-bulletproofs-ec-gadgets", "generalized-bulletproofs-circuit-abstraction"], reason = "fn_dsa_hybrid_iai: the FN-DSA hybrid signature; the Helios/Selene crates arrive through shekyl-curve-generators and are not on the measured path." },
 ]
 
 [[gated_row]]

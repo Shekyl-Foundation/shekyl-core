@@ -473,9 +473,12 @@ class Workspace:
         self.has_lib = {}
         self.deps = {}        # package name -> the member names it declares
         self.links = {}       # the same, without the dev-dependency edges
+        self.outside = {}     # package name -> the directories of path crates outside the
+                              # workspace it links (the vendored crypto), not dev edges
         by_id = {p["id"]: p for p in metadata["packages"] if p["id"] in members}
         manifests = {p["manifest_path"]: p["name"] for p in by_id.values()}
         root = metadata["workspace_root"]
+        self.repo_root = os.path.dirname(root)
         for p in by_id.values():
             rel = os.path.relpath(os.path.dirname(p["manifest_path"]), os.path.dirname(root))
             self.dir_of[p["name"]] = rel.replace(os.sep, "/") + "/"
@@ -483,12 +486,14 @@ class Workspace:
                 k in ("lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro")
                 for t in p["targets"] for k in t["kind"]
             )
-            names, linked = set(), set()
+            names, linked, outside = set(), set(), set()
             for d in p["dependencies"]:
                 path = d.get("path")
                 name = None
                 if path:
                     name = manifests.get(os.path.join(path, "Cargo.toml"))
+                    if name is None and d.get("kind") != "dev":
+                        outside.add(self._rel_dir(path))
                 elif d["name"] in manifests.values():
                     name = d["name"]
                 if name:
@@ -497,6 +502,7 @@ class Workspace:
                         linked.add(name)
             self.deps[p["name"]] = names
             self.links[p["name"]] = linked
+            self.outside[p["name"]] = outside
         if len(self.dir_of) < 50:
             raise RuntimeError(f"only {len(self.dir_of)} workspace members read; refusing to scope")
 
@@ -544,6 +550,75 @@ class Workspace:
         row counts code its crate links, and a dev-dependency edge joins
         nearly every member to nearly every other."""
         return self.rdeps(names, self.links)
+
+    def _rel_dir(self, path):
+        """A crate directory, absolute or relative to the repository root, as
+        `dir_of` spells one: repository-relative with a trailing slash."""
+        rel = os.path.relpath(os.path.join(self.repo_root, path), self.repo_root)
+        return rel.replace(os.sep, "/").rstrip("/") + "/"
+
+    def crate_dir(self, path):
+        """The directory of the crate that holds `path` (a file or a
+        directory, repository-relative): the deepest directory at or above
+        it whose `Cargo.toml` has a `[package]`. A workspace member or a
+        path crate outside the workspace alike. None when no crate holds it."""
+        import tomllib
+        d = os.path.join(self.repo_root, path)
+        if not os.path.isdir(d):
+            d = os.path.dirname(d)
+        while True:
+            rel = os.path.relpath(d, self.repo_root)
+            if rel.startswith(".."):
+                return None
+            manifest = os.path.join(d, "Cargo.toml")
+            if os.path.isfile(manifest):
+                with open(manifest, "rb") as fh:
+                    if "package" in tomllib.load(fh):
+                        return self._rel_dir(rel)
+            if rel == ".":
+                return None
+            d = os.path.dirname(d)
+
+    def _outside_crate(self, crate_dir):
+        """(name, the directories it links) for a path crate outside the
+        workspace, read from its own manifest: every `[dependencies]` and
+        `[build-dependencies]` table, target-specific ones included, that
+        names a `path`. Dev-dependencies are not linked code."""
+        import tomllib
+        with open(os.path.join(self.repo_root, crate_dir, "Cargo.toml"), "rb") as fh:
+            manifest = tomllib.load(fh)
+        tables = [manifest]
+        tables.extend(t for t in manifest.get("target", {}).values() if isinstance(t, dict))
+        links = set()
+        for table in tables:
+            for kind in ("dependencies", "build-dependencies"):
+                for spec in table.get(kind, {}).values():
+                    if isinstance(spec, dict) and "path" in spec:
+                        links.add(self._rel_dir(os.path.join(crate_dir, spec["path"])))
+        return manifest["package"]["name"], links
+
+    def linked_closure(self, crate_dirs):
+        """{directory: package name} for the crates at `crate_dirs` and every
+        crate their compiled code links, transitively over normal and build
+        edges (optional ones included: a feature can turn them on): members
+        over `links`, and path crates outside the workspace (the vendored
+        crypto) from their own manifests. Registry crates are not walked."""
+        member_at = {d: n for n, d in self.dir_of.items()}
+        out, todo = {}, list(crate_dirs)
+        while todo:
+            d = todo.pop()
+            if d in out:
+                continue
+            name = member_at.get(d)
+            if name is not None:
+                out[d] = name
+                todo.extend(self.dir_of[m] for m in self.links[name])
+                todo.extend(self.outside[name])
+            else:
+                name, links = self._outside_crate(d)
+                out[d] = name
+                todo.extend(links)
+        return out
 
 
 def read_owners(path=JOB_OWNERS):

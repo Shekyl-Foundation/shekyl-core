@@ -111,7 +111,28 @@ HEADER_KEYS = {
 GATED_ROW_KEYS = {"bench", "measured_by", "path_set"}
 # The capture script whose `BENCHES` array is the per-PR gate's row list.
 CAPTURE_SCRIPT = "scripts/bench/capture_rust_baseline.sh"
-PATH_SET_KEYS = {"id", "spec", "cleared", "stale_through"}
+PATH_SET_KEYS = {"id", "spec", "cleared", "stale_through", "crypto_exempt"}
+CRYPTO_EXEMPT_KEYS = {"crates", "reason"}
+
+# The cost-bearing crypto and arithmetic crates (Rick, 2026-11-30): the field,
+# its barrier, the vendored FCMP++ stack and the first-party proof crates.
+# Proving and verifying run on them, so a path set whose dependency closure
+# reaches one either lists its source in `spec` or says in `crypto_exempt`
+# why its cost does not run it. Package names, as their manifests spell them.
+# A crate leaving the vendored set keeps its row here under its new name.
+COST_CRATES = (
+    "shekyl-helioselene",
+    "shekyl-ct-barrier",
+    "ec-divisors",
+    "generalized-bulletproofs",
+    "full-chain-membership-proofs",
+    "generalized-bulletproofs-ec-gadgets",
+    "generalized-bulletproofs-circuit-abstraction",
+    "shekyl-fcmp",
+    "shekyl-fcmp-proofs",
+    "shekyl-bulletproofs",
+    "shekyl-ct-balance",
+)
 CONSTANT_KEYS = {"name", "defined_in", "needle", "measured_by", "status", "path_set"}
 MEASURED_KEYS = {"capture", "capture_rev", "rev_source"}
 STALE_KEYS = {"stale_since", "carrier"}
@@ -259,6 +280,9 @@ class PathSet:
     spec: tuple[str, ...]
     cleared: tuple[Ack, ...] | None
     stale_through: tuple[Ack, ...] | None
+    # `crypto_exempt`: cost-bearing crates its closure reaches that its cost
+    # does not run, each with the reason (crate name -> reason).
+    crypto_exempt: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -601,9 +625,36 @@ def parse_path_set(table: object, index: int) -> tuple[PathSet | None, list[str]
             label=f"path set {raw_id} stale_through",
         )
         fails.extend(stale_fails)
+    exempt: list[tuple[str, str]] = []
+    raw_exempt = table.get("crypto_exempt", [])
+    if not isinstance(raw_exempt, list):
+        fails.append(f"path set {raw_id}: crypto_exempt must be a list of tables")
+        raw_exempt = []
+    for j, entry in enumerate(raw_exempt):
+        where = f"path set {raw_id} crypto_exempt[{j}]"
+        if not isinstance(entry, dict):
+            fails.append(f"{where} must be a table")
+            continue
+        for key in sorted(set(entry) - CRYPTO_EXEMPT_KEYS):
+            fails.append(f"{where} has unknown key {key!r}")
+        crates = entry.get("crates")
+        reason = _sentence(entry.get("reason"))
+        if not isinstance(crates, list) or not crates or not all(isinstance(c, str) and c for c in crates):
+            fails.append(f"{where} needs crates, a non-empty list of package names")
+            continue
+        if reason is None:
+            fails.append(f"{where} needs a reason a reviewer can judge (at least {MIN_SENTENCE_CHARS} characters)")
+            continue
+        for crate in crates:
+            if crate not in COST_CRATES:
+                fails.append(f"{where}: {crate} is not a cost-bearing crate (COST_CRATES)")
+            elif crate in dict(exempt):
+                fails.append(f"{where}: {crate} is exempted twice")
+            else:
+                exempt.append((crate, reason))
     if not spec_t:
         return None, fails
-    return PathSet(raw_id, spec_t, cleared, stale_through), fails
+    return PathSet(raw_id, spec_t, cleared, stale_through, tuple(exempt)), fails
 
 
 def parse_constant(table: object, index: int) -> tuple[Constant | None, list[str]]:
@@ -1043,6 +1094,80 @@ def audit_spec(root: Path, path_set: PathSet) -> list[str]:
         if not _matches_tracked(root, spec):
             fails.append(
                 f"path set {path_set.id}: path {spec!r} matches no tracked file"
+            )
+    return fails
+
+
+def load_crate_graph(root: Path):
+    """The crate graph `scripts/ci/change_scope.py` reads (`Workspace`): the
+    workspace members from `cargo metadata --no-deps --offline`, and the path
+    crates outside the workspace from their manifests. GateError when it
+    cannot be read, or when a crate of COST_CRATES is in no member's closure
+    (rule 47: a check over a list nothing reaches checks nothing)."""
+    from change_scope import Workspace
+
+    try:
+        graph = Workspace.read(str(root / "rust"))
+    except (RuntimeError, OSError) as exc:
+        raise GateError(f"the crate graph could not be read: {exc}") from exc
+    assert_cost_crates(graph)
+    return graph
+
+
+def assert_cost_crates(graph) -> None:
+    every = graph.linked_closure(set(graph.dir_of.values()))
+    missing = sorted(set(COST_CRATES) - set(every.values()))
+    if missing:
+        raise GateError(
+            f"COST_CRATES names {', '.join(missing)}, which no workspace member "
+            "links: a crate renamed or removed. Update the list; a name nothing "
+            "reaches checks nothing (rule 47)"
+        )
+
+
+def _under(path: str, root: str) -> bool:
+    root = root.rstrip("/")
+    return path.rstrip("/") == root or path.startswith(root + "/")
+
+
+def audit_crypto_closure(path_sets: dict[str, PathSet], graph) -> list[str]:
+    """Each path set's dependency closure against COST_CRATES.
+
+    A path set's closure is the crates its included pathspecs lie in (each
+    the deepest directory with a `[package]` manifest at or above the path)
+    and every crate their compiled code links, transitively: normal and
+    build edges, optional ones included, never dev edges; workspace members
+    and the vendored path crates alike (`Workspace.linked_closure`). A cost
+    crate in that closure must have its directory or its `src/` under an
+    included pathspec, or a `crypto_exempt` entry saying why the measured
+    cost does not run it. An exemption names a crate the closure reaches
+    and the spec does not cover, or it is stale."""
+    fails: list[str] = []
+    for path_set in path_sets.values():
+        included = [item for item in path_set.spec if not is_exclude(item)]
+        dirs = {graph.crate_dir(item) for item in included}
+        dirs.discard(None)
+        closure = graph.linked_closure(dirs)
+        reached = {name: d for d, name in closure.items() if name in COST_CRATES}
+        exempt = dict(path_set.crypto_exempt)
+        for name, d in sorted(reached.items()):
+            covered = any(_under(d, item) or _under(d + "src", item) for item in included)
+            if covered and name in exempt:
+                fails.append(
+                    f"path set {path_set.id}: crypto_exempt names {name}, which its "
+                    "spec covers. Drop the exemption"
+                )
+            elif not covered and name not in exempt:
+                fails.append(
+                    f"path set {path_set.id}: its dependency closure reaches the "
+                    f"cost-bearing crate {name} ({d}), and its spec does not cover "
+                    f"{d}src. Add it to spec, or say in crypto_exempt why this "
+                    "cost does not run it"
+                )
+        for name in sorted(set(exempt) - set(reached)):
+            fails.append(
+                f"path set {path_set.id}: crypto_exempt names {name}, which its "
+                "dependency closure does not reach. Drop the stale exemption"
             )
     return fails
 
@@ -1534,6 +1659,7 @@ def run(root: Path) -> int:
         path_sets, constants, gated, fails = interpret(data, t_rows)
         fails.extend(audit_gated(root, gated))
         fails.extend(audit_dispositions(root, data, constants, gated))
+        fails.extend(audit_crypto_closure(path_sets, load_crate_graph(root)))
         notes: list[str] = []
         bases: dict[str, str] = {}
         spec_ok: dict[str, bool] = {}

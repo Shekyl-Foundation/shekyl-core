@@ -430,6 +430,32 @@ upgrade in `Cargo.lock`, or a change in a crate the path set does not
 list, moves no constant. The paths are a reviewed judgement about where
 the cost lives.
 
+**The cost-bearing crates are the one place the paths are checked against
+the dependency graph.** Proving and verifying run on the field
+(`shekyl-helioselene`), its barrier (`shekyl-ct-barrier`), the vendored
+FCMP++ crates (`ec-divisors`, `generalized-bulletproofs`, `fcmps` with its
+`ec-gadgets` and `circuit-abstraction`) and the first-party proof crates
+(`shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-bulletproofs`,
+`shekyl-ct-balance`): `COST_CRATES` in the check. A path set's dependency
+closure is the crates its included paths lie in and every crate their
+compiled code links, transitively (normal and build edges, optional ones
+included, never dev edges; workspace members and the vendored path crates
+alike, read the way `scripts/ci/change_scope.py` reads the workspace). A
+cost-bearing crate in that closure must have its source under one of the
+path set's paths, or be named in the path set's `crypto_exempt` with the
+reason its measured cost does not run it:
+
+```toml
+crypto_exempt = [
+  { crates = ["shekyl-helioselene", "ec-divisors"], reason = "what the measured path does instead" },
+]
+```
+
+An exemption the closure no longer reaches, or that the spec already
+covers, fails. The rule exists because a crate that moves (the first-party
+round moves the vendored ones) would otherwise leave every path set that
+budgets it silently deaf (Rick, 2026-11-30).
+
 Every commit id in the ledger (`through`, `capture_rev`, `stale_since`, a
 toolchain entry's `commit`) is the full 40-hex id, as `git rev-parse
 <commit>` prints it. The check refuses any other spelling. A shorter or
