@@ -69,8 +69,8 @@ const RAILS_AT_ONE: u64 = 1_000_000;
 pub(crate) const DESIGN_LOAD_SPENDS: u64 = 30;
 
 /// The design load as ordinary transactions a block: its spends' weight
-/// over the ordinary 1-in/2-out's, rounded up, both at genesis depth and
-/// the genesis Standard fee (§5.33: a count, as the fold carries).
+/// over the ordinary 1-in/2-out's, rounded up, both at the shallowest
+/// spendable depth and the genesis Standard fee (§5.33: a count, as the fold carries).
 fn design_load_txs(base: &SimParams) -> u64 {
     let ordinary = genesis_standard_tx(base).weight;
     (DESIGN_LOAD_SPENDS * reference_spend_weight(base)).div_ceil(ordinary)
