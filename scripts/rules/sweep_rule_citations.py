@@ -17,8 +17,10 @@ A rewrite keeps each citation resolvable. With NN a renumbered rule, MM its
 new number and R the record of a retired one:
 
   rule NN, Rule NN's, rule #NN, rule-NN     -> rule MM, Rule MM's, rule #MM, rule-MM
-  rules 05/NN, rules 05 and NN, rules 05 to NN
-                                            -> rules 05/MM, rules 05 and MM, rules 05 to MM
+  rules 05/NN, rules 05, NN, rules 05 and NN, rules 05 to NN
+                                            -> the same list with MM. A parenthesis is
+                                               not a separator: rules 15 (NN minutes)
+                                               keeps the quantity
   rules (NN gloss; 05 other)                -> rules (MM gloss; 05 other)
                                                (two or more "number subject"
                                                items; one number in
@@ -85,8 +87,10 @@ LINE_BREAK = rf"[ \t]*\n[ \t]*(?:{COMMENT_PREFIX}[ \t]*)?"
 GAP = rf"(?:[ \t]+|{LINE_BREAK})"
 # "rule #NN" and "rule-NN". A number glued on, "ruleNN", is one token.
 MARK = r"[ \t]*[#-][ \t]*"
-PUNCT = r"[^\w\s]{1,2}"
-LISTSEP = rf"(?:[ \t]*{PUNCT}[ \t]*(?:{LINE_BREAK})?|{GAP}(?:and|or|to){GAP}|,{GAP}(?:and|or){GAP})"
+# Between the numbers of one citation: a slash or a comma. The gate's
+# LIST_MARK is the same class. A parenthesis is not a separator.
+LIST_MARK = r"[/,]"
+LISTSEP = rf"(?:[ \t]*{LIST_MARK}[ \t]*(?:{LINE_BREAK})?|{GAP}(?:and|or|to){GAP}|,{GAP}(?:and|or){GAP})"
 CITE = re.compile(
     rf"(?P<pre>[ \t]*)\b(?P<word>rules?)(?P<gap>{GAP}|{MARK})(?P<list>{ESTATE_NUMBER}(?:{LISTSEP}{ESTATE_NUMBER})*)",
     re.IGNORECASE,
@@ -440,6 +444,8 @@ def selftest(root: str) -> int:
         f"the revert rule ({sample.number} minutes)",
         f"Rules ({sample.number}, plain data)",
         f"rules (**05** live; {sample.number} at close)",
+        f"rules 15 ({sample.number} minutes)",
+        f"see rule 15 ({sample.number} pages)",
     )
     for held in held_parens:
         got, edits = sweep_text("doc.md", held, vac)

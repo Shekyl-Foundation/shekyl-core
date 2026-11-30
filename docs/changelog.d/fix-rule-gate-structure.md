@@ -1,0 +1,1 @@
+- **A citation list separates on a slash, a comma, or and, or, to.** A parenthesis is not a separator, so "rules 15 (07 minutes)" is a citation of 15 and a quantity. The vacated-number gate and the citation sweep name the same marks, and both selftests lock that parenthetical form.
