@@ -29,7 +29,7 @@
 //! (`SHT-Q2`; `ARCHIVAL_SHARD_COUNT_CUTOVER.md` §F step 3).
 
 use shekyl_tx_weight::{
-    predict_archival_len, predict_weight, InputCount, OutputCount, ProofLayers, MAX_TREE_DEPTH,
+    predict_archival_len, predict_weight, InputCount, OutputCount, MAX_TREE_DEPTH,
 };
 use shekyl_types::{shard_of, ArchivalLength, SHARD_LENGTH};
 
@@ -78,7 +78,8 @@ pub fn normal_tx_shape() -> (InputCount, OutputCount) {
 
 /// Archival bytes one ordinary (1-in / 2-out) transaction adds to the fold
 /// when the curve tree holds `chain_leaves` outputs — the production
-/// predictor's archival length at the production depth, never a byte model of
+/// predictor's archival length at the spend depth its fee prices
+/// ([`spend_layers`](crate::calibration::spend_layers)), never a byte model of
 /// the sim's own (DQ-2G dep-don't-mirror). Fee-independent: the fee varint is
 /// in the unprunable prefix.
 #[must_use]
@@ -87,7 +88,7 @@ pub fn normal_tx_archival_bytes(chain_leaves: u64) -> u64 {
     predict_archival_len(
         n_in,
         n_out,
-        ProofLayers::known(tree_depth_for_leaves(chain_leaves)),
+        crate::calibration::spend_layers(tree_depth_for_leaves(chain_leaves)).as_proof(),
     ) as u64
 }
 
@@ -103,14 +104,15 @@ pub(crate) fn ordinary_tx_fee(chain_leaves: u64, rate: PerByteRate) -> Option<u6
 
 /// Weight of one ordinary (1-in / 2-out) transaction paying `fee_atomic`
 /// when the curve tree holds `chain_leaves` outputs — the production
-/// predictor's, the fee's varint included.
+/// predictor's, the fee's varint included, at the spend depth its fee prices
+/// ([`spend_layers`](crate::calibration::spend_layers)).
 #[must_use]
 pub(crate) fn ordinary_tx_weight(chain_leaves: u64, fee_atomic: u64) -> u64 {
     let (n_in, n_out) = normal_tx_shape();
     predict_weight(
         n_in,
         n_out,
-        ProofLayers::known(tree_depth_for_leaves(chain_leaves)),
+        crate::calibration::spend_layers(tree_depth_for_leaves(chain_leaves)).as_proof(),
         fee_atomic,
     ) as u64
 }

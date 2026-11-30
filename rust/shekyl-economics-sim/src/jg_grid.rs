@@ -27,7 +27,7 @@ use std::fmt;
 mod report;
 
 use serde::Serialize;
-use shekyl_tx_weight::{predict_weight, InputCount, OutputCount, ProofLayers};
+use shekyl_tx_weight::{predict_weight, InputCount, OutputCount};
 use shekyl_wire::transaction::COINBASE_RESERVE;
 
 use crate::baseline::Override;
@@ -69,8 +69,8 @@ const RAILS_AT_ONE: u64 = 1_000_000;
 pub(crate) const DESIGN_LOAD_SPENDS: u64 = 30;
 
 /// The design load as ordinary transactions a block: its spends' weight
-/// over the ordinary 1-in/2-out's, rounded up, both at genesis depth and
-/// the genesis Standard fee (§5.33: a count, as the fold carries).
+/// over the ordinary 1-in/2-out's, rounded up, both at the shallowest
+/// spendable depth and the genesis Standard fee (§5.33: a count, as the fold carries).
 fn design_load_txs(base: &SimParams) -> u64 {
     let ordinary = genesis_standard_tx(base).weight;
     (DESIGN_LOAD_SPENDS * reference_spend_weight(base)).div_ceil(ordinary)
@@ -188,14 +188,16 @@ pub(crate) struct Zone {
     pub(crate) bytes: u64,
 }
 
-/// The 2-in/2-out spend's weight at genesis depth and the genesis Standard
-/// fee: the zone's reference transaction.
+/// The 2-in/2-out spend's weight at the genesis Standard fee: the zone's
+/// reference transaction. It weighs at the shallowest spendable depth, as
+/// the ordinary transaction does (calibration's `spend_layers`): a genesis
+/// tree has one layer, and no spend has a one-layer proof.
 pub(crate) fn reference_spend_weight(base: &SimParams) -> u64 {
     let fee = genesis_standard_tx(base).fee_atomic;
     predict_weight(
         InputCount::clamped(2),
         OutputCount::clamped(2),
-        ProofLayers::known(tree_depth_for_leaves(0)),
+        crate::calibration::spend_layers(tree_depth_for_leaves(0)).as_proof(),
         fee,
     ) as u64
 }
@@ -772,19 +774,20 @@ mod tests {
     use crate::committed_fixture::{self, regenerate, Output};
     use shekyl_economics::{calc_release_multiplier, TxVolume};
 
-    /// The zone's reference transaction is the 2-in/2-out spend at genesis
-    /// depth and the genesis Standard fee: 19 939 B, beside the ordinary
-    /// 1-in/2-out's 12 595 B (`w_ref′`). The design load, 30 of them, is 48
-    /// ordinary transactions.
+    /// The zone's reference transaction is the 2-in/2-out spend at the
+    /// shallowest spendable depth and the genesis Standard fee: 21 219 B,
+    /// beside the ordinary 1-in/2-out's 13 235 B (`w_ref′`), both at two
+    /// layers (ruled 2026-11-30). The design load, 30 of them, is 49 ordinary
+    /// transactions.
     #[test]
     fn the_reference_spend_is_the_2_in_2_out_at_genesis_depth() {
         let base = SimParams::default();
-        assert_eq!(reference_spend_weight(&base), 19_939);
+        assert_eq!(reference_spend_weight(&base), 21_219);
         assert_eq!(
             genesis_standard_tx(&base).weight,
             rederived_pair(&base).w_ref
         );
-        assert_eq!(design_load_txs(&base), 48);
+        assert_eq!(design_load_txs(&base), 49);
     }
 
     /// The axis holds the brief's points, smallest first: N spends plus the
