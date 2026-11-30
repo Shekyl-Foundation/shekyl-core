@@ -35,7 +35,7 @@ use shekyl_tor_control_daemon::{DaemonTorConfig, DaemonTorControl};
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
 use tokio::sync::watch;
 
-use super::node::actor::{Line, NodeArrival, NodeInbox, NodeWoken};
+use super::node::actor::{Line, NodeArrival, NodeInbox, NodeOwner, NodeWoken};
 use super::node::TorSetting;
 use super::{
     drive, prepare, Drive, Inboxes, ManagedStart, OnionSource, PinSource, Prepared, Supervises,
@@ -395,13 +395,20 @@ pub(super) fn start_drive(dir: &Path, pin: PinSource, onion: OnionSource) -> Dri
 }
 
 /// [`start_drive`], with the node layer's inbox it reports into kept for the
-/// test to read.
-fn start_drive_reporting(dir: &Path, pin: PinSource, onion: OnionSource) -> (Drive, NodeInbox) {
+/// test to read, and that inbox's owner, which keeps it open.
+fn start_drive_reporting(
+    dir: &Path,
+    pin: PinSource,
+    onion: OnionSource,
+) -> (Drive, NodeInbox, NodeOwner) {
     let data_dir = dir.join("data");
     std::fs::create_dir_all(&data_dir).expect("the data directory");
     let (prepared, feeds) = prepare(None);
     let Prepared {
-        node_inbox, inbox, ..
+        node_owner,
+        node_inbox,
+        inbox,
+        ..
     } = prepared;
     let network = network(dir, feeds);
     let drive = Drive::start(
@@ -418,7 +425,7 @@ fn start_drive_reporting(dir: &Path, pin: PinSource, onion: OnionSource) -> (Dri
         network,
     )
     .expect("the driver");
-    (drive, node_inbox)
+    (drive, node_inbox, node_owner)
 }
 
 /// Ask the status, taken within a second.
@@ -735,7 +742,7 @@ fn an_off_supervisor_answers_and_runs_until_its_stop() {
 #[test]
 fn the_driver_reports_to_the_node_layer_and_asks_it_for_its_lines() {
     on_the_loops_runtime(|dir| async move {
-        let (mut drive, mut node) =
+        let (mut drive, mut node, _node_owner) =
             start_drive_reporting(dir.path(), PinSource::Discover(None), OnionSource::PerBoot);
         let restarted = Report::Restarted { at: 5 };
         assert!(drive.act(Action::Report(restarted)).is_ok());
@@ -793,6 +800,9 @@ fn the_networks_verdict_reaches_hiding_and_the_status_through_the_node_layer() {
             let managed = matches!(supervises, Supervises::Managed { .. });
             let (supervisor, asks, verdict) =
                 supervise_fed(&dir.path().join(name), supervises, super::policy());
+            // A managed Tor's pin is accepted and its launch sent; its first
+            // reply does not come.
+            tokio::time::sleep(Duration::from_millis(500)).await;
             verdict(RelayVerdict::Routable);
             let asked = Instant::now();
             while !matches!(asks.hiding().await, Ok(true)) {
