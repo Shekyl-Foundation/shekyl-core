@@ -52,7 +52,9 @@ name = "helioselene"
 harness = false
 
 [features]
-alloc = ["std-shims", "ciphersuite/alloc", "ec-divisors"]
+# `dep:` turns the optional crates on without publishing them as features.
+# Every cfg in this crate reads `alloc`, not those dependency names.
+alloc = ["dep:std-shims", "ciphersuite/alloc", "dep:ec-divisors"]
 std = [
   "alloc",
 

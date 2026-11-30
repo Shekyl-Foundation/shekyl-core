@@ -4,7 +4,7 @@
 // Licence: MIT (LICENSE). See README.md, "Provenance".
 
 //! The code formally verified by Veridise
-//! (https://github.com/VeridiseAuditing/helioselene-dafny-proofs).
+//! (<https://github.com/VeridiseAuditing/helioselene-dafny-proofs>).
 //!
 //! Shekyl's diff from the verified code (the crate README logs every change): nine masks pass
 //! through [`opaque`], the identity on a `Limb`. They are the 0-or-all-ones masks built from a
@@ -48,8 +48,7 @@ const MODULUS_255_DISTANCE: U128 = U128::from_be_hex("08cab7e2e6960ce8067af49720
 ///
 /// This function was not marked as formally verified but it's solely used as a helper function for
 /// these functions which were formally verified. It also was formally verified:
-/// https://github.com/VeridiseAuditing/helioselene-dafny-proof
-///   /blob/9da40f40d62776d380f4423124ae7ca6b956f12b/src/helioselene/field/Base.dfy#L266-L280
+/// <https://github.com/VeridiseAuditing/helioselene-dafny-proof/blob/9da40f40d62776d380f4423124ae7ca6b956f12b/src/helioselene/field/Base.dfy#L266-L280>
 #[inline(always)]
 fn add_with_bounded_overflow(a: Limb, b: Limb, c: Limb) -> (Limb, Limb) {
     let (limb, carry1) = a.0.overflowing_add(b.0);

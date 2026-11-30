@@ -11,8 +11,7 @@ use super::*;
 ///
 /// This was not one of the functions considered formally verified but is solely used by the
 /// following `invert` function, which was. It also was formally verified:
-/// https://github.com/VeridiseAuditing/helioselene-dafny-proofs
-///   /blob/9da40f40d62776d380f4423124ae7ca6b956f12b/src/crypto_bigint_0_5_5/Limb.dfy#L342-L355
+/// <https://github.com/VeridiseAuditing/helioselene-dafny-proofs/blob/9da40f40d62776d380f4423124ae7ca6b956f12b/src/crypto_bigint_0_5_5/Limb.dfy#L342-L355>
 #[inline(always)]
 fn sub_with_bounded_overflow(a: Limb, b: Limb, c: Limb) -> (Limb, Limb) {
     let (limb, borrow1) = a.0.overflowing_sub(b.0);
@@ -20,7 +19,7 @@ fn sub_with_bounded_overflow(a: Limb, b: Limb, c: Limb) -> (Limb, Limb) {
     (Limb(limb), Limb(Word::from(borrow1 | borrow2)))
 }
 
-/// Binary GCD Algorithm 1, https://eprint.iacr.org/2020/972.
+/// Binary GCD Algorithm 1, <https://eprint.iacr.org/2020/972>.
 ///
 /// The exact implementation is the stated algorithm but has been heavily optimized with _how_ it's
 /// encoded into Rust.

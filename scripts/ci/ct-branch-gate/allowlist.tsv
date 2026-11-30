@@ -3,7 +3,7 @@
 # SHA-256 of the stripped source line, so an edited or moved line fails until it is reviewed again.
 # Keys name the crate directory as addr2line reports it (a registry crate by name-version, a git
 # dependency by its revision). A key may repeat with different hashes (a line-0 key per inlining line).
-shekyl-helioselene/src/field/verified/invert.rs:193	61c9fc90afb9	loop exit of `for _ in 2..=U256::LIMBS` (a constant count)
+shekyl-helioselene/src/field/verified/invert.rs:192	61c9fc90afb9	loop exit of `for _ in 2..=U256::LIMBS` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:41	4382c1cefbe1	loop exit of `for _ in 0..8` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:47	55c2084d4d48	loop exit of `for _ in 0..16` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:53	70e438f22555	loop exit of `for _ in 0..32` (a constant count)
@@ -91,8 +91,8 @@ fips203-0.5.0/src/types.rs:6	dd73dcb5ae81	loop back-edge over a fixed count (K, 
 54b76cf/src/helpers.rs:157	dc8187cb6886	loop back-edge over a fixed count (K or L, the 256 coefficients)
 54b76cf/src/high_low.rs:27	dbf8fe118240	loop back-edge over a fixed count (K or L, the 256 coefficients)
 54b76cf/src/high_low.rs:31	ac40ddd73f67	loop back-edge over a fixed count (K or L, the 256 coefficients)
-shekyl-helioselene/src/field/verified/invert.rs:194	9508bf7475bf	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
-shekyl-helioselene/src/field/verified/invert.rs:198	6dcc48b22168	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
+shekyl-helioselene/src/field/verified/invert.rs:193	9508bf7475bf	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
+shekyl-helioselene/src/field/verified/invert.rs:197	6dcc48b22168	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
 shekyl-helioselene/src/field/verified/sqrt.rs:78	3490dad0c522	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
 fips203-0.5.0/src/byte_fns.rs:49	9202b33d5e0f	loop back-edge of byte_encode's packing loop (fixed count); seen in the aarch64 build
 fips203-0.5.0/src/byte_fns.rs:94	66c5464e14cc	loop back-edge of byte_decode's byte loop (fixed count); seen in the aarch64 build
