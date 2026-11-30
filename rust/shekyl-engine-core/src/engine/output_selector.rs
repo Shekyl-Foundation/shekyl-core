@@ -97,8 +97,8 @@ pub struct OutputCandidate {
     pub amount: AtomicUnits,
 }
 
-/// The inputs of one spend. The length is at most
-/// [`shekyl_tx_builder::MAX_INPUTS`].
+/// The inputs of one spend, no longer than the limit that spend was
+/// selected under.
 ///
 /// A cover that needs more inputs is
 /// [`OutputSelectorError::TooManyInputs`], never a value of
@@ -111,12 +111,14 @@ pub struct SelectedInputs {
 }
 
 impl SelectedInputs {
-    /// Accept `indices` when one transaction can spend them.
+    /// Accept `indices` when `max_inputs` can spend them.
     ///
-    /// `Err` is the length that did not fit.
-    pub fn within_cap(indices: Vec<usize>) -> Result<Self, usize> {
+    /// `max_inputs` is the limit the selector was given: the depth's
+    /// buildable count, or [`shekyl_tx_builder::MAX_INPUTS`] when the
+    /// build has no spend depth. `Err` is the length that did not fit.
+    pub fn within_limit(indices: Vec<usize>, max_inputs: usize) -> Result<Self, usize> {
         let count = indices.len();
-        if count > shekyl_tx_builder::MAX_INPUTS {
+        if count > max_inputs {
             return Err(count);
         }
         Ok(Self { indices })
@@ -475,10 +477,10 @@ impl OutputSelector for WalletGreedyOutputSelector {
             .map(|candidate| candidate.index)
             .collect();
         indices.sort();
-        // The cover was bounded by the same cap. A miss here
-        // means the two checks drifted.
-        let indices = SelectedInputs::within_cap(indices)
-            .expect("cover_largest_first returned a cover within the cap");
+        // The cover was bounded by this same limit. A miss means the
+        // selector and the cover disagreed about how many inputs fit.
+        let indices = SelectedInputs::within_limit(indices, max_inputs)
+            .expect("cover_largest_first returned a cover within its limit");
 
         Ok(SelectedOutputs {
             indices,
@@ -712,22 +714,37 @@ mod tests {
         );
     }
 
+    /// The constructor's bound is the limit it is handed. The global cap
+    /// fits itself and refuses one past it. A count that fits the cap and
+    /// not the deepest tree is refused at that tree's limit.
     #[test]
-    fn selected_inputs_refuse_a_length_past_the_cap() {
+    fn selected_inputs_refuse_a_length_past_their_limit() {
         let cap = shekyl_tx_builder::MAX_INPUTS;
         assert_eq!(
-            SelectedInputs::within_cap((0..cap).collect())
+            SelectedInputs::within_limit((0..cap).collect(), cap)
                 .expect("the cap fits")
                 .len(),
             cap
         );
         assert_eq!(
-            SelectedInputs::within_cap((0..=cap).collect()),
+            SelectedInputs::within_limit((0..=cap).collect(), cap),
             Err(cap + 1)
         );
-        assert!(SelectedInputs::within_cap(Vec::new())
+        assert!(SelectedInputs::within_limit(Vec::new(), cap)
             .expect("empty fits")
             .is_empty());
+        let at_depth_14 = max_buildable_inputs(NonCoinbaseOutputs::FEWEST, SpendLayers::DEEPEST);
+        assert!(at_depth_14 < cap);
+        assert_eq!(
+            SelectedInputs::within_limit((0..cap).collect(), at_depth_14),
+            Err(cap)
+        );
+        assert_eq!(
+            SelectedInputs::within_limit((0..at_depth_14).collect(), at_depth_14)
+                .expect("the depth's own count fits")
+                .len(),
+            at_depth_14
+        );
     }
 
     /// A ranking that cannot cover at any length is short, even
