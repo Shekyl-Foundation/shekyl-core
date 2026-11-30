@@ -87,6 +87,7 @@ use crate::kem::{
     combine_shared_secrets, SharedSecret, ML_KEM_768_CT_LEN, ML_KEM_768_DK_LEN, ML_KEM_768_EK_LEN,
     SHARED_SECRET_LEN,
 };
+use crate::keys::{prime_order_edwards, SpendPublicKey};
 use crate::label::{decrypt_label_plaintext, encrypt_label_plaintext, sentinel_plaintext};
 use crate::leaf_commitment::{pqc_leaf_commitment, PqcLeafCommitment};
 use crate::output_mask::OutputMask;
@@ -374,9 +375,10 @@ fn encapsulate_from(
     ml_kem_ek: &[u8],
     output_index: u64,
 ) -> Result<Encapsulated, CryptoError> {
-    if ml_kem_ek.len() != ML_KEM_768_EK_LEN {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
+    // The KEM key is parsed once. A low-order X25519 point and an
+    // unparseable ML-KEM key are refused before the seed is derived:
+    // `derive_kem_seed` accepts any bytes.
+    let ek = parse_recipient_kem(x25519_pk, ml_kem_ek)?;
 
     let per_output_seed = derive_kem_seed(tx_key_secret, x25519_pk, ml_kem_ek, output_index);
 
@@ -392,17 +394,10 @@ fn encapsulate_from(
     );
     let eph_scalar = Zeroizing::new(Scalar::from_bytes_mod_order(*x25519_eph_secret_bytes));
     let eph_mont_pub = *eph_scalar * X25519_BASEPOINT;
+    // `parse_recipient_kem` refused a low-order point, so this product is
+    // a shared secret and not a fixed value.
     let recipient_mont = MontgomeryPoint(*x25519_pk);
-    if crate::montgomery::is_low_order_montgomery(&recipient_mont) {
-        return Err(CryptoError::LowOrderPoint);
-    }
     let x25519_raw_ss = Zeroizing::new(*eph_scalar * recipient_mont);
-
-    let ek_bytes: [u8; ML_KEM_768_EK_LEN] = ml_kem_ek
-        .try_into()
-        .map_err(|_| CryptoError::InvalidKeyMaterial)?;
-    let ek = ml_kem_768::EncapsKey::try_from_bytes(ek_bytes)
-        .map_err(|e| CryptoError::EncapsulationFailed(format!("invalid encap key: {e}")))?;
 
     let ml_kem_encaps_seed: [u8; 32] = per_output_seed[32..64]
         .try_into()
@@ -446,18 +441,9 @@ pub(crate) fn construct_output_core(
 ) -> Result<OutputCore, CryptoError> {
     let tx_key = position.tx_key();
     let output_index = position.index();
-    // --- Input validation ---
-
-    let b_point = CompressedEdwardsY(*spend_key)
-        .decompress()
-        .ok_or(CryptoError::InvalidKeyMaterial)?;
-
-    if b_point == EdwardsPoint::default() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
-    if !b_point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
+    // The spend point. The KEM key is parsed by the encapsulation below,
+    // the same parse [`check_recipient_keys`] makes.
+    let b_point = recipient_spend_point(spend_key)?;
 
     // --- Deterministic KEM encapsulation from tx_key ---
 
@@ -726,14 +712,63 @@ pub fn ml_kem_decap_prefilter_with_parsed_dk(
     }
 }
 
-/// `point` is a prime-order Edwards point. The identity and a point that
-/// is not torsion-free are [`CryptoError::InvalidKeyMaterial`]: neither is
-/// a base for `I = x·Hp(O)`.
-pub(crate) fn prime_order_point(point: EdwardsPoint) -> Result<EdwardsPoint, CryptoError> {
-    if point == EdwardsPoint::default() || !point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
+/// A recipient's spend key as a prime-order point:
+/// [`CryptoError::InvalidKeyMaterial`] for bytes that do not decompress,
+/// the identity, or a point with a small-order component.
+pub(crate) fn recipient_spend_point(spend_key: &[u8; 32]) -> Result<EdwardsPoint, CryptoError> {
+    SpendPublicKey::from_canonical_bytes(*spend_key).prime_order_point()
+}
+
+/// The recipient's KEM key as the encapsulation key an output is paid to.
+///
+/// Length, the X25519 low-order refusal and the ML-KEM parse live here.
+/// The payee check and the encapsulation both call it, so a key one accepts
+/// is a key the other encapsulates to. Low order is refused before the
+/// ML-KEM parse: that is the order construction reports.
+///
+/// # Errors
+///
+/// - [`CryptoError::InvalidKeyMaterial`]: `ml_kem_ek` is not
+///   [`ML_KEM_768_EK_LEN`] bytes.
+/// - [`CryptoError::LowOrderPoint`]: the X25519 key has low order, so
+///   every shared secret with it is fixed.
+/// - [`CryptoError::EncapsulationFailed`]: the ML-KEM-768 key does not
+///   parse.
+pub(crate) fn parse_recipient_kem(
+    x25519_pk: &[u8; 32],
+    ml_kem_ek: &[u8],
+) -> Result<ml_kem_768::EncapsKey, CryptoError> {
+    let ek_bytes = <[u8; ML_KEM_768_EK_LEN]>::try_from(ml_kem_ek)
+        .map_err(|_| CryptoError::InvalidKeyMaterial)?;
+    if crate::montgomery::is_low_order_montgomery(&MontgomeryPoint(*x25519_pk)) {
+        return Err(CryptoError::LowOrderPoint);
     }
-    Ok(point)
+    ml_kem_768::EncapsKey::try_from_bytes(ek_bytes)
+        .map_err(|e| CryptoError::EncapsulationFailed(format!("invalid encap key: {e}")))
+}
+
+/// Whether an output can be built to these recipient keys: exactly the
+/// refusals [`construct_output`] makes on its keys, in its order, whatever
+/// the transaction key. A sender checks a payee here before it selects
+/// inputs or proves anything.
+///
+/// # Errors
+///
+/// - [`CryptoError::InvalidKeyMaterial`]: the spend key is not a
+///   prime-order point, or the ML-KEM-768 key is not
+///   [`ML_KEM_768_EK_LEN`] bytes.
+/// - [`CryptoError::LowOrderPoint`]: the X25519 key has low order, so
+///   every shared secret with it is fixed.
+/// - [`CryptoError::EncapsulationFailed`]: the ML-KEM-768 key does not
+///   parse.
+pub fn check_recipient_keys(
+    spend_key: &[u8; 32],
+    x25519_pk: &[u8; 32],
+    ml_kem_ek: &[u8],
+) -> Result<(), CryptoError> {
+    recipient_spend_point(spend_key)?;
+    parse_recipient_kem(x25519_pk, ml_kem_ek)?;
+    Ok(())
 }
 
 /// Decompress `hp_of_output` and require a prime-order point.
@@ -741,7 +776,7 @@ pub(crate) fn decompress_hp(hp_of_output: &[u8; 32]) -> Result<EdwardsPoint, Cry
     let point = CompressedEdwardsY(*hp_of_output)
         .decompress()
         .ok_or(CryptoError::InvalidKeyMaterial)?;
-    prime_order_point(point)
+    prime_order_edwards(point)
 }
 
 /// `I = x · Hp(O)`.
@@ -1396,15 +1431,7 @@ pub fn derive_output_key(
     spend_key: &[u8; 32],
     output_index: u64,
 ) -> Result<[u8; 32], CryptoError> {
-    let b_point = CompressedEdwardsY(*spend_key)
-        .decompress()
-        .ok_or(CryptoError::InvalidKeyMaterial)?;
-    if b_point == EdwardsPoint::default() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
-    if !b_point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
+    let b_point = recipient_spend_point(spend_key)?;
 
     let secrets = derive_output_secrets(combined_ss, output_index);
 
@@ -1607,6 +1634,7 @@ fn compute_pqc_leaf(
 mod tests {
     use super::*;
     use crate::kem::{HybridX25519MlKem, KeyEncapsulation};
+    use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
 
     fn random_tx_key() -> TxKey {
         TxKey::random().expect("the OS draws a key")
@@ -1933,6 +1961,58 @@ mod tests {
             100,
         );
         assert!(result.is_err(), "identity spend key must be rejected");
+    }
+
+    /// A key [`check_recipient_keys`] accepts still encapsulates, and each
+    /// refusal class construction reports is the class the check reports.
+    /// The two share [`recipient_spend_point`] and [`parse_recipient_kem`],
+    /// so the agreement is the functions, and these cases pin the classes.
+    #[test]
+    fn check_recipient_keys_agrees_with_construct_output() {
+        let kem = HybridX25519MlKem;
+        let (pk, _) = kem.keypair_generate().unwrap();
+        let prime = (ED25519_BASEPOINT_POINT * Scalar::from(7u64))
+            .compress()
+            .to_bytes();
+        // y = p + 3: an encoding at or above the field prime, of large
+        // mixed order. Only the torsion-free requirement refuses it.
+        let mut non_canonical = [0xffu8; 32];
+        non_canonical[0] = 0xf0;
+        non_canonical[31] = 0x7f;
+        let identity = EdwardsPoint::default().compress().to_bytes();
+        let mut u_one = [0u8; 32];
+        u_one[0] = 1;
+        let tx_key = random_tx_key();
+        let position = tx_key.output_positions(1).at(0).unwrap();
+
+        let accepted = check_recipient_keys(&prime, &pk.x25519, &pk.ml_kem);
+        let built = construct_output(position, &pk.x25519, &pk.ml_kem, &prime, 100);
+        assert!(
+            accepted.is_ok() && built.is_ok(),
+            "a key the check accepts still encapsulates: {accepted:?} / {built:?}"
+        );
+
+        let refusals: [([u8; 32], [u8; 32], Vec<u8>); 8] = [
+            ([0u8; 32], pk.x25519, pk.ml_kem.clone()),
+            (non_canonical, pk.x25519, pk.ml_kem.clone()),
+            (identity, pk.x25519, pk.ml_kem.clone()),
+            (prime, [0u8; 32], pk.ml_kem.clone()),
+            (prime, u_one, pk.ml_kem.clone()),
+            (prime, pk.x25519, pk.ml_kem[..100].to_vec()),
+            (prime, pk.x25519, Vec::new()),
+            (prime, pk.x25519, vec![0xffu8; ML_KEM_768_EK_LEN]),
+        ];
+        for (spend, x25519, ml_kem) in refusals {
+            let checked =
+                check_recipient_keys(&spend, &x25519, &ml_kem).expect_err("this class is refused");
+            let built = construct_output(position, &x25519, &ml_kem, &spend, 100)
+                .expect_err("construction refuses the same class");
+            assert_eq!(
+                core::mem::discriminant(&checked),
+                core::mem::discriminant(&built),
+                "{checked} against {built}"
+            );
+        }
     }
 
     #[test]

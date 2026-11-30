@@ -47,8 +47,11 @@
 
 use std::fmt;
 
+use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
+
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use crate::error::CryptoError;
 use crate::kem::ML_KEM_768_DK_LEN;
 
 /// The wallet's view-secret scalar, 32 canonical little-endian bytes.
@@ -307,6 +310,19 @@ impl MlKem768DecapKey {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Zeroize)]
 pub struct SpendPublicKey([u8; 32]);
 
+/// `point` is a prime-order Edwards point. The identity and a point that
+/// is not torsion-free are [`CryptoError::InvalidKeyMaterial`].
+///
+/// One predicate: a spend key's bytes decompress into it
+/// ([`SpendPublicKey::prime_order_point`]), and an already-decompressed
+/// point — `Hp(O)`, a hash-to-point — is judged by it directly.
+pub(crate) fn prime_order_edwards(point: EdwardsPoint) -> Result<EdwardsPoint, CryptoError> {
+    if point == EdwardsPoint::default() || !point.is_torsion_free() {
+        return Err(CryptoError::InvalidKeyMaterial);
+    }
+    Ok(point)
+}
+
 impl SpendPublicKey {
     /// Wrap canonical 32-byte spend-public-key encoding.
     ///
@@ -328,6 +344,29 @@ impl SpendPublicKey {
     /// input plumbing and on-chain serialization.
     pub fn as_canonical_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    /// The key as a prime-order Edwards point: the bytes decompress, and
+    /// the point is neither the identity nor has a small-order component.
+    /// [`CryptoError::InvalidKeyMaterial`] otherwise.
+    ///
+    /// A key that passes is canonically encoded, so its bytes are the
+    /// point's own compression, because the check demands a torsion-free
+    /// point and not merely one that is not of small order. Of the 19
+    /// encodings with `y` at or above the field prime (`y = p + k`), 7 are
+    /// not on the curve (k = 2, 7, 8, 11, 12, 13, 17), 2 decode to points
+    /// of small order (k = 0, 1), and 10 decode to points of large mixed
+    /// order (k = 3, 4, 5, 6, 9, 10, 14, 15, 16, 18), which only the
+    /// torsion-free requirement refuses. The two with `x = 0` and the sign
+    /// bit set decode to the identity and the point of order 2. Weakening
+    /// the check to "not of small order" would admit the 10, and signing,
+    /// which pays change to the key's bytes as they are, would pay to an
+    /// encoding that is not the point's.
+    pub fn prime_order_point(&self) -> Result<EdwardsPoint, CryptoError> {
+        let point = CompressedEdwardsY(self.0)
+            .decompress()
+            .ok_or(CryptoError::InvalidKeyMaterial)?;
+        prime_order_edwards(point)
     }
 }
 
@@ -385,6 +424,98 @@ impl fmt::Debug for ViewPublicKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
+    use curve25519_dalek::edwards::CompressedEdwardsY;
+    use curve25519_dalek::Scalar;
+
+    /// 2^255 - 19, little-endian.
+    const FIELD_PRIME_LE: [u8; 32] = {
+        let mut p = [0xffu8; 32];
+        p[0] = 0xed;
+        p[31] = 0x7f;
+        p
+    };
+
+    fn refused(bytes: [u8; 32]) -> bool {
+        matches!(
+            SpendPublicKey::from_canonical_bytes(bytes).prime_order_point(),
+            Err(CryptoError::InvalidKeyMaterial)
+        )
+    }
+
+    #[test]
+    fn a_derived_spend_key_is_a_prime_order_point() {
+        for k in [1u64, 2, 7, 0x5eed_5eed] {
+            let point = ED25519_BASEPOINT_POINT * Scalar::from(k);
+            let bytes = point.compress().to_bytes();
+            let key = SpendPublicKey::from_canonical_bytes(bytes);
+            let accepted = key.prime_order_point().map(|p| p.compress().to_bytes());
+            assert!(matches!(accepted, Ok(b) if b == bytes), "k = {k}");
+        }
+    }
+
+    #[test]
+    fn the_zeroed_key_is_refused() {
+        // y = 0 decodes to a point of order 4.
+        assert!(refused([0u8; 32]));
+    }
+
+    #[test]
+    fn the_identity_is_refused() {
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        assert!(refused(identity));
+    }
+
+    #[test]
+    fn bytes_that_are_not_a_point_are_refused() {
+        // y = 2: (y^2 - 1) / (d y^2 + 1) is not a square mod p.
+        let mut y2 = [0u8; 32];
+        y2[0] = 2;
+        assert!(CompressedEdwardsY(y2).decompress().is_none());
+        assert!(refused(y2));
+    }
+
+    #[test]
+    fn every_non_canonical_encoding_is_refused() {
+        // y = p + k for k in 0..19: the only encodings at or above p.
+        for k in 0u8..19 {
+            let mut bytes = FIELD_PRIME_LE;
+            bytes[0] += k;
+            assert!(refused(bytes), "y = p + {k}");
+        }
+        // Ten of them decode to points of large mixed order: not of small
+        // order, yet refused, because the check demands a torsion-free
+        // point. A check weakened to "not small order" fails here.
+        let mut mixed = 0;
+        for k in [3u8, 4, 5, 6, 9, 10, 14, 15, 16, 18] {
+            let mut bytes = FIELD_PRIME_LE;
+            bytes[0] += k;
+            let point = CompressedEdwardsY(bytes)
+                .decompress()
+                .expect("y = p + k decodes for these k");
+            assert!(!point.is_small_order(), "y = p + {k} is not small order");
+            assert!(!point.is_torsion_free(), "y = p + {k} has a torsion part");
+            assert_ne!(
+                point.compress().to_bytes(),
+                bytes,
+                "y = p + {k} recompresses"
+            );
+            assert!(refused(bytes), "y = p + {k}");
+            mixed += 1;
+        }
+        assert_eq!(mixed, 10);
+        // x = 0 with the sign bit: y = 1 (the identity) and y = p - 1.
+        let mut plus_one = [0u8; 32];
+        plus_one[0] = 1;
+        plus_one[31] |= 0x80;
+        let mut minus_one = FIELD_PRIME_LE;
+        minus_one[0] -= 1;
+        minus_one[31] |= 0x80;
+        assert!(refused(plus_one));
+        assert!(refused(minus_one));
+    }
 
     #[test]
     fn round_trip_canonical_bytes() {

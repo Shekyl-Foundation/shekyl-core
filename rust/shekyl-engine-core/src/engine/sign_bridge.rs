@@ -9,8 +9,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 
-use curve25519_dalek::edwards::CompressedEdwardsY;
-use curve25519_dalek::EdwardsPoint;
 use shekyl_address::{MultisigAddressPayload, Network, PaymentAddress, ShekylAddress};
 use shekyl_bulletproofs::Bulletproof;
 use shekyl_crypto_pq::account::AllKeysBlob;
@@ -36,27 +34,33 @@ use super::traits::key::{
 };
 use crate::outbound_label::label_plaintext_for_recipient;
 
-struct DerivedScalars {
-    spend_public: EdwardsPoint,
+/// Spend key for a self-paid change output: the wallet's **base** spend key
+/// `D = b·G`. V3.0 is primary-only and the spend witness carries no claim
+/// offset (`x = ho + b`; see `LocalKeys::derive_primary_source_secrets_bundle`),
+/// so change MUST be paid to the base key — the same key any external sender
+/// pays to — for the wallet to detect it (scanner `B' == D`) and spend it
+/// (SAL open) later. The pre-fix `D + m₀·G` change was unspendable AND
+/// invisible to the scanner.
+///
+/// The key's bytes are used as they are. `LocalKeys` holds only
+/// [`CheckedKeys`](super::local_keys::CheckedKeys), whose one constructor
+/// requires `SpendPublicKey::prime_order_point` to accept the key, and a
+/// prime-order point's encoding is its own compression.
+fn change_spend_pk(keys: &AllKeysBlob) -> [u8; 32] {
+    *keys.spend_pk.as_canonical_bytes()
 }
 
-impl DerivedScalars {
-    fn from_keys(keys: &AllKeysBlob) -> Self {
-        let spend_public = CompressedEdwardsY(*keys.spend_pk.as_canonical_bytes())
-            .decompress()
-            .expect("AllKeysBlob::spend_pk decompresses");
-        Self { spend_public }
-    }
-
-    /// Spend key for a self-paid change output: the wallet's **base** spend key
-    /// `D = b·G`. V3.0 is primary-only and the spend witness carries no claim
-    /// offset (`x = ho + b`; see `LocalKeys::derive_primary_source_secrets_bundle`),
-    /// so change MUST be paid to the base key — the same key any external sender
-    /// pays to — for the wallet to detect it (scanner `B' == D`) and spend it
-    /// (SAL open) later. The pre-fix `D + m₀·G` change was unspendable AND
-    /// invisible to the scanner.
-    fn change_spend_pk(&self) -> [u8; 32] {
-        self.spend_public.compress().to_bytes()
+/// An output the request had already checked was refused. The payee and
+/// the crypto error stay in the log. [`KeyEngineError::Primitive`]'s detail
+/// is a static string, so the error itself cannot travel on the fault.
+fn refused_output(payee: usize, source: &impl core::fmt::Display) -> KeyEngineError {
+    tracing::debug!(
+        payee,
+        error = %source,
+        "an output the request had already checked was refused"
+    );
+    KeyEngineError::Primitive {
+        detail: "an output the request had already checked was refused",
     }
 }
 
@@ -182,10 +186,16 @@ fn decode_recipient(address: &str, network: Network) -> Result<ShekylAddress, Ke
 /// Resolve a payment's destination to the keys its output is built to. An
 /// address goes through [`shekyl_address::PaymentAddress`]; the request
 /// was already refused before selection if it cannot be paid
-/// ([`super::pending::TxRequest::check_recipients`]), so a failure here is
-/// a signer fault, not a user's typo. A persona's keys are used exactly as
-/// the stake engine handed them over, with nothing encoded or decoded.
+/// ([`super::pending::TxRequest::check_recipients`]), and so was a group,
+/// so a failure here is an internal fault. A persona's keys are used
+/// exactly as the stake engine handed them over, with nothing encoded or
+/// decoded.
+///
+/// The payee and the crypto error stay in the log. The fault is
+/// [`KeyEngineError::Primitive`]: its detail is a static string and cannot
+/// carry the error.
 fn recipient_keys(
+    payee: usize,
     destination: &TxDestination,
     network: Network,
 ) -> Result<PaymentKeys<'_>, KeyEngineError> {
@@ -209,9 +219,7 @@ fn recipient_keys(
     };
     RecipientKeys::from_edwards(spend_key, &view_key, ml_kem_ek)
         .map(PaymentKeys::Single)
-        .map_err(|_| KeyEngineError::Primitive {
-            detail: "recipient view key does not map to a valid X25519 point",
-        })
+        .map_err(|source| refused_output(payee, &source))
 }
 
 /// What one payment's output is built to: a single signer's keys, or a
@@ -304,9 +312,7 @@ impl From<BuildSpendError> for KeyEngineError {
             BuildSpendError::TooManyOutputs { count } => {
                 Self::Sign(SignFault::TooManyOutputs { count })
             }
-            BuildSpendError::Output { source, .. } => {
-                Self::SourceCiphertextDecapsulationFailed(source)
-            }
+            BuildSpendError::Output { recipient, source } => refused_output(recipient, &source),
             BuildSpendError::Extra(_) => Self::Primitive {
                 detail: "tx_extra does not encode",
             },
@@ -333,14 +339,13 @@ impl From<FeeVariantFault> for KeyEngineError {
 }
 
 pub(crate) fn sign_tx(local: &LocalKeys, tx: &TxToSign) -> Result<TxSignatures, KeyEngineError> {
-    let keys = &local.keys;
+    let keys = local.keys();
     if tx.inputs.is_empty() {
         return Err(KeyEngineError::Primitive {
             detail: "sign_transaction requires at least one input",
         });
     }
 
-    let derived = DerivedScalars::from_keys(keys);
     let network = tx.network;
     let tree_ctx = tx.fcmp_plus_plus_context.tree.clone();
     let fee_directive = tx.fee;
@@ -372,9 +377,10 @@ pub(crate) fn sign_tx(local: &LocalKeys, tx: &TxToSign) -> Result<TxSignatures, 
     // `RecipientKeys`); the recipients borrow them.
     let payment_keys = payment_outputs
         .iter()
-        .map(|payment| recipient_keys(&payment.destination, network))
+        .enumerate()
+        .map(|(payee, payment)| recipient_keys(payee, &payment.destination, network))
         .collect::<Result<Vec<_>, _>>()?;
-    let change_pk = derived.change_spend_pk();
+    let change_pk = change_spend_pk(keys);
     let sentinel = sentinel_plaintext();
     let network_id = network.network_id();
     let mut recipients: Vec<Recipient<'_>> = payment_outputs
@@ -559,6 +565,7 @@ mod tests {
     use super::*;
     use crate::engine::local_keys::LocalKeys;
     use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
+    use curve25519_dalek::edwards::CompressedEdwardsY;
     use curve25519_dalek::scalar::Scalar;
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_crypto_pq::label::{classify_label_plaintext, LabelPlaintextKind};
@@ -632,7 +639,7 @@ mod tests {
 
         let recipient_keys = LocalKeys::from_test_seed(SEED);
         let address = recipient_keys
-            .keys
+            .keys()
             .to_address(Network::Mainnet)
             .encode()
             .expect("encode recipient address");
@@ -678,7 +685,7 @@ mod tests {
 
         let recipient_keys = LocalKeys::from_test_seed(SEED);
         let address = recipient_keys
-            .keys
+            .keys()
             .to_address(Network::Mainnet)
             .encode()
             .expect("encode recipient address");
@@ -694,8 +701,8 @@ mod tests {
                 .compress()
                 .to_bytes();
             scan_output_recover(
-                recipient_keys.keys.view_sk.as_canonical_bytes(),
-                recipient_keys.keys.ml_kem_dk.as_canonical_bytes(),
+                recipient_keys.keys().view_sk.as_canonical_bytes(),
+                recipient_keys.keys().ml_kem_dk.as_canonical_bytes(),
                 ct_x25519
                     .try_into()
                     .expect("the X25519 ciphertext is 32 bytes"),
@@ -761,7 +768,7 @@ mod tests {
         let destination = TxDestination::OwnPersona(persona.payment_destination());
         // The network is the wallet's; a persona arm reads none of it.
         let PaymentKeys::Single(resolved) =
-            recipient_keys(&destination, Network::Testnet).expect("resolve")
+            recipient_keys(0, &destination, Network::Testnet).expect("resolve")
         else {
             panic!("a persona resolves to a single signer's keys");
         };
@@ -840,13 +847,11 @@ mod tests {
         const AMOUNT: u64 = 1_000_000;
 
         let keys = LocalKeys::from_test_seed(SEED);
-        let derived = DerivedScalars::from_keys(&keys.keys);
-
         // (1) change spend key is the bare base key — no claim offset.
-        let change_pk = derived.change_spend_pk();
+        let change_pk = change_spend_pk(keys.keys());
         assert_eq!(
             change_pk,
-            *keys.keys.spend_pk.as_canonical_bytes(),
+            *keys.keys().spend_pk.as_canonical_bytes(),
             "change must return to the base spend key D = b·G"
         );
 
@@ -856,8 +861,8 @@ mod tests {
                 .output_positions(usize::try_from(OUT_IDX).unwrap() + 1)
                 .at(OUT_IDX)
                 .unwrap(),
-            &keys.keys.x25519_pk,
-            &keys.keys.ml_kem_ek,
+            &keys.keys().x25519_pk,
+            &keys.keys().ml_kem_ek,
             &change_pk,
             AMOUNT,
         )
@@ -865,8 +870,8 @@ mod tests {
 
         // (2) Detectable: the scanner recovers B' == the base spend key.
         let recovered = scan_output_recover(
-            keys.keys.view_sk.as_canonical_bytes(),
-            keys.keys.ml_kem_dk.as_canonical_bytes(),
+            keys.keys().view_sk.as_canonical_bytes(),
+            keys.keys().ml_kem_dk.as_canonical_bytes(),
             &constructed.kem_ciphertext_x25519,
             &constructed.kem_ciphertext_ml_kem,
             &constructed.output_key,
@@ -932,7 +937,7 @@ mod tests {
         // wire), then decode it exactly as `sign_tx` does.
         let recipient_keys = LocalKeys::from_test_seed(SEED);
         let address = recipient_keys
-            .keys
+            .keys()
             .to_address(Network::Mainnet)
             .encode()
             .expect("encode recipient address");
@@ -942,7 +947,8 @@ mod tests {
         let recipient = RecipientKeys::of_address(&decoded).expect("the address's keys");
         let recipient_x25519 = *recipient.view_x25519();
         assert_eq!(
-            recipient_x25519, recipient_keys.keys.x25519_pk,
+            recipient_x25519,
+            recipient_keys.keys().x25519_pk,
             "the mapped key must equal the wallet's stored montgomery(view_pk)"
         );
 
@@ -961,8 +967,8 @@ mod tests {
         )
         .expect("construct payment output");
         let recovered = scan_output_recover(
-            recipient_keys.keys.view_sk.as_canonical_bytes(),
-            recipient_keys.keys.ml_kem_dk.as_canonical_bytes(),
+            recipient_keys.keys().view_sk.as_canonical_bytes(),
+            recipient_keys.keys().ml_kem_dk.as_canonical_bytes(),
             &constructed.kem_ciphertext_x25519,
             &constructed.kem_ciphertext_ml_kem,
             &constructed.output_key,
@@ -996,8 +1002,8 @@ mod tests {
         .expect("construct output to the wrong point (daemon-acceptable)");
         assert!(
             scan_output_recover(
-                recipient_keys.keys.view_sk.as_canonical_bytes(),
-                recipient_keys.keys.ml_kem_dk.as_canonical_bytes(),
+                recipient_keys.keys().view_sk.as_canonical_bytes(),
+                recipient_keys.keys().ml_kem_dk.as_canonical_bytes(),
                 &wrong.kem_ciphertext_x25519,
                 &wrong.kem_ciphertext_ml_kem,
                 &wrong.output_key,

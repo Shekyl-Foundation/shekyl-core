@@ -401,6 +401,8 @@ jobs:
             python3 scripts/ci/check_estate_manifest.py
           run_one "Rules: estate manifest gate self-test" \
             python3 scripts/ci/check_estate_manifest.py --selftest
+          run_one "shekyl-ct-barrier's copy manifest matches its canonical files" \
+            python3 scripts/ci/check_estate_manifest.py --set ct-barrier
           # The domain-binding ratchet must be empty at v3.1.0 (the signing
           # envelope §2.5, ruled 2026-11-05); the release-time gate refuses
           # a cut at or past it with rows left. Its rule and its read of
