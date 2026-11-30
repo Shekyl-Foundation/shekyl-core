@@ -67,9 +67,11 @@ jobs:
       needs.scope.outputs.run != 'false'
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
-    # Estimated, not yet measured on a runner: the twin release build of the four
-    # binaries, the gate over each (about 2.5 min apiece on 16 cores), the probe
-    # build and its five Memcheck runs. The first runs set the figure.
+    # Estimated, not yet measured on a runner. On a 16-core build host under load:
+    # the twin release build of the four binaries 4 min, the gate 7, 6, 4 and 1 min
+    # (single-threaded, so a runner's core takes about as long), the probe build and
+    # its five Memcheck runs under 1 min. A 4-core runner: about 15-20 min to build,
+    # 20-30 min of gate, so 40-55 min in all. The first runs set the figure.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5

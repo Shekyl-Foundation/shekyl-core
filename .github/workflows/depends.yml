@@ -81,7 +81,7 @@ jobs:
     needs: legs
     if: needs.legs.outputs.legs != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 150  # slowest leg 30.7 min over 2 runs (Cross-Mac x86_64); the weekly ct-gate run adds a twin build and the gate (estimated ~45 min more on the slowest leg)
+    timeout-minutes: 240  # slowest leg 30.7 min over 2 runs (Cross-Mac x86_64); the weekly ct-gate run adds a twin build and the gate (estimated ~45 min more on the slowest leg); a ct_gate dispatch adds the divisor path under Memcheck on x86_64 Linux (about an hour on a build host, up to 90 min on a runner)
     # A nightly red reaches a human: the on-failure step opens or comments
     # on a tracking issue (the slow-gate nightly's route).
     permissions:
