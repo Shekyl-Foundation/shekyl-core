@@ -326,7 +326,10 @@ mod tests {
     #[test]
     fn a_charge_that_would_wrap_is_refused() {
         assert_eq!(charged_with(usize::MAX, 1, usize::MAX), None);
-        assert_eq!(charged_with(usize::MAX - 1, 1, usize::MAX), Some(usize::MAX));
+        assert_eq!(
+            charged_with(usize::MAX - 1, 1, usize::MAX),
+            Some(usize::MAX)
+        );
     }
 
     /// A source that holds nothing has one message taken whatever its
