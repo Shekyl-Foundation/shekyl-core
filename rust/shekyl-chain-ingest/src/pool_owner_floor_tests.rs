@@ -213,9 +213,10 @@ async fn the_relayed_lane_at_the_design_load() {
 
 /// The owner's half of the brief's flood proof (§9 item 3): while the
 /// relayed lane is flooded, many peers each offering every design-load
-/// spend, the chain's reconcile and a read are still answered. Each is
-/// sampled several times while the flood drains, and the line records
-/// their slowest answer beside one proof's time: the chain's lane is
+/// spend, the chain's reconcile and a read are still answered. Both are
+/// sampled every half second until the flood has drained, and the line
+/// records their slowest answer and the proofs run meanwhile: the chain's
+/// lane is
 /// served ahead of everything relayed, so a reconcile waits for at most
 /// the proofs already on workers. Handshakes and timed syncs are the
 /// transport's threads, not the owner's; their half is the live flood.
@@ -223,7 +224,7 @@ async fn the_relayed_lane_at_the_design_load() {
 #[ignore = "floor device (rule 176): the owner's half of the flood proof; the floor run sheet records the line"]
 async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
     const PEERS: u64 = 20;
-    const SAMPLES: usize = 10;
+    const SAMPLE_EVERY: Duration = Duration::from_millis(500);
     let (mut scenario, spends) = design_load("floor-flood").await;
     let pool = OnCopy::of(&mut scenario, "floor-flood-copy").await;
     let (owner, probe) = (&pool.owner, &pool.probe);
@@ -242,7 +243,14 @@ async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
     let offered = doors.len() * spends.len();
     let mut reconcile = Duration::ZERO;
     let mut read = Duration::ZERO;
-    for _ in 0..SAMPLES {
+    let mut samples = 0;
+    let mut answered = 0;
+    let drained_by = Instant::now() + DRAIN_LIMIT;
+    while answered < offered {
+        assert!(
+            Instant::now() < drained_by,
+            "the flood drains within the limit"
+        );
         let asked = Instant::now();
         node.tip_moved()
             .expect("the owner runs")
@@ -257,24 +265,25 @@ async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
             .recv_timeout(DRAIN_LIMIT)
             .expect("a read is answered during the flood");
         read = read.max(asked.elapsed());
+        samples += 1;
+        while answers.try_recv().is_ok() {
+            answered += 1;
+        }
+        std::thread::sleep(SAMPLE_EVERY);
     }
     let runs_while_sampled = probe.runs();
-    let mut answered = 0;
-    while answers.recv_timeout(DRAIN_LIMIT).is_ok() {
-        answered += 1;
-    }
     drop(doors);
     drop(pool);
     scenario.close().await;
     println!(
         "pool-owner-floor flood peers={PEERS} offered={offered} answered={answered} \
-         proofs_while_sampled={runs_while_sampled} slowest_reconcile={reconcile:?} \
-         slowest_read={read:?}"
+         samples={samples} proofs_while_sampled={runs_while_sampled} \
+         slowest_reconcile={reconcile:?} slowest_read={read:?}"
     );
     assert_eq!(answered, offered, "every flooded offer is answered");
     assert!(
-        runs_while_sampled > 0,
-        "the flood ran proofs while the chain and the reads were sampled, or it measured refusals"
+        runs_while_sampled > u64::try_from(spends.len()).expect("a few spends"),
+        "the flood ran proofs beyond the first admissions while it was sampled, or it measured refusals"
     );
 }
 
