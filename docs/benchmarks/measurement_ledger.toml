@@ -146,8 +146,14 @@ spec = [
   "rust/shekyl-bulletproofs/src",
   "rust/shekyl-crypto-pq/src/signature.rs",
   "rust/shekyl-pow-randomx/src",
+  "rust/shekyl-helioselene/src",
+  "rust/shekyl-ct-barrier/src",
+  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
 ]
 stale_through = [
+  { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", note = "shekyl-ct-barrier created (#1597): the value barrier, an empty asm register identity. Nothing on the verify path calls it at this commit, so no cost moved." },
+  { through = "1a7ae09f18c429bd8ca3127eaac50e229efaf7ed", note = "shekyl-helioselene: workspace lint allows and provenance header comments only. A release shekyl-cli built before and after #1598 has identical machine code in every function holding the field, so no cost moved." },
+  { through = "e296b623c1c29167df6fc4f44f1d1004d17f14b3", note = "CA-2 fix (#1599): the field's nine carry and borrow masks pass through shekyl-ct-barrier, so the verifier's field operations pay one register identity per mask, measured at +0.0% to +2.2% per field operation on the floor device. The block weight rows are not re-measured here; they stay stale from PL-D3, whose re-measurement carries this. #1599 also adds the field crate, the barrier and generalized-bulletproofs (its BatchVerifier::verify is on the verify path) to this spec, which never covered the vendored field either." },
   { through = "e21bc63eef3e7027600d18b8decfaff4a3e12bce", note = "helioselene moved to rust/shekyl-helioselene (git mv) and joined the workspace; path dependencies follow it, fcmps' manifest among them. No source changed. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so no cost moved." },
   { through = "9e08c032f69b27c50e177bf7536eda1469859167", note = "helioselene renamed shekyl-helioselene: dependency keys and import paths (helioselene:: to shekyl_helioselene::) only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so no cost moved." },
   { through = "c60168347eb56fe18e319ddbe3f3f861153331e1", note = "Documentation only: UnusableDivisor::ZeroXCoefficient's doc says KBlind's zero x coefficient leaves the output unspendable, where a fresh blind is drawn again. No code changed, no cost moved." },

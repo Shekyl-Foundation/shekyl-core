@@ -1301,10 +1301,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`P2P_3_IMPLEMENTATION_ROUND.md`](design/P2P_3_IMPLEMENTATION_ROUND.md) — fleet reachability is the round's operational surface
 
-- **`HelioseleneField` mul, square and sqrt take operand-dependent time on x86_64 (`CA-2`, found 2026-10-24), outside BINSEC's model; the mechanism is narrowed, not named.** Two x86_64 hosts reproduce it, the floor device does not; it is an operand-dependent cycle count of the core (turbostat: equal clock, fewer cycles), not P-state, not SLP, not governed by DOITM, and for square and mul it needs the operation inlined among its neighbours (flat behind a call boundary at 1M; sqrt's crossing fits familiarity). The platform offers no mitigation, so the fix is code-side. Reported upstream (monero-oxide/monero-oxide#210). Next PR: the inlined halves and the sparse-Montgomery Field25519 row.
-  - Owner: `CA-2` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2
-  - Target: pre-genesis
-
 - **The rest of the first-party round: divisors, generalized-bulletproofs, fcmps, ec-gadgets and circuit-abstraction leave the vendored set, and an upstream watch replaces the content manifest and the fork-tip canary.** `helioselene` went first (2026-11-29, as `shekyl-helioselene`) and set the template: move, rename and edit as separate commits; workspace lints with scoped allows only; provenance stamped; minimal lockfiles. Still open for Rick's round: crate names, the upstream watch, the fork repository's fate, licence notices, the Veridise provenance labels, and CA-1's crypto-bigint 0.5 plan.
   - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
   - Target: pre-genesis

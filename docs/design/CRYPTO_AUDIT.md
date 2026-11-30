@@ -7,7 +7,8 @@ not yet designed. `CA-2` opened 2026-10-24 from CA-1's dynamic measurement:
 operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64.
 Its mechanism is LLVM's x86 CMOV converter turning the field's carry masks into
 branches inside loops, and its fix passes the masks through a value barrier
-(§2.2). `CA-3` opened 2026-11-21 by Rick's ruling: no
+(§2.2). CA-2 closes with that fix's merge, by Rick's ruling of 2026-11-30.
+`CA-3` opened 2026-11-21 by Rick's ruling: no
 registered timing evidence then covered any of Shekyl's post-quantum signers (§3).
 All three signers have since passed their registered runs. CA-3 closed on
 2026-11-25 (§3.1–§3.3). `CA-4` was split from CA-2 by Rick's ruling of
@@ -31,7 +32,7 @@ bump's commit is its record.
 | Id | Finding | Status |
 | --- | --- | --- |
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
-| `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **OPEN 2026-10-24; mechanism named and fix landed 2026-11-30** (§2.2); closing it is the maintainer's call |
+| `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **CLOSED with the fix's merge (#1599)**, by Rick's ruling of 2026-11-30: mechanism named, masks behind a value barrier, the shipped-binary branch gate holding it on every release target (§2.2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
@@ -479,10 +480,14 @@ run):
   - The cross targets were built to `cargo xtask plan`'s recipe: the Rust flags,
     the four binaries together, and macOS's deployment target.
 
-The original close criterion asked for flat on both x86_64 hosts of the
-finding: the Tiger Lake workstation and a fleet VM whose CPU was not recorded.
-The fix is measured flat on the Tiger Lake laptop and on the bare-metal host
-above; the bare-metal host stands in for the fleet VM.
+**Status: CLOSED** with this fix's merge (#1599), by Rick's ruling of
+2026-11-30. The original close criterion asked for flat on both x86_64 hosts
+of the finding: the Tiger Lake workstation and a fleet VM whose CPU was not
+recorded. The fix is measured flat on the Tiger Lake laptop and on the
+bare-metal Core Ultra 7, which is a stronger second host than the fleet VM
+would have been: known silicon, no hypervisor noise, and a different Intel
+generation from Tiger Lake. The lasting evidence is the gate on all seven
+release targets; dudect confirms it.
 
 **The gate.** `scripts/ci/ct_branch_gate.py` reads a release binary's
 line-table twin. It attributes every conditional jump to source through the
