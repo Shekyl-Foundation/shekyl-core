@@ -47,7 +47,7 @@
 
 use std::fmt;
 
-use curve25519_dalek::edwards::EdwardsPoint;
+use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -310,6 +310,19 @@ impl MlKem768DecapKey {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Zeroize)]
 pub struct SpendPublicKey([u8; 32]);
 
+/// `point` is a prime-order Edwards point. The identity and a point that
+/// is not torsion-free are [`CryptoError::InvalidKeyMaterial`].
+///
+/// One predicate: a spend key's bytes decompress into it
+/// ([`SpendPublicKey::prime_order_point`]), and an already-decompressed
+/// point — `Hp(O)`, a hash-to-point — is judged by it directly.
+pub(crate) fn prime_order_edwards(point: EdwardsPoint) -> Result<EdwardsPoint, CryptoError> {
+    if point == EdwardsPoint::default() || !point.is_torsion_free() {
+        return Err(CryptoError::InvalidKeyMaterial);
+    }
+    Ok(point)
+}
+
 impl SpendPublicKey {
     /// Wrap canonical 32-byte spend-public-key encoding.
     ///
@@ -350,7 +363,10 @@ impl SpendPublicKey {
     /// which pays change to the key's bytes as they are, would pay to an
     /// encoding that is not the point's.
     pub fn prime_order_point(&self) -> Result<EdwardsPoint, CryptoError> {
-        crate::output::recipient_spend_point(&self.0)
+        let point = CompressedEdwardsY(self.0)
+            .decompress()
+            .ok_or(CryptoError::InvalidKeyMaterial)?;
+        prime_order_edwards(point)
     }
 }
 

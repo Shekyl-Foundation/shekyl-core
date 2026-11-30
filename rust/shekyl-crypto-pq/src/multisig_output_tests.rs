@@ -148,6 +148,36 @@ fn member_sign(
     )
 }
 
+/// [`check_group_keys`] accepts a group construction pays, and refuses a
+/// group point construction refuses, with the same error.
+#[test]
+fn check_group_keys_accepts_a_group_construction_can_pay() {
+    let g = group(3, 2);
+    check_group_keys(&g.address).expect("a dealer-shaped group is payable");
+
+    let bad = MultisigAddressPayload::new(
+        Network::Testnet,
+        g.address.n_total(),
+        g.address.m_required(),
+        [0u8; 32],
+        *g.address.y_group(),
+        g.address.group_kem_pubkey().to_vec(),
+        g.address.hybrid_kem_pubkeys().to_vec(),
+    )
+    .expect("the address crate stores the points unchecked");
+    let checked = check_group_keys(&bad).expect_err("an order-4 group point");
+    let Err(built) =
+        construct_multisig_output(tx_key().output_positions(1).at(0).unwrap(), &bad, 1, &NET)
+    else {
+        panic!("construction refuses the same point");
+    };
+    assert_eq!(
+        core::mem::discriminant(&checked),
+        core::mem::discriminant(&built),
+        "{checked} against {built}"
+    );
+}
+
 /// The receive positive and the spend positive together: every member opens
 /// the output to the same committed form, that form is what the leaf
 /// commits to, and any `m` members' keys make a spend `verify_multisig`
