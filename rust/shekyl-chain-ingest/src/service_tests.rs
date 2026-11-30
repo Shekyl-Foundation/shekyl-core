@@ -1159,9 +1159,27 @@ async fn an_arrival_forms_in_the_class_its_origin_names() {
 /// connect, pop and switch, and never before the commit: a watcher that
 /// reads the store on every publication finds the published tip already
 /// recorded there. A connect the validator refuses publishes nothing.
+///
+/// The watcher checks every publication: a watch channel keeps only its
+/// latest value, so two commits made before the watcher runs would reach
+/// it as one. The test waits for the watcher to report each publication
+/// checked before it makes the next commit.
 #[tokio::test(flavor = "multi_thread")]
 async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
     use crate::connector::TipChanged;
+    /// Wait for the watcher to report publication `seq` checked.
+    async fn checked(
+        acks: &mut tokio::sync::mpsc::UnboundedReceiver<u64>,
+        deadline: Deadline,
+        seq: u64,
+    ) {
+        let acked = deadline
+            .wait("the watcher's check of a publication", acks.recv())
+            .await
+            .expect("the watcher is running");
+        assert_eq!(acked, seq, "the watcher checked the publication");
+    }
+    let deadline = Deadline::start();
     let mut y = Scenario::open("service-tip-y");
     let mut z = Scenario::open("service-tip-z");
     let prefix = y.mine(4).await;
@@ -1185,6 +1203,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
     // The watcher: every publication's tip is already the store's record.
     let store = Arc::clone(&service.shared.store);
     let mut watched = service.watch_tip().await.expect("watch");
+    let (acked, mut acks) = tokio::sync::mpsc::unbounded_channel();
     let watcher = tokio::spawn(async move {
         let mut seen = 0;
         while watched.changed().await.is_ok() {
@@ -1198,6 +1217,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
                 published.seq
             );
             seen += 1;
+            acked.send(published.seq).expect("the test is listening");
         }
         seen
     });
@@ -1209,6 +1229,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
         let now = *tips.borrow_and_update();
         assert_eq!(now.seq, expect_seq, "once per commit");
         assert_eq!(now.tip.map(|t| t.top_id), Some(top));
+        expect_seq
     };
     for mined in &prefix {
         assert!(matches!(
@@ -1219,13 +1240,13 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
                 .reply,
             Reply::Connected { .. }
         ));
-        next(&mut tips, mined.hash);
+        checked(&mut acks, deadline, next(&mut tips, mined.hash)).await;
     }
     door.offer(arrival(10, 1, &ours[0]))
         .expect("room")
         .reply()
         .await;
-    next(&mut tips, ours[0].hash);
+    checked(&mut acks, deadline, next(&mut tips, ours[0].hash)).await;
     // A block `validate` refuses publishes nothing: a timestamp below the
     // median of the blocks before it (CEN-C2), judged in the connect's
     // write, so the `Apply` runs and commits no block.
@@ -1265,7 +1286,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
         matches!(switched.reply, Reply::Switched { .. }),
         "{switched:?}"
     );
-    next(&mut tips, theirs[1].hash);
+    checked(&mut acks, deadline, next(&mut tips, theirs[1].hash)).await;
     // A pop.
     service
         .connector()
@@ -1274,7 +1295,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
         })
         .await
         .expect("rewind");
-    next(&mut tips, theirs[0].hash);
+    checked(&mut acks, deadline, next(&mut tips, theirs[0].hash)).await;
     service.stop().await.expect("stops");
     assert_eq!(
         watcher.await.expect("joins"),
