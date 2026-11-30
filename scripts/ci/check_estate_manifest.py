@@ -14,12 +14,19 @@ GUI and prism hold their copies to shekyl-core `dev`'s manifest (ruled
 that touch `.cursor/rules/` and daily). The fix for any failure in a consumer
 is to copy the file again from shekyl-core, never to edit the copy.
 
+The same mechanism holds a second copy set, `--set ct-barrier`: the value
+barrier `rust/shekyl-ct-barrier`, canonical in shekyl-core (Rick, 2026-11-29),
+whose `src/lib.rs`, `AUDIT.md` and `LICENSE` another repository carries as a
+hash-checked copy. Its manifest is the crate's `COPY_MANIFEST`, with paths
+relative to the crate; a consumer passes its copy's directory as `--root`.
+
 Usage:
   check_estate_manifest.py                       shekyl-core: the manifest matches the files
   check_estate_manifest.py --write               shekyl-core: rewrite the manifest
   check_estate_manifest.py --against FILE        a consumer: its copies match FILE
                                                  (shekyl-core dev's manifest)
   check_estate_manifest.py --selftest            plant a one-byte drift and more; require failures
+  ... --set ct-barrier [--write | --against FILE] the barrier's copy set (default --set estate)
 """
 
 from __future__ import annotations
@@ -40,6 +47,14 @@ ALSO = (
     "scripts/ci/check_estate_manifest.py",
     "scripts/ci/check_rule_scope.py",
     "scripts/ci/check_vacated_rule_numbers.py",
+)
+CT_BARRIER = "rust/shekyl-ct-barrier"
+CT_MANIFEST = "COPY_MANIFEST"
+CT_FILES = ("AUDIT.md", "LICENSE", "src/lib.rs")
+CT_HEADER = (
+    "# shekyl-ct-barrier's canonical files, copied verbatim into another repository's\n"
+    "# copy of the barrier. sha256 and path (relative to the crate), one per line.\n"
+    "# Generated: scripts/ci/check_estate_manifest.py --set ct-barrier --write. Never edit by hand.\n"
 )
 HEADER = (
     "# The estate files, canonical in shekyl-core, copied verbatim into\n"
@@ -112,6 +127,60 @@ def check_core(root: str, write: bool) -> int:
     return 0
 
 
+def ct_render(crate: str) -> str:
+    lines = [f"{sha256(os.path.join(crate, p))}  {p}" for p in sorted(CT_FILES)]
+    return CT_HEADER + "\n".join(lines) + "\n"
+
+
+def check_ct_core(root: str, write: bool) -> int:
+    crate = os.path.join(root, CT_BARRIER)
+    for p in CT_FILES:
+        if not os.path.isfile(os.path.join(crate, p)):
+            print(f"FAIL: {CT_BARRIER}/{p} is missing")
+            return 1
+    want = ct_render(crate)
+    path = os.path.join(crate, CT_MANIFEST)
+    if write:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(want)
+        print(f"wrote {CT_BARRIER}/{CT_MANIFEST}: {len(parse(want))} files")
+        return 0
+    have = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
+    if have != want:
+        a, b = parse(have), parse(want)
+        print(f"FAIL: {CT_BARRIER}/{CT_MANIFEST} does not match the barrier's files:")
+        for p in sorted(set(a) | set(b)):
+            if a.get(p) != b.get(p):
+                print(f"  {p}: manifest {a.get(p, 'absent')[:12]}, file {b.get(p, 'absent')[:12]}")
+        print("Fix: scripts/ci/check_estate_manifest.py --set ct-barrier --write, in the same commit as the edit.")
+        return 1
+    print(f"OK: {CT_BARRIER}/{CT_MANIFEST} matches the barrier's {len(parse(want))} files.")
+    return 0
+
+
+def check_ct_consumer(root: str, against: str) -> int:
+    with open(against, encoding="utf-8") as fh:
+        want = parse(fh.read())
+    if sorted(want) != sorted(CT_FILES):
+        print(f"FAIL: {against} lists {sorted(want)}; not shekyl-core's barrier manifest {sorted(CT_FILES)}")
+        return 1
+    fails = []
+    for p, digest in sorted(want.items()):
+        full = os.path.join(root, p)
+        if not os.path.isfile(full):
+            fails.append(f"{p}: missing here")
+        elif sha256(full) != digest:
+            fails.append(f"{p}: differs from shekyl-core dev")
+    if fails:
+        print("FAIL: the barrier copy drifted from shekyl-core dev:")
+        for f in fails:
+            print("  " + f)
+        print("Fix: copy each file again from shekyl-core dev; never edit the copy here.")
+        return 1
+    print(f"OK: the barrier copy's {len(want)} files match shekyl-core dev.")
+    return 0
+
+
 def check_consumer(root: str, against: str) -> int:
     with open(against, encoding="utf-8") as fh:
         want = parse(fh.read())
@@ -181,6 +250,30 @@ def selftest(root: str) -> int:
         open(os.path.join(cons, RULES, "07-stray.mdc"), "w").write(
             "---\ndescription: d\nalwaysApply: true\nscope: estate\nrepos: [gui]\n---\n")
         steps.append(("consumer: an estate file core does not have", run(cons, "--against", man) != 0))
+        # The barrier's copy set.
+        crate = os.path.join(core, CT_BARRIER)
+        os.makedirs(os.path.join(crate, "src"))
+        for p in CT_FILES:
+            open(os.path.join(crate, p), "w").write(f"stand-in for {p}\n")
+        ct = ("--set", "ct-barrier")
+        steps.append(("ct-barrier core: no manifest", run(core, *ct) != 0))
+        run(core, *ct, "--write")
+        steps.append(("ct-barrier core: manifest written, clean", run(core, *ct) == 0))
+        open(os.path.join(crate, "src/lib.rs"), "a").write("x")
+        steps.append(("ct-barrier core: edited without --write", run(core, *ct) != 0))
+        run(core, *ct, "--write")
+        ctman, copy = os.path.join(t, "ct-manifest"), os.path.join(t, "copy")
+        shutil.copy(os.path.join(crate, CT_MANIFEST), ctman)
+        os.makedirs(os.path.join(copy, "src"))
+        for p in CT_FILES:
+            shutil.copy(os.path.join(crate, p), os.path.join(copy, p))
+        steps.append(("ct-barrier consumer: exact copy", run(copy, *ct, "--against", ctman) == 0))
+        open(os.path.join(copy, "AUDIT.md"), "a").write("x")
+        steps.append(("ct-barrier consumer: one edited file", run(copy, *ct, "--against", ctman) != 0))
+        shutil.copy(os.path.join(crate, "AUDIT.md"), os.path.join(copy, "AUDIT.md"))
+        os.remove(os.path.join(copy, "LICENSE"))
+        steps.append(("ct-barrier consumer: a file missing", run(copy, *ct, "--against", ctman) != 0))
+        steps.append(("ct-barrier consumer: the estate manifest given", run(copy, *ct, "--against", man) != 0))
     for name, passed in steps:
         print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
         ok &= passed
@@ -193,9 +286,14 @@ def main() -> int:
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--against")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--set", choices=("estate", "ct-barrier"), default="estate")
     a = ap.parse_args()
     if a.selftest:
         return selftest(a.root)
+    if a.set == "ct-barrier":
+        if a.against:
+            return check_ct_consumer(a.root, a.against)
+        return check_ct_core(a.root, a.write)
     if a.against:
         return check_consumer(a.root, a.against)
     return check_core(a.root, a.write)
