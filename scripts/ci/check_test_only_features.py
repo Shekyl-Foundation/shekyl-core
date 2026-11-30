@@ -522,18 +522,9 @@ PERMANENT: dict[tuple[str, str], str] = {
         "shekyl-helioselene",
         "alloc",
     ): "the alloc build without std: the divisor-backed curve operations and "
-    "std-shims' collections. `std` turns it on. A production surface",
-    (
-        "shekyl-helioselene",
-        "ec-divisors",
-    ): "the implicit feature of the optional ec-divisors dependency, which "
-    "`alloc` switches on: the divisors the FCMP++ prover's curve gadgets use. "
+    "std-shims' collections. `std` turns it on. The optional `std-shims` and "
+    "`ec-divisors` dependencies are enabled with `dep:` and are not features. "
     "A production surface",
-    (
-        "shekyl-helioselene",
-        "std-shims",
-    ): "the implicit feature of the optional std-shims dependency, which "
-    "`alloc` switches on: the no_std collections. A production surface",
     (
         "shekyl-mempool",
         "pool",
@@ -655,6 +646,11 @@ PERMANENT: dict[tuple[str, str], str] = {
 # `shekyl-logging` joined 2026-11-28, the commit that declared `audit` for
 # the four binaries' log-category tests. That is its only feature, and it is
 # test-only.
+# `shekyl-helioselene` joined 2026-11-29, when the move into the workspace
+# made `std` a feature other crates enable (`shekyl-curve-generators` and
+# `shekyl-fcmp-proofs` forward it). Its features are `std` and `alloc`.
+# The optional `std-shims` and `ec-divisors` dependencies are `dep:` names,
+# not features: the code is cfg'd on `alloc`.
 #
 # This set is opt-in — the crates named below, out of a workspace approaching
 # seventy — so exhaustiveness holds *within* governance. The rule for joining: **a crate

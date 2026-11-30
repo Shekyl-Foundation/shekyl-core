@@ -48,7 +48,7 @@ affected functions, so it covers every 0.5.x release.
 via `ciphersuite` 0.4.2), and our `shekyl-helioselene` (first-party),
 `ec-divisors` (vendored `shekyl-oxide`) and `shekyl-curve-generators`.
 
-**Where secrets meet it.** `helioselene::Field25519` is
+**Where secrets meet it.** `shekyl_helioselene::Field25519` is
 `dalek_ff_group::FieldElement`, whose arithmetic is crypto-bigint's
 `Residue` (Montgomery mul/sub). `Field25519` is the Ed25519 base field (the
 coordinates of the output being spent) and Selene's scalar field (that

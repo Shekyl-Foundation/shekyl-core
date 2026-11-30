@@ -449,7 +449,7 @@ proptest = "1"
 #     deps:** `shekyl-tx-builder`, `shekyl-fcmp`,
 #     `shekyl-bulletproofs`, `shekyl-fcmp-proofs`,
 #     `shekyl-curve-generators`, `shekyl-curve-io`, `shekyl-curve-primitives`,
-#     `ec-divisors`, `helioselene`. All are first-party Shekyl /
+#     `ec-divisors`, `shekyl-helioselene`. All are first-party Shekyl /
 #     Shekyl-vendored crates.
 #   - **Crates.io versions reused from the workspace lockfile:**
 #     `multiexp` (workspace), `ciphersuite = "0.4"`,
