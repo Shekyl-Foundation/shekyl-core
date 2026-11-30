@@ -19,7 +19,9 @@
 //! Each run is a seeded world: a stand-in driver answers the supervisor's
 //! requests as the real driver does (one in flight, its answer's decisions
 //! leading the tail, a probe withheld once it no longer stands), and the
-//! node and Tor do things at random times. The run's whole trace is hashed,
+//! node and Tor do things at random times. Under `off` and an operator's Tor
+//! the node alone does things: no Tor of the node's own exists to report a
+//! process ending, a statement or a sleep. The run's whole trace is hashed,
 //! and the digests are pinned in `testdata/node_layer_trace.txt`, recorded
 //! from the core as it stood before the split. A split that changes any
 //! effect, its order, or any status field changes a digest.
@@ -259,6 +261,24 @@ enum WorldEvent {
     DangerousVersion,
 }
 
+impl WorldEvent {
+    /// Whether the node does this, not Tor. A node that runs no Tor of its
+    /// own sees only these: under `off` or an operator's Tor no process,
+    /// control connection or timer of a managed Tor exists to report the
+    /// rest.
+    const fn is_nodes(self) -> bool {
+        matches!(
+            self,
+            Self::Origin
+                | Self::Sessions
+                | Self::Dials
+                | Self::DialOpened
+                | Self::InboundSession
+                | Self::PathWanted
+        )
+    }
+}
+
 /// The world's doings and their weights.
 const WORLD: [(WorldEvent, u64); 16] = [
     (WorldEvent::Origin, 30),
@@ -347,9 +367,14 @@ impl<C: Composition> World<C> {
         self.queue.push((at, self.sequence, later));
     }
 
-    /// Draw the world's own doings for the whole run.
+    /// Draw the world's own doings for the whole run: the node's alone when
+    /// the node runs no Tor.
     fn draw_world(&mut self) {
-        let total: u64 = WORLD.iter().map(|(_, weight)| weight).sum();
+        let world: Vec<(WorldEvent, u64)> = WORLD
+            .into_iter()
+            .filter(|(event, _)| self.managed || event.is_nodes())
+            .collect();
+        let total: u64 = world.iter().map(|(_, weight)| weight).sum();
         let mut at = 0;
         loop {
             at += self.draws.within(10 * SECOND, 4 * MINUTE);
@@ -357,8 +382,8 @@ impl<C: Composition> World<C> {
                 break;
             }
             let mut pick = self.draws.within(0, total - 1);
-            let mut chosen = WORLD[0].0;
-            for (event, weight) in WORLD {
+            let mut chosen = world[0].0;
+            for &(event, weight) in &world {
                 if pick < weight {
                     chosen = event;
                     break;

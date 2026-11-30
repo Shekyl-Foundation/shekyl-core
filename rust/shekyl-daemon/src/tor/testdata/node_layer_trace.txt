@@ -14,17 +14,17 @@ run managed-tor-only-d folds 2207 sha256 50afe1a69b56cd8980427722e4c6f38318128b0
 run managed-tor-only-e folds 2022 sha256 8c8a1de3cc2bbe13eb353584257a962e8a3d2f56eea28b8b2f01553772dc6ddb
 run managed-persistent-a folds 2088 sha256 54df160bd26dd3c4136f8a92b827ad335f97ba862e2b3674f013b6497675593a
 run managed-persistent-b folds 2194 sha256 89a54ceb2790602deb7e3ff67a64b547d3395e8e3d24395ec4b914856b61a2de
-run off-a folds 91 sha256 3ea5cab6c79f51d4b384e51572dd89e3cde0fac84ce3f72f85af696c6342eb73
-run off-b folds 95 sha256 1035d2694046df70257da1d000d734e625bad1e299deed7f243d65326cb6f18f
-run operator-a folds 96 sha256 2b17abbbc57568729fa2112c421a54707d6f6e03c9dadb816b5b55b972732250
-run operator-b folds 93 sha256 9530c23aa40ac9375bfe1dbb4bc9f2203af79ed54cece57c5fb1dc194bf2e8fc
+run off-a folds 89 sha256 85a39b8c8794d833096876d82b6976d6ad4919998fccff5090cbd9c4387910dd
+run off-b folds 83 sha256 3439b42d08cc63c885dfc52bd51090f6193c96bf229de8b9a853c65609d77025
+run operator-a folds 88 sha256 9330c31c3a11cd1b69b624fe2a48182ba25e1f8ead7d0ae3d61d298e4d259088
+run operator-b folds 85 sha256 9663f9e5b367ee7b37c7c2a41fcda75e6602015361dd707de8860cdfe9c7be4f
 reach check_says_impaired 19
 reach check_says_working 23
-reach node_fact_answers_want 65
+reach node_fact_answers_want 72
 reach origin_said 26
 reach origin_unsaid 25
 reach quiet_line_said 3
 reach quiet_line_stands 177
 reach tor_unreachable_impairs 40
-reach unmanaged_path_reading 68
+reach unmanaged_path_reading 61
 reach wanted_while_unreachable 59
