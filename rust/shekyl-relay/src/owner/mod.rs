@@ -28,14 +28,13 @@
 //! What the owner needs from the node is [`PoolDoor`], the pool verbs relay
 //! uses and a door for each session ([`SessionPool`]), implemented by the
 //! node over its mempool's owner; and the node's sync watch, whose turn to
-//! synchronised starts a pool refill (`refill.rs`).
+//! synchronised starts a pool refill (`actor/refill.rs`).
 //!
 //! [`ConnectionId`]: crate::ConnectionId
 
 mod actor;
 mod pool;
 mod port;
-mod refill;
 mod rng;
 mod snapshot;
 
