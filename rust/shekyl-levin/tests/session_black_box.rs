@@ -23,8 +23,9 @@ use live_daemon::sealed_stream::SealedStream;
 use live_daemon::{connect_from, regtest_network_id, rpc_body, Daemon, LoopbackHost};
 use shekyl_levin::{
     invoke, notify, BasicNodeData, BucketReader, Command, CoreSyncData, GetTxpoolComplement,
-    HandshakeRequest, NewTransactions, PortableMap, Received, TimedSyncRequest, COMMAND_HANDSHAKE,
-    COMMAND_TIMED_SYNC, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_TRANSACTIONS,
+    HandshakeRequest, NewTransactions, PortableMap, Received, ResponseTxpoolComplement,
+    TimedSyncRequest, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, NOTIFY_GET_TXPOOL_COMPLEMENT,
+    NOTIFY_NEW_TRANSACTIONS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 
 /// How long a test waits for the daemon to act on one message. Loopback;
@@ -429,7 +430,7 @@ fn a_second_handshake_closes_the_session() {
 
 #[test]
 #[ignore = "p2p remnant cutover evidence: requires SHEKYLD_BIN; spawns a live daemon"]
-fn transactions_are_ignored_while_unsynchronised_and_judged_once_synced() {
+fn a_malformed_transaction_severs_its_session_behind_or_synchronised() {
     let daemon = start("txs-by-sync-state");
     // With no session the node has no view of the chain: `NoView`, and
     // the RPC's `synchronized` is false.
@@ -451,29 +452,27 @@ fn transactions_are_ignored_while_unsynchronised_and_judged_once_synced() {
         "an unanswered claim ahead of the node's work must leave it without a view"
     );
 
-    // A malformed transaction while unsynchronised is ignored: the batch
-    // is not judged, so the session is not severed, and it still answers.
+    // The pool's door parses each blob as it arrives, and the parse reads
+    // no chain: a malformed transaction severs its session while the node
+    // is behind too (`Admit::RefusedForm`). What waits for the node to be
+    // synchronised is the judgement of a well-formed one, in the pool's
+    // relayed lane (shekyl-relay's owner tests hold that wait).
     ahead.send(&new_transactions(vec![vec![0xAB; 64]]));
     assert!(
-        ahead.timed_sync_is_answered(ahead_claim()),
-        "transactions received while unsynchronised must be ignored, not judged"
+        ahead.is_closed_within(SETTLE),
+        "a malformed transaction on an unsynchronised node must sever the session"
     );
-    assert_eq!(synchronized(&daemon), Some(false));
 
-    // A peer whose claim is the node's own tip answers for it. Once the
-    // ahead peer has gone, every session has answered: the opening
+    // A peer whose claim is the node's own tip answers for it: the opening
     // resolves and the node reads `Synced`.
     let mut level = Peer::established(&daemon, LoopbackHost::peer(1), genesis_claim());
-    drop(ahead);
     assert!(
         wait_until(Duration::from_secs(30), || synchronized(&daemon)
             == Some(true)),
-        "with the ahead peer gone and a level peer answering, the node must read synced"
+        "with a level peer answering, the node must read synced"
     );
 
-    // The same batch on a synced node is judged: a malformed transaction
-    // severs the session (`Admit::RefusedForm`). A well-formed one is
-    // admitted and relayed, which the two-daemon origin walks show.
+    // The same batch on a synced node severs its session the same way.
     level.send(&new_transactions(vec![vec![0xAB; 64]]));
     assert!(
         level.is_closed_within(SETTLE),
@@ -495,21 +494,21 @@ fn the_txpool_complement_is_served() {
         NOTIFY_GET_TXPOOL_COMPLEMENT,
         &request.store().expect("encodes"),
     ));
-    let batch = loop {
+    let reply = loop {
         match peer.next(SETTLE) {
             Wire::Message(Received::Notification { command, payload })
-                if command == NOTIFY_NEW_TRANSACTIONS =>
+                if command == NOTIFY_RESPONSE_TXPOOL_COMPLEMENT =>
             {
-                break NewTransactions::load(&payload).expect("the complement decodes")
+                break ResponseTxpoolComplement::load(&payload).expect("the complement decodes")
             }
             Wire::Message(_) => {}
-            other => panic!("the complement must be served as a 2002; the wire did {other:?}"),
+            other => panic!("the complement must be served as a 2018; the wire did {other:?}"),
         }
     };
-    // An empty pool's complement of one unknown hash is empty, and the
-    // flag is the inherited reply's (stem).
-    assert!(batch.txs.is_empty(), "an empty pool has no complement");
-    assert!(!batch.dandelionpp_fluff);
+    // An empty pool's complement of one unknown hash is empty, and nothing
+    // more remains.
+    assert!(reply.txs.is_empty(), "an empty pool has no complement");
+    assert!(!reply.more, "an empty pool has nothing more to send");
 }
 
 // ---------------------------------------------------------- backpressure
