@@ -12,7 +12,7 @@ for documentation of these curves, and our
 If a secret (such as a private key) is represented as a scalar, it SHOULD be
 handled with care in order to not leave copies littered around the program's
 memory. The
-`helioselene::{Field25519, HelioseleneField, HeliosPoint, SelenePoint}` types
+`shekyl_helioselene::{Field25519, HelioseleneField, HeliosPoint, SelenePoint}` types
 support [`zeroize::Zeroize`], allowing callers to explicitly zero them out in
 memory.
 

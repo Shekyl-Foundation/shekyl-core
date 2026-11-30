@@ -22,7 +22,7 @@ use curve25519_dalek::{
     traits::{BasepointTable, Identity},
 };
 use group::{prime::PrimeGroup, GroupEncoding};
-use helioselene::{Helios, HeliosPoint, Selene, SelenePoint};
+use shekyl_helioselene::{Helios, HeliosPoint, Selene, SelenePoint};
 
 use shekyl_curve_io::{write_varint, CompressedPoint};
 

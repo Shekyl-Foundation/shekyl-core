@@ -30,7 +30,7 @@
 use group::GroupEncoding;
 use sha3::{Digest, Keccak256};
 
-use helioselene::{Helios, Selene};
+use shekyl_helioselene::{Helios, Selene};
 
 use crate::{
     BulletproofGenerators, FcmpGenerators, H_pow_2, FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, H,

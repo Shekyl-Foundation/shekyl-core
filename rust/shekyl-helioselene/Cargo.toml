@@ -1,5 +1,5 @@
 [package]
-name = "helioselene"
+name = "shekyl-helioselene"
 version = "0.1.0"
 description = "Implementation of Helios and Selene, a curve cycle towering Ed25519"
 license = "MIT"

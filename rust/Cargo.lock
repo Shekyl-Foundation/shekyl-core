@@ -1613,25 +1613,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "helioselene"
-version = "0.1.0"
-dependencies = [
- "blake2",
- "ciphersuite",
- "crypto-bigint",
- "dalek-ff-group 0.5.0",
- "ec-divisors",
- "ff",
- "ff-group-tests",
- "group",
- "hex",
- "rand_core 0.6.4",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3645,7 +3626,6 @@ dependencies = [
  "fn-dsa-sign",
  "fn-dsa-vrfy",
  "gungraun",
- "helioselene",
  "hex",
  "hkdf",
  "hmac",
@@ -3665,6 +3645,7 @@ dependencies = [
  "shekyl-curve-primitives",
  "shekyl-fcmp",
  "shekyl-heap-secret",
+ "shekyl-helioselene",
  "shekyl-network",
  "shekyl-onion-key",
  "shekyl-stats",
@@ -3705,10 +3686,10 @@ dependencies = [
  "full-chain-membership-proofs",
  "generalized-bulletproofs",
  "group",
- "helioselene",
  "hex",
  "sha3",
  "shekyl-curve-io",
+ "shekyl-helioselene",
  "std-shims",
  "subtle",
 ]
@@ -3740,7 +3721,6 @@ name = "shekyl-curve-tree"
 version = "3.1.0"
 dependencies = [
  "ciphersuite",
- "helioselene",
  "rand_chacha",
  "redb",
  "serde_json",
@@ -3748,6 +3728,7 @@ dependencies = [
  "shekyl-consensus",
  "shekyl-crypto-pq",
  "shekyl-fcmp",
+ "shekyl-helioselene",
  "shekyl-types",
  "tempfile",
 ]
@@ -3974,7 +3955,6 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "ec-divisors",
  "gungraun",
- "helioselene",
  "hex",
  "hkdf",
  "kameo",
@@ -4009,6 +3989,7 @@ dependencies = [
  "shekyl-fcmp",
  "shekyl-fcmp-proofs",
  "shekyl-harness-wallet",
+ "shekyl-helioselene",
  "shekyl-levin",
  "shekyl-multisig",
  "shekyl-network",
@@ -4107,7 +4088,6 @@ dependencies = [
  "ec-divisors",
  "flexible-transcript",
  "generalized-bulletproofs",
- "helioselene",
  "modular-frost",
  "multiexp",
  "rand 0.8.8",
@@ -4119,6 +4099,7 @@ dependencies = [
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
  "shekyl-fcmp-proofs",
+ "shekyl-helioselene",
  "shekyl-types",
  "thiserror",
  "tracing",
@@ -4138,12 +4119,12 @@ dependencies = [
  "generalized-bulletproofs",
  "generalized-bulletproofs-ec-gadgets",
  "generic-array 1.4.5",
- "helioselene",
  "modular-frost",
  "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
  "shekyl-curve-generators",
+ "shekyl-helioselene",
  "shekyl-types",
  "std-shims",
  "zeroize",
@@ -4228,6 +4209,25 @@ dependencies = [
 name = "shekyl-heap-secret"
 version = "3.1.0"
 dependencies = [
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-helioselene"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "ciphersuite",
+ "crypto-bigint",
+ "dalek-ff-group 0.5.0",
+ "ec-divisors",
+ "ff",
+ "ff-group-tests",
+ "group",
+ "hex",
+ "rand_core 0.6.4",
+ "std-shims",
+ "subtle",
  "zeroize",
 ]
 
@@ -5292,7 +5292,6 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "ec-divisors",
  "gungraun",
- "helioselene",
  "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
@@ -5304,6 +5303,7 @@ dependencies = [
  "shekyl-curve-primitives",
  "shekyl-fcmp",
  "shekyl-fcmp-proofs",
+ "shekyl-helioselene",
  "shekyl-pow-randomx",
  "shekyl-types",
  "shekyl-verify-cost",

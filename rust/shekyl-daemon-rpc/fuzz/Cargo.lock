@@ -887,23 +887,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
-name = "helioselene"
-version = "0.1.0"
-dependencies = [
- "blake2",
- "ciphersuite",
- "crypto-bigint",
- "dalek-ff-group 0.5.0",
- "ec-divisors",
- "ff",
- "group",
- "rand_core",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1873,7 +1856,6 @@ dependencies = [
  "fn-dsa-kgen",
  "fn-dsa-sign",
  "fn-dsa-vrfy",
- "helioselene",
  "hkdf",
  "postcard-schema",
  "rand",
@@ -1886,6 +1868,7 @@ dependencies = [
  "shekyl-curve-generators",
  "shekyl-curve-primitives",
  "shekyl-heap-secret",
+ "shekyl-helioselene",
  "shekyl-network",
  "shekyl-onion-key",
  "shekyl-types",
@@ -1920,9 +1903,9 @@ dependencies = [
  "full-chain-membership-proofs",
  "generalized-bulletproofs",
  "group",
- "helioselene",
  "sha3",
  "shekyl-curve-io",
+ "shekyl-helioselene",
  "std-shims",
  "subtle",
 ]
@@ -2063,7 +2046,6 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "ec-divisors",
  "generalized-bulletproofs",
- "helioselene",
  "multiexp",
  "rand_chacha",
  "rand_core",
@@ -2072,6 +2054,7 @@ dependencies = [
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
  "shekyl-fcmp-proofs",
+ "shekyl-helioselene",
  "shekyl-types",
  "thiserror",
  "tracing",
@@ -2091,11 +2074,11 @@ dependencies = [
  "generalized-bulletproofs",
  "generalized-bulletproofs-ec-gadgets",
  "generic-array 1.4.5",
- "helioselene",
  "multiexp",
  "rand_chacha",
  "rand_core",
  "shekyl-curve-generators",
+ "shekyl-helioselene",
  "shekyl-types",
  "std-shims",
  "zeroize",
@@ -2119,6 +2102,23 @@ dependencies = [
 name = "shekyl-heap-secret"
 version = "3.1.0"
 dependencies = [
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-helioselene"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "ciphersuite",
+ "crypto-bigint",
+ "dalek-ff-group 0.5.0",
+ "ec-divisors",
+ "ff",
+ "group",
+ "rand_core",
+ "std-shims",
+ "subtle",
  "zeroize",
 ]
 

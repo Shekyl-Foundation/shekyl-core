@@ -42,7 +42,7 @@ rand = "0.8"
 # `Cargo.lock` at this version with this feature, through `shekyl-chacha` —
 # adds no package to the supply chain (`17-dependency-discipline`).
 chacha20 = { version = "0.9", features = ["zeroize"] }
-helioselene = { path = "../shekyl-helioselene" }
+shekyl-helioselene = { path = "../shekyl-helioselene" }
 ciphersuite = "0.4"
 # `zeroize` feature gates `impl Zeroize for Scalar` (verified at source:
 # curve25519-dalek-4.1.3 `src/scalar.rs:555` `#[cfg(feature = "zeroize")]`).

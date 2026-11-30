@@ -2,11 +2,11 @@
 
 #![allow(non_snake_case)]
 
-use helioselene::{
+use rand_core::OsRng;
+use shekyl_helioselene::{
     group::{ff::Field as _, Group as _, GroupEncoding as _},
     HelioseleneField, SelenePoint,
 };
-use rand_core::OsRng;
 
 macro_rules! run_bench {
     ($name: literal, $op:expr, $n_iters:expr) => {{
