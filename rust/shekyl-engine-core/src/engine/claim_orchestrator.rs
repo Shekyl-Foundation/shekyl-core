@@ -328,7 +328,7 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
             detail: "the reference tree has nothing to spend",
         },
     )?;
-    let funding_limit = super::emission_claim::emission_fee_spend_limit(layers);
+    let funding_limit = super::emission_budget::emission_fee_spend_limit(layers);
 
     // 4. Fee sweep through the designated backing (the Q11-excluding sole
     //    fee entry), over the same provable set and spendability anchor —

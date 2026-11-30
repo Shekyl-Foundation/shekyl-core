@@ -16,6 +16,7 @@ use super::test_fixtures::{
     resigma, snapshot, source_at_count, source_with, zero_share_snapshot, BUDGET, SHARD_A, SHARD_B,
 };
 use super::*;
+use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
 use crate::engine::emission_source::EpochSnapshot;
 use shekyl_archival_retention::ShardSet;
 use shekyl_types::{BlockHeight, ChainCount};

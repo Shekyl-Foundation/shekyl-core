@@ -28,9 +28,9 @@ use zeroize::Zeroizing;
 
 use crate::engine::backing_set::ClaimOperands;
 use crate::engine::bond_assembly::{finalize_bond_tx, BondAssemblyError, PBoundBytes};
+use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
 use crate::engine::emission_claim::{
     assemble_claims, derive_claimable_epochs, self_check_claims, EmissionClaimError,
-    EMISSION_CLAIMS_SIZE_BUDGET,
 };
 
 use super::actor::StakeEngine;

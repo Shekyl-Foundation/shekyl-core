@@ -46,7 +46,7 @@ pub(crate) const CLAIM_FAULT_ALARM_THRESHOLD: u32 = 3;
 /// underprices a claim, which carries two input proofs; overpaying is a
 /// miner transfer, never a conservation term).
 ///
-/// [`EMISSION_NON_CLAIMS_RESERVE_BYTES`]: super::super::emission_claim::EMISSION_NON_CLAIMS_RESERVE_BYTES
+/// [`EMISSION_NON_CLAIMS_RESERVE_BYTES`]: super::super::emission_budget::EMISSION_NON_CLAIMS_RESERVE_BYTES
 const CLAIM_VIN_ALLOWANCE_BYTES: usize = 2048;
 
 /// The weight the claim leg prices a claim at: the non-claims reserve plus
@@ -56,7 +56,7 @@ const CLAIM_VIN_ALLOWANCE_BYTES: usize = 2048;
 /// rung, and its test reads this same constant, so a change to the weight
 /// moves the hold's test, not a second copy.
 pub(crate) const CLAIM_PRICED_WEIGHT: usize =
-    super::super::emission_claim::EMISSION_NON_CLAIMS_RESERVE_BYTES + CLAIM_VIN_ALLOWANCE_BYTES;
+    super::super::emission_budget::EMISSION_NON_CLAIMS_RESERVE_BYTES + CLAIM_VIN_ALLOWANCE_BYTES;
 
 /// Request timeout for the claim leg's loopback claim-source transport.
 const CLAIM_RPC_TIMEOUT: Duration = Duration::from_secs(10);
