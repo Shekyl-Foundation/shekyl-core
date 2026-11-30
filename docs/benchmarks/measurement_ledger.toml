@@ -1899,3 +1899,26 @@ path_set = "block-path"
 bench = "shekyl-chain-ingest::emission_claim_iai"
 measured_by = ["BA-T2", "BA-T41"]
 path_set = "block-path"
+
+# The pool's owner (POOL_OWNER_ROUND.md, #1581): how many proof workers
+# it feeds, one always the chain's. Provisional at two until the floor
+# session reads the relayed lane at the design load (BA-T48).
+
+[[path_set]]
+id = "pool-owner"
+spec = [
+  "rust/shekyl-mempool/src/owner",
+  "rust/shekyl-mempool/src/door.rs",
+  "rust/shekyl-mempool/src/pool",
+  "rust/shekyl-mempool/src/pool.rs",
+]
+
+[[constant]]
+name = "pool_owner_proof_workers"
+defined_in = "rust/shekyl-mempool/src/owner/lanes.rs"
+needle = "pub const PROOF_WORKERS: usize = 2;"
+measured_by = ["BA-T48"]
+status = "unmeasured"
+carrier = "BA-T48. Two is the structural floor: one worker reserved for the chain, one for everything relayed. The floor session reads the relayed lane's wait at the design load at each worker count, with the block pipeline idle and busy."
+path_set = "pool-owner"
+disposition = "floor"
