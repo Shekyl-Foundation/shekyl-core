@@ -16,7 +16,8 @@ use super::super::transaction_submitter::TransactionSubmitter;
 use super::engine::LocalPendingTx;
 use super::types::Stage1LedgerSpendableAccess;
 
-/// Releases [`BuiltPendingMeta::reservation_id`] output locks unless disarmed.
+/// Releases [`BuiltPendingMeta::reservation_id`](super::engine::BuiltPendingMeta::reservation_id)
+/// output locks unless disarmed.
 pub(super) struct BuildReservationCleanup<'a, S, O, F, FS, TS, L>
 where
     S: Signer,
