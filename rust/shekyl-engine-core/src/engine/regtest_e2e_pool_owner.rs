@@ -153,6 +153,23 @@ async fn daemon_with_peer(
     )
     .await;
     await_linked(&daemon, &peer).await;
+    // Synchronized at open is the store's word; the producer posts a
+    // template only once its sync has a view of the network, which on a
+    // slow host comes after the handshake (the floor device, 2026-11-30).
+    let by = Instant::now() + EVENT_LIMIT;
+    while daemon
+        .rpc
+        .call::<wire::BlockTemplate>(NoParams)
+        .await
+        .is_err()
+    {
+        assert!(
+            Instant::now() < by,
+            "the daemon never posted a template; log tail:\n{}",
+            daemon.log_tail()
+        );
+        tokio::time::sleep(POLL).await;
+    }
     let (wallet, tmp, address) = mainnet_wallet(daemon.wallet_rpc(), seed_byte);
     let arc = Arc::new(RwLock::new(wallet));
     mine_until_spendable(&daemon, &arc, MINE_BATCH_BLOCKS, MAX_MINE_BATCHES).await;

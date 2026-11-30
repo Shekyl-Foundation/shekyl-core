@@ -8,17 +8,19 @@
 //! provisioned: on the stated minimum device. Ignored everywhere else; the
 //! floor run sheet runs them and records what they print.
 //!
-//! The load is the design load (`CHAIN_FORGE.md` `CF-R21`): the committed
-//! design-load block's 2-in/2-out spends (`benches/fixtures/
-//! block_path_spend_2in_2out_design.corpus`, the block one template holds at
-//! the genesis median), offered at once by as many peers. The relayed lane
-//! serves them in turn, so the last one's wait is the lane's wait at that
-//! load: what `RV-Q1`'s derivation takes as the lane-wait term (A6).
+//! The load is the design load (`CHAIN_FORGE.md` `CF-R21`): 28 2-in/2-out
+//! spends, the count one template holds at the genesis median (`BA-T46`),
+//! built on a scenario chain paying its relay floor and offered at once by
+//! as many peers. The relayed lane serves them in turn, so the last one's
+//! wait is the lane's wait at that load: what `RV-Q1`'s derivation takes as
+//! the lane-wait term (A6). The committed design-load block's spends cannot
+//! serve: their fee is below the relay floor the policy step reads, and is
+//! signed into them.
 //!
 //! Each measurement runs at a proof-worker count, one worker always the
 //! chain's, with the block pipeline idle and then busy: a second thread
-//! judges and connects the same block in a loop on its own store, the block
-//! path's work on the same cores. The proof worker count is chosen from
+//! judges and connects the committed design-load block in a loop on its own
+//! store, the block path's work on the same cores. The proof worker count is chosen from
 //! these figures (`PROOF_WORKERS`, provisional until then).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,12 +28,20 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use shekyl_harness_spender::Spender;
 use shekyl_mempool::owner::{Answer, Carriage, Facts, OfferReply, Outside};
 use shekyl_mempool::Admission;
-use shekyl_types::UnixSeconds;
+use shekyl_wire::Transaction;
 
 use crate::bench_support::BlockPath;
-use crate::pool_owner_support::{pool_owner_counted, Under};
+use crate::pool_owner_support::{OnCopy, Under};
+use crate::priced::{fee_at, SIZING_FEE};
+use crate::scenario::{FreeHash, Scenario};
+use crate::test_support::{h, FIRST_SPEND_HEIGHT};
+
+/// The design load's count: the 2-in/2-out spends one template holds at
+/// the genesis median (`BA-T46`).
+const DESIGN_SPENDS: u64 = 28;
 
 const DESIGN_LOAD: &[u8] =
     include_bytes!("../benches/fixtures/block_path_spend_2in_2out_design.corpus");
@@ -81,19 +91,45 @@ impl Burst {
     }
 }
 
-/// The design-load burst through an owner with `workers` proof workers,
-/// with the block pipeline `busy` or idle.
-fn burst(workers: usize, busy: bool) -> Burst {
-    let (path, subject) = BlockPath::replayed(DESIGN_LOAD);
-    let (store, _file, _dir) = path.into_shared();
-    let (owner, _probe) = pool_owner_counted(
-        &store,
-        UnixSeconds::from_raw(1),
-        &Under {
+/// A scenario chain with the design load's spends built on it, each
+/// paying the relay floor at the height a block carrying them connects at.
+async fn design_load(name: &str) -> (Scenario<FreeHash>, Vec<Transaction>) {
+    let mut scenario = Scenario::open(name);
+    let mined = scenario.mine(FIRST_SPEND_HEIGHT + 2 * DESIGN_SPENDS).await;
+    let connecting = h(FIRST_SPEND_HEIGHT + 2 * DESIGN_SPENDS);
+    let floor = scenario.connecting_relay_floor().await;
+    let spender = Spender::on(scenario.network_id(), &mined);
+    let wallet = scenario.wallet();
+    let spends = (0..DESIGN_SPENDS)
+        .map(|n| {
+            let coinbases = [h(2 * n), h(2 * n + 1)];
+            let (sized, _) = spender.spend_coinbases(wallet, &coinbases, connecting, SIZING_FEE);
+            spender
+                .spend_coinbases(wallet, &coinbases, connecting, fee_at(&sized, floor))
+                .0
+        })
+        .collect();
+    (scenario, spends)
+}
+
+/// The design-load burst through an owner over a copy of `scenario`'s
+/// chain with `workers` proof workers, with the block pipeline `busy` or
+/// idle.
+async fn burst(
+    scenario: &mut Scenario<FreeHash>,
+    spends: &[Transaction],
+    workers: usize,
+    busy: bool,
+) -> Burst {
+    let pool = OnCopy::under(
+        scenario,
+        &format!("floor-burst-{workers}-{busy}"),
+        Under {
             workers,
             ..Under::harness()
         },
-    );
+    )
+    .await;
     let stop = Arc::new(AtomicBool::new(false));
     let pipeline = busy.then(|| {
         let stop = Arc::clone(&stop);
@@ -110,12 +146,15 @@ fn burst(workers: usize, busy: bool) -> Burst {
             blocks
         })
     });
-    let doors: Vec<_> = (0..subject.transactions.len())
-        .map(|peer| owner.outside(Outside::Peer(u64::try_from(peer).expect("a few peers"))))
+    let doors: Vec<_> = (0..spends.len())
+        .map(|peer| {
+            pool.owner
+                .outside(Outside::Peer(u64::try_from(peer).expect("a few peers")))
+        })
         .collect();
     let (told, answers) = mpsc::channel();
     let start = Instant::now();
-    for (door, tx) in doors.iter().zip(&subject.transactions) {
+    for (door, tx) in doors.iter().zip(spends) {
         door.offer(tx.clone(), Carriage::Stem, Box::new(Timed(told.clone())));
     }
     drop(told);
@@ -134,11 +173,11 @@ fn burst(workers: usize, busy: bool) -> Burst {
     let blocks = pipeline.map_or(0, |thread| thread.join().expect("the pipeline ran"));
     latencies.sort();
     drop(doors);
-    drop(owner);
+    drop(pool);
     Burst {
         workers,
         pipeline_busy: busy,
-        offered: subject.transactions.len(),
+        offered: spends.len(),
         latencies,
         blocks,
     }
@@ -147,13 +186,14 @@ fn burst(workers: usize, busy: bool) -> Burst {
 /// The relayed lane's wait at the design load, at each proof-worker count
 /// from the floor's two to the floor's cores, idle and with the block
 /// pipeline busy. Prints one line a burst for the run sheet.
-#[test]
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "floor device (rule 176): the relayed lane at the design load; the floor run sheet runs it and records the lines"]
-fn the_relayed_lane_at_the_design_load() {
+async fn the_relayed_lane_at_the_design_load() {
+    let (mut scenario, spends) = design_load("floor-design-load").await;
     let cores = std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get);
     for workers in 2..=cores.max(2) {
         for busy in [false, true] {
-            let figures = burst(workers, busy);
+            let figures = burst(&mut scenario, &spends, workers, busy).await;
             println!(
                 "pool-owner-floor workers={} pipeline_busy={} offered={} first={:?} \
                  per_proof={:?} lane_wait={:?} drained={:?} pipeline_blocks={}",
@@ -168,6 +208,7 @@ fn the_relayed_lane_at_the_design_load() {
             );
         }
     }
+    scenario.close().await;
 }
 
 /// The owner's half of the brief's flood proof (§9 item 3): while the
@@ -178,14 +219,14 @@ fn the_relayed_lane_at_the_design_load() {
 /// served ahead of everything relayed, so a reconcile waits for at most
 /// the proofs already on workers. Handshakes and timed syncs are the
 /// transport's threads, not the owner's; their half is the live flood.
-#[test]
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "floor device (rule 176): the owner's half of the flood proof; the floor run sheet records the line"]
-fn a_relayed_flood_leaves_the_chain_and_reads_served() {
+async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
     const PEERS: u64 = 20;
     const SAMPLES: usize = 10;
-    let (path, subject) = BlockPath::replayed(DESIGN_LOAD);
-    let (store, _file, _dir) = path.into_shared();
-    let (owner, probe) = pool_owner_counted(&store, UnixSeconds::from_raw(1), &Under::harness());
+    let (mut scenario, spends) = design_load("floor-flood").await;
+    let pool = OnCopy::of(&mut scenario, "floor-flood-copy").await;
+    let (owner, probe) = (&pool.owner, &pool.probe);
     let node = owner.node();
     let operator = owner.operator();
     let doors: Vec<_> = (0..PEERS)
@@ -193,12 +234,12 @@ fn a_relayed_flood_leaves_the_chain_and_reads_served() {
         .collect();
     let (told, answers) = mpsc::channel();
     for door in &doors {
-        for tx in &subject.transactions {
+        for tx in &spends {
             door.offer(tx.clone(), Carriage::Stem, Box::new(Timed(told.clone())));
         }
     }
     drop(told);
-    let offered = doors.len() * subject.transactions.len();
+    let offered = doors.len() * spends.len();
     let mut reconcile = Duration::ZERO;
     let mut read = Duration::ZERO;
     for _ in 0..SAMPLES {
@@ -223,24 +264,30 @@ fn a_relayed_flood_leaves_the_chain_and_reads_served() {
         answered += 1;
     }
     drop(doors);
+    drop(pool);
+    scenario.close().await;
     println!(
         "pool-owner-floor flood peers={PEERS} offered={offered} answered={answered} \
          proofs_while_sampled={runs_while_sampled} slowest_reconcile={reconcile:?} \
          slowest_read={read:?}"
     );
     assert_eq!(answered, offered, "every flooded offer is answered");
+    assert!(
+        runs_while_sampled > 0,
+        "the flood ran proofs while the chain and the reads were sampled, or it measured refusals"
+    );
 }
 
 /// The threads a pool owner starts, by name, at the production worker
 /// count: the owner's part of the thread table (A7). The node's other
 /// threads are read off a running daemon on the floor device.
-#[test]
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "floor device (rule 176): the owner's threads for the A7 table; the floor run sheet records the line"]
-fn the_owners_threads() {
-    let (path, _subject) = BlockPath::replayed(DESIGN_LOAD);
-    let (store, _file, _dir) = path.into_shared();
+async fn the_owners_threads() {
+    let mut scenario = Scenario::open("floor-threads");
+    let _mined = scenario.mine(2).await;
     let before = thread_names();
-    let (owner, _probe) = pool_owner_counted(&store, UnixSeconds::from_raw(1), &Under::harness());
+    let owner = OnCopy::of(&mut scenario, "floor-threads-copy").await;
     std::thread::sleep(Duration::from_millis(200));
     let mut started: Vec<String> = thread_names();
     for name in &before {
@@ -249,6 +296,10 @@ fn the_owners_threads() {
         }
     }
     drop(owner);
+    scenario.close().await;
+    // The copy restarts the scenario's own service; only the owner's
+    // threads, which it names `pool-*`, are its part of the table.
+    started.retain(|name| name.starts_with("pool-"));
     started.sort();
     println!("pool-owner-floor threads={started:?}");
     assert!(
