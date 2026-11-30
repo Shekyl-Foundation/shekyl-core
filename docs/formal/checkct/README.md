@@ -90,6 +90,22 @@ repeats x86_64 with `-C no-vectorize-slp`; and the template's `thumbv6m`
 cannot build our stack (`spin` needs compare-and-swap), so the low-end
 targets are `riscv32imac` and `thumbv7em`.
 
+**Scope: a verdict covers the driver's compilation, not the shipped one
+(lesson, 2026-11-28).** Each `#[checkct]` entrypoint is compiled as a
+function of its own. In the shipped binaries the same source is mostly
+inlined into its callers: loops over vectors of field elements, the
+prover's arithmetic. There it is compiled again, in the caller's context,
+and the optimiser is free to produce different machine code for it. A
+`secure` here is therefore a statement about the driver's machine code
+only, and does not carry to the release binary, even with an identical
+profile and toolchain. `CA-2` is the case: BINSEC ruled `HelioseleneField`
+branch-free while LLVM's CMOV converter turned its carry masks into jumps
+wherever it was inlined into a loop (`CRYPTO_AUDIT.md` §2.2). The check
+that covers the shipped code reads the release binary itself, or a
+line-table twin of it, and attributes what it finds to source through the
+inline frames: `scripts/ci/ct_branch_gate.py`. A BINSEC verdict on a
+primitive is read as evidence about that primitive compiled alone.
+
 **Operand domain (review, 2026-10-24).** The first records sampled operands
 by clearing the top two bits of a 32-byte encoding, which never reaches
 [2^254, p): the near-modulus values whose carries and borrows differ. The
