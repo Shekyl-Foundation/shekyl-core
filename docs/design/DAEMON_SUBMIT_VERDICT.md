@@ -1344,6 +1344,9 @@ against the C++ behavior); the matrix is the gate, per round-5 minor (b).
 
 ### 8.7.1 Archival-arm legs (F36 — pinned at source)
 
+*The dispositions below name the engine's phases before the pool's owner;
+§8.7.3 maps each archival row onto the door.*
+
 **Completeness pin.** The submit call chain is `on_send_raw_tx` →
 `handle_incoming_tx` → `add_new_tx` → `add_tx` → the four enumerated
 functions; grep confirms the only archival validation reachable from it is
@@ -1441,16 +1444,16 @@ needs a discriminating argument, not a line number.
 | UB1 | Vin carries **no** `bond_spend_pk` (§9.11 coupling belt — only JoinMarket carries the debit authorizer; a vin-borne key would be a forgeable self-assertion) | `"vin carries a bond_spend_pk"` belt | **A** — `shekyl-wire` refuses the field on `BondPostKind::Other` at parse, so a `ParsedSubmission` cannot carry a violation; the belt is retained for non-parse callers; `Malformed` |
 | UB2 | Bond record **exists** for `p_canonical_id` (the inverse of BP3) **and its `bonded_total_atomic`** — the balance, not just the row | `get_archival_bond_value` (Release arm) | **B facts; the D re-check is on the BALANCE.** Phase B/C requires presence (absent → `Malformed`). Phase D compares the fresh total against the vin's `bond_debit` — gone, zeroed by a competing exit, or raised by a credit → `DoubleSpendConflict`. Presence is *not* the D predicate: the row survives an exit, so a presence-keyed check is inert (see the exit-shape note below) |
 | UB3 | Cold authority: the record commits a canonical-length `bond_spend_pk`, **and** the bond slot's `pqc_auths` pubkey equals it | `archival_cold_authority_pin(record, post_kind, bond_debit, auth_pubkey, "Release")` (2026-09-11; was `archival_debit_auth_pin(record, auth_pubkey, "Release")` — same pin, the selector moved into Rust) | **C over a B fact** — native `cold_authority_pin` (`shekyl-archival-retention`), the same composed gate the block path calls over FFI: `requires_cold_authority` (Release is **unconditional** there, which is why this row sits ahead of UB9's debit-term guards) then the pin; both pin arms `Malformed`. A record committing **no** key authorizes nothing — fail closed, never an identity-key fallback |
-| UB4 | Per-shard last-served epochs, gathered by the scan `HoldingsKind::last_served_scan()` selects (`HeldShards` / `AllShards`) | `shekyl_archival_last_served_scan` (deleted, `DEL-008`) → `archival_bond_{all_,}last_served_epochs` | **C**, no D re-check (see the Phase-D scope note) — the door's step 2 runs `release_last_served` (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:569`), the function block validation calls; never at the first reading (ruling D, §3.2); see the permissive-direction note |
+| UB4 | Per-shard last-served epochs, gathered by the scan `HoldingsKind::last_served_scan()` selects (`HeldShards` / `AllShards`) | `shekyl_archival_last_served_scan` (deleted, `DEL-008`) → `archival_bond_{all_,}last_served_epochs` | **C**, no D re-check (see the Phase-D scope note) — the door's step 2 runs `release_last_served` (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:584`), the function block validation calls; never at the first reading (ruling D, §3.2); see the permissive-direction note |
 | UB5 | Whole-record cooldown anchor = the fold of UB4's slice; release cooldown elapsed vs the current settlement epoch | `whole_record_last_served` → `release_cooldown_elapsed` | **C**, no D re-check — native fold; `Malformed`. **Contingent** in both directions: a serve landing during C re-closes the window (see the Phase-D scope note), and a later resubmission of the same bytes can pass once the window reopens |
 | UB6 | Slash-settlement watermark (`get_archival_last_slash_epoch`), `u64::MAX` = nothing settled | `get_archival_last_slash_epoch` | **B fact, no D re-check** — the watermark only advances, so a Phase-B read can only be *behind* the truth, which fails **closed**; `Malformed`, contingent |
 | UB7 | Interval log not full (`record_bad_interval_count < MAX_BOND_BAD_INTERVALS`) — a full log makes the tx unconnectable, so it is unverifiable | `record.bad_intervals.size()` → `bond_post.rs` | **B fact** — no D re-check: the count only grows, and growth can only keep it full; `Malformed` |
 | UB8 | Current settlement epoch = `settlement_epoch_at_height(chain_height)` | `shekyl_archival_settlement_epoch_at_height` (deleted, `DEL-008`) | **C over the existing `chain_height` fact** — no new fact. **The raw `m_db->height()` count is fed to an "at height" helper deliberately**: that is the consensus shape (the same count-into-height posture the ref-age window documents), and the engine mirrors it rather than correcting it |
 | UB9 | Economic battery: post-kind, `bond_credit == 0`, floor equality on the post-connect state, full-exit (`bonded_total_atomic == 0`), `bond_debit ==` the record's whole balance, UB5/UB6/UB7 | `shekyl_archival_verify_release_bond_post` (deleted, `DEL-008`) → `verify_release_bond_post` | **C** — already Rust, native call; the identical function the C++ oracle dispatches to, so the two paths cannot diverge semantically |
 
-**Why UB0 exists, and why it is not redundant with UB3.** The gather that
-produces UB2/UB4's facts runs a per-shard last-served scan — two LMDB seeks
-per served shard — with the pool and blockchain locks held. The size of that
+**Why UB0 exists, and why it is not redundant with UB3.** J16 runs a
+per-shard last-served scan in step 2, on the pool owner's thread, the thread
+every door waits on (§8.7.3). The size of that
 is not a constant: a `HeldShards` record is bounded by the codec cap
 (`MAX_HOLDINGS_SHARDS` = 4096 shards, so ≤ 8192 seeks), but a `CompleteTree`
 record's all-shards form walks every shard carrying a serve-credit row under
@@ -1489,11 +1492,11 @@ it, and every such guard belongs in front of the gather:
 
 | UB9 guard | Decidable from | Enforced before the scan by |
 | --- | --- | --- |
-| `RecordMissing` | the probe | the gather's absent-record early return |
-| `NothingToRelease` (balance 0) | a cheap record read | gather skip clause |
-| `ReleaseCreditNonzero`, `ReleaseHoldingsNotEmpty`, `ReleaseFloorMismatch`, `NotFullRelease` | the **vin alone** | `release_vin_statics`, run in the UB0 pre-gate |
-| `DebitNotFullBalance` | a cheap record read | gather skip clause |
-| `IntervalLogFull` | a cheap record read | gather skip clause |
+| `RecordMissing` | the record read | J16's no-record arm, which reads nothing further |
+| `NothingToRelease` (balance 0) | a cheap record read | `release_pre_cooldown_guards`, in J16 ahead of `release_last_served` (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:502`) |
+| `ReleaseCreditNonzero`, `ReleaseHoldingsNotEmpty`, `ReleaseFloorMismatch`, `NotFullRelease` | the **vin alone** | `release_vin_statics`: in the UB0 pre-gate for an RPC caller, and inside the same J16 guard call for every offer |
+| `DebitNotFullBalance` | a cheap record read | the same J16 guard call |
+| `IntervalLogFull` | a cheap record read | the same J16 guard call |
 | `CooldownNotElapsed` | **the scan** | — this is what the scan is *for* |
 
 The vin-only guards are the shared consensus function, not a restatement: the
@@ -1588,7 +1591,7 @@ apart, and the failure a drifted site introduces is silent and
 yields an empty slice, which folds to "never served", which makes the release
 cooldown *elapse* for a record that has been serving. The pool's door has no
 gather site of its own: its step 2 calls `release_last_served`
-(`rust/shekyl-chain-rules/src/rules/tx_bond.rs:569`), the function block
+(`rust/shekyl-chain-rules/src/rules/tx_bond.rs:584`), the function block
 validation calls, so the scan is chosen in one place for both paths.
 
 **Phase-D scope: the terminal fact only, and why the rest do not need it.**
@@ -1724,6 +1727,66 @@ the balance closes through the debit slot), so the engine's standard
 consumed/extended claim slot — → `DoubleSpendConflict`; every
 window/shape/proof failure → `Malformed`; snapshot-root drift classes →
 `StaleRoot` exactly as the spend arm maps them.
+
+### 8.7.3 The archival rows against the pool's door (re-checked 2026-11-30, #1581)
+
+§8.7.1, §8.7.1.1 and §8.7.2 were written for the engine before the pool's
+owner, and their dispositions name its phases. The rows stand; where each is
+judged now is below. **The phases map onto the owner's order (§3.1) one to
+one:** Phase A is the engine's parse and pre-gate, unchanged. Phase B is the
+first reading, keyed lookups only. Phase C is the door: step 1 on a proof
+worker (`tx_form`'s H rows, the signatures I17/I18 = K13, the proofs I15/J26/J27
+= K12), step 2 (`tx_against`, the J rows among it), step 3 (the policy).
+Phase D is the second reading's moved premises (`moved`, §3.1 items 1 to 4),
+read on the owner's thread from the snapshot step 2 read.
+
+**No lock crosses, and one snapshot answers.** The "one lock scope, whole
+bundle" rule holds as one read snapshot: the owner judges step 2 and gathers
+the second reading from the same `ReadSnapshot` (`apply`,
+`rust/shekyl-mempool/src/owner/core.rs`). The bundle is no longer a fact:
+J16 reads the record, the last-served slice and the watermark itself, inside
+step 2. The facts carry only what classification needs: UB2's presence and
+balance (`bond_record_exists`, `bond_record_bonded_total`) and E6's
+`emission_claim_conflict`.
+
+**The work order, and the finding.** The scan's guards ran in the deleted
+shim's gather (`release_pre_cooldown_guards` before its skip clause). At the
+door J16 ran `release_last_served` whenever a record existed and the J13 pin
+passed, ahead of the record-keyed guards, so a broadcast Release replayed
+against an exited record, a moved balance or a full log bought the scan with
+genuine signatures. J16 now runs the same guard call first; every guard in it
+refuses as J16 either way, so no verdict moved (#1581,
+`j16_a_release_its_record_already_refuses_buys_no_scan`). The Step 0 row table
+had flagged it (UB0, "ordering has no full twin"). The identity clause holds
+by the order: a duplicate the caller may know is answered before the proofs.
+A duplicate held unshown, offered by a caller who may not know it, walks step
+2, the scan included: that is F41's equal work (§3.1), not a replay.
+
+| Row | Judged now | Wire cause |
+| --- | --- | --- |
+| UB0 | The engine's pre-gate, before the offer (`verify_debit_slot_possession`, `shekyl-daemon-rpc/src/submit/possession.rs:68`): an RPC caller who cannot sign every slot reaches no proof and no scan. A peer's Release meets the same signatures at I18 in step 1, before step 2 reads a record | `Malformed` |
+| UB1 | The wire parse (`BondPostKind::Other` carries no `bond_spend_pk`) | `Malformed` |
+| UB2 | J16: `RecordMissing`, `DebitNotFullBalance`. At the second reading a balance that stood at the first and does not now is `DoubleSpendConflict` (`moved` 3b); one that never stood is J16's own cause | `Malformed`, or `DoubleSpendConflict` when it moved |
+| UB3 | J13 (`cold_authority_pin`), before J16 | `Malformed` |
+| UB4 | J16's `release_last_served`, after the guards | via UB5 |
+| UB5 | J16 (`CooldownNotElapsed`) | `Malformed` |
+| UB6 | J16 (`SlashSettlementPending`), the watermark read in the same snapshot | `Malformed` |
+| UB7 | J16 (`IntervalLogFull`), before the scan | `Malformed` |
+| UB8 | J16: the rule set's schedule at the connecting height, which is the C++'s block count | (operand) |
+| UB9 | J16 (`verify_release_bond_post`) | `Malformed` |
+| EV1, EV2 | The wire parse | `Malformed` |
+| EV3 | The engine's static (Phase A) | `Malformed` |
+| EV4 | H22 in step 1 (`archival_balance`, J24's reward total as the debit) | `Malformed` |
+| E1 | J19 in step 1 (parse and exact length); `validate()` surfaces at J25 | `Malformed` |
+| E2 | J20 in step 1 (derived ids equal) | `Malformed` |
+| E3, E4 | J21, the reference context | the reference's cause (§3.1 item 4) |
+| E5 | J22's signable hash, consumed by J25 | (operand) |
+| E6 | J25. At the second reading a claimed epoch or a gone record is `DoubleSpendConflict` (`moved` 3c; `chain_row` J25 with the conflict) | `DoubleSpendConflict` |
+| E7 | J23 (no budget or no `Σwork`); an expired epoch is J25 | `ConsensusRule("CEN-J23")`, terminal as `Malformed` is (§2.5): J23 is not one of the rows `chain_row` splits, where E7's text says `Malformed` |
+| E8, E9, E10 | J25 (claims, backing proof, both auths) | `Malformed`; a record-dedup overlap is E6's |
+| E11 | J26 over the `ToKey` subset; the empty-proof coupling is H22's shape in step 1 | `Malformed`, or the reference's cause |
+| E12 | I17/I18 in step 1 | `Malformed` |
+| E13 | Out of submit scope: block-level G9, and one claim per `(P, E)` at template selection | — |
 
 ### 8.8 `tx_sanity_check` (`tx_sanity_check.cpp:42-102`) — F29
 
