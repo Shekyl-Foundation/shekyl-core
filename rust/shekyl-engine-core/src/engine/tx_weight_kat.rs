@@ -389,7 +389,10 @@ pub(crate) mod support {
         // Depth 1 and 4 are a young tree; the consensus maximum is where
         // the prover's multiexps, and so a full-scan multiexp's cost, peak.
         const DEEPEST: u8 = shekyl_tx_weight::MAX_TREE_DEPTH;
-        const SHAPES: [(usize, u8); 8] = [
+        // The most inputs at the deepest tree is the longest a spend the
+        // caps allow can take to sign.
+        const MOST: usize = shekyl_tx_builder::MAX_INPUTS;
+        const SHAPES: [(usize, u8); 9] = [
             (1, 1),
             (2, 1),
             (8, 1),
@@ -398,6 +401,7 @@ pub(crate) mod support {
             (8, 4),
             (1, DEEPEST),
             (2, DEEPEST),
+            (MOST, DEEPEST),
         ];
         println!("sign_transaction wall time, median of {REPS} (ms):");
         for (n_in, tree_depth) in SHAPES {

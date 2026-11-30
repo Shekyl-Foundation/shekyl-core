@@ -1,10 +1,11 @@
-use core::{
-    iter::successors,
-    ops::{AddAssign, Mul},
-};
-use std_shims::{vec, vec::Vec};
+use alloc::{boxed::Box, vec, vec::Vec};
+use core::ops::{AddAssign, Mul};
+
+use zeroize::{Zeroize, Zeroizing};
 
 use ff::{BatchInvert as _, Field, PrimeField};
+
+use crate::{degree::DegreeBounds, scalar_mul_point_count, DivisorCurve};
 
 /// The coefficients for a univariate polynomial with the leading coefficient _first_.
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -68,121 +69,182 @@ impl<F: Field> UnivariatePoly<F> {
     }
 }
 
+/// The points a divisor's polynomials are evaluated at.
+///
+/// The calculator divides evaluations by the evaluations of `x - x_i`, where `x_i` is the `x`
+/// coordinate of a point on the curve. That division is only defined where the evaluation isn't
+/// zero, which is to say at any `x` other than `x_i`. A domain of points which are the `x`
+/// coordinate of _no_ point on the curve accordingly makes it defined for every `x_i`.
+#[derive(Clone)]
+pub(crate) struct EvaluationDomain<F: PrimeField>(Box<[F]>);
+
+impl<F: PrimeField> EvaluationDomain<F> {
+    /// The `size` smallest non-negative integers which aren't the `x` coordinate of any point on
+    /// the curve `y^2 = x^3 + a x + b`.
+    ///
+    /// `x` is such a coordinate if and only if `x^3 + a x + b` has a square root, where zero is its
+    /// own (the point `(x, 0)`).
+    ///
+    /// This runs in variable time, solely with regard to the (public) curve.
+    ///
+    /// This panics if the field doesn't have `size` such elements.
+    pub(crate) fn off_curve(a: F, b: F, size: usize) -> Self {
+        let mut points = Vec::with_capacity(size);
+        let mut candidate = F::ZERO;
+        while points.len() < size {
+            let y_squared = ((candidate.square() + a) * candidate) + b;
+            if bool::from(y_squared.sqrt().is_none()) {
+                points.push(candidate);
+            }
+            candidate += F::ONE;
+            assert!(
+                !bool::from(candidate.is_zero()),
+                "the field has too few elements off the curve for this domain"
+            );
+        }
+        Self(points.into_boxed_slice())
+    }
+
+    pub(crate) fn points(&self) -> &[F] {
+        &self.0
+    }
+}
+
 struct Weights<F: Field> {
-    inverted_weights: Vec<F>,
+    inverted_weights: Box<[F]>,
     l: UnivariatePoly<F>,
 }
 
 impl<F: PrimeField> Weights<F> {
-    /// P(x) = (x-0)(x-1)(x-2)...(x-domain_size - 1)
-    fn l(domain_size: usize) -> UnivariatePoly<F> {
-        assert_ne!(domain_size, 0);
-
+    /// `l(x) = (x - x_0)(x - x_1)...(x - x_n)`, for the domain's points `x_i`.
+    fn l(domain: &EvaluationDomain<F>) -> UnivariatePoly<F> {
         let mut poly = UnivariatePoly(vec![F::ONE]);
-        for i in 0..domain_size {
-            let i: F = F::from(u64::try_from(i).unwrap());
-            poly.mul_x_c(-i);
+        for point in domain.points() {
+            poly.mul_x_c(-*point);
         }
         poly
     }
 
-    fn new(domain_size: usize) -> Self {
-        assert_ne!(domain_size, 0);
+    /// The Barycentric weights for this domain, inverted.
+    ///
+    /// The weight for `x_i` is the product of `x_i - x_j` for every other point `x_j`, which is
+    /// non-zero as a domain's points are distinct.
+    fn new(domain: &EvaluationDomain<F>) -> Self {
+        let points = domain.points();
+        assert!(!points.is_empty());
 
-        let start = Some(-F::ONE);
-        let diffs = successors(start, |prev| Some(*prev - F::ONE));
-        let diff_products = diffs.scan(F::ONE, |product, diff| {
-            *product *= diff;
-            Some(*product)
-        });
-        let mut diff_products: Vec<F> = diff_products.take(domain_size - 1).collect();
-        diff_products.reverse();
-        diff_products.push(F::ONE);
-        let diff_products_right = diff_products.into_iter();
-
-        let diffs = successors(Some(F::ONE), |prev| Some(*prev + F::ONE));
-        let diff_products_left = diffs.scan(F::ONE, |product, diff| {
-            *product *= diff;
-            Some(*product)
-        });
-        let diff_products_left = [F::ONE].into_iter().chain(diff_products_left);
-
-        let weights: Vec<F> = diff_products_left
-            .zip(diff_products_right)
-            .map(|(left, right)| left * right)
-            .collect();
-
-        let mut inverted_weights = weights.clone();
+        let mut inverted_weights = points
+            .iter()
+            .enumerate()
+            .map(|(i, x_i)| {
+                let others = points.iter().enumerate().filter(|(j, _)| *j != i);
+                others.fold(F::ONE, |weight, (_, x_j)| weight * (*x_i - x_j))
+            })
+            .collect::<Box<[_]>>();
         (&mut inverted_weights).batch_invert();
+
         Weights {
             inverted_weights,
-            l: Self::l(domain_size),
+            l: Self::l(domain),
         }
     }
 
-    fn li(&self, i: usize) -> UnivariatePoly<F> {
+    fn li(&self, domain: &EvaluationDomain<F>, i: usize) -> UnivariatePoly<F> {
         ({
-            let i = -F::from(u64::try_from(i).unwrap());
-            let (li, rem) = self.l.clone().div_x_c(i);
-            // The `l` polynomial is the product of `x - i`, ensuring we can divide out `x - i`
+            let (li, rem) = self.l.clone().div_x_c(-domain.points()[i]);
+            // The `l` polynomial is the product of `x - x_i`, ensuring we can divide out `x - x_i`
             debug_assert_eq!(rem, F::ZERO);
             li
         }) * self.inverted_weights[i]
     }
 }
 
-/// A precomputed box which can perform Lagrange interpolation.
-///
-/// This box is able to interpolate evaluations of a polynomial to recover the original polynomial.
-/// Notably, when this box is constructed, the degree of the output polynomial must be specified,
-/// and the amount of evaluations provided MUST exceed the degree of the output polynomial.
+/// Lagrange interpolation over a domain.
 #[derive(Clone)]
-pub struct Interpolator<F: Field> {
+struct Lagrange<F: PrimeField> {
+    domain: EvaluationDomain<F>,
     lagrange_polys: Vec<UnivariatePoly<F>>,
 }
 
-impl<F: PrimeField> Interpolator<F> {
-    /// Create a new box eligible for Lagrange interpolation.
-    ///
-    /// This may panic if the degree is `usize::MAX`.
-    pub fn new(degree: usize) -> Self {
-        let domain_size = degree + 1;
-        let weights = Weights::new(domain_size);
-        let mut lagrange_polys = Vec::with_capacity(domain_size);
-        for i in 0..domain_size {
-            let li = weights.li(i);
-            lagrange_polys.push(li);
+impl<F: PrimeField + Zeroize> Lagrange<F> {
+    fn over(domain: EvaluationDomain<F>) -> Self {
+        let weights = Weights::new(&domain);
+        let lagrange_polys = (0..domain.points().len())
+            .map(|i| weights.li(&domain, i))
+            .collect();
+        Self {
+            domain,
+            lagrange_polys,
         }
-        Self { lagrange_polys }
     }
 
-    pub(super) fn degree(&self) -> usize {
-        self.lagrange_polys.len() - 1
-    }
-
-    pub(super) fn required_evaluations(&self) -> usize {
-        self.lagrange_polys.len()
-    }
-
-    /// Attempt to reconstruct the original polynomial via interpolation.
+    /// The coefficients, leading coefficient _last_, of the polynomial with these evaluations over
+    /// the domain.
     ///
-    /// The returned polynomial will have its leading coefficient _last_.
-    ///
-    /// Returns `None` if not enough evaluations were provided to attempt interpolation. Returns
-    /// garbage if the polynomial's degree exceeds this interpolator's.
-    pub(super) fn interpolate(&self, evals: &[F]) -> Option<Vec<F>> {
-        if evals.len() < self.lagrange_polys.len() {
-            None?;
-        }
+    /// This panics if there isn't one evaluation for each point of the domain.
+    fn interpolate(&self, evals: &[F]) -> Zeroizing<Vec<F>> {
+        assert_eq!(
+            evals.len(),
+            self.lagrange_polys.len(),
+            "evaluations aren't over this domain"
+        );
 
-        let domain_size = self.lagrange_polys.len();
-        let mut poly = vec![F::ZERO; domain_size];
+        let mut poly = Zeroizing::new(vec![F::ZERO; self.lagrange_polys.len()]);
         for (eval, li) in evals.iter().zip(&self.lagrange_polys) {
             for (res, li) in poly.iter_mut().zip(li.0.iter().rev()) {
                 *res += *li * *eval;
             }
         }
-        Some(poly)
+        poly
+    }
+}
+
+/// A precomputed box which can perform Lagrange interpolation, for divisors on the curve `C`.
+///
+/// This box interpolates the evaluations of a divisor's polynomials to recover them. It is sized
+/// by how many points a divisor may interpolate, as that bounds the polynomials' degrees.
+///
+/// It also fixes the points those evaluations are taken at, which are specific to the curve (none
+/// is the `x` coordinate of any of its points). This is why it is bound to the curve by its type.
+#[derive(Clone)]
+pub struct Interpolator<C: DivisorCurve>(Lagrange<C::FieldElement>);
+
+impl<C: DivisorCurve> Interpolator<C> {
+    /// An interpolator for divisors of up to this many points.
+    ///
+    /// This panics if the field doesn't have enough elements which aren't the `x` coordinate of a
+    /// point on the curve.
+    pub fn for_points(point_count: usize) -> Self {
+        let evaluations = DegreeBounds::for_points(point_count).evaluations();
+        Self(Lagrange::over(EvaluationDomain::off_curve(
+            C::a(),
+            C::b(),
+            evaluations,
+        )))
+    }
+
+    /// An interpolator for the divisor of a scalar multiplication on this curve.
+    pub fn for_scalar_mul() -> Self {
+        Self::for_points(scalar_mul_point_count::<C>())
+    }
+
+    /// If this interpolator recovers a divisor of this many points.
+    pub(super) fn holds(&self, point_count: usize) -> bool {
+        DegreeBounds::for_points(point_count).evaluations() <= self.domain().points().len()
+    }
+
+    /// The points the evaluations to interpolate are taken at.
+    pub(super) fn domain(&self) -> &EvaluationDomain<C::FieldElement> {
+        &self.0.domain
+    }
+
+    /// Reconstruct the polynomial with these evaluations over [`Self::domain`].
+    ///
+    /// The returned polynomial will have its leading coefficient _last_.
+    ///
+    /// This returns garbage if the polynomial's degree isn't less than the amount of evaluations.
+    pub(super) fn interpolate(&self, evals: &[C::FieldElement]) -> Zeroizing<Vec<C::FieldElement>> {
+        self.0.interpolate(evals)
     }
 }
 
@@ -214,25 +276,25 @@ fn test_div_x_c() {
             zero_coefficient: *coeffs.0.last().unwrap(),
             x_coefficients: coeffs.0[..(i - 1)].iter().copied().rev().collect(),
             yx_coefficients: vec![],
-            y_coefficients: vec![],
+            y_coefficients: Box::default(),
         };
         let denom = Scalar::random(&mut OsRng);
         let (coeffs_div, coeffs_rem) = coeffs.div_x_c(denom);
-        let (mut poly_div, poly_rem) = poly.div_rem(&Poly {
+        let (poly_div, poly_rem) = poly.div_rem(&mut Poly {
             zero_coefficient: denom,
-            x_coefficients: vec![Scalar::ONE],
+            x_coefficients: Box::from([Scalar::ONE]),
             yx_coefficients: vec![],
-            y_coefficients: vec![],
+            y_coefficients: Box::default(),
         });
         assert_eq!(*coeffs_div.0.last().unwrap(), poly_div.zero_coefficient);
-        assert_eq!(poly_div.x_coefficients.pop(), Some(Scalar::ZERO));
+        assert_eq!(poly_div.x_coefficients.last(), Some(&Scalar::ZERO));
         assert_eq!(
             &coeffs_div.0[..(coeffs_div.0.len() - 1)]
                 .iter()
                 .copied()
                 .rev()
                 .collect::<Vec<_>>(),
-            &poly_div.x_coefficients
+            &poly_div.x_coefficients[..(poly_div.x_coefficients.len() - 1)]
         );
         assert!(poly_div.yx_coefficients.is_empty());
         assert!(poly_div.y_coefficients.is_empty());
@@ -254,16 +316,16 @@ fn interpolation() {
             *eval = Scalar::random(&mut OsRng);
         }
 
-        let coeffs = UnivariatePoly(
-            Interpolator::new(i - 1)
-                .interpolate(&evals)
-                .unwrap()
-                .into_iter()
-                .rev()
-                .collect(),
+        // Any distinct points form a domain to interpolate over
+        let domain = EvaluationDomain(
+            core::iter::repeat_with(|| Scalar::random(&mut OsRng))
+                .take(i)
+                .collect::<Box<[_]>>(),
         );
-        for (i, eval) in evals.into_iter().enumerate() {
-            assert_eq!(coeffs.eval(Scalar::from(u64::try_from(i).unwrap())), eval);
+        let lagrange = Lagrange::over(domain.clone());
+        let coeffs = UnivariatePoly(lagrange.interpolate(&evals).iter().copied().rev().collect());
+        for (point, eval) in domain.points().iter().zip(evals) {
+            assert_eq!(coeffs.eval(*point), eval);
         }
     }
 }

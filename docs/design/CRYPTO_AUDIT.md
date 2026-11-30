@@ -936,16 +936,46 @@ laptop. `CA-2`'s direct rows were not run on the desktop: its
 localisation run there timed only their nulls, beside the halves and the
 sparse Montgomery rows. `CA-2` has shown up on a Tiger Lake workstation
 and on a fleet VM whose physical CPU is not recorded (QEMU's generic
-model). The
-before-measurement of the `CA-1`/`CA-2` Round 0 runs RT-P4's
-two validity comparisons in the same session as `CA-2`'s direct rows, on
-a Tiger Lake host, and is the next observation of this row.
+model). 
+
+**The static half (2026-11-29).** A shipped-binary branch gate checked
+every conditional jump in fips203, with each reviewed line bound to a hash
+of its text. It found none that depends on a secret, in:
+- Linux x86_64 (`shekyld`, `shekyl-cli`);
+- MSVC (`shekyld` and the GUI wallet);
+- windows-gnu `shekyld`;
+- alpha.12's fips203 0.4.3;
+- the release recipe's macOS (x86_64, aarch64), FreeBSD and aarch64 Linux
+  builds, all four binaries each.
+
+`Z::add` and `Z::sub` compile to no jump in any of them.
+
+**The band (2026-11-29).** A single figure cannot be the criterion: one
+binary read 6 ns apart within an hour on 2026-11-28, and the cut-off that
+maximises `|t|` moves from run to run. So the harness prints every
+cut-off (H3, shekyl-core `eb84509d67`, an output-only change), and the
+criterion is a band from repeated runs read at one fixed cut-off, chosen
+before the runs. The runs:
+- 8 runs of H3 (SHA-256 `a5c68d0b…`, `+crt-static`) on the laptop, 500,000
+  samples per class, seed 20261128;
+- the quiet gate before each run;
+- read at crop index 30 (quantile ≈ 0.884).
+
+Every run passed its own checks. `valid-vs-invalid` read 15.5 to 32.4 ns
+(mean 22.25, standard deviation 5.39), invalid always the slower class,
+`|t|` 9.4 to 30. `fixed-vs-bitflip` read 6.3 to 12.3 ns. The
+registration, the outputs and two independent readings are in
+shekyl-dev (`claude/CA4_BAND_REGISTRATION_2026-11-29.md`,
+`claude/CA4_BAND_RESULTS_2026-11-29.md`).
 
 **Reopen when any of:**
 1. the gap appears on other silicon;
-2. it grows past the accepted figure (`valid-vs-invalid` about 36 ns, `|t|`
-   45.41, on the laptop);
-3. `RPC_CHANNEL.md` §4.3's bounds change, mac1 or the handshake budget
+2. a run of H3 (`a5c68d0b…`) on the laptop reads `valid-vs-invalid` above
+   **43.18 ns at crop 30**, the band's maximum plus two standard
+   deviations;
+3. the static scan finds a secret-dependent branch in fips203's
+   decapsulation path;
+4. `RPC_CHANNEL.md` §4.3's bounds change, mac1 or the handshake budget
    among them.
 
 ## 5. `CA-5` — the prover's own code and the rest of fips204, not yet reviewed under the gate
