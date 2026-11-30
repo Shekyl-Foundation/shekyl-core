@@ -162,7 +162,8 @@ async fn a_stem_resend_pays_again_and_a_broadcast_resend_does_not() {
 /// shown the conflict is public, and the peer is told it too. The held
 /// spend stays the one spender: the operator's offer of it is still a
 /// duplicate. Red edit: drop the final check in `Pool::admit_from`: the
-/// peer's twin is admitted beside the spend.
+/// peer's twin reaches the key-image map as a second spender, and a debug
+/// build's assertion stops the owner.
 #[tokio::test]
 async fn a_conflict_with_an_unshown_spend_is_concealed_from_a_peer_only() {
     let (mut scenario, mined) = matured("owner-f41-conflict").await;

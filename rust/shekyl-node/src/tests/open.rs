@@ -446,7 +446,8 @@ fn a_store_the_directory_cannot_hold_refuses_before_anything_is_written() {
     let data = dir.path().join("data");
     std::fs::create_dir(&data).expect("the data directory");
     open_at(&data, Arc::new(|| {})).stop();
-    std::fs::remove_file(data.join("chain.db")).expect("the chain file");
+    std::fs::remove_file(data.join(shekyl_daemon_config::marker::CHAIN_STORE_FILE))
+        .expect("the chain file");
     std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o500)).expect("read-only");
     let probe = data.join("can-this-account-write");
     let writable = std::fs::File::create(&probe).is_ok();
