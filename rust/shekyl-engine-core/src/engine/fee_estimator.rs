@@ -98,7 +98,7 @@ pub struct FeeEstimationContext<'a> {
     /// Proof layers for structural weight prediction.
     ///
     /// A one-layer tree is [`ProofLayers::ONE`]: the fee quote before anything
-    /// can be spent. A mineable spend passes [`SpendLayers::as_proof`].
+    /// can be spent. A mineable spend passes [`SpendLayers::as_proof`](shekyl_tx_weight::SpendLayers::as_proof).
     pub layers: ProofLayers,
     /// The size of each group the transaction pays, one per output paying
     /// a group (R-37): each such output carries a `0x0D` entry with one
