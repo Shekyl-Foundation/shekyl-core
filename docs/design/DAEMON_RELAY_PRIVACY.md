@@ -18023,9 +18023,10 @@ when this node's own-edge peers disconnect, and a peer holding `health` while
 being the own edge would otherwise watch the boolean flip on its own
 disconnect.
 
-The production zone's publish writes the verdict to `shekyl-ffi`
-`origin_verdict` after every session change, epoch rebuild and plan. The
-managed-Tor supervisor folds it as one `Input::AddressHidingOrigin`. The
+The relay publishes the verdict through its `VerdictSink`
+(`SupervisorFeeds::verdict`) after every session change, epoch rebuild and
+plan, and the daemon's Tor node layer folds it under every `tor` setting
+(`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). The
 `HiddenClassWatch` log lines (§98.5) are unchanged and are not this read: the
 watch is silent before the first rebuild and reports the class alone, not the
 pin.

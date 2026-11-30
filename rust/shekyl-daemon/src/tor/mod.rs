@@ -32,10 +32,7 @@ use shekyl_daemon_config::sections::Tor;
 use shekyl_daemon_rpc::chain_facts::FactsFault;
 use shekyl_daemon_rpc::tor_facts::{TorFacts, TorFuture, TorHandle};
 use shekyl_node::Network;
-use shekyl_p2p::{
-    DownCause, LinkCensus, LinkTally, OriginVerdict, PathFact, PathReading as Reading,
-    PerConnector, SupervisorFeeds, TOR_SOCKS_TIMEOUT,
-};
+use shekyl_p2p::{DownCause, SupervisorFeeds, TOR_SOCKS_TIMEOUT};
 use shekyl_timing_engine::{Clock, EngineError, MonotonicClock, OwnerClass};
 use shekyl_tor_control_client::binary::{
     discover_and_verify, discover_and_verify_at, TorBinaryError,
@@ -47,16 +44,15 @@ use shekyl_tor_control_client::control::{
 use shekyl_tor_control_client::directory_cache::GuardState;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{
-    clock_evidence_of, directory_content_input_of, input_of, wire_cause, Action, Cause, Connectors,
-    Core, DialTally, Input, ManagedRunning, NetworkView, OnionPath, OriginVerdict as FoldedOrigin,
-    PathReading, Policy, Sessions, Space, Step, TorCensus as QuietCensus, TorSetting,
+    clock_evidence_of, directory_content_input_of, input_of, wire_cause, Action, Cause, Core,
+    Input, ManagedRunning, NetworkView, Policy, Produced, Space, Step, READING_WAIT,
 };
 use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMode};
 use shekyl_tor_control_daemon::{
     space_needed, sweep_stale_data_dirs, CacheSave, DaemonTorControl, DaemonTorStartError,
     IsolationPair, KeptDataDir, KeptLog, KeptSave, Retirement, TombstoneEnd, TorDeath,
 };
-use shekyl_tor_status::{held_at_start_sentence, install_sentence, render, TorStatus};
+use shekyl_tor_status::{held_at_start_sentence, install_sentence, TorStatus};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -64,11 +60,18 @@ mod guards;
 mod inbox;
 #[cfg(all(test, unix))]
 mod loop_tests;
+mod node;
 pub(crate) mod onion_key;
 mod probe;
 mod requests;
+#[cfg(test)]
+mod trace_tests;
 
 use self::inbox::{inbox, Arrival, Changed, Inbox, Owner, Timer, Wanted, Woken};
+use self::node::actor::{
+    node_inbox, Line, NodeActor, NodeArrival, NodeAsker, NodeInbox, NodeOwner, NodePoster,
+};
+use self::node::{Connectors, TorSetting};
 
 /// The managed Tor answers a SOCKS request it cannot attach just inside the
 /// Tor dial deadline, so the dial's class is Tor's reply, never a race with
@@ -110,10 +113,14 @@ fn sample_keys(reads_network: bool) -> Vec<String> {
     keys
 }
 
-/// The supervisor's inbox, made before the node opens: the network's
-/// producers publish into it from their first value (`TOR_SUPERVISOR.md`
-/// §5). [`begin`] starts the supervisor on it.
+/// The supervisor's two inboxes, made before the node opens: the network's
+/// producers publish into them from their first value (`TOR_SUPERVISOR.md`
+/// §5). The node layer's takes the node's facts and the RPC's asks; the
+/// managed Tor's takes the probes. [`begin`] starts the supervisor on them,
+/// and under `off` or an operator's Tor drops the managed Tor's unused.
 pub struct Prepared {
+    node_owner: NodeOwner,
+    node_inbox: NodeInbox,
     owner: Owner,
     inbox: Inbox,
     /// The managed Tor's persistent onion, until [`begin`] takes it.
@@ -122,26 +129,27 @@ pub struct Prepared {
 
 impl Prepared {
     /// The RPC's two asks of this supervisor (`daemon_status`'s `hiding`
-    /// and Tor status). Taken before the RPC starts: an ask posted before
-    /// the loop runs is answered by its first pass, and one after the stop
-    /// is refused as not ready. Holding it never holds off the stop.
+    /// and Tor status), which the node layer answers. Taken before the RPC
+    /// starts: an ask posted before the loop runs is answered by its first
+    /// pass, and one after the stop is refused as not ready. Holding it
+    /// never holds off the stop.
     #[must_use]
     pub fn asks(&self) -> TorHandle {
-        Arc::new(TorAsks(self.owner.asker()))
+        Arc::new(TorAsks(self.node_owner.asker()))
     }
 }
 
 /// The supervisor's asks, as `daemon_status` reads them.
-struct TorAsks(Option<inbox::Asker>);
+struct TorAsks(Option<NodeAsker>);
 
 impl TorFacts for TorAsks {
     fn hiding(&self) -> TorFuture<'_, bool> {
-        let answer = self.0.as_ref().and_then(inbox::Asker::ask_hiding);
+        let answer = self.0.as_ref().and_then(NodeAsker::ask_hiding);
         Box::pin(async move { answered(answer).await })
     }
 
     fn status(&self) -> TorFuture<'_, TorStatus> {
-        let answer = self.0.as_ref().and_then(inbox::Asker::ask_status);
+        let answer = self.0.as_ref().and_then(NodeAsker::ask_status);
         Box::pin(async move { answered(answer).await })
     }
 }
@@ -163,9 +171,13 @@ async fn answered<T>(answer: Option<tokio::sync::oneshot::Receiver<T>>) -> Resul
 /// that boot.
 #[must_use]
 pub fn prepare(persistent_onion: Option<OnionIdentity>) -> (Prepared, SupervisorFeeds) {
-    let (owner, inbox, feeds) = inbox();
+    let (node_owner, node_inbox) = node_inbox();
+    let (owner, inbox) = inbox();
+    let feeds = feeds(&node_inbox.poster(), inbox.poster());
     (
         Prepared {
+            node_owner,
+            node_inbox,
             owner,
             inbox,
             persistent_onion,
@@ -174,10 +186,28 @@ pub fn prepare(persistent_onion: Option<OnionIdentity>) -> (Prepared, Supervisor
     )
 }
 
+/// The feeds the network publishes into: the node's facts to the node
+/// layer, each probe that arrived to the managed Tor.
+fn feeds(node: &NodePoster, instance: inbox::Poster) -> SupervisorFeeds {
+    let tally = node.clone();
+    let path = node.clone();
+    let verdict = node.clone();
+    let sessions = node.clone();
+    SupervisorFeeds {
+        tally: Arc::new(move |value| tally.set(|cells| cells.tally = Some(value))),
+        path: Arc::new(move |fact| path.post(NodeArrival::Path(fact))),
+        reading_wait: READING_WAIT,
+        probes: Arc::new(instance),
+        verdict: Arc::new(move |value| verdict.set(|cells| cells.verdict = Some(value))),
+        sessions: Arc::new(move |value| sessions.set(|cells| cells.sessions = Some(value))),
+    }
+}
+
 /// The running supervisor. Dropping it stops the loop, as
 /// [`Self::shutdown`] does, without waiting for Tor's directory to be torn
 /// down.
 pub struct Supervisor {
+    node_owner: NodeOwner,
     owner: Owner,
     /// The loop's task, until [`Self::ended`] has read its end.
     task: Option<JoinHandle<Result<(), SupervisorEnd>>>,
@@ -222,58 +252,12 @@ pub enum SupervisorEnd {
     /// supervisor closes it, so this is a broken promise, not an operating
     /// condition.
     Returned,
-    /// The core asked for a Tor action under a `tor` setting that runs no
-    /// Tor: a broken promise between the core and this driver.
-    /// [`Drive::act`] returns it before that action runs, the loop tears
-    /// down as at a stop, and the daemon stops and says why. A panic there
-    /// would abort a shipped build with no teardown and no log line.
-    NoTorToRun(TorAsk),
     /// The loop panicked, in the panic's own words. A shipped build aborts
     /// the process on a panic, so this arm is reached only where panics
     /// unwind.
     Panicked(String),
     /// The runtime cancelled the loop's task.
     Cancelled,
-}
-
-/// The Tor action the core asked for (see [`SupervisorEnd::NoTorToRun`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TorAsk {
-    /// Check the Tor binary.
-    Pin,
-    /// Launch Tor.
-    Launch,
-    /// Publish this node's onion.
-    Publish,
-    /// Probe this node's onion.
-    Probe,
-    /// Pin this node's onion's second-layer guards.
-    Guards,
-}
-
-impl TorAsk {
-    fn verb(self) -> &'static str {
-        match self {
-            Self::Pin => "check a Tor binary",
-            Self::Launch => "launch a Tor",
-            Self::Publish => "publish an onion",
-            Self::Probe => "probe an onion",
-            Self::Guards => "pin an onion's guards",
-        }
-    }
-
-    /// The managed-Tor ask `action` is, when running it needs a
-    /// [`ManagedBoot`]. Every other action runs under any `tor` setting.
-    fn of(action: &Action) -> Option<Self> {
-        match action {
-            Action::CheckPin => Some(Self::Pin),
-            Action::Spawn(_) => Some(Self::Launch),
-            Action::RepublishOnion | Action::AddOnion => Some(Self::Publish),
-            Action::Probe => Some(Self::Probe),
-            Action::PinGuards => Some(Self::Guards),
-            _ => None,
-        }
-    }
 }
 
 impl SupervisorEnd {
@@ -285,7 +269,6 @@ impl SupervisorEnd {
                 "Check that the system's random source works, then start the daemon again"
             }
             Self::NoScheduler(_)
-            | Self::NoTorToRun(_)
             | Self::UnpinnedPublish
             | Self::NoGuardManager
             | Self::Returned
@@ -316,11 +299,6 @@ impl std::fmt::Display for SupervisorEnd {
             ),
             Self::NoGuardManager => f.write_str(
                 "the Tor supervisor stopped: it was asked to pin this node's onion guards, and it holds no guard manager",
-            ),
-            Self::NoTorToRun(ask) => write!(
-                f,
-                "the Tor supervisor was asked to {} under a tor setting that runs none",
-                ask.verb()
             ),
             Self::Returned => f.write_str("the Tor supervisor stopped though no stop was asked"),
             Self::Panicked(words) => write!(f, "the Tor supervisor panicked: {words}"),
@@ -361,12 +339,12 @@ impl Supervisor {
         self.owner.forward(forward);
     }
 
-    /// The supervisor's status now. The loop answers it in its next pass,
-    /// from the one place that holds the state: it never waits on Tor, so
-    /// a Tor that does not answer does not hold this (Rick, 2026-11-10).
-    /// `None` once the loop has stopped.
+    /// The supervisor's status now. The node layer answers it in its next
+    /// pass, with the managed Tor's part as that Tor's loop answers it in
+    /// its own: neither waits on Tor, so a Tor that does not answer does not
+    /// hold this (Rick, 2026-11-10). `None` once the loop has stopped.
     pub async fn status(&self) -> Option<TorStatus> {
-        self.owner.ask_status()?.await.ok()
+        self.node_owner.ask_status()?.await.ok()
     }
 
     /// Resolves when the loop has ended on its own, with why; never, once
@@ -386,8 +364,10 @@ impl Supervisor {
     /// stands in for the loop, and its end is the loop's.
     #[cfg(test)]
     pub(crate) fn over_task(task: JoinHandle<Result<(), SupervisorEnd>>) -> Self {
-        let (owner, _inbox, _feeds) = inbox::inbox();
+        let (node_owner, _node_inbox) = node_inbox();
+        let (owner, _inbox) = inbox::inbox();
         Self {
+            node_owner,
             owner,
             task: Some(task),
             managed: false,
@@ -397,8 +377,12 @@ impl Supervisor {
     /// Stop Tor and wait for the directory to be torn down.
     pub async fn shutdown(self) {
         let Self {
-            mut owner, task, ..
+            mut node_owner,
+            mut owner,
+            task,
+            ..
         } = self;
+        node_owner.stop();
         owner.stop();
         if let Some(task) = task {
             let _joined = task.await;
@@ -531,7 +515,13 @@ pub fn begin(
         Tor::Off => Supervises::Unmanaged(TorSetting::Off),
     };
     let managed = matches!(supervises, Supervises::Managed { .. });
-    let Prepared { owner, inbox, .. } = prepared;
+    let Prepared {
+        node_owner,
+        node_inbox,
+        owner,
+        inbox,
+        ..
+    } = prepared;
     let data_dir = data_dir.to_path_buf();
     let task = handle.spawn(drive(
         supervises,
@@ -539,14 +529,33 @@ pub fn begin(
         clearnet_on,
         virtual_port,
         data_dir,
-        inbox,
+        Inboxes {
+            node: node_inbox,
+            instance: inbox,
+        },
         network,
     ));
     Supervisor {
+        node_owner,
         owner,
         task: Some(task),
         managed,
     }
+}
+
+/// Say once that a wait came due `late_by` late: the machine slept. The
+/// managed Tor's loop says it for its own windows; with no managed Tor, the
+/// node layer says it for its own.
+fn say_resumed(late_by: Duration) {
+    // Milliseconds, not whole seconds: a wake 10 s and a fraction late is
+    // past the threshold, and whole seconds would record it as the
+    // threshold itself.
+    let late_by_ms = u64::try_from(late_by.as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(
+        target: "tor",
+        late_by_ms,
+        "a timer the supervisor was waiting on came due late: this machine slept, and its windows start again from the wake"
+    );
 }
 
 /// Tor's log line in the daemon's log, under `tor` at Tor's severity
@@ -627,63 +636,6 @@ fn say_retirement(retirement: &Retirement) {
     }
 }
 
-fn dial_tally(tally: LinkTally) -> DialTally {
-    DialTally {
-        failed_attempt_began: tally.failed_attempt_began.map(|at| at.tick().get()),
-        census: match tally.census {
-            LinkCensus::Pending => QuietCensus::Pending,
-            LinkCensus::Empty => QuietCensus::Empty,
-            LinkCensus::Held { seats, since } => QuietCensus::Held {
-                seats,
-                since: since.tick().get(),
-            },
-        },
-    }
-}
-
-/// The Tor connector's tally as the core's input (§4.2). Display only
-/// (`TSR-Q14`).
-fn tally_input(tally: LinkTally) -> Input {
-    Input::DialEvidence(dial_tally(tally))
-}
-
-/// The Tor connector's onion-path fact as the core's input (§4.5a). A want
-/// carries a CSPRNG draw for the check's delay, as a round's probe does.
-fn path_input(fact: PathFact, network: &Network) -> Input {
-    match fact {
-        PathFact::OnionDialOpened(at) => Input::OnionDialOpened {
-            at: at.tick().get(),
-        },
-        PathFact::InboundTorSession(at) => Input::InboundTorSession {
-            at: at.tick().get(),
-        },
-        PathFact::Wanted(after) => Input::PathWanted {
-            after: after.tick().get(),
-            draw: network.probe_delay_draw(),
-        },
-    }
-}
-
-/// The relay's published verdict as the core's input.
-///
-/// The supervisor does not depend on the relay. The variants are the same
-/// three states, mapped one for one.
-fn verdict_input(verdict: OriginVerdict) -> Input {
-    Input::AddressHidingOrigin(match verdict {
-        OriginVerdict::Absent => FoldedOrigin::Absent,
-        OriginVerdict::Connected => FoldedOrigin::Connected,
-        OriginVerdict::Routable => FoldedOrigin::Routable,
-    })
-}
-
-/// The sessions each connector holds, as the core's input (`TSR-Q12`).
-fn sessions_input(held: PerConnector<u32>) -> Input {
-    Input::Sessions(Sessions {
-        clearnet: held.clearnet,
-        tor: held.tor,
-    })
-}
-
 /// What the supervisor supervises.
 enum Supervises {
     /// A Tor this daemon launches, from this binary, publishing this onion.
@@ -716,28 +668,82 @@ enum PinSource {
     Unchecked(shekyl_tor_control_client::binary::VerifiedTorBinary),
 }
 
-/// The loop: started, then run until its stop. A start that cannot be made
-/// is the supervisor's end.
+impl Supervises {
+    /// The Tor setting this is.
+    fn setting(&self) -> TorSetting {
+        match self {
+            Self::Managed { .. } => TorSetting::Managed,
+            Self::Unmanaged(setting) => *setting,
+        }
+    }
+}
+
+/// The supervisor's two inboxes: the node layer's, and the managed Tor's.
+struct Inboxes {
+    node: NodeInbox,
+    instance: Inbox,
+}
+
+/// The supervisor: the node layer under every setting, and beside it, under
+/// a managed Tor, that Tor's loop (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). Two
+/// actors in one task, each with its own inbox, reaching each other only by
+/// messages; the task's end is the supervisor's. A managed Tor's start that
+/// cannot be made is that end. At the stop the node layer ends first and
+/// the managed Tor's loop tears down; a managed Tor's loop that ends on its
+/// own ends the supervisor, the node layer with it.
 async fn drive(
     supervises: Supervises,
     policy: Policy,
     clearnet_on: bool,
     virtual_port: u16,
     data_dir: PathBuf,
-    inbox: Inbox,
+    inboxes: Inboxes,
     network: Network,
 ) -> Result<(), SupervisorEnd> {
-    Drive::start(
-        supervises,
+    let connectors = Connectors {
+        tor: supervises.setting(),
+        clearnet_on,
+    };
+    let Inboxes { node, instance } = inboxes;
+    let Supervises::Managed { pin, onion } = supervises else {
+        NodeActor::new(connectors, node, network, None, data_dir)?
+            .run()
+            .await;
+        return Ok(());
+    };
+    let to_node = node.poster();
+    let to_instance = instance.poster();
+    let start = ManagedStart {
+        pin,
+        onion,
         policy,
         clearnet_on,
         virtual_port,
-        data_dir,
-        inbox,
-        network,
-    )?
-    .run()
-    .await
+        data_dir: data_dir.clone(),
+    };
+    let managed = Drive::start(start, instance, to_node, network.clone())?.run();
+    let node = NodeActor::new(connectors, node, network, Some(to_instance), data_dir)?.run();
+    tokio::pin!(managed, node);
+    tokio::select! {
+        ended = &mut managed => ended,
+        () = &mut node => managed.await,
+    }
+}
+
+/// What a managed Tor's driver starts with.
+struct ManagedStart {
+    /// Where the binary comes from.
+    pin: PinSource,
+    /// Where the onion's key comes from.
+    onion: OnionSource,
+    /// The supervisor's waits.
+    policy: Policy,
+    /// Whether clearnet is on beside this Tor.
+    clearnet_on: bool,
+    /// The onion's virtual port.
+    virtual_port: u16,
+    /// The daemon's data directory.
+    data_dir: PathBuf,
 }
 
 /// What a managed Tor holds for the boot: the binary's source, the onion
@@ -792,33 +798,32 @@ impl ManagedBoot {
 }
 
 impl Drive {
-    /// The driver, its core started and the network's state at start
-    /// folded; the supervisor's end when a scheduler or a managed Tor's
-    /// secrets are not to be had.
+    /// The managed Tor's driver, its core started and the forward listener
+    /// at start folded; the supervisor's end when a scheduler or the managed
+    /// Tor's secrets are not to be had. `node` is where it reports to the
+    /// node layer.
     fn start(
-        supervises: Supervises,
-        policy: Policy,
-        clearnet_on: bool,
-        virtual_port: u16,
-        data_dir: PathBuf,
+        start: ManagedStart,
         inbox: Inbox,
+        node: NodePoster,
         network: Network,
     ) -> Result<Self, SupervisorEnd> {
+        let ManagedStart {
+            pin,
+            onion,
+            policy,
+            clearnet_on,
+            virtual_port,
+            data_dir,
+        } = start;
         let engine = network.engine();
         let owner = engine
             .register(OwnerClass::Housekeeping)
             .map_err(SupervisorEnd::NoScheduler)?;
-        let (tor, managed) = match supervises {
-            Supervises::Managed { pin, onion } => (
-                TorSetting::Managed,
-                Some(ManagedBoot::mint(pin, onion, &data_dir)?),
-            ),
-            Supervises::Unmanaged(setting) => (setting, None),
-        };
-        let connectors = Connectors { tor, clearnet_on };
+        let managed = ManagedBoot::mint(pin, onion, &data_dir)?;
         // An onion that keeps its guards pins them before each publish
         // (`TSR-W1`); a per-boot onion's Tor keeps its own.
-        let vanguards = if managed.as_ref().is_some_and(|boot| boot.guards.is_some()) {
+        let vanguards = if managed.guards.is_some() {
             VanguardsMode::Managed
         } else {
             VanguardsMode::Off
@@ -831,12 +836,13 @@ impl Drive {
         let poster = inbox.poster();
         let timer = Timer::start(owner, poster.clone());
         let started = clock.now().get();
-        let (core, step) = Core::start(policy, connectors, started);
+        let (core, step) = Core::start(policy, clearnet_on, started);
         let mut drive = Drive {
             core,
             step,
             clock,
             managed,
+            node,
             data_dir,
             events: poster.events(),
             poster,
@@ -860,24 +866,12 @@ impl Drive {
             witness: None,
             ending: None,
         };
-        // What the network published before this loop: the relay's verdict,
-        // the tally and the sessions at start. Folded after the start's own
-        // step, so the pin check stays the first action. The tally's failures
-        // were launched before this Tor ran, and the quiet line leaves them out
-        // (`DIALER_OUTAGE_EVIDENCE.md` §6.1).
+        // The forward listener, when the zone host bound it before this
+        // loop. Folded after the start's own step, so the pin check stays
+        // the first action.
         let first = drive.changed_inputs();
         drive.fold_after_start(first, started);
         Ok(drive)
-    }
-
-    /// The managed Tor `ask` needs.
-    ///
-    /// The core asks for a pin, a launch, a publish or a probe only while it
-    /// runs this node's Tor (`AbsentDuty::Unmanaged` asks for none). Without
-    /// one the ask is [`SupervisorEnd::NoTorToRun`], and the caller returns
-    /// that before it changes a launch, a publish or a probe.
-    fn boot_for(&self, ask: TorAsk) -> Result<&ManagedBoot, SupervisorEnd> {
-        self.managed.as_ref().ok_or(SupervisorEnd::NoTorToRun(ask))
     }
 }
 
@@ -887,9 +881,11 @@ struct Drive {
     step: Step,
     /// The process clock: the network's, which the dialer's stamps are on.
     clock: MonotonicClock,
-    /// What a Tor this daemon launches holds for the boot; `None` under
-    /// `off` or an operator's Tor.
-    managed: Option<ManagedBoot>,
+    /// What the Tor this daemon launches holds for the boot.
+    managed: ManagedBoot,
+    /// The node layer's inbox: where this loop reports, and asks for its
+    /// lines (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3).
+    node: NodePoster,
     data_dir: PathBuf,
     /// The sink Tor's control connection routes its events into. Each
     /// incarnation gets a clone; the drop count spans them all.
@@ -1030,14 +1026,14 @@ impl Drive {
         let start = std::mem::replace(
             &mut self.step,
             Step {
-                actions: Vec::new(),
+                items: Vec::new(),
                 deadline: None,
             },
         );
         self.fold_at(inputs, at);
         let folded = std::mem::replace(&mut self.step, start);
-        if !folded.actions.is_empty() || folded.deadline.is_some() {
-            self.step.actions.extend(folded.actions);
+        if !folded.items.is_empty() || folded.deadline.is_some() {
+            self.step.items.extend(folded.items);
             self.step.deadline = folded.deadline;
         }
     }
@@ -1051,8 +1047,15 @@ impl Drive {
         if let Some(end) = self.ending.take() {
             return Performed::Ending(end);
         }
-        let mut queue: VecDeque<Action> = self.step.actions.drain(..).collect();
-        while let Some(action) = queue.pop_front() {
+        let mut queue: VecDeque<Produced> = self.step.items.drain(..).collect();
+        while let Some(item) = queue.pop_front() {
+            let action = match item {
+                Produced::Report(report) => {
+                    self.node.post(NodeArrival::Report(report));
+                    continue;
+                }
+                Produced::Act(action) => action,
+            };
             let inputs = match self.act(action) {
                 Ok(Acted::Fold(inputs)) => inputs,
                 Ok(Acted::Stop) => return Performed::Stopping,
@@ -1061,10 +1064,10 @@ impl Drive {
             let mut produced = Vec::new();
             for input in inputs {
                 self.fold(input);
-                produced.append(&mut self.step.actions);
+                produced.append(&mut self.step.items);
             }
-            for action in produced.into_iter().rev() {
-                queue.push_front(action);
+            for item in produced.into_iter().rev() {
+                queue.push_front(item);
             }
         }
         Performed::Waiting
@@ -1089,14 +1092,14 @@ impl Drive {
         if inputs.is_empty() {
             return;
         }
-        let mut actions = Vec::new();
+        let mut items = Vec::new();
         let mut deadline = None;
         for input in inputs {
             let step = self.core.on(input, at);
-            actions.extend(step.actions);
+            items.extend(step.items);
             deadline = step.deadline;
         }
-        self.step = Step { actions, deadline };
+        self.step = Step { items, deadline };
     }
 
     /// A probe this core no longer wants is dropped. A request that no
@@ -1105,34 +1108,26 @@ impl Drive {
         (matches!(action, Action::Probe) && !self.core.action_stands(action)).then(Vec::new)
     }
 
-    /// Run `action`. `Err` is a Tor ask with no managed Tor: [`TorAsk::of`]
-    /// names it, and a withdrawn probe or a request that is no longer in
-    /// flight does not get to swallow the ask.
+    /// Run `action`. `Err` is an end the action named: a broken promise
+    /// between the core and this driver.
     fn act(&mut self, action: Action) -> Result<Acted, SupervisorEnd> {
-        if let Some(ask) = TorAsk::of(&action) {
-            self.boot_for(ask)?;
-        }
         if let Some(instead) = self.withheld(&action) {
             return Ok(Acted::fold(instead));
         }
         Ok(match action {
+            // The node layer says the line: it composes its part of the
+            // status with this Tor's, read now.
             Action::Announce => {
-                let text = self.said();
-                if self.core.status().health {
-                    tracing::info!(target: "global", "{text}");
-                } else {
-                    tracing::warn!(target: "global", "{text}");
-                }
+                self.speak(Line::Posture);
                 Acted::fold(Vec::new())
             }
             // The progress line is news. The core only asks for it when no
-            // cause is set, so this arm does not re-read the posture.
+            // cause is set, so the line does not re-read the posture.
             Action::SayProgress => {
-                let text = self.said();
-                tracing::info!(target: "global", "{text}");
+                self.speak(Line::Progress);
                 Acted::fold(Vec::new())
             }
-            Action::CheckPin => Acted::fold(vec![self.pin()?]),
+            Action::CheckPin => Acted::fold(vec![self.pin()]),
             // A request: sent off the loop, answered as an arrival. The
             // action moves: a launch's binary is the driver's to spawn.
             action @ (Action::Reap
@@ -1152,22 +1147,14 @@ impl Drive {
             }
             Action::WatchState => Acted::fold(self.watch_state().into_iter().collect()),
             Action::Publish(route) => Acted::fold(vec![self.publish_route(route)]),
-            Action::Probe => Acted::fold(vec![self.probe()?]),
+            Action::Probe => Acted::fold(vec![self.probe()]),
             Action::CancelProbe => {
                 self.cancel_probe();
                 Acted::fold(Vec::new())
             }
             Action::RoundStuck { descriptor } => Acted::fold(self.round_stuck(descriptor)),
             Action::Resumed { late_by } => {
-                // Milliseconds, not whole seconds: a wake 10 s and a
-                // fraction late is past the threshold, and whole seconds
-                // would record it as the threshold itself.
-                let late_by_ms = u64::try_from(late_by.as_millis()).unwrap_or(u64::MAX);
-                tracing::info!(
-                    target: "tor",
-                    late_by_ms,
-                    "a timer the supervisor was waiting on came due late: this machine slept, and its windows start again from the wake"
-                );
+                say_resumed(late_by);
                 Acted::fold(Vec::new())
             }
             Action::ProbeAfterJump => Acted::fold(vec![probe::jump_probe(&self.network)]),
@@ -1202,15 +1189,6 @@ impl Drive {
                 self.publish_inbound(inbound);
                 Acted::fold(Vec::new())
             }
-            Action::PathReading(PathReading { path, at }) => {
-                tracing::debug!(target: "tor", ?path, "the onion-path reading");
-                let reading = match path {
-                    OnionPath::Working => Reading::Working,
-                    OnionPath::Impaired => Reading::Impaired,
-                };
-                self.network.publish_onion_path(reading, at);
-                Acted::fold(Vec::new())
-            }
             Action::TakeDown => {
                 self.withdraw_route(DownCause::ProcessExited);
                 Acted::fold(Vec::new())
@@ -1243,7 +1221,7 @@ impl Drive {
                 if wanted.is_some_and(|wanted| wanted.generation == generation) {
                     self.timer.spent();
                     let due = self.core.on_deadline(woke);
-                    self.step.actions.extend(due.actions);
+                    self.step.items.extend(due.items);
                     self.step.deadline = due.deadline;
                 }
                 return;
@@ -1266,33 +1244,24 @@ impl Drive {
                     arrived_at: arrival.arrived_at.get(),
                 });
             }
-            Arrival::Path(fact) => inputs.push(path_input(fact, &self.network)),
+            Arrival::Host(input) => inputs.push(input),
             Arrival::Reply { number, answer } => inputs.extend(self.answered(number, *answer)),
-            Arrival::Status(reply) => {
-                // Answered from the one place that holds the state, at once:
-                // nothing on this loop waits on Tor. Every age is taken now.
+            Arrival::View(reply) => {
+                // Answered from the one place that holds this Tor's state, at
+                // once: nothing on this loop waits on Tor. Every age is taken
+                // now.
                 drop(reply.send(self.core.view(self.now())));
             }
-            Arrival::Hiding(reply) => drop(reply.send(self.core.hiding())),
             Arrival::Stop => inputs.push(Input::Shutdown),
         }
         self.fold_at(inputs, woke);
     }
 
-    /// The cells' values not yet folded, as inputs: the relay's verdict,
-    /// the tally, the sessions. The forward listener is kept here; once
-    /// bound, the endpoint is ready.
+    /// The cell's value not yet folded, as an input: the forward listener,
+    /// kept here; once bound, the endpoint is ready.
     fn changed_inputs(&mut self) -> Vec<Input> {
-        let Changed {
-            tally,
-            verdict,
-            sessions,
-            forward,
-        } = self.inbox.take_changed();
+        let Changed { forward } = self.inbox.take_changed();
         let mut inputs = Vec::new();
-        inputs.extend(verdict.map(verdict_input));
-        inputs.extend(tally.map(tally_input));
-        inputs.extend(sessions.map(sessions_input));
         if let Some(bound) = forward {
             self.forward = Some(bound);
             inputs.push(Input::EndpointReady);
@@ -1362,16 +1331,13 @@ impl Drive {
         inputs
     }
 
-    /// Check the binary a managed Tor launches.
-    fn pin(&mut self) -> Result<Input, SupervisorEnd> {
-        let verified = {
-            let source = &self.boot_for(TorAsk::Pin)?.pin;
-            match source {
-                PinSource::Discover(Some(path)) => discover_and_verify_at(path),
-                PinSource::Discover(None) => discover_and_verify(),
-                #[cfg(all(test, unix))]
-                PinSource::Unchecked(binary) => Ok(binary.clone()),
-            }
+    /// Check the binary the managed Tor launches.
+    fn pin(&mut self) -> Input {
+        let verified = match &self.managed.pin {
+            PinSource::Discover(Some(path)) => discover_and_verify_at(path),
+            PinSource::Discover(None) => discover_and_verify(),
+            #[cfg(all(test, unix))]
+            PinSource::Unchecked(binary) => Ok(binary.clone()),
         };
         let input = match verified {
             Ok(binary) => Input::PinAccepted { binary },
@@ -1381,7 +1347,7 @@ impl Drive {
             }
         };
         self.next_pin = PinCheck::Recheck;
-        Ok(input)
+        input
     }
 
     fn watch_state(&self) -> Option<Input> {
@@ -1430,12 +1396,14 @@ impl Drive {
         }
     }
 
-    /// The status in words, as every client says it: the supervisor's
-    /// snapshot through the one renderer. The daemon's own log names its
-    /// data directory.
-    fn said(&self) -> String {
-        let data_dir = self.data_dir.display().to_string();
-        render(&self.core.view(self.now()), Some(&data_dir))
+    /// Ask the node layer for `line`, with this Tor's part of the status as
+    /// it reads now. The node layer renders it beside its own part, through
+    /// the one renderer every client speaks it with.
+    fn speak(&self, line: Line) {
+        self.node.post(NodeArrival::Speak {
+            line,
+            tor: Box::new(self.core.view(self.now())),
+        });
     }
 
     fn now(&self) -> u64 {
@@ -1634,23 +1602,24 @@ mod tests {
         u64::try_from(duration.as_nanos()).expect("fits")
     }
 
-    /// At a wake the dialer's timers fire too, so a dial result can be in
-    /// its cell when the late wait returns. The pass folds the sleep before
-    /// it, so it is judged on windows that start at the wake (§5, "Resumed
-    /// from suspend"). Folding the cells ahead of the lead fails this; so
-    /// does judging the sleep only when a deadline woke the loop.
+    /// At a wake other producers fire too, so a cell can hold a value when
+    /// the late wait returns. The pass folds the sleep before it, so it is
+    /// judged on windows that start at the wake (§5, "Resumed from
+    /// suspend"). The one cell this loop keeps is the forward listener; the
+    /// dialer's results are the node layer's, which hears the wake from this
+    /// loop's restart report. Folding the cells ahead of the lead fails
+    /// this; so does judging the sleep only when a deadline woke the loop.
     #[test]
-    fn a_wake_with_a_dial_result_waiting_folds_the_resume_first() {
+    fn a_wake_with_a_cell_waiting_folds_the_resume_first() {
         use shekyl_tor_control_client::control::RESUMED_AFTER;
         let due = secs(30);
         let woke = due + duration_ns_of(RESUMED_AFTER) + secs(1);
         let lead = slept(Some(due), 0, woke).map(|late_by| Input::Resumed { late_by });
-        let tally = tally_input(LinkTally::default());
-        let batch = led(lead, vec![tally]);
+        let batch = led(lead, vec![Input::EndpointReady]);
         assert!(
             matches!(
                 batch.as_slice(),
-                [Input::Resumed { .. }, Input::DialEvidence(_)]
+                [Input::Resumed { .. }, Input::EndpointReady]
             ),
             "the resume is folded first: {batch:?}"
         );
