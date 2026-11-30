@@ -247,6 +247,16 @@ jobs:
           fi
         done
         exit $status
+    # The divisor path under Memcheck (about an hour): the release gate and toolchain bumps only,
+    # on the x86_64 Linux leg. The per-PR ct-gate job runs the field's batch loops.
+    - name: "ct-gate: the Memcheck probe over the divisor path (release, toolchain bump)"
+      if: ${{ github.event_name == 'workflow_dispatch' && inputs.ct_gate && matrix.toolchain.host == 'x86_64-linux-gnu' }}
+      shell: bash
+      run: |
+        apt -y install valgrind
+        python3 scripts/ci/check_crypto_closure.py --lock docs/formal/checkct/ctprobe/Cargo.lock
+        (cd docs/formal/checkct/ctprobe && cargo build --locked --release)
+        python3 docs/formal/checkct/ctprobe/memcheck.py docs/formal/checkct/ctprobe/target/release/ct-probe --ops square,mul,invert,sqrt,sub,divisor-selene,divisor-helios
     - uses: actions/upload-artifact@v6
       if: ${{ matrix.toolchain.host == 'x86_64-w64-mingw32' || matrix.toolchain.host == 'x86_64-apple-darwin11' || matrix.toolchain.host == 'aarch64-apple-darwin11' || matrix.toolchain.host == 'x86_64-linux-gnu' || matrix.toolchain.host == 'aarch64-linux-gnu' }}
       with:
