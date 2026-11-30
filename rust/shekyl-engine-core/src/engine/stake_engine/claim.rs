@@ -20,6 +20,7 @@ use shekyl_tx_builder::{
     tx_prefix_hash_from_parts_with_extra, tx_signable_for, AuthSlots, InputTerm, SpendLayout,
     TreeContext,
 };
+use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 use shekyl_types::{GlobalOutputIndex, SigningPayloadHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Input;
@@ -27,14 +28,15 @@ use zeroize::Zeroizing;
 
 use crate::engine::backing_set::ClaimOperands;
 use crate::engine::bond_assembly::{finalize_bond_tx, BondAssemblyError, PBoundBytes};
+use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
 use crate::engine::emission_claim::{
     assemble_claims, derive_claimable_epochs, self_check_claims, EmissionClaimError,
-    EMISSION_CLAIMS_SIZE_BUDGET,
 };
 
 use super::actor::StakeEngine;
 use super::helpers::{
-    construct_vouts_to_base, derive_spend_parts, prepare_funding_inputs, ConstructedVouts,
+    construct_vouts_to_base, derive_spend_parts, prepare_funding_inputs,
+    split_across_minimum_outputs, ConstructedVouts,
 };
 use super::types::*;
 
@@ -178,8 +180,11 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         // refusal, so the change split is plain subtraction.
         let fee = ops.fee.to_raw();
         let change = ops.fee_total.to_raw() - fee;
-        let change_lo = change / 2;
-        let change_hi = change - change_lo;
+        let [change_lo, change_hi] =
+            split_across_minimum_outputs(change).ok_or(BondAssemblyError::OutputsUnfillable {
+                amount: change,
+                minimum: MIN_NON_COINBASE_OUTPUTS,
+            })?;
 
         // ── Step 6: outputs. One LOUD reward vout (plaintext amount on the
         // wire, §5.5) paying the full mint to P's base address, plus two
@@ -369,11 +374,37 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
             .map_err(|e| BondAssemblyError::build("claim auth encoding", e))?;
 
         // ── Step 14: the completed vin joins the prefix as an extra input.
-        let emission_input = Input::ArchivalRewardEmission {
-            canonical_bytes: vin
-                .serialize()
-                .map_err(|e| BondAssemblyError::build("emission vin encoding", e))?,
-        };
+        let canonical_bytes = vin
+            .serialize()
+            .map_err(|e| BondAssemblyError::build("emission vin encoding", e))?;
+        let vin_len = 1
+            + shekyl_wire::varint::varint_len(canonical_bytes.len() as u64)
+            + canonical_bytes.len();
+        let beside = shekyl_tx_weight::BesideSpend::new(
+            vin_len,
+            shekyl_wire::transaction::weight::pqc_auth_weight(),
+        )
+        .ok_or_else(|| BondAssemblyError::build("emission vin", "the vin encoded no bytes"))?;
+        let layers =
+            shekyl_tx_weight::SpendLayers::new(msg.tree_ctx.tree_depth).ok_or_else(|| {
+                BondAssemblyError::build(
+                    "reference tree depth",
+                    "the reference tree has nothing to spend",
+                )
+            })?;
+        let outputs =
+            shekyl_tx_weight::NonCoinbaseOutputs::new(output_infos.len()).ok_or_else(|| {
+                BondAssemblyError::build("claim outputs", "not a non-coinbase output count")
+            })?;
+        let funding_limit = shekyl_tx_weight::max_spends_beside(outputs, layers, beside);
+        if prepared.len() > funding_limit {
+            return Err(BondAssemblyError::TooManyFundingInputs {
+                count: prepared.len(),
+                max: funding_limit,
+            }
+            .into());
+        }
+        let emission_input = Input::ArchivalRewardEmission { canonical_bytes };
         let extra_inputs = vec![emission_input];
 
         // ── Step 15: fee-side proving (Bp+ over all three vouts, loud one

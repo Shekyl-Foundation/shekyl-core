@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 use shekyl_chain_rules::{AtHeight, HeaderView, RuleSet, Tip, Trust};
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::{bounded_uniform, RelayRng};
-use shekyl_levin::{RequestHeaders, BODIES_RESPONSE_BYTES, HEADERS_RESPONSE_BYTES};
+use shekyl_levin::{
+    RequestHeaders, BODIES_RESPONSE_BYTES, HEADERS_RESPONSE_BYTES, SYNC_RATE_FLOOR,
+};
 use shekyl_types::Timestamp;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 
@@ -26,29 +28,11 @@ use crate::locator::{locator, locator_heights};
 use crate::state::{Declaration, SyncState};
 use crate::tree::{HeaderTree, Star};
 
-/// Bytes per second assumed for a header or body request's deadline.
-///
-/// One rate: the two deadlines are not different measurements. A full
-/// header response is [`HEADERS_RESPONSE_BYTES`] (2 MiB). At 8 KiB/s that
-/// response takes 256 seconds, which is slow for a single Tor stream and
-/// far below a clearnet rate, so an honest peer on Tor is not declared
-/// late and a stalled peer is not waited on for a LAN round trip. A body
-/// deadline is [`BODIES_RESPONSE_BYTES`] at this same rate. The request
-/// names hashes; the bytes the peer may send are that budget.
-///
-/// Assumption, replaced by CS-Q11's measurement of bytes per second over
-/// Tor on the floor device. Split it only if that measurement shows the
-/// header stream and the body stream need different floors.
-pub const SYNC_RATE_FLOOR: u64 = 8 * 1024;
-
 /// How many body spans may be outstanding at once.
 ///
 /// Assumption, replaced by CS-Q11's measurement of how many spans the
 /// floor device can have in flight before the entry's room is the limit.
 pub const BODY_REQUESTS_IN_FLIGHT: usize = 4;
-
-const _: () = assert!(HEADERS_RESPONSE_BYTES / SYNC_RATE_FLOOR == 256);
-const _: () = assert!(BODIES_RESPONSE_BYTES / SYNC_RATE_FLOOR == 1024);
 
 pub use crate::protocol::{
     BoundArrival, CloseCause, Command, Event, HashClass, HeadersFormFault, Job, OfferedBody,
@@ -297,9 +281,6 @@ where
         let after = self.state();
         if after != before {
             out.push(Command::Publish { state: after });
-        }
-        if after == SyncState::Synced && before != SyncState::Synced {
-            self.complement(rng, out);
         }
         Ok(())
     }
@@ -606,9 +587,6 @@ where
         if after != before {
             out.push(Command::Publish { state: after });
         }
-        if after == SyncState::Synced && before != SyncState::Synced {
-            self.complement(rng, out);
-        }
         self.alarm_from_tree(out);
         // A header response only records an evidence candidate. The draw
         // waits for the next event, so two responses can both be waiting
@@ -693,17 +671,6 @@ where
             }
         }
         Ok(())
-    }
-
-    fn complement(&self, rng: &mut impl RelayRng, out: &mut Vec<Command<K>>) {
-        if !self.requests() {
-            return;
-        }
-        let peers: Vec<K> = self.peers.keys().copied().collect();
-        let Some(session) = draw_one(rng, &peers) else {
-            return;
-        };
-        out.push(Command::RequestComplement { session });
     }
 
     /// At most one header request extends `H*`. It goes to a session

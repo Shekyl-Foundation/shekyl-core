@@ -97,7 +97,7 @@ below describes the code at this document's ground.
   reference already past the window. That is 506 of the 601 equally
   likely offsets, about 84 %.
 - **The answer is not final.** The Rust daemon answers a too-old
-  reference `StaleRoot` (`shekyl-daemon-rpc/src/submit/engine.rs:374`).
+  reference `StaleRoot` (`shekyl-daemon-rpc/src/submit/engine.rs:483`).
   The wallet classes `StaleRoot` as retryable
   (`engine/transaction_submitter.rs:270`), so the driver resends the same
   bytes on every due tick until the 900-block alarm

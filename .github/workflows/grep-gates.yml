@@ -149,6 +149,10 @@ jobs:
             python3 scripts/ci/check_dev_push_runs_finish.py --selftest
           run_one "A started dev run finishes" \
             python3 scripts/ci/check_dev_push_runs_finish.py
+          # The pool has one owner (POOL_OWNER_ROUND.md RV-1, RV-9): no lock
+          # around the mempool's Pool outside tests. `--selftest` first.
+          run_one "The pool has one owner (selftest)" \
+            python3 scripts/ci/check_pool_has_one_owner.py --selftest
           # A red push run on dev reaches report-dev-red.yml only from the
           # jobs its caller `needs`; a job added and left out of that list
           # could go red on dev with no issue.

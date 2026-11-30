@@ -1,0 +1,340 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! What an offer's reply is allowed to read.
+//!
+//! The chain side of both readings is [`KeyedChain`]: lookups by key, and a
+//! transaction's height from the snapshot. A view with no transaction index
+//! cannot answer that question, so it is not a reading. The pool side
+//! differs. Before the proofs, [`KeyedPool`] shows only what the asker may
+//! know. After the proofs, [`ProvedReading`] carries every entry the pool
+//! holds.
+
+use std::sync::Arc;
+
+use shekyl_chain_rules::{AtHeight, ChainView, HeaderRecord, HeaderView, RuleSet, Tip};
+use shekyl_chain_store::store::{ReadSnapshot, SnapshotView, StoreError};
+use shekyl_types::archival::BondRecord;
+use shekyl_types::{
+    BlockHash, BlockHeight, CurveTreeRoot, KeyImage, PCanonicalId, TxHash, UnixSeconds,
+};
+use shekyl_units::AtomicUnits;
+use shekyl_wire::Transaction;
+
+use super::lanes::Source;
+use crate::block::Offers;
+use crate::evict::Evicted;
+use crate::pool::{Admission, ReadScope};
+use crate::reconcile::Reconciled;
+use crate::record::PoolRecord;
+use crate::relay::{shown, RelayView};
+use crate::template::ShownBody;
+
+/// The rule set in force at a connecting height. The schedule is the
+/// chain's; this crate holds no rule.
+pub type RulesAt = Arc<dyn Fn(BlockHeight) -> RuleSet + Send + Sync>;
+
+/// The wall clock admission stamps arrivals with.
+pub type Wall = Arc<dyn Fn() -> UnixSeconds + Send + Sync>;
+
+/// How an offer arrived. A kept proof result is only ever for a broadcast:
+/// a free resend of a stem would show this node had seen it (A3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carriage {
+    /// On a stem.
+    Stem,
+    /// Broadcast.
+    Broadcast,
+    /// A pool refill this node asked for: public on the sender, which
+    /// answers from shown entries only. Admitted shown, and never relayed
+    /// again: every peer that could want it asks for its own refill.
+    Refill,
+}
+
+/// The chain at a reading: keyed lookups only, nothing that scans
+/// (ruling D). A lookup whose cost the caller could choose is not here.
+/// A transaction's height is read from the snapshot, which is the index;
+/// the view is not asked a question it cannot answer.
+pub struct KeyedChain<'a, 's> {
+    snap: &'a ReadSnapshot<'s>,
+    view: &'a SnapshotView<'s>,
+}
+
+impl<'a, 's> KeyedChain<'a, 's> {
+    /// The chain `snap` views.
+    pub(super) fn new(snap: &'a ReadSnapshot<'s>, view: &'a SnapshotView<'s>) -> Self {
+        Self { snap, view }
+    }
+
+    /// The chain's tip, or `None` before its first block.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub fn tip(&self) -> Result<Option<Tip>, StoreError> {
+        HeaderView::tip(self.view)
+    }
+
+    /// The header at `height`.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub fn header_at(&self, height: BlockHeight) -> Result<AtHeight<HeaderRecord>, StoreError> {
+        HeaderView::header_at(self.view, height)
+    }
+
+    /// The height of the block `hash`, if this chain holds it.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub fn height_of(&self, hash: &BlockHash) -> Result<Option<BlockHeight>, StoreError> {
+        ChainView::height_of(self.view, hash)
+    }
+
+    /// Whether the chain has spent `key_image`.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub fn has_key_image(&self, key_image: &KeyImage) -> Result<bool, StoreError> {
+        ChainView::has_key_image(self.view, key_image)
+    }
+
+    /// The height of the block that carries `txid`, if one does.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub fn tx_height(&self, txid: &TxHash) -> Result<Option<BlockHeight>, StoreError> {
+        Ok(self.snap.tx_location(txid)?.map(|location| location.height))
+    }
+
+    /// The curve tree's root at `height`.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub fn root_at(&self, height: BlockHeight) -> Result<AtHeight<CurveTreeRoot>, StoreError> {
+        ChainView::root_at(self.view, height)
+    }
+
+    /// The curve tree's depth at `height`.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub fn depth_at(&self, height: BlockHeight) -> Result<AtHeight<u8>, StoreError> {
+        ChainView::depth_at(self.view, height)
+    }
+
+    /// The bond record of `persona`, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    pub fn bond_record(&self, persona: &PCanonicalId) -> Result<Option<BondRecord>, StoreError> {
+        ChainView::bond_record(self.view, persona)
+    }
+}
+
+/// What an offer's source may know of the pool ([`ReadScope`]): the
+/// operator everything it holds, anyone else what it shows. One answer for
+/// the first reading and for the admission, so the two cannot drift.
+pub(super) const fn scope_of(source: Source) -> ReadScope {
+    match source {
+        Source::Operator => ReadScope::Held,
+        Source::Peer(_) | Source::Rpc(_) => ReadScope::Shown,
+    }
+}
+
+/// The pool at the first reading: keyed lookups only, and only what the
+/// asker may know (ruling C). A peer or a foreign caller sees what this
+/// node shows; the operator also sees what it holds unpublished.
+pub struct KeyedPool<'a> {
+    view: RelayView<'a>,
+    scope: ReadScope,
+}
+
+impl<'a> KeyedPool<'a> {
+    /// `view` as a caller who knows `scope` may read it.
+    pub(super) fn new(view: RelayView<'a>, scope: ReadScope) -> Self {
+        Self { view, scope }
+    }
+
+    /// `txid`'s record, if the pool holds it and the asker may know.
+    #[must_use]
+    pub fn record(&self, txid: &TxHash) -> Option<PoolRecord> {
+        self.view
+            .record(txid)
+            .filter(|record| self.scope == ReadScope::Held || shown(record))
+    }
+
+    /// The entry spending `key_image`, if one does and the asker may know.
+    #[must_use]
+    pub fn spender(&self, key_image: &KeyImage) -> Option<TxHash> {
+        let txid = self.view.key_images().spender(key_image)?;
+        self.record(&txid).map(|_| txid)
+    }
+}
+
+/// What the owner read when it took an offer: keyed lookups only.
+pub struct FirstReading<'a, 's> {
+    /// The chain.
+    pub chain: KeyedChain<'a, 's>,
+    /// The pool, as far as the asker may know it.
+    pub pool: KeyedPool<'a>,
+    /// The rule set at the connecting height.
+    pub rule_set: &'a RuleSet,
+}
+
+/// What the owner read when it applied a verdict after the proofs.
+///
+/// The chain is the same keyed lookups as [`FirstReading`]. The pool is
+/// every entry it holds: the proofs have run, so a refusal can be named
+/// from a stem the first reading did not show.
+pub struct ProvedReading<'a, 's> {
+    /// The chain, keyed lookups only.
+    pub chain: KeyedChain<'a, 's>,
+    /// Every entry the pool holds.
+    pub pool: RelayView<'a>,
+}
+
+/// What the owner read when it answered an offer.
+pub enum Facts<'r, 'a, 's> {
+    /// Answered before the proofs ran (a duplicate the asker may know, a
+    /// policy refusal): keyed lookups only, as far as the asker may know.
+    /// An answer that costs nothing must not read what the proofs pay for.
+    Keyed(&'r FirstReading<'a, 's>),
+    /// Answered after the proofs: the keyed chain, and every pool entry.
+    Proved(&'r ProvedReading<'a, 's>),
+}
+
+/// What became of an offer.
+#[derive(Debug)]
+pub enum Answer {
+    /// The door's answer, or the pool's.
+    Settled(Admission),
+    /// Past its source's own bound; the newest offer is the one ignored.
+    Ignored,
+    /// Its source closed, or was refused as malformed, while it waited.
+    Dropped,
+    /// The owner could not judge it. Never a judgement about the
+    /// transaction, so it releases nothing.
+    Fault,
+}
+
+/// Where an offer's verdict goes. Both calls run on the owner's thread.
+pub trait OfferReply: Send {
+    /// The first reading, when the owner takes the offer.
+    fn first_reading(&mut self, _reading: &FirstReading<'_, '_>) {}
+
+    /// The verdict, with what the owner read when it gave it. `None` when
+    /// the chain or the pool could not be read.
+    fn answered(self: Box<Self>, answer: Answer, facts: Option<Facts<'_, '_, '_>>);
+}
+
+/// What the owner tells the rest of the node. One sender for each fact, so
+/// no caller has to remember to report it.
+#[derive(Debug)]
+pub enum PoolEvent {
+    /// A transaction was admitted.
+    Admitted {
+        /// The transaction.
+        txid: TxHash,
+        /// Who offered it.
+        source: Source,
+        /// How it arrived.
+        carriage: Carriage,
+    },
+    /// These left the pool.
+    Departed(Vec<TxHash>),
+    /// The set of shown transactions changed.
+    ShownChanged,
+}
+
+/// Told every [`PoolEvent`].
+pub type EventSink = Arc<dyn Fn(PoolEvent) + Send + Sync>;
+
+/// Why a reconcile at the tip did not happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotReconciled {
+    /// The chain could not be read. The next tip tries again.
+    ChainUnread,
+    /// A worker could not read the chain for an entry. The pool's judged-at
+    /// tip did not move, so no template reads the pool as judged here; the
+    /// next tip tries again.
+    Unjudged,
+    /// The tip moved while the pool was being judged. The move's own
+    /// reconcile follows.
+    TipMoved,
+}
+
+/// What a reconcile at the tip came to.
+pub type TipDone = Result<Reconciled, NotReconciled>;
+
+/// What became of the bodies a block returned or listed.
+#[derive(Debug)]
+pub struct CarriedAnswer {
+    /// Each body judged, with the pool's answer, and those the pool could
+    /// not judge.
+    pub offers: Offers<StoreError>,
+    /// Bodies kept for the next reconcile: the chain could not be read for
+    /// them, or the tip moved under them.
+    pub parked: Vec<TxHash>,
+}
+
+/// One pool entry as a read hands it back: shared, so the copy and the
+/// serialisation are the asker's, on the asker's task.
+#[derive(Clone, Debug)]
+pub struct PoolRow {
+    /// Its id.
+    pub id: TxHash,
+    /// The transaction.
+    pub tx: Arc<Transaction>,
+    /// Its weight.
+    pub weight: u64,
+    /// The fee it pays.
+    pub fee: AtomicUnits,
+    /// Whether the node shows it.
+    pub shown: bool,
+    /// The key images it spends.
+    pub key_images: Arc<[KeyImage]>,
+}
+
+/// The answer to a read: the entries in scope.
+pub type PoolRead = Arc<[PoolRow]>;
+
+/// Why an outside door's read was not sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotRead {
+    /// This door's previous read has not been answered yet: one at a time.
+    Waiting,
+    /// The owner has stopped.
+    Stopped,
+}
+
+/// The template's first question: the shown bodies, if the pool was judged
+/// at this parent.
+#[derive(Debug)]
+pub enum ShownAnswer {
+    /// The shown bodies.
+    Bodies(Vec<ShownBody>),
+    /// The pool was not judged at the parent.
+    OnAnotherTip,
+}
+
+/// The template's second question: evict what its selection refused, if
+/// the pool is still judged at this parent and still holds what it listed.
+#[derive(Debug)]
+pub enum EvictAnswer {
+    /// Done, with what left.
+    Evicted(Vec<(TxHash, Evicted)>),
+    /// The pool is no longer judged at the parent.
+    OnAnotherTip,
+    /// A listed body has left the pool.
+    BodyGone,
+}

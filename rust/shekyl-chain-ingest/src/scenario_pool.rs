@@ -16,7 +16,7 @@
 //! [`PoolPassage::Admitted`](crate::scenario::PoolPassage::Admitted)
 //! (`CHAIN_FORGE.md` §11.4).
 
-use shekyl_mempool::{Admission, Pool};
+use shekyl_mempool::{Admission, Pool, ReadScope};
 use shekyl_types::{TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
@@ -207,8 +207,8 @@ impl<P: Pow> Scenario<P> {
     ///
     /// # Panics
     ///
-    /// If the pool cannot be opened or faults: a fresh pool over a chain
-    /// this driver just held, which is not a scenario outcome.
+    /// If the pool cannot read the chain it judges against: a fresh pool
+    /// over a chain this driver just held, which is not a scenario outcome.
     pub async fn admit(&mut self, listed: &[Transaction]) -> Result<(), PoolRefused> {
         self.judge(listed).await
     }
@@ -217,22 +217,16 @@ impl<P: Pow> Scenario<P> {
     async fn judge(&mut self, listed: &[Transaction]) -> Result<(), PoolRefused> {
         let network = self.network_id();
         let now = UnixSeconds::from_raw(self.substrate.now().to_raw());
-        let dir = tempfile::tempdir_in(self.path.dir()).expect("a pool directory");
         let policy = shekyl_chain_rules::AdmissionPolicy::GENESIS;
         self.read_chain(|view, rule_set| {
-            let (mut pool, _, _) = Pool::open(
-                dir.path().join("pool.redb"),
-                now,
-                view,
-                rule_set,
-                &network,
-                &policy,
-            )
-            .unwrap_or_else(|fault| panic!("the pool opens: {fault:?}"));
+            let mut pool = Pool::empty(view, network)
+                .unwrap_or_else(|fault| panic!("the pool reads its limits: {fault:?}"));
             for tx in listed {
                 let txid = tx.txid_parts().hash;
+                // The driver is the node judging its own listing: it knows
+                // everything the pool holds.
                 let answer = pool
-                    .admit(tx.clone(), now, view, rule_set, &policy)
+                    .admit(tx.clone(), ReadScope::Held, now, view, rule_set, &policy)
                     .unwrap_or_else(|fault| panic!("the pool judges {txid}: {fault:?}"));
                 match answer {
                     Admission::Admitted { evicted } if evicted.is_empty() => {}

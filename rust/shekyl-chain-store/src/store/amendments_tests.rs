@@ -448,10 +448,10 @@ fn the_rust_only_tables_are_catalogued_last_and_named() {
     // old name, `hf_versions`; `archival_serve_credit` left with the
     // carrier class, the switch's C7) plus the seventeen Rust-only tables
     // named below.
-    // The pool file holds `txpool_meta` / `txpool_blob`
-    // (`schema::MIRRORED_ELSEWHERE`), `alt_blocks` holds the alternative
-    // block's bundle references (`schema::FOLDED_INTO`), and the tables
-    // `schema::NOT_PORTED` names are not here.
+    // `alt_blocks` holds the alternative block's bundle references
+    // (`schema::FOLDED_INTO`), and the tables `schema::NOT_PORTED` names
+    // (`txpool_meta` / `txpool_blob` among them: the pool is memory only)
+    // are not here.
     assert_eq!(catalogue_len, 47);
     let names: Vec<&str> = schema::RUST_ONLY_TABLES.iter().map(|(n, _)| *n).collect();
     assert_eq!(

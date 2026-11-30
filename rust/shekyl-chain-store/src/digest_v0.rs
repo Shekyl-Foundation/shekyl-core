@@ -22,7 +22,7 @@
 //!
 //! **Deliberately excluded (P0e / §7.1.1):** archival journals
 //! (`archival_*`), the txpool (which since layout 12 is not in this file at
-//! all — `crate::pool`, S-POOL), alt-chain, txs, outputs, `curve_tree_roots`
+//! all, and since 2026-11-28 is in no file: the pool is memory only), alt-chain, txs, outputs, `curve_tree_roots`
 //! history, `rule_set_in_force`, and every other table. A backend that omits
 //! archival apply/revert still passes this digest — that is why
 //! §7.1.1 forbids extracting S-ARCH until those journals are in the

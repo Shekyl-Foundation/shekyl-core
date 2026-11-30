@@ -118,6 +118,11 @@ close_kinds! {
     // transaction notice (`shekyl-levin`'s
     // `Error::InnerNotTransactionNotice`).
     (23, InnerMessageNotTransactionNotice, ChannelExists),
+    // The pool refill's binding (the pool has no file, Rick 2026-11-28): a
+    // refill answer this node did not ask for, from a session it did not
+    // ask, a second answer to one request, or one after its deadline. The
+    // peer broke the session's form, so the class is `SessionRefused`'s.
+    (24, RefillUnasked, ChannelExists),
 }
 
 impl CloseKind {
@@ -135,6 +140,7 @@ impl CloseKind {
                 | Self::FragmentTrainOverrun
                 | Self::InnerMessageNotDispatch
                 | Self::InnerMessageNotTransactionNotice
+                | Self::RefillUnasked
         )
     }
 }
@@ -220,6 +226,7 @@ mod tests {
             CloseKind::FragmentTrainOverrun,
             CloseKind::InnerMessageNotDispatch,
             CloseKind::InnerMessageNotTransactionNotice,
+            CloseKind::RefillUnasked,
         ];
         let after = [
             CloseKind::PeerClosed,
@@ -233,6 +240,7 @@ mod tests {
             CloseKind::FragmentTrainOverrun,
             CloseKind::InnerMessageNotDispatch,
             CloseKind::InnerMessageNotTransactionNotice,
+            CloseKind::RefillUnasked,
         ];
         assert_eq!(kinds_in(Phase::BeforeChannel), before);
         assert_eq!(kinds_in(Phase::Gap), gap);
@@ -247,14 +255,15 @@ mod tests {
             .collect()
     }
 
-    /// The session-refusal class is `SessionRefused` and the four
-    /// fragment-train refusals, and nothing else: a kind added to the
-    /// table is outside the class until someone puts it in.
+    /// The session-refusal class is `SessionRefused`, the four
+    /// fragment-train refusals and the unasked refill, and nothing else: a
+    /// kind added to the table is outside the class until someone puts it
+    /// in.
     ///
-    /// Red edit: drop one of the four from `refuses_session`; the dialer
+    /// Red edit: drop one of the five from `refuses_session`; the dialer
     /// then reads that close as an ordinary drop.
     #[test]
-    fn the_session_refusal_class_is_five_kinds() {
+    fn the_session_refusal_class_is_six_kinds() {
         let class: Vec<CloseKind> = CloseKind::ALL
             .iter()
             .copied()
@@ -268,6 +277,7 @@ mod tests {
                 CloseKind::FragmentTrainOverrun,
                 CloseKind::InnerMessageNotDispatch,
                 CloseKind::InnerMessageNotTransactionNotice,
+                CloseKind::RefillUnasked,
             ]
         );
         for kind in class {
@@ -285,6 +295,7 @@ mod tests {
         assert_eq!(CloseKind::FragmentTrainOverrun.code(), 21);
         assert_eq!(CloseKind::InnerMessageNotDispatch.code(), 22);
         assert_eq!(CloseKind::InnerMessageNotTransactionNotice.code(), 23);
+        assert_eq!(CloseKind::RefillUnasked.code(), 24);
         for kind in CloseKind::ALL {
             assert_eq!(CloseKind::from_code(kind.code()), Some(*kind));
         }

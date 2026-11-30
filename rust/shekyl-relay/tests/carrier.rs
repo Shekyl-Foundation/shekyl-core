@@ -25,6 +25,7 @@ use std::thread;
 
 use shekyl_levin::NewTransactions;
 use shekyl_p2p_session::harness::Wire;
+use shekyl_relay_privacy::params::carrier::{MAX_FRAGMENTS, WINDOW_BYTES};
 use shekyl_transport_layer::{CloseCause, CloseKind, DialEnd, DialFailure, Reached, Retry};
 use support::{
     blob, carrier_rig, carrier_rig_from, discard_the_carrier, id_of, new_transactions, Build, Rig,
@@ -40,9 +41,9 @@ fn read_all(rig: &Rig, wires: &mut [&mut Wire]) -> Vec<NewTransactions> {
 }
 
 /// A blob the carrier cannot take: its 2002 frames to more than
-/// `MAX_FRAGMENTS` (5) windows of 20,480 bytes, which the carrier refuses.
+/// [`MAX_FRAGMENTS`] windows of [`WINDOW_BYTES`], which the carrier refuses.
 fn oversize(tag: u8) -> Vec<u8> {
-    vec![tag; 110_000]
+    vec![tag; MAX_FRAGMENTS as usize * WINDOW_BYTES + WINDOW_BYTES / 2]
 }
 
 /// The batches that carry `blob`.
@@ -146,7 +147,6 @@ fn a_discarded_origin_is_held_unshown_and_leaves_on_the_next_outbound_session() 
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let tx = id_of(&blob(4));
-    rig.pool.hold(tx);
     assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
     assert_the_carrier_holds_it(&rig, &mut [&mut first, &mut second]);
 
@@ -228,7 +228,6 @@ fn a_transaction_already_in_the_carrier_is_not_enqueued_twice() {
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let tx = id_of(&blob(5));
-    rig.pool.hold(tx);
     assert!(rig.relay.relay_local(tx, blob(5)));
     assert_the_carrier_holds_it(&rig, &mut [&mut first, &mut second]);
 
@@ -255,8 +254,8 @@ fn a_transaction_already_in_the_carrier_is_not_enqueued_twice() {
 /// (Replaces the C++ `a_batch_the_carrier_partly_refuses_splits_without_double_counting`,
 /// its stem half.)
 ///
-/// The refusal is by size, the realistic one: a transaction over five
-/// windows cannot be carried. The ordinary wire must carry only that one;
+/// The refusal is by size, the realistic one: a transaction over
+/// [`MAX_FRAGMENTS`] windows cannot be carried. The ordinary wire must carry only that one;
 /// sending the whole batch there would put the carried transaction on the
 /// clear wire as well, and record it before any window of it went out.
 ///
@@ -362,7 +361,8 @@ fn a_split_batch_whose_stem_fails_fluffs_only_the_refused_half() {
 /// The window still goes out (the carrier cannot be recalled), which is
 /// what proves the verdict arrived and was refused.
 ///
-/// What edit reds this: drop the `pool.holds` gate in `apply_verdict`.
+/// What edit reds this: keep a departed transaction's carrier entry
+/// (`Cmd::Departed` no longer drops it).
 #[test]
 fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
     let rig = carrier_rig();
@@ -374,7 +374,7 @@ fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
     assert_the_carrier_holds_it(&rig, &mut [&mut first, &mut second]);
 
     // Mined while the carrier still holds it.
-    rig.pool.forget(&id_of(&blob(7)));
+    rig.relay.departed(vec![id_of(&blob(7))]);
 
     let mut carried = Vec::new();
     let sent = rig.drive(STEP, 30, || {

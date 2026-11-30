@@ -24,13 +24,13 @@
 
 use shekyl_chain_rules::{AdmissionPolicy, CenRow, InvalidBlock, Locus, PolicyRow, TxSlot};
 use shekyl_harness_spender::Spender;
-use shekyl_mempool::{judge, Admission, Duplicate, Judged, KeyImages, Pool};
+use shekyl_mempool::{judge, Admission, Duplicate, Judged, KeyImages, Pool, ReadScope};
 use shekyl_types::{BlockHeight, UnixSeconds};
 use shekyl_wire::Transaction;
 
 use crate::priced::{assert_priced, fee_at, SIZING_FEE};
 use crate::scenario::{FreeHash, Mined, PoolPassage, Scenario, StepOutcome};
-use crate::test_support::{h, tmp, Family, FIRST_SPEND_HEIGHT};
+use crate::test_support::{h, Family, FIRST_SPEND_HEIGHT};
 
 /// The spending height: block 0's, 1's and 2's coinbases have matured.
 pub(crate) const AT: u64 = FIRST_SPEND_HEIGHT + 2;
@@ -267,23 +267,17 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
             spender.spend_coinbase(wallet, h(1), h(AT), 1),
         )
     };
-    let path = tmp("pool-door-rows-pool");
     let txid = good.txid_parts().hash;
+    let mut kept = None;
     let admissions = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
-            let (mut pool, _, _) = Pool::open(
-                &path,
-                shekyl_types::UnixSeconds::from_raw(1),
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("open");
-            let mut admit = |tx: &Transaction| {
+            let mut pool =
+                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
+            let admit = |pool: &mut Pool, tx: &Transaction, scope| {
                 pool.admit(
                     tx.clone(),
+                    scope,
                     UnixSeconds::from_raw(1),
                     view,
                     rule_set,
@@ -291,38 +285,60 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
                 )
                 .expect("no fault")
             };
-            let first = admit(&good);
-            let again = admit(&good);
-            let second_spender = admit(&twin);
-            let below_floor = admit(&cheap);
+            let first = admit(&mut pool, &good, ReadScope::Shown);
+            let again = admit(&mut pool, &good, ReadScope::Shown);
+            let hidden_spender = admit(&mut pool, &twin, ReadScope::Shown);
+            let second_spender = admit(&mut pool, &twin, ReadScope::Held);
+            let below_floor = admit(&mut pool, &cheap, ReadScope::Shown);
             let held = pool.relay_view().record(&txid);
+            let len = pool.relay_view().len();
+            assert!(pool.fluffed(&txid));
+            let public_spender = admit(&mut pool, &twin, ReadScope::Shown);
+            kept = Some(pool);
             (
-                first,
-                again,
-                second_spender,
-                below_floor,
+                [first, again, hidden_spender, below_floor],
+                [second_spender, public_spender],
                 held,
-                pool.relay_view().len(),
+                len,
             )
         })
         .await;
-    let (first, again, second_spender, below_floor, held, len) = admissions;
+    let mut pool = kept.expect("built");
+    let ([first, again, hidden_spender, below_floor], spenders, held, len) = admissions;
     assert_eq!(
         first,
         Admission::Admitted {
             evicted: Vec::new()
         }
     );
-    assert_eq!(again, Admission::Duplicate(Duplicate::InPool), "CEN-M1");
-    match second_spender {
-        Admission::Refused(Judged::Chain(r)) => {
-            assert_eq!(
-                r.rule,
-                CenRow::I7,
-                "CEN-M7, judged by I7 through the decorator"
-            );
+    // CEN-M1 and CEN-M7 by what the caller may know (F41): held in its stem
+    // phase, the repeat and a second spender of its image are judged
+    // against the shown entries only. Each finds room and is concealed;
+    // nothing new is held. Red edit: judge a shown-scope walk against the
+    // whole key-image map: I7 refuses both.
+    for (what, admission) in [
+        ("the repeat", &again),
+        ("a second spender", &hidden_spender),
+    ] {
+        assert!(
+            matches!(admission, Admission::Concealed(_)),
+            "{what} of a stem entry is concealed: {admission:?}"
+        );
+    }
+    // The operator knows the stem phase, and a shown entry is public: each
+    // is told the second spender (CEN-M7, judged by I7 through the
+    // decorator).
+    for second_spender in spenders {
+        match second_spender {
+            Admission::Refused(Judged::Chain(r)) => {
+                assert_eq!(
+                    r.rule,
+                    CenRow::I7,
+                    "CEN-M7, judged by I7 through the decorator"
+                );
+            }
+            other => panic!("a second spender of a held image is refused: {other:?}"),
         }
-        other => panic!("a second spender of a held image is refused: {other:?}"),
     }
     match below_floor {
         Admission::Refused(Judged::Policy(r)) => assert_eq!(r.rule, PolicyRow::M3),
@@ -343,22 +359,21 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
     let mined_dup = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
-            let (mut pool, _, reconciled) = Pool::open(
-                &path,
-                shekyl_types::UnixSeconds::from_raw(1),
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("reopen");
+            let reconciled = pool.reconcile(view, rule_set, &policy).expect("reconciled");
             assert_eq!(
                 reconciled.removed.len(),
                 1,
-                "the reconcile at open removes the mined entry"
+                "the reconcile at the new tip removes the mined entry"
             );
-            pool.admit(good, UnixSeconds::from_raw(2), view, rule_set, &policy)
-                .expect("no fault")
+            pool.admit(
+                good,
+                ReadScope::Shown,
+                UnixSeconds::from_raw(2),
+                view,
+                rule_set,
+                &policy,
+            )
+            .expect("no fault")
         })
         .await;
     assert_eq!(mined_dup, Admission::Duplicate(Duplicate::OnChain));
@@ -368,28 +383,27 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
 /// D++ acceptance criterion 2: a transaction the relay has not fluffed is
 /// in nothing the node shows — the pool listing, peer pool sync, the block
 /// template — and is in all three once the relay's fluff event sets the
-/// bit. The relay's own
-/// view of what it still holds back (`unpublished`) is the complement.
+/// bit. What the pool holds unpublished, the relay's to hold back, is the
+/// complement.
 #[tokio::test]
 async fn an_unfluffed_transaction_is_shown_nowhere_until_the_relay_fluffs_it() {
     let (mut scenario, mined) = matured("pool-criterion-2").await;
     let good = paying_the_floor(&mut scenario, &mined, 0).await;
     let txid = good.txid_parts().hash;
-    let path = tmp("pool-criterion-2-pool");
-    let (before, after, reopened) = scenario
+    let (before, after) = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
-            let (mut pool, _, _) = Pool::open(
-                &path,
-                shekyl_types::UnixSeconds::from_raw(1),
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("open");
+            let mut pool =
+                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             let admitted = pool
-                .admit(good, UnixSeconds::from_raw(1), view, rule_set, &policy)
+                .admit(
+                    good,
+                    ReadScope::Shown,
+                    UnixSeconds::from_raw(1),
+                    view,
+                    rule_set,
+                    &policy,
+                )
                 .expect("no fault");
             assert_eq!(
                 admitted,
@@ -405,24 +419,14 @@ async fn an_unfluffed_transaction_is_shown_nowhere_until_the_relay_fluffs_it() {
                     pool.listing().any(|(id, _)| id == txid),
                     pool.peer_sync().any(|(id, _)| id == txid),
                     template.transactions.iter().any(|body| body.id == txid),
-                    pool.unpublished().any(|(id, _)| id == txid),
+                    pool.relay_view()
+                        .record(&txid)
+                        .is_some_and(|record| !record.public),
                 )
             };
             let before = seen(&pool);
-            assert!(pool.fluffed(&txid).expect("publish"), "the pool holds it");
-            let after = seen(&pool);
-            drop(pool);
-            // The bit is the file's too: a reopen shows it.
-            let (pool, _, _) = Pool::open(
-                &path,
-                shekyl_types::UnixSeconds::from_raw(1),
-                view,
-                rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &policy,
-            )
-            .expect("reopen");
-            (before, after, seen(&pool))
+            assert!(pool.fluffed(&txid), "the pool holds it");
+            (before, seen(&pool))
         })
         .await;
     assert_eq!(
@@ -435,7 +439,6 @@ async fn an_unfluffed_transaction_is_shown_nowhere_until_the_relay_fluffs_it() {
         (true, true, true, false),
         "fluffed: in the listing, peer sync and the template"
     );
-    assert_eq!(reopened, after, "the public bit survives a restart");
     scenario.close().await;
 }
 
@@ -546,4 +549,65 @@ async fn a_spend_at_its_price_is_admitted_and_one_lattice_step_under_the_floor_i
     let empty = scenario.mine(1).await;
     assert_eq!(empty[0].pool_passage, PoolPassage::NotOffered);
     assert!(empty[0].pool_passage_agrees());
+}
+
+/// A spend its form refuses verifies no signature and no proof: step 1 runs
+/// `tx_form`'s rows before either. A real spend with its extra padded past
+/// `MAX_TX_SIZE`, so over the size and the weight limits, is refused on its
+/// form with nothing verified; the same spend unpadded verifies both, so
+/// the probes read the work. Red edit: run the signatures ahead of the
+/// form in `judge_slot_stateless`; the first count is not zero.
+#[tokio::test]
+async fn an_over_weight_spend_is_refused_on_its_form_and_verifies_nothing() {
+    use shekyl_chain_rules::probes;
+
+    let (mut scenario, mined) = matured("form-before-proofs").await;
+    let good = paying_the_floor(&mut scenario, &mined, 0).await;
+    let mut heavy = good.clone();
+    heavy.prefix.extra.extend(std::iter::repeat_n(
+        0u8,
+        shekyl_wire::transaction::MAX_TX_SIZE,
+    ));
+    let (refused, control, refused_counts, control_counts) = scenario
+        .read_chain(|view, rule_set| {
+            let count = || (probes::signature_verifies(), probes::fcmp_verifies());
+            let judge = |tx: &Transaction| {
+                shekyl_mempool::stateless(
+                    tx,
+                    view,
+                    rule_set,
+                    &shekyl_network::HARNESS_NETWORK_ID,
+                    None,
+                )
+                .expect("judged")
+            };
+            let before = count();
+            let refused = judge(&heavy);
+            let mid = count();
+            let control = judge(&good);
+            let after = count();
+            (
+                refused,
+                control,
+                (mid.0 - before.0, mid.1 - before.1),
+                (after.0 - mid.0, after.1 - mid.1),
+            )
+        })
+        .await;
+    scenario.close().await;
+    let rule = refused.expect_err("the padded spend is refused").rule;
+    assert!(
+        matches!(rule, CenRow::H1 | CenRow::H3),
+        "refused on its size or weight: {rule:?}"
+    );
+    assert_eq!(
+        refused_counts,
+        (0, 0),
+        "nothing verified for a form refusal"
+    );
+    assert!(control.is_ok(), "the unpadded spend passes step 1");
+    assert!(
+        control_counts.0 > 0 && control_counts.1 > 0,
+        "the unpadded spend verifies its signatures and proof: {control_counts:?}"
+    );
 }

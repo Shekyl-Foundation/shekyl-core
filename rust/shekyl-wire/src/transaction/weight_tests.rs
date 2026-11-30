@@ -7,16 +7,20 @@
 
 use shekyl_fcmp_proofs::FcmpPlusPlus;
 
-use super::weight::{fcmp_proof_len, FCMP_PROOF_LEN_MAX};
-use super::MAX_FCMP_INPUTS;
-use shekyl_curve_generators::MAX_TREE_DEPTH;
+use super::weight::{
+    fcmp_proof_len, is_legal_shape, max_buildable_inputs, max_inputs_at, max_spends_beside,
+    pqc_auth_weight, spend_weight, spend_weight_beside, BesideSpend, NonCoinbaseOutputs,
+    TREE_DEPTH_FLOOR,
+};
+use super::{MAX_FCMP_INPUTS, TX_WEIGHT_LIMIT};
+use shekyl_curve_generators::{ProofLayers, SpendLayers, MAX_TREE_DEPTH};
 
 /// Measured FCMP++ proof sizes in bytes, indexed `[n_in][tree_depth]` over
 /// `n_in ∈ 0..=8` and `tree_depth ∈ 0..=24` (row and column 0 are unused).
 ///
-/// Emitted by `kat_emit_fcmp_proof_size_table` (in engine-core, where the
-/// synthetic-tree measurement machinery lives) from the depth-consistent
-/// single-path synthetic trees (PF7), and re-measured 2026-09-14 with `PL-D3`
+/// Measured from real proofs over the depth-consistent single-path synthetic
+/// trees (PF7) with generators long enough for every cell, on 2026-09-14 with
+/// `PL-D3`
 /// (`FCMP_SPEND_LINKABILITY.md` §6.2). The series is **non-monotonic** in depth,
 /// because the inner-product argument rounds. These are real proofs' lengths,
 /// so they are the closed form's test vectors, and the closed form is the
@@ -76,26 +80,188 @@ fn the_closed_form_is_every_measured_proof() {
     assert_eq!(cells, 192, "every measured cell was compared");
 }
 
-/// The model's term answers the closed form on the whole legal domain.
+/// The model's term answers the closed form on every layer the formula covers.
 #[test]
 fn the_model_reads_the_closed_form_on_the_legal_domain() {
     for n_in in 1..=MAX_FCMP_INPUTS {
         for depth in 1..=MAX_TREE_DEPTH {
+            let layers = ProofLayers::known(depth);
             assert_eq!(
-                fcmp_proof_len(n_in, depth),
+                fcmp_proof_len(n_in, layers),
                 FcmpPlusPlus::proof_size(n_in, usize::from(depth))
             );
-            assert!(fcmp_proof_len(n_in, depth) <= FCMP_PROOF_LEN_MAX);
         }
     }
 }
 
-/// A depth no transaction can carry answers the conservative maximum, never a
-/// short length that would under-pay, and never a panic in the formula.
+/// A depth the formula does not cover is not a [`ProofLayers`].
 #[test]
-fn an_illegal_depth_answers_the_longest_proof() {
+fn an_illegal_depth_is_not_a_proof_depth() {
     for depth in [0, MAX_TREE_DEPTH + 1, u8::MAX] {
-        assert_eq!(fcmp_proof_len(1, depth), FCMP_PROOF_LEN_MAX);
+        assert!(ProofLayers::new(depth).is_none(), "{depth}");
     }
-    assert_eq!(fcmp_proof_len(0, 2), FCMP_PROOF_LEN_MAX);
+    assert!(
+        SpendLayers::new(1).is_none(),
+        "one layer has nothing to spend"
+    );
+    assert!(NonCoinbaseOutputs::new(1).is_none());
+}
+
+/// The lightest legal spend's weight: a solo signer and a one-byte fee.
+fn lightest(n_in: usize, outputs: NonCoinbaseOutputs, layers: SpendLayers) -> usize {
+    spend_weight(
+        n_in,
+        outputs.get(),
+        layers.as_proof(),
+        0,
+        pqc_auth_weight(),
+        0,
+    )
+}
+
+/// The derived values at today's weight limit (`ICD-R1`, `ICD-R9`), written out
+/// so a change to the limit is a reviewed change here too.
+#[test]
+fn the_derived_cap_and_depth_at_todays_weight_limit() {
+    assert_eq!(TX_WEIGHT_LIMIT, 148_614);
+    assert_eq!(MAX_FCMP_INPUTS, 22);
+    assert_eq!(TREE_DEPTH_FLOOR, 12);
+    assert_eq!(MAX_TREE_DEPTH, 14);
+    let per_depth: Vec<usize> = SpendLayers::each()
+        .map(|layers| max_inputs_at(NonCoinbaseOutputs::FEWEST, layers))
+        .collect();
+    assert_eq!(
+        per_depth,
+        [22, 22, 22, 21, 21, 20, 20, 20, 19, 19, 18, 18, 18]
+    );
+}
+
+/// The count [`max_inputs_at`] answers is the whole boundary: it fits, and no
+/// larger count fits, however the proof's padding steps. The stop-at-first-miss
+/// search is only right if that holds.
+#[test]
+fn the_weight_limit_refuses_every_count_past_the_answer() {
+    for layers in SpendLayers::each() {
+        for outputs in NonCoinbaseOutputs::each() {
+            let most = max_inputs_at(outputs, layers);
+            assert!(
+                most <= MAX_FCMP_INPUTS,
+                "{} outputs at depth {}",
+                outputs.get(),
+                layers.get()
+            );
+            if most > 0 {
+                assert!(lightest(most, outputs, layers) <= TX_WEIGHT_LIMIT);
+            }
+            for n_in in most + 1..=4 * MAX_FCMP_INPUTS {
+                let weight = spend_weight(
+                    n_in,
+                    outputs.get(),
+                    layers.as_proof(),
+                    0,
+                    pqc_auth_weight(),
+                    0,
+                );
+                assert!(
+                    weight > TX_WEIGHT_LIMIT,
+                    "{n_in} inputs, {} outputs at depth {} fit",
+                    outputs.get(),
+                    layers.get()
+                );
+            }
+        }
+    }
+}
+
+/// The input count is the only axis [`is_legal_shape`] still answers. The
+/// output count and the depth are types: one output and a one-layer tree are
+/// not values of those types.
+#[test]
+fn the_legal_shapes_are_the_consensus_shapes() {
+    let two = NonCoinbaseOutputs::FEWEST;
+    let shallow = SpendLayers::SHALLOWEST;
+    assert!(is_legal_shape(MAX_FCMP_INPUTS, two, shallow));
+    assert!(!is_legal_shape(MAX_FCMP_INPUTS + 1, two, shallow));
+    assert!(!is_legal_shape(0, two, shallow));
+    assert!(
+        !is_legal_shape(MAX_FCMP_INPUTS, two, SpendLayers::DEEPEST),
+        "the weight limit binds below the cap at the deepest tree"
+    );
+}
+
+/// A wallet's limit holds at any fee, is the largest count that does, and never
+/// exceeds what consensus can mine.
+#[test]
+fn the_buildable_limit_fits_at_the_widest_fee() {
+    let widest = |n_in, outputs: NonCoinbaseOutputs, layers: SpendLayers| {
+        spend_weight(
+            n_in,
+            outputs.get(),
+            layers.as_proof(),
+            u64::MAX,
+            pqc_auth_weight(),
+            0,
+        )
+    };
+    for layers in SpendLayers::each() {
+        for outputs in NonCoinbaseOutputs::each() {
+            let limit = max_buildable_inputs(outputs, layers);
+            let mineable = max_inputs_at(outputs, layers);
+            assert!(
+                limit <= mineable,
+                "{} outputs at depth {}",
+                outputs.get(),
+                layers.get()
+            );
+            if limit > 0 {
+                assert!(widest(limit, outputs, layers) <= TX_WEIGHT_LIMIT);
+            }
+            if limit < mineable {
+                assert!(widest(limit + 1, outputs, layers) > TX_WEIGHT_LIMIT);
+            }
+        }
+    }
+    let two = NonCoinbaseOutputs::FEWEST;
+    assert_eq!(max_buildable_inputs(two, SpendLayers::known(4)), 22);
+    assert_eq!(max_buildable_inputs(two, SpendLayers::known(5)), 21);
+    assert_eq!(max_buildable_inputs(two, SpendLayers::DEEPEST), 18);
+}
+
+/// A full count-headroom of funding spends beside a bond-post vin is not a
+/// transaction the weight limit admits once the tree is deep enough for the
+/// cap to sit on the boundary.
+#[test]
+fn a_bond_vin_tightens_the_funding_limit_where_the_cap_is_tight() {
+    use super::{bond_post_input_len, BondInputKind, Holdings};
+
+    let two = NonCoinbaseOutputs::FEWEST;
+    let depth_4 = SpendLayers::known(4);
+    let join_market = BesideSpend::new(
+        bond_post_input_len(BondInputKind::JoinMarket, &Holdings::CompleteTree),
+        pqc_auth_weight(),
+    )
+    .expect("a bond vin has bytes");
+    let funding = max_spends_beside(two, depth_4, join_market);
+    assert!(
+        funding < max_buildable_inputs(two, depth_4),
+        "the archival vin is heavier than the slack under a full ToKey selection, funding {funding}"
+    );
+    assert!(
+        spend_weight_beside(
+            funding,
+            two.get(),
+            depth_4.as_proof(),
+            u64::MAX,
+            join_market,
+        ) <= TX_WEIGHT_LIMIT
+    );
+    assert!(
+        spend_weight_beside(
+            funding + 1,
+            two.get(),
+            depth_4.as_proof(),
+            u64::MAX,
+            join_market,
+        ) > TX_WEIGHT_LIMIT
+    );
 }

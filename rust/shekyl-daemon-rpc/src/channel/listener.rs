@@ -242,6 +242,8 @@ async fn connection<S>(
     let app = router.layer(axum::middleware::from_fn(move |request, next| {
         crate::authority::stamp_channel(authority, call.clone(), request, next)
     }));
+    // The session's own door at the pool, dropped with the session.
+    let app = crate::submit::per_connection(app);
     // No hyper timer: the record stream owns the idle and the stalls (§6.3,
     // step 2), so a session is not opened again through a new handshake.
     let mut served =

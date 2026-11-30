@@ -116,10 +116,7 @@ impl NodeFacts for ConnectingNode {
     fn sync_view(&self) -> Result<shekyl_daemon_rpc::sync_facts::SyncViewFacts, FactsFault> {
         self.inner.sync_view()
     }
-    fn pool_counts(
-        &self,
-        scope: PoolScope,
-    ) -> Result<shekyl_daemon_rpc::info_facts::PoolState<PoolCounts>, FactsFault> {
+    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
         self.inner.pool_counts(scope)
     }
     fn pool_spends(&self, key_images: &[shekyl_types::KeyImage]) -> Result<Vec<bool>, FactsFault> {
@@ -134,12 +131,7 @@ impl NodeFacts for ConnectingNode {
         &self,
         ids: &[shekyl_types::TxHash],
         scope: PoolScope,
-    ) -> Result<
-        shekyl_daemon_rpc::info_facts::PoolState<
-            Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>>,
-        >,
-        FactsFault,
-    > {
+    ) -> Result<Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>>, FactsFault> {
         self.inner.pool_bodies(ids, scope)
     }
     fn peers(&self) -> Result<PeerFacts, FactsFault> {

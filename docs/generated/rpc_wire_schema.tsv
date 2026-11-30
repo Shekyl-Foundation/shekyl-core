@@ -281,7 +281,7 @@ daemon_status	field	daemon	emission_multiplier	chain	micro
 daemon_status	field	daemon	burn	chain	micro
 daemon_status	field	daemon	burn_total	chain	amount
 daemon_status	field	daemon	stake_share	chain	micro
-daemon_status	field	daemon	txpool_count	pool	count or null
+daemon_status	field	daemon	txpool_count	pool	count
 daemon_status	field	daemon	started	status	time
 daemon_status	field	daemon	disk_free	status	size
 daemon_status	field	daemon	data_size	status	size
@@ -291,7 +291,6 @@ daemon_status	field	daemon	peer_outbound_count	status	count or null
 daemon_status	field	daemon	peer_inbound_count	status	count or null
 daemon_status	field	daemon	alt_count	status	count
 daemon_status	field	daemon	rpc_connections	status	count
-daemon_status	field	daemon	txpool_retired	status	switch
 daemon_status	field	daemon	posture	status	object (posture)
 daemon_status	field	posture	tor	status	one-of managed|operator|off
 daemon_status	field	posture	clearnet	status	one-of on|off
@@ -328,7 +327,7 @@ daemon_status	field	tor	inbound_count	peers	count
 daemon_status	field	tor	outbound_count	peers	count
 daemon_status	field	tor	peer_white_count	peers	count
 daemon_status	field	tor	peer_gray_count	peers	count
-daemon_status	field	daemon	txpool_private_count	host-only	count or null
+daemon_status	field	daemon	txpool_private_count	host-only	count
 sync_status	method		sync_status	peers	object (sync)
 sync_status	field	sync	height	peers	height
 sync_status	field	sync	target_height	peers	height
@@ -468,7 +467,6 @@ mine_status	field	mine	cause	mining-control	object (diagnostic) or null
 mine_status	field	diagnostic	code	mining-control	text
 mine_status	field	diagnostic	parameter	mining-control	map to text
 mine_status	field	diagnostic	message	mining-control	text
-mine_status	field	mine	txpool_retired	mining-control	switch
 ban_add	method		ban_add	bans	nothing
 ban_add	parameter	ban	host	bans	text
 ban_add	parameter	ban	duration	bans	duration, optional

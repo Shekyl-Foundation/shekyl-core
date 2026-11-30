@@ -389,7 +389,7 @@ pub fn assert_weight_predicted(tx: &Transaction, group: &MultisigAddressPayload,
             &SpendShape {
                 n_in: InputCount::clamped(tx.prefix.inputs.len()),
                 n_out: OutputCount::clamped(tx.prefix.outputs.len()),
-                tree_depth: paid.layers,
+                layers: shekyl_tx_weight::ProofLayers::known(paid.layers),
                 signer,
                 group_payees: &[size],
             },

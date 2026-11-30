@@ -83,12 +83,24 @@ pub async fn handle(
     Extension(authority): Extension<Authority>,
     call: Option<Extension<crate::channel::ChannelCall>>,
     owner: Option<Extension<crate::authority::OwnerLeg>>,
+    conn: Option<Extension<Arc<crate::submit::SubmitConnection>>>,
     body: Bytes,
 ) -> (StatusCode, Json<JsonRpcResponse>) {
     let call = call.map(|Extension(call)| call);
+    let conn = conn.map(|Extension(conn)| conn);
     (
         StatusCode::OK,
-        Json(answer(&state, authority, call.as_ref(), owner.is_some(), &body).await),
+        Json(
+            answer(
+                &state,
+                authority,
+                call.as_ref(),
+                owner.is_some(),
+                conn,
+                &body,
+            )
+            .await,
+        ),
     )
 }
 
@@ -98,6 +110,7 @@ async fn answer(
     authority: Authority,
     call: Option<&crate::channel::ChannelCall>,
     owner: bool,
+    conn: Option<Arc<crate::submit::SubmitConnection>>,
     body: &[u8],
 ) -> JsonRpcResponse {
     let refused = |id: Value, error: RpcError| refusal(id, &error);
@@ -141,7 +154,7 @@ async fn answer(
         return refused(id, error);
     }
     note_admitted(authority, row);
-    match dispatch(state, authority, call, owner, called, params).await {
+    match dispatch(state, authority, call, owner, conn, called, params).await {
         Ok(result) => JsonRpcResponse::success(id, result),
         Err(Failure::Error(error)) => {
             if matches!(error.class, ErrorClass::Internal | ErrorClass::StoreFault) {
@@ -252,6 +265,7 @@ async fn dispatch(
     authority: Authority,
     call: Option<&crate::channel::ChannelCall>,
     owner: bool,
+    conn: Option<Arc<crate::submit::SubmitConnection>>,
     called: Id,
     params: Value,
 ) -> Result<Value, Failure> {
@@ -555,7 +569,7 @@ async fn dispatch(
                 }
             }
             let req = request::<wire::TxSubmit>(params)?;
-            framed(crate::submit::tx_submit(state, host, req.body.into_vec()).await?)
+            framed(crate::submit::tx_submit(host, conn, req.body.into_vec()).await?)
         }
         Id::BlockTemplate => {
             request::<wire::BlockTemplate>(params)?;

@@ -493,13 +493,13 @@ Everything below that Rick has not ruled is **PROPOSED**, for the reason
    `surge_max = (f·T − RandomX) / (zone fill)`, with `f·T` = 40 s and the
    zone fill the worst cold verify of a block twice the zone on the floor
    device (`shekyl-verify-cost`, `benches/block_connect_verify.rs`;
-   `BENCHMARK_ALIGNMENT.md`, the S row). At today's 600 kB fill it reads
-   6.42, 5.61 and 3.93 at tree depths 2, 7 and 24 (the consensus maximum),
-   and 5.75, 5.10 and 3.67 on the conservative bracket; S = 3 is the
-   integer below 3.67, an Assumption until BA-T10. The same composition
-   gives the largest zone each S admits: at depth 24, about 1.18 MB at
-   S = 1 (1.10 MB conservative), about 45 2-in/2-out spends at that depth
-   (59 at genesis depth), and about 0.39 MB at S = 3. The composition uses the worst-verifying shape per
+   `BENCHMARK_ALIGNMENT.md`, the S row). At today's 600 kB fill the floor
+   sweep of 2026-11-28 reads 5.80, 3.30 and 2.02 on the conservative
+   bracket at tree depths 2, 7 and 14 (the derived maximum); S = 2 is the
+   integer below 2.02, an Assumption (C2-R2 Q3, re-signed 2026-11-28). The
+   same composition gives the largest zone each S admits: at depth 14,
+   about 1.21 MB at S = 1 and about 0.61 MB at S = 2, on the conservative
+   bracket (`CEN_I4_INPUT_CAP_DERIVATION.md` §8.2, `ICD-F22`). The composition uses the worst-verifying shape per
    byte, not the 2-in/2-out spend. Verify cost is not in the fold, so the
    sweep reads it from the ledger and prints, per arm and depth tier, the
    largest S its zone admits.

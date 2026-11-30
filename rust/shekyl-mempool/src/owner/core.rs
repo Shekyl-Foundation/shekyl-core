@@ -1,0 +1,526 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The owner's thread.
+//!
+//! One thread holds the [`Pool`] and never runs a proof (RV-3: it is the
+//! one thread every door waits on). Workers run step 1 and hand the result
+//! back as a message. The chain's lane is served first. While the node is
+//! behind, relayed offers wait (A4).
+//!
+//! A panic anywhere here, in a proof, a reply or the event sink, ends the
+//! process: the daemon is built with `panic = "abort"`, so nothing here
+//! tries to catch one.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Receiver, Sender};
+#[cfg(feature = "owner-test-seams")]
+use std::sync::PoisonError;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+
+use shekyl_chain_rules::{AdmissionPolicy, Tip};
+use shekyl_chain_store::store::ChainStore;
+use shekyl_types::{BlockHash, TxHash};
+use shekyl_wire::Transaction;
+
+use super::batch::{Holder, ProofBatch};
+use super::doors::{DoorMaker, Msg, NodeDoor, Offer, OperatorDoor, OutsideDoor};
+use super::lanes::{Capacity, RelayedLane, Source, SourceBound, WorkClass};
+use super::proof::{Job, Judge, ProofDone};
+use super::reading::{
+    Answer, CarriedAnswer, EventSink, EvictAnswer, PoolEvent, PoolRead, PoolRow, RulesAt,
+    ShownAnswer, TipDone, Wall,
+};
+use super::relayed::InFlight;
+use crate::door::stateless;
+use crate::pool::{Pool, ReadScope};
+use crate::relay::shown;
+
+/// How many messages the owner handles before it hands out proof work
+/// again. **Provisional:** a bound so a busy inbox cannot keep the workers
+/// idle, not a measured figure (build brief §10).
+const MESSAGES_PER_SERVE: usize = 64;
+
+/// What the owner needs to start.
+pub struct OwnerParts {
+    /// The pool it now owns.
+    pub pool: Pool,
+    /// The chain it judges against.
+    pub store: Arc<ChainStore>,
+    /// The rule schedule.
+    pub rules: RulesAt,
+    /// The admission policy.
+    pub policy: AdmissionPolicy,
+    /// The wall clock.
+    pub wall: Wall,
+    /// Told what happens.
+    pub events: EventSink,
+    /// What one source may hold: one message's worth, in bytes.
+    pub source_budget: usize,
+    /// The proof workers. At least two. The owner starts
+    /// [`Capacity::workers`] threads, so the scheduler and the threads
+    /// cannot disagree.
+    pub workers: Capacity,
+}
+
+pub(super) struct Owner {
+    pub(super) pool: Pool,
+    pub(super) store: Arc<ChainStore>,
+    pub(super) rules: RulesAt,
+    pub(super) policy: AdmissionPolicy,
+    pub(super) wall: Wall,
+    pub(super) events: EventSink,
+    pub(super) lane: RelayedLane<Offer>,
+    pub(super) capacity: Capacity,
+    pub(super) jobs: Sender<Job>,
+    pub(super) next_job: u64,
+    pub(super) holders: HashMap<u64, Holder>,
+    pub(super) chain_queue: VecDeque<(Holder, Arc<Transaction>)>,
+    pub(super) rerun: VecDeque<InFlight>,
+    pub(super) reconcile: Option<ProofBatch<Vec<Sender<TipDone>>>>,
+    pub(super) tip_waiting: Vec<Sender<TipDone>>,
+    /// The relay floors, read once per tip.
+    pub(super) floors: Option<(Option<Tip>, Arc<[u64]>)>,
+    /// Proof results of refused broadcasts (RV-8, A3).
+    pub(super) kept: HashMap<TxHash, shekyl_chain_rules::StatelessPass>,
+    pub(super) carried: HashMap<u64, ProofBatch<Sender<CarriedAnswer>>>,
+    pub(super) next_round: u64,
+    /// Bodies the next reconcile takes.
+    pub(super) parked: Vec<Arc<Transaction>>,
+    /// What a read hands back, built when asked after a change.
+    pub(super) rows: Option<Arc<[PoolRow]>>,
+    pub(super) shown_rows: Option<Arc<[PoolRow]>>,
+    pub(super) behind: bool,
+}
+
+impl Owner {
+    /// Handle what has arrived, at most [`MESSAGES_PER_SERVE`] at a time,
+    /// then hand out proof work.
+    fn run(mut self, inbox: &Receiver<Msg>) {
+        while let Ok(first) = inbox.recv() {
+            let mut message = first;
+            let mut handled = 0;
+            loop {
+                if matches!(message, Msg::Stop) {
+                    self.drain_on_stop();
+                    return;
+                }
+                self.handle(message);
+                handled += 1;
+                if handled == MESSAGES_PER_SERVE {
+                    break;
+                }
+                match inbox.try_recv() {
+                    Ok(next) => message = next,
+                    Err(_) => break,
+                }
+            }
+            self.serve();
+        }
+    }
+
+    fn handle(&mut self, message: Msg) {
+        match message {
+            Msg::Offer(offer) => self.lane.offer(offer.source, offer),
+            Msg::Behind(behind) => self.behind = behind,
+            Msg::SourceClosed(source) => self.drop_waiting(source),
+            Msg::Shown(txid) => self.note_shown(&txid),
+            Msg::TipMoved(reply) => self.tip_moved(reply),
+            Msg::ProofDone(done) => self.proof_done(done),
+            Msg::Read {
+                scope,
+                reply,
+                pending,
+            } => {
+                let _gone = reply.send(self.read(scope));
+                if let Some(pending) = pending {
+                    pending.store(false, Ordering::Release);
+                }
+            }
+            Msg::TakeShown { parent, reply } => {
+                let _gone = reply.send(self.take_shown(parent));
+            }
+            Msg::EvictSelected {
+                parent,
+                refused,
+                listed,
+                reply,
+            } => {
+                let _gone = reply.send(self.evict_selected(parent, &refused, &listed));
+            }
+            Msg::Carried { bodies, reply } => self.start_carried(bodies, reply),
+            Msg::Flush { ids, reply } => {
+                let _gone = reply.send(self.flush(ids));
+            }
+            #[cfg(feature = "owner-test-seams")]
+            Msg::Plant { tx, record, reply } => {
+                let id = self.pool.plant(tx, record);
+                self.touched();
+                let _gone = reply.send(id);
+            }
+            Msg::Stop => {}
+        }
+    }
+
+    fn drop_waiting(&mut self, source: Source) {
+        for offer in self.lane.close(source) {
+            offer.reply.answered(Answer::Dropped, None);
+        }
+    }
+
+    fn note_shown(&mut self, txid: &TxHash) {
+        if self.pool.fluffed(txid) {
+            self.touched();
+            (self.events)(PoolEvent::ShownChanged);
+        }
+    }
+
+    /// The pool changed: what a read hands back is built again when asked.
+    pub(super) fn touched(&mut self) {
+        self.rows = None;
+        self.shown_rows = None;
+    }
+
+    fn read(&mut self, scope: ReadScope) -> PoolRead {
+        if self.rows.is_none() {
+            let rows: Arc<[PoolRow]> = self
+                .pool
+                .held()
+                .iter()
+                .map(|(id, held)| PoolRow {
+                    id: *id,
+                    tx: Arc::clone(&held.tx),
+                    weight: held.weight,
+                    fee: held.fee,
+                    shown: shown(&held.record),
+                    key_images: held.key_images().into(),
+                })
+                .collect();
+            self.shown_rows = Some(rows.iter().filter(|row| row.shown).cloned().collect());
+            self.rows = Some(rows);
+        }
+        let rows = match scope {
+            ReadScope::Held => &self.rows,
+            ReadScope::Shown => &self.shown_rows,
+        };
+        Arc::clone(rows.as_ref().expect("built above"))
+    }
+
+    fn judged_at(&self, parent: BlockHash) -> bool {
+        self.pool.judged_at().is_some_and(|tip| tip.hash == parent)
+    }
+
+    fn take_shown(&self, parent: BlockHash) -> ShownAnswer {
+        if self.judged_at(parent) {
+            ShownAnswer::Bodies(self.pool.shown_bodies())
+        } else {
+            ShownAnswer::OnAnotherTip
+        }
+    }
+
+    fn evict_selected(
+        &mut self,
+        parent: BlockHash,
+        refused: &[TxHash],
+        listed: &[TxHash],
+    ) -> EvictAnswer {
+        if !self.judged_at(parent) {
+            return EvictAnswer::OnAnotherTip;
+        }
+        let view = self.pool.relay_view();
+        if !listed
+            .iter()
+            .all(|id| view.record(id).is_some_and(|record| shown(&record)))
+        {
+            return EvictAnswer::BodyGone;
+        }
+        let evicted = self.pool.evict(refused, listed);
+        if !evicted.is_empty() {
+            self.touched();
+            (self.events)(PoolEvent::Departed(
+                evicted.iter().map(|(id, _)| *id).collect(),
+            ));
+        }
+        EvictAnswer::Evicted(evicted)
+    }
+
+    fn flush(&mut self, ids: Option<Vec<TxHash>>) -> Vec<TxHash> {
+        let ids = ids.unwrap_or_else(|| self.pool.held().keys().copied().collect());
+        let gone: Vec<TxHash> = self
+            .pool
+            .flush(&ids)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        if !gone.is_empty() {
+            self.touched();
+            (self.events)(PoolEvent::Departed(gone.clone()));
+        }
+        gone
+    }
+
+    /// Give free workers their next job: the chain's first.
+    fn serve(&mut self) {
+        while self.capacity.can_take(WorkClass::Chain) {
+            let Some((holder, tx)) = self.chain_queue.pop_front() else {
+                break;
+            };
+            self.capacity.take(WorkClass::Chain);
+            self.dispatch(holder, tx);
+        }
+        if self.behind {
+            return;
+        }
+        while self.capacity.can_take(WorkClass::Relayed) {
+            if let Some(again) = self.rerun.pop_front() {
+                self.capacity.take(WorkClass::Relayed);
+                let tx = Arc::clone(&again.tx);
+                self.dispatch(Holder::Relayed(again), tx);
+                continue;
+            }
+            let Some((_source, offer)) = self.lane.take_next() else {
+                break;
+            };
+            self.take_offer(offer.source, offer);
+        }
+    }
+
+    pub(super) fn dispatch(&mut self, holder: Holder, tx: Arc<Transaction>) {
+        let id = self.next_job;
+        self.next_job += 1;
+        self.holders.insert(id, holder);
+        // The workers end only after the owner drops this sender.
+        let _sent = self.jobs.send(Job { id, tx });
+    }
+
+    fn proof_done(&mut self, done: ProofDone) {
+        let Some(holder) = self.holders.remove(&done.job) else {
+            return;
+        };
+        match holder {
+            Holder::Relayed(held) => {
+                self.capacity.free(WorkClass::Relayed);
+                self.apply(held, done.step1);
+            }
+            Holder::Reconcile(slot) => {
+                self.capacity.free(WorkClass::Chain);
+                self.on_reconcile_proof(slot, done.step1);
+            }
+            Holder::Carried { round, slot } => {
+                self.capacity.free(WorkClass::Chain);
+                self.on_carried_proof(round, slot, done.step1);
+            }
+        }
+    }
+
+    /// Stopping: everything still waiting is told so.
+    fn drain_on_stop(&mut self) {
+        while let Some((_, offer)) = self.lane.take_next() {
+            offer.reply.answered(Answer::Fault, None);
+        }
+        for held in self.rerun.drain(..) {
+            held.reply.answered(Answer::Fault, None);
+        }
+        for (_, holder) in self.holders.drain() {
+            if let Holder::Relayed(held) = holder {
+                held.reply.answered(Answer::Fault, None);
+            }
+        }
+    }
+}
+
+/// The running owner. Only the node's wiring holds it.
+pub struct OwnerThread {
+    doors: DoorMaker,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl OwnerThread {
+    /// What makes the doors.
+    #[must_use]
+    pub fn doors(&self) -> DoorMaker {
+        self.doors.clone()
+    }
+
+    /// A door for `who` ([`DoorMaker::outside`]).
+    #[must_use]
+    pub fn outside(&self, who: super::lanes::Outside) -> OutsideDoor {
+        self.doors.outside(who)
+    }
+
+    /// The operator's door ([`DoorMaker::operator`]).
+    #[must_use]
+    pub fn operator(&self) -> OperatorDoor {
+        self.doors.operator()
+    }
+
+    /// The node's own door ([`DoorMaker::node`]).
+    #[must_use]
+    pub fn node(&self) -> NodeDoor {
+        self.doors.node()
+    }
+
+    /// Stop the owner and wait for it and its workers.
+    pub fn stop(mut self) {
+        self.join();
+    }
+
+    fn join(&mut self) {
+        let _stopped = self.doors.inbox.send(Msg::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ended = thread.join();
+        }
+    }
+}
+
+impl Drop for OwnerThread {
+    fn drop(&mut self) {
+        self.join();
+    }
+}
+
+/// Step 1 as the door runs it.
+fn door_judge() -> Judge {
+    Arc::new(|tx, view, rule_set, network| {
+        stateless(tx, view, rule_set, network, None).map_err(|_| ())
+    })
+}
+
+/// Start the owner on its own thread, with its workers.
+///
+/// # Errors
+///
+/// The operating system's, if a thread could not be started.
+pub fn spawn(parts: OwnerParts) -> std::io::Result<OwnerThread> {
+    spawn_judged(parts, &door_judge())
+}
+
+/// What a test sees of the owner's step-1 runs, and how it holds them.
+/// Test builds only (`owner-test-seams`).
+#[cfg(feature = "owner-test-seams")]
+#[derive(Clone)]
+pub struct ProofProbe {
+    runs: Arc<std::sync::atomic::AtomicU64>,
+    held: Arc<(Mutex<bool>, std::sync::Condvar)>,
+}
+
+#[cfg(feature = "owner-test-seams")]
+impl ProofProbe {
+    /// Step-1 runs a worker has started.
+    #[must_use]
+    pub fn runs(&self) -> u64 {
+        self.runs.load(Ordering::SeqCst)
+    }
+
+    /// From now on a worker that starts a step 1 waits until [`Self::release`].
+    pub fn hold(&self) {
+        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// Let every held worker run on.
+    pub fn release(&self) {
+        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        self.held.1.notify_all();
+    }
+}
+
+/// [`spawn`], with each step-1 run counted and holdable. Test builds only.
+///
+/// # Errors
+///
+/// The operating system's, if a thread could not be started.
+#[cfg(feature = "owner-test-seams")]
+pub fn spawn_counting(parts: OwnerParts) -> std::io::Result<(OwnerThread, ProofProbe)> {
+    let probe = ProofProbe {
+        runs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        held: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+    };
+    let inner = door_judge();
+    let seen = probe.clone();
+    let judge: Judge = Arc::new(move |tx, view, rule_set, network| {
+        seen.runs.fetch_add(1, Ordering::SeqCst);
+        let mut held = seen.held.0.lock().unwrap_or_else(PoisonError::into_inner);
+        while *held {
+            held = seen
+                .held
+                .1
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(held);
+        inner(tx, view, rule_set, network)
+    });
+    spawn_judged(parts, &judge).map(|owner| (owner, probe))
+}
+
+pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<OwnerThread> {
+    let (inbox, receive) = mpsc::channel();
+    let (jobs, job_queue) = mpsc::channel::<Job>();
+    let job_queue = Arc::new(Mutex::new(job_queue));
+    let network = *parts.pool.network();
+    let worker_count = parts.workers.workers();
+    let mut workers = Vec::with_capacity(worker_count);
+    for index in 0..worker_count {
+        let queue = Arc::clone(&job_queue);
+        let done = inbox.clone();
+        let store = Arc::clone(&parts.store);
+        let rules = Arc::clone(&parts.rules);
+        let judge = Arc::clone(judge);
+        workers.push(
+            thread::Builder::new()
+                .name(format!("pool-proof-{index}"))
+                .spawn(move || {
+                    super::proof::work(&queue, &done, &store, &rules, &network, &judge)
+                })?,
+        );
+    }
+    let owner = Owner {
+        pool: parts.pool,
+        store: parts.store,
+        rules: parts.rules,
+        policy: parts.policy,
+        wall: parts.wall,
+        events: parts.events,
+        lane: RelayedLane::new(),
+        capacity: parts.workers,
+        jobs,
+        next_job: 0,
+        holders: HashMap::new(),
+        chain_queue: VecDeque::new(),
+        rerun: VecDeque::new(),
+        reconcile: None,
+        tip_waiting: Vec::new(),
+        floors: None,
+        kept: HashMap::new(),
+        carried: HashMap::new(),
+        next_round: 0,
+        parked: Vec::new(),
+        rows: None,
+        shown_rows: None,
+        behind: false,
+    };
+    let thread = thread::Builder::new()
+        .name("pool-owner".to_string())
+        .spawn(move || {
+            owner.run(&receive);
+            for worker in workers {
+                let _ended = worker.join();
+            }
+        })?;
+    Ok(OwnerThread {
+        doors: DoorMaker {
+            inbox,
+            source_budget: parts.source_budget,
+            operator: SourceBound::new(parts.source_budget),
+        },
+        thread: Some(thread),
+    })
+}
+
+#[cfg(test)]
+#[path = "core_tests.rs"]
+mod tests;

@@ -13,7 +13,10 @@
 //! `NOTIFY_NEW_TRANSACTIONS` it receives with its fluff flag, and forwards
 //! nothing: a stem sent to it is swallowed. A test can also make it send a
 //! transaction on its own session. It listens (the daemon dials it, so it
-//! can take an outbound stem slot) or dials the daemon.
+//! can take an outbound stem slot) or dials the daemon. It records each
+//! pool refill request (`NOTIFY_GET_TXPOOL_COMPLEMENT`) and answers one
+//! only when the test hands it the reply, so a test can read the node
+//! between the request and the answer.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
@@ -24,8 +27,9 @@ use std::time::{Duration, Instant};
 
 use shekyl_levin::{
     invoke, notify, response, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest,
-    HandshakeResponse, NewTransactions, PortableMap, Received, TimedSyncResponse,
-    COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, NOTIFY_NEW_TRANSACTIONS,
+    HandshakeResponse, NewTransactions, PortableMap, Received, ResponseTxpoolComplement,
+    TimedSyncResponse, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, NOTIFY_GET_TXPOOL_COMPLEMENT,
+    NOTIFY_NEW_TRANSACTIONS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_p2p_transport::{Initiator, RecvHalf, Responder, SendHalf};
 
@@ -50,6 +54,7 @@ pub(super) struct TestPeer {
     /// Where it listens, for a listening peer.
     pub(super) addr: SocketAddrV4,
     heard: Arc<Mutex<Vec<Heard>>>,
+    refill_asks: Arc<Mutex<Vec<Instant>>>,
     live: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     send: Sender<Vec<u8>>,
@@ -120,6 +125,25 @@ impl TestPeer {
             .clone()
     }
 
+    /// When each pool refill request arrived, in order.
+    pub(super) fn refill_asks(&self) -> Vec<Instant> {
+        self.refill_asks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Answer the open refill request on this peer's session with `txs`,
+    /// the last batch.
+    pub(super) fn answer_refill(&self, txs: Vec<Vec<u8>>) {
+        let body = ResponseTxpoolComplement { txs, more: false }
+            .store()
+            .expect("encode a refill answer");
+        self.send
+            .send(notify(NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, &body))
+            .expect("the peer's session is running");
+    }
+
     /// Send `blob` to the daemon on this peer's own session, as a fluff.
     pub(super) fn fluff(&self, blob: &[u8]) {
         let body = NewTransactions {
@@ -147,6 +171,7 @@ impl Drop for TestPeer {
 #[derive(Clone)]
 struct Shared {
     heard: Arc<Mutex<Vec<Heard>>>,
+    refill_asks: Arc<Mutex<Vec<Instant>>>,
     live: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 }
@@ -155,6 +180,7 @@ impl Shared {
     fn new() -> Self {
         Self {
             heard: Arc::new(Mutex::new(Vec::new())),
+            refill_asks: Arc::new(Mutex::new(Vec::new())),
             live: Arc::new(AtomicBool::new(false)),
             stop: Arc::new(AtomicBool::new(false)),
         }
@@ -169,6 +195,7 @@ impl Shared {
         TestPeer {
             addr,
             heard: self.heard,
+            refill_asks: self.refill_asks,
             live: self.live,
             stop: self.stop,
             send,
@@ -315,6 +342,15 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Vec<u8>>, initi
                                 txs: notify.txs,
                             });
                     }
+                }
+                Ok(Some(Received::Notification { command, .. }))
+                    if command == NOTIFY_GET_TXPOOL_COMPLEMENT =>
+                {
+                    shared
+                        .refill_asks
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(Instant::now());
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => break,

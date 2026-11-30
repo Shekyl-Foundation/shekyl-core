@@ -78,13 +78,18 @@ pub fn normal_tx_shape() -> (InputCount, OutputCount) {
 
 /// Archival bytes one ordinary (1-in / 2-out) transaction adds to the fold
 /// when the curve tree holds `chain_leaves` outputs — the production
-/// predictor's archival length at the production depth, never a byte model of
+/// predictor's archival length at the spend depth its fee prices
+/// ([`spend_layers`](crate::calibration::spend_layers)), never a byte model of
 /// the sim's own (DQ-2G dep-don't-mirror). Fee-independent: the fee varint is
 /// in the unprunable prefix.
 #[must_use]
 pub fn normal_tx_archival_bytes(chain_leaves: u64) -> u64 {
     let (n_in, n_out) = normal_tx_shape();
-    predict_archival_len(n_in, n_out, tree_depth_for_leaves(chain_leaves)) as u64
+    predict_archival_len(
+        n_in,
+        n_out,
+        crate::calibration::spend_layers(tree_depth_for_leaves(chain_leaves)).as_proof(),
+    ) as u64
 }
 
 /// Fee of one ordinary (1-in / 2-out) transaction when the curve tree holds
@@ -99,11 +104,17 @@ pub(crate) fn ordinary_tx_fee(chain_leaves: u64, rate: PerByteRate) -> Option<u6
 
 /// Weight of one ordinary (1-in / 2-out) transaction paying `fee_atomic`
 /// when the curve tree holds `chain_leaves` outputs — the production
-/// predictor's, the fee's varint included.
+/// predictor's, the fee's varint included, at the spend depth its fee prices
+/// ([`spend_layers`](crate::calibration::spend_layers)).
 #[must_use]
 pub(crate) fn ordinary_tx_weight(chain_leaves: u64, fee_atomic: u64) -> u64 {
     let (n_in, n_out) = normal_tx_shape();
-    predict_weight(n_in, n_out, tree_depth_for_leaves(chain_leaves), fee_atomic) as u64
+    predict_weight(
+        n_in,
+        n_out,
+        crate::calibration::spend_layers(tree_depth_for_leaves(chain_leaves)).as_proof(),
+        fee_atomic,
+    ) as u64
 }
 
 /// Outputs the honest chain has added, in fold order.

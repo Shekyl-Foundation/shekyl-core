@@ -26,7 +26,8 @@ use super::super::submit_lifecycle::{HeldSendFact, ReleasePersistence, WatchdogH
 use super::super::submit_watchdog::{self, HeldSubmit};
 use super::super::traits::{LedgerEngine, PendingTxEngine};
 use super::super::transaction_submitter::TransactionSubmitter;
-use super::engine::{BuildReservationCleanup, BuildSelected, LocalPendingTx};
+use super::engine::{BuildSelected, LocalPendingTx};
+use super::reservation_cleanup::BuildReservationCleanup;
 use super::support::{
     build_error_kind, emit_build_failed, fail_build_after_attempted,
     map_curve_tree_handle_error_for_send, map_fee_estimator_error, map_signer_error, TreeSpendGate,
@@ -288,14 +289,15 @@ where
         // synchronous selection classifies the condition (`WalletTooYoungToSpend`
         // / `SpendUnavailableRebuilding`) or, with no tree, the assembly step
         // below refuses (a spend requires the curve tree — no synthetic
-        // fallback). The depth sizes the FCMP++ proof weight for fee estimation;
-        // its `1` default is inert because those unresolved cases never assemble.
+        // fallback). The depth sizes the input limit. Unresolved, and a tree
+        // with nothing to spend, are `None`: selection uses the count cap and
+        // does not invent a spend depth.
         // One horizon for the build (A17): the reference it binds and the
         // classifier that picks its candidates both come from this tip.
         let horizon = shekyl_engine_state::SpendHorizon::at_tip(
             self.ledger.with_ledger_block(LedgerBlock::height),
         );
-        let (reference, tree_depth) = match &self.curve_tree {
+        let (reference, layers) = match &self.curve_tree {
             Some(handle) => match horizon.reference() {
                 Some(rh)
                     if matches!(
@@ -327,12 +329,12 @@ where
                             curve_tree_root: CurveTreeRoot::from_bytes(curve_tree_root),
                             block_hash,
                         }),
-                        depth,
+                        shekyl_tx_weight::SpendLayers::new(depth),
                     )
                 }
-                _ => (None, 1u8),
+                _ => (None, None),
             },
-            None => (None, 1u8),
+            None => (None, None),
         };
         let BuildSelected {
             assemble_inputs,
@@ -344,7 +346,7 @@ where
             tree_gate,
             horizon,
             reference,
-            tree_depth,
+            layers,
         )?;
         let mut reservation_cleanup = BuildReservationCleanup::new(self, meta.reservation_id);
 
@@ -387,7 +389,8 @@ where
         // weight the fee did not cover. Holds as a tautology under a valid
         // reference; never fires benignly. The batch is to one tree by
         // construction (R-26), so its depth is every path's.
-        if paths.tree().tree_depth != tree_depth {
+        let priced_depth = layers.map(shekyl_tx_weight::SpendLayers::get).unwrap_or(1);
+        if paths.tree().tree_depth != priced_depth {
             return Err(fail_build_after_attempted(
                 self.sink.as_ref(),
                 SendError::BuildInvariant {

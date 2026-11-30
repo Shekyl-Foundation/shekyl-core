@@ -38,11 +38,11 @@
 //! The coinbase, the header and the section budget are the template
 //! builder's (`shekyl-block-template`); this selects the listed bodies.
 
+use crate::record::ReceivedHour;
 use shekyl_chain_rules::{
     tx_against, BlockArchivalKeys, CenRow, ChainView, Fault, FormAttempt, InvalidBlock, RuleSet,
     StatelessPass, TxSlot, VerifiedReference,
 };
-use shekyl_chain_store::pool::ReceivedHour;
 use shekyl_network::NetworkId;
 use shekyl_types::TxHash;
 use shekyl_units::AtomicUnits;
@@ -96,7 +96,7 @@ pub struct Selected {
 #[derive(Clone, Debug)]
 pub struct ShownBody {
     id: TxHash,
-    tx: Transaction,
+    tx: std::sync::Arc<Transaction>,
     weight: u64,
     fee: AtomicUnits,
     received: ReceivedHour,
@@ -113,7 +113,7 @@ impl Pool {
             .filter(|(_, held)| shown(&held.record))
             .map(|(id, held)| ShownBody {
                 id: *id,
-                tx: held.tx.clone(),
+                tx: std::sync::Arc::clone(&held.tx),
                 weight: held.weight,
                 fee: held.fee,
                 received: held.record.received,
