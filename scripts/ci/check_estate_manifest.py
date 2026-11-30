@@ -14,11 +14,14 @@ GUI and prism hold their copies to shekyl-core `dev`'s manifest (ruled
 that touch `.cursor/rules/` and daily). The fix for any failure in a consumer
 is to copy the file again from shekyl-core, never to edit the copy.
 
-The same mechanism holds a second copy set, `--set ct-barrier`: the value
-barrier `rust/shekyl-ct-barrier`, canonical in shekyl-core (Rick, 2026-11-29),
-whose `src/lib.rs`, `AUDIT.md` and `LICENSE` another repository carries as a
-hash-checked copy. Its manifest is the crate's `COPY_MANIFEST`, with paths
-relative to the crate; a consumer passes its copy's directory as `--root`.
+The same checker holds every other verbatim copy set. `--set ct-barrier` is
+the value barrier `rust/shekyl-ct-barrier`, canonical in shekyl-core (Rick,
+2026-11-29), whose `src/lib.rs`, `AUDIT.md` and `LICENSE` another repository
+carries as a hash-checked copy. Its manifest is the crate's `COPY_MANIFEST`,
+with paths relative to the crate; a consumer passes its copy's directory as
+`--root`. A further fixed copy set is another `CopySet` value. The estate is
+the one set whose membership is discovered (`scope: estate`); a second
+discovered set should grow a scanner when it has a caller.
 
 Usage:
   check_estate_manifest.py                       shekyl-core: the manifest matches the files
@@ -39,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 
 RULES = ".cursor/rules"
 MANIFEST = f"{RULES}/ESTATE_MANIFEST"
@@ -48,6 +52,12 @@ ALSO = (
     "scripts/ci/check_rule_scope.py",
     "scripts/ci/check_vacated_rule_numbers.py",
 )
+# Fewer estate rules than this, and a green manifest would mean the gate
+# checked nothing (rule 47).
+MIN_ESTATE_RULES = 5
+# How many digest characters a drift line shows. The compare is on the
+# full digest; the prefix is only so the line stays readable.
+SHOWN_DIGEST = 12
 CT_BARRIER = "rust/shekyl-ct-barrier"
 CT_MANIFEST = "COPY_MANIFEST"
 CT_FILES = ("AUDIT.md", "LICENSE", "src/lib.rs")
@@ -61,6 +71,73 @@ HEADER = (
     "# shekyl-gui-wallet and shekyl-prism. sha256 and path, one per line.\n"
     "# Generated: scripts/ci/check_estate_manifest.py --write. Never edit by hand.\n"
 )
+
+
+@dataclass(frozen=True)
+class CopySet:
+    """One verbatim copy set. Paths are relative to the set root.
+
+    On the canonical side the set root is ``--root`` joined with
+    ``canonical_subdir`` (empty when ``--root`` already is the set). A
+    consumer passes the directory that holds the copy, so its set root is
+    ``--root``. ``fixed_files`` is the whole membership of a crate-shaped
+    set. ``None`` means the estate: every ``scope: estate`` rule, plus the
+    companions in ``ALSO``.
+    """
+
+    key: str
+    manifest_rel: str
+    header: str
+    canonical_subdir: str
+    fixed_files: tuple[str, ...] | None
+    canonical_ok: str
+    consumer_ok: str
+    canonical_drift: str
+    consumer_drift: str
+    fix_write: str
+    fix_copy: str
+    manifest_phrase: str
+
+    def label(self) -> str:
+        if self.canonical_subdir:
+            return f"{self.canonical_subdir}/{self.manifest_rel}"
+        return self.manifest_rel
+
+    def set_root(self, repo_root: str, *, consumer: bool) -> str:
+        if consumer or not self.canonical_subdir:
+            return repo_root
+        return os.path.join(repo_root, self.canonical_subdir)
+
+
+ESTATE = CopySet(
+    key="estate",
+    manifest_rel=MANIFEST,
+    header=HEADER,
+    canonical_subdir="",
+    fixed_files=None,
+    canonical_ok="OK: {label} matches the {n} estate files.",
+    consumer_ok="OK: all {n} estate files match shekyl-core dev.",
+    canonical_drift="FAIL: {label} does not match the estate files:",
+    consumer_drift="FAIL: the estate copies drifted from shekyl-core dev:",
+    fix_write="Fix: scripts/ci/check_estate_manifest.py --write, in the same commit as the estate edit.",
+    fix_copy="Fix: copy each file again from shekyl-core dev; never edit an estate copy here.",
+    manifest_phrase="estate manifest",
+)
+CT_BARRIER_SET = CopySet(
+    key="ct-barrier",
+    manifest_rel=CT_MANIFEST,
+    header=CT_HEADER,
+    canonical_subdir=CT_BARRIER,
+    fixed_files=CT_FILES,
+    canonical_ok="OK: {label} matches the barrier's {n} files.",
+    consumer_ok="OK: the barrier copy's {n} files match shekyl-core dev.",
+    canonical_drift="FAIL: {label} does not match the barrier's files:",
+    consumer_drift="FAIL: the barrier copy drifted from shekyl-core dev:",
+    fix_write="Fix: scripts/ci/check_estate_manifest.py --set ct-barrier --write, in the same commit as the edit.",
+    fix_copy="Fix: copy each file again from shekyl-core dev; never edit the copy here.",
+    manifest_phrase="barrier manifest",
+)
+SETS = {s.key: s for s in (ESTATE, CT_BARRIER_SET)}
 
 
 def sha256(path: str) -> str:
@@ -82,10 +159,15 @@ def estate_rules(root: str) -> list[str]:
     return out
 
 
-def render(root: str) -> str:
-    paths = estate_rules(root) + [p for p in ALSO]
+def members(root: str, spec: CopySet) -> list[str]:
+    if spec.fixed_files is not None:
+        return list(spec.fixed_files)
+    return estate_rules(root) + list(ALSO)
+
+
+def render(root: str, spec: CopySet, paths: list[str]) -> str:
     lines = [f"{sha256(os.path.join(root, p))}  {p}" for p in sorted(paths)]
-    return HEADER + "\n".join(lines) + "\n"
+    return spec.header + "\n".join(lines) + "\n"
 
 
 def parse(text: str) -> dict[str, str]:
@@ -98,112 +180,86 @@ def parse(text: str) -> dict[str, str]:
     return rows
 
 
-def check_core(root: str, write: bool) -> int:
-    rules = estate_rules(root)
-    if len(rules) < 5:
-        print(f"FAIL: {len(rules)} estate rules found under {RULES}; the manifest would describe nothing")
-        return 1
-    for p in ALSO:
-        if not os.path.isfile(os.path.join(root, p)):
-            print(f"FAIL: {p} is missing")
+def shown(digest: str) -> str:
+    return digest[:SHOWN_DIGEST]
+
+
+def report_drift(title: str, have: str, want: str, fix: str) -> int:
+    got, expected = parse(have), parse(want)
+    print(title)
+    for path in sorted(set(got) | set(expected)):
+        if got.get(path) != expected.get(path):
+            print(f"  {path}: manifest {shown(got.get(path, 'absent'))}, file {shown(expected.get(path, 'absent'))}")
+    print(fix)
+    return 1
+
+
+def reject_manifest(spec: CopySet, against: str, want: dict[str, str]) -> str | None:
+    """A manifest that is not this set's. None when the shape is acceptable."""
+    if spec.fixed_files is not None:
+        found, expect = sorted(want), sorted(spec.fixed_files)
+        if found != expect:
+            return f"FAIL: {against} lists {found}; not shekyl-core's {spec.manifest_phrase} {expect}"
+        return None
+    if len(want) < MIN_ESTATE_RULES:
+        return f"FAIL: {against} lists {len(want)} files; not shekyl-core's {spec.manifest_phrase}"
+    return None
+
+
+def check_canonical(set_root: str, spec: CopySet, write: bool) -> int:
+    if spec.fixed_files is None:
+        found = estate_rules(set_root)
+        if len(found) < MIN_ESTATE_RULES:
+            print(f"FAIL: {len(found)} estate rules found under {RULES}; the manifest would describe nothing")
             return 1
-    want = render(root)
-    path = os.path.join(root, MANIFEST)
+    paths = members(set_root, spec)
+    for path in paths:
+        if not os.path.isfile(os.path.join(set_root, path)):
+            shown_path = f"{spec.canonical_subdir}/{path}" if spec.canonical_subdir else path
+            print(f"FAIL: {shown_path} is missing")
+            return 1
+    want = render(set_root, spec, paths)
+    manifest = os.path.join(set_root, spec.manifest_rel)
     if write:
-        with open(path, "w", encoding="utf-8") as fh:
+        with open(manifest, "w", encoding="utf-8") as fh:
             fh.write(want)
-        print(f"wrote {MANIFEST}: {len(parse(want))} files")
+        print(f"wrote {spec.label()}: {len(parse(want))} files")
         return 0
-    have = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
+    have = ""
+    if os.path.isfile(manifest):
+        with open(manifest, encoding="utf-8") as fh:
+            have = fh.read()
     if have != want:
-        a, b = parse(have), parse(want)
-        print(f"FAIL: {MANIFEST} does not match the estate files:")
-        for p in sorted(set(a) | set(b)):
-            if a.get(p) != b.get(p):
-                print(f"  {p}: manifest {a.get(p, 'absent')[:12]}, file {b.get(p, 'absent')[:12]}")
-        print("Fix: scripts/ci/check_estate_manifest.py --write, in the same commit as the estate edit.")
-        return 1
-    print(f"OK: {MANIFEST} matches the {len(parse(want))} estate files.")
+        return report_drift(spec.canonical_drift.format(label=spec.label()), have, want, spec.fix_write)
+    print(spec.canonical_ok.format(label=spec.label(), n=len(parse(want))))
     return 0
 
 
-def ct_render(crate: str) -> str:
-    lines = [f"{sha256(os.path.join(crate, p))}  {p}" for p in sorted(CT_FILES)]
-    return CT_HEADER + "\n".join(lines) + "\n"
-
-
-def check_ct_core(root: str, write: bool) -> int:
-    crate = os.path.join(root, CT_BARRIER)
-    for p in CT_FILES:
-        if not os.path.isfile(os.path.join(crate, p)):
-            print(f"FAIL: {CT_BARRIER}/{p} is missing")
-            return 1
-    want = ct_render(crate)
-    path = os.path.join(crate, CT_MANIFEST)
-    if write:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(want)
-        print(f"wrote {CT_BARRIER}/{CT_MANIFEST}: {len(parse(want))} files")
-        return 0
-    have = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
-    if have != want:
-        a, b = parse(have), parse(want)
-        print(f"FAIL: {CT_BARRIER}/{CT_MANIFEST} does not match the barrier's files:")
-        for p in sorted(set(a) | set(b)):
-            if a.get(p) != b.get(p):
-                print(f"  {p}: manifest {a.get(p, 'absent')[:12]}, file {b.get(p, 'absent')[:12]}")
-        print("Fix: scripts/ci/check_estate_manifest.py --set ct-barrier --write, in the same commit as the edit.")
-        return 1
-    print(f"OK: {CT_BARRIER}/{CT_MANIFEST} matches the barrier's {len(parse(want))} files.")
-    return 0
-
-
-def check_ct_consumer(root: str, against: str) -> int:
+def check_consumer(set_root: str, spec: CopySet, against: str) -> int:
     with open(against, encoding="utf-8") as fh:
         want = parse(fh.read())
-    if sorted(want) != sorted(CT_FILES):
-        print(f"FAIL: {against} lists {sorted(want)}; not shekyl-core's barrier manifest {sorted(CT_FILES)}")
+    foreign = reject_manifest(spec, against, want)
+    if foreign:
+        print(foreign)
         return 1
     fails = []
-    for p, digest in sorted(want.items()):
-        full = os.path.join(root, p)
+    for path, digest in sorted(want.items()):
+        full = os.path.join(set_root, path)
         if not os.path.isfile(full):
-            fails.append(f"{p}: missing here")
+            fails.append(f"{path}: missing here")
         elif sha256(full) != digest:
-            fails.append(f"{p}: differs from shekyl-core dev")
+            fails.append(f"{path}: differs from shekyl-core dev")
+    if spec.fixed_files is None:
+        for path in estate_rules(set_root):
+            if path not in want:
+                fails.append(f"{path}: says scope: estate but shekyl-core has no such estate file")
     if fails:
-        print("FAIL: the barrier copy drifted from shekyl-core dev:")
-        for f in fails:
-            print("  " + f)
-        print("Fix: copy each file again from shekyl-core dev; never edit the copy here.")
+        print(spec.consumer_drift)
+        for line in fails:
+            print("  " + line)
+        print(spec.fix_copy)
         return 1
-    print(f"OK: the barrier copy's {len(want)} files match shekyl-core dev.")
-    return 0
-
-
-def check_consumer(root: str, against: str) -> int:
-    with open(against, encoding="utf-8") as fh:
-        want = parse(fh.read())
-    if len(want) < 5:
-        print(f"FAIL: {against} lists {len(want)} files; not shekyl-core's estate manifest")
-        return 1
-    fails = []
-    for p, digest in sorted(want.items()):
-        full = os.path.join(root, p)
-        if not os.path.isfile(full):
-            fails.append(f"{p}: missing here")
-        elif sha256(full) != digest:
-            fails.append(f"{p}: differs from shekyl-core dev")
-    for p in estate_rules(root):
-        if p not in want:
-            fails.append(f"{p}: says scope: estate but shekyl-core has no such estate file")
-    if fails:
-        print("FAIL: the estate copies drifted from shekyl-core dev:")
-        for f in fails:
-            print("  " + f)
-        print("Fix: copy each file again from shekyl-core dev; never edit an estate copy here.")
-        return 1
-    print(f"OK: all {len(want)} estate files match shekyl-core dev.")
+    print(spec.consumer_ok.format(n=len(want)))
     return 0
 
 
@@ -214,6 +270,27 @@ def selftest(root: str) -> int:
     def run(d: str, *args: str) -> int:
         return subprocess.run([sys.executable, me, "--root", d, *args], capture_output=True, text=True).returncode
 
+    def flip(path: str) -> None:
+        with open(path, "rb") as fh:
+            data = bytearray(fh.read())
+        data[-2] ^= 0x01
+        with open(path, "wb") as fh:
+            fh.write(bytes(data))
+
+    def canonical_cycle(repo: str, args: tuple[str, ...], absent: str, clean: str, edited: str, edit_rel: str) -> None:
+        nonlocal ok
+        steps = []
+        steps.append((absent, run(repo, *args) != 0))
+        run(repo, *args, "--write")
+        steps.append((clean, run(repo, *args) == 0))
+        with open(os.path.join(repo, edit_rel), "a", encoding="utf-8") as fh:
+            fh.write("x")
+        steps.append((edited, run(repo, *args) != 0))
+        run(repo, *args, "--write")
+        for name, passed in steps:
+            print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
+            ok &= passed
+
     with tempfile.TemporaryDirectory() as t:
         core, cons = os.path.join(t, "core"), os.path.join(t, "cons")
         for d in (core, cons):
@@ -221,62 +298,66 @@ def selftest(root: str) -> int:
             os.makedirs(os.path.join(d, "scripts/ci"))
         for i in range(6):
             body = f"---\ndescription: d\nalwaysApply: true\nscope: estate\nrepos: [core, gui, prism]\n---\n# rule {i}\n"
-            open(os.path.join(core, RULES, f"0{i}-r.mdc"), "w").write(body)
-        open(os.path.join(core, RULES, "106-core-only.mdc"), "w").write("---\ndescription: d\nscope: core\n---\n")
-        for p in ALSO:
-            open(os.path.join(core, p), "w").write(f"stand-in for {p}\n")
-        steps = []
-        steps.append(("core: no manifest", run(core) != 0))
-        run(core, "--write")
-        steps.append(("core: manifest written, clean", run(core) == 0))
-        with open(os.path.join(core, RULES, "03-r.mdc"), "a") as fh:
-            fh.write("x")
-        steps.append(("core: estate edited without --write", run(core) != 0))
-        run(core, "--write")
+            with open(os.path.join(core, RULES, f"0{i}-r.mdc"), "w", encoding="utf-8") as fh:
+                fh.write(body)
+        with open(os.path.join(core, RULES, "106-core-only.mdc"), "w", encoding="utf-8") as fh:
+            fh.write("---\ndescription: d\nscope: core\n---\n")
+        for path in ALSO:
+            with open(os.path.join(core, path), "w", encoding="utf-8") as fh:
+                fh.write(f"stand-in for {path}\n")
+        canonical_cycle(
+            core, (),
+            "core: no manifest",
+            "core: manifest written, clean",
+            "core: estate edited without --write",
+            os.path.join(RULES, "03-r.mdc"),
+        )
         man = os.path.join(t, "manifest")
         shutil.copy(os.path.join(core, MANIFEST), man)
-        for p in parse(open(man).read()):
-            shutil.copy(os.path.join(core, p), os.path.join(cons, p))
-        steps.append(("consumer: exact copies", run(cons, "--against", man) == 0))
+        for path in parse(open(man, encoding="utf-8").read()):
+            dest = os.path.join(cons, path)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy(os.path.join(core, path), dest)
+        steps = [("consumer: exact copies", run(cons, "--against", man) == 0)]
         target = os.path.join(cons, RULES, "02-r.mdc")
-        data = bytearray(open(target, "rb").read())
-        data[-2] ^= 0x01
-        open(target, "wb").write(bytes(data))
+        flip(target)
         steps.append(("consumer: one-byte edit in a copy", run(cons, "--against", man) != 0))
         shutil.copy(os.path.join(core, RULES, "02-r.mdc"), target)
         os.remove(os.path.join(cons, RULES, "04-r.mdc"))
         steps.append(("consumer: a copy missing", run(cons, "--against", man) != 0))
         shutil.copy(os.path.join(core, RULES, "04-r.mdc"), os.path.join(cons, RULES, "04-r.mdc"))
-        open(os.path.join(cons, RULES, "07-stray.mdc"), "w").write(
-            "---\ndescription: d\nalwaysApply: true\nscope: estate\nrepos: [gui]\n---\n")
+        with open(os.path.join(cons, RULES, "07-stray.mdc"), "w", encoding="utf-8") as fh:
+            fh.write("---\ndescription: d\nalwaysApply: true\nscope: estate\nrepos: [gui]\n---\n")
         steps.append(("consumer: an estate file core does not have", run(cons, "--against", man) != 0))
-        # The barrier's copy set.
+
         crate = os.path.join(core, CT_BARRIER)
         os.makedirs(os.path.join(crate, "src"))
-        for p in CT_FILES:
-            open(os.path.join(crate, p), "w").write(f"stand-in for {p}\n")
+        for path in CT_FILES:
+            with open(os.path.join(crate, path), "w", encoding="utf-8") as fh:
+                fh.write(f"stand-in for {path}\n")
         ct = ("--set", "ct-barrier")
-        steps.append(("ct-barrier core: no manifest", run(core, *ct) != 0))
-        run(core, *ct, "--write")
-        steps.append(("ct-barrier core: manifest written, clean", run(core, *ct) == 0))
-        open(os.path.join(crate, "src/lib.rs"), "a").write("x")
-        steps.append(("ct-barrier core: edited without --write", run(core, *ct) != 0))
-        run(core, *ct, "--write")
+        canonical_cycle(
+            core, ct,
+            "ct-barrier core: no manifest",
+            "ct-barrier core: manifest written, clean",
+            "ct-barrier core: edited without --write",
+            os.path.join(CT_BARRIER, "src/lib.rs"),
+        )
         ctman, copy = os.path.join(t, "ct-manifest"), os.path.join(t, "copy")
         shutil.copy(os.path.join(crate, CT_MANIFEST), ctman)
         os.makedirs(os.path.join(copy, "src"))
-        for p in CT_FILES:
-            shutil.copy(os.path.join(crate, p), os.path.join(copy, p))
+        for path in CT_FILES:
+            shutil.copy(os.path.join(crate, path), os.path.join(copy, path))
         steps.append(("ct-barrier consumer: exact copy", run(copy, *ct, "--against", ctman) == 0))
-        open(os.path.join(copy, "AUDIT.md"), "a").write("x")
+        flip(os.path.join(copy, "AUDIT.md"))
         steps.append(("ct-barrier consumer: one edited file", run(copy, *ct, "--against", ctman) != 0))
         shutil.copy(os.path.join(crate, "AUDIT.md"), os.path.join(copy, "AUDIT.md"))
         os.remove(os.path.join(copy, "LICENSE"))
         steps.append(("ct-barrier consumer: a file missing", run(copy, *ct, "--against", ctman) != 0))
         steps.append(("ct-barrier consumer: the estate manifest given", run(copy, *ct, "--against", man) != 0))
-    for name, passed in steps:
-        print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
-        ok &= passed
+        for name, passed in steps:
+            print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
+            ok &= passed
     return 0 if ok else 1
 
 
@@ -286,17 +367,15 @@ def main() -> int:
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--against")
     ap.add_argument("--selftest", action="store_true")
-    ap.add_argument("--set", choices=("estate", "ct-barrier"), default="estate")
-    a = ap.parse_args()
-    if a.selftest:
-        return selftest(a.root)
-    if a.set == "ct-barrier":
-        if a.against:
-            return check_ct_consumer(a.root, a.against)
-        return check_ct_core(a.root, a.write)
-    if a.against:
-        return check_consumer(a.root, a.against)
-    return check_core(a.root, a.write)
+    ap.add_argument("--set", choices=tuple(SETS), default="estate")
+    args = ap.parse_args()
+    if args.selftest:
+        return selftest(args.root)
+    spec = SETS[args.set]
+    set_root = spec.set_root(args.root, consumer=args.against is not None)
+    if args.against:
+        return check_consumer(set_root, spec, args.against)
+    return check_canonical(set_root, spec, args.write)
 
 
 if __name__ == "__main__":
