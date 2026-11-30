@@ -401,11 +401,10 @@ wallet ships, fips204 0.5.0 branches on secret coefficients in `infinity_norm`,
   assume the valid range.
 - **What it does not cover.** It runs on x86_64 with checkct's toolchain
   (`nightly-2025-12-04`, the closest to the shipped LLVM) and its freestanding
-  target, not the shipped binary. The shipped-profile aarch64 and x86_64 builds are
-  checked by `scripts/ci/check_fips204_branch_counts.py`, which runs the fork's
-  `shekyl/check_branch_counts.py` with the pair recorded for
-  `ca3_pq_sign_timing`. The nightly `fips204-branch-count` job runs the
-  x86_64 pair.
+  target, not the shipped binary. The shipped binaries are checked by
+  `scripts/ci/ct_branch_gate.py` (its `fips204-helpers` subject, enforcing, and
+  `fips204`, report-only until `CA-5`'s review), per pull request on Linux x86_64
+  and on every release target in the full-matrix tier.
 
 ```bash
 CHECKCT_NIGHTLY=nightly-2025-12-04 CHECKCT_ONLY="fips204-tag fips204-fix" docs/formal/checkct/setup.sh
