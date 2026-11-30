@@ -8093,6 +8093,9 @@ mod origin;
 #[path = "regtest_e2e_peer.rs"]
 mod peer;
 
+#[path = "regtest_e2e_pool_owner.rs"]
+mod pool_owner;
+
 #[path = "regtest_e2e_rt_p5.rs"]
 mod rt_p5;
 

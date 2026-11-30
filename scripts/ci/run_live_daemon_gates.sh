@@ -355,6 +355,10 @@ ARMED_SLOW=(
   # before the door connected it): the joiner stood at one height with the
   # door reporting no room, as the F-B subjects did at 724 of 762.
   engine::regtest_e2e::sync::a_node_syncs_fifteen_spans_from_a_peer
+  # The pool has no file (POOL_OWNER_ROUND.md §5c, proofs 1 and 2): a
+  # restart each, on a live daemon with one simulated peer.
+  engine::regtest_e2e::pool_owner::a_restarted_daemon_starts_empty_and_holds_its_peers_refill_shown
+  engine::regtest_e2e::pool_owner::a_held_send_lost_with_the_pool_is_offered_again_and_stemmed
 )
 
 # The persona body-store fill (WSS-Q4, WSS-Q15..Q18). Each walk starts on
