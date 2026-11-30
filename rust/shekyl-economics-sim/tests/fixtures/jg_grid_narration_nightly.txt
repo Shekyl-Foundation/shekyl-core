@@ -24,24 +24,24 @@ the effective median less the coinbase reserve over the Standard ordinary transa
 of blocks whose own arrivals exceed it; the share leaving a backlog; the median offered and
 carried), and for a median arm on variable traffic its count over year 1 after the window's first
 fill, per seed: the mean, and the share of blocks at 34 and at 35, the derived median.
-  SMA          steady   inherited       300000 B w_ref  3000: rests 0.440 ; fee 1.1888 (2.40x) ; fill a day 4471.4 ; design load y20 ; step M_r 0.800->0.800 in no move ; room cap 21-23 txs, arrivals over it 100.0 %, backlog 100.0 %, median offered 50 carried 22
+  SMA          steady   inherited       300000 B w_ref  3000: rests 0.460 ; fee 1.0887 (2.19x) ; fill a day 4094.1 ; design load y19 ; step M_r 0.800->0.800 in no move ; room cap 22-24 txs, arrivals over it 100.0 %, backlog 100.0 %, median offered 50 carried 23
   SMA          steady   inherited       300000 B w_ref 12595: rests 1.000 ; fee 1.2233 (2.46x) ; fill a day 4337.9 ; design load y1 ; step M_r 1.000->1.300 in 1235 blocks ; room cap 47-63 txs, arrivals over it 0.1 %, backlog 0.1 %, median offered 50 carried 50
   SMA          steady   N = 90         1795896 B w_ref  3000: rests 1.000 ; fee 0.0462 (0.09x) ; fill a day 1031.9 ; design load y1 ; step M_r 1.000->1.300 in 766 blocks ; room cap 122-131 txs, arrivals over it 0.0 %, backlog 0.0 %, median offered 50 carried 50
   SMA          steady   N = 90         1795896 B w_ref 12595: rests 1.000 ; fee 0.1940 (0.39x) ; fill a day 4331.7 ; design load y1 ; step M_r 1.000->1.300 in 763 blocks ; room cap 122-131 txs, arrivals over it 0.0 %, backlog 0.0 %, median offered 50 carried 50
-  SMA          variable inherited       300000 B w_ref  3000: rests 0.440 ; fee 1.1888 (2.40x) ; fill a day 4471.4 ; design load y20 ; step M_r 0.800->0.800 in no move ; room cap 21-23 txs, arrivals over it 63.3 %, backlog 100.0 %, median offered 35 carried 22
+  SMA          variable inherited       300000 B w_ref  3000: rests 0.460 ; fee 1.0887 (2.19x) ; fill a day 4094.1 ; design load y19 ; step M_r 0.800->0.800 in no move ; room cap 22-24 txs, arrivals over it 62.0 %, backlog 100.0 %, median offered 35 carried 23
   SMA          variable inherited       300000 B w_ref 12595: rests 1.012 ; fee 0.7606 (1.53x) ; fill a day 2614.0 ; design load y1 ; step M_r 1.012->1.300 in 981 blocks ; room cap 47-76 txs, arrivals over it 26.8 %, backlog 53.2 %, median offered 35 carried 64
   SMA          variable N = 90         1795896 B w_ref  3000: rests 1.013 ; fee 0.0463 (0.09x) ; fill a day 1057.7 ; design load y1 ; step M_r 1.013->1.300 in 758 blocks ; room cap 122-131 txs, arrivals over it 8.4 %, backlog 10.9 %, median offered 35 carried 39
   SMA          variable N = 90         1795896 B w_ref 12595: rests 1.013 ; fee 0.1943 (0.39x) ; fill a day 4440.3 ; design load y1 ; step M_r 1.013->1.300 in 756 blocks ; room cap 122-131 txs, arrivals over it 8.4 %, backlog 10.6 %, median offered 35 carried 39
-  median       steady   inherited       300000 B w_ref  3000: rests 0.440 ; fee 1.1888 (2.40x) ; fill a day 4471.4 ; design load y20 ; step M_r 0.800->0.800 in no move ; room cap 21-23 txs, arrivals over it 100.0 %, backlog 100.0 %, median offered 50 carried 22
+  median       steady   inherited       300000 B w_ref  3000: rests 0.460 ; fee 1.0887 (2.19x) ; fill a day 4094.1 ; design load y19 ; step M_r 0.800->0.800 in no move ; room cap 22-24 txs, arrivals over it 100.0 %, backlog 100.0 %, median offered 50 carried 23
   median       steady   inherited       300000 B w_ref 12595: rests 1.000 ; fee 1.2231 (2.46x) ; fill a day 4337.9 ; design load y1 ; step M_r 1.000->1.300 in 1272 blocks ; room cap 47-67 txs, arrivals over it 0.1 %, backlog 0.1 %, median offered 50 carried 50
   median       steady   N = 90         1795896 B w_ref  3000: rests 1.000 ; fee 0.0462 (0.09x) ; fill a day 1031.9 ; design load y1 ; step M_r 1.000->1.300 in 1045 blocks ; room cap 122-131 txs, arrivals over it 0.0 %, backlog 0.0 %, median offered 50 carried 50
   median       steady   N = 90         1795896 B w_ref 12595: rests 1.000 ; fee 0.1940 (0.39x) ; fill a day 4331.7 ; design load y1 ; step M_r 1.000->1.300 in 1045 blocks ; room cap 122-131 txs, arrivals over it 0.0 %, backlog 0.0 %, median offered 50 carried 50
-  median       variable inherited       300000 B w_ref  3000: rests 0.440 ; fee 1.1888 (2.40x) ; fill a day 4471.4 ; design load y20 ; step M_r 0.800->0.800 in no move ; room cap 21-23 txs, arrivals over it 63.3 %, backlog 100.0 %, median offered 35 carried 22 ; variable s1 count 22.04 (34: 0.0 %, 35: 0.0 %)
+  median       variable inherited       300000 B w_ref  3000: rests 0.460 ; fee 1.0887 (2.19x) ; fill a day 4094.1 ; design load y19 ; step M_r 0.800->0.800 in no move ; room cap 22-24 txs, arrivals over it 62.0 %, backlog 100.0 %, median offered 35 carried 23 ; variable s1 count 23.04 (34: 0.0 %, 35: 0.0 %)
   median       variable inherited       300000 B w_ref 12595: rests 1.340 ; fee 0.9678 (1.95x) ; fill a day 3305.9 ; design load y1 ; step M_r 1.300->1.300 in no move ; room cap 48-76 txs, arrivals over it 26.8 %, backlog 53.2 %, median offered 35 carried 64 ; variable s1 count 64.92 (34: 0.0 %, 35: 0.0 %)
   median       variable N = 90         1795896 B w_ref  3000: rests 0.795 ; fee 0.0374 (0.08x) ; fill a day 848.2 ; design load y1 ; step M_r 0.809->1.300 in 805 blocks ; room cap 122-131 txs, arrivals over it 8.4 %, backlog 10.9 %, median offered 35 carried 39 ; variable s1 count 38.85 (34: 1.7 %, 35: 4.3 %)
   median       variable N = 90         1795896 B w_ref 12595: rests 0.790 ; fee 0.1569 (0.32x) ; fill a day 3566.2 ; design load y1 ; step M_r 0.808->1.300 in 805 blocks ; room cap 122-131 txs, arrivals over it 8.4 %, backlog 10.6 %, median offered 35 carried 39 ; variable s1 count 38.73 (34: 1.8 %, 35: 4.7 %)
-  median-r     variable inherited       300000 B w_ref  3000: rests 0.629 ; fee 1.1907 (2.40x) ; fill a day 4485.9 ; design load y16 ; step M_r 0.800->0.800 in no move ; room cap 21-23 txs, arrivals over it 63.3 %, backlog 100.0 %, median offered 35 carried 22 ; variable s1 count 22.04 (34: 0.0 %, 35: 0.0 %)
-  median-r     variable inherited       300000 B w_ref 12595: rests 1.914 ; fee 0.9886 (1.99x) ; fill a day 3334.8 ; design load y1 ; step M_r 1.300->1.300 in no move ; room cap 47-76 txs, arrivals over it 26.8 %, backlog 53.2 %, median offered 35 carried 64 ; variable s1 count 64.91 (34: 0.0 %, 35: 0.0 %)
+  median-r     variable inherited       300000 B w_ref  3000: rests 0.657 ; fee 1.0905 (2.20x) ; fill a day 4107.7 ; design load y16 ; step M_r 0.800->0.800 in no move ; room cap 22-24 txs, arrivals over it 62.0 %, backlog 100.0 %, median offered 35 carried 23 ; variable s1 count 23.04 (34: 0.0 %, 35: 0.0 %)
+  median-r     variable inherited       300000 B w_ref 12595: rests 1.914 ; fee 0.9897 (1.99x) ; fill a day 3334.8 ; design load y1 ; step M_r 1.300->1.300 in no move ; room cap 47-76 txs, arrivals over it 26.8 %, backlog 53.2 %, median offered 35 carried 64 ; variable s1 count 64.89 (34: 0.0 %, 35: 0.0 %)
   median-r     variable N = 90         1795896 B w_ref  3000: rests 1.136 ; fee 0.0512 (0.10x) ; fill a day 1207.7 ; design load y1 ; step M_r 1.136->1.300 in 694 blocks ; room cap 122-131 txs, arrivals over it 8.4 %, backlog 10.9 %, median offered 35 carried 39 ; variable s1 count 38.85 (34: 1.7 %, 35: 4.3 %)
   median-r     variable N = 90         1795896 B w_ref 12595: rests 1.129 ; fee 0.2144 (0.43x) ; fill a day 5071.3 ; design load y1 ; step M_r 1.129->1.300 in 693 blocks ; room cap 122-131 txs, arrivals over it 8.4 %, backlog 10.6 %, median offered 35 carried 39 ; variable s1 count 38.73 (34: 1.8 %, 35: 4.7 %)
 
@@ -56,18 +56,18 @@ bodies), and the burn and C at the span's last block. A share is an even proport
 blocks; the bodies are the ordinary 1-in/2-out, the lightest valid shape (CEN-I1).
 == inherited (300000 B) | w_ref 3000 | steady
   signal         y share  bodies    last at rest   ratio    mean    run net gain SKL break-even  burn %       C
-  SMA            5   20%       0  0.8000  0.8000   0.440  0.8000      0         0.00         -   6.032  0.7676
-  SMA            5   51%       0  0.8000  0.8000   0.440  0.8000      0         0.00         -   6.032  0.7676
-  median         5   20%       0  0.8000  0.8000   0.440  0.8000      0         0.00         -   6.032  0.7676
-  median         5   51%       0  0.8000  0.8000   0.440  0.8000      0         0.00         -   6.032  0.7676
+  SMA            5   20%       0  0.8000  0.8000   0.460  0.8000      0         0.00         -   6.168  0.7687
+  SMA            5   51%       0  0.8000  0.8000   0.460  0.8000      0         0.00         -   6.168  0.7687
+  median         5   20%       0  0.8000  0.8000   0.460  0.8000      0         0.00         -   6.168  0.7687
+  median         5   51%       0  0.8000  0.8000   0.460  0.8000      0         0.00         -   6.168  0.7687
 == inherited (300000 B) | w_ref 3000 | variable
   signal         y share  bodies    last at rest   ratio    mean    run net gain SKL break-even  burn %       C
-  SMA            5   20%       0  0.8000  0.8000   0.440  0.8000      0         0.00         -   6.032  0.7676
-  SMA            5   51%       0  0.8000  0.8000   0.440  0.8000      0         0.00         -   6.032  0.7676
-  median         5   20%       0  0.8000  0.8000   0.440  0.8000      0         0.00         -   6.032  0.7676
-  median         5   51%       0  0.8000  0.8000   0.440  0.8000      0         0.00         -   6.032  0.7676
-  median-r       5   20%       0  0.8000  0.8000   0.629  0.8000      0         0.00         -   7.208  0.7774
-  median-r       5   51%       0  0.8000  0.8000   0.629  0.8000      0         0.00         -   7.208  0.7774
+  SMA            5   20%       0  0.8000  0.8000   0.460  0.8000      0         0.00         -   6.168  0.7687
+  SMA            5   51%       0  0.8000  0.8000   0.460  0.8000      0         0.00         -   6.168  0.7687
+  median         5   20%       0  0.8000  0.8000   0.460  0.8000      0         0.00         -   6.168  0.7687
+  median         5   51%       0  0.8000  0.8000   0.460  0.8000      0         0.00         -   6.168  0.7687
+  median-r       5   20%       0  0.8000  0.8000   0.657  0.8000      0         0.00         -   7.371  0.7787
+  median-r       5   51%       0  0.8000  0.8000   0.657  0.8000      0         0.00         -   7.371  0.7787
 == inherited (300000 B) | w_ref 12595 | steady
   signal         y share  bodies    last at rest   ratio    mean    run net gain SKL break-even  burn %       C
   SMA            5   20%       0  1.0000  1.0000   1.000  1.0000      0         0.00         -  11.073  1.0139

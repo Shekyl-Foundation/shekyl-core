@@ -345,26 +345,33 @@ impl NonCoinbaseOutputs {
     }
 }
 
-/// The weight of the lightest spend of this shape: a solo signer and a
-/// one-byte fee varint, on the closed-form proof.
-const fn lightest_weight(n_in: usize, outputs: NonCoinbaseOutputs, layers: SpendLayers) -> usize {
-    spend_weight(
-        n_in,
-        outputs.get(),
-        layers.as_proof(),
+/// The most solo inputs of `n_out` outputs the weight limit admits at
+/// `depth`, at a one-byte fee.
+///
+/// `depth` is a byte because the generator-margin probe asks about one
+/// step past [`SpendLayers`], and that step is not a spend. The proof
+/// length is [`FcmpPlusPlus::proof_size`], which is what [`spend_weight`]
+/// prices through [`fcmp_proof_len`].
+const fn inputs_admitted_at(n_out: usize, depth: u8) -> usize {
+    let mut n_in = 0;
+    while to_key_weight(
+        n_in + 1,
+        n_out,
+        depth,
         0,
         pqc_auth_weight(),
         0,
-    )
+        FcmpPlusPlus::proof_size(n_in + 1, depth as usize),
+    ) <= TX_WEIGHT_LIMIT
+    {
+        n_in += 1;
+    }
+    n_in
 }
 
 /// The most inputs the weight limit admits for `outputs` at `layers`.
 const fn inputs_under_weight_limit(outputs: NonCoinbaseOutputs, layers: SpendLayers) -> usize {
-    let mut n_in = 0;
-    while lightest_weight(n_in + 1, outputs, layers) <= TX_WEIGHT_LIMIT {
-        n_in += 1;
-    }
-    n_in
+    inputs_admitted_at(outputs.get(), layers.get())
 }
 
 /// The input cap (`ICD-R1`): the most inputs the weight limit admits at the
@@ -383,40 +390,17 @@ pub(super) const fn derive_input_cap() -> usize {
     cap
 }
 
-/// Inputs the weight limit admits at `depth`, including one step past
-/// [`SpendLayers`]. That step is how [`deepest_depth_free_of_generators`]
-/// sees the margin end. It is not a spend.
-const fn inputs_at_depth_byte(depth: u8) -> usize {
-    match SpendLayers::new(depth) {
-        Some(layers) => inputs_under_weight_limit(NonCoinbaseOutputs::FEWEST, layers),
-        None => {
-            let mut n_in = 0;
-            while to_key_weight(
-                n_in + 1,
-                MIN_NON_COINBASE_OUTPUTS,
-                depth,
-                0,
-                pqc_auth_weight(),
-                0,
-                FcmpPlusPlus::proof_size(n_in + 1, depth as usize),
-            ) <= TX_WEIGHT_LIMIT
-            {
-                n_in += 1;
-            }
-            n_in
-        }
-    }
-}
-
 /// The most generator rows, per curve, any legal transaction's proof needs
 /// on a tree no deeper than `max_depth` (`ICD-R2`): the largest
 /// `ipa_rows(N(d), d)` over those depths, not `ipa_rows(cap, max_depth)`, which
-/// would overstate the second curve.
+/// would overstate the second curve. One step past [`SpendLayers`] is how
+/// [`deepest_depth_free_of_generators`] sees the margin end. It is not a spend,
+/// and it is priced by the same [`inputs_admitted_at`] a legal depth uses.
 const fn generator_rows_through(max_depth: u8) -> (usize, usize) {
     let (mut selene, mut helios) = (0, 0);
     let mut depth = MIN_SPEND_LAYERS;
     while depth <= max_depth {
-        let n_in = inputs_at_depth_byte(depth);
+        let n_in = inputs_admitted_at(MIN_NON_COINBASE_OUTPUTS, depth);
         let (c1, c2) = Fcmp::<()>::ipa_rows(n_in, depth as usize);
         if c1 > selene {
             selene = c1;
@@ -459,6 +443,28 @@ const _: () = {
     assert!(
         MAX_TREE_DEPTH == deepest_depth_free_of_generators(),
         "MAX_TREE_DEPTH is not the deepest tree needing no more generators than the floor"
+    );
+    // A legal depth's spend weight and the raw-depth admission price one
+    // proof. [`fcmp_proof_len`] is the only seam between them.
+    let layers = SpendLayers::DEEPEST;
+    let depth = layers.get();
+    assert!(
+        spend_weight(
+            1,
+            MIN_NON_COINBASE_OUTPUTS,
+            layers.as_proof(),
+            0,
+            pqc_auth_weight(),
+            0,
+        ) == to_key_weight(
+            1,
+            MIN_NON_COINBASE_OUTPUTS,
+            depth,
+            0,
+            pqc_auth_weight(),
+            0,
+            FcmpPlusPlus::proof_size(1, depth as usize),
+        )
     );
 };
 

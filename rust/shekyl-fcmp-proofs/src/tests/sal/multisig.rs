@@ -1,6 +1,10 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use rand_core::OsRng;
 
 use transcript::{RecommendedTranscript, Transcript};
+use zeroize::Zeroize;
 
 use ciphersuite::group::Group;
 use dalek_ff_group::{EdwardsPoint, Scalar};
@@ -113,5 +117,81 @@ fn the_y_share_takes_its_nonce_from_frost_never_from_the_transcript() {
     assert_ne!(
         s1, s2,
         "a y nonce from the deterministic stream would make these equal"
+    );
+}
+
+/// A transcript whose `Zeroize` records that [`SalAlgorithm`]'s `Drop` reached it.
+///
+/// `RecommendedTranscript` implements `Zeroize` and has no `Drop` of its own, so the algorithm is
+/// the wipe. This probe is that bound, and nothing else.
+#[derive(Clone, Debug)]
+struct WipeProbe {
+    wiped: Arc<AtomicBool>,
+    inner: RecommendedTranscript,
+}
+
+impl Zeroize for WipeProbe {
+    fn zeroize(&mut self) {
+        self.wiped.store(true, Ordering::Relaxed);
+        self.inner.zeroize();
+    }
+}
+
+impl Transcript for WipeProbe {
+    type Challenge = <RecommendedTranscript as Transcript>::Challenge;
+
+    fn new(name: &'static [u8]) -> Self {
+        Self {
+            wiped: Arc::new(AtomicBool::new(false)),
+            inner: RecommendedTranscript::new(name),
+        }
+    }
+
+    fn domain_separate(&mut self, label: &'static [u8]) {
+        self.inner.domain_separate(label);
+    }
+
+    fn append_message<M: AsRef<[u8]>>(&mut self, label: &'static [u8], message: M) {
+        self.inner.append_message(label, message);
+    }
+
+    fn challenge(&mut self, label: &'static [u8]) -> Self::Challenge {
+        self.inner.challenge(label)
+    }
+
+    fn rng_seed(&mut self, label: &'static [u8]) -> [u8; 32] {
+        self.inner.rng_seed(label)
+    }
+}
+
+#[test]
+fn drop_wipes_the_transcript_the_constructor_filled() {
+    let wiped = Arc::new(AtomicBool::new(false));
+    let x = Scalar::random(&mut OsRng);
+    let keys = key_gen::<_, Ed25519T>(&mut OsRng);
+    let any = keys.values().next().unwrap();
+    let O = (EdwardsPoint::generator() * x) + any.group_key();
+    let I = EdwardsPoint::random(&mut OsRng);
+    let C = EdwardsPoint::random(&mut OsRng);
+    let rerandomized_output = RerandomizedOutput::new(&mut OsRng, Output::new(O, I, C).unwrap());
+    {
+        let _algorithm = SalAlgorithm::new(
+            OsRng,
+            WipeProbe {
+                wiped: Arc::clone(&wiped),
+                inner: RecommendedTranscript::new(b"SpendAuthAndLinkability Multisig Test"),
+            },
+            shekyl_types::TxSignableHash::from_bytes([0; 32]),
+            rerandomized_output,
+            x,
+        );
+        assert!(
+            !wiped.load(Ordering::Relaxed),
+            "construction absorbs the spend scalar; the wipe is on drop"
+        );
+    }
+    assert!(
+        wiped.load(Ordering::Relaxed),
+        "dropping the algorithm wipes the transcript that holds the spend scalar"
     );
 }

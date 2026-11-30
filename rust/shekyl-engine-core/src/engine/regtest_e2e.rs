@@ -6230,7 +6230,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // too small here — a claim carries TWO input proofs where the bond
     // carries one (live run 4's daemon-side `FeeTooLow`); overpaying is a
     // miner transfer, never a conservation term.
-    use super::emission_claim::EMISSION_NON_CLAIMS_RESERVE_BYTES;
+    use super::emission_budget::EMISSION_NON_CLAIMS_RESERVE_BYTES;
     refresh(&fixture.arc).await;
     let claim_fee = {
         let estimates = fixture

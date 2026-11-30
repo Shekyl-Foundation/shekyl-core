@@ -136,7 +136,7 @@ pub struct VerifyCell {
     /// membership proof with the output masks (the floor session's cell), `n_in` hybrid
     /// Ed25519 + ML-DSA-65 signature verifications (CEN-I18), and the range
     /// proof as a batch of one (CEN-H19 at `TxSlot::Lone`). See
-    /// [`DoorOperands`] for the sum and its sources.
+    /// [`door::DoorOperands`] for the sum and its sources.
     ///
     /// The output axis is excluded from the cell, not from the cost: the
     /// masks term is ~0.07 ms per output (§72.3), and the range proof grows
