@@ -17,7 +17,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(feature = "owner-test-seams")]
+use std::sync::PoisonError;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use shekyl_chain_rules::{AdmissionPolicy, Tip};
