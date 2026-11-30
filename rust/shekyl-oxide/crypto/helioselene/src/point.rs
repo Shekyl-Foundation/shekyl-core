@@ -458,13 +458,10 @@ macro_rules! curve {
             type FieldElement = $Field;
             type XyPoint = ec_divisors::Projective<Self>;
 
-            type BorrowedInterpolator = &'static ec_divisors::Interpolator<Self::FieldElement>;
-            fn interpolator_for_scalar_mul() -> Self::BorrowedInterpolator {
-                static PRECOMPUTE: std_shims::sync::LazyLock<ec_divisors::Interpolator<$Field>> =
-                    std_shims::sync::LazyLock::new(|| {
-                        ec_divisors::Interpolator::new(usize::try_from(130).unwrap())
-                    });
-                &*PRECOMPUTE
+            fn interpolator_for_scalar_mul() -> &'static ec_divisors::Interpolator<Self> {
+                static PRECOMPUTE: std_shims::sync::LazyLock<ec_divisors::Interpolator<$Point>> =
+                    std_shims::sync::LazyLock::new(ec_divisors::Interpolator::for_scalar_mul);
+                &PRECOMPUTE
             }
 
             fn a() -> Self::FieldElement {
@@ -478,6 +475,16 @@ macro_rules! curve {
                 let z: Self::FieldElement = Option::from(point.z.invert())?;
                 Some((point.x * z, point.y * z))
             }
+        }
+
+        #[cfg(all(test, feature = "alloc"))]
+        #[test]
+        fn divisors() {
+            use rand_core::OsRng;
+            ec_divisors::testing::assert_calculator_on_curve(&mut OsRng, |x| {
+                let y = Option::<_>::from(recover_y(x))?;
+                Option::<$Point>::from($Point::from_xy(x, y))
+            });
         }
 
         #[test]

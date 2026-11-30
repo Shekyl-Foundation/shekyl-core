@@ -7,15 +7,13 @@ repository = "https://github.com/monero-oxide/monero-oxide/tree/main/crypto/divi
 authors = ["Luke Parker <lukeparker5132@gmail.com>"]
 keywords = ["ciphersuite", "ff", "group"]
 edition = "2021"
-rust-version = "1.68"
+rust-version = "1.82"
 
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-std-shims = { version = "0.1.4", default-features = false }
-
 rand_core = { version = "0.6", default-features = false }
 zeroize = { version = "^1.5", default-features = false, features = ["zeroize_derive"] }
 
@@ -25,6 +23,9 @@ group = { version = "0.13", default-features = false }
 
 crypto-bigint = { version = "0.5", default-features = false, features = ["zeroize"], optional = true }
 dalek-ff-group = { version = "0.5", default-features = false, optional = true }
+# `LazyLock` is `std::sync::LazyLock` with `std`, and `spin`'s with `alloc` only.
+# One static for the Ed25519 interpolator in either build.
+std-shims = { version = "0.1.5", default-features = false }
 
 [dev-dependencies]
 rand_core = { version = "0.6", features = ["getrandom"] }
@@ -34,6 +35,8 @@ crypto-bigint = { version = "0.5", default-features = false, features = ["zeroiz
 dalek-ff-group = { version = "0.5", default-features = false }
 
 [features]
-std = ["std-shims/std", "zeroize/std", "subtle/std", "ff/std", "dalek-ff-group?/std"]
+std = ["zeroize/std", "subtle/std", "ff/std", "dalek-ff-group?/std", "std-shims/std"]
 ed25519 = ["crypto-bigint", "dalek-ff-group"]
+# The reference divisor construction and the curve-generic tests of the calculator against it
+testing = ["std"]
 default = ["std"]

@@ -4,7 +4,7 @@ use std_shims::io;
 use rand_chacha::ChaCha20Rng;
 use rand_core::{CryptoRng, RngCore, SeedableRng};
 
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use transcript::Transcript;
 
@@ -48,7 +48,7 @@ impl Curve for Ed25519T {
     const CONTEXT: &'static [u8] = b"FROST-ED25519-FCMP++-v1"; // FROZEN DST (inherited) — see docs/FROZEN_DOMAIN_SEPARATORS.md
 }
 
-#[derive(Clone, PartialEq, Eq, Zeroize)]
+#[derive(Clone, Zeroize)]
 struct PartialSpendAuthAndLinkability {
     P: <Ed25519 as Ciphersuite>::G,
     A: <Ed25519 as Ciphersuite>::G,
@@ -79,12 +79,22 @@ impl core::fmt::Debug for PartialSpendAuthAndLinkability {
 ///
 /// The keys signed with are expected to already be offset by `r_o`/`o_blind` (the re-randomization
 /// for the output key). This has undefined behavior if they're not.
+///
+/// [`Drop`] wipes the transcript (it has absorbed the spend scalar and the rerandomization
+/// scalars), this value's copy of the signable hash, the rerandomized output, the spend scalar,
+/// the linkability point, the partial signature and the challenge. `T: Zeroize` is the wipe
+/// `RecommendedTranscript` implements. `Drop` performs it, so each clone of the algorithm wipes
+/// the transcript it holds.
 #[derive(Clone)]
 pub struct SalAlgorithm<
     R: Send + Sync + Clone + RngCore + CryptoRng,
-    T: Sync + Clone + Debug + Transcript,
+    T: Sync + Clone + Debug + Transcript + Zeroize,
 > {
-    rng: R,
+    /// Weights the aggregate signature's batch check. It never contributes a nonce.
+    ///
+    /// `rand_chacha` 0.3 keeps this generator's seed in a private field and does not implement
+    /// `Zeroize`, so [`Drop`] cannot wipe it.
+    batch_verification_rng: R,
     transcript: T,
     signable_tx_hash: TxSignableHash,
     rerandomized_output: RerandomizedOutput,
@@ -94,16 +104,54 @@ pub struct SalAlgorithm<
     e: Option<Scalar>,
 }
 
-impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Transcript>
-    core::fmt::Debug for SalAlgorithm<R, T>
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > Zeroize for SalAlgorithm<R, T>
+{
+    fn zeroize(&mut self) {
+        // `batch_verification_rng` is omitted: see the field.
+        self.transcript.zeroize();
+        self.signable_tx_hash.zeroize();
+        self.rerandomized_output.zeroize();
+        self.x.zeroize();
+        self.L.zeroize();
+        self.partial.zeroize();
+        self.e.zeroize();
+    }
+}
+
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > Drop for SalAlgorithm<R, T>
+{
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > ZeroizeOnDrop for SalAlgorithm<R, T>
+{
+}
+
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > core::fmt::Debug for SalAlgorithm<R, T>
 {
     fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> Result<(), core::fmt::Error> {
         fmt.debug_struct("SalAlgorithm").finish_non_exhaustive()
     }
 }
 
-impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Transcript>
-    Algorithm<Ed25519T> for SalAlgorithm<R, T>
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > Algorithm<Ed25519T> for SalAlgorithm<R, T>
 {
     type Transcript = T;
     type Addendum = ();
@@ -307,7 +355,7 @@ impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Tra
         let mut verifier = multiexp::BatchVerifier::new(4);
         // Use the internal RNG for this
         sig.verify(
-            &mut self.rng.clone(),
+            &mut self.batch_verification_rng.clone(),
             &mut verifier,
             self.signable_tx_hash,
             &self.rerandomized_output.input,
@@ -333,8 +381,10 @@ impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Tra
     }
 }
 
-impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Transcript>
-    SalAlgorithm<R, T>
+impl<
+        R: Send + Sync + Clone + RngCore + CryptoRng,
+        T: Sync + Clone + Debug + Transcript + Zeroize,
+    > SalAlgorithm<R, T>
 {
     /// Sign a SpendAuthAndLinkability proof using modular-frost.
     pub fn new(
@@ -366,7 +416,7 @@ impl<R: Send + Sync + Clone + RngCore + CryptoRng, T: Sync + Clone + Debug + Tra
             * x;
 
         Self {
-            rng,
+            batch_verification_rng: rng,
             transcript,
             signable_tx_hash,
             rerandomized_output,
