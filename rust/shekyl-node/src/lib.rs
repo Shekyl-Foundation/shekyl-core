@@ -1133,7 +1133,6 @@ fn start_pool_owner(
         source_budget: usize::try_from(shekyl_levin::CAP_NEW_TRANSACTIONS)
             .expect("one message's cap fits a usize"),
         workers: Capacity::new(PROOF_WORKERS).expect("the proof workers are at least two"),
-        worker_count: PROOF_WORKERS,
     })
     .map_err(OpenError::PoolThread)
 }

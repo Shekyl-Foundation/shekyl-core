@@ -102,7 +102,6 @@ impl InstalledPool {
             events: Arc::new(|_| {}),
             source_budget: 1 << 20,
             workers: Capacity::new(PROOF_WORKERS).expect("two"),
-            worker_count: PROOF_WORKERS,
         })
         .expect("the owner starts");
         crate::submit::install_production(

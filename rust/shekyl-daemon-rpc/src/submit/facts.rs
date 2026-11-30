@@ -15,7 +15,9 @@
 //! lookup: nothing that scans runs for a caller who has proved nothing
 //! (ruling D), and the second reading needs no more.
 
-use shekyl_chain_rules::{AtHeight, ChainView, HeaderView, Tip};
+use shekyl_chain_rules::{AtHeight, Tip};
+use shekyl_mempool::owner::{KeyedChain, KeyedPool};
+use shekyl_mempool::{shown, RelayView};
 use shekyl_types::{
     BlockHash, BlockHeight, ChainCount, CurveTreeRoot, KeyImage, PCanonicalId, TxHash,
 };
@@ -196,41 +198,31 @@ pub trait ChainFacts {
     fn bond(&self, persona: &PCanonicalId) -> Result<Option<(u64, Vec<u64>)>, FactsUnread>;
 }
 
-/// Any chain view answers the keyed questions.
-pub struct ViewFacts<'v, V> {
-    /// The view.
-    pub view: &'v V,
+fn unread<T, E>(result: Result<T, E>) -> Result<T, FactsUnread> {
+    result.map_err(|_| FactsUnread)
 }
 
-impl<'id, V: ChainView<'id>> ViewFacts<'_, V> {
-    fn unread<T, E>(result: Result<T, E>) -> Result<T, FactsUnread> {
-        result.map_err(|_| FactsUnread)
-    }
-}
-
-impl<'id, V: ChainView<'id>> ChainFacts for ViewFacts<'_, V> {
+impl ChainFacts for KeyedChain<'_, '_> {
     fn tip(&self) -> Result<Option<Tip>, FactsUnread> {
-        Self::unread(HeaderView::tip(self.view))
+        unread(KeyedChain::tip(self))
     }
-    fn tx_height(&self, _txid: &TxHash) -> Result<Option<BlockHeight>, FactsUnread> {
-        // A plain view carries no transaction index; the owner's readings
-        // answer this from the snapshot ([`crate::submit::reply`]).
-        Ok(None)
+    fn tx_height(&self, txid: &TxHash) -> Result<Option<BlockHeight>, FactsUnread> {
+        unread(KeyedChain::tx_height(self, txid))
     }
     fn has_key_image(&self, image: &KeyImage) -> Result<bool, FactsUnread> {
-        Self::unread(ChainView::has_key_image(self.view, image))
+        unread(KeyedChain::has_key_image(self, image))
     }
     fn height_of(&self, hash: &BlockHash) -> Result<Option<BlockHeight>, FactsUnread> {
-        Self::unread(ChainView::height_of(self.view, hash))
+        unread(KeyedChain::height_of(self, hash))
     }
     fn root_at(&self, height: BlockHeight) -> Result<AtHeight<CurveTreeRoot>, FactsUnread> {
-        Self::unread(ChainView::root_at(self.view, height))
+        unread(KeyedChain::root_at(self, height))
     }
     fn depth_at(&self, height: BlockHeight) -> Result<AtHeight<u8>, FactsUnread> {
-        Self::unread(ChainView::depth_at(self.view, height))
+        unread(KeyedChain::depth_at(self, height))
     }
     fn bond(&self, persona: &PCanonicalId) -> Result<Option<(u64, Vec<u64>)>, FactsUnread> {
-        let record = Self::unread(ChainView::bond_record(self.view, persona))?;
+        let record = unread(KeyedChain::bond_record(self, persona))?;
         Ok(record.map(|record| {
             (
                 record.bonded_total.to_raw(),
@@ -241,6 +233,28 @@ impl<'id, V: ChainView<'id>> ChainFacts for ViewFacts<'_, V> {
                     .collect(),
             )
         }))
+    }
+}
+
+impl PoolFacts for KeyedPool<'_> {
+    fn presence(&self, txid: &TxHash) -> Option<bool> {
+        self.record(txid).map(|record| shown(&record))
+    }
+    fn spender(&self, image: &KeyImage) -> Option<(TxHash, bool)> {
+        let spender = KeyedPool::spender(self, image)?;
+        let shown = self.record(&spender).is_some_and(|record| shown(&record));
+        Some((spender, shown))
+    }
+}
+
+impl PoolFacts for RelayView<'_> {
+    fn presence(&self, txid: &TxHash) -> Option<bool> {
+        self.record(txid).map(|record| shown(&record))
+    }
+    fn spender(&self, image: &KeyImage) -> Option<(TxHash, bool)> {
+        let spender = self.key_images().spender(image)?;
+        let shown = self.record(&spender).is_some_and(|record| shown(&record));
+        Some((spender, shown))
     }
 }
 

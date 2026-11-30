@@ -249,6 +249,13 @@ impl Capacity {
         })
     }
 
+    /// How many workers this capacity schedules. The owner starts this many
+    /// threads: the scheduler's total and the threads are one number.
+    #[must_use]
+    pub const fn workers(self) -> usize {
+        self.total
+    }
+
     /// Whether a worker is free for `class`.
     #[must_use]
     pub const fn can_take(&self, class: WorkClass) -> bool {

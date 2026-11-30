@@ -14,7 +14,7 @@
 //! the daemon does not have. Admitting real spends needs a chain that carries
 //! them, and is the callers' conversion's to test.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,12 +27,16 @@ use shekyl_types::archival::SettlementEpochBlocks;
 use shekyl_types::{KeyImage, TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
-use super::{
-    spawn_judged, Answer, Carriage, CarriedAnswer, Facts, FirstReading, Judge, Msg, NotRead,
-    NotReconciled, OfferReply, OutsideDoor, OwnerParts, OwnerThread, PoolRead, ReadScope,
+use super::super::doors::{Msg, OutsideDoor};
+use super::super::proof::Judge;
+use super::super::reading::{
+    Answer, Carriage, CarriedAnswer, Facts, FirstReading, NotRead, NotReconciled, OfferReply,
+    PoolRead,
 };
-use crate::owner::lanes::{Capacity, Outside, Source, SourceBound, PROOF_WORKERS};
+use super::{spawn_judged, OwnerParts, OwnerThread};
+use crate::owner::lanes::{Capacity, Outside, Source, PROOF_WORKERS};
 use crate::pool::Pool;
+use crate::pool::ReadScope;
 use crate::test_paths::{tmp, TestPath};
 
 /// How long a test waits for the owner's answer before it fails.
@@ -72,13 +76,7 @@ impl OfferReply for Told {
 /// A door over a bare inbox, for `source` with a bound of `budget`.
 fn door(source: Source, budget: usize) -> (OutsideDoor, mpsc::Receiver<Msg>) {
     let (inbox, received) = mpsc::channel();
-    let door = OutsideDoor {
-        source,
-        bound: SourceBound::new(budget),
-        reading: Arc::new(AtomicBool::new(false)),
-        inbox,
-    };
-    (door, received)
+    (OutsideDoor::on_inbox(source, budget, inbox), received)
 }
 
 /// The lone check, replaced: a chain-read fault for the ids in `faults`, a
@@ -131,7 +129,6 @@ fn rig_planting(name: &str, planted: Vec<(Transaction, PoolRecord)>, judge: &Jud
             events: Arc::new(|_| {}),
             source_budget: 1 << 20,
             workers: Capacity::new(PROOF_WORKERS).expect("two"),
-            worker_count: PROOF_WORKERS,
         },
         judge,
     )

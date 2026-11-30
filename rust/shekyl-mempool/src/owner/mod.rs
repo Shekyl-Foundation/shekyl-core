@@ -5,20 +5,33 @@
 
 //! The pool's owner (`RELAY_VERIFICATION` Round 0, RV-1 to RV-9).
 //!
-//! One thread holds the pool's state and file. Every door sends it messages
-//! and a small set of workers runs proofs for it.
+//! One thread holds the pool. Every door sends it messages and a small set
+//! of workers runs proofs for it. The pool has no file.
+//!
+//! The pieces are separate so each one can be read on its own:
+//! [`lanes`] decides who gets the next worker, [`doors`] is how a source
+//! sends, [`reading`] is what a reply may see, [`open`] is the one way the
+//! chain is read, [`relayed`] is one offer, and [`batch`] is a set of proofs
+//! waited on together. [`core`] is the thread that runs them.
 
+mod batch;
 mod core;
-pub mod lanes;
+mod doors;
+mod lanes;
+mod open;
+mod proof;
+mod reading;
+mod relayed;
 
-pub use core::{
-    spawn, Answer, Carriage, CarriedAnswer, DoorMaker, EventSink, EvictAnswer, Facts, FirstReading,
-    KeyedChain, KeyedPool, NodeDoor, NotRead, NotReconciled, OfferReply, OperatorDoor, OutsideDoor,
-    OwnerParts, OwnerThread, PoolEvent, PoolRead, PoolRow, Reading, RulesAt, ShownAnswer, TipDone,
-    Wall,
-};
+pub use core::{spawn, OwnerParts, OwnerThread};
 #[cfg(feature = "owner-test-seams")]
 pub use core::{spawn_counting, ProofProbe};
+pub use doors::{DoorMaker, NodeDoor, OperatorDoor, OutsideDoor};
 pub use lanes::{
     Capacity, Charge, Outside, RelayedLane, Source, SourceBound, WorkClass, PROOF_WORKERS,
+};
+pub use reading::{
+    Answer, Carriage, CarriedAnswer, EventSink, EvictAnswer, Facts, FirstReading, KeyedChain,
+    KeyedPool, NotRead, NotReconciled, OfferReply, PoolEvent, PoolRead, PoolRow, ProvedReading,
+    RulesAt, ShownAnswer, TipDone, Wall,
 };

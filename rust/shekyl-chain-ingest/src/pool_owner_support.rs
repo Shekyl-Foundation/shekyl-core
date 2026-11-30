@@ -94,7 +94,6 @@ fn owner_parts(store: &Arc<ChainStore>, wall: UnixSeconds, under: &Under) -> Own
         events: Arc::new(|_| {}),
         source_budget: 1 << 20,
         workers: Capacity::new(under.workers).expect("at least two workers"),
-        worker_count: under.workers,
     }
 }
 

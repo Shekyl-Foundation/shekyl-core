@@ -424,7 +424,7 @@ relative to `rust/`.
 | Phase A | Parse and static checks; a failure is `Rejected{Malformed}` before the pool | `shekyl-daemon-rpc/src/submit/phase_a.rs:223` |
 | Possession pre-gate | A Release's bond-slot signature, before the offer | `shekyl-daemon-rpc/src/submit/possession.rs:68` |
 | The offer | One offer through the caller's door, and a wait for its answer | `shekyl-daemon-rpc/src/submit/engine.rs:361-383` |
-| The facts | Read by the owner at two readings (§3.2) | `shekyl-daemon-rpc/src/submit/facts.rs:275`, `shekyl-daemon-rpc/src/submit/reply.rs:54-93` |
+| The facts | Read by the owner at two readings (§3.2) | `shekyl-daemon-rpc/src/submit/facts.rs:289-339`, `shekyl-daemon-rpc/src/submit/reply.rs:48-71` |
 | `classify` | The wire verdict from the answer and the two readings (§3.3) | `shekyl-daemon-rpc/src/submit/engine.rs:399-446` |
 
 ```mermaid
@@ -672,14 +672,14 @@ names the rule, and the second reading names the cause. The race suite is
 
 The owner reads the facts twice for every offer and hands each reading to
 the submit's reply, on the owner's thread (`OfferReply`,
-`shekyl-mempool/src/owner/core.rs:297`; `SubmitReply`,
-`shekyl-daemon-rpc/src/submit/reply.rs:35-93`). `gather`
-(`shekyl-daemon-rpc/src/submit/facts.rs:275-325`) builds one
-`SubmitFacts` (`facts.rs:74-103`) from each.
+`shekyl-mempool/src/owner/reading.rs:231`; `SubmitReply`,
+`shekyl-daemon-rpc/src/submit/reply.rs:29-71`). `gather`
+(`shekyl-daemon-rpc/src/submit/facts.rs:289-339`) builds one
+`SubmitFacts` (`facts.rs:76-105`) from each.
 
 **The first reading** happens when the owner takes the offer, before any
 signature is checked. It is handed keyed lookups only (`FirstReading`,
-`core.rs:248`): the tip, a transaction's height, a key image, a block's
+`shekyl-mempool/src/owner/reading.rs:185`): the tip, a transaction's height, a key image, a block's
 height, the root and depth at a height, a bond record. Nothing that scans
 runs for a caller who has proved nothing (ruling D); the type holds it. Its
 pool view is scoped to what the caller may know: every entry for the
@@ -687,13 +687,16 @@ operator, shown entries for anyone else (`KeyedPool`). When the chain cannot
 be read at the first reading there is no baseline, and a reference the
 second reading does not know is `ReferenceUnknown`.
 
-**The second reading** comes with the answer (`Facts`, `core.rs:273`). An
+**The second reading** comes with the answer (`Facts`,
+`shekyl-mempool/src/owner/reading.rs:207`). An
 answer given before the proofs (an identity answer, a policy refusal)
 carries keyed lookups again, as far as the caller may know (`Facts::Keyed`):
 an answer that costs nothing does not read what the proofs pay for. An
-answer after the proofs carries the whole view (`Facts::Proved`) and every
-pool entry (`RelayFacts`, `reply.rs:182-193`). The pool's room and the
-relay floor are the walk's to answer, not facts (§3.1).
+answer after the proofs carries the same keyed chain (`KeyedChain`, so a
+transaction's height is the snapshot's and never a view that cannot say)
+and every pool entry (`PoolFacts` for `RelayView`,
+`shekyl-daemon-rpc/src/submit/facts.rs:250-259`).
+The pool's room and the relay floor are the walk's to answer, not facts (§3.1).
 
 | Fact | Meaning | Read |
 | --- | --- | --- |
@@ -813,18 +816,18 @@ struct compatibility (F26) hold by construction.
 `OfferDoor` (`shekyl-daemon-rpc/src/submit/engine.rs:246-262`) is where a
 submit's offer goes: the `OperatorDoor` for the host's administrator, the
 connection's `OutsideDoor` for anyone else (§3.1). A door is made for one
-source and one view (`shekyl-mempool/src/owner/core.rs` module doc). It
+source and one view (`shekyl-mempool/src/owner/doors.rs` module doc). It
 charges its source's own bound, one message's worth, before anything reaches
 the owner. An `OutsideDoor` is made per connection and dropped with it, and
 its waiting offers go with it (`shekyl-daemon-rpc/src/submit/mod.rs:76-95`).
 
 ### 4.2 The reply, the answer and faults
 
-The offer carries an `OfferReply` (`core.rs:297`). The owner calls
+The offer carries an `OfferReply` (`shekyl-mempool/src/owner/reading.rs:231`). The owner calls
 `first_reading` when it takes the offer and `answered` with the `Answer` and
 the second reading (§3.2). The submit's reply names the verdict through
 `classify` and sends it back to the waiting engine
-(`shekyl-daemon-rpc/src/submit/reply.rs:54-93`).
+(`shekyl-daemon-rpc/src/submit/reply.rs:48-71`).
 
 An internal fault is never a verdict (`EngineFault`, `engine.rs:118-139`):
 the pool stopped, the pool could not judge the offer, the offer was past its
@@ -1988,7 +1991,7 @@ enumeration above is the complete submit surface.
    bytes this node holds unpublished (the concealed path) and a foreign
    caller's submit of fresh never-seen bytes of the same shape run the same
    number of step-1 runs, counted where they run, on the workers
-   (`spawn_counting`, `rust/shekyl-mempool/src/owner/core.rs:909`;
+   (`spawn_counting`, `rust/shekyl-mempool/src/owner/core.rs:435`;
    `a_foreign_caller_is_told_nothing_the_stem_phase_holds`,
    `rust/shekyl-chain-ingest/src/pool_submit_tests.rs:360`), not by wall
    clock (deterministic red the day a fast path lands on the concealed
