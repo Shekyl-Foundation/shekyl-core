@@ -155,3 +155,110 @@ async fn each_onion_path_fact_is_its_own_arrival() {
         assert_eq!(arrived, fact);
     }
 }
+
+/// A node layer's actor under a managed Tor, over a network in `dir`, beside
+/// a managed Tor's inbox the test reads. The owners are kept, so the queues
+/// stay open.
+#[cfg(unix)]
+fn actor_beside_an_instance(
+    dir: &std::path::Path,
+) -> (
+    super::NodeActor,
+    super::super::super::inbox::Inbox,
+    (NodeOwner, super::super::super::inbox::Owner),
+    shekyl_node::Network,
+) {
+    let (node_owner, node_inbox_end) = node_inbox();
+    let (instance_owner, instance) = inbox();
+    let feeds = feeds(&node_inbox_end.poster(), instance.poster());
+    let network = super::super::super::loop_tests::network(dir, feeds);
+    let actor = super::NodeActor::new(
+        super::super::Connectors {
+            tor: super::super::TorSetting::Managed,
+            clearnet_on: true,
+        },
+        node_inbox_end,
+        network.clone(),
+        Some(instance.poster()),
+        dir.join("data"),
+    );
+    (actor, instance, (node_owner, instance_owner), network)
+}
+
+/// **The node layer's actor asks the instance and publishes its reading**
+/// (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). An input for the instance arrives
+/// in the managed Tor's inbox as a host input, as it was; a reading is
+/// published to the network. Red edits: drop the instance's input, or keep
+/// the reading from the network.
+#[cfg(unix)]
+#[test]
+fn the_node_actor_asks_the_instance_and_publishes_its_reading() {
+    use shekyl_tor_control_client::supervisor::{Input, OnionPath, PathReading};
+
+    use super::super::super::inbox::{Arrival, Woken};
+    use super::super::NodeEffect;
+
+    super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
+        let (actor, mut instance, owners, network) = actor_beside_an_instance(dir.path());
+        let log = crate::logged(|| {
+            actor.perform(vec![
+                NodeEffect::Instance(Input::CheckAnswered { at: 3 }),
+                NodeEffect::Reading(PathReading {
+                    path: OnionPath::Working,
+                    at: 4,
+                }),
+            ]);
+        });
+        let asked = instance.wait().await;
+        assert!(
+            matches!(
+                asked,
+                Woken::Arrived(Arrival::Host(Input::CheckAnswered { at: 3 }))
+            ),
+            "{asked:?}"
+        );
+        assert!(log.contains("the onion-path reading"), "{log}");
+        // The network owns a runtime, which is not dropped on an async thread.
+        tokio::task::spawn_blocking(move || drop((actor, owners, network)))
+            .await
+            .expect("the network drops");
+    });
+}
+
+/// **The node layer says a line beside its own part, at the posture's
+/// level** (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). The posture is a warning
+/// while no session hides this node's address and news once one does; the
+/// progress line is news. The text is the composed status's. Red edits:
+/// read the level from the managed Tor's part, or render it alone.
+#[cfg(unix)]
+#[test]
+fn the_node_actor_speaks_beside_its_own_part_at_the_postures_level() {
+    use shekyl_tor_control_client::supervisor::{Core, Policy};
+
+    use super::super::{NodeFact, OriginVerdict as Folded};
+    use super::Line;
+
+    super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
+        let (mut actor, _instance, owners, network) = actor_beside_an_instance(dir.path());
+        let tor = Core::start(Policy::provisional(), true, 0).0.view(0);
+        let held = crate::logged(|| actor.speak(Line::Posture, tor.clone(), 1));
+        assert!(held.contains("WARN"), "{held}");
+        assert!(held.contains("holding its own transactions"), "{held}");
+        actor.node.on(NodeFact::Origin(Folded::Routable), 2);
+        let hiding = crate::logged(|| actor.speak(Line::Posture, tor.clone(), 3));
+        assert!(
+            hiding.contains("INFO") && !hiding.contains("WARN"),
+            "{hiding}"
+        );
+        actor.node.on(NodeFact::Origin(Folded::Absent), 4);
+        let progress = crate::logged(|| actor.speak(Line::Progress, tor, 5));
+        assert!(
+            progress.contains("INFO") && !progress.contains("WARN"),
+            "{progress}"
+        );
+        // The network owns a runtime, which is not dropped on an async thread.
+        tokio::task::spawn_blocking(move || drop((actor, owners, network)))
+            .await
+            .expect("the network drops");
+    });
+}

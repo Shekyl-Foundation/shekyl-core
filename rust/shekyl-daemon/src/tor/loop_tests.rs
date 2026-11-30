@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use shekyl_daemon_rpc::tor_facts::TorHandle;
+use shekyl_p2p::OriginVerdict as RelayVerdict;
 use shekyl_p2p::{
     Admit, ClaimCarrier, CoreSyncData, Established, LinkLimits, Network, NetworkParts, NetworkPlan,
     NodeSync, PeerPlan, PoolDoor, Sockets, SupervisorFeeds, SyncInbound, SyncOwner, Taken, TorPlan,
@@ -28,11 +30,12 @@ use shekyl_p2p::{
 };
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{ReplyFramer, SocksTimeout};
-use shekyl_tor_control_client::supervisor::Input;
+use shekyl_tor_control_client::supervisor::{Action, Input, Report};
 use shekyl_tor_control_daemon::{DaemonTorConfig, DaemonTorControl};
-use shekyl_tor_status::{ManagedTor, TorCause, TorState, TorStatus};
+use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
 use tokio::sync::watch;
 
+use super::node::actor::{Line, NodeArrival, NodeInbox, NodeWoken};
 use super::node::TorSetting;
 use super::{
     drive, prepare, Drive, Inboxes, ManagedStart, OnionSource, PinSource, Prepared, Supervises,
@@ -318,13 +321,28 @@ pub(super) fn on_the_loops_runtime<F: std::future::Future<Output = ()>>(
     runtime.block_on(test(Dir(dir.path().to_path_buf())));
 }
 
+/// The relay's verdict feed, as the network holds it.
+type VerdictFeed = Arc<dyn Fn(RelayVerdict) + Send + Sync>;
+
 /// The supervisor over `supervises`, under `policy`, its data directory
 /// under `dir`: the node layer, and a managed Tor's loop beside it.
 fn supervise_as(dir: &Path, supervises: Supervises, policy: super::Policy) -> Supervisor {
+    supervise_fed(dir, supervises, policy).0
+}
+
+/// [`supervise_as`], with the RPC's asks and the relay's verdict feed kept
+/// for the test: what `daemon_status` reads, and what the network publishes.
+fn supervise_fed(
+    dir: &Path,
+    supervises: Supervises,
+    policy: super::Policy,
+) -> (Supervisor, TorHandle, VerdictFeed) {
     let data_dir = dir.join("data");
     std::fs::create_dir_all(&data_dir).expect("the data directory");
     let managed = matches!(supervises, Supervises::Managed { .. });
     let (prepared, feeds) = prepare(None);
+    let asks = prepared.asks();
+    let verdict = Arc::clone(&feeds.verdict);
     let Prepared {
         node_owner,
         node_inbox,
@@ -345,12 +363,16 @@ fn supervise_as(dir: &Path, supervises: Supervises, policy: super::Policy) -> Su
         },
         network,
     ));
-    Supervisor {
-        node_owner,
-        owner,
-        task: Some(task),
-        managed,
-    }
+    (
+        Supervisor {
+            node_owner,
+            owner,
+            task: Some(task),
+            managed,
+        },
+        asks,
+        verdict,
+    )
 }
 
 /// The supervisor's loop over `tor`, under `policy`.
@@ -369,6 +391,12 @@ fn supervise(dir: &Path, tor: VerifiedTorBinary, policy: super::Policy) -> Super
 /// `dir/data`, beside a node layer's inbox nobody reads: what it reports
 /// goes nowhere.
 pub(super) fn start_drive(dir: &Path, pin: PinSource, onion: OnionSource) -> Drive {
+    start_drive_reporting(dir, pin, onion).0
+}
+
+/// [`start_drive`], with the node layer's inbox it reports into kept for the
+/// test to read.
+fn start_drive_reporting(dir: &Path, pin: PinSource, onion: OnionSource) -> (Drive, NodeInbox) {
     let data_dir = dir.join("data");
     std::fs::create_dir_all(&data_dir).expect("the data directory");
     let (prepared, feeds) = prepare(None);
@@ -376,7 +404,7 @@ pub(super) fn start_drive(dir: &Path, pin: PinSource, onion: OnionSource) -> Dri
         node_inbox, inbox, ..
     } = prepared;
     let network = network(dir, feeds);
-    Drive::start(
+    let drive = Drive::start(
         ManagedStart {
             pin,
             onion,
@@ -389,7 +417,8 @@ pub(super) fn start_drive(dir: &Path, pin: PinSource, onion: OnionSource) -> Dri
         node_inbox.poster(),
         network,
     )
-    .expect("the driver")
+    .expect("the driver");
+    (drive, node_inbox)
 }
 
 /// Ask the status, taken within a second.
@@ -694,6 +723,96 @@ fn an_off_supervisor_answers_and_runs_until_its_stop() {
         tokio::time::timeout(Duration::from_secs(5), supervisor.shutdown())
             .await
             .expect("the stop was taken");
+    });
+}
+
+/// **The driver tells the node layer what happened, and asks it for its
+/// lines** (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). A report the core hands
+/// the driver arrives in the node layer's inbox as it was; the posture and
+/// the progress line arrive as asks, each with the managed Tor's own part of
+/// the status as the driver read it. Red edits: drop `Action::Report` in
+/// `act`, or say a line on the driver instead of asking.
+#[test]
+fn the_driver_reports_to_the_node_layer_and_asks_it_for_its_lines() {
+    on_the_loops_runtime(|dir| async move {
+        let (mut drive, mut node) =
+            start_drive_reporting(dir.path(), PinSource::Discover(None), OnionSource::PerBoot);
+        let restarted = Report::Restarted { at: 5 };
+        assert!(drive.act(Action::Report(restarted)).is_ok());
+        let reported = node.wait().await;
+        assert!(
+            matches!(&reported, NodeWoken::Arrived(NodeArrival::Report(report)) if *report == restarted),
+            "{reported:?}"
+        );
+        for (action, line) in [
+            (Action::Announce, Line::Posture),
+            (Action::SayProgress, Line::Progress),
+        ] {
+            assert!(drive.act(action).is_ok());
+            let NodeWoken::Arrived(NodeArrival::Speak { line: asked, tor }) = node.wait().await
+            else {
+                panic!("an ask for {line:?}");
+            };
+            assert_eq!(asked, line);
+            assert_eq!(tor.state, TorState::Restarting, "the driver's own part");
+        }
+        // The network owns a runtime, which is not dropped on an async thread.
+        tokio::task::spawn_blocking(move || drop(drive))
+            .await
+            .expect("the driver drops");
+    });
+}
+
+/// **The network's verdict reaches `hiding` and the status through the node
+/// layer**, under a managed Tor and under `off`. The relay's verdict, fed as
+/// the network feeds it, makes Health true, and the status the RPC reads
+/// says address-hiding: beside the managed Tor's own part under `managed`,
+/// with none under `off`. Red edits: route the verdict cell to the managed
+/// Tor's inbox, or compose the status without the instance's part.
+#[test]
+fn the_networks_verdict_reaches_hiding_and_the_status_through_the_node_layer() {
+    stand_in_if_requested();
+    on_the_loops_runtime(|dir| async move {
+        let tor = quiet_tor(
+            dir.path(),
+            concat!(
+                module_path!(),
+                "::the_networks_verdict_reaches_hiding_and_the_status_through_the_node_layer"
+            ),
+        );
+        for (name, supervises) in [
+            (
+                "managed",
+                Supervises::Managed {
+                    pin: PinSource::Unchecked(tor.clone()),
+                    onion: OnionSource::PerBoot,
+                },
+            ),
+            ("off", Supervises::Unmanaged(TorSetting::Off)),
+        ] {
+            let managed = matches!(supervises, Supervises::Managed { .. });
+            let (supervisor, asks, verdict) =
+                supervise_fed(&dir.path().join(name), supervises, super::policy());
+            verdict(RelayVerdict::Routable);
+            let asked = Instant::now();
+            while !matches!(asks.hiding().await, Ok(true)) {
+                assert!(
+                    asked.elapsed() < Duration::from_secs(2),
+                    "{name}: the verdict never reached hiding"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let status = tokio::time::timeout(Duration::from_secs(1), supervisor.status())
+                .await
+                .expect("the status ask was held")
+                .expect("the loop runs");
+            assert_eq!(status.origination, Origination::AddressHiding, "{name}");
+            assert_eq!(status.tor.is_some(), managed, "{name}: {status:?}");
+            tokio::time::timeout(Duration::from_secs(5), supervisor.shutdown())
+                .await
+                .expect("the stop was taken");
+        }
+        nothing_outlives(dir.path(), "the stop");
     });
 }
 
