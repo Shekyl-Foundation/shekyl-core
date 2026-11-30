@@ -1305,6 +1305,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `CA-2` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2
   - Target: pre-genesis
 
+- **The rest of the first-party round: divisors, generalized-bulletproofs, fcmps, ec-gadgets and circuit-abstraction leave the vendored set, and an upstream watch replaces the content manifest and the fork-tip canary.** `helioselene` went first (2026-11-29, as `shekyl-helioselene`) and set the template: move, rename and edit as separate commits; workspace lints with scoped allows only; provenance stamped; minimal lockfiles. Still open for Rick's round: crate names, the upstream watch, the fork repository's fate, licence notices, the Veridise provenance labels, and CA-1's crypto-bigint 0.5 plan.
+  - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
+  - Target: pre-genesis
+
 - **The Ed25519 field arithmetic under FCMP++ runs on crypto-bigint 0.5.5, which RUSTSEC-2026-0387 flags for timing variability; `cargo audit` ignores it by ruling (`CA-1`).** `helioselene::Field25519` is `dalek_ff_group::FieldElement` (crypto-bigint `Residue` Montgomery arithmetic), and it carries the wallet-side prover's secret witness. The fix is crypto-bigint >= 0.7.6, which no released `dalek-ff-group`/`ciphersuite` uses; serai's `next` branch (2026-09-22) already has `dalek-ff-group` on a `prime-field` crate over crypto-bigint 0.7, unreleased, so clearing it means pinning that branch by git rev with every pinned FCMP++/curve-tree vector held byte-identical. `HelioseleneField` is not part of it: it takes only U256 limb plumbing from crypto-bigint and stays on 0.5.5 with upstream monero-oxide. Measured 2026-10-24 (`docs/formal/checkct`): every operation we reach with a secret is branchless on x86_64 under both toolchains run; aarch64's dynamic row and riscv64 are the open cells. Blocked on serai releasing that branch, or on scheduling the pin; the pin's acceptance is the same harness green against `prime-field`'s field.
   - Owner: `CA-1` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §1 (exposure, consumers, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
   - Target: pre-genesis

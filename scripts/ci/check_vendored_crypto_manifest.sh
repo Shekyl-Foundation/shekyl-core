@@ -2,7 +2,7 @@
 #
 # Content-integrity gate for the vendored crypto subtree (rust/shekyl-oxide/crypto/).
 #
-# The KEEP-VENDORED crypto crates (helioselene, divisors, generalized-bulletproofs,
+# The KEEP-VENDORED crypto crates (divisors, generalized-bulletproofs,
 # fcmps + ec-gadgets + circuit-abstraction) are a pristine mirror of the
 # Shekyl-Foundation/monero-oxide@fcmp++ fork (docs/design/SHEKYL_OXIDE_UNVENDOR.md).
 # They are genesis-frozen by reference (slice-1 Q6) and headed for the divisor
