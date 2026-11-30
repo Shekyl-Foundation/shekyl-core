@@ -3645,7 +3645,6 @@ dependencies = [
  "shekyl-curve-primitives",
  "shekyl-fcmp",
  "shekyl-heap-secret",
- "shekyl-helioselene",
  "shekyl-network",
  "shekyl-onion-key",
  "shekyl-stats",
