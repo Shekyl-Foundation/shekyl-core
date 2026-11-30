@@ -125,10 +125,10 @@ pub(crate) async fn assemble_signed_bond_post(
             "the reference tree has nothing to spend",
         )
     })?;
-    if args.funding.len() > funding_limit {
+    if args.funding.len() > funding_limit.get() {
         return Err(BondAssemblyError::TooManyFundingInputs {
             count: args.funding.len(),
-            max: funding_limit,
+            max: funding_limit.get(),
         });
     }
 

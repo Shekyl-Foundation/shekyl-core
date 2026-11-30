@@ -591,8 +591,9 @@ equal to the first (`rust/shekyl-tx-builder/src/lib.rs:119`, `:139-142`).
   `p_lane_ceiling_covers_the_heaviest_legal_shape`, which ties the ceiling to
   the exit-fee reserve; `tx_fee_model.rs`'s KAT emit and validation loops
   (`1..=8`, copy) and `tx_weight_kat.rs`'s `n_in > 8` refusal (copy);
-- `EMISSION_NON_CLAIMS_RESERVE_BYTES` (two fee inputs at depth 24; reads the
-  table, unaffected unless the fee-side shape changes).
+- `EMISSION_NON_CLAIMS_RESERVE_BYTES`, now the weight model's complement of
+  the claims-vin budget (one fee spend at the deepest tree), not a hand sum
+  of two fee inputs at depth 24.
 
 **The standoff exit-fee reserve** (`rust/shekyl-standoff/src/reserve.rs:24-62`):
 0.05 SKL from a worst-case `Release` of 80 456 bytes, priced at ≥ 600 atomic per

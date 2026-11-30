@@ -2373,8 +2373,10 @@ lattice-size ruling's question (`FOLLOWUPS.md`, with the EUP-5 row).
 are one number. The hold is the chain's real genesis floor: at height 0
 the volume window is empty (`TxVolume::ZERO`), `M_r` is at its low rail,
 `C` = 0.8, and the floor is 27 306 atomic per weight unit. The weight is
-the one the claim leg prices, `EMISSION_NON_CLAIMS_RESERVE_BYTES` (49 152)
-plus `CLAIM_VIN_ALLOWANCE_BYTES` (2 048), 51 200. The hold is that fee on
+the one the claim leg prices, `CLAIM_PRICED_WEIGHT` (51 200), an allowance
+until the assembled claim's own weight is predicted. The assembly reserve
+`EMISSION_NON_CLAIMS_RESERVE_BYTES` is a different constant: the weight
+model's complement of the claims-vin budget. The hold is that fee on
 the shipped lattice, about 1.40 SKL. The literal 3.6 SKL matched no
 operands (it implies a weight of about 105 000 at the baseline floor of
 34 133). Both byte constants live in `shekyl-engine-core`, above

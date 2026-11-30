@@ -40,23 +40,14 @@ use super::{CadenceLeg, WeakEngine};
 /// hour.
 pub(crate) const CLAIM_FAULT_ALARM_THRESHOLD: u32 = 3;
 
-/// Byte allowance for the single claim vin row, added to
-/// [`EMISSION_NON_CLAIMS_RESERVE_BYTES`] when pricing the claim envelope —
-/// the regtest-e2e fee model (live run 4: the bond's 32 KiB ceiling
-/// underprices a claim, which carries two input proofs; overpaying is a
-/// miner transfer, never a conservation term).
+/// The weight the claim leg prices a claim at, until a predictor of the
+/// assembled claim replaces it (`docs/FOLLOWUPS.md`, the claim-leg allowance).
 ///
-/// [`EMISSION_NON_CLAIMS_RESERVE_BYTES`]: super::super::emission_budget::EMISSION_NON_CLAIMS_RESERVE_BYTES
-const CLAIM_VIN_ALLOWANCE_BYTES: usize = 2048;
-
-/// The weight the claim leg prices a claim at: the non-claims reserve plus
-/// one claim vin row. An allowance, not the claim's predicted weight (the
-/// predictor is unbuilt; `docs/FOLLOWUPS.md`). The relay policy's
-/// emission-claim hold is the fee at this weight at the genesis Economy
-/// rung, and its test reads this same constant, so a change to the weight
-/// moves the hold's test, not a second copy.
-pub(crate) const CLAIM_PRICED_WEIGHT: usize =
-    super::super::emission_budget::EMISSION_NON_CLAIMS_RESERVE_BYTES + CLAIM_VIN_ALLOWANCE_BYTES;
+/// An allowance, not [`super::super::emission_budget::EMISSION_NON_CLAIMS_RESERVE_BYTES`]:
+/// that reserve is the weight model's complement of the claims-vin budget.
+/// This number is what the relay policy's emission-claim hold is the fee of,
+/// at the genesis Economy rung. The hold's test reads this same constant.
+pub(crate) const CLAIM_PRICED_WEIGHT: usize = 51_200;
 
 /// Request timeout for the claim leg's loopback claim-source transport.
 const CLAIM_RPC_TIMEOUT: Duration = Duration::from_secs(10);
