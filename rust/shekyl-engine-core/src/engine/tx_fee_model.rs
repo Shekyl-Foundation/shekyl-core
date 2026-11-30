@@ -58,7 +58,7 @@ pub(crate) fn converge_fee(
     rate: &FeeRate,
     n_in: InputCount,
     n_out: OutputCount,
-    tree_depth: u8,
+    layers: ProofLayers,
     group_payees: &[GroupSize],
     initial_fee: u64,
 ) -> Option<u64> {
@@ -67,7 +67,7 @@ pub(crate) fn converge_fee(
     let shape = SpendShape {
         n_in,
         n_out,
-        tree_depth: ProofLayers::new(tree_depth)?.get(),
+        layers,
         signer: Signer::Solo,
         group_payees,
     };
@@ -89,11 +89,11 @@ pub(crate) fn build_fee_directive(
     rate: &FeeRate,
     n_in: InputCount,
     payment_output_count: OutputCount,
-    tree_depth: u8,
+    layers: ProofLayers,
     group_payees: &[GroupSize],
 ) -> Option<FeeDirective> {
     let n_no_change = payment_output_count;
-    let fee_no_change = converge_fee(rate, n_in, n_no_change, tree_depth, group_payees, 0)?;
+    let fee_no_change = converge_fee(rate, n_in, n_no_change, layers, group_payees, 0)?;
 
     // With-change adds one output. At the output limit a change output would exceed
     // MAX_OUTPUTS, so that variant is *unbuildable* (tx-builder would reject it with
@@ -111,7 +111,7 @@ pub(crate) fn build_fee_directive(
             rate,
             n_in,
             n_with_change,
-            tree_depth,
+            layers,
             group_payees,
             fee_no_change,
         )?)
@@ -211,7 +211,8 @@ mod tests {
         let rate = FeeRate::new(24_184).unwrap();
         let (n_in, n_out, depth) = (InputCount::clamped(1), OutputCount::clamped(1), 1u8);
 
-        let fee = converge_fee(&rate, n_in, n_out, depth, &[], 0).expect("the fee fits");
+        let fee = converge_fee(&rate, n_in, n_out, ProofLayers::known(depth), &[], 0)
+            .expect("the fee fits");
         // The (1,1,depth 1) weight at this rate prices just over 2^28, so
         // the varint grows from four bytes to five; the fixed point is that
         // product rounded up to the fee lattice (`FEE_QUANTIZATION_MASK`).
@@ -246,8 +247,8 @@ mod tests {
             predict_weight(n_in, n_out, ProofLayers::known(depth), 0),
         );
         assert_eq!(
-            converge_fee(&rate, n_in, n_out, depth, &[], 0),
-            converge_fee(&rate, n_in, n_out, depth, &[], warm),
+            converge_fee(&rate, n_in, n_out, ProofLayers::known(depth), &[], 0),
+            converge_fee(&rate, n_in, n_out, ProofLayers::known(depth), &[], warm),
             "the quote path and the build path must converge to one fee"
         );
     }
@@ -288,7 +289,9 @@ mod tests {
                         let Ok(rate) = FeeRate::new(pw) else {
                             continue;
                         };
-                        let Some(fee) = converge_fee(&rate, n_in, n_out, depth, &[], 0) else {
+                        let Some(fee) =
+                            converge_fee(&rate, n_in, n_out, ProofLayers::known(depth), &[], 0)
+                        else {
                             continue;
                         };
                         let priced = fee_from_weight(
@@ -326,7 +329,7 @@ mod tests {
             &rate,
             InputCount::clamped(1),
             OutputCount::clamped(2),
-            1,
+            ProofLayers::ONE,
             &[],
         )
         .expect("the fee fits");
@@ -344,7 +347,7 @@ mod tests {
             &rate,
             InputCount::clamped(1),
             OutputCount::clamped(usize::MAX),
-            1,
+            ProofLayers::ONE,
             &[],
         )
         .expect("the no-change fee fits");
@@ -366,8 +369,15 @@ mod tests {
     fn a_seed_above_the_least_fixed_point_is_refused() {
         let rate = FeeRate::new(24_184).unwrap();
         let (n_in, n_out) = (InputCount::clamped(1), OutputCount::clamped(2));
-        let least = converge_fee(&rate, n_in, n_out, 1, &[], 0).unwrap();
-        let refused = converge_fee(&rate, n_in, n_out, 1, &[], least.saturating_mul(2));
+        let least = converge_fee(&rate, n_in, n_out, ProofLayers::ONE, &[], 0).unwrap();
+        let refused = converge_fee(
+            &rate,
+            n_in,
+            n_out,
+            ProofLayers::ONE,
+            &[],
+            least.saturating_mul(2),
+        );
         panic!("seed above {least} was accepted as {refused:?}");
     }
 }

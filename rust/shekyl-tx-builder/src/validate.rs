@@ -8,11 +8,11 @@ use std::num::NonZeroUsize;
 
 use crate::error::TxBuilderError;
 use crate::types::{OutputInfo, SpendInput, TreeContext};
-use crate::{MAX_INPUTS, MAX_OUTPUTS};
+use crate::MAX_OUTPUTS;
 use shekyl_ct_balance::{InputTerm, OutputTerm};
 use shekyl_curve_generators::SpendLayers;
 use shekyl_units::AtomicUnits;
-use shekyl_wire::transaction::weight::{max_inputs_at, NonCoinbaseOutputs};
+use shekyl_wire::transaction::weight::{admitted_input_limit, NonCoinbaseOutputs};
 use shekyl_wire::transaction::MIN_NON_COINBASE_OUTPUTS;
 
 /// Prover-side input validation for FCMP++ signing.
@@ -62,15 +62,10 @@ pub(crate) fn validate_inputs(
         return Err(TxBuilderError::TooManyOutputs(outputs.len()));
     }
     // A spend depth asks the legal-shape function. A one-layer proof asks
-    // the cap: it is not rewritten into the shallowest spend.
-    let limit = match SpendLayers::new(proof_layers.get()) {
-        Some(layers) => {
-            let output_count = NonCoinbaseOutputs::new(outputs.len())
-                .expect("the output count was just bounded to the non-coinbase range");
-            max_inputs_at(output_count, layers)
-        }
-        None => MAX_INPUTS,
-    };
+    // the consensus count cap: it is not rewritten into the shallowest spend.
+    let output_count = NonCoinbaseOutputs::new(outputs.len())
+        .expect("the output count was just bounded to the non-coinbase range");
+    let limit = admitted_input_limit(output_count, SpendLayers::new(proof_layers.get()));
     if inputs.len() > limit {
         return Err(TxBuilderError::TooManyInputs {
             count: inputs.len(),

@@ -244,14 +244,28 @@ const fn field_weight(parts: &FieldParts, n_out: usize, depth_byte: u8, fee: u64
         + varint_len(fee) // fee
         + REFERENCE_BLOCK_LEN // reference_block
         + n_out * CT_BASE_PER_OUTPUT_WEIGHT // ct base (per output)
-        + auth_bytes // per-input PQC auth
+        + archival_tail(auth_bytes, n_out, depth_byte, fcmp, pseudo_outs)
+        + bp_plus_clawback_weight(n_out) // Bp+ verification clawback
+}
+
+/// `|pqc_auths| + |prunable|` through `pseudoOuts`: the bytes a prune discards.
+///
+/// [`field_weight`] and [`archival_len`] both read this, so the archival
+/// length cannot drift from the weight model's prunable tail.
+const fn archival_tail(
+    auth_bytes: usize,
+    n_out: usize,
+    depth_byte: u8,
+    fcmp: usize,
+    pseudo_outs: usize,
+) -> usize {
+    auth_bytes
         + varint_len(1) // prunable nbp
-        + bp_plus_weight(n_out) // bulletproof+
+        + bp_plus_weight(n_out)
         + varint_len(depth_byte as u64) // tree_depth
         + varint_len(fcmp as u64) // fcmp_proof length prefix
-        + fcmp // fcmp_proof body
-        + pseudo_outs * PSEUDO_OUT_LEN // pseudoOuts
-        + bp_plus_clawback_weight(n_out) // Bp+ verification clawback
+        + fcmp
+        + pseudo_outs * PSEUDO_OUT_LEN
 }
 
 /// Every input a ToKey spend, which is what [`spend_weight`] describes.
@@ -286,14 +300,13 @@ const fn to_key_weight(
 /// `pseudoOuts`; independent of the fee and of the Bp+ clawback.
 #[must_use]
 pub const fn archival_len(n_in: usize, n_out: usize, layers: ProofLayers) -> usize {
-    let fcmp = fcmp_proof_len(n_in, layers);
-    n_in * pqc_auth_weight() // the `pqc_auths` segment
-        + varint_len(1) // prunable nbp
-        + bp_plus_weight(n_out) // bulletproof+
-        + varint_len(layers.get() as u64) // tree_depth
-        + varint_len(fcmp as u64) // fcmp_proof length prefix
-        + fcmp // fcmp_proof body
-        + n_in * PSEUDO_OUT_LEN // pseudoOuts
+    archival_tail(
+        n_in * pqc_auth_weight(),
+        n_out,
+        layers.get(),
+        fcmp_proof_len(n_in, layers),
+        n_in,
+    )
 }
 
 // ── What consensus admits ───────────────────────────────────────────────────
@@ -524,4 +537,46 @@ pub const fn max_spends_beside(
 #[must_use]
 pub const fn max_buildable_inputs(outputs: NonCoinbaseOutputs, layers: SpendLayers) -> usize {
     max_spends_beside(outputs, layers, BesideSpend::NONE)
+}
+
+/// The input limit when the build has no spend depth.
+///
+/// The consensus count cap. That path classifies and does not assemble, so
+/// it does not invent the shallowest tree.
+#[must_use]
+pub const fn unanchored_input_limit() -> usize {
+    super::MAX_FCMP_INPUTS
+}
+
+/// How many inputs a selection may take.
+///
+/// A spend depth uses [`max_buildable_inputs`]: the count still fits at the
+/// widest fee varint, so the selection cannot be pushed over CEN-H3 by its
+/// own fee. No spend depth uses [`unanchored_input_limit`].
+#[must_use]
+pub const fn selectable_input_limit(
+    outputs: NonCoinbaseOutputs,
+    layers: Option<SpendLayers>,
+) -> usize {
+    match layers {
+        Some(layers) => max_buildable_inputs(outputs, layers),
+        None => unanchored_input_limit(),
+    }
+}
+
+/// How many inputs consensus admits at this shape.
+///
+/// A spend depth uses [`max_inputs_at`], the one-byte-fee shape. No spend
+/// depth uses [`unanchored_input_limit`]: a one-layer proof is not rewritten
+/// into the shallowest spend. A heavier fee can still put a count at this
+/// limit over CEN-H3; the weight check names that.
+#[must_use]
+pub const fn admitted_input_limit(
+    outputs: NonCoinbaseOutputs,
+    layers: Option<SpendLayers>,
+) -> usize {
+    match layers {
+        Some(layers) => max_inputs_at(outputs, layers),
+        None => unanchored_input_limit(),
+    }
 }

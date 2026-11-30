@@ -428,7 +428,9 @@ where
 
         // A spend depth prices the fee. No spend depth is the formula's
         // one-layer length: that build does not assemble.
-        let fee_depth = layers.map(shekyl_tx_weight::SpendLayers::get).unwrap_or(1);
+        let fee_layers = layers
+            .map(shekyl_tx_weight::SpendLayers::as_proof)
+            .unwrap_or(shekyl_tx_weight::ProofLayers::ONE);
         let estimate = |input_count: usize, output_count: usize| {
             self.fee_estimator
                 .estimate_fee(
@@ -439,7 +441,7 @@ where
                         input_count: InputCount::clamped(input_count),
                         output_count: OutputCount::clamped(output_count),
                         fee_snapshot,
-                        tree_depth: fee_depth,
+                        layers: fee_layers,
                         group_payees: &group_payees,
                     },
                 )
@@ -501,7 +503,7 @@ where
             &rate,
             InputCount::clamped(selected.indices.len()),
             OutputCount::clamped(payment_count),
-            fee_depth,
+            fee_layers,
             &group_payees,
         )
         .ok_or(SendError::BuildInvariant {
@@ -525,7 +527,7 @@ where
         // CT-5c: the reference-height block hash is no longer threaded as a raw
         // `[u8; 32]` here — it rides the `ReferenceBlock` into the real
         // `assemble_tx` (T1), and the resulting `AssembledPath.tree` carries it
-        // into the signing context. `fee_depth` is the depth the fee was sized
+        // into the signing context. `fee_layers` is the depth the fee was sized
         // at: the reference tree's spend depth, or one layer when there is none.
         //
         // Build one `AssembleInput` per selected input: `gindex`
@@ -903,6 +905,11 @@ where
             let payment_count = request.recipients.len();
             let group_payees = request.group_payee_sizes();
             let rate = fee_snapshot.rate(request.priority);
+            let fee_layers = shekyl_tx_weight::ProofLayers::new(depth).ok_or(
+                ReanchorError::Failed(SendError::BuildInvariant {
+                    reason: "the reference tree depth is outside the layers a proof can use",
+                }),
+            )?;
             let fee = self
                 .fee_estimator
                 .estimate_fee(
@@ -913,7 +920,7 @@ where
                         input_count: InputCount::clamped(selected_indices.len()),
                         output_count: OutputCount::clamped(payment_count.saturating_add(1)),
                         fee_snapshot,
-                        tree_depth: depth,
+                        layers: fee_layers,
                         group_payees: &group_payees,
                     },
                 )
@@ -963,7 +970,7 @@ where
                 &rate,
                 InputCount::clamped(selected_indices.len()),
                 OutputCount::clamped(payment_count),
-                depth,
+                fee_layers,
                 &group_payees,
             )
             .ok_or(ReanchorError::Failed(SendError::BuildInvariant {

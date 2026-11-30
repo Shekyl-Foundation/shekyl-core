@@ -48,7 +48,7 @@ use serde::{Serialize, Serializer};
 use shekyl_curve_tree::segment::outputs_per_node;
 use shekyl_tx_weight::{
     converge_weight_fee, converge_weight_fee_by, legal_shapes_at, predict_archival_len,
-    predict_weight, InputCount, OutputCount, SpendLayers, MAX_TREE_DEPTH, MIN_SPEND_LAYERS,
+    predict_weight, InputCount, OutputCount, SpendLayers, MAX_TREE_DEPTH,
 };
 use shekyl_types::SHARD_LENGTH;
 
@@ -279,11 +279,8 @@ impl Shape {
 /// spend. The spend, its shape, and its weight all use the shallowest mineable
 /// tree. A depth past the protocol maximum is a bug in the depth map.
 pub(crate) fn spend_layers(tree_depth: u8) -> SpendLayers {
-    if tree_depth < MIN_SPEND_LAYERS {
-        SpendLayers::SHALLOWEST
-    } else {
-        SpendLayers::new(tree_depth).expect("the sim's depth stays within the protocol maximum")
-    }
+    SpendLayers::at_least_shallowest(tree_depth)
+        .expect("the sim's depth stays within the protocol maximum")
 }
 
 /// Every shape consensus can mine at `layers`, read from the wire's

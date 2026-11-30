@@ -150,7 +150,8 @@ fn bench_admission(c: &mut Criterion) {
         // all of them makes the surface itself the specification (§80). The
         // Depth 1 is no spend depth (a non-empty tree is depth 2 or more), so
         // its control row sweeps the shallowest spend depth's legal counts.
-        let layers = SpendLayers::new(tree_depth).unwrap_or(SpendLayers::SHALLOWEST);
+        let layers = SpendLayers::at_least_shallowest(tree_depth)
+            .expect("the bench's depths are inside the protocol maximum");
         let most = max_inputs_at(
             NonCoinbaseOutputs::new(n_out).expect("the bench's output count is mineable"),
             layers,

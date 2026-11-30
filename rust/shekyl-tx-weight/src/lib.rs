@@ -60,8 +60,8 @@ use {
 // shekyl-wire directly; the cap stays crate-internal under this crate's name.
 pub use shekyl_curve_generators::{ProofLayers, SpendLayers, MAX_TREE_DEPTH, MIN_SPEND_LAYERS};
 pub use shekyl_wire::transaction::weight::{
-    is_legal_shape, max_buildable_inputs, max_inputs_at, max_spends_beside, BesideSpend,
-    NonCoinbaseOutputs,
+    admitted_input_limit, is_legal_shape, max_buildable_inputs, max_inputs_at, max_spends_beside,
+    selectable_input_limit, unanchored_input_limit, BesideSpend, NonCoinbaseOutputs,
 };
 use shekyl_wire::transaction::MAX_FCMP_INPUTS as MAX_INPUTS;
 pub use shekyl_wire::transaction::{MAX_OUTPUTS, MIN_NON_COINBASE_OUTPUTS};
@@ -152,8 +152,12 @@ pub struct SpendShape<'a> {
     pub n_in: InputCount,
     /// The outputs, those paying a group among them.
     pub n_out: OutputCount,
-    /// The on-chain tree depth the spend proves under.
-    pub tree_depth: u8,
+    /// The layers the spend's proof is priced at.
+    ///
+    /// A [`ProofLayers`], including the one-layer tree a fee quotes before
+    /// anything can be spent. A mineable spend is the narrower [`SpendLayers`],
+    /// converted with [`SpendLayers::as_proof`].
+    pub layers: ProofLayers,
     /// Who signs the inputs.
     pub signer: Signer,
     /// The groups the spend pays, one per output paying a group: each such
@@ -238,17 +242,17 @@ pub fn predict_weight(
 /// Consensus weight is that serialized size; this is the wallet's estimate
 /// of it before signing.
 ///
-/// `None` when the shape pays more groups than it has outputs.
+/// `None` when the shape pays more groups than it has outputs. An illegal
+/// layer count cannot be asked: [`SpendShape::layers`] is a [`ProofLayers`].
 #[must_use]
 pub fn predict_spend_weight(shape: &SpendShape<'_>, fee: u64) -> Option<usize> {
     if shape.group_payees.len() > shape.n_out.get() {
         return None;
     }
-    let layers = ProofLayers::new(shape.tree_depth)?;
     Some(weight::spend_weight(
         shape.n_in.get(),
         shape.n_out.get(),
-        layers,
+        shape.layers,
         fee,
         signer_pqc_auth_weight(shape.signer),
         extra_multisig_field_weight(shape.group_payees),
@@ -711,7 +715,7 @@ mod tests {
                 &SpendShape {
                     n_in,
                     n_out,
-                    tree_depth: layers.get(),
+                    layers,
                     signer,
                     group_payees,
                 },

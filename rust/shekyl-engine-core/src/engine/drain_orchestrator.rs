@@ -75,7 +75,7 @@ use super::drain_select::{
 };
 
 use super::stake_engine::{PersonaHandle, StakeEngineError, StakeEngineHandle};
-use shekyl_tx_weight::{max_buildable_inputs, NonCoinbaseOutputs, SpendLayers};
+use shekyl_tx_weight::SpendLayers;
 
 /// The drain-path `P`-balance surface: a single aggregate spendable scalar
 /// (F-D2 core-side). Carries no per-output/per-epoch breakdown by
@@ -776,14 +776,10 @@ pub(crate) async fn orchestrate_drain(
             detail: e.to_string(),
         })?;
     let reference_height = reference.height;
-    // A drain is transfer-shaped with two outputs in both regimes (T-DS-6).
-    // A drain is two outputs (T-DS-6). No spend depth means the count cap:
-    // the reference tree has nothing to spend, and this build does not
-    // invent one.
-    let max_inputs = match SpendLayers::new(tree_depth) {
-        Some(layers) => max_buildable_inputs(NonCoinbaseOutputs::FEWEST, layers),
-        None => shekyl_tx_builder::MAX_INPUTS,
-    };
+    // A drain is two outputs (T-DS-6), the transfer selector's one-recipient
+    // shape. No spend depth is the consensus count cap: this build does not
+    // invent the shallowest tree.
+    let max_inputs = super::output_selector::transfer_input_limit(1, SpendLayers::new(tree_depth));
 
     // 2. Scope to the persona's own unreserved records, then plan per the
     //    intent: the F-D1 planner (project → amount → select) for a payment

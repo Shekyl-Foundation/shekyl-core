@@ -3927,7 +3927,7 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
         &rate,
         InputCount::clamped(1),
         OutputCount::clamped(request.recipients.len()),
-        1,
+        shekyl_tx_weight::ProofLayers::ONE,
         &[],
     )
     .expect("the fee fits");
@@ -4015,7 +4015,7 @@ async fn build_then_submit_via_test_daemon_uses_daemon_fee() {
         &rate,
         InputCount::clamped(n_in),
         OutputCount::clamped(n_out),
-        2,
+        shekyl_tx_weight::ProofLayers::known(2),
         &[],
         seed,
     )
@@ -4310,7 +4310,7 @@ async fn a_solo_wallet_pays_a_three_of_five_group() {
     let shape = SpendShape {
         n_in,
         n_out,
-        tree_depth: depth,
+        layers: shekyl_tx_weight::ProofLayers::known(depth),
         signer: Signer::Solo,
         group_payees: &[size],
     };
@@ -4334,7 +4334,14 @@ async fn a_solo_wallet_pays_a_three_of_five_group() {
     let rate = snapshot.rate(FeePriority::Standard);
     assert_eq!(
         Some(built.fee_atomic_units.to_raw()),
-        converge_fee(&rate, n_in, n_out, depth, &[size], 0),
+        converge_fee(
+            &rate,
+            n_in,
+            n_out,
+            shekyl_tx_weight::ProofLayers::known(depth),
+            &[size],
+            0,
+        ),
         "the fee is the group-aware shape's"
     );
 
