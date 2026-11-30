@@ -1,5 +1,3 @@
-use core::borrow::Borrow as _;
-
 use rand_core::OsRng;
 
 use dalek_ff_group::{EdwardsPoint, FieldElement};
@@ -8,60 +6,28 @@ use group::{
     Group as _, GroupEncoding as _,
 };
 
-use crate::{new_divisor, DivisorCurve, Poly};
+use crate::{
+    degree::DegreeBounds, new_divisor, reference::slope_intercept, testing, DivisorCurve,
+    DivisorError, Poly,
+};
 
 mod poly;
 
-fn points_xy<C: DivisorCurve>(points: &[C]) -> Vec<C::XyPoint> {
-    points.iter().copied().map(C::XyPoint::from).collect()
-}
-
-/// y^2 - x^3 - A x - B
-///
-/// Section 2 of Eagen's security proofs define this modulus.
-fn divisor_modulus<C: DivisorCurve>() -> Poly<C::FieldElement> {
-    Poly {
-        // 0 y**1, 1 y*2
-        y_coefficients: vec![C::FieldElement::ZERO, C::FieldElement::ONE],
-        yx_coefficients: vec![],
-        x_coefficients: vec![
-            // - A x
-            -C::a(),
-            // 0 x^2
-            C::FieldElement::ZERO,
-            // - x^3
-            -C::FieldElement::ONE,
-        ],
-        // - B
-        zero_coefficient: -C::b(),
-    }
-}
-
-/// Calculate the slope and intercept between two points.
-///
-/// This function panics when `a @ infinity`, `b @ infinity`, `a == b`, or when `a == -b`.
-pub(crate) fn slope_intercept<C: DivisorCurve>(a: C, b: C) -> (C::FieldElement, C::FieldElement) {
-    let (ax, ay) = C::to_xy(a).unwrap();
-    debug_assert_eq!(divisor_modulus::<C>().eval(ax, ay), C::FieldElement::ZERO);
-    let (bx, by) = C::to_xy(b).unwrap();
-    debug_assert_eq!(divisor_modulus::<C>().eval(bx, by), C::FieldElement::ZERO);
-    let slope = (by - ay)
-        * Option::<C::FieldElement>::from((bx - ax).invert())
-            .expect("trying to get slope/intercept of points sharing an x coordinate");
-    let intercept = by - (slope * bx);
-    debug_assert!(bool::from((ay - (slope * ax) - intercept).is_zero()));
-    debug_assert!(bool::from((by - (slope * bx) - intercept).is_zero()));
-    (slope, intercept)
+/// Create a divisor with the evaluation-form calculator, as the prover does.
+fn fast_divisor<C: DivisorCurve>(points: &[C]) -> Result<Poly<C::FieldElement>, DivisorError> {
+    let interpolator = testing::interpolator_for_point_count::<C>(points.len());
+    let points = points
+        .iter()
+        .copied()
+        .map(C::XyPoint::from)
+        .collect::<Vec<_>>();
+    new_divisor::<C>(&points, &interpolator)
 }
 
 // Equation 4 in the security proofs
 fn check_divisor<C: DivisorCurve>(points: Vec<C>) {
-    let precomputation = C::interpolator_for_scalar_mul();
-
-    let points_xy = points_xy(&points);
-
     // Create the divisor
-    let divisor = new_divisor::<C>(&points_xy, precomputation.borrow()).unwrap();
+    let divisor = fast_divisor::<C>(&points).unwrap();
     let eval = |c| {
         let (x, y) = C::to_xy(c).unwrap();
         divisor.eval(x, y)
@@ -82,7 +48,6 @@ fn check_divisor<C: DivisorCurve>(points: Vec<C>) {
 }
 
 fn test_divisor<C: DivisorCurve>() {
-    let precomputation = C::interpolator_for_scalar_mul();
     for i in 1..=(C::Scalar::NUM_BITS + 1) {
         println!("Test iteration {i}");
 
@@ -97,22 +62,24 @@ fn test_divisor<C: DivisorCurve>() {
         // Perform the original check
         check_divisor(points.clone());
 
-        let points_xy = points_xy(&points);
-        // Create the divisor
-        let divisor = new_divisor::<C>(&points_xy, precomputation.borrow()).unwrap();
+        // The calculator must agree with the construction over `Poly`'s arithmetic
+        testing::assert_matches_reference(&points);
 
-        // For a divisor interpolating 256 points, as one does when interpreting a 255-bit discrete log
-        // with the result of its scalar multiplication against a fixed generator, the lengths of the
-        // yx/x coefficients shouldn't supersede the following bounds
-        assert!(C::Scalar::NUM_BITS < 256);
-        assert!((divisor.yx_coefficients.first().unwrap_or(&vec![]).len()) <= 126);
-        assert!((divisor.x_coefficients.len() - 1) <= 127);
-        assert!(
-            (1 + divisor.yx_coefficients.first().unwrap_or(&vec![]).len()
-                + (divisor.x_coefficients.len() - 1)
-                + 1)
-                <= 255
-        );
+        // Create the divisor
+        let divisor = fast_divisor::<C>(&points).unwrap();
+
+        // The trimmed lengths are the divisor's, for this many points. The total still fits the
+        // circuit row, which has room for 255 coefficients.
+        let bounds = DegreeBounds::for_points(points.len());
+        let (x_len, yx_len) = (bounds.a(), bounds.b().unwrap_or(0));
+        let yx_actual = divisor
+            .yx_coefficients
+            .first()
+            .map(|slice| slice.len())
+            .unwrap_or(0);
+        assert_eq!(divisor.x_coefficients.len(), x_len);
+        assert_eq!(yx_actual, yx_len);
+        assert!(1 + yx_actual + x_len.saturating_sub(1) < 255);
 
         // Decide challgenges
         let c0 = C::random(&mut OsRng);
@@ -124,20 +91,21 @@ fn test_divisor<C: DivisorCurve>() {
         {
             let dx_over_dz = {
                 let dx = Poly {
-                    y_coefficients: vec![],
+                    y_coefficients: Box::default(),
                     yx_coefficients: vec![],
-                    x_coefficients: vec![C::FieldElement::ZERO, C::FieldElement::from(3)],
+                    x_coefficients: vec![C::FieldElement::ZERO, C::FieldElement::from(3)]
+                        .into_boxed_slice(),
                     zero_coefficient: C::a(),
                 };
 
                 let dy = Poly {
-                    y_coefficients: vec![C::FieldElement::from(2)],
+                    y_coefficients: vec![C::FieldElement::from(2)].into_boxed_slice(),
                     yx_coefficients: vec![],
-                    x_coefficients: vec![],
+                    x_coefficients: Box::default(),
                     zero_coefficient: C::FieldElement::ZERO,
                 };
 
-                let dz = (dy.clone() * -slope) + &dx;
+                let dz = (dy.clone() * -slope) + dx;
 
                 // We want dx/dz, and dz/dx is equal to dy/dx - slope
                 // Sagemath claims this, dy / dz, is the proper inverse
@@ -192,7 +160,7 @@ fn test_divisor<C: DivisorCurve>() {
             };
             // Test the divisor and the divisor with a normalized x coefficient
             test(divisor.clone());
-            test(divisor.normalize_x_coefficient());
+            test(divisor.normalize_x_coefficient().unwrap());
         }
     }
 }
@@ -237,6 +205,95 @@ fn test_subset_sum_to_infinity<C: DivisorCurve>() {
     }
 }
 
+/// The point of Ed25519's prime-order subgroup with this `x` coordinate on Wei25519, if any.
+///
+/// This inverts the map `EdwardsPoint::to_xy` applies, and is checked against it.
+fn ed25519_point_with_x(wei_x: FieldElement) -> Option<EdwardsPoint> {
+    // The Montgomery `u` coordinate is `x - (486662 / 3)`, and the Edwards `y` is `(u - 1) / (u + 1)`
+    let montgomery_a_over_three =
+        FieldElement::from(486_662u64) * FieldElement::from(3u64).invert().unwrap();
+    let u = wei_x - montgomery_a_over_three;
+    let y =
+        (u - FieldElement::ONE) * Option::<FieldElement>::from((u + FieldElement::ONE).invert())?;
+    let point = Option::<EdwardsPoint>::from(EdwardsPoint::from_bytes(&y.to_repr()))?;
+    (EdwardsPoint::to_xy(point)?.0 == wei_x).then_some(point)
+}
+
+#[test]
+fn degree_bounds_follow_the_pole_order() {
+    // `2 deg(A) <= n` and `3 + 2 deg(B) <= n`, for every amount of points a divisor may have
+    for points in 2..512 {
+        let bounds = DegreeBounds::for_points(points);
+        assert!(2 * bounds.a() <= points);
+        assert!(
+            2 * (bounds.a() + 1) > points,
+            "{points} points: the bound on A isn't tight"
+        );
+        match bounds.b() {
+            Some(b) => {
+                assert!((3 + (2 * b)) <= points);
+                assert!(
+                    (3 + (2 * (b + 1))) > points,
+                    "{points} points: the bound on B isn't tight"
+                );
+            }
+            None => assert!(points < 3, "{points} points have a non-zero B"),
+        }
+        assert_eq!(bounds.evaluations(), bounds.a() + 1);
+    }
+}
+
+/// A polynomial shaped as a divisor is, with every coefficient one.
+fn poly_of_ones(x_len: usize, yx_len: usize) -> Poly<FieldElement> {
+    Poly {
+        y_coefficients: vec![FieldElement::ONE].into_boxed_slice(),
+        yx_coefficients: vec![vec![FieldElement::ONE; yx_len].into_boxed_slice()],
+        x_coefficients: vec![FieldElement::ONE; x_len].into_boxed_slice(),
+        zero_coefficient: FieldElement::ONE,
+    }
+}
+
+#[test]
+fn the_trim_refuses_a_non_zero_coefficient_past_the_bound() {
+    // Five points: `deg A <= 2` and `deg B <= 1`
+    let bounds = DegreeBounds::for_points(5);
+    assert_eq!((bounds.a(), bounds.b()), (2, Some(1)));
+
+    // Zeros past the bounds are dropped
+    let mut padded = poly_of_ones(2, 1);
+    padded.x_coefficients = vec![FieldElement::ONE, FieldElement::ONE, FieldElement::ZERO].into();
+    padded.yx_coefficients[0] = vec![FieldElement::ONE, FieldElement::ZERO].into();
+    let trimmed = padded
+        .trimmed_to(bounds)
+        .expect("only zeros were past the bounds");
+    assert_eq!(trimmed.x_coefficients.len(), 2);
+    assert_eq!(trimmed.yx_coefficients[0].len(), 1);
+
+    // A non-zero coefficient past either bound is refused
+    assert!(
+        poly_of_ones(3, 1).trimmed_to(bounds).is_none(),
+        "a non-zero x^3 was dropped"
+    );
+    assert!(
+        poly_of_ones(2, 2).trimmed_to(bounds).is_none(),
+        "a non-zero y x^2 was dropped"
+    );
+
+    // Two points have no `B`, so a non-zero `y` is past the bound
+    let bounds = DegreeBounds::for_points(2);
+    assert_eq!(bounds.b(), None);
+    let mut without_y = poly_of_ones(1, 0);
+    without_y.y_coefficients = vec![FieldElement::ZERO].into();
+    assert!(
+        without_y.trimmed_to(bounds).is_some(),
+        "a divisor without `B` was refused"
+    );
+    assert!(
+        poly_of_ones(1, 0).trimmed_to(bounds).is_none(),
+        "a non-zero y was dropped"
+    );
+}
+
 #[test]
 fn test_divisor_ed25519() {
     // Since we're implementing Wei25519 ourselves, check the isomorphism works as expected
@@ -272,6 +329,8 @@ fn test_divisor_ed25519() {
             );
         }
     }
+
+    testing::assert_calculator_on_curve(&mut OsRng, ed25519_point_with_x);
 
     test_same_point::<EdwardsPoint>();
     test_subset_sum_to_infinity::<EdwardsPoint>();
