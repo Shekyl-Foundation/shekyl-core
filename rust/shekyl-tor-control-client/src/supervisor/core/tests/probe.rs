@@ -158,7 +158,7 @@ fn fold_unnamed_directories(core: &mut Core, at: u64) {
         at,
     );
     assert!(
-        drawn.actions.is_empty(),
+        super::acts(&drawn).is_empty(),
         "the list was folded after the probe was already being judged: {drawn:?}"
     );
 }

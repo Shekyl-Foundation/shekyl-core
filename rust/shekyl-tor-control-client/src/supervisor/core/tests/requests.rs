@@ -87,7 +87,7 @@ fn a_reply_for_another_number_is_not_folded() {
         },
         secs(1),
     );
-    assert!(stale.actions.is_empty(), "{stale:?}");
+    assert!(super::acts(&stale).is_empty(), "{stale:?}");
     assert_eq!(core.in_flight(), Some(number));
 }
 

@@ -12,7 +12,8 @@ use shekyl_timing_engine::{Clock, ManualClock, Tick};
 
 use super::super::posture::{Cause, ManagedTorFix, Shown, Status};
 use super::{
-    duration_ns, Action, Core, DirectoryPlan, Input, LaunchDirectory, Policy, SayAsk, Step,
+    duration_ns, Action, Core, DirectoryPlan, Input, LaunchDirectory, Policy, Report, RunState,
+    SayAsk, Step,
 };
 
 /// The first descriptor a tracker sees: the key every single-descriptor
@@ -168,6 +169,16 @@ fn verdict_recovers() -> Input {
 /// origin: one announcement under the cap.
 fn verdict_lost() -> Input {
     Input::Say(SayAsk::Once)
+}
+
+/// The actions a step asks the driver to perform on Tor or to say: every
+/// one but the reports to the host, whose places
+/// [`the_host_hears_each_fold_where_it_happens`] pins.
+pub(super) fn acts(step: &Step) -> Vec<&Action> {
+    step.actions
+        .iter()
+        .filter(|action| !matches!(action, Action::Report(_)))
+        .collect()
 }
 
 fn announces(step: &Step) -> usize {
@@ -521,7 +532,7 @@ fn a_clock_jump_is_one_sample_and_the_reply_restores_the_line() {
         },
         6_000,
     );
-    assert!(restored.actions.is_empty());
+    assert!(acts(&restored).is_empty());
     assert_eq!(core.status().shown, Shown::Usable);
     assert_eq!(core.status().since, 6_000);
 }
@@ -555,7 +566,7 @@ fn a_pin_failure_does_not_spawn_and_retries_at_the_cap() {
         "the pin waits for the reap: {during:?}"
     );
     let step = replied(&mut core, due);
-    assert!(matches!(step.actions.first(), Some(Action::CheckPin)));
+    assert!(matches!(acts(&step).first(), Some(Action::CheckPin)));
     let step = core.on(Input::PinRefused, due);
     assert!(!spawns(&step), "a refused pin is not executed");
     let status = core.status();
@@ -708,7 +719,7 @@ fn a_repeated_death_names_the_last_exit_code() {
         "the pin waits for the reap: {during:?}"
     );
     let step = replied(&mut core, due);
-    assert!(matches!(step.actions.first(), Some(Action::CheckPin)));
+    assert!(matches!(acts(&step).first(), Some(Action::CheckPin)));
     core.on(Input::accepted(), due);
     core.on(Input::Spawned, due);
     core.on(
@@ -783,7 +794,7 @@ fn a_state_file_defers_writes_and_ends_the_sample() {
         "only the liveness sample is waiting"
     );
     let again = core.on(Input::StateFileAppeared, 2);
-    assert!(again.actions.is_empty());
+    assert!(acts(&again).is_empty());
 }
 
 /// The ready gate with no listener asks once. The reply that still omits
@@ -842,6 +853,78 @@ fn a_ready_gate_without_a_listener_waits_for_the_sample() {
         .any(|action| matches!(action, Action::Sample)));
 }
 
+/// **The host hears where this Tor stands after every fold, and what
+/// happened at its folds, where it happened** (`TOR_SUPERVISOR_LIFT_ROUND.md`
+/// §3.3). The start reports nothing: the host starts where the instance
+/// does. An input's fold closes with `Settled { input: true }`, a
+/// deadline's with `Settled { input: false }`, each carrying the instance
+/// as it stands. Reaching Running reports the restart ahead of the route's
+/// publish, and the live check reports `Alive` in its own step. Dropping
+/// a report, or reporting where the instance stood before the fold, fails
+/// this.
+#[test]
+fn the_host_hears_each_fold_where_it_happens() {
+    let reports = |step: &Step| -> Vec<Report> {
+        step.actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::Report(report) => Some(*report),
+                _ => None,
+            })
+            .collect()
+    };
+    let settled = |tor, input| Report::Settled { tor, input };
+    let running = RunState {
+        running: true,
+        cause_named: false,
+        unreachable: false,
+    };
+    let (mut core, start) = Core::start(policy(), true, 0);
+    assert!(reports(&start).is_empty(), "{start:?}");
+    let pinned = core.on(Input::accepted(), 0);
+    assert_eq!(reports(&pinned), [settled(RunState::default(), true)]);
+
+    let (mut core, _) = Core::start(policy(), true, 0);
+    let running_now = bring_up(&mut core);
+    assert_eq!(
+        reports(&running_now),
+        [Report::Restarted { at: 0 }, settled(running, true)],
+        "{running_now:?}"
+    );
+    let restart = running_now
+        .actions
+        .iter()
+        .position(|action| matches!(action, Action::Report(Report::Restarted { .. })));
+    let publish = running_now
+        .actions
+        .iter()
+        .position(|action| matches!(action, Action::Publish(_)));
+    assert!(restart < publish, "{running_now:?}");
+
+    let blocked = core.on(Input::ExternalBlocked, 1);
+    assert_eq!(
+        reports(&blocked),
+        [settled(
+            RunState {
+                running: true,
+                cause_named: true,
+                unreachable: true,
+            },
+            true
+        )]
+    );
+    core.on(Input::ExternalCleared, 2);
+    let alive = duration_ns(policy().alive_every);
+    // The live check's sample waits behind the publish still in flight; its
+    // report does not.
+    let due = core.on_deadline(alive);
+    assert_eq!(
+        reports(&due),
+        [Report::Alive(running), settled(running, false)],
+        "{due:?}"
+    );
+}
+
 /// Shutdown takes an installed route down and says nothing. The child is
 /// stopped, not reaped. With no route installed, only the stop is asked.
 #[test]
@@ -849,14 +932,14 @@ fn a_shutdown_stops_an_installed_route_and_says_nothing() {
     let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     let step = core.on(Input::Shutdown, 1_000);
-    assert_eq!(step.actions, vec![Action::StopRoute, Action::StopChild]);
+    assert_eq!(acts(&step), [&Action::StopRoute, &Action::StopChild]);
     assert!(step.deadline.is_none());
     assert_eq!(announces(&step), 0);
 
     let (mut core, _) = Core::start(policy(), true, 0);
     bring_up(&mut core);
     let step = core.on(Input::Shutdown, 1_000);
-    assert_eq!(step.actions, vec![Action::StopChild]);
+    assert_eq!(acts(&step), [&Action::StopChild]);
     assert_eq!(announces(&step), 0);
 }
 

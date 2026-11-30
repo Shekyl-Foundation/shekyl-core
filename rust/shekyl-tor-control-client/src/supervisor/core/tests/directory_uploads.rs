@@ -785,7 +785,7 @@ fn an_open_upload_is_asked_from_the_reading_taken_with_the_list() {
                     due,
                 );
                 assert!(
-                    next.actions.is_empty(),
+                    super::acts(&next).is_empty(),
                     "a round's start sends nothing ahead of the list: {:?}",
                     next.actions
                 );

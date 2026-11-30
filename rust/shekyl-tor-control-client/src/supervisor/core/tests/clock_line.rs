@@ -724,7 +724,7 @@ fn a_skew_already_in_flight_does_not_take_the_line_back() {
     assert!(blocked.actions.contains(&Action::Announce), "the block");
     let tail = core.on(Input::ClockSkew { skew: report }, 4 * SECOND);
     assert!(
-        tail.actions.is_empty(),
+        super::acts(&tail).is_empty(),
         "the tail was said: {}",
         said(&core)
     );

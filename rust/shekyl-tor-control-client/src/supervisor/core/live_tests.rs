@@ -277,7 +277,7 @@ fn a_bootstrap_notice_leaves_the_traffic_sample_where_it_was_armed() {
     // than the arm. The core does not import the actor's interval.
     let notice_at = sample_due / 2;
     let notice = core.on(Input::BootstrapNoted { progress: 40 }, notice_at);
-    assert!(notice.actions.is_empty(), "{:?}", notice.actions);
+    assert!(super::acts(&notice).is_empty(), "{:?}", notice.actions);
     assert_eq!(
         core.deadline(),
         Some(sample_due),
@@ -299,7 +299,7 @@ fn a_bootstrap_notice_leaves_the_traffic_sample_where_it_was_armed() {
         Input::BootstrapNoted { progress: 40 },
         sample_due + notice_at,
     );
-    assert!(between.actions.is_empty());
+    assert!(super::acts(&between).is_empty());
     assert_eq!(
         core.deadline(),
         Some(sample_due + duration_ns(policy().sample_every))
