@@ -327,6 +327,42 @@ pub(crate) struct FundingSelection {
 /// transfer-shaped, so its selector caps at [`shekyl_tx_weight::max_buildable_inputs`].
 pub(crate) const MAX_RETENTION_FUNDING_INPUTS: usize = shekyl_tx_builder::MAX_INPUTS - 1;
 
+/// Funding spends beside one non-spend vin.
+///
+/// The count is at most [`MAX_RETENTION_FUNDING_INPUTS`]: the non-spend vin
+/// occupies one of [`shekyl_tx_builder::MAX_INPUTS`]'s slots.
+/// [`shekyl_tx_weight::max_spends_beside`] already returns a count inside
+/// that, so construction is the only check. The sweep does not apply a
+/// second cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FundingSpendLimit(usize);
+
+impl FundingSpendLimit {
+    /// The count cap: one slot reserved for the non-spend vin.
+    pub const CAP: Self = Self(MAX_RETENTION_FUNDING_INPUTS);
+
+    /// `count` when it is within [`Self::CAP`].
+    #[must_use]
+    pub const fn within_cap(count: usize) -> Option<Self> {
+        if count <= MAX_RETENTION_FUNDING_INPUTS {
+            Some(Self(count))
+        } else {
+            None
+        }
+    }
+
+    /// The count.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+const _: () = assert!(
+    FundingSpendLimit::CAP.get() + 1 == shekyl_tx_builder::MAX_INPUTS,
+    "the retention headroom is the input cap minus the one non-spend vin"
+);
+
 /// How many funding spends fit beside this bond-post vin at `depth`.
 ///
 /// The vin length is [`shekyl_wire::transaction::bond_post_input_len`]: the
@@ -338,7 +374,7 @@ pub(crate) fn bond_funding_limit(
     depth: u8,
     kind: shekyl_wire::transaction::BondInputKind,
     holdings: &shekyl_archival_retention::HoldingsDescriptor,
-) -> Option<usize> {
+) -> Option<FundingSpendLimit> {
     use shekyl_archival_retention::HoldingsKind;
     use shekyl_tx_weight::{max_spends_beside, BesideSpend, NonCoinbaseOutputs, SpendLayers};
     use shekyl_wire::transaction::{weight::pqc_auth_weight, Holdings};
@@ -352,11 +388,14 @@ pub(crate) fn bond_funding_limit(
     };
     let vin_len = shekyl_wire::transaction::bond_post_input_len(kind, &wire_holdings);
     let beside = BesideSpend::new(vin_len, pqc_auth_weight())?;
-    Some(max_spends_beside(
-        NonCoinbaseOutputs::FEWEST,
-        layers,
-        beside,
-    ))
+    Some(
+        FundingSpendLimit::within_cap(max_spends_beside(
+            NonCoinbaseOutputs::FEWEST,
+            layers,
+            beside,
+        ))
+        .expect("a beside vin occupies one slot of the input cap"),
+    )
 }
 
 /// What [`sweep_funding_outputs`] does when the eligible set exceeds the
@@ -372,7 +411,7 @@ pub(crate) enum SweepOverflowPolicy {
     /// refusal trades a transaction every public network rejects for a
     /// named state, and surrenders nothing GF-4b protects.
     RefuseTooMany,
-    /// Select the [`MAX_RETENTION_FUNDING_INPUTS`] **largest** records
+    /// Select the funding limit's **largest** records
     /// (ties `(height, gindex)` ascending), restored to oldest-first wire
     /// order. For the terminal exit, which owes no consume-everything
     /// invariant: leftovers stay spendable and the retired persona's drain
@@ -388,7 +427,7 @@ pub(crate) struct SweepLimit {
     /// Refuse or cap when the eligible set is longer than [`Self::funding_limit`].
     pub overflow: SweepOverflowPolicy,
     /// Funding spends that fit beside this transaction's non-spend vin.
-    pub funding_limit: usize,
+    pub funding_limit: FundingSpendLimit,
 }
 
 pub(crate) fn sweep_funding_outputs<'a, I>(
@@ -415,10 +454,11 @@ where
     // gindexes, so the order is total and deterministic.
     eligible.sort_by_key(|r| (r.height, r.gindex));
 
-    // The caller's limit, and never past the vin-count headroom. Applied
-    // before the sufficiency arithmetic, so a shortfall reported below is a
-    // shortfall of the selection that would actually assemble.
-    let funding_limit = limit.funding_limit.min(MAX_RETENTION_FUNDING_INPUTS);
+    // The caller's limit. It is already inside the vin-count headroom:
+    // [`FundingSpendLimit`] is constructed there. Applied before the
+    // sufficiency arithmetic, so a shortfall reported below is a shortfall
+    // of the selection that would actually assemble.
+    let funding_limit = limit.funding_limit.get();
     if eligible.len() > funding_limit {
         match limit.overflow {
             SweepOverflowPolicy::RefuseTooMany => {
@@ -611,7 +651,7 @@ mod tests {
             reference_height,
             SweepLimit {
                 overflow,
-                funding_limit: MAX_RETENTION_FUNDING_INPUTS,
+                funding_limit: FundingSpendLimit::CAP,
             },
         )
     }

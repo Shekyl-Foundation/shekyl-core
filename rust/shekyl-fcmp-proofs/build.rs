@@ -10,13 +10,13 @@ trait NewGenerators: ciphersuite::Ciphersuite {
     fn new_generators() -> shekyl_curve_generators::FcmpGenerators<Self>;
 }
 #[cfg(feature = "compile-time-generators")]
-impl NewGenerators for helioselene::Helios {
+impl NewGenerators for shekyl_helioselene::Helios {
     fn new_generators() -> shekyl_curve_generators::FcmpGenerators<Self> {
         shekyl_curve_generators::FcmpGenerators::<Self>::new()
     }
 }
 #[cfg(feature = "compile-time-generators")]
-impl NewGenerators for helioselene::Selene {
+impl NewGenerators for shekyl_helioselene::Selene {
     fn new_generators() -> shekyl_curve_generators::FcmpGenerators<Self> {
         shekyl_curve_generators::FcmpGenerators::<Self>::new()
     }
@@ -33,14 +33,14 @@ where
     fn read_point(point: &str, x_str: &str, y_str: &str) -> String {
         format!(
             "
-        helioselene::{point}::from_xy(
+        shekyl_helioselene::{point}::from_xy(
           <
-            <helioselene::{point} as ec_divisors::DivisorCurve>::FieldElement
+            <shekyl_helioselene::{point} as ec_divisors::DivisorCurve>::FieldElement
               as
             ciphersuite::group::ff::PrimeField
           >::from_repr({x_str}).expect(\"build script x wasn't reduced\"),
           <
-            <helioselene::{point} as ec_divisors::DivisorCurve>::FieldElement
+            <shekyl_helioselene::{point} as ec_divisors::DivisorCurve>::FieldElement
               as
             ciphersuite::group::ff::PrimeField
           >::from_repr({y_str}).expect(\"build script y wasn't reduced\"),
@@ -123,7 +123,7 @@ where
                 "
           /// The FCMP generators for {id}.
           pub static {}_FCMP_GENERATORS:
-            std_shims::sync::LazyLock<shekyl_curve_generators::FcmpGenerators<helioselene::{}>> =
+            std_shims::sync::LazyLock<shekyl_curve_generators::FcmpGenerators<shekyl_helioselene::{}>> =
               std_shims::sync::LazyLock::new(|| shekyl_curve_generators::FcmpGenerators {{
                 generators: generalized_bulletproofs::Generators::new(
                   {},
@@ -147,8 +147,8 @@ where
 
 #[cfg(feature = "compile-time-generators")]
 fn generators() {
-    generator_set::<helioselene::Helios>();
-    generator_set::<helioselene::Selene>();
+    generator_set::<shekyl_helioselene::Helios>();
+    generator_set::<shekyl_helioselene::Selene>();
     let path =
         Path::new(&env::var("OUT_DIR").expect("cargo didn't set $OUT_DIR")).join("generators.rs");
     drop(remove_file(&path));
@@ -171,8 +171,7 @@ fn generators() {
     File::create(&path)
         .expect("failed to create file in $OUT_DIR")
         .write_all(
-            format!(
-                "
+            b"
           /// The FCMP generators for Helios.
           pub static HELIOS_FCMP_GENERATORS: LazyLock<shekyl_curve_generators::FcmpGenerators<Helios>> =
             LazyLock::new(shekyl_curve_generators::FcmpGenerators::<Helios>::new);
@@ -180,8 +179,6 @@ fn generators() {
           pub static SELENE_FCMP_GENERATORS: LazyLock<shekyl_curve_generators::FcmpGenerators<Selene>> =
             LazyLock::new(shekyl_curve_generators::FcmpGenerators::<Selene>::new);
       ",
-            )
-            .as_bytes(),
         )
         .expect("couldn't write generated source code to file on disk");
 }

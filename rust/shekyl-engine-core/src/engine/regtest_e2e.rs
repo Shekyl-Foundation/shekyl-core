@@ -6731,7 +6731,10 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
         };
         // The wire carries the curve-tree depth, one less than the proof's
         // layer count, which is what the fee model takes.
-        let layers = u8::try_from(prunable.tree_depth + 1).expect("tree_depth + 1 fits u8");
+        let layers = shekyl_tx_weight::ProofLayers::new(
+            u8::try_from(prunable.tree_depth + 1).expect("tree_depth + 1 fits u8"),
+        )
+        .expect("the drain's proof has a layer count the fee model takes");
         let transfer_fee = super::tx_fee_model::converge_fee(
             &fee_estimates.economy,
             super::tx_fee_model::InputCount::clamped(1),

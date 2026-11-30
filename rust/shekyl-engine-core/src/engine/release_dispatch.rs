@@ -567,11 +567,14 @@ where
             shekyl_wire::transaction::weight::pqc_auth_weight(),
         )
         .expect("a Release input is a vin");
-        let funding_limit = shekyl_tx_weight::max_spends_beside(
-            shekyl_tx_weight::NonCoinbaseOutputs::FEWEST,
-            spend_layers,
-            release_widest,
-        );
+        let funding_limit = super::bond_assembly::FundingSpendLimit::within_cap(
+            shekyl_tx_weight::max_spends_beside(
+                shekyl_tx_weight::NonCoinbaseOutputs::FEWEST,
+                spend_layers,
+                release_widest,
+            ),
+        )
+        .expect("a beside vin occupies one slot of the input cap");
         let sweep_at = |required: AtomicUnits| {
             sweep_funding_outputs(
                 pruning_landed,

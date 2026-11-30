@@ -56,8 +56,9 @@ use crate::engine::emission_source::EmissionClaimSource;
 pub(crate) struct ClaimFee {
     /// The fee the selected spends must cover.
     pub fee: AtomicUnits,
-    /// [`shekyl_tx_weight::max_spends_beside`] at the reference depth.
-    pub funding_limit: usize,
+    /// [`shekyl_tx_weight::max_spends_beside`] at the reference depth,
+    /// inside the vin-count headroom.
+    pub funding_limit: super::bond_assembly::FundingSpendLimit,
 }
 
 /// The backing-eligible subset of a persona's **spendable** funding records

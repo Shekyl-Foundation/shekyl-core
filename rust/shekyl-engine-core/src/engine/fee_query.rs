@@ -150,7 +150,11 @@ impl<
             // A quote names counts, not payees: it is a solo payment's.
             // No caller of the quote can name a group yet (the CLI and
             // RPC send surfaces take addresses only).
-            let fee = converge_fee(&rate, n_in, n_out, tree_depth, &[], 0).ok_or(
+            let layers =
+                ProofLayers::new(tree_depth).ok_or(FeeEstimatorError::DaemonResponseInvalid {
+                    reason: "the tree depth is outside the layers a proof can use",
+                })?;
+            let fee = converge_fee(&rate, n_in, n_out, layers, &[], 0).ok_or(
                 FeeEstimatorError::DaemonResponseInvalid {
                     reason: "the fee does not fit in u64",
                 },

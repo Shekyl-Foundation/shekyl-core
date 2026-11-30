@@ -195,12 +195,14 @@ where
             .reference_root_and_depth(tip)
             .await
             .map_err(|_| StakeInError::Send(SendError::NotSynced))?;
-        // With no spend depth yet, the requirement is priced at the
-        // shallowest spend depth: the post it prices cannot be built until
-        // the tree has something to spend.
-        let layers = shekyl_tx_weight::SpendLayers::new(depth)
-            .unwrap_or(shekyl_tx_weight::SpendLayers::SHALLOWEST);
-        let required = stake_in_requirement(estimates, layers.as_proof()).map_err(|e| match e {
+        // With no spend depth yet, the requirement is the one-layer formula,
+        // as the transfer quotes a fee before a spend depth: the post it
+        // prices cannot be built until the tree has something to spend.
+        let layers = shekyl_tx_weight::SpendLayers::new(depth).map_or(
+            shekyl_tx_weight::ProofLayers::ONE,
+            shekyl_tx_weight::SpendLayers::as_proof,
+        );
+        let required = stake_in_requirement(estimates, layers).map_err(|e| match e {
             BondPostFeeError::Fee(e) => StakeInError::Send(SendError::Fee(e)),
             BondPostFeeError::Holdings(e) => StakeInError::StakeEngine(e.to_string()),
         })?;

@@ -182,6 +182,9 @@ wallet_rpc_error_codes! {
     /// self-check, so nothing was derived or written. `data.platform` names
     /// the build to replace.
     DerivationSelfCheckFailed = -29018 => "DERIVATION_SELF_CHECK_FAILED",
+    /// Create, restore, open: the spend key this binary derived from the
+    /// seed is not a valid key, so the wallet was not created or opened.
+    SpendKeyDerivationFailed = -29019 => "SPEND_KEY_DERIVATION_FAILED",
     /// Build: address parse / network check failed.
     InvalidRecipient = -29100 => "INVALID_RECIPIENT",
     /// Build: spendable balance too low.
@@ -701,6 +704,17 @@ pub enum WalletRpcError {
         /// The platform the binary was built for, as `<os> <arch>`.
         platform: String,
     },
+    /// `-29019`: the spend key derived from the seed is not a valid key
+    /// (`KeyError::SpendKeyNotPrimeOrder`). The file does not store it and
+    /// every seed derives a valid one, so the binary or the computer is at
+    /// fault, not the wallet or its seed. Refused before the wallet file is
+    /// created and before the wallet opens.
+    #[error(
+        "this copy of Shekyl derived a spend key from your seed that is not valid, so the \
+         wallet was not created or opened — your wallet and seed are not damaged; install \
+         the release again, and if this happens again, report it"
+    )]
+    SpendKeyDerivationFailed,
     /// `-29201`: the daemon did not answer.
     #[error(
         "the daemon did not answer — check that it is running and its address is right, then retry"
@@ -1638,6 +1652,7 @@ impl WalletRpcError {
             Self::CurveTreeStoreUnusable { .. } => WalletRpcErrorCode::CurveTreeStoreUnusable,
             Self::RandomSourceCheckFailed => WalletRpcErrorCode::RandomSourceCheckFailed,
             Self::DerivationSelfCheckFailed { .. } => WalletRpcErrorCode::DerivationSelfCheckFailed,
+            Self::SpendKeyDerivationFailed => WalletRpcErrorCode::SpendKeyDerivationFailed,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::RefreshInProgress => WalletRpcErrorCode::RefreshInProgress,
             Self::RescanBlocked { .. } => WalletRpcErrorCode::RescanBlocked,
@@ -2794,6 +2809,9 @@ fn from_key_error(err: &KeyError) -> WalletRpcError {
             WalletRpcError::WalletFileCorrupt
         }
         KeyError::Primitive { detail } => internal_detail("key derivation primitive", detail),
+        // Derived from the seed, never read from the file: the binary or
+        // the computer, not a damaged file.
+        KeyError::SpendKeyNotPrimeOrder => WalletRpcError::SpendKeyDerivationFailed,
     }
 }
 
@@ -4243,6 +4261,21 @@ mod tests {
         assert!(!message.contains("chi-square"), "{message}");
         for remedy in ["did not open", "try once more", "another computer"] {
             assert!(message.contains(remedy), "{remedy}: {message}");
+        }
+    }
+
+    /// A spend key derived from the seed that is not a valid key is
+    /// `-29019`, carries no data, and says the wallet and seed are fine.
+    #[test]
+    fn an_invalid_derived_spend_key_is_its_own_code() {
+        let err: WalletRpcError = OpenError::Key(KeyError::SpendKeyNotPrimeOrder).into();
+        assert_eq!(err.code(), WalletRpcErrorCode::SpendKeyDerivationFailed);
+        assert_eq!(err.code().as_i32(), -29019);
+        assert_eq!(err.data(), None);
+        let message = err.message();
+        assert!(!message.contains("prime"), "{message}");
+        for part in ["not damaged", "install", "report"] {
+            assert!(message.contains(part), "{part}: {message}");
         }
     }
 

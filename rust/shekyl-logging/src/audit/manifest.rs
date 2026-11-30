@@ -649,7 +649,7 @@ mod tests {
         assert!(closure.contains_key("shekyl-logging"), "{closure:?}");
         // The vendored crates outside the workspace are read too.
         assert!(
-            workspace.members.contains_key("helioselene"),
+            workspace.members.contains_key("ec-divisors"),
             "{:?}",
             workspace.members.keys()
         );

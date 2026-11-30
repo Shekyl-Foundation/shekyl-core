@@ -442,7 +442,10 @@ async fn build_claim(
 
     // How many fee spends fit beside the claims vin at the reference depth,
     // so the sweep refuses a set the weight limit will not carry.
-    let funding_limit = super::emission_budget::emission_fee_spend_limit(anchored.layers);
+    let funding_limit = super::bond_assembly::FundingSpendLimit::within_cap(
+        super::emission_budget::emission_fee_spend_limit(anchored.layers),
+    )
+    .expect("a beside vin occupies one slot of the input cap");
 
     // 4. Fee sweep through the designated backing (the Q11-excluding sole
     //    fee entry), over the same provable set and spendability anchor —

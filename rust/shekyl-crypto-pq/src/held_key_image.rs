@@ -17,8 +17,9 @@ use zeroize::Zeroizing;
 
 use crate::derivation::derive_output_opening;
 use crate::kem::{combine_shared_secrets, MlKemDecapsKey};
+use crate::keys::prime_order_edwards;
 use crate::output::{
-    image_from_spend_scalar, ml_kem_decap_prefilter_with_dk, output_key_holds, prime_order_point,
+    image_from_spend_scalar, ml_kem_decap_prefilter_with_dk, output_key_holds,
     x25519_shared_secret, Prefilter,
 };
 use crate::CryptoError;
@@ -123,7 +124,7 @@ pub fn held_key_image(
 
     let ho: Zeroizing<Scalar> =
         canonical_secret_scalar(&opening.ho).expect("ho from wide_reduce is always canonical");
-    let hp_of_output = prime_order_point(shekyl_curve_generators::biased_hash_to_point(
+    let hp_of_output = prime_order_edwards(shekyl_curve_generators::biased_hash_to_point(
         *output.output_key,
     ))?;
     // `x = ho + b` stays a scalar. Its bytes are the signing secret, and

@@ -844,23 +844,9 @@ pub fn bond_post_input_len(kind: BondInputKind, holdings: &Holdings) -> usize {
         bond_credit: u64::MAX,
         bond_debit: u64::MAX,
     }));
-    let mut counted = CountWrite(0);
+    let mut counted = CountingWriter::default();
     input.write(&mut counted).expect("a length count writes");
-    counted.0
-}
-
-/// Counts bytes. The bond-post length is [`BondPost::write`]'s, not a twin formula.
-struct CountWrite(usize);
-
-impl std::io::Write for CountWrite {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 += buf.len();
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
+    counted.bytes
 }
 
 /// One-time output key on a `tagged_key` (`Output::write`'s key).

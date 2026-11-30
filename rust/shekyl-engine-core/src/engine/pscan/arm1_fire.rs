@@ -260,7 +260,7 @@ pub async fn run_arm1_fire() -> Result<Arm1FireReport, String> {
         // The bond path's own policy: this harness drives the bond sweep.
         super::super::bond_assembly::SweepLimit {
             overflow: SweepOverflowPolicy::RefuseTooMany,
-            funding_limit: super::super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            funding_limit: super::super::bond_assembly::FundingSpendLimit::CAP,
         },
     )
     .is_err();

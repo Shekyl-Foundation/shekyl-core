@@ -60,7 +60,9 @@
 //! [`OutputSelector::select_outputs`] doc-comment for the
 //! caller-side discipline pin.
 
-use shekyl_tx_weight::{max_buildable_inputs, NonCoinbaseOutputs, SpendLayers};
+#[cfg(test)]
+use shekyl_tx_weight::max_buildable_inputs;
+use shekyl_tx_weight::{NonCoinbaseOutputs, SpendLayers};
 use shekyl_units::AtomicUnits;
 
 use super::error::OutputSelectorError;
@@ -388,10 +390,7 @@ pub trait OutputSelector: Send + Sync + 'static {
 pub(crate) fn transfer_input_limit(recipients: usize, layers: Option<SpendLayers>) -> usize {
     let output_count = NonCoinbaseOutputs::new(recipients.saturating_add(1))
         .expect("check_recipients bounds the payment-plus-change count");
-    match layers {
-        Some(layers) => max_buildable_inputs(output_count, layers),
-        None => shekyl_tx_builder::MAX_INPUTS,
-    }
+    shekyl_tx_weight::selectable_input_limit(output_count, layers)
 }
 
 /// V3.0 default [`OutputSelector`] implementor.

@@ -7671,7 +7671,7 @@ the `stake_in` gate, 2026-11-27 and 2026-11-28; the claim hold deleted,
 - **The exit reserve** is computed from the heaviest legal `Release`, 148 388
   weight at 600 atomic per unit (89 033 000 atomic, `ICD-R10`).
 - **`stake_in` refuses an amount that cannot bond**, local and before
-  anything is built, with its own code (`-29546`, wallet RPC 0.29.0) naming
+  anything is built, with its own code (`-29546`, wallet RPC 0.30.0) naming
   the shortfall. It tests the caller's amount alone, never the amount plus
   the cover draw, against the cheapest bond, its post's fee and the exit's
   fee at today's rate. No shard request is added; when shard assignment

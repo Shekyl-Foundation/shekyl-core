@@ -161,7 +161,11 @@ fn a_bond_post_carries_a_funding_input_at_every_depth() {
         {
             let limit = bond_funding_limit(depth, BondInputKind::JoinMarket, holdings)
                 .expect("a spend depth");
-            assert!(limit >= 1, "depth {depth}, {:?} holdings", holdings.kind);
+            assert!(
+                limit.get() >= 1,
+                "depth {depth}, {:?} holdings",
+                holdings.kind
+            );
         }
     }
 }

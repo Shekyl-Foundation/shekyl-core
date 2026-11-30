@@ -1454,7 +1454,7 @@ mod emission_claim_assembly {
                 &Default::default(),
                 crate::engine::backing_set::ClaimFee {
                     fee: AtomicUnits::from_raw(self.fee),
-                    funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                    funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
                 },
             )
             .expect("the fee sweep mints the sealed witness");

@@ -141,13 +141,18 @@ The link being usable is not Health (`GS-Q3`, the GUI sync lane's `GS-F3`):
 after a Tor boot the link is usable before any address-hiding peer has
 handshaken, and the relay holds a local origin until one has. The relay
 publishes `OriginVerdict` after every session change, epoch rebuild and plan,
-into the supervisor's verdict cell (`SupervisorFeeds::verdict`, the relay's
-`VerdictSink`); the supervisor folds `Input::AddressHidingOrigin`. Health is
-`hides_address`, every state but `Absent`. `OwnTx` reads `Routable`. A
-loss is said once under the announcement cap. A recovery is said at once,
-but only as the pair of a loss the operator saw, or as the first posture
-line after a start; a recovery from a loss still held under the cap says
-nothing and forgives it, so session churn says nothing (Rick, 2026-11-08). Whether
+into the node layer's verdict cell (`SupervisorFeeds::verdict`, the relay's
+`VerdictSink`), and the daemon's node layer folds it
+(`rust/shekyl-daemon/src/tor/node/mod.rs`; `TOR_SUPERVISOR_LIFT_ROUND.md`
+§3.3). Health is `hides_address`, every state but `Absent`. `OwnTx` reads
+`Routable`. A loss is said once under the announcement cap. A recovery is
+said at once, but only as the pair of a loss the operator saw, or as the
+first posture line after a start; a recovery from a loss still held under
+the cap says nothing and forgives it, so session churn says nothing (Rick,
+2026-11-08). The node layer asks for each as a cadence (`SayAsk::Once`,
+`SayAsk::ForgiveElseNow`), and the managed Tor's one cap decides when the
+line is said (Rick, 2026-11-29); under `off` or an operator's Tor no
+posture line is said. Whether
 the node is waiting for Tor is what the link carries (`Status::carriage`):
 the core reads it from the phase and the outbound facet, never from the
 §4.3 projection, which shows an onion peers cannot reach, or any cause, as
@@ -156,8 +161,8 @@ leaves a usable link carrying; an outbound cause leaves only the
 connections already open; a Tor restarting or bootstrapping a new process
 carries nothing. What
 the node syncs over (`Syncing`) is the sessions each connector holds, read
-live from the session layer (`SupervisorFeeds::sessions`, `Input::Sessions`),
-never the configuration: alpha.11's posture line said "syncing over Tor and
+live from the session layer (`SupervisorFeeds::sessions`, folded by the node
+layer), never the configuration: alpha.11's posture line said "syncing over Tor and
 clearnet" on nodes whose clearnet held nothing (finding 9).
 
 Clearnet-only is the operator's `ClearnetOnly` act, never a default
@@ -478,7 +483,7 @@ here.
 | `HS_DESC UPLOAD` / `UPLOADED` / `FAILED REASON=` for our address | `HS_DESC`, coalesced into rounds by `UploadRounds` (`TSR-Q5`), one round at a time per descriptor | the end of a round in which an upload succeeded schedules the round's probe (§4.5). A round in which more than half of its uploads ended `FAILED REASON=UPLOAD_REJECTED` is refused: those directories hold a copy numbered above this one (tor 0.4.9.14 `hs_cache.c:185`), the facet says so, and nothing is republished (§4.5, "Refused rounds"). The share is taken over every upload the round began, unfinished ones included: a refusal comes back within seconds, so an unfinished upload is unknown, not refused. A round with no upload that succeeded, refused or not, is not Service-class evidence: Tor retries its own uploads. One `FAILED` in a round that also succeeded is not evidence (`TSR-M7` saw 1 of 13). A sink that dropped events ends every open round, so the next can trigger |
 | `HS_DESC_CONTENT` for our address | `HS_DESC_CONTENT` | the directory check's answer (§4.5): the copy one directory returned to a fetch, and its `revision-counter`. Tor sends it right after `HS_DESC RECEIVED` for every copy it decoded (`hs_client.c:1685-1689`), also one its client cache then discards for a lower counter (`hs_cache.c:837-842`), so each directory's own copy is seen |
 | `NOTICE` / `WARN` / `ERR` | log events | the `tor` log category (§4.10) |
-| every Tor dial's outcome | the connector's dial path → the dialer's per-connector tally, the Tor connector's copy (`LinkTally`, into the supervisor's tally cell through `SupervisorFeeds::tally`, `rust/shekyl-p2p/src/tor.rs`) → the supervisor | display only, never a cause (`TSR-Q14`). It carries what the quiet line needs from the dialer: the census (`LinkCensus`: pending until the first Tor wake, empty when no address is held, or the seat count and the time the non-empty run began; white and gray seats, cooling included; every wake that plans publishes it, a retry's included) and `failed_attempt_began`, the latest launch among Tor dials that ended without a stream (`DIALER_OUTAGE_EVIDENCE.md` §6.1). The quiet line stands only when the manager's own onion-path reading is impaired (§4.5a), the census holds peers, and a Tor dial launched at or after the later of that reading and the run's start has failed; a reading or a failure from before this Tor reached Running, or before a wake, does not stand it. It says "Peers are known, but Tor has not been able to reach them for N.", N the time since the impaired reading, once when it begins, and only while no cause is named (Rick, 2026-11-15). No line stands while no peer is known |
+| every Tor dial's outcome | the connector's dial path → the dialer's per-connector tally, the Tor connector's copy (`LinkTally`, into the node layer's tally cell through `SupervisorFeeds::tally`, `rust/shekyl-p2p/src/tor.rs`) → the daemon's node layer | display only, never a cause (`TSR-Q14`). It carries what the quiet line needs from the dialer: the census (`LinkCensus`: pending until the first Tor wake, empty when no address is held, or the seat count and the time the non-empty run began; white and gray seats, cooling included; every wake that plans publishes it, a retry's included) and `failed_attempt_began`, the latest launch among Tor dials that ended without a stream (`DIALER_OUTAGE_EVIDENCE.md` §6.1). The quiet line stands only when the manager's own onion-path reading is impaired (§4.5a), the census holds peers, and a Tor dial launched at or after the later of that reading and the run's start has failed; a reading or a failure from before this Tor reached Running, or before a wake, does not stand it. It says "Peers are known, but Tor has not been able to reach them for N.", N the time since the impaired reading, once when it begins, and only while no cause is named (Rick, 2026-11-15). No line stands while no peer is known |
 | a stream accepted at our forward listener | the Tor connector's inbound accept (`Network::spawn_tor_accept`, `rust/shekyl-p2p/src/network.rs:461`) | display evidence only (posture line, RPC): a peer fetched the descriptor and completed introduction and rendezvous. Once its handshake has finished it is a new inbound Tor session, a working fact for the onion-path reading (below). A handshake still open is not a session: the probe of this node's own onion is dropped before the session is established, so it is never one (§4.5). It is not a dial. It neither arms nor defers the probe |
 | an outbound onion dial that completed | the Tor connector's dial path (`dial_tor`, `rust/shekyl-p2p/src/dial.rs`), when the stream to the onion opened, into the supervisor's queue through `SupervisorFeeds::path` | a working fact for the onion-path reading, at the instant the stream opened (§4.5a). The connector reports it; the dialer is not involved |
 | a new inbound Tor session | the session layer's `EstablishedSink` (`rust/shekyl-p2p-session/src/owners.rs`), once the handshake finished, through `SupervisorFeeds::path` | a working fact for the onion-path reading (§4.5a) |
@@ -524,7 +529,7 @@ stream opened before the close. A proxy reply is before the stream, and so
 is any close of this node's own before one opened; each is a dial that
 ended without a stream, and the tally keeps the latest launch among those.
 A payload refusal is a kept session the payload owner declined, not a
-failed dial. The supervisor reads the tally beside its own onion-path
+failed dial. The node layer reads the tally beside its own onion-path
 reading for the quiet line, never an address or a reply code.
 A process fault comes only from the process and the control connection.
 
@@ -1191,11 +1196,17 @@ expectation; `TSR-M3` verifies it before anything depends on it.
 ### 4.5a The onion-path reading (Rick, 2026-11-15)
 
 The Tor Manager owns whether the onion path works. The dialer's judge asks
-the Tor connector, and the connector's readings come from here
-(`rust/shekyl-tor-control-client/src/supervisor/core/onion_path.rs`). The
-manager holds one reading, working or impaired, as state of the Tor status
-actor, and publishes it to the connector each time it changes
-(`Action::PathReading` → `Network::publish_onion_path`).
+the Tor connector, and the connector's readings come from here. The reading
+is the daemon's node layer's (`rust/shekyl-daemon/src/tor/node/mod.rs`,
+`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3): it holds one reading, working or
+impaired, and publishes it to the connector each time it changes
+(`NodeEffect::Reading` → `Network::publish_onion_path`), under every `tor`
+setting. The check is the managed Tor's
+(`rust/shekyl-tor-control-client/src/supervisor/core/onion_path.rs`): the node
+layer asks for it (`Input::CheckWanted`), tells it a fact it learned
+(`Input::CheckAnswered`), and hears its verdict and whether Tor says it
+cannot reach its network as the managed Tor's reports (`Report::Checked`,
+`Report::Unreachable`).
 
 | Reading | From |
 | --- | --- |
@@ -2262,11 +2273,12 @@ in this order, all done before any outside staker runs a persona:
   PR (rule 126) that settles the host interface, what stays out of the crate,
   one instance per identity domain, and three additions to the constraints
   below: each instance's log lines kept apart, each instance's own jitter,
-  and who hears a persona's "unreachable". The lifted driver splits a
-  managed Tor from an unmanaged setting by type, so a supervisor that runs
-  no Tor has no Tor actions at all (Rick, 2026-11-27). Until then the
-  daemon's driver ends with `SupervisorEnd::NoTorToRun` when the core asks
-  for one without a managed Tor.
+  and who hears a persona's "unreachable". Round 0 is ruled
+  (`TOR_SUPERVISOR_LIFT_ROUND.md`, 2026-11-28), and the lift is two PRs.
+  L1 split the node's facts into the daemon's node layer, and a managed Tor
+  from an unmanaged setting by type: under `off` or an operator's Tor the
+  node layer runs alone, and no core exists to ask for a Tor action (Rick,
+  2026-11-27). L2 moves the driver into the shared crate.
 - **`TSR-W3`:** the persona host runs its Tor on the shared driver, and the
   wallet's old supervisor is deleted in the same PR.
 
@@ -2318,7 +2330,7 @@ are fixed before the work starts:
    `supervisor` module. `TSR-M2` is recorded (2026-10-22); the driver's base
    stays 1 s and its cap stays 60 s. `TSR-M8` (the monotonic clock across
    suspend) is recorded on Windows and macOS (§10). Health and `OwnTx` project the relay's
-   hop-0 verdict (`OriginVerdict`), folded as `Input::AddressHidingOrigin`
+   hop-0 verdict (`OriginVerdict`), which the daemon's node layer folds
    (`GS-Q3`, the GUI sync lane's `GS-C1`); the link is the phase.
    `Syncing` is the sessions each connector holds (§1). The teardown's
    tombstone, the sweep of every leftover, the kept Tor log and Tor's log

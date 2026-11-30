@@ -69,7 +69,7 @@ pub(crate) fn p_lane_spend_fee(
     let shape = SpendShape {
         n_in,
         n_out,
-        tree_depth: layers.get(),
+        layers,
         signer: Signer::Solo,
         group_payees: &[],
     };

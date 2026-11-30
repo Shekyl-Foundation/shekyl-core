@@ -166,7 +166,7 @@ fn zero_pre_bond_output_survives_the_sweep() {
         reference_height,
         crate::engine::bond_assembly::SweepLimit {
             overflow: SweepOverflowPolicy::RefuseTooMany,
-            funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
         },
     )
     .expect("sweep succeeds");
@@ -414,7 +414,7 @@ fn fee_sweep_excludes_the_designated_backing() {
         reference_height,
         crate::engine::bond_assembly::SweepLimit {
             overflow: SweepOverflowPolicy::RefuseTooMany,
-            funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
         },
     )
     .expect("plain sweep succeeds");
@@ -446,7 +446,7 @@ fn fee_sweep_excludes_the_designated_backing() {
             &reserved,
             ClaimFee {
                 fee: AtomicUnits::ZERO,
-                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
             },
         )
         .expect("fee sweep succeeds");
@@ -509,7 +509,7 @@ fn fee_sweep_shares_the_backing_reference_height() {
             &Default::default(),
             ClaimFee {
                 fee: AtomicUnits::ZERO,
-                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
             },
         )
         .expect("fee sweep succeeds");
@@ -558,7 +558,7 @@ fn fee_sweep_refuses_a_stale_anchor() {
             &Default::default(),
             ClaimFee {
                 fee: AtomicUnits::ZERO,
-                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
             },
         )
         .err()
@@ -584,7 +584,7 @@ fn fee_sweep_refuses_a_stale_anchor() {
             &Default::default(),
             ClaimFee {
                 fee: AtomicUnits::ZERO,
-                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
             },
         )
         .err()
@@ -633,7 +633,7 @@ fn fee_sweep_requires_a_fee_input_structurally() {
                 &Default::default(),
                 ClaimFee {
                     fee: AtomicUnits::from_raw(fee),
-                    funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                    funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
                 },
             )
             .err()
@@ -669,7 +669,7 @@ fn fee_sweep_requires_a_fee_input_structurally() {
         &Default::default(),
         ClaimFee {
             fee: AtomicUnits::from_raw(1_000),
-            funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
         },
     )
     .err()
@@ -711,7 +711,7 @@ fn fee_sweep_requires_a_fee_input_structurally() {
         &Default::default(),
         ClaimFee {
             fee: AtomicUnits::from_raw(1_000),
-            funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+            funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
         },
     )
     .err()
@@ -757,7 +757,7 @@ fn with_paths_pairs_by_the_mints_order_and_refuses_a_count_mismatch() {
             &Default::default(),
             ClaimFee {
                 fee: AtomicUnits::ZERO,
-                funding_limit: crate::engine::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+                funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
             },
         )
         .expect("fee sweep succeeds")

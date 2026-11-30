@@ -11,31 +11,64 @@ use shekyl_archival_retention::MAX_BACKING_PROOF_BYTES;
 use shekyl_crypto_pq::multisig::{SINGLE_KEY_CANONICAL_LEN, SINGLE_SIG_CANONICAL_LEN};
 use shekyl_wire::transaction::TX_WEIGHT_LIMIT;
 
-/// Bytes of the [`TX_WEIGHT_LIMIT`] envelope reserved for everything
-/// outside the emission vin, sized by worst-case arithmetic over the wire
-/// layout (`tx_fee_model`'s field constants; rule 175: rationale + bounds):
+use super::emission_claim::CLAIM_OUTPUTS;
+
+/// The largest emission-vin body that still leaves one fee spend at the
+/// deepest tree, at the widest fee varint.
 ///
-/// - tx prefix + 16 vouts + their `tx_extra` KEM ciphertexts (the dominant
-///   vout-side term: 16 × ~1.1 KiB) ≈ 19.4 KiB,
-/// - two fee-side FCMP++ spend inputs at max tree depth (measured proof
-///   table: 12 032 B for `n_in = 2`) + their hybrid PQC auths
-///   (2 × 5 389 B) + pseudo-outs ≈ 22.9 KiB,
-/// - the Bp+ proof (834 B) and its verification **clawback** for 16 padded
-///   outputs (3 430 B — tx *weight* counts the clawback; the vin
-///   measurement is serialized bytes, so the clawback belongs to this
-///   reserve) ≈ 4.2 KiB,
+/// The weight is [`spend_weight_beside`](shekyl_wire::transaction::weight::spend_weight_beside)
+/// of one solo spend and [`CLAIM_OUTPUTS`], beside a vin whose length is
+/// `1 + varint(budget) + budget` (the emission input's tag, length, and
+/// body). The budget is the largest body for which that weight fits in
+/// [`TX_WEIGHT_LIMIT`]. [`EMISSION_NON_CLAIMS_RESERVE_BYTES`] is the complement.
+const fn claims_vin_budget() -> usize {
+    use shekyl_tx_weight::{BesideSpend, NonCoinbaseOutputs, SpendLayers};
+    use shekyl_wire::transaction::weight::{pqc_auth_weight, spend_weight_beside};
+    use shekyl_wire::varint::varint_len;
+
+    let Some(outputs) = NonCoinbaseOutputs::new(CLAIM_OUTPUTS) else {
+        panic!("a claim's output count is a non-coinbase count");
+    };
+    let Some(beside) = BesideSpend::new(1, pqc_auth_weight()) else {
+        panic!("a one-byte vin is a vin");
+    };
+    // One byte of vin, so `with_one - 1` is every other field.
+    let with_one = spend_weight_beside(
+        1,
+        outputs.get(),
+        SpendLayers::DEEPEST.as_proof(),
+        u64::MAX,
+        beside,
+    );
+    let max_vin = TX_WEIGHT_LIMIT - (with_one - 1);
+    let mut budget = max_vin - 1;
+    loop {
+        let framed = 1 + varint_len(budget as u64) + budget;
+        if framed <= max_vin {
+            return budget;
+        }
+        budget -= 1;
+    }
+}
+
+/// Bytes of the [`TX_WEIGHT_LIMIT`] envelope that are not the emission vin,
+/// at one fee spend, [`CLAIM_OUTPUTS`], the deepest tree and the widest fee.
 ///
-/// summing to ≈ 45.6 KiB; 48 KiB adds headroom. *Reversion (rule 21):*
-/// PR-3's tx assembly owns fee-input selection and replaces this static
-/// reserve with its measured fee-side envelope; reopen sooner if a claim
-/// tx needs more than two fee inputs.
-pub const EMISSION_NON_CLAIMS_RESERVE_BYTES: usize = 49_152;
+/// The complement of [`EMISSION_CLAIMS_SIZE_BUDGET`]: the assembly bound.
+/// The claim's fee is priced on its own weight (`p_lane_fee::claim_weight`),
+/// not on this reserve.
+pub const EMISSION_NON_CLAIMS_RESERVE_BYTES: usize = TX_WEIGHT_LIMIT - claims_vin_budget();
 
 /// Default claims-leg size budget for [`size_claims`](super::emission_claim::size_claims):
-/// [`TX_WEIGHT_LIMIT`] — the **binding** per-tx relay/consensus bound
-/// (`MAX_TX_SIZE` is only the parse cap; a vin bounded against it would be
-/// permanently unsubmittable) — minus [`EMISSION_NON_CLAIMS_RESERVE_BYTES`].
-pub const EMISSION_CLAIMS_SIZE_BUDGET: usize = TX_WEIGHT_LIMIT - EMISSION_NON_CLAIMS_RESERVE_BYTES;
+/// the largest emission-vin body that still leaves one fee spend.
+/// [`MAX_TX_SIZE`](shekyl_wire::transaction::MAX_TX_SIZE) is only the parse
+/// cap; a vin bounded against it would be permanently unsubmittable.
+pub const EMISSION_CLAIMS_SIZE_BUDGET: usize = claims_vin_budget();
+
+const _: () = assert!(
+    EMISSION_NON_CLAIMS_RESERVE_BYTES + EMISSION_CLAIMS_SIZE_BUDGET == TX_WEIGHT_LIMIT,
+    "the claims reserve is the complement of the claims-vin budget"
+);
 
 /// How many fee spends fit beside an emission vin that fills
 /// [`EMISSION_CLAIMS_SIZE_BUDGET`], at `layers`.
@@ -50,7 +83,7 @@ pub(crate) const fn emission_fee_spend_limit(layers: shekyl_tx_weight::SpendLaye
     use shekyl_wire::transaction::weight::pqc_auth_weight;
     use shekyl_wire::varint::varint_len;
 
-    let Some(outputs) = NonCoinbaseOutputs::new(super::emission_claim::CLAIM_OUTPUTS) else {
+    let Some(outputs) = NonCoinbaseOutputs::new(CLAIM_OUTPUTS) else {
         panic!("a claim's output count is a non-coinbase count")
     };
     let budget = EMISSION_CLAIMS_SIZE_BUDGET;

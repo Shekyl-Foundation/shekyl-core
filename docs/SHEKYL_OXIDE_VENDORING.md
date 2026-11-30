@@ -14,8 +14,12 @@ vendored from the `monero-oxide` fork: the FCMP++ research crypto crates.
 
 Only the FCMP++ research crypto remains vendored, under:
 
-- `rust/shekyl-oxide/crypto/{helioselene, divisors, generalized-bulletproofs,
+- `rust/shekyl-oxide/crypto/{divisors, generalized-bulletproofs,
   fcmps, fcmps/ec-gadgets, fcmps/circuit-abstraction}`
+
+`helioselene` is not vendored: it is the first-party crate `shekyl-helioselene`
+(`rust/shekyl-helioselene`), the first crate of the first-party round (Rick's
+brief of 2026-11-29; see [Leaving the vendored set](#leaving-the-vendored-set)).
 
 These are **workspace-excluded** (so upstream code is not subject to Shekyl's
 `-D warnings` clippy gate) and consumed by the first-party crates by path.
@@ -60,18 +64,18 @@ Vendored snapshot metadata + integrity:
 The pin names the fork commit the subtree was taken from; it is not a claim that
 the subtree is byte-identical to that commit. Verified 2026-09-29 by reformatting
 the fork's `crypto/` at the pin with the workspace `rustfmt.toml` and diffing, and
-again for `divisors` and `helioselene` at `100473a1667e`:
+again for `divisors` at `100473a1667e`:
 
-- `helioselene`, `divisors`, `generalized-bulletproofs`, `fcmps/ec-gadgets`,
+- `divisors`, `generalized-bulletproofs`, `fcmps/ec-gadgets`,
   `fcmps/circuit-abstraction` are **mirrors** of the pin. The only differences
   are the workspace formatting, the dropped `[lints] workspace = true` (these
   crates are workspace-excluded, so there is no workspace to inherit from), the
   Shekyl `A5-12` soundness note appended to the Bulletproofs README.
-  `divisors` and `helioselene` mirror the fork but **deliberately diverge from
-  upstream**: the fork keeps the evaluation-form divisor calculator upstream
-  removed (see [the rejected commits](#upstream-commits-the-fork-rejects)). An
-  upstream change to either crate is ported into the fork after review, as
-  upstream `fcmps` changes are ported into PL-D3. It is never taken wholesale.
+  `divisors` mirrors the fork but **deliberately diverges from upstream**: the
+  fork keeps the evaluation-form divisor calculator upstream removed (see
+  [the rejected commits](#upstream-commits-the-fork-rejects)). An upstream
+  change to it is ported into the fork after review, as upstream `fcmps`
+  changes are ported into PL-D3. It is never taken wholesale.
 - `fcmps` (the crate itself) is **Shekyl's PL-D3 fork**, not a mirror. Its leaf
   is the `K`-point commitment shape (`output_cm`, `leaves_cm_x`); the fork's
   `fcmps` still carries the June `EXTRA_LEAF_SCALARS` shape. Upstream `fcmps`
@@ -114,6 +118,39 @@ path.
 **Reopening criterion.** If upstream ships a divisor calculator that is complete
 and proves within noise of this one on the floor device, review taking
 upstream's in place of the fork's, to end the divergence.
+
+## Leaving the vendored set
+
+A vendored crate becomes first-party when Shekyl owns its future: it already
+diverges from upstream, or a fix of ours lands in it. `helioselene` was the first
+(2026-11-29, ahead of the rest of the first-party round, because CA-2's fix lands
+in its field). It is the template for the crates that follow:
+
+- **Move, then rename, then edit, as separate commits.** `git mv` keeps the
+  history. The package takes a role-honest `shekyl-*` name (here
+  `shekyl-helioselene`, as the un-vendor slice named `shekyl-curve-io`), and
+  first-party import sites follow. Code still vendored (here `fcmps`) and pinned
+  harnesses keep their source and point at the new crate through a Cargo
+  `package =` alias.
+- **Workspace lints on inherited code.** The crate becomes a workspace member
+  under `[lints] workspace = true` and `-D warnings`. Verified or audited code is
+  never edited to satisfy a lint; a scoped `#[allow]` with a reason goes on that
+  module instead. (`shekyl-helioselene` needed none.)
+- **Provenance.** The original licence file and copyright stay (rule 92). Each
+  source file starts with a provenance comment (origin path, the fork commit it
+  left from, the licence). The README records the origin, that upstream changes
+  are read and ported by review, and, for audited code, a link to the audit and a
+  log of every later change to it.
+- **Lockfiles.** A new member's dev-dependencies enter `Cargo.lock`. Write that
+  change minimally (the new packages only, checked with `--locked`), so a move
+  doesn't re-resolve unrelated crates.
+- **Records.** The content manifest drops the crate, this document's mirror list
+  drops it, and the staleness canary's note says it is watched by review.
+
+Upstream `helioselene` changes are read and ported into `shekyl-helioselene` by
+review, as for `fcmps`. Nothing compares it with the fork or upstream
+automatically. What replaces the content manifest and the fork-tip canary for the
+rest of the crypto (an upstream watch) is the first-party round's decision.
 
 ## Required update workflow
 

@@ -23,7 +23,7 @@ use curve25519_dalek::{
     traits::{BasepointTable, Identity},
 };
 use group::{prime::PrimeGroup, GroupEncoding};
-use helioselene::{Helios, HeliosPoint, Selene, SelenePoint};
+use shekyl_helioselene::{Helios, HeliosPoint, Selene, SelenePoint};
 
 use shekyl_curve_io::{write_varint, CompressedPoint};
 
@@ -253,6 +253,23 @@ impl SpendLayers {
     /// Every spend depth, shallowest first.
     pub fn each() -> impl Iterator<Item = Self> {
         (MIN_SPEND_LAYERS..=MAX_TREE_DEPTH).map(Self)
+    }
+
+    /// The spend depth a chain of `layers` is priced or counted at.
+    ///
+    /// Below [`MIN_SPEND_LAYERS`] there is nothing to spend, so the answer is
+    /// the shallowest spend. Past [`MAX_TREE_DEPTH`] is [`None`]: this does
+    /// not clamp a depth the protocol refuses. A selection that has no spend
+    /// depth does not call this. It uses the consensus count cap.
+    #[must_use]
+    pub const fn at_least_shallowest(layers: u8) -> Option<Self> {
+        if layers > MAX_TREE_DEPTH {
+            None
+        } else if layers < MIN_SPEND_LAYERS {
+            Some(Self::SHALLOWEST)
+        } else {
+            Some(Self(layers))
+        }
     }
 }
 

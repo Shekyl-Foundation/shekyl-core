@@ -639,13 +639,22 @@ info:
   # credential and nothing finer. The board names no onion address, no
   # service id and no clock reading but durations. The names are proposed
   # in INPUT_GRAMMAR.md Part M for Rick's ruling. api_version stays 1.
-  # 0.29.0: stake_in refuses an amount that cannot bond, -29546
+  # 0.29.0: create, restore and open gain -29019 SPEND_KEY_DERIVATION_FAILED
+  # (Rick, 2026-11-29): the spend key derived from the seed is checked
+  # before the wallet file is created and before the wallet opens, and a key
+  # that is not valid is refused with its own code; the wallet and its seed
+  # are not at fault. -29100 INVALID_RECIPIENT now also refuses, before
+  # selection, a solo address or a group whose points or KEM cannot be
+  # paid. A solo address of that kind reached the signer and returned
+  # -29119 with data.fault source-decapsulation. A later crypto refusal is
+  # the existing primitive fault; the wallet log names the payee.
+  # 0.30.0: stake_in refuses an amount that cannot bond, -29546
   # STAKE_AMOUNT_CANNOT_BOND, with data.required and data.shortfall: the
   # cheapest bond, its post's fee and the exit's fee at today's network fee
   # (ARCHIVAL_BOND_POST_DELAY.md §3.7). Zero is no longer a valid amount.
   # This supersedes WI-RPC-5 F-2's "stake_in mints no new codes".
   # api_version stays 1.
-  version: 0.29.0
+  version: 0.30.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -947,6 +956,7 @@ components:
         - -29016   # CURVE_TREE_STORE_UNUSABLE
         - -29017   # RANDOM_SOURCE_CHECK_FAILED
         - -29018   # DERIVATION_SELF_CHECK_FAILED
+        - -29019   # SPEND_KEY_DERIVATION_FAILED
         - -29100   # INVALID_RECIPIENT
         - -29101   # INSUFFICIENT_FUNDS
         - -29102   # FEE_ESTIMATION_FAILED
@@ -1169,9 +1179,21 @@ components:
                                           its seed are not at fault: install
                                           the release for data.platform
                                           (<os> <arch>) again
+          -29019 SPEND_KEY_DERIVATION_FAILED create, restore, open: the
+                                          spend key this binary derived from
+                                          the seed is not a valid key, so the
+                                          wallet was not created or opened.
+                                          The file does not store the key and
+                                          every seed derives a valid one: the
+                                          wallet and its seed are not at
+                                          fault. Install the release again;
+                                          if it repeats, report it
 
           -29100 INVALID_RECIPIENT        build/proofs: the address is not
-                                          one this wallet can pay
+                                          one this wallet can pay, including
+                                          a solo address or a group whose
+                                          points or KEM no payment can be
+                                          made to (refused before selection)
           -29101 INSUFFICIENT_FUNDS       build: spendable balance too low
           -29102 FEE_ESTIMATION_FAILED    build: daemon fee query failed
           -29103 RESERVATION_NOT_FOUND    submit: unknown/expired handle
