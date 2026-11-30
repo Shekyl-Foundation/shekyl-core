@@ -44,7 +44,7 @@ use super::error::FeeEstimatorError;
 use super::fee_policy::ValidatedFeeEstimates;
 use super::refresh::LedgerSnapshot;
 use super::tx_counts::{InputCount, OutputCount};
-use super::tx_fee_model::{converge_fee, GroupSize};
+use super::tx_fee_model::{converge_fee, GroupSize, ProofLayers};
 
 pub use shekyl_economics::FeePriority;
 
@@ -69,7 +69,7 @@ pub use shekyl_economics::FeePriority;
 ///   variant (`N` payments or `N+1` with change intent).
 /// - `fee_snapshot`: validated §3.3 snapshot fetched once
 ///   per build; the sync estimator reads rates from here.
-/// - `tree_depth`: FCMP++ tree depth for weight prediction.
+/// - `layers`: the proof layers the fee is priced at.
 ///
 /// The estimator does not need access to the recipient
 /// addresses, output amounts, or any per-recipient
@@ -95,8 +95,11 @@ pub struct FeeEstimationContext<'a> {
     pub output_count: OutputCount,
     /// Validated single-RPC fee snapshot for the build (§3.3 / PF1).
     pub fee_snapshot: ValidatedFeeEstimates,
-    /// Tree depth for structural weight prediction.
-    pub tree_depth: u8,
+    /// Proof layers for structural weight prediction.
+    ///
+    /// A one-layer tree is [`ProofLayers::ONE`]: the fee quote before anything
+    /// can be spent. A mineable spend passes [`SpendLayers::as_proof`](shekyl_tx_weight::SpendLayers::as_proof).
+    pub layers: ProofLayers,
     /// The size of each group the transaction pays, one per output paying
     /// a group (R-37): each such output carries a `0x0D` entry with one
     /// ciphertext per member, priced like any other byte.
@@ -208,17 +211,11 @@ impl FeeEstimator for DaemonFeeEstimator {
         // The counts are type-bounded (`>= 1`), so no `.max(1)` floor is needed.
         let n_in = context.input_count;
         let n_out = context.output_count;
-        let fee = converge_fee(
-            &rate,
-            n_in,
-            n_out,
-            context.tree_depth,
-            context.group_payees,
-            0,
-        )
-        .ok_or(FeeEstimatorError::DaemonResponseInvalid {
-            reason: "the fee does not fit in u64",
-        })?;
+        let fee = converge_fee(&rate, n_in, n_out, context.layers, context.group_payees, 0).ok_or(
+            FeeEstimatorError::DaemonResponseInvalid {
+                reason: "the fee does not fit in u64",
+            },
+        )?;
         Ok(AtomicUnits::from_raw(fee))
     }
 }
@@ -275,7 +272,7 @@ mod tests {
             input_count: InputCount::clamped(1),
             output_count: OutputCount::clamped(2),
             fee_snapshot: snapshot,
-            tree_depth: 1,
+            layers: ProofLayers::ONE,
             group_payees: &[],
         };
         for priority in [
@@ -317,7 +314,7 @@ mod tests {
             input_count: InputCount::clamped(1),
             output_count: OutputCount::clamped(2),
             fee_snapshot: snapshot,
-            tree_depth: 1,
+            layers: ProofLayers::ONE,
             group_payees: &[],
         };
 

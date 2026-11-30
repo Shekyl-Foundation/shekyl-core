@@ -119,10 +119,11 @@
 //! **The 30 MB figure is RECORDS-WAS, and the value it refuted is gone
 //! (2026-09-12).** `2 × 50 × LTEM` was the ceiling under the inherited ×50.
 //! This extrapolation is what fired against that value: C2-R2 Q3 struck ×50 as
-//! REFUTED-not-superseded; the signed value is **S = 3** (C2-R2 Q3,
-//! re-signed 2026-11-08, an Assumption — see the interim below),
-//! single-sourced in `config/consensus_constants.json`. The reachable ceiling
-//! is therefore `2 × 3 × LTEM` = **1.8 MB at launch**, which sits INSIDE the
+//! REFUTED-not-superseded; the signed value is **S = 2** (C2-R2 Q3,
+//! re-signed 2026-11-28 from this bench's depth sweep, an Assumption — see
+//! the 2026-11-28 results below), single-sourced in
+//! `config/consensus_constants.json`. The reachable ceiling
+//! is therefore `2 × 2 × LTEM` = **1.2 MB at launch**, which sits INSIDE the
 //! measured span rather than 6.25× beyond it. The 30 MB extrapolation is kept
 //! because it is the evidence, not because it describes a state the chain can
 //! now enter — do not read it as the current bound.
@@ -307,10 +308,21 @@
 //! the C++-term composition below (6.52 / 5.69 / 3.97). Both put 4 above
 //! the bound the d24 tier sets. The conservative bracket, the folded lone
 //! proof (18.84 ms) in place of the batched term, is ≈ 5.75 at d2, ≈ 5.10
-//! at d7 and **≈ 3.67 at d24**. **The signed S is 3, the integer below that
-//! bracket** (C2-R2 Q3, re-signed 2026-11-08 per Rick's ruling): an
-//! Assumption, because the other terms are still the September capture's;
-//! BA-T10 re-runs the full sweep, the depth sweep included, and re-derives S.
+//! at d7 and **≈ 3.67 at d24**. S was signed 3 on that bracket (2026-11-08)
+//! and re-signed 2 on 2026-11-28 (below).
+//!
+//! **2026-11-28: the depth sweep at CEN-I4's shapes, and S = 2.** One floor
+//! session (`gap7_block_verify_pi4_rust_20261128T062911Z.txt`, #1543 at
+//! `0abe0ca4b1`, one core, node stopped): every candidate shape at depths 2
+//! to 14 at the derived cap, the door's terms, RandomX 1.2807 s, and a zone
+//! fill at depths 2, 7 and 14's costliest shape. Each bracket picks its own
+//! argmax with its range-proof term inside it. `surge_max` in the
+//! conservative bracket (each slot's work plus the lone range proof,
+//! 18.879 ms): 5.80 at d2, 3.30 at d7, 2.88 at d8 and **2.02 at d14**; the
+//! batched bracket and the direct fills agree within 1 %. **S = 2 is the
+//! integer below the deepest legal tree's figure** (C2-R2 Q3, re-signed
+//! 2026-11-28 per Rick's ruling): an Assumption. At a cap of 8 the d14
+//! figure is 2.26, so most of the fall is depth, not the cap.
 //!
 //! **Regime note:** the sweep was measured with the FA-6 §8.2 flags; a
 //! one-point comparison against the shipping configuration (generic
@@ -406,22 +418,33 @@
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use rand_core::OsRng;
 
+use shekyl_curve_generators::SpendLayers;
 use shekyl_verify_cost::connect::{
     bp_verify, bp_verify_block, build_bp, build_connect_tx, parse_wire, pqc_verify,
     ConnectTxFixture,
 };
+use shekyl_wire::transaction::weight::{max_inputs_at, NonCoinbaseOutputs};
+use shekyl_wire::transaction::MAX_OUTPUTS;
+
 use shekyl_verify_cost::relay::{admission_verify, masks_check, membership_verify, ChunkLayout};
+use shekyl_verify_cost::sweep::{sweep_candidates, SWEEP_OUTPUTS};
 
 /// The candidate worst-case shapes. The argmax must EMERGE from the sweep —
 /// these are the two density extremes plus the interior, not a presumed
 /// winner.
 const SWEEP_SHAPES: [(usize, usize); 6] = [
-    (1, 2),  // modal control (relay bench's pinned shape)
-    (8, 2),  // max input density — fcmp + pqc heavy
-    (1, 16), // max output density — bp + extra heavy
-    (8, 16), // both caps
-    (4, 4),  // interior
-    (2, 8),  // interior
+    (1, NonCoinbaseOutputs::FEWEST.get()), // modal control (relay bench's pinned shape)
+    (
+        max_inputs_at(NonCoinbaseOutputs::FEWEST, SpendLayers::SHALLOWEST),
+        NonCoinbaseOutputs::FEWEST.get(),
+    ), // max input density — fcmp + pqc heavy
+    (1, MAX_OUTPUTS),                      // max output density — bp + extra heavy
+    (
+        max_inputs_at(NonCoinbaseOutputs::MOST, SpendLayers::SHALLOWEST),
+        MAX_OUTPUTS,
+    ), // both at their limit
+    (4, 4),                                // interior
+    (2, 8),                                // interior
 ];
 
 /// Today's production topology: depth 2, scattered inputs. The depth axis is
@@ -576,11 +599,122 @@ fn bench_randomx_once(c: &mut Criterion) {
     group.finish();
 }
 
+/// The depths `SHEKYL_DEPTH_SWEEP` names: `2-14`, `8,14`, or one depth.
+/// `None` when it is unset, so an ordinary run of this bench (the PR-tier
+/// capture among them) builds none of the sweep's deep fixtures.
+fn depths_from_env(var: &str) -> Option<Vec<u8>> {
+    let spec = std::env::var(var).ok()?;
+    let mut depths = Vec::new();
+    for part in spec.split(',') {
+        let part = part.trim();
+        if let Some((lo, hi)) = part.split_once('-') {
+            let lo: u8 = lo.parse().expect("a depth range's low end");
+            let hi: u8 = hi.parse().expect("a depth range's high end");
+            depths.extend(lo..=hi);
+        } else {
+            depths.push(part.parse().expect("a depth"));
+        }
+    }
+    Some(depths)
+}
+
+/// The block-verification sweep at the new shapes
+/// (`CEN_I4_INPUT_CAP_DERIVATION.md` §3 and §8): every candidate of
+/// [`sweep_candidates`] at each depth `SHEKYL_DEPTH_SWEEP` names, timed as
+/// one listed slot's whole work ([`slot_verify`]: the parse, the mask row,
+/// one hybrid signature per input, the proof). The range proof is not in it;
+/// a block verifies those together, and the fill below times that.
+///
+/// From these the argmax per weight byte is read at each depth, and only
+/// there is a whole block filled (`SHEKYL_SWEEP_FILL`). Off by default:
+/// building a deep proof per candidate takes the floor device hours, and the
+/// PR-tier capture runs this bench.
+fn bench_depth_sweep(c: &mut Criterion) {
+    let Some(depths) = depths_from_env("SHEKYL_DEPTH_SWEEP") else {
+        return;
+    };
+    let mut group = c.benchmark_group("block_connect_sweep");
+    group.sample_size(10);
+    for depth in depths {
+        let layers = SpendLayers::new(depth).expect("SHEKYL_DEPTH_SWEEP names spend depths");
+        for shape in sweep_candidates(layers) {
+            let fx = build_connect_tx(
+                &mut OsRng,
+                shape.n_in,
+                SWEEP_OUTPUTS.get(),
+                depth,
+                ChunkLayout::Spread,
+            );
+            assert_verifies(&fx);
+            group.throughput(weight_bytes(fx.weight));
+            group.bench_with_input(
+                BenchmarkId::new(
+                    format!("d{depth}"),
+                    format!("in{}_w{}_{:?}", shape.n_in, fx.weight, shape.role),
+                ),
+                &fx,
+                |b, f| b.iter(|| slot_verify(f)),
+            );
+        }
+    }
+    group.finish();
+}
+
+/// A zone-sized block of one sweep shape, each slot verified and the
+/// block's range proofs batched, at the shapes `SHEKYL_SWEEP_FILL` names as
+/// `depth:inputs` pairs (`14:13,7:9`): the argmax the per-slot sweep found.
+/// The batch holds that shape's own count of proofs, not the old argmax's
+/// 46. Off by default, as the sweep is.
+fn bench_sweep_fill(c: &mut Criterion) {
+    let Ok(spec) = std::env::var("SHEKYL_SWEEP_FILL") else {
+        return;
+    };
+    let mut group = c.benchmark_group("block_connect_sweep_fill");
+    group.sample_size(10);
+    for pair in spec.split(',') {
+        let (depth, n_in) = pair.trim().split_once(':').expect("depth:inputs");
+        let depth: u8 = depth.parse().expect("a depth");
+        let n_in: usize = n_in.parse().expect("an input count");
+        let fx = build_connect_tx(
+            &mut OsRng,
+            n_in,
+            SWEEP_OUTPUTS.get(),
+            depth,
+            ChunkLayout::Spread,
+        );
+        assert_verifies(&fx);
+        for budget in [600_000usize, 2_400_000] {
+            let n_txs = budget / fx.weight;
+            assert!(n_txs >= 1, "budget below one tx weight");
+            assert!(bp_verify_block(&fx.bp, n_txs), "the block's fold verifies");
+            group.throughput(weight_bytes(n_txs * fx.weight));
+            group.bench_with_input(
+                BenchmarkId::new(
+                    format!("d{depth}_in{n_in}"),
+                    format!("budget{budget}_n{n_txs}"),
+                ),
+                &fx,
+                |b, f| {
+                    b.iter(|| {
+                        for _ in 0..n_txs {
+                            slot_verify(f);
+                        }
+                        assert!(bp_verify_block(&f.bp, n_txs));
+                    })
+                },
+            );
+        }
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_terms,
     bench_bp_batch,
     bench_budget_fill,
-    bench_randomx_once
+    bench_randomx_once,
+    bench_depth_sweep,
+    bench_sweep_fill
 );
 criterion_main!(benches);

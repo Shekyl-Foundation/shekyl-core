@@ -4939,7 +4939,6 @@ async fn plan_persona_stake(
     wallet: Option<StakerWallet>,
 ) -> PlannedPersonaStake {
     use super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
-    use super::bond_orchestrator::p_lane_weight_ceiling_bytes;
     use super::bond_orchestrator::FirstStakeError;
     use super::holdings_fill::{CompleteTreeFillError, MarketFillError};
     use super::pscan::start::pending_post_store_for_engine;
@@ -4975,7 +4974,7 @@ async fn plan_persona_stake(
             .expect("daemon fee estimates");
         estimates
             .economy
-            .calculate_fee_from_weight(p_lane_weight_ceiling_bytes())
+            .calculate_fee_from_weight(shekyl_standoff::P_LANE_WEIGHT_CEILING)
     };
     eprintln!("bond fee from daemon estimate: {bond_fee}");
 
@@ -6224,14 +6223,12 @@ async fn e2e_emission_claim_accepted_and_applied() {
 
     // (A3) Build and dispatch the claim through the production CB-3 path.
     // The fee rides swept `ToKey` inputs; derive it from the daemon's live
-    // estimate over the claim's own production envelope — the ~48 KiB
-    // `EMISSION_NON_CLAIMS_RESERVE_BYTES` (two fee-side FCMP++ proofs +
-    // hybrid PQC auths + 16-vout worst case + Bp+ clawback) plus a small
-    // vin allowance for the single claim row. The bond's 32 KiB ceiling is
-    // too small here — a claim carries TWO input proofs where the bond
-    // carries one (live run 4's daemon-side `FeeTooLow`); overpaying is a
-    // miner transfer, never a conservation term.
-    use super::emission_claim::EMISSION_NON_CLAIMS_RESERVE_BYTES;
+    // estimate over [`CLAIM_PRICED_WEIGHT`], the allowance the claim leg
+    // itself prices. The bond's 32 KiB ceiling is too small here — a claim
+    // carries two input proofs where the bond carries one (live run 4's
+    // daemon-side `FeeTooLow`); overpaying is a miner transfer, never a
+    // conservation term.
+    use super::cadence::CLAIM_PRICED_WEIGHT;
     refresh(&fixture.arc).await;
     let claim_fee = {
         let estimates = fixture
@@ -6244,7 +6241,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
             .expect("daemon fee estimates");
         estimates
             .economy
-            .calculate_fee_from_weight(EMISSION_NON_CLAIMS_RESERVE_BYTES + 2048)
+            .calculate_fee_from_weight(CLAIM_PRICED_WEIGHT)
     };
     let claim_rpc = open_chain_reader(&daemon.target(), Duration::from_secs(10))
         .await

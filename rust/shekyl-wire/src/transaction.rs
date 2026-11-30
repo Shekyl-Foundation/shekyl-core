@@ -141,8 +141,15 @@ const MAX_BRANCH_SCALARS: usize = 256;
 // §10 resource bounds (structural; the chain-context rules of §13 — double-spend,
 // CT balance, referenceBlock window, per-arm pqc_auths semantics — are the
 // consensus layer's job, not the wire serializer's).
-/// Max key-image (fcmp) inputs per tx (`FCMP_MAX_INPUTS_PER_TX`).
-pub const MAX_FCMP_INPUTS: usize = 8;
+/// Max inputs per transaction, counting the whole `vin` (CEN-I4).
+///
+/// **Computed, not chosen** (`ICD-R1`,
+/// `docs/design/CEN_I4_INPUT_CAP_DERIVATION.md`): the most inputs
+/// [`TX_WEIGHT_LIMIT`] admits at the lightest legal shape, over every legal tree
+/// depth. It follows the weight limit, and every table sized by it asserts its
+/// range against it (`ICD-R8`). The limit a transaction meets at a given depth
+/// can be lower: [`weight::max_inputs_at`].
+pub const MAX_FCMP_INPUTS: usize = weight::derive_input_cap();
 /// Max outputs per tx (`BULLETPROOF_PLUS_MAX_OUTPUTS`).
 pub const MAX_OUTPUTS: usize = 16;
 /// The fewest outputs a non-coinbase transaction carries: consensus row
@@ -786,6 +793,49 @@ impl BondPost {
         }
         Ok(())
     }
+}
+
+/// Which bond-post body [`bond_post_input_len`] measures.
+///
+/// The kind byte of a non-JoinMarket post does not change its length, so
+/// Release and every other `Other` post are one arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BondInputKind {
+    /// JoinMarket: spend key, receipt key, and endpoint.
+    JoinMarket,
+    /// One kind byte and the holdings. No spend key, receipt, or endpoint.
+    Other,
+}
+
+/// Serialized length of a bond-post input, tag included, with the three amount
+/// varints at their widest.
+///
+/// The keys are canonical length, so only `kind` and `holdings` move the
+/// length. Measuring [`Input::write`] is the length: a second formula would
+/// drift from the writer.
+#[must_use]
+pub fn bond_post_input_len(kind: BondInputKind, holdings: &Holdings) -> usize {
+    let key = vec![0u8; PQC_HYBRID_SINGLE_KEY_LEN];
+    let post_kind = match kind {
+        BondInputKind::JoinMarket => BondPostKind::JoinMarket {
+            bond_spend_pk: key.clone(),
+            receipt_sign_pk: ReceiptSignPk::from_bytes([0u8; RECEIPT_SIGN_PK_LEN]),
+            endpoint: [0u8; BOND_POST_ENDPOINT_LEN],
+        },
+        BondInputKind::Other => BondPostKind::Other(0),
+    };
+    let input = Input::BondPost(Box::new(BondPost {
+        hybrid_public_key: key,
+        p_canonical_id: PCanonicalId::from_bytes([0u8; 32]),
+        kind: post_kind,
+        holdings: holdings.clone(),
+        bonded_total_atomic: u64::MAX,
+        bond_credit: u64::MAX,
+        bond_debit: u64::MAX,
+    }));
+    let mut counted = CountingWriter::default();
+    input.write(&mut counted).expect("a length count writes");
+    counted.bytes
 }
 
 /// One-time output key on a `tagged_key` (`Output::write`'s key).
@@ -1968,7 +2018,7 @@ impl Transaction {
         // a single input and uses the non-fcmp path, so scope this to non-coinbase.
         if !is_coinbase && self.prefix.inputs.len() > MAX_FCMP_INPUTS {
             return Err(io::Error::other(format!(
-                "shekyl-wire: {} inputs exceed {MAX_FCMP_INPUTS}",
+                "shekyl-wire: CEN-I4: {} inputs exceed {MAX_FCMP_INPUTS}",
                 self.prefix.inputs.len()
             )));
         }
