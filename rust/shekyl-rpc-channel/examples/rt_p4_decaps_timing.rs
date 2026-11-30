@@ -462,6 +462,19 @@ fn compare(
     } else {
         println!("  max_at_crop=raw");
     }
+    // Every cut-off, so a run can be read at one fixed cut-off chosen before
+    // it (CA-4's band, CRYPTO_AUDIT.md §4). Printed after the loop; the timed
+    // region and the inputs are unchanged.
+    for (i, m) in cropped.iter().enumerate() {
+        println!(
+            "  crop={i} cutoff={:.0} n0={:.0} n1={:.0} diff={:.1} t={:.2}",
+            cutoffs[i],
+            m[0].n,
+            m[1].n,
+            m[0].mean - m[1].mean,
+            welch_t(&m[0], &m[1])
+        );
+    }
     Outcome {
         max_t,
         median_ns,
