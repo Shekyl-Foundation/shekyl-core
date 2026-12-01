@@ -289,18 +289,20 @@ use rows::{ROW_D2, ROW_D3, ROW_D4, ROW_D5, ROW_D6, ROW_D7};
 const NODE_CRYPTO_PASSES: f64 = 10.0;
 
 /// MEASURED floor AES-128-CTR on the floor device (the reference Pi 4 Model B),
-/// 2026-08-21. Units: **decimal** bytes/sec. `openssl speed` reports "in 1000s
-/// of bytes per second"; the 8 KB-block figure was `138993.66k`, so
-/// `138_993.66 * 1000 = 138_993_660` B/s — used EXACTLY, not rounded to
-/// `0.139e9`. Rounding a measured rate *up* makes the crypto look cheaper,
-/// which is the wrong direction; when this is re-measured, replace the literal
-/// rather than tidying it.
+/// BA-T10, 2026-11-29 (`docs/benchmarks/ba_t10_aes_pi4_20261129T222517Z.txt`):
+/// the median of three rounds at the 8 KB block, one core, the node stopped.
+/// Units: **decimal** bytes/sec. `openssl speed` reports "in 1000s of bytes
+/// per second"; the figure was `138998.05k`, so `138_998.05 * 1000 =
+/// 138_998_050` B/s — used EXACTLY, not rounded to `0.139e9`. Rounding a
+/// measured rate *up* makes the crypto look cheaper, which is the wrong
+/// direction; when this is re-measured, replace the literal rather than
+/// tidying it. The 2026-08-21 reading, 138 993 660, is within 0.003 %.
 ///
 /// The Cortex-A72 has NO ARMv8 crypto extension (cpuinfo Features:
 /// `fp asimd evtstrm crc32 cpuid` — no aes), so this is software AES, ~94×
 /// slower than the x86 reference. An earlier draft ASSUMED hardware AES and
 /// bounded it at 0.8 GB/s; the floor measurement (§94.9) refuted that by 5.8×.
-const PI4_AES_BYTES_PER_SEC: f64 = 138_993_660.0;
+const PI4_AES_BYTES_PER_SEC: f64 = 138_998_050.0;
 
 /// A populated cell must be a plausible per-hop verification cost: positive,
 /// finite, and under ten seconds. `millis > 0.0` is `false` for NaN, and the
