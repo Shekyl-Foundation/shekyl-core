@@ -287,7 +287,7 @@ where
         self_arc: Arc<RwLock<Self>>,
         p_slot: PSlot,
         intent: DrainIntent,
-        fee_estimates: super::traits::FeeEstimates,
+        fee_estimates: super::fee_policy::ValidatedFeeEstimates,
         pruning_landed: &SpentRecordsDurablyPruned,
     ) -> Result<DrainReceipt, DrainRequestError> {
         // Brief read: clone the actor handles + the ledger snapshot the pipeline

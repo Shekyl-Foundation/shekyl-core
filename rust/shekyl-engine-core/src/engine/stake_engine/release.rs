@@ -400,6 +400,8 @@ impl Message<AssembleRelease> for StakeEngine {
             .to_canonical_bytes()
             .map_err(|e| BondAssemblyError::build("bond_spend_pk encoding", e))?;
 
+        let n_funding = msg.funding.len();
+        let depth = msg.tree_ctx.tree_depth;
         let assembled = assemble_signed_bond_post(
             BondPostAssembleArgs {
                 network: self.network,
@@ -428,6 +430,32 @@ impl Message<AssembleRelease> for StakeEngine {
             },
         )
         .await?;
+
+        // The fee was the floor rate on this shape. A built weight that is
+        // not that prediction is a defect; the exit is not rebuilt.
+        let layers = shekyl_curve_generators::ProofLayers::new(depth).ok_or_else(|| {
+            BondAssemblyError::build("exit weight", "the reference depth is not a proof depth")
+        })?;
+        let predicted = shekyl_tx_weight::predict_weight_with_extra_input(
+            shekyl_tx_weight::InputCount::clamped(n_funding),
+            shekyl_tx_weight::OutputCount::clamped(MIN_NON_COINBASE_OUTPUTS),
+            layers,
+            msg.fee,
+            shekyl_wire::transaction::weight::release_input_len(bond_debit),
+        );
+        match crate::engine::p_lane_fee::built_weight_is(assembled.bound_tx.bytes(), predicted) {
+            Ok(()) => {}
+            Err(crate::engine::p_lane_fee::BuiltWeightFault::Unreadable) => {
+                return Err(BondAssemblyError::build(
+                    "built exit parse",
+                    "the exit's own bytes do not parse",
+                )
+                .into());
+            }
+            Err(crate::engine::p_lane_fee::BuiltWeightFault::Mispredicted { predicted, built }) => {
+                return Err(BondAssemblyError::WeightMispredicted { predicted, built }.into());
+            }
+        }
 
         Ok(AssembledReleasePost {
             bound_tx: assembled.bound_tx,

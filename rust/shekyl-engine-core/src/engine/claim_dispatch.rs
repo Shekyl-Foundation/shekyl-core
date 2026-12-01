@@ -232,12 +232,13 @@ impl EmissionClaimRequestError {
         use super::stake_engine::StakeEngineError as SE;
         match self {
             Self::ClaimPending | Self::InputRaced | Self::ForegroundHold => ClaimTickOutcome::Yield,
-            Self::Claim(O::Stake(SE::EmissionClaim(C::NoClaimableEpochs))) => {
-                ClaimTickOutcome::Idle
-            }
-            Self::Claim(O::Stake(SE::EmissionClaim(C::ValueDeferred {
-                value_deferred, ..
-            }))) => ClaimTickOutcome::Deferred(value_deferred.clone()),
+            Self::Claim(O::Stake(SE::EmissionClaim(claim)) | O::Shape(claim)) => match claim {
+                C::NoClaimableEpochs => ClaimTickOutcome::Idle,
+                C::ValueDeferred { value_deferred, .. } => {
+                    ClaimTickOutcome::Deferred(value_deferred.clone())
+                }
+                _ => ClaimTickOutcome::Fault,
+            },
             _ => ClaimTickOutcome::Fault,
         }
     }

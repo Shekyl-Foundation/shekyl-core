@@ -1325,6 +1325,7 @@ mod emission_claim_assembly {
     use crate::engine::emission_claim::test_fixtures::{snapshot, source_with};
     use crate::engine::emission_claim::{derive_claimable_epochs, size_claims, EmissionClaimError};
     use crate::engine::emission_source::EmissionClaimSource;
+    use crate::engine::fee_policy::ValidatedFeeEstimates;
     use crate::engine::stake_engine::helpers::derive_spend_parts;
     use crate::engine::synthetic_tree::consistent_synthetic_path;
     use crate::engine::traits::FeeEstimates;
@@ -1389,18 +1390,20 @@ mod emission_claim_assembly {
 
         /// The fee rates the differential is priced at: the lowest a daemon
         /// can quote, one atomic unit per byte on every tier.
-        fn estimates() -> FeeEstimates {
+        fn estimates() -> ValidatedFeeEstimates {
             let one = || FeeRate::new(1).expect("a non-zero rate");
-            FeeEstimates {
+            ValidatedFeeEstimates::try_new(FeeEstimates {
                 economy: one(),
                 standard: one(),
                 high: one(),
-            }
+            })
+            .expect("a monotone band")
         }
 
-        /// Settle the fee on the claim's own, the production way: send the
-        /// operands once and take the fee the stake engine names. Nothing is
-        /// proved on that send ([`EmissionClaimError::FeeNotTheClaimsOwn`]).
+        /// Learn the claim's own fee from the actor's refusal of a swept fee
+        /// that is not that own fee. Nothing is proved on that send
+        /// ([`EmissionClaimError::FeeNotTheClaimsOwn`]). Production prices
+        /// the fee before it sweeps, so it does not take this round trip.
         async fn priced(mut self, handle: &StakeEngineHandle) -> Self {
             let h = handle
                 .mint_handle(PSlot::from_raw(0))

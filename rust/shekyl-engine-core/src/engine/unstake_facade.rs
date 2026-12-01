@@ -111,7 +111,7 @@ use super::signer::EngineSignerKind;
 use super::stake_engine::StakeEngineError;
 use super::stake_facade::StakeFacade;
 use super::staking_read::live_bonded_personas;
-use super::traits::FeeEstimates;
+
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, SubmitSuccess};
 use super::{Engine, LocalLedger, StakingReadError};
@@ -813,7 +813,7 @@ where
         // is fetched once and reused across the loop. It is memoised (fetched
         // on first need) so a `PassInFlight` answer still lands before any
         // fee I/O.
-        let mut fee_estimates: Option<FeeEstimates> = None;
+        let mut fee_estimates: Option<ValidatedFeeEstimates> = None;
         // Exited slots proven permanently unsweepable this call — a dust pool
         // with no maturing rows. Skipping them lets a lower stuck slot fall
         // through to a higher collectable pool instead of stranding it.
@@ -878,18 +878,19 @@ where
                     let quoted = daemon.get_fee_estimates().await.map_err(|e| {
                         CollectUnstakedError::FeeEstimate(map_daemon_engine_fee_error(e))
                     })?;
-                    ValidatedFeeEstimates::try_new(quoted).map_err(|e| match e {
-                        FeeEstimatorError::DaemonFeeUnreasonable(v) => {
-                            CollectUnstakedError::FeeUnreasonable {
-                                reason: v.reason(),
-                                rate: v.rate(),
-                                bound: v.bound(),
+                    let validated =
+                        ValidatedFeeEstimates::try_new(quoted).map_err(|e| match e {
+                            FeeEstimatorError::DaemonFeeUnreasonable(v) => {
+                                CollectUnstakedError::FeeUnreasonable {
+                                    reason: v.reason(),
+                                    rate: v.rate(),
+                                    bound: v.bound(),
+                                }
                             }
-                        }
-                        other => CollectUnstakedError::FeeEstimate(other),
-                    })?;
-                    fee_estimates = Some(quoted);
-                    quoted
+                            other => CollectUnstakedError::FeeEstimate(other),
+                        })?;
+                    fee_estimates = Some(validated);
+                    validated
                 }
             };
 
@@ -1126,6 +1127,14 @@ fn flatten_collect_error(e: DrainRequestError) -> CollectUnstakedError {
                 context: "sweep intent",
                 detail: DrainOrchestrationError::SweepOnLivePersona.to_string(),
             },
+            DrainOrchestrationError::Fee(
+                super::fee_policy::FeeEstimatorError::DaemonFeeUnreasonable(v),
+            ) => CollectUnstakedError::FeeUnreasonable {
+                reason: v.reason(),
+                rate: v.rate(),
+                bound: v.bound(),
+            },
+            DrainOrchestrationError::Fee(e) => CollectUnstakedError::FeeEstimate(e),
             other => CollectUnstakedError::Engine {
                 context: "sweep pipeline",
                 detail: other.to_string(),

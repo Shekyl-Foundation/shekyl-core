@@ -111,8 +111,7 @@ use super::daemon::synced_chain_facts::TimelineBreak;
 use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSourceError};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
-use super::fee_variant::converge_selection;
-use super::p_lane_fee::{p_lane_extra_input_fee, p_lane_fee_from_build, MEASURED_FEE_BUILDS};
+use super::p_lane_fee::p_lane_extra_input_fee;
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
@@ -412,13 +411,12 @@ where
 
         // The daemon's fee snapshot, validated here so the RPC layer keeps the
         // -29109 (refused answer) vs -29102 (failed query) remedy split. The
-        // exit is priced from it on its own weight below (`p_lane_floor_fee`
-        // through `p_lane_fee_from_build`).
+        // exit is priced from it on its own weight below.
         let fee_estimates = daemon
             .get_fee_estimates()
             .await
             .map_err(|e| ReleaseRequestError::Fee(map_daemon_engine_fee_error(e)))?;
-        ValidatedFeeEstimates::try_new(fee_estimates)?;
+        let fee_estimates = ValidatedFeeEstimates::try_new(fee_estimates)?;
 
         // Two independent reads, joined: the persona canonical id (a pure
         // actor projection over the resident keys — never a caller-supplied
@@ -529,12 +527,11 @@ where
         let reference_height = reference.height;
 
         // The exit's fee is the `P`-lane floor fee on its own weight: the
-        // extra-input model over its `Release` vin, converged with the
-        // sweep's selection the send path's way (`converge_selection`). The
-        // build then measures it (`p_lane_fee_from_build`); a build whose
-        // measured fee differs from the model's is rebuilt at the measured
-        // fee, within `MEASURED_FEE_BUILDS`, so a model defect costs a
-        // second proof and never an underpaid exit.
+        // extra-input model over its `Release` vin. The sweep takes every
+        // eligible record, or the cap's largest, so the count is known
+        // before the fee. Price that count, sweep once at the amount the
+        // fee requires, and prove once. The actor refuses a built weight
+        // that is not that prediction.
         let spend_layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
             StakeEngineError::from(BondAssemblyError::build(
                 "reference tree depth",
@@ -575,99 +572,88 @@ where
             ),
         )
         .expect("a beside vin occupies one slot of the input cap");
-        let sweep_at = |required: AtomicUnits| {
-            sweep_funding_outputs(
-                pruning_landed,
-                funding_records,
-                p_slot,
-                reserved,
-                required,
-                reference_height,
-                SweepLimit {
-                    overflow: SweepOverflowPolicy::CapLargest,
-                    funding_limit,
-                },
-            )
-            .map_err(|e| ReleaseRequestError::from(StakeEngineError::from(e)))
+        let sweep_limit = SweepLimit {
+            overflow: SweepOverflowPolicy::CapLargest,
+            funding_limit,
         };
-        let (_, mut fee) = converge_selection(
-            |n| {
-                p_lane_extra_input_fee(
-                    fee_estimates,
-                    InputCount::clamped(n),
-                    payout_outputs,
-                    layers,
-                    release_len,
-                )
-                .map_err(ReleaseRequestError::Fee)
-            },
-            |fee| Ok(required_at(fee)),
-            sweep_at,
-            |selection| selection.records.len(),
-        )?;
-        let mut settled = None;
-        for _ in 0..MEASURED_FEE_BUILDS {
-            let selection = sweep_at(required_at(fee))?;
+        // The count is the eligible set (or the cap). Price it, then sweep
+        // once at the amount that fee requires of the sources.
+        let n_funding = super::bond_assembly::eligible_funding_count(
+            pruning_landed,
+            funding_records,
+            p_slot,
+            reserved,
+            reference_height,
+            sweep_limit,
+        )
+        .map_err(|e| ReleaseRequestError::from(StakeEngineError::from(e)))?;
+        let fee = p_lane_extra_input_fee(
+            fee_estimates,
+            InputCount::clamped(n_funding),
+            payout_outputs,
+            layers,
+            release_len,
+        )
+        .map_err(ReleaseRequestError::Fee)?;
+        let selection = sweep_funding_outputs(
+            pruning_landed,
+            funding_records,
+            p_slot,
+            reserved,
+            required_at(fee),
+            reference_height,
+            sweep_limit,
+        )
+        .map_err(|e| ReleaseRequestError::from(StakeEngineError::from(e)))?;
 
-            let assemble_inputs: Vec<AssembleInput> = selection
-                .records
-                .iter()
-                .map(crate::engine::ownership::p_assemble_input)
-                .collect();
-            let paths = curve_tree
-                .assemble_tx(reference, assemble_inputs)
-                .await
-                .map_err(|e| match e {
-                    // The one retryable path-assembly refusal, kept typed across
-                    // the boundary (same as the bond path).
-                    CurveTreeHandleError::Client(ClientError::OutputNotDrained {
-                        gindex, ..
-                    }) => BondAssemblyError::OutputNotYetDrained {
+        let assemble_inputs: Vec<AssembleInput> = selection
+            .records
+            .iter()
+            .map(crate::engine::ownership::p_assemble_input)
+            .collect();
+        let paths = curve_tree
+            .assemble_tx(reference, assemble_inputs)
+            .await
+            .map_err(|e| match e {
+                // The one retryable path-assembly refusal, kept typed across
+                // the boundary (same as the bond path).
+                CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
+                    BondAssemblyError::OutputNotYetDrained {
                         gindex: gindex.to_raw(),
-                    },
-                    other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
-                })
-                .map_err(StakeEngineError::from)?;
-            // One path per input asked for, in that order, all to one tree: the
-            // batch's own properties (R-26), so the records zip with its paths.
-            let tree_ctx = tree_context_from(&paths.tree());
-            let funding: Vec<FundingInputContext> = selection
-                .records
-                .into_iter()
-                .zip(paths.into_paths().map(|(_, path)| path.into_parts()))
-                .map(|(record, path)| FundingInputContext {
-                    record,
-                    leaf_chunk: path.leaf_chunk.iter().map(leaf_entry_from_chunk).collect(),
-                    c1_layers: path.c1_layers,
-                    c2_layers: path.c2_layers,
-                })
-                .collect();
+                    }
+                }
+                other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
+            })
+            .map_err(StakeEngineError::from)?;
+        // One path per input asked for, in that order, all to one tree: the
+        // batch's own properties (R-26), so the records zip with its paths.
+        let tree_ctx = tree_context_from(&paths.tree());
+        let funding: Vec<FundingInputContext> = selection
+            .records
+            .into_iter()
+            .zip(paths.into_paths().map(|(_, path)| path.into_parts()))
+            .map(|(record, path)| FundingInputContext {
+                record,
+                leaf_chunk: path.leaf_chunk.iter().map(leaf_entry_from_chunk).collect(),
+                c1_layers: path.c1_layers,
+                c2_layers: path.c2_layers,
+            })
+            .collect();
 
-            // Assemble inside the actor — the reply comes back unbroadcast; the
-            // handler re-proves the record↔handle persona binding and re-runs
-            // the readiness predicates before anything is built.
-            let handle = stake.mint_handle(p_slot).await?;
-            let assembled = stake
-                .assemble_release(AssembleRelease {
-                    handle,
-                    record,
-                    funding,
-                    tree_ctx,
-                    fee: fee.to_raw(),
-                })
-                .await?;
-            let built_fee = fee;
-            fee = p_lane_fee_from_build(fee_estimates, assembled.bound_tx.bytes(), built_fee)?;
-            if fee == built_fee {
-                settled = Some(assembled);
-                break;
-            }
-        }
-        let assembled = settled.ok_or(ReleaseRequestError::Fee(
-            FeeEstimatorError::DaemonResponseInvalid {
-                reason: "the exit's fee did not settle on its own weight",
-            },
-        ))?;
+        // Assemble inside the actor — the reply comes back unbroadcast; the
+        // handler re-proves the record↔handle persona binding, re-runs the
+        // readiness predicates, and refuses a weight that is not the
+        // prediction, before anything is returned.
+        let handle = stake.mint_handle(p_slot).await?;
+        let assembled = stake
+            .assemble_release(AssembleRelease {
+                handle,
+                record,
+                funding,
+                tree_ctx,
+                fee: fee.to_raw(),
+            })
+            .await?;
 
         // Persist-before-dispatch (module docs; pin P-2's sibling): seal the
         // exit record — bytes and funding reservation — and its Dispatched
@@ -921,7 +907,7 @@ mod tests {
             "the bare fetch loses the persona binding the exit path requires"
         );
 
-        let fee_quote = "p_lane_fee_from_build(";
+        let fee_quote = "p_lane_extra_input_fee(";
         assert!(
             code.contains(fee_quote) && !code.contains("p_lane_floor_fee("),
             "the fee must be the shared P-lane floor fee on the exit's own weight"

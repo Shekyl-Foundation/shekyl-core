@@ -202,6 +202,8 @@ where
             shekyl_tx_weight::ProofLayers::ONE,
             shekyl_tx_weight::SpendLayers::as_proof,
         );
+        let estimates = super::p_lane_fee::p_lane_estimates(estimates)
+            .map_err(|e| StakeInError::Send(SendError::Fee(e)))?;
         let required = stake_in_requirement(estimates, layers).map_err(|e| match e {
             BondPostFeeError::Fee(e) => StakeInError::Send(SendError::Fee(e)),
             BondPostFeeError::Holdings(e) => StakeInError::StakeEngine(e.to_string()),

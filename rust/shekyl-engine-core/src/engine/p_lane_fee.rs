@@ -4,19 +4,60 @@
 // BSD-3-Clause
 
 //! The `P` lane's fees (the 2026-07-19 decision "P-lane fees", priced on each
-//! transaction's own weight as ruled 2026-11-23): the floor rate on a weight,
-//! and each leg's weight from its shape, so the bond post, the claim, the
-//! drain, the exit and `stake_in`'s gate price through one body.
+//! transaction's own weight as ruled 2026-11-23).
+//!
+//! A leg prices through [`converge_floor`] on a [`ValidatedFeeEstimates`]:
+//! the snapshot is checked once, at the boundary that fetched it, and the
+//! pricers cannot be handed a raw snapshot. The weight function is the
+//! leg's. A transfer-shaped spend (the drain) and a spend beside one
+//! non-FCMP++ input (a bond post, an exit, a claim) each pass their own.
+//!
+//! Two shapes of selection sit on that price:
+//!
+//! - The input count depends on the fee (an ordinary send, a drain
+//!   payment). [`super::fee_variant::converge_selection`] selects, prices
+//!   the count, and selects once more when the fee rose.
+//! - The input count is the eligible set (a bond post, a claim, an exit,
+//!   a terminal drain sweep). The caller counts that set, prices it, and
+//!   sweeps once at the price. The fee does not choose a subset.
+//!
+//! A built transaction whose weight is not the prediction is a defect
+//! ([`built_weight_is`]). The leg proves once.
 
 use shekyl_archival_retention::{bond_floor, HoldingsDescriptor, HoldingsKind, ShardSet};
 use shekyl_curve_tree::ReferenceBlock;
+use shekyl_rpc_client::tx_fee::try_fee_from_weight;
 use shekyl_units::AtomicUnits;
 
 use super::bond_assembly::{BondAssemblyError, FundingSelection};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
-use super::tx_fee_model::{
-    converge_spend_fee_by, InputCount, OutputCount, ProofLayers, Signer, SpendShape,
-};
+use super::tx_fee_model::{InputCount, OutputCount, ProofLayers, Signer, SpendShape};
+
+/// The fee product does not fit in `u64`. The same answer the send path's
+/// estimator gives.
+fn fee_does_not_fit() -> FeeEstimatorError {
+    FeeEstimatorError::DaemonResponseInvalid {
+        reason: "the fee does not fit in u64",
+    }
+}
+
+/// The floor rate on `weight_at`'s weight, converged on the fee varint.
+///
+/// `weight_at` is the transaction's weight paying a candidate fee. A `None`
+/// from it, or a product that does not fit, is [`fee_does_not_fit`].
+fn converge_floor(
+    estimates: ValidatedFeeEstimates,
+    weight_at: impl Fn(u64) -> Option<u64>,
+) -> Result<AtomicUnits, FeeEstimatorError> {
+    shekyl_tx_weight::converge_fee_by(weight_at, 0, |weight| {
+        let weight = usize::try_from(weight).ok()?;
+        p_lane_floor_fee(estimates, weight)
+            .ok()
+            .map(AtomicUnits::to_raw)
+    })
+    .map(AtomicUnits::from_raw)
+    .ok_or_else(fee_does_not_fit)
+}
 
 /// The `P`-lane floor fee for a transaction of `weight`: the validated
 /// economy tier's rate on that transaction's own weight (the 2026-07-19
@@ -26,24 +67,20 @@ use super::tx_fee_model::{
 /// body, not several derivations that can drift. "Uniform" is one rule for
 /// every wallet, not one amount for every shape.
 ///
-/// The whole snapshot is validated, not just `economy`: a non-monotonic band
-/// is a defect or a lie whichever tier is read. Callers map
-/// [`FeeEstimatorError`] onto their own error surface, preserving the
-/// `-29109` (refused answer) vs `-29102` (failed query) remedy split.
+/// The whole snapshot was validated when it became a
+/// [`ValidatedFeeEstimates`]. A product that does not fit is
+/// [`FeeEstimatorError::DaemonResponseInvalid`], not `u64::MAX`.
+///
+/// # Errors
+///
+/// [`fee_does_not_fit`] when the product does not fit in `u64`.
 pub(crate) fn p_lane_floor_fee(
-    estimates: super::traits::FeeEstimates,
+    estimates: ValidatedFeeEstimates,
     weight: usize,
 ) -> Result<AtomicUnits, FeeEstimatorError> {
-    let estimates = ValidatedFeeEstimates::try_new(estimates)?;
-    // `tx_fee::fee_from_weight`, not `FeeRate::calculate_fee_from_weight`:
-    // the latter multiplies unchecked and documents that it may panic. The
-    // validated cap makes overflow unreachable here, but a wallet path
-    // should not be one edit away from aborting the process on a
-    // daemon-supplied number.
-    Ok(AtomicUnits::from_raw(super::tx_fee_model::fee_from_weight(
-        &estimates.economy(),
-        weight,
-    )))
+    try_fee_from_weight(&estimates.economy(), weight)
+        .map(AtomicUnits::from_raw)
+        .ok_or_else(fee_does_not_fit)
 }
 
 /// The `P`-lane fee of a transfer-shaped spend (`n_in` inputs, `n_out`
@@ -59,13 +96,11 @@ pub(crate) fn p_lane_floor_fee(
 /// [`p_lane_floor_fee`]'s, and `DaemonResponseInvalid` for a fee that does
 /// not fit in `u64`, as the send path's estimator answers it.
 pub(crate) fn p_lane_spend_fee(
-    estimates: super::traits::FeeEstimates,
+    estimates: ValidatedFeeEstimates,
     n_in: InputCount,
     n_out: OutputCount,
     layers: ProofLayers,
 ) -> Result<AtomicUnits, FeeEstimatorError> {
-    // Refuse an unreasonable snapshot by name before converging on it.
-    ValidatedFeeEstimates::try_new(estimates)?;
     let shape = SpendShape {
         n_in,
         n_out,
@@ -73,15 +108,8 @@ pub(crate) fn p_lane_spend_fee(
         signer: Signer::Solo,
         group_payees: &[],
     };
-    converge_spend_fee_by(&shape, 0, |weight| {
-        let weight = usize::try_from(weight).ok()?;
-        p_lane_floor_fee(estimates, weight)
-            .ok()
-            .map(AtomicUnits::to_raw)
-    })
-    .map(AtomicUnits::from_raw)
-    .ok_or(FeeEstimatorError::DaemonResponseInvalid {
-        reason: "the fee does not fit in u64",
+    converge_floor(estimates, |fee| {
+        u64::try_from(shekyl_tx_weight::predict_spend_weight(&shape, fee)?).ok()
     })
 }
 
@@ -90,44 +118,29 @@ pub(crate) fn p_lane_spend_fee(
 /// wire writes it — beside `n_in` funding inputs: [`p_lane_floor_fee`] on its
 /// own predicted weight (`predict_weight_with_extra_input`), converged on the
 /// fee varint the way the send path converges a fee. It prices the
-/// transaction before it is built; the build's measured weight then confirms
-/// it ([`p_lane_fee_from_build`]).
+/// transaction before it is built. The builder checks the built weight
+/// against the same prediction ([`built_weight_is`]) and refuses a miss.
 ///
 /// # Errors
 ///
 /// [`p_lane_floor_fee`]'s, and `DaemonResponseInvalid` for a fee that does
 /// not fit in `u64`, as the send path's estimator answers it.
 pub(crate) fn p_lane_extra_input_fee(
-    estimates: super::traits::FeeEstimates,
+    estimates: ValidatedFeeEstimates,
     n_in: InputCount,
     n_out: OutputCount,
     layers: ProofLayers,
     extra_input_len: usize,
 ) -> Result<AtomicUnits, FeeEstimatorError> {
-    // Refuse an unreasonable snapshot by name before converging on it.
-    ValidatedFeeEstimates::try_new(estimates)?;
-    shekyl_tx_weight::converge_fee_by(
-        |fee| {
-            u64::try_from(shekyl_tx_weight::predict_weight_with_extra_input(
-                n_in,
-                n_out,
-                layers,
-                fee,
-                extra_input_len,
-            ))
-            .ok()
-        },
-        0,
-        |weight| {
-            let weight = usize::try_from(weight).ok()?;
-            p_lane_floor_fee(estimates, weight)
-                .ok()
-                .map(AtomicUnits::to_raw)
-        },
-    )
-    .map(AtomicUnits::from_raw)
-    .ok_or(FeeEstimatorError::DaemonResponseInvalid {
-        reason: "the fee does not fit in u64",
+    converge_floor(estimates, |fee| {
+        u64::try_from(shekyl_tx_weight::predict_weight_with_extra_input(
+            n_in,
+            n_out,
+            layers,
+            fee,
+            extra_input_len,
+        ))
+        .ok()
     })
 }
 
@@ -165,35 +178,21 @@ pub(crate) fn claim_weight(
 /// [`p_lane_floor_fee`]'s; `DaemonResponseInvalid` for a fee that does not
 /// fit in `u64`.
 pub(crate) fn p_lane_claim_fee(
-    estimates: super::traits::FeeEstimates,
+    estimates: ValidatedFeeEstimates,
     n_fee_inputs: InputCount,
     layers: ProofLayers,
     emission_input_len: usize,
     total_reward: u64,
 ) -> Result<AtomicUnits, FeeEstimatorError> {
-    ValidatedFeeEstimates::try_new(estimates)?;
-    shekyl_tx_weight::converge_fee_by(
-        |fee| {
-            u64::try_from(claim_weight(
-                n_fee_inputs,
-                layers,
-                fee,
-                emission_input_len,
-                total_reward,
-            ))
-            .ok()
-        },
-        0,
-        |weight| {
-            let weight = usize::try_from(weight).ok()?;
-            p_lane_floor_fee(estimates, weight)
-                .ok()
-                .map(AtomicUnits::to_raw)
-        },
-    )
-    .map(AtomicUnits::from_raw)
-    .ok_or(FeeEstimatorError::DaemonResponseInvalid {
-        reason: "the fee does not fit in u64",
+    converge_floor(estimates, |fee| {
+        u64::try_from(claim_weight(
+            n_fee_inputs,
+            layers,
+            fee,
+            emission_input_len,
+            total_reward,
+        ))
+        .ok()
     })
 }
 
@@ -242,7 +241,7 @@ pub(crate) fn join_market_input_len(
 /// [`join_market_input_len`]'s, as a build failure, and
 /// [`p_lane_extra_input_fee`]'s.
 pub(crate) fn p_lane_bond_post_fee(
-    estimates: super::traits::FeeEstimates,
+    estimates: ValidatedFeeEstimates,
     holdings: &HoldingsDescriptor,
     n_in: InputCount,
     layers: ProofLayers,
@@ -281,7 +280,7 @@ pub(crate) fn p_lane_bond_post_fee(
 /// `u64`, as the fees answer it; [`BondPostFeeError::Holdings`] if the
 /// cheapest bond's input does not encode.
 pub(crate) fn stake_in_requirement(
-    estimates: super::traits::FeeEstimates,
+    estimates: ValidatedFeeEstimates,
     layers: ProofLayers,
 ) -> Result<AtomicUnits, BondPostFeeError> {
     let cheapest = HoldingsDescriptor {
@@ -325,18 +324,53 @@ pub(crate) struct BondFunding {
     pub(crate) fee: AtomicUnits,
 }
 
-/// The fee snapshot, refused by name when the `P`-lane cannot price on it:
-/// the check every bond-post caller runs under its own remedy before it
-/// sweeps, so the sweep's own pricing meets only a usable snapshot.
+/// The fee snapshot a `P`-lane pricer accepts.
+///
+/// Minted at the boundary that fetched the daemon's answer, under that
+/// boundary's own remedy (`-29109` refused answer, `-29102` failed query).
+/// The pricers take the result and do not re-check the band.
 ///
 /// # Errors
 ///
-/// [`p_lane_floor_fee`]'s snapshot refusals.
+/// [`FeeEstimatorError::DaemonFeeUnreasonable`] when the tier band is
+/// non-monotonic or a tier exceeds the absolute cap.
 pub(crate) fn p_lane_estimates(
     estimates: super::traits::FeeEstimates,
-) -> Result<super::traits::FeeEstimates, FeeEstimatorError> {
-    ValidatedFeeEstimates::try_new(estimates)?;
-    Ok(estimates)
+) -> Result<ValidatedFeeEstimates, FeeEstimatorError> {
+    ValidatedFeeEstimates::try_new(estimates)
+}
+
+/// Why [`built_weight_is`] refused the wallet's own transaction.
+#[derive(Debug)]
+pub(crate) enum BuiltWeightFault {
+    /// The bytes the wallet just built do not parse as a transaction.
+    Unreadable,
+    /// The built weight is not the weight the fee was priced on.
+    Mispredicted {
+        /// The weight the fee was priced on.
+        predicted: usize,
+        /// The built transaction's weight.
+        built: usize,
+    },
+}
+
+/// `bytes` weigh `predicted`.
+///
+/// The fee was the floor rate on `predicted`. A different weight is not
+/// that fee. The caller proves once and refuses here; it does not rebuild.
+///
+/// # Errors
+///
+/// [`BuiltWeightFault::Unreadable`] when `bytes` do not parse, and
+/// [`BuiltWeightFault::Mispredicted`] when the weight differs.
+pub(crate) fn built_weight_is(bytes: &[u8], predicted: usize) -> Result<(), BuiltWeightFault> {
+    let built = shekyl_wire::Transaction::read(&mut std::io::Cursor::new(bytes))
+        .map(|tx| tx.weight())
+        .map_err(|_| BuiltWeightFault::Unreadable)?;
+    if built != predicted {
+        return Err(BuiltWeightFault::Mispredicted { predicted, built });
+    }
+    Ok(())
 }
 
 /// Why a bond post could not be priced: its holdings carry no bond, or the
@@ -349,59 +383,6 @@ pub(crate) enum BondPostFeeError {
     /// The fee snapshot was refused, or the fee does not fit.
     #[error("{0}")]
     Fee(FeeEstimatorError),
-}
-
-/// How many times a `P`-lane spend priced from a measured build
-/// ([`p_lane_fee_from_build`]) may be built. Two settle every shape (the fee
-/// moves the weight only through its varint); the third is the bound that
-/// keeps a defect from looping, not a pass any spend needs.
-pub(crate) const MEASURED_FEE_BUILDS: usize = 3;
-
-/// The `P`-lane fee of a built transaction, read from its bytes: the exit's
-/// check of the fee its extra-input model priced (its `Release` vin is not an
-/// FCMP++ spend). The claim is priced before it is proved instead
-/// ([`claim_weight`]), and the bond post by its sweep. [`p_lane_floor_fee`]
-/// on the transaction's own weight,
-/// read from `built` (which paid `built_fee`) and converged on the fee varint
-/// the way the send path converges a measured build (`converge_fee_by`,
-/// `weight_at_fee`). The caller builds again when the answer differs from
-/// `built_fee`; the fee moves the weight only through its varint, so the
-/// second build settles.
-///
-/// # Errors
-///
-/// [`p_lane_floor_fee`]'s; `DaemonResponseInvalid` for a fee that does not
-/// fit in `u64`, as the send path's estimator answers it, and for bytes of
-/// the wallet's own build that do not parse, named as such.
-pub(crate) fn p_lane_fee_from_build(
-    estimates: super::traits::FeeEstimates,
-    built: &[u8],
-    built_fee: AtomicUnits,
-) -> Result<AtomicUnits, FeeEstimatorError> {
-    ValidatedFeeEstimates::try_new(estimates)?;
-    let mut cursor = std::io::Cursor::new(built);
-    let weight = shekyl_wire::Transaction::read(&mut cursor)
-        .map(|tx| tx.weight())
-        .map_err(|_| FeeEstimatorError::DaemonResponseInvalid {
-            reason: "the wallet's own built transaction does not parse",
-        })?;
-    let weight = u64::try_from(weight).map_err(|_| FeeEstimatorError::DaemonResponseInvalid {
-        reason: "the fee does not fit in u64",
-    })?;
-    shekyl_tx_weight::converge_fee_by(
-        |fee| shekyl_tx_weight::weight_at_fee(weight, built_fee.to_raw(), fee),
-        0,
-        |weight| {
-            let weight = usize::try_from(weight).ok()?;
-            p_lane_floor_fee(estimates, weight)
-                .ok()
-                .map(AtomicUnits::to_raw)
-        },
-    )
-    .map(AtomicUnits::from_raw)
-    .ok_or(FeeEstimatorError::DaemonResponseInvalid {
-        reason: "the fee does not fit in u64",
-    })
 }
 
 #[cfg(test)]

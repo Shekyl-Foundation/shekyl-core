@@ -192,6 +192,17 @@ pub(crate) enum BondAssemblyError {
     /// persisted (§3.6).
     #[error("the signer refused the spend: {0}")]
     Signer(shekyl_tx_builder::SignFault),
+
+    /// The built transaction's weight is not the weight its fee was priced
+    /// on. The fee would not be the lane's own. A defect in the weight
+    /// model or the assembly, refused before the bytes are returned.
+    #[error("the built transaction weighs {built} bytes; its shape predicted {predicted}")]
+    WeightMispredicted {
+        /// The weight the fee was priced on.
+        predicted: usize,
+        /// The built transaction's weight.
+        built: usize,
+    },
 }
 
 impl BondAssemblyError {

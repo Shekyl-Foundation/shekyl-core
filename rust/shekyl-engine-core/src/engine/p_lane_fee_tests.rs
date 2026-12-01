@@ -18,21 +18,28 @@ use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind, ShardSet};
 #[test]
 fn the_reserve_pays_the_quoted_release_fee_at_the_headroom_rate() {
     use super::p_lane_floor_fee;
-    use crate::engine::traits::FeeEstimates;
-    use shekyl_rpc_client::FeeRate;
     use shekyl_standoff::{EXIT_FEE_HEADROOM_RATE, EXIT_FEE_RESERVE_ATOMIC};
 
-    let rate = FeeRate::new(EXIT_FEE_HEADROOM_RATE).expect("rate");
     let quoted = p_lane_floor_fee(
-        FeeEstimates {
-            economy: rate,
-            standard: rate,
-            high: rate,
-        },
+        estimates(EXIT_FEE_HEADROOM_RATE),
         shekyl_standoff::EXIT_RESERVE_WEIGHT,
     )
     .expect("the headroom rate is a valid estimate");
     assert_eq!(quoted.to_raw(), EXIT_FEE_RESERVE_ATOMIC);
+}
+
+/// A monotone snapshot at `rate` on every tier.
+fn estimates(rate: u64) -> crate::engine::fee_policy::ValidatedFeeEstimates {
+    use crate::engine::fee_policy::ValidatedFeeEstimates;
+    use crate::engine::traits::FeeEstimates;
+    use shekyl_rpc_client::FeeRate;
+    let rate = FeeRate::new(rate).expect("a non-zero rate");
+    ValidatedFeeEstimates::try_new(FeeEstimates {
+        economy: rate,
+        standard: rate,
+        high: rate,
+    })
+    .expect("a monotone band")
 }
 
 /// The JoinMarket input the bond post's fee prices before any key is at hand
@@ -82,16 +89,9 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
 #[test]
 fn a_stake_in_must_carry_the_cheapest_bond_and_both_fees() {
     use super::{p_lane_bond_post_fee, p_lane_extra_input_fee, stake_in_requirement};
-    use crate::engine::traits::FeeEstimates;
     use crate::engine::tx_fee_model::{InputCount, OutputCount, ProofLayers};
-    use shekyl_rpc_client::FeeRate;
 
-    let rate = FeeRate::new(27_306).expect("the genesis floor rate");
-    let estimates = FeeEstimates {
-        economy: rate,
-        standard: rate,
-        high: rate,
-    };
+    let estimates = estimates(27_306);
     let floor = shekyl_archival_retention::archival_params().bond_floor_atomic;
     let cheapest = HoldingsDescriptor {
         kind: HoldingsKind::CompleteTree,

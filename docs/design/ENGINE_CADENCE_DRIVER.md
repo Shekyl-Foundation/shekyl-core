@@ -3,7 +3,7 @@
 **Status: LIVING CONTRACT — implemented 2026-09-07 (legs 1–3 live;
 leg 4 slot registered, body staged per FOLLOWUPS); leg 5, pending
 outcomes, live in #1109; one alarm board per open wallet and its reader,
-2026-11-28; last verified 2026-11-28.**
+2026-11-28; last verified 2026-11-30.**
 
 Ruling of record: `.cursor/plans/wallet_rewrite_audit_cbf7c720.plan.md`
 §"Engine cadence driver" (2026-09-07). This document is the contract of
@@ -447,15 +447,18 @@ caller chose.
 - **Value gate:** the claim's reward covers **its own fee at the current
   rate** (ruled 2026-11-28). The fee is the `P`-lane floor rate on the
   claim's own weight, priced from the claim's shape before anything is
-  proved, so each claim is proved once (Rick, 2026-11-28). The stake
-  engine, which derives the kept epochs, computes the weight their
-  emission input, the swept fee inputs, the reference depth and the loud
-  amount predict (`claim_weight`), and refuses operands swept for any
-  other fee by naming the claim's own (`FeeNotTheClaimsOwn`, nothing
-  proved). The orchestrator sweeps again for that fee and resends
-  (`orchestrate_emission_claim`). After building, the engine checks the
-  claim weighs what was predicted and refuses by name if it does not
-  (`WeightMispredicted`). A claim at the gate
+  proved, so each claim is proved once (Rick, 2026-11-28). The
+  orchestrator sizes the kept epochs, reads the emission input they
+  complete into, counts the eligible fee spends (the sweep takes every
+  one of them), and prices `claim_weight` before any membership path is
+  assembled. It sweeps once at that fee. The stake engine derives the
+  same shape and refuses a swept fee that is not the claim's own
+  (`FeeNotTheClaimsOwn`, a caller defect; nothing is proved and nothing
+  is retried). After building, the engine checks the claim weighs what
+  was predicted and refuses by name if it does not (`WeightMispredicted`).
+  The exit is the same contract: one price at the eligible count, one
+  proof, and a weight that is not the prediction is refused rather than
+  rebuilt. A claim at the gate
   nets zero or more. The live fee is chain state, so every wallet reaches
   the same decision — anti-fingerprint: a per-wallet knob or a config
   value partitions the anonymity set by fee policy. Not a per-wallet

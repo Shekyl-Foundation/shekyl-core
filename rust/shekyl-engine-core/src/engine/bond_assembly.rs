@@ -430,15 +430,45 @@ pub(crate) struct SweepLimit {
     pub funding_limit: FundingSpendLimit,
 }
 
-pub(crate) fn sweep_funding_outputs<'a, I>(
+/// How many funding spends [`sweep_funding_outputs`] would take for this
+/// eligible set.
+///
+/// The sweep returns every eligible record, or the cap's largest under
+/// [`SweepOverflowPolicy::CapLargest`]. The count does not depend on the
+/// amount the set must cover. A caller that prices a fee from the count
+/// reads it here, then sweeps once at that fee. The records themselves
+/// still leave only through [`sweep_funding_outputs`].
+pub(crate) fn eligible_funding_count<'a, I>(
+    pruning_landed: &SpentRecordsDurablyPruned,
+    records: I,
+    p_slot: PSlot,
+    reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
+    reference_height: BlockHeight,
+    limit: SweepLimit,
+) -> Result<usize, BondAssemblyError>
+where
+    I: IntoIterator<Item = &'a PFundingOutputRecord>,
+{
+    Ok(eligible_funding(
+        pruning_landed,
+        records,
+        p_slot,
+        reserved,
+        reference_height,
+        limit,
+    )?
+    .len())
+}
+
+/// The records [`sweep_funding_outputs`] would take, before the coverage check.
+fn eligible_funding<'a, I>(
     _pruning_landed: &SpentRecordsDurablyPruned,
     records: I,
     p_slot: PSlot,
     reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
-    required: AtomicUnits,
     reference_height: BlockHeight,
     limit: SweepLimit,
-) -> Result<FundingSelection, BondAssemblyError>
+) -> Result<Vec<&'a PFundingOutputRecord>, BondAssemblyError>
 where
     I: IntoIterator<Item = &'a PFundingOutputRecord>,
 {
@@ -490,6 +520,29 @@ where
     if eligible.is_empty() {
         return Err(BondAssemblyError::NoSpendableFunding);
     }
+    Ok(eligible)
+}
+
+pub(crate) fn sweep_funding_outputs<'a, I>(
+    pruning_landed: &SpentRecordsDurablyPruned,
+    records: I,
+    p_slot: PSlot,
+    reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
+    required: AtomicUnits,
+    reference_height: BlockHeight,
+    limit: SweepLimit,
+) -> Result<FundingSelection, BondAssemblyError>
+where
+    I: IntoIterator<Item = &'a PFundingOutputRecord>,
+{
+    let eligible = eligible_funding(
+        pruning_landed,
+        records,
+        p_slot,
+        reserved,
+        reference_height,
+        limit,
+    )?;
 
     // Sweep: the entire eligible set, no early break — a subset is
     // inexpressible from here down. One pass sums and materializes the
@@ -497,12 +550,12 @@ where
     // `records` actually returned (the change-split invariant
     // `funding == change + fee + credit` relies on that agreement).
     let mut total = AtomicUnits::ZERO;
-    let mut records = Vec::with_capacity(eligible.len());
+    let mut taken = Vec::with_capacity(eligible.len());
     for record in eligible {
         total = total
             .checked_add(record.amount)
             .ok_or(BondAssemblyError::AmountOverflow)?;
-        records.push(record.clone());
+        taken.push(record.clone());
     }
 
     if total < required {
@@ -512,7 +565,10 @@ where
         });
     }
 
-    Ok(FundingSelection { records, total })
+    Ok(FundingSelection {
+        records: taken,
+        total,
+    })
 }
 
 // ---------------------------------------------------------------------------

@@ -78,16 +78,17 @@ pub(crate) struct AssembleEmissionClaim {
     pub operands: ClaimOperands,
     /// The curve-tree reference context all paths were assembled against.
     pub tree_ctx: TreeContext,
-    /// The fee snapshot the claim is priced at (`ENGINE_CADENCE_DRIVER.md`
-    /// §4). The handler prices the claim's own fee from its shape before
-    /// anything is proved — the floor rate on the weight the kept claims,
-    /// these fee inputs and the reference depth predict — gates the reward
-    /// on it, and refuses operands swept for any other fee
-    /// ([`EmissionClaimError::FeeNotTheClaimsOwn`], nothing proved). After
-    /// building, it checks the claim weighs what was predicted
-    /// ([`EmissionClaimError::WeightMispredicted`]). So each claim is proved
+    /// The validated fee snapshot the claim is priced at
+    /// (`ENGINE_CADENCE_DRIVER.md` §4). The handler prices the claim's own
+    /// fee from its shape before anything is proved — the floor rate on the
+    /// weight the kept claims, these fee inputs and the reference depth
+    /// predict — gates the reward on it, and refuses operands swept for any
+    /// other fee ([`EmissionClaimError::FeeNotTheClaimsOwn`], a caller
+    /// defect: nothing is proved and nothing is retried). After building,
+    /// it checks the claim weighs what was predicted
+    /// ([`EmissionClaimError::WeightMispredicted`]). Each claim is proved
     /// once.
-    pub estimates: crate::engine::traits::FeeEstimates,
+    pub estimates: crate::engine::fee_policy::ValidatedFeeEstimates,
     /// The transaction key that seeds the three vouts' KEM encapsulations
     /// and the tx pubkey. The one input to the assembly that is neither
     /// derived from the persona's bundle nor read from the operands, so it
@@ -196,8 +197,9 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
             hold_below_own_fee(&derived, &claims, own_fee)?;
             (claims, input_len, own_fee)
         };
-        // Operands swept for another fee are refused before anything is
-        // proved: the caller sweeps again for the claim's own.
+        // A swept fee that is not this shape's own is a caller defect.
+        // The orchestrator priced this count before it swept; a mismatch
+        // means it priced a different shape. Nothing is proved.
         if ops.fee.to_raw() != own_fee {
             return Err(EmissionClaimError::FeeNotTheClaimsOwn {
                 swept: ops.fee.to_raw(),
@@ -570,14 +572,19 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         let bound_tx = finalize_bond_tx(persona, &wire)?;
 
         // ── Step 20: the built claim weighs what its fee was priced on.
-        let built = shekyl_wire::Transaction::read(&mut std::io::Cursor::new(bound_tx.bytes()))
-            .map_err(|_| {
-                BondAssemblyError::build("built claim parse", "the claim's own bytes do not parse")
-            })?
-            .weight();
         let predicted = claim_weight(n_fee_inputs, layers, fee, input_len, total_reward);
-        if built != predicted {
-            return Err(EmissionClaimError::WeightMispredicted { predicted, built }.into());
+        match crate::engine::p_lane_fee::built_weight_is(bound_tx.bytes(), predicted) {
+            Ok(()) => {}
+            Err(crate::engine::p_lane_fee::BuiltWeightFault::Unreadable) => {
+                return Err(BondAssemblyError::build(
+                    "built claim parse",
+                    "the claim's own bytes do not parse",
+                )
+                .into());
+            }
+            Err(crate::engine::p_lane_fee::BuiltWeightFault::Mispredicted { predicted, built }) => {
+                return Err(EmissionClaimError::WeightMispredicted { predicted, built }.into());
+            }
         }
 
         Ok(AssembledEmissionClaim {

@@ -177,13 +177,17 @@ pub enum DrainError {
     SweepDustPool,
 }
 
-impl From<SweepSelectError> for DrainError {
-    fn from(e: SweepSelectError) -> Self {
-        match e {
-            SweepSelectError::NothingSpendable => DrainError::SweepNothingSpendable,
-            SweepSelectError::DustPool => DrainError::SweepDustPool,
-            SweepSelectError::Overflow => DrainError::AmountOverflow,
+fn sweep_select_error<E>(
+    err: SweepSelectError<E>,
+    fee: impl Fn(E) -> DrainOrchestrationError,
+) -> DrainOrchestrationError {
+    match err {
+        SweepSelectError::NothingSpendable => {
+            DrainOrchestrationError::Plan(DrainError::SweepNothingSpendable)
         }
+        SweepSelectError::DustPool => DrainOrchestrationError::Plan(DrainError::SweepDustPool),
+        SweepSelectError::Overflow => DrainOrchestrationError::Plan(DrainError::AmountOverflow),
+        SweepSelectError::Fee(err) => fee(err),
     }
 }
 
@@ -521,6 +525,11 @@ pub(crate) enum DrainOrchestrationError {
     /// wraps names the drain-specific reason).
     #[error(transparent)]
     Stake(#[from] StakeEngineError),
+    /// The drain's own-weight fee could not be priced. A refused snapshot
+    /// and a product that does not fit in `u64` both stay this arm, so
+    /// neither is reported as an amount overflow.
+    #[error("the drain's fee: {0}")]
+    Fee(super::fee_policy::FeeEstimatorError),
     /// A [`DrainIntent::TerminalSweep`] arrived for a persona the pipeline's
     /// own `retired` resolution says is still live. The witness certifies an
     /// *earlier* seal read; the seam's basis re-resolution is authoritative,
@@ -579,7 +588,7 @@ pub(crate) struct DrainCtx<'a> {
     /// ([`p_lane_spend_fee`]),
     /// which depends on how many inputs it selects. A transfer-shaped drain so
     /// pays what an ordinary transfer of its shape pays (T-DS-6/7).
-    pub fee_estimates: super::traits::FeeEstimates,
+    pub fee_estimates: super::fee_policy::ValidatedFeeEstimates,
     /// Whether the persona is **retired** (its terminal `Release` has
     /// confirmed). A live persona is a mid-life constructor and must retain the
     /// exit-fee reserve ([`EXIT_FEE_RESERVE_ATOMIC`], DS-4); a retired persona
@@ -824,7 +833,6 @@ pub(crate) async fn orchestrate_drain(
             OutputCount::clamped(NonCoinbaseOutputs::FEWEST.get()),
             layers,
         )
-        .map_err(|_| DrainOrchestrationError::from(DrainError::AmountOverflow))
     };
 
     let (plan, moved, fee) = match ctx.intent {
@@ -832,7 +840,7 @@ pub(crate) async fn orchestrate_drain(
             // The send path's convergence: the fee is the drain's own, and
             // it depends on how many inputs the plan selects.
             let (plan, converged) = converge_selection(
-                fee_for,
+                |n| fee_for(n).map_err(DrainOrchestrationError::Fee),
                 |fee| {
                     payment
                         .checked_add(fee)
@@ -866,13 +874,9 @@ pub(crate) async fn orchestrate_drain(
             if !ctx.retired {
                 return Err(DrainOrchestrationError::SweepOnLivePersona);
             }
-            let sweep = select_for_sweep(
-                &operands.candidates,
-                |n_in| fee_for(n_in).ok(),
-                reference_height,
-                max_inputs,
-            )
-            .map_err(DrainError::from)?;
+            let sweep =
+                select_for_sweep(&operands.candidates, fee_for, reference_height, max_inputs)
+                    .map_err(|err| sweep_select_error(err, DrainOrchestrationError::Fee))?;
             // The remainder is summed over the slot's UNfiltered records —
             // never the projection's mature-only candidates (its doc).
             let remainder =

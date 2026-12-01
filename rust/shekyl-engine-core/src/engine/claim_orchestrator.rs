@@ -73,6 +73,27 @@
 
 use std::collections::BTreeSet;
 
+use super::backing_set::{BackingSet, ClaimFundingError, InsufficientBacking, MembershipPath};
+use super::bond_assembly::SpentRecordsDurablyPruned;
+use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
+use super::daemon::synced_chain_facts::TimelineBreak;
+use super::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
+use super::emission_claim::{
+    derive_claimable_epochs, emission_input_len, hold_below_own_fee, size_claims,
+    EmissionClaimError,
+};
+use super::emission_source::{fetch_vouched_claim_source, EmissionSourceError};
+use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
+use super::p_lane_fee::{p_lane_claim_fee, p_lane_estimates};
+use super::prpc::WalletChainReader;
+use super::signing_assembly::{leaf_entry_from_chunk, tree_context_from};
+use super::stake_engine::{
+    AssembleEmissionClaim, AssembledEmissionClaim, PersonaHandle, StakeEngineError,
+    StakeEngineHandle,
+};
+use super::traits::FeeEstimates;
+use super::tx_fee_model::InputCount;
+use shekyl_curve_generators::SpendLayers;
 use shekyl_curve_tree::{
     two_sided_reference_height, AssembleInput, BlockHash, CurveTreeRoot, ReferenceBlock,
     TwoSidedRefusal,
@@ -81,25 +102,6 @@ use shekyl_engine_state::pscan_state::{BondPostRecord, PFundingOutputRecord};
 #[cfg(test)]
 use shekyl_types::BlockCount;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
-use shekyl_units::AtomicUnits;
-
-use super::backing_set::{BackingSet, ClaimFundingError, InsufficientBacking, MembershipPath};
-use super::bond_assembly::SpentRecordsDurablyPruned;
-use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
-use super::daemon::synced_chain_facts::TimelineBreak;
-use super::emission_claim::{EmissionClaimError, CLAIM_OUTPUTS};
-use super::emission_source::{fetch_vouched_claim_source, EmissionSourceError};
-use super::fee_policy::FeeEstimatorError;
-use super::p_lane_fee::p_lane_spend_fee;
-use super::prpc::WalletChainReader;
-use super::signing_assembly::{leaf_entry_from_chunk, tree_context_from};
-use super::stake_engine::{
-    AssembleEmissionClaim, AssembledEmissionClaim, PersonaHandle, StakeEngineError,
-    StakeEngineHandle,
-};
-use super::traits::FeeEstimates;
-use super::tx_fee_model::{InputCount, OutputCount};
-use shekyl_curve_generators::SpendLayers;
 
 /// Why the claim pipeline refused before (or at) the actor hand-off. Every
 /// arm is caller-recoverable state, not a defect: refetch/resync/refund and
@@ -136,11 +138,14 @@ pub(crate) enum ClaimOrchestrationError {
     #[error(transparent)]
     Stake(#[from] StakeEngineError),
     /// The claim could not be priced on its own weight: the fee snapshot
-    /// was refused, the fee does not fit, or the stake engine's price did
-    /// not settle within the rounds the claim's fee inputs allow. Nothing
-    /// was proved or sealed.
+    /// was refused, or the fee does not fit. Nothing was proved or sealed.
     #[error("the claim's fee: {0}")]
     Fee(FeeEstimatorError),
+    /// The claim's shape refused before any path was assembled: nothing
+    /// claimable, a source the derivation will not encode, a size bound,
+    /// or a reward that does not cover the claim's own fee.
+    #[error(transparent)]
+    Shape(EmissionClaimError),
     /// The OS's random source failed while drawing the claim's transaction
     /// key; nothing was assembled.
     #[error(transparent)]
@@ -246,17 +251,16 @@ fn provable_records(
 /// **unbroadcast** (CB-3).
 ///
 /// The claim pays the `P`-lane floor rate on its own weight (the P-lane fee
-/// ruling, 2026-11-23; `ENGINE_CADENCE_DRIVER.md` §4, 2026-11-28). The
-/// stake engine prices it from its shape before proving (Rick, 2026-11-28):
-/// the fee inputs are swept for a fee below its own (a one-input spend of
-/// its outputs with no emission input), and the engine, which derives the
-/// kept claims, names the claim's own fee and proves nothing
-/// ([`EmissionClaimError::FeeNotTheClaimsOwn`]). The inputs are swept again
-/// for that fee and resent; once the sweep's fee is the claim's own, the
-/// engine proves the claim, once, and checks its built weight equals the
-/// predicted one. The value gate reads the claim's own fee, so a claim whose
-/// reward does not cover it is refused
-/// ([`EmissionClaimError::ValueDeferred`]), never proved.
+/// ruling, 2026-11-23; `ENGINE_CADENCE_DRIVER.md` §4). The kept epochs, the
+/// emission input they complete into, and the eligible fee-spend count are
+/// known before any membership path is assembled. The claim is priced on
+/// that shape, swept once at that fee, and proved once. The stake engine
+/// re-derives the same shape, refuses a swept fee that is not the claim's
+/// own ([`EmissionClaimError::FeeNotTheClaimsOwn`]), and refuses a built
+/// weight that is not the prediction
+/// ([`EmissionClaimError::WeightMispredicted`]). The value gate reads the
+/// claim's own fee, so a claim whose reward does not cover it is refused
+/// ([`EmissionClaimError::ValueDeferred`]) before any path is assembled.
 ///
 /// `block_hash_at` resolves the reference-height block hash from the caller's
 /// ledger (the orchestrator has no ledger access of its own; the engine owns
@@ -265,6 +269,7 @@ fn provable_records(
 ///
 /// [`EmissionClaimError::ValueDeferred`]: super::emission_claim::EmissionClaimError::ValueDeferred
 /// [`EmissionClaimError::FeeNotTheClaimsOwn`]: super::emission_claim::EmissionClaimError::FeeNotTheClaimsOwn
+/// [`EmissionClaimError::WeightMispredicted`]: super::emission_claim::EmissionClaimError::WeightMispredicted
 pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     rpc: &R,
     handle: PersonaHandle,
@@ -272,45 +277,14 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     estimates: FeeEstimates,
     block_hash_at: impl Fn(BlockHeight) -> Option<BlockHash>,
 ) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
+    let estimates = p_lane_estimates(estimates).map_err(ClaimOrchestrationError::Fee)?;
     let p_slot = handle.p_slot();
     let anchored = anchor_claim(rpc, &ctx, p_slot, &block_hash_at).await?;
-    let mut fee = p_lane_spend_fee(
-        estimates,
-        InputCount::clamped(1),
-        OutputCount::clamped(CLAIM_OUTPUTS),
-        anchored.layers.as_proof(),
-    )
-    .map_err(ClaimOrchestrationError::Fee)?;
-    // Each round sweeps for `fee` and sends; the stake engine prices the
-    // claim from its shape before proving and refuses operands swept for any
-    // other fee, naming its own. From the lower-bound seed the fee rises
-    // with the swept count, so the rounds are bounded by the counts the
-    // claim can carry, plus the round that settles.
-    let rounds = super::emission_budget::emission_fee_spend_limit(anchored.layers) + 1;
-    let mut handle = Some(handle);
-    for _ in 0..rounds {
-        let handle = match handle.take() {
-            Some(handle) => handle,
-            None => ctx.stake.mint_handle(p_slot).await?,
-        };
-        match build_claim(&anchored, handle, &ctx, fee, estimates).await {
-            Ok(assembled) => {
-                return Ok(OrchestratedClaim {
-                    assembled,
-                    reference_height: anchored.reference.height,
-                })
-            }
-            Err(ClaimOrchestrationError::Stake(StakeEngineError::EmissionClaim(
-                EmissionClaimError::FeeNotTheClaimsOwn { own, .. },
-            ))) => fee = AtomicUnits::from_raw(own),
-            Err(e) => return Err(e),
-        }
-    }
-    Err(ClaimOrchestrationError::Fee(
-        FeeEstimatorError::DaemonResponseInvalid {
-            reason: "the claim's fee did not settle on its own weight",
-        },
-    ))
+    let assembled = build_claim(&anchored, handle, &ctx, estimates).await?;
+    Ok(OrchestratedClaim {
+        assembled,
+        reference_height: anchored.reference.height,
+    })
 }
 
 /// What a claim is built on, read once per request: the vouched source, its
@@ -415,15 +389,14 @@ async fn anchor_claim<R: WalletChainReader>(
     })
 }
 
-/// Steps 3–6 at `fee`: designate the backing, sweep the fee inputs, assemble
-/// every membership path, and hand the sealed operands to the actor, which
-/// prices the claim at `estimates` before proving it.
+/// Steps 3–6: size the claim, price its own fee from that shape and the
+/// eligible fee-spend count, sweep once at that fee, assemble every
+/// membership path, and hand the sealed operands to the actor.
 async fn build_claim(
     anchored: &AnchoredClaim,
     handle: PersonaHandle,
     ctx: &ClaimAssemblyContext<'_>,
-    fee: AtomicUnits,
-    estimates: FeeEstimates,
+    estimates: ValidatedFeeEstimates,
 ) -> Result<AssembledEmissionClaim, ClaimOrchestrationError> {
     // Provability pre-filter (module docs): only outputs drained into the
     // tree at the reference height can carry a membership proof.
@@ -447,11 +420,39 @@ async fn build_claim(
     )
     .expect("a beside vin occupies one slot of the input cap");
 
+    // The claim's shape, before any path exists. The emission input's length
+    // and the loud total come from the kept epochs. The fee-spend count is
+    // the eligible set beside the backing: the sweep takes every one of them.
+    let layers = anchored.layers.as_proof();
+    let derived =
+        derive_claimable_epochs(&anchored.source).map_err(ClaimOrchestrationError::Shape)?;
+    let claims = size_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET)
+        .map_err(ClaimOrchestrationError::Shape)?;
+    let input_len = emission_input_len(&claims, layers).map_err(ClaimOrchestrationError::Shape)?;
+    let n_fee_inputs = backing.fee_spend_count(
+        ctx.pruning_landed,
+        provable.iter().copied(),
+        handle.p_slot(),
+        ctx.reserved,
+        funding_limit,
+    )?;
+    let fee = p_lane_claim_fee(
+        estimates,
+        InputCount::clamped(n_fee_inputs),
+        layers,
+        input_len,
+        claims.total_reward,
+    )
+    .map_err(ClaimOrchestrationError::Fee)?;
+    // The value gate before any path assembly. The actor runs it again on
+    // the shape it derives, so a direct message cannot skip it.
+    hold_below_own_fee(&derived, &claims, fee.to_raw()).map_err(ClaimOrchestrationError::Shape)?;
+
     // 4. Fee sweep through the designated backing (the Q11-excluding sole
     //    fee entry), over the same provable set and spendability anchor —
     //    the designation-event seal's mint: the source and the backing move
     //    into the [`SweptFeeInputs`] witness together, and the item-6
-    //    same-tip check fires here, once.
+    //    same-tip check fires here, once. One sweep, at the claim's own fee.
     let swept = backing.fee_sweep(
         anchored.source.clone(),
         ctx.pruning_landed,
@@ -516,498 +517,5 @@ pub(crate) struct OrchestratedClaim {
 }
 
 #[cfg(test)]
-mod tests {
-
-    /// A claim carries at least one fee input at every legal depth, or no
-    /// claim could be made there: the loud reward vout consumes the mint, so
-    /// the fee side must supply a spend. Bites against a budget-sized claims
-    /// vin leaving no room for the deepest proof, or the limit being read at
-    /// the wrong output count.
-    #[test]
-    fn a_claim_carries_a_fee_input_at_every_depth() {
-        for depth in SpendLayers::SHALLOWEST.get()..=shekyl_curve_generators::MAX_TREE_DEPTH {
-            let layers = SpendLayers::new(depth).expect("a spend depth");
-            assert!(
-                super::super::emission_budget::emission_fee_spend_limit(layers) >= 1,
-                "depth {depth}"
-            );
-        }
-    }
-    use super::*;
-
-    use shekyl_curve_tree::REF_ANCHOR_AGE;
-    use shekyl_engine_state::pscan_state::MintLineageOutput;
-
-    fn post(height: u64, persona: PCanonicalId) -> BondPostRecord {
-        BondPostRecord {
-            height: BlockHeight::from_raw(height),
-            p_canonical_id: persona,
-            post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
-        }
-    }
-
-    /// The sweep boundary reads the persona's OWN posts only: the max height
-    /// among matching ids, height 0 when the persona never posted — another
-    /// persona's later post must not move the boundary.
-    #[test]
-    fn last_sweep_height_is_the_personas_own_max() {
-        let ours = PCanonicalId::from_bytes([1u8; 32]);
-        let theirs = PCanonicalId::from_bytes([2u8; 32]);
-        let posts = vec![post(100, ours), post(300, theirs), post(250, ours)];
-
-        assert_eq!(
-            last_confirmed_sweep_height(&posts, &ours),
-            BlockHeight::from_raw(250),
-            "our max is 250; the foreign 300 must not be read"
-        );
-        assert_eq!(
-            last_confirmed_sweep_height(&posts, &PCanonicalId::from_bytes([3u8; 32])),
-            BlockHeight::from_raw(0),
-            "a persona with no posts sweeps from genesis"
-        );
-    }
-
-    /// The two-sided reference gate, all four arms: the happy anchor
-    /// (`min(tip, ingested) − REF_ANCHOR_AGE`, paired with the typed gather
-    /// tip), and the three refusals — no ingest yet, chain too short, tree
-    /// too far behind (`should_reanchor` inclusive at `REBUILD_AT`).
-    #[test]
-    fn claim_reference_height_arms() {
-        let count = |c: u64| ChainCount::from_raw(c);
-
-        // Happy: tree synced to the tip; count 30_001 → tip 30_000.
-        assert_eq!(
-            claim_reference_height(count(30_001), Some(BlockHeight::from_raw(30_000)))
-                .expect("anchorable"),
-            (
-                BlockHeight::from_raw(30_000),
-                BlockHeight::from_raw(30_000) - REF_ANCHOR_AGE,
-            )
-        );
-        // Happy, tree one block behind: the min-arm anchors off the tree;
-        // the gather tip stays the chain's.
-        assert_eq!(
-            claim_reference_height(count(30_001), Some(BlockHeight::from_raw(29_999)))
-                .expect("anchorable"),
-            (
-                BlockHeight::from_raw(30_000),
-                BlockHeight::from_raw(29_999) - REF_ANCHOR_AGE,
-            )
-        );
-
-        // Refusal: no ingest.
-        assert!(matches!(
-            claim_reference_height(count(30_001), None),
-            Err(ClaimOrchestrationError::ReferenceUnanchorable { .. })
-        ));
-        // Refusal: chain shorter than the anchor age (and the empty chain,
-        // where `ChainCount::tip()` itself is None).
-        assert!(matches!(
-            claim_reference_height(
-                count(REF_ANCHOR_AGE.to_raw()),
-                Some(BlockHeight::from_raw(REF_ANCHOR_AGE.to_raw() - 1)),
-            ),
-            Err(ClaimOrchestrationError::ReferenceUnanchorable { .. })
-        ));
-        assert!(matches!(
-            claim_reference_height(
-                ChainCount::ZERO,
-                Some(shekyl_types::BlockHeight::from_raw(0))
-            ),
-            Err(ClaimOrchestrationError::ReferenceUnanchorable { .. })
-        ));
-        // Refusal: the tree so far behind that the anchored reference is
-        // already at the re-anchor threshold. Boundary-exact: one block
-        // inside the threshold anchors, at the threshold refuses.
-        let tip = BlockHeight::from_raw(30_000);
-        let rebuild_at = shekyl_curve_tree::REBUILD_AT;
-        let barely_ok = tip - rebuild_at + REF_ANCHOR_AGE + BlockCount::ONE;
-        assert!(claim_reference_height(count(tip.to_raw() + 1), Some(barely_ok)).is_ok());
-        assert!(matches!(
-            claim_reference_height(count(tip.to_raw() + 1), Some(barely_ok - BlockCount::ONE)),
-            Err(ClaimOrchestrationError::ReferenceUnanchorable { .. })
-        ));
-    }
-
-    /// The provability pre-filter at its boundary. The tree committed at the
-    /// reference height holds leaves matured by the block before it
-    /// (`in_tree_at_reference`), so a record maturing one block before the
-    /// reference proves, and one maturing AT the reference is spendable at
-    /// the gather tip but not yet provable and must not enter designation or
-    /// the sweep. This test pinned the boundary as inclusive until the RT-P5
-    /// dry run met the refusal that rule produces at assembly
-    /// (`OutputNotDrained`); the tree's drain rule was always `r − 1`.
-    #[test]
-    fn provability_boundary_excludes_a_record_maturing_at_the_reference_height() {
-        let earlier = crate::engine::test_support::funding_record(
-            0,
-            7,
-            100,
-            1_000,
-            MintLineageOutput::ExternalTransfer,
-        );
-        let mut at = crate::engine::test_support::funding_record(
-            0,
-            8,
-            101,
-            1_000,
-            MintLineageOutput::ExternalTransfer,
-        );
-        at.spendable_height = BlockHeight::from_raw(earlier.spendable_height.to_raw() + 1);
-
-        let reference_height = at.spendable_height;
-        let records = [earlier, at];
-        let kept = provable_records(&records, reference_height);
-        assert_eq!(
-            kept.iter().map(|r| r.gindex.to_raw()).collect::<Vec<_>>(),
-            vec![7],
-            "the record maturing a block before the reference proves; the one maturing at it does not"
-        );
-    }
-
-    mod end_to_end {
-        use super::*;
-
-        use std::sync::Arc;
-
-        use serde_json::{json, Value};
-        use shekyl_archival_retention::{emission_vin_verify_backing, ArchivalRewardEmissionVin};
-        use shekyl_curve_tree::{
-            BlockLeaves, CurveTreeClient, RawOutput, TargetKind, TxLeafInputs,
-        };
-        use shekyl_engine_state::pscan_state::MintLineageOutput;
-        use shekyl_rpc_client::{Rpc, RpcError};
-        use shekyl_wire::{Input, Transaction};
-
-        // `source_json` is the crate's single test-side encoder of the
-        // daemon wire shape (see its doc in `emission_claim::test_fixtures`)
-        // — the fetch leg decodes the exact typed fixture through the real
-        // untrusted-boundary path.
-        use crate::engine::emission_claim::test_fixtures::{
-            snapshot, source_at_count, source_json,
-        };
-        use crate::engine::stake_engine::test_fixtures::{
-            constructed_record_with_entry, derive_bundle, spawn_over,
-        };
-        use crate::engine::stake_engine::PSlot;
-
-        /// A daemon that serves one canned claim-source result through the
-        /// real envelope path (the trait's `call` runs unmocked — only the
-        /// transport is canned).
-        #[derive(Clone)]
-        /// The canned claim source, plus the sync state the daemon reports.
-        ///
-        /// `synchronized` is the lever the `WSS-Q14` bite pulls; every other
-        /// test in this module wants the default (synced), because they were
-        /// written against a daemon whose record is authoritative.
-        struct ClaimSourceDaemon(Arc<Value>, bool);
-
-        impl ClaimSourceDaemon {
-            fn synced(source: Arc<Value>) -> Self {
-                Self(source, true)
-            }
-            fn syncing(source: Arc<Value>) -> Self {
-                Self(source, false)
-            }
-        }
-
-        impl Rpc for ClaimSourceDaemon {
-            /// Dispatches on the JSON-RPC method: the orchestrator now reads
-            /// `daemon_status` for the sync witness alongside the claim source, so
-            /// answering every method with the claim source would decode as a
-            /// status reply and refuse the whole lane.
-            fn post(
-                &self,
-                route: &str,
-                body: Vec<u8>,
-            ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
-                let is_status = crate::engine::test_support::requested_method(&body)
-                    == crate::engine::test_support::method_name::<
-                        shekyl_rpc_client::wire::DaemonStatus,
-                    >();
-                let synced = self.1;
-                let result = if is_status {
-                    crate::engine::daemon::synced_chain_facts::DaemonStatusDocument {
-                        chain_count: shekyl_types::ChainCount::from_raw(10_000),
-                        target_height: (!synced).then_some(1_000_000),
-                        synchronized: synced,
-                        top_hash: crate::engine::test_support::test_block_hash_at(9_999),
-                        peered: true,
-                    }
-                    .to_value()
-                } else {
-                    (*self.0).clone()
-                };
-                let reply =
-                    serde_json::to_vec(&json!({ "result": result })).expect("fixture encodes");
-                let ok = route == "json_rpc";
-                async move {
-                    if ok {
-                        Ok(reply)
-                    } else {
-                        Err(RpcError::InternalError("unexpected route".into()))
-                    }
-                }
-            }
-        }
-
-        // Test transport (see the marker's doc): the §7.4 pin is against
-        // production misuse; a canned test daemon carries no network
-        // identity at all.
-        impl WalletChainReader for ClaimSourceDaemon {}
-
-        /// The pipeline end-to-end over the REAL substrate — no synthetic
-        /// paths, no pre-prepared operands:
-        ///
-        /// - a real [`CurveTreeClient`] with the whole fixture chain ingested
-        ///   (the two P-paid outputs mined at one block, drained by maturity),
-        ///   so `reference_root_and_depth` and `assemble_tx` produce the
-        ///   actual root, depth, and membership paths;
-        /// - a mock daemon serving the wire-shape JSON reply, so the fetch
-        ///   leg decodes through the real untrusted-boundary path;
-        /// - the real `StakeEngine` actor doing derivation, proving, and
-        ///   signing over the pipeline-prepared operands.
-        ///
-        /// The produced bytes then face the same daemon-side re-derivation
-        /// the handler KAT pins, against the REAL tree root: erase the
-        /// emission vin at its index, verify the membership proof + leaf
-        /// gate + both auths against that root and depth. A pipeline that
-        /// designated the wrong record, mixed reference snapshots, or
-        /// mis-paired paths to records refuses here.
-        #[tokio::test(flavor = "multi_thread")]
-        async fn orchestrated_claim_assembles_and_verifies_over_a_real_tree() {
-            // Fixture chain: count 30_001 (tip 30_000) — settled epoch 3,
-            // epoch 2 past its close by exactly one count (the strict-
-            // finalization earliest), matching the decode fixture's shape.
-            let chain_height = 30_001u64;
-            let tip = chain_height - 1;
-            let owned_block = 100u64;
-            let source = source_at_count(chain_height, vec![], vec![snapshot(2)]);
-
-            let stake = spawn_over(&[0], &[], None);
-            let handle = stake
-                .mint_handle(PSlot::from_raw(0))
-                .await
-                .expect("slot 0 held");
-            let keys = derive_bundle(0);
-            let p_id = shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(
-                &keys
-                    .hybrid_sign_pk
-                    .to_canonical_bytes()
-                    .expect("identity encodes"),
-            );
-
-            // Two REAL P-paid outputs mined at `owned_block` as the chain's
-            // only outputs, so gindex == chain position (0: backing, 1: fee).
-            let (backing_record, backing_leaf, backing_entry) = constructed_record_with_entry(
-                &keys,
-                0,
-                owned_block,
-                750_000,
-                0,
-                MintLineageOutput::BondPostChange,
-            );
-            let (fee_record, fee_leaf, fee_entry) = constructed_record_with_entry(
-                &keys,
-                1,
-                owned_block,
-                90_000,
-                1,
-                MintLineageOutput::ExternalTransfer,
-            );
-            let backing_gindex = backing_record.gindex;
-            let fee_gindex = fee_record.gindex;
-
-            // Ingest the whole chain into a real (ephemeral-store) client —
-            // maturity drain, gindex threading, root reconstruction all real.
-            // One 64-byte `0x07` entry per output (PL-D3); the client takes
-            // the commitment point from each.
-            let leaf_blob: Vec<u8> = [backing_entry, fee_entry].concat();
-            let raw_outputs = vec![
-                RawOutput {
-                    output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(
-                        backing_leaf.output_key,
-                    ),
-                    commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(
-                        backing_leaf.commitment,
-                    )),
-                    target: TargetKind::TaggedKey,
-                },
-                RawOutput {
-                    output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(fee_leaf.output_key),
-                    commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(
-                        fee_leaf.commitment,
-                    )),
-                    target: TargetKind::TaggedKey,
-                },
-            ];
-            let client = tokio::task::spawn_blocking(move || {
-                let mut client = CurveTreeClient::new();
-                for h in 0..=tip {
-                    let txs: Vec<TxLeafInputs<'_>> = if h == owned_block {
-                        vec![TxLeafInputs {
-                            is_miner: false,
-                            tx_hash: None,
-                            leaf_entry_blob: Some(&leaf_blob),
-                            outputs: &raw_outputs,
-                        }]
-                    } else {
-                        vec![]
-                    };
-                    client
-                        .ingest_block(BlockLeaves {
-                            height: BlockHeight::from_raw(h),
-                            txs: &txs,
-                        })
-                        .expect("fixture chain ingests");
-                }
-                client
-            })
-            .await
-            .expect("tree-build task completes");
-            let tree = CurveTreeHandle::spawn(client);
-
-            // A FOREIGN persona's later bond post: the ownership filter must
-            // not read it — if it did, the sweep boundary would move past the
-            // rung-3 fee record and the survivor tripwire would fire loudly.
-            let bond_posts = vec![BondPostRecord {
-                height: BlockHeight::from_raw(tip),
-                p_canonical_id: PCanonicalId::from_bytes([9u8; 32]),
-                post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
-            }];
-
-            let expected_reference = BlockHeight::from_raw(tip) - REF_ANCHOR_AGE;
-            let funding_records = vec![backing_record, fee_record];
-            let reserved = BTreeSet::new();
-            let pruned = SpentRecordsDurablyPruned::for_test();
-            // The lowest rate a daemon can quote, one atomic unit per byte
-            // on every tier: the claim is priced on its own weight at it.
-            let one = || shekyl_rpc_client::FeeRate::new(1).expect("a non-zero rate");
-            let estimates = FeeEstimates {
-                economy: one(),
-                standard: one(),
-                high: one(),
-            };
-            let canned = Arc::new(source_json(&source));
-
-            // ── WSS-Q14 class-B refusal bite ────────────────────────────
-            //
-            // The claim is SIGNED inside the stake actor further down this
-            // same call, so `R-B`'s "do not sign" has to bite here rather
-            // than at the dispatch stamp. Same substrate, same operands, one
-            // lever moved: the daemon says it is still catching up.
-            //
-            // The edit that turns this red is deleting the `DaemonSyncing`
-            // early return in `orchestrate_emission_claim`. It bites against
-            // assembling a claim on a resyncing view; it does **not** cover a
-            // daemon that lies "synchronized".
-            {
-                let syncing = ClaimSourceDaemon::syncing(Arc::clone(&canned));
-                // Its own handle: `PersonaHandle` is deliberately one-shot,
-                // and a refused lane must not consume the one the assertion
-                // path below needs.
-                let bite_handle = stake
-                    .mint_handle(PSlot::from_raw(0))
-                    .await
-                    .expect("slot 0 held");
-                let err = orchestrate_emission_claim(
-                    &syncing,
-                    bite_handle,
-                    ClaimAssemblyContext {
-                        stake: &stake,
-                        tree: &tree,
-                        pruning_landed: &pruned,
-                        funding_records: &funding_records,
-                        bond_posts: &bond_posts,
-                        reserved: &reserved,
-                        p_canonical_id: p_id,
-                    },
-                    estimates,
-                    |_| panic!("a refused lane must not reach the block-hash lookup"),
-                )
-                .await
-                .expect_err("a syncing daemon cannot ground a claim");
-                assert!(
-                    matches!(
-                        err,
-                        ClaimOrchestrationError::Unvouchable(TimelineBreak::DaemonSyncing)
-                    ),
-                    "must refuse as Unvouchable(DaemonSyncing) — not ReferenceUnanchorable, \
-                     which is the tree lagging the daemon, the other axis: {err:?}"
-                );
-            }
-
-            let rpc = ClaimSourceDaemon::synced(canned);
-
-            let reply = orchestrate_emission_claim(
-                &rpc,
-                handle,
-                ClaimAssemblyContext {
-                    stake: &stake,
-                    tree: &tree,
-                    pruning_landed: &pruned,
-                    funding_records: &funding_records,
-                    bond_posts: &bond_posts,
-                    reserved: &reserved,
-                    p_canonical_id: p_id,
-                },
-                estimates,
-                |height| {
-                    assert_eq!(height, expected_reference, "anchor per the two-sided gate");
-                    Some(BlockHash::from_bytes([0xB1u8; 32]))
-                },
-            )
-            .await
-            .expect("the pipeline assembles end-to-end over the real substrate");
-
-            // Public facts: epoch 2 claimed, a live reward, and the Q11
-            // surface through the WHOLE pipeline — the sweep reserved only
-            // the fee spend; the backing was never selected as a fee input.
-            let reply = reply.assembled;
-            assert_eq!(reply.claimed_epochs, vec![2]);
-            assert!(
-                reply.total_reward > 0,
-                "fixture epoch carries a real reward"
-            );
-            assert!(reply.size_deferred.is_empty());
-            assert_eq!(reply.fee_gindexes, vec![fee_gindex]);
-            assert!(!reply.fee_gindexes.contains(&backing_gindex));
-
-            // Daemon-side re-derivation against the REAL root: parse the
-            // bytes, erase the emission vin at its index (the
-            // `blockchain.cpp:3866` rule), and verify the membership proof,
-            // leaf gate, and both auths against the root and depth the tree
-            // reports at the anchored reference.
-            let (root, depth) = tree
-                .reference_root_and_depth(expected_reference)
-                .await
-                .expect("reference root resolves");
-            let mut cursor: &[u8] = reply.bound_tx.bytes();
-            let tx = Transaction::read(&mut cursor).expect("assembled bytes parse whole");
-            assert!(cursor.is_empty(), "no trailing bytes after the tx");
-            let emission_index = tx
-                .prefix
-                .inputs
-                .iter()
-                .position(|i| matches!(i, Input::ArchivalRewardEmission { .. }))
-                .expect("emission vin present");
-            let Input::ArchivalRewardEmission { canonical_bytes } =
-                &tx.prefix.inputs[emission_index]
-            else {
-                unreachable!("position() matched this variant");
-            };
-            let vin = ArchivalRewardEmissionVin::read(&mut canonical_bytes.as_slice())
-                .expect("vin blob parses");
-            // The transaction's one network-bound message, over CEN-J22's
-            // prefix (the wire strips the emission vin itself).
-            let tx_signable = tx.tx_signable(&shekyl_network::HARNESS_NETWORK_ID);
-            emission_vin_verify_backing(
-                &vin,
-                &CurveTreeRoot::from_bytes(root),
-                depth,
-                &tx_signable,
-            )
-            .expect("backing leg verifies against the REAL tree root and depth");
-        }
-    }
-}
+#[path = "claim_orchestrator_tests.rs"]
+mod tests;

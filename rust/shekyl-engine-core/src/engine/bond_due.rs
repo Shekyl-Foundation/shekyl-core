@@ -429,6 +429,16 @@ where
                 return;
             }
         };
+        let estimates = match p_lane_estimates(estimates) {
+            Ok(estimates) => estimates,
+            Err(error) => {
+                tracing::info!(
+                    error = %error,
+                    "staking: the returning funds wait for a usable fee"
+                );
+                return;
+            }
+        };
         let pruning = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
         match Self::submit_drain(
             self_arc,

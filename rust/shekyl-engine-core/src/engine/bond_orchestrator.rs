@@ -68,7 +68,7 @@ use shekyl_engine_state::PendingPostBlock;
 /// `-29109` vs `-29102` on the send path.
 fn bond_fee_estimates(
     estimates: super::traits::FeeEstimates,
-) -> Result<super::traits::FeeEstimates, FirstStakeError> {
+) -> Result<super::fee_policy::ValidatedFeeEstimates, FirstStakeError> {
     p_lane_estimates(estimates).map_err(|e| match e {
         FeeEstimatorError::DaemonFeeUnreasonable(v) => FirstStakeError::FeeUnreasonable(v),
         other => FirstStakeError::FeeEstimate(other),
@@ -549,7 +549,7 @@ where
         handle: PersonaHandle,
         ticket: PersistedBondTicket,
         posture: PlannedPosture,
-        estimates: super::traits::FeeEstimates,
+        estimates: super::fee_policy::ValidatedFeeEstimates,
         pruning_landed: &SpentRecordsDurablyPruned,
     ) -> Result<PlannedStake, StakeEngineError> {
         let p_slot = handle.p_slot();
@@ -699,7 +699,7 @@ where
         tip_hash_at: impl FnOnce(BlockHeight) -> Option<BlockHash>,
         p_slot: PSlot,
         holdings: &HoldingsDescriptor,
-        estimates: super::traits::FeeEstimates,
+        estimates: super::fee_policy::ValidatedFeeEstimates,
         pruning_landed: &SpentRecordsDurablyPruned,
         own: &[GlobalOutputIndex],
     ) -> Result<BondFunding, BondAssemblyError> {
@@ -797,9 +797,8 @@ where
         )
         .map_err(|e| match e {
             BondPostFeeError::Holdings(e) => e,
-            // Every caller refuses an unusable snapshot under its own remedy
-            // before it sweeps (`p_lane_estimates`), so what reaches here is
-            // the fee not fitting in `u64`.
+            // The caller minted a validated snapshot before the sweep, so a
+            // fee error here is the product not fitting in `u64`.
             BondPostFeeError::Fee(_) => BondAssemblyError::AmountOverflow,
         })?;
         let required = floor

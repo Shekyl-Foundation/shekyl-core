@@ -45,8 +45,8 @@ use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
 use shekyl_units::AtomicUnits;
 
 use crate::engine::bond_assembly::{
-    sweep_funding_outputs, BondAssemblyError, FundingInputContext, FundingSelection,
-    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
+    eligible_funding_count, sweep_funding_outputs, BondAssemblyError, FundingInputContext,
+    FundingSelection, SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
 };
 use crate::engine::emission_source::EmissionClaimSource;
 
@@ -287,6 +287,48 @@ impl DesignatedBacking {
         &self.record
     }
 
+    /// How many fee spends [`Self::fee_sweep`] will take.
+    ///
+    /// The sweep takes every eligible record beside this backing, or refuses
+    /// when they do not fit the limit. The count does not depend on the fee.
+    /// The caller prices that count and sweeps once at the price. An empty
+    /// set is the structural no-fee-input refusal: the amount is not a quote,
+    /// because the fee does not exist until the count does, and the refusal
+    /// does not depend on it.
+    pub(crate) fn fee_spend_count<'a, I>(
+        &self,
+        pruning_landed: &SpentRecordsDurablyPruned,
+        records: I,
+        p_slot: PSlot,
+        reserved: &BTreeSet<GlobalOutputIndex>,
+        funding_limit: super::bond_assembly::FundingSpendLimit,
+    ) -> Result<usize, ClaimFundingError>
+    where
+        I: IntoIterator<Item = &'a PFundingOutputRecord>,
+    {
+        let excluded = self.fee_exclusion(reserved);
+        eligible_funding_count(
+            pruning_landed,
+            records,
+            p_slot,
+            &excluded,
+            self.reference_height,
+            SweepLimit {
+                overflow: SweepOverflowPolicy::RefuseTooMany,
+                funding_limit,
+            },
+        )
+        .map_err(|err| sweep_refusal(err, AtomicUnits::ZERO))
+    }
+
+    /// The backing's gindex, unioned into `reserved`, so a fee selection
+    /// cannot spend the output it proves as backing.
+    fn fee_exclusion(&self, reserved: &BTreeSet<GlobalOutputIndex>) -> BTreeSet<GlobalOutputIndex> {
+        let mut excluded = reserved.clone();
+        excluded.insert(self.record.gindex);
+        excluded
+    }
+
     /// The claim path's fee-input selection **and the designation-event
     /// seal's mint site** (module docs): [`sweep_funding_outputs`] with the
     /// designated backing structurally excluded (Q11) and the spendability
@@ -337,8 +379,7 @@ impl DesignatedBacking {
             });
         }
 
-        let mut excluded = reserved.clone();
-        excluded.insert(self.record.gindex);
+        let excluded = self.fee_exclusion(reserved);
         // RefuseTooMany: consume-everything semantics. `funding_limit` is how
         // many fee spends fit beside the emission vin at this depth.
         let selection = sweep_funding_outputs(
@@ -353,18 +394,7 @@ impl DesignatedBacking {
                 funding_limit: ask.funding_limit,
             },
         )
-        .map_err(|err| match err {
-            // The sweep's typed empty-eligible-set refusal IS the structural
-            // no-fee-input state. Deliberately NOT keyed on
-            // `InsufficientFunding { available: 0 }`: zero available also
-            // occurs when eligible records exist but all carry amount 0 (a
-            // representable CT state) — that is a genuine shortfall whose
-            // remedy is funding, and it keeps the shortfall taxonomy below.
-            BondAssemblyError::NoSpendableFunding => ClaimFundingError::ClaimFeeInputsRequired {
-                fee: ask.fee.to_raw(),
-            },
-            other => ClaimFundingError::Assembly(other),
-        })?;
+        .map_err(|err| sweep_refusal(err, ask.fee))?;
 
         Ok(SweptFeeInputs {
             source,
@@ -372,6 +402,21 @@ impl DesignatedBacking {
             selection,
             fee: ask.fee,
         })
+    }
+}
+
+/// The sweep's refusal, as the claim's funding error.
+///
+/// An empty eligible set is the structural no-fee-input state, named with
+/// `asked`. A zero `asked` is the count probe, which runs before a fee
+/// exists; the refusal does not depend on the amount. A shortfall, including
+/// records that all carry amount 0, stays [`BondAssemblyError::InsufficientFunding`].
+fn sweep_refusal(err: BondAssemblyError, asked: AtomicUnits) -> ClaimFundingError {
+    match err {
+        BondAssemblyError::NoSpendableFunding => ClaimFundingError::ClaimFeeInputsRequired {
+            fee: asked.to_raw(),
+        },
+        other => ClaimFundingError::Assembly(other),
     }
 }
 

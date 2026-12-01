@@ -7664,10 +7664,13 @@ the `stake_in` gate, 2026-11-27 and 2026-11-28; the claim hold deleted,
   emission claim. Until now each paid the economy rate on the weight limit,
   several times an ordinary transfer's fee for the same shape. A drain now
   pays exactly what an ordinary transfer of its shape, depth and rate pays.
-  Every fee is priced before the build. The claim, whose epochs the stake
-  actor keeps, is priced by the actor from its shape before anything is
-  proved, so it is proved once, and its built weight is checked against
-  the prediction, refused by name on a mismatch (Rick, 2026-11-28).
+  Every fee is priced before the build. A leg whose input count is the
+  eligible set (a bond post, a claim, an exit, a terminal drain sweep)
+  prices that count once. A built weight that is not the prediction is
+  refused by name; the transaction is not rebuilt. The claim, whose
+  epochs determine its emission input, is sized before any membership
+  path is assembled, proved once, and checked the same way (Rick,
+  2026-11-28).
 - **The exit reserve** is computed from the heaviest legal `Release`, 148 388
   weight at 600 atomic per unit (89 033 000 atomic, `ICD-R10`).
 - **`stake_in` refuses an amount that cannot bond**, local and before

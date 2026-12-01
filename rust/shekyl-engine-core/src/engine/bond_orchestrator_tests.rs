@@ -831,12 +831,12 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
         high: FeeRate::new(p).expect("high"),
     };
 
-    // Honest served-ladder KAT row: accepted, and handed on unchanged for
-    // the sweep to price the post's own weight from.
+    // Honest served-ladder KAT row: accepted, and handed on as the validated
+    // snapshot the sweep prices the post's own weight from.
     let honest = snapshot(333, 1_332, 66_666);
     assert_eq!(
         bond_fee_estimates(honest).expect("an honest snapshot funds a bond"),
-        honest
+        ValidatedFeeEstimates::try_new(honest).expect("an honest band"),
     );
 
     // Economy itself over the absolute cap: refused as a REFUSAL, not

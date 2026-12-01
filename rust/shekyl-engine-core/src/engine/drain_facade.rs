@@ -259,6 +259,14 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                     context: "drain assembly",
                     detail: e.to_string(),
                 },
+                DrainOrchestrationError::Fee(
+                    super::fee_policy::FeeEstimatorError::DaemonFeeUnreasonable(v),
+                ) => Self::FeeUnreasonable {
+                    reason: v.reason(),
+                    rate: v.rate(),
+                    bound: v.bound(),
+                },
+                DrainOrchestrationError::Fee(e) => Self::FeeEstimate(e),
                 // Unreachable through this façade (it only ever sends a
                 // `Payment` intent — the structural test pins that); mapped
                 // for totality, as a defect rather than a user remedy.
@@ -373,7 +381,7 @@ where
             .get_fee_estimates()
             .await
             .map_err(|e| DrainToPrincipalError::FeeEstimate(map_daemon_engine_fee_error(e)))?;
-        ValidatedFeeEstimates::try_new(fee_estimates).map_err(|e| match e {
+        let fee_estimates = ValidatedFeeEstimates::try_new(fee_estimates).map_err(|e| match e {
             FeeEstimatorError::DaemonFeeUnreasonable(v) => DrainToPrincipalError::FeeUnreasonable {
                 reason: v.reason(),
                 rate: v.rate(),

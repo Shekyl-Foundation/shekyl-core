@@ -205,8 +205,11 @@ impl std::fmt::Debug for SweepSelection {
 }
 
 /// Why the terminal-sweep select stage refused.
+///
+/// `E` is the fee pricer's error. A refused snapshot is that error, not an
+/// overflow of the candidate sum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SweepSelectError {
+pub(crate) enum SweepSelectError<E> {
     /// No candidate is mature at the reference height — nothing is provable
     /// yet. Distinct from [`Self::DustPool`]: the remedy is "wait for
     /// maturity", not "the residue is uncollectable".
@@ -223,6 +226,8 @@ pub(crate) enum SweepSelectError {
     DustPool,
     /// Summing candidate amounts overflowed `u64` atomic units.
     Overflow,
+    /// The fee for the swept count could not be priced.
+    Fee(E),
 }
 
 /// Select one terminal-sweep pass: **all** mature candidates, largest-first
@@ -263,12 +268,12 @@ pub(crate) enum SweepSelectError {
 /// the pass takes what it can — a capped or immature residue is "call again
 /// once it matures/confirms" (reported through the orchestrator's
 /// remainder), not an error.
-pub(crate) fn select_for_sweep(
+pub(crate) fn select_for_sweep<E>(
     candidates: &[DrainCandidate],
-    fee_for: impl Fn(usize) -> Option<AtomicUnits>,
+    fee_for: impl Fn(usize) -> Result<AtomicUnits, E>,
     reference_height: BlockHeight,
     max_inputs: usize,
-) -> Result<SweepSelection, SweepSelectError> {
+) -> Result<SweepSelection, SweepSelectError<E>> {
     let mature = ranked_mature(candidates, reference_height);
     if mature.is_empty() {
         return Err(SweepSelectError::NothingSpendable);
@@ -289,7 +294,7 @@ pub(crate) fn select_for_sweep(
     // The pass's own fee: its swept count's weight, priced once the count is
     // known (the sweep takes every mature input it can, so the count does
     // not depend on the fee).
-    let fee = fee_for(chosen.len()).ok_or(SweepSelectError::Overflow)?;
+    let fee = fee_for(chosen.len()).map_err(SweepSelectError::Fee)?;
 
     // A net that cannot give every required output one atomic unit is dust,
     // not merely net zero: the zero-change assembly splits the payment into
@@ -312,6 +317,13 @@ pub(crate) fn select_for_sweep(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A quoted fee the sweep tests never refuse. The pricer returns a
+    /// `Result`; these tests have no refusal to construct.
+    #[allow(clippy::unnecessary_wraps)]
+    fn fee_of(raw: u64) -> Result<AtomicUnits, core::convert::Infallible> {
+        Ok(AtomicUnits::from_raw(raw))
+    }
     use crate::engine::drain_amount::{choose_drain_amount, DrainRequest};
 
     /// The reference height the tests select against. Their mature
@@ -505,7 +517,7 @@ mod tests {
         ];
         let sel = select_for_sweep(
             &candidates,
-            |_| Some(AtomicUnits::from_raw(50)),
+            |_| fee_of(50),
             REFERENCE,
             shekyl_tx_builder::MAX_INPUTS,
         )
@@ -536,7 +548,7 @@ mod tests {
     /// payment names the count it was priced at, under the cap and at it.
     #[test]
     fn sweep_prices_the_count_it_takes() {
-        let per_input = |n: usize| Some(AtomicUnits::from_raw(7 * n as u64));
+        let per_input = |n: usize| fee_of(7 * n as u64);
 
         // Three mature of 100 (and one immature) under a cap of eight: the
         // pass takes three and pays 3 × 7.
@@ -571,13 +583,8 @@ mod tests {
         // spends the limit (80).
         const CAP: usize = 8;
         let candidates: Vec<_> = (1..=9).map(|i| candidate(i, 10, 10)).collect();
-        let sel = select_for_sweep(
-            &candidates,
-            |_| Some(AtomicUnits::from_raw(5)),
-            REFERENCE,
-            CAP,
-        )
-        .expect("a full pass fits the cap");
+        let sel = select_for_sweep(&candidates, |_| fee_of(5), REFERENCE, CAP)
+            .expect("a full pass fits the cap");
         assert_eq!(sel.chosen.len(), CAP);
         assert_eq!(sel.input_total, AtomicUnits::from_raw(80));
         assert_eq!(sel.payment, AtomicUnits::from_raw(75));
@@ -593,7 +600,7 @@ mod tests {
     fn sweep_dust_and_nothing_spendable_refuse_distinctly() {
         let none = select_for_sweep(
             &[candidate(1, 100, 99)],
-            |_| Some(AtomicUnits::from_raw(5)),
+            |_| fee_of(5),
             REFERENCE,
             shekyl_tx_builder::MAX_INPUTS,
         );
@@ -605,7 +612,7 @@ mod tests {
 
         let dust = select_for_sweep(
             &[candidate(1, 50, 10)],
-            |_| Some(AtomicUnits::from_raw(50)),
+            |_| fee_of(50),
             REFERENCE,
             shekyl_tx_builder::MAX_INPUTS,
         );
@@ -613,7 +620,7 @@ mod tests {
 
         let one_over = select_for_sweep(
             &[candidate(1, 51, 10)],
-            |_| Some(AtomicUnits::from_raw(50)),
+            |_| fee_of(50),
             REFERENCE,
             shekyl_tx_builder::MAX_INPUTS,
         );
@@ -625,7 +632,7 @@ mod tests {
 
         let two_over = select_for_sweep(
             &[candidate(1, 52, 10)],
-            |_| Some(AtomicUnits::from_raw(50)),
+            |_| fee_of(50),
             REFERENCE,
             shekyl_tx_builder::MAX_INPUTS,
         )

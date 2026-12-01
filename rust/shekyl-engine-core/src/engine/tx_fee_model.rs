@@ -16,7 +16,9 @@
 //! measurements by the `kat_*` tests below, which own the measurement machinery
 //! (`tx_weight_kat`) and call the hoisted `pub` `fcmp_proof_size`.
 
-use shekyl_rpc_client::{tx_fee, FeeRate};
+#[cfg(test)]
+use shekyl_rpc_client::tx_fee;
+use shekyl_rpc_client::FeeRate;
 
 use super::traits::key::FeeDirective;
 
@@ -33,6 +35,10 @@ pub(crate) use shekyl_tx_weight::{
 // ── FEE-RATE LAYER (weight model lives in shekyl-tx-weight) ──────────────────
 
 /// Fee from structural weight on the lattice (non-panicking on daemon-derived rates).
+///
+/// Test aid. Production pricers use [`shekyl_rpc_client::tx_fee::try_fee_from_weight`]
+/// so a product that does not fit is `None`, not `u64::MAX`.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn fee_from_weight(rate: &FeeRate, weight: usize) -> u64 {
     tx_fee::fee_from_weight(rate, weight)

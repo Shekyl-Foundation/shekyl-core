@@ -5186,7 +5186,8 @@ async fn plan_persona_stake(
                     handle,
                     ticket,
                     market,
-                    fee_estimates,
+                    super::fee_policy::ValidatedFeeEstimates::try_new(fee_estimates)
+                        .expect("the regtest fee ladder is monotone"),
                     &SpentRecordsDurablyPruned::for_test(),
                 )
                 .await
@@ -6634,7 +6635,8 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
             fixture.arc.clone(),
             slot,
             super::drain_orchestrator::DrainIntent::Payment(drain_payment),
-            fee_estimates,
+            super::fee_policy::ValidatedFeeEstimates::try_new(fee_estimates)
+                .expect("the regtest fee ladder is monotone"),
             &super::bond_assembly::SpentRecordsDurablyPruned::for_test(),
         )
         .await

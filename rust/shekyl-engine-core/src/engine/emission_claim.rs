@@ -318,8 +318,9 @@ pub enum EmissionClaimError {
     Unpriceable(#[source] super::fee_policy::FeeEstimatorError),
     /// The fee inputs were swept for `swept`, and the claim's own fee —
     /// the floor rate on the weight its shape predicts, with these fee
-    /// inputs — is `own`. Nothing was proved: the caller sweeps again for
-    /// `own` and resends (`ENGINE_CADENCE_DRIVER.md` §4).
+    /// inputs — is `own`. Nothing was proved. The orchestrator prices that
+    /// fee before it sweeps, so a mismatch is a defect in the caller, not
+    /// a cue to sweep again (`ENGINE_CADENCE_DRIVER.md` §4).
     #[error("the fee inputs were swept for a fee of {swept}; the claim's own fee is {own}")]
     FeeNotTheClaimsOwn {
         /// The fee the operands were swept against.

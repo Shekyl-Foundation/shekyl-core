@@ -596,14 +596,29 @@ fn claim_classify_maps_the_refusal_taxonomy() {
         E::Claim(O::Stake(SE::EmissionClaim(C::NoClaimableEpochs))).tick_outcome(),
         ClaimTickOutcome::Idle
     ));
-    let deferred = E::Claim(O::Stake(SE::EmissionClaim(C::ValueDeferred {
-        value_deferred: vec![(7, 100), (8, 200)],
-        total_reward: 300,
-        fee: 1_000,
-    })));
-    match deferred.tick_outcome() {
-        ClaimTickOutcome::Deferred(held) => assert_eq!(held, vec![(7, 100), (8, 200)]),
-        _ => panic!("ValueDeferred must classify as Deferred"),
+    // The orchestrator sizes the claim before the actor, so the same two
+    // outcomes arrive as `Shape` on the production path.
+    assert!(matches!(
+        E::Claim(O::Shape(C::NoClaimableEpochs)).tick_outcome(),
+        ClaimTickOutcome::Idle
+    ));
+    let deferred_epochs = vec![(7, 100), (8, 200)];
+    for deferred in [
+        E::Claim(O::Stake(SE::EmissionClaim(C::ValueDeferred {
+            value_deferred: deferred_epochs.clone(),
+            total_reward: 300,
+            fee: 1_000,
+        }))),
+        E::Claim(O::Shape(C::ValueDeferred {
+            value_deferred: deferred_epochs.clone(),
+            total_reward: 300,
+            fee: 1_000,
+        })),
+    ] {
+        match deferred.tick_outcome() {
+            ClaimTickOutcome::Deferred(held) => assert_eq!(held, deferred_epochs),
+            _ => panic!("ValueDeferred must classify as Deferred"),
+        }
     }
     assert!(matches!(
         E::NotStaker.tick_outcome(),
