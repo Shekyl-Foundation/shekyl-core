@@ -16,7 +16,8 @@ All three signers have since passed their registered runs. CA-3 closed on
 ones on one Tiger Lake laptop, accepted under `RPC_CHANNEL.md` §4.3's
 bounds (§4). `CA-5` was registered by Rick's ruling of 2026-11-29: the
 prover's own code and the rest of fips204, widened into the shipped-binary
-branch gate by CA-2's fix, are reviewed under it (§5). `CA-6` is
+branch gate by CA-2's fix, are reviewed under it (§5). Its review found one
+secret-dependent branch class, CA-7 (§7). `CA-6` is
 RUSTSEC-2026-0620 in curve25519-dalek 4.1.3, ignored in `cargo audit` by
 Rick's ruling of 2026-11-29; the move to 5.x is queued for the end of the
 crypto audit (§6).
@@ -34,7 +35,7 @@ bump's commit is its record.
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
 | `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **CLOSED with the fix's merge (#1599)**, by Rick's ruling of 2026-11-30: mechanism named, masks behind a value barrier, the shipped-binary branch gate holding it on every release target (§2.2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
-| `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
+| `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`), the rest of fips204 and multiexp under the shipped-binary branch gate | **REVIEWED 2026-11-30**: 1,066 lines, one finding (CA-7); enforcing, and CLOSED, when CA-7's fix and the allowlists merge (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
@@ -497,8 +498,8 @@ loop back-edge or a panic passes only on a reviewed line, because a
 secret-dependent jump laid out backwards is a back-edge too.
 - **Enforcing:** the field (including its inlined copies), the divisors, `ff`'s
   batch inversion, ML-KEM (fips203) and fips204's coefficient helpers.
-- **Report-only until CA-5's review:** the prover's own code and the rest of
-  fips204 (§5).
+- **Enforcing since CA-5's review (§5):** the prover's own code, the rest of
+  fips204 and multiexp.
 - **Windows MSVC: where the shipped binary is built** (Rick, 2026-11-30). The
   GUI wallet is the only MSVC binary Shekyl ships, and the shipped Windows
   prover. The GUI's release job builds it with line tables in its PDB (not
@@ -1068,36 +1069,64 @@ shekyl-dev (`claude/CA4_BAND_REGISTRATION_2026-11-29.md`,
 4. `RPC_CHANNEL.md` §4.3's bounds change, mac1 or the handshake budget
    among them.
 
-## 5. `CA-5` — the prover's own code and the rest of fips204, not yet reviewed under the gate
+## 5. `CA-5` — the prover's own code, the rest of fips204 and multiexp under the gate
 
 **Scope (Rick's ruling, 2026-11-29).** CA-2's fix brings a shipped-binary branch gate: every
 conditional jump attributed to a secret-handling subject must sit on a reviewed line, bound to a hash
-of that line's text. It enforces on:
-- the field, including its copies inlined into prover, divisor and curve functions;
-- the divisor crate;
-- `ff`'s batch inversion;
-- ML-KEM (fips203);
-- fips204's coefficient helpers.
+of that line's text. It enforced from the start on the field (with its inlined copies), the divisor
+crate, `ff`'s batch inversion, ML-KEM (fips203) and fips204's coefficient helpers. Two subjects ran
+report-only until reviewed: `prover` (`generalized-bulletproofs`, `fcmps`, `ec-gadgets`,
+`circuit-abstraction`) and `fips204` beyond the helpers. The review added a third subject,
+`multiexp`: the prover's constant-time multi-scalar multiplications over secret openings run there,
+and an out-of-line callee is otherwise invisible to the gate.
 
-Two subjects are in the gate but not yet reviewed, and run **report-only**:
+**Method (2026-11-30).** The gate's per-line listing of every report-only jump in the four release
+binaries (Linux x86_64, line tables, shekyl-core dev): 834 prover lines, 157 fips204 lines, 75
+multiexp lines. Each line was read in its function and callers against a stated secret model:
+- **prover:** the spent output and its openings, every blind, the leaf's position in the tree, the
+  circuit's witness vectors, the inner-product witness, divisor coefficients and discrete-log
+  witnesses;
+- **fips204:** the private key, the mask `y` and everything derived before the rejection decision.
 
-| Subject | Source | Lines to review (dev, Linux x86_64 release, 2026-11-29) |
-| --- | --- | --- |
-| `prover` | `generalized-bulletproofs` and `fcmps` | about 800 |
-| `fips204` beyond the helpers | the ML-DSA crate | about 160 |
+Everything a verifier sees is public. The verdicts: public, secret (with its data path) or unsure.
+Unsure rows were settled by reading the disassembly; a row still unsure would have counted as secret.
 
-**Method.** Each line is classified as one of three:
-- **public:** the branch depends only on public data (lengths, indices, public parameters);
-- **never-taken panic:** an overflow or bounds check whose condition cannot hold for valid internal
-  state;
-- **secret-dependent:** a finding.
+**Result.**
 
-Each reviewed line goes on the gate's allowlist with its reason. When the review completes,
-report-only becomes enforcing in its own pull request.
+| Subject | Lines | Public on review | Ruled public | Settled by disassembly | Secret |
+| --- | --- | --- | --- | --- | --- |
+| prover | 834 | 810 | 11 (abort only) | 4 | 9 (CA-7) |
+| fips204 | 157 | 151 | 5 (ExpandS rejection) | 1 | 0 |
+| multiexp | 75 | 75 | | | 0 |
 
-**A secret-dependent branch is a finding.** It is kept private and the upstream's tracker is searched
-(issues open and closed, advisories). It is reported privately upstream only if it is new there, and
-the plan goes to Rick. This row does not hold CA-2's fix.
+The secret lines are one finding, CA-7: the spent output's position in the tree reached branches in
+Shekyl's own path code (§7). They are not allowlisted; CA-7's fix removes them.
+
+**Rulings (Rick, 2026-11-30).**
+- **Abort-only checks:** inversions and zero tests on a secret blind, divisor coefficient or witness
+  value. Every valid witness takes the same direction; only a negligible fraction of secret values
+  flips it, and proving then aborts. Allowlisted, each reason saying so.
+- **fips204 key generation's ExpandS rejection:** the rejection of secret nibbles while sampling
+  `s1`/`s2` (FIPS 204 Algorithm 31). It shows which nibbles were rejected, not the accepted
+  coefficients; mldsa-native declassifies the same comparison ("it is fine to leak which coefficients
+  have been rejected"). Allowlisted as public by design.
+- **The inner-product argument's `multiexp_vartime`:** upstream's position that its witness is not
+  secret is accepted. The vectors are masked by fresh random `sL`/`sR`. **Reopens** if the IPA
+  vectors stop being masked by fresh random `sL`/`sR`.
+- **`multiexp` is a gate subject.** Its constant-time Straus and Pippenger select by
+  `conditional_assign`; their branches are public loop counts, bounds checks and zeroize loops. Its
+  `*_vartime` forms run only on public data: the verifiers, the tree hash over published tree
+  content, and the inner-product argument's masked vectors. **Reopens** if a new `multiexp_vartime`
+  call site takes a secret scalar: the gate reads the vartime body's lines, not its callers.
+
+**The gate's line-0 rule, widened.** A jump on line 0 with no inlining frame (a function's own
+compiler-generated code) is bound to a hash of its function's name, with generic arguments removed,
+in place of a source line it does not have.
+
+**Status.** All three subjects enforce once CA-7's fix is in: the allowlists are
+`scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and
+`allowlist-multiexp.tsv`. CA-5 closes with that merge. The per-line review tables are kept with the
+lane's records, outside this repository.
 
 ## 6. `CA-6` — curve25519-dalek 4.1.3, RUSTSEC-2026-0620
 

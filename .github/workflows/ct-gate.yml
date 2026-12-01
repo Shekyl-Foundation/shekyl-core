@@ -6,8 +6,8 @@ name: ct-gate
 # themselves: a line-table twin of the four binaries the release plan builds
 # together, every conditional jump attributed to source through its inline frames
 # (scripts/ci/ct_branch_gate.py). Enforcing on the field, the divisors, ff's batch
-# inversion, ML-KEM and fips204's coefficient helpers; report-only on the prover's
-# own code and the rest of fips204 until CA-5's review. Beside it, the Memcheck
+# inversion, ML-KEM, ML-DSA (fips204), the prover's own code and multiexp, every
+# line reviewed (CA-2, CA-5). Beside it, the Memcheck
 # taint probe runs the field's batch loops over operands marked undefined
 # (docs/formal/checkct/ctprobe).
 #
@@ -90,12 +90,11 @@ jobs:
       - name: the branch gate on each binary
         run: |
           set -u
-          allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv"
-          enforce="--subject helioselene-field --subject fips203 --subject fips204-helpers --subject divisors --subject ff-batch"
-          report="--report-only prover --report-only fips204"
+          allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv"
+          enforce="--subject helioselene-field --subject fips203 --subject fips204-helpers --subject divisors --subject ff-batch --subject prover --subject fips204 --subject multiexp"
           status=0
           for bin in shekyld shekyl-cli shekyl-wallet-rpc; do
-            python3 scripts/ci/ct_branch_gate.py rust/target/release/$bin x86_64 $enforce $report $allow || status=1
+            python3 scripts/ci/ct_branch_gate.py rust/target/release/$bin x86_64 $enforce $allow || status=1
           done
           # The release link keeps only ML-KEM's code in the tunnel.
           python3 scripts/ci/ct_branch_gate.py rust/target/release/shekyl-rpc-tunnel x86_64 --subject fips203 $allow || status=1

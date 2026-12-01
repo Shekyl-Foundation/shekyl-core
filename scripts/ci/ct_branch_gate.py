@@ -62,6 +62,10 @@ SUBJECTS = {
     "prover": re.compile(r"crypto/(?:generalized-bulletproofs[^/]*|fcmps)/"),
     # ML-DSA signing (fips204), all of it (the `fips204-helpers` subject is its old, narrower form).
     "fips204": re.compile(r"fips204[^ ]*/src/"),
+    # multiexp (serai's multi-scalar multiplication): the prover's constant-time multiexps over secret
+    # openings run its `multiexp`/straus/pippenger; its `*_vartime` forms run on public data, or on the
+    # inner-product argument's masked vectors (CA-5, CRYPTO_AUDIT.md §5).
+    "multiexp": re.compile(r"multiexp-[0-9.]+/src/"),
     # subtle, when inlined under a subject (ct_ne, conditional_assign): judged by its caller's frame.
     "subtle": re.compile(r"subtle-[0-9.]+/src/"),
 }
@@ -281,9 +285,9 @@ def load_allowlist(paths):
 def load_one(path):
     """KEY<TAB>LINEHASH<TAB>REASON. LINEHASH binds the entry to the reviewed source text.
 
-    A key may repeat with different hashes: a line-0 key (`<file>:0@<function>`) is bound to the
-    line that inlined it, and one function is inlined from several lines. Returns
-    {key: {linehash: reason}}."""
+    A key may repeat with different hashes: a line-0 key (`<file>:0`) is bound to the line that
+    inlined it, and one function is inlined from several lines; with nothing inlining it, to its
+    function's name (`function_hash`). Returns {key: {linehash: reason}}."""
     allowed = {}
     for line in open(path):
         line = line.rstrip("\n")
@@ -317,6 +321,19 @@ def source_line(path_line):
     lines = _SOURCE[path]
     n = int(m.group(2))
     return lines[n - 1] if lines and 0 < n <= len(lines) else None
+
+
+def function_hash(name):
+    """A line-0 frame's binding when nothing inlined it: its function's name, with generic
+    arguments, a trailing `::h<hash>` and MSVC's `impl$N` numbering removed, hashed as a line is."""
+    name = re.sub(r"::h[0-9a-f]{16}$", "", name.strip())
+    while True:
+        stripped = re.sub(r"<[^<>]*>", "", name)
+        if stripped == name:
+            break
+        name = stripped
+    name = re.sub(r"impl\$\d+", "impl", name)
+    return line_hash("fn " + name)
 
 
 def line_matches(path_line, expected):
@@ -366,15 +383,21 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
         # bounds checks); llvm-addr2line prints it as `:0`, GNU addr2line as `:?`. It has no text to
         # hash, so it is reviewed as `<file>:0`, bound to the text of the line that inlined it (the
         # next frame out). The tools name such a frame's function differently, so the key carries
-        # none. With no outer frame it cannot match, and stays UNCLASSIFIED.
+        # none. With no outer frame (the line-0 code is the function's own, not inlined), it is
+        # bound to its function instead: the hash of the function's name with generics stripped
+        # (`function_hash`), which the GNU, LLVM and MSVC demanglings agree on.
+        bind = None
         if re.search(r":(?:0|\?)(?:\D|$)", frame[1]):
             key = re.sub(r":\?$", ":0", key.split(" ")[0])
             outer = fs[fs.index(frame) + 1][1] if fs.index(frame) + 1 < len(fs) else None
-            frame = (frame[0], outer if outer else frame[1])
+            if outer:
+                frame = (frame[0], outer)
+            else:
+                bind = function_hash(frame[0])
         # A back-edge is a loop only on a reviewed line: a secret-dependent jump laid out backwards
         # is a back-edge too (53 of CA-2's carry jumps at red.rs were). A never-taken panic passes
         # only on a reviewed line too: the six-instruction panic test is a heuristic.
-        ok = key in allowed and line_matches(frame[1], allowed[key])
+        ok = key in allowed and (line_matches(frame[1], allowed[key]) if bind is None else bind in allowed[key])
         if back and ok:
             cls = "loop"
         elif panic and ok:
@@ -389,7 +412,8 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
         tally[subject][cls] += 1
         if want_list and cls not in ("loop", "panic", "allowed"):
             text = source_line(frame[1])
-            listing.append((subject, cls, hex(addr), mnemonic, key, line_hash(text) if text is not None else "no-source", name[:90]))
+            h = bind if bind is not None else (line_hash(text) if text is not None else "no-source")
+            listing.append((subject, cls, hex(addr), mnemonic, key, h, name[:90]))
     return tally, unclassified, examples, listing
 
 
@@ -456,6 +480,13 @@ def selftest():
              run([(1, "f", False, False, "jb")], {1: [("inner", f"{redp}:0"), ("outer", f"{redp}:3")]},
                  {key(0): {line_hash(lines[2]): "bounds check inlined at line 3"}}) == 0),
         ]
+        fh = function_hash("crate::m::S<C>::verify")
+        cases.append(("a line-0 frame with no outer frame binds to its function",
+                      run([(1, "f", False, False, "jb")], {1: [("crate::m::S<C>::verify", f"{redp}:0")]},
+                          {key(0): {fh: "the function's own line-0 code"}}) == 0
+                      and run([(1, "f", False, False, "jb")], {1: [("crate::m::S<C>::prove", f"{redp}:0")]},
+                              {key(0): {fh: "the function's own line-0 code"}}) == 1
+                      and function_hash("crate::m::S<other::T<U>>::verify::h0123456789abcdef") == fh))
         cases.append(("an enforcing frame outside a report-only innermost frame is enforced",
                       run([(1, "f", False, False, "jb")],
                           {1: [("p", "/x/crypto/fcmps/src/lib.rs:9"), ("red512", f"{redp}:2")]},

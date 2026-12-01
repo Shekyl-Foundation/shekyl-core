@@ -1,0 +1,822 @@
+# ct_branch_gate.py: reviewed lines of the FCMP++ prover's own code (generalized-bulletproofs, fcmps,
+# ec-gadgets, circuit-abstraction under rust/shekyl-oxide/crypto), CA-5's review of 2026-11-30
+# (CRYPTO_AUDIT.md §5). A re-vendor re-reviews this list: its keys are path and line.
+# Abort-only checks carry Rick's ruling of 2026-11-30 in their reason. CA-7's position lines are
+# not here: its fix removes them.
+circuit-abstraction/src/gadgets.rs:24	e06af1794357	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `f.invert().unwrap()` tests the witness f for zero; f is bx - O~.x from incomplete_add_fixed's inequality (b is the secret blind point r*T etc.) or the output-interpolation eval of the secret point in discrete_log.
+circuit-abstraction/src/lib.rs:113	5e2321eae2ec	`witness.expect` tests the Option discriminant, which the role and call structure fix (always Some when proving); never taken
+circuit-abstraction/src/lib.rs:114	b91d2d6e48c9	Vec::push capacity check on aL, whose length is the public multiplication count
+circuit-abstraction/src/lib.rs:115	e090a72e884b	Vec::push capacity check on aR, whose length is the public multiplication count
+circuit-abstraction/src/lib.rs:125	027be59335cb	the verifying role's assert that no witness was passed (verifier, structural); never taken
+circuit-abstraction/src/lib.rs:196	164baff99b15	overflow check of the public multiplication counter; never taken
+circuit-abstraction/src/lib.rs:199	af30f6128872	`if let Some(a)` on the constraint LinComb option, fixed by the gadget's call structure
+circuit-abstraction/src/lib.rs:202	a21fd34024d8	`if let Some(b)` on the constraint LinComb option, fixed by the gadget's call structure
+circuit-abstraction/src/lib.rs:211	73055bf70949	Vec::push capacity check on constraints, whose length is the public constraint count
+ec-gadgets/src/dlog.rs:0	3d982d74a2b3	no source line; the ja sits between the :489 and :491 jumps in discrete_log_challenge, so it is the index/overflow check of `inversions[3 + i*ScalarBits + j]` over public generator counts; discrete_log_challenge touches only transcript challenges, the curve and generator tables
+ec-gadgets/src/dlog.rs:107	f2f70a7178e1	`z3.invert().unwrap()` while doubling a public generator into its GeneratorTable; never taken
+ec-gadgets/src/dlog.rs:116	c8fe9fdd0516	loop exit of `for i in 1..ScalarBits` (typenum constant) building a public generator table
+ec-gadgets/src/dlog.rs:189	f5009fcb1c2d	loop exit over the constant XCoefficients length computing powers of a public challenge x
+ec-gadgets/src/dlog.rs:199	21d71f0f6fc3	loop exit over the constant YxCoefficients length on public challenge values
+ec-gadgets/src/dlog.rs:213	4a499a52ce66	loop exit over the constant YxCoefficients length on public challenge values
+ec-gadgets/src/dlog.rs:247	5b2fc6d513db	loop exit over divisor.yx, a GenericArray of constant length holding Variable indices (no values)
+ec-gadgets/src/dlog.rs:264	eb75307b0fba	loop over the constant-length divisor.yx Variables, LinComb::term's match on the Variable kind and Vec push capacity checks, bounds checks at constant indices; all structural
+ec-gadgets/src/dlog.rs:267	2f7f56da9715	`u64::try_from(j + 1).unwrap()` on a small loop index; never taken
+ec-gadgets/src/dlog.rs:270	b205bb878aa3	bounds check of `challenge.yx[j - 1]`, j below the constant YxCoefficients length; never taken
+ec-gadgets/src/dlog.rs:276	b55274798f33	loop exit over the constant-length x_from_power_of_2 Variables
+ec-gadgets/src/dlog.rs:296	3c2be19e9177	loop exit of a zip over constant-length Variable and public challenge arrays
+ec-gadgets/src/dlog.rs:300	43cf7cb70c7b	loop exit over the constant-length x_from_power_of_2 Variables
+ec-gadgets/src/dlog.rs:322	33eb33ce333c	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `p_d.invert().unwrap()` tests for zero the secret divisor's evaluation at the challenge point (p_d = circuit.eval of the divisor LinComb under the witness assignment); not taken for any valid witness and challenge except with negligible probability; `circuit.eval(&p_n).unwrap()` is the role Option (public)
+ec-gadgets/src/dlog.rs:324	76c7c6a29af4	`equality` builds p_n - n_claim (LinComb concatenation, BTreeMap over commitment indices) and pushes the constraint; structural, no values
+ec-gadgets/src/dlog.rs:326	d10b36aa74a5	drop glue of the function's LinCombs (Vec/BTreeMap dealloc on structural capacities)
+ec-gadgets/src/dlog.rs:395	96001d0c91d6	prologue of discrete_log_challenge, whose loops run over public generator counts and transcript challenges
+ec-gadgets/src/dlog.rs:420	61df932404f7	the sqrt Option and retry of a transcript-derived challenge x (public; the verifier samples the same)
+ec-gadgets/src/dlog.rs:428	de875f1697e4	is_odd of a challenge point's y against transcript sign bits (public)
+ec-gadgets/src/dlog.rs:442	f432822e8bd5	`x1 == x2` on two transcript challenge points (public)
+ec-gadgets/src/dlog.rs:458	4846a003a2cb	inversion Option of z3 computed from challenge points (public)
+ec-gadgets/src/dlog.rs:466	9e5a3410959b	expect on incomplete_add of challenge points (public); never taken barring negligible probability
+ec-gadgets/src/dlog.rs:472	87404ddce19c	invert().unwrap() of the difference of two challenge x coordinates (public); never taken
+ec-gadgets/src/dlog.rs:477	f0f96e912cf7	vec! allocation and zero-fill loop of length 3 + generators.len()*ScalarBits, all public
+ec-gadgets/src/dlog.rs:487	a89f27ae6b28	loop exit over the public generator list
+ec-gadgets/src/dlog.rs:489	6f66a3191b14	loop exit over a generator table's constant ScalarBits entries
+ec-gadgets/src/dlog.rs:491	d2f48e561c5f	bounds check of `inversions[3 + i*ScalarBits + j]` within the public allocation length; never taken
+ec-gadgets/src/dlog.rs:495	9ecab8d09347	loop exit over the public inversion list
+ec-gadgets/src/dlog.rs:498	3a72bc5dad79	assert that a challenge/generator-derived value is non-zero (public); never taken barring negligible probability
+ec-gadgets/src/dlog.rs:502	5499b72a2390	scratch vec! allocation and zero-fill over the public inversion count
+ec-gadgets/src/dlog.rs:515	63b39600b6dd	with_capacity over the public generator count
+ec-gadgets/src/dlog.rs:516	8e4bdef891a8	loop exit of `for _ in 0..generators.len()` (public)
+ec-gadgets/src/dlog.rs:518	1de88e33df1c	loop exit of `for i in 0..ScalarBits` (typenum constant)
+ec-gadgets/src/dlog.rs:519	3b962c19fb38	`inversions.next().unwrap()` over an iterator of the public precomputed length; never taken
+ec-gadgets/src/dlog.rs:521	c831bf5f5e10	Vec::push capacity check over the public generator count
+ec-gadgets/src/dlog.rs:555	5e1fba5e7e9f	loop over a chain of constant-length Variable arrays (debug_assert compiled out); structural
+ec-gadgets/src/dlog.rs:570	50425fafc103	LinComb concatenation of the three divisor evaluations (Vec extend, BTreeMap over commitment indices); structural
+ec-gadgets/src/dlog.rs:576	6477fc985c5a	loop exit of a zip over the constant-length dlog Variables and challenged generator weights
+ec-gadgets/src/dlog.rs:578	d10b36aa74a5	Vec push capacity/bounds check in LinComb::term over a constant term count; never taken
+ec-gadgets/src/dlog.rs:599	d10b36aa74a5	drop glue of discrete_log's LinCombs and divisor arrays (structural capacities)
+ec-gadgets/src/lib.rs:108	9d8b2b5670d1	the inequality call's inlined LinComb subtraction and witness Option map on the role; the inversion's zero test is attributed to gadgets.rs:24
+ec-gadgets/src/lib.rs:116	0ca6e3579633	`self.eval(...).unwrap()` on the role Option (always Some inside the proving map), plus LinComb::from allocation and evaluate's loop over a one-term list; structural
+ec-gadgets/src/lib.rs:118	02f8b0e8edf6	`(x1 - x0).invert().unwrap()` inverts the same value bx - a.0 that the inequality at :104 already inverted (gadgets.rs:24 panics first if it is zero), so on every execution that reaches this line the jump is not taken
+ec-gadgets/src/lib.rs:119	29576b54e255	end of the slope closure: the Option map on the role (public)
+ec-gadgets/src/lib.rs:129	ed3d4782bfd4	equality: LinComb concatenation and constraint push; structural
+ec-gadgets/src/lib.rs:142	9d8b2b5670d1	equality: LinComb concatenation and constraint push; structural
+ec-gadgets/src/lib.rs:153	9d8b2b5670d1	equality: LinComb concatenation and constraint push; structural
+ec-gadgets/src/lib.rs:74	ab876464ed64	eval of a one-variable LinComb: allocation, the role Option, and evaluate's bounds-defaulted row lookup at a public index; structural
+ec-gadgets/src/lib.rs:87	64149612eb26	eval of a one-variable LinComb: allocation, the role Option, and evaluate's bounds-defaulted row lookup at a public index; structural
+ec-gadgets/src/lib.rs:97	d10b36aa74a5	drop glue of on_curve's LinCombs (structural capacities)
+fcmps/src/circuit.rs:126	b312b88fcd8a	`challenged_generators.next().unwrap()` over the five public challenged generators; never taken
+fcmps/src/circuit.rs:127	02b17a4e58d2	`challenged_generators.next().unwrap()` over the five public challenged generators; never taken
+fcmps/src/circuit.rs:128	923f63de3ccb	`challenged_generators.next().unwrap()` over the five public challenged generators; never taken
+fcmps/src/circuit.rs:129	512bb4c44cd4	`challenged_generators.next().unwrap()` over the five public challenged generators; never taken
+fcmps/src/circuit.rs:130	61ca655f7edb	`challenged_generators.next().unwrap()` over the five public challenged generators; never taken
+fcmps/src/circuit.rs:136	119fe0b5b92f	assert_eq on two constant-length arrays of Variable indices (structural, no values); never taken
+fcmps/src/circuit.rs:163	b1c68e7d7ce5	vec! allocation of the four member Variables; never taken
+fcmps/src/circuit.rs:166	d10b36aa74a5	drop glue at the end of first_layer (structural capacities)
+fcmps/src/circuit.rs:182	3fdf661d10f0	`remove(0)` bounds check on the one-element challenged-generator Vec; never taken
+fcmps/src/circuit.rs:183	d10b36aa74a5	drop glue of the challenged-generator Vec (structural)
+fcmps/src/circuit.rs:205	9d8b2b5670d1	collect of the branch Variables (public layer width) into LinCombs and the member_of_list call; structural
+fcmps/src/circuit.rs:87	815bcb33b0e0	prologue of first_layer; its loops run over public counts
+fcmps/src/gadgets/interactive.rs:20	e56f919f11f1	loop over the member and list Variables, the leaf layer padded to the constant leaf_layer_len; structural
+fcmps/src/gadgets/interactive.rs:22	5d08c79be53e	assert that each Variable is a CG reference (structural); never taken
+fcmps/src/gadgets/interactive.rs:30	67078d1ae77b	Vec push of transcript challenges over the constant member width
+fcmps/src/gadgets/interactive.rs:36	b1ecf4ac0b8f	loop exit over the four member Variables
+fcmps/src/gadgets/interactive.rs:37	53ff4991e83e	LinComb scale and concatenation, bounds check of challenges[i] with i below the member width; structural
+fcmps/src/gadgets/interactive.rs:45	f329cc7450d9	loop exit over the list tuples (constant padded layer width)
+fcmps/src/gadgets/interactive.rs:47	7d4749ffba56	loop exit over a tuple's constant width
+fcmps/src/gadgets/interactive.rs:48	6db3ed1e155e	LinComb scale and concatenation, bounds check of challenges[i] with i below the tuple width; structural
+fcmps/src/gadgets/interactive.rs:49	d10b36aa74a5	drop/loop glue over the constant tuple width
+fcmps/src/gadgets/interactive.rs:50	c016ffa9654f	Vec push capacity check over the constant list length
+fcmps/src/gadgets/interactive.rs:51	d10b36aa74a5	loop back-edge and drop glue over the constant list length
+fcmps/src/gadgets/interactive.rs:57	d10b36aa74a5	drop glue of tuple_member_of_list's vectors (structural)
+fcmps/src/gadgets/mod.rs:18	66c0a559a4ed	`list.next().unwrap()` on the non-empty list, plus LinComb subtraction; never taken
+fcmps/src/gadgets/mod.rs:20	a7d82000e9a9	loop exit over the list (constant padded layer width); the carry/next evaluations are passed as the witness without any branch on their value
+fcmps/src/lib.rs:0	649b12eca3fc	line-0 jumps placed by listing neighbours: the jb/ja pairs sit between transcript() lines 347/351 and 357, i.e. the inlined Blake2b buffer-space/bounds checks of res.update(p.to_bytes()) on the public tree root; the je sits between input() lines 497 and 515, i.e. the Take/Chain setup of these_c*_branches on root_is_c1 / a branch count from the public layer count
+fcmps/src/lib.rs:0	d3a8ccbb874a	line-0 jumps placed by listing neighbours: the jb/ja pairs sit between transcript() lines 347/351 and 357, i.e. the inlined Blake2b buffer-space/bounds checks of res.update(p.to_bytes()) on the public tree root; the je sits between input() lines 497 and 515, i.e. the Take/Chain setup of these_c*_branches on root_is_c1 / a branch count from the public layer count
+fcmps/src/lib.rs:0	ef4ee93c0d8c	line-0 jumps placed by listing neighbours: the jb/ja pairs sit between transcript() lines 347/351 and 357, i.e. the inlined Blake2b buffer-space/bounds checks of res.update(p.to_bytes()) on the public tree root; the je sits between input() lines 497 and 515, i.e. the Take/Chain setup of these_c*_branches on root_is_c1 / a branch count from the public layer count
+fcmps/src/lib.rs:1003	3a81b1231858	in Fcmp::verify (verifier-only, all data public): root-variant selection on public `layers % 2`, match on the root's Variable kind, and the bounds check of the proof's commitment index; all public
+fcmps/src/lib.rs:1007	e7213419fe83	in Fcmp::verify (verifier-only, all data public): root-variant selection on public `layers % 2`, match on the root's Variable kind, and the bounds check of the proof's commitment index; all public
+fcmps/src/lib.rs:1011	42d776a34d74	in Fcmp::verify (verifier-only, all data public): root-variant selection on public `layers % 2`, match on the root's Variable kind, and the bounds check of the proof's commitment index; all public
+fcmps/src/lib.rs:1013	d47790460817	in Fcmp::verify (verifier-only, all data public): `?` on read_G/read_F of the root-blind PoK bytes, a proof field
+fcmps/src/lib.rs:1014	4b7f85ad1633	in Fcmp::verify (verifier-only, all data public): `?` on read_G/read_F of the root-blind PoK bytes, a proof field
+fcmps/src/lib.rs:1021	df4fd635117d	in Fcmp::verify (verifier-only, all data public): push of (weight, public point) pairs into the batch verifier (reallocation)
+fcmps/src/lib.rs:1024	d9a62c8bff9d	in Fcmp::verify (verifier-only, all data public): push of (weight, public point) pairs into the batch verifier (reallocation)
+fcmps/src/lib.rs:1028	a151c6bc394b	in Fcmp::verify (verifier-only, all data public): `?` on read_G/read_F of the root-blind PoK bytes, a proof field
+fcmps/src/lib.rs:1029	2c5d5b5d8485	in Fcmp::verify (verifier-only, all data public): `?` on read_G/read_F of the root-blind PoK bytes, a proof field
+fcmps/src/lib.rs:1036	0a9083b36989	in Fcmp::verify (verifier-only, all data public): push of (weight, public point) pairs into the batch verifier (reallocation)
+fcmps/src/lib.rs:1039	d9a62c8bff9d	in Fcmp::verify (verifier-only, all data public): push of (weight, public point) pairs into the batch verifier (reallocation)
+fcmps/src/lib.rs:1069	dc4576dfc18e	in Fcmp::verify (verifier-only, all data public): loop over inputs.zip(input_openings) (public input count), clone of the root's Variable indices, `?` on Self::input and per-iteration drop glue
+fcmps/src/lib.rs:1078	8256dd350424	in Fcmp::verify (verifier-only, all data public): loop over inputs.zip(input_openings) (public input count), clone of the root's Variable indices, `?` on Self::input and per-iteration drop glue
+fcmps/src/lib.rs:1086	d10b36aa74a5	in Fcmp::verify (verifier-only, all data public): loop over inputs.zip(input_openings) (public input count), clone of the root's Variable indices, `?` on Self::input and per-iteration drop glue
+fcmps/src/lib.rs:1092	78587756d52e	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
+fcmps/src/lib.rs:1096	9cf938a72639	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
+fcmps/src/lib.rs:1098	72f40e02ac13	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
+fcmps/src/lib.rs:1099	d7a4df078ca0	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
+fcmps/src/lib.rs:1101	e5e06aa76439	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
+fcmps/src/lib.rs:1105	9cf938a72639	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
+fcmps/src/lib.rs:1107	72f40e02ac13	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
+fcmps/src/lib.rs:1108	8f20c2a3187f	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
+fcmps/src/lib.rs:1111	d10b36aa74a5	in Fcmp::verify (verifier-only, all data public): drop/zeroize glue at entry/exit of verify over public-length vectors and verifier state
+fcmps/src/lib.rs:1115	fd9644581c9b	proof_size arithmetic and vec![0; n] allocation for the public input/layer counts
+fcmps/src/lib.rs:1116	eabe7e0a5569	read_exact `?` on the public proof bytes (io error only)
+fcmps/src/lib.rs:1118	f22bad00b3e9	read_exact `?` on the public proof bytes (io error only)
+fcmps/src/lib.rs:1128	b8037c3f9688	write_all `?` of the proof bytes, which are the published proof (io error only)
+fcmps/src/lib.rs:1129	537601761dc3	write_all `?` of the proof bytes, which are the published proof (io error only)
+fcmps/src/lib.rs:137	3b9211c80489	`to_xy(..).ok_or(IdentityPoint)?` on a re-randomized input point (O~, I~, R, C~, K) that is published in the transaction and transcripted; public, and never taken except on an identity point
+fcmps/src/lib.rs:138	b745757ca8d2	`to_xy(..).ok_or(IdentityPoint)?` on a re-randomized input point (O~, I~, R, C~, K) that is published in the transaction and transcripted; public, and never taken except on an identity point
+fcmps/src/lib.rs:139	610146b71954	`to_xy(..).ok_or(IdentityPoint)?` on a re-randomized input point (O~, I~, R, C~, K) that is published in the transaction and transcripted; public, and never taken except on an identity point
+fcmps/src/lib.rs:140	db40310797a7	`to_xy(..).ok_or(IdentityPoint)?` on a re-randomized input point (O~, I~, R, C~, K) that is published in the transaction and transcripted; public, and never taken except on an identity point
+fcmps/src/lib.rs:141	84452691881a	`to_xy(..).ok_or(IdentityPoint)?` on a re-randomized input point (O~, I~, R, C~, K) that is published in the transaction and transcripted; public, and never taken except on an identity point
+fcmps/src/lib.rs:250	b1a36dfc229b	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:251	88a4cfb3e28f	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:254	1dcbf5dca6bb	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:256	0f23f0a0e958	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:257	aba081ec04d4	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:284	ae62af3840fb	loop exit of `while res < base` over the public IPA row count (c1/c2_padded_pow_2 from ipa_rows of public inputs/layers)
+fcmps/src/lib.rs:286	73862c88b8b0	overflow check of `proof_elements += 2` inside the public-row-count loop; never taken
+fcmps/src/lib.rs:292	ae62af3840fb	loop exit of `while res < base` over the public IPA row count (c1/c2_padded_pow_2 from ipa_rows of public inputs/layers)
+fcmps/src/lib.rs:294	73862c88b8b0	overflow check of `proof_elements += 2` inside the public-row-count loop; never taken
+fcmps/src/lib.rs:300	a592f01811d0	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:301	97a2510a9f11	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:309	7f46da1c0c3d	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:310	be28ddb1b6a1	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:311	9afe2fada769	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:315	9bef12155151	overflow and div_ceil divisor checks on commitment counts derived from public inputs/layers and the public padded row count; never taken
+fcmps/src/lib.rs:316	851a28feb1ad	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:317	1dba24af9b8e	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:318	541a4876d8ac	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:319	78b0fec5973a	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:320	8d07a14be0a5	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:325	183c65f7a7a5	overflow and div_ceil divisor checks on commitment counts derived from public inputs/layers and the public padded row count; never taken
+fcmps/src/lib.rs:326	4f70b8308730	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:327	1dba24af9b8e	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:328	541a4876d8ac	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:329	78b0fec5973a	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:330	546a66a17364	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:334	bff5bc74464d	overflow / next_power_of_two checks in ipa_rows/proof_size arithmetic over the public input count and layer count; never taken for supported sizes
+fcmps/src/lib.rs:345	90d7eeb6ed60	match on the TreeRoot variant, fixed by the public tree depth
+fcmps/src/lib.rs:347	d4d2ee1d87b9	Blake2b buffer-position branches in res.update/finalize over fixed-length public data (root tag, root_blind_R from the proof); never secret
+fcmps/src/lib.rs:351	4c07056e4872	Blake2b buffer-position branches in res.update/finalize over fixed-length public data (root tag, root_blind_R from the proof); never secret
+fcmps/src/lib.rs:357	cb0046ee6ca5	u32::try_from(inputs.len()).unwrap() on the public input count, and the hasher update; never taken
+fcmps/src/lib.rs:358	34f2ee841882	loop over the inputs slice, length = public input count
+fcmps/src/lib.rs:360	42beddbdaee1	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:361	dfe8b3af3759	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:362	0e9a4f789b9b	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:363	7aad8fea94b5	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:364	1dcd843afe91	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:365	87d0d61f12ca	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:366	6737ceef6166	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:367	0f0c8b93390c	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:368	d91a145e019d	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:369	fe7d070bea50	to_repr + Blake2b update of a re-randomized input coordinate (O~, I~, R, C~, K) that the verifier transcripts identically; buffer-position branches over fixed lengths, data public
+fcmps/src/lib.rs:373	8e8d052c0a1b	Blake2b buffer-position branches in res.update/finalize over fixed-length public data (root tag, root_blind_R from the proof); never secret
+fcmps/src/lib.rs:375	f86a4b702e6f	Blake2b buffer-position branches in res.update/finalize over fixed-length public data (root tag, root_blind_R from the proof); never secret
+fcmps/src/lib.rs:449	75f451115015	`if layers == 1` on the public layer count, and the clone of the root's public Variable indices
+fcmps/src/lib.rs:450	2c405c300de3	`if layers == 1` on the public layer count, and the clone of the root's public Variable indices
+fcmps/src/lib.rs:452	03e478ff1618	unwrap of c1_branches.next(); the iterator length is fixed by the public layer/input count; never taken
+fcmps/src/lib.rs:456	9d13bb149d1d	assert_eq!(chunk.len(), LEAF_TUPLE_WIDTH) over chunks of a branch whose length is a public constant; never taken
+fcmps/src/lib.rs:457	3806e4343998	to_vec of a fixed-width chunk of public Variable indices (allocation result)
+fcmps/src/lib.rs:460	9d8b2b5670d1	collect of the leaf chunks into Vec<Vec<Variable>>; loop over a public-length branch of Variable indices
+fcmps/src/lib.rs:463	5d544bd9c23e	subtraction-overflow check on branch counts derived from the public layer count; never taken
+fcmps/src/lib.rs:467	38b006a7eb4b	is_none() on the dlog-challenge cache (set after the first input, a public count) and a branch count from public layers
+fcmps/src/lib.rs:478	be79676f435e	is_none() on the dlog-challenge cache (set after the first input, a public count) and a branch count from public layers
+fcmps/src/lib.rs:497	1bbe676ffb79	subtraction-overflow check on branch counts derived from the public layer count; never taken
+fcmps/src/lib.rs:515	49d7e12ecb00	loop over these_c*_branches.zip(c*_commitments) (Take/Chain/Flatten/Zip next): lengths fixed by the public layer count and the public number of vector commitments; items are Variable indices and public proof commitments
+fcmps/src/lib.rs:521	a68ec272d903	Option::map on prior_blind: Some in prove, None in verify (mode, not data)
+fcmps/src/lib.rs:527	cd6918d80f05	unwrap of to_xy(prior_commitment - h*blind), None only if the unblinded branch commitment is the identity (negligible); direction fixed for every real witness (never taken)
+fcmps/src/lib.rs:536	81e6a7b32dbd	unwrap of the dlog challenge populated just above for any non-zero public branch count; never taken
+fcmps/src/lib.rs:538	2a59e2e2362c	to_xy(prior_commitment).ok_or(IdentityPoint)? on the blinded vector commitment, which is in the proof (public)
+fcmps/src/lib.rs:543	d10b36aa74a5	loop back-edge/iterator and drop glue closing the per-layer loops: Option/iterator discriminants over public branch counts and Variable indices
+fcmps/src/lib.rs:546	565592cdc881	loop over these_c*_branches.zip(c*_commitments) (Take/Chain/Flatten/Zip next): lengths fixed by the public layer count and the public number of vector commitments; items are Variable indices and public proof commitments
+fcmps/src/lib.rs:552	a68ec272d903	Option::map on prior_blind: Some in prove, None in verify (mode, not data)
+fcmps/src/lib.rs:556	cd6918d80f05	unwrap of to_xy(prior_commitment - h*blind), None only if the unblinded branch commitment is the identity (negligible); direction fixed for every real witness (never taken)
+fcmps/src/lib.rs:564	bc877c498ba4	unwrap of the dlog challenge populated just above for any non-zero public branch count; never taken
+fcmps/src/lib.rs:566	2a59e2e2362c	to_xy(prior_commitment).ok_or(IdentityPoint)? on the blinded vector commitment, which is in the proof (public)
+fcmps/src/lib.rs:571	d10b36aa74a5	loop back-edge/iterator and drop glue closing the per-layer loops: Option/iterator discriminants over public branch counts and Variable indices
+fcmps/src/lib.rs:574	d10b36aa74a5	loop back-edge/iterator and drop glue closing the per-layer loops: Option/iterator discriminants over public branch counts and Variable indices
+fcmps/src/lib.rs:584	221f8f62ca9e	back-edge attributed to prove's signature: drop/zeroize glue of the consumed BranchesWithBlinds, loops over public per-input/blind counts and fixed-length decompositions
+fcmps/src/lib.rs:593	d00408a1577b	match on branches.root (RootBranch variant), fixed by the public tree depth
+fcmps/src/lib.rs:596	7989837aef58	loop over the root leaf layer (leaves.zip(cm_xs)) when the root is the leaves: the whole published layer, public length and contents
+fcmps/src/lib.rs:597	cf889cda262a	unwrap of to_xy on a root-layer leaf's O/I/C (public tree contents, never identity in the tree); never taken
+fcmps/src/lib.rs:598	6e3f5c3faba1	unwrap of to_xy on a root-layer leaf's O/I/C (public tree contents, never identity in the tree); never taken
+fcmps/src/lib.rs:599	1dc5cdc291f4	unwrap of to_xy on a root-layer leaf's O/I/C (public tree contents, never identity in the tree); never taken
+fcmps/src/lib.rs:600	633a9cb1bf48	loop over the root leaf layer (leaves.zip(cm_xs)) when the root is the leaves: the whole published layer, public length and contents
+fcmps/src/lib.rs:602	1c9e67826776	Vec::with_capacity on the public root branch length (allocation result / capacity overflow)
+fcmps/src/lib.rs:603	dd70cec12cac	loop over the root branch zipped with public generators; root branch = published root layer, public
+fcmps/src/lib.rs:605	daf7fda5be5f	loop over the root branch zipped with public generators; root branch = published root layer, public
+fcmps/src/lib.rs:608	d10b36aa74a5	drop glue of the items/scalars vectors of public root data
+fcmps/src/lib.rs:610	2a268e0d8221	Vec::with_capacity on the public root branch length (allocation result / capacity overflow)
+fcmps/src/lib.rs:611	0df8290f9679	loop over the root branch zipped with public generators; root branch = published root layer, public
+fcmps/src/lib.rs:615	daf7fda5be5f	loop over the root branch zipped with public generators; root branch = published root layer, public
+fcmps/src/lib.rs:618	d10b36aa74a5	drop glue of the items/scalars vectors of public root data
+fcmps/src/lib.rs:620	2a268e0d8221	Vec::with_capacity on the public root branch length (allocation result / capacity overflow)
+fcmps/src/lib.rs:621	0df8290f9679	loop over the root branch zipped with public generators; root branch = published root layer, public
+fcmps/src/lib.rs:625	daf7fda5be5f	loop over the root branch zipped with public generators; root branch = published root layer, public
+fcmps/src/lib.rs:628	d10b36aa74a5	drop glue of the items/scalars vectors of public root data
+fcmps/src/lib.rs:632	d567344c357e	bounds check of per_input[0] on the public input count; never taken
+fcmps/src/lib.rs:641	f2f10289bc2c	Vec::with_capacity overflow/allocation checks on inputs*layers (public)
+fcmps/src/lib.rs:642	692616b874d7	Vec::with_capacity overflow/allocation checks on inputs*layers (public)
+fcmps/src/lib.rs:647	f2f10289bc2c	Vec::with_capacity overflow/allocation checks on inputs*layers (public)
+fcmps/src/lib.rs:648	692616b874d7	Vec::with_capacity overflow/allocation checks on inputs*layers (public)
+fcmps/src/lib.rs:659	3f924e06901b	Vec::with_capacity on the tape's commitment count (public)
+fcmps/src/lib.rs:660	45bdebec3533	loop over branches_*_blinds (count = public inputs*layers); the pushed negated blind is secret data but no branch tests it
+fcmps/src/lib.rs:661	024597f5dd77	loop over branches_*_blinds (count = public inputs*layers); the pushed negated blind is secret data but no branch tests it
+fcmps/src/lib.rs:663	ab6e90d8094a	Vec::with_capacity on the tape's commitment count (public)
+fcmps/src/lib.rs:664	22e6fc3f8e7e	loop over branches_*_blinds (count = public inputs*layers); the pushed negated blind is secret data but no branch tests it
+fcmps/src/lib.rs:665	f5b124bb9a0b	loop over branches_*_blinds (count = public inputs*layers); the pushed negated blind is secret data but no branch tests it
+fcmps/src/lib.rs:670	b0886a9c347c	loop exit of `while pvc_blinds.len() < commitments.len()`, both public counts; F::random draws are not branched on here
+fcmps/src/lib.rs:671	4770bed47cf2	loop exit of `while pvc_blinds.len() < commitments.len()`, both public counts; F::random draws are not branched on here
+fcmps/src/lib.rs:673	3035b33d1aab	loop exit of `while pvc_blinds.len() < commitments.len()`, both public counts; F::random draws are not branched on here
+fcmps/src/lib.rs:674	7a8072b456cd	loop exit of `while pvc_blinds.len() < commitments.len()`, both public counts; F::random draws are not branched on here
+fcmps/src/lib.rs:684	294b646dacd1	map_err(..)? on Openings::commit, which fails only when the public opening lengths exceed the public generator count
+fcmps/src/lib.rs:690	294b646dacd1	map_err(..)? on Openings::commit, which fails only when the public opening lengths exceed the public generator count
+fcmps/src/lib.rs:698	91287813fd9d	matches!(tree, TreeRoot::C1(_)) on the public tree root variant
+fcmps/src/lib.rs:699	54670297c1a2	bounds check of pvc_blinds[branches_*_blinds.len()], index a public count below the public commitment count; never taken
+fcmps/src/lib.rs:704	52fec9c1d0f2	bounds check of pvc_blinds[branches_*_blinds.len()], index a public count below the public commitment count; never taken
+fcmps/src/lib.rs:716	566356904af3	collect of &Input references (public input count) for transcript(); allocation and loop over a public length
+fcmps/src/lib.rs:718	0c049cf1444b	collect of &Input references (public input count) for transcript(); allocation and loop over a public length
+fcmps/src/lib.rs:723	91287813fd9d	matches!(tree, TreeRoot::C1(_)) on the public tree root variant
+fcmps/src/lib.rs:736	e560211f562a	to_vec of the proof's commitment points (public, written to the transcript)
+fcmps/src/lib.rs:737	43eb80afd2f8	to_vec of the proof's commitment points (public, written to the transcript)
+fcmps/src/lib.rs:765	0e59920cb781	loop over per-input transcripted branches zipped with per_input and transcripted inputs; public input count
+fcmps/src/lib.rs:778	8256dd350424	clone of the root's Variable indices (public, allocation)
+fcmps/src/lib.rs:785	72f40e02ac13	`?` on Self::input (fails only on an identity blinded commitment, public) plus per-iteration iterator/drop glue over public counts
+fcmps/src/lib.rs:786	d10b36aa74a5	`?` on Self::input (fails only on an identity blinded commitment, public) plus per-iteration iterator/drop glue over public counts
+fcmps/src/lib.rs:793	e9336b8dbc9d	`?`/ok_or on statement() and generators.reduce(): fail only on public size mismatches
+fcmps/src/lib.rs:805	1df8890a60de	`?`/ok_or on statement() and generators.reduce(): fail only on public size mismatches
+fcmps/src/lib.rs:821	d10b36aa74a5	drop glue at the end of prove (vectors, circuits, Option<Zeroizing<F>> root-blind nonces): drop flags fixed by the public tree variant and error path, loops over public lengths; zeroize itself is branch-free
+fcmps/src/lib.rs:836	9e420bd1a1a5	in Fcmp::verify (verifier-only, all data public): drop/zeroize glue at entry/exit of verify over public-length vectors and verifier state
+fcmps/src/lib.rs:846	6695516e0c3e	in Fcmp::verify (verifier-only, all data public): `(layers == 0) || inputs.is_empty()` on the caller's public layer and input counts
+fcmps/src/lib.rs:855	c04d82922cbc	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
+fcmps/src/lib.rs:856	be2b8f0a49fe	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
+fcmps/src/lib.rs:858	087c5546f672	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
+fcmps/src/lib.rs:862	c04d82922cbc	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
+fcmps/src/lib.rs:863	be2b8f0a49fe	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
+fcmps/src/lib.rs:865	790bc77e3229	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
+fcmps/src/lib.rs:870	ec5438e07214	in Fcmp::verify (verifier-only, all data public): loop/branch over the public input count and layer index (`i % 2`, `layers % 2`)
+fcmps/src/lib.rs:871	d6843831368e	in Fcmp::verify (verifier-only, all data public): loop/branch over the public input count and layer index (`i % 2`, `layers % 2`)
+fcmps/src/lib.rs:872	5cd8df58f08f	in Fcmp::verify (verifier-only, all data public): loop/branch over the public input count and layer index (`i % 2`, `layers % 2`)
+fcmps/src/lib.rs:873	15fbf5889bc5	in Fcmp::verify (verifier-only, all data public): push of the Variable-index branch returned by append_branch(constant length, None) (reallocation)
+fcmps/src/lib.rs:882	c9c2e432bfbe	in Fcmp::verify (verifier-only, all data public): push of the Variable-index branch returned by append_branch(constant length, None) (reallocation)
+fcmps/src/lib.rs:888	525c373f35fc	in Fcmp::verify (verifier-only, all data public): loop/branch over the public input count and layer index (`i % 2`, `layers % 2`)
+fcmps/src/lib.rs:90	153df79e2ad4	the `||` short-circuit over is_identity() of O, I, C in Output::new; for the spent output and for each (public) chunk leaf this is true only for an identity point, which aborts the proof, so the direction is fixed for every spend that yields a proof (never taken)
+fcmps/src/lib.rs:907	f65f0ac4aa62	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
+fcmps/src/lib.rs:908	ec5438e07214	in Fcmp::verify (verifier-only, all data public): loop/branch over the public input count and layer index (`i % 2`, `layers % 2`)
+fcmps/src/lib.rs:925	9eb94da622a7	in Fcmp::verify (verifier-only, all data public): clone/index of fixed-length Variable-index arrays (constant bounds)
+fcmps/src/lib.rs:927	9ac515b632ba	in Fcmp::verify (verifier-only, all data public): clone/index of fixed-length Variable-index arrays (constant bounds)
+fcmps/src/lib.rs:935	1caabfcacd2b	in Fcmp::verify (verifier-only, all data public): push/drop glue of the per-input TranscriptedInput of Variable indices
+fcmps/src/lib.rs:936	44b0e58495b7	in Fcmp::verify (verifier-only, all data public): clone/index of fixed-length Variable-index arrays (constant bounds)
+fcmps/src/lib.rs:937	f2856a260c36	in Fcmp::verify (verifier-only, all data public): clone/index of fixed-length Variable-index arrays (constant bounds)
+fcmps/src/lib.rs:938	d32d1b42fda1	in Fcmp::verify (verifier-only, all data public): clone/index of fixed-length Variable-index arrays (constant bounds)
+fcmps/src/lib.rs:939	faf815aa0be7	in Fcmp::verify (verifier-only, all data public): clone/index of fixed-length Variable-index arrays (constant bounds)
+fcmps/src/lib.rs:947	d10b36aa74a5	in Fcmp::verify (verifier-only, all data public): push/drop glue of the per-input TranscriptedInput of Variable indices
+fcmps/src/lib.rs:953	d897c6c76c91	in Fcmp::verify (verifier-only, all data public): loop bound over branch counts derived from public inputs/layers and the public tree-root variant
+fcmps/src/lib.rs:959	24f06db9261f	in Fcmp::verify (verifier-only, all data public): loop bound over branch counts derived from public inputs/layers and the public tree-root variant
+fcmps/src/lib.rs:962	a4b6019ee0b4	in Fcmp::verify (verifier-only, all data public): push/drop of a claimed-point Variable layout (no witness) per public branch count
+fcmps/src/lib.rs:966	9d8b2b5670d1	in Fcmp::verify (verifier-only, all data public): push/drop of a claimed-point Variable layout (no witness) per public branch count
+fcmps/src/lib.rs:972	2f204457f3a3	in Fcmp::verify (verifier-only, all data public): loop bound over branch counts derived from public inputs/layers and the public tree-root variant
+fcmps/src/lib.rs:975	1aeb8c2364d0	in Fcmp::verify (verifier-only, all data public): push/drop of a claimed-point Variable layout (no witness) per public branch count
+fcmps/src/lib.rs:979	9d8b2b5670d1	in Fcmp::verify (verifier-only, all data public): push/drop of a claimed-point Variable layout (no witness) per public branch count
+fcmps/src/lib.rs:987	06e4dd2e6f22	in Fcmp::verify (verifier-only, all data public): `?` on transcript.read_commitments of the public commitment count from the proof bytes
+fcmps/src/lib.rs:988	07469c2547aa	in Fcmp::verify (verifier-only, all data public): `?` on transcript.read_commitments of the public commitment count from the proof bytes
+fcmps/src/lib.rs:992	edcb5a1bb183	in Fcmp::verify (verifier-only, all data public): root-variant selection on public `layers % 2`, match on the root's Variable kind, and the bounds check of the proof's commitment index; all public
+fcmps/src/lib.rs:994	7d0ea72354f8	in Fcmp::verify (verifier-only, all data public): root-variant selection on public `layers % 2`, match on the root's Variable kind, and the bounds check of the proof's commitment index; all public
+fcmps/src/lib.rs:998	e2e059b02e76	in Fcmp::verify (verifier-only, all data public): root-variant selection on public `layers % 2`, match on the root's Variable kind, and the bounds check of the proof's commitment index; all public
+fcmps/src/params.rs:44	9f4196d8d409	prologue of FcmpParams::new over public generators
+fcmps/src/params.rs:59	2eb6a37c5da5	`to_xy(G).unwrap()` of a public generator; never taken
+fcmps/src/params.rs:61	7f23790fe027	`to_xy(T).unwrap()` of a public generator; never taken
+fcmps/src/params.rs:63	4f13054a328c	`to_xy(U).unwrap()` of a public generator; never taken
+fcmps/src/params.rs:65	99073c2b4c80	`to_xy(V).unwrap()` of a public generator; never taken
+fcmps/src/params.rs:67	5f675de64ab2	`to_xy(J).unwrap()` of a public generator; never taken
+fcmps/src/params.rs:75	41ea63a15fc1	`to_xy(h).unwrap()` of a public generator; never taken
+fcmps/src/params.rs:83	bc686f23b749	`to_xy(h).unwrap()` of a public generator; never taken
+fcmps/src/prover/blinds.rs:121	c6eb9286ab26	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `.map(Self)` matches the Result of PreparedBlind::new, whose Err/Ok carries blinds.rs:64's zero-x-coefficient test on the secret o_blind's divisor
+fcmps/src/prover/blinds.rs:153	c08e5b6a574c	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `?` on ScalarMulAndDivisor::new(U, i_blind), carrying blinds.rs:64's zero-x-coefficient test on the secret i_blind's divisor
+fcmps/src/prover/blinds.rs:154	e52a792e2cf4	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `?` on ScalarMulAndDivisor::new(V, i_blind), carrying blinds.rs:64's zero-x-coefficient test on the secret i_blind's divisor
+fcmps/src/prover/blinds.rs:156	d10b36aa74a5	IBlind::new's drop glue (read by disassembly): the zeroize and deallocation loops over vectors of fixed public length (`dec count; je`) and `test capacity; je` before each deallocation
+fcmps/src/prover/blinds.rs:177	c6eb9286ab26	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `.map(Self)` matches the Result of PreparedBlind::new, carrying blinds.rs:64's zero-x-coefficient test on the secret i_blind_blind's divisor
+fcmps/src/prover/blinds.rs:199	3cfb32003606	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `.map(Self)` matches the Result of PreparedBlind::new, carrying blinds.rs:64's zero-x-coefficient test on the secret c_blind's divisor
+fcmps/src/prover/blinds.rs:228	2cd89cda691a	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `.map(Self)` matches the Result of PreparedBlind::new, carrying blinds.rs:64's zero-x-coefficient test on the PQC leaf blind r's divisor (r is fixed per output, so a bad r fails every attempt)
+fcmps/src/prover/blinds.rs:311	3e119160a597	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `.map(Self)` matches the Result of PreparedBlind::new, carrying blinds.rs:64's zero-x-coefficient test on a fresh secret branch blind's divisor
+fcmps/src/prover/blinds.rs:62	eb427bd0d449	`?` on scalar_mul_divisor: it fails only for an identity generator (the public T/U/V/G/J/H) or a DegreeBoundExceeded fault; the scalar is non-zero (ScalarDecomposition::new rejects zero), so -(s*A) is never the identity; never taken
+fcmps/src/prover/blinds.rs:64	47d0b6581d78	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `normalize_x_coefficient().ok_or(ZeroXCoefficient)?` inverts the secret blind's divisor x coefficient (divisors poly/mod.rs:246) and branches on whether it is zero; about one scalar in the curve order flips it (documented as variable-time upstream)
+fcmps/src/prover/blinds.rs:67	0f3e9588e913	`to_xy(A * s).expect`: A is a fixed prime-order generator and s is non-zero (ScalarDecomposition::new rejects zero), so the product is never the identity for any admissible secret; never taken
+fcmps/src/prover/blinds.rs:92	8e2ec58d1b3c	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `?` on ScalarMulAndDivisor::new, carrying blinds.rs:64's zero-x-coefficient test on the secret blind's divisor
+fcmps/src/prover/blinds.rs:97	d10b36aa74a5	PreparedBlind::new's drop glue (read by disassembly): the zeroize loop over a divisor vector of fixed public length and the `test capacity; je` before its deallocation
+fcmps/src/prover/mod.rs:152	b188b13bdb65	`paths.next()?` on the public input count; never taken
+fcmps/src/prover/mod.rs:153	7c50d36eae0a	tests opening_matches_chunk's result, true for every well-formed path; never taken (the scan inside it is :57)
+fcmps/src/prover/mod.rs:165	dc16c0a156b8	checked_sub over the public C1/C2 layer counts (tree depth)
+fcmps/src/prover/mod.rs:174	6e1fe9ad9e5a	emptiness of the layer lists, fixed by the public tree depth
+fcmps/src/prover/mod.rs:176	243c86ed7b0a	branch on root_is_leaves, fixed by the public tree depth
+fcmps/src/prover/mod.rs:182	d45efad46f75	branch on root_is_c1, fixed by the public tree depth
+fcmps/src/prover/mod.rs:188	bfccd763409f	vec! allocation of per_input; never taken
+fcmps/src/prover/mod.rs:192	2c57abf77e3b	then_some on root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:193	ff3dcd7acb70	then_some on root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:199	175abc32bfdd	loop exit over the remaining paths (public input count)
+fcmps/src/prover/mod.rs:200	52c6bac9661b	tests opening_matches_chunk's result, true for every well-formed path; never taken (the scan inside it is :57)
+fcmps/src/prover/mod.rs:204	81697a427df6	layer-count comparison against the first path's (public tree depth); never taken
+fcmps/src/prover/mod.rs:205	8eb393da8bbc	layer-count comparison against the first path's (public tree depth); never taken
+fcmps/src/prover/mod.rs:211	33640f8fd797	match on the root kind, fixed by the public tree depth
+fcmps/src/prover/mod.rs:213	d72ff7c6e495	Vec comparison of the leaf chunk with the shared root chunk, reached only when the whole tree is one chunk (every path holds the same published leaves); never taken
+fcmps/src/prover/mod.rs:218	9c3b8dd13db3	comparison of the popped top branch with the shared root branch (the same published chunk on every path) and the pop unwrap on a non-empty list; never taken
+fcmps/src/prover/mod.rs:223	13a063a32f8b	comparison of the popped top branch with the shared root branch (the same published chunk on every path) and the pop unwrap on a non-empty list; never taken
+fcmps/src/prover/mod.rs:229	369b8d671d86	Vec push capacity check over the public input count
+fcmps/src/prover/mod.rs:233	15b7b1827fe1	then_some on root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:234	b6ed3594f7f6	then_some on root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:239	d10b36aa74a5	loop/drop glue over the public input count
+fcmps/src/prover/mod.rs:242	d10b36aa74a5	drop glue of Branches::new's iterators and vectors (structural, public counts)
+fcmps/src/prover/mod.rs:246	7ab698995fb0	overflow check on per_input.len() times a public layer count
+fcmps/src/prover/mod.rs:247	82ad9ac9df2f	bounds check of per_input[0] and the public leaves.is_some(); never taken
+fcmps/src/prover/mod.rs:253	e56cc40b478b	bounds check of per_input[0] and an overflow check over public counts; never taken
+fcmps/src/prover/mod.rs:263	b91d5e256c1b	blind-count comparison over public input and layer counts
+fcmps/src/prover/mod.rs:264	22e58338c571	blind-count comparison over public input and layer counts
+fcmps/src/prover/mod.rs:265	4f1a16769c1f	blind-count comparison over public input and layer counts
+fcmps/src/prover/mod.rs:271	b2cd542660d0	iterator setup over the public input count
+fcmps/src/prover/mod.rs:276	9f483c779e04	`?` on Input::new, which fails only if a published input-tuple point (O~, I~, R, C~, K, all in the proof's input) is the identity; public
+fcmps/src/prover/mod.rs:284	2c58b0f2b094	try_fold/collect over the public input count, plus drop glue
+fcmps/src/prover/mod.rs:285	ab35c7a2e86a	`?` on the collected Result (from :276, public) and the loop over the public input count
+fcmps/src/prover/mod.rs:290	d10b36aa74a5	drop glue of blind's vectors (public counts)
+fcmps/src/prover/mod.rs:332	24f57581a228	`to_xy(leaf.O).unwrap()` on a published leaf point that Output::new already refused as identity; never taken
+fcmps/src/prover/mod.rs:333	7fe9e74cdb04	`to_xy(leaf.I).unwrap()` on a published leaf point that Output::new already refused as identity; never taken
+fcmps/src/prover/mod.rs:334	c48f19c19aeb	`to_xy(leaf.C).unwrap()` on a published leaf point that Output::new already refused as identity; never taken
+fcmps/src/prover/mod.rs:335	3165aa252f71	extend's reserve check; on each iteration its direction depends only on the iteration index (the same growth schedule for every chunk); the extra iterations of a full chunk belong to :331's back-edge
+fcmps/src/prover/mod.rs:348	e92e41f3d370	loop exit over per_input (public input count)
+fcmps/src/prover/mod.rs:351	b44aa6af4918	`if let Some(leaves)`, fixed by root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:353	022533c9412c	the Option test of leaves_cm_x (as_ref/unwrap_or, structural) before the out-of-line flatten_leaves call; the closure's own jumps are :331-:338
+fcmps/src/prover/mod.rs:354	14f4f5d1f813	Vec push capacity over the public layer count; append_branch takes the constant leaf_layer_len
+fcmps/src/prover/mod.rs:356	6ef8053d919d	loop exit over curve_1_layers (public tree depth)
+fcmps/src/prover/mod.rs:357	c749dfef3d58	clone of a branch whose length is constant: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so this is an allocation of fixed size
+fcmps/src/prover/mod.rs:358	c00ccec9b8d1	exit test of `while branch.len() < LAYER_ONE_LEN`: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so the test is false on entry for every path
+fcmps/src/prover/mod.rs:359	e651abb522c6	padding loop back-edge: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so it never runs
+fcmps/src/prover/mod.rs:361	9cb3eb28185a	Vec push and clone of a constant-width branch, public layer count
+fcmps/src/prover/mod.rs:362	d10b36aa74a5	drop glue of the constant-width branch clone
+fcmps/src/prover/mod.rs:363	937e6a72ec10	loop exit over curve_2_layers (public tree depth)
+fcmps/src/prover/mod.rs:364	c749dfef3d58	clone of a branch whose length is constant: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so this is an allocation of fixed size
+fcmps/src/prover/mod.rs:365	459546584b2a	exit test of `while branch.len() < LAYER_TWO_LEN`: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so the test is false on entry for every path
+fcmps/src/prover/mod.rs:366	9a9839298e5e	padding loop back-edge: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so it never runs
+fcmps/src/prover/mod.rs:368	66b29751be2c	Vec push and clone of a constant-width branch, public layer count
+fcmps/src/prover/mod.rs:369	d10b36aa74a5	drop glue of the constant-width branch clone
+fcmps/src/prover/mod.rs:370	bad3ad1fca3a	Vec push over the public input count
+fcmps/src/prover/mod.rs:374	c26f52d5bad6	match on the root kind (public tree depth)
+fcmps/src/prover/mod.rs:379	63dbc42f3dff	append of the root branch, shared by every path and so public, at its public length
+fcmps/src/prover/mod.rs:380	6a40751b2eed	append of the root branch, shared by every path and so public, at its public length
+fcmps/src/prover/mod.rs:386	b67f9b842f52	collect over the public input count
+fcmps/src/prover/mod.rs:390	e7d7a51a966f	prologue of transcript_inputs; loops over the public input count
+fcmps/src/prover/mod.rs:395	e92e41f3d370	loop exit over per_input (public input count)
+fcmps/src/prover/mod.rs:408	df3982fd6101	closure's divisor clone (Poly lengths fixed by public degree bounds via trimmed_to) and the Some wrappers; structural
+fcmps/src/prover/mod.rs:414	6c93838977e4	`to_xy(output.O).unwrap()`: the spent output's O passed Output::new's identity refusal; never taken
+fcmps/src/prover/mod.rs:420	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:423	2713d3e422a4	bounds checks O[0], O[1] on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:427	0a0e58b1ba12	`to_xy(output.I).unwrap()`: the spent output's I passed Output::new's identity refusal; never taken
+fcmps/src/prover/mod.rs:432	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:435	e4c207a4fbb1	bounds checks I[0], I[1] on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:460	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:466	9eb94da622a7	clone of the constant-length dlog Variable array (loop over ScalarBits, allocation); structural
+fcmps/src/prover/mod.rs:468	9ac515b632ba	bounds checks on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:473	7b69d668a12f	`to_xy(output.C).unwrap()`: the spent output's C passed Output::new's identity refusal; never taken
+fcmps/src/prover/mod.rs:478	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:48	c32539d41ce0	compares the lengths of leaves and leaves_cm_x, which assemble_input_path already forced equal (LeafChunkArityMismatch); never taken
+fcmps/src/prover/mod.rs:481	97a26bad9984	bounds checks C[0], C[1] on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:485	b6f77a1fc9ba	`to_xy(output_cm).unwrap()`: opening_matches_chunk (:51) already required to_xy(output_cm) to be Some; never taken
+fcmps/src/prover/mod.rs:490	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:493	697ffea21c87	bounds checks CM[0], CM[1] on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:495	c5496363200a	Vec push over the public input count
+fcmps/src/prover/mod.rs:507	d10b36aa74a5	loop/drop glue over the public input count
+fcmps/src/prover/mod.rs:51	7a4172c0f6e4	let-else on to_xy(output_cm): the spent output's CM is its on-chain PQC leaf commitment and the tree holds its x, so an identity CM is assumed unable to enter the tree (invariant assumed, not traced to the insertion code); never taken for a spendable output
+fcmps/src/prover/mod.rs:518	a5f6b4d988d3	loop exit over branches_2_blinds (public count from the depth and input count)
+fcmps/src/prover/mod.rs:519	a5d4667c3f17	Vec push over the public blind count
+fcmps/src/prover/mod.rs:531	9d8b2b5670d1	tuple/drop glue of append_claimed_point's result; decomposition and divisor lengths are fixed and public
+fcmps/src/prover/mod.rs:536	ef548603c2f5	loop exit over branches_1_blinds (public count from the depth and input count)
+fcmps/src/prover/mod.rs:537	6d7c764d8fdb	Vec push over the public blind count
+fcmps/src/prover/mod.rs:549	9d8b2b5670d1	tuple/drop glue of append_claimed_point's result; decomposition and divisor lengths are fixed and public
+fcmps/src/tape.rs:100	24ef053ca1df	truncate to the public branch_len
+fcmps/src/tape.rs:103	e2b9c16e0955	loop over words_in_branch..commitment_len/128 (public layout) appending empty words
+fcmps/src/tape.rs:104	485a3a213ec8	loop over words_in_branch..commitment_len/128 (public layout) appending empty words
+fcmps/src/tape.rs:108	d10b36aa74a5	loop over words_in_branch..commitment_len/128 (public layout) appending empty words
+fcmps/src/tape.rs:129	b7058aea63fd	Option::map on dlog (Some in prove, None in verify) and its closure/drop glue
+fcmps/src/tape.rs:130	875b6ae919d7	Vec::with_capacity(256), constant
+fcmps/src/tape.rs:131	16fbb24a617a	assert dlog.len() == ScalarBits; the decomposition is always NUM_BITS long; never taken
+fcmps/src/tape.rs:132	deb263ba4401	loop over the scalar decomposition, fixed length ScalarBits; the secret coefficient is converted, not branched on (back-edges only)
+fcmps/src/tape.rs:133	be4fc9036202	loop over the scalar decomposition, fixed length ScalarBits; the secret coefficient is converted, not branched on (back-edges only)
+fcmps/src/tape.rs:136	53908ca09ce6	unwrap of padding, Some whenever dlog is Some (prove mode); never taken
+fcmps/src/tape.rs:137	fa69edca1487	assert padding.len() (2 or 0, fixed per call site) fits; never taken
+fcmps/src/tape.rs:139	8414fbdd3b34	padding.get(i).unwrap_or(ZERO): i over the constant 0..(255-ScalarBits) against the fixed padding length (2 or 0)
+fcmps/src/tape.rs:141	a90d9328af11	assert witness.len() == 255, constant by construction; never taken
+fcmps/src/tape.rs:144	c09ebd10855c	unwrap of `extra`, Some whenever the witness is Some (prove mode); push reallocation over constant lengths
+fcmps/src/tape.rs:146	29576b54e255	Option::map on dlog (Some in prove, None in verify) and its closure/drop glue
+fcmps/src/tape.rs:151	ee48d8af9db4	split_off(COMMITMENT_WORD_LEN) on the fixed 256-long witness (bounds/allocation)
+fcmps/src/tape.rs:156	7dc87e5841db	Vec append/reallocation of the Variable index vectors (constant lengths)
+fcmps/src/tape.rs:158	3442d05962b5	unwrap of variables.pop() on a fixed 256-long Variable vector; never taken
+fcmps/src/tape.rs:159	2d903f5894c6	drain(dlog_bits..255) bounds on a fixed-length Variable vector; never taken
+fcmps/src/tape.rs:160	acfd2f29dc22	GenericArray::from_slice length check and clone of the fixed-length dlog Variable indices
+fcmps/src/tape.rs:162	d10b36aa74a5	drop glue of the Variable vectors (constant lengths)
+fcmps/src/tape.rs:169	cf5838fbde4c	Option::map on the divisor (prove vs verify mode) and its closure/drop glue
+fcmps/src/tape.rs:172	57ebbef7844d	Vec::with_capacity(256), constant
+fcmps/src/tape.rs:173	11404dc02d48	y_coefficients.first().unwrap_or(ZERO): divisor_to_poly always builds a 1-long y_coefficients, a fixed shape
+fcmps/src/tape.rs:178	8df890549abf	assert yx.len() <= YxCoefficients: new_divisor trims yx to DegreeBounds::for_points(public point count), a fixed shape; never taken
+fcmps/src/tape.rs:179	d2110bd415c5	loop over the constant 0..YxCoefficients and yx.get(i) against yx's fixed (public-point-count-derived) length
+fcmps/src/tape.rs:180	1a95d254df51	loop over the constant 0..YxCoefficients and yx.get(i) against yx's fixed (public-point-count-derived) length
+fcmps/src/tape.rs:184	da81d122c87f	assert x_coefficients.len() <= XCoefficients, a fixed shape from trimmed_to's public degree bound; never taken
+fcmps/src/tape.rs:185	7f20050aae7e	assert x_coefficients[0] == ONE: bounds check on a fixed-shape vector, and the blind constructor's normalize_x_coefficient guarantees ONE (an unnormalizable divisor is rejected earlier), so the comparison's outcome is fixed; never taken
+fcmps/src/tape.rs:188	4205ca1a3254	loop over the constant 1..XCoefficients and x_coefficients.get(i) against the fixed (public-degree-bound) length
+fcmps/src/tape.rs:189	eb9b4a3b9ed7	loop over the constant 1..XCoefficients and x_coefficients.get(i) against the fixed (public-degree-bound) length
+fcmps/src/tape.rs:194	9d549597648c	push of the zero coefficient (reallocation over a constant length)
+fcmps/src/tape.rs:196	6f6907475471	assert divisor_witness.len() <= 255, constant; never taken
+fcmps/src/tape.rs:197	5228c582ec12	loop exit of `while divisor_witness.len() < 255`, length constant (1 + Yx + X-1 + 1)
+fcmps/src/tape.rs:198	6fdd242fff85	loop exit of `while divisor_witness.len() < 255`, length constant (1 + Yx + X-1 + 1)
+fcmps/src/tape.rs:203	c09ebd10855c	unwrap of `extra`, Some whenever the witness is Some (prove mode); push reallocation over constant lengths
+fcmps/src/tape.rs:205	29576b54e255	Option::map on the divisor (prove vs verify mode) and its closure/drop glue
+fcmps/src/tape.rs:210	ee48d8af9db4	split_off(COMMITMENT_WORD_LEN) on the fixed 256-long witness (bounds/allocation)
+fcmps/src/tape.rs:215	7dc87e5841db	Vec append/reallocation of the Variable index vectors (constant lengths)
+fcmps/src/tape.rs:217	3442d05962b5	unwrap of variables.pop() on a fixed 256-long Variable vector; never taken
+fcmps/src/tape.rs:221	55534ea605c9	slice bounds and GenericArray::from_slice length checks on constant cursors over a fixed-length Variable vector
+fcmps/src/tape.rs:225	452abd589500	slice bounds and GenericArray::from_slice length checks on constant cursors over a fixed-length Variable vector
+fcmps/src/tape.rs:230	4b77c8c01627	bounds check of variables[cursor_end], constant index; never taken
+fcmps/src/tape.rs:245	9a046ac9e857	Option::map on point (prove vs verify mode)
+fcmps/src/tape.rs:273	119fe0b5b92f	assert commitments.len() == blinds.len(), both public counts; never taken
+fcmps/src/tape.rs:283	fe89645fb88c	branch_lengths.get(i): i below the public commitment count against the public branch count
+fcmps/src/tape.rs:291	c04371bcbb7d	collect/drop loop over the public number of vector commitments
+fcmps/src/tape.rs:292	d10b36aa74a5	collect/drop loop over the public number of vector commitments
+fcmps/src/tape.rs:35	be53c791e88c	if let Some(variables): Some in prove, None in verify (mode)
+fcmps/src/tape.rs:36	11285681012b	assert the word is COMMITMENT_WORD_LEN long (fixed by construction); never taken
+fcmps/src/tape.rs:42	dce317bf261e	`current_j_offset == 0` on the tape's public layout offset
+fcmps/src/tape.rs:43	609a0eee2058	Vec push/extend reallocation of the commitment vectors (lengths public)
+fcmps/src/tape.rs:45	f1d49c7834c7	unwrap of commitments.last_mut(), non-empty whenever the public offset is non-zero; never taken
+fcmps/src/tape.rs:46	6e6ccd91e403	Vec push/extend reallocation of the commitment vectors (lengths public)
+fcmps/src/tape.rs:48	8b0f75720b09	overflow checks on public commitment count/offset arithmetic; never taken
+fcmps/src/tape.rs:49	953cf27f3bec	overflow checks on public commitment count/offset arithmetic; never taken
+fcmps/src/tape.rs:55	b67f9b842f52	collect of the COMMITMENT_WORD_LEN Variable indices; loop over a constant length
+fcmps/src/tape.rs:57	567d5f71b9f2	overflow checks on public commitment count/offset arithmetic; never taken
+fcmps/src/tape.rs:71	fd983ff272c3	assert on the tape's public layout (offset, branch count) and on branch_len, which is a constant (leaf/LAYER_ONE/LAYER_TWO length: transcript_branches pads non-root branches) or the published root layer's length; never taken
+fcmps/src/tape.rs:73	0e8aa5a63123	assert on the tape's public layout (offset, branch count) and on branch_len, which is a constant (leaf/LAYER_ONE/LAYER_TWO length: transcript_branches pads non-root branches) or the published root layer's length; never taken
+fcmps/src/tape.rs:74	123b2555ab50	push of the public branch length (reallocation)
+fcmps/src/tape.rs:75	75c485d331b0	assert on the tape's public layout (offset, branch count) and on branch_len, which is a constant (leaf/LAYER_ONE/LAYER_TWO length: transcript_branches pads non-root branches) or the published root layer's length; never taken
+fcmps/src/tape.rs:76	21067eff59e5	assert on the tape's public layout (offset, branch count) and on branch_len, which is a constant (leaf/LAYER_ONE/LAYER_TWO length: transcript_branches pads non-root branches) or the published root layer's length; never taken
+fcmps/src/tape.rs:80	c9dff3905c71	Option::map on the branch (prove vs verify mode) and the zero-word allocation
+fcmps/src/tape.rs:83	48a4b709e912	assert branch.len() == branch_len, both the public padded/root length; never taken
+fcmps/src/tape.rs:86	ac009d456e53	loop exit of the zero-padding `while branch.len() % 128 != 0`, length public (constant or published root length)
+fcmps/src/tape.rs:87	419994542a13	loop exit of the zero-padding `while branch.len() % 128 != 0`, length public (constant or published root length)
+fcmps/src/tape.rs:93	4f092e56c0f2	Vec::with_capacity(branch_len), public length
+fcmps/src/tape.rs:94	983fe62414a8	loop over 0..words_in_branch (public branch_len / 128) and the Some/None mode map
+fcmps/src/tape.rs:95	3df07f9fa734	loop over 0..words_in_branch (public branch_len / 128) and the Some/None mode map
+fcmps/src/tape.rs:96	01f0a7aee06f	slice-bounds/overflow checks of branch[(b*128)..((b+1)*128)] with b below the public word count; never taken
+fcmps/src/tape.rs:97	d24050ed52a5	loop over 0..words_in_branch (public branch_len / 128) and the Some/None mode map
+fcmps/src/tree.rs:18	54019cf419a9	`new_children.is_empty()`: every caller passes a non-empty chunk; never taken
+fcmps/src/tree.rs:22	55d958626322	hash_grow: Vec::with_capacity's size-overflow checks on the public chunk length (read by disassembly: a setne/seta overflow test and the allocation call); never taken
+fcmps/src/tree.rs:27	6553f35cc486	`g_bold_slice().get(offset)?` with offset 0 below the public generator count; never taken
+fcmps/src/tree.rs:33	d10b36aa74a5	hash_grow's drop glue (read by disassembly): `test capacity; je` before the deallocation of pairs, on its public capacity
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:0	8653d68da4a9	verifier-only (ArithmeticCircuitStatement::verify): line-0 compiler glue (drop/length glue with no source line) inside the verifier; everything in a verifier function is public
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:151	5ce3d37b4e94	`vec![false; V.len()]` allocation and fill over the public Pedersen-commitment count (statement constructor shared with the verifier)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:152	47bf9fde3c93	loop exit of `for constraint in &constraints` over the public constraint list the verifier rebuilds
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:153	8088f9d66577	compares the public generator count with the constraint highest term index (public circuit structure); error only on a malformed statement
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:156	2c7fff8abfc6	compares the public vector-commitment count with the constraint highest C index (public circuit structure); error only on a malformed statement
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:159	ba7e8a7eea65	compares the public Pedersen-commitment count with the constraint highest V index (public circuit structure); error only on a malformed statement
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:162	ea71e37a2c07	`isolated_commitment` Option decided by the constraint public WV weights (statement structure, no witness)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:163	4a300d0a5b81	bounds check of `commitment_is_isolated[index]`, index below the public V count checked on line 159; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:166	856cfc4e1a89	`any` loop over the public per-commitment isolation flags of the statement; error only on a malformed statement
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:169	d10b36aa74a5	block-end drop glue of the isolation-flag Vec (capacity test on a public length)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:183	d10b36aa74a5	function-end drop glue of the constraint and commitment Vecs on the error paths (public statement data lengths and BTreeMap nodes)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:214	a67edd46eac3	`expect` on the inversion of the public transcript challenge y; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:221	cbe5d9fc35ba	`Vec::with_capacity(q)` allocation/overflow check over the public constraint count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:223	6b1ad0111f8e	loop exit of `for _ in 1..q` over the public constraint count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:224	a9c0417f4032	push capacity check and back-edge of the powers-of-z loop over the public constraint count (pre-sized, never grows)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:225	8c9a9f623e26	`expect` on `last()` of the always non-empty vector of powers of the public challenge z; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:230	1493b9a69abc	`truncate(q)` length compare against the public constraint count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:287	3cfdbc5651ac	`?` on statement construction, which fails only on a malformed public statement
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:288	d9350700489d	`?` on witness construction, which fails only on unequal aL/aR lengths (public circuit shape)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:291	32ab66472036	compares the public multiplication-row length with the public generator count n
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:296	e2a58961cb63	`any` loop over the vector openings comparing each opening length with the public n (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:305	4f852b5f8bfd	the direction is the same for every satisfying witness, so it cannot differ between two valid witnesses: `position` loop over the public constraints and the test that each evaluates to zero under the witness, taken only on a prover bug or an unsatisfying witness; the field `!=` is crypto-bigint 0.5.5 ct_eq-then-bool for both curves (dalek-ff-group 0.5.0 FieldElement, HelioseleneField over U256)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:311	d10b36aa74a5	function-end drop glue on the error paths (statement constraints, ZeroizeOnDrop witness zeroize over public vector lengths)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:316	d10b36aa74a5	end of ArithmeticCircuitProver::prove inlined into Fcmp::prove: drop/zeroize glue of the consumed statement and witness, loops over public vector lengths and public-constraint BTreeMap nodes
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:354	e6e99cfdad7a	`zeroize` loop over the public term-vector length and capacity
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:356	df3982fd6101	block-end drop of AI_terms (capacity test)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:367	6403f3af232b	`zeroize` loop over the public term-vector length and capacity
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:369	df3982fd6101	block-end drop of AO_terms (capacity test)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:371	600156ae8eb7	`Vec::with_capacity(n)` allocation/overflow check for sL over the public generator count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:372	0e2bce58d344	`Vec::with_capacity(n)` allocation check for sR over the public generator count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:373	f8aca1848f98	loop exit of `for _ in 0..n` over the public generator count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:374	f061682684d5	push capacity check into the pre-sized sL inside the public 0..n loop (never grows); the random draw is not branched on here
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:375	1f76a3de9210	push back-edge of the `for _ in 0..n` loop over the public generator count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:389	a9831ea7900e	`zeroize` loop over the public term-vector length and capacity
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:391	df3982fd6101	block-end drop of S_terms (capacity test)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:422	c9d8774b78ca	`Vec::with_capacity(is + 1)` allocation check, is = 2c+3 from the public vector-commitment count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:423	f10ce1a839d5	`Vec::with_capacity(is + 1)` allocation check, is = 2c+3 from the public vector-commitment count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:425	20f85272fd13	loop exit of `for _ in 0..(is + 1)` over the public coefficient count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:426	2e5bf04d565a	push capacity check inside the public 0..(is+1) loop
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:427	4749f93d63d3	push back-edge of the public 0..(is+1) loop
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:445	d6298d057e78	loop exit over the public constraints zipped with the public powers of z
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:453	e932eb024b26	`truncate(l_hi + 1)` where l_hi is the highest index in the public WL weights; overflow and length compare
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:454	f271ad9e6bce	`truncate(r_hi + 1)` where r_hi is the highest index in the public WR weights; overflow and length compare
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:455	2aa85d617044	`truncate(o_hi + 1)` where o_hi is the highest index in the public WO weights; overflow check; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:460	df2afa26c322	bounds check of `l[ilr]`, ilr = c+1 below the public length is+1; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:461	6b5c99884394	bounds check of `l[ilr]` and loop over it zipped with the public y_inv powers (public lengths)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:464	0f3f94467b2e	bounds check of `l[ilr]` and loop over it zipped with aL; both lengths public (constraint extent, multiplication count)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:469	1c2ffc2ca72d	bounds check of `l[ilr]`, ilr below the public length; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:470	a721812b2c73	compares two public lengths (WR extent vs multiplication count)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:471	12e69b813fea	slice bound and capacity checks extending from aL at a public offset
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:475	0394ed06545a	bounds check of `l[io]` (public index) and the clone loop of aO over its public length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:477	49030e45d534	bounds check of `l[is]` (public index) and drop of the replaced placeholder
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:479	df4f6bc03a39	bounds check of `r[jlr]` (public index) and drop of the replaced placeholder
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:480	e597ad7b4655	bounds check of `r[jlr]` and `reserve` over the public aR length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:482	45bf43e825d0	bounds check of `r[jlr]` and loop over it zipped with aR*y (public lengths)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:486	0846f5d25654	loop over the remaining aR*y terms (public length difference)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:487	d7388833b52d	bounds check of `r[jlr]` and push back-edge over the public remainder length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:490	6ea9ad6606a6	bounds check of `r[jo]` (public index) and length-n allocation
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:491	587796363416	bounds check of `r[jo]` and loop over o_weights zipped with y (public lengths)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:495	45b1536b5ede	loop `for i in o_weights.len()..n` over public bounds
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:496	12cf91940b9d	bounds check of `r[jo][i]` / `y[i]`, i below the public n; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:499	4f068817160e	bounds check of `r[js]` (public index) and the length-n multiply of sR by y
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:508	9e0beba58df6	loop over the vector openings, the public vector-commitment count c
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:512	d6298d057e78	loop over the public constraints zipped with the public powers of z
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:513	21a9d7d451ef	BTreeMap lookup of the public commitment index i in the constraint WCG keys (public structure)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:517	0bae4c8f9298	`truncate(cg_hi + 1)` with cg_hi the highest index in public WCG weights; overflow and length compare
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:522	e0435b92b8a5	overflow check of `ni - i`, i at most c < ni (public); never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:524	64a61c930aeb	bounds check of `l[j]` (public index) and the clone loop over g_values length (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:525	c872417099c1	bounds check of `r[i]` (public index) and drop of the replaced placeholder
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:530	632ea87185b8	overflow check of `l.len() - 1` and allocation over the public coefficient count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:531	4e723b00852c	loop over the public number of l coefficients
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:532	067ecd6f4a3d	compares the public coefficient index i with ni/2
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:540	20510f6de285	inner loop over the public number of r coefficients
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:552	d1bb276f384d	loop `for _ in (ni / 2)..ni` over public bounds
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:553	11d0ac4eb21d	push back-edge of the public (ni/2)..ni loop
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:556	0ed64ebb4197	slice bound `t.0[(ni + 1)..]` and loop over its public length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:557	60d49ad0631d	push back-edge of the loop over the public t tail length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:560	4753a70eddd1	slice bounds `t.0[(ni / 2)..ni]` and loop over public lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:566	2a2124779bc8	loop over the public t tail length zipped with tau_after_ni
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:577	d45036fbca48	poly_eval loop over the public number of polynomial coefficients
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:578	c5500a7fa3be	poly_eval inner loop over public vector lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:590	d6298d057e78	loop over the public constraints zipped with the public powers of z
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:597	a12f3b13fffc	overflow check of `t.len() - (ni / 2)` and allocation over public lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:598	3235ff082313	`extend` capacity checks over the public tau_before_ni length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:600	9d98aabc5c44	inner_product length assert (V weights vs Pedersen openings, both the public V count) and push capacity check
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:601	eb8a49132e85	`extend` capacity checks over the public tau_after_ni length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:604	eb9ac56d9620	loop over the public tau_x_poly length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:606	d10b36aa74a5	block-end drop glue (capacity test)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:616	dddb7d3f8438	loop over the vector openings, the public vector-commitment count c
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:618	a9434eec92dc	bounds and overflow check of `x[ni - i]`, i at most c; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:639	7dd3e26c1195	`expect` on IpStatement::new over public generator lengths; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:642	86378ede6309	`expect` on IpWitness::new over the public lengths of l and r; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:644	617a50e2de2b	`expect` on the IPA prover length check, public generator vs witness length; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:645	d10b36aa74a5	function-end drop glue for l/r/t/weight vectors (capacity tests and loops over public lengths)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:674	bf26630bc2aa	verifier-only (ArithmeticCircuitStatement::verify): compares the batch-verifier g_bold length with the public generator count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:675	955e5fdedf59	verifier-only (ArithmeticCircuitStatement::verify): `resize` over the public generator count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:676	55961e4bb6c7	verifier-only (ArithmeticCircuitStatement::verify): `resize` over the public generator count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:677	d0eea022f947	verifier-only (ArithmeticCircuitStatement::verify): `resize` over the public generator count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:692	9754015166ab	verifier-only (ArithmeticCircuitStatement::verify): `?` on reading a proof field from the transcript (public)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:695	9754015166ab	verifier-only (ArithmeticCircuitStatement::verify): `?` on reading a proof field from the transcript (public)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:698	9754015166ab	verifier-only (ArithmeticCircuitStatement::verify): `?` on reading a proof field from the transcript (public)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:705	5d1190364194	verifier-only (ArithmeticCircuitStatement::verify): overflow check and allocation over public ni
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:706	d1bb276f384d	verifier-only (ArithmeticCircuitStatement::verify): loop over public bounds (ni/2)..ni
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:707	72e6e04f49c4	verifier-only (ArithmeticCircuitStatement::verify): push back-edge of the public (ni/2)..ni loop
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:71	2779747980ac	compares aL and aR lengths (public multiplication count)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:710	aa163e83bbb6	verifier-only (ArithmeticCircuitStatement::verify): `?` on reading a proof field from the transcript (public)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:713	5b77ae9c735f	verifier-only (ArithmeticCircuitStatement::verify): overflow check and allocation over public t_poly_len and ni
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:714	005b08889e5e	verifier-only (ArithmeticCircuitStatement::verify): loop over public bounds (ni+1)..t_poly_len
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:715	9d3ac04332ae	verifier-only (ArithmeticCircuitStatement::verify): push back-edge of the public loop
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:718	aa163e83bbb6	verifier-only (ArithmeticCircuitStatement::verify): `?` on reading a proof field from the transcript (public)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:726	d6298d057e78	verifier-only (ArithmeticCircuitStatement::verify): loop over the public constraints zipped with powers of z
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:737	9754015166ab	verifier-only (ArithmeticCircuitStatement::verify): `?` on reading a proof field from the transcript (public)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:74	78b4bec77eb5	`is_empty` on the public aL length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:740	9754015166ab	verifier-only (ArithmeticCircuitStatement::verify): `?` on reading a proof field from the transcript (public)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:743	9754015166ab	verifier-only (ArithmeticCircuitStatement::verify): `?` on reading a proof field from the transcript (public)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:75	0b81fc7e2e6b	push capacity check padding an empty aL
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:76	e29bf65e8016	push capacity check padding an empty aR
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:764	d6298d057e78	verifier-only (ArithmeticCircuitStatement::verify): loop over the public constraints zipped with powers of z
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:768	910f7f403f18	verifier-only (ArithmeticCircuitStatement::verify): loop over V weights zipped with the public V commitments
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:774	38eb225a88e2	verifier-only (ArithmeticCircuitStatement::verify): push back-edge over the public V count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:775	d10b36aa74a5	verifier-only (ArithmeticCircuitStatement::verify): loop-end drop glue over public lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:776	93a9dce885ad	verifier-only (ArithmeticCircuitStatement::verify): loop over the public T_before_ni points
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:779	f7142b279f0e	verifier-only (ArithmeticCircuitStatement::verify): bounds check of `x[(ni / 2) + i]` on a public index; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:780	d10b36aa74a5	verifier-only (ArithmeticCircuitStatement::verify): loop-end glue over public lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:781	c03f18008b90	verifier-only (ArithmeticCircuitStatement::verify): loop over the public T_after_ni points
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:784	005232a8d8d6	verifier-only (ArithmeticCircuitStatement::verify): bounds check of `x[ni + 1 + i]` on a public index; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:785	d10b36aa74a5	verifier-only (ArithmeticCircuitStatement::verify): loop-end glue over public lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:797	31e9bbafcf78	verifier-only (ArithmeticCircuitStatement::verify): bounds check of `x[ilr]` / push capacity on public values
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:798	2be4d1102b45	verifier-only (ArithmeticCircuitStatement::verify): bounds check of `x[io]` / push capacity on public values
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:801	ed4d78527fef	verifier-only (ArithmeticCircuitStatement::verify): `while (1 << log2_n) != n` over the public generator count n, unrolled (156 jumps); never-taken bounds/overflow checks on a public index
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:804	c89dcd8258a7	verifier-only (ArithmeticCircuitStatement::verify): bounds check of `h_sum[log2_n]` on a public index; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:805	720c4c0a8835	verifier-only (ArithmeticCircuitStatement::verify): bounds check of `x[is]` / push capacity on public values
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:810	793b061b72d4	verifier-only (ArithmeticCircuitStatement::verify): loop over the public r_weights length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:811	ec5cb3bc10e3	verifier-only (ArithmeticCircuitStatement::verify): bounds check of `g_bold[i]` on a public index; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:812	d10b36aa74a5	verifier-only (ArithmeticCircuitStatement::verify): loop-end glue over public lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:813	9d526df2890f	verifier-only (ArithmeticCircuitStatement::verify): length checks of the public weight vectors
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:815	ee69a5cf9559	verifier-only (ArithmeticCircuitStatement::verify): loop over the public vector-commitment count
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:817	d6298d057e78	verifier-only (ArithmeticCircuitStatement::verify): loop over the public constraints zipped with powers of z
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:818	21a9d7d451ef	verifier-only (ArithmeticCircuitStatement::verify): BTreeMap lookup of the public commitment index in public WCG keys
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:830	9075f1609d68	verifier-only (ArithmeticCircuitStatement::verify): bounds check of `x[j]` / push capacity on public values
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:831	a8098f3d8aa5	verifier-only (ArithmeticCircuitStatement::verify): length checks of public weight vectors in the public commitment loop
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:837	50243642a29d	verifier-only (ArithmeticCircuitStatement::verify): loop over the public h_bold_scalars length
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:838	38f9bb3106ee	verifier-only (ArithmeticCircuitStatement::verify): bounds check of `h_bold[i]` on a public index; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:839	d10b36aa74a5	verifier-only (ArithmeticCircuitStatement::verify): loop-end glue over public lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:851	7dd3e26c1195	verifier-only (ArithmeticCircuitStatement::verify): `expect` on IpStatement::new over public generator lengths; never taken
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:854	d10b36aa74a5	verifier-only (ArithmeticCircuitStatement::verify): function-end drop glue over public lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:89	d10b36aa74a5	function-end drop/zeroize glue of ArithmeticCircuitWitness::new (error path) over public vector lengths
+generalized-bulletproofs/src/inner_product.rs:0	94f255c09513	verifier-only (IpStatement::verify): line-0 compiler glue (drop/length glue with no source line) inside the verifier; everything in a verifier function is public
+generalized-bulletproofs/src/inner_product.rs:123	4ea9a646d249	compares the public generator count with the IPA witness length (public n)
+generalized-bulletproofs/src/inner_product.rs:127	c317fdde7666	`to_vec` copy of the public g_bold generators (allocation and copy over a public length)
+generalized-bulletproofs/src/inner_product.rs:129	4aaf6883e946	copy of the public h_bold generators and `mul_vec` by the public y_inv weights (loops over a public length)
+generalized-bulletproofs/src/inner_product.rs:135	b977f046ddd1	loop exit `while g_bold.len() > 1` on the public, halving generator count
+generalized-bulletproofs/src/inner_product.rs:150	5862892c5013	`Vec::with_capacity(1 + 2 * half)` overflow/allocation check over the public half length
+generalized-bulletproofs/src/inner_product.rs:151	f4f8e727f500	loop exit over a1 zipped with g_bold2 (public half length); the loop pushes IPA witness values but tests only the iterator end
+generalized-bulletproofs/src/inner_product.rs:152	97c8f7730d73	push back-edge over the public half length
+generalized-bulletproofs/src/inner_product.rs:154	369c7d1c836e	loop exit over b2 zipped with h_bold1 (public half length)
+generalized-bulletproofs/src/inner_product.rs:155	ad80636c8668	push back-edge over the public half length
+generalized-bulletproofs/src/inner_product.rs:157	80a14ba43949	push capacity check (pre-sized, never grows)
+generalized-bulletproofs/src/inner_product.rs:160	df3982fd6101	block-end drop of L_terms (capacity test)
+generalized-bulletproofs/src/inner_product.rs:163	3867c2ffbf7d	`Vec::with_capacity(1 + 2 * half)` overflow/allocation check over the public half length
+generalized-bulletproofs/src/inner_product.rs:164	03d4f28e3712	loop exit over a2 zipped with g_bold1 (public half length)
+generalized-bulletproofs/src/inner_product.rs:165	6023d090fe24	push back-edge over the public half length
+generalized-bulletproofs/src/inner_product.rs:167	f7cb780717e9	loop exit over b1 zipped with h_bold2 (public half length)
+generalized-bulletproofs/src/inner_product.rs:168	957d468785c2	push back-edge over the public half length
+generalized-bulletproofs/src/inner_product.rs:170	a9222ca8d82e	push capacity check (pre-sized, never grows)
+generalized-bulletproofs/src/inner_product.rs:172	df3982fd6101	block-end drop of R_terms (capacity test)
+generalized-bulletproofs/src/inner_product.rs:178	7d1f28543f87	`expect` on the inversion of the public transcript challenge x; never taken
+generalized-bulletproofs/src/inner_product.rs:181	9069004cc7ae	`Vec::with_capacity` allocation over the public half length
+generalized-bulletproofs/src/inner_product.rs:182	5d87262ca61b	loop over the public g_bold halves
+generalized-bulletproofs/src/inner_product.rs:183	5eef28b8571c	push back-edge; the two-term vartime multiexp here takes only the public challenges x, x_inv and public generators
+generalized-bulletproofs/src/inner_product.rs:184	d10b36aa74a5	loop-end drop glue over public lengths
+generalized-bulletproofs/src/inner_product.rs:185	b6adb724638c	`Vec::with_capacity` allocation over the public half length
+generalized-bulletproofs/src/inner_product.rs:186	22525326a9f7	loop over the public h_bold halves
+generalized-bulletproofs/src/inner_product.rs:187	ed4033e8d900	push back-edge; the two-term vartime multiexp here takes only the public challenges x, x_inv and public generators
+generalized-bulletproofs/src/inner_product.rs:188	d10b36aa74a5	loop-end drop glue over public lengths
+generalized-bulletproofs/src/inner_product.rs:193	a852d055744a	loop over a zipped with a2 (public half length)
+generalized-bulletproofs/src/inner_product.rs:198	16c868ee524c	loop over b zipped with b2 (public half length)
+generalized-bulletproofs/src/inner_product.rs:201	d10b36aa74a5	end of the folding-loop body: drop glue of the split vectors over public lengths
+generalized-bulletproofs/src/inner_product.rs:215	d10b36aa74a5	function-end drop glue over public lengths
+generalized-bulletproofs/src/inner_product.rs:249	e35632afced0	verifier-only (IpStatement::verify): shift overflow and allocation of `1 << challenges.len()` over the public round count
+generalized-bulletproofs/src/inner_product.rs:255	1c7f69fc726c	verifier-only (IpStatement::verify): loop over the public challenges
+generalized-bulletproofs/src/inner_product.rs:256	27390b46bf09	verifier-only (IpStatement::verify): shift/overflow check on the public round index; never taken
+generalized-bulletproofs/src/inner_product.rs:257	719029a76773	verifier-only (IpStatement::verify): loop `while slots > 0` over a public count
+generalized-bulletproofs/src/inner_product.rs:258	7b2f77642ef8	verifier-only (IpStatement::verify): bounds checks of `products[slots]` on a public index; never taken
+generalized-bulletproofs/src/inner_product.rs:259	e933bcd43e58	verifier-only (IpStatement::verify): bounds check of `products[slots - 1]` on a public index; never taken
+generalized-bulletproofs/src/inner_product.rs:290	bf26630bc2aa	verifier-only (IpStatement::verify): compares the batch-verifier g_bold length with the public generator count
+generalized-bulletproofs/src/inner_product.rs:291	955e5fdedf59	verifier-only (IpStatement::verify): `resize` over the public generator count
+generalized-bulletproofs/src/inner_product.rs:293	224736995bb0	verifier-only (IpStatement::verify): compares the batch-verifier h_bold length with the public generator count
+generalized-bulletproofs/src/inner_product.rs:294	55961e4bb6c7	verifier-only (IpStatement::verify): `resize` over the public generator count
+generalized-bulletproofs/src/inner_product.rs:305	0ac6515966ec	verifier-only (IpStatement::verify): `while (1 << lr_len) < len` over the public generator count, unrolled (128 jumps); never-taken bounds/overflow checks on a public index
+generalized-bulletproofs/src/inner_product.rs:312	b0910cf835b9	verifier-only (IpStatement::verify): `Vec::with_capacity(lr_len)` over the public round count
+generalized-bulletproofs/src/inner_product.rs:313	8d33a0a38068	verifier-only (IpStatement::verify): `Vec::with_capacity(lr_len)` over the public round count
+generalized-bulletproofs/src/inner_product.rs:314	eaf744e1a2c8	verifier-only (IpStatement::verify): `Vec::with_capacity(lr_len)` over the public round count
+generalized-bulletproofs/src/inner_product.rs:315	12c0dbd64dd5	verifier-only (IpStatement::verify): loop over the public round count
+generalized-bulletproofs/src/inner_product.rs:316	d0a3851ae5c6	verifier-only (IpStatement::verify): push capacity check (pre-sized)
+generalized-bulletproofs/src/inner_product.rs:319	55826cb3b4ef	verifier-only (IpStatement::verify): `?` on reading a proof point from the transcript (public)
+generalized-bulletproofs/src/inner_product.rs:321	d15da7f8178a	verifier-only (IpStatement::verify): push capacity check (pre-sized)
+generalized-bulletproofs/src/inner_product.rs:324	55826cb3b4ef	verifier-only (IpStatement::verify): `?` on reading a proof point from the transcript (public)
+generalized-bulletproofs/src/inner_product.rs:327	3ee6a3f6623a	verifier-only (IpStatement::verify): assert on the public transcript challenge; never taken
+generalized-bulletproofs/src/inner_product.rs:328	aa6157b25522	verifier-only (IpStatement::verify): push back-edge over the public round count
+generalized-bulletproofs/src/inner_product.rs:332	430d62de39fe	verifier-only (IpStatement::verify): clone of the public challenge vector
+generalized-bulletproofs/src/inner_product.rs:346	ad45dd6157d7	verifier-only (IpStatement::verify): allocation over the public round count
+generalized-bulletproofs/src/inner_product.rs:347	3424b671a875	verifier-only (IpStatement::verify): `reserve(2 * lr_len)` over the public round count
+generalized-bulletproofs/src/inner_product.rs:350	2655af969eec	verifier-only (IpStatement::verify): loop over the public challenges and proof points
+generalized-bulletproofs/src/inner_product.rs:351	bf6d5e32417b	verifier-only (IpStatement::verify): push capacity check (pre-sized)
+generalized-bulletproofs/src/inner_product.rs:352	b1a51fc1c332	verifier-only (IpStatement::verify): push capacity check on public values
+generalized-bulletproofs/src/inner_product.rs:355	bf27f89d72e3	verifier-only (IpStatement::verify): push back-edge over the public round count
+generalized-bulletproofs/src/inner_product.rs:356	d10b36aa74a5	verifier-only (IpStatement::verify): loop-end drop glue over public lengths
+generalized-bulletproofs/src/inner_product.rs:359	df3982fd6101	verifier-only (IpStatement::verify): block-end drop glue over public lengths
+generalized-bulletproofs/src/inner_product.rs:364	c343fcb2d492	verifier-only (IpStatement::verify): `?` on reading a proof scalar from the transcript (public)
+generalized-bulletproofs/src/inner_product.rs:367	c343fcb2d492	verifier-only (IpStatement::verify): `?` on reading a proof scalar from the transcript (public)
+generalized-bulletproofs/src/inner_product.rs:376	5ad7f8a8a4d1	verifier-only (IpStatement::verify): loop over the public generator count
+generalized-bulletproofs/src/inner_product.rs:377	8ed1c80cfff5	verifier-only (IpStatement::verify): bounds checks of `g_bold[i]` / `product_cache[i]` on a public index; never taken
+generalized-bulletproofs/src/inner_product.rs:380	19cdf7f9011e	verifier-only (IpStatement::verify): loop over the public generator count
+generalized-bulletproofs/src/inner_product.rs:381	f782bcc31676	verifier-only (IpStatement::verify): bounds check of `h_bold[i]` on a public index; never taken
+generalized-bulletproofs/src/inner_product.rs:382	1eba0fcb968a	verifier-only (IpStatement::verify): bounds/overflow checks of `product_cache[len - 1 - i]` on a public index; never taken
+generalized-bulletproofs/src/inner_product.rs:390	d10b36aa74a5	verifier-only (IpStatement::verify): function-end drop glue over public lengths
+generalized-bulletproofs/src/inner_product.rs:43	7694543f8158	compares the IPA witness a and b lengths (public n)
+generalized-bulletproofs/src/inner_product.rs:48	3785c1a7f05f	`is_empty` on the public IPA witness length
+generalized-bulletproofs/src/inner_product.rs:49	09540a80c708	push capacity check padding an empty a
+generalized-bulletproofs/src/inner_product.rs:50	42623d54f756	push capacity check padding an empty b
+generalized-bulletproofs/src/inner_product.rs:52	7a940919e4a6	power-of-two test on the public IPA witness length
+generalized-bulletproofs/src/inner_product.rs:56	d10b36aa74a5	function-end drop glue of the witness on the error path (public lengths)
+generalized-bulletproofs/src/inner_product.rs:75	1aa062f0f608	compares the public h_bold generator count with the public y_inv weight count
+generalized-bulletproofs/src/inner_product.rs:86	d10b36aa74a5	function-end drop glue of IpStatement::new on the error path (public lengths)
+generalized-bulletproofs/src/lib.rs:146	3af7220c3211	`is_empty` on the public g_bold generator list
+generalized-bulletproofs/src/lib.rs:149	f08d58e8d0bc	compares the public g_bold and h_bold lengths
+generalized-bulletproofs/src/lib.rs:152	fcd2dabf8ba1	power-of-two test on the public generator count
+generalized-bulletproofs/src/lib.rs:156	eecbd99b58f4	HashSet construction for the public generator set
+generalized-bulletproofs/src/lib.rs:158	c601a08952c9	`is_identity` on a public generator (and the closure call glue)
+generalized-bulletproofs/src/lib.rs:162	8ab388412459	HashSet insert of a public generator encoding (hashbrown probing over public bytes)
+generalized-bulletproofs/src/lib.rs:165	1557227a6d1c	tests the duplicate flag for the public generator g
+generalized-bulletproofs/src/lib.rs:168	195f6c712f00	tests the duplicate flag for the public generator h
+generalized-bulletproofs/src/lib.rs:171	93aa4b17158c	loop over the public g_bold generators
+generalized-bulletproofs/src/lib.rs:172	695cb656bf47	tests the duplicate flag for a public generator
+generalized-bulletproofs/src/lib.rs:176	5ac3776a6302	loop over the public h_bold generators
+generalized-bulletproofs/src/lib.rs:177	795c40a0c06c	tests the duplicate flag for a public generator
+generalized-bulletproofs/src/lib.rs:185	4a554a0927cd	loop over the public h_bold generators
+generalized-bulletproofs/src/lib.rs:187	80f53a4744ca	compares the public index with the next power of two
+generalized-bulletproofs/src/lib.rs:188	e19ed303a7f9	push capacity check for the public h_sum
+generalized-bulletproofs/src/lib.rs:189	416a7b33953f	overflow check of `next_pow_of_2 *= 2` over the public generator count; never taken
+generalized-bulletproofs/src/lib.rs:200	d10b36aa74a5	function-end drop glue of the generator Vecs and HashSet (public data)
+generalized-bulletproofs/src/lib.rs:212	166960fde33d	verifier-only: `Vec::with_capacity(128)` allocation check
+generalized-bulletproofs/src/lib.rs:232	d10b36aa74a5	verifier-only: function-end drop glue
+generalized-bulletproofs/src/lib.rs:260	c880a0c3d4a9	`generators == 0` on the public requested generator count
+generalized-bulletproofs/src/lib.rs:265	decc19d31444	overflow guard on the public requested generator count
+generalized-bulletproofs/src/lib.rs:268	7491d95f9402	`next_power_of_two` on the public requested generator count
+generalized-bulletproofs/src/lib.rs:269	aee9ad98f6d2	compares the public requested count with the public generator total
+generalized-bulletproofs/src/lib.rs:278	4b238fa00a79	slice bound `h_bold[..generators]`, checked on line 269; never taken
+generalized-bulletproofs/src/lib.rs:297	648b1fc4488f	bounds check of `g_bold[i]`, i below the public multiplication/term count already checked against n; never taken
+generalized-bulletproofs/src/lib.rs:301	ea1c83c8ba8f	bounds check of `h_bold[i]`, i below the public multiplication count already checked against n; never taken
+generalized-bulletproofs/src/lib.rs:336	3fd8c47f6db3	derive line of PedersenVectorOpening: the inlined frames are drop and zeroize only (85 jumps = 24+21+16+14 drop, 4+4+1+1 zeroize), loops over g_values length and capacity, no eq frame (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
+generalized-bulletproofs/src/lib.rs:353	5bd57d5c9722	compares the public g_bold length with the g_values length (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
+generalized-bulletproofs/src/lib.rs:357	f2d09933b638	allocation check of the first term vector
+generalized-bulletproofs/src/lib.rs:358	2828b5237d01	loop over g_values zipped with the public generators (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
+generalized-bulletproofs/src/lib.rs:359	c3627609f6b0	push back-edge over the same public length
+generalized-bulletproofs/src/lib.rs:362	a545755fe828	`zeroize` loop over the public term-vector length and capacity
+generalized-bulletproofs/src/lib.rs:364	d10b36aa74a5	function-end drop glue (capacity test)
+generalized-bulletproofs/src/lib.rs:64	26a8ec882cf7	inlined clone frames of the derived Clone of Generators (g_bold Vec field) under FnOnce::call_once, copy over the public generator count
+generalized-bulletproofs/src/lib.rs:65	b9d124348494	inlined clone frames of the derived Clone of Generators (h_bold Vec field) under FnOnce::call_once, copy over the public generator count
+generalized-bulletproofs/src/lib.rs:66	f42fbb26de3b	inlined clone frames of the derived Clone of Generators (h_sum Vec field) under FnOnce::call_once, copy over the public generator count
+generalized-bulletproofs/src/lincomb.rs:101	c2bc127a3540	`max` of public highest-a-index Options (constraint construction, rebuilt by the verifier)
+generalized-bulletproofs/src/lincomb.rs:102	7ccbf7a2a60e	`max` of public highest-c-index Options (constraint construction)
+generalized-bulletproofs/src/lincomb.rs:103	245c5e900af8	`max` of public highest-v-index Options (constraint construction)
+generalized-bulletproofs/src/lincomb.rs:116	8d01a4bdbb27	`extend` over the public WL term list
+generalized-bulletproofs/src/lincomb.rs:117	f713a0a1df9a	`extend` over the public WR term list
+generalized-bulletproofs/src/lincomb.rs:118	dd15f6f9a2c6	`extend` over the public WO term list
+generalized-bulletproofs/src/lincomb.rs:119	042c87eb8963	loop over the public WCG BTreeMap entries (with BTreeMap search over public keys)
+generalized-bulletproofs/src/lincomb.rs:121	ce94e9763b20	BTreeMap `entry` search over public commitment indices
+generalized-bulletproofs/src/lincomb.rs:122	521088958014	`and_modify` on the entry Occupied/Vacant state decided by public keys
+generalized-bulletproofs/src/lincomb.rs:123	366f73eba250	`or_insert_with` on the public entry state, clone over a public length
+generalized-bulletproofs/src/lincomb.rs:125	682073477491	`extend` over the public WV term list
+generalized-bulletproofs/src/lincomb.rs:14	42856de1e4a3	inlined eq frame of the derived PartialEq on `Variable` in first_layer (assert_eq of two dlog Variable arrays): compares circuit variable references, public structure, never values
+generalized-bulletproofs/src/lincomb.rs:141	e77688d11c21	`extend` over the public WL term list (negated)
+generalized-bulletproofs/src/lincomb.rs:143	3c7ce304b555	`extend` over the public WR term list (negated)
+generalized-bulletproofs/src/lincomb.rs:145	1f8105d74fa7	`extend` over the public WO term list (negated)
+generalized-bulletproofs/src/lincomb.rs:146	042c87eb8963	loop over the public WCG BTreeMap entries (with BTreeMap search over public keys)
+generalized-bulletproofs/src/lincomb.rs:149	ce94e9763b20	BTreeMap `entry` search over public commitment indices
+generalized-bulletproofs/src/lincomb.rs:150	e59194f381bf	`and_modify` on the public entry state and extend over a public length
+generalized-bulletproofs/src/lincomb.rs:154	91b70fb06eb6	`extend` over the public WV term list (negated)
+generalized-bulletproofs/src/lincomb.rs:164	826f7fd39c6b	loop over the public WL terms
+generalized-bulletproofs/src/lincomb.rs:167	00379279cf67	loop over the public WR terms
+generalized-bulletproofs/src/lincomb.rs:170	90defdc3d803	loop over the public WO terms
+generalized-bulletproofs/src/lincomb.rs:173	c2f1a25583af	loop over the public WCG BTreeMap values
+generalized-bulletproofs/src/lincomb.rs:174	1dafb030e5a2	loop over a public WCG term list
+generalized-bulletproofs/src/lincomb.rs:178	e1bda6afbe9f	loop over the public WV terms
+generalized-bulletproofs/src/lincomb.rs:192	b2eef133ce27	push capacity check on the public WL term list
+generalized-bulletproofs/src/lincomb.rs:196	ed4f4e8a0cae	push capacity check on the public WR term list
+generalized-bulletproofs/src/lincomb.rs:200	a29bb5994dd9	push capacity check on the public WO term list
+generalized-bulletproofs/src/lincomb.rs:214	52bc2448605b	BTreeMap `entry` search over public commitment indices
+generalized-bulletproofs/src/lincomb.rs:215	a02d92dcee1f	`and_modify` on the public entry state, push capacity check
+generalized-bulletproofs/src/lincomb.rs:216	d1e12bd1faf2	`or_insert_with` allocation on the public entry state
+generalized-bulletproofs/src/lincomb.rs:220	5094dab27301	push capacity check on the public WV term list
+generalized-bulletproofs/src/lincomb.rs:280	0e1ef2eac493	loop over the public commitment count
+generalized-bulletproofs/src/lincomb.rs:281	0141831ba1e9	`is_zero` on an accumulated public WV constraint weight (statement structure, no witness)
+generalized-bulletproofs/src/lincomb.rs:290	d10b36aa74a5	function-end drop glue of the weight vector (public length)
+generalized-bulletproofs/src/lincomb.rs:314	5b640253bab8	`row.get(index)` Option on a public constraint index vs a public row length, inside the Sum loop
+generalized-bulletproofs/src/lincomb.rs:326	ec09ea1bb816	BTreeMap iteration over the public WCG keys
+generalized-bulletproofs/src/lincomb.rs:330	bf19a6eb99d3	`get(*commitment)` Option on a public commitment index
+generalized-bulletproofs/src/lincomb.rs:339	7332c8a44986	`get(index)` Option on a public Pedersen-opening index
+generalized-bulletproofs/src/lincomb.rs:357	e15319dccb65	`sum` loop over the public term list
+generalized-bulletproofs/src/lincomb.rs:366	7e18d213d994	loop over the public sparse term list in accumulate_vector (indices and weights are statement data)
+generalized-bulletproofs/src/openings.rs:12	3fd8c47f6db3	derive line of Openings: the inlined frames are drop and zeroize only (119 jumps = 35+30+14+12 drop, 10+10+4+4 zeroize), loops over the public opening counts and lengths, no eq frame (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
+generalized-bulletproofs/src/openings.rs:50	04bc8501919d	iterator glue over the public vector-commitment count
+generalized-bulletproofs/src/openings.rs:57	125bb5c6b27e	`ok_or` on the commit length check over public lengths (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
+generalized-bulletproofs/src/openings.rs:59	e3760cd609dc	`collect` / `?` over the public commitment count; error only on a length mismatch
+generalized-bulletproofs/src/openings.rs:70	d10b36aa74a5	function-end drop glue over public lengths
+generalized-bulletproofs/src/point_vector.rs:102	c6df201bf875	`split_off(len / 2)` bound check on the public generator count
+generalized-bulletproofs/src/point_vector.rs:98	c93dda582aff	assert on the public, even, nonzero generator count; never taken
+generalized-bulletproofs/src/scalar_vector.rs:114	119fe0b5b92f	`assert_eq` of two public vector lengths; never taken
+generalized-bulletproofs/src/scalar_vector.rs:130	eb80cb5209ad	zip/sum loop over public vector lengths
+generalized-bulletproofs/src/scalar_vector.rs:14	79c6239ac952	derive line of ScalarVector: the inlined frames are clone only (aL clone in Prover::new), copy loop over the public length, no eq frame
+generalized-bulletproofs/src/scalar_vector.rs:140	8657f16ffd66	`split_off(at)` bound check on the public half length
+generalized-bulletproofs/src/scalar_vector.rs:15	adac0e3bd5ae	struct line of ScalarVector: the inlined frames are clone only (aO clone in prove), copy loop over the public length, no eq frame
+generalized-bulletproofs/src/scalar_vector.rs:19	aac320ab72e0	inlined zeroize frames only: loop over the public vector length and capacity (witness drop)
+generalized-bulletproofs/src/scalar_vector.rs:26	7fb8cc311ebf	bounds check of `self.0[index]` on public indices (challenge powers, constraint indices, a[0]/b[0]); never taken
+generalized-bulletproofs/src/scalar_vector.rs:31	b5360992a211	bounds check of `self.0[index]` on public indices (constraint indices, coefficient slots); never taken
+generalized-bulletproofs/src/scalar_vector.rs:56	9edc66e9748e	loop over the public vector length
+generalized-bulletproofs/src/scalar_vector.rs:88	dbf8d9969eed	`vec![F::ZERO; len]` allocation and fill over a public length
+generalized-bulletproofs/src/transcript.rs:102	66dbcc2f760e	Blake2b buffer handling of a one-byte tag (constant length)
+generalized-bulletproofs/src/transcript.rs:104	fb73d2d15a08	Blake2b buffer handling of a scalar encoding (constant length); the scalar is written into the proof
+generalized-bulletproofs/src/transcript.rs:105	e24d29d96d7b	`extend` capacity check of the proof buffer (constant length)
+generalized-bulletproofs/src/transcript.rs:110	6ff3f191f75d	Blake2b buffer handling of a one-byte tag (constant length)
+generalized-bulletproofs/src/transcript.rs:112	fb73d2d15a08	Blake2b buffer handling of a point encoding (constant length); the point is written into the proof
+generalized-bulletproofs/src/transcript.rs:113	e24d29d96d7b	`extend` capacity check of the proof buffer (constant length)
+generalized-bulletproofs/src/transcript.rs:138	f55e379806c7	Blake2b buffer handling of the public commitment count
+generalized-bulletproofs/src/transcript.rs:143	5a0ca0dfe145	loop over the public vector commitments
+generalized-bulletproofs/src/transcript.rs:146	f55e379806c7	Blake2b buffer handling of the public commitment count
+generalized-bulletproofs/src/transcript.rs:151	d96c20d88a96	loop over the public Pedersen commitments
+generalized-bulletproofs/src/transcript.rs:170	27d987dd4b81	Blake2b buffer handling of a one-byte tag (constant length)
+generalized-bulletproofs/src/transcript.rs:171	215463a4db61	Blake2b finalize over the transcript state (public; constant length)
+generalized-bulletproofs/src/transcript.rs:200	66dbcc2f760e	verifier-only (VerifierTranscript): Blake2b tag update (constant length)
+generalized-bulletproofs/src/transcript.rs:202	50375516659b	verifier-only (VerifierTranscript): length check of the remaining public proof bytes
+generalized-bulletproofs/src/transcript.rs:203	795eafb49a72	verifier-only (VerifierTranscript): error path on a short public proof
+generalized-bulletproofs/src/transcript.rs:205	e1039c1b81c3	verifier-only (VerifierTranscript): Blake2b update and slice bound over public proof bytes
+generalized-bulletproofs/src/transcript.rs:208	3c5ef96a1521	verifier-only (VerifierTranscript): `?` on decoding a public proof scalar
+generalized-bulletproofs/src/transcript.rs:215	6ff3f191f75d	verifier-only (VerifierTranscript): Blake2b tag update (constant length)
+generalized-bulletproofs/src/transcript.rs:217	ee483248abd9	verifier-only (VerifierTranscript): length check of the remaining public proof bytes
+generalized-bulletproofs/src/transcript.rs:218	20e47ec387a3	verifier-only (VerifierTranscript): error path on a short public proof
+generalized-bulletproofs/src/transcript.rs:220	ac01eee84142	verifier-only (VerifierTranscript): Blake2b update and slice bound over public proof bytes
+generalized-bulletproofs/src/transcript.rs:223	ddb6d3ecc9e0	verifier-only (VerifierTranscript): `?` on decoding a public proof point
+generalized-bulletproofs/src/transcript.rs:236	0c9f1adf066b	verifier-only (VerifierTranscript): usize to u64 conversion `?` and Blake2b update of a public count
+generalized-bulletproofs/src/transcript.rs:237	d9b708ffe54f	verifier-only (VerifierTranscript): allocation over the public commitment count
+generalized-bulletproofs/src/transcript.rs:238	1a8a20bab149	verifier-only (VerifierTranscript): loop over the public commitment count
+generalized-bulletproofs/src/transcript.rs:239	c92530f8f21a	verifier-only (VerifierTranscript): `?` on reading a public proof point
+generalized-bulletproofs/src/transcript.rs:242	0d46096124ec	verifier-only (VerifierTranscript): usize to u64 conversion `?` and Blake2b update of a public count
+generalized-bulletproofs/src/transcript.rs:243	2638565c0312	verifier-only (VerifierTranscript): allocation over the public commitment count
+generalized-bulletproofs/src/transcript.rs:244	d541c6d26f39	verifier-only (VerifierTranscript): loop over the public commitment count
+generalized-bulletproofs/src/transcript.rs:245	ae907efe6773	verifier-only (VerifierTranscript): `?` on reading a public proof point
+generalized-bulletproofs/src/transcript.rs:25	6319a4574aac	Blake2b buffer handling of a one-byte tag (constant length)
+generalized-bulletproofs/src/transcript.rs:251	d10b36aa74a5	verifier-only (VerifierTranscript): function-end drop glue over public lengths
+generalized-bulletproofs/src/transcript.rs:26	bbc70b587daf	Blake2b finalize over the transcript state (public; constant length)
+generalized-bulletproofs/src/transcript.rs:263	27d987dd4b81	verifier-only (VerifierTranscript): Blake2b tag update (constant length)
+generalized-bulletproofs/src/transcript.rs:264	215463a4db61	verifier-only (VerifierTranscript): Blake2b finalize over the public transcript state
+generalized-bulletproofs/src/transcript.rs:31	a20a5b94d8ed	assert on the public transcript challenge; never taken
+generalized-bulletproofs/src/transcript.rs:96	2bbf689d964f	`Vec::with_capacity(1024)` allocation check
+generalized-bulletproofs/src/zip_exact.rs:12	119fe0b5b92f	`assert_eq` of two public vector lengths; never taken
+generalized-bulletproofs/src/zip_exact.rs:17	6847d776d76a	zip loop over the public vector length

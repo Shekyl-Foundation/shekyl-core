@@ -1,0 +1,161 @@
+# ct_branch_gate.py: reviewed lines of fips204 (ML-DSA; the Shekyl fork at the rev Cargo.lock pins) outside
+# its coefficient helpers (those are in allowlist.tsv), CA-5's review of 2026-11-30 (CRYPTO_AUDIT.md §5).
+# Keys start with the git checkout's short rev: a new rev re-reviews this list.
+54b76cf/src/conversion.rs:0	df50d10fc875	the inlined sign test of i32::abs at :259, on b - 2^bitlen + 1 from the public parameters a, b; no coefficient is live there
+54b76cf/src/conversion.rs:156	a3f2f110f00b	the overflow check of a + b on the public bit-pack bounds (eta, 2^12, gamma1, ... constants); never taken
+54b76cf/src/conversion.rs:162	77068289daeb	loop exit of `for coeff in w.0` over the fixed 256 coefficients (plus the unswitched `a > 0` test on the public bound a); bit_pack never branches on a coefficient's value (abs_diff/unsigned_abs at :165/:168 compiled branch-free: no jump there)
+54b76cf/src/conversion.rs:171	d79db0d21162	the overflow checks of `bit_index += bitlen` (jb) and the loop-entry compare (jg) on bit_index and the public bitlen; bit_index is a pure function of the coefficient count, never of a value; never taken
+54b76cf/src/conversion.rs:173	5eeec5ffdd56	loop exit of `while bit_index > 7`, bit_index a function of the public bitlen and coefficient count only
+54b76cf/src/conversion.rs:175	d038affc3a75	the bounds check of `bytes_out[byte_index]`, byte_index below the public output length 32*bitlen; never taken
+54b76cf/src/conversion.rs:211	9c1ff0217f2a	pk_decode's `?` on simple_bit_unpack of the public key's t1 bytes (public), and its loop over the public K
+54b76cf/src/conversion.rs:240	d6bf43bb906f	the overflow check of a + b on the public bounds; never taken
+54b76cf/src/conversion.rs:246	35183b7639f4	loop exit of `for byte in v` over the input slice's public length (32*bitlen); never a test of a byte's value
+54b76cf/src/conversion.rs:247	9be725a98302	the shift-amount overflow check of `<< bit_index`, bit_index < 32 a function of the public bitlen and byte count; never taken
+54b76cf/src/conversion.rs:249	c87b4c7467ad	loop exit/entry of `while bit_index >= bitlen` on bit_index and the public bitlen (a function of the byte count only)
+54b76cf/src/conversion.rs:252	f02382357112	the `if a == 0` test of the public parameter a (jne), the bounds check of w_out.0[r_index] with r_index < 256 from the public length (ja), and the overflow check of b - tmask with 0 <= tmask < 2^20 and b <= 2^19 (jo, never taken), even when the bytes are secret (sk_decode s1/s2/t0, expand_mask y)
+54b76cf/src/conversion.rs:259	9739a4aced2f	the overflow checks of b - 2^bitlen + 1 and of i32::abs on it, all from the public a, b; never taken
+54b76cf/src/conversion.rs:280	3d49da659d20	the sign check of usize::try_from(omega) on the public constant omega; never taken
+54b76cf/src/conversion.rs:299	d02330d319ef	loop exit of `for j in 0..256` (fixed count) in hint_bit_pack
+54b76cf/src/conversion.rs:307	6c50d637a296	the test `h[i].0[j] != 0` on the final hint h, which hint_bit_pack receives only from sig_encode after the loop accepted (h as finally output, published in the signature)
+54b76cf/src/conversion.rs:310	1971be789e71	the bounds check of `y_bytes[index]`, index <= the published hint count <= omega (sign_internal rejected any h with more than omega ones); never taken; plus the loop jump
+54b76cf/src/conversion.rs:322	1c243b8e887c	the bounds check of `y_bytes[omega_u + i]`, i below the public K; never taken
+54b76cf/src/conversion.rs:343	1122c16474ee	the sign check of usize::try_from(omega) on the public constant omega; never taken
+54b76cf/src/conversion.rs:357	65b26e151dd1	hint_bit_unpack's validity check of the signature's hint bytes (public, verify path via sig_decode) and its bounds checks
+54b76cf/src/conversion.rs:367	8429aeeefc4d	loop control of `while index < y_bytes[omega_u + i]` on the signature's hint bytes (public, verify path)
+54b76cf/src/conversion.rs:370	151c0848a245	the `index > first` test on counters derived from the public signature's hint bytes (verify path)
+54b76cf/src/conversion.rs:373	f28944a5e431	the ordering check of the signature's hint positions and its bounds checks (public, verify path)
+54b76cf/src/conversion.rs:383	98e6a620d92b	bounds checks of h[i].0[y_bytes[index]] on the public signature's hint positions (verify path)
+54b76cf/src/conversion.rs:395	e04414d40fcc	loop exit of `for i in index..omega` on the public omega and a counter from the public signature (verify path)
+54b76cf/src/conversion.rs:398	97f6e1ece006	the check that the signature's unused hint bytes are zero (public, verify path), and its loop jump
+54b76cf/src/conversion.rs:52	0ba0078c429d	CoeffFromThreeBytes' rejection `z < Q` inside rej_ntt_poly, on the SHAKE128 stream of the public rho (ExpandA)
+54b76cf/src/conversion.rs:89	a5087f554c6b	read by disassembly: the jne tests the public eta == 2 and the je behind it (the nibble == 15 rejection) runs only for eta 2, which ML-DSA-65 (eta 4) never takes; it is ExpandS rejection, public by design either way (CA-5 ruling, 2026-11-30)
+54b76cf/src/conversion.rs:99	b28f44097bd7	ExpandS (FIPS 204 Algorithm 31) rejection on key generation's secret rho' stream: public by design (CA-5 ruling, 2026-11-30). It leaks which nibbles were rejected, not the accepted s1/s2 coefficients; mldsa-native declassifies the same comparison (poly_kl.c: it is fine to leak which coefficients have been rejected)
+54b76cf/src/encodings.rs:116	41a1693536d3	the ilog2 sign check in bit_length(2*eta) on the public eta; never taken
+54b76cf/src/encodings.rs:120	ca89a031dc41	slice bounds of sk[start + i*step ..] with i below the public L and step from eta, and the loop jump; the s1 values go to bit_pack, which does not branch on them
+54b76cf/src/encodings.rs:130	5287dab75202	slice bounds of sk[start + i*step ..] with i below the public K, and the loop jump; s2 values are not tested
+54b76cf/src/encodings.rs:141	22282ad401e7	slice bounds of sk[start + i*step ..] with i below the public K, and the loop jump; t0 values are not tested
+54b76cf/src/encodings.rs:188	41a1693536d3	the ilog2 sign check in bit_length(2*eta) on the public eta; never taken
+54b76cf/src/encodings.rs:192	3551dad6b905	slice bounds and the loop over the public L, and the `?` on bit_unpack(eta, eta) of the secret s1 bytes, which cannot fail: 4-bit fields give 4 - [0, 15] = [-11, 4] and bot = |4 - 16 + 1| = 11, so is_in_range(w, 11, 4) always holds; never taken (the real s1/s2 range check is the fold at :211-214)
+54b76cf/src/encodings.rs:202	90cd567f7be0	slice bounds and the loop over the public K, and the `?` on bit_unpack(eta, eta) of the secret s2 bytes, which cannot fail (range [-11, 4] equals the checked [-bot, b] with bot = 11); never taken
+54b76cf/src/encodings.rs:211	0e91f5bbe86b	loop control of the chain/flat_map iterator over the fixed (L+K)*256 coefficients; no coefficient value is tested
+54b76cf/src/encodings.rs:212	b64131d20bfd	the overflow checks of eta - x and x + eta with x in [-11, 4] (bit_unpack's output range) and eta = 4; never taken
+54b76cf/src/encodings.rs:214	e1a8de72e1eb	judgement call: the single sign test of the constant-time OR-fold over every s1/s2 coefficient, so secret key bytes decide it, but its direction is only the key's well-formedness verdict, which sk_decode returns as Err (and sign_nested surfaces as MalformedSigningKey).
+54b76cf/src/encodings.rs:222	07df345799a1	slice bounds and the loop over the public K, and the `?` on bit_unpack(2^12-1, 2^12) of the secret t0 bytes, which cannot fail: 13-bit fields give 4096 - [0, 8191] = [-4095, 4096] = [-bot, b] with bot = 4095; never taken
+54b76cf/src/encodings.rs:270	270ab1d658e5	the overflow/ilog2 checks of 32 * (1 + bit_length(gamma1 - 1)) on the public gamma1; never taken
+54b76cf/src/encodings.rs:274	e06189389acd	slice bounds of sigma[start + i*step ..] with i below the public L, and the loop jump; the z packed is the accepted, published z
+54b76cf/src/encodings.rs:322	250da517737f	the overflow check in 32 * (bit_length(gamma1 - 1) + 1) on the public gamma1; never taken
+54b76cf/src/encodings.rs:326	a5f2751506cf	slice bounds, the loop over the public L and the `?` on bit_unpack of the signature's z bytes (public, verify path)
+54b76cf/src/encodings.rs:332	321c275ca0f0	the `?` on hint_bit_unpack of the signature's hint bytes (public, verify path)
+54b76cf/src/encodings.rs:347	00bfd082203d	the divide-by-zero and division-overflow checks of (Q - 1) / (2 * gamma2) on the public gamma2; never taken
+54b76cf/src/encodings.rs:358	1f955d1533fd	the ilog2 check in bit_length on the public constant (Q-1)/(2*gamma2) - 1; never taken
+54b76cf/src/encodings.rs:362	552661c871cf	slice bounds of w1_tilde[i*step ..] and the overflow checks of i*step, i below the public K, and the loop jump; w1 values are packed by bit_pack without a value test
+54b76cf/src/hashing.rs:0	0935a89fe715	sample_in_ball's own line-0 code: the merged squeeze and `while j > i` loop of SampleInBall on the stream of H(c_tilde); c is public, published in the signature, and a rejected attempt's challenge is declassified as mldsa-native's sign.c does (random-oracle argument)
+54b76cf/src/hashing.rs:0	33cfbe8e3ba0	sample_in_ball's own line-0 code: the merged squeeze and `while j > i` loop of SampleInBall on the stream of H(c_tilde); c is public, published in the signature, and a rejected attempt's challenge is declassified as mldsa-native's sign.c does (random-oracle argument)
+54b76cf/src/hashing.rs:101	a59bb400950a	loop control of `for i in (256 - tau)..=255` and the overflow check of 256 - tau, on the public tau
+54b76cf/src/hashing.rs:106	5c6d793544ae	the XOF reader's buffer-position checks when squeezing one byte of H(c_tilde) (lengths only; c is public: published in the signature)
+54b76cf/src/hashing.rs:110	bf3ba2cabfe6	SampleInBall's rejection `j > i` on bytes of H(c_tilde): c is public: published in the signature, and a rejected attempt's challenge is declassified as mldsa-native's sign.c does (published for the accepted attempt; assumption: in signing it also runs on c_tilde of rejected attempts, never published, which mldsa-native sign.c:779-783 declassifies as leak-free in the random-oracle model, citing the Round-3 spec 5.5)
+54b76cf/src/hashing.rs:113	5c6d793544ae	the XOF reader's buffer-position checks squeezing a byte of H(c_tilde) inside the rejection loop (c is public: published in the signature)
+54b76cf/src/hashing.rs:122	dfbf6596bae7	the overflow check of i + tau - 256 on the loop index and the public tau; never taken
+54b76cf/src/hashing.rs:123	b7724f91666a	the bounds check of h[index / 8], index < tau <= 64 so index/8 < 8; never taken
+54b76cf/src/hashing.rs:16	06d09f0dbdf2	loop exit of `for b in v` over the public number of input slices
+54b76cf/src/hashing.rs:165	8e6afb58dee8	loop exit of `while j < 256` in RejNTTPoly on the stream of the public rho (ExpandA)
+54b76cf/src/hashing.rs:17	42bd89b68e79	Shake256::update's block-buffer logic, which branches on the input slice lengths (public) and not on the bytes
+54b76cf/src/hashing.rs:170	a7211e509d50	the XOF reader's buffer-position checks in RejNTTPoly (lengths only; public rho)
+54b76cf/src/hashing.rs:216	3b3b7ebd83de	loop exit of `for r in rhos` over the fixed three slices (rho', r, 0)
+54b76cf/src/hashing.rs:217	9548c0482808	digest_blocks' block-buffer logic on the fixed input lengths (64+1+1 bytes); it branches on lengths, not on rho' bytes
+54b76cf/src/hashing.rs:225	8e6afb58dee8	ExpandS (FIPS 204 Algorithm 31) rejection on key generation's secret rho' stream: public by design (CA-5 ruling, 2026-11-30). It leaks which nibbles were rejected, not the accepted s1/s2 coefficients; mldsa-native declassifies the same comparison (poly_kl.c: it is fine to leak which coefficients have been rejected)
+54b76cf/src/hashing.rs:228	705d068e9402	the refill test `pos == block.len()`: pos advances by one every iteration and resets at 136, so its direction is a function of the iteration index alone (every 136th byte); how many iterations run is the secret-dependent exit at :225
+54b76cf/src/hashing.rs:233	54ec7b4290ef	the bounds check of block[pos], pos < 136 after :228's refill; never taken
+54b76cf/src/hashing.rs:243	ca9e26b92d23	ExpandS (FIPS 204 Algorithm 31) rejection on key generation's secret rho' stream: public by design (CA-5 ruling, 2026-11-30). It leaks which nibbles were rejected, not the accepted s1/s2 coefficients; mldsa-native declassifies the same comparison (poly_kl.c: it is fine to leak which coefficients have been rejected)
+54b76cf/src/hashing.rs:255	06004d2a7c48	ExpandS (FIPS 204 Algorithm 31) rejection on key generation's secret rho' stream: public by design (CA-5 ruling, 2026-11-30). It leaks which nibbles were rejected, not the accepted s1/s2 coefficients; mldsa-native declassifies the same comparison (poly_kl.c: it is fine to leak which coefficients have been rejected)
+54b76cf/src/hashing.rs:256	764cc81b4b6f	ExpandS (FIPS 204 Algorithm 31) rejection on key generation's secret rho' stream: public by design (CA-5 ruling, 2026-11-30). It leaks which nibbles were rejected, not the accepted s1/s2 coefficients; mldsa-native declassifies the same comparison (poly_kl.c: it is fine to leak which coefficients have been rejected)
+54b76cf/src/hashing.rs:286	ef195d2bfbf4	the stack-probe loop at expand_a's entry (a back-edge on the function's signature line), over the fixed frame size
+54b76cf/src/hashing.rs:33	5615c31065f0	loop exit of `for i in inputs` over the public number of input slices (the bytes hashed are secret, the count is not)
+54b76cf/src/hashing.rs:34	0fd437db99a9	digest_blocks' block-buffer logic on the public input lengths, not on the secret bytes
+54b76cf/src/hashing.rs:353	397758dd6c3c	the ilog2 and overflow checks of 1 + bit_length(gamma1 - 1) on the public gamma1; never taken
+54b76cf/src/hashing.rs:360	1a8d4f934877	the u16 overflow check of mu + r (kappa + r; kappa is the attempt counter, public-by-design) and the loop over the public L; never taken
+54b76cf/src/hashing.rs:364	3f957dfd6747	a ja I did not identify (P class; likely the bounds check of v[0..32*c], 32*c = 640 from the public gamma1, hoisted to the call); only public lengths and kappa are live there, no mask byte is loaded before :368
+54b76cf/src/hashing.rs:368	9525f3fb9307	the `.expect` on bit_unpack(gamma1-1, gamma1) of the secret mask bytes, which cannot fail: 20-bit fields give 2^19 - [0, 2^20-1] = [-2^19+1, 2^19] = [-bot, b] with bot = 2^19-1; never taken
+54b76cf/src/hashing.rs:38	110a38d4caea	loop exit of `for chunk in out.chunks_mut(136)` over the public output length
+54b76cf/src/hashing.rs:380	d10b36aa74a5	the zeroize loop of the Zeroizing<[u8; 640]> v at expand_mask's exit, over the fixed length
+54b76cf/src/hashing.rs:55	9d2938e8d4e5	the zeroize loop of scrub_hash_stack's fixed 256-word area
+54b76cf/src/hashing.rs:65	06d09f0dbdf2	loop exit of `for b in v` over the public number of input slices (ExpandA on the public rho)
+54b76cf/src/hashing.rs:66	42bd89b68e79	Shake128::update's block-buffer logic on the public input lengths (public rho)
+54b76cf/src/hashing.rs:86	f3fe5b441639	the sign check of usize::try_from(tau) on the public tau; never taken
+54b76cf/src/hashing.rs:98	b53b7664fd33	the XOF reader's buffer-position checks squeezing the first 8 bytes of H(c_tilde) (lengths only; c is public: published in the signature)
+54b76cf/src/lib.rs:280	68038ff8d7fa	the `?` on ml_dsa::key_gen's Result, which fails only when the RNG fails (Shekyl's SeededRng); no key value decides it
+54b76cf/src/lib.rs:323	188cf0867e38	the `?` on rng.try_fill_bytes for rnd, which fails only when the RNG fails; not a test of the random bytes
+54b76cf/src/lib.rs:332	53ecb71ac2dd	the `?` on sign_internal's Result, Err only after MAX_SIGN_ATTEMPTS = 814 attempts (public-by-design: the attempt bound of the rejection loop)
+54b76cf/src/lib.rs:414	a494264b75a8	the verifier's `ctx.len() > 255` check on the public context length
+54b76cf/src/lib.rs:549	bacae9ac8f0a	the `?` on expand_private, which propagates sk_decode's well-formedness verdict (the encodings.rs:214 judgement call): not taken for any keygen-encoded key, and the verdict is the returned Result
+54b76cf/src/lib.rs:554	35f1fdde2e63	the stack-probe loop at into_bytes' entry (back-edge on the signature line), over the fixed frame size
+54b76cf/src/lib.rs:561	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients (mont_reduce has no branch)
+54b76cf/src/lib.rs:566	20c04b602059	loop exit of core::array::from_fn over the fixed 256 coefficients (center_mod is branch-free)
+54b76cf/src/lib.rs:571	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients
+54b76cf/src/lib.rs:575	20c04b602059	loop exit of core::array::from_fn over the fixed 256 coefficients
+54b76cf/src/lib.rs:581	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients
+54b76cf/src/lib.rs:585	20c04b602059	loop exit of core::array::from_fn over the fixed 256 coefficients
+54b76cf/src/lib.rs:599	aea09a5cea51	the `?` on expand_public of the public key bytes (public)
+54b76cf/src/lib.rs:612	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients of the public key
+54b76cf/src/ml_dsa.rs:110	9702794e2951	the XOF reader's buffer-position checks squeezing tr = H(pk) (lengths only; pk public)
+54b76cf/src/ml_dsa.rs:120	ac41224340a3	loop exit of core::array::from_fn over the fixed 256 coefficients of the public t1
+54b76cf/src/ml_dsa.rs:150	d10b36aa74a5	the zeroize loop of key_gen_internal's Zeroizing buffers (h2, 128 bytes) at scope exit, over the fixed length
+54b76cf/src/ml_dsa.rs:159	242c06c95cfa	the XOF reader's buffer-position checks squeezing the 64-byte mu (lengths only)
+54b76cf/src/ml_dsa.rs:184	d6cc624f5763	the stack-probe loop at sign_internal's entry (back-edge on the signature line), over the fixed frame size
+54b76cf/src/ml_dsa.rs:236	42c399a2638d	public-by-design (FIPS 204 Alg 7 rejection loop): `attempts == MAX_SIGN_ATTEMPTS` on the attempt counter, the loop's iteration count
+54b76cf/src/ml_dsa.rs:255	806c5cc73163	loop exit of core::array::from_fn over the fixed 256 coefficients (high_bits is a helper, reviewed separately)
+54b76cf/src/ml_dsa.rs:263	2bd56ecdfff2	the XOF reader's buffer-position checks squeezing c_tilde (lengths only, not the bytes)
+54b76cf/src/ml_dsa.rs:274	1ab5788b26b7	loop exit of core::array::from_fn over the fixed 256 coefficients of c*s1 (no value test)
+54b76cf/src/ml_dsa.rs:284	1ab5788b26b7	loop exit of core::array::from_fn over the fixed 256 coefficients of c*s2 (no value test)
+54b76cf/src/ml_dsa.rs:292	6863be1156df	public-by-design (FIPS 204 Alg 7 rejection loop): the lone je is (by position and shape) the drop-flag test before re-assigning z (ZeroizeOnDrop R, declared uninitialised outside the loop): false on the first attempt, true after, so it depends only on the attempt number
+54b76cf/src/ml_dsa.rs:293	094f55c10e49	loop exits over the fixed 256 coefficients, and the overflow check of y + c*s1 with |y| <= 2^19 and c*s1 in [0, Q) from inv_ntt's full_reduce32, so |sum| < 2^19 + Q < 2^24; never taken
+54b76cf/src/ml_dsa.rs:298	66a604822b4d	loop exit of core::array::from_fn over the fixed 256 coefficients of r0
+54b76cf/src/ml_dsa.rs:299	91f4bb0eb7ad	the overflow check of w - c*s2 with both in [0, Q) (inv_ntt ends in full_reduce32), so the difference is in (-Q, Q); never taken
+54b76cf/src/ml_dsa.rs:309	44a9663f6781	public-by-design (FIPS 204 Alg 7 rejection loop): the two jge are the retry tests `z_norm >= gamma1 - beta` and `r0_norm >= gamma2 - beta` (infinity_norm is branch-free in the fork); the || short-circuit means the path shows which of the two rejected, which mldsa-native sign.c:597-602 and :857-858 declassifies as fine to leak (Round-3 spec 5.5).
+54b76cf/src/ml_dsa.rs:319	1ab5788b26b7	loop exit of core::array::from_fn over the fixed 256 coefficients of c*t0
+54b76cf/src/ml_dsa.rs:327	4ff5424c8d4a	public-by-design (FIPS 204 Alg 7 rejection loop): the lone je is (by position and shape) the drop-flag test before re-assigning h (ZeroizeOnDrop R, uninitialised outside the loop): true iff an earlier attempt passed :309 and was rejected at :342-343, i.e. the rejection history those by-design branches already show
+54b76cf/src/ml_dsa.rs:328	66a604822b4d	loop exit of core::array::from_fn over the fixed 256 coefficients of h (make_hint is a helper)
+54b76cf/src/ml_dsa.rs:331	1c3cf4603150	the overflow check of Q - c*t0 with c*t0 in [0, Q) from inv_ntt's full_reduce32; never taken
+54b76cf/src/ml_dsa.rs:332	b7e1d1b20f0f	the overflow checks of w - c*s2 + c*t0 with all three in [0, Q), so every partial result is in (-Q, 2Q); never taken
+54b76cf/src/ml_dsa.rs:342	9990b688be8e	public-by-design (FIPS 204 Alg 7 rejection loop): the jge is the retry test `infinity_norm(c*t0) >= gamma2` (norm branch-free), its back-edge to the loop head
+54b76cf/src/ml_dsa.rs:343	949934580f26	public-by-design (FIPS 204 Alg 7 rejection loop): the jg is the retry test `number of ones in h > omega` (mldsa-native sign.c:874-875 declassifies h_invalid); the jne are the sum loops over the fixed K x 256 coefficients; the jo are i32 overflow checks of sums of h coefficients each in {0, 1}, at most 6*256 = 1536; never taken
+54b76cf/src/ml_dsa.rs:36	e3ef22ec79de	the stack-probe loop at key_gen's entry (back-edge on the signature line), over the fixed frame size
+54b76cf/src/ml_dsa.rs:364	87776e67e810	loop exit of core::array::from_fn over the fixed 256 coefficients of the accepted z (center_mod branch-free)
+54b76cf/src/ml_dsa.rs:368	d10b36aa74a5	public-by-design (FIPS 204 Alg 7 rejection loop): the je at sign_internal's closing brace was not identified; the only work there is drop glue for z/h/rho'' (ZeroizeOnDrop, drop flags), whose direction is constant on the success path (both initialised) and otherwise depends only on the attempt history; no coefficient is compared there
+54b76cf/src/ml_dsa.rs:383	bc8c23f5a2dc	the stack-probe loop at verify_internal's entry, over the fixed frame size (verifier)
+54b76cf/src/ml_dsa.rs:400	0209d5c8981d	the verifier's check of sig_decode's Result on the public signature
+54b76cf/src/ml_dsa.rs:408	1dafd63953b2	the verifier's check that the decoded hint is present (public signature)
+54b76cf/src/ml_dsa.rs:432	1ab5788b26b7	loop exit of core::array::from_fn over the fixed 256 coefficients (verifier)
+54b76cf/src/ml_dsa.rs:433	a6d42467e7c2	the i32 overflow check of az_hat - mont_reduce(c_hat*t1) on public data in the verifier (az_hat a sum of L Montgomery results, each below Q in magnitude)
+54b76cf/src/ml_dsa.rs:441	309f3edd6ad4	verify_internal's use_hint closure (the core Wrapped::call_mut symbol is from_fn's wrapper, verifier-side despite verifier_only=no): loop exit over 256 and bounds checks on the public hint and w'
+54b76cf/src/ml_dsa.rs:451	f59ca44d6c3e	the XOF reader's buffer-position checks squeezing c_tilde' (verifier, lengths only)
+54b76cf/src/ml_dsa.rs:454	2ff93c19174d	the overflow check of gamma1 - beta on public constants (verifier); never taken
+54b76cf/src/ml_dsa.rs:465	b70f7879d28d	the stack-probe loop at expand_private's entry, over the fixed frame size
+54b76cf/src/ml_dsa.rs:470	bb25b5d56479	the `?` on sk_decode, propagating its well-formedness verdict (the encodings.rs:214 judgement call): not taken for any keygen-encoded key; the verdict is the returned Result
+54b76cf/src/ml_dsa.rs:497	94ab39b8e5a2	the stack-probe loop at expand_public's entry, over the fixed frame size
+54b76cf/src/ml_dsa.rs:502	55252633198f	the `?` on pk_decode of the public key bytes (public)
+54b76cf/src/ml_dsa.rs:508	2d0e54c6ba40	the XOF reader's buffer-position checks squeezing tr = H(pk) (public)
+54b76cf/src/ml_dsa.rs:514	ac41224340a3	loop exit of core::array::from_fn over the fixed 256 coefficients of the public t1
+54b76cf/src/ml_dsa.rs:52	ed51871c1289	the `?` on rng.try_fill_bytes for xi, which fails only when the RNG fails; not a test of the seed bytes
+54b76cf/src/ml_dsa.rs:99	b6f430a997bf	loop exit of core::array::from_fn over the fixed 256 coefficients (full_reduce32 branch-free)
+54b76cf/src/ntt.rs:124	9f69f9fafcbc	loop exit of `for w_poly in &mut w_out` over the fixed KL polynomials
+54b76cf/src/ntt.rs:133	f6d895363752	loop exit of `while len < 256`, len a fixed power-of-two schedule
+54b76cf/src/ntt.rs:139	a524f542879d	loop exit of `while start < 256` on the fixed start/len schedule
+54b76cf/src/ntt.rs:142	dcb4e5bd1a08	the underflow check of `m -= 1`, m running 256 down to 1 on the fixed schedule; never taken
+54b76cf/src/ntt.rs:145	6d57eb3801b2	the negation-overflow/bounds check of -ZETA_TABLE_MONT[m], m < 256 and a constant table value; never taken
+54b76cf/src/ntt.rs:148	d24390bca2d7	loop exit of `for j in start..(start + len)` on the fixed schedule
+54b76cf/src/ntt.rs:151	416fe2e0d3e0	the bounds check of w_poly.0[j], j < 256 on the fixed schedule; never taken
+54b76cf/src/ntt.rs:154	2f7a7e7eb17a	the bounds check of w_poly.0[j + len] (public index) and the overflow check of t + w[j+len]: inputs are reduced below Q first (:96) and after layer k every |w| < 2^k*Q, at most 256*Q = 2,145,386,752 < 2^31 (bound at ntt.rs:103-109); never taken
+54b76cf/src/ntt.rs:157	3ae954875ece	the overflow check of t - w[j+len], bounded like :154 by 256*Q < 2^31 after the input reduction; never taken
+54b76cf/src/ntt.rs:181	a79ec80b5cd7	loop exit of `for i in &mut w_poly.0` over the fixed 256 coefficients
+54b76cf/src/ntt.rs:34	c02efc10cd30	loop exit of `while len >= 1`, len a fixed power-of-two schedule
+54b76cf/src/ntt.rs:40	a524f542879d	loop exit of `while start < 256` on the fixed schedule
+54b76cf/src/ntt.rs:43	ba7931d5ebe1	the overflow/bounds check of `m += 1`, m running 1 to 255 on the fixed schedule; never taken
+54b76cf/src/ntt.rs:46	99b669e35aaa	the bounds check of ZETA_TABLE_MONT[m], m < 256 on the fixed schedule; never taken
+54b76cf/src/ntt.rs:49	d24390bca2d7	loop exit of `for j in start..(start + len)` on the fixed schedule
+54b76cf/src/ntt.rs:52	97187b0035a6	the bounds check of w_poly.0[j + len], j + len < 256 on the fixed schedule; never taken
+54b76cf/src/ntt.rs:55	630e9dd2e608	the overflow check of w[j] - t on secret coefficients (y, c, s1, s2, t0): every input is at most 2^19 in magnitude and each of the 8 layers adds a Montgomery result below Q, so |w| < 2^19 + 8Q < 2^27 (ntt.rs:15-17); never taken
+54b76cf/src/ntt.rs:58	6adc030070ba	the overflow check of w[j] + t, bounded like :55 by 2^19 + 8Q < 2^27; never taken
+54b76cf/src/ntt.rs:96	1d6937bc3f24	loop exits of core::array::from_fn over the fixed KL x 256 coefficients (partial_reduce32 branch-free)
+54b76cf/src/types.rs:110	e4668f62e69c	the derived Zeroize/ZeroizeOnDrop loop over R's fixed 256 coefficients (drop glue), a back-edge on a fixed count
+54b76cf/src/types.rs:117	dd73dcb5ae81	the derived Zeroize/ZeroizeOnDrop loop over T's fixed 256 coefficients (drop glue, including [[T; 5]; 6]), a back-edge on a fixed count
