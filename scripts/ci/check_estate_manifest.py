@@ -15,20 +15,23 @@ that touch `.cursor/rules/` and daily). The fix for any failure in a consumer
 is to copy the file again from shekyl-core, never to edit the copy.
 
 The compare is one path. It hashes the file list it is given and holds that
-list to the manifest. Membership is decided before the compare.
+list to the manifest. Membership is decided before the compare. What the
+compare prints is a `SetName`: the `--set` key, the noun in the sentence,
+and the manifest path a person sees.
 
 A fixed copy set is a `FixedCopy`: a subdirectory, a manifest, and the file
 list. `--set ct-barrier` is the value barrier `rust/shekyl-ct-barrier`,
 canonical in shekyl-core (Rick, 2026-11-29), whose `src/lib.rs`, `AUDIT.md`
 and `LICENSE` another repository carries as a hash-checked copy. Paths in
 its manifest are relative to the crate; a consumer passes its copy's
-directory as `--root`. A further fixed copy set is another `FixedCopy`.
+directory as `--root`. A further fixed copy set is another `FixedCopy`
+passed to `collect_fixed`. The constructor refuses a blank field, a member
+that is not a file under the set root, and the estate's name.
 
-The estate is the one discovered set, and it is not a `FixedCopy`. Its
-membership is every `scope: estate` rule plus the companions in `ALSO`.
-That scan, the rule floor, and the stray-file check belong to the estate
-caller. A second discovered set needs its own caller; an empty file list
-is not a way to say "discover me."
+The estate is the one discovered set. It has a `SetName` and it is not a
+`FixedCopy`. Its membership is every `scope: estate` rule plus the
+companions in `COMPANIONS`. That scan, the rule floor, and the stray-file
+check belong to the estate caller.
 
 Usage:
   check_estate_manifest.py                       shekyl-core: the manifest matches the files
@@ -53,7 +56,9 @@ from dataclasses import dataclass
 
 RULES = ".cursor/rules"
 MANIFEST = f"{RULES}/ESTATE_MANIFEST"
-ALSO = (
+# Files that travel with the estate rules and are not discovered by the
+# scope scan. The manifest floor is the rule floor plus this list.
+COMPANIONS = (
     f"{RULES}/vacated-numbers.tsv",
     "scripts/ci/check_estate_manifest.py",
     "scripts/ci/check_rule_scope.py",
@@ -62,9 +67,8 @@ ALSO = (
 # Fewer discovered estate rules, and a green canonical manifest would mean
 # the gate checked nothing (rule 47).
 MIN_ESTATE_RULES = 5
-# The estate manifest lists those rules plus every companion in ALSO.
 # A consumer file with fewer rows is not shekyl-core's estate manifest.
-MIN_ESTATE_MANIFEST_ROWS = MIN_ESTATE_RULES + len(ALSO)
+MIN_ESTATE_MANIFEST_ROWS = MIN_ESTATE_RULES + len(COMPANIONS)
 # How many digest characters a drift line shows. The compare is on the
 # full digest; the prefix is only so the line stays readable.
 SHOWN_DIGEST_CHARS = 12
@@ -80,6 +84,65 @@ CT_HEADER = (
     "# copy of the barrier. sha256 and path (relative to the crate), one per line.\n"
     "# Generated: scripts/ci/check_estate_manifest.py --set ct-barrier --write. Never edit by hand.\n"
 )
+
+
+def copy_member_fault(path: str) -> str | None:
+    """Why ``path`` cannot be a member of a fixed copy set, or None when it can.
+
+    A member is a relative file under the set root. The manifest writes it
+    with forward slashes on every platform, so the check is on that spelling.
+    """
+    if not path or path.startswith("/"):
+        return "blank or absolute"
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return "not a file under the set root"
+    return None
+
+
+@dataclass(frozen=True)
+class SetName:
+    """The words one copy set prints, and whether its fix line carries ``--set``.
+
+    ``is_default`` is the set the command runs when ``--set`` is omitted.
+    A fixed copy set is never that set.
+    """
+
+    key: str
+    noun: str
+    label: str
+    is_default: bool
+
+    def __post_init__(self) -> None:
+        missing = [
+            field
+            for field, value in (("key", self.key), ("noun", self.noun), ("label", self.label))
+            if not value
+        ]
+        if missing:
+            raise SystemExit(f"copy set name is missing {', '.join(missing)}")
+
+    def canonical_ok(self, count: int) -> str:
+        return f"OK: {self.label} matches the {count} {self.noun} files."
+
+    def consumer_ok(self, count: int) -> str:
+        return f"OK: {count} {self.noun} files match shekyl-core dev."
+
+    def canonical_drift(self) -> str:
+        return f"FAIL: {self.label} does not match the {self.noun} files:"
+
+    def consumer_drift(self) -> str:
+        return f"FAIL: the {self.noun} files drifted from shekyl-core dev:"
+
+    def fix_write(self) -> str:
+        flag = "" if self.is_default else f" --set {self.key}"
+        return (
+            "Fix: scripts/ci/check_estate_manifest.py"
+            f"{flag} --write, in the same commit as the {self.noun} edit."
+        )
+
+    def fix_copy(self) -> str:
+        return f"Fix: copy each file again from shekyl-core dev; never edit the {self.noun} copy here."
 
 
 @dataclass(frozen=True)
@@ -98,65 +161,61 @@ class FixedCopy:
     subdir: str
     files: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        if self.key == ESTATE_KEY:
+            raise SystemExit(f"fixed copy set {self.key!r} uses the estate set's name")
+        missing = [
+            field
+            for field, value in (
+                ("key", self.key),
+                ("noun", self.noun),
+                ("manifest", self.manifest_rel),
+                ("header", self.header),
+                ("subdir", self.subdir),
+            )
+            if not str(value).strip()
+        ]
+        if not self.files:
+            missing.append("files")
+        if missing:
+            raise SystemExit(f"fixed copy set {self.key!r} is missing {', '.join(missing)}")
+        seen: set[str] = set()
+        for path in self.files:
+            fault = copy_member_fault(path)
+            if fault:
+                raise SystemExit(f"fixed copy set {self.key!r} member {path!r} is {fault}")
+            if path in seen:
+                raise SystemExit(f"fixed copy set {self.key!r} lists {path} twice")
+            seen.add(path)
+
     def label(self) -> str:
         return f"{self.subdir}/{self.manifest_rel}"
+
+    def name(self) -> SetName:
+        return SetName(self.key, self.noun, self.label(), is_default=False)
 
     def canonical_root(self, repo_root: str) -> str:
         return os.path.join(repo_root, self.subdir)
 
-
-@dataclass(frozen=True)
-class CopyReport:
-    """The sentences one copy set prints. They are a function of its name.
-
-    ``key`` is the ``--set`` value. The estate is the default, so its fix
-    line carries no ``--set``. ``label`` is the manifest path a person sees.
-    """
-
-    noun: str
-    key: str
-    label: str
-
-    def canonical_ok(self, count: int) -> str:
-        return f"OK: {self.label} matches the {count} {self.noun} files."
-
-    def consumer_ok(self, count: int) -> str:
-        return f"OK: the {self.noun} copy's {count} files match shekyl-core dev."
-
-    def canonical_drift(self) -> str:
-        return f"FAIL: {self.label} does not match the {self.noun} files:"
-
-    def consumer_drift(self) -> str:
-        return f"FAIL: the {self.noun} copy drifted from shekyl-core dev:"
-
-    def fix_write(self) -> str:
-        flag = "" if self.key == ESTATE_KEY else f" --set {self.key}"
-        return (
-            "Fix: scripts/ci/check_estate_manifest.py"
-            f"{flag} --write, in the same commit as the edit."
-        )
-
-    def fix_copy(self) -> str:
-        return "Fix: copy each file again from shekyl-core dev; never edit the copy here."
+    def missing_prefix(self) -> str:
+        return f"{self.subdir}/"
 
 
-def register_fixed(*specs: FixedCopy) -> dict[str, FixedCopy]:
+def collect_fixed(*specs: FixedCopy) -> dict[str, FixedCopy]:
     """The fixed copy sets, keyed by ``--set``.
 
-    A blank registration or a second use of a name refuses to start. An
-    empty registry is legitimate: the estate caller does not need one.
+    A repeated key refuses to start. The estate is not a member: it has its
+    own caller. A further fixed set is another argument.
     """
     registered: dict[str, FixedCopy] = {}
     for spec in specs:
-        if spec.key == ESTATE_KEY or spec.key in registered:
-            raise SystemExit(f"fixed copy set {spec.key!r} is already a set name")
-        named = (spec.key, spec.noun, spec.manifest_rel, spec.header, spec.subdir, spec.files)
-        if not all(named):
-            raise SystemExit(f"fixed copy set {spec.key!r} is missing its name, files, or paths")
+        if spec.key in registered:
+            raise SystemExit(f"fixed copy set {spec.key!r} is already registered")
         registered[spec.key] = spec
     return registered
 
 
+ESTATE_NAME = SetName(ESTATE_KEY, ESTATE_NOUN, MANIFEST, is_default=True)
 CT_BARRIER = FixedCopy(
     key="ct-barrier",
     noun="barrier",
@@ -165,7 +224,7 @@ CT_BARRIER = FixedCopy(
     subdir="rust/shekyl-ct-barrier",
     files=("AUDIT.md", "LICENSE", "src/lib.rs"),
 )
-FIXED = register_fixed(CT_BARRIER)
+FIXED = collect_fixed(CT_BARRIER)
 
 
 def sha256_file(path: str) -> str:
@@ -261,7 +320,7 @@ def check_canonical(
     manifest_rel: str,
     header: str,
     paths: list[str],
-    report: CopyReport,
+    name: SetName,
     write: bool,
     *,
     prefix: str = "",
@@ -276,30 +335,26 @@ def check_canonical(
     if write:
         with open(manifest, "w", encoding="utf-8") as fh:
             fh.write(want)
-        print(f"wrote {report.label}: {len(parse(want))} files")
+        print(f"wrote {name.label}: {len(parse(want))} files")
         return 0
     have = read_text(manifest)
     if have != want:
-        return report_drift(report.canonical_drift(), have, want, report.fix_write())
-    print(report.canonical_ok(len(parse(want))))
+        return report_drift(name.canonical_drift(), have, want, name.fix_write())
+    print(name.canonical_ok(len(parse(want))))
     return 0
 
 
-def check_listed(set_root: str, want: dict[str, str], report: CopyReport, extras: list[str]) -> int:
+def check_listed(set_root: str, want: dict[str, str], name: SetName, extras: list[str]) -> int:
     """Hold ``set_root`` to the digests in ``want``. ``extras`` are failures the caller already found."""
     fails = hash_failures(set_root, want) + extras
     if fails:
-        print(report.consumer_drift())
+        print(name.consumer_drift())
         for line in fails:
             print("  " + line)
-        print(report.fix_copy())
+        print(name.fix_copy())
         return 1
-    print(report.consumer_ok(len(want)))
+    print(name.consumer_ok(len(want)))
     return 0
-
-
-def estate_report() -> CopyReport:
-    return CopyReport(ESTATE_NOUN, ESTATE_KEY, MANIFEST)
 
 
 def estate_manifest_rejection(against: str, want: dict[str, str]) -> str | None:
@@ -311,7 +366,7 @@ def estate_manifest_rejection(against: str, want: dict[str, str]) -> str | None:
     """
     if len(want) < MIN_ESTATE_MANIFEST_ROWS:
         return f"FAIL: {against} lists {len(want)} files; not shekyl-core's estate manifest"
-    missing = [path for path in ALSO if path not in want]
+    missing = [path for path in COMPANIONS if path not in want]
     if missing:
         return f"FAIL: {against} omits {missing}; not shekyl-core's estate manifest"
     return None
@@ -322,7 +377,7 @@ def check_estate_canonical(root: str, write: bool) -> int:
     if len(found) < MIN_ESTATE_RULES:
         print(f"FAIL: {len(found)} estate rules found under {RULES}; the manifest would describe nothing")
         return 1
-    return check_canonical(root, MANIFEST, HEADER, found + list(ALSO), estate_report(), write)
+    return check_canonical(root, MANIFEST, HEADER, found + list(COMPANIONS), ESTATE_NAME, write)
 
 
 def check_estate_consumer(root: str, against: str) -> int:
@@ -336,11 +391,7 @@ def check_estate_consumer(root: str, against: str) -> int:
         for path in estate_rules(root)
         if path not in want
     ]
-    return check_listed(root, want, estate_report(), extras)
-
-
-def fixed_report(spec: FixedCopy) -> CopyReport:
-    return CopyReport(spec.noun, spec.key, spec.label())
+    return check_listed(root, want, ESTATE_NAME, extras)
 
 
 def fixed_manifest_rejection(spec: FixedCopy, against: str, want: dict[str, str]) -> str | None:
@@ -357,9 +408,9 @@ def check_fixed_canonical(repo_root: str, spec: FixedCopy, write: bool) -> int:
         spec.manifest_rel,
         spec.header,
         list(spec.files),
-        fixed_report(spec),
+        spec.name(),
         write,
-        prefix=f"{spec.subdir}/",
+        prefix=spec.missing_prefix(),
     )
 
 
@@ -369,20 +420,74 @@ def check_fixed_consumer(copy_root: str, spec: FixedCopy, against: str) -> int:
     if foreign:
         print(foreign)
         return 1
-    return check_listed(copy_root, want, fixed_report(spec), [])
+    return check_listed(copy_root, want, spec.name(), [])
 
 
 def selftest(root: str) -> int:
     ok = True
     me = os.path.abspath(__file__)
 
-    def run(directory: str, *args: str) -> int:
-        completed = subprocess.run(
+    def note(name: str, passed: bool) -> None:
+        nonlocal ok
+        print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
+        ok = ok and passed
+
+    def refused(name: str, call, needle: str) -> None:
+        try:
+            call()
+        except SystemExit as exc:
+            note(name, needle in str(exc))
+            return
+        note(name, False)
+
+    note(
+        "the fixed sets are the barrier, and the estate is not one of them",
+        ESTATE_KEY not in FIXED and FIXED.get(CT_BARRIER.key) is CT_BARRIER,
+    )
+    refused("a fixed set registered twice", lambda: collect_fixed(CT_BARRIER, CT_BARRIER), "already registered")
+    refused(
+        "a fixed set named estate",
+        lambda: FixedCopy(
+            key=ESTATE_KEY, noun="estate", manifest_rel="M", header="#\n", subdir="d", files=("a",),
+        ),
+        "estate set's name",
+    )
+    refused(
+        "a fixed set with no files",
+        lambda: FixedCopy(
+            key="empty", noun="empty", manifest_rel="M", header="#\n", subdir="d", files=(),
+        ),
+        "missing files",
+    )
+    refused(
+        "a fixed member that leaves the set root",
+        lambda: FixedCopy(
+            key="out", noun="out", manifest_rel="M", header="#\n", subdir="d", files=("../a",),
+        ),
+        "set root",
+    )
+    refused(
+        "a fixed member listed twice",
+        lambda: FixedCopy(
+            key="twice", noun="twice", manifest_rel="M", header="#\n", subdir="d", files=("a", "a"),
+        ),
+        "lists a twice",
+    )
+    estate_fix, barrier_fix = ESTATE_NAME.fix_write(), CT_BARRIER.name().fix_write()
+    note(
+        "the default set omits --set, and the barrier names itself",
+        "--set" not in estate_fix
+        and "estate edit" in estate_fix
+        and "--set ct-barrier" in barrier_fix
+        and "barrier edit" in barrier_fix,
+    )
+
+    def run(directory: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [sys.executable, me, "--root", directory, *args],
             capture_output=True,
             text=True,
         )
-        return completed.returncode
 
     def flip(path: str) -> None:
         with open(path, "rb") as fh:
@@ -394,19 +499,15 @@ def selftest(root: str) -> int:
     def canonical_cycle(
         repo: str, args: tuple[str, ...], absent: str, clean: str, edited: str, edit_rel: str,
     ) -> None:
-        nonlocal ok
-        steps = [
-            (absent, run(repo, *args) != 0),
-        ]
+        steps = [(absent, run(repo, *args).returncode != 0)]
         run(repo, *args, "--write")
-        steps.append((clean, run(repo, *args) == 0))
+        steps.append((clean, run(repo, *args).returncode == 0))
         with open(os.path.join(repo, edit_rel), "a", encoding="utf-8") as fh:
             fh.write("x")
-        steps.append((edited, run(repo, *args) != 0))
+        steps.append((edited, run(repo, *args).returncode != 0))
         run(repo, *args, "--write")
         for name, passed in steps:
-            print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
-            ok &= passed
+            note(name, passed)
 
     with tempfile.TemporaryDirectory() as temporary:
         core, consumer = os.path.join(temporary, "core"), os.path.join(temporary, "cons")
@@ -423,7 +524,7 @@ def selftest(root: str) -> int:
                 fh.write(body)
         with open(os.path.join(core, RULES, "106-core-only.mdc"), "w", encoding="utf-8") as fh:
             fh.write("---\ndescription: d\nscope: core\n---\n")
-        for path in ALSO:
+        for path in COMPANIONS:
             with open(os.path.join(core, path), "w", encoding="utf-8") as fh:
                 fh.write(f"stand-in for {path}\n")
         canonical_cycle(
@@ -441,17 +542,20 @@ def selftest(root: str) -> int:
             dest = os.path.join(consumer, path)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy(os.path.join(core, path), dest)
-        steps = [("consumer: exact copies", run(consumer, "--against", manifest_copy) == 0)]
+        note("consumer: exact copies", run(consumer, "--against", manifest_copy).returncode == 0)
         target = os.path.join(consumer, RULES, "02-r.mdc")
         flip(target)
-        steps.append(("consumer: one-byte edit in a copy", run(consumer, "--against", manifest_copy) != 0))
+        note("consumer: one-byte edit in a copy", run(consumer, "--against", manifest_copy).returncode != 0)
         shutil.copy(os.path.join(core, RULES, "02-r.mdc"), target)
         os.remove(os.path.join(consumer, RULES, "04-r.mdc"))
-        steps.append(("consumer: a copy missing", run(consumer, "--against", manifest_copy) != 0))
+        note("consumer: a copy missing", run(consumer, "--against", manifest_copy).returncode != 0)
         shutil.copy(os.path.join(core, RULES, "04-r.mdc"), os.path.join(consumer, RULES, "04-r.mdc"))
-        with open(os.path.join(consumer, RULES, "07-stray.mdc"), "w", encoding="utf-8") as fh:
+        stray = os.path.join(consumer, RULES, "07-stray.mdc")
+        with open(stray, "w", encoding="utf-8") as fh:
             fh.write("---\ndescription: d\nalwaysApply: true\nscope: estate\nrepos: [gui]\n---\n")
-        steps.append(("consumer: an estate file core does not have", run(consumer, "--against", manifest_copy) != 0))
+        note("consumer: an estate file core does not have", run(consumer, "--against", manifest_copy).returncode != 0)
+        os.remove(stray)
+        note("consumer: clean once the stray file is gone", run(consumer, "--against", manifest_copy).returncode == 0)
 
         crate = os.path.join(core, CT_BARRIER.subdir)
         os.makedirs(os.path.join(crate, "src"))
@@ -472,33 +576,48 @@ def selftest(root: str) -> int:
         os.makedirs(os.path.join(copy, "src"))
         for path in CT_BARRIER.files:
             shutil.copy(os.path.join(crate, path), os.path.join(copy, path))
-        steps.append(("ct-barrier consumer: exact copy", run(copy, *barrier, "--against", barrier_manifest) == 0))
+        note("ct-barrier consumer: exact copy", run(copy, *barrier, "--against", barrier_manifest).returncode == 0)
         flip(os.path.join(copy, "AUDIT.md"))
-        steps.append(("ct-barrier consumer: one edited file", run(copy, *barrier, "--against", barrier_manifest) != 0))
+        note(
+            "ct-barrier consumer: one edited file",
+            run(copy, *barrier, "--against", barrier_manifest).returncode != 0,
+        )
         shutil.copy(os.path.join(crate, "AUDIT.md"), os.path.join(copy, "AUDIT.md"))
         os.remove(os.path.join(copy, "LICENSE"))
-        steps.append(("ct-barrier consumer: a file missing", run(copy, *barrier, "--against", barrier_manifest) != 0))
-        steps.append((
+        note(
+            "ct-barrier consumer: a file missing",
+            run(copy, *barrier, "--against", barrier_manifest).returncode != 0,
+        )
+        foreign_barrier = run(copy, *barrier, "--against", manifest_copy)
+        note(
             "ct-barrier consumer: the estate manifest given",
-            run(copy, *barrier, "--against", manifest_copy) != 0,
-        ))
+            foreign_barrier.returncode != 0 and "not shekyl-core's barrier manifest" in foreign_barrier.stdout,
+        )
         tiny = os.path.join(temporary, "tiny-manifest")
         with open(tiny, "w", encoding="utf-8") as fh:
             fh.write("# not a manifest\n")
-        steps.append(("estate consumer: under the manifest floor", run(consumer, "--against", tiny) != 0))
-        steps.append((
+        under_floor = run(consumer, "--against", tiny)
+        note(
+            "estate consumer: under the manifest floor",
+            under_floor.returncode != 0 and "lists 0 files" in under_floor.stdout,
+        )
+        barrier_as_estate = run(consumer, "--against", barrier_manifest)
+        note(
             "estate consumer: the barrier manifest given",
-            run(consumer, "--against", barrier_manifest) != 0,
-        ))
+            barrier_as_estate.returncode != 0 and "lists 3 files" in barrier_as_estate.stdout,
+        )
         with open(manifest_copy, encoding="utf-8") as fh:
             kept = [line for line in fh if "check_rule_scope.py" not in line]
         omitted = os.path.join(temporary, "omitted-companion")
         with open(omitted, "w", encoding="utf-8") as fh:
             fh.writelines(kept)
-        steps.append(("estate consumer: a companion omitted", run(consumer, "--against", omitted) != 0))
-        for name, passed in steps:
-            print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
-            ok &= passed
+        omitted_run = run(consumer, "--against", omitted)
+        note(
+            "estate consumer: a companion omitted",
+            omitted_run.returncode != 0
+            and "omits" in omitted_run.stdout
+            and "check_rule_scope.py" in omitted_run.stdout,
+        )
     return 0 if ok else 1
 
 
