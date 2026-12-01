@@ -32,6 +32,26 @@ pub(super) enum Cadence {
     Once,
 }
 
+/// What a host asks the posture line for (`TOR_SUPERVISOR_LIFT_ROUND.md`
+/// §3.3): a cadence, never what to say. The daemon's node layer asks for its
+/// relay verdict's loss and recovery, and for its quiet line. When the line
+/// is said stays this instance's, under its one cap, so one moment says one
+/// line: two caps would each limit their own source, not the daemon's speech.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SayAsk {
+    /// Say the posture once under the cap ([`Cadence::Once`]): a loss.
+    Once,
+    /// Retire an armed once and say nothing; with none armed, say the
+    /// posture now ([`Cadence::Now`]): a recovery. A recovery that retires a
+    /// loss not yet said keeps churn inside the cap silent. One request, not
+    /// two: whether a once is armed is this instance's to know, and the host
+    /// never reads it.
+    ForgiveElseNow,
+    /// Say the progress line, in its turn: behind a request in flight, so it
+    /// never shows a state the reply has not folded.
+    Progress,
+}
+
 /// The shown state, the cause's kind, and the inbound facet's kind when it
 /// is down. Detail inside one kind is not a change (§4.4): Tor's skew
 /// seconds, and the lag the consensus check rewrites at every liveness
@@ -116,9 +136,9 @@ impl Announcements {
     /// Retire an armed [`PendingSay::Once`]. Returns whether one was armed.
     ///
     /// While `repeats`, the phase's repeat takes that once's deadline: the
-    /// once had replaced it. A pending repeat is left where it is. The origin
-    /// loss is the only [`Cadence::Once`] this supervisor arms, so a retired
-    /// once is that unsaid loss.
+    /// once had replaced it. A pending repeat is left where it is. A host's
+    /// [`SayAsk::Once`] is the only [`Cadence::Once`] this supervisor arms, so
+    /// a retired once is that host's unsaid loss.
     #[must_use]
     pub(super) fn forgive_once(&mut self, repeats: bool) -> bool {
         if let Some(PendingSay::Once { at }) = self.pending {

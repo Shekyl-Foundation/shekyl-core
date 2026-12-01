@@ -89,7 +89,7 @@ dependencies = [
  "crypto-bigint",
  "dalek-ff-group",
  "ff",
- "helioselene",
+ "shekyl-helioselene",
  "subtle",
 ]
 
@@ -225,21 +225,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "helioselene"
-version = "0.1.0"
-dependencies = [
- "blake2",
- "ciphersuite",
- "crypto-bigint",
- "dalek-ff-group",
- "ff",
- "group",
- "rand_core",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -305,6 +290,26 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shekyl-ct-barrier"
+version = "3.1.0"
+
+[[package]]
+name = "shekyl-helioselene"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "ciphersuite",
+ "crypto-bigint",
+ "dalek-ff-group",
+ "ff",
+ "group",
+ "rand_core",
+ "shekyl-ct-barrier",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]

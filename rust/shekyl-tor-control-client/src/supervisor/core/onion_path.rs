@@ -3,30 +3,32 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Whether the onion path works: the Tor Manager's one reading
-//! (`TOR_SUPERVISOR.md` §4.5a; Rick, 2026-11-15). The dialer's judge asks
-//! the Tor connector, and the connector's readings come from here.
+//! The check a host wants of the onion path (`TOR_SUPERVISOR.md` §4.5a;
+//! Rick, 2026-11-15; `TOR_SUPERVISOR_LIFT_ROUND.md` §3.3).
 //!
-//! - **Working**, from: a check in which the probe came back and the
-//!   directory check passed; an outbound onion dial that completed; a new
-//!   inbound Tor session.
-//! - **Impaired**, from: Tor's own statements (it cannot reach its network,
-//!   no directory answers); a failed check, which is the two-miss verdict.
-//! - **Never** from a failed peer dial, a byte on a held session, or a
-//!   session merely held.
+//! The reading itself, whether the onion path works, is the daemon's node
+//! layer's: it learns facts from its own connector (an outbound onion dial
+//! that completed, a new inbound Tor session) and from this instance's
+//! checks. What stays here is the check, which only a running Tor can make:
 //!
-//! Asked for a reading after an instant it has no fact for, the manager
-//! runs its check if the last one began at least [`CHECK_SPACING`] ago;
-//! otherwise the answer waits for the next check or the next fact. One check
-//! runs at a time. A fact answers every failure before its own instant, and
-//! the open want is the latest failure still unanswered, so a fact between
-//! two failures answers the earlier and leaves the later one waiting. A
-//! check is judged when it ends, after every failure already waiting, so
-//! that result answers all of them. While Tor says it cannot reach its
-//! network, the answer is impaired, and no check runs. The probe is not a
-//! monitor of each circuit (`TSR-Q14`, restated): when asked, the manager
-//! is the best-placed component to say whether the onion path works, and
-//! it answers.
+//! - **Its verdict** is a fact: **Working** when the probe came back and the
+//!   directory check passed, **Impaired** at the two-miss verdict. Each is
+//!   reported to the host ([`super::Report::Checked`]). Never from a failed
+//!   peer dial, a byte on a held session, or a session merely held.
+//! - **A want** ([`super::Input::CheckWanted`]) is the host asking for a
+//!   reading after an instant it has no fact for. The check runs if the
+//!   last one began at least [`CHECK_SPACING`] ago; otherwise the want waits
+//!   for the next check, or for the host to say a fact answered it
+//!   ([`super::Input::CheckAnswered`]). One check runs at a time. The open
+//!   want is the latest failure still unanswered: a fact answers every
+//!   failure before its own instant, so one between two failures answers
+//!   the earlier and leaves the later one waiting. A check is judged when it
+//!   ends, after every failure already waiting, so its verdict answers all
+//!   of them.
+//!
+//! The probe is not a monitor of each circuit (`TSR-Q14`, restated): when
+//! asked, the manager is the best-placed component to say whether the onion
+//! path works, and it answers.
 
 use std::time::Duration;
 
@@ -93,78 +95,53 @@ pub struct PathReading {
     pub at: u64,
 }
 
-/// The reading's state.
+/// The want a host asked to be answered: the latest failure, and the draw
+/// its check's delay uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Want {
+    /// The failure's instant: a fact after it answers.
+    after: u64,
+    /// The draw the waiting check will use for its delay.
+    draw: u64,
+}
+
+/// The check's state.
 #[derive(Debug, Default)]
 pub(super) struct PathState {
-    /// The latest fact. `None` until the first.
-    latest: Option<PathReading>,
-    /// The latest failure a reading is still wanted after. A fact answers
-    /// every failure before it, so the want ends only when a fact is after
-    /// this instant.
-    wanted_after: Option<u64>,
-    /// The draw the waiting check will use for its delay.
-    draw: Option<u64>,
+    /// The want waiting for a fact.
+    want: Option<Want>,
     /// When the last check began, scheduled or on demand.
     last_check_began: Option<u64>,
     /// A check waits for the spacing to pass, due then.
     due: Option<u64>,
 }
 
-impl PathState {
-    /// The reading now, for the driver to publish.
-    pub(super) const fn latest(&self) -> Option<PathReading> {
-        self.latest
-    }
-}
-
 impl Core {
-    /// A fact about the onion path, learned at `at`. A fact older than the
-    /// latest one changes nothing. A fact answers every failure before it.
-    /// The open want is the latest failure still unanswered, so the want
-    /// ends only when this fact is after that failure. A fact between two
-    /// waiting failures answers the earlier ones and leaves the later one
-    /// waiting.
-    pub(super) fn path_fact(&mut self, path: OnionPath, at: u64) -> Vec<Action> {
-        if self.path.latest.is_some_and(|latest| latest.at > at) {
-            return Vec::new();
-        }
-        let reading = PathReading { path, at };
-        if self.path.latest == Some(reading) {
-            return Vec::new();
-        }
-        self.path.latest = Some(reading);
-        if self.path.wanted_after.is_some_and(|after| at > after) {
-            self.path.wanted_after = None;
-            self.path.draw = None;
+    /// A fact about the onion path was learned at `at`: this instance's own
+    /// verdict, or one the host learned. It answers the want when it is
+    /// after the want's failure.
+    pub(super) fn answered(&mut self, at: u64) {
+        if self.path.want.is_some_and(|want| at > want.after) {
+            self.path.want = None;
             self.path.due = None;
         }
-        let mut actions = vec![Action::PathReading(reading)];
-        actions.extend(self.quiet_line());
-        actions
     }
 
-    /// The connector asks for a reading after `after`, with `draw` for a
-    /// check's delay. A fact after it already answers. While Tor says it
-    /// cannot reach its network the answer is impaired now, and no check
-    /// runs. Otherwise the want waits, and a check starts now if the last
-    /// one began at least the spacing ago, or when it has.
-    pub(super) fn path_wanted(&mut self, now: u64, after: u64, draw: u64) -> Vec<Action> {
-        if self.path.latest.is_some_and(|latest| latest.at > after) {
-            return Vec::new();
-        }
-        if self.tor_says_unreachable() {
-            return self.path_fact(OnionPath::Impaired, now);
-        }
+    /// The host wants a reading after `after`, with `draw` for a check's
+    /// delay. The host asks only when no fact it holds answers that, and
+    /// while Tor does not say it cannot reach its network: then the answer
+    /// is impaired, and it is the host's to give. The want waits, and a
+    /// check starts now if the last one began at least the spacing ago, or
+    /// when it has.
+    pub(super) fn check_wanted(&mut self, now: u64, after: u64, draw: u64) -> Vec<Action> {
         // The open want is the latest failure. An earlier one arriving
         // after it is already covered by whatever answers the later one,
         // and it does not replace that failure's draw.
-        if self.path.wanted_after.is_none_or(|waiting| after > waiting) {
-            self.path.wanted_after = Some(after);
-            self.path.draw = Some(draw);
+        if self.path.want.is_none_or(|waiting| after > waiting.after) {
+            self.path.want = Some(Want { after, draw });
         }
         self.start_wanted_check(now)
     }
-
     /// Start the check a waiting failure wants, when one may run: none in
     /// hand, and the last begun at least the spacing ago. Whenever a want
     /// waits and no check starts now, the next instant one could is due:
@@ -185,7 +162,7 @@ impl Core {
     /// Nothing is due again at an instant already past, so the deadline
     /// never spins.
     fn start_wanted_check(&mut self, now: u64) -> Vec<Action> {
-        let (Some(_), Some(draw)) = (self.path.wanted_after, self.path.draw) else {
+        let Some(Want { draw, .. }) = self.path.want else {
             return Vec::new();
         };
         let retry = now.saturating_add(duration_ns(CHECK_LONGEST));

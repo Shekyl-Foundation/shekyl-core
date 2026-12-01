@@ -149,11 +149,11 @@ mod tests {
         group::ff::{Field, PrimeField},
         Ciphersuite,
     };
-    use helioselene::Selene;
     use rand_chacha::rand_core::SeedableRng;
     use rand_chacha::ChaCha20Rng;
     use shekyl_fcmp::tree::SCALARS_PER_LEAF;
     use shekyl_fcmp::tree::{build_layers, build_upper_layers};
+    use shekyl_helioselene::Selene;
 
     fn rand_leaves(rng: &mut ChaCha20Rng, n: usize) -> Vec<[u8; 32]> {
         let mut out = Vec::with_capacity(n * SCALARS_PER_LEAF);

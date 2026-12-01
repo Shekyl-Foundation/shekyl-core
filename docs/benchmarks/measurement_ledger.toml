@@ -146,8 +146,20 @@ spec = [
   "rust/shekyl-bulletproofs/src",
   "rust/shekyl-crypto-pq/src/signature.rs",
   "rust/shekyl-pow-randomx/src",
+  "rust/shekyl-helioselene/src",
+  "rust/shekyl-ct-barrier/src",
+  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
 ]
 stale_through = [
+  { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", note = "shekyl-ct-barrier created (#1597): the value barrier, an empty asm register identity. Nothing on the verify path calls it at this commit, so no cost moved." },
+  { through = "1a7ae09f18c429bd8ca3127eaac50e229efaf7ed", note = "shekyl-helioselene: workspace lint allows and provenance header comments only. A release shekyl-cli built before and after #1598 has identical machine code in every function holding the field, so no cost moved." },
+  { through = "bfbe41e7d023807e5f3d2f30a9f10a2a0866f802", note = "shekyl-helioselene (#1598 review): the optional std-shims and ec-divisors dependencies are enabled with dep: (the code was already cfg'd on alloc, so the same code compiles), and the verified field's doc comments wrap their URLs as rustdoc links. No arithmetic changed, no cost moved." },
+  { through = "e296b623c1c29167df6fc4f44f1d1004d17f14b3", note = "CA-2 fix (#1599): the field's nine carry and borrow masks pass through shekyl-ct-barrier, so the verifier's field operations pay one register identity per mask, measured at +0.0% to +2.2% per field operation on the floor device. The block weight rows are not re-measured here; they stay stale from PL-D3, whose re-measurement carries this. #1599 also adds the field crate, the barrier and generalized-bulletproofs (its BatchVerifier::verify is on the verify path) to this spec, which never covered the vendored field either." },
+  { through = "e21bc63eef3e7027600d18b8decfaff4a3e12bce", note = "helioselene moved to rust/shekyl-helioselene (git mv) and joined the workspace; path dependencies follow it, fcmps' manifest among them. No source changed. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so no cost moved." },
+  { through = "9e08c032f69b27c50e177bf7536eda1469859167", note = "helioselene renamed shekyl-helioselene: dependency keys and import paths (helioselene:: to shekyl_helioselene::) only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so no cost moved." },
+  { through = "d45bb8d88dcce577a882df9de06cb9c99a8884cc", note = "The merge of #1577 into #1543: the conflict in proof.rs keeps both sides' additions (#1543's depth helpers, #1577's blind errors); #1577's own commits are heard on dev's entries. No verify step is added, removed or reordered. Not measured; the rows stay stale." },
+  { through = "4665100e30a1a75f955a42fe0b24d4439c3eb3aa", note = "CEN-I4, the derived cap and the typed shape (#1543; f349f855fa, 07cea1f10c, this commit). In this path set, shekyl-fcmp's prove and verify parse the layer count as ProofLayers and bound the input count by the generator tables, where they compared it with the old cap of 8. A shape they accept does the same proof and verify work after that check. The legal domain moved: the maximum depth is 14, and the input cap is the weight limit's derivation, so the heaviest legal block is a different shape and has not been re-measured. The hybrid signature verify is untouched. The rows stay stale." },
+  { through = "7d045c4b2168dfeb748bddeb93cfe462fd6d5304", note = "CEN-I4 cutover, the move (#1543, commits 55a8d08ab4, 9feecf217b, 7d045c4b21; ICD-R1). Fcmp::proof_size, FcmpPlusPlus::proof_size and the Bp+ clawback become const fn with unchanged bodies, the transaction weight model moves into shekyl-wire, and MAX_TREE_DEPTH moves to shekyl-curve-generators at the same value. No prover or verifier code path, proof byte, row count or limit changed, so nothing here moves a verify cost." },
   { through = "c60168347eb56fe18e319ddbe3f3f861153331e1", note = "Documentation only: UnusableDivisor::ZeroXCoefficient's doc says KBlind's zero x coefficient leaves the output unspendable, where a fresh blind is drawn again. No code changed, no cost moved." },
   { through = "249412e594ab1536b0113b801ef5b6d564118de8", note = "The re-vendor of fork PR #13 (pin 100473a1667e). fcmps: the blind constructors return why a divisor is unusable, and build the divisor before the point, the same two operations in the other order. shekyl-fcmp maps each cause to its error. The prover does the same proving work. No verify step is added, removed or reordered. Not measured; the rows stay stale." },
   { through = "37aace9a2dd4d855c681cf20181651b89a6e99e2", note = "SalAlgorithm's Drop wipes the transcript it absorbed (the spend scalar and the rerandomization scalars) through T: Zeroize. The batch-verification RNG is unchanged. A signing path. No verify step is added, removed or reordered. Not re-measured; the rows stay stale from PL-D3." },
@@ -225,18 +237,27 @@ stale_through = [
   { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "The census and the panic probe are test-only and run only while a test arms them; FDIV_M is counted once per program in that test build, and the five rounding operations are one macro. Production compute_hash is the same plain-or-block bodies, and record_census exists only under cfg(test). Not re-measured; the block-weight rows stay stale from PL-D3." },
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
 ]
+cleared = [
+  { through = "cbab1cea3fd38e261f9575a1d34f26e87d1b9304", reason = "#1597 and #1598 joined shekyl-ct-barrier/src and shekyl-helioselene/src to this path set: the value barrier (1d3742ecf0) and the Helios and Selene field arithmetic passing its masks through it (1a7ae09f18, e296b623c1, bfbe41e7d0 and their merges), heard at #1543's merge. The rows this path set holds current price the hybrid signature verify, Ed25519 + ML-DSA-65 in shekyl-crypto-pq's signature.rs, which depends on neither crate; that verify does not move. The FCMP++ field cost these crates carry is the stale rows' to re-measure." },
+  { through = "e21bc63eef3e7027600d18b8decfaff4a3e12bce", reason = "helioselene moved to rust/shekyl-helioselene (git mv) and joined the workspace; path dependencies follow it. No source the signature rows price changed. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the hybrid signature verify does not move. This is not a verdict on RandomX or on S." },
+  { through = "9e08c032f69b27c50e177bf7536eda1469859167", reason = "helioselene renamed shekyl-helioselene: dependency keys and import paths only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the hybrid signature verify does not move. This is not a verdict on RandomX or on S." },
+  { through = "d45bb8d88dcce577a882df9de06cb9c99a8884cc", reason = "#1577 (fork PRs #12 and #13), merged here from dev with its own dev merges: cb4cf8daaf and 249412e594 re-vendor the divisor and helioselene fixes, 13a1b6d907 and 37aace9a2d wipe the SAL multisig state on drop, c60168347e is documentation. #1577 records that fcmps' verify, the circuit and its gadgets are unchanged, the verifier computes no divisor, and no verify step is added, removed or reordered; the hybrid signature verify is untouched. This merge keeps both sides' additions to proof.rs (#1543's depth helpers, #1577's blind errors). The verify cost the signature rows price does not move." },
+  { through = "455ddd9f2191e432e9699c136791ef0e743efe9c", reason = "#1582's landing of the weight model's move (6996d65124, d7efc17a7b, 455ddd9f21), merged here from dev. Each is patch-identical (git patch-id) to this branch's 55a8d08ab4, 9feecf217b and 7d045c4b21, which precede the signature rows' capture at 4354a1cf1d, so the tree that capture priced already held these changes and no verify cost moved. They surface only once a merge from dev touches this path set." },
+  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "#1575's RandomX rounding fix (fcc63aef32 through e53a042325). Its commits in this path set touch only shekyl-pow-randomx/src. The Ed25519 + ML-DSA-65 verify that pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_8in_ms price does not run RandomX and did not change, so those two readings do not move (ruled 2026-11-29). This is not a verdict on RandomX: it moved +5.6 % on the floor device, and the surge factor that reads it is stale." },
+  { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", reason = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; nothing the block-verify or the door's captures price moved." },
+]
 
 [[constant]]
 name = "block_weight_short_term_surge_factor"
 defined_in = "config/consensus_constants.json"
-needle = '"block_weight_short_term_surge_factor": 3'
+needle = '"block_weight_short_term_surge_factor": 2'
 measured_by = ["BA-T2", "BA-T10"]
 status = "stale"
-stale_since = "20738bf714be3e7b31cca47fe3d614d7d7f55021"
-carrier = "BA-T10 (BA-G4, BA-Q10). PL-D3 changed the FCMP++ proof nine days after the capture. The composition's Bp+ term is now measured (BA-Q9, #1319): with Â folded into the batch, 3.659 ms per batched proof (docs/benchmarks/gap7_block_verify_pi4_rust_20261108T232442Z.txt), in place of the C++ batched verifier's 1.745 ms (gap7_block_verify_pi4_cpp_20260905T053148Z.txt); the d24 tier this factor is signed on is about 3.93, and the conservative bracket 3.67. S = 3 is the integer below that bracket, re-signed 2026-11-08 (C2-R2 Q3) as an Assumption; BA-T10 re-runs the full sweep and S is re-signed on its d24 value (block_connect_verify.rs, FLOOR RESULTS; census R2). The other terms are this capture's."
-capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20260905T181144Z.txt"
-capture_rev = "8af70a60a6d444daa858d94d8b34e71b7e54eb49"
-rev_source = "capture header"
+stale_since = "fcc63aef32b3bd7703c6a18d9e393477d84401a1"
+carrier = "BA-T10 (BA-G4, BA-Q10). The collision with #1575 is resolved as option (b) (Rick, 2026-11-29): this row is stale at #1575's commit, and those commits are not cost-neutral. #1575's RandomX rounding fix moved RandomX +5.6 % on the floor device, and RandomX enters surge_max. S stays 2, held by ruling until the surge bound is derived dynamically (Rick, 2026-11-28 and 2026-11-29); no re-measurement and no re-sweep. For information, the 2026-11-29 zone re-check (docs/benchmarks/gap7_zone_recheck_pi4_rust_20261129T061205Z.txt, on a merge of #1543 and #1575) recomposes the lone bracket at depth 14 to 2.012 from 2026-11-28's slot cells with its own RandomX and lone Bp+, or 2.002 if the cells carry its +0.52 % fill drift; the lone bracket was not re-measured on the combined tree. The zone row is unchanged and stays with EUP-5 G. What re-signs S is the pre-genesis follow-up 'One surge factor at every tree depth' (docs/FOLLOWUPS.md, EUP-5 G)."
+capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20261128T062911Z.txt"
+capture_rev = "0abe0ca4b113454409a6ecbe5e720f79d955fd38"
+rev_source = "capture header. The CEN-I4 block-verification sweep (2026-11-28, #1543): every candidate shape at depths 2 to 14 at the derived cap, the door's terms and RandomX, and a zone fill at depths 2, 7 and 14, in one session with the node stopped. surge_max in the conservative bracket (each slot's work plus the lone range proof) is 5.80 at depth 2 and 2.02 at depth 14; S = 2 is the integer below the deepest legal tree's figure, re-signed 2026-11-28 (C2-R2 Q3) as an Assumption."
 path_set = "block-weight"
 disposition = "floor"
 
@@ -248,7 +269,7 @@ needle = '"block_weight_full_reward_zone_bytes": 300000'
 measured_by = ["BA-T10"]
 status = "stale"
 stale_since = "20738bf714be3e7b31cca47fe3d614d7d7f55021"
-carrier = "BA-T10 (BA-G4, BA-Q10). PL-D3 changed the FCMP++ proof nine days after the capture."
+carrier = "BA-T10 (BA-G4, BA-Q10). PL-D3 changed the FCMP++ proof nine days after the capture. The re-check ran on 2026-11-29 (docs/benchmarks/gap7_zone_recheck_pi4_rust_20261129T061205Z.txt) on a merge of #1543 and #1575 that no branch holds, so it cannot be this row's capture: the row turns current at a capture on a commit that holds both."
 capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20260905T181144Z.txt"
 capture_rev = "8af70a60a6d444daa858d94d8b34e71b7e54eb49"
 rev_source = "capture header"
@@ -275,10 +296,10 @@ spec = [
 [[constant]]
 name = "fcmp_max_inputs_per_tx"
 defined_in = "rust/shekyl-wire/src/transaction.rs"
-needle = "pub const MAX_FCMP_INPUTS: usize = 8;"
+needle = "pub const MAX_FCMP_INPUTS: usize = weight::derive_input_cap();"
 measured_by = ["BA-T10"]
 status = "unmeasured"
-carrier = "BA-T10. The 2026-09-24 input-count runs are quoted in CHAIN_RULES_SLICE_6.md section 5.4 and have no capture in the tree; the cap's derivation is owed (FOLLOWUPS, CEN-I4)."
+carrier = "BA-T10. The cap is weight::derive_input_cap() (ICD-R1). The 2026-09-24 input-count runs are quoted in CHAIN_RULES_SLICE_6.md section 5.4 and have no capture in the tree; the verify cost across the derived cap is unmeasured."
 path_set = "fcmp-inputs"
 disposition = "floor"
 
@@ -290,10 +311,10 @@ spec = ["rust/shekyl-fcmp/src", "rust/shekyl-curve-generators/src"]
 [[constant]]
 name = "fcmp_max_tree_depth"
 defined_in = "rust/shekyl-curve-generators/src/lib.rs"
-needle = "pub const MAX_TREE_DEPTH: u8 = 24;"
+needle = "pub const MAX_TREE_DEPTH: u8 = 14;"
 measured_by = ["BA-T10"]
 status = "unmeasured"
-carrier = "BA-T10. Nothing is measured past depth 7; the depth-24 verify cost the surge factor is signed on is composed from per-layer slopes (BA-G4)."
+carrier = "BA-T10. The constant is the derived maximum, 14 (ICD-R9). Nothing is measured past depth 7. The surge factor was signed on a depth-24 composition (BA-G4); that depth is no longer a tree the protocol admits, and the verify cost through depth 14 is unmeasured."
 path_set = "fcmp-tree-depth"
 disposition = "floor"
 
@@ -304,94 +325,92 @@ disposition = "floor"
 id = "relay-verify-cell"
 spec = [
   "rust/shekyl-fcmp/src",
-  "rust/shekyl-daemon-rpc/src/submit/verifier.rs",
+  "rust/shekyl-chain-rules/src/rules/proofs.rs",
   "rust/shekyl-ct-balance/src",
+]
+cleared = [
+  { through = "9e08c032f69b27c50e177bf7536eda1469859167", reason = "helioselene renamed shekyl-helioselene: dependency keys and import paths in shekyl-fcmp only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the door's verify cost does not move." },
+  { through = "d45bb8d88dcce577a882df9de06cb9c99a8884cc", reason = "#1577 (fork PRs #12 and #13) and #1582's weight-model move, merged here from dev: cb4cf8daaf and 249412e594 change the prover's divisors and its blind errors, and #1577 records that fcmps' verify, the circuit and its gadgets are unchanged and no verify step is added, removed or reordered; 455ddd9f21 is patch-identical to this branch's 7d045c4b21, which precedes the capture at 4354a1cf1d. This merge keeps both sides' additions to proof.rs. The door's verify cost does not move." },
 ]
 
 [[constant]]
 name = "spec_verify_cost_modal_cell"
-defined_in = "rust/shekyl-relay-privacy/src/verify_cost.rs"
-needle = "DoorOperands::at(PI4_MASKS_AND_PROOF_1IN_D2_MS, DoorInputCount::One).millis(),"
+defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
+needle = "pub(super) const PI4_MASKS_AND_PROOF_D2_MS: [f64; 22] = ["
 measured_by = ["BA-T1", "BA-T10"]
-status = "unmeasured"
-carrier = "BA-T10. The cell is the door's sequence (BA-Q9, 2026-11-08): this masks-and-proof term plus the signature and lone range-proof terms below. The 2026-08-05 floor grids this term comes from are not in the tree, and the cell's own comment says the floor re-measurement is owed after PL-D3 (BA-G4; FOLLOWUPS, the 48-cell surface)."
+status = "current"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
+capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
+rev_source = "capture header. The CEN-I4 floor session (ICD-R5, 2026-11-27): relay_admission_verify's masks-and-proof term at every legal shape, depths 2 to 7, in one session on one binary with the node stopped; this row is the depth-2 column, the modal cell first (128.06 ms). tests/spec_decision_matrix.rs recomputes every published cell from this capture."
 path_set = "relay-verify-cell"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_hybrid_sig_1in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "const PI4_HYBRID_SIG_1IN_MS: f64 = 0.971_86;"
+needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 1.0121;"
 measured_by = ["BA-T10"]
-status = "stale"
-stale_since = "20738bf714be3e7b31cca47fe3d614d7d7f55021"
-carrier = "BA-T10 (BA-Q9). The pqc_per_input median at the 1-input shape, the term of every SPEC_VERIFY_COST cell the pool door pays per input. Shares the block-weight path set and its capture, so it is stale from the same commit; the hybrid verify itself changed at bf2fcbe091 (verify_strict), acknowledged there."
-capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20260905T181144Z.txt"
-capture_rev = "8af70a60a6d444daa858d94d8b34e71b7e54eb49"
-rev_source = "capture header"
+status = "current"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
+capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
+rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, in the CEN-I4 floor session (ICD-R5, 2026-11-27) with the cells it composes into."
 path_set = "block-weight"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_hybrid_sig_8in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "const PI4_HYBRID_SIG_8IN_MS: f64 = 0.972_28;"
+needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0145;"
 measured_by = ["BA-T10"]
-status = "stale"
-stale_since = "20738bf714be3e7b31cca47fe3d614d7d7f55021"
-carrier = "BA-T10 (BA-Q9). The pqc_per_input median at the 8-input shape; as pi4_hybrid_sig_1in_ms."
-capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20260905T181144Z.txt"
-capture_rev = "8af70a60a6d444daa858d94d8b34e71b7e54eb49"
-rev_source = "capture header"
+status = "current"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
+capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
+rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs: the row's name is the 8-input cap's until #1570 renames it (a stale row keeps its name until its capture lands). Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_range_proof_lone_1in_2out_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.838;"
+needle = "pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.911;"
 measured_by = ["BA-T10"]
-status = "stale"
-stale_since = "3f2922f1ce7a7c0168e0b604172951546b61edfd"
-carrier = "BA-T10 (BA-Q9). The 2026-11-08 bp_lone capture at the 1-input 2-output shape prices the folded verifier before 3f2922f1ce changed its commitment opening from a variable-time multiexp to a constant-time product. The published operand stays that capture; the door's re-measurement is owed."
-capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20261108T232442Z.txt"
-capture_rev = "78de6a14e2ac732fc3298f4d77db7aae43136db8"
-rev_source = "capture header. bp_lone at the 1-input 2-output shape: verify_batch over a batch of one, what the pool door pays at TxSlot::Lone, on the verifier that folds Â into the batch (BA-Q9, #1319). The same session's eager control read 34.80 ms (gap7_block_verify_pi4_rust_eager_20261108T231752Z.txt), against 35.017 ms in the 2026-09-05 capture."
+status = "current"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
+capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
+rev_source = "capture header. bp_lone at the 1-input 2-output shape on the constant-time opening, in the CEN-I4 floor session with the cells it composes into."
 path_set = "bp-verify"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_range_proof_lone_8in_2out_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "const PI4_RANGE_PROOF_LONE_8IN_2OUT_MS: f64 = 18.882;"
+needle = "pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.919;"
 measured_by = ["BA-T10"]
-status = "stale"
-stale_since = "3f2922f1ce7a7c0168e0b604172951546b61edfd"
-carrier = "BA-T10 (BA-Q9). The 2026-11-08 bp_lone capture at the 8-input 2-output shape prices the folded verifier before 3f2922f1ce changed its commitment opening from a variable-time multiexp to a constant-time product. The published operand stays that capture; the door's re-measurement is owed."
-capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20261108T232442Z.txt"
-capture_rev = "78de6a14e2ac732fc3298f4d77db7aae43136db8"
-rev_source = "capture header. bp_lone at the 8-input 2-output shape: verify_batch over a batch of one, what the pool door pays at TxSlot::Lone, on the verifier that folds Â into the batch (BA-Q9, #1319). The same session's eager control read 34.61 ms (gap7_block_verify_pi4_rust_eager_20261108T231752Z.txt), against 34.827 ms in the 2026-09-05 capture."
+status = "current"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
+capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
+rev_source = "capture header. bp_lone at the tail shape, which at the derived cap is 22 inputs: the row's name is the 8-input cap's. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "bp-verify"
-disposition = "floor"
 
 
 [[path_set]]
 id = "relay-aes"
 spec = ["rust/shekyl-relay-privacy/src/verify_cost.rs"]
+cleared = [
+  { through = "3c9bc3066208b842ca30d536ac6bf998b811c25a", reason = "Documentation only: #1543's review round re-points the verify cell's doc links at the door operands. No code line changed, and the rate is the device's OpenSSL; the AES throughput this row prices does not move." },
+  { through = "be825c7191c60a5986d061d8b9e3f6a3ad8fb21f", reason = "#1543's review round moves the embargo rows out of verify_cost.rs into verify_cost/rows.rs. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the device's OpenSSL, which no code here changes, so the throughput this row prices does not move." },
+]
 
 [[constant]]
 name = "pi4_aes_bytes_per_sec"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost.rs"
-needle = "const PI4_AES_BYTES_PER_SEC: f64 = 138_993_660.0;"
+needle = "const PI4_AES_BYTES_PER_SEC: f64 = 138_998_050.0;"
 measured_by = ["BA-T10"]
-status = "unmeasured"
-carrier = "BA-T10. Measured on the floor on 2026-08-21; the capture is not in the tree."
+status = "current"
+capture = "docs/benchmarks/ba_t10_aes_pi4_20261129T222517Z.txt"
+capture_rev = "a05eb9d211140ec7a1d1348019bea6217e1b2d55"
+rev_source = "the commit that set the literal from the capture. openssl speed on the floor device's distribution OpenSSL, not built from this tree: AES-128-CTR at the 8 KB block, median of three rounds, one core, the node stopped (BA-T10, 2026-11-29). The 2026-08-21 reading is within 0.003 %."
 path_set = "relay-aes"
-disposition = "floor"
 
 
 [[path_set]]
@@ -881,6 +900,7 @@ stale_through = [
   { through = "625bbc9cb1037388390fb03d8398e091dc534f96", note = "The reader waits until the socket is readable, then takes a grant and reads at most that; drop returns what the socket did not take. The clearnet handshake uses that read, and its write drops the same grant when the deadline cancels it. With no rate configured, as in the capture and by default, a grant is immediate, so the dial, the handshake and the gap do the same I/O. Not re-measured; the Noise flip (#1560) re-measures these spans." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", note = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
   { through = "b783a10ddba59467bb674906ab0ffa9cbc1ab59f", note = "TSR-W1, a persistent onion's guards (Rick, 2026-11-27): link.rs's InboundCause gains GuardsRefused and GuardsUnfilled, values the Tor supervisor publishes on the link's inbound facet while an onion is withheld for its guards. Enum variants only; no dial, handshake or gap I/O changes. Not re-measured; the rows stay stale." },
+  { through = "43423d596cf8833dd7ed96aad22d8a1abf87c36f", note = "The pool refill (the pool has no file, Rick 2026-11-28): cause.rs gains a close kind (RefillUnasked, 24, the session-refusal class) the relay closes a session with when a pool refill answer arrives unasked, from another session, twice or late; the session layer gains a dispatch arm for the new 2018 notification, a message between established peers. No dial, handshake or gap I/O changes. Not re-measured; the rows stay stale." },
 ]
 
 [[constant]]
@@ -1033,6 +1053,7 @@ cleared = [
   { through = "625bbc9cb1037388390fb03d8398e091dc534f96", reason = "The reader waits until the socket is readable before it takes a grant, and a write's grant returns on drop the bytes the socket did not take. The Tor dial and the gap use that copy. With no rate configured, as in the capture and by default, a grant is immediate, so the Tor dial and the gap do the same I/O at the same times. The capture still prices this tree." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", reason = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
   { through = "b783a10ddba59467bb674906ab0ffa9cbc1ab59f", reason = "TSR-W1, a persistent onion's guards (Rick, 2026-11-27): link.rs's InboundCause gains GuardsRefused and GuardsUnfilled, values the Tor supervisor publishes on the link's inbound facet while an onion is withheld for its guards. Enum variants only; the Tor dial, the gap, the shutdown wait and their I/O are unchanged, so the 2026-10-14 capture still prices this tree." },
+  { through = "43423d596cf8833dd7ed96aad22d8a1abf87c36f", reason = "The pool refill (the pool has no file, Rick 2026-11-28): cause.rs gains a close kind (RefillUnasked, 24, the session-refusal class) the relay closes a session with when a pool refill answer arrives unasked, from another session, twice or late; the session layer gains a dispatch arm for the new 2018 notification, a message between established peers. No dial, handshake or gap I/O changes." },
 ]
 
 [[constant]]
@@ -1228,6 +1249,10 @@ spec = [
   "rust/shekyl-oxide/crypto/divisors/src",
 ]
 stale_through = [
+  { through = "9e08c032f69b27c50e177bf7536eda1469859167", note = "helioselene renamed shekyl-helioselene: dependency keys and import paths (helioselene:: to shekyl_helioselene::) only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so no cost moved." },
+  { through = "d45bb8d88dcce577a882df9de06cb9c99a8884cc", note = "The merge of #1577 into #1543: the conflict in proof.rs keeps both sides' additions (#1543's depth helpers, #1577's blind errors); #1577's own commits are heard on dev's entries. No verify step is added, removed or reordered. Not measured; the rows stay stale." },
+  { through = "4665100e30a1a75f955a42fe0b24d4439c3eb3aa", note = "CEN-I4, the derived cap and the typed shape (#1543; f349f855fa, 07cea1f10c, this commit). In this path set, shekyl-fcmp's prove and verify parse the layer count as ProofLayers and bound the input count by the generator tables, where they compared it with the old cap of 8. A legal spend proves the same way after that check. The deepest legal spend is depth 14 rather than 24, and it may carry the derived input cap rather than 8, so the heaviest spend's proving time moved and has not been re-measured on the floor. The rows stay stale." },
+  { through = "7d045c4b2168dfeb748bddeb93cfe462fd6d5304", note = "CEN-I4 cutover, the move (#1543, commits 55a8d08ab4, 9feecf217b, 7d045c4b21; ICD-R1). Fcmp::proof_size, FcmpPlusPlus::proof_size and the Bp+ clawback become const fn with unchanged bodies, the transaction weight model moves into shekyl-wire, and MAX_TREE_DEPTH moves to shekyl-curve-generators at the same value. No prover or verifier code path, proof byte, row count or limit changed, so nothing here moves a verify cost." },
   { through = "249412e594ab1536b0113b801ef5b6d564118de8", note = "The re-vendor of fork PR #13 (pin 100473a1667e). The divisor's degree bound has one source; the interpolator has the same evaluation points as before (129 for Helios and Selene, 128 for Ed25519), and the calculator does the same arithmetic. The trim now checks in every build that the dropped coefficients are zero, a few comparisons per divisor where release builds dropped them unchecked. The core-only test driver goes for the fork's. Timed against dev on the floor device, a Raspberry Pi 4, over nine shapes (capture `fcmp-prover-multiexp/2026-11-29-pi4-1-divisor-degree-one-source`, median of 5): the spend signs within 1.1% to 3.1% of dev, 1 input at depth 1 in 3.2 s against 3.1 s, and 8 inputs at depth 24 in 145 s against 143 s. Against #1577 at 137b1a024c, the calculator before #13, it reads 0.994 to 1.007: #13 costs nothing. A signing wall time and a same-host comparison, not this row's measurement; the row stays ungraded." },
   { through = "06860d7f97fe5492c8fc046d9b852d58a55453ef", note = "Tests only. Helios, Selene and Ed25519 call assert_calculator_matches_reference, one driver for the calculator checks. The production calculator is unchanged. No cost moved." },
   { through = "687ce9540936572be6fedfa9b3d01fd5807601b3", note = "Documentation only: new_divisor's comment names which inversions the off-curve points make defined. No function changed. No cost moved." },
@@ -1899,3 +1924,26 @@ path_set = "block-path"
 bench = "shekyl-chain-ingest::emission_claim_iai"
 measured_by = ["BA-T2", "BA-T41"]
 path_set = "block-path"
+
+# The pool's owner (POOL_OWNER_ROUND.md, #1581): how many proof workers
+# it feeds, one always the chain's. Provisional at two until the floor
+# session reads the relayed lane at the design load (BA-T48).
+
+[[path_set]]
+id = "pool-owner"
+spec = [
+  "rust/shekyl-mempool/src/owner",
+  "rust/shekyl-mempool/src/door.rs",
+  "rust/shekyl-mempool/src/pool",
+  "rust/shekyl-mempool/src/pool.rs",
+]
+
+[[constant]]
+name = "pool_owner_proof_workers"
+defined_in = "rust/shekyl-mempool/src/owner/lanes.rs"
+needle = "pub const PROOF_WORKERS: usize = 2;"
+measured_by = ["BA-T48"]
+status = "unmeasured"
+carrier = "BA-T48. Read on the floor device 2026-11-30 (docs/benchmarks/pool_owner_floor_pi4_20261130.md): the design load drains in 5.4 s at two workers, 2.8 s at three and 2.1 s at four. Two stays provisional until the worker count is decided from those figures."
+path_set = "pool-owner"
+disposition = "floor"

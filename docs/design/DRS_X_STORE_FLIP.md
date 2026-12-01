@@ -95,8 +95,8 @@ The C++ that has no Rust owner yet — the protocol handler and `levin_notify` �
    - **The gap that remains** ((d)): a chain that becomes heavier only after its fork is past the cap is invisible to ingest. Its blocks are refused at the door before they are stored, so no outcome above can see it. Chain sync's `Diverged` alarm covers it from that lane's cutover (#1117).
 
 **The door and the pool after the review of #1123** (Rick, 2026-10-19):
-- **A pool-file fault retires the pool; block ingest goes on.** The file is discardable (`SPL-Q8`), but a file this process cannot read is refused at open, never deleted, so the remedy is a restart. The retirement is logged as an error, and `Service::pool_retired` reports it for PR 3b's `get_info` and `mining_status`. A chain fault in a pool step still stops the service.
-- **Pool verification runs outside the pool lock.** A carried body's step 1 is computed before the lock. Before each reconcile the follower lists, under the lock, the entries with no pass and the passes the new tip no longer supports (`Pool::needing_step1`), and verifies them outside it. The reconcile verifies under the lock only when the tip moves again between the two. **PR 3b's obligation:** `send_raw_transaction` admits through `Pool::admit_judged`, with a pass computed before the lock.
+- **The pool has no file** (Rick, 2026-11-28; #1581). It is held in memory by its owner, and a node starts with it empty and refills it from a peer; a pool file an earlier release left is removed at start, unread. With no file there is no pool-file fault, and nothing retires the pool. A chain fault in a pool step still stops the service.
+- **Pool verification runs outside the pool lock.** A carried body's step 1 is computed before the lock. Before each reconcile the follower lists, under the lock, the entries with no pass and the passes the new tip no longer supports (`Pool::needing_step1`), and verifies them outside it. The reconcile verifies under the lock only when the tip moves again between the two. A submission's step 1 runs on the pool owner's proof workers, and the owner admits it with that pass ([`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) RV-3, RV-6).
 
 **PR 2's admission and pool rulings** (design review, 2026-10-18):
 - **PR2-Q2 — what an arrival costs, and who pays.** A light-mode hash costs about 1.25 s per core on the floor device, and a junk block costs its sender nothing. So: size before parse (the header bound plus twice the ceiling limit `2·S·LTEM`, which no valid block's arrival exceeds at any height a span reaches); unsolicited announcements take a token from a per-session bucket (two per target interval, at most two); solicited spans take none; the first `Refused(InvalidBlock)` in a span cancels its siblings, and no hash starts after it; there is no memory of invalid block ids.
@@ -268,7 +268,7 @@ This discharges FOLLOWUPS "FL-R3-STORE (consumer half)".
 - `rust/shekyl-chain-rules/src/relay_floor.rs:142` (`fee_meets_floor`);
 - `rust/shekyl-chain-store/src/store/read.rs:490` (`rebuild_relay_floor_ring`);
 - `rust/shekyl-chain-store/src/codec/chain.rs:101` (`relay_floor_ring.cpp`);
-- `rust/shekyl-daemon-rpc/src/submit/facts.rs:563` (`check_fee`).
+- `rust/shekyl-daemon-rpc/src/submit/facts.rs` at `2909b1b5aa` (line 563) (`check_fee`).
 
 The C++ hits are all in files the flip deletes (`blockchain.{h,cpp}`, `tx_pool.cpp`, `relay_floor_ring.cpp`, `daemon_submit_ffi.{h,cpp}`) or in the ring's `CMakeLists.txt` entry. The Rust code hits are `submit/fee.rs` and its callers in `submit/engine.rs`, which the wiring above replaces.
 
@@ -397,7 +397,7 @@ Its number is read from the tree at the flip's pin, never carried from a plan (`
 
 **Rows found by PR 3b** (#1165; staged). The flip starts from these too.
 - `get_block_template` takes no address and no reserve size, `start_mining` no address, and a request carrying either is refused as bad parameters; the extra nonce is always reserved: **Design** (N2, 2026-10-21).
-- `get_block_template` adds `nonce_offset`; `mining_status` adds the job's `height`, `pool_retired` and the no-template diagnostic, and its `address` is the `mine-address` row whether or not the miner runs: **Design** (N2; Q13).
+- `get_block_template` adds `nonce_offset`; `mining_status` adds the job's `height`, `pool_retired` (gone at 4.11 with the pool's file, #1581) and the no-template diagnostic, and its `address` is the `mine-address` row whether or not the miner runs: **Design** (N2; Q13).
 - `get_miner_data`'s `tx_backlog` is the posted template's listed bodies, not the whole pool: **Design** (N2).
 - `generateblocks` takes `count` alone and runs the built-in miner; no `wallet_address`, `starting_nonce` or `prev_block`: **Design** (N2). When it starts the miner, it adds exactly `count` blocks: that start is bounded at the target height (`SearchBound::Until`) and searches no job above it. When a miner is already running and its bound covers the target (unbounded, or at least that height), the bounded start is refused (`mine.running`), that miner is left running, and the tip ends at least `count` higher. When the running bound stops short of the target, the call is refused (`mine.bound_short`) and waits for nothing.
 - `submit_block` takes `{ body }`, not a positional list, and a block that wins a switch is success: **Design** (the brief of 2026-10-23, b3; a block that is the new tip has joined the chain).

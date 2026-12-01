@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use super::super::super::posture::{Cause, Inbound};
 use super::super::{duration_ns, Action, Core, Input, Step};
-use super::{managed, policy, reach_usable, replied};
+use super::{policy, reach_usable, replied};
 
 const SLEEP: u64 = 600;
 
@@ -51,10 +51,10 @@ fn run(core: &mut Core, to: u64, percent: u8, read: u64) -> bool {
 /// Answer the sample `step` sent, and any its `Replied` sends, with
 /// `percent` and `read`, each followed by `Replied`, as the driver does.
 fn answer(core: &mut Core, step: &Step, at: u64, percent: u8, read: u64) {
-    let mut sampled = step.actions.contains(&Action::Sample);
+    let mut sampled = step.actions().contains(&Action::Sample);
     while sampled {
         core.on(sample(percent, read), at);
-        sampled = replied(core, at).actions.contains(&Action::Sample);
+        sampled = replied(core, at).actions().contains(&Action::Sample);
     }
 }
 
@@ -63,13 +63,13 @@ fn respawns(core: &Core) -> u32 {
 }
 
 fn resumed(step: &Step) -> bool {
-    step.actions
+    step.actions()
         .iter()
         .any(|action| matches!(action, Action::Resumed { .. }))
 }
 
 fn cancels_probe(step: &Step) -> bool {
-    step.actions
+    step.actions()
         .iter()
         .any(|action| matches!(action, Action::CancelProbe | Action::RefetchDescriptor))
 }
@@ -78,7 +78,7 @@ fn cancels_probe(step: &Step) -> bool {
 /// sleep: without the resume, the first look after a ten-minute sleep sees
 /// the percent and the bytes still for ten minutes.
 fn stalled_before_a_sleep() -> Core {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch, then the subscription; its `Replied` sends the first
@@ -103,8 +103,8 @@ fn a_sleep_in_a_bootstrap_is_not_a_stall_and_an_awake_stall_still_is() {
     let mut core = stalled_before_a_sleep();
     let wake = secs(20 + SLEEP);
     let step = core.on(slept(Duration::from_secs(SLEEP)), wake);
-    assert!(resumed(&step), "{:?}", step.actions);
-    assert!(step.actions.contains(&Action::Sample), "re-evaluate now");
+    assert!(resumed(&step), "{:?}", step.actions());
+    assert!(step.actions().contains(&Action::Sample), "re-evaluate now");
     core.on(sample(14, 1_000), wake);
     replied(&mut core, wake);
     assert_eq!(respawns(&core), 0, "no respawn at the wake");
@@ -127,7 +127,7 @@ fn a_reply_that_arrives_first_after_a_wake_is_judged_after_the_resume() {
     let mut core = stalled_before_a_sleep();
     let wake = secs(20 + SLEEP);
     let step = core.on(slept(Duration::from_secs(SLEEP)), wake);
-    assert!(resumed(&step), "{:?}", step.actions);
+    assert!(resumed(&step), "{:?}", step.actions());
     core.on(sample(14, 1_000), wake);
     assert_eq!(respawns(&core), 0);
 }
@@ -139,7 +139,7 @@ fn a_jumped_sample_without_a_resume_is_a_stall() {
     let mut core = stalled_before_a_sleep();
     let wake = secs(20 + SLEEP);
     let step = core.on(sample(14, 1_000), wake);
-    assert!(!resumed(&step), "{:?}", step.actions);
+    assert!(!resumed(&step), "{:?}", step.actions());
     assert_eq!(core.status().cause, Cause::StrandedAfterClockJump);
     assert_eq!(respawns(&core), 1);
 }
@@ -151,7 +151,7 @@ fn a_late_deadline_does_not_infer_a_sleep() {
     let mut core = stalled_before_a_sleep();
     let wake = secs(20 + SLEEP);
     let step = core.on_deadline(wake);
-    assert!(!resumed(&step), "{:?}", step.actions);
+    assert!(!resumed(&step), "{:?}", step.actions());
 }
 
 /// A probe in flight through the sleep gets its whole bound from the wake:
@@ -159,7 +159,7 @@ fn a_late_deadline_does_not_infer_a_sleep() {
 /// evidence. Leaving the bound where it was fails this.
 #[test]
 fn a_probe_in_flight_through_a_sleep_keeps_a_whole_bound() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), true, 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     replied(&mut core, 0);
@@ -167,10 +167,10 @@ fn a_probe_in_flight_through_a_sleep_keeps_a_whole_bound() {
     let mut at = 0;
     while let Some(due) = core.deadline().filter(|due| *due <= secs(15)) {
         at = due;
-        let mut actions = core.on_deadline(due).actions;
+        let mut actions = core.on_deadline(due).into_actions();
         if actions.contains(&Action::Sample) {
             core.on(sample(100, 1_000), due);
-            actions.extend(replied(&mut core, due).actions);
+            actions.extend(replied(&mut core, due).into_actions());
         }
         if actions.contains(&Action::CheckDirectories) {
             // The driver folds the list in the turn the probe asks for it.
@@ -192,17 +192,17 @@ fn a_probe_in_flight_through_a_sleep_keeps_a_whole_bound() {
     core.on(Input::ProbeDialed { minted_at: at }, at);
     let wake = at + secs(SLEEP);
     let step = core.on(slept(Duration::from_secs(SLEEP)), wake);
-    assert!(resumed(&step), "{:?}", step.actions);
+    assert!(resumed(&step), "{:?}", step.actions());
     assert!(
         !cancels_probe(&step),
         "no miss at the wake: {:?}",
-        step.actions
+        step.actions()
     );
     let due = core.on_deadline(wake);
     assert!(
         !cancels_probe(&due),
         "the bound was re-armed: {:?}",
-        due.actions
+        due.actions()
     );
     let taken = wake + secs(5);
     core.on(
@@ -215,32 +215,5 @@ fn a_probe_in_flight_through_a_sleep_keeps_a_whole_bound() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable { evidence_at: taken }
-    );
-}
-
-/// A wake restarts the quiet line: an impaired reading from before the
-/// sleep does not stand it after the wake, even with a dial failed since.
-/// Before the sleep the same tally stands it. Leaving the restart's start
-/// where it was fails this.
-#[test]
-fn a_reading_from_before_a_wake_does_not_stand_the_line() {
-    let (mut core, verdict_at) = super::quiet::impaired();
-    let failed = verdict_at + secs(5);
-    core.on(super::quiet::held_failing(Some(failed)), failed);
-    assert!(
-        core.status().tor_quiet.is_some(),
-        "it stands before the sleep"
-    );
-    let wake = failed + secs(SLEEP);
-    let step = core.on(slept(Duration::from_secs(SLEEP)), wake);
-    assert!(resumed(&step), "{:?}", step.actions);
-    core.on(
-        super::quiet::held_failing(Some(wake + secs(1))),
-        wake + secs(1),
-    );
-    assert_eq!(
-        core.status().tor_quiet,
-        None,
-        "the reading is from before the wake"
     );
 }

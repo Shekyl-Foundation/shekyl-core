@@ -116,7 +116,13 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// second-layer guards is not published until they are pinned, and the
 /// status says why when a pin did not take. A 4.9 reader decodes either as
 /// an onion cause it does not know.
-pub const CORE_RPC_VERSION_MINOR: u32 = 10;
+///
+/// 4.11: `txpool_retired` goes from `daemon_status` and `mine_status`, and
+/// `txpool_count` and `txpool_private_count` are counts, never `null`: the
+/// pool has no file (Rick, 2026-11-28), so nothing retires it. A 4.10
+/// reader that requires `txpool_retired` refuses a 4.11 reply after the
+/// version read reports the daemon newer.
+pub const CORE_RPC_VERSION_MINOR: u32 = 11;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -130,15 +136,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 10)` is `(4 << 16) | 10` = 262154. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 11)` is `(4 << 16) | 11` = 262155. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_154);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 10);
+        assert_eq!(CORE_RPC_VERSION, 262_155);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 11);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 10);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.10");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 11);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.11");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

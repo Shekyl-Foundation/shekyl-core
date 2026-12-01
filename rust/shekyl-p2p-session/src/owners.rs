@@ -21,7 +21,10 @@
 use std::fmt;
 use std::sync::Arc;
 
-use shekyl_levin::{Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PeerlistEntry};
+use shekyl_levin::{
+    Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PeerlistEntry,
+    ResponseTxpoolComplement,
+};
 use shekyl_timing_engine::Tick;
 use shekyl_transport_layer::{ConnectorId, DialEnd, Direction, SocketId};
 use tokio::sync::OwnedSemaphorePermit;
@@ -188,6 +191,10 @@ pub trait RelayOwner: Send + Sync {
 
     /// 2010 arrived and decoded.
     fn txpool_complement(&self, session: &Established, request: GetTxpoolComplement, taken: Taken);
+
+    /// 2018 arrived and decoded: a refill batch. The owner decides whether
+    /// this node asked this session for it, and closes the session if not.
+    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken);
 
     /// A session completed its handshake.
     fn on_established(&self, session: &Established) {

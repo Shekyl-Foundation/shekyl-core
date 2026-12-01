@@ -315,6 +315,24 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     )
     .designate_backing()?;
 
+    // The reference depth decides how many fee spends fit beside the claims
+    // vin. Read it before the sweep so the sweep can refuse a set the weight
+    // limit will not carry.
+    let (curve_tree_root, depth) = ctx
+        .tree
+        .reference_root_and_depth(reference_height)
+        .await
+        .map_err(ClaimOrchestrationError::Tree)?;
+    let layers = shekyl_tx_weight::SpendLayers::new(depth).ok_or(
+        ClaimOrchestrationError::ReferenceUnanchorable {
+            detail: "the reference tree has nothing to spend",
+        },
+    )?;
+    let funding_limit = super::bond_assembly::FundingSpendLimit::within_cap(
+        super::emission_budget::emission_fee_spend_limit(layers),
+    )
+    .expect("a beside vin occupies one slot of the input cap");
+
     // 4. Fee sweep through the designated backing (the Q11-excluding sole
     //    fee entry), over the same provable set and spendability anchor —
     //    the designation-event seal's mint: the source and the backing move
@@ -326,15 +344,13 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
         provable.iter().copied(),
         handle.p_slot(),
         ctx.reserved,
-        AtomicUnits::from_raw(ctx.fee),
+        super::backing_set::ClaimFee {
+            fee: AtomicUnits::from_raw(ctx.fee),
+            funding_limit,
+        },
     )?;
 
     // 5. One reference snapshot, every membership path against it.
-    let (curve_tree_root, _depth) = ctx
-        .tree
-        .reference_root_and_depth(reference_height)
-        .await
-        .map_err(ClaimOrchestrationError::Tree)?;
     let block_hash =
         block_hash_at(reference_height).ok_or(ClaimOrchestrationError::MissingBlockHash {
             height: reference_height.to_raw(),

@@ -54,7 +54,7 @@ as a security property.
 | `shekyl-ffi/src/legacy_core.rs` at `ac3836de90` (line 157) (`shekyl_pqc_sign`) | sign | raw FFI `message` | **no** — bare, arbitrary |
 | `shekyl-ffi/src/legacy_fcmp.rs` at `ac3836de90` (line 734) | verify | FFI `msg` | **no** — bare |
 | `shekyl-ffi/src/archival_ffi/serve_credit.rs` (the verify export deleted, `DEL-008`; the preimage is `shekyl-archival-retention`'s) | verify | `response.signature_preimage()` | yes — `shekyl/archival-serve-credit-response-v1` |
-| `shekyl-daemon-rpc/src/submit/verifier.rs:885,901` | verify | `payload_hash` (consensus) | **no** — bare hash |
+| `shekyl-daemon-rpc/src/submit/verifier.rs` at `2909b1b5aa` (lines 885,901) | verify | `payload_hash` (consensus) | **no** — bare hash |
 | `shekyl-archival-retention/src/emission_verify.rs:764` | verify | `msg` | **no** — bare |
 
 Scheme-2 multisig (`multisig.rs:368–382`) *composes* the combiner — M

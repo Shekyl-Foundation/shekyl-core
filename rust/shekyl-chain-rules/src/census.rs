@@ -716,9 +716,10 @@ census_rows! {
         M2 held_by_store("shekyl-chain-ingest", "the_door_and_a_block_of_one_agree_on_every_spend"),
         // M8: the pool's verification cache — the `(reference, height,
         // root)` triple the proof verified against, held in memory and
-        // consulted at a reconcile (b4); an open trusts no anchor from the
-        // file. `form` never consults it (`E5-Q8`).
-        M8 held_by_store("shekyl-chain-ingest", "a_reconcile_on_the_same_anchor_skips_the_proof_and_an_open_verifies_it"),
+        // consulted at a reconcile (b4); the pool has no file, so a restart
+        // starts empty and verifies again. `form` never consults it
+        // (`E5-Q8`).
+        M8 held_by_store("shekyl-chain-ingest", "a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_it"),
     }
 }
 
@@ -743,10 +744,10 @@ census_rows! {
         M5 implemented(crate::policy::M5),
         M6 held_by_store("shekyl-chain-ingest", "the_door_and_a_block_of_one_agree_on_every_spend"),
         M7 held_by_store("shekyl-chain-ingest", "the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor"),
-        // M9: the submit engine's seam over the Rust pool
-        // (`shekyl_daemon_rpc::RustPoolShim`), prepared, not routed; its
-        // commit is the pool door. Witnessed by the engine end to end.
-        M9 held_by_store("shekyl-chain-ingest", "the_engine_submits_through_the_rust_pool_and_its_door"),
+        // M9: a local submit is one offer at the pool's owner, judged by
+        // the door as every offer is; there is no attested path (#1581).
+        // Witnessed by the engine end to end.
+        M9 held_by_store("shekyl-chain-ingest", "the_engine_submits_through_the_pools_owner_and_its_door"),
         // M10: the pool's eviction (b4) — the weight limit the chain
         // derives, the cheapest per weight first, the template's refusals;
         // no timer (an entry leaves when its reference leaves CEN-I11's

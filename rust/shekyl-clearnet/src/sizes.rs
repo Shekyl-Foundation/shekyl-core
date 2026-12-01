@@ -112,7 +112,11 @@ mod present {
         pub(crate) const fn of(command: u32) -> Self {
             match Command::from_wire(command) {
                 Some(Command::Handshake | Command::TimedSync) => Self::Control,
-                Some(Command::NewTransactions | Command::GetTxpoolComplement) => Self::TxRelay,
+                Some(
+                    Command::NewTransactions
+                    | Command::GetTxpoolComplement
+                    | Command::ResponseTxpoolComplement,
+                ) => Self::TxRelay,
                 Some(Command::NewCompactBlock | Command::RequestCompactMissingTx) => {
                     Self::BlockRelay
                 }

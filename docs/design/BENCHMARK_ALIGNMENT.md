@@ -187,7 +187,7 @@ criterion-only and have no instruction count to gate.
 | **BA-I23** | `shekyl-pow-randomx::cache_derive` | `PreparedCache::derive` for one seed | Yes: `rust/shekyl-hasher/src/lib.rs:823` | 2026-05-22, x86 dev: 341 ms (`rust/shekyl-pow-randomx/BENCH_RESULTS.md:32`) | The 150–200 ms cache-miss budget (`docs/design/RANDOMX_V2_RUST.md:398`) | **Keep, tracked** — and a floor run is a gap (BA-G9) |
 | **BA-I24** | `shekyl-pow-randomx::compute_hash_alloc` | `compute_hash` under two names, and a pooled variant that never ships | `compute_hash` yes: `rust/shekyl-ffi/src/pow_randomx_ffi.rs` at `63e456fb95` (line 228) | 2026-05-22, x86 dev: 296 ms per hash. Its record sets that against the ≤ 100 µs target, which bounds VM allocation and not a hash (`rust/shekyl-pow-randomx/BENCH_RESULTS.md:262`) | Per-block PoW verify cost; no per-hash budget is stated | **Rewrite** — two arms time one function, and there is no per-hash budget for it to report against |
 | **BA-I25** | `shekyl-pow-randomx::per_call_alloc` | Mirrors of the VM's two allocations, through `std` directly | No: it does not call the crate's functions | 2026-05-24, x86 dev: 47.75 µs. Never on the floor | The per-call allocation target of ≤ 100 µs, which decides whether a VM pool is added (`docs/design/RANDOMX_V2_RUST.md:500`) | **Retire** — the target is met and the pooling decision is made |
-| **BA-I26** | `helioselene` — `rust/shekyl-oxide/crypto/helioselene/benches/helioselene.rs` | Selene point add and field operations, printed from a hand-rolled timer | Indirect, through FCMP++ | none recorded | None found (`grep -rn benches/helioselene docs` finds one audit-trail note) | `n/a` — vendored with the fork and kept or dropped with it ([`110-shekyl-first`](../../.cursor/rules/110-shekyl-first.mdc)); no tracked row is proposed |
+| **BA-I26** | `shekyl-helioselene` — `rust/shekyl-helioselene/benches/helioselene.rs` | Selene point add and field operations, printed from a hand-rolled timer | Indirect, through FCMP++ | none recorded | None found (`grep -rn benches/helioselene docs` finds one audit-trail note) | `n/a` — the bench moved with the crate when it became first-party (2026-11-29). It is still the inherited hand-rolled timer. Whether it becomes a tracked row belongs to the benchmark round; this move does not propose one |
 
 ### 2.3 Bench-like code outside `benches/`
 
@@ -353,8 +353,8 @@ moving; at the pin only the first row has one.
 | Constant | Defined | Rests on | Measured where | Tracked today | Covered by |
 | --- | --- | --- | --- | --- | --- |
 | Hop term, clearnet 175 ms; embargo | `rust/shekyl-relay-privacy/src/verify_cost.rs:349` | Modal admission verify, 124.5 ms | floor, 2026-08-05, pre-`PL-D3` | BA-I10, instruction counts on a CI runner; the floor figure is not | BA-G4, BA-T1, BA-T10 |
-| `block_weight_short_term_surge_factor = 3` | `config/consensus_constants.json:16` | Worst cold-block verify within a third of the block time; 3 is the integer below the conservative d24 bracket 3.67, an Assumption until BA-T10 re-runs the full sweep | floor, 2026-09-05, pre-`PL-D3`; the Bp+ term 2026-11-08 (BA-I110) | No | BA-G4, BA-T2, BA-T10 |
-| `block_weight_full_reward_zone_bytes = 300 000` | `config/consensus_constants.json:17` | Zone-point block verifies in 7.23 s | as above | No | BA-G4, BA-T10 |
+| `block_weight_short_term_surge_factor = 2` | `config/consensus_constants.json:16` | Worst cold-block verify within a third of the block time at the deepest legal tree; 2 is the integer below the conservative depth-14 `surge_max` 2.02, an Assumption (C2-R2 Q3, re-signed 2026-11-28) | floor, 2026-11-28 (`gap7_block_verify_pi4_rust_20261128T062911Z.txt`) | No | BA-G4, BA-T2, BA-T10 |
+| `block_weight_full_reward_zone_bytes = 300 000` | `config/consensus_constants.json:17` | The zone-point worst cold block (zone fill plus RandomX) verifies in 7.37 s at depth 2 and 20.54 s at depth 14, 6.1 % and 17.1 % of T, at CEN-I4's shapes. The 7.23 s it was ratified on was depth 2 at the cap-8 shapes. Whether 17 % of T at the deepest legal tree is comfortable is the zone's question (EUP-5 G, ICD-F22) | floor, 2026-11-29 (`gap7_zone_recheck_pi4_rust_20261129T061205Z.txt`), on a merge of #1543 and #1575 that no branch holds; the ledger row stays stale until a capture at a commit that holds both | No | BA-G4, BA-T10 |
 | `FCMP_MAX_INPUTS_PER_TX = 8` | `src/cryptonote_config.h` at `63e456fb95` (line 160) | "bounds proof generation time and tx size"; derivation owed | floor and x86 dev, 2026-09-24, n = 1 | No | `docs/FOLLOWUPS.md:141`, BA-T10 |
 | Maximum tree depth 24 | `rust/shekyl-fcmp/src/lib.rs:49` | Proving cost and proof size | Nothing past depth 7 | No | BA-G4 |
 | IBD floor, redb ≤ 1.25× LMDB | `scripts/bench/drs_artifact.py:29` | Slower IBD means fewer full nodes | x86 dev, LMDB arm only | No | BA-G6, BA-T13 |
@@ -380,7 +380,7 @@ moving; at the pin only the first row has one.
 | Anonymity-zone transit 1 625 ms; clearnet transit 50 ms | `rust/shekyl-relay-privacy/src/verify_cost.rs:560`, `:465` | Assumptions, declared as such | One stem, n = 1 | No | BA-G8, BA-T9 |
 | `fluff_return_ms = 3 250` | `rust/shekyl-relay-privacy/src/params.rs:397` | A simulation on an earlier graph | Simulated | No | BA-G8 |
 | `ADOPTED_PROPAGATION_TIMEOUT_SECS = 2 297` | `rust/shekyl-relay-privacy/src/schedule.rs:473` | Derived from the three rows above | — | No | BA-G4, BA-G8 |
-| `PI4_AES_BYTES_PER_SEC` | `rust/shekyl-relay-privacy/src/verify_cost.rs:295` | Floor AES throughput | floor, 2026-08-21; no capture in the tree | No | BA-T10 |
+| `PI4_AES_BYTES_PER_SEC` | `rust/shekyl-relay-privacy/src/verify_cost.rs:295` | Floor AES throughput | floor, 2026-11-29 (`ba_t10_aes_pi4_20261129T222517Z.txt`); the 2026-08-21 reading is within 0.003 % | No | BA-T10 |
 | `P2P_ANON_FAILED_ADDR_FORGET_SECONDS = 240`; `P2P_DEFAULT_SOCKS_CONNECT_TIMEOUT = 45` | `src/cryptonote_config.h` at `63e456fb95` (lines 257 and 196) | Measured recovery and connect behaviour of Tor hidden services (n = 20 and n = 60) | An isolated fleet; inline in [`Q12_D6A_PEER_DISCOVERY_RUN.md`](Q12_D6A_PEER_DISCOVERY_RUN.md) | No | None proposed: they time Tor's protocol, not device work; a Tor version change is the trigger (BA-Q13) |
 | Shard-render `FLOOR_TARGETS` | `rust/shekyl-shard-visual/examples/budget_matrix.rs:34` | Twice the worst floor median | floor, 2026-09-06 | x86 smoke only | BA-I32, BA-T18 |
 | Write-stall deadline | design only (`docs/design/LV3_CONNECTION_OBJECT.md:30`) | A distribution that does not exist yet | — | No | The design defers the number until samples exist; BA-T8 collects them |
@@ -478,6 +478,7 @@ a live node.
 | **BA-T45** | One inbound body response: the Levin frame read off the session's bytes, and its payload decoded and checked against the request. **Built 2026-11-12**: `shekyl-chain-ingest` `benches/levin_bodies_iai.rs`, two `crypto_bench_levin_*` functions (manifest §17) | T1, CI runner | gungraun; the frame is the one BA-T44's serve produces | new: `shekyl-levin` had no bench | P2P wire |
 | **BA-T46** | One block template built over the design load's transaction. **Built 2026-11-12**: `shekyl-chain-ingest` `benches/block_template_iai.rs`, `crypto_bench_block_template_build` (manifest §17), over the 28 2-in/2-out spends one block admits at the genesis median (the design load names 30) | T1, CI runner | gungraun; a committed listing | BA-T35 is the `0x0C` commitment's floor cost, not the template's | block producer |
 | **BA-T47** | A wallet's block read: the RPC's `block_list` over the store facts for eight heights, read and serialized into the reply. **Built 2026-11-12**: `shekyl-chain-ingest` `benches/wallet_block_read_iai.rs`, `crypto_bench_rpc_block_list` (manifest §17) | T1, CI runner | gungraun; the block-path driver's store | new | daemon RPC |
+| **BA-T48** | The pool owner's relayed lane at the design load: the committed design-load block's 2-in/2-out spends offered at once by as many peers, each answer timed; the last one's wait is the lane's (`POOL_OWNER_ROUND.md` A6, the term `RV-Q1`'s derivation takes), at each proof-worker count from two to the device's cores, with the block pipeline idle and busy. **Harness 2026-11-30**: `shekyl-chain-ingest` `src/pool_owner_floor_tests.rs` (`#[ignore]`d) | T3 on the **floor device**: the relayed lane's wait and the proof worker count are work times (rule 176) | wall time per answer, one burst a cell; the owner's threads by name for the A7 table | `PROOF_WORKERS` is chosen from these figures | pool owner |
 
 The gate's machinery (BA-I37 to BA-I40, BA-I44, BA-I46 to BA-I50, BA-I54,
 BA-I59) persists with the tiers it serves and has no row of its own. The
@@ -803,7 +804,26 @@ with them, through the production derivation (`DAEMON_RELAY_PRIVACY.md`
 §97's register). The masks-and-proof term stays at §85.3's figures until
 BA-T10's floor run, which re-times the door's sequence after `PL-D3` and
 includes the depth sweep. The overdue budget for a node's own
-transaction follows the derivation; no literal holds it.
+transaction follows the derivation; no literal holds it. **The door's
+sequence was re-timed on the floor on 2026-11-27** at every legal shape,
+depths 2 to 7 (`CEN_I4_INPUT_CAP_DERIVATION.md` §8.1): the modal cell is
+147.99 ms, the clearnet hop 199 ms, the Tor hop 1774 ms, the embargo draws'
+means unchanged, the wallet wait 2411 s. **BA-T10's block-verify depth sweep ran on
+2026-11-28** (`gap7_block_verify_pi4_rust_20261128T062911Z.txt`): every
+candidate shape at depths 2 to 14, the terms, RandomX and a zone fill at
+depths 2, 7 and 14, on which S was re-signed 2 (C2-R2 Q3). **The zone row's re-check ran on 2026-11-29**
+(`gap7_zone_recheck_pi4_rust_20261129T061205Z.txt`). It ran on the floor
+device with #1575's RandomX change merged in, and repeated the fill at the
+same shapes. The zone fill moved +0.45 to +0.62 % against 2026-11-28, and
+RandomX moved +5.6 % (1.3519 s). The zone-point worst cold block reads
+7.37 s at depth 2 and 20.54 s at depth 14. On the lone bracket, recomposed
+from 2026-11-28's slot cells with this session's terms, `surge_max` at
+depth 14 is 2.012, or 2.002 if the cells carry the fills' drift. **The
+floor AES throughput was re-measured on 2026-11-29**
+(`ba_t10_aes_pi4_20261129T222517Z.txt`): software AES-128-CTR at the 8 KB
+block, 138 998 050 B/s, within 0.003 % of the 2026-08-21 reading the
+constant held; `PI4_AES_BYTES_PER_SEC` takes the new figure. The zone is
+EUP-5 G's question.
 
 **Why the Rust range proof read 2.56× C++, and what it reads now
 (ruled 2026-11-08, landed in #1319).** The verifier evaluated `Â` with a

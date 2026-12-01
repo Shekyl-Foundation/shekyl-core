@@ -221,7 +221,7 @@ impl ShekylLeaf {
 mod tests {
     use super::*;
     use ciphersuite::group::ff::PrimeField;
-    use helioselene::HelioseleneField;
+    use shekyl_helioselene::HelioseleneField;
 
     // The byte pins for `PqcKeyScalar::from_pqc_public_key` live in
     // `docs/test_vectors/PQC_KEY_SCALAR_KAT.json`, consumed at the SSOT owner

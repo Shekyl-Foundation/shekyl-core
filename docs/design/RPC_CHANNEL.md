@@ -1240,7 +1240,7 @@ internals); the log may be specific.
 | Target "this computer", no rendezvous for this user or the machine on this network | "No Shekyl node is running on this computer for NETWORK." If a rendezvous exists for another network: "A node is running for OTHER_NETWORK." | — |
 | Rendezvous present, nothing listening (the daemon stopped without cleaning up) | "The Shekyl node on this computer is not running (it stopped unexpectedly). Start it again." The stale rendezvous is reported, not treated as a fault | The next start replaces it |
 | A daemon was just started and has not published its rendezvous yet | Nothing — the client waits for the publication (an event, not a poll that fails), bounded by the daemon's startup; on expiry: "The node did not finish starting. Its log records why." | Startup progress |
-| Unix: no per-user session directory (started under `sudo -u`, cron, or a container) | (Daemon, at start) "This node has no place for its local socket: there is no login session. Install it as a service, keep your session alive after logout (`loginctl enable-linger`), or name a socket directory." Refuses to start | Same line |
+| Unix: no per-user session directory (started under `sudo -u`, cron, or a container; on FreeBSD, always) | (Daemon, at start) "This node has no place for its local socket: there is no login session." Then the ways forward this platform has. On Linux: install it as a service, name a socket directory, or, if the host runs systemd-logind, keep your session alive after logout (`loginctl enable-linger`). On macOS and FreeBSD: install it as a service, or name a socket directory. Refuses to start | Same line |
 | An explicit socket directory is not owned by this user, is not private to it, or cannot hold a socket | (Daemon, at start) "The socket directory PATH cannot be used: REASON." Refuses to start; never adopts or repairs it | Same line |
 | An instance name that breaks the naming rule (§7.1) | (Daemon, at start) "An instance name is 1 to 16 lower-case letters, digits or hyphens, starting with a letter or digit." For `default`: "'default' names the default instance and cannot be an instance name." Refuses to start | Same line |
 | Unix: the daemon's socket or its directory disappears while it runs (the session ended, or something removed it) | Clients: "No Shekyl node is running on this computer for NETWORK." — accurate, because the daemon has stopped | "local socket PATH is gone (REASON); shutting down" then a clean shutdown |
@@ -1390,7 +1390,7 @@ network, never a node.
 | `chain` | Chain reads: `chain_height`, `block_header_show` and `block_header_list` (including their `pow` switch, RT-O9.4), `block_show`, `block_list`, `tx_show`, `tx_list`, `chain_spent`, `fee`, `chain_coinbase_sum` (a public chain fact; moved from the admin set, RT-O9.4), `curve_show`, `archival_claim_show`, `shard_coverage`, `shard_fetch` (public, closed history; moved from `node`, `INPUT_GRAMMAR.md` IG-Q91, and bounded by §6.3's shard-fetch permit); and `daemon_status`'s chain fields (`difficulty`, `difficulty_cumulative`, `block_weight_max` and `block_weight_median`, `tx_count`, the difficulty target in seconds (`block_spacing`), `time_adjusted`, emission and economics fields) |
 | `pool` | The **relayed** pool: `txpool_list`, `txpool_stats`; `daemon_status`'s `txpool_count`, counting relayed entries. Entries not yet relayed are in no grant (host-only, RT-O9.3) |
 | `health` | Whether this node is usable now (`version` is under no grant: every authenticated caller may call it, [`RPC_WIRE.md`](RPC_WIRE.md) RW-Q6): from `daemon_status`, the chain tip (`height`, `hash`), `target_height`, `synchronized`, `syncing`, `offline`, `degraded`, **`peered`** (a boolean, RK-D14 — never a count), `writer` (IG-Q92), `hiding` (an address-hiding session exists now, with no pin state; `INPUT_GRAMMAR.md` IG-Q67), the protocol contract version (the network comes from `version`); `option_show`, whose rows are each present only when the connection holds the grant the row names (§6.4, RT-O24) |
-| `status` | **A level of `health`, not a separate entity: holding `status` holds `health`** (ruled 2026-10-24; Health and Status are levels of detail of one node state, and Status includes everything Health carries). Facts about **this node**, each a fingerprint: the Tor posture, `origination`, the sync connectors and the managed Tor object (`INPUT_GRAMMAR.md` Part E); build revision (`revision`); start time (`started`); free space and database size; the hasher's RandomX cache places (`randomx_cache_places`, a count: an upper bound on the RandomX cache memory at 256 MiB a place, never a reading of it, [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) §5.6); aggregate inbound and outbound peer counts; RPC connection count; `txpool_retired` (IG-Q74); alt-blocks count (`alt_count`), `chain_alt`; `p2p_stats`; `option_show`'s `status` rows, this node's rate limits and log settings (§6.4) |
+| `status` | **A level of `health`, not a separate entity: holding `status` holds `health`** (ruled 2026-10-24; Health and Status are levels of detail of one node state, and Status includes everything Health carries). Facts about **this node**, each a fingerprint: the Tor posture, `origination`, the sync connectors and the managed Tor object (`INPUT_GRAMMAR.md` Part E); build revision (`revision`); start time (`started`); free space and database size; the hasher's RandomX cache places (`randomx_cache_places`, a count: an upper bound on the RandomX cache memory at 256 MiB a place, never a reading of it, [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) §5.6); aggregate inbound and outbound peer counts; RPC connection count; alt-blocks count (`alt_count`), `chain_alt`; `p2p_stats`; `option_show`'s `status` rows, this node's rate limits and log settings (§6.4) |
 | `peers` | The graph: `peer_connections`, `sync_status`, `peer_list`; `daemon_status`'s `connector` map of socket counts and peerlist sizes (IG-Q82); `option_show`'s `peers` rows: the peer, closed-peer and ban rows (§6.4) |
 | `submit` | `tx_submit` |
 | `mining-work` | An external miner's loop: `block_template`, `block_submit`, `pow` (a computation service; moved from the admin set, RT-O9.4) |
@@ -2085,15 +2085,17 @@ client never reaches the wrong network's node.
   object there — so the name needs no secret component. **RULED (2026-10-09): the directory lives under
   the per-user session directory, and the daemon's life is its
   rendezvous's.**
-  - **Where.** Linux: `XDG_RUNTIME_DIR`. macOS:
-    `confstr(_CS_DARWIN_USER_TEMP_DIR)`, which has no `XDG_RUNTIME_DIR`.
-    Each is local to the machine, private to the user, and cleared with
-    the session or at reboot — run-as-me's own lifetime (RT-16).
-  - **Neither exists** — under `sudo -u`, cron, and most containers. The
-    daemon refuses to start and names the three ways forward: service mode,
-    for a daemon meant to run unattended; `loginctl enable-linger`, for an
-    operator deliberately keeping a run-as-me daemon past logout; or an
-    explicit socket directory.
+  - **Where.** Linux: `/run/user/<uid>`, read from the platform and never
+    from `XDG_RUNTIME_DIR` (IG-Q14). macOS:
+    `confstr(_CS_DARWIN_USER_TEMP_DIR)`. FreeBSD has none. Each is local
+    to the machine, private to the user, and cleared with the session or
+    at reboot — run-as-me's own lifetime (RT-16).
+  - **Neither exists** — under `sudo -u`, cron, most containers, and
+    always on FreeBSD. The daemon refuses to start and names the ways
+    forward this platform has (IG-Q104): service mode, for a daemon meant
+    to run unattended, or an explicit socket directory, everywhere; and on
+    Linux, if the host runs systemd-logind, `loginctl enable-linger`, for
+    an operator deliberately keeping a run-as-me daemon past logout.
   - **An explicit, operator-named socket directory — RULED (decision
     authority, 2026-10-09).** CI runners and other session-less test hosts
     have no runtime directory, and the regtest harnesses start `shekyld`

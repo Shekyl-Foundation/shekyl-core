@@ -3,25 +3,17 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Shared fixtures for the submit-engine test suites: synthetic
-//! transactions with **valid key images** (real prime-order points, unlike
-//! `shekyl-wire`'s serializer fixtures), admitting fact snapshots, and the
-//! deterministic [`SubmitStateShim`] / [`TxVerifier`] mocks the design doc
-//! names as the race suite's substrate
-//! (`docs/design/DAEMON_SUBMIT_VERDICT.md` §10 item 2).
+//! Shared fixtures for the submit test suites: synthetic transactions with
+//! **valid key images** (real prime-order points, unlike `shekyl-wire`'s
+//! serializer fixtures) and the facts under which the spend is admissible,
+//! the race suite's substrate (`docs/design/DAEMON_SUBMIT_VERDICT.md` §10
+//! item 2).
 
 #![allow(dead_code)] // each test binary uses a subset
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-
 use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
-use shekyl_daemon_rpc::submit::{
-    BondProbe, CommitOutcome, KeyImageConflict, ParsedSubmission, ReferenceFacts, ShimFault,
-    SubmitFacts, SubmitStateShim, TxMeta, TxVerifier, VerificationCertificate, VerifyFailure,
-    VerifyReject,
-};
-use shekyl_types::{BlockHash, BlockHeight, ChainCount, PCanonicalId, TxHash};
+use shekyl_daemon_rpc::submit::{KeyImageConflict, ParsedSubmission, ReferenceFacts, SubmitFacts};
+use shekyl_types::{BlockHash, BlockHeight, ChainCount};
 use shekyl_wire::transaction::PQC_HYBRID_SINGLE_KEY_LEN;
 use shekyl_wire::{BpPlus, Ct, CtBase, Input, Output, PqcAuth, Prunable, Transaction, TxPrefix};
 
@@ -29,6 +21,9 @@ use shekyl_wire::{BpPlus, Ct, CtBase, Input, Output, PqcAuth, Prunable, Transact
 pub const FIXTURE_ROOT: [u8; 32] = [0xAA; 32];
 /// The fixture reference-block hash carried by the synthetic spends.
 pub const FIXTURE_REF_BLOCK: BlockHash = BlockHash::from_bytes([0x44; 32]);
+/// The curve tree's depth the synthetic spends declare, and the fixture
+/// facts report at the reference: the depth the door holds a proof to.
+pub const FIXTURE_TREE_DEPTH: u8 = 3;
 
 /// `n` valid key images — distinct prime-order, non-identity points
 /// (basepoint multiples), ordered **strictly descending** by compressed
@@ -117,7 +112,7 @@ pub fn spend_tx_with_kis(key_images: &[[u8; 32]], fee: u64) -> Transaction {
             pqc_auths: key_images.iter().map(|_| pqc_auth()).collect(),
             prunable: Some(Prunable {
                 bulletproofs: vec![bp_plus()],
-                tree_depth: 3,
+                tree_depth: u64::from(FIXTURE_TREE_DEPTH),
                 fcmp_proof: vec![0xEF; 2500],
                 pseudo_outs: key_images.iter().map(|_| [0x30; 32]).collect(),
             }),
@@ -164,7 +159,7 @@ pub fn emission_vin_bytes() -> Vec<u8> {
             proof: vec![0xEE; 512],
             pseudo_out: [0x22; 32],
             backing_pubkey: vec![0xB2; SINGLE_KEY_CANONICAL_LEN],
-            tree_depth: 3,
+            tree_depth: FIXTURE_TREE_DEPTH,
         },
         reward_amount_plain: vec![1_000_000, 2_000_000],
         auth_backing: vec![0xC3; SINGLE_SIG_CANONICAL_LEN],
@@ -202,7 +197,7 @@ pub fn emission_tx(fee: u64) -> Transaction {
             prunable: Some(Prunable {
                 // Spend fixture: no pass records (RF-D1).
                 bulletproofs: vec![bp_plus()],
-                tree_depth: 3,
+                tree_depth: u64::from(FIXTURE_TREE_DEPTH),
                 fcmp_proof: vec![0xEF; 2500],
                 pseudo_outs: vec![[0x30; 32]],
             }),
@@ -216,205 +211,25 @@ pub fn tx_bytes(tx: &Transaction) -> Vec<u8> {
     tx.serialize()
 }
 
-/// A fact snapshot under which the spend fixture is fully admissible:
-/// no identity hit, all key images free, reference known at an in-window
-/// height, floor of 1/byte, the real Shekyl weight limit.
+/// Facts under which the spend fixture is fully admissible: no identity
+/// hit, all key images free, the reference known at an in-window height
+/// with a tree as deep as the spend declares.
 pub fn admitting_facts(parsed: &ParsedSubmission) -> SubmitFacts {
     SubmitFacts {
         in_pool: false,
         in_pool_broadcast: false,
+        origin_publication: None,
         in_chain: None,
         key_image_conflicts: vec![KeyImageConflict::Free; parsed.key_images.len()],
         reference: Some(ReferenceFacts {
             height: BlockHeight::from_raw(150),
             root: shekyl_types::CurveTreeRoot::from_bytes(FIXTURE_ROOT),
-            tree_depth: 8,
+            tree_depth: FIXTURE_TREE_DEPTH,
         }),
-        fee_floor_window: Some(vec![1]),
-        pool_refuses_for_room: None,
-        weight_limit: u64::try_from(shekyl_wire::transaction::TX_WEIGHT_LIMIT).unwrap(),
         chain_height: ChainCount::from_raw(200),
         bond_record_exists: None,
         bond_record_bonded_total: None,
-        release: None,
-        emission: None,
         emission_claim_conflict: None,
-        origin_publication: None,
-    }
-}
-
-/// One recorded `commit` call — the mock's evidence for the §3.3/§3.5
-/// binding assertions (certificate facts, blob identity, meta passthrough).
-#[derive(Debug, Clone)]
-pub struct CommitRecord {
-    pub blob: Vec<u8>,
-    pub txid: TxHash,
-    pub meta: TxMeta,
-    pub cert_txid: TxHash,
-    pub cert_reference_block: BlockHash,
-    pub cert_ref_height: BlockHeight,
-    pub cert_root: [u8; 32],
-    pub expected: SubmitFacts,
-}
-
-/// One recorded `snapshot_facts` call.
-#[derive(Debug, Clone)]
-pub struct SnapshotRecord {
-    pub txid: TxHash,
-    pub key_images: Vec<[u8; 32]>,
-    pub reference_block: BlockHash,
-    /// The §8.7.1 BP3 probe key the engine passed (bond-post submissions
-    /// only).
-    pub bond_p_canonical_id: Option<PCanonicalId>,
-    /// Which archival-bond question the engine asked (§8.7.1 BP3 vs
-    /// §8.7.1.1): the debit arm needs the record's contents, not just its
-    /// presence, and asking the wrong one is invisible in the id alone.
-    pub bond_probe_is_release: bool,
-    /// The `bond_debit` the debit arm's probe carried. The C++ gather skips
-    /// its per-shard scan when this does not equal the record's live balance,
-    /// so an engine that passed a wrong value (0, say) would make the gather
-    /// skip for EVERY valid Release and the battery refuse it — a refusal no
-    /// mock-served fact set can expose, because the mock never runs the
-    /// gather. Recorded so a test can assert the vin's own value reaches it.
-    pub bond_probe_debit: Option<u64>,
-    /// The §8.7.2 E6/E7 probe the engine passed (emission submissions
-    /// only): the vin-derived claimant id + claimed epochs.
-    pub emission_probe: Option<([u8; 32], Vec<u64>)>,
-}
-
-/// Deterministic [`SubmitStateShim`]: serves a fixed snapshot, replays a
-/// scripted commit outcome, and records every interaction. Wrap in [`Arc`]
-/// and hand a clone to the engine; assert on the other.
-#[derive(Debug)]
-pub struct MockShim {
-    pub facts: SubmitFacts,
-    pub commit_outcome: Mutex<Option<CommitOutcome>>,
-    pub snapshots: Mutex<Vec<SnapshotRecord>>,
-    pub commits: Mutex<Vec<CommitRecord>>,
-    pub relays: Mutex<Vec<TxHash>>,
-}
-
-impl MockShim {
-    pub fn new(facts: SubmitFacts, commit_outcome: CommitOutcome) -> Arc<Self> {
-        Arc::new(Self {
-            facts,
-            commit_outcome: Mutex::new(Some(commit_outcome)),
-            snapshots: Mutex::new(Vec::new()),
-            commits: Mutex::new(Vec::new()),
-            relays: Mutex::new(Vec::new()),
-        })
-    }
-
-    pub fn snapshot_count(&self) -> usize {
-        self.snapshots.lock().unwrap().len()
-    }
-
-    pub fn commit_count(&self) -> usize {
-        self.commits.lock().unwrap().len()
-    }
-
-    pub fn relay_count(&self) -> usize {
-        self.relays.lock().unwrap().len()
-    }
-}
-
-impl SubmitStateShim for MockShim {
-    fn network_id(&self) -> shekyl_network::NetworkId {
-        shekyl_network::HARNESS_NETWORK_ID
-    }
-
-    fn snapshot_facts(
-        &self,
-        txid: &TxHash,
-        key_images: &[[u8; 32]],
-        reference_block: &BlockHash,
-        bond_probe: Option<BondProbe<'_>>,
-        emission_probe: Option<(&[u8; 32], &[u64])>,
-    ) -> Result<SubmitFacts, ShimFault> {
-        self.snapshots.lock().unwrap().push(SnapshotRecord {
-            txid: *txid,
-            key_images: key_images.to_vec(),
-            reference_block: *reference_block,
-            bond_p_canonical_id: bond_probe.map(|probe| *probe.p_canonical_id()),
-            bond_probe_is_release: matches!(bond_probe, Some(BondProbe::Release { .. })),
-            bond_probe_debit: match bond_probe {
-                Some(BondProbe::Release { bond_debit, .. }) => Some(bond_debit),
-                _ => None,
-            },
-            emission_probe: emission_probe.map(|(id, epochs)| (*id, epochs.to_vec())),
-        });
-        Ok(self.facts.clone())
-    }
-
-    fn commit(
-        &self,
-        blob: &[u8],
-        txid: &TxHash,
-        meta: &TxMeta,
-        cert: &VerificationCertificate,
-        expected: &SubmitFacts,
-    ) -> CommitOutcome {
-        self.commits.lock().unwrap().push(CommitRecord {
-            blob: blob.to_vec(),
-            txid: *txid,
-            meta: *meta,
-            cert_txid: *cert.txid(),
-            cert_reference_block: *cert.reference_block(),
-            cert_ref_height: cert.ref_height(),
-            cert_root: cert.root().to_bytes(),
-            expected: expected.clone(),
-        });
-        self.commit_outcome
-            .lock()
-            .unwrap()
-            .take()
-            .expect("commit called more than once (or unscripted)")
-    }
-
-    fn relay(&self, txid: &TxHash) {
-        self.relays.lock().unwrap().push(*txid);
-    }
-}
-
-/// Deterministic [`TxVerifier`]: scripted pass/fail, call-counted.
-#[derive(Debug)]
-pub struct MockVerifier {
-    pub result: Result<(), VerifyReject>,
-    pub calls: AtomicUsize,
-}
-
-impl MockVerifier {
-    pub fn passing() -> Arc<Self> {
-        Arc::new(Self {
-            result: Ok(()),
-            calls: AtomicUsize::new(0),
-        })
-    }
-
-    pub fn failing(failure: VerifyFailure) -> Arc<Self> {
-        Arc::new(Self {
-            result: Err(VerifyReject::from_cause(
-                failure,
-                "mock verifier: scripted Phase C refusal",
-            )),
-            calls: AtomicUsize::new(0),
-        })
-    }
-
-    pub fn call_count(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
-}
-
-impl TxVerifier for MockVerifier {
-    fn verify(
-        &self,
-        _parsed: &ParsedSubmission,
-        _facts: &SubmitFacts,
-        _network: &shekyl_network::NetworkId,
-    ) -> Result<(), VerifyReject> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        self.result.clone()
     }
 }
 

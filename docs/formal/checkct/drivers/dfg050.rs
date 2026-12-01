@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-// dalek-ff-group 0.5.0 FieldElement (helioselene::Field25519), field ops over 2^255-19.
+// dalek-ff-group 0.5.0 FieldElement (shekyl_helioselene::Field25519), field ops over 2^255-19.
 // Operands are secret elements of the full field (64 secret bytes through
 // the field's wide reduction); from_repr takes unrestricted secret bytes and
 // resolves its CtOption with the constant-time `unwrap_or`, and is its own

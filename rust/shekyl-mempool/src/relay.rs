@@ -20,19 +20,16 @@
 //! public entry. A stem-phase transaction is in none of them.
 //!
 //! Stem, fluff, embargo, the arrival connector and the originator's
-//! re-broadcast responsibility are `shekyl-relay`'s (DX-F6). The relay
-//! takes [`Pool::unpublished`] at open: after a restart nothing tells this
-//! node's own transactions from arrivals still in stem, and the relay
-//! handles them alike.
+//! re-broadcast responsibility are `shekyl-relay`'s (DX-F6). The pool has
+//! no file, so a daemon starts with nothing unpublished for the relay to
+//! take.
 
-use shekyl_chain_store::pool::PoolRecord;
-use shekyl_chain_store::store::StoreError;
 use shekyl_types::TxHash;
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Transaction;
 
-use crate::policy::FeeRate;
 use crate::pool::Pool;
+use crate::record::PoolRecord;
 use crate::view::KeyImages;
 
 /// Whether the node may show `record`'s transaction to anyone: public.
@@ -77,23 +74,6 @@ impl<'p> RelayView<'p> {
     #[must_use]
     pub fn key_images(&self) -> &KeyImages {
         self.pool.key_images()
-    }
-
-    /// Whether CEN-M10's rising minimum refuses a transaction of `tx`'s
-    /// weight and fee against the pool as it stands — the answer
-    /// [`Pool::admit`] gives a fresh submission as `Admission::PoolFull`,
-    /// asked without admitting anything. An entry at the same rate is never
-    /// evicted for it (only strictly cheaper ones are), so for a held `tx`
-    /// this is the answer another transaction at its weight and fee would
-    /// get: what a concealed duplicate must answer, so that resubmitting a
-    /// stem transaction is no presence oracle when the pool is full (Copilot,
-    /// #1102).
-    #[must_use]
-    pub fn refuses_for_room(&self, tx: &Transaction) -> bool {
-        let weight = u64::try_from(tx.weight()).unwrap_or(u64::MAX);
-        self.pool
-            .room_for(weight, FeeRate::new(crate::pool::fee_paid(tx), weight))
-            .is_none()
     }
 
     /// How many transactions the pool holds.
@@ -157,23 +137,11 @@ impl Pool {
         RelayView { pool: self }
     }
 
-    /// The relay's fluff event: `txid` is public now. `Ok(false)` when the
-    /// pool does not hold it — the relay fluffed something the pool has
-    /// already dropped, which is not an error. Idempotent.
-    ///
-    /// # Errors
-    ///
-    /// The pool file's; the bit is set in memory only after the file holds
-    /// it.
-    pub fn fluffed(&mut self, txid: &TxHash) -> Result<bool, StoreError> {
-        if !self.held().contains_key(txid) {
-            return Ok(false);
-        }
-        self.store().write(|batch| batch.publish(txid))?;
-        if let Some(held) = self.held_mut().get_mut(txid) {
-            held.record.public = true;
-        }
-        Ok(true)
+    /// The relay's fluff event: `txid` is public now. `false` when the pool
+    /// does not hold it (the relay fluffed something the pool has already
+    /// dropped, which is not an error) or already shows it. Idempotent.
+    pub fn fluffed(&mut self, txid: &TxHash) -> bool {
+        self.publish(txid)
     }
 
     /// The pool listing: every entry the node shows ([`shown`]), with its
@@ -209,7 +177,7 @@ impl Pool {
         self.held()
             .iter()
             .filter(|(_, held)| shown(&held.record))
-            .map(|(txid, held)| (*txid, &held.tx))
+            .map(|(txid, held)| (*txid, &*held.tx))
     }
 
     /// The body of `txid` if the node shows it: what a compact block's
@@ -222,15 +190,6 @@ impl Pool {
         self.held()
             .get(txid)
             .filter(|held| shown(&held.record))
-            .map(|held| &held.tx)
-    }
-
-    /// What the relay still holds back: entries not yet public — what it
-    /// takes at open (module docs).
-    pub fn unpublished(&self) -> impl Iterator<Item = (TxHash, &Transaction)> + '_ {
-        self.held()
-            .iter()
-            .filter(|(_, held)| !held.record.public)
-            .map(|(txid, held)| (*txid, &held.tx))
+            .map(|held| &*held.tx)
     }
 }

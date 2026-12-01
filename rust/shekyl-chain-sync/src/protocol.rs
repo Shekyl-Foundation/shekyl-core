@@ -262,11 +262,6 @@ pub enum Command<K> {
         /// Its work.
         work: CumulativeDifficulty,
     },
-    /// The transition into `Synced`.
-    RequestComplement {
-        /// A session drawn uniformly.
-        session: K,
-    },
     /// A block connected as the new tip, and with it this node is not
     /// `Behind` (CS-Q2 step 7). It goes to every established session but
     /// the one that supplied it, however it arrived.

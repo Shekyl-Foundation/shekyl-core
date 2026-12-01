@@ -110,23 +110,15 @@ fi
 # The Rust submit battery is the production caller. Comment-stripped:
 # reading the raw file let a commented-out call satisfy the gate. Rust line
 # comments are `//` too, so `code_only` works unchanged.
-rust_body=$(statements_of rust/shekyl-daemon-rpc/src/submit/verifier.rs)
-rust_pin=$(printf '%s\n' "$rust_body" \
-           | rg -c 'cold_authority_pin\([^;]*record\.bond_spend_pk\(\)' || true)
-if [ "${rust_pin:-0}" -lt 1 ]; then
-  echo "FAIL: the Rust submit battery no longer calls cold_authority_pin."
-  echo "      UB3 is the debit arm's authorization; an inlined comparison"
-  echo "      there is a fourth implementation of the predicate."
-  fail=1
-fi
-
+# The submit path has no battery of its own: a submitted Release is judged
+# by the pool's door, whose step 2 is chain-rules' CEN-J13 below (#1581).
 connect_body=$(statements_of rust/shekyl-chain-rules/src/rules/tx_bond.rs)
 connect_pin=$(printf '%s\n' "$connect_body" \
               | rg -c 'cold_authority_pin\([^;]*record\.bond_spend_pk' || true)
 if [ "${connect_pin:-0}" -lt 1 ]; then
-  echo "FAIL: block connect (chain-rules CEN-J13) no longer calls cold_authority_pin."
-  echo "      It is consensus's authorization of a Release; an inlined"
-  echo "      comparison there is a second implementation of the predicate."
+  echo "FAIL: chain-rules CEN-J13 (block connect and the pool's door) no longer"
+  echo "      calls cold_authority_pin. It is the one authorization of a Release;"
+  echo "      an inlined comparison there is a second implementation of it."
   fail=1
 fi
 

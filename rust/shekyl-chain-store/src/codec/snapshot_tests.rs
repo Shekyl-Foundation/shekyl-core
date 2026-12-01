@@ -43,14 +43,12 @@
 //!
 //! # One version per file, so each pairing is a glob
 //!
-//! The crate lays out two files ([`Layout`]), and each has one layout
-//! version: the chain file's [`SCHEMA_VERSION`] (§11.1(a)), and the pool
-//! file's own `POOL_SCHEMA_VERSION` (`DRS_E1_SPOOL.md` `SPL-Q8`: the pool
-//! file is recreated at a mismatch, the chain file refused, so a pool-only
-//! change must not cost a chain rebuild). `.github/workflows/schema-snapshot.yml`
+//! The crate lays out one file ([`Layout`]; the pool has none, Rick
+//! 2026-11-28), and it has one layout version: the chain file's
+//! [`SCHEMA_VERSION`] (§11.1(a)). `.github/workflows/schema-snapshot.yml`
 //! therefore enforces *any change under `schemas/` ⟹ `SCHEMA_VERSION` has a
-//! greater value in the same PR*, and the same of `pool_schemas/` and
-//! `POOL_SCHEMA_VERSION`, with no per-codec registry to keep in sync. Each
+//! greater value in the same PR*, with no per-codec registry to keep in
+//! sync. Each
 //! row of [`snapshotted_codecs!`] names its layout. What this
 //! module still has to guard is that each directory's snapshot **set** is
 //! exactly its layout's registered codecs' names plus its catalogues, and that no codec
@@ -120,14 +118,13 @@ use crate::schema;
 use super::{
     post_image, AltBlock, AltBlockFacts, AltBodies, BlockDraws, BlockInfo, BondRecord, Canonical,
     Coded, CoverageGaps, CurveTreeState, DrawableDigest, FirstPayingHeight, FollowingDegraded,
-    HeldShard, Holdings, IssuedDigest, IssuedDraw, LayerHash, LeafCount, OutKey, OutTx, PoolRecord,
-    ProbeCell, PropertyCell, QueuedBody, QueuedBundle, RMarket, RecordedPow, RuleSetInForce,
-    SchemaVersion, SettlementEpochBlocks, SettlementRow, SigmaWorkMilli, SlashLogEntry,
-    SlashedHolding, SupportCount, SupportIssued, SupportRow, SupportSeats, TreeDepth, TxIndex,
-    TxOutputIndices, UndoEntry, UndoLog, PROPERTY_CELLS, SCHEMA_VERSION,
+    HeldShard, Holdings, IssuedDigest, IssuedDraw, LayerHash, LeafCount, OutKey, OutTx, ProbeCell,
+    PropertyCell, QueuedBody, QueuedBundle, RMarket, RecordedPow, RuleSetInForce, SchemaVersion,
+    SettlementEpochBlocks, SettlementRow, SigmaWorkMilli, SlashLogEntry, SlashedHolding,
+    SupportCount, SupportIssued, SupportRow, SupportSeats, TreeDepth, TxIndex, TxOutputIndices,
+    UndoEntry, UndoLog, PROPERTY_CELLS, SCHEMA_VERSION,
 };
 use crate::ids::{AmountIndex, OutputStorageId, TxStorageId};
-use crate::pool::PoolSchemaVersion;
 use crate::schema::TableOrdinal;
 use shekyl_chain_rules::{CenRow, RuleSetId};
 use shekyl_difficulty::CumulativeDifficulty;
@@ -143,31 +140,22 @@ use shekyl_units::AtomicUnits;
 /// [`every_canonical_impl_has_a_snapshot`] holds the two namespaces apart.
 const TABLE_CATALOGUE_SNAP: &str = "tables";
 const PROPERTY_CATALOGUE_SNAP: &str = "properties";
-/// The pool file's table catalogue (`crate::pool::schema::catalogue`).
-const POOL_CATALOGUE_SNAP: &str = "pool_tables";
 
-/// The two files this crate lays out. Each has its own snapshot directory
-/// and its own version constant, because they answer a layout mismatch
-/// differently — the chain file refuses and is rebuilt from the block
-/// corpus, the pool file is recreated (`DRS_E1_SPOOL.md` `SPL-Q8`) — so a
-/// pool-only change must not demand a chain rebuild.
+/// The files this crate lays out, each with its own snapshot directory and
+/// version constant. One today: the pool has no file (Rick, 2026-11-28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Layout {
     /// The consensus store file: `schemas/`, [`SCHEMA_VERSION`].
     Chain,
-    /// The pool file: `pool_schemas/`,
-    /// [`POOL_SCHEMA_VERSION`](crate::pool::POOL_SCHEMA_VERSION).
-    Pool,
 }
 
 impl Layout {
-    const ALL: [Self; 2] = [Self::Chain, Self::Pool];
+    const ALL: [Self; 1] = [Self::Chain];
 
     /// The snapshot directory, relative to the crate.
     const fn dir_name(self) -> &'static str {
         match self {
             Self::Chain => "schemas",
-            Self::Pool => "pool_schemas",
         }
     }
 
@@ -179,7 +167,6 @@ impl Layout {
     const fn constant(self) -> &'static str {
         match self {
             Self::Chain => "SCHEMA_VERSION",
-            Self::Pool => "POOL_SCHEMA_VERSION",
         }
     }
 
@@ -187,7 +174,6 @@ impl Layout {
     const fn source(self) -> &'static str {
         match self {
             Self::Chain => "src/codec/schema_version.rs",
-            Self::Pool => "src/pool/schema_version.rs",
         }
     }
 
@@ -195,7 +181,6 @@ impl Layout {
     fn version(self) -> u64 {
         match self {
             Self::Chain => SCHEMA_VERSION.get(),
-            Self::Pool => crate::pool::POOL_SCHEMA_VERSION.get(),
         }
     }
 
@@ -204,9 +189,6 @@ impl Layout {
     const fn decl_prefix(self) -> &'static str {
         match self {
             Self::Chain => "pub const SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(",
-            Self::Pool => {
-                "pub const POOL_SCHEMA_VERSION: PoolSchemaVersion = PoolSchemaVersion::new("
-            }
         }
     }
 
@@ -214,7 +196,6 @@ impl Layout {
     const fn workflow_regex(self) -> &'static str {
         match self {
             Self::Chain => r"SchemaVersion = SchemaVersion::new\(([0-9_]+)\)",
-            Self::Pool => r"PoolSchemaVersion = PoolSchemaVersion::new\(([0-9_]+)\)",
         }
     }
 
@@ -222,7 +203,6 @@ impl Layout {
     const fn catalogues(self) -> &'static [&'static str] {
         match self {
             Self::Chain => &[TABLE_CATALOGUE_SNAP, PROPERTY_CATALOGUE_SNAP],
-            Self::Pool => &[POOL_CATALOGUE_SNAP],
         }
     }
 
@@ -230,7 +210,6 @@ impl Layout {
     const fn consequence(self) -> &'static str {
         match self {
             Self::Chain => "a rebuild for every existing store",
-            Self::Pool => "a recreate of every existing pool file",
         }
     }
 
@@ -715,40 +694,6 @@ impl Fixtures for AltBlock {
                 )
                 .expect("fixture"),
             ),
-        ]
-    }
-}
-
-impl Fixtures for PoolRecord {
-    fn fixtures() -> Vec<(&'static str, Self)> {
-        use crate::codec::ReceivedHour;
-        let stemmed = PoolRecord {
-            received: ReceivedHour::from_raw(472_222),
-            public: false,
-        };
-        vec![
-            // Not yet public: the relay holds it in stem.
-            ("unpublished", stemmed),
-            // Fluffed, or carried by a block.
-            (
-                "public",
-                PoolRecord {
-                    public: true,
-                    ..stemmed
-                },
-            ),
-        ]
-    }
-}
-
-impl Fixtures for PoolSchemaVersion {
-    fn fixtures() -> Vec<(&'static str, Self)> {
-        // Literals, not `POOL_SCHEMA_VERSION`, for the reason
-        // `SchemaVersion`'s fixtures give.
-        vec![
-            ("zero", PoolSchemaVersion::new(0)),
-            ("one", PoolSchemaVersion::new(1)),
-            ("byte_order", PoolSchemaVersion::new(0x0102_0304_0506_0708)),
         ]
     }
 }
@@ -1341,7 +1286,6 @@ fn check_or_update_snapshot<T: Fixtures>(layout: Layout) {
     let rendered = render::<T>(layout);
     let consequence = match layout {
         Layout::Chain => "The canonical encoding of a stored value has changed — digest-visible.",
-        Layout::Pool => "The canonical encoding of a pool file value has changed.",
     };
     if let Snapshot::Written = check_or_update(
         layout,
@@ -1371,36 +1315,6 @@ fn table_catalogue_snapshot() {
         &rendered,
         "the table catalogue (schema.rs)",
         "A table was added, removed, renamed or re-typed.",
-    );
-}
-
-/// The pool file's table catalogue snapshot (`pool_schemas/pool_tables.snap`).
-/// The pool has no journal, so no ordinal is part of its layout; rows are
-/// name-sorted with no `#n`.
-#[test]
-fn pool_catalogue_snapshot() {
-    let catalogue = crate::pool::schema::catalogue();
-    assert!(!catalogue.is_empty(), "pool::schema::catalogue() is empty");
-    let mut rows = BTreeMap::new();
-    for spec in &catalogue {
-        let row = format!("map<{}, {}>", spec.key.name(), spec.value.name());
-        assert!(
-            rows.insert(spec.name.as_str(), row).is_none(),
-            "duplicate table name `{}` in pool::schema::catalogue()",
-            spec.name
-        );
-    }
-    let mut out = Layout::Pool.header();
-    out.push_str(&format!("tables = {}\n[tables]\n", rows.len()));
-    for (name, row) in rows {
-        out.push_str(&format!("{name} = {row}\n"));
-    }
-    let _ = check_or_update(
-        Layout::Pool,
-        POOL_CATALOGUE_SNAP,
-        &out,
-        "the pool file's table catalogue (pool/schema.rs)",
-        "A pool table was added, removed, renamed or re-typed.",
     );
 }
 
@@ -1620,8 +1534,6 @@ snapshotted_codecs! {
     RecordedPow => codec_snapshot_recorded_pow in Chain,
     QueuedBundle => codec_snapshot_queued_bundle in Chain,
     QueuedBody => codec_snapshot_queued_body in Chain,
-    PoolRecord => codec_snapshot_pool_record in Pool,
-    PoolSchemaVersion => codec_snapshot_pool_schema_version in Pool,
 }
 
 /// The gate asserts its own arming state (rule 47). `UPDATE_SNAPSHOTS`
@@ -1764,29 +1676,27 @@ fn every_canonical_impl_has_a_snapshot() {
     for cell in PROPERTY_CELLS {
         chain_used.insert(cell.value.to_owned());
     }
-    let pool_used = coded(crate::pool::schema::catalogue());
-    for (layout, used) in [(Layout::Chain, chain_used), (Layout::Pool, pool_used)] {
-        assert!(
-            !used.is_empty(),
-            "no {layout:?} table or property cell names a codec; the demand side read nothing"
-        );
-        let supply: BTreeSet<&str> = snapshotted()
-            .into_iter()
-            .filter(|(.., l)| *l == layout)
-            .map(|(_, name, _)| name)
-            .collect();
-        let unpinned: Vec<&String> = used
-            .iter()
-            .filter(|n| !supply.contains(n.as_str()))
-            .collect();
-        assert!(
-            unpinned.is_empty(),
-            "the {layout:?} layout uses codecs with no fixture registered under it: \
-             {unpinned:?} — register each in `snapshotted_codecs!` with `in {layout:?}` so \
-             its bytes are pinned under {}",
-            layout.constant()
-        );
-    }
+    let (layout, used) = (Layout::Chain, chain_used);
+    assert!(
+        !used.is_empty(),
+        "no {layout:?} table or property cell names a codec; the demand side read nothing"
+    );
+    let supply: BTreeSet<&str> = snapshotted()
+        .into_iter()
+        .filter(|(.., l)| *l == layout)
+        .map(|(_, name, _)| name)
+        .collect();
+    let unpinned: Vec<&String> = used
+        .iter()
+        .filter(|n| !supply.contains(n.as_str()))
+        .collect();
+    assert!(
+        unpinned.is_empty(),
+        "the {layout:?} layout uses codecs with no fixture registered under it: \
+         {unpinned:?} — register each in `snapshotted_codecs!` with `in {layout:?}` so \
+         its bytes are pinned under {}",
+        layout.constant()
+    );
 }
 
 fn scan_impls(dir: &Path, out: &mut BTreeSet<String>) {

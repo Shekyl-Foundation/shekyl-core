@@ -40,7 +40,7 @@
 //! file can be renamed. The lock does not follow the directory entry: a
 //! second open could otherwise claim the path in the gap and seal a
 //! different file there. [`PathGuard`] is that exclusion, one sibling
-//! lock file shared by the chain and the pool, taken before `create_new`
+//! lock file beside the store file, taken before `create_new`
 //! or the read-only filter and dropped only once the engine holds the
 //! store file. A read-only open takes neither the guard nor the repair.
 //! The lock file is runtime exclusion, not a store schema, and it stays
@@ -206,9 +206,6 @@ mod header_image {
 
 /// What a writable open finished when the file was a creation a power loss
 /// cut short. `None` from the open is an ordinary create or reopen.
-///
-/// The pool maps the same two arms onto [`crate::pool::PoolOpen::Finished`]
-/// and [`crate::pool::PoolOpen::SetAside`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CutShort {
     /// The engine had committed an empty database and the seal had not.
@@ -239,8 +236,7 @@ pub(crate) fn open_is_foreign(err: &redb::DatabaseError) -> bool {
 }
 
 /// What a store's read-only check found, before anything is written
-/// ([`ChainStore::check_with_genesis`](crate::store::ChainStore::check_with_genesis),
-/// [`PoolStore::check`](crate::pool::PoolStore::check)).
+/// ([`ChainStore::check_with_genesis`](crate::store::ChainStore::check_with_genesis)).
 ///
 /// Every refusal the file itself decides is the check's `Err`, the error
 /// the store's open would return. These are the files the open accepts,
@@ -447,8 +443,8 @@ pub(crate) fn look(builder: &redb::Builder, path: &Path) -> io::Result<Look> {
 /// The sibling lock that excludes every other open of one store for the
 /// whole creation decision.
 ///
-/// The file is `<name>.creation-lock`, beside `<name>.unfinished-<seconds>`
-/// and the pool's `<name>.discard`. The guard carries the store path it
+/// The file is `<name>.creation-lock`, beside `<name>.unfinished-<seconds>`.
+/// The guard carries the store path it
 /// covers: [`set_aside_unfinished_init`] moves that path, so a caller
 /// cannot lock one file and classify another. One open holds one guard.
 /// A second `acquire` on the same thread deadlocks: the lock is the

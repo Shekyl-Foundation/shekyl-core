@@ -1321,10 +1321,9 @@ mod emission_claim_assembly {
 
     use crate::engine::backing_set::{BackingSet, ClaimOperands, MembershipPath};
     use crate::engine::bond_assembly::SpentRecordsDurablyPruned;
+    use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
     use crate::engine::emission_claim::test_fixtures::{snapshot, source_with};
-    use crate::engine::emission_claim::{
-        assemble_claims, derive_claimable_epochs, EMISSION_CLAIMS_SIZE_BUDGET,
-    };
+    use crate::engine::emission_claim::{assemble_claims, derive_claimable_epochs};
     use crate::engine::emission_source::EmissionClaimSource;
     use crate::engine::stake_engine::helpers::derive_spend_parts;
     use crate::engine::synthetic_tree::consistent_synthetic_path;
@@ -1410,7 +1409,10 @@ mod emission_claim_assembly {
                 &records,
                 PSlot::from_raw(0),
                 &Default::default(),
-                AtomicUnits::from_raw(self.fee),
+                crate::engine::backing_set::ClaimFee {
+                    fee: AtomicUnits::from_raw(self.fee),
+                    funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
+                },
             )
             .expect("the fee sweep mints the sealed witness");
             let paths: Vec<MembershipPath> = swept

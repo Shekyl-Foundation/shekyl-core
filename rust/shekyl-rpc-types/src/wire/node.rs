@@ -72,7 +72,6 @@ crate::wire_object! {
         pub difficulty: Nullable<HexU128>,
         /// Why no job is posted; `null` when one is.
         pub cause: Nullable<Diagnostic>,
-        pub txpool_retired: bool,
     }
 }
 

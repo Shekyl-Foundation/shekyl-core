@@ -10,9 +10,11 @@
 //! 2026-10-30 rendered "Tor is carrying this node's traffic. This machine
 //! cannot reach the Tor network.").
 
-use super::super::super::posture::{Carriage, Cause, OwnTx, ReportedSkew, Shown, Space, Status};
+use shekyl_tor_status::Origination;
+
+use super::super::super::posture::{Carriage, Cause, ReportedSkew, Shown, Space, Status};
 use super::held_status;
-use super::said_of;
+use super::{said_of_as, NodeSide};
 
 /// Every cause kind, one detail each. The match below makes a new variant
 /// a compile error here until it is added.
@@ -75,11 +77,13 @@ const EVERY_SHOWN: [Shown; 5] = [
     Shown::Degraded,
 ];
 
-const EVERY_OWN_TX: [OwnTx; 4] = [
-    OwnTx::AddressHiding,
-    OwnTx::Held,
-    OwnTx::ClearnetOnly,
-    OwnTx::Offline,
+/// What the node layer composes beside this Tor's part, one per `OwnTx`,
+/// with no address-hiding session held: a held node is connecting.
+const EVERY_ORIGINATION: [Origination; 4] = [
+    Origination::AddressHiding,
+    Origination::Connecting,
+    Origination::ClearnetOnly,
+    Origination::Offline,
 ];
 
 /// The traffic sentences follow [`Carriage`], the core's reading of the
@@ -98,18 +102,23 @@ fn the_traffic_sentences_follow_the_carriage_whatever_the_cause_and_shown_state(
     for cause in every_cause() {
         for shown in EVERY_SHOWN {
             for carriage in EVERY_CARRIAGE {
-                for own_tx in EVERY_OWN_TX {
+                for origination in EVERY_ORIGINATION {
                     let status = Status {
                         cause: cause.clone(),
                         shown,
                         carriage,
-                        own_tx,
                         ..held_status()
                     };
-                    let text = said_of(&status);
+                    let named = format!("{origination:?}");
+                    let hiding = origination == Origination::AddressHiding;
+                    let connecting = origination == Origination::Connecting;
+                    let node = NodeSide {
+                        origination,
+                        sync: Vec::new(),
+                    };
+                    let text = said_of_as(&status, node);
                     rendered += 1;
-                    let at = format!("{cause:?} / {shown:?} / {carriage:?} / {own_tx:?}: {text}");
-                    let hiding = own_tx == OwnTx::AddressHiding;
+                    let at = format!("{cause:?} / {shown:?} / {carriage:?} / {named}: {text}");
                     assert_eq!(
                         text.contains("Tor is carrying this node's traffic"),
                         hiding && carriage == Carriage::Carries,
@@ -120,7 +129,7 @@ fn the_traffic_sentences_follow_the_carriage_whatever_the_cause_and_shown_state(
                         hiding && carriage == Carriage::OpenOnly,
                         "{at}"
                     );
-                    let held = own_tx == OwnTx::Held || (hiding && carriage == Carriage::Gone);
+                    let held = connecting || (hiding && carriage == Carriage::Gone);
                     assert_eq!(text.contains("holding its own transactions"), held, "{at}");
                     assert_eq!(
                         text.contains("waiting for Tor"),
@@ -134,17 +143,15 @@ fn the_traffic_sentences_follow_the_carriage_whatever_the_cause_and_shown_state(
     assert_eq!(rendered, 16 * 5 * 3 * 4);
 }
 
-/// Tor's process ends while the relay still holds an address-hiding
-/// verdict: the sessions over the dead Tor close only after the relay sees
-/// them go. Until then the line says the node is held and claims nothing
-/// for connections the dead Tor held. Rendering the open-connections
-/// sentence from the lagging verdict fails this.
+/// Tor's process ends while the node layer's relay still holds an
+/// address-hiding verdict: the sessions over the dead Tor close only after
+/// the relay sees them go. Until then the line says the node is held and
+/// claims nothing for connections the dead Tor held. Rendering the
+/// open-connections sentence from the lagging verdict fails this.
 #[test]
 fn a_dead_tor_carries_nothing_while_the_verdict_lags() {
-    let (mut core, _) = super::Core::start(super::policy(), super::managed(true), 0);
+    let (mut core, _) = super::Core::start(super::policy(), true, 0);
     super::reach_usable(&mut core);
-    core.on(super::carrying(), 0);
-    assert_eq!(core.status().own_tx, OwnTx::AddressHiding);
     let step = core.on(
         super::Input::ProcessEnded { exit_code: Some(9) },
         5_000_000_000,
@@ -152,8 +159,8 @@ fn a_dead_tor_carries_nothing_while_the_verdict_lags() {
     assert!(super::takes_down(&step));
     let status = core.status();
     assert_eq!(status.shown, Shown::Restarting);
-    assert_eq!(status.own_tx, OwnTx::AddressHiding, "the verdict lags");
-    let text = said_of(&status);
+    // The verdict lags: the node layer still composes address-hiding.
+    let text = said_of_as(&status, NodeSide::hiding());
     assert!(!text.contains("carry"), "{text}");
     assert!(text.contains("holding its own transactions"), "{text}");
 }

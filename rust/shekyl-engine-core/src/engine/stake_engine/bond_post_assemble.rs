@@ -26,6 +26,7 @@ use shekyl_tx_builder::{
     open_spend, sign_transaction_with_terms, tx_prefix_hash_from_parts_with_extra, AuthSlots,
     InputTerm, OutputTerm, SpendLayout, TreeContext,
 };
+use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 use shekyl_types::{GlobalOutputIndex, PCanonicalId, SigningPayloadHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Input;
@@ -52,8 +53,8 @@ pub(crate) struct BondPostAssembleArgs<'a> {
     pub tree_ctx: TreeContext,
     /// Canonical weight-priced fee.
     pub fee: u64,
-    /// The two confidential output amounts (daemon `vout.size() < 2` rejects).
-    pub amounts: [u64; 2],
+    /// The confidential output amounts, at the consensus minimum count.
+    pub amounts: [u64; MIN_NON_COINBASE_OUTPUTS],
     /// Cleartext terms on the input side of the CT balance (Release debit).
     pub extra_input_terms: Vec<InputTerm>,
     /// Cleartext terms on the output side of the CT balance (JoinMarket credit).
@@ -99,6 +100,37 @@ pub(crate) async fn assemble_signed_bond_post(
     sign_bond_slot: impl FnOnce(&SigningPayloadHash) -> Result<Vec<u8>, BondAssemblyError>,
 ) -> Result<AssembledBondPostTx, BondAssemblyError> {
     require_funding_inputs(args.funding.len())?;
+    let input_kind = match &args.vin.kind {
+        shekyl_archival_retention::BondKind::JoinMarket { .. } => {
+            shekyl_wire::transaction::BondInputKind::JoinMarket
+        }
+        shekyl_archival_retention::BondKind::Release => {
+            shekyl_wire::transaction::BondInputKind::Other
+        }
+        shekyl_archival_retention::BondKind::Reinstate => {
+            return Err(BondAssemblyError::build(
+                "wire bond-post mapping",
+                "post kind Reinstate has no wallet-side producer yet",
+            ));
+        }
+    };
+    let funding_limit = super::super::bond_assembly::bond_funding_limit(
+        args.tree_ctx.tree_depth,
+        input_kind,
+        &args.vin.holdings,
+    )
+    .ok_or_else(|| {
+        BondAssemblyError::build(
+            "reference tree depth",
+            "the reference tree has nothing to spend",
+        )
+    })?;
+    if args.funding.len() > funding_limit.get() {
+        return Err(BondAssemblyError::TooManyFundingInputs {
+            count: args.funding.len(),
+            max: funding_limit.get(),
+        });
+    }
 
     let tx_key = shekyl_crypto_pq::TxKey::random()
         .map_err(|e| BondAssemblyError::build("bond-post transaction key", e))?;
