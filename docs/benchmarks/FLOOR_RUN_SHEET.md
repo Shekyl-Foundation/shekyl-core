@@ -37,6 +37,7 @@ cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
+| `spec_verify_cost_modal_cell` | the door's masks-and-proof term at depth 2, the modal cell, after CA-2's field masks |
 
 ## 2. The serve path (`BA-T5`)
 

@@ -17,6 +17,12 @@
 # current, stale, or unmeasured. One commit to a shared path is acknowledged
 # once.
 #
+# A path set whose closure reaches a cost-bearing crate, and whose spec does
+# not cover that crate's source, cites one `crypto_exempt_class` and says
+# why its own measurement does not run it. The class is a ceiling. The
+# check computes the reach. Coverage is the tracked files `git ls-files`
+# returns for the path set's pathspecs, the same ones staleness uses.
+#
 # `cleared` is read only by current constants. A stale constant does not
 # consult it. The only edit that retires staleness is a capture whose
 # revision contains the constant's `stale_since`, under the same name. The
@@ -107,11 +113,35 @@ HASH_COMMENT_SUFFIXES = {".py", ".sh", ".toml", ".yml", ".yaml"}
 HEADER_KEYS = {
     "tracked_set", "toolchain_file", "path_set", "constant", "toolchain",
     "retired_estimate", "gated_row", "floor_run_sheet", "forge_plan",
+    "crypto_exempt_class",
 }
 GATED_ROW_KEYS = {"bench", "measured_by", "path_set"}
 # The capture script whose `BENCHES` array is the per-PR gate's row list.
 CAPTURE_SCRIPT = "scripts/bench/capture_rust_baseline.sh"
-PATH_SET_KEYS = {"id", "spec", "cleared", "stale_through"}
+PATH_SET_KEYS = {"id", "spec", "cleared", "stale_through", "crypto_exempt"}
+CRYPTO_EXEMPT_KEYS = {"class", "reason"}
+EXEMPT_CLASS_KEYS = {"why", "crates"}
+
+# The cost-bearing crypto and arithmetic crates (Rick, 2026-11-30): the field,
+# its barrier, the vendored FCMP++ stack and the first-party proof crates.
+# Proving and verifying run on them. A path set whose dependency closure
+# reaches one covers that crate's source in `spec`, or cites an exempt
+# class whose ceiling includes it and says why this measurement does not
+# run it. Package names, as their manifests spell them. A crate leaving
+# the vendored set keeps its row here under its new name.
+COST_CRATES = (
+    "shekyl-helioselene",
+    "shekyl-ct-barrier",
+    "ec-divisors",
+    "generalized-bulletproofs",
+    "full-chain-membership-proofs",
+    "generalized-bulletproofs-ec-gadgets",
+    "generalized-bulletproofs-circuit-abstraction",
+    "shekyl-fcmp",
+    "shekyl-fcmp-proofs",
+    "shekyl-bulletproofs",
+    "shekyl-ct-balance",
+)
 CONSTANT_KEYS = {"name", "defined_in", "needle", "measured_by", "status", "path_set"}
 MEASURED_KEYS = {"capture", "capture_rev", "rev_source"}
 STALE_KEYS = {"stale_since", "carrier"}
@@ -247,6 +277,28 @@ class Ack:
 
 
 @dataclass(frozen=True)
+class ExemptClass:
+    """Cost crates a citation may leave uncovered.
+
+    The check computes which of them a path set's closure reaches and its
+    spec does not cover. A crate named here that this path does not reach
+    is not a stale excuse: the class is a ceiling, not a claim about one path.
+    """
+
+    id: str
+    why: str
+    crates: frozenset[str]
+
+
+@dataclass(frozen=True)
+class CryptoExempt:
+    """One path set's citation of an exempt class, and why this path cites it."""
+
+    class_id: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class PathSet:
     """Pathspecs that share one cost, and the commits they have heard.
 
@@ -259,6 +311,9 @@ class PathSet:
     spec: tuple[str, ...]
     cleared: tuple[Ack, ...] | None
     stale_through: tuple[Ack, ...] | None
+    # A citation of one exempt class, or none. The class is the ceiling;
+    # the reason is what this path set's measurement does instead.
+    crypto_exempt: CryptoExempt | None = None
 
 
 @dataclass(frozen=True)
@@ -601,9 +656,88 @@ def parse_path_set(table: object, index: int) -> tuple[PathSet | None, list[str]
             label=f"path set {raw_id} stale_through",
         )
         fails.extend(stale_fails)
+    exempt = _parse_crypto_exempt(table.get("crypto_exempt"), raw_id, "crypto_exempt" in table, fails)
     if not spec_t:
         return None, fails
-    return PathSet(raw_id, spec_t, cleared, stale_through), fails
+    return PathSet(raw_id, spec_t, cleared, stale_through, exempt), fails
+
+
+def _parse_crypto_exempt(
+    raw: object, path_id: str, present: bool, fails: list[str]
+) -> CryptoExempt | None:
+    """One `{ class, reason }` citation, or none when the key is absent."""
+    if not present:
+        return None
+    where = f"path set {path_id} crypto_exempt"
+    if not isinstance(raw, dict):
+        fails.append(f"{where} must be a table of class and reason")
+        return None
+    for key in sorted(set(raw) - CRYPTO_EXEMPT_KEYS):
+        fails.append(f"{where} has unknown key {key!r}")
+    class_id = raw.get("class", "")
+    reason = _sentence(raw.get("reason"))
+    if not isinstance(class_id, str) or not PATH_SET_ID_RE.fullmatch(class_id):
+        fails.append(f"{where} class {class_id!r} is not a kebab-case name")
+        return None
+    if reason is None:
+        fails.append(
+            f"{where} needs a reason a reviewer can judge "
+            f"(at least {MIN_SENTENCE_CHARS} characters)"
+        )
+        # The class was named. A short reason is not also an uncited class.
+        return CryptoExempt(class_id, "")
+    return CryptoExempt(class_id, reason)
+
+
+def parse_exempt_classes(raw: object) -> tuple[dict[str, ExemptClass], list[str]]:
+    """`[crypto_exempt_class.<id>]` tables. An absent key is no classes."""
+    if raw is None:
+        return {}, []
+    if not isinstance(raw, dict):
+        return {}, ["crypto_exempt_class must be a table of classes"]
+    classes: dict[str, ExemptClass] = {}
+    fails: list[str] = []
+    for class_id, table in raw.items():
+        if not PATH_SET_ID_RE.fullmatch(class_id):
+            fails.append(f"crypto_exempt_class id {class_id!r} is not a kebab-case name")
+            continue
+        if not isinstance(table, dict):
+            fails.append(f"exempt class {class_id} must be a table")
+            continue
+        for key in sorted(set(table) - EXEMPT_CLASS_KEYS):
+            fails.append(f"exempt class {class_id}: unknown key {key!r}")
+        why = _sentence(table.get("why"))
+        if why is None:
+            fails.append(
+                f"exempt class {class_id} needs a why a reviewer can judge "
+                f"(at least {MIN_SENTENCE_CHARS} characters)"
+            )
+        crates = table.get("crates")
+        if (
+            not isinstance(crates, list)
+            or not crates
+            or not all(isinstance(crate, str) and crate for crate in crates)
+        ):
+            fails.append(
+                f"exempt class {class_id} needs crates, a non-empty list of package names"
+            )
+            continue
+        seen: set[str] = set()
+        kept: list[str] = []
+        for crate in crates:
+            if crate not in COST_CRATES:
+                fails.append(
+                    f"exempt class {class_id}: {crate} is not a cost-bearing crate (COST_CRATES)"
+                )
+            elif crate in seen:
+                fails.append(f"exempt class {class_id}: {crate} is named twice")
+            else:
+                seen.add(crate)
+                kept.append(crate)
+        if why is None or not kept:
+            continue
+        classes[class_id] = ExemptClass(class_id, why, frozenset(kept))
+    return classes, fails
 
 
 def parse_constant(table: object, index: int) -> tuple[Constant | None, list[str]]:
@@ -810,11 +944,13 @@ def link(
 
 def interpret(
     data: dict, t_rows: set[str]
-) -> tuple[dict[str, PathSet], list[Constant], tuple[GatedRow, ...], list[str]]:
+) -> tuple[dict[str, PathSet], list[Constant], tuple[GatedRow, ...], dict[str, ExemptClass], list[str]]:
     """TOML tables to a typed ledger. Findings here are shape, not history."""
     fails: list[str] = []
     for key in sorted(set(data) - HEADER_KEYS):
         fails.append(f"unknown ledger key {key!r}")
+    classes, class_fails = parse_exempt_classes(data.get("crypto_exempt_class"))
+    fails.extend(class_fails)
     path_sets: dict[str, PathSet] = {}
     raw_sets = data.get("path_set", [])
     if not isinstance(raw_sets, list):
@@ -874,7 +1010,21 @@ def interpret(
                 )
         gated.append(row)
     fails.extend(link(path_sets, constants, tuple(gated)))
-    return path_sets, constants, tuple(gated), fails
+    cited = {
+        path_set.crypto_exempt.class_id
+        for path_set in path_sets.values()
+        if path_set.crypto_exempt is not None
+    }
+    for path_set in path_sets.values():
+        exempt = path_set.crypto_exempt
+        if exempt is not None and exempt.class_id not in classes:
+            fails.append(
+                f"path set {path_set.id}: crypto_exempt cites unknown exempt class "
+                f"{exempt.class_id!r}"
+            )
+    for class_id in sorted(set(classes) - cited):
+        fails.append(f"exempt class {class_id} is cited by no path set. Drop it")
+    return path_sets, constants, tuple(gated), classes, fails
 
 
 def capture_rows(root: Path) -> set[str]:
@@ -1044,6 +1194,159 @@ def audit_spec(root: Path, path_set: PathSet) -> list[str]:
             fails.append(
                 f"path set {path_set.id}: path {spec!r} matches no tracked file"
             )
+    return fails
+
+
+def load_crate_graph(root: Path):
+    """The crate graph `scripts/ci/change_scope.py` reads (`Workspace`): the
+    workspace members from `cargo metadata --no-deps --offline`, and the path
+    crates outside the workspace from their manifests. GateError when it
+    cannot be read, or when a crate of COST_CRATES is in no member's closure
+    (rule 47: a check over a list nothing reaches checks nothing)."""
+    from change_scope import Workspace
+
+    try:
+        graph = Workspace.read(str(root / "rust"))
+    except (RuntimeError, OSError) as exc:
+        raise GateError(f"the crate graph could not be read: {exc}") from exc
+    assert_cost_crates(graph)
+    return graph
+
+
+def assert_cost_crates(graph) -> None:
+    every = graph.linked_closure(set(graph.dir_of.values()))
+    missing = sorted(set(COST_CRATES) - set(every.values()))
+    if missing:
+        raise GateError(
+            f"COST_CRATES names {', '.join(missing)}, which no workspace member "
+            "links: a crate renamed or removed. Update the list; a name nothing "
+            "reaches checks nothing (rule 47)"
+        )
+
+
+def tracked_files(root: Path, *spec: str) -> set[str]:
+    """The tracked files `git ls-files -- *spec` names.
+
+    The same pathspecs `newer_commits` hands to `git log`. An exclude or a
+    literal pathspec narrows this set; a string prefix of the pathspec text
+    would not.
+    """
+    result = git(root, "ls-files", "--", *spec)
+    if result.code != 0:
+        raise GateError(f"git ls-files failed: {result.err}")
+    return set(result.out.splitlines()) if result.out else set()
+
+
+def crate_sources(
+    root: Path, graph, crate_dir: str, cache: dict[str, set[str]]
+) -> set[str]:
+    """Tracked source of one crate.
+
+    Files under `<crate>/src` when any exist. Otherwise the tracked files
+    under the crate directory whose own crate is this one, so a nested
+    package is not swallowed by its parent. An empty set is not coverage,
+    and it is cached so a crate with no source is asked once.
+    """
+    cached = cache.get(crate_dir)
+    if cached is not None:
+        return cached
+    under_src = tracked_files(root, crate_dir + "src")
+    if under_src:
+        sources = under_src
+    else:
+        sources = {
+            path
+            for path in tracked_files(root, crate_dir)
+            if graph.crate_dir(path) == crate_dir
+        }
+    cache[crate_dir] = sources
+    return sources
+
+
+def _source_gap(name: str, directory: str, sources: set[str], selected: set[str]) -> str:
+    """Where a cost crate's source escapes the path set: one missing file,
+    or the crate having none."""
+    if not sources:
+        return f"{name} ({directory}) has no tracked source"
+    missing = sorted(sources - selected)
+    return f"{name} ({missing[0]})"
+
+
+def audit_crypto_closure(
+    root: Path,
+    path_sets: dict[str, PathSet],
+    classes: dict[str, ExemptClass],
+    graph,
+) -> list[str]:
+    """Each path set's dependency closure against COST_CRATES.
+
+    A walk that cannot read a manifest is exit 2, the same as an unreadable
+    workspace: the question was not asked.
+    """
+    try:
+        return _audit_crypto_closure(root, path_sets, classes, graph)
+    except (RuntimeError, OSError) as exc:
+        raise GateError(f"the crate graph could not be read: {exc}") from exc
+
+
+def _audit_crypto_closure(
+    root: Path,
+    path_sets: dict[str, PathSet],
+    classes: dict[str, ExemptClass],
+    graph,
+) -> list[str]:
+    """Seeds are the crates of the files the path set's pathspecs name.
+
+    A cost crate is covered when every tracked file of its source tree is
+    among those files. What is reached and not covered must sit in the
+    exempt class the path set cites. A citation that leaves nothing
+    uncovered excuses nothing. A crate the class names and this path does
+    not reach is the ceiling, not a stale excuse.
+    """
+    fails: list[str] = []
+    sources_of: dict[str, set[str]] = {}
+    for path_set in path_sets.values():
+        exempt = path_set.crypto_exempt
+        if exempt is not None and exempt.class_id not in classes:
+            continue
+        selected = tracked_files(root, *path_set.spec)
+        seeds: set[str] = set()
+        for path in selected:
+            directory = graph.crate_dir(path)
+            if directory is not None:
+                seeds.add(directory)
+        closure = graph.linked_closure(seeds)
+        reached = {
+            name: directory
+            for directory, name in closure.items()
+            if name in COST_CRATES
+        }
+        uncovered: dict[str, str] = {}
+        for name, directory in sorted(reached.items()):
+            sources = crate_sources(root, graph, directory, sources_of)
+            if sources and sources <= selected:
+                continue
+            uncovered[name] = _source_gap(name, directory, sources, selected)
+        if exempt is None:
+            fails.extend(
+                f"path set {path_set.id}: its dependency closure reaches the "
+                f"cost-bearing crate {where}, and its spec does not cover it. "
+                "Add the source to spec, or cite an exempt class that includes it"
+                for where in uncovered.values()
+            )
+            continue
+        if not uncovered:
+            fails.append(
+                f"path set {path_set.id}: crypto_exempt excuses nothing; drop crypto_exempt"
+            )
+            continue
+        ceiling = classes[exempt.class_id].crates
+        fails.extend(
+            f"path set {path_set.id}: its dependency closure reaches {where}, "
+            f"which exempt class {exempt.class_id} does not include"
+            for name, where in uncovered.items()
+            if name not in ceiling
+        )
     return fails
 
 
@@ -1531,9 +1834,10 @@ def run(root: Path) -> int:
     try:
         require_stripper()
         data, t_rows = load(root)
-        path_sets, constants, gated, fails = interpret(data, t_rows)
+        path_sets, constants, gated, classes, fails = interpret(data, t_rows)
         fails.extend(audit_gated(root, gated))
         fails.extend(audit_dispositions(root, data, constants, gated))
+        fails.extend(audit_crypto_closure(root, path_sets, classes, load_crate_graph(root)))
         notes: list[str] = []
         bases: dict[str, str] = {}
         spec_ok: dict[str, bool] = {}
