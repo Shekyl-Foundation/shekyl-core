@@ -247,6 +247,10 @@ stale_through = [
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
 ]
 cleared = [
+  { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", reason = "shekyl-ct-barrier created (#1597); nothing calls it at this commit. pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_8in_ms, the only current constants here, price the hybrid signature verify (Ed25519 and ML-DSA), which calls neither the Helios/Selene field nor the barrier." },
+  { through = "1a7ae09f18c429bd8ca3127eaac50e229efaf7ed", reason = "shekyl-helioselene lint allows and provenance comments; identical machine code (#1598). pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_8in_ms, the only current constants here, price the hybrid signature verify (Ed25519 and ML-DSA), which calls neither the Helios/Selene field nor the barrier." },
+  { through = "e296b623c1c29167df6fc4f44f1d1004d17f14b3", reason = "CA-2 fix (#1599): the field's carry masks pass through the barrier. pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_8in_ms, the only current constants here, price the hybrid signature verify (Ed25519 and ML-DSA), which calls neither the Helios/Selene field nor the barrier, so their capture at 4354a1cf1d still prices this tree." },
+  { through = "bfbe41e7d023807e5f3d2f30a9f10a2a0866f802", reason = "shekyl-helioselene: dep: names and rustdoc link wraps, no arithmetic changed (#1598 review). pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_8in_ms, the only current constants here, price the hybrid signature verify (Ed25519 and ML-DSA), which calls neither the Helios/Selene field nor the barrier." },
   { through = "e21bc63eef3e7027600d18b8decfaff4a3e12bce", reason = "helioselene moved to rust/shekyl-helioselene (git mv) and joined the workspace; path dependencies follow it. No source the signature rows price changed. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the hybrid signature verify does not move. This is not a verdict on RandomX or on S." },
   { through = "9e08c032f69b27c50e177bf7536eda1469859167", reason = "helioselene renamed shekyl-helioselene: dependency keys and import paths only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the hybrid signature verify does not move. This is not a verdict on RandomX or on S." },
   { through = "d45bb8d88dcce577a882df9de06cb9c99a8884cc", reason = "#1577 (fork PRs #12 and #13), merged here from dev with its own dev merges: cb4cf8daaf and 249412e594 re-vendor the divisor and helioselene fixes, 13a1b6d907 and 37aace9a2d wipe the SAL multisig state on drop, c60168347e is documentation. #1577 records that fcmps' verify, the circuit and its gadgets are unchanged, the verifier computes no divisor, and no verify step is added, removed or reordered; the hybrid signature verify is untouched. This merge keeps both sides' additions to proof.rs (#1543's depth helpers, #1577's blind errors). The verify cost the signature rows price does not move." },
@@ -363,6 +367,10 @@ spec = [
   "rust/shekyl-bulletproofs/src",
 ]
 cleared = [
+  { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", reason = "shekyl-ct-barrier created (#1597); nothing on the verify path calls it at this commit, so no cost moved." },
+  { through = "1a7ae09f18c429bd8ca3127eaac50e229efaf7ed", reason = "shekyl-helioselene lint allows and provenance comments; a release build has identical machine code in every function holding the field (#1598), so no cost moved." },
+  { through = "bfbe41e7d023807e5f3d2f30a9f10a2a0866f802", reason = "shekyl-helioselene: dep: names for optional dependencies (the code was already cfg'd on alloc) and rustdoc link wraps; no arithmetic changed, no cost moved." },
+  { through = "e296b623c1c29167df6fc4f44f1d1004d17f14b3", reason = "CA-2 fix (#1599): the field's nine carry and borrow masks pass through the barrier, measured at +0.0% to +2.2% per field operation on the floor device, so the masks-and-proof term (field arithmetic among its other costs) is at most 2.2% above its 4354a1cf1d capture. Not re-measured: the cell's next floor session reads it." },
   { through = "9e08c032f69b27c50e177bf7536eda1469859167", reason = "helioselene renamed shekyl-helioselene: dependency keys and import paths in shekyl-fcmp only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the door's verify cost does not move." },
   { through = "d45bb8d88dcce577a882df9de06cb9c99a8884cc", reason = "#1577 (fork PRs #12 and #13) and #1582's weight-model move, merged here from dev: cb4cf8daaf and 249412e594 change the prover's divisors and its blind errors, and #1577 records that fcmps' verify, the circuit and its gadgets are unchanged and no verify step is added, removed or reordered; 455ddd9f21 is patch-identical to this branch's 7d045c4b21, which precedes the capture at 4354a1cf1d. This merge keeps both sides' additions to proof.rs. The door's verify cost does not move." },
 ]
@@ -2063,6 +2071,15 @@ spec = [
   "rust/shekyl-mempool/src/door.rs",
   "rust/shekyl-mempool/src/pool",
   "rust/shekyl-mempool/src/pool.rs",
+  "rust/shekyl-fcmp/src",
+  "rust/shekyl-fcmp-proofs/src",
+  "rust/shekyl-bulletproofs/src",
+  "rust/shekyl-ct-balance/src",
+  "rust/shekyl-helioselene/src",
+  "rust/shekyl-ct-barrier/src",
+  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-oxide/crypto/divisors/src",
+  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
 ]
 
 [[constant]]
