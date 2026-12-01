@@ -454,6 +454,11 @@ def emit(docs_only, rust_job="run", rust_tests="all", rust_doc_pkgs="", bench_ro
 
 # ---- The Rust job's scope ----------------------------------------------------
 
+# `cargo metadata` on this workspace returns well over a hundred members.
+# Fewer than this is a partial read (the wrong directory, a filtered
+# manifest), and a scope computed from it would skip suites.
+MIN_WORKSPACE_MEMBERS = 50
+
 
 class Workspace:
     """The workspace members, their directories and the edges between them.
@@ -465,7 +470,20 @@ class Workspace:
     `rdeps()` walks, since features add no edge between members that is not
     declared. `+stable` keeps rustup from installing the pinned toolchain on
     a runner that lacks it; the metadata does not depend on the version.
+
+    A path crate outside the workspace (the vendored crypto) is not in that
+    metadata. Each such manifest is read once, into `path_crates`, and
+    `linked_closure` walks that table. A dependency that says
+    `workspace = true` and names no path is refused: this walker does not
+    resolve workspace inheritance, and dropping the edge would hide a link.
     """
+
+    # Cached `crate_dir` result for a path no crate holds.
+    _NO_CRATE = object()
+    # Kinds whose path edges are compiled into the crate. Dev-dependencies
+    # are not: they change what a test can observe, not what the crate runs.
+    _LINK_KINDS = ("dependencies", "build-dependencies")
+    _DEV_KIND = "dev-dependencies"
 
     def __init__(self, metadata):
         members = set(metadata["workspace_members"])
@@ -503,8 +521,10 @@ class Workspace:
             self.deps[p["name"]] = names
             self.links[p["name"]] = linked
             self.outside[p["name"]] = outside
-        if len(self.dir_of) < 50:
-            raise RuntimeError(f"only {len(self.dir_of)} workspace members read; refusing to scope")
+        # directory -> (package name, directories its compiled code links)
+        self.path_crates = {}
+        self._crate_of = {}
+        self._ingest_path_crates(d for dirs in self.outside.values() for d in dirs)
 
     @classmethod
     def read(cls, rust_dir="rust"):
@@ -516,9 +536,15 @@ class Workspace:
                     [*cargo, "metadata", "--no-deps", "--offline", "--format-version", "1"],
                     cwd=rust_dir, check=True, capture_output=True, text=True,
                 ).stdout
-                return cls(json.loads(out))
+                graph = cls(json.loads(out))
             except (OSError, subprocess.CalledProcessError, ValueError) as e:
                 last = e
+                continue
+            if len(graph.dir_of) < MIN_WORKSPACE_MEMBERS:
+                raise RuntimeError(
+                    f"only {len(graph.dir_of)} workspace members read; refusing to scope"
+                )
+            return graph
         raise RuntimeError(f"cargo metadata failed: {last}")
 
     def package_of(self, path):
@@ -559,9 +585,34 @@ class Workspace:
 
     def crate_dir(self, path):
         """The directory of the crate that holds `path` (a file or a
-        directory, repository-relative): the deepest directory at or above
-        it whose `Cargo.toml` has a `[package]`. A workspace member or a
-        path crate outside the workspace alike. None when no crate holds it."""
+        directory, repository-relative): the deepest known member or path
+        crate whose directory is a prefix of it. A parent directory that
+        merely spans several crates is not itself a crate. When no known
+        directory matches, the same answer is read from the manifest above
+        the path. None when no crate holds it. The answer is cached,
+        including None."""
+        cached = self._crate_of.get(path, self._NO_CRATE)
+        if cached is not self._NO_CRATE:
+            return cached
+        found = self._known_crate_dir(path)
+        if found is None:
+            found = self._crate_dir_from_disk(path)
+        self._crate_of[path] = found
+        return found
+
+    def _known_crate_dir(self, path):
+        """The longest known crate directory that holds `path`, else None."""
+        norm = path.replace(os.sep, "/")
+        as_dir = norm if norm.endswith("/") else norm + "/"
+        best = None
+        for d in (*self.dir_of.values(), *self.path_crates):
+            if (norm.startswith(d) or as_dir == d) and (best is None or len(d) > len(best)):
+                best = d
+        return best
+
+    def _crate_dir_from_disk(self, path):
+        """The deepest directory at or above `path` whose manifest has a
+        `[package]`. None when the walk leaves the repository."""
         import tomllib
         d = os.path.join(self.repo_root, path)
         if not os.path.isdir(d):
@@ -572,37 +623,84 @@ class Workspace:
                 return None
             manifest = os.path.join(d, "Cargo.toml")
             if os.path.isfile(manifest):
-                with open(manifest, "rb") as fh:
-                    if "package" in tomllib.load(fh):
-                        return self._rel_dir(rel)
+                try:
+                    with open(manifest, "rb") as fh:
+                        data = tomllib.load(fh)
+                except (OSError, tomllib.TOMLDecodeError) as e:
+                    raise RuntimeError(f"{manifest}: {e}") from e
+                if isinstance(data, dict) and "package" in data:
+                    return self._rel_dir(rel)
             if rel == ".":
                 return None
             d = os.path.dirname(d)
 
-    def _outside_crate(self, crate_dir):
-        """(name, the directories it links) for a path crate outside the
-        workspace, read from its own manifest: every `[dependencies]` and
-        `[build-dependencies]` table, target-specific ones included, that
-        names a `path`. Dev-dependencies are not linked code."""
+    def _ingest_path_crates(self, seeds):
+        """Read each path crate in `seeds`, and every path crate it links,
+        into `path_crates`. A directory that is a workspace member is left
+        to `dir_of`. A directory already read is not read again."""
+        member_dirs = set(self.dir_of.values())
+        todo = list(seeds)
+        while todo:
+            d = todo.pop()
+            if d in self.path_crates or d in member_dirs:
+                continue
+            name, links = self._read_path_crate(d)
+            self.path_crates[d] = (name, links)
+            todo.extend(links)
+
+    def _read_path_crate(self, crate_dir):
+        """(name, the directories it links) for one path crate, from its
+        manifest. Normal and build edges, target-specific tables included,
+        optional edges included. Dev-dependencies are not linked code.
+        `workspace = true` without a `path`, on an edge this walker would
+        otherwise keep, is an error: the edge must not vanish."""
         import tomllib
-        with open(os.path.join(self.repo_root, crate_dir, "Cargo.toml"), "rb") as fh:
-            manifest = tomllib.load(fh)
+        manifest_path = os.path.join(self.repo_root, crate_dir, "Cargo.toml")
+        try:
+            with open(manifest_path, "rb") as fh:
+                manifest = tomllib.load(fh)
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            raise RuntimeError(f"{manifest_path}: {e}") from e
+        package = manifest.get("package") if isinstance(manifest, dict) else None
+        name = package.get("name") if isinstance(package, dict) else None
+        if not isinstance(name, str) or not name:
+            raise RuntimeError(f"{manifest_path}: no package name")
         tables = [manifest]
-        tables.extend(t for t in manifest.get("target", {}).values() if isinstance(t, dict))
+        target = manifest.get("target", {})
+        if not isinstance(target, dict):
+            raise RuntimeError(f"{manifest_path}: [target] is not a table")
+        for key, table in target.items():
+            if not isinstance(table, dict):
+                raise RuntimeError(f"{manifest_path}: [target.{key}] is not a table")
+            tables.append(table)
         links = set()
         for table in tables:
-            for kind in ("dependencies", "build-dependencies"):
-                for spec in table.get(kind, {}).values():
-                    if isinstance(spec, dict) and "path" in spec:
-                        links.add(self._rel_dir(os.path.join(crate_dir, spec["path"])))
-        return manifest["package"]["name"], links
+            for kind in (*self._LINK_KINDS, self._DEV_KIND):
+                specs = table.get(kind)
+                if specs is None:
+                    continue
+                if not isinstance(specs, dict):
+                    raise RuntimeError(f"{manifest_path}: [{kind}] is not a table")
+                for spec in specs.values():
+                    if not isinstance(spec, dict):
+                        continue
+                    if "path" in spec:
+                        if kind != self._DEV_KIND:
+                            links.add(self._rel_dir(os.path.join(crate_dir, spec["path"])))
+                        continue
+                    if kind != self._DEV_KIND and spec.get("workspace") is True:
+                        raise RuntimeError(
+                            f"{manifest_path}: a {kind} entry sets workspace = true and names no path"
+                        )
+        return name, frozenset(links)
 
     def linked_closure(self, crate_dirs):
         """{directory: package name} for the crates at `crate_dirs` and every
         crate their compiled code links, transitively over normal and build
         edges (optional ones included: a feature can turn them on): members
         over `links`, and path crates outside the workspace (the vendored
-        crypto) from their own manifests. Registry crates are not walked."""
+        crypto) from `path_crates`. A path crate no member links is read
+        once on the way past it. Registry crates are not walked."""
         member_at = {d: n for n, d in self.dir_of.items()}
         out, todo = {}, list(crate_dirs)
         while todo:
@@ -615,10 +713,198 @@ class Workspace:
                 todo.extend(self.dir_of[m] for m in self.links[name])
                 todo.extend(self.outside[name])
             else:
-                name, links = self._outside_crate(d)
+                if d not in self.path_crates:
+                    self._ingest_path_crates([d])
+                name, links = self.path_crates[d]
                 out[d] = name
                 todo.extend(links)
         return out
+
+
+# What `shekyl-curve-generators` links into the measured field: the member
+# crates and the vendored FCMP++ stack. `full-chain-membership-proofs`
+# names `shekyl-helioselene` only as a dev-dependency, so its own closure
+# must not hear it.
+_CURVE_GENERATORS = "shekyl-curve-generators"
+_FCMPS = "full-chain-membership-proofs"
+_HELIOS = "shekyl-helioselene"
+_CURVE_CLOSURE = (
+    "shekyl-helioselene",
+    "shekyl-ct-barrier",
+    "ec-divisors",
+    "generalized-bulletproofs",
+    "full-chain-membership-proofs",
+    "generalized-bulletproofs-ec-gadgets",
+    "generalized-bulletproofs-circuit-abstraction",
+)
+
+
+def path_crate_selftest(workspace):
+    """The path-crate graph is one table: live closures, and a fixture that
+    counts every compiled edge and refuses an edge the walker cannot see."""
+    bad = _path_crate_live(workspace) + _path_crate_fixture()
+    if not bad:
+        print("[ok] path crates: one manifest read, dev edges dropped, workspace = true refused")
+    return bad
+
+
+def _path_crate_live(workspace):
+    bad = 0
+    if _FCMPS in workspace.dir_of:
+        print(f"WRONG: {_FCMPS} is a workspace member; the path-crate walk has no subject")
+        bad += 1
+    else:
+        found = [d for d, (name, _) in workspace.path_crates.items() if name == _FCMPS]
+        if len(found) != 1:
+            print(f"WRONG: {_FCMPS} path crates are {found}")
+            bad += 1
+        elif _HELIOS in workspace.linked_closure(found).values():
+            print(f"WRONG: {_FCMPS} closure includes {_HELIOS}, which is a dev-dependency")
+            bad += 1
+    try:
+        seed = workspace.dir_of[_CURVE_GENERATORS]
+    except KeyError:
+        print(f"WRONG: {_CURVE_GENERATORS} is not a workspace member")
+        return bad + 1
+    missing = [n for n in _CURVE_CLOSURE if n not in workspace.linked_closure([seed]).values()]
+    if missing:
+        print(f"WRONG: {_CURVE_GENERATORS} closure is missing {missing}")
+        bad += 1
+    return bad
+
+
+def _manifest(name, body=""):
+    return f'[package]\nname = "{name}"\nversion = "0.1.0"\n{body}'
+
+
+def _path_crate_fixture():
+    """A one-member workspace whose path crates are the only manifests read."""
+    import tempfile
+    bad = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        def write(rel, body):
+            path = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(body)
+
+        write("vendor/field/Cargo.toml", _manifest("field", """
+[dependencies]
+child = { path = "child" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+platform = { path = "../platform" }
+
+[dev-dependencies]
+hidden = { path = "../hidden" }
+"""))
+        write("vendor/field/child/Cargo.toml", _manifest("child"))
+        write("vendor/platform/Cargo.toml", _manifest("platform"))
+        write("vendor/hidden/Cargo.toml", _manifest("hidden"))
+        write("vendor/extra/Cargo.toml", _manifest("extra"))
+        write("vendor/buildhelper/Cargo.toml", _manifest("buildhelper"))
+        write("vendor/decoy/Cargo.toml", _manifest("decoy", """
+[dependencies]
+secret = { path = "secret" }
+"""))
+        write("vendor/decoy/secret/Cargo.toml", _manifest("secret"))
+        write("vendor/lone/Cargo.toml", _manifest("lone"))
+        write("vendor/inherited/Cargo.toml", _manifest("inherited", """
+[dependencies]
+missing = { workspace = true }
+"""))
+        root = os.path.join(tmp, "rust")
+        app = os.path.join(root, "app")
+        app_id = "path+file://" + app + "#app@0.1.0"
+
+        def dep(name, rel, kind, optional=False):
+            return {
+                "name": name,
+                "kind": kind,
+                "path": os.path.join(tmp, rel),
+                "optional": optional,
+            }
+
+        def metadata(deps):
+            return {
+                "workspace_root": root,
+                "workspace_members": [app_id],
+                "packages": [{
+                    "id": app_id,
+                    "name": "app",
+                    "manifest_path": os.path.join(app, "Cargo.toml"),
+                    "targets": [{"name": "app", "kind": ["lib"]}],
+                    "dependencies": deps,
+                }],
+            }
+
+        compiled = [
+            dep("field", "vendor/field", "normal"),
+            dep("extra", "vendor/extra", "normal", optional=True),
+            dep("buildhelper", "vendor/buildhelper", "build"),
+            dep("decoy", "vendor/decoy", "dev"),
+        ]
+        try:
+            graph = Workspace(metadata(compiled))
+        except RuntimeError as e:
+            print(f"WRONG: fixture graph refused: {e}")
+            return 1
+        heard = set(graph.linked_closure([graph.dir_of["app"]]).values())
+        want = {"app", "field", "child", "platform", "extra", "buildhelper"}
+        if heard != want:
+            print(f"WRONG: fixture closure is {sorted(heard)}, want {sorted(want)}")
+            bad += 1
+        dirs = {
+            "vendor/field/src/lib.rs": "vendor/field/",
+            "vendor/field/child/src/lib.rs": "vendor/field/child/",
+            "rust/app/src/lib.rs": "rust/app/",
+        }
+        for path, want_dir in dirs.items():
+            if graph.crate_dir(path) != want_dir:
+                print(f"WRONG: crate_dir({path}) is {graph.crate_dir(path)}, want {want_dir}")
+                bad += 1
+        if graph.crate_dir("vendor/") is not None or "vendor/" not in graph._crate_of:
+            print("WRONG: a directory that only spans crates was called a crate")
+            bad += 1
+        lone = graph.crate_dir("vendor/lone/src/lib.rs")
+        if "vendor/lone/" in graph.path_crates or lone != "vendor/lone/":
+            print(f"WRONG: an unlinked path crate was not found on disk ({lone})")
+            bad += 1
+        else:
+            try:
+                again = set(graph.linked_closure(["vendor/lone/"]).values())
+            except RuntimeError as e:
+                print(f"WRONG: an unlinked path crate was not read: {e}")
+                bad += 1
+            else:
+                if again != {"lone"} or "vendor/lone/" not in graph.path_crates:
+                    print(f"WRONG: on-demand closure is {sorted(again)}")
+                    bad += 1
+                else:
+                    # The manifest is gone. A second walk must use the table.
+                    os.remove(os.path.join(tmp, "vendor", "lone", "Cargo.toml"))
+                    os.rmdir(os.path.join(tmp, "vendor", "lone"))
+                    if set(graph.linked_closure(["vendor/lone/"]).values()) != {"lone"}:
+                        print("WRONG: the path-crate table was not reused")
+                        bad += 1
+        try:
+            graph.linked_closure(["vendor/missing/"])
+            print("WRONG: a path crate with no manifest was walked")
+            bad += 1
+        except RuntimeError as e:
+            if "missing" not in str(e).replace(os.sep, "/"):
+                print(f"WRONG: missing manifest raised {e}")
+                bad += 1
+        try:
+            Workspace(metadata(compiled + [dep("inherited", "vendor/inherited", "normal")]))
+            print("WRONG: workspace = true without a path was accepted")
+            bad += 1
+        except RuntimeError as e:
+            text = str(e).replace(os.sep, "/")
+            if "workspace = true" not in text or "vendor/inherited/Cargo.toml" not in text:
+                print(f"WRONG: workspace = true raised {e}")
+                bad += 1
+    return bad
 
 
 def read_owners(path=JOB_OWNERS):
@@ -1351,6 +1637,7 @@ def rust_selftest(inputs, trees):
         if job not in jobs:
             print(f"WRONG: {job} is not a job the workflows define")
             bad += 1
+    bad += path_crate_selftest(workspace)
     return bad + bench_selftest(inputs, trees, workspace, owners, workflows)
 
 
