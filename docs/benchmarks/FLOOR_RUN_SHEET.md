@@ -37,7 +37,6 @@ cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
-| `pi4_aes_bytes_per_sec` | software AES-128-CTR throughput (the device has no AES instructions) |
 
 ## 2. The serve path (`BA-T5`)
 

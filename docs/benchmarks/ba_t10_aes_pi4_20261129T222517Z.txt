@@ -1,0 +1,157 @@
+# BA-T10 floor capture — symmetric crypto throughput, the input to PI4_AES_BYTES_PER_SEC
+# phase=openssl
+# captured_utc=20261129T222517Z
+# host=<floor-device>  kernel=7.0.0-1024-raspi  aarch64
+# device_row: Raspberry Pi 4 Model B Rev 1.4 (PERFORMANCE_BASELINE.md §8.2); governor ondemand; one core (taskset -c 2); load average under 1 across the bench
+# cpu Features: fp asimd evtstrm crc32 cpuid (no ARMv8 crypto extension: AES is software); OPENSSL_armcap=0x81
+# library: OpenSSL 3.5.5 27 Jan 2026 (the distribution build); nothing here is built from this tree, so no git_rev applies
+# node stopped for the bench (22:25:17Z to 22:30:17Z) and started after; ssh_sessions_during_bench=0; SoC 51.1 C after the run
+# method: openssl speed -seconds 5 -evp <cipher>, three rounds of AES-128-CTR, AES-128-GCM and ChaCha20-Poly1305, interleaved
+# units: openssl reports 1000s of bytes per second; the constant is decimal bytes per second at the 8192-byte column
+# result: AES-128-CTR at 8192 bytes, median of three = 138998.05k = 138 998 050 B/s (rounds 138998.05k, 139180.27k, 138955.36k; spread 0.16 %)
+#         the 2026-08-21 reading was 138 993 660 B/s; this one is 0.003 % above it
+# recorded beside it, not read by the constant: AES-128-GCM median 68 953 980 B/s; ChaCha20-Poly1305 median 320 381 080 B/s (spread 3.07 %)
+
+## round 1 aes-128-ctr
+Doing AES-128-CTR ops for 5s on 16 size blocks: 25325373 AES-128-CTR ops in 5.00s
+Doing AES-128-CTR ops for 5s on 64 size blocks: 8226045 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 256 size blocks: 2335801 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 1024 size blocks: 650700 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 8192 size blocks: 84668 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 16384 size blocks: 42474 AES-128-CTR ops in 4.99s
+version: 3.5.5
+built on: Wed Sep 30 18:46:30 2026 UTC
+options: bn(64,64)
+compiler: gcc -fPIC -pthread -Wa,--noexecstack -Wall -fzero-call-used-regs=used-gpr -Wa,--noexecstack -g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=. -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=/usr/src/openssl-3.5.5-1ubuntu3.7 -DOPENSSL_USE_NODELETE -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG -Wdate-time -D_FORTIFY_SOURCE=3
+CPUINFO: OPENSSL_armcap=0x81
+The 'numbers' are in 1000s of bytes per second processed.
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+AES-128-CTR      81041.19k   105504.38k   119832.68k   133530.42k   138998.05k   139457.72k
+
+## round 1 aes-128-gcm
+Doing AES-128-GCM ops for 5s on 16 size blocks: 4077054 AES-128-GCM ops in 5.00s
+Doing AES-128-GCM ops for 5s on 64 size blocks: 2521771 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 256 size blocks: 1023149 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 1024 size blocks: 314019 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 8192 size blocks: 42039 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 16384 size blocks: 21098 AES-128-GCM ops in 4.99s
+version: 3.5.5
+built on: Wed Sep 30 18:46:30 2026 UTC
+options: bn(64,64)
+compiler: gcc -fPIC -pthread -Wa,--noexecstack -Wall -fzero-call-used-regs=used-gpr -Wa,--noexecstack -g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=. -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=/usr/src/openssl-3.5.5-1ubuntu3.7 -DOPENSSL_USE_NODELETE -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG -Wdate-time -D_FORTIFY_SOURCE=3
+CPUINFO: OPENSSL_armcap=0x81
+The 'numbers' are in 1000s of bytes per second processed.
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+AES-128-GCM      13046.57k    32343.36k    52490.21k    64439.97k    69014.73k    69272.47k
+
+## round 1 chacha20-poly1305
+Doing ChaCha20-Poly1305 ops for 5s on 16 size blocks: 25225045 ChaCha20-Poly1305 ops in 5.00s
+Doing ChaCha20-Poly1305 ops for 5s on 64 size blocks: 10876692 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 256 size blocks: 4919015 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 1024 size blocks: 1509437 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 8192 size blocks: 195277 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 16384 size blocks: 97497 ChaCha20-Poly1305 ops in 4.99s
+version: 3.5.5
+built on: Wed Sep 30 18:46:30 2026 UTC
+options: bn(64,64)
+compiler: gcc -fPIC -pthread -Wa,--noexecstack -Wall -fzero-call-used-regs=used-gpr -Wa,--noexecstack -g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=. -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=/usr/src/openssl-3.5.5-1ubuntu3.7 -DOPENSSL_USE_NODELETE -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG -Wdate-time -D_FORTIFY_SOURCE=3
+CPUINFO: OPENSSL_armcap=0x81
+The 'numbers' are in 1000s of bytes per second processed.
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+ChaCha20-Poly1305    80720.14k   139500.66k   252358.28k   309752.20k   320583.00k   320118.41k
+
+## round 2 aes-128-ctr
+Doing AES-128-CTR ops for 5s on 16 size blocks: 25324175 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 64 size blocks: 8227196 AES-128-CTR ops in 5.00s
+Doing AES-128-CTR ops for 5s on 256 size blocks: 2367149 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 1024 size blocks: 654930 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 8192 size blocks: 84779 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 16384 size blocks: 42497 AES-128-CTR ops in 4.99s
+version: 3.5.5
+built on: Wed Sep 30 18:46:30 2026 UTC
+options: bn(64,64)
+compiler: gcc -fPIC -pthread -Wa,--noexecstack -Wall -fzero-call-used-regs=used-gpr -Wa,--noexecstack -g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=. -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=/usr/src/openssl-3.5.5-1ubuntu3.7 -DOPENSSL_USE_NODELETE -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG -Wdate-time -D_FORTIFY_SOURCE=3
+CPUINFO: OPENSSL_armcap=0x81
+The 'numbers' are in 1000s of bytes per second processed.
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+AES-128-CTR      81199.76k   105308.11k   121440.91k   134398.46k   139180.27k   139533.24k
+
+## round 2 aes-128-gcm
+Doing AES-128-GCM ops for 5s on 16 size blocks: 4290419 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 64 size blocks: 2582847 AES-128-GCM ops in 5.00s
+Doing AES-128-GCM ops for 5s on 256 size blocks: 1035917 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 1024 size blocks: 315512 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 8192 size blocks: 42002 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 16384 size blocks: 21096 AES-128-GCM ops in 4.99s
+version: 3.5.5
+built on: Wed Sep 30 18:46:30 2026 UTC
+options: bn(64,64)
+compiler: gcc -fPIC -pthread -Wa,--noexecstack -Wall -fzero-call-used-regs=used-gpr -Wa,--noexecstack -g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=. -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=/usr/src/openssl-3.5.5-1ubuntu3.7 -DOPENSSL_USE_NODELETE -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG -Wdate-time -D_FORTIFY_SOURCE=3
+CPUINFO: OPENSSL_armcap=0x81
+The 'numbers' are in 1000s of bytes per second processed.
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+AES-128-GCM      13756.85k    33060.44k    53145.24k    64746.35k    68953.98k    69265.90k
+
+## round 2 chacha20-poly1305
+Doing ChaCha20-Poly1305 ops for 5s on 16 size blocks: 25356717 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 64 size blocks: 10877246 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 256 size blocks: 4919129 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 1024 size blocks: 1501885 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 8192 size blocks: 195154 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 16384 size blocks: 96814 ChaCha20-Poly1305 ops in 4.99s
+version: 3.5.5
+built on: Wed Sep 30 18:46:30 2026 UTC
+options: bn(64,64)
+compiler: gcc -fPIC -pthread -Wa,--noexecstack -Wall -fzero-call-used-regs=used-gpr -Wa,--noexecstack -g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=. -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=/usr/src/openssl-3.5.5-1ubuntu3.7 -DOPENSSL_USE_NODELETE -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG -Wdate-time -D_FORTIFY_SOURCE=3
+CPUINFO: OPENSSL_armcap=0x81
+The 'numbers' are in 1000s of bytes per second processed.
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+ChaCha20-Poly1305    81304.10k   139507.76k   252364.13k   308202.45k   320381.08k   317875.87k
+
+## round 3 aes-128-ctr
+Doing AES-128-CTR ops for 5s on 16 size blocks: 25326224 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 64 size blocks: 8227301 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 256 size blocks: 2336929 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 1024 size blocks: 646466 AES-128-CTR ops in 5.00s
+Doing AES-128-CTR ops for 5s on 8192 size blocks: 84642 AES-128-CTR ops in 4.99s
+Doing AES-128-CTR ops for 5s on 16384 size blocks: 42449 AES-128-CTR ops in 4.99s
+version: 3.5.5
+built on: Wed Sep 30 18:46:30 2026 UTC
+options: bn(64,64)
+compiler: gcc -fPIC -pthread -Wa,--noexecstack -Wall -fzero-call-used-regs=used-gpr -Wa,--noexecstack -g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=. -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=/usr/src/openssl-3.5.5-1ubuntu3.7 -DOPENSSL_USE_NODELETE -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG -Wdate-time -D_FORTIFY_SOURCE=3
+CPUINFO: OPENSSL_armcap=0x81
+The 'numbers' are in 1000s of bytes per second processed.
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+AES-128-CTR      81206.33k   105520.49k   119890.55k   132396.24k   138955.36k   139375.63k
+
+## round 3 aes-128-gcm
+Doing AES-128-GCM ops for 5s on 16 size blocks: 4135670 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 64 size blocks: 2544570 AES-128-GCM ops in 5.00s
+Doing AES-128-GCM ops for 5s on 256 size blocks: 1013965 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 1024 size blocks: 311487 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 8192 size blocks: 41980 AES-128-GCM ops in 4.99s
+Doing AES-128-GCM ops for 5s on 16384 size blocks: 21092 AES-128-GCM ops in 4.99s
+version: 3.5.5
+built on: Wed Sep 30 18:46:30 2026 UTC
+options: bn(64,64)
+compiler: gcc -fPIC -pthread -Wa,--noexecstack -Wall -fzero-call-used-regs=used-gpr -Wa,--noexecstack -g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=. -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=/usr/src/openssl-3.5.5-1ubuntu3.7 -DOPENSSL_USE_NODELETE -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG -Wdate-time -D_FORTIFY_SOURCE=3
+CPUINFO: OPENSSL_armcap=0x81
+The 'numbers' are in 1000s of bytes per second processed.
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+AES-128-GCM      13260.67k    32570.50k    52019.05k    63920.38k    68917.87k    69252.77k
+
+## round 3 chacha20-poly1305
+Doing ChaCha20-Poly1305 ops for 5s on 16 size blocks: 25354773 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 64 size blocks: 10876315 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 256 size blocks: 4919163 ChaCha20-Poly1305 ops in 5.00s
+Doing ChaCha20-Poly1305 ops for 5s on 1024 size blocks: 1509066 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 8192 size blocks: 189277 ChaCha20-Poly1305 ops in 4.99s
+Doing ChaCha20-Poly1305 ops for 5s on 16384 size blocks: 95648 ChaCha20-Poly1305 ops in 4.99s
+version: 3.5.5
+built on: Wed Sep 30 18:46:30 2026 UTC
+options: bn(64,64)
+compiler: gcc -fPIC -pthread -Wa,--noexecstack -Wall -fzero-call-used-regs=used-gpr -Wa,--noexecstack -g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=. -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/openssl-JItSJk/openssl-3.5.5=/usr/src/openssl-3.5.5-1ubuntu3.7 -DOPENSSL_USE_NODELETE -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG -Wdate-time -D_FORTIFY_SOURCE=3
+CPUINFO: OPENSSL_armcap=0x81
+The 'numbers' are in 1000s of bytes per second processed.
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+ChaCha20-Poly1305    81297.87k   139495.82k   251861.15k   309676.07k   310732.90k   314047.46k
