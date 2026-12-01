@@ -479,6 +479,77 @@ pub fn helios_hash_init() -> [u8; 32] {
 }
 
 // ---------------------------------------------------------------------------
+// Constant-time chunk hashes at full width (CA-7)
+// ---------------------------------------------------------------------------
+
+/// The hash of a fresh Selene chunk, at its full `width` and in constant time.
+///
+/// Equal to `hash_grow_selene(&selene_hash_init(), 0, &[0; 32], children)`:
+/// `children` is zero-padded to `width` (trailing zeros leave the hash
+/// unchanged) and hashed with the constant-time multiexp, so the time follows
+/// `width`, never the chunk's fill or its values. For a hash over a path the
+/// wallet will spend from (Shekyl `CA-7`): the narrow chunk at the tree's
+/// newest edge must cost what a full one costs. `None` if `children` is wider
+/// than `width`, `width` exceeds the generators, or a child is not a canonical
+/// scalar.
+#[must_use]
+pub fn hash_chunk_selene_ct(children: &[[u8; 32]], width: usize) -> Option<[u8; 32]> {
+    let generators = &shekyl_fcmp_proofs::SELENE_FCMP_GENERATORS.generators;
+    let children = decode_padded::<Selene>(children, width)?;
+    Some(hash_chunk_ct::<Selene>(generators, *SELENE_HASH_INIT, &children)?.to_bytes())
+}
+
+/// The hash of a fresh Helios chunk, at its full `width` and in constant time;
+/// see [`hash_chunk_selene_ct`].
+#[must_use]
+pub fn hash_chunk_helios_ct(children: &[[u8; 32]], width: usize) -> Option<[u8; 32]> {
+    let generators = &shekyl_fcmp_proofs::HELIOS_FCMP_GENERATORS.generators;
+    let children = decode_padded::<Helios>(children, width)?;
+    Some(hash_chunk_ct::<Helios>(generators, *HELIOS_HASH_INIT, &children)?.to_bytes())
+}
+
+/// `children` zero-padded to `width`, then every slot decoded: the decode
+/// count is `width` whatever the fill.
+fn decode_padded<C: Ciphersuite>(children: &[[u8; 32]], width: usize) -> Option<Vec<C::F>>
+where
+    C::F: PrimeField<Repr = [u8; 32]>,
+{
+    if children.len() > width {
+        return None;
+    }
+    let mut padded = children.to_vec();
+    padded.resize(width, [0u8; 32]);
+    padded
+        .iter()
+        .map(|bytes| {
+            let ct = C::F::from_repr(*bytes);
+            bool::from(ct.is_some()).then(|| ct.unwrap())
+        })
+        .collect()
+}
+
+fn hash_chunk_ct<C: Ciphersuite>(
+    generators: &generalized_bulletproofs::Generators<C>,
+    init: C::G,
+    children: &[C::F],
+) -> Option<C::G>
+where
+    C::G: zeroize::Zeroize + subtle::ConditionallySelectable,
+    C::F: zeroize::Zeroize + ciphersuite::group::ff::PrimeFieldBits,
+{
+    let g_bold = generators.g_bold_slice();
+    if children.len() > g_bold.len() {
+        return None;
+    }
+    let pairs: Vec<(C::F, C::G)> = children
+        .iter()
+        .copied()
+        .zip(g_bold.iter().copied())
+        .collect();
+    Some(init + multiexp::multiexp(&pairs))
+}
+
+// ---------------------------------------------------------------------------
 // Ed25519 → Selene scalar conversion (leaf construction)
 // ---------------------------------------------------------------------------
 
@@ -715,6 +786,65 @@ fn deserialize_helios_scalar(bytes: &[u8; 32]) -> Option<<Helios as Ciphersuite>
 mod tests {
     use super::*;
     use crate::leaf::PqcLeafScalar;
+
+    /// The constant-time full-width hash is the narrow chunk's `hash_grow`,
+    /// and the narrow chunk's `hash_grow` is its zero-padded one, for both
+    /// curves and for the leaf width (`CA-7`).
+    #[test]
+    fn a_full_width_ct_hash_is_the_narrow_chunks_hash() {
+        fn scalars<F: PrimeField<Repr = [u8; 32]>>(n: usize) -> Vec<[u8; 32]> {
+            (0..n as u64)
+                .map(|i| F::from(i * 7919 + 13).to_repr())
+                .collect()
+        }
+        let zero = [0u8; 32];
+        for (n, width) in [
+            (1, LEAF_CHUNK_SCALARS),
+            (57, LEAF_CHUNK_SCALARS),
+            (LEAF_CHUNK_SCALARS, LEAF_CHUNK_SCALARS),
+            (1, SELENE_CHUNK_WIDTH),
+            (SELENE_CHUNK_WIDTH, SELENE_CHUNK_WIDTH),
+        ] {
+            let narrow = scalars::<<Selene as Ciphersuite>::F>(n);
+            let mut padded = narrow.clone();
+            padded.resize(width, zero);
+            let grown = hash_grow_selene(&selene_hash_init(), 0, &zero, &narrow).unwrap();
+            assert_eq!(
+                hash_grow_selene(&selene_hash_init(), 0, &zero, &padded).unwrap(),
+                grown,
+                "Selene {n}/{width}: trailing zeros"
+            );
+            assert_eq!(
+                hash_chunk_selene_ct(&narrow, width).unwrap(),
+                grown,
+                "Selene {n}/{width}: ct hash"
+            );
+        }
+        for n in [1, 7, HELIOS_CHUNK_WIDTH] {
+            let narrow = scalars::<<Helios as Ciphersuite>::F>(n);
+            let mut padded = narrow.clone();
+            padded.resize(HELIOS_CHUNK_WIDTH, zero);
+            let grown = hash_grow_helios(&helios_hash_init(), 0, &zero, &narrow).unwrap();
+            assert_eq!(
+                hash_grow_helios(&helios_hash_init(), 0, &zero, &padded).unwrap(),
+                grown,
+                "Helios {n}: trailing zeros"
+            );
+            assert_eq!(
+                hash_chunk_helios_ct(&narrow, HELIOS_CHUNK_WIDTH).unwrap(),
+                grown,
+                "Helios {n}: ct hash"
+            );
+        }
+        assert!(
+            hash_chunk_helios_ct(
+                &scalars::<<Helios as Ciphersuite>::F>(HELIOS_CHUNK_WIDTH + 1),
+                HELIOS_CHUNK_WIDTH
+            )
+            .is_none(),
+            "over-wide is refused"
+        );
+    }
 
     #[test]
     fn leaves_to_bytes_roundtrip() {

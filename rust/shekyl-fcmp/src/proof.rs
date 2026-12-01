@@ -15,6 +15,7 @@
 use crate::leaf::PqcKeyScalar;
 use crate::MAX_TREE_DEPTH;
 use shekyl_curve_generators::{fcmp_fits_generators, ProofLayers};
+use subtle::{Choice, ConstantTimeLess};
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -513,18 +514,42 @@ fn assemble_input_path(
         });
     }
 
-    let mut chunk_outputs = Vec::with_capacity(data.leaf_outputs.len());
-    let mut chunk_cm_x = Vec::with_capacity(data.leaf_outputs.len());
-    for (j, (o, i, c)) in data.leaf_outputs.iter().enumerate() {
-        let lo = decompress_ed25519(o).ok_or(ProveError::InvalidPoint {
+    // The leaf chunk at its full width (Shekyl `CA-7`), as the branch layers
+    // are: every slot past the chunk's real leaves holds the padding leaf
+    // (`PADDING_LEAF_POINT` for O, I and C, a zero `CM.x`), which flattens to
+    // the zero scalars the prover pads a leaf layer with, so the proof is the
+    // one the narrow chunk gave. Every slot costs the same: three
+    // decompressions, one torsion test, one scalar decode. The only step whose
+    // length follows the chunk is the copy of its real entries below.
+    let width = crate::tree::SELENE_CHUNK_WIDTH;
+    if data.leaf_outputs.len() > width {
+        return Err(ProveError::BranchChunkTooWide {
+            input_index: idx,
+            field: "leaf_chunk",
+            len: data.leaf_outputs.len(),
+            max: width,
+        });
+    }
+    let real = data.leaf_outputs.len();
+    let mut slot_outputs = [(PADDING_LEAF_POINT, PADDING_LEAF_POINT, PADDING_LEAF_POINT);
+        crate::tree::SELENE_CHUNK_WIDTH];
+    let mut slot_cm_x = [[0u8; 32]; crate::tree::SELENE_CHUNK_WIDTH];
+    slot_outputs[..real].copy_from_slice(data.leaf_outputs);
+    slot_cm_x[..real].copy_from_slice(data.leaf_cm_x);
+
+    let mut chunk_outputs = Vec::with_capacity(width);
+    let mut chunk_cm_x = Vec::with_capacity(width);
+    for (j, ((o, i, c), cm)) in slot_outputs.iter().zip(slot_cm_x.iter()).enumerate() {
+        let padding = !(j as u64).ct_lt(&(real as u64));
+        let lo = decompress_leaf_point(o, padding).ok_or(ProveError::InvalidPoint {
             input_index: idx,
             field: "leaf_O",
         })?;
-        let li = decompress_ed25519(i).ok_or(ProveError::InvalidPoint {
+        let li = decompress_leaf_point(i, padding).ok_or(ProveError::InvalidPoint {
             input_index: idx,
             field: "leaf_I",
         })?;
-        let lc = decompress_ed25519(c).ok_or(ProveError::InvalidPoint {
+        let lc = decompress_leaf_point(c, padding).ok_or(ProveError::InvalidPoint {
             input_index: idx,
             field: "leaf_C",
         })?;
@@ -532,11 +557,10 @@ fn assemble_input_path(
             ProveError::UpstreamError(format!("leaf Output::new at input {idx}, leaf {j}: {e:?}"))
         })?);
 
-        let cm_x =
-            deserialize_selene_scalar(&data.leaf_cm_x[j]).ok_or(ProveError::InvalidScalar {
-                input_index: idx,
-                field: "leaf_cm_x",
-            })?;
+        let cm_x = deserialize_selene_scalar(cm).ok_or(ProveError::InvalidScalar {
+            input_index: idx,
+            field: "leaf_cm_x",
+        })?;
         chunk_cm_x.push(cm_x);
     }
 
@@ -547,17 +571,8 @@ fn assemble_input_path(
     // rejected rather than silently truncated).
     let mut c1_layers = Vec::new();
     for layer in data.c1_branch_layers {
-        let scalars: Vec<<Selene as Ciphersuite>::F> = layer
-            .siblings
-            .iter()
-            .map(deserialize_selene_scalar)
-            .collect::<Option<Vec<_>>>()
-            .ok_or(ProveError::InvalidScalar {
-                input_index: idx,
-                field: "c1_branch",
-            })?;
         c1_layers.push(pad_branch_chunk::<Selene>(
-            scalars,
+            &layer.siblings,
             crate::tree::SELENE_CHUNK_WIDTH,
             idx,
             "c1_branch",
@@ -565,17 +580,8 @@ fn assemble_input_path(
     }
     let mut c2_layers = Vec::new();
     for layer in data.c2_branch_layers {
-        let scalars: Vec<<Helios as Ciphersuite>::F> = layer
-            .siblings
-            .iter()
-            .map(deserialize_helios_scalar)
-            .collect::<Option<Vec<_>>>()
-            .ok_or(ProveError::InvalidScalar {
-                input_index: idx,
-                field: "c2_branch",
-            })?;
         c2_layers.push(pad_branch_chunk::<Helios>(
-            scalars,
+            &layer.siblings,
             crate::tree::HELIOS_CHUNK_WIDTH,
             idx,
             "c2_branch",
@@ -1352,6 +1358,31 @@ pub fn verify_membership_only(
 // Deserialization helpers
 // ---------------------------------------------------------------------------
 
+/// The padding leaf's point, compressed: the Ed25519 point whose Wei25519 `x`
+/// is zero, with even Edwards `x`.
+///
+/// A leaf slot past a chunk's real leaves holds `(P, P, P)` with a zero `CM.x`
+/// (Shekyl `CA-7`), so it flattens to the four zero scalars the prover pads a
+/// leaf layer with, and the proof is the one the narrow chunk gave. `P` is
+/// outside the prime-order subgroup, so no output can be it
+/// ([`decompress_ed25519`] refuses a point with torsion), and a padding slot
+/// never matches the spent output.
+const PADDING_LEAF_POINT: [u8; 32] = [
+    0x52, 0x78, 0xd5, 0x45, 0xcf, 0x9c, 0x85, 0x9b, 0xb5, 0xce, 0x01, 0xdc, 0x6c, 0x8b, 0x8d, 0x4e,
+    0x3a, 0x02, 0x27, 0x1c, 0xa6, 0xd5, 0x29, 0xc8, 0x35, 0xe0, 0x5a, 0x64, 0x98, 0x1f, 0xcb, 0x0c,
+];
+
+/// Decompress one leaf-chunk point at the same cost whether the slot is real
+/// or padding: the decompression and the torsion test always run. A real
+/// slot must be torsion-free ([`decompress_ed25519`]'s rule); a padding slot
+/// holds [`PADDING_LEAF_POINT`], which is not. `None` only for a real slot's
+/// malformed point.
+fn decompress_leaf_point(bytes: &[u8; 32], padding: Choice) -> Option<EdwardsPoint> {
+    let point = curve25519_dalek::edwards::CompressedEdwardsY(*bytes).decompress()?;
+    let torsion_free = Choice::from(u8::from(point.is_torsion_free()));
+    bool::from(torsion_free | padding).then_some(EdwardsPoint(point))
+}
+
 fn decompress_ed25519(bytes: &[u8; 32]) -> Option<EdwardsPoint> {
     let ct = <EdwardsPoint as GroupEncoding>::from_bytes(bytes);
     if bool::from(ct.is_some()) {
@@ -1379,15 +1410,6 @@ fn deserialize_selene_scalar(bytes: &[u8; 32]) -> Option<<Selene as Ciphersuite>
     }
 }
 
-fn deserialize_helios_scalar(bytes: &[u8; 32]) -> Option<<Helios as Ciphersuite>::F> {
-    let ct = <Helios as Ciphersuite>::F::from_repr(*bytes);
-    if bool::from(ct.is_some()) {
-        Some(ct.unwrap())
-    } else {
-        None
-    }
-}
-
 /// `SHT-10`: a proof's bytes are exactly its canonical encoding. The upstream `read`
 /// consumes `proof_size(inputs, layers)` bytes and stops, so a remainder would be a
 /// second valid encoding of the same statement, and it is refused. Every verifying
@@ -1406,8 +1428,9 @@ fn refuse_trailing_bytes(rest: &[u8], proof_len: usize, layers: usize) -> Result
     Err(VerifyError::DeserializationFailed)
 }
 
-/// Zero-pad a deserialized branch-layer chunk to the FCMP circuit's fixed chunk
-/// `width`, rejecting an over-wide chunk instead of silently truncating it.
+/// Zero-pad a branch-layer chunk to the FCMP circuit's fixed chunk `width`,
+/// then decode every slot, rejecting an over-wide chunk instead of silently
+/// truncating it.
 ///
 /// The consensus curve tree stores PARTIAL (narrow) chunks for incomplete nodes
 /// (`shekyl-curve-tree::assemble` slices `prev[start..end]`), but the FCMP
@@ -1415,26 +1438,41 @@ fn refuse_trailing_bytes(rest: &[u8], proof_len: usize, layers: usize) -> Result
 /// layer hash (`hash_grow([c]) == hash_grow([c, 0…])`), so zero-padding here
 /// satisfies the circuit while leaving the consensus root unchanged.
 ///
+/// The padding comes before the decode, so every chunk costs `width` decodes
+/// whatever its fill (Shekyl `CA-7`): a narrow chunk is the tree's newest edge,
+/// and the time to decode it must not say so.
+///
 /// A real chunk has at most `width` children, so `len > width` is malformed
 /// input and is rejected: silently dropping the extra siblings would produce a
 /// proof for a *different* path, and a wrong proof from bad input is the failure
 /// class the security precondition forbids.
 fn pad_branch_chunk<C: Ciphersuite>(
-    mut scalars: Vec<C::F>,
+    siblings: &[[u8; 32]],
     width: usize,
     input_index: usize,
     field: &'static str,
-) -> Result<Vec<C::F>, ProveError> {
-    if scalars.len() > width {
+) -> Result<Vec<C::F>, ProveError>
+where
+    C::F: PrimeField<Repr = [u8; 32]>,
+{
+    if siblings.len() > width {
         return Err(ProveError::BranchChunkTooWide {
             input_index,
             field,
-            len: scalars.len(),
+            len: siblings.len(),
             max: width,
         });
     }
-    scalars.resize(width, C::F::ZERO);
-    Ok(scalars)
+    let mut padded = siblings.to_vec();
+    padded.resize(width, [0u8; 32]);
+    padded
+        .iter()
+        .map(|bytes| {
+            let ct = C::F::from_repr(*bytes);
+            bool::from(ct.is_some()).then(|| ct.unwrap())
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(ProveError::InvalidScalar { input_index, field })
 }
 
 fn deserialize_tree_root(bytes: &[u8; 32], layers: usize) -> Option<TreeRoot<Selene, Helios>> {
@@ -1767,17 +1805,18 @@ mod tests {
     fn pad_branch_chunk_pads_short_and_rejects_oversize() {
         use crate::tree::HELIOS_CHUNK_WIDTH;
         type F = <Helios as Ciphersuite>::F;
+        let one = F::ONE.to_repr();
 
         // Short chunk → zero-padded to width, original sibling preserved at index 0.
         let padded =
-            pad_branch_chunk::<Helios>(vec![F::ONE], HELIOS_CHUNK_WIDTH, 0, "c2_branch").unwrap();
+            pad_branch_chunk::<Helios>(&[one], HELIOS_CHUNK_WIDTH, 0, "c2_branch").unwrap();
         assert_eq!(padded.len(), HELIOS_CHUNK_WIDTH);
         assert_eq!(padded[0], F::ONE);
         assert!(padded[1..].iter().all(|s| *s == F::ZERO));
 
         // Exactly width → unchanged (no truncation, no pad).
         let full = pad_branch_chunk::<Helios>(
-            vec![F::ONE; HELIOS_CHUNK_WIDTH],
+            &[one; HELIOS_CHUNK_WIDTH],
             HELIOS_CHUNK_WIDTH,
             0,
             "c2_branch",
@@ -1787,7 +1826,7 @@ mod tests {
 
         // Over-wide → rejected, not truncated.
         let err = pad_branch_chunk::<Helios>(
-            vec![F::ONE; HELIOS_CHUNK_WIDTH + 1],
+            &[one; HELIOS_CHUNK_WIDTH + 1],
             HELIOS_CHUNK_WIDTH,
             3,
             "c2_branch",
@@ -1798,6 +1837,48 @@ mod tests {
             ProveError::BranchChunkTooWide { input_index: 3, field: "c2_branch", len, max }
                 if len == HELIOS_CHUNK_WIDTH + 1 && max == HELIOS_CHUNK_WIDTH
         ));
+
+        // A non-canonical sibling → refused by name, padded or not.
+        let err = pad_branch_chunk::<Helios>(&[[0xff; 32]], HELIOS_CHUNK_WIDTH, 1, "c2_branch")
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ProveError::InvalidScalar {
+                input_index: 1,
+                field: "c2_branch"
+            }
+        ));
+    }
+
+    /// The padding leaf flattens to the zero scalars the prover pads a leaf
+    /// layer with, and no output can be it (`CA-7`).
+    #[test]
+    fn the_padding_leaf_is_zero_in_the_tree_and_no_output() {
+        let point = decompress_leaf_point(&PADDING_LEAF_POINT, Choice::from(1))
+            .expect("the padding point decompresses");
+        let (x, _) = <EdwardsPoint as ec_divisors::DivisorCurve>::to_xy(point)
+            .expect("the padding point is not the identity");
+        assert_eq!(
+            x,
+            <Selene as Ciphersuite>::F::ZERO,
+            "its Wei25519 x is zero"
+        );
+        assert!(
+            !point.0.is_torsion_free(),
+            "it is outside the prime-order subgroup"
+        );
+        assert!(
+            decompress_ed25519(&PADDING_LEAF_POINT).is_none(),
+            "so no output decodes to it"
+        );
+        assert!(
+            decompress_leaf_point(&PADDING_LEAF_POINT, Choice::from(0)).is_none(),
+            "and a real slot holding it is refused"
+        );
+        assert!(
+            Output::new(point, point, point).is_ok(),
+            "a padding leaf is an Output"
+        );
     }
 
     #[test]
