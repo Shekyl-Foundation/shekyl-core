@@ -52,11 +52,11 @@ use crate::types::{
     TreeContext, TreePosition,
 };
 use shekyl_fcmp::tree::{
-    chunk_width, hash_chunk_helios_ct, hash_chunk_selene_ct, helios_point_to_selene_scalar,
-    key_image_generator, layer_is_selene, selene_point_to_helios_scalar, SCALARS_PER_LEAF,
-    SELENE_CHUNK_WIDTH,
+    chunk_width, hash_grow_helios, hash_grow_selene, helios_hash_init,
+    helios_point_to_selene_scalar, key_image_generator, layer_is_selene, selene_hash_init,
+    selene_point_to_helios_scalar, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
 };
-use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
+use subtle::{Choice, ConstantTimeEq};
 
 /// A locally-assembled FCMP++ membership path for one owned output, public
 /// material only (no secrets, no `ZeroizeOnDrop`). The secret-bearing
@@ -316,18 +316,15 @@ pub enum PathRootFault {
 /// [`PathRootFault::RootDisagrees`]: its own branch contains its leaf, and
 /// the folded root is not the one the path claims.
 ///
-/// Each node is the hash `shekyl-fcmp`'s `hash_grow_*` gives at offset 0 from
-/// the layer's init point, the same node [`shekyl_fcmp::tree::try_build_layers`]
-/// builds. This is the path-shaped fold. It does not rebuild the tree, and
-/// nothing else folds a path.
+/// Each node is `shekyl-fcmp`'s `hash_grow_*` at offset 0 from the layer's
+/// init point, the same call [`shekyl_fcmp::tree::try_build_layers`] makes
+/// per node. This is the path-shaped fold. It does not rebuild the tree,
+/// and nothing else folds a path.
 ///
-/// Constant-time in the path's position (Shekyl `CA-7`): this is the wallet's
-/// own path, so how long it takes must not say where the spent output sits.
-/// Every chunk is processed at its full width: the leaf chunk's padding slots
-/// convert a real leaf and are masked to zero, and every node hashes with
-/// [`shekyl_fcmp::tree::hash_chunk_selene_ct`] / `_helios_ct` (trailing zeros
-/// leave the hash unchanged). Membership compares the child with every slot
-/// of its branch and folds the results, with no early exit.
+/// Membership is constant-time in the child's position (Shekyl `CA-7`): the
+/// child is compared with every member of its branch and the results folded,
+/// with no early exit. This is the wallet's own path, so where the spent
+/// output sits must not decide how long the check takes.
 ///
 /// `O(depth)`, against the `O(n)` rebuild above it.
 ///
@@ -339,28 +336,16 @@ pub(crate) fn verify_path_against_its_branches(
     path: &AssembledPath,
     tree: &TreeContext,
 ) -> Result<(), PathRootFault> {
-    // Layer 0: the leaf chunk hashes to a Selene point, at the chunk's full
-    // width. A padding slot converts the chunk's first leaf, the same work as
-    // a real one, and its scalars are masked to zero.
-    let real = path.leaf_chunk.len();
-    let first = *path
-        .leaf_chunk
-        .first()
-        .ok_or(PathRootFault::LeafChunkRejected)?;
-    if real > SELENE_CHUNK_WIDTH {
-        return Err(PathRootFault::LeafChunkRejected);
-    }
-    let mut slots = [first; SELENE_CHUNK_WIDTH];
-    slots[..real].copy_from_slice(&path.leaf_chunk);
-    let mut leaf_scalars: Vec<[u8; 32]> = Vec::with_capacity(SELENE_CHUNK_WIDTH * SCALARS_PER_LEAF);
-    for (j, leaf) in slots.iter().enumerate() {
-        let keep = (j as u64).ct_lt(&(real as u64));
+    const ZERO: [u8; 32] = [0u8; 32];
+
+    // Layer 0: the leaf chunk hashes to a Selene point.
+    let mut leaf_scalars: Vec<[u8; 32]> =
+        Vec::with_capacity(path.leaf_chunk.len() * SCALARS_PER_LEAF);
+    for leaf in &path.leaf_chunk {
         let scalars = leaf.scalars().ok_or(PathRootFault::LeafRejected)?;
-        for scalar in scalars {
-            leaf_scalars.push(masked(&scalar, keep));
-        }
+        leaf_scalars.extend_from_slice(&scalars);
     }
-    let mut point = hash_chunk_selene_ct(&leaf_scalars, SELENE_CHUNK_WIDTH * SCALARS_PER_LEAF)
+    let mut point = hash_grow_selene(&selene_hash_init(), 0, &ZERO, &leaf_scalars)
         .ok_or(PathRootFault::LeafChunkRejected)?;
 
     // Layers 1..depth: the child must be in its parent's branch, and the
@@ -370,10 +355,6 @@ pub(crate) fn verify_path_against_its_branches(
     for layer in 1..tree.tree_depth {
         let selene = layer_is_selene(layer);
         let branch = if selene { c1.next() } else { c2.next() }.ok_or(PathRootFault::ShortPath)?;
-        let width = chunk_width(layer);
-        if branch.len() > width {
-            return Err(PathRootFault::BranchRejected);
-        }
 
         let child = if selene {
             helios_point_to_selene_scalar(&point)
@@ -382,14 +363,14 @@ pub(crate) fn verify_path_against_its_branches(
         }
         .ok_or(PathRootFault::ChildRejected)?;
 
-        if !bool::from(branch_holds(branch, &child, width)) {
+        if !bool::from(branch_holds(branch, &child)) {
             return Err(PathRootFault::ChildAbsent);
         }
 
         point = if selene {
-            hash_chunk_selene_ct(branch, width)
+            hash_grow_selene(&selene_hash_init(), 0, &ZERO, branch)
         } else {
-            hash_chunk_helios_ct(branch, width)
+            hash_grow_helios(&helios_hash_init(), 0, &ZERO, branch)
         }
         .ok_or(PathRootFault::BranchRejected)?;
     }
@@ -403,26 +384,13 @@ pub(crate) fn verify_path_against_its_branches(
     Ok(())
 }
 
-/// `scalar` where `keep`, zero elsewhere, with no branch on `keep`.
-fn masked(scalar: &[u8; 32], keep: Choice) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    for (o, b) in out.iter_mut().zip(scalar) {
-        *o = u8::conditional_select(&0, b, keep);
-    }
-    out
-}
-
-/// Is `child` among the branch's real children? Every one of `width` slots is
-/// compared and the results folded, so neither the child's position nor the
-/// branch's fill decides how long this takes. A slot past the real children
-/// is compared too and masked out, so a zero child never matches padding.
-fn branch_holds(branch: &[[u8; 32]], child: &[u8; 32], width: usize) -> Choice {
-    let real = branch.len();
-    let mut slots = vec![[0u8; 32]; width];
-    slots[..real].copy_from_slice(branch);
+/// Is `child` among the branch's children? Every child is compared and the
+/// results folded, with no early exit, so the child's position in its branch
+/// does not decide how long this takes (Shekyl `CA-7`).
+fn branch_holds(branch: &[[u8; 32]], child: &[u8; 32]) -> Choice {
     let mut found = Choice::from(0);
-    for (j, slot) in slots.iter().enumerate() {
-        found |= (j as u64).ct_lt(&(real as u64)) & slot.ct_eq(child);
+    for slot in branch {
+        found |= slot.ct_eq(child);
     }
     found
 }

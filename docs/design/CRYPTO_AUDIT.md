@@ -19,7 +19,9 @@ prover's own code and the rest of fips204, widened into the shipped-binary
 branch gate by CA-2's fix, are reviewed under it (§5). `CA-6` is
 RUSTSEC-2026-0620 in curve25519-dalek 4.1.3, ignored in `cargo audit` by
 Rick's ruling of 2026-11-29; the move to 5.x is queued for the end of the
-crypto audit (§6).
+crypto audit (§6). `CA-7` was found by CA-5's review and registered by Rick's
+ruling of 2026-11-30: the spend path's position in the curve tree decided
+branches and durations on the machine that builds the spend (§7).
 
 One row per advisory or audit finding that touches a cryptographic
 dependency or primitive and cannot be closed by a routine lockfile bump. A
@@ -36,6 +38,7 @@ bump's commit is its record.
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
+| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — fix in its own pull request; the wallet fold's per-layer fill is held for Rick's design; closes when that lands, the gate shows no position-dependent branch on those lines and the registered timing runs read flat (§7) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
 ## 1. `CA-1` — crypto-bigint 0.5.5, RUSTSEC-2026-0387
@@ -1123,3 +1126,54 @@ monero-oxide fork's `deny.toml`. **The move to 5.x is queued for the end of the 
 - (a) the 5.x move: bump, then drop the ignore;
 - (b) a shipped binary is built on a nightly toolchain, or with `--cfg curve25519_dalek_backend`;
 - (c) a 4.x release fixes it: bump, then drop the ignore.
+
+## 7. `CA-7` — the spend path's position, while the wallet builds a spend
+
+**Finding (2026-11-30, CA-5's line review).** Where the spent output sits in the curve tree decided
+branches and durations on the machine that builds the spend, at every level of its path. The threat
+is T8's (`THREAT_MODEL_WALLET.md`): a process on the proving machine, timing it.
+- **Within its leaf chunk:** the prover's `Path::opening_matches_chunk` (`fcmps/src/prover/mod.rs`,
+  Shekyl's PL-D3 check that the spent output is in its chunk) scanned the chunk with `any` and stopped
+  at the spent leaf.
+- **Within each branch layer:** the wallet's fold of its own path onto the root
+  (`shekyl-curve-tree` `assemble.rs`, `verify_path_against_its_branches`) tested membership with
+  `contains`, which stops at the child.
+- **Whether the path runs through the tree's newest chunks:** the tree stores a partial chunk at its
+  newest edge. The leaf chunk reached the prover at its stored width, and the wallet's fold hashed
+  every chunk at its stored width with `hash_grow`'s variable-time multiexp, so the work followed each
+  layer's fill. This class is public upstream as upstream monero-oxide issue 192 ("The index of the
+  output being spent is used in variable-time operations", open since 2026-07-30), and upstream's own
+  comments say so (`fcmps/src/lib.rs`, `prove`; `prover/mod.rs`, `transcript_branches`).
+
+Together they could name the output a spend spends, to a process on the same machine.
+
+**Does the wallet ask a daemon for its path? No.** The wallet syncs every block by height
+(`DaemonEngine::fetch_scannable_block`; each reply carries the block's first global output index),
+rebuilds the curve tree in its own store (`shekyl-curve-tree`), and assembles each path from that
+store (`CurveTreeClient::assemble_paths`). No daemon method returns a path, a chunk or a branch, and
+none takes an output's position, so nothing about the path crosses the network.
+
+**The fix (Rick's ruling, 2026-11-30).**
+- **Constant-time membership.** `opening_matches_chunk` compares every leaf (`ct_eq` on O, I, C and
+  `CM.x`) and folds the results; the wallet's fold compares the child with every member of its branch
+  and folds, with no early exit.
+- **The prover's leaf chunk at its full width.** `shekyl-fcmp` pads the leaf chunk to full width, as
+  the branches are. A padding slot holds the Ed25519 point whose Wei25519 `x` is zero, with a zero
+  `CM.x`: it flattens to the zero scalars the prover pads a leaf layer with, so the proof is the one
+  the narrow chunk gave. That point lies outside the prime-order subgroup, so no output can be it.
+  Each slot costs three decompressions and a torsion test; each branch layer is padded before it is
+  decoded. After that the prover's work is fixed-width: the tape records each leaf layer at its
+  constant `branch_len`, its opening is truncated to that length, and it is committed with the
+  constant-time multiexp. The only variable-time multiexps on the prover path are the inner-product
+  argument's, over vectors masked by fresh `sL`/`sR` (CA-5's ruling).
+- **The pinned seeded proof is unchanged:** `a_seeded_proof_is_pinned_byte_for_byte` holds.
+- **Held (Rick, 2026-11-30): the wallet fold's per-layer fill.** The wallet's fold still hashes each
+  chunk at its stored width with `hash_grow`, whose variable-time multiexp follows the chunk's fill,
+  and zero padding alone would not equalize it (the variable-time multiexp skips zero digits). Rick
+  is weighing the design for that check; until it lands, this part of CA-7 is open.
+
+**Close criterion.** The held part landed, and:
+- The shipped-binary branch gate shows no position-dependent branch on the lines the review named
+  (`fcmps/src/lib.rs:82–83`, `prover/mod.rs:57, 331, 337–338`, `fcmps/src/tree.rs:29–32`).
+- A registered timing run on the floor device or the laptop: spends from the first, middle and last
+  position of a full chunk, and from a partial newest chunk, read flat.

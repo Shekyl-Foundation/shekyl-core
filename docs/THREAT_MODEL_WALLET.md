@@ -79,7 +79,7 @@ user-behavior only):
 |----|---------|------------------|--------|
 | **T6** | Quantum observer + off-chain address → view-tag receive clustering | **Closed on account-output path** at genesis (FA-6 PQ-keyed `view_tag_prefilter`) | Multisig outputs carry no per-member hints (`0x09` retired): a group scans its one `0x06` ciphertext with the same PQ-keyed `view_tag_prefilter` ([`PQC_MULTISIG.md`](PQC_MULTISIG.md) §8.1) |
 | **T7** | Leaked receive address — phishing, dust, substitution, liveness | **R2-F9 pinned** | Dust **receive/spend oracle closed** (FCMP++); substitution + T6 harvest + app-layer probes **named** below |
-| **T8** | A process on the proving machine timing the FCMP++ prover (`CA-2`) | **Fixed in the release after 3.1.0-alpha.12; open in alpha.12 and earlier** | Operand-dependent timing in the prover's field arithmetic on some x86_64 processors; local only, not remote. Named below |
+| **T8** | A process on the proving machine timing the FCMP++ prover (`CA-2`, `CA-7`) | **Fixed in the release after 3.1.0-alpha.12; open in alpha.12 and earlier** | Operand-dependent timing in the prover's field arithmetic on some x86_64 processors; local only, not remote. Named below |
 
 ### T6 after FA-6
 
@@ -144,6 +144,16 @@ the values it works on.
   with software you do not trust.
 - **Status:** fixed in the release after alpha.12. The finding, the fix and its measurements:
   [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (`CA-2`).
+
+**The spent output's position (`CA-7`).** The same observer could also learn where in the curve
+tree the output you spend sits, on any processor: the prover's check that the output is in its
+leaf chunk stopped at that output, the wallet's check of its own path stopped at each layer's
+child, and every chunk was processed at its stored width, which is narrower at the tree's newest
+edge. Together these could name the output a spend spends. The fix compares every member and
+processes the prover's leaf chunk at its full width; how the wallet's check of its own path
+hashes a chunk at the tree's newest edge is still open. The wallet never asks a daemon for its
+path, so none of this crosses the network. Status and evidence: [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7
+(`CA-7`).
 
 ---
 
