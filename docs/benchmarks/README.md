@@ -433,28 +433,43 @@ the cost lives.
 **The cost-bearing crates are the one place the paths are checked against
 the dependency graph.** Proving and verifying run on the field
 (`shekyl-helioselene`), its barrier (`shekyl-ct-barrier`), the vendored
-FCMP++ crates (`ec-divisors`, `generalized-bulletproofs`, `fcmps` with its
-`ec-gadgets` and `circuit-abstraction`) and the first-party proof crates
-(`shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-bulletproofs`,
-`shekyl-ct-balance`): `COST_CRATES` in the check. A path set's dependency
-closure is the crates its included paths lie in and every crate their
-compiled code links, transitively (normal and build edges, optional ones
-included, never dev edges; workspace members and the vendored path crates
-alike, read the way `scripts/ci/change_scope.py` reads the workspace). A
-cost-bearing crate in that closure must have its source under one of the
-path set's paths, or be named in the path set's `crypto_exempt` with the
-reason its measured cost does not run it:
+FCMP++ crates (`ec-divisors`, `generalized-bulletproofs`,
+`full-chain-membership-proofs` and its `generalized-bulletproofs-ec-gadgets`
+and `generalized-bulletproofs-circuit-abstraction`) and the first-party
+proof crates (`shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-bulletproofs`,
+`shekyl-ct-balance`): `COST_CRATES` in the check. A path set's closure is
+the crates whose tracked source `git ls-files` returns for its pathspecs,
+and every crate their compiled code links (normal and build edges, optional
+ones included, never dev edges; workspace members and the vendored path
+crates alike, read the way `scripts/ci/change_scope.py` reads the
+workspace). An exclude or a literal pathspec counts, because staleness uses
+those same pathspecs. A cost crate is covered when every tracked file of
+its source tree is in that set. Source is the tracked files under the
+crate's `src/` when it has any, and otherwise the tracked files under the
+crate that belong to it, so a nested package is not swallowed. An empty
+source is not coverage.
+
+A reached cost crate that is not covered must sit in the ceiling the path
+set cites. The ceiling is one `[crypto_exempt_class.<id>]`: `why`, and the
+`crates` a citation may leave uncovered. The path set names that class and
+the reason its own measurement does not run those crates:
 
 ```toml
-crypto_exempt = [
-  { crates = ["shekyl-helioselene", "ec-divisors"], reason = "what the measured path does instead" },
-]
+[crypto_exempt_class.shared-types]
+why = "Reached through shekyl-curve-generators or shekyl-wire (the curve tree links shekyl-fcmp). The measured path does not run these crates."
+crates = ["shekyl-helioselene", "shekyl-ct-barrier"]
+
+[[path_set]]
+crypto_exempt = { class = "shared-types", reason = "Tor dial spans: the measured path proves and verifies nothing." }
 ```
 
-An exemption the closure no longer reaches, or that the spec already
-covers, fails. The rule exists because a crate that moves (the first-party
-round moves the vendored ones) would otherwise leave every path set that
-budgets it silently deaf (Rick, 2026-11-30).
+The check computes the reach. A reached uncovered crate outside the ceiling
+fails. A crate the ceiling names and this path does not reach is not a
+stale excuse. A citation that leaves nothing uncovered excuses nothing and
+fails, and so does a class no path set cites. The rule exists because a
+crate that moves (the first-party round moves the vendored ones) would
+otherwise leave every path set that budgets it silently deaf (Rick,
+2026-11-30).
 
 Every commit id in the ledger (`through`, `capture_rev`, `stale_since`, a
 toolchain entry's `commit`) is the full 40-hex id, as `git rev-parse

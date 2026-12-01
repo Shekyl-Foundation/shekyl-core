@@ -210,12 +210,29 @@ def retired(
 
 
 def document(
-    sets: str, rows: str, toolchain: str = "", toolchain_file: str = "toolchain.toml"
+    sets: str, rows: str, toolchain: str = "", toolchain_file: str = "toolchain.toml",
+    *, preamble: str = "",
 ) -> str:
     return (
         f'tracked_set = "docs/design/TRACKED.md"\n'
-        f'toolchain_file = "{toolchain_file}"\n\n' + toolchain + sets + rows
+        f'toolchain_file = "{toolchain_file}"\n\n'
+        + preamble + toolchain + sets + rows
     )
+
+
+def exempt_class(
+    class_id: str = "shared-types", why: str | None = None, crates: tuple[str, ...] | None = None,
+) -> str:
+    """One `[crypto_exempt_class]` table. The default ceiling is every cost crate."""
+    if why is None:
+        why = "Reached through shared types. The measured path does not run these crates."
+    names = gate.COST_CRATES if crates is None else crates
+    listed = ", ".join(f'"{name}"' for name in names)
+    return f'[crypto_exempt_class.{class_id}]\nwhy = "{why}"\ncrates = [{listed}]\n\n'
+
+
+def exempt(reason: str, class_id: str = "shared-types") -> str:
+    return f'crypto_exempt = {{ class = "{class_id}", reason = "{reason}" }}\n'
 
 
 def verdict(root: Path, text: str) -> tuple[int, str]:
@@ -1377,22 +1394,29 @@ def scenario_full_ids(results: Results) -> None:
 
 
 def scenario_crypto_closure(results: Results) -> None:
-    """A path set whose closure reaches a cost-bearing crate covers it in its
-    spec or exempts it with a reason; an exemption is never stale or
-    redundant; the list is asserted against the graph (rule 47)."""
+    """Coverage is the files the pathspecs name. A class is a ceiling: the
+    check computes the reach, and a citation that excuses nothing is stale.
+    The cost-crate list is asserted against the graph (rule 47)."""
     global GRAPH
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw)
         rev = init_tree(root)
         write(root, "vendor/field/src/lib.rs", "fn mul() {}\n")
+        write(root, "vendor/field/src/skip.rs", "fn skip() {}\n")
         field = commit(root, "the field crate lands")
-        GRAPH = StubGraph(
+        reached = StubGraph(
             {"src/hot/": "hot", "vendor/field/": "shekyl-helioselene", "src/cold/": "cold"},
             {"src/hot/": {"vendor/field/"}},
         )
+        quiet_graph = StubGraph({"src/hot/": "hot"})
+        GRAPH = reached
         current = constant("control", "current", rev["c1"])
         reason = "the hot path frames bytes and runs no field arithmetic"
-        exempt = f'crypto_exempt = [{{ crates = ["shekyl-helioselene"], reason = "{reason}" }}]\n'
+        ceiling = exempt_class()
+        cited = exempt(reason)
+        covered = '["src/hot", "vendor/field/src"]'
+        excluded = '["src/hot", "vendor/field/src", ":(exclude)vendor/field/src/skip.rs"]'
+        literal = '["src/hot", ":(literal)vendor/field/src"]'
         try:
             results.expect(
                 root, document(path_set(), current), 1,
@@ -1400,43 +1424,98 @@ def scenario_crypto_closure(results: Results) -> None:
                 "cost-bearing crate shekyl-helioselene",
             )
             results.expect(
-                root, document(path_set(body=exempt), current), 0,
-                "an exemption with a reason passes",
+                root, document(path_set(body=cited), current, preamble=ceiling), 0,
+                "a class and a path reason pass when the spec leaves the crate uncovered",
             )
             results.expect(
-                root, document(path_set(spec='["src/hot", "vendor/field/src"]', body=cleared(field)), current), 0,
-                "a spec that covers the crate's src passes",
+                root, document(
+                    path_set(spec=covered, body=cleared(field)), current,
+                ), 0,
+                "a spec that hears every source file passes",
             )
             results.expect(
-                root, document(path_set(spec='["src/hot", "vendor/field/src"]', body=cleared(field) + exempt), current), 1,
-                "an exemption the spec makes redundant is refused", "which its spec covers",
+                root, document(
+                    path_set(spec=covered, body=cleared(field) + cited), current,
+                    preamble=ceiling,
+                ), 1,
+                "an exemption that leaves nothing uncovered is stale",
+                "excuses nothing",
             )
-            terse = 'crypto_exempt = [{ crates = ["shekyl-helioselene"], reason = "n/a" }]\n'
             results.expect(
-                root, document(path_set(body=terse), current), 1,
+                root, document(
+                    path_set(body=exempt("n/a")), current, preamble=ceiling,
+                ), 1,
                 "an exemption without a judgeable reason is refused", "needs a reason",
             )
-            GRAPH = StubGraph({"src/hot/": "hot", "vendor/field/": "shekyl-helioselene"})
             results.expect(
-                root, document(path_set(body=exempt), current), 1,
-                "an exemption the closure no longer reaches is stale", "does not reach",
+                root, document(
+                    path_set(body=exempt("x" * 12, "no-such")), current,
+                ), 1,
+                "a citation of an unknown class is refused", "unknown exempt class",
             )
-            other = f'crypto_exempt = [{{ crates = ["serde"], reason = "{reason}" }}]\n'
+            GRAPH = quiet_graph
             results.expect(
-                root, document(path_set(body=other), current), 1,
-                "an exemption naming a crate outside COST_CRATES is refused", "not a cost-bearing crate",
+                root, document(path_set(body=cited), current, preamble=ceiling), 1,
+                "a citation that excuses nothing, because the closure reaches no cost crate, is stale",
+                "excuses nothing",
+            )
+            results.expect(
+                root, document(path_set(), current, preamble=ceiling), 1,
+                "an uncited class is refused even when the closure reaches nothing uncovered",
+                "cited by no path set",
+            )
+            GRAPH = reached
+            narrow = exempt_class(crates=("shekyl-ct-barrier",))
+            results.expect(
+                root, document(path_set(body=cited), current, preamble=narrow), 1,
+                "a reached cost crate outside the class ceiling is refused",
+                "does not include",
+            )
+            outside = exempt_class(crates=("serde",))
+            results.expect(
+                root, document(path_set(body=cited), current, preamble=outside), 1,
+                "a class crate outside COST_CRATES is refused", "not a cost-bearing crate",
+            )
+            twice = exempt_class(crates=("shekyl-helioselene", "shekyl-helioselene"))
+            results.expect(
+                root, document(path_set(body=cited), current, preamble=twice), 1,
+                "a class that names a crate twice is refused", "named twice",
+            )
+            results.expect(
+                root, document(
+                    path_set(spec=excluded), current, preamble=ceiling,
+                ), 1,
+                "excluding one source file is not coverage", "skip.rs",
+            )
+            results.expect(
+                root, document(
+                    path_set(spec=excluded, body=cleared(field) + cited), current,
+                    preamble=ceiling,
+                ), 0,
+                "an exemption covers the source an exclude leaves out",
+            )
+            results.expect(
+                root, document(
+                    path_set(spec=literal, body=cleared(field)), current,
+                ), 0,
+                "a literal pathspec covers the source files it names",
             )
             try:
-                gate.assert_cost_crates(GRAPH)
+                gate.assert_cost_crates(StubGraph(
+                    {"src/hot/": "hot", "vendor/field/": "shekyl-helioselene"},
+                ))
                 results.failures.append("a graph that lacks the cost crates must fail the subject assertion")
             except gate.GateError:
                 results.passed += 1
+
             def unreadable(_root: Path):
                 raise gate.GateError("the crate graph could not be read: planted")
+
             gate.load_crate_graph = unreadable
             results.expect(
                 root, document(path_set(), current), 2,
-                "an unreadable crate graph is a gate that could not ask (exit 2)", "could not be read",
+                "an unreadable crate graph is a gate that could not ask (exit 2)",
+                "could not be read",
             )
         finally:
             GRAPH = StubGraph()
