@@ -49,8 +49,8 @@ use crate::client::{
 };
 use crate::store::StoreError;
 use crate::types::{
-    AssembleInput, ChunkLeaf, CommitmentBytes, LeafEntry, OneTimePubkey, ReferenceBlock,
-    TreeContext, TreePosition,
+    AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreeContext,
+    TreePosition,
 };
 use shekyl_fcmp::tree::{
     chunk_width, hash_grow_helios, hash_grow_selene, helios_hash_init,
@@ -455,64 +455,17 @@ fn select_layer_source(
     out
 }
 
-/// One drained leaf as a path carries it.
-///
-/// The one construction, used by the capture path's open-tail read and by
-/// the rebuild alike, so the two cannot build the tuple differently.
-fn chunk_leaf(entry: &LeafEntry) -> ChunkLeaf {
-    ChunkLeaf {
-        output_key: entry.identity.output_key,
-        key_image_gen: key_image_generator(entry.identity.output_key.as_bytes()),
-        // A drained leaf always has a commitment (try_build_leaf required
-        // `i < outPk.size()`), so this never fires.
-        commitment: entry
-            .identity
-            .commitment
-            .expect("drained leaf has a commitment"),
-        // `CM.x` as the leaf holds it, not the published point.
-        cm_x: entry.cm_x(),
-    }
-}
-
 /// One curve element at a named offset in a capture row.
 ///
 /// The encoder in `client::capture` writes the same offsets into a fixed
 /// row. This read is written out beside it, so the two can disagree and a
-/// pass can see it. A swapped offset moves both; a disagreement with
-/// [`chunk_leaf`], which does not use the offsets, still fails the oracle.
+/// pass can see it. A swapped offset moves both; the leaf rows the chunk is
+/// also read from do not use the offsets, so a disagreement still fails the
+/// oracle.
 fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
     let mut word = [0u8; CURVE_ELEMENT_BYTES];
     word.copy_from_slice(&row[at..at + CURVE_ELEMENT_BYTES]);
     word
-}
-
-/// Decode a closed layer-0 capture body into the chunk leaves a path carries,
-/// deriving `I` as `Hp(O)`.
-///
-/// A closed layer-0 chunk is exactly [`SELENE_CHUNK_WIDTH`] siblings of
-/// `O ‖ C ‖ CM.x`. A shorter body is a row the merge should never have
-/// stored: the fold and the backfill both refuse a short read before they
-/// write. Open leaf chunks are not decoded here; they are leaf rows, via
-/// [`chunk_leaf`].
-fn decode_captured_leaf_chunk(body: &[u8]) -> Result<Vec<ChunkLeaf>, ClientError> {
-    let full = SELENE_CHUNK_WIDTH * CAPTURED_IDENTITY_BYTES;
-    if body.len() != full {
-        return Err(StoreError::CorruptMeta("captured leaf chunk is not one full width").into());
-    }
-    Ok(body
-        .chunks_exact(CAPTURED_IDENTITY_BYTES)
-        .map(|row| {
-            let output_key = curve_element_at(row, CAPTURED_IDENTITY_OUTPUT_KEY_AT);
-            let commitment = curve_element_at(row, CAPTURED_IDENTITY_COMMITMENT_AT);
-            let cm_x = curve_element_at(row, CAPTURED_IDENTITY_CM_X_AT);
-            ChunkLeaf {
-                output_key: OneTimePubkey::from_bytes(output_key),
-                key_image_gen: key_image_generator(&output_key),
-                commitment: CommitmentBytes::from_bytes(commitment),
-                cm_x,
-            }
-        })
-        .collect())
 }
 
 /// Convert one layer's children to the scalars its parent's curve takes and
@@ -898,26 +851,111 @@ impl CurveTreeClient {
     }
 
     /// The leaf chunk over `span` at a height with `drained_count` leaves:
-    /// from the capture when the span has closed, from the leaf rows' tail
-    /// while it is still open.
+    /// the capture body when the span has closed, the leaf rows while it is
+    /// still open.
+    ///
+    /// Fixed work whatever the fill (Rick, 2026-11-30, `CA-7`): whether the
+    /// span has closed, and how far its open tail reaches, follow the spent
+    /// output's position. So both sources are read every time (the capture
+    /// row, if one exists, and exactly one chunk width of row slots), each
+    /// slot's three fields are selected in constant time, every slot derives
+    /// its key-image generator (a slot past the real leaves takes slot 0's
+    /// bytes, and is dropped after), and the count is selected the same way.
+    /// The chunk is the one the old read returned.
     fn leaf_chunk_at(
         &self,
         span: ChunkSpan,
         drained_count: u64,
     ) -> Result<Vec<ChunkLeaf>, ClientError> {
-        if span.is_closed(drained_count) {
-            let body = self.captured_body(span.end_leaf(), 0)?;
-            decode_captured_leaf_chunk(&body)
-        } else {
-            // The tail is at most one short of a closed chunk. A hole in
-            // that range is the store's own read, and the artifact check
-            // refuses the path it produces.
-            let entries = self.store.read_drained_range(
-                TreePosition::from_raw(span.start()),
-                TreePosition::from_raw(drained_count - 1),
-            )?;
-            Ok(entries.iter().map(chunk_leaf).collect())
+        let width = SELENE_CHUNK_WIDTH;
+        let closed = span.end_leaf().ct_lt(&drained_count);
+        let captured = match self.captured_body(span.end_leaf(), 0) {
+            Ok(body) => Some(body),
+            Err(ClientError::CaptureMissing { .. }) => None,
+            Err(other) => return Err(other),
+        };
+        let rows = self
+            .store
+            .read_leaf_slots(TreePosition::from_raw(span.start()), width)?;
+
+        let full = width * CAPTURED_IDENTITY_BYTES;
+        let capture_bad = captured.as_ref().is_none_or(|body| body.len() != full);
+        let body = captured
+            .as_ref()
+            .filter(|body| body.len() == full)
+            .cloned()
+            .unwrap_or_else(|| vec![0u8; full]);
+
+        // The open tail's real count; a closed chunk's is the width.
+        let tail = drained_count.saturating_sub(span.start()).min(width as u64);
+        let count = u64::conditional_select(&tail, &(width as u64), closed);
+
+        let mut fields: Vec<[[u8; 32]; 3]> = Vec::with_capacity(width);
+        let mut hole = Choice::from(0);
+        for (j, row) in rows.iter().enumerate() {
+            let at = j * CAPTURED_IDENTITY_BYTES;
+            let from_capture = [
+                curve_element_at(&body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
+                curve_element_at(&body[at..], CAPTURED_IDENTITY_COMMITMENT_AT),
+                curve_element_at(&body[at..], CAPTURED_IDENTITY_CM_X_AT),
+            ];
+            let from_rows = row.as_ref().map_or([[0u8; 32]; 3], |entry| {
+                [
+                    *entry.identity.output_key.as_bytes(),
+                    *entry
+                        .identity
+                        .commitment
+                        .expect("drained leaf has a commitment")
+                        .as_bytes(),
+                    entry.cm_x(),
+                ]
+            });
+            let real = (j as u64).ct_lt(&count);
+            hole |= real & !closed & Choice::from(u8::from(row.is_none()));
+            let mut slot = [[0u8; 32]; 3];
+            for (out, (r, c)) in slot.iter_mut().zip(from_rows.iter().zip(&from_capture)) {
+                for (b, (rb, cb)) in out.iter_mut().zip(r.iter().zip(c)) {
+                    *b = u8::conditional_select(rb, cb, closed);
+                }
+            }
+            fields.push(slot);
         }
+        // Refusals, on the selected source only: a closed chunk with no
+        // capture row of one full width, or a hole in an open tail.
+        if bool::from(closed) & capture_bad {
+            return Err(if captured.is_none() {
+                ClientError::CaptureMissing {
+                    end_leaf: span.end_leaf(),
+                    layer: 0,
+                }
+            } else {
+                StoreError::CorruptMeta("captured leaf chunk is not one full width").into()
+            });
+        }
+        if bool::from(hole) {
+            return Err(StoreError::CorruptMeta("a drained leaf row is missing").into());
+        }
+
+        let first = fields[0];
+        let mut leaves = Vec::with_capacity(width);
+        for (j, slot) in fields.iter().enumerate() {
+            let real = (j as u64).ct_lt(&count);
+            let mut chosen = [[0u8; 32]; 3];
+            for (out, (s, f)) in chosen.iter_mut().zip(slot.iter().zip(&first)) {
+                for (b, (sb, fb)) in out.iter_mut().zip(s.iter().zip(f)) {
+                    *b = u8::conditional_select(fb, sb, real);
+                }
+            }
+            let [output_key, commitment, cm_x] = chosen;
+            leaves.push(ChunkLeaf {
+                output_key: OneTimePubkey::from_bytes(output_key),
+                key_image_gen: key_image_generator(&output_key),
+                commitment: CommitmentBytes::from_bytes(commitment),
+                cm_x,
+            });
+        }
+        leaves.truncate(usize::try_from(count).expect("a chunk's width fits usize"));
+        Ok(leaves)
     }
 
     /// The children of the closed layer-`layer` chunk that ended at

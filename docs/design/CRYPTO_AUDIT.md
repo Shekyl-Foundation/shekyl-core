@@ -1174,12 +1174,14 @@ none takes an output's position, so nothing about the path crosses the network.
   signer's membership self-verify, `shekyl-tx-builder` step 8). Only when that self-verify fails
   does the wallet fold the batch's paths, once, to name the layer
   (`AssembledPaths::diagnose`, reported as `ClientError::PathRootMismatch`), and nothing retries
-  around it. Wired in the transfer flows; the stake flows' signers refuse on the self-verify and
-  do not name the layer.
-- **Each layer's source in constant time.** A layer above the leaves comes from the capture
-  table when its chunk has closed and from the frontier snapshot's open branch while it is open,
-  and which it is follows the spent output's position. Both are read for every layer and one is
-  selected in constant time over the layer's full width.
+  around it. Every spending flow runs it: the transfer flows, and the bond, drain, release and
+  emission-claim flows, which keep the batch beside the operands they consume.
+- **Each layer's source in constant time, every layer.** A layer comes from its capture row when
+  its chunk has closed; while it is open, a layer above the leaves comes from the frontier
+  snapshot's open branch and the leaf layer from the leaf rows. Which it is, and how far an open
+  tail reaches, follow the spent output's position. Both sources are read for every layer, the
+  leaf rows always as one full chunk width of slots, and each slot and the count are selected in
+  constant time; every leaf slot derives its key-image generator.
 - **Spend-time assembly reads only local state.** `shekyl-curve-tree` depends on no network or
   RPC crate: a path is assembled from the wallet's own capture table, leaf rows and frontier
   snapshot.

@@ -11,7 +11,7 @@ use shekyl_curve_tree::{
     AssembleInput, AssembledPaths, ClientError, CommitmentBytes, OneTimePubkey, StoreOpenFault,
 };
 use shekyl_engine_state::TransferDetails;
-use shekyl_tx_builder::{InternalSignFault, SignFault};
+use shekyl_tx_builder::SignFault;
 
 use super::super::curve_tree_actor::CurveTreeHandleError;
 use super::super::diagnostics::{
@@ -293,14 +293,12 @@ pub(super) fn diagnose_membership_failure(
     err: &SignerError,
     paths: &AssembledPaths,
 ) -> Option<CurveTreeHandleError> {
-    if matches!(
-        err,
-        SignerError::Sign(SignFault::Internal(InternalSignFault::MembershipSelfCheck))
-    ) {
-        paths.diagnose().err().map(CurveTreeHandleError::Client)
-    } else {
-        None
-    }
+    let sign_fault = match err {
+        SignerError::Sign(fault) => Some(*fault),
+        _ => None,
+    };
+    super::super::signing_assembly::path_fault_after_self_check(sign_fault, paths)
+        .map(CurveTreeHandleError::Client)
 }
 
 pub(super) fn map_signer_error(err: &SignerError) -> SendError {

@@ -375,6 +375,9 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     // the path↔record pairing itself is the seal's — `with_paths` counts and
     // zips in the mint's own order, refusing a mismatch loudly.
     let tree_ctx = tree_context_from(&paths.tree());
+    // Kept for the failure-only path fold after a refused self-verify
+    // (`CA-7`); the batch below is consumed into the operands.
+    let diagnosis = paths.clone();
     let membership_paths: Vec<MembershipPath> = paths
         .into_paths()
         .map(|(_, path)| path.into_parts())
@@ -398,7 +401,13 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
             fee_floor: super::emission_claim::claim_value_floor(ctx.fee, ctx.fee_floor),
             tx_key: shekyl_crypto_pq::TxKey::random()?,
         })
-        .await?;
+        .await
+        .map_err(|e| {
+            match super::signing_assembly::path_fault_after_self_check(e.sign_fault(), &diagnosis) {
+                Some(fault) => ClaimOrchestrationError::Tree(CurveTreeHandleError::Client(fault)),
+                None => ClaimOrchestrationError::from(e),
+            }
+        })?;
     Ok(OrchestratedClaim {
         assembled,
         reference_height,

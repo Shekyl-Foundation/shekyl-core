@@ -20,10 +20,10 @@
 //! [`36-secret-locality`]: ../../../../../.cursor/rules/36-secret-locality.mdc
 
 use shekyl_curve_tree::{
-    AssembledPath, AssembledPaths, ChunkLeaf, TreeContext as CurveTreeContext,
+    AssembledPath, AssembledPaths, ChunkLeaf, ClientError, TreeContext as CurveTreeContext,
 };
 use shekyl_engine_state::TransferDetails;
-use shekyl_tx_builder::{LeafEntry, TreeContext};
+use shekyl_tx_builder::{InternalSignFault, LeafEntry, SignFault, TreeContext};
 
 use super::error::SendError;
 use super::network::Network;
@@ -32,6 +32,29 @@ use super::traits::key::{
     FcmpPlusPlusContext, FeeDirective, OutputDestination, TxInputSigningContext, TxOutputContext,
     TxToSign,
 };
+
+/// After a spend's signer refused at its membership self-verify: fold the
+/// batch's paths onto their root and name the first layer that does not
+/// fold ([`AssembledPaths::diagnose`], a [`ClientError::PathRootMismatch`]).
+/// `None` for any other refusal, or when every path folds (the fault is not
+/// in the paths, and the signer's own fault stands).
+///
+/// Failure-only (Rick, 2026-11-30, `CA-7`): the fold's time follows the
+/// spent output's position, so every spending flow runs it here, once, and
+/// none retries around it.
+pub(crate) fn path_fault_after_self_check(
+    sign_fault: Option<SignFault>,
+    paths: &AssembledPaths,
+) -> Option<ClientError> {
+    if matches!(
+        sign_fault,
+        Some(SignFault::Internal(InternalSignFault::MembershipSelfCheck))
+    ) {
+        paths.diagnose().err()
+    } else {
+        None
+    }
+}
 
 /// Assemble a [`TxToSign`] from the selected transfers and the batch of
 /// their membership paths.

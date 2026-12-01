@@ -2274,6 +2274,49 @@ impl LeafStore {
         Ok(out)
     }
 
+    /// Exactly `count` row slots from `start`, each `Some` when the row is
+    /// present and `None` when it is not: no early stop, so the work is
+    /// `count` lookups whatever the drained tail's length (`CA-7`: a leaf
+    /// chunk's fill follows the spent output's position).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::CorruptMeta`] if the two position-keyed tables disagree
+    /// about a row in the range, as [`Self::read_drained_range`].
+    pub fn read_leaf_slots(
+        &self,
+        start: TreePosition,
+        count: usize,
+    ) -> Result<Vec<Option<LeafEntry>>, StoreError> {
+        let txn = self.db.begin_read()?;
+        let leaves = txn.open_table(LEAVES_TABLE)?;
+        let meta = txn.open_table(LEAF_META_TABLE)?;
+        let mut out = Vec::with_capacity(count);
+        for raw in start.to_raw()..start.to_raw() + count as u64 {
+            let pos = TreePositionKey::from_raw(raw);
+            let slot = match (leaves.get(pos)?, meta.get(pos)?) {
+                (Some(leaf), Some(meta_row)) => {
+                    let stored = decode_stored_leaf_meta(meta_row.value())?;
+                    Some(LeafEntry {
+                        gindex: stored.gindex,
+                        maturity: stored.maturity,
+                        creation_height: stored.creation_height,
+                        leaf: *leaf.value(),
+                        identity: stored.identity,
+                    })
+                }
+                (None, None) => None,
+                _ => {
+                    return Err(StoreError::CorruptMeta(
+                        "leaves/leaf_meta key-set asymmetry",
+                    ))
+                }
+            };
+            out.push(slot);
+        }
+        Ok(out)
+    }
+
     /// The chunks that closed at `end_leaf`, empty when none were captured.
     ///
     /// # Errors
