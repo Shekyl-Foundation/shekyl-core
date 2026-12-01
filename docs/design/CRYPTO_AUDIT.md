@@ -38,7 +38,7 @@ bump's commit is its record.
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
-| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — fix in its own pull request; the wallet fold's per-layer fill is held for Rick's design; closes when that lands, the gate shows no position-dependent branch on those lines and the registered timing runs read flat (§7) |
+| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — fix in its own pull request; closes when the gate shows no position-dependent branch on those lines and the registered timing runs read flat (§7) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
 ## 1. `CA-1` — crypto-bigint 0.5.5, RUSTSEC-2026-0387
@@ -1167,12 +1167,24 @@ none takes an output's position, so nothing about the path crosses the network.
   constant-time multiexp. The only variable-time multiexps on the prover path are the inner-product
   argument's, over vectors masked by fresh `sL`/`sR` (CA-5's ruling).
 - **The pinned seeded proof is unchanged:** `a_seeded_proof_is_pinned_byte_for_byte` holds.
-- **Held (Rick, 2026-11-30): the wallet fold's per-layer fill.** The wallet's fold still hashes each
-  chunk at its stored width with `hash_grow`, whose variable-time multiexp follows the chunk's fill,
-  and zero padding alone would not equalize it (the variable-time multiexp skips zero digits). Rick
-  is weighing the design for that check; until it lands, this part of CA-7 is open.
+- **The wallet's path check runs only on failure (Rick, 2026-11-30).** The fold of each path onto
+  the root (`verify_path_against_its_branches`) hashed every chunk at its stored width with
+  `hash_grow`'s variable-time multiexp, whose work follows each layer's fill. It no longer runs on
+  a spend: the spend already proves the path reaches the root with the daemon's own verifier (the
+  signer's membership self-verify, `shekyl-tx-builder` step 8). Only when that self-verify fails
+  does the wallet fold the batch's paths, once, to name the layer
+  (`AssembledPaths::diagnose`, reported as `ClientError::PathRootMismatch`), and nothing retries
+  around it. Wired in the transfer flows; the stake flows' signers refuse on the self-verify and
+  do not name the layer.
+- **Each layer's source in constant time.** A layer above the leaves comes from the capture
+  table when its chunk has closed and from the frontier snapshot's open branch while it is open,
+  and which it is follows the spent output's position. Both are read for every layer and one is
+  selected in constant time over the layer's full width.
+- **Spend-time assembly reads only local state.** `shekyl-curve-tree` depends on no network or
+  RPC crate: a path is assembled from the wallet's own capture table, leaf rows and frontier
+  snapshot.
 
-**Close criterion.** The held part landed, and:
+**Close criterion.**
 - The shipped-binary branch gate shows no position-dependent branch on the lines the review named
   (`fcmps/src/lib.rs:82–83`, `prover/mod.rs:57, 331, 337–338`, `fcmps/src/tree.rs:29–32`).
 - A registered timing run on the floor device or the laptop: spends from the first, middle and last

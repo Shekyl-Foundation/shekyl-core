@@ -29,7 +29,7 @@ use super::super::transaction_submitter::TransactionSubmitter;
 use super::engine::{BuildSelected, LocalPendingTx};
 use super::reservation_cleanup::BuildReservationCleanup;
 use super::support::{
-    build_error_kind, emit_build_failed, fail_build_after_attempted,
+    build_error_kind, diagnose_membership_failure, emit_build_failed, fail_build_after_attempted,
     map_curve_tree_handle_error_for_send, map_fee_estimator_error, map_signer_error, TreeSpendGate,
 };
 use super::types::{RescanRequest, Stage1LedgerSpendableAccess};
@@ -420,7 +420,11 @@ where
             .await
             .map_err(|err| {
                 let signer_err: SignerError = err.into();
-                fail_build_after_attempted(self.sink.as_ref(), map_signer_error(&signer_err))
+                let send_err = match diagnose_membership_failure(&signer_err, &paths) {
+                    Some(fault) => map_curve_tree_handle_error_for_send(&fault),
+                    None => map_signer_error(&signer_err),
+                };
+                fail_build_after_attempted(self.sink.as_ref(), send_err)
             })?;
         let pending =
             self.commit_built_sync(&request, &meta, &assemble_inputs, reference, signed)?;

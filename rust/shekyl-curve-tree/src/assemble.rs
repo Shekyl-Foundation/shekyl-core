@@ -15,9 +15,10 @@
 //! reading supplies the root and the depth the batch is stamped with. A batch
 //! reads its branches from the capture table and the frontier snapshot; an
 //! input not registered is refused by name. The gate does not see those
-//! branches, so `verify_path_against_its_branches` folds each assembled path
-//! onto the batch's root and refuses a path whose branches came from
-//! somewhere else. That fold is the sealing step, the one place an
+//! branches; the spend's membership self-verify (the daemon's verifier, in
+//! the signer) proves each path reaches the root, and only when it fails does
+//! `verify_path_against_its_branches` fold the paths to name the layer
+//! ([`AssembledPaths::diagnose`], `CA-7`). Sealing is the one place an
 //! [`AssembledPath`] is made (R-25), and [`CurveTreeClient::assemble_paths`]
 //! is the one place a batch is (R-26).
 //!
@@ -56,7 +57,7 @@ use shekyl_fcmp::tree::{
     helios_point_to_selene_scalar, key_image_generator, layer_is_selene, selene_hash_init,
     selene_point_to_helios_scalar, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
 };
-use subtle::{Choice, ConstantTimeEq};
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
 
 /// A locally-assembled FCMP++ membership path for one owned output, public
 /// material only (no secrets, no `ZeroizeOnDrop`). The secret-bearing
@@ -161,6 +162,32 @@ pub struct AssembledPaths {
 }
 
 impl AssembledPaths {
+    /// After a spend's membership self-verify failed: fold each path onto the
+    /// batch's root and name the first step that refused, as
+    /// [`ClientError::PathRootMismatch`]. `Ok(())` when every path folds, so
+    /// the fault is not in the paths.
+    ///
+    /// Failure-only (Rick, 2026-11-30, `CA-7`): the fold's time follows the
+    /// path's position, so it never runs on a spend that verified, and no
+    /// caller retries around it.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::PathRootMismatch`] with the [`PathRootFault`] of the
+    /// first path that does not fold.
+    pub fn diagnose(&self) -> Result<(), ClientError> {
+        let tree = self.tree();
+        for (_, path) in &self.paths {
+            verify_path_against_its_branches(path, &tree).map_err(|fault| {
+                ClientError::PathRootMismatch {
+                    claimed: tree.tree_root,
+                    fault,
+                }
+            })?;
+        }
+        Ok(())
+    }
+
     /// The block every path was assembled against.
     #[must_use]
     pub fn reference(&self) -> &ReferenceBlock {
@@ -395,6 +422,39 @@ fn branch_holds(branch: &[[u8; 32]], child: &[u8; 32]) -> Choice {
     found
 }
 
+/// The layer's children from the capture row when `closed`, else from the
+/// frontier's open branch, selected in constant time over the layer's full
+/// width: both are always read, each slot is a constant-time select, and the
+/// count is selected the same way. A missing row or an empty branch selects
+/// zeros; the caller refuses those states on the selected source.
+fn select_layer_source(
+    closed: Choice,
+    captured: Option<&[[u8; 32]]>,
+    frontier: &[[u8; 32]],
+    layer: u8,
+) -> Vec<[u8; 32]> {
+    let width = chunk_width(layer);
+    let mut out = vec![[0u8; 32]; width];
+    for (j, slot) in out.iter_mut().enumerate() {
+        let from_capture = captured
+            .and_then(|c| c.get(j))
+            .copied()
+            .unwrap_or([0u8; 32]);
+        let from_frontier = frontier.get(j).copied().unwrap_or([0u8; 32]);
+        for (b, (f, c)) in slot.iter_mut().zip(from_frontier.iter().zip(&from_capture)) {
+            *b = u8::conditional_select(f, c, closed);
+        }
+    }
+    let captured_len = captured.map_or(0, <[[u8; 32]]>::len) as u64;
+    let len = u64::conditional_select(&(frontier.len() as u64), &captured_len, closed);
+    out.truncate(
+        usize::try_from(len)
+            .expect("a chunk's width fits usize")
+            .min(width),
+    );
+    out
+}
+
 /// One drained leaf as a path carries it.
 ///
 /// The one construction, used by the capture path's open-tail read and by
@@ -521,17 +581,19 @@ fn refuse_identity_mismatch(
     Ok(())
 }
 
-/// Fold the path onto the batch's tree, the dispatcher's root and depth.
+/// Seal the path: the one place an [`AssembledPath`] is made (R-25).
 ///
-/// The one seal. The artifact check is
-/// [`verify_path_against_its_branches`]; a fault is
-/// [`ClientError::PathRootMismatch`].
+/// No fold runs here (Rick, 2026-11-30, `CA-7`): the fold's time follows the
+/// path's position, and the spend already proves the path reaches the root,
+/// with the daemon's own verifier (the signer's membership self-verify). The
+/// fold runs only after that self-verify fails, to name the layer
+/// ([`AssembledPaths::diagnose`]).
 fn seal_path(
     leaf_chunk: Vec<ChunkLeaf>,
     c1_layers: Vec<Vec<[u8; 32]>>,
     c2_layers: Vec<Vec<[u8; 32]>>,
     tree: &TreeContext,
-) -> Result<AssembledPath, ClientError> {
+) -> AssembledPath {
     // C3: the leaf layer is the `+1`; the root point is excluded. Holds by
     // construction of the walk `1..depth`. A violation is a logic bug.
     debug_assert_eq!(
@@ -539,18 +601,11 @@ fn seal_path(
         usize::from(tree.tree_depth),
         "assembled path depth must match the tree depth"
     );
-    let assembled = AssembledPath {
+    AssembledPath {
         leaf_chunk,
         c1_layers,
         c2_layers,
-    };
-    verify_path_against_its_branches(&assembled, tree).map_err(|fault| {
-        ClientError::PathRootMismatch {
-            claimed: tree.tree_root,
-            fault,
-        }
-    })?;
-    Ok(assembled)
+    }
 }
 
 impl CurveTreeClient {
@@ -800,24 +855,44 @@ impl CurveTreeClient {
             let mut c1_layers: Vec<Vec<[u8; 32]>> = Vec::new();
             let mut c2_layers: Vec<Vec<[u8; 32]>> = Vec::new();
             for layer in 1..depth {
-                let children = match ChunkSpan::due(position, layer, drained_count) {
-                    Some(span) => self.captured_children(span.end_leaf(), layer)?,
-                    None => open
-                        .get(usize::from(layer) - 1)
-                        .filter(|branch| !branch.is_empty())
-                        .cloned()
-                        // The depth says this layer's chunk over the position
-                        // is open, and the frontier has nothing open there: a
-                        // state the advance cannot produce.
-                        .ok_or(ClientError::Frontier {
-                            height: reference.height,
-                            source: crate::frontier::FrontierError::EmptyWithLeaves,
-                        })?,
+                // Both sources, every layer (Rick, 2026-11-30, `CA-7`): whether
+                // the chunk over the position has closed follows the spent
+                // output's position, so the capture row and the frontier's
+                // open branch are both read and one is selected in constant
+                // time.
+                let span = ChunkSpan::covering(position, layer);
+                let closed = span.end_leaf().ct_lt(&drained_count);
+                let captured = match self.captured_children(span.end_leaf(), layer) {
+                    Ok(children) => Some(children),
+                    Err(ClientError::CaptureMissing { .. }) => None,
+                    Err(other) => return Err(other),
                 };
-                push_branch(layer, &children, &mut c1_layers, &mut c2_layers)?;
+                let frontier = open
+                    .get(usize::from(layer) - 1)
+                    .cloned()
+                    .unwrap_or_default();
+                let selected = select_layer_source(closed, captured.as_deref(), &frontier, layer);
+                // Refusals, decided on the selected source only: a closed
+                // chunk with no capture row, or an open chunk the frontier
+                // holds nothing for (a state the advance cannot produce).
+                let missing_capture = bool::from(closed) & captured.is_none();
+                let empty_open = !bool::from(closed) & frontier.is_empty();
+                if missing_capture {
+                    return Err(ClientError::CaptureMissing {
+                        end_leaf: span.end_leaf(),
+                        layer,
+                    });
+                }
+                if empty_open {
+                    return Err(ClientError::Frontier {
+                        height: reference.height,
+                        source: crate::frontier::FrontierError::EmptyWithLeaves,
+                    });
+                }
+                push_branch(layer, &selected, &mut c1_layers, &mut c2_layers)?;
             }
 
-            paths.push(seal_path(leaf_chunk, c1_layers, c2_layers, tree)?);
+            paths.push(seal_path(leaf_chunk, c1_layers, c2_layers, tree));
         }
         Ok(paths)
     }

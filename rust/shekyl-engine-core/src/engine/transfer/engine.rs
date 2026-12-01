@@ -48,9 +48,9 @@ use super::super::fee_variant::selection_target;
 use super::candidates::CandidatePartition;
 use super::dispatch::DispatchFacts;
 use super::support::{
-    assemble_input, build_error_kind, fail_build_after_attempted, map_fee_estimator_error,
-    map_handle_err_to_reanchor, map_signer_error, release_output_locks_for,
-    selector_subset_violation, with_pending_tx_state_mut, TreeSpendGate,
+    assemble_input, build_error_kind, diagnose_membership_failure, fail_build_after_attempted,
+    map_fee_estimator_error, map_handle_err_to_reanchor, map_signer_error,
+    release_output_locks_for, selector_subset_violation, with_pending_tx_state_mut, TreeSpendGate,
 };
 use super::types::{
     ConsumerHeldEntry, ContentFingerprint, OutputId, PendingTxState, ReanchorError,
@@ -1013,7 +1013,10 @@ where
                 .await
                 .map_err(|err| {
                     let signer_err: SignerError = err.into();
-                    ReanchorError::Failed(map_signer_error(&signer_err))
+                    match diagnose_membership_failure(&signer_err, &paths) {
+                        Some(fault) => map_handle_err_to_reanchor(&fault),
+                        None => ReanchorError::Failed(map_signer_error(&signer_err)),
+                    }
                 })?;
             // WI-RPC-3 retention: a reprove re-mints the per-tx secret
             // (fresh scalar → fresh output derivations → fresh bytes),
