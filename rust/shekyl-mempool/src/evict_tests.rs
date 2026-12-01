@@ -8,54 +8,23 @@
 //! minimum at admission, the cheapest leaving first under weight pressure,
 //! and the template's refusals.
 
-use std::ops::{Deref, DerefMut};
-
+use crate::record::{PoolRecord, ReceivedHour};
 use shekyl_chain_rules::harness::fixture::{listed, paying_fee, spendable_chain};
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet};
-use shekyl_chain_store::pool::{PoolRecord, ReceivedHour};
 use shekyl_types::UnixSeconds;
 
 use super::{Evicted, Limits};
 use crate::door::Judged;
-use crate::pool::{Admission, Pool};
-use crate::test_paths::{tmp, TestPath};
+use crate::pool::{Admission, Pool, ReadScope};
 
 /// A generous limit; each test narrows it.
 const ROOMY: Limits = Limits {
     max_weight: u64::MAX,
 };
 
-/// A pool and the directory its file lives in.
-///
-/// The pool is the first field. Fields drop in declaration order, so the
-/// pool closes the file before the directory is removed. Hold this value.
-/// A pattern that names the directory last drops the directory first.
-struct OpenedPool {
-    pool: Pool,
-    _path: TestPath,
-}
-
-impl Deref for OpenedPool {
-    type Target = Pool;
-
-    fn deref(&self) -> &Pool {
-        &self.pool
-    }
-}
-
-impl DerefMut for OpenedPool {
-    fn deref_mut(&mut self) -> &mut Pool {
-        &mut self.pool
-    }
-}
-
-/// A pool at a fresh path. The directory is the second field, so it
-/// outlives the pool.
-fn pool(name: &str, limits: Limits) -> OpenedPool {
-    let path = tmp(&format!("evict-{name}"));
-    let (pool, _) =
-        Pool::create(&path, limits, shekyl_chain_rules::HARNESS_NETWORK_ID).expect("create");
-    OpenedPool { pool, _path: path }
+/// An empty pool under `limits`. `_name` names the test's pool.
+fn pool(_name: &str, limits: Limits) -> Pool {
+    Pool::with_limits(limits, shekyl_chain_rules::HARNESS_NETWORK_ID)
 }
 
 const RECORD: PoolRecord = PoolRecord {
@@ -102,6 +71,7 @@ fn a_full_pool_refuses_at_or_below_its_cheapest_before_the_door() {
         chain.with_view(|view| {
             pool.admit(
                 body,
+                ReadScope::Shown,
                 UnixSeconds::from_raw(1),
                 &view,
                 &RuleSet::GENESIS,
@@ -135,17 +105,11 @@ fn the_cheapest_leave_first_under_weight_pressure() {
     pool.set_limits(Limits {
         max_weight: 2 * weight(),
     });
-    assert_eq!(
-        pool.evict(&[], &[]).unwrap(),
-        vec![(cheap, Evicted::OverWeight)]
-    );
+    assert_eq!(pool.evict(&[], &[]), vec![(cheap, Evicted::OverWeight)]);
     pool.set_limits(Limits {
         max_weight: weight(),
     });
-    assert_eq!(
-        pool.evict(&[], &[]).unwrap(),
-        vec![(middle, Evicted::OverWeight)]
-    );
+    assert_eq!(pool.evict(&[], &[]), vec![(middle, Evicted::OverWeight)]);
     assert!(pool.record(&dear).is_some());
 }
 
@@ -163,7 +127,7 @@ fn a_listed_body_survives_the_over_weight_pass() {
         max_weight: 2 * weight(),
     });
     assert_eq!(
-        pool.evict(&[], &[cheap]).unwrap(),
+        pool.evict(&[], &[cheap]),
         vec![(middle, Evicted::OverWeight)]
     );
     assert!(pool.record(&cheap).is_some(), "the listed body stays");
@@ -182,7 +146,7 @@ fn the_templates_refusals_evict_their_entries_and_images() {
     let stranger = tx(3).txid_parts().hash;
     assert!(pool.key_images().contains(&image));
     assert_eq!(
-        pool.evict(&[refused, stranger], &[]).unwrap(),
+        pool.evict(&[refused, stranger], &[]),
         vec![(refused, Evicted::Refused)]
     );
     assert!(
@@ -205,7 +169,7 @@ fn a_flush_removes_the_named_entries_tagged_flushed() {
     let kept = pool.plant(tx(2), RECORD);
     let stranger = tx(3).txid_parts().hash;
     assert_eq!(
-        pool.flush(&[flushed, stranger, flushed]).unwrap(),
+        pool.flush(&[flushed, stranger, flushed]),
         vec![(flushed, Evicted::Flushed)]
     );
     assert!(pool.record(&flushed).is_none());
@@ -214,14 +178,6 @@ fn a_flush_removes_the_named_entries_tagged_flushed() {
         "the image is free again"
     );
     assert!(pool.record(&kept).is_some());
-    let file = pool.store().begin_read().expect("the file");
-    assert!(
-        file.record(&flushed).expect("read").is_none(),
-        "the file dropped it"
-    );
-    assert!(file.record(&kept).expect("read").is_some());
-    drop(file);
-    drop(pool);
 }
 
 /// Who is shown a stem entry: the host's listing (`RelayView::entries`)

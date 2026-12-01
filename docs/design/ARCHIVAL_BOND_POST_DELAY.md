@@ -54,7 +54,7 @@ bonded `P` service is hard to connect to its funding transaction.
 | Every send, first or retry, re-sends the sealed bytes. | `engine/pscan/dispatch.rs:763-769`; `ARCHIVAL_BOND_WI3_DISPATCH.md:328-329` (§3.6: "never re-drawn for existing bytes") |
 | A reference older than `MAX_AGE` (100) is refused. A proof built at the canonical anchor is submittable for `PROOF_VALIDITY_HORIZON` (94) blocks. | `shekyl-curve-tree/src/reference.rs:95-106`; `shekyl-chain-rules/src/rules/tx_against.rs:319-341` |
 | `REF_ANCHOR_AGE` is privacy-canonical, so "the on-wire reference age does not fingerprint the wallet". | `shekyl-curve-tree/src/reference.rs:75-84` |
-| The Rust daemon answers a too-old reference `StaleRoot`; the wallet classes it retryable and resends the same bytes until the 900-block alarm. | `shekyl-daemon-rpc/src/submit/engine.rs:374`; `engine/transaction_submitter.rs:270`; `engine/pscan/dispatch.rs:213-216`, `:825-831` |
+| The Rust daemon answers a too-old reference `StaleRoot`; the wallet classes it retryable and resends the same bytes until the 900-block alarm. | `shekyl-daemon-rpc/src/submit/engine.rs:483`; `engine/transaction_submitter.rs:270`; `engine/pscan/dispatch.rs:213-216`, `:825-831` |
 | `600` is a self-declared provisional sentinel; its multi-event derivation is void. | `shekyl-standoff/src/draw.rs:71-80`; `ARCHIVAL_BOND_WI4_MEASUREMENT.md` §13.1, `:796-806` |
 | `MIN_COLD_START_SPACING` (one settlement epoch between funding and bond) is `#[allow(dead_code)]`, "inert until cold-start spacing check is wired". | `engine/stake_timing.rs:192-203` |
 

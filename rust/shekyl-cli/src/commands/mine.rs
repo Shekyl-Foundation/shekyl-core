@@ -387,7 +387,7 @@ mod tests {
         let mine_status = shekyl_rpc_transport::json_rpc_result_body(&serde_json::json!({
             "active": false, "speed": {"count": 0, "window": 0}, "threads": 0,
             "address": "4test", "block_spacing": 120, "height": 1, "reward": "1",
-            "difficulty": "0x1", "cause": null, "txpool_retired": false,
+            "difficulty": "0x1", "cause": null,
         }));
         let key =
             |name: &str| -> &'static str { Box::leak(format!("json_rpc:{name}").into_boxed_str()) };
@@ -420,14 +420,14 @@ mod tests {
 
     /// `mine status --json` prints the daemon's `mine_status` reply as the
     /// wire serializes it, member for member. Red edit: rebuild the object
-    /// by hand (the old body dropped `block_spacing`, `height`, `reward`,
-    /// `cause` and `txpool_retired`).
+    /// by hand (the old body dropped `block_spacing`, `height`, `reward` and
+    /// `cause`).
     #[test]
     fn mine_status_json_is_the_wire_s_reply() {
         let served = serde_json::json!({
             "active": true, "speed": {"count": 600, "window": 5}, "threads": 2,
             "address": "4test", "block_spacing": 120, "height": 10, "reward": "5000000000",
-            "difficulty": "0x1e240", "cause": null, "txpool_retired": false,
+            "difficulty": "0x1e240", "cause": null,
         });
         let key =
             |name: &str| -> &'static str { Box::leak(format!("json_rpc:{name}").into_boxed_str()) };

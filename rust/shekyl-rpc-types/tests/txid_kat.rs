@@ -6,15 +6,11 @@
 //! Frozen-hex txid KAT (`docs/design/DAEMON_SUBMIT_VERDICT.md` §3.4 / §10
 //! item 1, last leg).
 //!
-//! The submit path has one txid authority question: does the engine-side
-//! `shekyl-wire` txid equal C++ `get_transaction_hash` over the same blob?
-//! §3.4 answers it three ways — this build-time KAT, the commit shim's
-//! release-mode runtime equality check, and (via F24/F33) the
-//! certificate-blob binding that rides on the same equality. This test is
-//! the build-time leg: the pinned txids below were captured **from the C++
-//! daemon** (see `vectors/README.md` for the provenance chain); Rust
-//! recomputes over the identical bytes and must agree, making "which txid is
-//! authoritative" moot by construction.
+//! The submit path has one txid, `shekyl-wire`'s (§3.4). This KAT pins it
+//! against the txids the C++ daemon computed over the same blobs (see
+//! `vectors/README.md` for the provenance chain): Rust recomputes over the
+//! identical bytes and must agree, making "which txid is authoritative"
+//! moot by construction.
 //!
 //! Placed in this crate (not `shekyl-wire`, which carries the same identity
 //! inside its block-level KAT) because the *contract* is what needs the

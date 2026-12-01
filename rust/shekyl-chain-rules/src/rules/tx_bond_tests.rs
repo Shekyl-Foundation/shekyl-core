@@ -29,6 +29,22 @@ use shekyl_types::{SettlementEpoch, ShardId};
 use shekyl_wire::transaction::{BondPost, Holdings};
 use shekyl_wire::{BondPostKind, Ct, Input, Transaction};
 
+use core::cell::Cell;
+use core::convert::Infallible;
+
+use crate::tree_growth::TreeFrontier;
+use crate::view::{
+    AtHeight, BlockOutputs, ChainView, HeaderRecord, HeaderView, RecordedBlock, RecordedWeights,
+    Tip,
+};
+use crate::{EpochFloor, Settling};
+use shekyl_types::archival::{BadInterval, BondRecord, Holdings as RecordHoldings, IndexedDraw};
+use shekyl_types::{
+    BlockCount, BlockHash, BlockHeight, CurveTreeRoot, KeyImage, LongTermWeight, PCanonicalId,
+    TxHash,
+};
+use shekyl_units::AtomicUnits;
+
 const POST_ROWS: [CenRow; 5] = [
     CenRow::J13,
     CenRow::J14,
@@ -81,7 +97,10 @@ fn join_edited(chain: &MockChain, edit: impl FnOnce(&mut BondPost)) -> Transacti
 
 /// `judge_bond_post` over `tx` at the pool's slot, with the coverage it
 /// recorded.
-fn judged_post(tx: &Transaction, view: &MockView<'_, '_>) -> (Verdict<()>, RuleCoverage) {
+fn judged_post<'id, V: ChainView<'id, Fault = Infallible>>(
+    tx: &Transaction,
+    view: &V,
+) -> (Verdict<()>, RuleCoverage) {
     let mut coverage = RuleCoverage::EMPTY;
     let cx = TxContext::derive(tx, TxSlot::Lone, &mut coverage)
         .unwrap_or_else(|r| panic!("the post classifies: {r}"));
@@ -753,4 +772,192 @@ fn the_post_rows_are_vacuous_off_the_bond_post_class() {
             }
         }
     });
+}
+
+/// The fixture chain with one planted bond record for [`WHO`], and a count
+/// of the last-served scan's reads: a complete tree's scan asks
+/// [`ChainView::support_issued`] once per epoch of the cooldown.
+struct PlantedRecord<'a, 'id> {
+    inner: MockView<'a, 'id>,
+    record: BondRecord,
+    scanned: Cell<usize>,
+}
+
+impl<'id> HeaderView<'id> for PlantedRecord<'_, 'id> {
+    type Fault = Infallible;
+
+    fn tip(&self) -> Result<Option<Tip>, Infallible> {
+        self.inner.tip()
+    }
+
+    fn header_at(&self, height: BlockHeight) -> Result<AtHeight<HeaderRecord>, Infallible> {
+        self.inner.header_at(height)
+    }
+}
+
+impl<'id> ChainView<'id> for PlantedRecord<'_, 'id> {
+    type Bundles<'m>
+        = crate::harness::NoBundleRows<Infallible>
+    where
+        Self: 'm;
+
+    fn bundles<'m>(
+        &'m self,
+        _: &'m crate::DrawableMemo,
+        _: BlockHeight,
+        _: shekyl_archival_retention::SettlementSchedule,
+    ) -> Self::Bundles<'m> {
+        crate::harness::NoBundleRows::new()
+    }
+
+    fn has_key_image(&self, key_image: &KeyImage) -> Result<bool, Infallible> {
+        self.inner.has_key_image(key_image)
+    }
+
+    fn total_burned(&self) -> Result<AtomicUnits, Infallible> {
+        self.inner.total_burned()
+    }
+
+    fn long_term_effective_median_at(
+        &self,
+        height: BlockHeight,
+    ) -> Result<AtHeight<LongTermWeight>, Infallible> {
+        self.inner.long_term_effective_median_at(height)
+    }
+
+    fn burned_through(&self, height: BlockHeight) -> Result<AtHeight<AtomicUnits>, Infallible> {
+        self.inner.burned_through(height)
+    }
+
+    fn block_at(&self, height: BlockHeight) -> Result<AtHeight<RecordedBlock>, Infallible> {
+        self.inner.block_at(height)
+    }
+
+    fn height_of(&self, hash: &BlockHash) -> Result<Option<BlockHeight>, Infallible> {
+        self.inner.height_of(hash)
+    }
+
+    fn root_at(&self, height: BlockHeight) -> Result<AtHeight<CurveTreeRoot>, Infallible> {
+        self.inner.root_at(height)
+    }
+
+    fn weights_window(
+        &self,
+        end: BlockHeight,
+        at_most: BlockCount,
+    ) -> Result<AtHeight<Vec<RecordedWeights>>, Infallible> {
+        self.inner.weights_window(end, at_most)
+    }
+
+    fn has_transaction(&self, hash: &TxHash) -> Result<bool, Infallible> {
+        self.inner.has_transaction(hash)
+    }
+
+    fn tree_frontier(&self) -> Result<TreeFrontier, Infallible> {
+        self.inner.tree_frontier()
+    }
+
+    fn leaf_count_at(&self, height: BlockHeight) -> Result<AtHeight<u64>, Infallible> {
+        self.inner.leaf_count_at(height)
+    }
+
+    fn outputs_at(&self, height: BlockHeight) -> Result<AtHeight<BlockOutputs>, Infallible> {
+        self.inner.outputs_at(height)
+    }
+
+    crate::archival_reads!(delegate inner, bond_record from planted, support_issued from counted);
+}
+
+impl PlantedRecord<'_, '_> {
+    fn planted(&self, who: &PCanonicalId) -> Option<BondRecord> {
+        (*who == persona(WHO).id).then(|| self.record.clone())
+    }
+
+    fn counted(&self, _epoch: SettlementEpoch, _floor: EpochFloor<Settling>) -> Vec<IndexedDraw> {
+        self.scanned.set(self.scanned.get() + 1);
+        Vec::new()
+    }
+}
+
+/// [`WHO`]'s complete-tree record, committing the fixture's bond-spend key
+/// so a Release under it passes J13, holding `bonded` with `intervals`
+/// clean-close markers in its log.
+fn tree_record(bonded: u64, intervals: usize) -> BondRecord {
+    let who = persona(WHO);
+    BondRecord {
+        hybrid_pubkey: who.identity.clone(),
+        bond_spend_pk: who.bond_spend.clone(),
+        receipt_sign_pk: who.receipt,
+        endpoint: [4; 32],
+        join_settlement_epoch: SettlementEpoch::from_raw(0),
+        bonded_total: AtomicUnits::from_raw(bonded),
+        holdings: RecordHoldings::CompleteTree,
+        bad_intervals: vec![
+            BadInterval {
+                start_epoch: 0,
+                end_exclusive: 0,
+            };
+            intervals
+        ],
+        claimed_settlement_epochs: Vec::new(),
+        first_paying_emission_height: None,
+    }
+}
+
+/// How many last-served reads judging `tx` against `record` made.
+fn scans(chain: &MockChain, tx: &Transaction, record: BondRecord) -> (Verdict<()>, usize) {
+    chain.with_view(|view| {
+        let view = PlantedRecord {
+            inner: view,
+            record,
+            scanned: Cell::new(0),
+        };
+        let (verdict, _) = judged_post(tx, &view);
+        (verdict, view.scanned.get())
+    })
+}
+
+/// CEN-J16's work order (`DAEMON_SUBMIT_VERDICT.md` §8.7.1.1): a Release
+/// its record's guards refuse buys no last-served scan. Signed by the
+/// record's own bond-spend key it passes J13, as a broadcast Release
+/// replayed after its record exited, or after its balance moved, does;
+/// J16 refuses it as the verify would, and the scan never ran. A Release
+/// the guards pass does scan, so the count reads the scan. Red edit: drop
+/// the guard call ahead of `release_last_served`: each refused case scans.
+#[test]
+fn j16_a_release_its_record_already_refuses_buys_no_scan() {
+    let chain = spendable_chain();
+    // A whole exit's vin: empty holdings, nothing left bonded.
+    let release = |debit| {
+        join_edited(&chain, |post| {
+            post.kind = BondPostKind::Other(RetentionKind::Release as u8);
+            post.holdings = Holdings::ShardSetCompact(Vec::new());
+            post.bonded_total_atomic = 0;
+            post.bond_credit = 0;
+            post.bond_debit = debit;
+        })
+    };
+    let full_log = shekyl_archival_retention::MAX_BOND_BAD_INTERVALS;
+    for (name, record, debit) in [
+        ("an exited record", tree_record(0, 0), 0),
+        (
+            "a balance that moved",
+            tree_record(BOND_FLOOR, 0),
+            BOND_FLOOR - 1,
+        ),
+        (
+            "a full interval log",
+            tree_record(BOND_FLOOR, full_log),
+            BOND_FLOOR,
+        ),
+    ] {
+        let (verdict, scanned) = scans(&chain, &release(debit), record);
+        assert_refused(verdict, CenRow::J16, POST_VIN);
+        assert_eq!(scanned, 0, "{name}: refused before the scan");
+    }
+    let (_, scanned) = scans(&chain, &release(BOND_FLOOR), tree_record(BOND_FLOOR, 0));
+    assert!(
+        scanned > 0,
+        "a Release its record's guards pass reaches the scan"
+    );
 }

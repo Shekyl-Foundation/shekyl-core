@@ -20,8 +20,9 @@ use shekyl_levin::{PortableMap, ResponseHeaders, HEADERS_RESPONSE_BYTES};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount, CurveTreeRoot, SectionRoot};
 use shekyl_wire::{BlockHeader, PowBlob};
 
-use crate::model::{Event, Proved, Sync, SYNC_RATE_FLOOR};
+use crate::model::{Event, Proved, Sync};
 use crate::{Command, PeerClaim};
+use shekyl_levin::SYNC_RATE_FLOOR;
 
 fn issued(_: BlockHeight) -> RuleSet {
     RuleSet::GENESIS

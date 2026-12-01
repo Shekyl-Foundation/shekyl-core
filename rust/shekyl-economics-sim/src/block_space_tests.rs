@@ -8,12 +8,12 @@
 //! transaction in `shekyl-mempool`'s own order.
 
 use super::*;
-use shekyl_chain_store::pool::ReceivedHour;
 use shekyl_curve_tree::PROOF_VALIDITY_HORIZON;
 use shekyl_economics::TxVolume;
 
 use crate::engine::SimParams;
 use shekyl_mempool::policy::{make_room, trim_to, AdmissionRank};
+use shekyl_mempool::ReceivedHour;
 
 use crate::rng::SplitMix64;
 use shekyl_types::{TxHash, UnixSeconds};

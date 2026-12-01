@@ -380,7 +380,7 @@ moving; at the pin only the first row has one.
 | Anonymity-zone transit 1 625 ms; clearnet transit 50 ms | `rust/shekyl-relay-privacy/src/verify_cost.rs:560`, `:465` | Assumptions, declared as such | One stem, n = 1 | No | BA-G8, BA-T9 |
 | `fluff_return_ms = 3 250` | `rust/shekyl-relay-privacy/src/params.rs:397` | A simulation on an earlier graph | Simulated | No | BA-G8 |
 | `ADOPTED_PROPAGATION_TIMEOUT_SECS = 2 297` | `rust/shekyl-relay-privacy/src/schedule.rs:473` | Derived from the three rows above | — | No | BA-G4, BA-G8 |
-| `PI4_AES_BYTES_PER_SEC` | `rust/shekyl-relay-privacy/src/verify_cost.rs:295` | Floor AES throughput | floor, 2026-08-21; no capture in the tree | No | BA-T10 |
+| `PI4_AES_BYTES_PER_SEC` | `rust/shekyl-relay-privacy/src/verify_cost.rs:295` | Floor AES throughput | floor, 2026-11-29 (`ba_t10_aes_pi4_20261129T222517Z.txt`); the 2026-08-21 reading is within 0.003 % | No | BA-T10 |
 | `P2P_ANON_FAILED_ADDR_FORGET_SECONDS = 240`; `P2P_DEFAULT_SOCKS_CONNECT_TIMEOUT = 45` | `src/cryptonote_config.h` at `63e456fb95` (lines 257 and 196) | Measured recovery and connect behaviour of Tor hidden services (n = 20 and n = 60) | An isolated fleet; inline in [`Q12_D6A_PEER_DISCOVERY_RUN.md`](Q12_D6A_PEER_DISCOVERY_RUN.md) | No | None proposed: they time Tor's protocol, not device work; a Tor version change is the trigger (BA-Q13) |
 | Shard-render `FLOOR_TARGETS` | `rust/shekyl-shard-visual/examples/budget_matrix.rs:34` | Twice the worst floor median | floor, 2026-09-06 | x86 smoke only | BA-I32, BA-T18 |
 | Write-stall deadline | design only (`docs/design/LV3_CONNECTION_OBJECT.md:30`) | A distribution that does not exist yet | — | No | The design defers the number until samples exist; BA-T8 collects them |
@@ -478,6 +478,7 @@ a live node.
 | **BA-T45** | One inbound body response: the Levin frame read off the session's bytes, and its payload decoded and checked against the request. **Built 2026-11-12**: `shekyl-chain-ingest` `benches/levin_bodies_iai.rs`, two `crypto_bench_levin_*` functions (manifest §17) | T1, CI runner | gungraun; the frame is the one BA-T44's serve produces | new: `shekyl-levin` had no bench | P2P wire |
 | **BA-T46** | One block template built over the design load's transaction. **Built 2026-11-12**: `shekyl-chain-ingest` `benches/block_template_iai.rs`, `crypto_bench_block_template_build` (manifest §17), over the 28 2-in/2-out spends one block admits at the genesis median (the design load names 30) | T1, CI runner | gungraun; a committed listing | BA-T35 is the `0x0C` commitment's floor cost, not the template's | block producer |
 | **BA-T47** | A wallet's block read: the RPC's `block_list` over the store facts for eight heights, read and serialized into the reply. **Built 2026-11-12**: `shekyl-chain-ingest` `benches/wallet_block_read_iai.rs`, `crypto_bench_rpc_block_list` (manifest §17) | T1, CI runner | gungraun; the block-path driver's store | new | daemon RPC |
+| **BA-T48** | The pool owner's relayed lane at the design load: the committed design-load block's 2-in/2-out spends offered at once by as many peers, each answer timed; the last one's wait is the lane's (`POOL_OWNER_ROUND.md` A6, the term `RV-Q1`'s derivation takes), at each proof-worker count from two to the device's cores, with the block pipeline idle and busy. **Harness 2026-11-30**: `shekyl-chain-ingest` `src/pool_owner_floor_tests.rs` (`#[ignore]`d) | T3 on the **floor device**: the relayed lane's wait and the proof worker count are work times (rule 176) | wall time per answer, one burst a cell; the owner's threads by name for the A7 table | `PROOF_WORKERS` is chosen from these figures | pool owner |
 
 The gate's machinery (BA-I37 to BA-I40, BA-I44, BA-I46 to BA-I50, BA-I54,
 BA-I59) persists with the tiers it serves and has no row of its own. The
@@ -817,9 +818,12 @@ same shapes. The zone fill moved +0.45 to +0.62 % against 2026-11-28, and
 RandomX moved +5.6 % (1.3519 s). The zone-point worst cold block reads
 7.37 s at depth 2 and 20.54 s at depth 14. On the lone bracket, recomposed
 from 2026-11-28's slot cells with this session's terms, `surge_max` at
-depth 14 is 2.012, or 2.002 if the cells carry the fills' drift. BA-T10
-still owes the AES throughput (`PI4_AES_BYTES_PER_SEC`, no capture in the
-tree). The zone is EUP-5 G's question.
+depth 14 is 2.012, or 2.002 if the cells carry the fills' drift. **The
+floor AES throughput was re-measured on 2026-11-29**
+(`ba_t10_aes_pi4_20261129T222517Z.txt`): software AES-128-CTR at the 8 KB
+block, 138 998 050 B/s, within 0.003 % of the 2026-08-21 reading the
+constant held; `PI4_AES_BYTES_PER_SEC` takes the new figure. The zone is
+EUP-5 G's question.
 
 **Why the Rust range proof read 2.56× C++, and what it reads now
 (ruled 2026-11-08, landed in #1319).** The verifier evaluated `Â` with a

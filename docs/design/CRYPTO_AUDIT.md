@@ -499,16 +499,21 @@ secret-dependent jump laid out backwards is a back-edge too.
   batch inversion, ML-KEM (fips203) and fips204's coefficient helpers.
 - **Report-only until CA-5's review:** the prover's own code and the rest of
   fips204 (§5).
-- **Windows MSVC, at each release on the Windows seat:** CI builds no MSVC
-  binary. The seat runs the strict rule over the MSVC release binaries and the
-  GUI wallet, and the GUI release, the shipped Windows prover, does not
-  publish without that record (`docs/RELEASE_CHECKLIST.md`).
-  - The seat's scan reads the PDB with LLVM's native reader, `llvm-symbolizer`'s
-    default (LLVM 22.1.3), which has no Windows dependency. On PR C's MSVC twins
-    it gives inline frames at about 95 % of jump addresses, and every gate key
-    the strict rule needs. DIA drops inner frames at about 40 % of them.
-  - What remains before the scan can move into CI is an MSVC build there, and a
-    run of the same reader on Linux.
+- **Windows MSVC: where the shipped binary is built** (Rick, 2026-11-30). The
+  GUI wallet is the only MSVC binary Shekyl ships, and the shipped Windows
+  prover. The GUI's release job builds it with line tables in its PDB (not
+  shipped), holds the installer's copy to that exe, and runs this gate's
+  `x86_64-msvc` mode on it before any upload, on a tag build and on the dry
+  run. Core ships no MSVC binary: its Windows release is gitian's windows-gnu
+  build, gated on the mingw depends leg; the per-PR MSVC daemon build is a CI
+  check, not an artifact.
+  - The mode reads the PDB through `llvm-symbolizer`, which Visual Studio's LLVM
+    ships. Its native PDB reader has no Windows dependency. On PR C's MSVC
+    twins (LLVM 22.1.3) it gives inline frames at about 95 % of jump addresses,
+    and every gate key the strict rule needs. DIA drops inner frames at about 40 %. The GUI step
+    refuses an LLVM older than 22.
+  - The Windows seat's scan at a release stays as a second check, not the
+    gate.
 
 ## 3. `CA-3` — no constant-time evidence for post-quantum signing
 

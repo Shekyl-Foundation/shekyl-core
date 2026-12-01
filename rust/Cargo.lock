@@ -3925,7 +3925,6 @@ dependencies = [
  "shekyl-archival-retention",
  "shekyl-block-template",
  "shekyl-chain-rules",
- "shekyl-chain-store",
  "shekyl-crypto-pq",
  "shekyl-curve-tree",
  "shekyl-economics",
@@ -4275,12 +4274,10 @@ dependencies = [
 name = "shekyl-mempool"
 version = "3.1.0"
 dependencies = [
- "redb",
  "shekyl-chain-rules",
  "shekyl-chain-store",
  "shekyl-difficulty",
  "shekyl-network",
- "shekyl-store-codec",
  "shekyl-types",
  "shekyl-units",
  "shekyl-wire",
@@ -4376,6 +4373,7 @@ dependencies = [
  "shekyl-genesis-tool",
  "shekyl-hash-budget",
  "shekyl-hasher",
+ "shekyl-levin",
  "shekyl-mempool",
  "shekyl-miner",
  "shekyl-onion-v3",

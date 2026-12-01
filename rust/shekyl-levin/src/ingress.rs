@@ -65,10 +65,11 @@ use crate::header::{Flags, HEADER_SIZE};
 use crate::{
     Error, CAP_NEW_BUNDLE, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES, CAP_REQUEST_BUNDLE_BODIES,
     CAP_REQUEST_HEADERS, CAP_RESPONSE_BODIES, CAP_RESPONSE_BUNDLE_BODIES, CAP_RESPONSE_HEADERS,
-    COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, HASH_SIZE, NOTIFY_GET_TXPOOL_COMPLEMENT,
-    NOTIFY_NEW_BUNDLE, NOTIFY_NEW_COMPACT_BLOCK, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES,
-    NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS,
-    NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES, NOTIFY_RESPONSE_HEADERS,
+    CAP_RESPONSE_TXPOOL_COMPLEMENT, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, HASH_SIZE,
+    NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_BUNDLE, NOTIFY_NEW_COMPACT_BLOCK,
+    NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_BUNDLE_BODIES,
+    NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES,
+    NOTIFY_RESPONSE_BUNDLE_BODIES, NOTIFY_RESPONSE_HEADERS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 
 /// The four defined Levin flag bits. Bits outside this mask are unknown at
@@ -138,7 +139,7 @@ const _: () = assert!(CAP_HANDSHAKE < 65_536);
 const _: () = assert!(CAP_NEW_COMPACT_BLOCK == 4 * 1024 * 1024);
 const _: () = assert!(HASH_SIZE == 32);
 
-/// The closed set of Levin commands this protocol speaks: the thirteen
+/// The closed set of Levin commands this protocol speaks: the fourteen
 /// live commands, each with its wire id and its payload cap. Wire ids stay
 /// `u32` on the header; [`Command::from_wire`] is the one place an unknown
 /// id becomes `None`, and that is the set a Q/S-flagged bucket may name.
@@ -176,13 +177,15 @@ pub enum Command {
     RequestBundleBodies,
     /// `NOTIFY_RESPONSE_BUNDLE_BODIES` (2017).
     ResponseBundleBodies,
+    /// `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` (2018).
+    ResponseTxpoolComplement,
 }
 
 impl Command {
     /// Every arm, in declaration order. [`Self::wire_id`] and
     /// [`Self::from_wire`] match the same set, so a new command is a new
     /// arm in all three.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Handshake,
         Self::TimedSync,
         Self::NewTransactions,
@@ -196,6 +199,7 @@ impl Command {
         Self::NewBundle,
         Self::RequestBundleBodies,
         Self::ResponseBundleBodies,
+        Self::ResponseTxpoolComplement,
     ];
 
     /// Wire id this arm speaks.
@@ -215,6 +219,7 @@ impl Command {
             Self::NewBundle => NOTIFY_NEW_BUNDLE,
             Self::RequestBundleBodies => NOTIFY_REQUEST_BUNDLE_BODIES,
             Self::ResponseBundleBodies => NOTIFY_RESPONSE_BUNDLE_BODIES,
+            Self::ResponseTxpoolComplement => NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
         }
     }
 
@@ -236,6 +241,7 @@ impl Command {
             NOTIFY_NEW_BUNDLE => Some(Self::NewBundle),
             NOTIFY_REQUEST_BUNDLE_BODIES => Some(Self::RequestBundleBodies),
             NOTIFY_RESPONSE_BUNDLE_BODIES => Some(Self::ResponseBundleBodies),
+            NOTIFY_RESPONSE_TXPOOL_COMPLEMENT => Some(Self::ResponseTxpoolComplement),
             _ => None,
         }
     }
@@ -257,6 +263,7 @@ impl Command {
             Self::NewBundle => CAP_NEW_BUNDLE,
             Self::RequestBundleBodies => CAP_REQUEST_BUNDLE_BODIES,
             Self::ResponseBundleBodies => CAP_RESPONSE_BUNDLE_BODIES,
+            Self::ResponseTxpoolComplement => CAP_RESPONSE_TXPOOL_COMPLEMENT,
         }
     }
 }
@@ -300,13 +307,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_set_has_thirteen_arms() {
-        // 13 live commands: ping gone (PWD-B10), support flags gone
+    fn the_command_set_has_fourteen_arms() {
+        // 14 live commands: ping gone (PWD-B10), support flags gone
         // (2026-10-19), 2001 gone (PWD-B6), and 2003, 2004, 2006 and 2007
         // retired by chain sync's cutover (CS-5), whose 2011–2014 are in
         // the one set (RC-Q1: one dispatch table, one command enum), as
-        // is the bundle transport's 2015–2017 (SO-D12 4b).
-        assert_eq!(Command::ALL.len(), 13);
+        // are the bundle transport's 2015–2017 (SO-D12 4b) and the pool
+        // refill's reply 2018 (POOL_OWNER_ROUND.md, ruled 2026-11-28).
+        assert_eq!(Command::ALL.len(), 14);
         for retired in [1003, 1007, 2001, 2003, 2004, 2006, 2007] {
             assert!(Command::from_wire(retired).is_none(), "{retired}");
         }

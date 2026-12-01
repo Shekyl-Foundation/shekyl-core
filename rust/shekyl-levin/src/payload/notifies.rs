@@ -37,6 +37,13 @@ pub const NOTIFY_RESPONSE_HEADERS: u32 = 2012;
 pub const NOTIFY_REQUEST_BODIES: u32 = 2013;
 /// Chain-sync body response.
 pub const NOTIFY_RESPONSE_BODIES: u32 = 2014;
+/// The answer to one [`NOTIFY_GET_TXPOOL_COMPLEMENT`]: a pool refill. The
+/// next free id after the bundle commands (2015–2017). It is its own
+/// command, not a 2002, so the asker can tell an answer to its request from
+/// a peer's stem or broadcast and refuse one it did not ask for. It serves
+/// until the link layer's request ids (`WSZ-2`) pair every request with its
+/// answer.
+pub const NOTIFY_RESPONSE_TXPOOL_COMPLEMENT: u32 = 2018;
 
 /// Body of `NOTIFY_NEW_COMPACT_BLOCK` (2008), the sole block-announce command.
 /// Header plus optional tx bodies; omitted txs are fetched via 2009.
@@ -269,6 +276,43 @@ impl PortableMap for RequestCompactMissingTx {
             block_hash: get::blob(section, "block_hash")?,
             current_blockchain_height: get::u64_val(section, "current_blockchain_height")?,
             missing_tx_indices: get::pod_u64s(section, "missing_tx_indices")?,
+        })
+    }
+}
+
+/// Encoded cap of [`ResponseTxpoolComplement`]: one 2002's worth. One answer
+/// is then within what one source may hold at the asker's pool, so the
+/// asker's next request waits only for its pool, never for room.
+pub const CAP_RESPONSE_TXPOOL_COMPLEMENT: u64 = CAP_NEW_TRANSACTIONS;
+
+/// The `more` member's key.
+const KEY_MORE: &str = "more";
+
+/// `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` body: one batch of the transactions
+/// the asker lacks, from those the answering node shows, and whether more
+/// remain. One request gets exactly one answer; the asker asks again, naming
+/// what it now holds, for the next batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResponseTxpoolComplement {
+    /// Opaque transaction blobs. Empty `txs` omit the key.
+    pub txs: Vec<Vec<u8>>,
+    /// Whether the answering node shows more the asker lacks. Always
+    /// stored.
+    pub more: bool,
+}
+
+impl PortableMap for ResponseTxpoolComplement {
+    fn to_section(&self) -> Result<Section, Error> {
+        let mut section = Section::new();
+        get::insert_bytes_array(&mut section, KEY_TXS, &self.txs);
+        section.insert(KEY_MORE, Value::Bool(self.more));
+        Ok(section)
+    }
+
+    fn from_section(section: &Section) -> Result<Self, Error> {
+        Ok(Self {
+            txs: get::bytes_array(section, KEY_TXS)?,
+            more: get::bool_val(section, KEY_MORE)?,
         })
     }
 }

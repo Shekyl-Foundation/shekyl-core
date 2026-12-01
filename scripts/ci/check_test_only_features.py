@@ -251,14 +251,20 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     ): "forges VerifiedTorBinary, the SP-T0c hash-pin witness, for lifecycle "
     "tests that inject an arbitrary unpinned tor",
     (
-        "shekyl-chain-store",
-        "pool-commit-fault",
-    ): "PoolStore::write aborts its next successful closure as a commit "
-    "failure, after that closure has run, so shekyl-mempool's reconcile "
-    "test can show the closure's removals roll back with the transaction. "
-    "Enabled from shekyl-mempool's dev-dependency edge only. The pool's "
-    "reconcile does not know the test exists, and a shipped write commits "
-    "exactly what its closure returned",
+        "shekyl-mempool",
+        "owner-test-seams",
+    ): "Pool::plant and NodeDoor::plant hold an entry without the door, so "
+    "shekyl-node's tests can show what the running node does with what its "
+    "pool holds (a host's re-offer, the offline stem entry) without a "
+    "transaction the chain would admit; owner::spawn_counting starts the "
+    "production owner with its step-1 runs counted on the workers, and "
+    "holdable there, so shekyl-chain-ingest's tests can hold that a "
+    "concealed answer verifies what a fresh one does and that a held worker "
+    "leaves the owner serving; FreshWork::for_tests lets shekyl-daemon-rpc's "
+    "race suite script the pool's concealed answer (F41). Enabled from those "
+    "three crates' dev-dependency edges only; a shipped pool holds only what "
+    "its door admitted, its proofs are not counted, and its concealed answer "
+    "exists only once its fresh path ran",
     (
         "shekyl-chain-sync-runtime",
         "publish-for-test",
@@ -268,15 +274,6 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "other input. cfg(test) does not cross that crate boundary. Enabled "
     "from shekyl-node's dev-dependency edge only; a shipped owner "
     "publishes only what the model derives",
-    (
-        "shekyl-mempool",
-        "pool-commit-fault",
-    ): "Pool::plant holds an entry without the door, and "
-    "Pool::refuse_next_commit forwards to PoolStore's, so shekyl-node's "
-    "test can show a flush whose pool-file write faults retires the pool "
-    "for the service too. Enabled from shekyl-node's dev-dependency edge "
-    "only; a shipped pool admits only through its door and commits what "
-    "its closure returned",
     (
         "shekyl-chain-rules",
         "harness",

@@ -80,8 +80,8 @@ use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{
-    CoreSyncData, GetTxpoolComplement, NewCompactBlock, PortableMap, RequestBodies,
-    RequestBundleBodies, RequestCompactMissingTx, RequestHeaders, HASH_SIZE,
+    CoreSyncData, NewCompactBlock, PortableMap, RequestBodies, RequestBundleBodies,
+    RequestCompactMissingTx, RequestHeaders,
 };
 use shekyl_p2p_session::{
     ClaimCarrier, CloseCause, CloseKind, Encoded, Established, Message, SocketId, SyncInbound,
@@ -139,8 +139,6 @@ pub struct OwnerParts<C: Clock + Clone, R> {
     pub declaration: Declaration,
     /// The daemon's draw source.
     pub rng: R,
-    /// The pool's transaction hashes, for the complement request.
-    pub pool_hashes: Arc<dyn Fn() -> Vec<[u8; HASH_SIZE]> + Send + Sync>,
     /// The session layer's calls, as [`crate::port::port`] hands them over.
     /// The port precedes every session, so no session's messages are lost
     /// before this task runs. The sender gone is the port dropped: the
@@ -484,7 +482,6 @@ struct Owner<C: Clock + Clone, R> {
     executor: Arc<Executor>,
     timer: Arc<OwnerHandle<C>>,
     rng: R,
-    pool_hashes: Arc<dyn Fn() -> Vec<[u8; HASH_SIZE]> + Send + Sync>,
     inputs: mpsc::UnboundedSender<Input>,
     /// Engine ticks to the wakes due then.
     deadlines: BTreeMap<Tick, Vec<Wake>>,
@@ -574,7 +571,6 @@ async fn run<C, R>(
         requesting,
         declaration,
         rng,
-        pool_hashes,
         mut inbound,
         state: state_tx,
         frontier,
@@ -603,7 +599,6 @@ async fn run<C, R>(
         executor,
         timer,
         rng,
-        pool_hashes,
         inputs,
         deadlines: BTreeMap::new(),
         armed: None,
@@ -1690,12 +1685,6 @@ where
                     });
                 }
                 Command::ArmAlarmRetry { deadline } => self.arm_wake(deadline, Wake::AlarmRetry),
-                Command::RequestComplement { session } => {
-                    let request = GetTxpoolComplement {
-                        hashes: (self.pool_hashes)(),
-                    };
-                    self.send(session, &Message::GetTxpoolComplement(request));
-                }
                 Command::Relay { hash, from } => self.relay(hash, from),
                 Command::RequestBundleBodies {
                     session,

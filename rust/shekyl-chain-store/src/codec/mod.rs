@@ -46,10 +46,9 @@
 //! # The gate
 //!
 //! Every `impl Canonical` in this crate has a committed fixture snapshot
-//! under `rust/shekyl-chain-store/schemas/` (the pool file's under
-//! `pool_schemas/`), asserted by the `codec_snapshot` tests in
-//! [`snapshot_tests`](self) and paired against [`SCHEMA_VERSION`] (the
-//! pool file's against its own `POOL_SCHEMA_VERSION`, `SPL-Q8`) by
+//! under `rust/shekyl-chain-store/schemas/`, asserted by the
+//! `codec_snapshot` tests in [`snapshot_tests`](self) and paired against
+//! [`SCHEMA_VERSION`] by
 //! `.github/workflows/schema-snapshot.yml` — which
 //! also triggers on `rust/shekyl-store-codec/**`, because the moved
 //! codecs' fixtures are still committed here and their bytes are still the
@@ -63,7 +62,6 @@ mod chain;
 mod curve;
 mod degraded;
 mod evidence;
-mod pool;
 mod primitives;
 mod property;
 mod schema_version;
@@ -77,10 +75,6 @@ mod snapshot_tests;
 #[cfg(test)]
 #[path = "archival_tests.rs"]
 mod archival_tests;
-
-#[cfg(test)]
-#[path = "pool_tests.rs"]
-mod pool_tests;
 
 #[cfg(test)]
 #[path = "alt_tests.rs"]
@@ -102,7 +96,6 @@ pub use chain::{
 pub use curve::{CurveTreeState, LayerHash, LeafCount, TreeDepth};
 pub use degraded::FollowingDegraded;
 pub use evidence::CoverageGaps;
-pub use pool::{PoolRecord, ReceivedHour};
 #[cfg(test)]
 pub(crate) use property::ProbeCell;
 pub use property::{

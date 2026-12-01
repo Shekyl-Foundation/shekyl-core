@@ -355,6 +355,10 @@ ARMED_SLOW=(
   # before the door connected it): the joiner stood at one height with the
   # door reporting no room, as the F-B subjects did at 724 of 762.
   engine::regtest_e2e::sync::a_node_syncs_fifteen_spans_from_a_peer
+  # The pool has no file (POOL_OWNER_ROUND.md §5c, proofs 1 and 2): a
+  # restart each, on a live daemon with one simulated peer.
+  engine::regtest_e2e::pool_owner::a_restarted_daemon_starts_empty_and_holds_its_peers_refill_shown
+  engine::regtest_e2e::pool_owner::a_held_send_lost_with_the_pool_is_offered_again_and_stemmed
 )
 
 # The persona body-store fill (WSS-Q4, WSS-Q15..Q18). Each walk starts on
@@ -708,13 +712,15 @@ fi
 #         socket; the wire did Quiet".
 #       a_second_handshake_closes_the_session — the refusal removed:
 #         "a second handshake must close the session" (Quiet).
-#       transactions_are_ignored_while_unsynchronised_and_judged_once_synced
-#         — the unsynchronised branch made to judge: "transactions
-#         received while unsynchronised must be ignored, not judged"; and
-#         2002 swallowed before the owner: "a malformed transaction on a
-#         synced node must sever the session".
+#       a_malformed_transaction_severs_its_session_behind_or_synchronised
+#         — renamed 2026-11-30 with the pool's owner (#1581): the door
+#         parses each blob as it arrives, so a malformed one severs its
+#         session while the node is behind too; only a well-formed one's
+#         judgement waits. Observed red 2026-11-30 with the door's form
+#         refusal made an ignore: "a malformed transaction on an
+#         unsynchronised node must sever the session".
 #       the_txpool_complement_is_served — the reply dropped: "must be
-#         served as a 2002; the wire did Quiet".
+#         served as a 2018; the wire did Quiet" (a 2002 until #1581).
 #       a_flood_of_notifications_is_read_one_at_a_time_without_growing_memory
 #         — the permit made unlimited and each 2002 kept: "resident set
 #         grew 25040 KiB under a 33554493-byte flood".
@@ -738,7 +744,7 @@ ARMED_LEVIN=(
   session_black_box:an_other_network_handshake_is_dropped_and_the_host_is_not_banned
   session_black_box:nothing_but_a_handshake_is_accepted_before_it
   session_black_box:a_second_handshake_closes_the_session
-  session_black_box:transactions_are_ignored_while_unsynchronised_and_judged_once_synced
+  session_black_box:a_malformed_transaction_severs_its_session_behind_or_synchronised
   session_black_box:the_txpool_complement_is_served
   session_black_box:a_flood_of_notifications_is_read_one_at_a_time_without_growing_memory
   session_black_box:the_download_cap_paces_and_counts_the_bytes_on_the_wire

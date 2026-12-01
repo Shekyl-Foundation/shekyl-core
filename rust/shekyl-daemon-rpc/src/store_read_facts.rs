@@ -54,7 +54,7 @@ use super::{
     tip_of, StoreFacts,
 };
 use crate::chain_facts::FactsFault;
-use crate::info_facts::{PoolScope, PoolState};
+use crate::info_facts::PoolScope;
 use crate::read_facts::{
     AltChainFacts, BlockRead, BlocksAt, ChainReadFacts, ClaimSource, ClaimantBond, CoinbaseRange,
     CoinbaseSum, CurveTreeFacts, ListedTx, PowAnswer, PowDecline, PowSeed, ShardCoverage, SpentAt,
@@ -343,12 +343,10 @@ impl ChainReadFacts for StoreFacts {
     fn transactions(&self, ids: &[TxHash], scope: PoolScope) -> Result<TransactionsAt, FactsFault> {
         // The pool before the snapshot, as `key_images_spent` reads: a
         // transaction mined between the two is found in the chain.
-        // A retired pool answers no lookup: an id the chain does not hold
-        // is then marked unavailable, and the chain's ids are answered.
         let pooled = self.node.pool_bodies(ids, scope)?;
         // One answer per id, or the facts layer broke its contract: a short
         // list would leave the tail of the request unanswered.
-        if matches!(&pooled, PoolState::Live(bodies) if bodies.len() != ids.len()) {
+        if pooled.len() != ids.len() {
             return Err(FactsFault::Inconsistent);
         }
         let snap = self.snapshot()?;
@@ -357,14 +355,9 @@ impl ChainReadFacts for StoreFacts {
         for (at, id) in ids.iter().enumerate() {
             let slot = match chain_slot(&snap, id)? {
                 Some(slot) => slot,
-                None => match &pooled {
-                    PoolState::Live(bodies) => {
-                        match bodies.get(at).ok_or(FactsFault::Inconsistent)? {
-                            Some(body) => pool_slot(body)?,
-                            None => crate::core::TxSlot::Missed,
-                        }
-                    }
-                    PoolState::Retired => crate::core::TxSlot::PoolUnavailable,
+                None => match pooled.get(at).ok_or(FactsFault::Inconsistent)? {
+                    Some(body) => pool_slot(body)?,
+                    None => crate::core::TxSlot::Missed,
                 },
             };
             slots.push(slot);

@@ -44,8 +44,6 @@ pub mod codes {
     /// No transaction with that id on the chain or in the pool the caller
     /// may see.
     pub const TX_MISSING: &str = "tx.missing";
-    /// The pool's file faulted; there is no pool until a restart.
-    pub const TXPOOL_RETIRED: &str = "txpool.retired";
     /// No curve tree at that height.
     pub const CURVE_MISSING: &str = "curve.missing";
     /// A seed this node does not hold, or one above the tip.
