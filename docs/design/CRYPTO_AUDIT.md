@@ -499,6 +499,10 @@ secret-dependent jump laid out backwards is a back-edge too.
   batch inversion, ML-KEM (fips203) and fips204's coefficient helpers.
 - **Report-only until CA-5's review:** the prover's own code and the rest of
   fips204 (§5).
+- **One owner.** That set is the script's default (`RELEASE_ENFORCING`,
+  `RELEASE_REPORT_ONLY`). A run that names no `--subject` enforces it and
+  reports the two subjects still under review. A run that names `--subject`
+  owns its set. The tunnel names `fips203` only.
 - **Windows MSVC: where the shipped binary is built** (Rick, 2026-11-30). The
   GUI wallet is the only MSVC binary Shekyl ships, and the shipped Windows
   prover. The GUI's release job builds it with line tables in its PDB (not
@@ -511,7 +515,7 @@ secret-dependent jump laid out backwards is a back-edge too.
     ships. Its native PDB reader has no Windows dependency. On PR C's MSVC
     twins (LLVM 22.1.3) it gives inline frames at about 95 % of jump addresses,
     and every gate key the strict rule needs. DIA drops inner frames at about 40 %. The GUI step
-    refuses an LLVM older than 22.
+    installs LLVM 22.1.3, checks that installer against its published SHA-256, and refuses any other version.
   - The Windows seat's scan at a release stays as a second check, not the
     gate.
 

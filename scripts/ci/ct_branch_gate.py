@@ -27,6 +27,10 @@ Usage:
   ct_branch_gate.py --selftest
 ARCH: x86_64 | aarch64 | x86_64-pe (windows-gnu) | x86_64-msvc | x86_64-macho | aarch64-macho
 
+Omitting both --subject and --report-only selects the release set below: the enforcing
+subjects, plus the report-only subjects still under review. A caller that names --subject
+owns its set (the tunnel gates fips203 only).
+
 x86_64-msvc reads a PE linked by MSVC's toolchain, whose line tables are in the PDB beside it (the
 path the PE records). LLVM's `llvm-symbolizer` reads it with LLVM's native PDB reader, which needs no
 Windows component. The image has no symbol table, so functions are the ranges of its exception
@@ -65,6 +69,20 @@ SUBJECTS = {
     # subtle, when inlined under a subject (ct_ne, conditional_assign): judged by its caller's frame.
     "subtle": re.compile(r"subtle-[0-9.]+/src/"),
 }
+# The release gate (CRYPTO_AUDIT.md §2.2). One owner: a run that names no --subject gets
+# these. Enforcing fails the run; report-only is printed and does not. `subtle` is not in
+# the set: it is judged by the caller's frame.
+RELEASE_ENFORCING = (
+    "helioselene-field",
+    "fips203",
+    "fips204-helpers",
+    "divisors",
+    "ff-batch",
+)
+RELEASE_REPORT_ONLY = (
+    "prover",
+    "fips204",
+)
 TOOLS = {
     "aarch64": ("aarch64-linux-gnu-objdump", "aarch64-linux-gnu-addr2line"),
     "x86_64": ("objdump", "addr2line"),
@@ -418,9 +436,49 @@ def verdict(tally, unclassified, examples, listing, subjects, report_only, out=p
     return 0
 
 
+def select_subjects(named, report_only):
+    """Return (subjects, report_only) for a run.
+
+    `named` is the --subject list, or None when the caller passed none.
+    `report_only` is the --report-only list. No --subject and no --report-only
+    is the release set. A named subject list is used as given, and each
+    --report-only name is added to it.
+    """
+    named = list(named or [])
+    report_only = list(report_only or [])
+    if not named and not report_only:
+        subjects = list(RELEASE_ENFORCING)
+        for subject in RELEASE_REPORT_ONLY:
+            if subject not in subjects:
+                subjects.append(subject)
+        return subjects, set(RELEASE_REPORT_ONLY)
+    return named + [s for s in report_only if s not in named], set(report_only)
+
+
 def selftest():
     """Plant source files and synthetic branches; require each rule to hold."""
     ok = True
+    release_subjects, release_report = select_subjects(None, [])
+    named_subjects, named_report = select_subjects(["fips203"], [])
+    added_subjects, added_report = select_subjects(["helioselene-field"], ["prover"])
+    release_cases = [
+        ("no --subject selects the release set",
+         release_subjects == list(RELEASE_ENFORCING) + list(RELEASE_REPORT_ONLY)
+         and release_report == set(RELEASE_REPORT_ONLY)),
+        ("the release set names real subjects, once each",
+         len(release_subjects) == len(set(release_subjects))
+         and set(release_subjects) <= set(SUBJECTS)
+         and set(RELEASE_ENFORCING).isdisjoint(RELEASE_REPORT_ONLY)),
+        ("subtle is judged by its caller, not as its own release subject",
+         "subtle" not in release_subjects),
+        ("a named subject owns the set",
+         named_subjects == ["fips203"] and named_report == set()),
+        ("--report-only adds to a named set and does not enforce it",
+         added_subjects == ["helioselene-field", "prover"] and added_report == {"prover"}),
+    ]
+    for name, passed in release_cases:
+        print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
+        ok &= passed
     with tempfile.TemporaryDirectory() as t:
         src = os.path.join(t, "shekyl-helioselene", "src", "field", "verified")
         os.makedirs(src)
@@ -496,7 +554,7 @@ def main(argv=None):
         return selftest()
     if not a.binary or not a.arch:
         p.error("BINARY and ARCH are required")
-    subjects = (a.subject or []) + [s for s in a.report_only if s not in (a.subject or [])]
+    subjects, report_only = select_subjects(a.subject, a.report_only)
     if not subjects:
         p.error("name at least one --subject")
     allowed = load_allowlist(a.allow)
@@ -523,7 +581,7 @@ def main(argv=None):
         print("FAIL: the binary has no line tables")
         return 1
     print(f"{a.arch} {os.path.basename(a.binary)}")
-    return verdict(*classify(branches, where, subjects, allowed, a.list, set(a.report_only)), subjects, set(a.report_only))
+    return verdict(*classify(branches, where, subjects, allowed, a.list, report_only), subjects, report_only)
 
 
 if __name__ == "__main__":
