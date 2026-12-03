@@ -124,6 +124,9 @@ scripts/ci/check_workflows_parse.py	grep-gates:grep-gates,nightly-live-daemon-sl
 scripts/ci/check_zeroize.sh	grep-gates:grep-gates
 scripts/ci/count_engine_pub_methods.py	grep-gates:grep-gates
 scripts/ci/ct-branch-gate/allowlist-divisors.tsv	ct-gate:gate,depends:build-cross
+scripts/ci/ct-branch-gate/allowlist-fips204.tsv	ct-gate:gate,depends:build-cross
+scripts/ci/ct-branch-gate/allowlist-multiexp.tsv	ct-gate:gate,depends:build-cross
+scripts/ci/ct-branch-gate/allowlist-prover.tsv	ct-gate:gate,depends:build-cross
 scripts/ci/ct-branch-gate/allowlist.tsv	ct-gate:gate,depends:build-cross
 scripts/ci/ct_branch_gate.py	ct-gate:gate,depends:build-cross
 scripts/ci/ct_gate_scope.py	ct-gate:gate,ct-gate:scope
