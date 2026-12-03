@@ -199,7 +199,7 @@ rig's peers share the device's cores).
 `SHEKYLD_BIN` and the engine's test binary, cross-built at the head the
 session registers. Nothing else: the other fixtures are in the tree.
 
-| Constant | What the session reads |
-| --- | --- |
-| `pool_owner_proof_workers` | the relayed lane's wait at the design load by worker count, the block pipeline idle and busy |
-| `pool_owner_offers_per_serve` | `tx_form`'s worst case on the owner's thread, the largest shape the caps allow, against one relayed proof |
+No constant waits on this section: `pool_owner_proof_workers` and
+`pool_owner_offers_per_serve` are current from the session of 2026-12-03
+(`pool_owner_floor_pi4_20261204.md`). The instruments stay for the next
+change to the owner's path set.
