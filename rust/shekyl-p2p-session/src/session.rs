@@ -23,7 +23,8 @@ use std::sync::Arc;
 use shekyl_capped_stream::Session;
 use shekyl_levin::{
     BucketReader, Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PortableMap,
-    Received, TimedSyncRequest, TimedSyncResponse, DEFAULT_MAX_PACKET_SIZE,
+    Received, ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse,
+    DEFAULT_MAX_PACKET_SIZE,
 };
 use shekyl_timing_engine::{Clock, OwnerClass};
 use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId, StreamEnd};
@@ -605,6 +606,17 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     Err(_) => self.close(handshake::form_failure()),
                 }
             }
+            (Command::ResponseTxpoolComplement, Shape::Notification) => {
+                match ResponseTxpoolComplement::load(&payload) {
+                    Ok(reply) => {
+                        self.shared
+                            .owners
+                            .relay
+                            .txpool_refill(session, reply, Taken::new(permit))
+                    }
+                    Err(_) => self.close(handshake::form_failure()),
+                }
+            }
             (Command::NewCompactBlock, Shape::Notification) => {
                 self.to_sync(session, SyncInbound::NewCompactBlock(payload), permit)
             }
@@ -637,6 +649,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             (
                 Command::NewTransactions
                 | Command::GetTxpoolComplement
+                | Command::ResponseTxpoolComplement
                 | Command::NewCompactBlock
                 | Command::RequestCompactMissingTx
                 | Command::RequestHeaders

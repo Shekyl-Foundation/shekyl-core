@@ -782,7 +782,7 @@ This is the finding, and it corrects a line in production:
 > case)."
 
 The quoted figure is `worst_case_window_leaves` under an S = 4 surge clamp
-(580 000 leaves under the S = 3 clamp) — the **725-block replay window**, about
+(580 000 leaves under the S = 3 clamp of that day; 382 800 at today's S = 2) — the **725-block replay window**, about
 one day of chain at a 120 s target. Assembly is not bounded by it.
 `CurveTreeClient::entries` is append-only (`extend` on ingest, replaced
 wholesale only by a rollback's rebuild, never `retain`ed, `drain`ed or
@@ -876,14 +876,14 @@ unqualified "floor" beside a duration invites a reader to merge a staker
 measurement with a floor-device one. They are different numbers on different
 hardware.
 
-Projecting each per-leaf rate at 576 000 leaves/day (800 leaves/block at
-depth 6 under the S = 3 surge clamp):
+Projecting each per-leaf rate at 380 160 leaves/day (528 leaves/block at
+depth 6 under today's S = 2 surge clamp):
 
 | assembly population | `n` | staker-class x86 (observed, 221 µs/leaf) | floor device, projected (509 µs/leaf) |
 | --- | --- | --- | --- |
-| replay window, ~1 day of chain | 580 000 | ~128 s | ~4.9 min |
-| `min_leaves_for_depth(6)`, ~31 days | 17 778 529 | ~65 min | ~2.5 h |
-| one year of chain | 210 240 000 | ~13 h | ~30 h |
+| replay window, ~1 day of chain | 382 800 | ~85 s | ~3.2 min |
+| `min_leaves_for_depth(6)`, ~47 days | 17 778 529 | ~65 min | ~2.5 h |
+| one year of chain | 138 758 400 | ~8.5 h | ~20 h |
 
 The staker column applies the **observed before-figure**, a per-leaf rate; the
 arm it was observed on is the 2026-10-02 record's 765 600-leaf `rung_top`,
@@ -940,8 +940,8 @@ reading once in this session:
 | axis | value | what it is |
 | --- | --- | --- |
 | rate model | `GRADED_TREE_DEPTH` = 6 | what a path's proof weight is priced at, which fixes a block's leaf rate |
-| replay window | 5 | the depth of the tree 580 000 leaves makes — and it is 5 at every model depth 3…7, since the leaf rate moves 4.0 % across them (580 000…603 200 leaves) while a rung needs 38× |
-| the chain | grows | what the curve tree actually is; it crosses `min_leaves_for_depth(6)` after ~31 days, so `GRADED_TREE_DEPTH`'s stated band is satisfied in weeks and its rule-21 reopener was never unsatisfiable |
+| replay window | 4 | the depth of the tree 382 800 leaves makes at S = 2 — and it is 4 at every model depth 3…7, since the leaf rate moves 6.1 % across them (382 800…406 000 leaves) while the rung above needs 18× (it was 5 at S = 3) |
+| the chain | grows | what the curve tree actually is; it crosses `min_leaves_for_depth(6)` after ~47 days, so `GRADED_TREE_DEPTH`'s stated band is satisfied in weeks and its rule-21 reopener was never unsatisfiable |
 
 Two set relations are pinned by test so the conflation cannot return: the
 window's leaf count stays strictly below the floor of the rung the rate model

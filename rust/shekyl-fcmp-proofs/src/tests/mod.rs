@@ -9,8 +9,8 @@ use ciphersuite::{
 };
 use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
 use ec_divisors::{DivisorCurve, ScalarDecomposition};
-use helioselene::{Helios, Selene};
 use multiexp::multiexp_vartime;
+use shekyl_helioselene::{Helios, Selene};
 
 use shekyl_curve_generators::{
     FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J, T,

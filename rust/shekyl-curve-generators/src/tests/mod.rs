@@ -43,7 +43,7 @@ fn test_vectors() {
 #[test]
 fn single_and_multithreaded_generators() {
     use crate::{FcmpGenerators, FCMP_HELIOS_GENERATORS};
-    use helioselene::Helios;
+    use shekyl_helioselene::Helios;
 
     let single = FcmpGenerators::<Helios>::new_internal_singlethreaded(FCMP_HELIOS_GENERATORS);
     let multi =

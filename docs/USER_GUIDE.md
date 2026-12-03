@@ -111,11 +111,12 @@ start line names the network, the instance and the socket's path. The
 daemon's life is the socket's: when your session ends and the directory
 goes, the daemon stops cleanly, so a daemon left running in `tmux` or
 `screen` stops at logout. To keep one running past logout, run it as a
-service (`--service`, which the shipped unit passes), or keep your
-session with `loginctl enable-linger`. Where there is no session
-directory at all (a CI runner, a container, `sudo -u`, cron) the daemon
-refuses to start and says so; pass `--service`, or name a directory you
-own with mode 0700 in `--rpc-socket-dir`.
+service (`--service`, which the shipped unit passes), or, on a Linux
+host that runs systemd-logind, keep your session with
+`loginctl enable-linger`. Where there is no session directory at all (a
+CI runner, a container, `sudo -u`, cron, and always on FreeBSD) the
+daemon refuses to start and says so; pass `--service`, or name a
+directory you own with mode 0700 in `--rpc-socket-dir`.
 
 A second daemon of the same network, started by the same account, is
 refused while the first is running. A deliberate second node on one

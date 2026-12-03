@@ -60,6 +60,9 @@
 //! [`OutputSelector::select_outputs`] doc-comment for the
 //! caller-side discipline pin.
 
+#[cfg(test)]
+use shekyl_tx_weight::max_buildable_inputs;
+use shekyl_tx_weight::{NonCoinbaseOutputs, SpendLayers};
 use shekyl_units::AtomicUnits;
 
 use super::error::OutputSelectorError;
@@ -96,8 +99,8 @@ pub struct OutputCandidate {
     pub amount: AtomicUnits,
 }
 
-/// The inputs of one spend. The length is at most
-/// [`shekyl_tx_builder::MAX_INPUTS`].
+/// The inputs of one spend, no longer than the limit that spend was
+/// selected under.
 ///
 /// A cover that needs more inputs is
 /// [`OutputSelectorError::TooManyInputs`], never a value of
@@ -110,12 +113,14 @@ pub struct SelectedInputs {
 }
 
 impl SelectedInputs {
-    /// Accept `indices` when one transaction can spend them.
+    /// Accept `indices` when `max_inputs` can spend them.
     ///
-    /// `Err` is the length that did not fit.
-    pub fn within_cap(indices: Vec<usize>) -> Result<Self, usize> {
+    /// `max_inputs` is the limit the selector was given: the depth's
+    /// buildable count, or [`shekyl_tx_builder::MAX_INPUTS`] when the
+    /// build has no spend depth. `Err` is the length that did not fit.
+    pub fn within_limit(indices: Vec<usize>, max_inputs: usize) -> Result<Self, usize> {
         let count = indices.len();
-        if count > shekyl_tx_builder::MAX_INPUTS {
+        if count > max_inputs {
             return Err(count);
         }
         Ok(Self { indices })
@@ -347,6 +352,12 @@ pub trait OutputSelector: Send + Sync + 'static {
     /// amounts plus the fee estimate; the selector treats
     /// it as opaque coverage threshold.
     ///
+    /// # `max_inputs` semantics
+    ///
+    /// The most inputs this spend's shape can carry at the reference tree's
+    /// depth. A cover needing more is
+    /// [`OutputSelectorError::TooManyInputs`].
+    ///
     /// # Errors
     ///
     /// Returns the implementor's local `Error` type. The
@@ -363,7 +374,23 @@ pub trait OutputSelector: Send + Sync + 'static {
         &self,
         candidates: &[OutputCandidate],
         target: AtomicUnits,
+        max_inputs: usize,
     ) -> Result<SelectedOutputs, Self::Error>;
+}
+
+/// The input limit of a transfer: the recipients, plus the change output
+/// this build adds, at the reference tree's spend depth.
+///
+/// `layers` is `None` when the build has no spend depth yet (no tree, or a
+/// tree with nothing to spend). Selection then uses the consensus count cap.
+/// It does not invent the shallowest tree: that path classifies sync and does
+/// not assemble. A resolved depth uses [`max_buildable_inputs`](shekyl_tx_weight::max_buildable_inputs), which falls
+/// as the tree deepens. The with-change shape is the heavier one.
+#[must_use]
+pub(crate) fn transfer_input_limit(recipients: usize, layers: Option<SpendLayers>) -> usize {
+    let output_count = NonCoinbaseOutputs::new(recipients.saturating_add(1))
+        .expect("check_recipients bounds the payment-plus-change count");
+    shekyl_tx_weight::selectable_input_limit(output_count, layers)
 }
 
 /// V3.0 default [`OutputSelector`] implementor.
@@ -402,6 +429,7 @@ impl OutputSelector for WalletGreedyOutputSelector {
         &self,
         candidates: &[OutputCandidate],
         target: AtomicUnits,
+        max_inputs: usize,
     ) -> Result<SelectedOutputs, OutputSelectorError> {
         // Empty candidate set: distinct from "candidates sum
         // < target". The build routes both through
@@ -417,13 +445,8 @@ impl OutputSelector for WalletGreedyOutputSelector {
         let mut sorted: Vec<&OutputCandidate> = candidates.iter().collect();
         sorted.sort_by(|a, b| b.amount.cmp(&a.amount).then(a.index.cmp(&b.index)));
 
-        let cover = cover_largest_first(
-            sorted,
-            |candidate| candidate.amount,
-            target,
-            shekyl_tx_builder::MAX_INPUTS,
-        )
-        .map_err(|fault| match fault {
+        let cover = cover_largest_first(sorted, |candidate| candidate.amount, target, max_inputs)
+            .map_err(|fault| match fault {
             // The error payload carries raw `u64`. Convert
             // at the edge. `available` is the sum of the
             // candidate set: a short cover took all of it.
@@ -453,10 +476,10 @@ impl OutputSelector for WalletGreedyOutputSelector {
             .map(|candidate| candidate.index)
             .collect();
         indices.sort();
-        // The cover was bounded by the same cap. A miss here
-        // means the two checks drifted.
-        let indices = SelectedInputs::within_cap(indices)
-            .expect("cover_largest_first returned a cover within the cap");
+        // The cover was bounded by this same limit. A miss means the
+        // selector and the cover disagreed about how many inputs fit.
+        let indices = SelectedInputs::within_limit(indices, max_inputs)
+            .expect("cover_largest_first returned a cover within its limit");
 
         Ok(SelectedOutputs {
             indices,
@@ -492,6 +515,7 @@ mod tests {
     //!   `total_covered` projection is internally consistent
     //!   with the returned `indices`.
     use super::*;
+    use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
     fn candidate(index: usize, amount: u64) -> OutputCandidate {
         OutputCandidate {
@@ -510,7 +534,7 @@ mod tests {
         ];
         let target = AtomicUnits::from_raw(6_000);
         let selected = WalletGreedyOutputSelector
-            .select_outputs(&candidates, target)
+            .select_outputs(&candidates, target, shekyl_tx_builder::MAX_INPUTS)
             .expect("greedy selector covers target");
         // Largest-first: pick index 1 (5_000), then index 2
         // (3_000) → covered = 8_000 ≥ 6_000. `indices` is
@@ -524,7 +548,7 @@ mod tests {
         let candidates = vec![candidate(0, 1_000), candidate(1, 2_000)];
         let target = AtomicUnits::from_raw(10_000);
         let err = WalletGreedyOutputSelector
-            .select_outputs(&candidates, target)
+            .select_outputs(&candidates, target, shekyl_tx_builder::MAX_INPUTS)
             .expect_err("under-coverage fires InsufficientFunds");
         match err {
             OutputSelectorError::InsufficientFunds { needed, available } => {
@@ -540,7 +564,7 @@ mod tests {
         let candidates: Vec<OutputCandidate> = Vec::new();
         let target = AtomicUnits::from_raw(1_000);
         let err = WalletGreedyOutputSelector
-            .select_outputs(&candidates, target)
+            .select_outputs(&candidates, target, shekyl_tx_builder::MAX_INPUTS)
             .expect_err("empty candidate set fires NoEligibleOutputs");
         assert!(matches!(err, OutputSelectorError::NoEligibleOutputs));
     }
@@ -558,7 +582,7 @@ mod tests {
         ];
         let target = AtomicUnits::from_raw(1_000);
         let selected = WalletGreedyOutputSelector
-            .select_outputs(&candidates, target)
+            .select_outputs(&candidates, target, shekyl_tx_builder::MAX_INPUTS)
             .expect("greedy selector covers target");
         // Only one candidate needed; ties broken by
         // ascending index → index 0.
@@ -575,7 +599,7 @@ mod tests {
         ];
         let target = AtomicUnits::from_raw(10_000);
         let selected = WalletGreedyOutputSelector
-            .select_outputs(&candidates, target)
+            .select_outputs(&candidates, target, shekyl_tx_builder::MAX_INPUTS)
             .expect("greedy selector covers target");
         // Verify total_covered is internally consistent with
         // the sum of selected indices' amounts in the
@@ -608,7 +632,11 @@ mod tests {
         let candidates: Vec<_> = (0..cap + 4).map(|index| candidate(index, 10)).collect();
         let need = cap + 1;
         let err = WalletGreedyOutputSelector
-            .select_outputs(&candidates, AtomicUnits::from_raw(10 * need as u64))
+            .select_outputs(
+                &candidates,
+                AtomicUnits::from_raw(10 * need as u64),
+                shekyl_tx_builder::MAX_INPUTS,
+            )
             .expect_err("the cover is one past the cap");
         assert!(
             matches!(err, OutputSelectorError::TooManyInputs { count } if count == need),
@@ -623,7 +651,11 @@ mod tests {
         let cap = shekyl_tx_builder::MAX_INPUTS;
         let candidates: Vec<_> = (0..cap + 2).map(|index| candidate(index, 10)).collect();
         let selected = WalletGreedyOutputSelector
-            .select_outputs(&candidates, AtomicUnits::from_raw(10 * cap as u64))
+            .select_outputs(
+                &candidates,
+                AtomicUnits::from_raw(10 * cap as u64),
+                shekyl_tx_builder::MAX_INPUTS,
+            )
             .expect("the cap's own count is a legal cover");
         assert_eq!(selected.indices.len(), cap);
         assert_eq!(
@@ -635,22 +667,83 @@ mod tests {
     /// The success type rejects a length the transaction cannot
     /// spend, and accepts the cap itself. Bites if the bound
     /// moves off [`shekyl_tx_builder::MAX_INPUTS`].
+    /// The selector stops at the limit it is handed, which is what makes the
+    /// per-depth limit real: a cover that fits the global cap but not this
+    /// tree's depth is refused here, before any proof work.
     #[test]
-    fn selected_inputs_refuse_a_length_past_the_cap() {
+    fn a_cover_past_the_per_depth_limit_is_refused() {
+        let at_depth_14 = max_buildable_inputs(NonCoinbaseOutputs::FEWEST, SpendLayers::DEEPEST);
+        assert!(at_depth_14 < shekyl_tx_builder::MAX_INPUTS);
+        let candidates: Vec<OutputCandidate> = (0..=at_depth_14)
+            .map(|index| OutputCandidate {
+                index,
+                amount: AtomicUnits::from_raw(10),
+            })
+            .collect();
+        let needs_one_more = u64::try_from(at_depth_14).expect("fits") * 10 + 1;
+        let err = WalletGreedyOutputSelector
+            .select_outputs(
+                &candidates,
+                AtomicUnits::from_raw(needs_one_more),
+                at_depth_14,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, OutputSelectorError::TooManyInputs { count } if count == at_depth_14 + 1),
+            "{err:?}"
+        );
+    }
+
+    /// No spend depth is not a tree. Selection uses the count cap, and a named
+    /// depth uses the weight model. One output is not an output count a
+    /// non-coinbase transaction can carry.
+    #[test]
+    fn an_unresolved_depth_is_the_count_cap() {
+        assert!(SpendLayers::new(1).is_none());
+        assert_eq!(transfer_input_limit(1, None), shekyl_tx_builder::MAX_INPUTS);
+        assert!(NonCoinbaseOutputs::new(1).is_none());
+        assert_eq!(
+            NonCoinbaseOutputs::new(MIN_NON_COINBASE_OUTPUTS),
+            Some(NonCoinbaseOutputs::FEWEST)
+        );
+        // One recipient plus the change output is the fewest a transfer carries.
+        assert_eq!(
+            transfer_input_limit(1, Some(SpendLayers::DEEPEST)),
+            max_buildable_inputs(NonCoinbaseOutputs::FEWEST, SpendLayers::DEEPEST)
+        );
+    }
+
+    /// The constructor's bound is the limit it is handed. The global cap
+    /// fits itself and refuses one past it. A count that fits the cap and
+    /// not the deepest tree is refused at that tree's limit.
+    #[test]
+    fn selected_inputs_refuse_a_length_past_their_limit() {
         let cap = shekyl_tx_builder::MAX_INPUTS;
         assert_eq!(
-            SelectedInputs::within_cap((0..cap).collect())
+            SelectedInputs::within_limit((0..cap).collect(), cap)
                 .expect("the cap fits")
                 .len(),
             cap
         );
         assert_eq!(
-            SelectedInputs::within_cap((0..=cap).collect()),
+            SelectedInputs::within_limit((0..=cap).collect(), cap),
             Err(cap + 1)
         );
-        assert!(SelectedInputs::within_cap(Vec::new())
+        assert!(SelectedInputs::within_limit(Vec::new(), cap)
             .expect("empty fits")
             .is_empty());
+        let at_depth_14 = max_buildable_inputs(NonCoinbaseOutputs::FEWEST, SpendLayers::DEEPEST);
+        assert!(at_depth_14 < cap);
+        assert_eq!(
+            SelectedInputs::within_limit((0..cap).collect(), at_depth_14),
+            Err(cap)
+        );
+        assert_eq!(
+            SelectedInputs::within_limit((0..at_depth_14).collect(), at_depth_14)
+                .expect("the depth's own count fits")
+                .len(),
+            at_depth_14
+        );
     }
 
     /// A ranking that cannot cover at any length is short, even

@@ -658,8 +658,8 @@ fn a_body_with_no_good_answers_its_pruned_segment_in_both_forms() {
 
 /// **The slot states** (IG-Q73): a mined entry carries its height, depth
 /// and indices; a pooled one its one public bit; a miss is
-/// `{"missing": null}`; a pool that cannot be asked is `null`. The edit
-/// that turns this red is a miss or an unasked pool folded into the other.
+/// `{"missing": null}`. The edit that turns this red is a miss folded into
+/// a found entry.
 #[test]
 fn each_slot_answers_in_its_own_state() {
     let (body, pinned_len) = stored_spend();
@@ -672,7 +672,6 @@ fn each_slot_answers_in_its_own_state() {
             received_timestamp: Some(1_700_000_001),
         },
         TxSlot::Missed,
-        TxSlot::PoolUnavailable,
     ]);
     let out = list(&read, true, true);
     let mined = item(&out[0]);
@@ -689,11 +688,6 @@ fn each_slot_answers_in_its_own_state() {
     assert_eq!(
         out[2],
         shared::Slot::State(shared::SlotState::Missing(shared::Null))
-    );
-    assert_eq!(out[3], shared::Slot::Unasked);
-    assert_eq!(
-        serde_json::to_value(&out[3]).unwrap(),
-        serde_json::Value::Null
     );
     assert_eq!(
         serde_json::to_value(&out[2]).unwrap(),
@@ -724,10 +718,10 @@ fn the_pool_scope_follows_the_caller_and_the_cap_binds_the_unbounded_not() {
     assert_eq!(err.diagnostic.code, codes::BOUND_TX);
 }
 
-/// `tx_show` refuses a miss as `tx.missing` and an unasked pool as
-/// `txpool.retired` (NotReady), and answers an archived body as its state.
+/// `tx_show` refuses a miss as `tx.missing`, and answers an archived body
+/// as its state.
 #[test]
-fn tx_show_refuses_a_miss_and_an_unasked_pool_by_their_codes() {
+fn tx_show_refuses_a_miss_by_its_code() {
     let show = |slot: TxSlot, prune: bool| {
         tx_show(
             &listing(vec![slot]),
@@ -741,9 +735,6 @@ fn tx_show_refuses_a_miss_and_an_unasked_pool_by_their_codes() {
     let missing = refusal(show(TxSlot::Missed, true).unwrap_err());
     assert_eq!(missing.class, ErrorClass::RefusedByMethod);
     assert_eq!(missing.diagnostic.code, codes::TX_MISSING);
-    let retired = refusal(show(TxSlot::PoolUnavailable, true).unwrap_err());
-    assert_eq!(retired.class, ErrorClass::NotReady);
-    assert_eq!(retired.diagnostic.code, codes::TXPOOL_RETIRED);
     let (held, _) = stored_spend();
     assert!(matches!(
         show(chain_slot(archived(&held, 4)), false).expect("an answer"),

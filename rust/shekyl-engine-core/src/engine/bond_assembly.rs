@@ -316,26 +316,92 @@ pub(crate) struct FundingSelection {
 /// persona until durable removal lands. [`SpentRecordsDurablyPruned`] makes
 /// that sequencing compile-enforced. See FOLLOWUPS "2d-1 WI-2 — durable
 /// removal of SPENT funding outputs".
-/// The funding-input headroom every consumer of [`sweep_funding_outputs`]
-/// has: [`shekyl_tx_builder::MAX_INPUTS`] **minus the one non-funding vin**
-/// each of those transactions appends. The consensus cap
-/// (`FCMP_MAX_INPUTS_PER_TX`, `blockchain.cpp`) bounds `tx.vin.size()` —
-/// the WHOLE vin — and every retention-family tx this sweep funds carries
-/// exactly one vin that is not a funding spend: the bond post's bond vin,
-/// the exit's `Release` vin, the claim's emission vin. A selection of
-/// `MAX_INPUTS` funding records therefore assembles a `MAX_INPUTS + 1`-vin
-/// transaction — rejected on every public network, and (since E6 slice 6
-/// commit 2 made the Rust I4 unconditional, rule 171) refused by the Rust
-/// validator on FAKECHAIN too, so a regtest walk through `shekyl-chain-rules`
-/// *does* observe the boundary; only the C++ daemon's cap stays gated off
-/// there until E4 retires it. The drain does NOT take this constant: a drain is
-/// transfer-shaped with no extra vin, so its selector caps at the full
-/// [`shekyl_tx_builder::MAX_INPUTS`].
+/// The count headroom every consumer of [`sweep_funding_outputs`] has:
+/// [`shekyl_tx_builder::MAX_INPUTS`] **minus the one non-funding vin** each of
+/// those transactions appends (CEN-I4 counts the whole `vin`).
+///
+/// This is the count cap, not the weight cap. A deep tree, or a heavy archival
+/// vin, admits fewer funding spends. Callers pass that answer from
+/// [`shekyl_tx_weight::max_spends_beside`]; the sweep never selects past this
+/// headroom either. The drain does not take this constant: a drain is
+/// transfer-shaped, so its selector caps at [`shekyl_tx_weight::max_buildable_inputs`].
 pub(crate) const MAX_RETENTION_FUNDING_INPUTS: usize = shekyl_tx_builder::MAX_INPUTS - 1;
 
-/// What [`sweep_funding_outputs`] does when the eligible set exceeds
-/// [`MAX_RETENTION_FUNDING_INPUTS`]. The policy is the CALLER's semantics,
-/// named at the call site — the headroom itself is not optional.
+/// Funding spends beside one non-spend vin.
+///
+/// The count is at most [`MAX_RETENTION_FUNDING_INPUTS`]: the non-spend vin
+/// occupies one of [`shekyl_tx_builder::MAX_INPUTS`]'s slots.
+/// [`shekyl_tx_weight::max_spends_beside`] already returns a count inside
+/// that, so construction is the only check. The sweep does not apply a
+/// second cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FundingSpendLimit(usize);
+
+impl FundingSpendLimit {
+    /// The count cap: one slot reserved for the non-spend vin.
+    pub const CAP: Self = Self(MAX_RETENTION_FUNDING_INPUTS);
+
+    /// `count` when it is within [`Self::CAP`].
+    #[must_use]
+    pub const fn within_cap(count: usize) -> Option<Self> {
+        if count <= MAX_RETENTION_FUNDING_INPUTS {
+            Some(Self(count))
+        } else {
+            None
+        }
+    }
+
+    /// The count.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+const _: () = assert!(
+    FundingSpendLimit::CAP.get() + 1 == shekyl_tx_builder::MAX_INPUTS,
+    "the retention headroom is the input cap minus the one non-spend vin"
+);
+
+/// How many funding spends fit beside this bond-post vin at `depth`.
+///
+/// The vin length is [`shekyl_wire::transaction::bond_post_input_len`]: the
+/// writer's own bytes, with the amount varints at their widest, so the
+/// selection cannot be pushed over CEN-H3 by the amounts it computes.
+/// `None` when `depth` is not a spend depth.
+#[must_use]
+pub(crate) fn bond_funding_limit(
+    depth: u8,
+    kind: shekyl_wire::transaction::BondInputKind,
+    holdings: &shekyl_archival_retention::HoldingsDescriptor,
+) -> Option<FundingSpendLimit> {
+    use shekyl_archival_retention::HoldingsKind;
+    use shekyl_tx_weight::{max_spends_beside, BesideSpend, NonCoinbaseOutputs, SpendLayers};
+    use shekyl_wire::transaction::{weight::pqc_auth_weight, Holdings};
+
+    let layers = SpendLayers::new(depth)?;
+    let wire_holdings = match holdings.kind {
+        HoldingsKind::CompleteTree => Holdings::CompleteTree,
+        HoldingsKind::ShardSetCompact => {
+            Holdings::ShardSetCompact(holdings.shard_ids.as_slice().to_vec())
+        }
+    };
+    let vin_len = shekyl_wire::transaction::bond_post_input_len(kind, &wire_holdings);
+    let beside = BesideSpend::new(vin_len, pqc_auth_weight())?;
+    Some(
+        FundingSpendLimit::within_cap(max_spends_beside(
+            NonCoinbaseOutputs::FEWEST,
+            layers,
+            beside,
+        ))
+        .expect("a beside vin occupies one slot of the input cap"),
+    )
+}
+
+/// What [`sweep_funding_outputs`] does when the eligible set exceeds the
+/// funding limit, and what that limit is. The policy is the caller's
+/// semantics. The limit is [`max_spends_beside`](shekyl_tx_weight::max_spends_beside)
+/// at the reference depth, and never above [`MAX_RETENTION_FUNDING_INPUTS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SweepOverflowPolicy {
     /// Refuse, typed ([`BondAssemblyError::TooManyFundingInputs`]). For the
@@ -345,13 +411,23 @@ pub(crate) enum SweepOverflowPolicy {
     /// refusal trades a transaction every public network rejects for a
     /// named state, and surrenders nothing GF-4b protects.
     RefuseTooMany,
-    /// Select the [`MAX_RETENTION_FUNDING_INPUTS`] **largest** records
+    /// Select the funding limit's **largest** records
     /// (ties `(height, gindex)` ascending), restored to oldest-first wire
     /// order. For the terminal exit, which owes no consume-everything
     /// invariant: leftovers stay spendable and the retired persona's drain
     /// sweeps them to zero, while the greedy-max subset covers `required`
     /// whenever any admissible subset does.
     CapLargest,
+}
+
+/// The sweep's bound: how many funding spends it may take, and what it does
+/// with a pool that does not fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SweepLimit {
+    /// Refuse or cap when the eligible set is longer than [`Self::funding_limit`].
+    pub overflow: SweepOverflowPolicy,
+    /// Funding spends that fit beside this transaction's non-spend vin.
+    pub funding_limit: FundingSpendLimit,
 }
 
 pub(crate) fn sweep_funding_outputs<'a, I>(
@@ -361,7 +437,7 @@ pub(crate) fn sweep_funding_outputs<'a, I>(
     reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
     required: AtomicUnits,
     reference_height: BlockHeight,
-    overflow: SweepOverflowPolicy,
+    limit: SweepLimit,
 ) -> Result<FundingSelection, BondAssemblyError>
 where
     I: IntoIterator<Item = &'a PFundingOutputRecord>,
@@ -378,15 +454,17 @@ where
     // gindexes, so the order is total and deterministic.
     eligible.sort_by_key(|r| (r.height, r.gindex));
 
-    // The vin-headroom bound (see [`MAX_RETENTION_FUNDING_INPUTS`]): applied
-    // BEFORE the sufficiency arithmetic, so a shortfall reported below is a
-    // shortfall of the selection that would actually assemble.
-    if eligible.len() > MAX_RETENTION_FUNDING_INPUTS {
-        match overflow {
+    // The caller's limit. It is already inside the vin-count headroom:
+    // [`FundingSpendLimit`] is constructed there. Applied before the
+    // sufficiency arithmetic, so a shortfall reported below is a shortfall
+    // of the selection that would actually assemble.
+    let funding_limit = limit.funding_limit.get();
+    if eligible.len() > funding_limit {
+        match limit.overflow {
             SweepOverflowPolicy::RefuseTooMany => {
                 return Err(BondAssemblyError::TooManyFundingInputs {
                     count: eligible.len(),
-                    max: MAX_RETENTION_FUNDING_INPUTS,
+                    max: funding_limit,
                 });
             }
             SweepOverflowPolicy::CapLargest => {
@@ -396,7 +474,7 @@ where
                         .then(a.height.cmp(&b.height))
                         .then(a.gindex.cmp(&b.gindex))
                 });
-                eligible.truncate(MAX_RETENTION_FUNDING_INPUTS);
+                eligible.truncate(funding_limit);
                 eligible.sort_by_key(|r| (r.height, r.gindex));
             }
         }
@@ -571,28 +649,32 @@ mod tests {
             &reserved,
             AtomicUnits::from_raw(required),
             reference_height,
-            overflow,
+            SweepLimit {
+                overflow,
+                funding_limit: FundingSpendLimit::CAP,
+            },
         )
     }
 
-    /// The headroom's VALUE, pinned absolutely — every other test in this
-    /// family measures relative to the constant, so this is the one that
-    /// goes red if the `- 1` is dropped (a bite proved the relative tests
-    /// cannot see it). 7 = the genesis-frozen consensus vin cap
-    /// (`FCMP_MAX_INPUTS_PER_TX` = 8, mirrored as
-    /// `shekyl_fcmp::MAX_INPUTS`) minus the ONE non-funding vin every
-    /// retention-family tx carries. Re-pinning either side is a consensus
-    /// decision, not a constant bump.
+    /// The headroom is the consensus cap minus the one non-funding vin.
+    /// Every other test in this family measures relative to the constant, so
+    /// this is the one that goes red if the `- 1` is dropped. The cap is the
+    /// weight limit's derivation, so the headroom is not a second literal.
     #[test]
     fn vin_headroom_is_the_consensus_cap_minus_the_retention_vin() {
-        assert_eq!(MAX_RETENTION_FUNDING_INPUTS, 7);
-        assert_eq!(shekyl_tx_builder::MAX_INPUTS, 8);
+        assert_eq!(
+            MAX_RETENTION_FUNDING_INPUTS + 1,
+            shekyl_tx_builder::MAX_INPUTS
+        );
+        assert_eq!(
+            shekyl_tx_builder::MAX_INPUTS,
+            shekyl_wire::transaction::MAX_FCMP_INPUTS
+        );
     }
 
-    /// A pool past the headroom under RefuseTooMany refuses by name BEFORE any
-    /// arithmetic — the tx carries its own non-funding vin, so an 8-record
-    /// selection is a 9-vin transaction every public network rejects
-    /// (FAKECHAIN does not enforce the cap, so no e2e can see this).
+    /// A pool past the headroom under RefuseTooMany refuses by name before any
+    /// arithmetic. The transaction carries its own non-funding vin, so one
+    /// record past the headroom is one vin over the consensus cap.
     #[test]
     fn refuse_policy_names_a_pool_past_the_vin_headroom() {
         let records: Vec<_> = (0..=MAX_RETENTION_FUNDING_INPUTS as u64)

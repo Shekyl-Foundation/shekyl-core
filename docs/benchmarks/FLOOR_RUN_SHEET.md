@@ -33,16 +33,11 @@ cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
 
 | Constant | What the session reads |
 | --- | --- |
-| `block_weight_short_term_surge_factor` | the depth-24 block verify, on which `S` is re-signed (C2-R2 Q3) |
+| `block_weight_short_term_surge_factor` | the worst cold-block verify at the deepest legal tree, both brackets (S is held by ruling until the surge-bound follow-up re-signs it) |
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
-| `fcmp_max_inputs_per_tx` | the verify cost by input count, the cap's derivation (CEN-I4) |
-| `fcmp_max_tree_depth` | the verify cost past depth 7, to depth 24 |
-| `spec_verify_cost_modal_cell` | the door's masks-and-proof term at the modal cell, after `PL-D3` |
-| `pi4_hybrid_sig_1in_ms` | `pqc_per_input` at one input |
-| `pi4_hybrid_sig_8in_ms` | `pqc_per_input` at eight inputs |
-| `pi4_range_proof_lone_1in_2out_ms` | the lone range proof at 1-in/2-out, on the constant-time opening |
-| `pi4_range_proof_lone_8in_2out_ms` | the lone range proof at 8-in/2-out, on the constant-time opening |
-| `pi4_aes_bytes_per_sec` | software AES-128-CTR throughput (the device has no AES instructions) |
+| `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
+| `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
+| `spec_verify_cost_modal_cell` | the door's masks-and-proof term at depth 2, the modal cell, after CA-2's field masks |
 
 ## 2. The serve path (`BA-T5`)
 
@@ -164,3 +159,23 @@ bench against it.
 | Constant | What the session reads |
 | --- | --- |
 | `randomx_cache_derivation_target_ms` | one cache derivation on the floor |
+
+## 10. The pool's owner (`BA-T48`)
+
+**Instrument.** `shekyl-chain-ingest`'s `pool_owner_floor_tests` (both
+`#[ignore]`d): `the_relayed_lane_at_the_design_load` offers the committed
+design-load block's spends at once through as many peer doors, at each
+proof-worker count from two to the device's cores, with the block pipeline
+idle and then busy, and prints one line a burst; `the_owners_threads`
+prints the threads an owner starts, the owner's part of the A7 thread
+table; `a_relayed_flood_leaves_the_chain_and_reads_served` floods the
+relayed lane from twenty peers and records the slowest reconcile and read
+answered meanwhile, the owner's half of the build brief's flood proof. The relayed lane's wait at the design load is also `RV-Q1`'s
+lane-wait term (`POOL_OWNER_ROUND.md` §5e, A6), derived with the
+embargo's shape term from one session.
+
+**Preconditions.** None beyond the device: the fixture is in the tree.
+
+| Constant | What the session reads |
+| --- | --- |
+| `pool_owner_proof_workers` | the relayed lane's wait at the design load by worker count, the block pipeline idle and busy |

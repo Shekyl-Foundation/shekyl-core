@@ -1236,7 +1236,7 @@ them by path:
 
 - `shekyl-fcmp-proofs` (first-party — the FCMP++ SAL/membership proofs; was `shekyl-fcmp-plus-plus`)
 - `shekyl-curve-generators` (first-party; was `shekyl-generators`)
-- `helioselene` (vendored crypto)
+- `shekyl-helioselene` (first-party since 2026-11-29; was the vendored `helioselene`)
 - `ec-divisors` (vendored crypto)
 
 ### Current Pin

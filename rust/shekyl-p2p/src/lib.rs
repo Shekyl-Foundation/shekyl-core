@@ -43,9 +43,11 @@ pub use shekyl_p2p_session::{
     ProbeHandshake, ProbeSink, Row, SessionsSink, SyncInbound, SyncOwner, Taken,
 };
 pub use shekyl_peer_policy::InboundCeiling;
-pub use shekyl_relay::owner::{Admit, PoolDoor, RelayHandle, VerdictSink};
+pub use shekyl_relay::owner::{
+    Admit, Answered, Arrival, PoolDoor, RelayHandle, SessionPool, VerdictSink,
+};
 pub use shekyl_relay::{NodeSync, OriginVerdict, TxId};
 pub use shekyl_transport_layer::{
     clearnet_linger_descriptors, dial_profile, BanLeft, ConnectorId, DownCause, InboundCause,
-    InboundFacet, Ipv4Subnet, ListedBan, NetworkAddress, PathReading, Sockets,
+    InboundFacet, Ipv4Subnet, ListedBan, NetworkAddress, PathReading, SocketId, Sockets,
 };

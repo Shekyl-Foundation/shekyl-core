@@ -819,8 +819,8 @@ mod tests {
         write_header(&mut header, &[]).expect("String sink");
         assert_eq!(
             header,
-            "baseline params digest:    50376bfff9b581026383deb54bc4848541658efc3eb7b12bf22f6f8544dfbf6e\n\
-             baseline consensus digest: 92f90c92135177a89c9791059dece31e0357840a09896a655639e878ed3e13de\n\
+            "baseline params digest:    9aded74c2c705bfc3dacdfc26e68f89a8df12e19cdd78a4d6029088dfeec036b\n\
+             baseline consensus digest: 62a95a90866f76029eee435168c529fd142d584830abdb3e1227f22d3806eff6\n\
              baseline relay digest:     5f19950d8d031d0efa1f8e09f06d92c3b9a357175a9685ab7bd7fd49b45cc6b2\n\
              overrides: (none)\n\
              \n"

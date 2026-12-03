@@ -190,16 +190,19 @@ fn a_refused_service_start_leaves_its_refusal_in_the_log() {
 }
 
 /// A start a store refuses on its file writes none of the daemon's state:
-/// the data directory holds the refused file, unchanged, and the lock the
-/// start took, with no marker, chain store or RPC file beside them. The
-/// refusal is in the log. Red edit: drop `Node::preflight` from the start,
-/// and the marker and the channel's files appear.
+/// the data directory holds the refused chain file, unchanged, the marker
+/// an earlier start wrote and the lock this start took, with no RPC file
+/// beside them. The refusal is in the log. The marker is there because the
+/// walk refuses a store with no marker before the lock, and this test is
+/// the store's own refusal, after it. Red edit: drop `Node::preflight` from
+/// the start, and the channel's files appear.
 #[test]
 fn a_start_a_store_refuses_leaves_only_its_lock_and_its_log() {
     const NAME: &str = "a_start_a_store_refuses_leaves_only_its_lock_and_its_log";
-    const POOL_FILE: &str = "pool.db";
+    const CHAIN_FILE: &str = "chain.db";
     const FOREIGN: &[u8] = b"these bytes were never a redb database, and are not an empty file";
     run_child_if_requested();
+    use shekyl_daemon_config::{lock, marker};
     use std::os::unix::fs::DirBuilderExt;
     let dir = workdir();
     let data = dir.path().join("data");
@@ -207,7 +210,12 @@ fn a_start_a_store_refuses_leaves_only_its_lock_and_its_log() {
         .mode(0o700)
         .create(&data)
         .expect("the data directory");
-    std::fs::write(data.join(POOL_FILE), FOREIGN).expect("the foreign pool file");
+    {
+        let held = lock::Lock::take(&data).expect("the lock");
+        marker::check_or_write(&held, Network::Regtest, Network::Regtest.network_id())
+            .expect("the marker");
+    }
+    std::fs::write(data.join(CHAIN_FILE), FOREIGN).expect("the foreign chain file");
     let socket_dir = dir.path().join("socket");
     std::fs::DirBuilder::new()
         .mode(0o700)
@@ -242,13 +250,14 @@ fn a_start_a_store_refuses_leaves_only_its_lock_and_its_log() {
         .collect();
     entries.sort();
     let mut allowed = vec![
-        shekyl_daemon_config::lock::LOCK_FILE.to_owned(),
-        POOL_FILE.to_owned(),
+        lock::LOCK_FILE.to_owned(),
+        marker::MARKER_FILE.to_owned(),
+        CHAIN_FILE.to_owned(),
     ];
     allowed.sort();
     assert_eq!(entries, allowed, "stderr:\n{stderr}");
     assert_eq!(
-        std::fs::read(data.join(POOL_FILE)).expect("the pool file"),
+        std::fs::read(data.join(CHAIN_FILE)).expect("the chain file"),
         FOREIGN,
         "the refused file was written"
     );

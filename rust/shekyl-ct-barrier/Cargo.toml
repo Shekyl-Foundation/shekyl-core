@@ -1,0 +1,18 @@
+# Copyright (c) 2025-2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-ct-barrier"
+description = "A value barrier for constant-time code: an empty asm! register identity no optimizer pass sees through. See AUDIT.md."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No dependencies, by design (AUDIT.md: "One crate, with no dependencies").
+
+[lints]
+workspace = true

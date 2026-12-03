@@ -21,9 +21,9 @@
 # source against .cursor/rules/30-cryptography.mdc and 35-secure-memory.mdc,
 # and run the KATs, the pinned FCMP++ vectors and the checkct rows on it
 # (rule 17). For fips204 that includes both of its branch guards: the
-# `fips204ct` checkct row (docs/formal/checkct/) and
-# scripts/ci/check_fips204_branch_counts.py on x86_64 and on the floor
-# device. A toolchain bump re-pins that script's counts on both.
+# `fips204ct` checkct row (docs/formal/checkct/) and the shipped-binary
+# branch gate (scripts/ci/ct_branch_gate.py, its fips204-helpers subject) on
+# every release target.
 #
 # A pinned fork revision moves only with a recorded run of the fork's workflow
 # commands: the `exhaustive` and `branch-gate` jobs in its

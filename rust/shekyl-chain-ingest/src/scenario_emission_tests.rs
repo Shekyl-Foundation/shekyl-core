@@ -95,19 +95,14 @@ use crate::scenario_shard::{
 use crate::support_trees::{drive_support_trees, price_trees_claim};
 use shekyl_harness_spender::{Owner, Recipient, Spender};
 use shekyl_network::Network;
-use std::sync::Arc;
 
-use shekyl_chain_rules::AdmissionPolicy;
-use shekyl_chain_store::store::SnapshotView;
-use shekyl_daemon_rpc::submit::{
-    parse_submission, ChainSource, DaemonTxVerifier, EpochClaimStanding, RustPoolShim,
-    SubmitCaller, SubmitEngine, SubmitStateShim, TxVerifier,
-};
-use shekyl_mempool::Pool;
+use shekyl_daemon_rpc::submit::SubmitCaller;
+use shekyl_mempool::owner::Answer;
+use shekyl_mempool::{Admission, Judged};
 use shekyl_rpc_types::wire::tx::{Rejection, Verdict};
-use shekyl_types::UnixSeconds;
 
-use crate::pool_submit_tests::body;
+use crate::pool_owner_support::{offer, OnCopy, Under};
+use crate::pool_submit_tests::{engine, submit};
 
 /// The claim's transaction key. The engine draws one from the OS; the
 /// driver takes it as an argument, and this scenario needs only that it
@@ -688,80 +683,42 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
         },
     );
 
-    // The submit path over the Rust pool (CEN-M9's shim) at the same
-    // height. An expired epoch's facts are their own state and are never
-    // read (`EmissionEpochStanding::Expired`), and the verifier refuses the
-    // submission as expired: never E7's missing budget row, and never a
-    // `ShimFault` from a read below the claimable floor. Two epochs below
-    // the oldest claimable one, the rows are already retired. The claim on
-    // the oldest claimable epoch is admitted.
+    // The submit path over the pool's owner (CEN-M9) at the same height.
+    // An expired epoch is refused at CEN-J25's window, before any row is
+    // read: never CEN-J23's missing row, and never a chain fault from a
+    // read below the claimable floor. Two epochs below the oldest claimable
+    // one, the rows are already retired. The claim on the oldest claimable
+    // epoch is admitted.
     let submitted = [expired_tx, older_tx, served_tx.clone()];
-    let path = crate::test_support::tmp("scenario-emission-support-trees-submit-pool");
-    let (reasons, verdicts) = drive
-        .scenario
-        .with_store(|store, rules| {
-            let chain = crate::pool_submit_tests::Store { store, rules };
-            let pool = chain
-                .read(|snapshot, rule_set| {
-                    Pool::open(
-                        &path,
-                        UnixSeconds::from_raw(1),
-                        &SnapshotView::new(snapshot),
-                        rule_set,
-                        &network,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("open")
-                    .0
-                })
-                .expect("a snapshot");
-            let shim = Arc::new(RustPoolShim::new(
-                chain,
-                std::sync::Arc::new(std::sync::Mutex::new(pool)),
-                AdmissionPolicy::GENESIS,
-                || UnixSeconds::from_raw(1),
-                network,
-            ));
-            let reasons: Vec<String> = submitted[..2]
-                .iter()
-                .map(|tx| {
-                    let parsed = parse_submission(&body(tx)).expect("the claim parses");
-                    let facts = shim
-                        .snapshot_facts(
-                            &parsed.txid,
-                            &parsed.key_images,
-                            &parsed.reference_block,
-                            parsed.bond_probe(),
-                            parsed.emission_probe().as_ref().map(|(id, e)| (id, *e)),
-                        )
-                        .expect("an expired claim's facts are no shim fault");
-                    let snapshots = &facts.emission.as_ref().expect("the E6/E7 bundle").snapshots;
-                    assert!(
-                        snapshots.iter().all(|s| matches!(
-                            s.standing,
-                            EpochClaimStanding::Expired { window_floor } if window_floor == served.to_raw()
-                        )),
-                        "the expired epoch is its own state, and unread"
-                    );
-                    DaemonTxVerifier
-                        .verify(&parsed, &facts, &network)
-                        .expect_err("an expired claim is refused")
-                        .reason()
-                        .to_owned()
-                })
-                .collect();
-            let engine = SubmitEngine::new(Arc::clone(&shim), DaemonTxVerifier);
-            let verdicts: Vec<_> = submitted
-                .iter()
-                .map(|tx| engine.submit(&body(tx), SubmitCaller::Owner))
-                .collect();
-            (reasons, verdicts)
-        })
-        .await;
-    for reason in &reasons {
+    let pool = OnCopy::under(
+        &mut drive.scenario,
+        "scenario-emission-support-trees-submit",
+        Under {
+            rules,
+            network,
+            ..Under::harness()
+        },
+    )
+    .await;
+    let operator = pool.owner.operator();
+    let rows: Vec<Answer> = submitted[..2]
+        .iter()
+        .map(|tx| offer(&operator, tx.clone()))
+        .collect();
+    let engine = engine(network);
+    let verdicts: Vec<_> = submitted
+        .iter()
+        .map(|tx| submit(&engine, &operator, tx, SubmitCaller::Owner))
+        .collect();
+    drop(pool);
+    for answer in &rows {
         assert!(
-            reason.contains("below claim window floor"),
-            "refused as expired, not as a missing row: {reason}"
+            matches!(
+                answer,
+                Answer::Settled(Admission::Refused(Judged::Chain(refused)))
+                    if refused.rule == CenRow::J25
+            ),
+            "refused as expired at the window, not as a missing row: {answer:?}"
         );
     }
     let mut verdicts = verdicts.into_iter().map(|v| v.expect("no engine fault"));

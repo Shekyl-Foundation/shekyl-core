@@ -246,25 +246,6 @@ fn put_chain_version(path: &std::path::Path, version: u64) {
     }
     txn.commit().expect("commit");
 }
-fn put_pool_version(path: &std::path::Path, version: u64) {
-    use shekyl_chain_store::codec::PropertyCellBytes;
-    use shekyl_chain_store::pool::schema::POOL_HEADER;
-    use shekyl_chain_store::pool::{PoolSchemaVersion, POOL_VERSION_KEY};
-    use shekyl_store_codec::{Canonical, Raw};
-    let db = redb::Database::open(path).expect("the pool file opens");
-    let txn = db.begin_write().expect("write");
-    {
-        let mut table = txn.open_table(POOL_HEADER).expect("header");
-        let version = PoolSchemaVersion::new(version);
-        table
-            .insert(
-                POOL_VERSION_KEY,
-                Raw::<PropertyCellBytes>::new(&version.encode()),
-            )
-            .expect("version");
-    }
-    txn.commit().expect("commit");
-}
 fn dev_config(dir: &Path, extra: &[&str]) -> DaemonConfig {
     config_on(dir, "regtest", extra)
 }

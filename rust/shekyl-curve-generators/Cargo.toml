@@ -33,7 +33,7 @@ ciphersuite = { version = "0.4", default-features = false, features = ["alloc"] 
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize", "precomputed-tables"] }
 crypto-bigint = { version = "0.5", default-features = false, features = ["alloc"] }
 dalek-ff-group = { version = "0.5", default-features = false }
-helioselene = { path = "../shekyl-oxide/crypto/helioselene", version = "0.1", default-features = false }
+shekyl-helioselene = { path = "../shekyl-helioselene", version = "0.1", default-features = false }
 
 generalized-bulletproofs = { path = "../shekyl-oxide/crypto/generalized-bulletproofs", default-features = false }
 full-chain-membership-proofs = { path = "../shekyl-oxide/crypto/fcmps", default-features = false }
@@ -54,7 +54,7 @@ std = [
 
   "ciphersuite/std",
   "dalek-ff-group/std",
-  "helioselene/std",
+  "shekyl-helioselene/std",
 
   "generalized-bulletproofs/std",
 

@@ -7,11 +7,13 @@
 //! the sync-over-async persistence drive.
 
 use shekyl_address::Network;
+use shekyl_crypto_pq::account::AllKeysBlob;
 use shekyl_crypto_pq::address_derivation_freeze::address_derivation_manifest_self_check;
 use shekyl_crypto_pq::wallet_envelope::WalletEnvelopeError;
 use shekyl_engine_file::{SafetyOverrides, WalletFileError};
 
 use crate::engine::error::{IoError, OpenError};
+use crate::engine::local_keys::CheckedKeys;
 #[cfg(test)]
 use crate::engine::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
 #[cfg(test)]
@@ -142,6 +144,13 @@ pub(super) fn rederivation_failure_detail(_err: &shekyl_crypto_pq::CryptoError) 
     "rederive_account failed (HKDF / scalar / ML-KEM / X25519)"
 }
 
+/// The derived keys as [`CheckedKeys`], the only key material `assemble`
+/// and the key actor take: create and open call this right after they
+/// derive the keys, before create writes the wallet file.
+pub(super) fn check_spend_key(keys: AllKeysBlob) -> Result<CheckedKeys, OpenError> {
+    CheckedKeys::check(keys).map_err(OpenError::Key)
+}
+
 /// Predicate for "this `SafetyOverrides` matches the create-time
 /// default of `none()`". Tests typically do; CLI runs with a non-
 /// default profile force a reopen so the session sees the requested
@@ -252,5 +261,32 @@ impl<
             stake,
             _signer,
         }
+    }
+}
+
+#[cfg(test)]
+mod check_spend_key_tests {
+    use super::*;
+    use crate::engine::error::KeyError;
+
+    #[test]
+    fn a_seed_derived_spend_key_starts_the_key_engine() {
+        let (_, blob) = shekyl_crypto_pq::account::account_from_seed(
+            &[7u8; 32],
+            shekyl_crypto_pq::account::Network::Testnet,
+        )
+        .expect("derive");
+        assert!(check_spend_key(blob).is_ok());
+    }
+
+    #[test]
+    fn a_zeroed_spend_key_is_refused_with_its_own_variant() {
+        // All-zero bytes decode to a point of order 4: a decompress-only
+        // check would pass them.
+        let refused = check_spend_key(AllKeysBlob::zeroed());
+        assert!(matches!(
+            refused,
+            Err(OpenError::Key(KeyError::SpendKeyNotPrimeOrder))
+        ));
     }
 }

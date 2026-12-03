@@ -196,16 +196,6 @@ pub enum StoreInvariant {
     /// root beneath the seal's row is a corrupt roots table that CEN-B5
     /// would otherwise judge the honest next header against).
     SummaryRootDiverged,
-    /// **SI-16** — a pool entry is one entry: `pool_meta[h]` exists iff
-    /// `pool_blob[h]` exists. `insert` writes both, `remove` deletes both,
-    /// `update` touches only the meta row, and no other writer exists; a
-    /// key present in one table and absent from the other is a write that
-    /// bypassed the store. Observed by the enumeration's blob read and by
-    /// `insert` (DRS-E1 S-POOL, `DRS_E1_SPOOL.md` §5).
-    PoolEntryUnpaired {
-        /// The transaction whose two rows disagree.
-        txid: shekyl_types::TxHash,
-    },
     /// **SI-17** — `output_to_leaf` and `leaf_to_output` are inverse
     /// bijections over the drained outputs: one position per drained
     /// output, one output per position, neither written twice. Armed by
@@ -781,7 +771,6 @@ impl StoreInvariant {
             Self::FoldOverflow { .. } => 8,
             Self::FoldNotMonotone { .. } => 13,
             Self::IdNotFresh => 9,
-            Self::PoolEntryUnpaired { .. } => 16,
             Self::PositionMapsNotBijective => 17,
             Self::LeafCountNotAdvanced { .. } => 18,
             Self::BondRecordNotFresh => 19,
@@ -898,11 +887,6 @@ impl core::fmt::Display for StoreInvariant {
             Self::SummaryRootDiverged => f.write_str(
                 "the grown curve_tree_meta root is not the live root at curve_tree_roots[tip + 1]; \
                  the summary and the recorded root disagree, rebuild from the block corpus",
-            ),
-            Self::PoolEntryUnpaired { txid } => write!(
-                f,
-                "pool entry {txid} has a row in one of pool_meta / pool_blob and not the other; \
-                 a write bypassed the pool store"
             ),
             Self::PositionMapsNotBijective => f.write_str(
                 "output_to_leaf / leaf_to_output would stop being inverse bijections: a drained \
@@ -1172,7 +1156,6 @@ impl core::error::Error for StoreInvariant {
             | Self::SummaryRootDiverged
             | Self::RightEdgeDiverged { .. }
             | Self::DemotedBlockRefused { .. }
-            | Self::PoolEntryUnpaired { .. }
             | Self::PositionMapsNotBijective
             | Self::LeafCountNotAdvanced { .. }
             | Self::BondRecordNotFresh

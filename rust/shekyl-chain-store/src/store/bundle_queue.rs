@@ -14,10 +14,11 @@
 //! - `archival_bundle_body[prunable_hash]` — that bundle's prunable bytes
 //!   ([`QueuedBody`]).
 //!
-//! They are in the chain store and not the pool file because a body must
-//! always have a holder, and the holders the specification names — the
-//! queue, an alternative block, a main-chain block not past `D_max` — are
-//! this file's. A discarded pool file would orphan the bodies it held.
+//! They are in the chain store and not the pool because a body must always
+//! have a holder, and the holders the specification names — the queue, an
+//! alternative block, a main-chain block not past `D_max` — are this
+//! file's. The pool is memory only, and a restart would orphan the bodies
+//! it held.
 //!
 //! # What the store decides, and what it does not
 //!

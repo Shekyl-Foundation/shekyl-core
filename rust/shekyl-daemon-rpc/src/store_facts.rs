@@ -54,7 +54,7 @@ use crate::chain_facts::{
 };
 use crate::info_facts::{
     store_file_size, InfoChainFacts, InfoFacts, InfoStatusFacts, PeerFacts, PoolCounts, PoolScope,
-    PoolState, SessionCounts,
+    SessionCounts,
 };
 use crate::sync_facts::{SyncViewFacts, SyncViewRead};
 
@@ -68,25 +68,23 @@ pub trait NodeFacts: Send + Sync {
     fn sync(&self) -> Result<SyncFacts, FactsFault>;
     /// Chain sync's whole view (CS-5 §7): what `sync_status` renders.
     fn sync_view(&self) -> Result<SyncViewFacts, FactsFault>;
-    /// The pool's population (PR-b's Rust pool), or
-    /// [`PoolState::Retired`].
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolState<PoolCounts>, FactsFault>;
+    /// The pool's population.
+    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault>;
     /// Whether a transaction the pool shows spends each of `key_images`,
     /// in order. A stem-phase spend answers `false` (S6).
     ///
-    /// A retired pool faults here ([`FactsFault::NotReady`]), never
-    /// answers: a spend the pool may hold is unknowable, and "unspent" is
-    /// what a double spend's first step would be told.
+    /// A pool that cannot be read faults here ([`FactsFault::NotReady`]),
+    /// never answers: a spend the pool may hold is unknowable, and
+    /// "unspent" is what a double spend's first step would be told.
     fn pool_spends(&self, key_images: &[KeyImage]) -> Result<Vec<bool>, FactsFault>;
     /// The body of each of `ids` the pool holds and `scope` may see, in
     /// order: any caller sees what the pool shows, the host its stem
-    /// entries too (S6). [`PoolState::Retired`] when the node has retired
-    /// its pool.
+    /// entries too (S6).
     fn pool_bodies(
         &self,
         ids: &[TxHash],
         scope: PoolScope,
-    ) -> Result<PoolState<Vec<Option<PoolBody>>>, FactsFault>;
+    ) -> Result<Vec<Option<PoolBody>>, FactsFault>;
     /// The Peers part: transport and peerlist detail (the p2p layer).
     fn peers(&self) -> Result<PeerFacts, FactsFault>;
     /// One snapshot of the seam board's handshaken sessions.
@@ -689,7 +687,7 @@ impl InfoFacts for StoreFacts {
         })
     }
 
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolState<PoolCounts>, FactsFault> {
+    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
         self.node.pool_counts(scope)
     }
 

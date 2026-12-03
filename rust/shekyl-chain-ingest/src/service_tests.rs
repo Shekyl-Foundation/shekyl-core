@@ -1713,40 +1713,22 @@ struct SeatedPool {
     service: Service<Gated>,
     board: Arc<shekyl_miner::JobBoard>,
     posting: tokio::sync::watch::Receiver<crate::follower::Posting>,
-    pool: Arc<Mutex<shekyl_mempool::Pool>>,
-    /// The two stores' directories, removed when this drops (after the
-    /// service and the pool above).
+    owner: shekyl_mempool::owner::OwnerThread,
+    operator: shekyl_mempool::owner::OperatorDoor,
+    /// The store's directory, removed when this drops (after the service
+    /// and the owner above).
     _store_path: TestPath,
-    _pool_path: TestPath,
     _sync: tokio::sync::watch::Sender<shekyl_chain_sync::SyncState>,
     _found: shekyl_miner::FoundBlocks,
 }
 
 impl SeatedPool {
     fn start(name: &str) -> Self {
-        use shekyl_chain_rules::AdmissionPolicy;
-        use shekyl_chain_store::store::SnapshotView;
-        use shekyl_mempool::Pool;
-        use shekyl_types::{BlockHeight, UnixSeconds};
+        use shekyl_types::UnixSeconds;
 
         let store_path = tmp(name);
-        let pool_path = tmp(&format!("{name}-pool"));
         let store = Arc::new(open_store(&store_path));
-        let pool = {
-            let snap = store.begin_read().expect("a snapshot");
-            let view = SnapshotView::new(&snap);
-            let rule_set = RULES.in_force(BlockHeight::ZERO);
-            let (pool, _, _) = Pool::open(
-                &pool_path,
-                UnixSeconds::from_raw(1),
-                &view,
-                &rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &AdmissionPolicy::GENESIS,
-            )
-            .expect("the pool opens");
-            Arc::new(Mutex::new(pool))
-        };
+        let owner = crate::pool_owner_support::pool_owner(&store, UnixSeconds::from_raw(10));
         let board = Arc::new(shekyl_miner::JobBoard::new());
         let (sync_tx, sync) = tokio::sync::watch::channel(shekyl_chain_sync::SyncState::Synced);
         let (seat, found, posting) =
@@ -1758,12 +1740,7 @@ impl SeatedPool {
             ServiceConfig::default(),
             super::Follow {
                 job: Some(seat),
-                pool: Some(super::PoolWiring {
-                    pool: Arc::clone(&pool),
-                    policy: AdmissionPolicy::GENESIS,
-                    wall: Arc::new(|| UnixSeconds::from_raw(10)),
-                    departed: None,
-                }),
+                pool: Some(super::PoolWiring { node: owner.node() }),
                 ..Default::default()
             },
         );
@@ -1771,48 +1748,28 @@ impl SeatedPool {
             service,
             board,
             posting,
-            pool,
+            operator: owner.operator(),
+            owner,
             _store_path: store_path,
-            _pool_path: pool_path,
             _sync: sync_tx,
             _found: found,
         }
     }
 
-    /// Admit `tx` and mark it shown. The follower is not woken: the test
-    /// wakes it once the hook it wants is in place. Production wakes on
-    /// `shekyl_pool_fluffed` (Q9); tests that admit through this lock
-    /// still call [`Self::wake`].
+    /// Admit `tx` and mark it shown. The follower is not woken: the
+    /// owner's events reach nothing here, and the test wakes it once the
+    /// hook it wants is in place. Production wakes on the owner's
+    /// shown-changed event (Q9).
     fn show(&self, tx: &shekyl_wire::Transaction) {
-        use shekyl_chain_rules::AdmissionPolicy;
-        use shekyl_chain_store::store::{ChainStore, SnapshotView};
+        use shekyl_mempool::owner::Answer;
         use shekyl_mempool::Admission;
-        use shekyl_types::UnixSeconds;
 
-        let txid = tx.txid_parts().hash;
-        let store: &ChainStore = &self.service.shared.store;
-        let snap = store.begin_read().expect("a snapshot");
-        let view = SnapshotView::new(&snap);
-        let connecting = shekyl_chain_rules::Tip::connecting_height(
-            shekyl_chain_rules::HeaderView::tip(&view)
-                .expect("a tip")
-                .as_ref(),
-        );
-        let mut pool = self.pool.lock().expect("the pool");
-        let admitted = pool
-            .admit(
-                tx.clone(),
-                UnixSeconds::from_raw(10),
-                &view,
-                &RULES.in_force(connecting),
-                &AdmissionPolicy::GENESIS,
-            )
-            .expect("judged");
+        let answer = crate::pool_owner_support::offer(&self.operator, tx.clone());
         assert!(
-            matches!(admitted, Admission::Admitted { .. }),
-            "{admitted:?}"
+            matches!(answer, Answer::Settled(Admission::Admitted { .. })),
+            "{answer:?}"
         );
-        assert!(pool.fluffed(&txid).expect("the pool file"), "shown");
+        self.owner.node().shown(tx.txid_parts().hash);
     }
 
     fn set_hook(&self, hook: Arc<crate::template::HeldBetweenLocks>) {
@@ -1825,7 +1782,7 @@ impl SeatedPool {
 
     async fn stop(self) {
         self.service.stop().await.expect("stops");
-        drop(self.pool);
+        self.owner.stop();
     }
 }
 
@@ -1833,11 +1790,12 @@ impl SeatedPool {
 /// finds nothing left to flush. The count is how many builds ran the hook.
 fn flush_series(
     ids: Vec<shekyl_types::TxHash>,
+    operator: shekyl_mempool::owner::OperatorDoor,
 ) -> (Arc<crate::template::HeldBetweenLocks>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
     let remaining = AtomicUsize::new(ids.len());
-    let hook = Arc::new(move |pool: &Mutex<shekyl_mempool::Pool>| {
+    let hook = Arc::new(move |_: &shekyl_mempool::owner::NodeDoor| {
         counted.fetch_add(1, Ordering::AcqRel);
         let Ok(before) = remaining.fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
             left.checked_sub(1)
@@ -1845,12 +1803,12 @@ fn flush_series(
             return;
         };
         let index = ids.len() - before;
-        let flushed = pool.lock().expect("the pool").flush(&[ids[index]]);
-        assert_eq!(
-            flushed.expect("the pool file").len(),
-            1,
-            "flushed between the locks"
-        );
+        let flushed = operator
+            .flush(Some(vec![ids[index]]))
+            .expect("the owner runs")
+            .recv_timeout(crate::pool_owner_support::WAIT)
+            .expect("answered");
+        assert_eq!(flushed, vec![ids[index]], "flushed between the locks");
     });
     (hook, calls)
 }
@@ -1922,7 +1880,7 @@ async fn a_body_flushed_between_the_locks_is_left_out_of_the_rebuilt_job() {
     else {
         unreachable!("posted_job waits for a posting");
     };
-    let (hook, calls) = flush_series(vec![txid]);
+    let (hook, calls) = flush_series(vec![txid], seated.operator.clone());
     seated.set_hook(hook);
     seated.wake();
     posted_job(
@@ -2052,7 +2010,7 @@ async fn a_second_withdrawal_is_a_refusal_and_the_next_wake_rebuilds() {
         |_at, job| lists(job, first_id) && lists(job, second_id),
     )
     .await;
-    let (hook, first_calls) = flush_series(vec![first_id, second_id]);
+    let (hook, first_calls) = flush_series(vec![first_id, second_id], seated.operator.clone());
     seated.set_hook(hook);
     seated.wake();
     let settled = tokio::time::timeout_at(
@@ -2072,7 +2030,7 @@ async fn a_second_withdrawal_is_a_refusal_and_the_next_wake_rebuilds() {
     .map(|now| now.clone());
     let stuck_builds = first_calls.load(Ordering::Acquire);
     seated.show(&third);
-    let (hook, next_calls) = flush_series(vec![third_id]);
+    let (hook, next_calls) = flush_series(vec![third_id], seated.operator.clone());
     seated.set_hook(hook);
     seated.wake();
     posted_job(

@@ -94,6 +94,10 @@
   - [ ] RPC consumer regression testing for larger transactions
 - [ ] CLI reproducible builds validated
 - [ ] Rust/PQC reproducible build inputs documented
+- [ ] **The constant-time gate passes at the release commit** (`docs/design/CRYPTO_AUDIT.md` §2.2; ruled 2026-11-29 and 2026-11-30). A fail stops the release; it is never re-run for a better result.
+  - [ ] Dispatch `depends.yml` on the release commit with `ct_gate` on. Every depends leg builds its line-table twin with the release recipe and gates each binary it ships; the x86_64 Linux leg also runs the divisor path under Memcheck.
+  - [ ] Dispatch `ct-barrier.yml` on the release commit: the barrier's assembly check on the pinned toolchain, aarch64 standard library included.
+  - [ ] **Windows MSVC:** the GUI wallet, the only MSVC binary Shekyl ships, is gated in the GUI's release job on the exe the installer carries (`x86_64-msvc`), before upload; that job's gate step is green. Core ships no MSVC binary. A second check, not the gate: the Windows seat's scan of the same build, recorded in shekyl-dev's captures.
 - [ ] **Bundled Tor pin current** (2d-2 archival firewall, SP-T0c; `TOR_BUNDLE_DISTRIBUTION.md` `TB-6`…`TB-10` — the pin of record is `config/tor_pins.json`)
   - Every managed tor launch, the daemon's and the wallet's, is gated on the pin: `rust/shekyl-tor-control-client/src/binary.rs` mints the `VerifiedTorBinary` witness a launch requires only when tor's directory holds exactly the pinned files and each hashes to its pin. Release artifacts carry that bundle. A stale or unverified pin is a mission-#1 (security-precondition) gap, so this is a **recurring** duty, not a one-time step.
   - [ ] Watch <https://www.torproject.org/download/tor/> for a new **stable Tor Expert Bundle** or a security advisory since the recorded pin (and the alpha line, for `linux-aarch64`).
@@ -118,6 +122,7 @@
   - [ ] Update redirects on downloads box
   - [ ] Update seed nodes
 - [ ] GUI released (if applicable)
+  - [ ] The GUI release pairs with a core commit whose `ct_branch_gate.py` has the `x86_64-msvc` mode: the Windows job's branch gate runs it and stops the upload on a failure.
   - [ ] Project downloads page updated
   - [ ] Update hashes.txt on website
   - [ ] Update hashes.txt.sig on website

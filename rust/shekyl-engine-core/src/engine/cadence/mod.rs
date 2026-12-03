@@ -47,6 +47,9 @@ mod outcomes;
 mod serving;
 mod submit;
 
+#[cfg(test)]
+pub(crate) use claim::CLAIM_PRICED_WEIGHT;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Weak};

@@ -14,8 +14,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use shekyl_p2p::{LinkTally, OriginVerdict, PathFact, PerConnector, ProbeArrival, SupervisorFeeds};
-use shekyl_timing_engine::Clock;
+use shekyl_p2p::{ProbeArrival, SupervisorFeeds};
 use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_tor_control_client::control::{
     BootstrapState, ControlReply, EventSink, ReplyFramer, EVENT_QUEUE_EVENTS,
@@ -24,7 +23,8 @@ use shekyl_tor_control_daemon::TorDeath;
 use tokio::sync::{oneshot, watch};
 
 use super::super::incarnation;
-use super::{inbox, Arrival, Changed, Inbox, Owner, Poster, Timer, Woken};
+use super::super::node::actor::node_inbox;
+use super::{inbox, Arrival, Inbox, Owner, Poster, Timer, Woken};
 
 fn secs(seconds: u64) -> u64 {
     seconds * 1_000_000_000
@@ -111,36 +111,10 @@ async fn next_arrival(inbox: &mut Inbox) -> Arrival {
 /// twice and fail that pending check.
 #[tokio::test(start_paused = true)]
 async fn the_owners_stop_is_said_once() {
-    let (mut owner, mut inbox, _feeds) = inbox();
+    let (mut owner, mut inbox) = inbox();
     owner.stop();
     assert!(matches!(inbox.wait().await, Woken::Arrived(Arrival::Stop)));
     assert!(pending_a_minute(&mut inbox).await.is_none(), "it spun");
-}
-
-/// **The RPC's asking end posts asks and never holds off the stop**: a
-/// `hiding` ask and a status ask arrive as asks, the owner's stop still
-/// closes the queue though the asker is held, and an ask after it is
-/// refused. Fails if the asker keeps the queue open (the stop would never
-/// come) or posts after the inbox is gone.
-#[tokio::test(start_paused = true)]
-async fn the_rpcs_asker_never_holds_off_the_stop() {
-    let (mut owner, mut inbox, _feeds) = inbox();
-    let asker = owner.asker().expect("the queue is open");
-    let _hiding = asker.ask_hiding().expect("posted");
-    assert!(matches!(
-        inbox.wait().await,
-        Woken::Arrived(Arrival::Hiding(_))
-    ));
-    let _status = asker.ask_status().expect("posted");
-    assert!(matches!(
-        inbox.wait().await,
-        Woken::Arrived(Arrival::Status(_))
-    ));
-    owner.stop();
-    assert!(matches!(inbox.wait().await, Woken::Arrived(Arrival::Stop)));
-    drop(inbox);
-    assert!(asker.ask_hiding().is_none(), "an ask after the stop");
-    assert!(asker.ask_status().is_none(), "an ask after the stop");
 }
 
 /// **An owner dropped without a stop closes the queue, which is the
@@ -148,57 +122,10 @@ async fn the_rpcs_asker_never_holds_off_the_stop() {
 /// leave a loop that never stops; reading it again would spin.
 #[tokio::test(start_paused = true)]
 async fn an_owner_dropped_is_the_stop_said_once() {
-    let (owner, mut inbox, _feeds) = inbox();
+    let (owner, mut inbox) = inbox();
     drop(owner);
     assert!(matches!(inbox.wait().await, Woken::Arrived(Arrival::Stop)));
     assert!(pending_a_minute(&mut inbox).await.is_none());
-}
-
-/// **The network's producers ending wake nothing**: the feeds dropped
-/// leave the cells as they were, and no wait returns for the drop. A value
-/// set just before is kept and taken once. A feed that rang for its own
-/// drop fails the second half.
-#[tokio::test(start_paused = true)]
-async fn the_networks_feeds_ending_wake_nothing_and_keep_their_last_value() {
-    let (_owner, mut inbox, feeds) = inbox();
-    let tally = failed_at(2);
-    (feeds.tally)(tally);
-    (feeds.verdict)(OriginVerdict::Connected);
-    (feeds.sessions)(PerConnector {
-        clearnet: 0,
-        tor: 2,
-    });
-    drop(feeds);
-    assert!(matches!(inbox.wait().await, Woken::Rang));
-    assert_eq!(
-        inbox.take_changed(),
-        Changed {
-            tally: Some(tally),
-            verdict: Some(OriginVerdict::Connected),
-            sessions: Some(PerConnector {
-                clearnet: 0,
-                tor: 2
-            }),
-            forward: None,
-        },
-        "the last values are kept"
-    );
-    assert!(pending_a_minute(&mut inbox).await.is_none());
-    assert_eq!(inbox.take_changed(), Changed::default(), "taken once");
-}
-
-/// A cell holds the latest value only: two tallies before a pass are one
-/// change, the later. Queuing every value fails this.
-#[tokio::test(start_paused = true)]
-async fn a_cell_holds_the_latest_value_only() {
-    let (_owner, mut inbox, feeds) = inbox();
-    let first = failed_at(1);
-    let second = failed_at(2);
-    (feeds.tally)(first);
-    (feeds.tally)(second);
-    assert!(matches!(inbox.wait().await, Woken::Rang));
-    assert_eq!(inbox.take_changed().tally, Some(second));
-    assert!(pending_a_minute(&mut inbox).await.is_none(), "one ring");
 }
 
 /// **Tor's event sink ending wakes nothing**: an event routed before the
@@ -206,7 +133,7 @@ async fn a_cell_holds_the_latest_value_only() {
 /// end posted an arrival fails this.
 #[tokio::test(start_paused = true)]
 async fn the_event_sink_ending_wakes_nothing() {
-    let (_owner, mut inbox, _feeds) = inbox();
+    let (_owner, mut inbox) = inbox();
     let sink = inbox.poster().events();
     sink.route(framed_notice());
     drop(sink);
@@ -217,43 +144,21 @@ async fn the_event_sink_ending_wakes_nothing() {
     assert!(pending_a_minute(&mut inbox).await.is_none());
 }
 
-/// A tally whose latest failed dial was launched at `nanos`.
-fn failed_at(nanos: u64) -> LinkTally {
-    LinkTally {
-        failed_attempt_began: Some(ManualClock::new(Tick::new(nanos)).stamp()),
-        ..LinkTally::default()
-    }
-}
-
-/// **Each onion-path fact is its own** (`TOR_SUPERVISOR.md` §4.5a): a
-/// completed dial, a new inbound session and a want are three arrivals, in
-/// order. A cell for them would keep only the last, and a want would be
-/// lost behind a fact. Storing the facts in a cell fails this.
-#[tokio::test(start_paused = true)]
-async fn each_onion_path_fact_is_its_own_arrival() {
-    let (_owner, mut inbox, feeds) = inbox();
-    let at = |nanos| ManualClock::new(Tick::new(nanos)).stamp();
-    let facts = [
-        PathFact::OnionDialOpened(at(1)),
-        PathFact::InboundTorSession(at(2)),
-        PathFact::Wanted(at(3)),
-    ];
-    for fact in facts {
-        (feeds.path)(fact);
-    }
-    for fact in facts {
-        let Woken::Arrived(Arrival::Path(arrived)) = inbox.wait().await else {
-            panic!("a path fact");
-        };
-        assert_eq!(arrived, fact);
-    }
+/// The managed Tor's inbox and the feeds the network publishes into: each
+/// probe into this inbox, the node's facts into a node layer's inbox nobody
+/// reads here.
+fn fed() -> (Owner, Inbox, SupervisorFeeds) {
+    let (_node_owner, node_inbox) = node_inbox();
+    let (owner, inbox) = inbox();
+    let feeds = super::super::feeds(&node_inbox.poster(), inbox.poster());
+    (owner, inbox, feeds)
 }
 
 /// A probe's arrival is discrete: two arrivals are two, in order. A cell
 /// for it would keep only the second.
 #[tokio::test(start_paused = true)]
 async fn each_probe_arrival_is_its_own() {
-    let (_owner, mut inbox, feeds) = inbox();
+    let (_owner, mut inbox, feeds) = fed();
     for minted in [1, 2] {
         feeds.probes.probe_arrived(ProbeArrival {
             minted_at: Tick::new(minted),
@@ -274,7 +179,7 @@ async fn each_probe_arrival_is_its_own() {
 /// bootstrap after the death fails the pending check.
 #[tokio::test(start_paused = true)]
 async fn an_incarnation_posts_its_bootstrap_then_its_death_and_ends() {
-    let (_owner, mut inbox, _feeds) = inbox();
+    let (_owner, mut inbox) = inbox();
     let (died, death) = oneshot::channel::<TorDeath>();
     let (boot, bootstrap) = watch::channel(BootstrapState::Connecting { progress: 0 });
     let producer = tokio::spawn(incarnation(
@@ -317,7 +222,7 @@ async fn an_incarnation_posts_its_bootstrap_then_its_death_and_ends() {
 #[tokio::test(start_paused = true)]
 async fn a_terminal_bootstrap_is_said_once() {
     for terminal in [BootstrapState::Ready, BootstrapState::Failed] {
-        let (_owner, mut inbox, _feeds) = inbox();
+        let (_owner, mut inbox) = inbox();
         let (_died, death) = oneshot::channel::<TorDeath>();
         let (boot, bootstrap) = watch::channel(BootstrapState::Connecting { progress: 0 });
         let producer = tokio::spawn(incarnation(
@@ -347,7 +252,7 @@ async fn a_terminal_bootstrap_is_said_once() {
 /// pending check, with the producer spinning.
 #[tokio::test(start_paused = true)]
 async fn a_closed_bootstrap_watch_posts_nothing_and_does_not_spin() {
-    let (_owner, mut inbox, _feeds) = inbox();
+    let (_owner, mut inbox) = inbox();
     let (died, death) = oneshot::channel::<TorDeath>();
     let (boot, bootstrap) = watch::channel(BootstrapState::Connecting { progress: 0 });
     let producer = tokio::spawn(incarnation(
@@ -371,7 +276,7 @@ async fn a_closed_bootstrap_watch_posts_nothing_and_does_not_spin() {
 /// kept its last deadline armed past its handle fails this.
 #[tokio::test(start_paused = true)]
 async fn the_timer_ends_with_its_handle() {
-    let (_owner, mut inbox, _feeds) = inbox();
+    let (_owner, mut inbox) = inbox();
     let mut clocked = Clocked::new(inbox.poster());
     clocked.timer().want(Some(secs(30)));
     tokio::task::yield_now().await;
@@ -386,7 +291,7 @@ async fn the_timer_ends_with_its_handle() {
 /// deadline fails this.
 #[tokio::test(start_paused = true)]
 async fn the_timer_ends_with_the_engine() {
-    let (_owner, mut inbox, _feeds) = inbox();
+    let (_owner, mut inbox) = inbox();
     let mut clocked = Clocked::new(inbox.poster());
     clocked.timer().want(Some(secs(30)));
     if let Some(service) = clocked.service.take() {
@@ -408,7 +313,7 @@ async fn the_timer_ends_with_the_engine() {
 /// generation fails the last assertion.
 #[tokio::test(start_paused = true)]
 async fn a_deadline_moved_later_is_posted_once_with_its_new_generation() {
-    let (_owner, mut inbox, _feeds) = inbox();
+    let (_owner, mut inbox) = inbox();
     let mut clocked = Clocked::new(inbox.poster());
     let early = clocked.timer().want(Some(secs(10))).expect("wanted");
     let late = clocked.timer().want(Some(secs(40))).expect("wanted");
@@ -430,7 +335,7 @@ async fn a_deadline_moved_later_is_posted_once_with_its_new_generation() {
 /// make a deadline in flight look stale.
 #[tokio::test(start_paused = true)]
 async fn an_unchanged_deadline_keeps_its_generation_and_a_cleared_one_is_not_posted() {
-    let (_owner, mut inbox, _feeds) = inbox();
+    let (_owner, mut inbox) = inbox();
     let mut clocked = Clocked::new(inbox.poster());
     let first = clocked.timer().want(Some(secs(10))).expect("wanted");
     let again = clocked.timer().want(Some(secs(10))).expect("wanted");
@@ -450,7 +355,7 @@ async fn an_unchanged_deadline_keeps_its_generation_and_a_cleared_one_is_not_pos
 /// the last route.
 #[tokio::test(start_paused = true)]
 async fn tor_events_are_bounded_and_a_taken_one_makes_room() {
-    let (_owner, mut inbox, _feeds) = inbox();
+    let (_owner, mut inbox) = inbox();
     let sink: EventSink = inbox.poster().events();
     for _ in 0..EVENT_QUEUE_EVENTS {
         sink.route(framed_notice());
@@ -477,7 +382,7 @@ async fn tor_events_are_bounded_and_a_taken_one_makes_room() {
 /// fails the bound.
 #[tokio::test(start_paused = true)]
 async fn a_deadline_goes_after_the_arrivals_already_queued_behind_it() {
-    let (_owner, mut inbox, feeds) = inbox();
+    let (_owner, mut inbox, feeds) = fed();
     let poster = inbox.poster();
     let sink: EventSink = poster.events();
     poster.post(Arrival::Deadline { generation: 7 });
@@ -526,12 +431,13 @@ async fn a_deadline_goes_after_the_arrivals_already_queued_behind_it() {
 /// The six producers of the inbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Producer {
-    /// The supervisor's handle: the forward listener, a status ask, and the
-    /// stop.
+    /// The supervisor's handle: the forward listener and the stop; with it,
+    /// while the queue is open, the node layer's ask for this Tor's part of
+    /// the status.
     Owner,
     /// A request to Tor run off the loop: its answer (`super::requests`).
     Request,
-    /// The network: the tally, the verdict, the sessions, probe arrivals.
+    /// The network: probe arrivals. Its other feeds are the node layer's.
     Network,
     /// Tor's control connection: its events.
     Events,
@@ -570,6 +476,8 @@ fn orders(items: &[Producer]) -> Vec<Vec<Producer>> {
 /// The producers, live, as one run holds them.
 struct Live {
     owner: Option<Owner>,
+    /// The node layer's end: it asks while the owner holds the queue open.
+    node: Poster,
     request: Option<Poster>,
     feeds: Option<SupervisorFeeds>,
     events: Option<EventSink>,
@@ -591,7 +499,7 @@ impl Live {
             Producer::Owner => {
                 if let Some(owner) = &self.owner {
                     owner.forward(forward());
-                    drop(owner.ask_status());
+                    self.node.post(Arrival::View(oneshot::channel().0));
                     self.fed += 2;
                 }
             }
@@ -606,12 +514,11 @@ impl Live {
             }
             Producer::Network => {
                 if let Some(feeds) = &self.feeds {
-                    (feeds.tally)(failed_at(u64::try_from(self.fed).expect("small")));
                     feeds.probes.probe_arrived(ProbeArrival {
                         minted_at: Tick::new(1),
                         arrived_at: Tick::new(2),
                     });
-                    self.fed += 2;
+                    self.fed += 1;
                 }
             }
             Producer::Events => {
@@ -716,7 +623,7 @@ async fn drain(inbox: &mut Inbox, passes: &mut usize) {
 #[tokio::test(start_paused = true)]
 async fn for_any_order_of_producers_closing_the_passes_are_bounded_by_the_inputs() {
     for order in orders(&PRODUCERS) {
-        let (owner, mut inbox, feeds) = inbox();
+        let (owner, mut inbox, feeds) = fed();
         let events = inbox.poster().events();
         let (died, death) = oneshot::channel::<TorDeath>();
         let (boot, bootstrap) = watch::channel(BootstrapState::Connecting { progress: 0 });
@@ -729,6 +636,7 @@ async fn for_any_order_of_producers_closing_the_passes_are_bounded_by_the_inputs
         let clocked = Clocked::new(inbox.poster());
         let mut live = Live {
             owner: Some(owner),
+            node: inbox.poster(),
             request: Some(inbox.poster()),
             feeds: Some(feeds),
             events: Some(events),
@@ -760,8 +668,8 @@ async fn for_any_order_of_producers_closing_the_passes_are_bounded_by_the_inputs
 
 /// **The loop is bounded by what it is given, not by time** (the ten-minute
 /// loop count). Ten simulated minutes, as the driver waits: a deadline
-/// every [`STEP`], a bootstrap that says `Ready` and closes, a tally set
-/// once by a network that then ends, and three of Tor's events. Every
+/// every [`STEP`], a bootstrap that says `Ready` and closes, the forward
+/// listener set once, and three of Tor's events. Every
 /// return is a deadline that came due or something fed in, and each
 /// deadline is its own pass: no delivered wake is handed out a second
 /// time, as `arm`'s clear-and-re-arm used to allow.
@@ -771,7 +679,7 @@ async fn the_loop_wakes_for_deadlines_and_what_it_is_fed_not_for_time() {
     const STEP: u64 = 30;
     /// How long the loop runs.
     const WINDOW: u64 = 10 * 60;
-    let (_owner, mut inbox, feeds) = inbox();
+    let (owner, mut inbox) = inbox();
     let events = inbox.poster().events();
     let mut clocked = Clocked::new(inbox.poster());
     let (_died, death) = oneshot::channel::<TorDeath>();
@@ -784,8 +692,7 @@ async fn the_loop_wakes_for_deadlines_and_what_it_is_fed_not_for_time() {
     ));
     boot.send(BootstrapState::Ready).expect("held");
     drop(boot);
-    (feeds.tally)(failed_at(1));
-    drop(feeds);
+    owner.forward(forward());
     let feed_at = [secs(45), secs(200), secs(410)];
     let mut fed_events = 0;
     let (mut deadlines, mut seen_events, mut ready, mut rings, mut passes) = (0, 0, 0, 0, 0);
@@ -835,7 +742,7 @@ async fn the_loop_wakes_for_deadlines_and_what_it_is_fed_not_for_time() {
     }
     assert_eq!(seen_events, 3, "each event fed in is folded once");
     assert_eq!(ready, 1, "Ready once");
-    assert_eq!(rings, 1, "the tally once");
+    assert_eq!(rings, 1, "the forward listener once");
     assert_eq!(deadlines, WINDOW / STEP, "each deadline is one pass");
     assert_eq!(
         passes,

@@ -179,7 +179,7 @@ pub(crate) struct HeaderRequest<K> {
     /// When it was sent. The response's rate is measured from here.
     pub sent: Instant,
     /// When its response is late: the header budget at
-    /// [`crate::model::SYNC_RATE_FLOOR`] after the session's transit.
+    /// [`shekyl_levin::SYNC_RATE_FLOOR`] after the session's transit.
     pub deadline: Instant,
 }
 
@@ -208,7 +208,7 @@ pub(crate) struct BodySpan {
     /// When it was sent. The response's rate is measured from here.
     pub sent: Instant,
     /// When its response is late: the body budget at
-    /// [`crate::model::SYNC_RATE_FLOOR`] after the session's transit.
+    /// [`shekyl_levin::SYNC_RATE_FLOOR`] after the session's transit.
     pub deadline: Instant,
 }
 

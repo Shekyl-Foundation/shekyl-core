@@ -129,6 +129,10 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 # §7.1). The pin the channel crate already carries.
 rand_core = { version = "0.6", features = ["getrandom"] }
 [dev-dependencies]
+# `FreshWork::for_tests` (`owner-test-seams`): the race suite scripts the
+# pool's concealed answer, which only the pool's fresh path builds in a
+# production build (F41). Dev edge only; TEST_ONLY.
+shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
 # `seeded-rng` (TEST_ONLY): `submit_verifier`'s transaction keys come from its
 # seeded stream (`TxKey::seeded`, R-21); a dev edge only.
@@ -150,6 +154,8 @@ shekyl-consensus = { path = "../shekyl-consensus" }
 # JoinMarket bond-post vin construction for the bond battery oracle test —
 # the same production builder the StakeEngine assembles with.
 shekyl-archival-bond-builder = { path = "../shekyl-archival-bond-builder" }
+# The harness chain the submit oracle runs the pool's door over.
+shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
 rand_chacha = { workspace = true }
 # `SeedableRng` for the fixtures' seeded draws (tests/submit_verifier.rs).
 # Test-only: the Bp+ verify draws no entropy (its weights are derived from the

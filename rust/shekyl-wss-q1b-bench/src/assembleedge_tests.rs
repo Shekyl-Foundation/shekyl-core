@@ -34,6 +34,13 @@ fn window_population() -> Population {
     Population::at(worst_case_window_leaves(LEAF_RATE_MODEL_DEPTH))
 }
 
+/// A shape rung for the tests: the rung one below the replay window's, so it
+/// is cheaper than the window's by construction at any surge factor (the
+/// window's depth moves with `S`: 4 at the shipped `S = 2`, 5 at `S = 3`).
+fn shape_rung() -> RungPlan {
+    plan_at_depth(window_population().depth - 1)
+}
+
 #[test]
 fn the_window_plan_is_its_rungs_plan_and_a_reading_beside_it() {
     // Two jobs, kept apart (CT-6 ruling, 2026-11-09): the pairs are the
@@ -134,7 +141,7 @@ fn the_window_is_a_reading_on_the_rung_not_a_pair_member() {
         "{separation} != {ratio}"
     );
     assert_eq!(
-        AssemblyPlan::rung_only(plan_at_depth(4)).window_separation(),
+        AssemblyPlan::rung_only(shape_rung()).window_separation(),
         None,
         "a shape plan has no window, so it reports no window separation"
     );
@@ -323,7 +330,7 @@ fn an_arms_depth_comes_from_its_population_not_the_rate_model() {
 
 #[test]
 fn a_shape_rung_carries_the_window_plans_pair_roles() {
-    let shape = plan_at_depth(4);
+    let shape = shape_rung();
     let window = plan_at_replay_window();
     assert_eq!(
         shape.arms().map(|arm| arm.role),
@@ -339,7 +346,7 @@ fn a_shape_rung_carries_the_window_plans_pair_roles() {
 
 #[test]
 fn a_shape_rung_is_cheaper_than_the_window_one_but_separates_as_much() {
-    let shape = plan_at_depth(4);
+    let shape = shape_rung();
     let window = plan_at_replay_window();
     let shape_floor = shape.floor.work.population;
     let shape_top = shape.top.work.population;
@@ -386,7 +393,7 @@ fn no_plan_here_claims_to_be_the_graded_one() {
     // ever appears that is neither the window's nor a shape rung's, this test
     // is where the claim has to be justified.
     let window = plan_at_replay_window();
-    let shape = plan_at_depth(4);
+    let shape = shape_rung();
     assert!(
         shape.top.work.population.leaf_count < window.rung.top.work.population.leaf_count,
         "the shape rung must sit below the window rung"

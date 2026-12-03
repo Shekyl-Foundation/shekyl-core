@@ -27,6 +27,7 @@ use shekyl_dialer::{DialAim, Dialer};
 use shekyl_draw_rng::SplitMix64;
 use shekyl_levin::{
     GetTxpoolComplement, HandshakeRequest, NewTransactions, PeerlistEntry, PortableMap, Received,
+    ResponseTxpoolComplement,
 };
 use shekyl_p2p_session::harness::{self, Loopback, Wire};
 use shekyl_p2p_session::{
@@ -115,6 +116,7 @@ pub enum Told {
     Sync(SocketId, Command),
     Relay(SocketId, usize),
     Complement(SocketId, usize),
+    Refill(SocketId, usize),
     Probe(ProbeArrival),
 }
 
@@ -204,6 +206,10 @@ impl RelayOwner for Recorder {
         _taken: Taken,
     ) {
         self.note(Told::Complement(session.id(), request.hashes.len()));
+    }
+
+    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, _taken: Taken) {
+        self.note(Told::Refill(session.id(), reply.txs.len()));
     }
 }
 

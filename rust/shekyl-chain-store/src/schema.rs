@@ -5,8 +5,8 @@
 
 //! The redb schema: every table the chain store opens (DRS-0 slice B).
 //!
-//! One `TableDefinition` per table. These definitions, with the pool file's
-//! in `crate::pool::schema`, are the denominator: the gate
+//! One `TableDefinition` per table. These definitions are the denominator:
+//! the gate
 //! `scripts/ci/check_redb_schema_bijection.py` holds them equal to the rows
 //! of `accumulator/class.rs`'s `TABLE_CLASSES`, so a name on only one side
 //! is a table the digest classification forgot, or a class row for a table
@@ -116,15 +116,11 @@
 //! who finds "bumped for a removal" in the history is looking at this
 //! sentence's consequence, not over-caution.
 //!
-//! Four maps in this file record how the tables defined here relate to the
+//! Three maps in this file record how the tables defined here relate to the
 //! C++ store's table list, each entry with its reason. [`RUST_ONLY_TABLES`]
 //! names the tables defined here that the C++ store did not have; this
 //! module's tests hold each one declared and `Excluded` from the digest.
-//! [`MIRRORED_ELSEWHERE`] names the two whose twin is in the pool file
-//! (DRS-E1 S-POOL, `DRS_E1_SPOOL.md` §4):
-//! `txpool_meta` and `txpool_blob` are `pool_meta` and `pool_blob` in
-//! `crate::pool::schema`, because `DAEMON_REDB_STORE.md` §5.1 ruled the pool
-//! out of the consensus store file. `FOLDED_INTO` names a table whose
+//! `FOLDED_INTO` names a table whose
 //! bytes are a field of another table's record, and `NOT_PORTED` the
 //! tables whose job is done without a table. The bijection gate reads none
 //! of these maps; it compares the definitions with `TABLE_CLASSES`, where
@@ -216,27 +212,6 @@ pub(crate) fn undo_target(ordinal: TableOrdinal) -> Option<&'static dyn UndoTarg
     UNDO_TARGETS.get(usize::try_from(ordinal.0).ok()?).copied()
 }
 
-/// C++ store tables whose redb twin is defined in **another file of this
-/// crate**, as `(lmdb_name, twin_name, reason)`. This module's tests hold
-/// each entry undefined in this file, its twin a table of
-/// `crate::pool::schema` with a class row, and its reason a sentence. The
-/// class table names the Rust twin, not the C++ spelling.
-pub const MIRRORED_ELSEWHERE: &[(&str, &str, &str)] = &[
-    (
-        "txpool_meta",
-        "pool_meta",
-        "the pool is not consensus state and not reconstructible from blocks, so it lives in \
-         its own discardable file (DAEMON_REDB_STORE.md §5.1, built by DRS-E1 S-POOL): the \
-         typed record is `pool_meta` in `crate::pool`",
-    ),
-    (
-        "txpool_blob",
-        "pool_blob",
-        "the pool entry's transaction bytes, beside its record in the pool file for the same \
-         reason (DAEMON_REDB_STORE.md §5.1; DRS-E1 S-POOL): `pool_blob` in `crate::pool`",
-    ),
-];
-
 /// C++ store tables whose bytes live as a **field of another table's
 /// record** in this file, as `(lmdb_name, host_table, reason)` (DRS-E1
 /// S-ALT, SAL-2; `SAL-Q6`: its own map, because a twin *table* and a host
@@ -266,6 +241,19 @@ pub const FOLDED_INTO: &[(&str, &str, &str)] = &[(
 /// store. This is the record that the Rust store answered the requirement
 /// without the table, and why.
 pub const NOT_PORTED: &[(&str, &str)] = &[
+    (
+        "txpool_meta",
+        "retired by ruling: the pool is memory only (Rick, 2026-11-28), so a pool entry's \
+         record is held nowhere on disk. A daemon starts with an empty pool and refills it from \
+         a peer's shown pool; a file saved no work, was a crash loop for an entry that stops \
+         the check, and was a record of what this node held unpublished",
+    ),
+    (
+        "txpool_blob",
+        "retired by ruling, with txpool_meta: a pool entry's transaction bytes are held in \
+         memory only (Rick, 2026-11-28), and nothing is lost: a shown transaction is on every \
+         other node and the wallet offers its own unbroadcast sends again",
+    ),
     (
         "archival_emission_claim_log",
         "held by `undo_log`, as the record's pre-image: the C++ pop journal for an emission \
@@ -975,38 +963,6 @@ mod tests {
                 ordinal_of(name).map(TableOrdinal::index),
                 Some(index),
                 "{name}: ordinal moved — a declaration was inserted or reordered above it"
-            );
-        }
-    }
-
-    #[test]
-    fn mirrored_elsewhere_tables_are_absent_here_and_present_in_the_pool_file() {
-        let here: Vec<String> = catalogue().into_iter().map(|s| s.name).collect();
-        let pool: Vec<String> = crate::pool::schema::catalogue()
-            .into_iter()
-            .map(|s| s.name)
-            .collect();
-        assert!(!MIRRORED_ELSEWHERE.is_empty());
-        for &(name, twin, reason) in MIRRORED_ELSEWHERE {
-            assert!(
-                !here.iter().any(|c| c == name),
-                "{name}: named as mirrored elsewhere but defined in this file"
-            );
-            assert!(
-                pool.iter().any(|c| c == twin),
-                "{name}: its twin `{twin}` is not a pool-file table"
-            );
-            assert!(
-                reason.split_whitespace().count() >= 8,
-                "{name}: a mirrored table's reason is a sentence, not a token"
-            );
-            assert!(
-                crate::accumulator::class_for_table(twin).is_some(),
-                "{twin}: the pool twin has no class row"
-            );
-            assert!(
-                crate::accumulator::class_for_table(name).is_none(),
-                "{name}: the LMDB spelling is not a Rust table"
             );
         }
     }

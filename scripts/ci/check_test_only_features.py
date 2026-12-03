@@ -251,14 +251,20 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     ): "forges VerifiedTorBinary, the SP-T0c hash-pin witness, for lifecycle "
     "tests that inject an arbitrary unpinned tor",
     (
-        "shekyl-chain-store",
-        "pool-commit-fault",
-    ): "PoolStore::write aborts its next successful closure as a commit "
-    "failure, after that closure has run, so shekyl-mempool's reconcile "
-    "test can show the closure's removals roll back with the transaction. "
-    "Enabled from shekyl-mempool's dev-dependency edge only. The pool's "
-    "reconcile does not know the test exists, and a shipped write commits "
-    "exactly what its closure returned",
+        "shekyl-mempool",
+        "owner-test-seams",
+    ): "Pool::plant and NodeDoor::plant hold an entry without the door, so "
+    "shekyl-node's tests can show what the running node does with what its "
+    "pool holds (a host's re-offer, the offline stem entry) without a "
+    "transaction the chain would admit; owner::spawn_counting starts the "
+    "production owner with its step-1 runs counted on the workers, and "
+    "holdable there, so shekyl-chain-ingest's tests can hold that a "
+    "concealed answer verifies what a fresh one does and that a held worker "
+    "leaves the owner serving; FreshWork::for_tests lets shekyl-daemon-rpc's "
+    "race suite script the pool's concealed answer (F41). Enabled from those "
+    "three crates' dev-dependency edges only; a shipped pool holds only what "
+    "its door admitted, its proofs are not counted, and its concealed answer "
+    "exists only once its fresh path ran",
     (
         "shekyl-chain-sync-runtime",
         "publish-for-test",
@@ -268,15 +274,6 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "other input. cfg(test) does not cross that crate boundary. Enabled "
     "from shekyl-node's dev-dependency edge only; a shipped owner "
     "publishes only what the model derives",
-    (
-        "shekyl-mempool",
-        "pool-commit-fault",
-    ): "Pool::plant holds an entry without the door, and "
-    "Pool::refuse_next_commit forwards to PoolStore's, so shekyl-node's "
-    "test can show a flush whose pool-file write faults retires the pool "
-    "for the service too. Enabled from shekyl-node's dev-dependency edge "
-    "only; a shipped pool admits only through its door and commits what "
-    "its closure returned",
     (
         "shekyl-chain-rules",
         "harness",
@@ -512,6 +509,20 @@ CONSUMER_OWNED: dict[tuple[str, str], tuple[str, str]] = {
 # false`; `shekyl-chain-sync` takes none).
 PERMANENT: dict[tuple[str, str], str] = {
     (
+        "shekyl-helioselene",
+        "std",
+    ): "the std build of the Helios/Selene curve cycle, which every shipped "
+    "consumer takes (shekyl-curve-generators and shekyl-fcmp-proofs forward "
+    "their own `std` to it). A production surface, inherited with the crate "
+    "when it became first-party (2026-11-29)",
+    (
+        "shekyl-helioselene",
+        "alloc",
+    ): "the alloc build without std: the divisor-backed curve operations and "
+    "std-shims' collections. `std` turns it on. The optional `std-shims` and "
+    "`ec-divisors` dependencies are enabled with `dep:` and are not features. "
+    "A production surface",
+    (
         "shekyl-mempool",
         "pool",
     ): "the pool itself: the store, the door, the relay bit, the reconcile "
@@ -632,6 +643,11 @@ PERMANENT: dict[tuple[str, str], str] = {
 # `shekyl-logging` joined 2026-11-28, the commit that declared `audit` for
 # the four binaries' log-category tests. That is its only feature, and it is
 # test-only.
+# `shekyl-helioselene` joined 2026-11-29, when the move into the workspace
+# made `std` a feature other crates enable (`shekyl-curve-generators` and
+# `shekyl-fcmp-proofs` forward it). Its features are `std` and `alloc`.
+# The optional `std-shims` and `ec-divisors` dependencies are `dep:` names,
+# not features: the code is cfg'd on `alloc`.
 #
 # This set is opt-in — the crates named below, out of a workspace approaching
 # seventy — so exhaustiveness holds *within* governance. The rule for joining: **a crate
@@ -674,6 +690,7 @@ GOVERNED_OWNERS: frozenset[str] = frozenset(
         "shekyl-p-store",
         "shekyl-os-account",
         "shekyl-logging",
+        "shekyl-helioselene",
     }
 )
 

@@ -10,9 +10,9 @@
 //! 1. the seed window: the two caches the reorg cap can name, pinned under
 //!    one chain permit, transient then canonical. Published before any
 //!    arrival hashes. An alternative never pins;
-//! 2. the pool reconciled to the tip. File entries are judged outside the
-//!    pool lock. Bodies a span parked because the tip moved are judged
-//!    here. A pool-file fault retires the pool and does not stop ingest;
+//! 2. the pool reconciled to the tip, by its owner, which judges every
+//!    entry and every body it parked off its own thread. A reconcile that
+//!    could not read the chain stops the service;
 //! 3. the node's one template, built and posted while chain sync's state
 //!    reads `Synced` and a `mine-address` is set (`template` module docs;
 //!    `DRS_X_STORE_FLIP.md` DX-Q3, N2). The canonical seed is already
@@ -47,20 +47,19 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_block_template::MinerKeys;
-use shekyl_chain_rules::{Fault, HeaderView, InvalidBlock, StatelessPass, Tip, ViewRead};
-use shekyl_chain_store::store::{SnapshotView, StoreError};
+use shekyl_chain_rules::{Fault, ViewRead};
+use shekyl_chain_store::store::StoreError;
 use shekyl_chain_sync::SyncState;
-use shekyl_mempool::{stateless, Admission, PoolFault};
+use shekyl_mempool::owner::{NodeDoor, NotReconciled};
+use shekyl_mempool::PoolFault;
 use shekyl_miner::{FoundClose, FoundInbox, Generation, Job, JobBoard};
-use shekyl_types::TxHash;
 use shekyl_wire::Transaction;
 use tokio::sync::watch;
 
 use crate::connector::{FactsStop, TipChanged};
 use crate::pow::Pow;
 use crate::router::ClaimStop;
-use crate::schedule::ChainRules;
-use crate::service::{divide_pool_faults, with_pool, Door, PoolDivision, ServiceFault, Shared};
+use crate::service::{ask, Door, ServiceFault, Shared};
 use crate::template::{produce, NoTemplate, Producer};
 
 pub(crate) mod sink;
@@ -75,9 +74,6 @@ pub enum NoJob {
     NoAddress,
     /// Chain sync does not say this node is synced.
     NotSynced(SyncState),
-    /// The pool file faulted. The node runs without a pool, and builds no
-    /// template, until it restarts.
-    PoolRetired,
     /// The template could not be built, and why.
     Unbuilt(Unbuilt),
     /// The service stopped.
@@ -93,9 +89,6 @@ impl core::fmt::Display for NoJob {
                 f.write_str("no template: not synced (no view of the network yet)")
             }
             Self::NotSynced(state) => write!(f, "no template: not synced ({})", state.name()),
-            Self::PoolRetired => {
-                f.write_str("no template: the pool file faulted; restart the node to reopen it")
-            }
             Self::Unbuilt(why) => write!(f, "no template: {why}"),
             Self::Stopped => f.write_str("no template: the node is stopping"),
         }
@@ -534,165 +527,21 @@ pub(crate) async fn follow<P>(
     }
 }
 
-/// Step 1 for transactions judged outside the pool lock.
-struct Planted {
-    staged: Vec<(TxHash, Result<StatelessPass, InvalidBlock>)>,
-    pending: Vec<(Transaction, Result<StatelessPass, InvalidBlock>)>,
-}
-
-enum PlantFault {
-    Store(StoreError),
-    Chain(Fault<StoreError>),
-    /// The blocking judge panicked: a defect. Reached only where a panic
-    /// unwinds (the test profile); dev and release abort.
-    Panicked,
-}
-
-/// Reconcile the pool. File entries and parked bodies are judged before
-/// the lock. A pool-file fault retires the pool. A chain fault stops the
-/// service. A tip that moved parks the bodies without waking: the next tip
-/// retries them.
+/// Reconcile the pool to the tip, through its owner: the owner judges every
+/// entry and every body it parked off its own thread. A reconcile that
+/// could not read the chain stops the service; one that left an entry
+/// unjudged, or whose tip moved, is asked again at the next tip.
 async fn reconcile<P>(shared: &Arc<Shared<P>>)
 where
     P: Pow,
 {
-    if !shared.pool_is_live() {
+    let Some(wait) = shared.node_door().and_then(NodeDoor::tip_moved) else {
         return;
-    }
-    let pending = shared.take_pending();
-    // Listed under the lock, verified outside it: entries with no pass yet,
-    // and passes the new tip no longer supports (a reorg moved their
-    // reference). The reconcile then verifies nothing while it holds the
-    // pool, unless the tip moves again between the two.
-    let unverified = match with_pool(shared, |pool, _, view, rule_set, _, _| {
-        pool.needing_step1(view, rule_set)
-    })
-    .await
-    {
-        None => Vec::new(),
-        Some(Ok(Ok(needing))) => needing,
-        Some(Ok(Err(view)) | Err(view)) => return shared.fail(ServiceFault::Store(view)),
     };
-    let planted = if unverified.is_empty() && pending.is_empty() {
-        None
-    } else {
-        match plant(shared, unverified, pending).await {
-            Ok(planted) => Some(planted),
-            Err(PlantFault::Store(store)) => return shared.fail(store.into()),
-            Err(PlantFault::Chain(fault)) => {
-                return shared.fail(ServiceFault::Pool(PoolFault::Chain(fault)));
-            }
-            // As the producer's panic: the service stops on it, the
-            // follower leaves its loop, and the job goes with it.
-            Err(PlantFault::Panicked) => return shared.fail(ServiceFault::FollowerEnded),
-        }
-    };
-    let done = with_pool(shared, move |pool, _, view, rule_set, policy, now| {
-        let mut division = PoolDivision::default();
-        let mut left = Vec::new();
-        if let Some(planted) = planted {
-            for (txid, step1) in planted.staged {
-                pool.stage_step1(txid, step1);
-            }
-            if !planted.pending.is_empty() {
-                let bodies: Vec<Transaction> =
-                    planted.pending.iter().map(|(tx, _)| tx.clone()).collect();
-                let offers = pool.offer_prepared(planted.pending, now, view, rule_set, policy);
-                for (_, admission) in &offers.admissions {
-                    if let Admission::Admitted { evicted } = admission {
-                        left.extend(evicted.iter().copied());
-                    }
-                }
-                division = divide_pool_faults(offers.faults, &bodies);
-            }
-        }
-        let reconciled = match pool.reconcile(view, rule_set, policy) {
-            Ok(done) => {
-                left.extend(done.removed.into_iter().map(|(id, _)| id));
-                None
-            }
-            Err(fault) => Some(fault),
-        };
-        (division, reconciled, left)
-    })
-    .await;
-    let (division, reconciled, left) = match done {
-        None => return,
-        Some(Err(store)) => return shared.fail(ServiceFault::Store(store)),
-        Some(Ok(round)) => round,
-    };
-    shared.note_departed(&left);
-    if let Some(fault) = division.chain {
-        shared.fail(ServiceFault::Pool(PoolFault::Chain(fault)));
-        return;
+    match ask(wait).await {
+        None | Some(Ok(_) | Err(NotReconciled::Unjudged | NotReconciled::TipMoved)) => {}
+        Some(Err(NotReconciled::ChainUnread)) => shared.fail(ServiceFault::PoolChainUnread),
     }
-    if let Some(PoolFault::Chain(fault)) = reconciled {
-        shared.fail(ServiceFault::Pool(PoolFault::Chain(fault)));
-        return;
-    }
-    let file = match reconciled {
-        Some(PoolFault::Store(store)) => Some(store),
-        _ => division.file,
-    };
-    if let Some(store) = file {
-        shared.pool_dead(&store);
-        return;
-    }
-    // No wake: the next tip, or the next span that hands bodies, retries.
-    shared.park_pending(division.parked);
-}
-
-async fn plant<P>(
-    shared: &Arc<Shared<P>>,
-    unverified: Vec<(TxHash, Transaction)>,
-    pending: Vec<Transaction>,
-) -> Result<Planted, PlantFault>
-where
-    P: Pow,
-{
-    let store = std::sync::Arc::clone(shared.store());
-    let rules = shared.rules();
-    match tokio::task::spawn_blocking(move || plant_blocking(&store, rules, unverified, pending))
-        .await
-    {
-        Ok(planted) => planted,
-        Err(join) => {
-            tracing::error!("judging pool entries panicked: {join}");
-            Err(PlantFault::Panicked)
-        }
-    }
-}
-
-fn plant_blocking(
-    store: &shekyl_chain_store::store::ChainStore,
-    rules: ChainRules,
-    unverified: Vec<(TxHash, Transaction)>,
-    pending: Vec<Transaction>,
-) -> Result<Planted, PlantFault> {
-    let snap = store.begin_read().map_err(PlantFault::Store)?;
-    let view = SnapshotView::new(&snap);
-    let tip = HeaderView::tip(&view)
-        .map_err(Fault::View)
-        .map_err(PlantFault::Chain)?;
-    let rule_set = rules.in_force(Tip::connecting_height(tip.as_ref()));
-    let mut staged = Vec::with_capacity(unverified.len());
-    for (txid, tx) in unverified {
-        match stateless(&tx, &view, &rule_set, &rules.trust().network_id(), None) {
-            Ok(step1) => staged.push((txid, step1)),
-            Err(fault) => return Err(PlantFault::Chain(fault)),
-        }
-    }
-    let mut prepared = Vec::with_capacity(pending.len());
-    for tx in pending {
-        match stateless(&tx, &view, &rule_set, &rules.trust().network_id(), None) {
-            Ok(step1) => prepared.push((tx, step1)),
-            Err(fault) => return Err(PlantFault::Chain(fault)),
-        }
-    }
-    Ok(Planted {
-        staged,
-        pending: prepared,
-    })
 }
 
 /// Build and post the job for the block after the tip (`template`
@@ -715,10 +564,6 @@ where
         seat.withdraw(NoJob::NoAddress);
         return None;
     };
-    if shared.pool_retired() {
-        seat.withdraw(NoJob::PoolRetired);
-        return None;
-    }
     let now = match shared.pow().clock() {
         Ok(now) => now,
         Err(fault) => {
@@ -747,7 +592,7 @@ where
         #[cfg(test)]
         let pass_hook = between_locks.is_some();
         #[cfg(test)]
-        let invoke_between = |pool: &Mutex<shekyl_mempool::Pool>| {
+        let invoke_between = |pool: &NodeDoor| {
             if let Some(hook) = between_locks.as_deref() {
                 hook(pool);
             }
@@ -765,7 +610,7 @@ where
                 None
             },
         };
-        produce(&snap, &producer, reader.live_pool(), |seed| {
+        produce(&snap, &producer, reader.node_door(), |seed| {
             reader.pow().warm(seed)
         })
         .map_err(Unposted::Template)
@@ -846,7 +691,7 @@ enum Unposted {
 impl Unposted {
     /// A store fault or a corrupt store ends the service, as it does for
     /// any other reader; a chain fault in the pool's selection is the
-    /// pool's chain fault; a pool-file fault retires the pool. Returns the
+    /// pool's chain fault. Returns the
     /// reason to withdraw the job with, or `None` to leave it (a seed the
     /// slots do not hold yet).
     fn apply<P>(self, shared: &Shared<P>) -> Option<NoJob>
@@ -885,10 +730,6 @@ impl Unposted {
             Self::Template(NoTemplate::Section(Fault::Stale(stale))) => {
                 tracing::error!("no template: the section's read went stale: {stale}");
                 why(Unbuilt::StoreCorrupt)
-            }
-            Self::Template(NoTemplate::PoolFile(store)) => {
-                shared.pool_dead(&store);
-                Some(NoJob::PoolRetired)
             }
             Self::Template(NoTemplate::SeedNotWarm { .. }) => None,
             Self::Template(NoTemplate::Facts(FactsStop::NoNextHeight { tip })) => {

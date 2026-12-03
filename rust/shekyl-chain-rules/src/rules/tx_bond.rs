@@ -15,10 +15,10 @@
 //! `add_block`).
 
 use shekyl_archival_retention::{
-    check_admission, cold_authority_pin, verify_join_market_bond_post, verify_reinstate_bond_post,
-    verify_release_bond_post, whole_record_last_served, AdmissionShard, ArchivalBondPostVin,
-    BondKind, BondPostKind as RetentionKind, HoldingsDescriptor, HoldingsKind, ParentStateHoldings,
-    ShardClose, ShardSet,
+    check_admission, cold_authority_pin, release_pre_cooldown_guards, verify_join_market_bond_post,
+    verify_reinstate_bond_post, verify_release_bond_post, whole_record_last_served, AdmissionShard,
+    ArchivalBondPostVin, BondKind, BondPostKind as RetentionKind, HoldingsDescriptor, HoldingsKind,
+    ParentStateHoldings, ShardClose, ShardSet,
 };
 use shekyl_types::archival::{BondRecord, Holdings};
 use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
@@ -493,6 +493,21 @@ fn release_terms_hold<'id, V: ChainView<'id>>(
     let (bonded_total, bad_interval_count, last_served) = match record {
         None => (None, 0, None),
         Some(record) => {
+            // Every guard decidable without the last-served scan runs
+            // first (`DAEMON_SUBMIT_VERDICT.md` §8.7.1.1, the work order):
+            // a broadcast Release replayed against an exited record, or
+            // one whose balance moved, carries genuine signatures and the
+            // record's key, and must buy no scan. J16 refuses whichever
+            // guard fails, so the verdict is the verify's.
+            if release_pre_cooldown_guards(
+                vin,
+                record.bonded_total.to_raw(),
+                record.bad_intervals.len(),
+            )
+            .is_err()
+            {
+                return Ok(false);
+            }
             let maxima = release_last_served(view, rule_set, &persona, record)?;
             (
                 Some(record.bonded_total.to_raw()),

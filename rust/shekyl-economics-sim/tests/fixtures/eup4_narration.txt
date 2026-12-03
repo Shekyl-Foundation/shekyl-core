@@ -8,26 +8,26 @@ leg of the emission and the miner's fee income) in SKL, and in brackets the fee 
 of it. Then the tail era's fee share: the fee part over owed in the blocks whose effective
 emission is the tail subsidy.
 == inherited | production x1
-  baseline_steady_state  y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 376.54 (1.1%) y30 203.34 (0.8%) y40 109.44 (0.8%) y60 31.28 (0.8%)
+  baseline_steady_state  y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 376.79 (1.1%) y30 203.50 (0.8%) y40 109.52 (0.8%) y60 31.30 (0.8%)
       tail era: not reached by y60
-  boom_bust_cycle        y1 711.09 (3.7%) y4 633.10 (2.7%) y8 538.76 (2.7%) y10 494.08 (2.7%) y12 451.91 (2.7%) y15 397.98 (3.7%) y20 309.35 (2.7%) y30 159.78 (1.0%) y40 83.33 (1.0%) y60 22.56 (1.0%)
+  boom_bust_cycle        y1 711.09 (3.7%) y4 633.10 (2.7%) y8 538.76 (2.7%) y10 494.08 (2.7%) y12 451.91 (2.7%) y15 397.98 (3.7%) y20 310.47 (2.7%) y30 164.26 (1.0%) y40 87.58 (1.0%) y60 24.73 (1.0%)
       tail era: not reached by y60
-  sustained_growth       y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 475.82 (0.7%) y30 212.32 (0.0%) y40 94.75 (0.4%) y60 30.17 (48.4%)
+  sustained_growth       y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 477.23 (0.5%) y30 213.21 (0.0%) y40 95.14 (0.4%) y60 30.23 (48.3%)
       tail era: not reached by y60
-  stuffing_attack        y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 376.54 (1.1%) y30 203.34 (0.8%) y40 109.44 (0.8%) y60 31.28 (0.8%)
+  stuffing_attack        y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 376.79 (1.1%) y30 203.50 (0.8%) y40 109.52 (0.8%) y60 31.30 (0.8%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
       tail era: not reached by y60
-  stake_concentration    y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 376.54 (1.1%) y30 203.34 (0.8%) y40 109.44 (0.8%) y60 31.28 (0.8%)
+  stake_concentration    y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 376.79 (1.1%) y30 203.50 (0.8%) y40 109.52 (0.8%) y60 31.30 (0.8%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
       tail era: not reached by y60
-  mass_unstaking         y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 376.54 (1.1%) y30 203.34 (0.8%) y40 109.44 (0.8%) y60 31.28 (0.8%)
+  mass_unstaking         y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 376.79 (1.1%) y30 203.50 (0.8%) y40 109.52 (0.8%) y60 31.30 (0.8%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
       tail era: not reached by y60
-  chain_bootstrap        y1 691.57 (0.9%) y4 639.95 (3.7%) y8 544.47 (3.7%) y10 499.38 (3.7%) y12 456.77 (3.7%) y15 397.98 (3.7%) y20 492.33 (2.3%) y30 217.14 (0.6%) y40 96.59 (0.5%) y60 18.98 (0.5%)
+  chain_bootstrap        y1 691.57 (0.9%) y4 639.95 (3.7%) y8 544.47 (3.7%) y10 499.38 (3.7%) y12 456.77 (3.7%) y15 397.98 (3.7%) y20 487.96 (1.9%) y30 218.19 (0.6%) y40 97.05 (0.5%) y60 19.07 (0.5%)
       tail era: not reached by y60
-  late_chain_tail        y1 63.63 (0.4%) y4 49.98 (0.3%) y8 36.12 (0.2%) y10 30.70 (0.2%) y12 26.10 (0.2%) y15 20.45 (0.2%) y20 13.62 (0.2%) y30 6.03 (0.2%) y40 2.67 (0.2%) y60 0.60 (0.2%)
-      tail era: 573147 blocks, fee share 0.23%
-  high_history_low_activ y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 475.85 (0.6%) y30 180.95 (2.8%) y40 110.05 (2.8%) y60 40.51 (2.8%)
+  late_chain_tail        y1 63.62 (0.4%) y4 49.98 (0.3%) y8 36.11 (0.2%) y10 30.70 (0.2%) y12 26.10 (0.2%) y15 20.45 (0.2%) y20 13.62 (0.2%) y30 6.03 (0.2%) y40 2.67 (0.2%) y60 0.60 (0.2%)
+      tail era: 573235 blocks, fee share 0.23%
+  high_history_low_activ y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 477.89 (0.6%) y30 181.74 (2.8%) y40 110.53 (2.8%) y60 40.69 (2.8%)
       tail era: not reached by y60
 == inherited | flat control
   baseline_steady_state  y1 687.19 (0.3%) y4 617.91 (0.3%) y8 526.00 (0.3%) y10 482.55 (0.4%) y12 441.48 (0.4%) y15 384.84 (0.4%) y20 303.95 (0.5%) y30 187.00 (0.8%) y40 114.32 (1.3%) y60 42.90 (3.3%)
@@ -48,51 +48,51 @@ emission is the tail subsidy.
       tail era: not reached by y60
   chain_bootstrap        y1 685.60 (0.1%) y4 617.91 (0.3%) y8 526.00 (0.3%) y10 482.55 (0.4%) y12 441.48 (0.4%) y15 384.84 (0.4%) y20 303.95 (0.5%) y30 187.00 (0.8%) y40 114.32 (1.3%) y60 42.90 (3.3%)
       tail era: not reached by y60
-  late_chain_tail        y1 64.41 (3.1%) y4 50.74 (5.9%) y8 37.19 (5.9%) y10 31.79 (6.9%) y12 27.21 (8.1%) y15 21.58 (10.2%) y20 14.80 (14.9%) y30 8.10 (27.2%) y40 5.52 (39.8%) y60 3.25 (67.5%)
+  late_chain_tail        y1 64.42 (3.1%) y4 50.74 (5.9%) y8 37.19 (5.9%) y10 31.79 (6.9%) y12 27.21 (8.1%) y15 21.58 (10.2%) y20 14.80 (14.9%) y30 8.10 (27.2%) y40 5.52 (39.8%) y60 3.25 (67.5%)
       tail era: not reached by y60
   high_history_low_activ y1 687.19 (0.3%) y4 617.91 (0.3%) y8 526.00 (0.3%) y10 482.55 (0.4%) y12 441.48 (0.4%) y15 384.84 (0.4%) y20 303.95 (0.5%) y30 186.67 (0.6%) y40 114.01 (1.0%) y60 42.61 (2.6%)
       tail era: not reached by y60
 == re-derived | production x1
-  baseline_steady_state  y1 871.95 (2.2%) y4 756.95 (2.3%) y8 613.49 (2.3%) y10 545.89 (2.3%) y12 486.98 (2.3%) y15 409.47 (2.4%) y20 303.49 (2.4%) y30 164.28 (2.4%) y40 88.43 (2.4%) y60 25.28 (2.4%)
+  baseline_steady_state  y1 871.03 (2.1%) y4 756.17 (2.2%) y8 612.84 (2.2%) y10 545.29 (2.2%) y12 486.40 (2.2%) y15 409.02 (2.3%) y20 303.16 (2.3%) y30 164.08 (2.3%) y40 88.31 (2.3%) y60 25.25 (2.3%)
       tail era: not reached by y60
-  boom_bust_cycle        y1 1113.93 (1.6%) y4 582.75 (0.6%) y8 465.90 (0.6%) y10 414.11 (0.6%) y12 367.13 (0.6%) y15 507.78 (3.2%) y20 222.79 (0.6%) y30 117.00 (0.6%) y40 61.00 (0.6%) y60 16.52 (0.6%)
+  boom_bust_cycle        y1 1114.72 (1.7%) y4 582.65 (0.6%) y8 465.80 (0.6%) y10 414.02 (0.6%) y12 367.05 (0.6%) y15 507.22 (3.1%) y20 222.73 (0.6%) y30 116.96 (0.6%) y40 60.97 (0.6%) y60 16.50 (0.6%)
       tail era: not reached by y60
-  sustained_growth       y1 871.95 (2.2%) y4 945.46 (2.7%) y8 700.46 (1.4%) y10 600.76 (1.0%) y12 514.49 (0.7%) y15 406.90 (0.4%) y20 274.03 (0.2%) y30 122.78 (0.0%) y40 54.90 (0.7%) y60 24.07 (60.6%)
+  sustained_growth       y1 871.03 (2.1%) y4 946.33 (2.8%) y8 700.85 (1.5%) y10 601.03 (1.0%) y12 514.63 (0.7%) y15 406.96 (0.4%) y20 274.06 (0.2%) y30 122.78 (0.0%) y40 54.90 (0.7%) y60 24.07 (60.6%)
       tail era: not reached by y60
-  stuffing_attack        y1 889.84 (1.8%) y4 755.74 (2.3%) y8 612.50 (2.3%) y10 545.01 (2.3%) y12 486.26 (2.3%) y15 408.81 (2.4%) y20 303.01 (2.4%) y30 164.01 (2.4%) y40 88.29 (2.4%) y60 25.24 (2.4%)
+  stuffing_attack        y1 889.48 (1.8%) y4 754.96 (2.2%) y8 611.86 (2.2%) y10 544.41 (2.2%) y12 485.68 (2.2%) y15 408.37 (2.3%) y20 302.67 (2.3%) y30 163.81 (2.3%) y40 88.17 (2.3%) y60 25.21 (2.3%)
       tail era: not reached by y60
-  stake_concentration    y1 871.95 (2.2%) y4 756.95 (2.3%) y8 613.49 (2.3%) y10 545.89 (2.3%) y12 486.98 (2.3%) y15 409.47 (2.4%) y20 303.49 (2.4%) y30 164.28 (2.4%) y40 88.43 (2.4%) y60 25.28 (2.4%)
+  stake_concentration    y1 871.03 (2.1%) y4 756.17 (2.2%) y8 612.84 (2.2%) y10 545.29 (2.2%) y12 486.40 (2.2%) y15 409.02 (2.3%) y20 303.16 (2.3%) y30 164.08 (2.3%) y40 88.31 (2.3%) y60 25.25 (2.3%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
       tail era: not reached by y60
-  mass_unstaking         y1 871.95 (2.2%) y4 756.95 (2.3%) y8 613.49 (2.3%) y10 545.89 (2.3%) y12 486.98 (2.3%) y15 409.47 (2.4%) y20 303.49 (2.4%) y30 164.28 (2.4%) y40 88.43 (2.4%) y60 25.28 (2.4%)
+  mass_unstaking         y1 871.03 (2.1%) y4 756.17 (2.2%) y8 612.84 (2.2%) y10 545.29 (2.2%) y12 486.40 (2.2%) y15 409.02 (2.3%) y20 303.16 (2.3%) y30 164.08 (2.3%) y40 88.31 (2.3%) y60 25.25 (2.3%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
       tail era: not reached by y60
-  chain_bootstrap        y1 686.64 (0.2%) y4 785.42 (2.3%) y8 772.39 (2.4%) y10 665.52 (2.4%) y12 571.50 (2.4%) y15 453.20 (2.4%) y20 305.81 (2.4%) y30 137.23 (2.4%) y40 61.07 (2.4%) y60 12.02 (2.4%)
+  chain_bootstrap        y1 686.56 (0.2%) y4 784.62 (2.2%) y8 773.34 (2.5%) y10 666.38 (2.6%) y12 572.28 (2.5%) y15 453.76 (2.5%) y20 306.19 (2.5%) y30 137.42 (2.5%) y40 61.15 (2.5%) y60 12.04 (2.5%)
       tail era: not reached by y60
-  late_chain_tail        y1 64.07 (1.1%) y4 50.26 (1.0%) y8 36.34 (0.9%) y10 30.90 (0.9%) y12 26.28 (0.9%) y15 20.60 (0.9%) y20 13.72 (0.9%) y30 6.09 (0.9%) y40 2.70 (0.9%) y60 0.61 (1.1%)
-      tail era: 550087 blocks, fee share 1.11%
-  high_history_low_activ y1 1113.93 (1.6%) y4 908.09 (1.2%) y8 678.69 (0.8%) y10 584.33 (0.7%) y12 502.02 (0.7%) y15 398.19 (0.7%) y20 270.75 (1.5%) y30 99.87 (0.7%) y40 60.77 (0.7%) y60 22.34 (0.7%)
+  late_chain_tail        y1 64.09 (1.1%) y4 50.27 (1.1%) y8 36.36 (0.9%) y10 30.92 (0.9%) y12 26.29 (0.9%) y15 20.61 (0.9%) y20 13.73 (0.9%) y30 6.09 (0.9%) y40 2.70 (0.9%) y60 0.61 (1.1%)
+      tail era: 547362 blocks, fee share 1.11%
+  high_history_low_activ y1 1114.72 (1.7%) y4 908.65 (1.3%) y8 678.94 (0.8%) y10 584.54 (0.7%) y12 502.21 (0.7%) y15 398.33 (0.8%) y20 270.96 (1.6%) y30 99.84 (0.7%) y40 60.75 (0.7%) y60 22.34 (0.7%)
       tail era: not reached by y60
 == re-derived | flat control
-  baseline_steady_state  y1 857.45 (0.6%) y4 744.32 (0.6%) y8 603.61 (0.7%) y10 537.38 (0.7%) y12 479.64 (0.8%) y15 403.34 (0.9%) y20 299.56 (1.1%) y30 163.25 (1.8%) y40 89.00 (3.1%) y60 27.16 (9.5%)
+  baseline_steady_state  y1 857.46 (0.6%) y4 744.31 (0.6%) y8 603.61 (0.7%) y10 537.40 (0.7%) y12 479.65 (0.8%) y15 403.34 (0.9%) y20 299.55 (1.1%) y30 163.24 (1.8%) y40 88.99 (3.1%) y60 27.17 (9.5%)
       tail era: not reached by y60
-  boom_bust_cycle        y1 1104.77 (0.8%) y4 580.64 (0.2%) y8 464.35 (0.3%) y10 412.85 (0.3%) y12 366.11 (0.3%) y15 498.91 (1.4%) y20 222.49 (0.5%) y30 117.25 (1.0%) y40 61.58 (1.8%) y60 17.60 (6.3%)
+  boom_bust_cycle        y1 1105.24 (0.8%) y4 580.66 (0.2%) y8 464.34 (0.3%) y10 412.84 (0.3%) y12 366.10 (0.3%) y15 498.92 (1.4%) y20 222.49 (0.5%) y30 117.24 (1.0%) y40 61.58 (1.8%) y60 17.60 (6.3%)
       tail era: not reached by y60
-  sustained_growth       y1 857.45 (0.6%) y4 927.25 (0.8%) y8 698.81 (1.2%) y10 605.19 (1.7%) y12 517.76 (1.4%) y15 410.24 (1.6%) y20 279.30 (5.7%) y30 202.16 (49.0%) y40 6113.25 (99.0%) y60 235364.52 (100.0%)
+  sustained_growth       y1 857.46 (0.6%) y4 927.31 (0.8%) y8 701.02 (1.5%) y10 605.20 (1.7%) y12 517.78 (1.4%) y15 410.25 (1.6%) y20 279.31 (5.7%) y30 202.16 (49.0%) y40 6113.26 (99.0%) y60 235364.52 (100.0%)
       tail era: not reached by y60
-  stuffing_attack        y1 878.78 (0.6%) y4 743.12 (0.6%) y8 602.64 (0.7%) y10 536.52 (0.7%) y12 478.87 (0.8%) y15 402.69 (0.9%) y20 299.08 (1.1%) y30 162.99 (1.8%) y40 88.86 (3.1%) y60 27.12 (9.5%)
+  stuffing_attack        y1 878.82 (0.6%) y4 743.11 (0.6%) y8 602.65 (0.7%) y10 536.54 (0.7%) y12 478.89 (0.8%) y15 402.69 (0.9%) y20 299.07 (1.1%) y30 162.98 (1.8%) y40 88.85 (3.1%) y60 27.13 (9.5%)
       tail era: not reached by y60
-  stake_concentration    y1 857.45 (0.6%) y4 744.32 (0.6%) y8 603.61 (0.7%) y10 537.38 (0.7%) y12 479.64 (0.8%) y15 403.34 (0.9%) y20 299.56 (1.1%) y30 163.25 (1.8%) y40 89.00 (3.1%) y60 27.16 (9.5%)
+  stake_concentration    y1 857.46 (0.6%) y4 744.31 (0.6%) y8 603.61 (0.7%) y10 537.40 (0.7%) y12 479.65 (0.8%) y15 403.34 (0.9%) y20 299.55 (1.1%) y30 163.24 (1.8%) y40 88.99 (3.1%) y60 27.17 (9.5%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
       tail era: not reached by y60
-  mass_unstaking         y1 857.45 (0.6%) y4 744.32 (0.6%) y8 603.61 (0.7%) y10 537.38 (0.7%) y12 479.64 (0.8%) y15 403.34 (0.9%) y20 299.56 (1.1%) y30 163.25 (1.8%) y40 89.00 (3.1%) y60 27.16 (9.5%)
+  mass_unstaking         y1 857.46 (0.6%) y4 744.31 (0.6%) y8 603.61 (0.7%) y10 537.40 (0.7%) y12 479.65 (0.8%) y15 403.34 (0.9%) y20 299.55 (1.1%) y30 163.24 (1.8%) y40 88.99 (3.1%) y60 27.17 (9.5%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
       tail era: not reached by y60
-  chain_bootstrap        y1 685.60 (0.1%) y4 772.24 (0.6%) y8 759.55 (0.8%) y10 654.66 (0.8%) y12 562.82 (0.9%) y15 446.99 (1.0%) y20 302.48 (1.3%) y30 137.24 (2.5%) y40 62.60 (5.0%) y60 14.45 (20.7%)
+  chain_bootstrap        y1 685.60 (0.1%) y4 772.22 (0.6%) y8 759.51 (0.8%) y10 654.67 (0.8%) y12 562.82 (0.9%) y15 447.00 (1.0%) y20 302.48 (1.3%) y30 137.24 (2.5%) y40 62.60 (5.0%) y60 14.45 (20.7%)
       tail era: not reached by y60
   late_chain_tail        y1 64.51 (3.1%) y4 50.74 (5.9%) y8 37.19 (5.9%) y10 31.78 (6.9%) y12 27.21 (8.1%) y15 21.58 (10.2%) y20 14.80 (14.9%) y30 8.10 (27.2%) y40 5.52 (39.8%) y60 3.25 (67.5%)
       tail era: not reached by y60
-  high_history_low_activ y1 1104.77 (0.8%) y4 904.54 (0.8%) y8 685.64 (1.8%) y10 590.09 (1.7%) y12 506.43 (1.6%) y15 400.98 (1.4%) y20 271.43 (1.7%) y30 100.32 (1.1%) y40 61.47 (1.8%) y60 23.29 (4.7%)
+  high_history_low_activ y1 1105.24 (0.8%) y4 904.91 (0.9%) y8 685.69 (1.8%) y10 590.12 (1.7%) y12 506.45 (1.6%) y15 401.00 (1.4%) y20 271.44 (1.7%) y30 100.32 (1.1%) y40 61.47 (1.8%) y60 23.29 (4.8%)
       tail era: not reached by y60
 
 EI-2 — ROW 3, PREDICTABILITY. The year each run first holds 50 % and 80 % of the asymptote,
@@ -100,24 +100,24 @@ and in brackets its distance in years from the neutral trajectory's, which produ
 neutral_height_reaching gives: 50 % at block 2907270 (y11.06), 80 % at block 6750472 (y25.69).
 Then the emitted fraction at the sampled years.
 == inherited | production x1
-  baseline_steady_state  50% y13.83 (+2.77); 80% y29.35 (+3.66)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.1% y30 80.8% y40 89.7% y60 97.1%
-  boom_bust_cycle        50% y13.83 (+2.77); 80% y28.95 (+3.26)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 63.5% y30 81.1% y40 90.2% y60 97.3%
-  sustained_growth       50% y13.83 (+2.77); 80% y26.80 (+1.11)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 65.2% y30 84.6% y40 93.2% y60 98.4%
-  stuffing_attack        50% y13.83 (+2.77); 80% y29.35 (+3.66)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.1% y30 80.8% y40 89.7% y60 97.1%
-  stake_concentration    50% y13.83 (+2.77); 80% y29.35 (+3.66)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.1% y30 80.8% y40 89.7% y60 97.1%
-  mass_unstaking         50% y13.83 (+2.77); 80% y29.35 (+3.66)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.1% y30 80.8% y40 89.7% y60 97.1%
-  chain_bootstrap        50% y13.83 (+2.77); 80% y27.01 (+1.32)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.6% y30 84.3% y40 93.1% y60 98.6%
+  baseline_steady_state  50% y13.83 (+2.77); 80% y29.36 (+3.68)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.0% y30 80.8% y40 89.7% y60 97.1%
+  boom_bust_cycle        50% y13.83 (+2.77); 80% y29.47 (+3.78)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 63.3% y30 80.5% y40 89.7% y60 97.1%
+  sustained_growth       50% y13.83 (+2.77); 80% y26.85 (+1.16)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 65.1% y30 84.5% y40 93.1% y60 98.4%
+  stuffing_attack        50% y13.83 (+2.77); 80% y29.36 (+3.68)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.0% y30 80.8% y40 89.7% y60 97.1%
+  stake_concentration    50% y13.83 (+2.77); 80% y29.36 (+3.68)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.0% y30 80.8% y40 89.7% y60 97.1%
+  mass_unstaking         50% y13.83 (+2.77); 80% y29.36 (+3.68)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.0% y30 80.8% y40 89.7% y60 97.1%
+  chain_bootstrap        50% y13.83 (+2.77); 80% y27.07 (+1.38)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.4% y30 84.2% y40 93.0% y60 98.6%
   late_chain_tail        50% before the fold; 80% before the fold
       emitted y1 95.4% y4 96.4% y8 97.4% y10 97.8% y12 98.1% y15 98.5% y20 99.0% y30 99.6% y40 99.8% y60 100.0%
-  high_history_low_activ 50% y13.83 (+2.77); 80% y31.04 (+5.36)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 65.2% y30 78.9% y40 87.2% y60 95.3%
+  high_history_low_activ 50% y13.83 (+2.77); 80% y31.13 (+5.44)
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 65.1% y30 78.8% y40 87.2% y60 95.3%
 == inherited | flat control
   baseline_steady_state  50% y13.83 (+2.77); 80% y32.11 (+6.42)
       emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 63.3% y30 77.8% y40 86.5% y60 95.1%
@@ -138,23 +138,23 @@ Then the emitted fraction at the sampled years.
   high_history_low_activ 50% y13.83 (+2.77); 80% y32.11 (+6.42)
       emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 63.3% y30 77.8% y40 86.5% y60 95.1%
 == re-derived | production x1
-  baseline_steady_state  50% y11.06 (-0.00); 80% y25.70 (+0.01)
+  baseline_steady_state  50% y11.06 (-0.00); 80% y25.69 (+0.01)
       emitted y1 6.1% y4 22.2% y8 39.4% y10 46.6% y12 52.9% y15 60.9% y20 71.4% y30 84.7% y40 91.8% y60 97.7%
   boom_bust_cycle        50% y10.43 (-0.63); 80% y24.39 (-1.30)
       emitted y1 7.8% y4 23.1% y8 40.9% y10 48.2% y12 54.6% y15 63.3% y20 73.2% y30 86.1% y40 92.8% y60 98.0%
   sustained_growth       50% y8.82 (-2.24); 80% y20.07 (-5.62)
       emitted y1 6.1% y4 26.0% y8 46.6% y10 54.6% y12 61.4% y15 69.8% y20 79.9% y30 91.1% y40 96.1% y60 99.0%
   stuffing_attack        50% y11.04 (-0.03); 80% y25.67 (-0.02)
-      emitted y1 6.2% y4 22.3% y8 39.5% y10 46.6% y12 52.9% y15 61.0% y20 71.5% y30 84.8% y40 91.8% y60 97.7%
-  stake_concentration    50% y11.06 (-0.00); 80% y25.70 (+0.01)
+      emitted y1 6.2% y4 22.3% y8 39.5% y10 46.7% y12 52.9% y15 61.0% y20 71.5% y30 84.8% y40 91.8% y60 97.7%
+  stake_concentration    50% y11.06 (-0.00); 80% y25.69 (+0.01)
       emitted y1 6.1% y4 22.2% y8 39.4% y10 46.6% y12 52.9% y15 60.9% y20 71.4% y30 84.7% y40 91.8% y60 97.7%
-  mass_unstaking         50% y11.06 (-0.00); 80% y25.70 (+0.01)
+  mass_unstaking         50% y11.06 (-0.00); 80% y25.69 (+0.01)
       emitted y1 6.1% y4 22.2% y8 39.4% y10 46.6% y12 52.9% y15 60.9% y20 71.4% y30 84.7% y40 91.8% y60 97.7%
   chain_bootstrap        50% y9.89 (-1.17); 80% y21.15 (-4.54)
       emitted y1 4.9% y4 19.2% y8 41.7% y10 50.4% y12 57.9% y15 67.0% y20 78.0% y30 90.3% y40 95.7% y60 99.2%
   late_chain_tail        50% before the fold; 80% before the fold
       emitted y1 95.4% y4 96.4% y8 97.4% y10 97.8% y12 98.1% y15 98.5% y20 99.0% y30 99.6% y40 99.8% y60 100.0%
-  high_history_low_activ 50% y8.51 (-2.55); 80% y19.76 (-5.93)
+  high_history_low_activ 50% y8.51 (-2.55); 80% y19.76 (-5.92)
       emitted y1 7.8% y4 27.8% y8 47.9% y10 55.7% y12 62.4% y15 70.5% y20 80.4% y30 88.1% y40 92.8% y60 97.4%
 == re-derived | flat control
   baseline_steady_state  50% y11.06 (-0.00); 80% y25.69 (+0.00)
@@ -173,7 +173,7 @@ Then the emitted fraction at the sampled years.
       emitted y1 4.9% y4 19.2% y8 41.7% y10 50.4% y12 57.9% y15 67.0% y20 78.0% y30 90.3% y40 95.7% y60 99.1%
   late_chain_tail        50% before the fold; 80% before the fold
       emitted y1 95.4% y4 96.4% y8 97.3% y10 97.7% y12 98.0% y15 98.4% y20 98.9% y30 99.4% y40 99.7% y60 99.9%
-  high_history_low_activ 50% y8.51 (-2.55); 80% y19.76 (-5.92)
+  high_history_low_activ 50% y8.51 (-2.55); 80% y19.77 (-5.92)
       emitted y1 7.8% y4 27.8% y8 47.9% y10 55.7% y12 62.4% y15 70.5% y20 80.4% y30 88.1% y40 92.8% y60 97.4%
 
 EI-4 — CAPACITY. On the baseline scenario, the first year whose blocks carry its 50 a block
@@ -212,27 +212,27 @@ step schedule (step_50_200_50) is declared; boom-bust and the stuffing attack ar
       +480:0.800/0.14% +600:0.800/0.14% +720:0.800/0.14% +840:0.800/0.14% +960:0.800/0.14%
       +1080:0.800/0.14% +1200:0.800/0.14% +1320:0.800/0.14% +1440:0.800/0.15% +1560:0.800/0.15%
       +1680:0.800/0.15% +1800:0.800/0.15% +1920:0.800/0.15% +2040:0.800/0.15%
-== re-derived | step_50_200_50 | edge at block 262800: M_r 1.025 -> 1.300, 95 % in 234 blocks; burn 3.08% -> 6.07%, 95 % in 1994 blocks
-      -120:1.048/3.11% +0:1.025/3.08% +120:1.154/3.27% +240:1.296/3.47% +360:1.300/3.66%
-      +480:1.300/3.88% +600:1.300/4.08% +720:1.300/4.33% +840:1.300/4.44% +960:1.300/4.56%
-      +1080:1.300/4.69% +1200:1.300/4.83% +1320:1.300/4.99% +1440:1.300/5.17% +1560:1.300/5.34%
-      +1680:1.300/5.56% +1800:1.300/5.73% +1920:1.300/5.81% +2040:1.300/5.96%
-== re-derived | step_50_200_50 | edge at block 525600: M_r 1.300 -> 1.001, 95 % in 716 blocks; burn 13.17% -> 6.73%, 95 % in 693 blocks
-      -120:1.300/13.09% +0:1.300/13.18% +120:1.300/12.19% +240:1.300/11.13% +360:1.300/10.07%
+== re-derived | step_50_200_50 | edge at block 262800: M_r 1.025 -> 1.300, 95 % in 208 blocks; burn 3.08% -> 5.89%, 95 % in 1802 blocks
+      -120:1.048/3.11% +0:1.025/3.08% +120:1.171/3.29% +240:1.300/3.51% +360:1.300/3.72%
+      +480:1.300/3.96% +600:1.300/4.17% +720:1.300/4.44% +840:1.300/4.56% +960:1.300/4.68%
+      +1080:1.300/4.82% +1200:1.300/4.97% +1320:1.300/5.14% +1440:1.300/5.32% +1560:1.300/5.48%
+      +1680:1.300/5.63% +1800:1.300/5.75% +1920:1.300/5.81% +2040:1.300/5.87%
+== re-derived | step_50_200_50 | edge at block 525600: M_r 1.300 -> 1.001, 95 % in 716 blocks; burn 13.18% -> 6.73%, 95 % in 693 blocks
+      -120:1.300/13.09% +0:1.300/13.19% +120:1.300/12.19% +240:1.300/11.13% +360:1.300/10.07%
       +480:1.300/8.95% +600:1.300/8.07% +720:0.994/6.70% +840:0.981/6.65% +960:0.972/6.62%
-      +1080:0.987/6.67% +1200:0.993/6.69% +1320:0.986/6.67% +1440:1.015/6.77% +1560:1.027/6.81%
-      +1680:1.021/6.79% +1800:0.992/6.70% +1920:0.997/6.72% +2040:1.020/6.80%
+      +1080:0.987/6.68% +1200:0.993/6.70% +1320:0.986/6.67% +1440:1.015/6.77% +1560:1.027/6.82%
+      +1680:1.021/6.80% +1800:0.992/6.70% +1920:0.997/6.72% +2040:1.020/6.80%
 == re-derived | boom_bust_cycle | edge at block 262800: M_r 1.300 -> 0.800, 95 % in 579 blocks; burn 6.83% -> 2.12%, 95 % in 699 blocks
       -120:1.300/6.89% +0:1.300/6.83% +120:1.300/6.32% +240:1.300/5.74% +360:1.300/5.08%
       +480:1.230/4.34% +600:0.800/3.32% +720:0.800/2.12% +840:0.800/2.15% +960:0.800/2.14%
       +1080:0.800/2.14% +1200:0.800/2.15% +1320:0.800/2.13% +1440:0.800/2.16% +1560:0.800/2.10%
       +1680:0.800/2.11% +1800:0.800/2.10% +1920:0.800/2.09% +2040:0.800/2.10%
-== re-derived | boom_bust_cycle | edge at block 525600: M_r 0.800 -> 1.300, 95 % in 447 blocks; burn 3.34% -> 10.70%, 95 % in 1409 blocks
-      -120:0.800/3.30% +0:0.800/3.34% +120:0.800/4.49% +240:0.800/5.47% +360:1.063/6.36%
-      +480:1.300/7.19% +600:1.300/8.00% +720:1.300/8.76% +840:1.300/9.00% +960:1.300/9.26%
-      +1080:1.300/9.55% +1200:1.300/9.85% +1320:1.300/10.07% +1440:1.300/10.43% +1560:1.300/10.66%
-      +1680:1.300/10.73% +1800:1.300/10.68% +1920:1.300/10.67% +2040:1.300/10.80%
-== re-derived | stuffing_attack | edge at block 21600: M_r 1.300 -> 1.007, 95 % in 819 blocks; burn 0.76% -> 0.36%, 95 % in 693 blocks
+== re-derived | boom_bust_cycle | edge at block 525600: M_r 0.800 -> 1.300, 95 % in 424 blocks; burn 3.34% -> 10.71%, 95 % in 1351 blocks
+      -120:0.800/3.30% +0:0.800/3.34% +120:0.800/4.56% +240:0.819/5.58% +360:1.113/6.51%
+      +480:1.300/7.36% +600:1.300/8.20% +720:1.300/8.98% +840:1.300/9.23% +960:1.300/9.50%
+      +1080:1.300/9.79% +1200:1.300/10.08% +1320:1.300/10.26% +1440:1.300/10.60% +1560:1.300/10.76%
+      +1680:1.300/10.80% +1800:1.300/10.70% +1920:1.300/10.68% +2040:1.300/10.84%
+== re-derived | stuffing_attack | edge at block 21600: M_r 1.300 -> 1.007, 95 % in 819 blocks; burn 0.76% -> 0.36%, 95 % in 692 blocks
       -120:1.300/0.74% +0:1.300/0.76% +120:1.300/0.71% +240:1.300/0.65% +360:1.300/0.60%
       +480:1.300/0.53% +600:1.300/0.46% +720:1.063/0.36% +840:1.014/0.35% +960:1.019/0.35%
       +1080:1.046/0.36% +1200:1.030/0.36% +1320:1.049/0.36% +1440:1.031/0.36% +1560:1.060/0.37%
@@ -263,54 +263,54 @@ change less its fees, SKL).
   inherited     5   51% unenforced edge          0      0       -          0.0           0.00
   inherited     5   51% enforced   uniform       0      0       -          0.0           0.00
   inherited     5   51% enforced   edge          0      0       -          0.0           0.00
-  inherited    30   10% unenforced uniform    1464    923  1.0273          0.0         613.64
-  inherited    30   10% unenforced edge       1464    923  1.0273          0.0         613.64
-  inherited    30   10% enforced   uniform    1464    923  1.0273       8516.7         604.96
-  inherited    30   10% enforced   edge       1464    923  1.0273       8516.7         604.96
-  inherited    30   20% unenforced uniform    2773    986  1.0487          0.0        2321.00
-  inherited    30   20% unenforced edge       2773    986  1.0487          0.0        2321.00
-  inherited    30   20% enforced   uniform    2821    988  1.0494      16728.3        2339.23
-  inherited    30   20% enforced   edge       2821    988  1.0494      16728.3        2339.23
-  inherited    30   33% unenforced uniform    4563   1214  1.0696          0.0        6270.37
-  inherited    30   33% unenforced edge       4563   1214  1.0696          0.0        6270.37
-  inherited    30   33% enforced   uniform    4751   1215  1.0726      29010.1        6502.16
-  inherited    30   33% enforced   edge       4751   1215  1.0726      29010.1        6502.16
-  inherited    30   51% unenforced uniform    7780   1276  1.1153          0.0       16570.92
-  inherited    30   51% unenforced edge       7780   1276  1.1153          0.0       16570.92
-  inherited    30   51% enforced   uniform    8031   1276  1.1192      51602.8       17052.09
-  inherited    30   51% enforced   edge       8031   1276  1.1192      51602.8       17052.09
-  re-derived    5   10% unenforced uniform    3019   1120  1.0649          0.0        4423.73
-  re-derived    5   10% unenforced edge       3019   1120  1.0649          0.0        4423.73
-  re-derived    5   10% enforced   uniform    3019   1120  1.0649       3518.3        4388.38
-  re-derived    5   10% enforced   edge       3019   1120  1.0649       3518.3        4388.38
-  re-derived    5   20% unenforced uniform    5468   1188  1.0987          0.0       16053.78
-  re-derived    5   20% unenforced edge       5468   1188  1.0987          0.0       16053.78
-  re-derived    5   20% enforced   uniform    5468   1188  1.0987       6579.6       15986.66
-  re-derived    5   20% enforced   edge       5468   1188  1.0987       6579.6       15986.66
-  re-derived    5   33% unenforced uniform    8861   1342  1.1374          0.0       42842.79
-  re-derived    5   33% unenforced edge       8861   1342  1.1374          0.0       42842.79
-  re-derived    5   33% enforced   uniform    8861   1342  1.1374      11144.9       42726.65
-  re-derived    5   33% enforced   edge       8861   1342  1.1374      11144.9       42726.65
-  re-derived    5   51% unenforced uniform   14239   1389  1.1999          0.0      101357.72
-  re-derived    5   51% unenforced edge      14239   1389  1.1999          0.0      101357.72
-  re-derived    5   51% enforced   uniform   14239   1389  1.1999      18974.8      101153.40
-  re-derived    5   51% enforced   edge      14239   1389  1.1999      18974.8      101153.40
-  re-derived   30   10% unenforced uniform    2575    975  1.0459          0.0         869.98
-  re-derived   30   10% unenforced edge       2575    975  1.0459          0.0         869.98
-  re-derived   30   10% enforced   uniform    2575    975  1.0459       3649.4         830.99
-  re-derived   30   10% enforced   edge       2575    975  1.0459       3649.4         830.99
-  re-derived   30   20% unenforced uniform    4803   1219  1.0729          0.0        3251.00
-  re-derived   30   20% unenforced edge       4803   1219  1.0729          0.0        3251.00
-  re-derived   30   20% enforced   uniform    4803   1219  1.0729       7061.3        3174.51
-  re-derived   30   20% enforced   edge       4803   1219  1.0729       7061.3        3174.51
-  re-derived   30   33% unenforced uniform    7642   1234  1.1172          0.0        8512.14
-  re-derived   30   33% unenforced edge       7642   1234  1.1172          0.0        8512.14
-  re-derived   30   33% enforced   uniform    7642   1234  1.1172      11825.3        8381.51
-  re-derived   30   33% enforced   edge       7642   1234  1.1172      11825.3        8381.51
-  re-derived   30   51% unenforced uniform   12655   1318  1.1806          0.0       21384.21
-  re-derived   30   51% unenforced edge      12655   1318  1.1806          0.0       21384.21
-  re-derived   30   51% enforced   uniform   12655   1318  1.1806      21333.3       21140.45
-  re-derived   30   51% enforced   edge      12655   1318  1.1806      21333.3       21140.45
+  inherited    30   10% unenforced uniform    1464    923  1.0273          0.0         614.15
+  inherited    30   10% unenforced edge       1464    923  1.0273          0.0         614.15
+  inherited    30   10% enforced   uniform    1464    923  1.0273       8523.7         605.46
+  inherited    30   10% enforced   edge       1464    923  1.0273       8523.7         605.46
+  inherited    30   20% unenforced uniform    2773    986  1.0487          0.0        2322.84
+  inherited    30   20% unenforced edge       2773    986  1.0487          0.0        2322.84
+  inherited    30   20% enforced   uniform    2821    988  1.0494      16738.8        2341.10
+  inherited    30   20% enforced   edge       2821    988  1.0494      16738.8        2341.10
+  inherited    30   33% unenforced uniform    4563   1214  1.0696          0.0        6275.26
+  inherited    30   33% unenforced edge       4563   1214  1.0696          0.0        6275.26
+  inherited    30   33% enforced   uniform    4751   1215  1.0726      29030.5        6507.24
+  inherited    30   33% enforced   edge       4751   1215  1.0726      29030.5        6507.24
+  inherited    30   51% unenforced uniform    7780   1276  1.1153          0.0       16584.01
+  inherited    30   51% unenforced edge       7780   1276  1.1153          0.0       16584.01
+  inherited    30   51% enforced   uniform    8031   1276  1.1192      51638.5       17065.52
+  inherited    30   51% enforced   edge       8031   1276  1.1192      51638.5       17065.52
+  re-derived    5   10% unenforced uniform    3402   1124  1.0709          0.0        4978.96
+  re-derived    5   10% unenforced edge       3402   1124  1.0709          0.0        4978.96
+  re-derived    5   10% enforced   uniform    3402   1124  1.0709       3793.8        4940.73
+  re-derived    5   10% enforced   edge       3402   1124  1.0709       3793.8        4940.73
+  re-derived    5   20% unenforced uniform    6198   1200  1.1092          0.0       18176.75
+  re-derived    5   20% unenforced edge       6198   1200  1.1092          0.0       18176.75
+  re-derived    5   20% enforced   uniform    6198   1200  1.1092       7167.2       18103.29
+  re-derived    5   20% enforced   edge       6198   1200  1.1092       7167.2       18103.29
+  re-derived    5   33% unenforced uniform   10020   1375  1.1508          0.0       48399.08
+  re-derived    5   33% unenforced edge      10020   1375  1.1508          0.0       48399.08
+  re-derived    5   33% enforced   uniform   10020   1375  1.1508      12169.4       48271.35
+  re-derived    5   33% enforced   edge      10020   1375  1.1508      12169.4       48271.35
+  re-derived    5   51% unenforced uniform   16011   1394  1.2102          0.0      107074.18
+  re-derived    5   51% unenforced edge      16011   1394  1.2102          0.0      107074.18
+  re-derived    5   51% enforced   uniform   16011   1394  1.2102      20477.7      106851.46
+  re-derived    5   51% enforced   edge      16011   1394  1.2102      20477.7      106851.46
+  re-derived   30   10% unenforced uniform    2894    987  1.0512          0.0         973.15
+  re-derived   30   10% unenforced edge       2894    987  1.0512          0.0         973.15
+  re-derived   30   10% enforced   uniform    2894    987  1.0512       3926.6         931.07
+  re-derived   30   10% enforced   edge       2894    987  1.0512       3926.6         931.07
+  re-derived   30   20% unenforced uniform    5435   1225  1.0826          0.0        3666.14
+  re-derived   30   20% unenforced edge       5435   1225  1.0826          0.0        3666.14
+  re-derived   30   20% enforced   uniform    5435   1225  1.0826       7689.4        3582.40
+  re-derived   30   20% enforced   edge       5435   1225  1.0826       7689.4        3582.40
+  re-derived   30   33% unenforced uniform    8659   1239  1.1328          0.0        9616.99
+  re-derived   30   33% unenforced edge       8659   1239  1.1328          0.0        9616.99
+  re-derived   30   33% enforced   uniform    8659   1239  1.1328      12978.9        9472.51
+  re-derived   30   33% enforced   edge       8659   1239  1.1328      12978.9        9472.51
+  re-derived   30   51% unenforced uniform   14245   1328  1.1950          0.0       23151.40
+  re-derived   30   51% unenforced edge      14245   1328  1.1950          0.0       23151.40
+  re-derived   30   51% enforced   uniform   14245   1328  1.1950      23312.8       22882.12
+  re-derived   30   51% enforced   edge      14245   1328  1.1950      23312.8       22882.12
 
 EI-3 — ROW 5, EVERY MINER STUFFS (added after the registered run, on review). Every block's
 producer lists its own bodies in its free room for 2160 blocks from the start of a year, so
@@ -321,12 +321,12 @@ the bodies' fees against no stuffing (SKL).
   arm           y fee         bodies  at rest    mean    run   net gain SKL
   inherited     5 unenforced       0   0.8000  0.8000      0           0.00
   inherited     5 enforced         0   0.8000  0.8000      0           0.00
-  inherited    30 unenforced   49229   1.3000  1.2535   2051      119273.11
-  inherited    30 enforced     51437   1.3000  1.2535   2051      118788.12
-  re-derived    5 unenforced   80365   1.3000  1.2875   2160      478312.34
-  re-derived    5 enforced     80365   1.3000  1.2875   2160      476896.59
-  re-derived   30 unenforced   70957   1.3000  1.2705   2098      102546.90
-  re-derived   30 enforced     70957   1.3000  1.2705   2098      100574.27
+  inherited    30 unenforced   49229   1.3000  1.2535   2051      119367.28
+  inherited    30 enforced     51437   1.3000  1.2535   2051      118882.09
+  re-derived    5 unenforced   90446   1.3000  1.2890   2160      480210.53
+  re-derived    5 enforced     90446   1.3000  1.2890   2160      478650.36
+  re-derived   30 unenforced   79457   1.3000  1.2735   2103      103521.81
+  re-derived   30 enforced     79457   1.3000  1.2735   2103      101319.13
 
 EI-5 — STUFFING. The ESR-7 envelope's minimum on each chain (today; and with the floor
 enforced on a block's own bodies) per archival byte, over the relay floor's rate at the same
@@ -335,22 +335,22 @@ member: its net cost per archival byte it added, over the floor at its start (ne
 it gains), at the 20 % share.
 == inherited
   baseline_steady_state  y5   constrained floor 17975 atomic/B: today 3.699, enforced 3.760 floors/B
-  baseline_steady_state  y20  carried     floor 1813 atomic/B: today 2.348, enforced 2.625 floors/B
-  baseline_steady_state  y45  tail        floor 376 atomic/B: today 1.665, enforced 2.058 floors/B
-  high_history_low_activ y50  below zone  floor 2681 atomic/B: today 0.000, enforced 0.199 floors/B
+  baseline_steady_state  y20  carried     floor 1815 atomic/B: today 2.350, enforced 2.627 floors/B
+  baseline_steady_state  y45  tail        floor 376 atomic/B: today 1.664, enforced 2.056 floors/B
+  high_history_low_activ y50  below zone  floor 2693 atomic/B: today 0.000, enforced 0.192 floors/B
   window-edge stuffer    y5   unenforced  0 archival bytes: - (listed nothing) floors/B
   window-edge stuffer    y5   enforced    0 archival bytes: - (listed nothing) floors/B
-  window-edge stuffer    y30  unenforced  35014671 archival bytes: -77.893 floors/B
-  window-edge stuffer    y30  enforced    35620767 archival bytes: -77.169 floors/B
+  window-edge stuffer    y30  unenforced  35039925 archival bytes: -77.898 floors/B
+  window-edge stuffer    y30  enforced    35646021 archival bytes: -77.175 floors/B
 == re-derived
-  baseline_steady_state  y5   constrained floor 6259 atomic/B: today 0.000, enforced 0.107 floors/B
-  baseline_steady_state  y20  carried     floor 3671 atomic/B: today 2.100, enforced 2.428 floors/B
-  baseline_steady_state  y45  tail        floor 892 atomic/B: today 0.000, enforced 0.372 floors/B
-  high_history_low_activ y50  below zone  floor 381 atomic/B: today 0.000, enforced 0.206 floors/B
-  window-edge stuffer    y5   unenforced  65544916 archival bytes: -35.318 floors/B
-  window-edge stuffer    y5   enforced    65544916 archival bytes: -35.170 floors/B
-  window-edge stuffer    y30  unenforced  60647481 archival bytes: -26.736 floors/B
-  window-edge stuffer    y30  enforced    60647481 archival bytes: -26.107 floors/B
+  baseline_steady_state  y5   constrained floor 5957 atomic/B: today 0.000, enforced 0.106 floors/B
+  baseline_steady_state  y20  carried     floor 3494 atomic/B: today 2.583, enforced 2.862 floors/B
+  baseline_steady_state  y45  tail        floor 849 atomic/B: today 0.000, enforced 0.359 floors/B
+  high_history_low_activ y50  below zone  floor 362 atomic/B: today 0.000, enforced 0.199 floors/B
+  window-edge stuffer    y5   unenforced  74295426 archival bytes: -37.069 floors/B
+  window-edge stuffer    y5   enforced    74295426 archival bytes: -36.919 floors/B
+  window-edge stuffer    y30  unenforced  68627745 archival bytes: -27.984 floors/B
+  window-edge stuffer    y30  enforced    68627745 archival bytes: -27.344 floors/B
 
 EI-6 — HIGH ELASTICITY. The 15/80/5 mix with High's share at 5, 2.5, 1 and 0 %, the
 share it gives up moved to Standard, and an elastic arm (a declared behaviour): High keeps
@@ -358,35 +358,35 @@ share it gives up moved to Standard, and an elastic arm (a declared behaviour): 
 Per cell: A1's onset (flat-25, best), its fee leg at the flat-25 onset, and miner income
 per block at the sampled years (SKL).
 == inherited | 15/80/5 x1.000
-  baseline_steady_state  onset flat-25 y38, best y51; fee leg 509776.5 SKL/yr (84.5%) at y38
-      owed y1 863.33 y4 776.18 y8 660.73 y10 605.33 y12 553.62 y15 482.74 y20 413.26 y30 219.85 y40 118.31 y60 33.82
+  baseline_steady_state  onset flat-25 y38, best y51; fee leg 510246.0 SKL/yr (84.5%) at y38
+      owed y1 863.33 y4 776.18 y8 660.73 y10 605.33 y12 553.62 y15 482.74 y20 413.04 y30 220.05 y40 118.42 y60 33.85
 == inherited | 15/82.5/2.5 x1.000
-  baseline_steady_state  onset flat-25 y34, best y43; fee leg 340108.6 SKL/yr (65.1%) at y34
-      owed y1 787.15 y4 707.58 y8 602.06 y10 551.95 y12 504.80 y15 439.95 y20 392.88 y30 211.55 y40 113.85 y60 32.55
+  baseline_steady_state  onset flat-25 y34, best y43; fee leg 340382.7 SKL/yr (65.1%) at y34
+      owed y1 787.15 y4 707.58 y8 602.06 y10 551.95 y12 504.80 y15 439.95 y20 393.16 y30 211.75 y40 113.95 y60 32.58
 == inherited | 15/84/1 x1.000
-  baseline_steady_state  onset flat-25 y31, best y37; fee leg 198347.3 SKL/yr (39.6%) at y31
-      owed y1 741.60 y4 666.35 y8 566.93 y10 519.93 y12 475.59 y15 414.30 y20 382.75 y30 206.61 y40 111.21 y60 31.78
+  baseline_steady_state  onset flat-25 y32, best y37; fee leg 192927.5 SKL/yr (42.9%) at y32
+      owed y1 741.60 y4 666.35 y8 566.93 y10 519.93 y12 475.59 y15 414.30 y20 383.07 y30 206.80 y40 111.31 y60 31.81
 == inherited | 15/85/0 x1.000
-  baseline_steady_state  onset flat-25 y30, best y32; fee leg 72684.1 SKL/yr (16.9%) at y30
-      owed y1 711.09 y4 638.76 y8 543.56 y10 498.55 y12 456.00 y15 397.31 y20 376.23 y30 203.31 y40 109.41 y60 31.28
+  baseline_steady_state  onset flat-25 y30, best y32; fee leg 72729.2 SKL/yr (16.9%) at y30
+      owed y1 711.09 y4 638.76 y8 543.56 y10 498.55 y12 456.00 y15 397.31 y20 376.57 y30 203.50 y40 109.51 y60 31.31
 == inherited | 15/80/5 elastic x1.000
-  baseline_steady_state  onset flat-25 y38, best y51; fee leg 509776.5 SKL/yr (84.5%) at y38
-      owed y1 863.33 y4 776.18 y8 660.73 y10 605.33 y12 553.62 y15 482.74 y20 413.26 y30 219.85 y40 118.31 y60 33.82
+  baseline_steady_state  onset flat-25 y38, best y51; fee leg 510246.0 SKL/yr (84.5%) at y38
+      owed y1 863.33 y4 776.18 y8 660.73 y10 605.33 y12 553.62 y15 482.74 y20 413.04 y30 220.05 y40 118.42 y60 33.85
 == re-derived | 15/80/5 x1.000
-  baseline_steady_state  onset flat-25 y32, best y45; fee leg 557290.7 SKL/yr (73.2%) at y32
-      owed y1 917.55 y4 797.23 y8 646.34 y10 574.93 y12 512.79 y15 432.31 y20 320.26 y30 173.38 y40 93.31 y60 26.68
+  baseline_steady_state  onset flat-25 y32, best y44; fee leg 531085.9 SKL/yr (72.3%) at y32
+      owed y1 914.42 y4 794.47 y8 644.09 y10 572.93 y12 510.97 y15 430.76 y20 319.10 y30 172.75 y40 92.96 y60 26.58
 == re-derived | 15/82.5/2.5 x1.000
-  baseline_steady_state  onset flat-25 y30, best y39; fee leg 387540.8 SKL/yr (57.6%) at y30
-      owed y1 893.52 y4 776.09 y8 629.01 y10 559.78 y12 499.26 y15 420.31 y20 311.46 y30 168.61 y40 90.74 y60 25.94
+  baseline_steady_state  onset flat-25 y30, best y39; fee leg 369106.1 SKL/yr (56.4%) at y30
+      owed y1 891.55 y4 774.35 y8 627.60 y10 558.51 y12 498.10 y15 419.33 y20 310.74 y30 168.20 y40 90.52 y60 25.88
 == re-derived | 15/84/1 x1.000
-  baseline_steady_state  onset flat-25 y28, best y35; fee leg 275031.1 SKL/yr (40.8%) at y28
-      owed y1 879.30 y4 763.39 y8 618.73 y10 550.64 y12 491.17 y15 413.11 y20 306.17 y30 165.73 y40 89.21 y60 25.50
+  baseline_steady_state  onset flat-25 y28, best y34; fee leg 261860.8 SKL/yr (39.7%) at y28
+      owed y1 878.01 y4 762.27 y8 617.82 y10 549.81 y12 490.40 y15 412.49 y20 305.70 y30 165.46 y40 89.06 y60 25.46
 == re-derived | 15/85/0 x1.000
-  baseline_steady_state  onset flat-25 y27, best y31; fee leg 183397.1 SKL/yr (28.1%) at y27
-      owed y1 869.70 y4 754.95 y8 611.89 y10 544.60 y12 485.77 y15 408.36 y20 302.73 y30 163.84 y40 88.17 y60 25.21
+  baseline_steady_state  onset flat-25 y27, best y31; fee leg 174577.9 SKL/yr (27.1%) at y27
+      owed y1 868.88 y4 754.24 y8 611.30 y10 544.07 y12 485.27 y15 407.96 y20 302.43 y30 163.66 y40 88.07 y60 25.18
 == re-derived | 15/80/5 elastic x1.000
-  baseline_steady_state  onset flat-25 y32, best y45; fee leg 557515.7 SKL/yr (73.2%) at y32
-      owed y1 908.89 y4 790.86 y8 644.41 y10 574.59 y12 512.78 y15 432.31 y20 320.25 y30 173.38 y40 93.31 y60 26.68
+  baseline_steady_state  onset flat-25 y32, best y44; fee leg 531201.2 SKL/yr (72.3%) at y32
+      owed y1 908.09 y4 790.16 y8 643.42 y10 572.90 y12 510.97 y15 430.76 y20 319.10 y30 172.75 y40 92.96 y60 26.58
 
 EI-7 — MEDIAN PATH-DEPENDENCE. The inherited arm's 15/80/5 baseline with a demand blip, the
 demand multiplied for a number of blocks from the start of a year. Registered: one volume
@@ -395,24 +395,24 @@ longest blip that cannot move a median over 100000 blocks; then, on review, doub
 60000, 100000 and 200000 blocks, a halving, and the stuffing attack's x5 for 21600 blocks and for
 100000, each then stopped. Per run: the year blocks grow, the long-term median at y30 and
 y60 (KB), and Economy carried over Economy demanded over the run.
-  blip none                     blocks grow y19    median y30  994K y60  994K; Economy served 68.8%
-  blip x2.0 at y17 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.8%
-  blip x2.0 at y18 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.8%
-  blip x2.0 at y19 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.8%
-  blip x2.0 at y20 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.8%
-  blip x2.0 at y21 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.8%
-  blip x1.5 at y19 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.8%
-  blip x3.0 at y19 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.8%
-  blip x2.0 at y17 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
-  blip x2.0 at y18 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
-  blip x2.0 at y19 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
-  blip x2.0 at y20 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.9%
-  blip x2.0 at y21 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.8%
-  blip x1.5 at y19 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.7%
-  blip x3.0 at y19 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.3%
-  blip x2.0 at y19 for 60000    blocks grow y19    median y30  994K y60  994K; Economy served 68.5%
-  blip x2.0 at y19 for 100000   blocks grow y19    median y30  994K y60  994K; Economy served 68.3%
+  blip none                     blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
+  blip x2.0 at y17 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
+  blip x2.0 at y18 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
+  blip x2.0 at y19 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
+  blip x2.0 at y20 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
+  blip x2.0 at y21 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
+  blip x1.5 at y19 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
+  blip x3.0 at y19 for 720      blocks grow y19    median y30  994K y60  994K; Economy served 68.6%
+  blip x2.0 at y17 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.4%
+  blip x2.0 at y18 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.4%
+  blip x2.0 at y19 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.4%
+  blip x2.0 at y20 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.4%
+  blip x2.0 at y21 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.7%
+  blip x1.5 at y19 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.5%
+  blip x3.0 at y19 for 50000    blocks grow y19    median y30  994K y60  994K; Economy served 68.2%
+  blip x2.0 at y19 for 60000    blocks grow y19    median y30  994K y60  994K; Economy served 68.4%
+  blip x2.0 at y19 for 100000   blocks grow y19    median y30  994K y60  994K; Economy served 68.2%
   blip x2.0 at y19 for 200000   blocks grow y19    median y30  994K y60  994K; Economy served 67.8%
-  blip x0.5 at y19 for 100000   blocks grow y19    median y30  994K y60  994K; Economy served 69.1%
+  blip x0.5 at y19 for 100000   blocks grow y19    median y30  994K y60  994K; Economy served 68.9%
   blip x5.0 at y19 for 21600    blocks grow y19    median y30  994K y60  994K; Economy served 69.4%
   blip x5.0 at y19 for 100000   blocks grow y19    median y30  994K y60  994K; Economy served 67.6%

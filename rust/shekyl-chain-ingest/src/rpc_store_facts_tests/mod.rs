@@ -29,7 +29,7 @@ use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_daemon_rpc::chain_facts::{BlockLookup, ChainFacts, FactsFault};
 
 use shekyl_daemon_rpc::info::{daemon_status, Disclosure};
-use shekyl_daemon_rpc::info_facts::{PeerFacts, PoolCounts, PoolScope, PoolState, SessionCounts};
+use shekyl_daemon_rpc::info_facts::{PeerFacts, PoolCounts, PoolScope, SessionCounts};
 use shekyl_daemon_rpc::methods::RpcFault;
 use shekyl_daemon_rpc::reads::{
     block_header_list, block_header_show, block_show, chain_coinbase_sum, chain_height, curve_show,
@@ -100,14 +100,14 @@ impl NodeFacts for TestNode {
     fn sync_view(&self) -> Result<shekyl_daemon_rpc::sync_facts::SyncViewFacts, FactsFault> {
         Err(FactsFault::NotReady)
     }
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolState<PoolCounts>, FactsFault> {
-        Ok(PoolState::Live(match scope {
+    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
+        Ok(match scope {
             PoolScope::Broadcast => PoolCounts {
                 broadcast: self.pool.broadcast,
                 unbroadcast: None,
             },
             PoolScope::WithUnbroadcast => self.pool,
-        }))
+        })
     }
     fn pool_spends(&self, key_images: &[shekyl_types::KeyImage]) -> Result<Vec<bool>, FactsFault> {
         Ok(key_images
@@ -119,20 +119,19 @@ impl NodeFacts for TestNode {
         &self,
         ids: &[shekyl_types::TxHash],
         _scope: PoolScope,
-    ) -> Result<PoolState<Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>>>, FactsFault> {
-        Ok(PoolState::Live(
-            ids.iter()
-                .map(|id| {
-                    self.pool_bodies
-                        .iter()
-                        .find(|tx| tx.txid_parts().hash == *id)
-                        .map(|tx| shekyl_daemon_rpc::store_facts::PoolBody {
-                            tx: tx.serialize(),
-                            shown: true,
-                        })
-                })
-                .collect(),
-        ))
+    ) -> Result<Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>>, FactsFault> {
+        Ok(ids
+            .iter()
+            .map(|id| {
+                self.pool_bodies
+                    .iter()
+                    .find(|tx| tx.txid_parts().hash == *id)
+                    .map(|tx| shekyl_daemon_rpc::store_facts::PoolBody {
+                        tx: tx.serialize(),
+                        shown: true,
+                    })
+            })
+            .collect())
     }
     fn peers(&self) -> Result<PeerFacts, FactsFault> {
         // An online node has its peer lists; `Offline` belongs to a node

@@ -1,0 +1,70 @@
+# GAP-7 floor capture — the BA-T10 zone row re-check: the zone fill at depths 2, 7 and 14 and the terms, at CEN-I4's shapes with #1575's RandomX
+# phase=rust
+# captured_utc=20261129T061205Z
+# host=<floor-device>  kernel=7.0.0-1024-raspi  aarch64
+# device_row: Raspberry Pi 4 Model B (PERFORMANCE_BASELINE.md §8.2); governor ondemand; one core (load 1.00 across the bench)
+# git_rev=a local merge of 8e61770ccedbf5f9380be57fa90d4ca3a4751966 (#1543) and 4c495163aa4061da0c79f52e07b8d39e9f671dc3 (#1575), made on the device and never pushed; the two parents are the reference. Between 4c495163aa and #1575's later head d97d311e4f nothing changes in shekyl-pow-randomx, shekyl-verify-cost, shekyl-fcmp* or shekyl-chain-rules.
+# rustc=rustc 1.94.0 (4a4ef493e 2026-03-02)
+# RUSTFLAGS=<unset> (the shipping generic-aarch64 regime); built on the device, as the 2026-11-28 sweep was
+# node stopped for the bench; ssh_sessions_during_bench=0; thermal max 56.0 C
+# sections: the door's terms and RandomX, then the zone fill at the 2026-11-28 fill shapes (2:19,7:16,14:10), then the composition
+# composition: zone fill = fill time / (transactions x weight) x 600 000 B, weights from gap7_block_verify_pi4_rust_20261128T062911Z.txt (same shapes); zone-point cold block = zone fill + RandomX; surge_max = (40 s - RandomX) / zone fill (batched bracket); the lone bracket is recomposed from the 2026-11-28 slot cells with this session's RandomX and lone Bp+
+
+## terms
+block_connect_terms/pqc_per_input/in1_out2_w13198
+                        time:   [1.0133 ms 1.0134 ms 1.0135 ms]
+                        thrpt:  [12.419 MiB/s 12.420 MiB/s 12.421 MiB/s]
+block_connect_terms/bp_lone/in1_out2_w13198
+                        time:   [18.895 ms 18.897 ms 18.899 ms]
+                        thrpt:  [681.96 KiB/s 682.04 KiB/s 682.11 KiB/s]
+block_connect_terms/parse/in1_out2_w13198
+                        time:   [5.1166 µs 5.1229 µs 5.1329 µs]
+                        thrpt:  [2.3947 GiB/s 2.3993 GiB/s 2.4023 GiB/s]
+
+block_connect_bp_batch/bp_batch46/out2
+                        time:   [171.84 ms 171.88 ms 171.93 ms]
+                        thrpt:  [267.55  elem/s 267.62  elem/s 267.68  elem/s]
+
+block_connect_pow/randomx_once_per_block
+                        time:   [1.3512 s 1.3519 s 1.3527 s]
+
+## fill
+
+block_connect_sweep_fill/d2_in19/budget600000_n4
+                        time:   [4.9742 s 4.9763 s 4.9788 s]
+                        thrpt:  [97.250 KiB/s 97.297 KiB/s 97.338 KiB/s]
+
+block_connect_sweep_fill/d2_in19/budget2400000_n19
+                        time:   [23.657 s 23.661 s 23.665 s]
+                        thrpt:  [97.186 KiB/s 97.201 KiB/s 97.217 KiB/s]
+
+block_connect_sweep_fill/d7_in16/budget600000_n5
+                        time:   [11.275 s 11.279 s 11.283 s]
+                        thrpt:  [50.088 KiB/s 50.108 KiB/s 50.126 KiB/s]
+
+block_connect_sweep_fill/d7_in16/budget2400000_n20
+                        time:   [45.049 s 45.056 s 45.062 s]
+                        thrpt:  [50.166 KiB/s 50.173 KiB/s 50.180 KiB/s]
+
+block_connect_sweep_fill/d14_in10/budget600000_n7
+                        time:   [18.801 s 18.808 s 18.816 s]
+                        thrpt:  [30.529 KiB/s 30.541 KiB/s 30.553 KiB/s]
+
+block_connect_sweep_fill/d14_in10/budget2400000_n28
+                        time:   [75.187 s 75.208 s 75.230 s]
+                        thrpt:  [30.542 KiB/s 30.551 KiB/s 30.560 KiB/s]
+
+## composition
+terms here: RandomX 1351.9 ms (11-28: 1280.7), bp_lone 18.897 ms (11-28: 18.879), bp_batch46 171.88 ms (11-28: 172.08)
+
+shape | 11-28 fill, zone | here fill, zone | change | surge here (this RandomX) | surge here at 11-28 RandomX
+d2 in19 budget600000 n4 | 4.953 s, 5.994 s | 4.976 s, 6.022 s | +0.47 % | 6.42 | 6.43
+d2 in19 budget2400000 n19 | 23.553 s, 6.001 s | 23.661 s, 6.028 s | +0.46 % | 6.41 | 6.42
+d7 in16 budget600000 n5 | 11.228 s, 11.641 s | 11.279 s, 11.694 s | +0.45 % | 3.30 | 3.31
+d7 in16 budget2400000 n20 | 44.856 s, 11.626 s | 45.056 s, 11.678 s | +0.45 % | 3.31 | 3.32
+d14 in10 budget600000 n7 | 18.711 s, 19.086 s | 18.808 s, 19.185 s | +0.52 % | 2.01 | 2.02
+d14 in10 budget2400000 n28 | 74.746 s, 19.061 s | 75.208 s, 19.179 s | +0.62 % | 2.02 | 2.02
+
+zone-point cold block (zone fill + RandomX 1.3519 s), 600 000 B budget: depth 2 7.37 s (6.1 % of T = 120 s); depth 7 13.05 s (10.9 %); depth 14 20.54 s (17.1 %)
+lone bracket, depth 14 (10 inputs): 2.016 at 2026-11-28; 2.012 with this session's RandomX and lone Bp+; 2.002 if the slot cells carry this session's +0.52 % fill drift
+lone bracket, depths 2 and 7: 5.79 and 3.30 (5.76 and 3.28 with the drift)

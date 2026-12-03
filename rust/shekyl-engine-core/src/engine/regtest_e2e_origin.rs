@@ -471,8 +471,7 @@ async fn restricted_listener_hides_a_transaction_this_node_has_not_broadcast() {
             .shown()
             .expect("the pool part is shown")
             .0
-            .map(|count| count.0)
-            != Some(0)
+            != 0
         {
             disclosed.push("daemon_status counted it");
         }

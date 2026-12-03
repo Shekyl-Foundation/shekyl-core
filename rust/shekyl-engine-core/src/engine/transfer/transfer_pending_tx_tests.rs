@@ -101,7 +101,10 @@ fn test_payment_address() -> String {
 
 /// Spawn a `KeyActor` over the pending-tx test blob.
 fn test_signer_handle() -> KeyEngineHandle {
-    KeyEngineHandle::spawn(test_account_blob())
+    KeyEngineHandle::spawn(
+        crate::engine::local_keys::CheckedKeys::check(test_account_blob())
+            .expect("a seed derives a valid spend key"),
+    )
 }
 
 fn test_ledger() -> LocalLedger {
@@ -512,10 +515,14 @@ impl crate::engine::output_selector::OutputSelector for OutOfSetSelector {
         &self,
         _candidates: &[crate::engine::output_selector::OutputCandidate],
         target: AtomicUnits,
+        _max_inputs: usize,
     ) -> Result<crate::engine::output_selector::SelectedOutputs, Self::Error> {
         Ok(crate::engine::output_selector::SelectedOutputs {
-            indices: crate::engine::output_selector::SelectedInputs::within_cap(vec![usize::MAX])
-                .expect("one index fits in a transaction"),
+            indices: crate::engine::output_selector::SelectedInputs::within_limit(
+                vec![usize::MAX],
+                1,
+            )
+            .expect("one index fits in a transaction"),
             total_covered: target,
         })
     }
@@ -607,7 +614,8 @@ async fn a_send_past_the_input_cap_is_refused_with_the_cap_named() {
     assert!(
         matches!(
             err,
-            SendError::Sign(SignFault::TooManyInputs { count }) if count == MAX_INPUTS + 1
+            SendError::Sign(SignFault::TooManyInputs { count, limit })
+                if count == MAX_INPUTS + 1 && limit == MAX_INPUTS
         ),
         "the send needs one input past the cap: {err:?}"
     );
@@ -1566,7 +1574,7 @@ async fn build_then_submit_places_awaiting_confirmation_lock() {
         crate::engine::tx_fee_model::predict_weight(
             InputCount::clamped(tx.prefix.inputs.len()),
             OutputCount::clamped(tx.prefix.outputs.len()),
-            depth,
+            shekyl_tx_weight::ProofLayers::known(depth),
             fee,
         ),
         tx.weight(),
@@ -3919,7 +3927,7 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
         &rate,
         InputCount::clamped(1),
         OutputCount::clamped(request.recipients.len()),
-        1,
+        shekyl_tx_weight::ProofLayers::ONE,
         &[],
     )
     .expect("the fee fits");
@@ -3996,13 +4004,18 @@ async fn build_then_submit_via_test_daemon_uses_daemon_fee() {
     // Real tree depth for the 2-leaf consistent fixture is 2.
     let seed = fee_from_weight(
         &rate,
-        predict_weight(InputCount::clamped(n_in), OutputCount::clamped(n_out), 2, 0),
+        predict_weight(
+            InputCount::clamped(n_in),
+            OutputCount::clamped(n_out),
+            shekyl_tx_weight::ProofLayers::known(2),
+            0,
+        ),
     );
     let expected_fee = converge_fee(
         &rate,
         InputCount::clamped(n_in),
         OutputCount::clamped(n_out),
-        2,
+        shekyl_tx_weight::ProofLayers::known(2),
         &[],
         seed,
     )
@@ -4032,8 +4045,8 @@ async fn build_then_submit_via_test_daemon_uses_daemon_fee() {
         predict_weight(
             InputCount::clamped(n_in),
             OutputCount::clamped(n_out),
-            depth,
-            fee
+            shekyl_tx_weight::ProofLayers::known(depth),
+            fee,
         ),
         tx.weight(),
         "predict_weight must equal the built tx's canonical weight"
@@ -4297,7 +4310,7 @@ async fn a_solo_wallet_pays_a_three_of_five_group() {
     let shape = SpendShape {
         n_in,
         n_out,
-        tree_depth: depth,
+        layers: shekyl_tx_weight::ProofLayers::known(depth),
         signer: Signer::Solo,
         group_payees: &[size],
     };
@@ -4307,7 +4320,12 @@ async fn a_solo_wallet_pays_a_three_of_five_group() {
         "the group-aware weight is the built transaction's"
     );
     assert!(
-        predict_weight(n_in, n_out, depth, fee) < tx.weight(),
+        predict_weight(
+            n_in,
+            n_out,
+            shekyl_tx_weight::ProofLayers::known(depth),
+            fee
+        ) < tx.weight(),
         "a solo shape underweighs a payment to a group"
     );
     let snapshot =
@@ -4316,7 +4334,14 @@ async fn a_solo_wallet_pays_a_three_of_five_group() {
     let rate = snapshot.rate(FeePriority::Standard);
     assert_eq!(
         Some(built.fee_atomic_units.to_raw()),
-        converge_fee(&rate, n_in, n_out, depth, &[size], 0),
+        converge_fee(
+            &rate,
+            n_in,
+            n_out,
+            shekyl_tx_weight::ProofLayers::known(depth),
+            &[size],
+            0,
+        ),
         "the fee is the group-aware shape's"
     );
 

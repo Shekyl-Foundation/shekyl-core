@@ -1,0 +1,39 @@
+# BA-T48 floor session, pi4 (the floor device), 2026-11-30, run 2
+# harness shekyl-chain-ingest at 37f1e21b6a; engine test binary and shekyld at 9bb4afa24a; cross-built aarch64-unknown-linux-gnu on a build VM, checksums below
+start 2026-11-30T05-13-05Z kernel 7.0.0-1024-raspi governor ondemand temp 48.7C load 0.95 0.39 0.25
+binaries b5b7e24338a8 shekyl_chain_ingest-6553c4dc3a7972c8 91361952436f shekyl_engine_core-b0408bf2b1e4bd1e 641208bc81e2 shekyld 
+testnet stopped rc=0 2026-11-30T05-13-06Z active=inactive
+owners_threads rc=0 2026-11-30T05-13-37Z temp 47.2C
+relayed_lane rc=0 2026-11-30T05-19-52Z temp 54.0C freqs 1800000 1800000 1800000 1800000 
+flood rc=0 2026-11-30T05-27-36Z temp 54.5C
+daemon threads sampled pid 63633 2026-11-30T05-29-39Z total 28
+proof5 rc=0 2026-11-30T05-31-51Z temp 53.1C
+testnet restarted 2026-11-30T05-32-01Z active=active
+pool-owner-floor flood peers=20 offered=560 answered=560 samples=193 proofs_while_sampled=560 slowest_reconcile=188.00663ms slowest_read=7.278495ms
+pool-owner-floor workers=2 pipeline_busy=false offered=28 first=197.914608ms per_proof=193.938548ms lane_wait=5.238527081s drained=5.436441689s pipeline_blocks=0
+pool-owner-floor workers=2 pipeline_busy=true offered=28 first=196.053984ms per_proof=192.620589ms lane_wait=5.200372769s drained=5.396426753s pipeline_blocks=1
+pool-owner-floor workers=3 pipeline_busy=false offered=28 first=196.937945ms per_proof=8.120527ms lane_wait=2.635357549s drained=2.832295494s pipeline_blocks=0
+pool-owner-floor workers=3 pipeline_busy=true offered=28 first=195.887522ms per_proof=7.452344ms lane_wait=2.623289517s drained=2.819177039s pipeline_blocks=1
+pool-owner-floor workers=4 pipeline_busy=false offered=28 first=197.260406ms per_proof=7.105327ms lane_wait=1.891885452s drained=2.089145858s pipeline_blocks=0
+pool-owner-floor workers=4 pipeline_busy=true offered=28 first=199.547565ms per_proof=7.199234ms lane_wait=1.875740841s drained=2.075288406s pipeline_blocks=1
+no-file proof 5: stop and start to the refill request 1.126767582s; answer to shown 8.074676575s; shown to the template 1.684125ms; start to a template carrying the refill 9.203128282s (the walk's hold excluded)
+pool-owner-floor threads=["pool-owner", "pool-proof-0", "pool-proof-1"]
+end 2026-11-30T05-32-01Z temp 57.0C
+# daemon threads (a regtest shekyld at its fourth minute, count by name)
+      6 shekyl-node
+      4 sk-miner
+      3 daemon-rpc
+      2 p2p-transport
+      1 shekyld-signals
+      1 shekyld
+      1 shekyl-timing
+      1 shekyl-stops
+      1 shekyl-hasher-b
+      1 shekyl-found
+      1 pool-proof-1
+      1 pool-proof-0
+      1 pool-owner
+      1 p2p-dial-clearn
+      1 log-stderr
+      1 log-file
+      1 chain-sync

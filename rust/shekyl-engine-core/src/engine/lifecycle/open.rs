@@ -21,7 +21,7 @@ use crate::engine::stake_engine::PSlot;
 use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
 use super::support::{
-    check_address_derivation, is_default_overrides, map_wallet_file_error,
+    check_address_derivation, check_spend_key, is_default_overrides, map_wallet_file_error,
     rederivation_failure_detail,
 };
 use super::{CapabilityInput, Credentials, EngineCreateParams, FirstStakeIntent, OpenedEngine};
@@ -74,6 +74,9 @@ impl Engine<SoloSigner> {
                 detail: rederivation_failure_detail(&e),
             })
         })?;
+        // Before the wallet file exists: a refused key leaves nothing
+        // behind, and only checked keys reach `assemble`.
+        let blob = check_spend_key(blob)?;
 
         // The envelope stores (and AAD-commits, and KEK-binds) the 65-byte
         // `version ‖ spend ‖ view` PREFIX of the classical bytes — the
@@ -81,8 +84,9 @@ impl Engine<SoloSigner> {
         // no mismatch-detection power, and keeping the stored bytes
         // prefix-shaped kept every pre-layout wallet file openable.
         let mut expected_classical_address = [0u8; EXPECTED_CLASSICAL_ADDRESS_BYTES];
-        expected_classical_address
-            .copy_from_slice(&blob.classical_address_bytes[..EXPECTED_CLASSICAL_ADDRESS_BYTES]);
+        expected_classical_address.copy_from_slice(
+            &blob.keys().classical_address_bytes[..EXPECTED_CLASSICAL_ADDRESS_BYTES],
+        );
 
         let mut initial_ledger = WalletLedger::empty();
         if restore_height_hint > 0 {
@@ -241,6 +245,7 @@ impl Engine<SoloSigner> {
         {
             return Err(OpenError::Key(KeyError::PublicBytesMismatch));
         }
+        let blob = check_spend_key(blob)?;
 
         let (ledger, restored_from) = match outcome {
             OpenOutcome::StateLoaded(ledger) => (ledger, None),

@@ -77,6 +77,11 @@ macro_rules! archival_reads {
     (delegate $inner:ident, support_issued from $own:ident) => {
         $crate::archival_reads!(@methods {delegate_support $inner $own});
     };
+    // The same, and the bond record too, through `$record` (a test that
+    // plants one persona's record).
+    (delegate $inner:ident, bond_record from $record:ident, support_issued from $own:ident) => {
+        $crate::archival_reads!(@methods {delegate_record_support $inner $record $own});
+    };
     (@methods $policy:tt) => {
         // One signature list. `@emit` writes the whole method, receiver and
         // body together: a nested macro may not name `self`.
@@ -305,6 +310,21 @@ macro_rules! archival_reads {
         }
     };
     (@emit {delegate_support $inner:ident $own:ident}; $name:ident; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
+        fn $name(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            self.$inner.$name($($arg),*)
+        }
+    };
+    (@emit {delegate_record_support $inner:ident $record:ident $own:ident}; bond_record; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
+        fn bond_record(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            ::core::result::Result::Ok(self.$record($($arg),*))
+        }
+    };
+    (@emit {delegate_record_support $inner:ident $record:ident $own:ident}; support_issued; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
+        fn support_issued(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            ::core::result::Result::Ok(self.$own($($arg),*))
+        }
+    };
+    (@emit {delegate_record_support $inner:ident $record:ident $own:ident}; $name:ident; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
         fn $name(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             self.$inner.$name($($arg),*)
         }

@@ -396,7 +396,6 @@ mod tests {
             ("peer_inbound_count", Value::Null),
             ("alt_count", json!(0)),
             ("rpc_connections", json!(1)),
-            ("txpool_retired", json!(false)),
             ("posture", json!({"tor": "managed", "clearnet": "off"})),
             ("origination", json!("connecting")),
             ("sync_connector", json!(["clearnet"])),
@@ -426,7 +425,7 @@ mod tests {
             json!({"i2p": {}})
         )])));
         assert!(!agree::<DaemonStatus>(&status(&[
-            ("txpool_private_count", json!(null)),
+            ("txpool_private_count", json!(1)),
             ("extra", json!(1))
         ])));
     }
