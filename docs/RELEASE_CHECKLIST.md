@@ -122,7 +122,7 @@
   - [ ] Update redirects on downloads box
   - [ ] Update seed nodes
 - [ ] GUI released (if applicable)
-  - [ ] The GUI release pairs with a core commit whose `ct_branch_gate.py` has the `x86_64-msvc` mode and takes the release subject set when `--subject` is omitted: the Windows job's branch gate runs it and stops the upload on a failure.
+  - [ ] The GUI release pairs with a core commit whose `ct_branch_gate.py` has the `x86_64-msvc` mode and takes the release subject set when `--subject` is omitted (`--report-only` without `--subject` fails the run): the Windows job's branch gate runs it and stops the upload on a failure.
   - [ ] Project downloads page updated
   - [ ] Update hashes.txt on website
   - [ ] Update hashes.txt.sig on website

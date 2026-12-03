@@ -499,10 +499,13 @@ secret-dependent jump laid out backwards is a back-edge too.
   batch inversion, ML-KEM (fips203) and fips204's coefficient helpers.
 - **Report-only until CA-5's review:** the prover's own code and the rest of
   fips204 (§5).
-- **One owner.** That set is the script's default (`RELEASE_ENFORCING`,
-  `RELEASE_REPORT_ONLY`). A run that names no `--subject` enforces it and
-  reports the two subjects still under review. A run that names `--subject`
-  owns its set. The tunnel names `fips203` only.
+- **One owner.** Each subject in the script carries a role, `enforce`,
+  `report`, or `caller`. A run that names no `--subject` enforces the first
+  and reports the second. `--report-only` requires `--subject`; passing it
+  alone is an error, so one flag cannot narrow a release run. A run that
+  names `--subject` owns its set. The tunnel names `fips203` only. `subtle`
+  is `caller`: its branches are judged by the frame that inlined it. The
+  self-test pins the release names with literals.
 - **Windows MSVC: where the shipped binary is built** (Rick, 2026-11-30). The
   GUI wallet is the only MSVC binary Shekyl ships, and the shipped Windows
   prover. The GUI's release job builds it with line tables in its PDB (not
