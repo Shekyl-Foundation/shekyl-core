@@ -78,6 +78,30 @@ impl From<Outside> for Source {
     }
 }
 
+/// What a waiting offer's parsed transaction holds in memory, at most, per
+/// byte its source is charged for it (its serialized length; Rick,
+/// 2026-12-01, `POOL_OWNER_ROUND.md` §5g). An upper bound over every shape
+/// the door's parse admits, not an average.
+///
+/// Derived from the largest shapes the caps allow: an input or an output
+/// costs about as much parsed as on the wire, since its PQC key, signature
+/// and KEM blobs are held byte for byte, so every spend up to the input cap
+/// (22) by the output cap (16) holds at most 1.31 times its bytes (the
+/// smallest, where the transaction's own fixed size weighs most). The one
+/// list that costs more parsed is a bond post's holdings: a shard id is a
+/// varint of one or two bytes and eight parsed, so the worst is a bond post
+/// carrying the cap of `MAX_HOLDINGS_SHARDS` (4,096) ids, 17,405 bytes that
+/// hold 43,843 (2.52). A JoinMarket post adds byte blobs held one for one,
+/// which only lower the ratio. The wire reads that list at exactly its
+/// count; grown by pushes it would reach 3.3.
+///
+/// So a source's waiting offers hold at most this many times its budget in
+/// parsed transactions. A peer's offer also keeps its bytes once more, in
+/// the relay's reply, to stem or fluff on admission, and a few hundred
+/// bytes of bookkeeping against an offer of several kilobytes: every spend
+/// carries a hybrid signature, and every output a KEM ciphertext.
+pub const PARSED_HELD_PER_CHARGED_BYTE: usize = 3;
+
 /// One source's bound, held where its offers are made. Shared by every
 /// handle that offers as that source (the operator's are clones of one).
 #[derive(Debug)]
