@@ -126,7 +126,7 @@ receive- or spend-tracking oracle** classically.
 
 Full pin: [`SUBADDRESS_UNDER_PQC.md`](design/SUBADDRESS_UNDER_PQC.md) §5.7.12.
 
-### T8 — timing on the proving machine (`CA-2`)
+### T8 — timing on the wallet's machine (`CA-2`, `CA-7`, `CA-8`)
 
 **Who T8 covers (Rick, 2026-12-03).** T8 covers another user, process or virtual machine that
 shares the CPU and can time the wallet, but cannot read its files or memory. A live attacker
@@ -149,7 +149,8 @@ the values it works on.
 - **The cause:** the field's carry masks are written to run in constant time, but on x86_64 the
   compiler turned them back into branches where they were inlined into loops. The fix makes
   the masks opaque to the compiler, through a value barrier, so they stay branch-free in every
-  release binary. Arm (aarch64) builds were never affected.
+  release binary. No affected branch has been found in Arm (aarch64) builds; the gate checks
+  them on every release.
 - **In 3.1.0-alpha.12 and earlier:** build transactions on a machine whose CPU you do not share
   with software you do not trust.
 - **Status:** fixed in the release after alpha.12. The finding, the fix and its measurements:
