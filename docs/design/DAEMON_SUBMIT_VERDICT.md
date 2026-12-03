@@ -861,7 +861,13 @@ Verification is bounded by the owner's proof workers
 (`shekyl-mempool/src/owner/lanes.rs:48`, `PROOF_WORKERS = 3`; Rick,
 2026-12-01, from the floor session `BA-T48`: a constant, never scaled by
 the cores, because the embargo is derived from the relayed lane's wait on
-the floor device). The owner's thread never runs a proof (RV-3). Two lanes share the workers: the chain's, served first and holding
+the floor device). The owner's thread never runs a proof (RV-3). It does
+run each relayed offer's form check (§3, step 4), and an offer answered
+before the proofs holds no worker, so the workers alone would not end a
+pass: the owner takes at most `OFFERS_PER_SERVE` relayed offers before it
+reads its inbox again, the chain's messages first
+(`shekyl-mempool/src/owner/core.rs`; provisional, sized on the floor
+device so a pass of such answers costs no more than one relayed proof). Two lanes share the workers: the chain's, served first and holding
 one worker nothing else takes, and the relayed lane, where every peer
 session, RPC connection and the operator is one source and sources take
 turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own

@@ -394,6 +394,81 @@ async fn a_malformed_underpaying_offer_is_refused_on_its_form_and_takes_its_peer
     assert_eq!(rows.len(), 1, "only the admitted spend is held");
 }
 
+/// A pass of offers answered before the proofs yields to the inbox (§5g):
+/// a form or fee refusal holds no worker, so the workers alone would never
+/// end the pass, and the chain's messages would wait behind every offer the
+/// lane holds, each one's form check run on the owner's thread. Twenty
+/// passes' worth of fee-refused offers are queued while the node is behind;
+/// once the first is answered, an operator's read is sent, and it is
+/// answered while most of the run still waits. Red edit: drop the bound on
+/// a pass: the read is answered only after the whole run.
+#[tokio::test]
+async fn a_run_of_offers_answered_before_the_proofs_yields_to_the_inbox() {
+    use shekyl_mempool::owner::OFFERS_PER_SERVE;
+
+    let run = 20 * OFFERS_PER_SERVE;
+    let (mut scenario, mined) = matured("owner-early-run").await;
+    let cheap = Spender::on(scenario.network_id(), &mined).spend_coinbase(
+        scenario.wallet(),
+        h(0),
+        h(AT),
+        1,
+    );
+    // Each peer queues what its source bound holds, and no more.
+    let per_peer = (1 << 20) / cheap.serialized_len();
+    let pool = OnCopy::of(&mut scenario, "owner-early-run-copy").await;
+    let node = pool.owner.node();
+    let operator = pool.owner.operator();
+    let peers: Vec<_> = (0..run.div_ceil(per_peer))
+        .map(|peer| {
+            pool.owner
+                .outside(Outside::Peer(u64::try_from(peer).expect("few peers") + 1))
+        })
+        .collect();
+    node.set_behind(true);
+    let answers: Vec<_> = (0..run)
+        .map(|offer| offer_through(&peers[offer / per_peer], cheap.clone(), Carriage::Stem))
+        .collect();
+    let rows = held(&operator);
+    assert!(rows.is_empty(), "nothing judged while behind");
+    node.set_behind(false);
+    let first = answers[0].recv_timeout(WAIT).expect("the run starts");
+    let read = operator
+        .read_held()
+        .expect("the owner runs")
+        .recv_timeout(WAIT)
+        .expect("the read is answered");
+    let early: Vec<Option<Answer>> = answers[1..]
+        .iter()
+        .map(|answer| answer.try_recv().ok())
+        .collect();
+    let answered_by_then = 1 + early.iter().flatten().count();
+    let rest: Vec<Answer> = answers[1..]
+        .iter()
+        .zip(early)
+        .map(|(answer, early)| {
+            early.unwrap_or_else(|| answer.recv_timeout(WAIT).expect("answered"))
+        })
+        .collect();
+    drop((peers, operator, node));
+    drop(pool);
+    scenario.close().await;
+    assert!(read.is_empty(), "nothing is held: {}", read.len());
+    for answer in std::iter::once(&first).chain(rest.iter()) {
+        assert!(
+            matches!(
+                answer,
+                Answer::Settled(Admission::Refused(Judged::Policy(_)))
+            ),
+            "every offer is refused for its fee: {answer:?}"
+        );
+    }
+    assert!(
+        answered_by_then < run / 2,
+        "the read waited for {answered_by_then} of {run} offers"
+    );
+}
+
 /// RV-9's second proof, at the owner: a held relayed lane does not hold the
 /// owner. With one peer's offer waiting (the node behind, so no relayed
 /// proof runs), another session's `read_shown` is answered, another

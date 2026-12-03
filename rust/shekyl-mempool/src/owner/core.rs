@@ -16,7 +16,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 #[cfg(feature = "owner-test-seams")]
 use std::sync::PoisonError;
 use std::sync::{Arc, Mutex};
@@ -44,6 +44,25 @@ use crate::relay::shown;
 /// again. **Provisional:** a bound so a busy inbox cannot keep the workers
 /// idle, not a measured figure (build brief §10).
 const MESSAGES_PER_SERVE: usize = 64;
+
+/// How many relayed offers the owner takes in one pass before it reads its
+/// inbox again. An offer answered before the proofs (a duplicate the caller
+/// may know, a form or a fee refusal) holds no worker, so the workers alone
+/// would not end the pass, and the chain's messages would wait behind every
+/// offer the lane holds, each one's form check run on this thread (§5g).
+/// **Provisional:** a structural figure until the form step's worst case is
+/// read on the floor device; then a pass of such answers is sized to cost
+/// no more than one relayed proof there, the wait the chain already takes.
+pub const OFFERS_PER_SERVE: usize = 16;
+
+/// What handling a batch of messages left the owner to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arrived {
+    /// Serve the workers and wait for more.
+    Handled,
+    /// The owner was told to stop and has drained.
+    Stop,
+}
 
 /// What the owner needs to start.
 pub struct OwnerParts {
@@ -99,28 +118,56 @@ pub(super) struct Owner {
 
 impl Owner {
     /// Handle what has arrived, at most [`MESSAGES_PER_SERVE`] at a time,
-    /// then hand out proof work.
+    /// then hand out proof work. While relayed work a pass left behind can
+    /// still be taken, the owner does not wait for a message: it reads what
+    /// has arrived and serves again.
     fn run(mut self, inbox: &Receiver<Msg>) {
-        while let Ok(first) = inbox.recv() {
-            let mut message = first;
-            let mut handled = 0;
-            loop {
-                if matches!(message, Msg::Stop) {
-                    self.drain_on_stop();
-                    return;
-                }
-                self.handle(message);
-                handled += 1;
-                if handled == MESSAGES_PER_SERVE {
-                    break;
-                }
+        loop {
+            let first = if self.relayed_ready() {
                 match inbox.try_recv() {
-                    Ok(next) => message = next,
-                    Err(_) => break,
+                    Ok(message) => Some(message),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            } else {
+                match inbox.recv() {
+                    Ok(message) => Some(message),
+                    Err(_) => return,
+                }
+            };
+            if let Some(first) = first {
+                if self.handle_arrived(first, inbox) == Arrived::Stop {
+                    return;
                 }
             }
             self.serve();
         }
+    }
+
+    /// Handle `first`, then what else has arrived, at most
+    /// [`MESSAGES_PER_SERVE`] in all.
+    fn handle_arrived(&mut self, first: Msg, inbox: &Receiver<Msg>) -> Arrived {
+        let mut next = Some(first);
+        let mut handled = 0;
+        while let Some(message) = next.take() {
+            if matches!(message, Msg::Stop) {
+                self.drain_on_stop();
+                return Arrived::Stop;
+            }
+            self.handle(message);
+            handled += 1;
+            if handled < MESSAGES_PER_SERVE {
+                next = inbox.try_recv().ok();
+            }
+        }
+        Arrived::Handled
+    }
+
+    /// Whether the relayed lane has work the workers can take now.
+    fn relayed_ready(&self) -> bool {
+        !self.behind
+            && self.capacity.can_take(WorkClass::Relayed)
+            && !(self.rerun.is_empty() && self.lane.is_empty())
     }
 
     fn handle(&mut self, message: Msg) {
@@ -275,7 +322,8 @@ impl Owner {
         if self.behind {
             return;
         }
-        while self.capacity.can_take(WorkClass::Relayed) {
+        let mut taken = 0;
+        while taken < OFFERS_PER_SERVE && self.capacity.can_take(WorkClass::Relayed) {
             if let Some(again) = self.rerun.pop_front() {
                 self.capacity.take(WorkClass::Relayed);
                 let tx = Arc::clone(&again.tx);
@@ -286,6 +334,7 @@ impl Owner {
                 break;
             };
             self.take_offer(offer.source, offer);
+            taken += 1;
         }
     }
 

@@ -179,3 +179,4 @@ embargo's shape term from one session.
 | Constant | What the session reads |
 | --- | --- |
 | `pool_owner_proof_workers` | the relayed lane's wait at the design load by worker count, the block pipeline idle and busy |
+| `pool_owner_offers_per_serve` | `tx_form`'s worst case on the owner's thread, the largest shape the caps allow, against one relayed proof |

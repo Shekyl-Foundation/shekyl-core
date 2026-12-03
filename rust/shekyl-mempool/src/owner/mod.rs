@@ -23,7 +23,7 @@ mod proof;
 mod reading;
 mod relayed;
 
-pub use core::{spawn, OwnerParts, OwnerThread};
+pub use core::{spawn, OwnerParts, OwnerThread, OFFERS_PER_SERVE};
 #[cfg(feature = "owner-test-seams")]
 pub use core::{spawn_counting, ProofProbe};
 pub use doors::{DoorMaker, NodeDoor, OperatorDoor, OutsideDoor};

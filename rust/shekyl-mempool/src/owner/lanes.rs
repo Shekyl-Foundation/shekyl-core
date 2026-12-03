@@ -180,6 +180,12 @@ impl<T> RelayedLane<T> {
         }
     }
 
+    /// Whether no source has anything waiting.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.turns.is_empty()
+    }
+
     /// Queue `item` from `source`.
     pub fn offer(&mut self, source: Source, item: T) {
         let queue = self.sources.entry(source).or_default();
