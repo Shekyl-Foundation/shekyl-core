@@ -1110,6 +1110,14 @@ Shekyl's own path code (§7). They are not allowlisted; CA-7's fix removes them.
   `s1`/`s2` (FIPS 204 Algorithm 31). It shows which nibbles were rejected, not the accepted
   coefficients; mldsa-native declassifies the same comparison ("it is fine to leak which coefficients
   have been rejected"). Allowlisted as public by design.
+- **fips204's `sample_in_ball` on a rejected signing attempt (Rick, 2026-11-30):** public. In
+  signing, SampleInBall also runs on the challenge `c̃` of attempts that are rejected and never
+  published. `c̃` is a hash output, and the hash cannot be inverted to recover `w1`. The rejected
+  attempt's `y` is discarded and never reused, and its `z` is never released. mldsa-native
+  declassifies the same value, rejected attempts included (`sign.c`: "Leaking challenge_bytes does not
+  reveal any information about the secret key as H() is modelled as random oracle. This also applies
+  to challenges for rejected signatures", citing the Round 3 specification, section 5.5).
+  **Reopens** if a rejected attempt's `y` is ever reused, or its `w1` or `z` exposed.
 - **The inner-product argument's `multiexp_vartime`:** upstream's position that its witness is not
   secret is accepted. The vectors are masked by fresh random `sL`/`sR`. **Reopens** if the IPA
   vectors stop being masked by fresh random `sL`/`sR`.
