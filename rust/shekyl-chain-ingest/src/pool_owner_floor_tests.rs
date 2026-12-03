@@ -246,8 +246,8 @@ async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
     }
     drop(told);
     let offered = doors.len() * spends.len();
-    let mut reconcile = Duration::ZERO;
-    let mut read = Duration::ZERO;
+    let mut reconciles: Vec<Duration> = Vec::new();
+    let mut reads: Vec<Duration> = Vec::new();
     let mut samples = 0;
     let mut answered = 0;
     let drained_by = Instant::now() + DRAIN_LIMIT;
@@ -262,14 +262,14 @@ async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
             .recv_timeout(DRAIN_LIMIT)
             .expect("the reconcile is answered during the flood")
             .expect("it reconciles");
-        reconcile = reconcile.max(asked.elapsed());
+        reconciles.push(asked.elapsed());
         let asked = Instant::now();
         let _rows = operator
             .read_held()
             .expect("the owner runs")
             .recv_timeout(DRAIN_LIMIT)
             .expect("a read is answered during the flood");
-        read = read.max(asked.elapsed());
+        reads.push(asked.elapsed());
         samples += 1;
         while answers.try_recv().is_ok() {
             answered += 1;
@@ -283,7 +283,9 @@ async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
     println!(
         "pool-owner-floor flood peers={PEERS} offered={offered} answered={answered} \
          samples={samples} proofs_while_sampled={runs_while_sampled} \
-         slowest_reconcile={reconcile:?} slowest_read={read:?}"
+         slowest_reconcile={:?} slowest_read={:?} reconciles={reconciles:?} reads={reads:?}",
+        reconciles.iter().max().copied().unwrap_or_default(),
+        reads.iter().max().copied().unwrap_or_default(),
     );
     assert_eq!(answered, offered, "every flooded offer is answered");
     assert!(
@@ -332,8 +334,8 @@ async fn a_fee_refused_flood_leaves_the_chain_and_reads_served() {
     }
     drop(told);
     let offered = doors.len() * cheap.len();
-    let mut reconcile = Duration::ZERO;
-    let mut read = Duration::ZERO;
+    let mut reconciles: Vec<Duration> = Vec::new();
+    let mut reads: Vec<Duration> = Vec::new();
     let mut samples = 0;
     let mut refused_for_fee = 0;
     let mut answered = 0;
@@ -349,14 +351,14 @@ async fn a_fee_refused_flood_leaves_the_chain_and_reads_served() {
             .recv_timeout(DRAIN_LIMIT)
             .expect("the reconcile is answered during the flood")
             .expect("it reconciles");
-        reconcile = reconcile.max(asked.elapsed());
+        reconciles.push(asked.elapsed());
         let asked = Instant::now();
         let _rows = operator
             .read_held()
             .expect("the owner runs")
             .recv_timeout(DRAIN_LIMIT)
             .expect("a read is answered during the flood");
-        read = read.max(asked.elapsed());
+        reads.push(asked.elapsed());
         samples += 1;
         while let Ok((_, answer)) = answers.try_recv() {
             answered += 1;
@@ -375,7 +377,10 @@ async fn a_fee_refused_flood_leaves_the_chain_and_reads_served() {
     scenario.close().await;
     println!(
         "pool-owner-floor fee-flood peers={PEERS} offered={offered} refused_for_fee={refused_for_fee} \
-         samples={samples} proofs={proofs} slowest_reconcile={reconcile:?} slowest_read={read:?}"
+         samples={samples} proofs={proofs} slowest_reconcile={:?} slowest_read={:?} \
+         reconciles={reconciles:?} reads={reads:?}",
+        reconciles.iter().max().copied().unwrap_or_default(),
+        reads.iter().max().copied().unwrap_or_default(),
     );
     assert_eq!(
         refused_for_fee, offered,
