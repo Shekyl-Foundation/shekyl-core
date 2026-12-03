@@ -146,9 +146,8 @@ pub enum DaemonTorPublishError {
         /// The refused target.
         target: SocketAddr,
     },
-    /// The OS CSPRNG refused to produce a per-boot secret (the onion key,
-    /// or the probe's isolation pair). No fallback by design — a weaker
-    /// source would mint a guessable service key.
+    /// The OS CSPRNG refused to produce the per-boot onion key. No fallback
+    /// by design — a weaker source would mint a guessable service key.
     SeedRng,
     /// The control round-trip failed.
     Control(ControlError),

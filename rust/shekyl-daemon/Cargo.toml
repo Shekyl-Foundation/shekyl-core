@@ -43,6 +43,8 @@ shekyl-socks = { path = "../shekyl-socks" }
 shekyl-runtime = { path = "../shekyl-runtime" }
 # The managed Tor's owner (§2.2 steps 6, 8, 9) and its binary discovery.
 shekyl-tor-control-daemon = { path = "../shekyl-tor-control-daemon" }
+# The shared driver's crate (TSR-W2). The probe's isolation pair lives there.
+shekyl-tor-supervisor = { path = "../shekyl-tor-supervisor" }
 shekyl-tor-control-client = { path = "../shekyl-tor-control-client" }
 # This node's persistent onion (`tor-onion-key-file`): Tor's own key file,
 # read through the one key-file reader (only this account and the

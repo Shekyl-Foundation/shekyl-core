@@ -63,7 +63,7 @@ pub use ephemeral::{
     DaemonTorStartError, KeptDataDir, KeptSave, LaunchFailure, RespawnKept, Retirement, SpawnError,
     Teardown, TombstoneEnd, TorDeath, TOMBSTONE_DELETE_BOUND,
 };
-pub use probe::{probe_own_onion, IsolationPair, ProbeDial};
+pub use probe::{probe_own_onion, ProbeDial};
 pub use shekyl_tor_control_client::control::OnionPow;
 // Re-exported so the daemon's start seam (`shekyl-daemon`'s `tor.rs`) names
 // one crate (this one) rather than reaching around it to the client for the

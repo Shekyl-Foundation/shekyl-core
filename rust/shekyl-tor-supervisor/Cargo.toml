@@ -1,0 +1,33 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-tor-supervisor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "One managed Tor instance's driver, shared as code by every host that runs one (TSR-W2)"
+publish = false
+
+[dependencies]
+# The core the driver folds, its reports, the onion's verdict and its id.
+shekyl-tor-control-client = { path = "../shekyl-tor-control-client" }
+# The instance's part of the status, in the wire's shape, as the posture and
+# progress lines carry it to the host that renders them. Data only: the
+# words are the host's.
+shekyl-tor-status = { path = "../shekyl-tor-status" }
+# The engine clock a probe's mint is dated on.
+shekyl-timing-engine = { path = "../shekyl-timing-engine" }
+# The probe's SOCKS route and its isolation username.
+shekyl-socks = { path = "../shekyl-socks" }
+# OS CSPRNG for the probe's per-boot isolation pair.
+getrandom = "0.2"
+# Wipe-on-drop for the isolation username's draw (35-secure-memory).
+zeroize = { version = "1", default-features = false }
+
+[lints]
+workspace = true

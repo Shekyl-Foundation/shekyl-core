@@ -3776,6 +3776,7 @@ dependencies = [
  "shekyl-tor-control-client",
  "shekyl-tor-control-daemon",
  "shekyl-tor-status",
+ "shekyl-tor-supervisor",
  "shekyl-types",
  "shekyl-version",
  "shekyl-win-sec",
@@ -5167,6 +5168,7 @@ dependencies = [
  "shekyl-onion-key",
  "shekyl-socks",
  "shekyl-tor-control-client",
+ "shekyl-tor-supervisor",
  "tempfile",
  "tokio",
  "zeroize",
@@ -5192,6 +5194,18 @@ version = "3.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "shekyl-tor-supervisor"
+version = "3.1.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "shekyl-socks",
+ "shekyl-timing-engine",
+ "shekyl-tor-control-client",
+ "shekyl-tor-status",
+ "zeroize",
 ]
 
 [[package]]

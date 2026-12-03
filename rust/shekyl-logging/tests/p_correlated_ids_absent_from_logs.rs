@@ -194,11 +194,17 @@ const FORBIDDEN_PREFIX_STEMS: &[&str] = &["p_id", "p_slot"];
 /// that drives the control actor. Omitting it would leave the layer holding
 /// `P`'s onion credential free to grow an unreviewed logging surface while
 /// this gate stayed green — the gate being green because it was not looking.
+///
+/// `shekyl-tor-supervisor` is here because it drives a persona's Tor once
+/// `TSR-W3` lands. It says things only as typed values its host renders
+/// (`docs/design/TOR_SUPERVISOR_LIFT_ROUND.md` §3.5), so it has nothing that
+/// logs, and must not grow anything that does.
 const P_PATH_CRATES_WITHOUT_LOGGING: &[&str] = &[
     "shekyl-p-host",
     "shekyl-p-serve",
     "shekyl-tor-control-client",
     "shekyl-tor-control-wallet",
+    "shekyl-tor-supervisor",
 ];
 
 /// Crates whose presence in a `[dependencies]` table means the crate can log.

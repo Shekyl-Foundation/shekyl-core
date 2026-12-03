@@ -48,6 +48,8 @@ zeroize = { version = "1", default-features = false }
 # features out of normal builds, and `scripts/ci/check_test_only_features.py`
 # asserts no non-dev edge in the workspace enables it.
 shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = ["unpinned-tor-for-tests"] }
+# The probe's isolation pair, which the probe tests present.
+shekyl-tor-supervisor = { path = "../shekyl-tor-supervisor" }
 # Per-test tor DataDirectory trees, reaped with the test.
 tempfile = "3"
 
