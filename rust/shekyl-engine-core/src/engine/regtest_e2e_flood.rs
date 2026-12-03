@@ -105,6 +105,11 @@ fn batch_body() -> (Vec<u8>, usize) {
     }
 }
 
+/// The unit of `/proc/<pid>/stat`'s CPU times: Linux reports them in
+/// USER_HZ, 100 a second on every architecture this walk runs on (x86-64
+/// and the floor device's aarch64), whatever the kernel's own tick.
+const PROC_TICKS_PER_SECOND: u64 = 100;
+
 /// A process's CPU time so far, from `/proc/<pid>/stat`.
 fn cpu(pid: &str) -> Duration {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("a process's stat");
@@ -114,18 +119,7 @@ fn cpu(pid: &str) -> Duration {
     let fields: Vec<&str> = after.split_whitespace().collect();
     let ticks: u64 =
         fields[11].parse::<u64>().expect("utime") + fields[12].parse::<u64>().expect("stime");
-    let per_second: u64 = String::from_utf8(
-        std::process::Command::new("getconf")
-            .arg("CLK_TCK")
-            .output()
-            .expect("getconf")
-            .stdout,
-    )
-    .expect("utf-8")
-    .trim()
-    .parse()
-    .expect("CLK_TCK");
-    Duration::from_millis(ticks * 1000 / per_second)
+    Duration::from_millis(ticks * 1000 / PROC_TICKS_PER_SECOND)
 }
 
 /// The middle and the largest of `times`, in milliseconds.
