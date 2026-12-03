@@ -33,10 +33,19 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// The proof workers the owner feeds. **Provisional:** a structural floor
-/// (one for the chain alone, one for everything else) until it is measured
-/// on the floor device with the block pipeline running (build brief §10).
-pub const PROOF_WORKERS: usize = 2;
+/// The proof workers the owner feeds, one of them the chain's alone (Rick,
+/// 2026-12-01, from the floor session `BA-T48`,
+/// `docs/benchmarks/pool_owner_floor_pi4_20261130.md`). At the design load
+/// three halve the relayed lane's wait against two (2.6 s against 5.2 s on
+/// the floor device); a fourth buys 0.7 s more.
+///
+/// A constant, never scaled by the cores: the embargo is derived from the
+/// relayed lane's wait on the floor device (`RV-Q1`), and a count that grew
+/// with the machine would leave that derivation true on the floor device
+/// alone. The contention with block validation is small: while the node is
+/// behind the relayed lane waits and is not judged, so these workers are
+/// idle through a sync and compete only at the tip, one block at a time.
+pub const PROOF_WORKERS: usize = 3;
 
 /// Who asked, for the relayed lane. A local fact, never a claim of the
 /// asker's.

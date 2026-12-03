@@ -20,8 +20,8 @@
 //! Each measurement runs at a proof-worker count, one worker always the
 //! chain's, with the block pipeline idle and then busy: a second thread
 //! judges and connects the committed design-load block in a loop on its own
-//! store, the block path's work on the same cores. The proof worker count is chosen from
-//! these figures (`PROOF_WORKERS`, provisional until then).
+//! store, the block path's work on the same cores. `PROOF_WORKERS` was
+//! chosen from these figures (Rick, 2026-12-01: three).
 
 // The production debug-macro lint treats a file as test code only when the
 // file itself carries this attribute; the figures are printed for the run

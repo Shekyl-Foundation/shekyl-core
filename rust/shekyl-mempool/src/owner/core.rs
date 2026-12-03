@@ -405,7 +405,22 @@ pub fn spawn(parts: OwnerParts) -> std::io::Result<OwnerThread> {
 #[derive(Clone)]
 pub struct ProofProbe {
     runs: Arc<std::sync::atomic::AtomicU64>,
-    held: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    held: Arc<(Mutex<Hold>, std::sync::Condvar)>,
+}
+
+/// Which step-1 runs wait: every run, or the runs of named transactions.
+#[cfg(feature = "owner-test-seams")]
+#[derive(Default)]
+struct Hold {
+    every: bool,
+    named: std::collections::HashSet<TxHash>,
+}
+
+#[cfg(feature = "owner-test-seams")]
+impl Hold {
+    fn holds(&self, tx: &Transaction) -> bool {
+        self.every || self.named.contains(&tx.txid_parts().hash)
+    }
 }
 
 #[cfg(feature = "owner-test-seams")]
@@ -418,12 +433,28 @@ impl ProofProbe {
 
     /// From now on a worker that starts a step 1 waits until [`Self::release`].
     pub fn hold(&self) {
-        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.held
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .every = true;
+    }
+
+    /// From now on a worker that starts a step 1 for one of `txids` waits
+    /// until [`Self::release`]; every other run goes on. A test that holds
+    /// one lane's work this way sees the other lane's run.
+    pub fn hold_only(&self, txids: impl IntoIterator<Item = TxHash>) {
+        self.held
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .named
+            .extend(txids);
     }
 
     /// Let every held worker run on.
     pub fn release(&self) {
-        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = Hold::default();
         self.held.1.notify_all();
     }
 }
@@ -437,14 +468,14 @@ impl ProofProbe {
 pub fn spawn_counting(parts: OwnerParts) -> std::io::Result<(OwnerThread, ProofProbe)> {
     let probe = ProofProbe {
         runs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        held: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+        held: Arc::new((Mutex::new(Hold::default()), std::sync::Condvar::new())),
     };
     let inner = door_judge();
     let seen = probe.clone();
     let judge: Judge = Arc::new(move |tx, view, rule_set, network| {
         seen.runs.fetch_add(1, Ordering::SeqCst);
         let mut held = seen.held.0.lock().unwrap_or_else(PoisonError::into_inner);
-        while *held {
+        while held.holds(tx) {
             held = seen
                 .held
                 .1

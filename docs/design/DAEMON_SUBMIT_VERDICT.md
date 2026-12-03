@@ -848,9 +848,10 @@ embargo and the periodic relay loop are the guarantee (§5.2).
 ### 4.4 What bounds the work (F39)
 
 Verification is bounded by the owner's proof workers
-(`shekyl-mempool/src/owner/lanes.rs:39`, `PROOF_WORKERS = 2`, provisional
-until measured on the floor device). The owner's thread never runs a proof
-(RV-3). Two lanes share the workers: the chain's, served first and holding
+(`shekyl-mempool/src/owner/lanes.rs:48`, `PROOF_WORKERS = 3`; Rick,
+2026-12-01, from the floor session `BA-T48`: a constant, never scaled by
+the cores, because the embargo is derived from the relayed lane's wait on
+the floor device). The owner's thread never runs a proof (RV-3). Two lanes share the workers: the chain's, served first and holding
 one worker nothing else takes, and the relayed lane, where every peer
 session, RPC connection and the operator is one source and sources take
 turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own

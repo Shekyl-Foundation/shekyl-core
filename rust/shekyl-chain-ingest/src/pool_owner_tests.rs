@@ -16,12 +16,13 @@ use std::sync::mpsc::TryRecvError;
 
 use shekyl_chain_rules::CenRow;
 use shekyl_harness_spender::Spender;
-use shekyl_mempool::owner::{Answer, Carriage, Outside};
+use shekyl_mempool::owner::{Answer, Carriage, Outside, PROOF_WORKERS};
 use shekyl_mempool::{Admission, Duplicate, Judged};
 use shekyl_wire::{Ct, Transaction};
 
-use crate::pool_door_tests::{matured, paying_the_floor, AT};
+use crate::pool_door_tests::{matured, paying_the_floor, paying_the_floor_at, AT};
 use crate::pool_owner_support::{held, offer, offer_from, offer_through, OnCopy, WAIT};
+use crate::scenario::Scenario;
 use crate::test_support::h;
 
 fn admitted(answer: &Answer) -> bool {
@@ -321,69 +322,114 @@ async fn a_held_relayed_lane_still_serves_reads_and_takes_offers() {
     assert_eq!(after, 2, "both are held once judged");
 }
 
-/// RV-9's second proof with a worker held mid-proof: a peer's offer is on a
-/// proof worker that the test holds, and while it is held another
-/// session's read is answered, the operator's read is answered, the chain's
-/// reconcile at the tip is answered, and another source's offer is taken
-/// into the lane (the relayed lane may not take the last worker, so it
-/// waits, neither ignored nor answered). Released, both are admitted.
-/// Red edit: run step 1 on the owner's thread; every read then waits on
-/// the held proof.
+/// RV-9's second proof with the relayed workers held mid-proof: one peer's
+/// offer on each proof worker the relayed lane may take, each held by the
+/// test, and one more source's offer taken into the lane, held too if it
+/// ever reaches a worker. While they are held another session's read is
+/// answered, the operator's read is answered, the chain's reconcile at the
+/// tip is answered, and a body a block carried is proved on the chain's
+/// lane and answered: the chain keeps its own worker, so the relayed lane
+/// never took it. Released, every offer is admitted.
+/// Red edits: run step 1 on the owner's thread (every read then waits on
+/// the held proofs); let the relayed lane take the chain's worker (the last
+/// offer holds it, and the carried body is never answered).
 #[tokio::test]
 async fn a_worker_held_mid_proof_leaves_the_owner_serving() {
-    let (mut scenario, mined) = matured("owner-held-worker").await;
-    let first = paying_the_floor(&mut scenario, &mined, 0).await;
-    let second = paying_the_floor(&mut scenario, &mined, 1).await;
+    let relayed = u64::try_from(PROOF_WORKERS - 1).expect("a handful of workers");
+    // One coinbase per relayed worker, one for the offer that waits and one
+    // for the carried body: one block past `AT` matures the fourth.
+    let mut scenario = Scenario::open("owner-held-worker");
+    let mined = scenario.mine(AT + 1).await;
+    let mut spends = Vec::new();
+    for coinbase in 0..=relayed {
+        spends.push(paying_the_floor_at(&mut scenario, &mined, coinbase, h(AT + 1)).await);
+    }
+    let carried_body = paying_the_floor_at(&mut scenario, &mined, relayed + 1, h(AT + 1)).await;
+    let last = spends.pop().expect("one spend past the relayed workers");
     let pool = OnCopy::of(&mut scenario, "owner-held-worker-copy").await;
     let node = pool.owner.node();
     let operator = pool.owner.operator();
-    let held_peer = pool.owner.outside(Outside::Peer(1));
-    let other = pool.owner.outside(Outside::Peer(2));
-    pool.probe.hold();
-    let waiting = offer_through(&held_peer, first, Carriage::Stem);
-    let deadline = std::time::Instant::now() + WAIT;
-    while pool.probe.runs() == 0 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the proof never started"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    let held_peers: Vec<_> = (0..relayed)
+        .map(|peer| pool.owner.outside(Outside::Peer(peer + 1)))
+        .collect();
+    let other = pool.owner.outside(Outside::Peer(relayed + 1));
+    pool.probe.hold_only(
+        spends
+            .iter()
+            .chain(std::iter::once(&last))
+            .map(|tx| tx.txid_parts().hash),
+    );
+    let waiting: Vec<_> = held_peers
+        .iter()
+        .zip(spends)
+        .map(|(door, tx)| offer_through(door, tx, Carriage::Stem))
+        .collect();
+    await_runs(&pool, relayed);
     let shown = other
         .read_shown()
         .expect("one read in flight")
         .recv_timeout(WAIT)
-        .expect("a read is answered while a worker is held");
+        .expect("a read is answered while the workers are held");
     let rows = held(&operator);
     let reconciled = node
         .tip_moved()
         .expect("the owner runs")
         .recv_timeout(WAIT)
-        .expect("the reconcile is answered while a worker is held");
-    let taken = offer_through(&other, second, Carriage::Stem);
+        .expect("the reconcile is answered while the relayed workers are held");
+    let taken = offer_through(&other, last, Carriage::Stem);
     let _round_trip = held(&operator);
-    let still = (waiting.try_recv().err(), taken.try_recv().err());
+    // Kept, not asserted yet: a panic while the workers are held would hang
+    // the owner's stop on them.
+    let carried = node
+        .carried(vec![carried_body])
+        .expect("the owner runs")
+        .recv_timeout(WAIT);
+    let still: Vec<_> = waiting
+        .iter()
+        .chain(std::iter::once(&taken))
+        .map(|answer| answer.try_recv().err())
+        .collect();
     let runs_while_held = pool.probe.runs();
     pool.probe.release();
-    let answers = (
-        waiting.recv_timeout(WAIT).expect("answered"),
-        taken.recv_timeout(WAIT).expect("answered"),
-    );
+    let answers: Vec<_> = waiting
+        .iter()
+        .chain(std::iter::once(&taken))
+        .map(|answer| answer.recv_timeout(WAIT).expect("answered"))
+        .collect();
     let after = held(&operator).len();
-    drop((held_peer, other));
+    drop((held_peers, other));
     drop(pool);
     scenario.close().await;
     assert!(shown.is_empty(), "the read answers: nothing is shown");
     assert!(rows.is_empty(), "the operator's read answers too");
     assert!(reconciled.is_ok(), "{reconciled:?}");
-    assert_eq!(
-        still,
-        (Some(TryRecvError::Empty), Some(TryRecvError::Empty)),
-        "the held offer is on its worker; the other waits in the lane"
+    let carried =
+        carried.expect("the chain's carried body is proved while the relayed workers are held");
+    assert!(
+        matches!(
+            carried.offers.admissions.as_slice(),
+            [(_, Admission::Admitted { .. })]
+        ),
+        "{:?}",
+        carried.offers.admissions
     );
-    assert_eq!(runs_while_held, 1, "one relayed proof at a time");
-    assert!(admitted(&answers.0) && admitted(&answers.1), "{answers:?}");
-    assert_eq!(after, 2, "both are held once judged");
+    assert!(
+        still
+            .iter()
+            .all(|answer| *answer == Some(TryRecvError::Empty)),
+        "the held offers are on their workers and the last waits in the lane: {still:?}"
+    );
+    assert_eq!(
+        runs_while_held,
+        relayed + 1,
+        "the relayed lane's held runs and the chain's carried body, no other"
+    );
+    assert!(answers.iter().all(admitted), "{answers:?}");
+    assert_eq!(
+        after,
+        PROOF_WORKERS + 1,
+        "every offer and the carried body are held"
+    );
 }
 
 /// Wait until the owner's workers have started `runs` proofs.
