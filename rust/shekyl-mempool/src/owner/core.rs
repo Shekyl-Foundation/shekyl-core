@@ -50,10 +50,13 @@ const MESSAGES_PER_SERVE: usize = 64;
 /// may know, a form or a fee refusal) holds no worker, so the workers alone
 /// would not end the pass, and the chain's messages would wait behind every
 /// offer the lane holds, each one's form check run on this thread (§5g).
-/// **Provisional:** a structural figure until the form step's worst case is
-/// read on the floor device; then a pass of such answers is sized to cost
-/// no more than one relayed proof there, the wait the chain already takes.
-pub const OFFERS_PER_SERVE: usize = 16;
+///
+/// Sized on the floor device (`BA-T48`, 2026-12-03,
+/// `docs/benchmarks/pool_owner_floor_pi4_20261204.md`): a pass of such
+/// answers costs no more than one relayed proof, the wait the chain already
+/// takes. One proof step took 185 ms there and the worst form check 22.5 ms
+/// (a spend at the output cap), so eight.
+pub const OFFERS_PER_SERVE: usize = 8;
 
 /// What handling a batch of messages left the owner to do.
 #[derive(Clone, Copy, PartialEq, Eq)]
