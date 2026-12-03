@@ -188,8 +188,8 @@ bench against it.
 And `shekyl-engine-core`'s
 `engine::regtest_e2e::flood::a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered`,
 the flood proof's live half: twenty peers flood a live daemon with
-well-formed spends refused for their fee, through three timed phases (no
-flood, the node synchronised, the node held behind), while a standing
+well-formed spends refused for their fee, through three timed phases (the
+node held behind, then synchronised, then no flood), while a standing
 session's timed syncs and new sessions' handshakes are timed. Its
 proposition is that every handshake and timed sync is answered; its line
 per phase records their times and the CPU the daemon and the rig spent (the

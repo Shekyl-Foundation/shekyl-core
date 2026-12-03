@@ -15,12 +15,14 @@
 //! again and again, and reads two things a peer of the node needs answered:
 //! a new session's handshake, and a timed sync on a session already up.
 //!
-//! Three phases, each of the same length: no flood; the flood while the
-//! node is synchronised, where the owner judges what fits each source's
-//! bound and refuses it for its fee (the spends are the rules' own fixture,
-//! well formed and paying one atomic unit), so every session stays open;
-//! and the flood while the node is behind, held there by a peer whose claim
-//! is ahead of the node's work and who never answers what that claim draws.
+//! Three phases, each of the same length: the flood while the node is
+//! behind, held there by a peer whose claim is ahead of the node's work and
+//! who never answers what that claim draws (an open node has no view until
+//! its sessions resolve their opening); the flood once that peer has left
+//! and the node is synchronised, where the owner judges what fits each
+//! source's bound and refuses it for its fee (the spends are the rules' own
+//! fixture, well formed and paying one atomic unit), so every session stays
+//! open; and no flood.
 //! Behind, the relay gives a session's read permit back at once and the
 //! owner judges nothing relayed, so what is parsed is the whole of the
 //! work. Each phase prints one line: the handshakes and timed syncs and
@@ -299,24 +301,33 @@ async fn dialed(daemon: &RegtestDaemon, p2p: u16, dial: Dial) -> TestPeer {
 }
 
 /// The flood proof's live half (module docs): every handshake and every
-/// timed sync is answered, with no flood, under a flood while the node is
-/// synchronised, and under a flood while it is behind. Run by hand on the
-/// floor device (`FLOOR_RUN_SHEET.md` §10); the lane accounts it as decided
-/// dark.
+/// timed sync is answered under a flood while the node is behind, under the
+/// same flood once it is synchronised, and with no flood. The phases run in
+/// that order: an open node has no view until its sessions resolve their
+/// opening, and the peer whose claim is ahead dials first and holds it
+/// there; it leaves, the opening resolves, and the node is synchronised
+/// under the flood; then the flood stops. Run by hand on the floor device
+/// (`FLOOR_RUN_SHEET.md` §10); the lane accounts it as decided dark.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "BA-T48's live flood, a registered floor measurement run by hand (FLOOR_RUN_SHEET.md §10); requires SHEKYLD_BIN"]
 async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
     let (frame, per_batch) = batch();
     let serial = serial_lock().lock_owned().await;
     let p2p = RegtestDaemon::free_port();
-    let daemon = RegtestDaemon::spawn(RegtestSpawn::new(Some(serial)).with_peering(
-        Peering::Listening {
-            p2p_port: p2p,
-            requests: true,
-        },
-    ))
+    let daemon = RegtestDaemon::spawn(
+        RegtestSpawn::new(Some(serial)).with_peering(Peering::Open { p2p_port: p2p }),
+    )
     .await;
-    let mut next_host = 0;
+    let ahead = dialed(
+        &daemon,
+        p2p,
+        Dial {
+            from: host(4, 0),
+            claim: Claim::Ahead,
+            flood: None,
+        },
+    )
+    .await;
     let standing = dialed(
         &daemon,
         p2p,
@@ -327,12 +338,6 @@ async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
         },
     )
     .await;
-    assert!(
-        daemon.status().await.synchronized,
-        "the node starts synchronised"
-    );
-    let idle = phase("idle", &daemon, p2p, &standing, &[], &mut next_host).await;
-
     let mut flood = Vec::new();
     for n in 0..FLOOD_PEERS {
         flood.push(
@@ -349,6 +354,25 @@ async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
         );
         tokio::time::sleep(DIAL_SPACING).await;
     }
+    assert!(
+        !daemon.status().await.synchronized,
+        "the ahead peer's unanswered claim holds the node behind; log tail:\n{}",
+        daemon.log_tail()
+    );
+    let mut next_host = 0;
+    let behind = phase("behind", &daemon, p2p, &standing, &flood, &mut next_host).await;
+    let flooding_after_behind = flood.iter().filter(|peer| peer.live()).count();
+
+    drop(ahead);
+    let by = Instant::now() + ANSWER_WAIT;
+    while !daemon.status().await.synchronized {
+        assert!(
+            Instant::now() < by,
+            "with the ahead peer gone the opening never resolved; log tail:\n{}",
+            daemon.log_tail()
+        );
+        tokio::time::sleep(PROBE_EVERY / 4).await;
+    }
     let synchronised = phase(
         "synchronised",
         &daemon,
@@ -360,53 +384,35 @@ async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
     .await;
     let flooding_after_synchronised = flood.iter().filter(|peer| peer.live()).count();
 
-    let ahead = dialed(
-        &daemon,
-        p2p,
-        Dial {
-            from: host(4, 0),
-            claim: Claim::Ahead,
-            flood: None,
-        },
-    )
-    .await;
-    let by = Instant::now() + ANSWER_WAIT;
-    while daemon.status().await.synchronized {
-        assert!(
-            Instant::now() < by,
-            "a claim ahead of the node's work never put it behind; log tail:\n{}",
-            daemon.log_tail()
-        );
-        tokio::time::sleep(PROBE_EVERY / 4).await;
-    }
-    let behind = phase("behind", &daemon, p2p, &standing, &flood, &mut next_host).await;
-    let flooding_after_behind = flood.iter().filter(|peer| peer.live()).count();
-    drop(ahead);
+    drop(flood);
+    let idle = phase("idle", &daemon, p2p, &standing, &[], &mut next_host).await;
 
     eprintln!(
         "flood peers={FLOOD_PEERS} spends_per_batch={per_batch} batch_bytes={} phase_secs={}",
         frame.len(),
         PHASE.as_secs()
     );
-    for read in [&idle, &synchronised, &behind] {
+    for read in [&behind, &synchronised, &idle] {
         read.print();
     }
     let log = daemon.log_tail();
-    drop(flood);
     drop(standing);
     drop(daemon);
+    let peers = usize::try_from(FLOOD_PEERS).expect("a few peers");
     assert_eq!(
-        (flooding_after_synchronised, flooding_after_behind),
-        (FLOOD_PEERS as usize, FLOOD_PEERS as usize),
+        (flooding_after_behind, flooding_after_synchronised),
+        (peers, peers),
         "every flooding session stays open: the spends are refused for their fee; log tail:\n{log}"
     );
     assert!(
-        behind.behind_samples > behind.samples / 2,
-        "the node was behind for most of the behind phase: {}/{}",
+        behind.behind_samples == behind.samples && synchronised.behind_samples == 0,
+        "the phases ran in the states they name: behind {}/{}, synchronised {}/{}",
         behind.behind_samples,
-        behind.samples
+        behind.samples,
+        synchronised.behind_samples,
+        synchronised.samples
     );
-    for read in [&idle, &synchronised, &behind] {
+    for read in [&behind, &synchronised, &idle] {
         assert_eq!(
             (read.handshakes_unanswered, read.timed_syncs_unanswered),
             (0, 0),
