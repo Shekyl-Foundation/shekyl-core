@@ -28,9 +28,10 @@ rulings change what the floor device must read:
 1. `pool_owner_floor_tests::the_relayed_lane_at_the_design_load`, which
    now runs each count from two workers to the device's cores. The figure
    read is the three-worker line.
-2. `pool_owner_floor_tests::the_form_step_at_its_worst`: `tx_form` on the
-   largest form-valid spend the caps allow, on a bond post at the holdings
-   cap and on a design-load spend; one proof step in the same run.
+2. `pool_owner_floor_tests::the_form_step_at_its_worst`: `tx_form` on a
+   spend at the output cap (one input, sixteen outputs), a real spend at
+   the input cap (22 inputs, two outputs), a bond post at the holdings cap
+   and a design-load spend; one proof step in the same run.
 3. `pool_owner_floor_tests::a_relayed_flood_leaves_the_chain_and_reads_served`
    and `a_fee_refused_flood_leaves_the_chain_and_reads_served`: the owner's
    half of the flood, with paying and with fee-refused offers.

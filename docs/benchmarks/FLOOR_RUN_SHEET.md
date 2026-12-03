@@ -180,9 +180,9 @@ bench against it.
   with every offer refused for its fee: answered before any proof, taken
   in passes of `OFFERS_PER_SERVE`, each one's form check on the owner's
   thread (§5g).
-- `the_form_step_at_its_worst` times `tx_form` on the largest form-valid
-  spend the caps allow, on a bond post at the holdings cap and on a
-  design-load spend, and one proof step in the same run, and prints the
+- `the_form_step_at_its_worst` times `tx_form` on a spend at the output
+  cap, a real spend at the input cap, a bond post at the holdings cap and
+  a design-load spend, and one proof step in the same run, and prints the
   proof's time over the worst form check.
 
 And `shekyl-engine-core`'s

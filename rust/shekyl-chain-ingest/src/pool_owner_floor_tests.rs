@@ -385,18 +385,21 @@ async fn a_fee_refused_flood_leaves_the_chain_and_reads_served() {
 }
 
 /// The form check on the owner's thread at its worst (`POOL_OWNER_ROUND.md`
-/// §5g): `tx_form` timed on the largest form-valid spend the caps allow
-/// (searched down from the input cap by the output cap), on a bond post at
-/// the holdings cap, and on a design-load spend; and one proof step on that
-/// spend in the same run. `OFFERS_PER_SERVE` is sized so a pass of early
-/// answers costs no more than one relayed proof: the line prints the
-/// proof's time over the worst form check.
+/// §5g): `tx_form` timed on a spend at the output cap (the rules' fixture
+/// spend, one input to sixteen outputs), on a real spend at the input cap
+/// (22 coinbases to two outputs), on a bond post at the holdings cap and on
+/// a design-load spend; and one proof step on that design-load spend in the
+/// same run. `OFFERS_PER_SERVE` is sized so a pass of early answers costs no
+/// more than one relayed proof: the line prints the proof's time over the
+/// worst form check.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "floor device (rule 176): tx_form's worst case on the owner's thread; the floor run sheet records the lines"]
 async fn the_form_step_at_its_worst() {
     use shekyl_chain_rules::harness::fixture;
     use shekyl_chain_rules::{tx_form, RuleSet, TxSlot};
-    use shekyl_wire::transaction::{BondPost, BondPostKind, Ct, Holdings, Input};
+    use shekyl_wire::transaction::{
+        BondPost, BondPostKind, Holdings, MAX_FCMP_INPUTS, MAX_OUTPUTS,
+    };
 
     const REPS: u32 = 50;
     let time_form = |tx: &Transaction| {
@@ -410,38 +413,7 @@ async fn the_form_step_at_its_worst() {
         took.sort_unstable();
         (took[took.len() / 2], took[took.len() - 1])
     };
-    let widened = |inputs: u64, outputs: usize| {
-        let mut tx = fixture::spend(fixture::point_at(1), outputs);
-        let mut images: Vec<[u8; 32]> = (1..=inputs).map(fixture::point_at).collect();
-        images.sort_unstable_by(|a, b| b.cmp(a));
-        tx.prefix.inputs = images
-            .into_iter()
-            .map(|key_image| Input::ToKey {
-                amount: 0,
-                key_offsets: Vec::new(),
-                key_image,
-            })
-            .collect();
-        let Ct::Fcmp {
-            pqc_auths,
-            prunable: Some(prunable),
-            ..
-        } = &mut tx.ct
-        else {
-            panic!("the fixture spend carries its proofs");
-        };
-        *pqc_auths = (0..inputs).map(|_| fixture::pqc_auth_filler()).collect();
-        let pseudo_out = prunable.pseudo_outs[0];
-        prunable.pseudo_outs = vec![pseudo_out; usize::try_from(inputs).expect("fits")];
-        tx
-    };
-    let inputs_cap = u64::try_from(shekyl_wire::transaction::MAX_FCMP_INPUTS).expect("fits");
-    let largest = (2..=shekyl_wire::transaction::MAX_OUTPUTS)
-        .rev()
-        .flat_map(|outputs| (1..=inputs_cap).rev().map(move |inputs| (inputs, outputs)))
-        .map(|(inputs, outputs)| (inputs, outputs, widened(inputs, outputs)))
-        .find(|(_, _, tx)| tx_form(tx, TxSlot::Lone, &RuleSet::GENESIS).is_ok())
-        .expect("some widened spend is form-valid");
+    let at_output_cap = fixture::spend(fixture::point_at(1), MAX_OUTPUTS);
     let who = fixture::persona([0xa1; 32]);
     let bond = fixture::balanced_bond_post(
         fixture::point_at(1),
@@ -458,15 +430,28 @@ async fn the_form_step_at_its_worst() {
             bond_debit: 0,
         },
     );
-    let (mut scenario, spends) = design_load("floor-form-worst").await;
-    let design = &spends[0];
+    let inputs_cap = u64::try_from(MAX_FCMP_INPUTS).expect("fits");
+    let mut scenario = Scenario::open("floor-form-worst");
+    let mined = scenario.mine(FIRST_SPEND_HEIGHT + 2 + inputs_cap).await;
+    let connecting = h(FIRST_SPEND_HEIGHT + 2 + inputs_cap);
+    let floor = scenario.connecting_relay_floor().await;
+    let spender = Spender::on(scenario.network_id(), &mined);
+    let wallet = scenario.wallet();
+    let priced = |coinbases: &[shekyl_types::BlockHeight]| {
+        let (sized, _) = spender.spend_coinbases(wallet, coinbases, connecting, SIZING_FEE);
+        spender
+            .spend_coinbases(wallet, coinbases, connecting, fee_at(&sized, floor))
+            .0
+    };
+    let design = priced(&[h(0), h(1)]);
+    let at_input_cap = priced(&(2..2 + inputs_cap).map(h).collect::<Vec<_>>());
     let proof = scenario
         .read_chain(|view, rule_set| {
             let mut took: Vec<Duration> = (0..5)
                 .map(|_| {
                     let start = Instant::now();
                     let _pass = shekyl_mempool::stateless(
-                        design,
+                        &design,
                         view,
                         rule_set,
                         &shekyl_network::HARNESS_NETWORK_ID,
@@ -483,19 +468,21 @@ async fn the_form_step_at_its_worst() {
     scenario.close().await;
     let mut worst = Duration::ZERO;
     for (label, tx) in [
-        (
-            format!("largest_form_valid_{}x{}", largest.0, largest.1),
-            &largest.2,
-        ),
+        (format!("output_cap_1x{MAX_OUTPUTS}"), &at_output_cap),
+        (format!("input_cap_{MAX_FCMP_INPUTS}x2"), &at_input_cap),
         ("bond_post_at_holdings_cap".to_owned(), &bond),
-        ("design_load_spend".to_owned(), design),
+        ("design_load_spend".to_owned(), &design),
     ] {
+        let form_valid = tx_form(tx, TxSlot::Lone, &RuleSet::GENESIS).is_ok();
+        assert!(
+            form_valid,
+            "{label} is form-valid, so its check runs every row"
+        );
         let (median, max) = time_form(tx);
         worst = worst.max(median);
         println!(
-            "pool-owner-floor form shape={label} bytes={} form_valid={} median={median:?} max={max:?}",
+            "pool-owner-floor form shape={label} bytes={} median={median:?} max={max:?}",
             tx.serialize().len(),
-            tx_form(tx, TxSlot::Lone, &RuleSet::GENESIS).is_ok(),
         );
     }
     println!(
