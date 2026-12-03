@@ -17,10 +17,16 @@
 //! pool refill request (`NOTIFY_GET_TXPOOL_COMPLEMENT`) and answers one
 //! only when the test hands it the reply, so a test can read the node
 //! between the request and the answer.
+//!
+//! For the live flood (`regtest_e2e_flood.rs`) a peer can also dial from
+//! its own loopback host, claim a chain ahead of the node's (and answer
+//! nothing that claim draws, so the node stays behind), time a timed sync
+//! it sends, and send one batch again and again as fast as the daemon
+//! reads.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,8 +34,8 @@ use std::time::{Duration, Instant};
 use shekyl_levin::{
     invoke, notify, response, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest,
     HandshakeResponse, NewTransactions, PortableMap, Received, ResponseTxpoolComplement,
-    TimedSyncResponse, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, NOTIFY_GET_TXPOOL_COMPLEMENT,
-    NOTIFY_NEW_TRANSACTIONS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    TimedSyncRequest, TimedSyncResponse, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC,
+    NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_TRANSACTIONS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_p2p_transport::{Initiator, RecvHalf, Responder, SendHalf};
 
@@ -37,6 +43,9 @@ use shekyl_p2p_transport::{Initiator, RecvHalf, Responder, SendHalf};
 const CHANNEL_OPEN_WAIT: Duration = Duration::from_secs(10);
 /// How long one read waits, so the session loop sees its outbox and stop.
 const SESSION_READ_WAIT: Duration = Duration::from_millis(200);
+/// How long one read waits on a flooding peer's session, which sends its
+/// batch again on every turn of the loop.
+const FLOOD_READ_WAIT: Duration = Duration::from_millis(1);
 
 /// One `NOTIFY_NEW_TRANSACTIONS` the peer received.
 #[derive(Debug, Clone)]
@@ -57,8 +66,43 @@ pub(super) struct TestPeer {
     refill_asks: Arc<Mutex<Vec<Instant>>>,
     live: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
-    send: Sender<Vec<u8>>,
+    handshake: Arc<Mutex<Option<Duration>>>,
+    timed_syncs: Arc<Mutex<Vec<Duration>>>,
+    flooded: Arc<AtomicU64>,
+    send: Sender<Out>,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// What a test hands a peer's session to send.
+enum Out {
+    /// A frame, as it is.
+    Frame(Vec<u8>),
+    /// A timed sync, timed from its write to its answer.
+    TimedSync,
+}
+
+/// What a dialing peer says of its chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Claim {
+    /// Regtest's genesis and nothing on it: the daemon never asks it for
+    /// blocks and reads itself synchronized.
+    Genesis,
+    /// A chain far ahead of any the node holds. The node asks for it and
+    /// the peer never answers, so the node stays behind while the session
+    /// lasts.
+    Ahead,
+}
+
+/// How a dialing peer behaves (`TestPeer::dial_with`).
+pub(super) struct Dial {
+    /// The loopback host it dials from: the daemon's accept attributes a
+    /// session to its host, so peers that must not share one bind their
+    /// own.
+    pub(super) from: Ipv4Addr,
+    pub(super) claim: Claim,
+    /// A frame the session sends again on every turn of its loop, as fast
+    /// as the daemon reads.
+    pub(super) flood: Option<Vec<u8>>,
 }
 
 impl TestPeer {
@@ -98,16 +142,40 @@ impl TestPeer {
 
     /// Dial the daemon's P2P port and serve the session.
     pub(super) fn dial(daemon_p2p: u16) -> Self {
+        Self::dial_with(
+            daemon_p2p,
+            Dial {
+                from: Ipv4Addr::LOCALHOST,
+                claim: Claim::Genesis,
+                flood: None,
+            },
+        )
+    }
+
+    /// Dial the daemon's P2P port as `dial` says and serve the session.
+    pub(super) fn dial_with(daemon_p2p: u16, dial: Dial) -> Self {
         let shared = Shared::new();
         let worker = shared.clone();
         let (send, outbox) = channel();
         let thread = std::thread::spawn(move || {
-            let Ok(stream) = TcpStream::connect(("127.0.0.1", daemon_p2p)) else {
+            let connected = Instant::now();
+            let Ok(stream) = connect_from(dial.from, daemon_p2p) else {
                 return;
             };
-            serve(stream, &worker, &outbox, true);
+            session(
+                stream,
+                &worker,
+                &outbox,
+                Session {
+                    initiate: true,
+                    claim: dial.claim,
+                    flood: dial.flood,
+                    connected,
+                },
+            );
+            worker.live.store(false, Ordering::SeqCst);
         });
-        shared.into_peer(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), send, thread)
+        shared.into_peer(SocketAddrV4::new(dial.from, 0), send, thread)
     }
 
     /// Whether a session is up now: its handshake was answered and the
@@ -115,6 +183,36 @@ impl TestPeer {
     /// leaves this false.
     pub(super) fn live(&self) -> bool {
         self.live.load(Ordering::SeqCst)
+    }
+
+    /// From a dialing peer's connect to the daemon's answer to its
+    /// handshake, once answered.
+    pub(super) fn handshake(&self) -> Option<Duration> {
+        *self
+            .handshake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Send a timed sync; its round trip joins [`Self::timed_syncs`] when
+    /// the daemon answers.
+    pub(super) fn ask_timed_sync(&self) {
+        self.send
+            .send(Out::TimedSync)
+            .expect("the peer's session is running");
+    }
+
+    /// Each timed sync's round trip, from its write to its answer.
+    pub(super) fn timed_syncs(&self) -> Vec<Duration> {
+        self.timed_syncs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// How many times a flooding peer has sent its batch.
+    pub(super) fn flooded(&self) -> u64 {
+        self.flooded.load(Ordering::Relaxed)
     }
 
     /// Everything heard so far.
@@ -140,7 +238,7 @@ impl TestPeer {
             .store()
             .expect("encode a refill answer");
         self.send
-            .send(notify(NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, &body))
+            .send(Out::Frame(notify(NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, &body)))
             .expect("the peer's session is running");
     }
 
@@ -154,7 +252,7 @@ impl TestPeer {
         .store()
         .expect("encode a transaction notify");
         self.send
-            .send(notify(NOTIFY_NEW_TRANSACTIONS, &body))
+            .send(Out::Frame(notify(NOTIFY_NEW_TRANSACTIONS, &body)))
             .expect("the peer's session is running");
     }
 }
@@ -174,6 +272,12 @@ struct Shared {
     refill_asks: Arc<Mutex<Vec<Instant>>>,
     live: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    /// From the socket's connect to the handshake's answer, once answered.
+    handshake: Arc<Mutex<Option<Duration>>>,
+    /// Each timed sync this peer sent, from its write to its answer.
+    timed_syncs: Arc<Mutex<Vec<Duration>>>,
+    /// How many times a flooding peer has sent its batch.
+    flooded: Arc<AtomicU64>,
 }
 
 impl Shared {
@@ -183,13 +287,16 @@ impl Shared {
             refill_asks: Arc::new(Mutex::new(Vec::new())),
             live: Arc::new(AtomicBool::new(false)),
             stop: Arc::new(AtomicBool::new(false)),
+            handshake: Arc::new(Mutex::new(None)),
+            timed_syncs: Arc::new(Mutex::new(Vec::new())),
+            flooded: Arc::new(AtomicU64::new(0)),
         }
     }
 
     fn into_peer(
         self,
         addr: SocketAddrV4,
-        send: Sender<Vec<u8>>,
+        send: Sender<Out>,
         thread: std::thread::JoinHandle<()>,
     ) -> TestPeer {
         TestPeer {
@@ -198,6 +305,9 @@ impl Shared {
             refill_asks: self.refill_asks,
             live: self.live,
             stop: self.stop,
+            handshake: self.handshake,
+            timed_syncs: self.timed_syncs,
+            flooded: self.flooded,
             send,
             thread: Some(thread),
         }
@@ -211,19 +321,55 @@ fn network_id() -> [u8; 16] {
     ))
 }
 
-/// What this peer says of its chain: regtest's genesis and nothing on it,
-/// so the daemon never asks it for blocks and reads itself synchronized.
-fn sync_data() -> CoreSyncData {
-    CoreSyncData {
-        current_height: 1,
-        cumulative_difficulty: 1,
-        cumulative_difficulty_top64: 0,
-        top_id: shekyl_rpc_types::genesis_hash_for(shekyl_rpc_types::Network::Regtest),
+/// What this peer says of its chain (`Claim`).
+fn sync_data(claim: Claim) -> CoreSyncData {
+    match claim {
+        Claim::Genesis => CoreSyncData {
+            current_height: 1,
+            cumulative_difficulty: 1,
+            cumulative_difficulty_top64: 0,
+            top_id: shekyl_rpc_types::genesis_hash_for(shekyl_rpc_types::Network::Regtest),
+        },
+        Claim::Ahead => CoreSyncData {
+            current_height: 1 << 20,
+            cumulative_difficulty: u64::MAX,
+            cumulative_difficulty_top64: 1,
+            top_id: [0xa5; 32],
+        },
     }
 }
 
-fn serve(stream: TcpStream, shared: &Shared, outbox: &Receiver<Vec<u8>>, initiate: bool) {
-    session(stream, shared, outbox, initiate);
+/// Connect to `127.0.0.1:port` from `source`. `socket2` binds before it
+/// connects, which `std` cannot; the daemon's accept attributes the
+/// session to that host.
+fn connect_from(source: Ipv4Addr, port: u16) -> std::io::Result<TcpStream> {
+    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)?;
+    socket.bind(&std::net::SocketAddr::from((source, 0)).into())?;
+    socket.connect(&std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port)).into())?;
+    Ok(socket.into())
+}
+
+/// How a session runs: who opens the handshake, what it claims, what it
+/// floods, and when its socket connected.
+struct Session {
+    initiate: bool,
+    claim: Claim,
+    flood: Option<Vec<u8>>,
+    connected: Instant,
+}
+
+fn serve(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, initiate: bool) {
+    session(
+        stream,
+        shared,
+        outbox,
+        Session {
+            initiate,
+            claim: Claim::Genesis,
+            flood: None,
+            connected: Instant::now(),
+        },
+    );
     shared.live.store(false, Ordering::SeqCst);
 }
 
@@ -267,20 +413,31 @@ impl Link {
     }
 }
 
-fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Vec<u8>>, initiate: bool) {
+fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Session) {
+    let Session {
+        initiate,
+        claim,
+        flood,
+        connected,
+    } = how;
     drop(stream.set_read_timeout(Some(CHANNEL_OPEN_WAIT)));
     drop(stream.set_write_timeout(Some(Duration::from_secs(10))));
     drop(stream.set_nodelay(true));
     let Some(mut s) = Link::open(stream, initiate) else {
         return;
     };
-    drop(s.sock.set_read_timeout(Some(SESSION_READ_WAIT)));
+    drop(s.sock.set_read_timeout(Some(if flood.is_some() {
+        FLOOD_READ_WAIT
+    } else {
+        SESSION_READ_WAIT
+    })));
+    let mut timed_sync_sent: Option<Instant> = None;
     if initiate {
         let request = HandshakeRequest {
             node_data: BasicNodeData {
                 network_id: network_id(),
             },
-            payload_data: sync_data(),
+            payload_data: sync_data(claim),
             nonce: [0x5e; 32],
         }
         .store()
@@ -292,9 +449,31 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Vec<u8>>, initi
     let mut reader = BucketReader::new();
     let mut buf = vec![0u8; 65_536];
     while !shared.stop.load(Ordering::Relaxed) {
-        while let Ok(frame) = outbox.try_recv() {
+        while let Ok(out) = outbox.try_recv() {
+            let frame = match out {
+                Out::Frame(frame) => frame,
+                Out::TimedSync => {
+                    timed_sync_sent = Some(Instant::now());
+                    invoke(
+                        COMMAND_TIMED_SYNC,
+                        &TimedSyncRequest {
+                            payload_data: sync_data(claim),
+                        }
+                        .store()
+                        .expect("encode a timed sync"),
+                    )
+                }
+            };
             if !s.send(&frame) {
                 return;
+            }
+        }
+        if let Some(frame) = &flood {
+            if shared.live.load(Ordering::SeqCst) {
+                if !s.send(frame) {
+                    return;
+                }
+                shared.flooded.fetch_add(1, Ordering::Relaxed);
             }
         }
         loop {
@@ -304,7 +483,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Vec<u8>>, initi
                         node_data: BasicNodeData {
                             network_id: network_id(),
                         },
-                        payload_data: sync_data(),
+                        payload_data: sync_data(claim),
                         local_peerlist_new: Vec::new(),
                     }
                     .store()
@@ -316,7 +495,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Vec<u8>>, initi
                 }
                 Ok(Some(Received::Request { command, .. })) if command == COMMAND_TIMED_SYNC => {
                     let body = TimedSyncResponse {
-                        payload_data: sync_data(),
+                        payload_data: sync_data(claim),
                         local_peerlist_new: Vec::new(),
                     }
                     .store()
@@ -326,7 +505,21 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Vec<u8>>, initi
                     }
                 }
                 Ok(Some(Received::Response { command, .. })) if command == COMMAND_HANDSHAKE => {
+                    *shared
+                        .handshake
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(connected.elapsed());
                     shared.live.store(true, Ordering::SeqCst);
+                }
+                Ok(Some(Received::Response { command, .. })) if command == COMMAND_TIMED_SYNC => {
+                    if let Some(sent) = timed_sync_sent.take() {
+                        shared
+                            .timed_syncs
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(sent.elapsed());
+                    }
                 }
                 Ok(Some(Received::Notification { command, payload }))
                     if command == NOTIFY_NEW_TRANSACTIONS =>

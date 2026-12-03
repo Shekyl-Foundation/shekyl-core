@@ -292,6 +292,219 @@ async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
     );
 }
 
+/// The owner's half of the flood again, every offer refused for its fee:
+/// twenty peers each offering the design load at one atomic unit. Such an
+/// offer is answered before any proof and holds no worker, so the owner
+/// takes them in passes of `OFFERS_PER_SERVE`, each one's form check run on
+/// its thread (`POOL_OWNER_ROUND.md` §5g), and reads its inbox between
+/// passes. The line records the slowest reconcile and read answered
+/// meanwhile; the subject is a flood of early answers, so no proof runs.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "floor device (rule 176): the owner's flood of fee-refused offers; the floor run sheet records the line"]
+async fn a_fee_refused_flood_leaves_the_chain_and_reads_served() {
+    const PEERS: u64 = 20;
+    const SAMPLE_EVERY: Duration = Duration::from_millis(100);
+    let mut scenario = Scenario::open("floor-fee-flood");
+    let mined = scenario.mine(FIRST_SPEND_HEIGHT + 2 * DESIGN_SPENDS).await;
+    let connecting = h(FIRST_SPEND_HEIGHT + 2 * DESIGN_SPENDS);
+    let spender = Spender::on(scenario.network_id(), &mined);
+    let wallet = scenario.wallet();
+    let cheap: Vec<Transaction> = (0..DESIGN_SPENDS)
+        .map(|n| {
+            spender
+                .spend_coinbases(wallet, &[h(2 * n), h(2 * n + 1)], connecting, 1)
+                .0
+        })
+        .collect();
+    let pool = OnCopy::of(&mut scenario, "floor-fee-flood-copy").await;
+    let (owner, probe) = (&pool.owner, &pool.probe);
+    let node = owner.node();
+    let operator = owner.operator();
+    let doors: Vec<_> = (0..PEERS)
+        .map(|peer| owner.outside(Outside::Peer(peer)))
+        .collect();
+    let (told, answers) = mpsc::channel();
+    let runs_before = probe.runs();
+    for door in &doors {
+        for tx in &cheap {
+            door.offer(tx.clone(), Carriage::Stem, Box::new(Timed(told.clone())));
+        }
+    }
+    drop(told);
+    let offered = doors.len() * cheap.len();
+    let mut reconcile = Duration::ZERO;
+    let mut read = Duration::ZERO;
+    let mut samples = 0;
+    let mut refused_for_fee = 0;
+    let mut answered = 0;
+    let drained_by = Instant::now() + DRAIN_LIMIT;
+    while answered < offered {
+        assert!(
+            Instant::now() < drained_by,
+            "the flood drains within the limit"
+        );
+        let asked = Instant::now();
+        node.tip_moved()
+            .expect("the owner runs")
+            .recv_timeout(DRAIN_LIMIT)
+            .expect("the reconcile is answered during the flood")
+            .expect("it reconciles");
+        reconcile = reconcile.max(asked.elapsed());
+        let asked = Instant::now();
+        let _rows = operator
+            .read_held()
+            .expect("the owner runs")
+            .recv_timeout(DRAIN_LIMIT)
+            .expect("a read is answered during the flood");
+        read = read.max(asked.elapsed());
+        samples += 1;
+        while let Ok((_, answer)) = answers.try_recv() {
+            answered += 1;
+            if matches!(
+                answer,
+                Answer::Settled(Admission::Refused(shekyl_mempool::Judged::Policy(_)))
+            ) {
+                refused_for_fee += 1;
+            }
+        }
+        std::thread::sleep(SAMPLE_EVERY);
+    }
+    let proofs = probe.runs() - runs_before;
+    drop(doors);
+    drop(pool);
+    scenario.close().await;
+    println!(
+        "pool-owner-floor fee-flood peers={PEERS} offered={offered} refused_for_fee={refused_for_fee} \
+         samples={samples} proofs={proofs} slowest_reconcile={reconcile:?} slowest_read={read:?}"
+    );
+    assert_eq!(
+        refused_for_fee, offered,
+        "every offer is refused for its fee"
+    );
+    assert_eq!(proofs, 0, "a fee refusal runs no proof");
+}
+
+/// The form check on the owner's thread at its worst (`POOL_OWNER_ROUND.md`
+/// §5g): `tx_form` timed on the largest form-valid spend the caps allow
+/// (searched down from the input cap by the output cap), on a bond post at
+/// the holdings cap, and on a design-load spend; and one proof step on that
+/// spend in the same run. `OFFERS_PER_SERVE` is sized so a pass of early
+/// answers costs no more than one relayed proof: the line prints the
+/// proof's time over the worst form check.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "floor device (rule 176): tx_form's worst case on the owner's thread; the floor run sheet records the lines"]
+async fn the_form_step_at_its_worst() {
+    use shekyl_chain_rules::harness::fixture;
+    use shekyl_chain_rules::{tx_form, RuleSet, TxSlot};
+    use shekyl_wire::transaction::{BondPost, BondPostKind, Ct, Holdings, Input};
+
+    const REPS: u32 = 50;
+    let time_form = |tx: &Transaction| {
+        let mut took: Vec<Duration> = (0..REPS)
+            .map(|_| {
+                let start = Instant::now();
+                let _verdict = std::hint::black_box(tx_form(tx, TxSlot::Lone, &RuleSet::GENESIS));
+                start.elapsed()
+            })
+            .collect();
+        took.sort_unstable();
+        (took[took.len() / 2], took[took.len() - 1])
+    };
+    let widened = |inputs: u64, outputs: usize| {
+        let mut tx = fixture::spend(fixture::point_at(1), outputs);
+        let mut images: Vec<[u8; 32]> = (1..=inputs).map(fixture::point_at).collect();
+        images.sort_unstable_by(|a, b| b.cmp(a));
+        tx.prefix.inputs = images
+            .into_iter()
+            .map(|key_image| Input::ToKey {
+                amount: 0,
+                key_offsets: Vec::new(),
+                key_image,
+            })
+            .collect();
+        let Ct::Fcmp {
+            pqc_auths,
+            prunable: Some(prunable),
+            ..
+        } = &mut tx.ct
+        else {
+            panic!("the fixture spend carries its proofs");
+        };
+        *pqc_auths = (0..inputs).map(|_| fixture::pqc_auth_filler()).collect();
+        let pseudo_out = prunable.pseudo_outs[0];
+        prunable.pseudo_outs = vec![pseudo_out; usize::try_from(inputs).expect("fits")];
+        tx
+    };
+    let inputs_cap = u64::try_from(shekyl_wire::transaction::MAX_FCMP_INPUTS).expect("fits");
+    let largest = (2..=shekyl_wire::transaction::MAX_OUTPUTS)
+        .rev()
+        .flat_map(|outputs| (1..=inputs_cap).rev().map(move |inputs| (inputs, outputs)))
+        .map(|(inputs, outputs)| (inputs, outputs, widened(inputs, outputs)))
+        .find(|(_, _, tx)| tx_form(tx, TxSlot::Lone, &RuleSet::GENESIS).is_ok())
+        .expect("some widened spend is form-valid");
+    let who = fixture::persona([0xa1; 32]);
+    let bond = fixture::balanced_bond_post(
+        fixture::point_at(1),
+        BondPost {
+            hybrid_public_key: who.identity,
+            p_canonical_id: who.id,
+            kind: BondPostKind::Other(0),
+            holdings: Holdings::ShardSetCompact(
+                (0..u64::try_from(shekyl_types::archival::MAX_HOLDINGS_SHARDS).expect("fits"))
+                    .collect(),
+            ),
+            bonded_total_atomic: 0,
+            bond_credit: 0,
+            bond_debit: 0,
+        },
+    );
+    let (mut scenario, spends) = design_load("floor-form-worst").await;
+    let design = &spends[0];
+    let proof = scenario
+        .read_chain(|view, rule_set| {
+            let mut took: Vec<Duration> = (0..5)
+                .map(|_| {
+                    let start = Instant::now();
+                    let _pass = shekyl_mempool::stateless(
+                        design,
+                        view,
+                        rule_set,
+                        &shekyl_network::HARNESS_NETWORK_ID,
+                        None,
+                    )
+                    .expect("judged");
+                    start.elapsed()
+                })
+                .collect();
+            took.sort_unstable();
+            took[took.len() / 2]
+        })
+        .await;
+    scenario.close().await;
+    let mut worst = Duration::ZERO;
+    for (label, tx) in [
+        (
+            format!("largest_form_valid_{}x{}", largest.0, largest.1),
+            &largest.2,
+        ),
+        ("bond_post_at_holdings_cap".to_owned(), &bond),
+        ("design_load_spend".to_owned(), design),
+    ] {
+        let (median, max) = time_form(tx);
+        worst = worst.max(median);
+        println!(
+            "pool-owner-floor form shape={label} bytes={} form_valid={} median={median:?} max={max:?}",
+            tx.serialize().len(),
+            tx_form(tx, TxSlot::Lone, &RuleSet::GENESIS).is_ok(),
+        );
+    }
+    println!(
+        "pool-owner-floor form one_proof={proof:?} worst_form={worst:?} \
+         form_checks_per_proof={}",
+        proof.as_nanos() / worst.as_nanos().max(1)
+    );
+}
+
 /// The threads a pool owner starts, by name, at the production worker
 /// count: the owner's part of the thread table (A7). The node's other
 /// threads are read off a running daemon on the floor device.

@@ -8081,6 +8081,9 @@ async fn peer_words_answer_through_shekyl_cli() {
 #[path = "regtest_e2e_bench_source.rs"]
 mod bench_source;
 
+#[path = "regtest_e2e_flood.rs"]
+mod flood;
+
 #[path = "regtest_e2e_full_disk.rs"]
 mod full_disk;
 
