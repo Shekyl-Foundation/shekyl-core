@@ -27,3 +27,22 @@ pool-owner-floor workers=3 pipeline_busy=true offered=28 first=202.936276ms per_
 pool-owner-floor workers=4 pipeline_busy=false offered=28 first=201.15484ms per_proof=7.094875ms lane_wait=1.92286047s drained=2.12401531s pipeline_blocks=0
 pool-owner-floor workers=4 pipeline_busy=true offered=28 first=204.896285ms per_proof=12.256222ms lane_wait=1.929093072s drained=2.133989357s pipeline_blocks=1
 end 2026-12-03T22-37-38Z temp 56.0C
+
+# run 2, 2026-12-03
+# git revision 15be4de21015e4afdd3e6b6df4162e0ad89bd665: the same three binaries, cross-built aarch64-unknown-linux-gnu on a build VM, checksums below
+start 2026-12-03T23-11-38Z kernel 7.0.0-1024-raspi governor ondemand temp 48.7C load 0.89 0.45 0.42
+binaries 4aed1c096ce8 shekyld 235bf407f336 shekyl_chain_ingest-4c27a18bfde02e57 999fc5504733 shekyl_engine_core-f907863bae4f04ef 
+testnet stopped rc=0 2026-12-03T23-11-39Z active=inactive
+a_fee_refused_flood rc=0 2026-12-03T23-15-05Z temp 50.6C freqs 1800000 1800000 1800000 1800000 
+live_flood rc=101 2026-12-03T23-20-18Z temp 48.2C freqs 1200000 1800000 1800000 1800000 
+testnet restarted 2026-12-03T23-20-28Z active=active
+pool-owner-floor fee-flood peers=20 offered=560 refused_for_fee=560 samples=17 proofs=0 slowest_reconcile=272.561164ms slowest_read=36.321787ms reconciles=[272.561164ms, 8.720041ms, 8.716134ms, 8.715263ms, 8.720596ms, 8.700411ms, 8.7583ms, 8.68043ms, 8.71893ms, 8.668763ms, 8.66967ms, 8.684375ms, 8.723634ms, 8.698578ms, 8.682782ms, 8.746503ms, 111.74µs] reads=[36.321787ms, 36.222732ms, 36.23251ms, 36.241102ms, 36.222584ms, 36.320398ms, 36.233529ms, 36.213769ms, 36.250492ms, 36.204306ms, 36.255825ms, 36.257398ms, 36.287362ms, 36.270399ms, 36.24577ms, 36.277658ms, 24.999µs]
+flood peers=20 spends_per_batch=188 batch_bytes=996826 phase_secs=30
+flood phase=behind handshakes=9 unanswered=1 mid_ms=1231 max_ms=1804 timed_syncs=28 unanswered=0 mid_ms=310 max_ms=1388 behind=29/29 batches=476 daemon_cpu_pct=244 rig_cpu_pct=14
+flood phase=synchronised handshakes=10 unanswered=0 mid_ms=3 max_ms=1398 timed_syncs=29 unanswered=0 mid_ms=0 max_ms=335 behind=0/29 batches=57 daemon_cpu_pct=131 rig_cpu_pct=2
+flood phase=idle handshakes=10 unanswered=0 mid_ms=5 max_ms=6 timed_syncs=30 unanswered=0 mid_ms=0 max_ms=31 behind=0/30 batches=0 daemon_cpu_pct=21 rig_cpu_pct=0
+thread 'engine::regtest_e2e::flood::a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered' (150671) panicked at shekyl-engine-core/src/engine/regtest_e2e_flood.rs:420:9:
+assertion `left == right` failed: behind: every handshake and timed sync is answered
+  left: (1, 0)
+ right: (0, 0)
+end 2026-12-03T23-20-28Z temp 51.6C

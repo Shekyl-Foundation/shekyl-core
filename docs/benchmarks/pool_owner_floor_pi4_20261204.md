@@ -1,11 +1,20 @@
 # `BA-T48` on the floor device: the pool owner after the floor rulings
 
-**State of this record: RUN 1 COMPLETE, 2026-12-03 22:15Z to 22:37Z; run 2
-(the live flood and the fee-refused flood again) owed.** Registered before
-the session, as the floor run sheet asks
+**State of this record: RUN COMPLETE, 2026-12-03: run 1 22:15Z to 22:37Z,
+run 2 (the fee-refused flood and the live flood again) 23:11Z to 23:20Z.**
+Registered before the session, as the floor run sheet asks
 ([`FLOOR_RUN_SHEET.md`](FLOOR_RUN_SHEET.md) §10). Run 1's binaries were
-cross-built at `40c715de3d`; the raw lines are
+cross-built at `40c715de3d`, run 2's at `15be4de210`; the raw lines are
 [`pool_owner_floor_pi4_20261204.txt`](pool_owner_floor_pi4_20261204.txt).
+
+**In one paragraph.** Three proof workers hold the design load's lane
+wait at 2.7 s, and the form check at its worst (22.5 ms, against a 185 ms
+proof) sizes a relayed pass at eight offers. With that pass, a flood of
+fee-refused offers leaves later reconciles at 8.7 ms and reads at 36 ms.
+The live flood's proposition fails behind: while the node is held behind
+under the flood, one new session in ten was not established within 30 s,
+and the rest took 1.2 to 1.8 s. Synchronised and idle, every handshake
+and timed sync is answered.
 
 ## Why
 
@@ -119,3 +128,30 @@ spends, about 16 s here; on a build VM the same wait is about 4 s, and
 every session held. The flooding peers now wait up to 120 s on a write
 and record why a session ended (`eeef66d51a`); run 2 runs the walk again
 at the final head.
+
+## Results, run 2
+
+The same device, 48 to 52 °C, one core at 1.2 GHz at the live flood's end.
+
+**The fee-refused flood, eight offers a pass.** All 560 refused for their
+fee, no proof run. The first reconcile took 272 ms (the inbox again); the
+sixteen after it took 8.7 ms each, against 45 ms at sixteen offers a pass.
+Reads took 36 ms.
+
+**The live flood.** Every flooding session stayed open through both flood
+phases.
+
+| Phase | Handshakes answered | Handshake, middle / slowest | Timed sync, middle / slowest | Batches | Daemon CPU |
+| --- | --- | --- | --- | --- | --- |
+| behind | 9 of 10 | 1,231 / 1,804 ms | 310 / 1,388 ms | 476 | 244 % |
+| synchronised | 10 of 10 | 3 / 1,398 ms | 0 / 335 ms | 57 | 131 % |
+| idle | 10 of 10 | 5 / 6 ms | 0 / 31 ms | 0 | 21 % |
+
+**The proposition fails behind.** One handshake was not answered within
+30 s while the node was behind under the flood. Behind, the relay gives a
+session's read permit back at once and the pool's door parses every blob
+on the transport runtime before the per-source charge can refuse it, so
+the flood is read as fast as the peers send it (476 batches in 30 s,
+against 57 synchronised, where the permit paces it), on the threads that
+also answer handshakes and timed syncs. That is a finding, not a figure
+this record tunes.
