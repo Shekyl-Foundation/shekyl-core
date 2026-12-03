@@ -21,7 +21,10 @@ RUSTSEC-2026-0620 in curve25519-dalek 4.1.3, ignored in `cargo audit` by
 Rick's ruling of 2026-11-29; the move to 5.x is queued for the end of the
 crypto audit (§6). `CA-7` was found by CA-5's review and registered by Rick's
 ruling of 2026-11-30: the spend path's position in the curve tree decided
-branches and durations on the machine that builds the spend (§7).
+branches and durations on the machine that builds the spend (§7). `CA-8` was
+registered by Rick's ruling of 2026-12-03, the receive side of the same
+attacker: does syncing or scanning do work that depends on which outputs are
+the wallet's (§8)?
 
 One row per advisory or audit finding that touches a cryptographic
 dependency or primitive and cannot be closed by a routine lockfile bump. A
@@ -39,6 +42,7 @@ bump's commit is its record.
 | `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
 | `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — fix in its own pull request; closes when the gate shows no position-dependent branch on those lines and the registered timing runs read flat (§7) |
+| `CA-8` | Syncing and scanning: does the wallet do CPU work that depends on which outputs are its own, timed by T8's attacker? | **OPEN 2026-12-03** — registered by Rick's ruling, not yet reviewed (§8) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
 ## 1. `CA-1` — crypto-bigint 0.5.5, RUSTSEC-2026-0387
@@ -1189,5 +1193,45 @@ none takes an output's position, so nothing about the path crosses the network.
 **Close criterion.**
 - The shipped-binary branch gate shows no position-dependent branch on the lines the review named
   (`fcmps/src/lib.rs:82–83`, `prover/mod.rs:57, 331, 337–338`, `fcmps/src/tree.rs:29–32`).
-- A registered timing run on the floor device or the laptop: spends from the first, middle and last
-  position of a full chunk, and from a partial newest chunk, read flat.
+- A registered timing run on the bare-metal x86 host CA-2's dudect sessions used (the registration
+  amended to it on 2026-12-03, before any run), with an ARM confirmation on the floor device as a
+  second session: spends from the first, middle and last position of a full chunk, and from a
+  partial newest chunk, read flat.
+
+**The attacker, and the capture read (Rick's ruling, 2026-12-03).** CA-7's attacker is T8's as
+`THREAT_MODEL_WALLET.md` writes it: another user, process or virtual machine that shares the CPU and
+can time the wallet, but cannot read its files or memory. The same user and root are out of scope
+for side-channel engineering; the OS, the wallet file's owner-only permissions, process hardening
+and the sealed store defend there. The capture table is plaintext on disk until the sealing lands
+(`FOLLOWUPS.md`, the sealed-persistence row).
+- **A spend reads its capture rows by key**, one per closed layer, keyed by the chunk's end leaf. A
+  keyed read takes the same time whichever record it fetches; which record it fetched is visible
+  only to an observer of the store file's pages, whom T8 excludes.
+- **Withdrawn: reading every held capture record and selecting the spent one in constant time**
+  ("hold-and-read-all"), and loading the whole table at spend time. Both defend only against that
+  excluded observer. Their costing was measured before the withdrawal and is kept in shekyl-dev
+  (`claude/CA7_CAPTURE_READ_MEASUREMENT_2026-12-03.md`) in case the model ever widens: 3.5 to 5.5 KB
+  held per unspent owned output with shared chunks counted once, and a read of every record under
+  1 % of a spend on a Cortex-A72 (not the floor device) at 50,000 owned outputs.
+- **Spent outputs' captures are not dropped on spend:** rows are removed only by a rollback, a
+  truncation and a clear, and a row can be shared with an unspent output's path. Dropping a spent
+  output's rows once its spend is confirmed past the rollback window is storage hygiene, not CA-7,
+  and rides the sealed-persistence row; ordinary deletes are fine.
+
+## 8. `CA-8` — whether an output is ours, while the wallet syncs
+
+**Registered 2026-12-03 by Rick's ruling, scoped to T8's attacker** (`THREAT_MODEL_WALLET.md` T8):
+does syncing or scanning do CPU work that depends on which outputs belong to the wallet? If it does,
+a process sharing the wallet's CPU could time which blocks, transactions or outputs pay it: the
+receive side of what CA-7 closes on the spend side. An observer of the wallet's files or memory is
+out of scope, as for CA-7.
+
+**Not yet reviewed.** The review follows a block from its arrival to the wallet's stored state, and
+names every place whose work differs for an output that is the wallet's: what runs for every output
+(the view-tag prefilter, decapsulation), what runs only once an output is recognised (decryption,
+key derivation, the output's post-quantum key, the curve tree's capture registration, the store
+writes), and whether that difference is visible in time at the granularity T8's attacker has.
+
+**Close criterion.** Every place in sync and scanning whose work depends on whether an output is the
+wallet's is named, and each is either made fixed-work or accepted by Rick's ruling with its bound; a
+place the review cannot settle is settled by a registered timing run.
