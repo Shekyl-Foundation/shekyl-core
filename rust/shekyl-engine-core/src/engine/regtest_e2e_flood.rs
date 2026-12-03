@@ -362,6 +362,7 @@ async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
     let mut next_host = 0;
     let behind = phase("behind", &daemon, p2p, &standing, &flood, &mut next_host).await;
     let flooding_after_behind = flood.iter().filter(|peer| peer.live()).count();
+    let ended_behind: Vec<_> = flood.iter().filter_map(TestPeer::ended).collect();
 
     drop(ahead);
     let by = Instant::now() + ANSWER_WAIT;
@@ -383,6 +384,7 @@ async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
     )
     .await;
     let flooding_after_synchronised = flood.iter().filter(|peer| peer.live()).count();
+    let ended_synchronised: Vec<_> = flood.iter().filter_map(TestPeer::ended).collect();
 
     drop(flood);
     let idle = phase("idle", &daemon, p2p, &standing, &[], &mut next_host).await;
@@ -402,7 +404,9 @@ async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
     assert_eq!(
         (flooding_after_behind, flooding_after_synchronised),
         (peers, peers),
-        "every flooding session stays open: the spends are refused for their fee; log tail:\n{log}"
+        "every flooding session stays open: the spends are refused for their fee \
+         (ended while behind: {ended_behind:?}; by the end of synchronised: \
+         {ended_synchronised:?}); log tail:\n{log}"
     );
     assert!(
         behind.behind_samples == behind.samples && synchronised.behind_samples == 0,

@@ -46,6 +46,14 @@ const SESSION_READ_WAIT: Duration = Duration::from_millis(200);
 /// How long one read waits on a flooding peer's session, which sends its
 /// batch again on every turn of the loop.
 const FLOOD_READ_WAIT: Duration = Duration::from_millis(1);
+/// How long a write may wait. A session's is the harness's ordinary bound.
+const SESSION_WRITE_WAIT: Duration = Duration::from_secs(10);
+/// How long a flooding peer's write may wait. Its write blocks by design:
+/// the daemon reads one frame per permit, and while synchronised holds the
+/// permit until the pool's owner has answered the whole batch, which takes
+/// about 16 s on the floor device under the walk's flood (2026-12-03).
+/// Far longer, so the rig never gives up the flood the daemon is pacing.
+const FLOOD_WRITE_WAIT: Duration = Duration::from_secs(120);
 
 /// One `NOTIFY_NEW_TRANSACTIONS` the peer received.
 #[derive(Debug, Clone)]
@@ -69,6 +77,7 @@ pub(super) struct TestPeer {
     handshake: Arc<Mutex<Option<Duration>>>,
     timed_syncs: Arc<Mutex<Vec<Duration>>>,
     flooded: Arc<AtomicU64>,
+    ended: Arc<Mutex<Option<Ended>>>,
     send: Sender<Out>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -162,7 +171,7 @@ impl TestPeer {
             let Ok(stream) = connect_from(dial.from, daemon_p2p) else {
                 return;
             };
-            session(
+            let ended = session(
                 stream,
                 &worker,
                 &outbox,
@@ -173,7 +182,7 @@ impl TestPeer {
                     connected,
                 },
             );
-            worker.live.store(false, Ordering::SeqCst);
+            worker.end(ended);
         });
         shared.into_peer(SocketAddrV4::new(dial.from, 0), send, thread)
     }
@@ -213,6 +222,14 @@ impl TestPeer {
     /// How many times a flooding peer has sent its batch.
     pub(super) fn flooded(&self) -> u64 {
         self.flooded.load(Ordering::Relaxed)
+    }
+
+    /// Why the session ended, if it has.
+    pub(super) fn ended(&self) -> Option<Ended> {
+        *self
+            .ended
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Everything heard so far.
@@ -278,6 +295,25 @@ struct Shared {
     timed_syncs: Arc<Mutex<Vec<Duration>>>,
     /// How many times a flooding peer has sent its batch.
     flooded: Arc<AtomicU64>,
+    /// Why the session ended, once it has.
+    ended: Arc<Mutex<Option<Ended>>>,
+}
+
+/// Why a peer's session ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ended {
+    /// The channel's handshake did not complete.
+    ChannelNotOpened,
+    /// A write failed or waited past its bound: the peer gave up.
+    WriteFailed,
+    /// The daemon closed the socket.
+    ClosedByDaemon,
+    /// A read failed.
+    ReadFailed,
+    /// The daemon sent what this peer could not read.
+    Malformed,
+    /// The test stopped the peer.
+    Stopped,
 }
 
 impl Shared {
@@ -290,7 +326,17 @@ impl Shared {
             handshake: Arc::new(Mutex::new(None)),
             timed_syncs: Arc::new(Mutex::new(Vec::new())),
             flooded: Arc::new(AtomicU64::new(0)),
+            ended: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// The session ended for `why`.
+    fn end(&self, why: Ended) {
+        *self
+            .ended
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(why);
+        self.live.store(false, Ordering::SeqCst);
     }
 
     fn into_peer(
@@ -308,6 +354,7 @@ impl Shared {
             handshake: self.handshake,
             timed_syncs: self.timed_syncs,
             flooded: self.flooded,
+            ended: self.ended,
             send,
             thread: Some(thread),
         }
@@ -359,7 +406,7 @@ struct Session {
 }
 
 fn serve(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, initiate: bool) {
-    session(
+    let ended = session(
         stream,
         shared,
         outbox,
@@ -370,7 +417,7 @@ fn serve(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, initiate: b
             connected: Instant::now(),
         },
     );
-    shared.live.store(false, Ordering::SeqCst);
+    shared.end(ended);
 }
 
 /// The peer's socket with its open channel.
@@ -413,7 +460,7 @@ impl Link {
     }
 }
 
-fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Session) {
+fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Session) -> Ended {
     let Session {
         initiate,
         claim,
@@ -421,10 +468,14 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
         connected,
     } = how;
     drop(stream.set_read_timeout(Some(CHANNEL_OPEN_WAIT)));
-    drop(stream.set_write_timeout(Some(Duration::from_secs(10))));
+    drop(stream.set_write_timeout(Some(if flood.is_some() {
+        FLOOD_WRITE_WAIT
+    } else {
+        SESSION_WRITE_WAIT
+    })));
     drop(stream.set_nodelay(true));
     let Some(mut s) = Link::open(stream, initiate) else {
-        return;
+        return Ended::ChannelNotOpened;
     };
     drop(s.sock.set_read_timeout(Some(if flood.is_some() {
         FLOOD_READ_WAIT
@@ -443,7 +494,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
         .store()
         .expect("encode a handshake");
         if !s.send(&invoke(COMMAND_HANDSHAKE, &request)) {
-            return;
+            return Ended::WriteFailed;
         }
     }
     let mut reader = BucketReader::new();
@@ -465,13 +516,13 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                 }
             };
             if !s.send(&frame) {
-                return;
+                return Ended::WriteFailed;
             }
         }
         if let Some(frame) = &flood {
             if shared.live.load(Ordering::SeqCst) {
                 if !s.send(frame) {
-                    return;
+                    return Ended::WriteFailed;
                 }
                 shared.flooded.fetch_add(1, Ordering::Relaxed);
             }
@@ -489,7 +540,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                     .store()
                     .expect("encode a handshake response");
                     if !s.send(&response(COMMAND_HANDSHAKE, &body)) {
-                        return;
+                        return Ended::WriteFailed;
                     }
                     shared.live.store(true, Ordering::SeqCst);
                 }
@@ -501,7 +552,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                     .store()
                     .expect("encode a timed sync response");
                     if !s.send(&response(COMMAND_TIMED_SYNC, &body)) {
-                        return;
+                        return Ended::WriteFailed;
                     }
                 }
                 Ok(Some(Received::Response { command, .. })) if command == COMMAND_HANDSHAKE => {
@@ -547,26 +598,27 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => break,
-                Err(_) => return,
+                Err(_) => return Ended::Malformed,
             }
         }
         match s.next_record() {
             Ok(Some(plain)) => {
                 if reader.feed(&plain).is_err() {
-                    return;
+                    return Ended::Malformed;
                 }
                 continue;
             }
             Ok(None) => {}
-            Err(_) => return,
+            Err(_) => return Ended::Malformed,
         }
         match s.sock.read(&mut buf) {
-            Ok(0) => return,
+            Ok(0) => return Ended::ClosedByDaemon,
             Ok(n) => s.pending.extend_from_slice(&buf[..n]),
             Err(ref e)
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut => {}
-            Err(_) => return,
+            Err(_) => return Ended::ReadFailed,
         }
     }
+    Ended::Stopped
 }
