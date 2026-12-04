@@ -492,7 +492,7 @@ mod tests {
             );
             assert_eq!(
                 assignment(&text, "rpc-admin-listen"),
-                format!("[\"127.0.0.1:{}\"]", ports.rpc),
+                format!("[\"127.0.0.1:{}\"]", ports.channel),
                 "{name} rpc-admin-listen"
             );
             assert_eq!(
@@ -514,8 +514,8 @@ mod tests {
             }
             for other in Network::ALL {
                 let theirs = other.ports();
-                for port in [theirs.p2p, theirs.rpc, theirs.view] {
-                    if [ports.p2p, ports.rpc, ports.view].contains(&port) {
+                for port in [theirs.p2p, theirs.channel, theirs.view] {
+                    if [ports.p2p, ports.channel, ports.view].contains(&port) {
                         continue;
                     }
                     assert!(

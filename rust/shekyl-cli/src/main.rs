@@ -373,7 +373,7 @@ fn daemon_down_hint(network: Network, target: &DaemonTarget) -> Option<String> {
         // machine, not of a remote node the operator named.
         DaemonTarget::Address { url, .. } if daemon::is_loopback_endpoint(url) => Some(format!(
             "Start the {network} daemon with: shekyld{flag} (its RPC answers on port {port}).",
-            port = network.ports().rpc,
+            port = network.ports().channel,
         )),
         DaemonTarget::Channel { .. } | DaemonTarget::Address { .. } => None,
     }

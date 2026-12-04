@@ -70,7 +70,7 @@ const DERIVED: &[Derived] = &[
     Derived::Listen {
         name: "rpc-admin-listen",
         addr: ADMIN_BIND,
-        port: rpc_port,
+        port: channel_port,
         when: When::Always,
     },
     Derived::Listen {
@@ -187,12 +187,12 @@ fn fill_listen(resolved: &mut Resolved, name: &'static str, addr: Ipv4Addr, port
     resolved.values.insert(name, (value, Source::Default));
 }
 
-/// The network's default RPC port: its row's.
-const fn rpc_port(network: Network) -> u16 {
-    network.ports().rpc
+/// The network's channel port: its row's.
+const fn channel_port(network: Network) -> u16 {
+    network.ports().channel
 }
 
-/// The network's view port: its row's, the RPC port plus one.
+/// The network's view port: its row's, the channel port plus one.
 const fn view_port(network: Network) -> u16 {
     network.ports().view
 }
