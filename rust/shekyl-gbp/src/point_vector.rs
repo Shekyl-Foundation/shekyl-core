@@ -92,7 +92,7 @@ impl<C: Ciphersuite> PointVector<C> {
         for (point, scalar) in self.0.iter().copied().zip(vector.0.iter().copied()) {
             res.push((scalar, point));
         }
-        multiexp::multiexp(&res)
+        shekyl_multiexp::multiexp(&res)
     }
 
     pub(crate) fn len(&self) -> usize {

@@ -8,7 +8,7 @@ use zeroize::Zeroize;
 
 use ciphersuite::group::Group;
 use dalek_ff_group::{EdwardsPoint, Scalar};
-use multiexp::BatchVerifier;
+use shekyl_multiexp::BatchVerifier;
 
 use shekyl_frost::tests::{algorithm_machines, key_gen, sign};
 

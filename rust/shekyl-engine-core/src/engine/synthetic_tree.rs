@@ -26,11 +26,11 @@ pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafEntry]) -> CurveTr
         Ciphersuite,
     };
     use dalek_ff_group::EdwardsPoint as DfgEdwardsPoint;
-    use multiexp::multiexp_vartime;
     use shekyl_curve_generators::SELENE_HASH_INIT;
     use shekyl_ec_divisors::DivisorCurve;
     use shekyl_fcmp_proofs::SELENE_FCMP_GENERATORS;
     use shekyl_helioselene::Selene;
+    use shekyl_multiexp::multiexp_vartime;
 
     let leaves: Vec<(EdwardsPoint, EdwardsPoint, EdwardsPoint, [u8; 32])> = leaf_chunk
         .iter()

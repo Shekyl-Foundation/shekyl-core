@@ -16,7 +16,7 @@ use ciphersuite::{
     group::ff::{Field as _, FromUniformBytes},
     Ciphersuite,
 };
-use multiexp::multiexp;
+use shekyl_multiexp::multiexp;
 
 pub use crate::lincomb::{Assignment, LinComb, Variable};
 use crate::{

@@ -352,7 +352,7 @@ impl<
             s_r_p,
         };
 
-        let mut verifier = multiexp::BatchVerifier::new(4);
+        let mut verifier = shekyl_multiexp::BatchVerifier::new(4);
         // Use the internal RNG for this
         sig.verify(
             &mut self.batch_verification_rng.clone(),

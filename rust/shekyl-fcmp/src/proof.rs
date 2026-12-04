@@ -1157,7 +1157,7 @@ pub fn verify(
     })?;
     refuse_trailing_bytes(rest, proof.data.len(), layer_count)?;
 
-    let mut ed_verifier = multiexp::BatchVerifier::new(num_inputs);
+    let mut ed_verifier = shekyl_multiexp::BatchVerifier::new(num_inputs);
     let mut c1_verifier = shekyl_gbp::Generators::batch_verifier();
     let mut c2_verifier = shekyl_gbp::Generators::batch_verifier();
 
@@ -1278,7 +1278,7 @@ pub fn verify_membership_only(
     })?;
     refuse_trailing_bytes(rest, proof.data.len(), layer_count)?;
 
-    let mut ed_verifier = multiexp::BatchVerifier::new(num_inputs);
+    let mut ed_verifier = shekyl_multiexp::BatchVerifier::new(num_inputs);
     let mut c1_verifier = shekyl_gbp::Generators::batch_verifier();
     let mut c2_verifier = shekyl_gbp::Generators::batch_verifier();
 
@@ -1632,9 +1632,9 @@ mod tests {
 
     #[allow(non_snake_case)]
     fn depth1_fixture(rng: &mut (impl RngCore + CryptoRng)) -> Depth1 {
-        use multiexp::multiexp_vartime;
         use shekyl_curve_generators::SELENE_HASH_INIT;
         use shekyl_ec_divisors::DivisorCurve;
+        use shekyl_multiexp::multiexp_vartime;
 
         let x = Scalar::random(&mut *rng);
         let y = Scalar::random(&mut *rng);
@@ -2327,11 +2327,11 @@ mod tests {
     #[allow(non_snake_case)]
     fn ct5_partial_branch_chunk_is_padded_and_verifies() {
         use crate::tree::{hash_grow_helios, helios_hash_init, selene_point_to_helios_scalar};
-        use multiexp::multiexp_vartime;
         use rand::SeedableRng;
         use rand_chacha::ChaCha20Rng;
         use shekyl_curve_generators::SELENE_HASH_INIT;
         use shekyl_ec_divisors::DivisorCurve;
+        use shekyl_multiexp::multiexp_vartime;
 
         // Deterministic: a regression KAT must reproduce the same witness every
         // run, so a failure is debuggable and the `selene_point_to_helios_scalar`
@@ -2614,9 +2614,9 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn prove_verify_wrong_signable_tx_hash_fails() {
-        use multiexp::multiexp_vartime;
         use shekyl_curve_generators::SELENE_HASH_INIT;
         use shekyl_ec_divisors::DivisorCurve;
+        use shekyl_multiexp::multiexp_vartime;
 
         let tree_depth: u8 = 1;
         let signable_tx_hash = TxSignableHash::from_bytes([0xABu8; 32]);
@@ -2695,9 +2695,9 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn legacy_single_component_key_with_mask_as_y_must_fail() {
-        use multiexp::multiexp_vartime;
         use shekyl_curve_generators::SELENE_HASH_INIT;
         use shekyl_ec_divisors::DivisorCurve;
+        use shekyl_multiexp::multiexp_vartime;
 
         let tree_depth: u8 = 1;
         let signable_tx_hash = [0xBBu8; 32];
@@ -2768,9 +2768,9 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn two_component_key_with_real_y_must_succeed() {
-        use multiexp::multiexp_vartime;
         use shekyl_curve_generators::SELENE_HASH_INIT;
         use shekyl_ec_divisors::DivisorCurve;
+        use shekyl_multiexp::multiexp_vartime;
 
         let tree_depth: u8 = 1;
         let signable_tx_hash = [0xCCu8; 32];

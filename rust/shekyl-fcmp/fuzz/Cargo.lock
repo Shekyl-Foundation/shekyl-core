@@ -698,18 +698,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "multiexp"
-version = "0.5.2"
-dependencies = [
- "ff",
- "group",
- "rand_core",
- "subtle",
- "tap",
- "zeroize",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1121,7 +1109,6 @@ dependencies = [
  "ciphersuite",
  "curve25519-dalek",
  "dalek-ff-group 0.5.0",
- "multiexp",
  "rand_chacha",
  "rand_core",
  "serde",
@@ -1132,6 +1119,7 @@ dependencies = [
  "shekyl-fcmp-proofs",
  "shekyl-gbp",
  "shekyl-helioselene",
+ "shekyl-multiexp",
  "shekyl-types",
  "subtle",
  "thiserror",
@@ -1159,12 +1147,12 @@ dependencies = [
  "blake2",
  "ciphersuite",
  "generic-array 1.4.5",
- "multiexp",
  "rand_core",
  "shekyl-ec-divisors",
  "shekyl-ec-gadgets",
  "shekyl-gbp",
  "shekyl-gbp-circuit",
+ "shekyl-multiexp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -1179,7 +1167,6 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "flexible-transcript",
  "generic-array 1.4.5",
- "multiexp",
  "rand_chacha",
  "rand_core",
  "shekyl-curve-generators",
@@ -1188,6 +1175,7 @@ dependencies = [
  "shekyl-fcmp-membership",
  "shekyl-gbp",
  "shekyl-helioselene",
+ "shekyl-multiexp",
  "shekyl-types",
  "std-shims",
  "zeroize",
@@ -1201,8 +1189,8 @@ dependencies = [
  "ciphersuite",
  "ff",
  "flexible-transcript",
- "multiexp",
  "rand_core",
+ "shekyl-multiexp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -1241,6 +1229,18 @@ dependencies = [
  "shekyl-ec-divisors",
  "std-shims",
  "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-multiexp"
+version = "0.5.2"
+dependencies = [
+ "ff",
+ "group",
+ "rand_core",
+ "subtle",
+ "tap",
  "zeroize",
 ]
 

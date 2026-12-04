@@ -11,7 +11,7 @@ use ciphersuite::{
     group::ff::{BatchInvert as _, Field as _, FromUniformBytes},
     Ciphersuite,
 };
-use multiexp::multiexp_vartime;
+use shekyl_multiexp::multiexp_vartime;
 
 use crate::{transcript::*, BatchVerifier, PointVector, ProofGenerators, ScalarVector};
 

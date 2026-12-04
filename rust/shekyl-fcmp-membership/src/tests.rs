@@ -14,9 +14,9 @@ use generic_array::typenum::U;
 
 use ciphersuite::{group::Group as _, Ciphersuite};
 use dalek_ff_group::Ed25519;
-use multiexp::multiexp_vartime;
 use shekyl_ec_divisors::{DivisorError, ScalarDecomposition};
 use shekyl_helioselene::{Helios, Selene};
+use shekyl_multiexp::multiexp_vartime;
 
 use crate::{tree::hash_grow, *};
 

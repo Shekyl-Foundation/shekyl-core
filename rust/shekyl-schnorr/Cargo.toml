@@ -59,6 +59,7 @@ features = ["alloc"]
 default-features = false
 
 [dependencies.multiexp]
+package = "shekyl-multiexp"
 path = "../shekyl-multiexp"
 features = ["batch"]
 default-features = false

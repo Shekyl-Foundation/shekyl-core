@@ -13,9 +13,9 @@
 
 use super::*;
 
-use multiexp::BatchVerifier;
 use shekyl_crypto_pq::multisig_intent::RERANDOMIZATION_SEED_LEN;
 use shekyl_curve_generators::T;
+use shekyl_multiexp::BatchVerifier;
 
 const SIGNABLE: TxSignableHash = TxSignableHash::from_bytes([0x5A; 32]);
 

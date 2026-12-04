@@ -19,7 +19,7 @@ use ciphersuite::{
     group::{ff::Field as _, Group as _, GroupEncoding as _},
     Ciphersuite,
 };
-use multiexp::{multiexp, multiexp_vartime};
+use shekyl_multiexp::{multiexp, multiexp_vartime};
 
 mod zip_exact;
 pub(crate) use zip_exact::zip_exact;

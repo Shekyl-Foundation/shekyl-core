@@ -2032,20 +2032,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "multiexp"
-version = "0.5.2"
-dependencies = [
- "dalek-ff-group 0.5.0",
- "ff",
- "group",
- "k256",
- "rand_core 0.6.4",
- "subtle",
- "tap",
- "zeroize",
-]
-
-[[package]]
 name = "nalgebra"
 version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3875,7 +3861,6 @@ dependencies = [
  "hex",
  "hkdf",
  "kameo",
- "multiexp",
  "proptest",
  "rand_chacha",
  "rand_core 0.6.4",
@@ -3909,6 +3894,7 @@ dependencies = [
  "shekyl-harness-wallet",
  "shekyl-helioselene",
  "shekyl-levin",
+ "shekyl-multiexp",
  "shekyl-multisig",
  "shekyl-network",
  "shekyl-noise",
@@ -4004,7 +3990,6 @@ dependencies = [
  "curve25519-dalek",
  "dalek-ff-group 0.5.0",
  "flexible-transcript",
- "multiexp",
  "rand 0.8.8",
  "rand_chacha",
  "rand_core 0.6.4",
@@ -4019,6 +4004,7 @@ dependencies = [
  "shekyl-frost",
  "shekyl-gbp",
  "shekyl-helioselene",
+ "shekyl-multiexp",
  "shekyl-types",
  "subtle",
  "thiserror",
@@ -4034,13 +4020,13 @@ dependencies = [
  "ciphersuite",
  "dalek-ff-group 0.5.0",
  "generic-array 1.4.5",
- "multiexp",
  "rand_core 0.6.4",
  "shekyl-ec-divisors",
  "shekyl-ec-gadgets",
  "shekyl-gbp",
  "shekyl-gbp-circuit",
  "shekyl-helioselene",
+ "shekyl-multiexp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -4055,7 +4041,6 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "flexible-transcript",
  "generic-array 1.4.5",
- "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
  "shekyl-curve-generators",
@@ -4065,6 +4050,7 @@ dependencies = [
  "shekyl-frost",
  "shekyl-gbp",
  "shekyl-helioselene",
+ "shekyl-multiexp",
  "shekyl-types",
  "std-shims",
  "zeroize",
@@ -4080,12 +4066,12 @@ dependencies = [
  "flexible-transcript",
  "hex",
  "minimal-ed448",
- "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
  "shekyl-dkg",
  "shekyl-dkg-dealer",
  "shekyl-dkg-recovery",
+ "shekyl-multiexp",
  "shekyl-schnorr",
  "subtle",
  "thiserror",
@@ -4100,9 +4086,9 @@ dependencies = [
  "ciphersuite",
  "ff",
  "flexible-transcript",
- "multiexp",
  "rand_core 0.6.4",
  "shekyl-gbp",
+ "shekyl-multiexp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -4288,6 +4274,20 @@ dependencies = [
  "shekyl-units",
  "shekyl-wire",
  "tracing",
+]
+
+[[package]]
+name = "shekyl-multiexp"
+version = "0.5.2"
+dependencies = [
+ "dalek-ff-group 0.5.0",
+ "ff",
+ "group",
+ "k256",
+ "rand_core 0.6.4",
+ "subtle",
+ "tap",
+ "zeroize",
 ]
 
 [[package]]
@@ -4982,9 +4982,9 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "flexible-transcript",
  "hex",
- "multiexp",
  "rand_core 0.6.4",
  "sha2",
+ "shekyl-multiexp",
  "std-shims",
  "zeroize",
 ]
@@ -5299,7 +5299,6 @@ dependencies = [
  "curve25519-dalek",
  "dalek-ff-group 0.5.0",
  "gungraun",
- "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
  "shekyl-bulletproofs",
@@ -5312,6 +5311,7 @@ dependencies = [
  "shekyl-fcmp",
  "shekyl-fcmp-proofs",
  "shekyl-helioselene",
+ "shekyl-multiexp",
  "shekyl-pow-randomx",
  "shekyl-types",
  "shekyl-verify-cost",

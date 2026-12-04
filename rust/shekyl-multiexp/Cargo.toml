@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 rust-version = "1.81"
-name = "multiexp"
+name = "shekyl-multiexp"
 version = "0.5.2"
 authors = ["Luke Parker <lukeparker5132@gmail.com>"]
 build = false
@@ -57,7 +57,7 @@ std = [
 ]
 
 [lib]
-name = "multiexp"
+name = "shekyl_multiexp"
 path = "src/lib.rs"
 
 [dependencies.ff]

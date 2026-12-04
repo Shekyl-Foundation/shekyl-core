@@ -660,7 +660,7 @@ zeroize = { version = "1.5", features = ["derive"] }
 # calls it on secrets; 0.5 selects every entry with `conditional_assign`.
 # `alloc` is load-bearing: without it 0.5's `multiexp` is a naive sum. The
 # FCMP++ crates from monero-oxide keep their own pins, as upstream writes them.
-multiexp = { path = "shekyl-multiexp", default-features = false, features = ["alloc"] }
+shekyl-multiexp = { path = "shekyl-multiexp", default-features = false, features = ["alloc"] }
 
 # RandomX v2 verifier primitives (Phase 2b). Both verified at source
 # in `RANDOMX_V2_PHASE2B_PLAN.md` §4 and §5.6.
@@ -858,7 +858,7 @@ group = { opt-level = 3 }
 crypto-bigint = { opt-level = 3 }
 dalek-ff-group = { opt-level = 3 }
 shekyl-helioselene = { opt-level = 3 }
-multiexp = { opt-level = 3 }
+shekyl-multiexp = { opt-level = 3 }
 shekyl-ec-divisors = { opt-level = 3 }
 shekyl-gbp = { opt-level = 3 }
 shekyl-gbp-circuit = { opt-level = 3 }

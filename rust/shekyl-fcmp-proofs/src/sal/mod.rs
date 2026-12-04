@@ -419,7 +419,7 @@ impl SpendAuthAndLinkability {
     pub fn verify(
         &self,
         rng: &mut (impl RngCore + CryptoRng),
-        verifier: &mut multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+        verifier: &mut shekyl_multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
         signable_tx_hash: TxSignableHash,
         input: &Input,
         L: <Ed25519 as Ciphersuite>::G,

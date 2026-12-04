@@ -26,7 +26,7 @@ generic-array = { version = "1", default-features = false, features = ["alloc"] 
 
 blake2 = { version = "0.10", default-features = false }
 
-multiexp = { workspace = true }
+shekyl-multiexp = { workspace = true }
 dalek-ff-group = { version = "0.5", default-features = false }
 shekyl-helioselene = { path = "../shekyl-helioselene", default-features = false }
 ciphersuite = { version = "0.4", default-features = false }
@@ -63,7 +63,7 @@ std = [
 
   "blake2/std",
 
-  "multiexp/std",
+  "shekyl-multiexp/std",
   "dalek-ff-group/std",
   "shekyl-helioselene/std",
   "ciphersuite/std",

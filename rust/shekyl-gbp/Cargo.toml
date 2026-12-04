@@ -29,7 +29,7 @@ subtle = { version = "^2.4", default-features = false }
 
 blake2 = { version = "0.10", default-features = false }
 
-multiexp = { path = "../shekyl-multiexp", default-features = false, features = ["batch"] }
+shekyl-multiexp = { path = "../shekyl-multiexp", default-features = false, features = ["batch"] }
 flexible-transcript = { version = "0.3.4", default-features = false } # Needed minimum version for msrv
 ff = { version = "0.13", default-features = false, features = ["alloc"] } # Needed feature for batch invert
 ciphersuite = { version = "0.4.2", default-features = false, features = ["alloc"] }
@@ -45,6 +45,6 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 ciphersuite = { version = "0.4", features = ["ristretto"] }
 
 [features]
-std = ["std-shims/std", "rand_core/std", "zeroize/std", "subtle/std", "blake2/std", "multiexp/std", "flexible-transcript/std", "ciphersuite/std"]
+std = ["std-shims/std", "rand_core/std", "zeroize/std", "subtle/std", "blake2/std", "shekyl-multiexp/std", "flexible-transcript/std", "ciphersuite/std"]
 tests = ["std"]
 default = ["std"]

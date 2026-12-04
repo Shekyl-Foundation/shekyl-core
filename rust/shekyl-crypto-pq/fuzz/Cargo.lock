@@ -698,18 +698,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "multiexp"
-version = "0.5.2"
-dependencies = [
- "ff",
- "group",
- "rand_core",
- "subtle",
- "tap",
- "zeroize",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1124,12 +1112,12 @@ dependencies = [
  "blake2",
  "ciphersuite",
  "generic-array 1.4.5",
- "multiexp",
  "rand_core",
  "shekyl-ec-divisors",
  "shekyl-ec-gadgets",
  "shekyl-gbp",
  "shekyl-gbp-circuit",
+ "shekyl-multiexp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -1143,8 +1131,8 @@ dependencies = [
  "ciphersuite",
  "ff",
  "flexible-transcript",
- "multiexp",
  "rand_core",
+ "shekyl-multiexp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -1183,6 +1171,18 @@ dependencies = [
  "shekyl-ec-divisors",
  "std-shims",
  "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-multiexp"
+version = "0.5.2"
+dependencies = [
+ "ff",
+ "group",
+ "rand_core",
+ "subtle",
+ "tap",
  "zeroize",
 ]
 

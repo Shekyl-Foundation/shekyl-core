@@ -2,7 +2,7 @@ use rand_core::OsRng;
 
 use ciphersuite::group::Group;
 use dalek_ff_group::{EdwardsPoint, Scalar};
-use multiexp::BatchVerifier;
+use shekyl_multiexp::BatchVerifier;
 
 use shekyl_curve_generators::T;
 

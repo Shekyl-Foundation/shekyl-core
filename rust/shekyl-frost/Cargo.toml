@@ -107,6 +107,7 @@ optional = true
 default-features = false
 
 [dependencies.multiexp]
+package = "shekyl-multiexp"
 path = "../shekyl-multiexp"
 features = [
     "std",

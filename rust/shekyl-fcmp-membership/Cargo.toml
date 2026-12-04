@@ -28,7 +28,7 @@ generic-array = { version = "1", default-features = false, features = ["alloc"] 
 
 blake2 = { version = "0.10", default-features = false }
 
-multiexp = { path = "../shekyl-multiexp", default-features = false, features = ["batch"] }
+shekyl-multiexp = { path = "../shekyl-multiexp", default-features = false, features = ["batch"] }
 ciphersuite = { version = "0.4", default-features = false }
 
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false }
@@ -58,7 +58,7 @@ std = [
 
   "blake2/std",
 
-  "multiexp/std",
+  "shekyl-multiexp/std",
   "ciphersuite/std",
 
   "shekyl-ec-divisors/std",
