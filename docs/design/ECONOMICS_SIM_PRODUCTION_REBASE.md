@@ -84,7 +84,7 @@ question, and nothing in this sim can respond to it.
   fee re-base is the first thing that priced them. Re-deriving them is a
   ruling for their owners (`docs/FOLLOWUPS.md`), not this lane's. Until it
   lands, the sim keeps the inherited values. ESR-10's declared arm with the
-  pair re-derived (`w_ref′` 12 595 B, `zone′` 1 259 500 B) carries the
+  pair re-derived (`w_ref′` 13 235 B, `zone′` 1 323 500 B) carries the
   baseline's 50 from genesis, with nothing dropped (§5.29.1).
 - A share of Priority transactions does not change it (ESR-10's rung mix,
   §5.29.1). At 15/80/5 the 2.5 Priority a block fit inside the penalty-free
@@ -3835,7 +3835,11 @@ Written against `dev` at `c1a1e223e`, before any code. Corrected on
 2026-11-15, before any run, when the build's first unit test weighed the
 reference spend: 19 939 B at genesis depth, not #1365's 21 184 B (a
 deeper tree). The zone bytes, fees, fill costs and design-load figures
-below are recomputed on it. Rick's rulings of
+below are recomputed on it. That 19 939 B is the spend weighed at one
+layer, a weight no spend can have: a one-layer tree has nothing to
+spend. Rick's ruling of 2026-11-30 weighs the reference spend at the
+shallowest spendable depth, 21 219 B, and §5.39.2 records what that
+moved. Rick's rulings of
 2026-11-15: J reopens to cover the volume signal's form; the sim tests
 three of its arms; block capacity must increase, to a number not yet
 derived, and that is factored in from the start
@@ -3895,10 +3899,12 @@ other's result: on today's signal the inherited arm is pinned at the
   floor of one. The stuffer already lists that shape; the only weight
   left to it is the fee's varint, and the unenforced stuffer pays no fee.
   The rows at the lightest shape are the rows at the ordinary one.
-- **The design load is a count.** 30 spends at genesis depth are
-  598 170 B, ⌈30 × 19 939 / 12 595⌉ = 48 ordinary transactions. "The year
-  blocks carry the design load" is the first year whose blocks carry 48 of
-  the baseline's 50.
+- **The design load is a count.** 30 spends at the shallowest spendable
+  depth are 636 570 B, which do not fit a genesis block (14 penalty-free,
+  28 at the hard limit; `ECONOMY_UMBRELLA_PLAN.md` §4.3), and
+  ⌈30 × 21 219 / 13 235⌉ = 49 ordinary transactions. "The year blocks
+  carry the design load" is the first year whose blocks carry 49 of the
+  baseline's 50.
 - **Not re-derived, and stated.** `TX_WEIGHT_LIMIT` is built from the
   shipped zone, but the sim does not read it, and it caps one
   transaction's weight, not a count. `COINBASE_RESERVE` does not depend
@@ -5909,6 +5915,74 @@ No line the cap moved went back at the head. esr10, jg_grid, growth_trace and th
 | S39-6 | A-stuffed's archive lower, by less than a third | Slice (N = 90, baseline): unmoved. Full table: equal or lower in every row; 0.00–0.44 % in the inherited zone; in boom-bust at N = 90, 0.10 % (gross) and 1.47 % (miner's net). | Held on the direction, missed on the size: at most 1.5 %, not near a third. The premise missed: A-stuffed lists into the penalty-free room (§5.37.2), so its blocks are not the ones at the ceiling, and it moves only where honest demand presses past 2·LTEM, never in the baseline at N = 90. |
 | S39-7 | The cap moves only stuffer-priced rows, at depths where its cheapest shape was above the legal maximum (low confidence) | Only stuffer-priced rows moved, at every depth, because the limit rose from 8 | Held on the rows; the premise missed. The cap widens the stuffer's shapes at every depth. Its old limit was a flat 8, below the derived maximum everywhere. |
 | S39-8 | The share at the ceiling higher wherever the effective median is above the LTEM | y19 q2: 14.8 → 74.7 % (standard), 0.0 → 74.7 % (steady). y19 q3, standard: 0.4 → 0.0 %, because the LTEM was already at 734 KB rather than 616. | Held in the transition quarter; missed in the next, where the faster-climbing LTEM leaves less room above it. |
+
+#### 5.39.2 The review round: depth-1 pricing and the zone's reference spend (2026-11-30)
+
+**What changed after §5.39.1's regeneration.** Three commits on #1543:
+- `596b9dbd40` (Rick's review): a one-layer tree has nothing to spend, so `calibration::Shape` and `miner_stuffer` price a spend there at the shallowest spendable depth (`SpendLayers::SHALLOWEST`, two layers).
+- `c4ce6a150a`: an ordinary transaction's weight and archival bytes are priced at the depth its fee is (`burden.rs`). `esr10::rederived_pair` reads that weight, so `w_ref′` is 13 235 B and `zone′` 1 323 500 B.
+- `c463abb419` (Rick's ruling of 2026-11-30): the zone's reference spend weighs at the shallowest spendable depth, 21 219 B. The N-spend zones grow 6.4 % (N = 90 is 1 911 096 B), and the design load is 49 ordinary transactions.
+
+**The regeneration after `596b9dbd40` alone was not kept.** At depth 1 it priced the ordinary transaction's fee at two layers and wrote its weight and archival bytes at one. Its fixtures moved chain-wide: sustained growth's archive at y20 rose 58 %, every relay floor fell 8.4 %, and the growth crossing moved to y18. A probe at that head (shekyl-dev `data/s391-depth1-mismatch-probe-2026-11-30`) priced the weight at the fee's depth, and the inherited baseline rows came back to §5.39.1's to the fourth decimal. `c4ce6a150a` is that fix.
+
+**Run.** On build VMs at `c463abb419`: steps (a) and (b) on 2026-11-30, 14:02Z to 16:14Z; the full jg_grid narration and step (c), the latter to 2026-12-01 07:40Z. Every step exited 0. Against §5.39.1's fixtures (`b0058f1fa8`, and `1c3c424313` for the full table), 15 PR-tier fixtures moved, the recorded baseline and jg_grid's nightly slice among them, and 956 of the full table's 960 rows. Data: shekyl-dev `data/cen-i4-sim-regen-2026-11-30/c463abb419`.
+
+**Predictions** were registered before each regeneration: R1–R6 for `596b9dbd40` (shekyl-dev `83f782d`) and Z1–Z8 for `c463abb419` (`26420f0`). The R set is graded on the kept regeneration, with the weight at the fee's depth.
+
+| # | Predicted | Measured | Grade |
+| --- | --- | --- | --- |
+| R1 | Only figures priced at a tree of 684 leaves or fewer move; the economies table and the growth trace do not | Before the fix: chain-wide, as above. After it, the inherited rows at `w_ref` 3 000 move only in `stakers_per_gb_year_y10`'s fourth decimal, and the growth trace's inherited sections only in early-chain fee sums. Two exceptions: every cell on `w_ref′`, which moves with the ordinary weight, and boom-bust under the miner's net in the inherited zone, whose year-one Standard fee rises 16.5 % and whose blocks no longer carry the baseline (they did from year 0.006) | Missed as first built. With the fix, held but for `w_ref′` and one row |
+| R2 | A4's n = 1 row prices as depth 2: one-shot −1.3 %, sustained −0.8 %, still 22-in/2-out | One-shot −1.29 % (65.7750 → 64.9268 SKL), sustained −0.93 % (71.7923 → 71.1229), 22-in/2-out; 23 → 22 transactions a shard and the fee per transaction +3.2 %; the other rows unmoved | Held |
+| R3 | A6's n = 0 row +1.1 %: Δn about 1 931, about 0.502 %, about 1.015 % at the legal limit; the worst slew may move to n = 0; the verdict under 1.0 | Δn 1 909 → 1 931; 0.4963 → 0.5020 %; 1.0038 → 1.0041 % at the legal limit; reorg 0.0356 → 0.0361 %. The worst penalty-free slew is n = 0's, 0.5020 points an epoch, under the gate | Held, but for the legal-limit figure (+0.03 %) |
+| R4 | A4's ROI moves 1.3 % or less; W9 still FAIL | No ROI line moved; W9 still FAIL at hHold = 4 | Held |
+| R5 | In esr10, eup4 and jg_grid, only the stuffer's lines at the chain's start move; no honest-only line | Honest lines on `w_ref′` move in all three | Missed: `w_ref′` is the ordinary weight at the shallowest spendable depth, which the fix moves |
+| R6 | §5.39.1's grades keep; only S39-2's A6 figures and the cap's A4 figures change | §5.39.1's grades stand on its run; R2 and R3 give the current A4 n = 1 and A6 figures | Held |
+| Z1 | The inherited zone at `w_ref` 3 000 unmoved but for the fourth decimal | The slice: held exactly. The full table: held but for boom-bust under the miner's net (R1) | Held but for one row |
+| Z2 | Year-one Standard fee where the zone is the median: N zones −11.7 % at 3 000 and −7.2 % at `w_ref′`; inherited at `w_ref′` +5.1 %; `zone′` −9.4 % at 3 000 and −4.8 % at `w_ref′` | N zones at 3 000 −11.3 to −11.8 %; at `w_ref′` −7.1 to −7.2 %; inherited at `w_ref′` +3.6 to +5.1 %; `zone′` −8.2 to −9.5 % and −4.7 to −4.8 %. Boom-bust at `w_ref′` mostly rises instead, 4.0 to 4.8 % (at N = 150, −6.4 to +4.5 %): its year-one median is not the zone, so the fee moves with `w_ref′` alone | Held but for boom-bust at `w_ref′` |
+| Z3 | Honest rows at N = 90 and N = 150 within 0.1 %; their zones never bind | The baseline and slow adoption: held. Boom-bust at N = 90 and sustained growth at N = 90 and N = 150, at `w_ref` 3 000: the archive rises up to 6.85 %, because their bursts press past the old zone | Held but for bursts |
+| Z4 | A-stuffed at N = 90 and N = 150: archive and GB a day about +6.4 % (N = 90 gross: about 55 880 GB) | The baseline and slow adoption +6.0 % at N = 90 (52 515.5 → 55 666.5 GB) and +6.6 % at N = 150. Boom-bust under gross −0.3 to +0.2 %: its bursts, not the stuffer, set the room there | Held in direction, a little under; not in boom-bust under gross |
+| Z5 | jg_grid's zones +6.4 % and a design load of 49; the design-load years one spend later at the edge | Zones +6.4 %, design load 49, the inherited cells unmoved. The design-load year moves a year earlier in 5 of 112 cells (N = 20: y17 → y16; N = 30: y13 → y12, rails-only y12 → y11): the larger zone gives more room | Held, but the design-load years moved the other way |
+| Z6 | stage2 and the growth gate unmoved but for R2 and R3's items; the crossing at y19, ρ 0.879 | Everything else moves by 0.004 % or less, through the shallowest archival length (9 939 → 10 579 B a transaction). The crossing and block growth at y19, ρ 0.879 | Held |
+| Z7 | ESR-10's re-derived arm about −4.8 % in fees where the median is `zone′`; its inherited arm unmoved | Year-one Standard fee 0.3951 → 0.3760 SKL (−4.8 %); it still carries the baseline's 50 from y1 with nothing dropped | Held |
+| Z8 | §5.39.1's grades hold; its `w_ref` 12 595 figures re-read at 13 235 | They hold on §5.39.1's run; this section's figures supersede its `w_ref′` and N-zone ones | Held |
+
+**What moved on `w_ref′`** (R5). These are every row on `w_ref′` but A-stuffed's: A-honest, B and the C arms.
+- **The year-one Standard fee,** as Z2 grades it:
+  - inherited zone: +3.6 to +5.1 %;
+  - `zone′`: −4.8 %;
+  - N = 90: −7.2 %;
+  - N = 150: −7.2 %;
+  - boom-bust differs, because its year-one median is not the zone: +4.0 to +4.7 % in every zone but N = 150, where it falls 6.4 %.
+- **What the fee sets moves with it:** τ, gross and net, at y1 and y30, by up to 7.3 %; the stakers' pool at y10 by up to 7.4 %; the fee share at y10 by up to 8.8 %. The p95 reward over fees moves by up to +8.5 % at y60, +19 % at y100 (boom-bust at N = 90) and −9.1 % at y135. Stakers' pay per GB-year at y30 moves by up to +4.0 %.
+- **The long-term median at y30** grows with the zone where the zone binds: up to +5.1 % in `zone′` and +6.4 % at N = 90 and N = 150.
+- **Income and volume barely move:**
+  - miner income is within 0.4 % through y30, and within 1.5 % at y135;
+  - GB a day is within 0.08 %, the archive at y135 within 0.34 %, and the burn within 0.45 %;
+  - the tail era moves by at most a year;
+  - in seven sustained-growth rows, one seed's supply break moves by a year.
+- **Adoption:** in the inherited zone, the rows that adopt at once move from 0.003 to 0.004 of a year, and slow adoption adopts about 0.15 of a year earlier (5.191 → 5.041 for A-honest, 5.188 → 5.004 for B).
+
+**Not predicted: three rows cross a ratchet threshold.** In the re-derived zone at `w_ref` 3 000, under the miner's net, three rows change regime:
+- **Boom-bust, A-stuffed:** the archive at y135 falls 31.6 % (57 334.7 → 39 234.7 GB). The old run ratcheted at y95, the year the tail first pays (41 % of its blocks; the tail era starts at y96). Its blocks carried 83 bodies through y94 and about 236 after, the long-term median rose from 1.27 MB to about 3.6 MB, and the burn sat at 0.90 to the horizon. The new run carries 87 a block to the horizon.
+- **Sustained growth, A-honest:** it stopped at the supply's break in y110. It now reaches the horizon (39 071.1 GB).
+- **Sustained growth, A-stuffed:** it stopped at the reward's edge in y127. It now reaches the horizon (39 384.9 GB).
+
+The zone's size alone causes all three. A probe at #1614's head folded seed 1 of each row with the zone forced to other sizes (shekyl-dev `data/s392-regime-threshold-probe-2026-12-03`):
+- At 1 259 500 B, the old `zone′`, every row gives the old figures exactly: 57 334.7 GB, the break in y110, the edge in y127. With the zone held, nothing else in the review round moves these rows.
+- Boom-bust ratchets at a zone of 1 280 000 B and not at 1 290 000 B. Both growth rows ratchet at 1 259 500 B and not at 1 280 000 B.
+- `c4ce6a150a` moved `zone′` from 1 259 500 to 1 323 500 B, past all three thresholds. It weighs the ordinary transaction at the depth its fee prices, and `zone′` is 100 times that weight.
+
+**What sets the threshold** (a per-block trace of boom-bust at 1 280 000 B and 1 290 000 B, in the same data). The fill lists a pool body past the penalty-free room when the fee it pays the miner covers the penalty it adds. The penalty is proportional to the reward, so it falls as the reward decays to the tail; the fee is the Standard fee, a whole number of atomic units a byte on its 15 281 B weight.
+- **At 1 280 000 B,** the Standard fee is 245 000 atomic units, 16 a byte. At the miner's net with the burn at 0.6459, it pays the miner about 86 750. The penalty of one body past the free room falls to 86 748 at block 24 786 873, in y95, just before the reward reaches the tail.
+  - From that block, the fill lists one body past free, and the median grows.
+  - The stuffer fills the larger free room. Within about 0.16 of a year the effective median is 2.57 MB and the burn is 0.90; within about 0.35 it is 3.87 MB.
+- **At 1 290 000 B,** the rate stepped to 12 a byte by y92 (184 000), and the fee pays the miner about 64 450. The penalty at the tail, where the reward stops falling, is about 83 000: the traced 86 748 scaled to the tail's reward and the larger median. No body is listed past free, and nothing ratchets.
+
+The threshold is the zone at which the net fee drops below the penalty at the tail's reward. Two things were not traced:
+- why the rate holds at 16 a byte at 1 280 000 B, when at 1 290 000 B and above it steps to 12 in y91 or y92;
+- the growth rows' onsets. A-stuffed under growth ratchets in y120 with the rate already at 12, its burn set by its own demand.
+
+Each of these three rows lies within about 5 % of a regime edge in zone size.
 
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
