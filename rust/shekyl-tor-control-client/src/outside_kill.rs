@@ -199,13 +199,6 @@ mod tests {
 
     use super::*;
 
-    /// The stand-in outlives the test unless it is killed. A test drops its
-    /// stand-ins when it ends, so this bounds only an orphan's life. It has
-    /// to outlast the kill tool: on a loaded Windows runner the CIM query has
-    /// taken over 60 s (`PR #1610`, 2026-12-03), and a stand-in that ends on
-    /// its own before the check fails the test as one that proves nothing
-    /// ([`Fate::EndedOnItsOwn`]).
-    const STAND_IN_LIFETIME: Duration = Duration::from_secs(600);
     /// After the kill tool has returned, a process it signalled is gone
     /// within this long. A survivor is still running at the end of it.
     const KILL_VISIBLE: Duration = Duration::from_millis(500);
@@ -232,7 +225,9 @@ mod tests {
         assert!(!kill_tor_named_by(&needle));
     }
 
-    /// A process that is not Tor, kept alive until it is dropped.
+    /// A process that is not Tor, kept alive until it is dropped. Its
+    /// standard input is the pipe [`Child`] holds; dropping the child closes
+    /// it, and the stand-in's read ends.
     struct StandIn {
         child: Child,
     }
@@ -245,9 +240,9 @@ mod tests {
         /// Ended with the kill tool's own mark: `SIGKILL` on Unix,
         /// [`TERMINATED_BY_FORCE`] on Windows.
         Killed,
-        /// Ended by itself, before or while the tool ran. Nothing can be
-        /// read from it about the kill, so a test that meets this fails
-        /// rather than reading it as either answer.
+        /// Ended by itself, which a stand-in whose pipe is still open does
+        /// not do. Nothing can be read from it about the kill, so a test
+        /// that meets this fails rather than reading it as either answer.
         EndedOnItsOwn(ExitStatus),
     }
 
@@ -292,30 +287,26 @@ mod tests {
         }
     }
 
-    /// A process that waits out [`STAND_IN_LIFETIME`], started as `program`
-    /// with `marker` on its command line.
+    /// A process started as `program` with `marker` on its command line. It
+    /// reads a line from its standard input, a pipe this test holds and
+    /// never writes, so it runs until the test closes the pipe or kills it.
+    /// It cannot end by itself while the test runs, however long the kill
+    /// tool takes. It is one process: the read is the shell's own builtin, so
+    /// no child of it outlives a kill or holds the test's output open.
     ///
-    /// Unix: `program -c 'sleep N; :' marker`. The `:` keeps the shell from
-    /// replacing itself with `sleep`, which would take the marker off the
-    /// command line. Windows: `program /c "ping … & rem marker"`, `cmd.exe`.
+    /// Unix: `program -c 'read -r line; :' marker`. Windows:
+    /// `program /c "set /p line= & rem marker"`, `cmd.exe`.
     fn stand_in(program: &Path, marker: &Path) -> StandIn {
         let mut command = child_command(program);
         #[cfg(unix)]
-        command
-            .arg("-c")
-            .arg(format!("sleep {}; :", STAND_IN_LIFETIME.as_secs()))
-            .arg(marker);
+        command.arg("-c").arg("read -r line; :").arg(marker);
         #[cfg(windows)]
         {
-            // `ping -n` counts the first echo, so one more than the lifetime
-            // in seconds is what lasts about that long.
-            let echoes = STAND_IN_LIFETIME.as_secs() + 1;
             let marker = marker.to_str().expect("a UTF-8 path names the stand-in");
-            let script = format!("ping -n {echoes} 127.0.0.1 >nul & rem {marker}");
-            command.args(["/c", &script]);
+            command.args(["/c", &format!("set /p line= & rem {marker}")]);
         }
         command
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         StandIn {
