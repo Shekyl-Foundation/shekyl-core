@@ -1152,12 +1152,15 @@ fee a `Release` actually pays is quantized up to it.
   (`heaviest_legal_release_weight`, `shekyl-wire`'s `weight.rs`): over depths
   2 to 14 and every funding count the weight limit admits, a `Release` paying
   the minimum two outputs, its 2 046-byte bond-post input at the widest debit
-  varint, and the widest fee varint. That is **148 388 bytes** (19 funding
-  inputs, depth 9), the figure Rick ruled 2026-11-23; the test
-  `the_heaviest_legal_release_is_the_ruled_weight` holds it. A `Release` is
-  lighter than a plain spend of the same count by its extra input and auth
-  slot, which is why it is not the 148 521-byte plain spend (22 inputs, depth
-  4).
+  varint, and the widest fee varint. That is **148 388 weight bytes** (19
+  funding inputs, depth 9), the figure Rick ruled 2026-11-23; the test
+  `the_heaviest_legal_release_is_the_ruled_weight` holds it. It is not the
+  heaviest legal plain spend, 148 521 weight bytes (22 inputs, depth 4). At
+  the same funding count, outputs, depth and fee a `Release` is the heavier
+  of the two, by its bond-post input and auth slot, so the weight limit
+  admits no more funding inputs beside it at any depth, and its heaviest
+  admissible shape falls at a different count and depth, further below the
+  limit.
 - **The headroom rate stays 600 atomic units per weight byte, an Assumption.**
   Its basis, "600 times any observed floor", is replaced when the fee
   ladder's own maximum rate exists (EUP-5 G).

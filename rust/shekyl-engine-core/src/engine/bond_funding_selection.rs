@@ -180,7 +180,6 @@ fn selection_of<'a>(
 ///    (+`SPENDABLE_AGE`) or an adversarial coinbase-to-`P` (+60). Immature
 ///    records survive the sweep **by design** and join the next one.
 ///
-/// [`derive_p_source_secrets_bundle`]: super::stake_engine::derive_p_source_secrets_bundle
 /// 2. **Ramp.** If the swept total is below `required`, refuse with
 ///    [`BondAssemblyError::InsufficientFunding`].
 /// 3. **Extent + order.** *All* eligible records, oldest-first
@@ -208,6 +207,8 @@ fn selection_of<'a>(
 /// persona until durable removal lands. [`SpentRecordsDurablyPruned`] makes
 /// that sequencing compile-enforced. See FOLLOWUPS "2d-1 WI-2 — durable
 /// removal of SPENT funding outputs".
+///
+/// [`derive_p_source_secrets_bundle`]: crate::engine::stake_engine::derive_p_source_secrets_bundle
 pub(crate) fn sweep_funding_outputs<'a, I>(
     _pruning_landed: &SpentRecordsDurablyPruned,
     records: I,

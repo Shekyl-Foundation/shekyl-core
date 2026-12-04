@@ -7661,9 +7661,12 @@ the `stake_in` gate, 2026-11-27 and 2026-11-28; the claim hold deleted,
 
 - **The fee is the floor rate on the transaction's own weight,** for every
   `P`-lane spend: the drain, the bond post, the exit, unstake's passes and the
-  emission claim. Until now each paid the economy rate on the weight limit,
-  several times an ordinary transfer's fee for the same shape. A drain now
-  pays exactly what an ordinary transfer of its shape, depth and rate pays.
+  emission claim. Until now the drain, the bond post, the exit and unstake's
+  passes each paid the economy rate on the weight limit, several times an
+  ordinary transfer's fee for the same shape, and the claim paid it on a
+  fixed allowance of 51 200 weight bytes. A drain now pays exactly what an
+  ordinary transfer of its shape, depth and rate pays; a claim heavier than
+  the allowance pays more than it did.
   Every fee is priced before the build. A leg whose input count is the
   eligible set (a bond post, a claim, an exit, a terminal drain sweep)
   prices that count once. A built weight that is not the prediction is
