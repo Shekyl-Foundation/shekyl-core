@@ -37,6 +37,11 @@ use shekyl_spawn::spawn_lock;
 #[cfg(unix)]
 const NOTHING_MATCHED: i32 = 1;
 
+/// The signal `pkill` sends: `SIGKILL`, which a process cannot catch, as a
+/// crash leaves no chance to.
+#[cfg(unix)]
+const KILL_SIGNAL: i32 = 9;
+
 /// The Windows script's exit status when nothing was killed. PowerShell
 /// exits 1 on its own when a `-Command` script fails to parse or ends on an
 /// error, so "nothing" is a status PowerShell never gives by itself, and a
@@ -133,7 +138,10 @@ fn child_command(program: impl AsRef<OsStr>) -> Command {
 #[cfg(unix)]
 fn kill_command(needle: &str) -> Command {
     let mut command = child_command("pkill");
-    command.args(["-9", "-f"]).arg(tor_pattern(needle));
+    command
+        .arg(format!("-{KILL_SIGNAL}"))
+        .arg("-f")
+        .arg(tor_pattern(needle));
     command
 }
 
@@ -191,8 +199,13 @@ mod tests {
 
     use super::*;
 
-    /// The stand-in outlives the test unless it is killed.
-    const STAND_IN_LIFETIME: Duration = Duration::from_secs(60);
+    /// The stand-in outlives the test unless it is killed. A test drops its
+    /// stand-ins when it ends, so this bounds only an orphan's life. It has
+    /// to outlast the kill tool: on a loaded Windows runner the CIM query has
+    /// taken over 60 s (`PR #1610`, 2026-12-03), and a stand-in that ends on
+    /// its own before the check fails the test as one that proves nothing
+    /// ([`Fate::EndedOnItsOwn`]).
+    const STAND_IN_LIFETIME: Duration = Duration::from_secs(600);
     /// After the kill tool has returned, a process it signalled is gone
     /// within this long. A survivor is still running at the end of it.
     const KILL_VISIBLE: Duration = Duration::from_millis(500);
@@ -224,6 +237,33 @@ mod tests {
         child: Child,
     }
 
+    /// How a stand-in stands once the kill tool has returned.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Fate {
+        /// Still running at the end of [`KILL_VISIBLE`].
+        Running,
+        /// Ended with the kill tool's own mark: `SIGKILL` on Unix,
+        /// [`TERMINATED_BY_FORCE`] on Windows.
+        Killed,
+        /// Ended by itself, before or while the tool ran. Nothing can be
+        /// read from it about the kill, so a test that meets this fails
+        /// rather than reading it as either answer.
+        EndedOnItsOwn(ExitStatus),
+    }
+
+    /// Whether `status` carries the kill tool's mark.
+    #[cfg(unix)]
+    fn by_the_kill(status: ExitStatus) -> bool {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal() == Some(KILL_SIGNAL)
+    }
+
+    /// Whether `status` carries the kill tool's mark.
+    #[cfg(windows)]
+    fn by_the_kill(status: ExitStatus) -> bool {
+        status.code() == Some(TERMINATED_BY_FORCE)
+    }
+
     impl Drop for StandIn {
         fn drop(&mut self) {
             // The stand-in may already have exited. That error is the end
@@ -234,21 +274,21 @@ mod tests {
     }
 
     impl StandIn {
-        /// Still running for [`KILL_VISIBLE`] after the kill tool returned.
-        fn survived(mut self) -> bool {
+        /// Its [`Fate`], read over [`KILL_VISIBLE`] after the kill tool
+        /// returned.
+        fn fate(mut self) -> Fate {
             let deadline = Instant::now() + KILL_VISIBLE;
             while Instant::now() < deadline {
-                if self
-                    .child
-                    .try_wait()
-                    .expect("the stand-in's state")
-                    .is_some()
-                {
-                    return false;
+                if let Some(status) = self.child.try_wait().expect("the stand-in's state") {
+                    return if by_the_kill(status) {
+                        Fate::Killed
+                    } else {
+                        Fate::EndedOnItsOwn(status)
+                    };
                 }
                 std::thread::sleep(KILL_POLL);
             }
-            true
+            Fate::Running
         }
     }
 
@@ -345,7 +385,7 @@ mod tests {
         let needle = dir.path().join("data");
         let bystander = stand_in(&shell(), &needle);
         assert!(!kill_tor_named_by(&needle), "nothing named tor carries it");
-        assert!(bystander.survived(), "the shell was not killed");
+        assert_eq!(bystander.fate(), Fate::Running, "the shell was not killed");
     }
 
     /// The needle is text, not a pattern. A Tor whose command line differs
@@ -369,12 +409,16 @@ mod tests {
             !kill_tor_named_by(&needle),
             "no tor carries the needle as text"
         );
-        assert!(near_miss.survived(), "the near miss was not killed");
+        assert_eq!(
+            near_miss.fate(),
+            Fate::Running,
+            "the near miss was not killed"
+        );
         let carrier = stand_in(&tor, &needle);
         assert!(
             kill_tor_named_by(&needle),
             "the tor carrying the needle is found"
         );
-        assert!(!carrier.survived(), "and killed");
+        assert_eq!(carrier.fate(), Fate::Killed, "and killed");
     }
 }
