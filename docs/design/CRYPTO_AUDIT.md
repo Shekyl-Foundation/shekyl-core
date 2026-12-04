@@ -34,7 +34,7 @@ bump's commit is its record.
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
 | `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **CLOSED with the fix's merge (#1599)**, by Rick's ruling of 2026-11-30: mechanism named, masks behind a value barrier, the shipped-binary branch gate holding it on every release target (§2.2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
-| `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
+| `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
@@ -49,7 +49,7 @@ affected functions, so it covers every 0.5.x release.
 **Consumers in `rust/Cargo.lock`.** `dalek-ff-group` 0.4.6 and 0.5.0
 (crates.io, serai), `elliptic-curve` 0.13.8 and `minimal-ed448` 0.4.2 (both
 via `ciphersuite` 0.4.2), and our `shekyl-helioselene` (first-party),
-`ec-divisors` (vendored `shekyl-oxide`) and `shekyl-curve-generators`.
+`shekyl-ec-divisors` (first-party) and `shekyl-curve-generators`.
 
 **Where secrets meet it.** `shekyl_helioselene::Field25519` is
 `dalek_ff_group::FieldElement`, whose arithmetic is crypto-bigint's
@@ -88,7 +88,7 @@ calibration and the full verdict tables are
   exponent:** `FieldElement::invert`/`sqrt`/`sqrt_ratio_i` use
   `dalek-ff-group`'s own table-walk `pow` (measured secure with a secret
   exponent on every target), and the remaining `Residue::pow` /
-  `DynResidue::pow` uses in `dalek-ff-group`, `ec-divisors` and
+  `DynResidue::pow` uses in `dalek-ff-group`, `shekyl-ec-divisors` and
   `minimal-ed448` are const-evaluated with public exponents;
   `elliptic-curve 0.13.8` does not use `Residue`.
 - `HelioseleneField`: secure on `riscv32imac` and `thumbv7em` for all twelve
@@ -97,7 +97,7 @@ calibration and the full verdict tables are
   in 3600 s under either toolchain (a timeout is never a pass). The call
   graph reaches `HelioseleneField::sqrt` only through point decompression
   (`recover_y` from `from_bytes`) and transcript-sampled points, public
-  inputs; the sqrt on the secret path is `Field25519`'s (ec-divisors'
+  inputs; the sqrt on the secret path is `Field25519`'s (`shekyl-ec-divisors`'
   Edwards x-recovery), which is measured secure.
 - Not covered statically: the shipped aarch64 and riscv64 (BINSEC has no
   64-bit ARM or RISC-V decoder; `thumbv7em` and `riscv32imac` stand in,
@@ -1090,7 +1090,7 @@ Two subjects are in the gate but not yet reviewed, and run **report-only**:
 
 | Subject | Source | Lines to review (dev, Linux x86_64 release, 2026-11-29) |
 | --- | --- | --- |
-| `prover` | `generalized-bulletproofs` and `fcmps` | about 800 |
+| `prover` | `shekyl-gbp` (with `shekyl-gbp-circuit` and `shekyl-ec-gadgets`) and `shekyl-fcmp-membership` | about 800 |
 | `fips204` beyond the helpers | the ML-DSA crate | about 160 |
 
 **Method.** Each line is classified as one of three:

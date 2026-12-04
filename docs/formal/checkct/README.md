@@ -181,7 +181,7 @@ riscv64, whose base ISA has no conditional move either. Nothing in our stack han
 `pow` a secret exponent: `dalek-ff-group`'s `invert`/`sqrt`/`sqrt_ratio_i`
 go through its own `FieldElement::pow` (the 16-entry table walk, measured
 secure with a secret exponent on all three targets); the remaining
-`Residue::pow` / `DynResidue::pow` uses in `dalek-ff-group`, `ec-divisors`
+`Residue::pow` / `DynResidue::pow` uses in `dalek-ff-group`, `shekyl-ec-divisors`
 and `minimal-ed448` are const-evaluated with public exponents, and
 `elliptic-curve 0.13.8` does not use `Residue` at all. This is why the
 advisory's 0.5.x range is not wrong: 0.5.5 does have a secret-dependent

@@ -432,11 +432,9 @@ the cost lives.
 
 **The cost-bearing crates are the one place the paths are checked against
 the dependency graph.** Proving and verifying run on the field
-(`shekyl-helioselene`), its barrier (`shekyl-ct-barrier`), the vendored
-FCMP++ crates (`ec-divisors`, `generalized-bulletproofs`,
-`full-chain-membership-proofs` and its `generalized-bulletproofs-ec-gadgets`
-and `generalized-bulletproofs-circuit-abstraction`) and the first-party
-proof crates (`shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-bulletproofs`,
+(`shekyl-helioselene`), its barrier (`shekyl-ct-barrier`), the FCMP++
+crates (`shekyl-ec-divisors`, `shekyl-gbp`, `shekyl-fcmp-membership` and its
+`shekyl-ec-gadgets` and `shekyl-gbp-circuit`) and the other proof crates (`shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-bulletproofs`,
 `shekyl-ct-balance`): `COST_CRATES` in the check. A path set's closure is
 the crates whose tracked source `git ls-files` returns for its pathspecs,
 and every crate their compiled code links (normal and build edges, optional

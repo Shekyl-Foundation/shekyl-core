@@ -99,74 +99,21 @@ the V3.x daemon-validation port.
 | Migration path | Rust unit tests in `shekyl-engine-state` / `shekyl-tx-builder` / `shekyl-fcmp` for the user-facing invariants; daemon-side prevalidation invariants land when wallet2 / cryptonote_core migrate to Rust (V3.x). Tracked per-cluster in FOLLOWUPS.md. |
 | Close commit | (this PR) |
 
-### Cluster D — `shekyl-oxide divergence` canary — **GREEN as of dev HEAD**
+### Cluster D — the upstream watch
 
 | Field | Value |
 | --- | --- |
-| Workflow | `.github/workflows/shekyl-oxide-divergence.yml` (scheduled Mondays 04:41 UTC) |
-| Mechanics | Reads `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT`, resolves the upstream `Shekyl-Foundation/monero-oxide` branch tip, and exits non-zero on mismatch. |
-| Current state | Vendored snapshot = upstream tip = `3933664d0851871c976f07298b862373d1c6fec0` (verified by replaying the workflow logic locally on 2026-04-28). The earlier red runs were against a `dev` HEAD that predated the bump in commit `39981643f` ("oxide: bump vendor pin 87acb57 → 3933664"). No action needed in Track 0. *(Historical: the crypto pin was later re-based to `2753111c50` in un-vendor slice-2 Track A and the app layer un-vendored — see [`SHEKYL_OXIDE_VENDORING.md`](SHEKYL_OXIDE_VENDORING.md); the live pin is `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT`.)* |
+| Workflow | `.github/workflows/upstream-watch.yml` (scheduled Mondays 04:41 UTC, and on dispatch) |
+| Mechanics | Reads `rust/UPSTREAM_WATCH.toml`, resolves `monero-oxide/monero-oxide`'s `fcmp++` tip, and lists every upstream commit after the reviewed one that touches a directory a first-party crate came from; fails naming them. |
+| Replaces | The `shekyl-oxide divergence` canary (a commit-hash comparison of the vendored pin to the fork's tip) and the vendored-crypto content gate, deleted on 2026-12-04 when the last vendored crate became first-party. |
 
-## Interim shekyl-oxide divergence policy
+## Upstream changes
 
-The vendored snapshot tracks the upstream `Shekyl-Foundation/monero-oxide`
-fork, not the Monero project's `monero-oxide`. The divergence canary's
-sole guarantee is "snapshot SHA equals upstream tip SHA"; it does not
-cryptographically verify, audit, or otherwise gate the *content* of
-upstream changes between syncs.
-
-Two refinements are in force as the interim policy until a formal
-escalation policy is designed:
-
-1. **Trust assumption (explicit).** Sync from any `<old>` to `<new>`
-   `UPSTREAM_MONERO_OXIDE_COMMIT` is performed after a spot-check of the
-   upstream diff and **without** per-change review. We rely on
-   monero-oxide's upstream stewardship and on Shekyl's downstream test
-   surface to catch behavioral regressions. This is the operating
-   assumption; if it stops being true, the divergence-canary policy
-   needs revision.
-
-2. **Spot-check before bump.** Every divergence sync includes a
-   spot-check of the upstream `<old>..<new>` diff for:
-   - **Security-flavored commit messages**: `CVE-`, `vulnerability`,
-     `harden`, `auth`, `bypass`, `unsoundness`, `panic`, `OOB`,
-     `overflow`.
-   - **Dependency changes** in any `Cargo.toml` (major-version bumps,
-     new crates).
-   - **Touches to**: `unsafe` blocks; cryptographic primitives (curve /
-     hash / KEM); consensus-relevant code (block validation, proof
-     verification, transaction format).
-
-   If the spot-check surfaces anything concerning, the sync is **delayed
-   pending full review**.
-
-   Spot-check budget scales with window size:
-
-   | Window size (`git rev-list --count <old>..<new>`) | Budget |
-   | --- | --- |
-   | ≤ 50 commits | 30 minutes |
-   | 51–100 commits | 60 minutes |
-   | > 100 commits | scale ≈ +30 minutes per +50 commits, plus a structured pass over commit messages by category |
-
-   Skipping the spot-check to fit a budget is worse than honest scaling:
-   a skipped spot-check converts the canary from "informational + cheap
-   discipline" back into "informational only."
-
-3. **Replacement condition.** Replace this interim policy with a formal
-   escalation policy when (a) divergence frequency rises above the
-   single-bump-per-quarter floor that justifies a discipline-only
-   approach, or (b) upstream ships a security advisory inside a
-   divergence window we hadn't yet synced. A follow-up plan defines that
-   formal policy; today the canary is purely informational, and the gap
-   between "informational" and "we are running a known-vulnerable
-   vendored fork" is the residual risk this interim policy accepts.
-
-## Pinned residual gap
-
-The canary today only fires on SHA divergence; it does not flag
-security-relevant upstream changes inside a divergence window. The
-spot-check above is the floor, not a substitute. The escalation-policy
-follow-up is tracked in `docs/FOLLOWUPS.md` (V3.1).
+Nothing is vendored. The six crates that came from monero-oxide's FCMP++ crypto are first-party, and
+the upstream watch lists every upstream commit that touches the code they came from, one by one. Each
+is read, then ported into its crate or recorded as rejected in the crate's README, before the reviewed
+commit advances. A security-relevant upstream change cannot sit unseen inside a window: the watch names
+it the week it lands. The procedure is in [`SHEKYL_OXIDE_VENDORING.md`](SHEKYL_OXIDE_VENDORING.md).
 
 ---
 

@@ -1661,8 +1661,8 @@ mod tests {
     }
 
     /// The seeded fixture's depth-1 proof and its pseudo-outs, hashed: the prover's output pinned
-    /// byte for byte (rule 30). A change to the vendored prover (generalized-bulletproofs,
-    /// circuit-abstraction, ec-gadgets, fcmps) that moves no proof byte keeps this digest; one
+    /// byte for byte (rule 30). A change to the prover's crates (shekyl-gbp, shekyl-gbp-circuit,
+    /// shekyl-ec-gadgets, shekyl-fcmp-membership) that moves no proof byte keeps this digest; one
     /// that moves a byte changes the genesis proof format and is re-vetted against the Q6 freeze
     /// (`GENESIS_TX_WIRE_FORMAT.md` §6) before the digest is re-pinned.
     #[test]
