@@ -41,6 +41,13 @@ For each field:
   - `is_zero`, `is_odd`, `is_even`, `to_le_bits`;
   - `ct_eq` and `==`;
   - `conditional_select`, `conditional_assign` and `conditional_swap`.
+- **Computed values:** every predicate, comparison and select, applied to the results of
+  operations rather than to decoded values. This matters because a representation with redundant
+  forms (51-bit limbs can hold `p` itself, and `a − a` and `−0` in more than one way) is wrong
+  only where a predicate reads limbs rather than the value. These rows:
+  - compare values that reach the same number by different routes, such as `(a + b) − b`
+    against `a` and `a − a` against zero;
+  - feed results back in as operands, through invert, sqrt, pow and `sqrt_ratio`.
 - **Field25519 only:** `from_u256`, which reduces any 256-bit integer and is what hash-to-point
   reads, and `sqrt_ratio_i`.
 
@@ -52,18 +59,20 @@ The edge values are those `edges32` and `edges64` name:
 - `2^256 − 1`, and `p²` with its neighbours.
 
 The unary rows run on every canonical edge value. The binary rows run on every pair of them, which
-covers −0, `a − a`, `(p − 1) + 1` and `x · 0`. One random input in eight is also drawn from the
-edge values.
+covers −0, `a − a`, `(p − 1) + 1` and `x · 0`, both as encodings and, through the computed-value
+rows, as the values the operations produce. One random input in eight is also drawn from the edge
+values.
 
 ## Proving it can fail
 
 A comparison that never failed proves nothing. With a constant deliberately wrong on the new side,
 the run must fail:
 
-- In Field25519, `SQRT_M1` with its low bit flipped. Only `sqrt`, `sqrt_ratio` and
-  `sqrt_ratio_i` read it, so this checks that the arithmetic rows, and not only the constant
-  rows, see a wrong constant.
+- In Field25519, `SQRT_M1` wrong. Only `sqrt`, `sqrt_ratio` and `sqrt_ratio_i` read it, so
+  this checks that the arithmetic rows, and not only the constant rows, see a wrong constant.
 - In HelioseleneField, one of the reduction's constants.
+- Once Field25519 runs on 51-bit limbs, an equality that reads the limbs and not the value. Only
+  the computed-value rows can see that.
 
 The run that proved this is recorded in the PR that added this harness.
 

@@ -468,6 +468,74 @@ macro_rules! field_equivalence {
                 });
             }
 
+            /// Every predicate, comparison and select on a value an operation computed, never only on
+            /// a decoded one: a representation with redundant forms (51-bit limbs hold `p` itself,
+            /// `a - a` and `-0` in more than one way) is wrong only where a predicate reads the
+            /// limbs rather than the value.
+            #[track_caller]
+            fn predicates(o: O, n: N, what: &str, inputs: &[&[u8]]) {
+                same(o, n, what, inputs);
+                same_choice(o.is_zero(), n.is_zero(), what, inputs);
+                assert_eq!(o.is_zero_vartime(), n.is_zero_vartime(), "{what}: is_zero_vartime");
+                same_choice(o.is_odd(), n.is_odd(), what, inputs);
+                assert_eq!(o.to_le_bits(), n.to_le_bits(), "{what}: to_le_bits");
+                same_choice(o.ct_eq(&O::ZERO), n.ct_eq(&N::ZERO), what, inputs);
+                same_choice(o.ct_eq(&O::ONE), n.ct_eq(&N::ONE), what, inputs);
+                assert_eq!(o == O::ZERO, n == N::ZERO, "{what}: == ZERO");
+            }
+
+            #[test]
+            fn computed_values() {
+                binary("computed_values", |a, b, (oa, na), (ob, nb)| {
+                    let i: &[&[u8]] = &[a, b];
+                    predicates(oa + ob, na + nb, "a + b", i);
+                    predicates(oa - ob, na - nb, "a - b", i);
+                    predicates(-oa, -na, "-a", i);
+                    predicates(oa * ob, na * nb, "a * b", i);
+                    predicates(oa - oa, na - na, "a - a", i);
+                    predicates(-(oa - oa), -(na - na), "-(a - a)", i);
+                    predicates(oa.double() - oa - oa, na.double() - na - na, "2a - a - a", i);
+                    predicates((oa + ob) - ob - oa, (na + nb) - nb - na, "(a + b) - b - a", i);
+                    // The same value by two routes, compared with each other
+                    for (o1, o2, n1, n2, what) in [
+                        ((oa + ob) - ob, oa, (na + nb) - nb, na, "(a + b) - b against a"),
+                        (oa - oa, O::ZERO, na - na, N::ZERO, "a - a against 0"),
+                        (-oa + oa, O::ZERO, -na + na, N::ZERO, "-a + a against 0"),
+                        (oa * ob, ob * oa, na * nb, nb * na, "a * b against b * a"),
+                        (oa.double(), oa + oa, na.double(), na + na, "2a against a + a"),
+                        (oa.square(), oa * oa, na.square(), na * na, "a^2 against a * a"),
+                        ((oa - ob) + ob, oa, (na - nb) + nb, na, "(a - b) + b against a"),
+                        (oa - ob, -(ob - oa), na - nb, -(nb - na), "a - b against -(b - a)"),
+                    ] {
+                        same_choice(o1.ct_eq(&o2), n1.ct_eq(&n2), what, i);
+                        assert_eq!(o1 == o2, n1 == n2, "{what} (==) on {} {}", hex(a), hex(b));
+                        // and both sides must find them equal: they are the same value
+                        assert!(bool::from(n1.ct_eq(&n2)), "{what} on {} {}: not equal", hex(a), hex(b));
+                        for c in [0u8, 1] {
+                            let c = Choice::from(c);
+                            same(O::conditional_select(&o1, &o2, c), N::conditional_select(&n1, &n2, c), what, i);
+                        }
+                    }
+                    // A computed value fed back in as an operand, through every operation
+                    let (mut o, mut n) = ((oa - ob) * oa + ob, (na - nb) * na + nb);
+                    for step in 0..4 {
+                        predicates(o, n, "chain", i);
+                        same_opt(o.invert(), n.invert(), "chain invert", i);
+                        same_opt(o.sqrt(), n.sqrt(), "chain sqrt", i);
+                        same(o.pow(ob), n.pow(nb), "chain pow", i);
+                        let (oc, ov) = O::sqrt_ratio(&o, &oa);
+                        let (nc, nv) = N::sqrt_ratio(&n, &na);
+                        same_choice(oc, nc, "chain sqrt_ratio", i);
+                        same(ov, nv, "chain sqrt_ratio", i);
+                        (o, n) = match step % 3 {
+                            0 => (o.square() - oa, n.square() - na),
+                            1 => (-(o + ob).double(), -(n + nb).double()),
+                            _ => (o * o - o * o + oa - ob, n * n - n * n + na - nb),
+                        };
+                    }
+                });
+            }
+
             #[test]
             fn sum_product() {
                 let edges = canonical_edges();
