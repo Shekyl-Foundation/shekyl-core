@@ -1,8 +1,8 @@
 # ct_branch_gate.py: reviewed lines of the FCMP++ prover's own code (generalized-bulletproofs, fcmps,
 # ec-gadgets, circuit-abstraction under rust/shekyl-oxide/crypto), CA-5's review of 2026-11-30
 # (CRYPTO_AUDIT.md §5). A re-vendor re-reviews this list: its keys are path and line.
-# Abort-only checks carry Rick's ruling of 2026-11-30 in their reason. CA-7's position lines are
-# not here: its fix removes them.
+# Abort-only checks carry Rick's ruling of 2026-11-30 in their reason. CA-7's position lines were
+# held out until its fix (#1609): the lines that fix leaves are reviewed here, keyed as it leaves them.
 circuit-abstraction/src/gadgets.rs:24	e06af1794357	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `f.invert().unwrap()` tests the witness f for zero; f is bx - O~.x from incomplete_add_fixed's inequality (b is the secret blind point r*T etc.) or the output-interpolation eval of the secret point in discrete_log.
 circuit-abstraction/src/lib.rs:113	5e2321eae2ec	`witness.expect` tests the Option discriminant, which the role and call structure fix (always Some when proving); never taken
 circuit-abstraction/src/lib.rs:114	b91d2d6e48c9	Vec::push capacity check on aL, whose length is the public multiplication count
@@ -241,7 +241,9 @@ fcmps/src/lib.rs:785	72f40e02ac13	`?` on Self::input (fails only on an identity 
 fcmps/src/lib.rs:786	d10b36aa74a5	`?` on Self::input (fails only on an identity blinded commitment, public) plus per-iteration iterator/drop glue over public counts
 fcmps/src/lib.rs:793	e9336b8dbc9d	`?`/ok_or on statement() and generators.reduce(): fail only on public size mismatches
 fcmps/src/lib.rs:805	1df8890a60de	`?`/ok_or on statement() and generators.reduce(): fail only on public size mismatches
+fcmps/src/lib.rs:82	9ab7593b017e	Output's derived equality (O), reached only from prover Branches::new's comparison of a one-layer tree's root leaves across inputs: public tree data
 fcmps/src/lib.rs:821	d10b36aa74a5	drop glue at the end of prove (vectors, circuits, Option<Zeroizing<F>> root-blind nonces): drop flags fixed by the public tree variant and error path, loops over public lengths; zeroize itself is branch-free
+fcmps/src/lib.rs:83	3d6a207b0740	Output's derived equality (I), reached only from prover Branches::new's comparison of a one-layer tree's root leaves across inputs: public tree data
 fcmps/src/lib.rs:836	9e420bd1a1a5	in Fcmp::verify (verifier-only, all data public): drop/zeroize glue at entry/exit of verify over public-length vectors and verifier state
 fcmps/src/lib.rs:846	6695516e0c3e	in Fcmp::verify (verifier-only, all data public): `(layers == 0) || inputs.is_empty()` on the caller's public layer and input counts
 fcmps/src/lib.rs:855	c04d82922cbc	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
@@ -300,92 +302,96 @@ fcmps/src/prover/blinds.rs:64	47d0b6581d78	Taken only for a negligible fraction 
 fcmps/src/prover/blinds.rs:67	0f3e9588e913	`to_xy(A * s).expect`: A is a fixed prime-order generator and s is non-zero (ScalarDecomposition::new rejects zero), so the product is never the identity for any admissible secret; never taken
 fcmps/src/prover/blinds.rs:92	8e2ec58d1b3c	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `?` on ScalarMulAndDivisor::new, carrying blinds.rs:64's zero-x-coefficient test on the secret blind's divisor
 fcmps/src/prover/blinds.rs:97	d10b36aa74a5	PreparedBlind::new's drop glue (read by disassembly): the zeroize loop over a divisor vector of fixed public length and the `test capacity; je` before its deallocation
-fcmps/src/prover/mod.rs:152	b188b13bdb65	`paths.next()?` on the public input count; never taken
-fcmps/src/prover/mod.rs:153	7c50d36eae0a	tests opening_matches_chunk's result, true for every well-formed path; never taken (the scan inside it is :57)
-fcmps/src/prover/mod.rs:165	dc16c0a156b8	checked_sub over the public C1/C2 layer counts (tree depth)
-fcmps/src/prover/mod.rs:174	6e1fe9ad9e5a	emptiness of the layer lists, fixed by the public tree depth
-fcmps/src/prover/mod.rs:176	243c86ed7b0a	branch on root_is_leaves, fixed by the public tree depth
-fcmps/src/prover/mod.rs:182	d45efad46f75	branch on root_is_c1, fixed by the public tree depth
-fcmps/src/prover/mod.rs:188	bfccd763409f	vec! allocation of per_input; never taken
-fcmps/src/prover/mod.rs:192	2c57abf77e3b	then_some on root_is_leaves (public tree depth)
-fcmps/src/prover/mod.rs:193	ff3dcd7acb70	then_some on root_is_leaves (public tree depth)
-fcmps/src/prover/mod.rs:199	175abc32bfdd	loop exit over the remaining paths (public input count)
-fcmps/src/prover/mod.rs:200	52c6bac9661b	tests opening_matches_chunk's result, true for every well-formed path; never taken (the scan inside it is :57)
-fcmps/src/prover/mod.rs:204	81697a427df6	layer-count comparison against the first path's (public tree depth); never taken
-fcmps/src/prover/mod.rs:205	8eb393da8bbc	layer-count comparison against the first path's (public tree depth); never taken
-fcmps/src/prover/mod.rs:211	33640f8fd797	match on the root kind, fixed by the public tree depth
-fcmps/src/prover/mod.rs:213	d72ff7c6e495	Vec comparison of the leaf chunk with the shared root chunk, reached only when the whole tree is one chunk (every path holds the same published leaves); never taken
-fcmps/src/prover/mod.rs:218	9c3b8dd13db3	comparison of the popped top branch with the shared root branch (the same published chunk on every path) and the pop unwrap on a non-empty list; never taken
-fcmps/src/prover/mod.rs:223	13a063a32f8b	comparison of the popped top branch with the shared root branch (the same published chunk on every path) and the pop unwrap on a non-empty list; never taken
-fcmps/src/prover/mod.rs:229	369b8d671d86	Vec push capacity check over the public input count
-fcmps/src/prover/mod.rs:233	15b7b1827fe1	then_some on root_is_leaves (public tree depth)
-fcmps/src/prover/mod.rs:234	b6ed3594f7f6	then_some on root_is_leaves (public tree depth)
-fcmps/src/prover/mod.rs:239	d10b36aa74a5	loop/drop glue over the public input count
-fcmps/src/prover/mod.rs:242	d10b36aa74a5	drop glue of Branches::new's iterators and vectors (structural, public counts)
-fcmps/src/prover/mod.rs:246	7ab698995fb0	overflow check on per_input.len() times a public layer count
-fcmps/src/prover/mod.rs:247	82ad9ac9df2f	bounds check of per_input[0] and the public leaves.is_some(); never taken
-fcmps/src/prover/mod.rs:253	e56cc40b478b	bounds check of per_input[0] and an overflow check over public counts; never taken
-fcmps/src/prover/mod.rs:263	b91d5e256c1b	blind-count comparison over public input and layer counts
-fcmps/src/prover/mod.rs:264	22e58338c571	blind-count comparison over public input and layer counts
-fcmps/src/prover/mod.rs:265	4f1a16769c1f	blind-count comparison over public input and layer counts
-fcmps/src/prover/mod.rs:271	b2cd542660d0	iterator setup over the public input count
-fcmps/src/prover/mod.rs:276	9f483c779e04	`?` on Input::new, which fails only if a published input-tuple point (O~, I~, R, C~, K, all in the proof's input) is the identity; public
-fcmps/src/prover/mod.rs:284	2c58b0f2b094	try_fold/collect over the public input count, plus drop glue
-fcmps/src/prover/mod.rs:285	ab35c7a2e86a	`?` on the collected Result (from :276, public) and the loop over the public input count
-fcmps/src/prover/mod.rs:290	d10b36aa74a5	drop glue of blind's vectors (public counts)
-fcmps/src/prover/mod.rs:332	24f57581a228	`to_xy(leaf.O).unwrap()` on a published leaf point that Output::new already refused as identity; never taken
-fcmps/src/prover/mod.rs:333	7fe9e74cdb04	`to_xy(leaf.I).unwrap()` on a published leaf point that Output::new already refused as identity; never taken
-fcmps/src/prover/mod.rs:334	c48f19c19aeb	`to_xy(leaf.C).unwrap()` on a published leaf point that Output::new already refused as identity; never taken
-fcmps/src/prover/mod.rs:335	3165aa252f71	extend's reserve check; on each iteration its direction depends only on the iteration index (the same growth schedule for every chunk); the extra iterations of a full chunk belong to :331's back-edge
-fcmps/src/prover/mod.rs:348	e92e41f3d370	loop exit over per_input (public input count)
-fcmps/src/prover/mod.rs:351	b44aa6af4918	`if let Some(leaves)`, fixed by root_is_leaves (public tree depth)
-fcmps/src/prover/mod.rs:353	022533c9412c	the Option test of leaves_cm_x (as_ref/unwrap_or, structural) before the out-of-line flatten_leaves call; the closure's own jumps are :331-:338
-fcmps/src/prover/mod.rs:354	14f4f5d1f813	Vec push capacity over the public layer count; append_branch takes the constant leaf_layer_len
-fcmps/src/prover/mod.rs:356	6ef8053d919d	loop exit over curve_1_layers (public tree depth)
-fcmps/src/prover/mod.rs:357	c749dfef3d58	clone of a branch whose length is constant: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so this is an allocation of fixed size
-fcmps/src/prover/mod.rs:358	c00ccec9b8d1	exit test of `while branch.len() < LAYER_ONE_LEN`: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so the test is false on entry for every path
-fcmps/src/prover/mod.rs:359	e651abb522c6	padding loop back-edge: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so it never runs
-fcmps/src/prover/mod.rs:361	9cb3eb28185a	Vec push and clone of a constant-width branch, public layer count
-fcmps/src/prover/mod.rs:362	d10b36aa74a5	drop glue of the constant-width branch clone
-fcmps/src/prover/mod.rs:363	937e6a72ec10	loop exit over curve_2_layers (public tree depth)
-fcmps/src/prover/mod.rs:364	c749dfef3d58	clone of a branch whose length is constant: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so this is an allocation of fixed size
-fcmps/src/prover/mod.rs:365	459546584b2a	exit test of `while branch.len() < LAYER_TWO_LEN`: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so the test is false on entry for every path
-fcmps/src/prover/mod.rs:366	9a9839298e5e	padding loop back-edge: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so it never runs
-fcmps/src/prover/mod.rs:368	66b29751be2c	Vec push and clone of a constant-width branch, public layer count
-fcmps/src/prover/mod.rs:369	d10b36aa74a5	drop glue of the constant-width branch clone
-fcmps/src/prover/mod.rs:370	bad3ad1fca3a	Vec push over the public input count
-fcmps/src/prover/mod.rs:374	c26f52d5bad6	match on the root kind (public tree depth)
-fcmps/src/prover/mod.rs:379	63dbc42f3dff	append of the root branch, shared by every path and so public, at its public length
-fcmps/src/prover/mod.rs:380	6a40751b2eed	append of the root branch, shared by every path and so public, at its public length
-fcmps/src/prover/mod.rs:386	b67f9b842f52	collect over the public input count
-fcmps/src/prover/mod.rs:390	e7d7a51a966f	prologue of transcript_inputs; loops over the public input count
-fcmps/src/prover/mod.rs:395	e92e41f3d370	loop exit over per_input (public input count)
-fcmps/src/prover/mod.rs:408	df3982fd6101	closure's divisor clone (Poly lengths fixed by public degree bounds via trimmed_to) and the Some wrappers; structural
-fcmps/src/prover/mod.rs:414	6c93838977e4	`to_xy(output.O).unwrap()`: the spent output's O passed Output::new's identity refusal; never taken
-fcmps/src/prover/mod.rs:420	279b1c2fb721	vec! allocation of two coordinates; never taken
-fcmps/src/prover/mod.rs:423	2713d3e422a4	bounds checks O[0], O[1] on the fixed-length claimed-point Vec; never taken
-fcmps/src/prover/mod.rs:427	0a0e58b1ba12	`to_xy(output.I).unwrap()`: the spent output's I passed Output::new's identity refusal; never taken
-fcmps/src/prover/mod.rs:432	279b1c2fb721	vec! allocation of two coordinates; never taken
-fcmps/src/prover/mod.rs:435	e4c207a4fbb1	bounds checks I[0], I[1] on the fixed-length claimed-point Vec; never taken
-fcmps/src/prover/mod.rs:460	279b1c2fb721	vec! allocation of two coordinates; never taken
-fcmps/src/prover/mod.rs:466	9eb94da622a7	clone of the constant-length dlog Variable array (loop over ScalarBits, allocation); structural
-fcmps/src/prover/mod.rs:468	9ac515b632ba	bounds checks on the fixed-length claimed-point Vec; never taken
-fcmps/src/prover/mod.rs:473	7b69d668a12f	`to_xy(output.C).unwrap()`: the spent output's C passed Output::new's identity refusal; never taken
-fcmps/src/prover/mod.rs:478	279b1c2fb721	vec! allocation of two coordinates; never taken
-fcmps/src/prover/mod.rs:48	c32539d41ce0	compares the lengths of leaves and leaves_cm_x, which assemble_input_path already forced equal (LeafChunkArityMismatch); never taken
-fcmps/src/prover/mod.rs:481	97a26bad9984	bounds checks C[0], C[1] on the fixed-length claimed-point Vec; never taken
-fcmps/src/prover/mod.rs:485	b6f77a1fc9ba	`to_xy(output_cm).unwrap()`: opening_matches_chunk (:51) already required to_xy(output_cm) to be Some; never taken
-fcmps/src/prover/mod.rs:490	279b1c2fb721	vec! allocation of two coordinates; never taken
-fcmps/src/prover/mod.rs:493	697ffea21c87	bounds checks CM[0], CM[1] on the fixed-length claimed-point Vec; never taken
-fcmps/src/prover/mod.rs:495	c5496363200a	Vec push over the public input count
-fcmps/src/prover/mod.rs:507	d10b36aa74a5	loop/drop glue over the public input count
-fcmps/src/prover/mod.rs:51	7a4172c0f6e4	let-else on to_xy(output_cm): the spent output's CM is its on-chain PQC leaf commitment and the tree holds its x, so an identity CM is assumed unable to enter the tree (invariant assumed, not traced to the insertion code); never taken for a spendable output
-fcmps/src/prover/mod.rs:518	a5f6b4d988d3	loop exit over branches_2_blinds (public count from the depth and input count)
-fcmps/src/prover/mod.rs:519	a5d4667c3f17	Vec push over the public blind count
-fcmps/src/prover/mod.rs:531	9d8b2b5670d1	tuple/drop glue of append_claimed_point's result; decomposition and divisor lengths are fixed and public
-fcmps/src/prover/mod.rs:536	ef548603c2f5	loop exit over branches_1_blinds (public count from the depth and input count)
-fcmps/src/prover/mod.rs:537	6d7c764d8fdb	Vec push over the public blind count
-fcmps/src/prover/mod.rs:549	9d8b2b5670d1	tuple/drop glue of append_claimed_point's result; decomposition and divisor lengths are fixed and public
+fcmps/src/prover/mod.rs:162	b188b13bdb65	`paths.next()?` on the public input count; never taken
+fcmps/src/prover/mod.rs:163	7c50d36eae0a	tests opening_matches_chunk's result, true for every well-formed path; never taken (the scan inside it is :61, a constant-time fold since CA-7)
+fcmps/src/prover/mod.rs:175	dc16c0a156b8	checked_sub over the public C1/C2 layer counts (tree depth)
+fcmps/src/prover/mod.rs:184	6e1fe9ad9e5a	emptiness of the layer lists, fixed by the public tree depth
+fcmps/src/prover/mod.rs:186	243c86ed7b0a	branch on root_is_leaves, fixed by the public tree depth
+fcmps/src/prover/mod.rs:192	d45efad46f75	branch on root_is_c1, fixed by the public tree depth
+fcmps/src/prover/mod.rs:198	bfccd763409f	vec! allocation of per_input; never taken
+fcmps/src/prover/mod.rs:202	2c57abf77e3b	then_some on root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:203	ff3dcd7acb70	then_some on root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:209	175abc32bfdd	loop exit over the remaining paths (public input count)
+fcmps/src/prover/mod.rs:210	52c6bac9661b	tests opening_matches_chunk's result, true for every well-formed path; never taken (the scan inside it is :61, a constant-time fold since CA-7)
+fcmps/src/prover/mod.rs:214	81697a427df6	layer-count comparison against the first path's (public tree depth); never taken
+fcmps/src/prover/mod.rs:215	8eb393da8bbc	layer-count comparison against the first path's (public tree depth); never taken
+fcmps/src/prover/mod.rs:221	33640f8fd797	match on the root kind, fixed by the public tree depth
+fcmps/src/prover/mod.rs:223	d72ff7c6e495	Vec comparison of the leaf chunk with the shared root chunk, reached only when the whole tree is one chunk (every path holds the same published leaves); never taken
+fcmps/src/prover/mod.rs:228	9c3b8dd13db3	comparison of the popped top branch with the shared root branch (the same published chunk on every path) and the pop unwrap on a non-empty list; never taken
+fcmps/src/prover/mod.rs:233	13a063a32f8b	comparison of the popped top branch with the shared root branch (the same published chunk on every path) and the pop unwrap on a non-empty list; never taken
+fcmps/src/prover/mod.rs:239	369b8d671d86	Vec push capacity check over the public input count
+fcmps/src/prover/mod.rs:243	15b7b1827fe1	then_some on root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:244	b6ed3594f7f6	then_some on root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:249	d10b36aa74a5	loop/drop glue over the public input count
+fcmps/src/prover/mod.rs:252	d10b36aa74a5	drop glue of Branches::new's iterators and vectors (structural, public counts)
+fcmps/src/prover/mod.rs:256	7ab698995fb0	overflow check on per_input.len() times a public layer count
+fcmps/src/prover/mod.rs:257	82ad9ac9df2f	bounds check of per_input[0] and the public leaves.is_some(); never taken
+fcmps/src/prover/mod.rs:263	e56cc40b478b	bounds check of per_input[0] and an overflow check over public counts; never taken
+fcmps/src/prover/mod.rs:273	b91d5e256c1b	blind-count comparison over public input and layer counts
+fcmps/src/prover/mod.rs:274	22e58338c571	blind-count comparison over public input and layer counts
+fcmps/src/prover/mod.rs:275	4f1a16769c1f	blind-count comparison over public input and layer counts
+fcmps/src/prover/mod.rs:281	b2cd542660d0	iterator setup over the public input count
+fcmps/src/prover/mod.rs:286	9f483c779e04	`?` on Input::new, which fails only if a published input-tuple point (O~, I~, R, C~, K, all in the proof's input) is the identity; public
+fcmps/src/prover/mod.rs:294	2c58b0f2b094	try_fold/collect over the public input count, plus drop glue
+fcmps/src/prover/mod.rs:295	ab35c7a2e86a	`?` on the collected Result (from :286, public) and the loop over the public input count
+fcmps/src/prover/mod.rs:300	d10b36aa74a5	drop glue of blind's vectors (public counts)
+fcmps/src/prover/mod.rs:341	e8ba41c66122	loop exit of transcript_branches' leaf flattening over the leaf chunk, padded to its fixed 38 slots (CA-7): the count is public
+fcmps/src/prover/mod.rs:342	24f57581a228	`to_xy(leaf.O).unwrap()` on a published leaf point that Output::new already refused as identity; never taken
+fcmps/src/prover/mod.rs:343	7fe9e74cdb04	`to_xy(leaf.I).unwrap()` on a published leaf point that Output::new already refused as identity; never taken
+fcmps/src/prover/mod.rs:344	c48f19c19aeb	`to_xy(leaf.C).unwrap()` on a published leaf point that Output::new already refused as identity; never taken
+fcmps/src/prover/mod.rs:345	3165aa252f71	extend's reserve check; on each iteration its direction depends only on the iteration index (the same growth schedule for every chunk); the extra iterations of a full chunk belong to :341's back-edge
+fcmps/src/prover/mod.rs:347	98af0bcd2308	the padding loop's test on the flattened length: an input's leaf chunk is padded to its fixed 38 slots (CA-7) and always fills it; only a one-layer tree's root leaves, the whole public tree, can be shorter
+fcmps/src/prover/mod.rs:348	bbb842bb8ef8	the padding loop's back-edge: it runs only for a one-layer tree's root leaves, the whole public tree; an input's leaf chunk is padded to its fixed 38 slots (CA-7) and never enters it
+fcmps/src/prover/mod.rs:358	e92e41f3d370	loop exit over per_input (public input count)
+fcmps/src/prover/mod.rs:361	b44aa6af4918	`if let Some(leaves)`, fixed by root_is_leaves (public tree depth)
+fcmps/src/prover/mod.rs:363	022533c9412c	the Option test of leaves_cm_x (as_ref/unwrap_or, structural) before the out-of-line flatten_leaves call; the closure's own jumps are :341-:348
+fcmps/src/prover/mod.rs:364	14f4f5d1f813	Vec push capacity over the public layer count; append_branch takes the constant leaf_layer_len
+fcmps/src/prover/mod.rs:366	6ef8053d919d	loop exit over curve_1_layers (public tree depth)
+fcmps/src/prover/mod.rs:367	c749dfef3d58	clone of a branch whose length is constant: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so this is an allocation of fixed size
+fcmps/src/prover/mod.rs:368	c00ccec9b8d1	exit test of `while branch.len() < LAYER_ONE_LEN`: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so the test is false on entry for every path
+fcmps/src/prover/mod.rs:369	e651abb522c6	padding loop back-edge: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so it never runs
+fcmps/src/prover/mod.rs:371	9cb3eb28185a	Vec push and clone of a constant-width branch, public layer count
+fcmps/src/prover/mod.rs:372	d10b36aa74a5	drop glue of the constant-width branch clone
+fcmps/src/prover/mod.rs:373	937e6a72ec10	loop exit over curve_2_layers (public tree depth)
+fcmps/src/prover/mod.rs:374	c749dfef3d58	clone of a branch whose length is constant: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so this is an allocation of fixed size
+fcmps/src/prover/mod.rs:375	459546584b2a	exit test of `while branch.len() < LAYER_TWO_LEN`: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so the test is false on entry for every path
+fcmps/src/prover/mod.rs:376	9a9839298e5e	padding loop back-edge: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so it never runs
+fcmps/src/prover/mod.rs:378	66b29751be2c	Vec push and clone of a constant-width branch, public layer count
+fcmps/src/prover/mod.rs:379	d10b36aa74a5	drop glue of the constant-width branch clone
+fcmps/src/prover/mod.rs:380	bad3ad1fca3a	Vec push over the public input count
+fcmps/src/prover/mod.rs:384	c26f52d5bad6	match on the root kind (public tree depth)
+fcmps/src/prover/mod.rs:389	63dbc42f3dff	append of the root branch, shared by every path and so public, at its public length
+fcmps/src/prover/mod.rs:390	6a40751b2eed	append of the root branch, shared by every path and so public, at its public length
+fcmps/src/prover/mod.rs:396	b67f9b842f52	collect over the public input count
+fcmps/src/prover/mod.rs:400	e7d7a51a966f	prologue of transcript_inputs; loops over the public input count
+fcmps/src/prover/mod.rs:405	e92e41f3d370	loop exit over per_input (public input count)
+fcmps/src/prover/mod.rs:418	df3982fd6101	closure's divisor clone (Poly lengths fixed by public degree bounds via trimmed_to) and the Some wrappers; structural
+fcmps/src/prover/mod.rs:424	6c93838977e4	`to_xy(output.O).unwrap()`: the spent output's O passed Output::new's identity refusal; never taken
+fcmps/src/prover/mod.rs:430	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:433	2713d3e422a4	bounds checks O[0], O[1] on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:437	0a0e58b1ba12	`to_xy(output.I).unwrap()`: the spent output's I passed Output::new's identity refusal; never taken
+fcmps/src/prover/mod.rs:442	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:445	e4c207a4fbb1	bounds checks I[0], I[1] on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:470	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:476	9eb94da622a7	clone of the constant-length dlog Variable array (loop over ScalarBits, allocation); structural
+fcmps/src/prover/mod.rs:478	9ac515b632ba	bounds checks on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:483	7b69d668a12f	`to_xy(output.C).unwrap()`: the spent output's C passed Output::new's identity refusal; never taken
+fcmps/src/prover/mod.rs:488	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:491	97a26bad9984	bounds checks C[0], C[1] on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:495	b6f77a1fc9ba	`to_xy(output_cm).unwrap()`: opening_matches_chunk (:57) already required to_xy(output_cm) to be Some; never taken
+fcmps/src/prover/mod.rs:500	279b1c2fb721	vec! allocation of two coordinates; never taken
+fcmps/src/prover/mod.rs:503	697ffea21c87	bounds checks CM[0], CM[1] on the fixed-length claimed-point Vec; never taken
+fcmps/src/prover/mod.rs:505	c5496363200a	Vec push over the public input count
+fcmps/src/prover/mod.rs:517	d10b36aa74a5	loop/drop glue over the public input count
+fcmps/src/prover/mod.rs:528	a5f6b4d988d3	loop exit over branches_2_blinds (public count from the depth and input count)
+fcmps/src/prover/mod.rs:529	a5d4667c3f17	Vec push over the public blind count
+fcmps/src/prover/mod.rs:54	c32539d41ce0	compares the lengths of leaves and leaves_cm_x, which assemble_input_path already forced equal (LeafChunkArityMismatch); never taken
+fcmps/src/prover/mod.rs:541	9d8b2b5670d1	tuple/drop glue of append_claimed_point's result; decomposition and divisor lengths are fixed and public
+fcmps/src/prover/mod.rs:546	ef548603c2f5	loop exit over branches_1_blinds (public count from the depth and input count)
+fcmps/src/prover/mod.rs:547	6d7c764d8fdb	Vec push over the public blind count
+fcmps/src/prover/mod.rs:559	9d8b2b5670d1	tuple/drop glue of append_claimed_point's result; decomposition and divisor lengths are fixed and public
+fcmps/src/prover/mod.rs:57	7a4172c0f6e4	let-else on to_xy(output_cm): the spent output's CM is its on-chain PQC leaf commitment and the tree holds its x, so an identity CM is assumed unable to enter the tree (invariant assumed, not traced to the insertion code); never taken for a spendable output
+fcmps/src/prover/mod.rs:61	fcf5a53b2005	loop exit of opening_matches_chunk's constant-time fold over the leaf chunk, which shekyl-fcmp pads to its fixed 38 slots (CA-7): the count is public
 fcmps/src/tape.rs:100	24ef053ca1df	truncate to the public branch_len
 fcmps/src/tape.rs:103	e2b9c16e0955	loop over words_in_branch..commitment_len/128 (public layout) appending empty words
 fcmps/src/tape.rs:104	485a3a213ec8	loop over words_in_branch..commitment_len/128 (public layout) appending empty words
@@ -461,6 +467,8 @@ fcmps/src/tape.rs:97	d24050ed52a5	loop over 0..words_in_branch (public branch_le
 fcmps/src/tree.rs:18	54019cf419a9	`new_children.is_empty()`: every caller passes a non-empty chunk; never taken
 fcmps/src/tree.rs:22	55d958626322	hash_grow: Vec::with_capacity's size-overflow checks on the public chunk length (read by disassembly: a setne/seta overflow test and the allocation call); never taken
 fcmps/src/tree.rs:27	6553f35cc486	`g_bold_slice().get(offset)?` with offset 0 below the public generator count; never taken
+fcmps/src/tree.rs:29	b35b52231792	loop exit of hash_grow over a chunk's new children: the daemon's and the wallet's tree building from public outputs; the wallet's fold of its own path runs only after a failed membership self-verify (CA-7, Rick 2026-11-30)
+fcmps/src/tree.rs:30	5d3d7c060824	the bounds check of generators.g_bold_slice()[offset + i] in hash_grow, both public chunk offsets; never taken, and the push's reallocation
 fcmps/src/tree.rs:33	d10b36aa74a5	hash_grow's drop glue (read by disassembly): `test capacity; je` before the deallocation of pairs, on its public capacity
 generalized-bulletproofs/src/arithmetic_circuit_proof.rs:0	8653d68da4a9	verifier-only (ArithmeticCircuitStatement::verify): line-0 compiler glue (drop/length glue with no source line) inside the verifier; everything in a verifier function is public
 generalized-bulletproofs/src/arithmetic_circuit_proof.rs:151	5ce3d37b4e94	`vec![false; V.len()]` allocation and fill over the public Pedersen-commitment count (statement constructor shared with the verifier)

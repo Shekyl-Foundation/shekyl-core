@@ -1117,6 +1117,18 @@ Unsure rows were settled by reading the disassembly; a row still unsure would ha
 The secret lines are one finding, CA-7: the spent output's position in the tree reached branches in
 Shekyl's own path code (§7). They are not allowlisted; CA-7's fix removes them.
 
+**Re-judged at CA-7's fix (#1609, 2026-12-04).** The gate's listing of prover lines was read again.
+The fix moved 50 of its keys, which keep their verdicts and are re-keyed to the lines they moved to.
+Eight are new to the listing or were held with CA-7, and all eight are public:
+- the two loops over the leaf chunk (`opening_matches_chunk`, `transcript_branches`), which is now
+  padded to its fixed 38 slots;
+- the padding loop after them, its test and its back-edge: an input's chunk always fills it, and only
+  a one-layer tree's root leaves, the whole public tree, can be shorter;
+- `Output`'s derived equality, reached only from `Branches::new`'s comparison of a one-layer tree's
+  root leaves across inputs;
+- `hash_grow`'s loop and bounds check, over public children and offsets. The wallet folds its own
+  path only after a failed membership self-verify (§7).
+
 **Rulings (Rick, 2026-11-30).**
 - **Abort-only checks:** inversions and zero tests on a secret blind, divisor coefficient or witness
   value. Every valid witness takes the same direction; only a negligible fraction of secret values
@@ -1146,7 +1158,7 @@ Shekyl's own path code (§7). They are not allowlisted; CA-7's fix removes them.
 compiler-generated code) is bound to a hash of its function's name, with generic arguments removed,
 in place of a source line it does not have.
 
-**Status.** All three subjects enforce once CA-7's fix is in: the allowlists are
+**Status.** All three subjects enforce, CA-7's fix being in: the allowlists are
 `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and
 `allowlist-multiexp.tsv`. CA-5 closes with that merge. The per-line review tables are kept with the
 lane's records, outside this repository.
