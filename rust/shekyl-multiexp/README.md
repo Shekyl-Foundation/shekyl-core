@@ -39,6 +39,7 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-04, Part C (CA-1):** the tests' second group was secp256k1 (`k256`, a dev-dependency that carried `crypto-bigint` 0.5). It is replaced by the Helios and Selene points of `shekyl-helioselene` (`test_helios`, `test_selene`; the ignored benchmark runs on Helios), the cycle FCMP++ runs multiexp over. The crate's code is unchanged.
 - **2026-12-04, first-party:** the package is `shekyl-multiexp`, and Shekyl's crates import it by that name. Each
   file gains its provenance comment, and the code is formatted with shekyl-core's rustfmt style rather
   than serai's (whitespace and import order only). The manifest names shekyl-core as its repository and
