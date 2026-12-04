@@ -39,14 +39,16 @@ Practical consequences for anonymity relay:
 - No admissible transaction weighs more than `TX_WEIGHT_LIMIT`
   (`shekyl-wire`: half the minimum block weight, less the coinbase
   reserve; CEN-H3 refuses a heavier one), and the input cap is derived
-  from that limit (`MAX_FCMP_INPUTS`). A transaction's weight is its byte
-  length plus the Bp+ clawback, which is never negative
-  (`bp_plus_clawback_weight`), so no admissible transaction is longer than
-  `TX_WEIGHT_LIMIT` bytes either. The largest transaction is therefore the
-  limit's, and it moves when the limit does, not with a shape quoted here.
+  from that limit (`MAX_FCMP_INPUTS`). The limit is in weight units, not
+  bytes. A transaction's weight is its serialized length plus the Bp+
+  clawback, which is never negative (`bp_plus_clawback_weight`), so its
+  serialized length is at most its weight, and so at most
+  `TX_WEIGHT_LIMIT`. The largest admissible serialized transaction is
+  bounded by the limit, and it moves when the limit does, not with a shape
+  quoted here.
 - On Tor a relay cell carries 498 bytes, so a one-input, two-output
-  transaction is a burst of about 27 to 33 cells, and the largest at most
-  `TX_WEIGHT_LIMIT` / 498 cells, rounded up.
+  transaction is a burst of about 27 to 33 cells. The largest is at most
+  ⌈`TX_WEIGHT_LIMIT` / 498⌉ cells, by the length bound above.
   In TRC-1's guard-connection reading (#1388) every send was 13,619 bytes,
   at least 28 cells.
 - Nothing pads or hides that burst on mainnet today. The cover carrier runs
