@@ -2034,11 +2034,11 @@ dependencies = [
 [[package]]
 name = "multiexp"
 version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04d18b701213424f6cc2800ee2ff6159c3bc9c79910a2bcd31e09895d06feada"
 dependencies = [
+ "dalek-ff-group 0.5.0",
  "ff",
  "group",
+ "k256",
  "rand_core 0.6.4",
  "subtle",
  "tap",

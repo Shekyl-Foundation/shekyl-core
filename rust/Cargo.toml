@@ -176,6 +176,10 @@ members = [
     # interpolation (serai's dkg). First-party since the serai round (2026-12-04);
     # see its README.
     "shekyl-dkg",
+    # Multi-scalar multiplication, constant-time and variable-time, with batch
+    # verification (serai's multiexp). First-party since the serai round
+    # (2026-12-04); see its README.
+    "shekyl-multiexp",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
@@ -656,7 +660,7 @@ zeroize = { version = "1.5", features = ["derive"] }
 # calls it on secrets; 0.5 selects every entry with `conditional_assign`.
 # `alloc` is load-bearing: without it 0.5's `multiexp` is a naive sum. The
 # FCMP++ crates from monero-oxide keep their own pins, as upstream writes them.
-multiexp = { version = "0.5.2", default-features = false, features = ["alloc"] }
+multiexp = { path = "shekyl-multiexp", default-features = false, features = ["alloc"] }
 
 # RandomX v2 verifier primitives (Phase 2b). Both verified at source
 # in `RANDOMX_V2_PHASE2B_PLAN.md` §4 and §5.6.

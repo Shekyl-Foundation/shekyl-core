@@ -107,7 +107,7 @@ optional = true
 default-features = false
 
 [dependencies.multiexp]
-version = "0.5"
+path = "../shekyl-multiexp"
 features = [
     "std",
     "batch",
