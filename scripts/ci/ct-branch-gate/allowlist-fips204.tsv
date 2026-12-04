@@ -1,8 +1,8 @@
 # ct_branch_gate.py: reviewed lines of fips204 (ML-DSA; the Shekyl fork at the rev Cargo.lock pins) outside
 # its coefficient helpers (those are in allowlist.tsv), CA-5's review of 2026-11-30 (CRYPTO_AUDIT.md §5).
 # Keys start with the git checkout's short rev: a new rev re-reviews this list.
-# The cross-target read of 2026-12-04 (CRYPTO_AUDIT.md §5) added the lines only aarch64 or the
-# windows-gnu build branches on (the twin listings of #1610's head).
+# The cross-target read of 2026-12-04 (CRYPTO_AUDIT.md §5) added the lines only aarch64, the
+# windows-gnu or the MSVC build branches on (the twin listings of #1610's head).
 54b76cf/src/conversion.rs:0	df50d10fc875	the inlined sign test of i32::abs at :259, on b - 2^bitlen + 1 from the public parameters a, b; no coefficient is live there
 54b76cf/src/conversion.rs:156	a3f2f110f00b	the overflow check of a + b on the public bit-pack bounds (eta, 2^12, gamma1, ... constants); never taken
 54b76cf/src/conversion.rs:162	77068289daeb	loop exit of `for coeff in w.0` over the fixed 256 coefficients (plus the unswitched `a > 0` test on the public bound a); bit_pack never branches on a coefficient's value (abs_diff/unsigned_abs at :165/:168 compiled branch-free: no jump there)
@@ -16,6 +16,7 @@
 54b76cf/src/conversion.rs:249	c87b4c7467ad	loop exit/entry of `while bit_index >= bitlen` on bit_index and the public bitlen (a function of the byte count only)
 54b76cf/src/conversion.rs:252	f02382357112	the `if a == 0` test of the public parameter a (jne), the bounds check of w_out.0[r_index] with r_index < 256 from the public length (ja), and the overflow check of b - tmask with 0 <= tmask < 2^20 and b <= 2^19 (jo, never taken), even when the bytes are secret (sk_decode s1/s2/t0, expand_mask y)
 54b76cf/src/conversion.rs:259	9739a4aced2f	the overflow checks of b - 2^bitlen + 1 and of i32::abs on it, all from the public a, b; never taken
+54b76cf/src/conversion.rs:262	d10b36aa74a5	MSVC only: bit_unpack's short-input arm filed under its closing brace: compares of the public input length (1, 2, 3 bytes) and of the public bound a + b against 2^8, 2^16, 2^24 for the shift-overflow test; never a coefficient (is_in_range's compares are under the reviewed lines)
 54b76cf/src/conversion.rs:280	3d49da659d20	the sign check of usize::try_from(omega) on the public constant omega; never taken
 54b76cf/src/conversion.rs:299	d02330d319ef	loop exit of `for j in 0..256` (fixed count) in hint_bit_pack
 54b76cf/src/conversion.rs:307	6c50d637a296	the test `h[i].0[j] != 0` on the final hint h, which hint_bit_pack receives only from sig_encode after the loop accepted (h as finally output, published in the signature)

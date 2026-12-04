@@ -1163,9 +1163,11 @@ no symbol table, so there the name is the PDB's, which is qualified.
 
 **Read on every release target (2026-12-04, #1610's head).** The gate ran on each target's line-table
 twin, built to `cargo xtask plan`'s recipe: Linux x86_64 and aarch64, windows-gnu `shekyld`, macOS
-x86_64 and aarch64, and FreeBSD x86_64. Before the line-0 fix, macOS failed on line-0 keys that the
-Linux listing had already reviewed. After it, x86_64 macOS and FreeBSD pass unchanged. Two targets
-compile lines that x86_64 Linux does not branch on: 50 keys, all public:
+x86_64 and aarch64, and FreeBSD x86_64; and an MSVC `shekyld`, `shekyl-cli` and `shekyl-wallet-rpc`,
+the toolchain the GUI wallet ships with, read where they were built, as the GUI's release job reads
+its own (the `x86_64-msvc` mode hashes source at the PDB's Windows paths). Before the line-0 fix, macOS failed on line-0 keys that the
+Linux listing had already reviewed. After it, x86_64 macOS and FreeBSD pass unchanged. Three targets
+compile lines that x86_64 Linux does not branch on: 55 keys, all public:
 - **aarch64 (Linux and macOS alike, 15 keys):**
   - the stack probe at a large frame's entry, a loop of page-sized stores down to the constant frame
     size;
@@ -1183,6 +1185,13 @@ compile lines that x86_64 Linux does not branch on: 50 keys, all public:
   - `Fcmp`'s zeroize loop over the proof's public length;
   - the daemon's `hash_trim` over public tree content;
   - `LinComb`'s map entry over public commitment indices.
+- **MSVC (5 keys), each filed under a neighbour of a line already reviewed:**
+  - `hash_grow`'s generator bound test and allocation-failure path, under `return None`;
+  - the overflow tests of `discrete_log_challenge`'s `vec!` length over the public generator count;
+  - `Fcmp::input`'s test of `root_is_c1`, from the public layer count;
+  - `ScalarVector`'s derived clone over its public length;
+  - ML-DSA `bit_unpack`'s short-input arm, comparing only the input length and the public bound
+    `a + b`, under its closing brace; no coefficient is compared there.
 
 **Status.** All three subjects enforce, CA-7's fix being in: the allowlists are
 `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and
