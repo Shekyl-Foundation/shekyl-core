@@ -42,7 +42,8 @@ pub struct Cli {
 ///
 /// An option is `--name value`, or `--name` for a switch. A list or a map
 /// is the option repeated. Nothing else starts with `-`. A word that is not
-/// an option is refused.
+/// an option is refused. A rejected or reserved name is refused with the
+/// value it takes ([`crate::Takes`]), so the value is no word of its own.
 ///
 /// # Errors
 /// Every refusal found: a malformed token, a non-UTF-8 argument, an unknown,
@@ -97,7 +98,7 @@ where
             ),
         }
     }
-    let mut it = tokens.into_iter();
+    let mut it = tokens.into_iter().peekable();
     while let Some(token) = it.next() {
         let Some(name) = token.strip_prefix("--") else {
             if bare == Words::Follow && !token.starts_with('-') {
@@ -117,6 +118,16 @@ where
             Ok(row) => row,
             Err(d) => {
                 faults.push(d);
+                // A rejected or reserved name that takes a value is refused
+                // once: its value is passed over, not read as a word of its
+                // own (a stray word, or `shekyl-cli`'s command). An option
+                // after it is not its value. An unknown name has no row to
+                // say what it takes, so what follows is read as written.
+                if table.row(name).is_some_and(Row::refused_with_a_value)
+                    && it.peek().is_some_and(|next| !next.starts_with("--"))
+                {
+                    let _ = it.next();
+                }
                 continue;
             }
         };
@@ -246,7 +257,7 @@ fn line_of(text: &str, offset: usize) -> u32 {
 mod tests {
     use super::*;
     use crate::kind::{EndpointRule, Kind};
-    use crate::table::{Default, Grant, Surface, Visibility};
+    use crate::table::{Default, Grant, Surface, Takes, Visibility};
 
     const ENDPOINT: Kind = Kind::Endpoint(EndpointRule::Loopback);
     const ROWS: &[Row] = &[
@@ -307,6 +318,64 @@ mod tests {
     const TABLE: Table = Table {
         binary: "test",
         rows: ROWS,
+    };
+
+    /// A rejected and a reserved name that take a value, a rejected one
+    /// that took none, and one live row to follow them.
+    const REFUSED_ROWS: &[Row] = &[
+        Row {
+            name: "network",
+            kind: Kind::OneOf(&["mainnet", "testnet"]),
+            default: Default::Value("mainnet"),
+            surface: Surface::Cli,
+            runtime: false,
+            grant: Grant::Config,
+            visibility: Visibility::Public,
+            help: "",
+        },
+        Row {
+            name: "admin-listen",
+            kind: Kind::Switch,
+            default: Default::Unset,
+            surface: Surface::Both,
+            runtime: false,
+            grant: Grant::Config,
+            visibility: Visibility::Rejected {
+                reason: "deleted",
+                takes: Takes::Value,
+            },
+            help: "",
+        },
+        Row {
+            name: "detach",
+            kind: Kind::Switch,
+            default: Default::Unset,
+            surface: Surface::Both,
+            runtime: false,
+            grant: Grant::Config,
+            visibility: Visibility::Rejected {
+                reason: "never daemonizes",
+                takes: Takes::Nothing,
+            },
+            help: "",
+        },
+        Row {
+            name: "held-listen",
+            kind: Kind::Switch,
+            default: Default::Unset,
+            surface: Surface::Both,
+            runtime: false,
+            grant: Grant::Config,
+            visibility: Visibility::Reserved {
+                reason: "held",
+                takes: Takes::Value,
+            },
+            help: "",
+        },
+    ];
+    const REFUSED: Table = Table {
+        binary: "test",
+        rows: REFUSED_ROWS,
     };
 
     fn args(list: &[&str]) -> Vec<OsString> {
@@ -496,5 +565,68 @@ mod tests {
         assert_eq!(d[0].code, Code::NameUnknown);
         assert_eq!(d[0].get("nearest"), Some("mine-threads"));
         assert!(d[0].render().ends_with("from file:/x.toml:2]"));
+    }
+
+    /// A refused name that takes a value is one refusal: the value is passed
+    /// over, so it is neither a stray word nor `shekyl-cli`'s command. Red
+    /// edit: drop the pass-over in `read`, and each case gains a
+    /// `config.cli.syntax` for the value (or the value becomes the command).
+    #[test]
+    fn a_refused_name_that_takes_a_value_is_refused_once_with_its_value() {
+        for refused in [
+            &["--admin-listen", "127.0.0.1:11029"][..],
+            &["--held-listen", "127.0.0.1:11029", "--network", "testnet"],
+        ] {
+            let d = read_cli(&REFUSED, args(refused)).expect_err("refused");
+            assert_eq!(
+                d.iter().map(|d| d.code).collect::<Vec<_>>(),
+                [if refused[0] == "--admin-listen" {
+                    Code::NameRejected
+                } else {
+                    Code::NameReserved
+                }],
+                "{refused:?}: {d:?}"
+            );
+        }
+        let d = read_cli_then_words(
+            &REFUSED,
+            args(&["--admin-listen", "127.0.0.1:11029", "balance"]),
+        )
+        .expect_err("refused before the command");
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            [Code::NameRejected]
+        );
+    }
+
+    /// The pass-over takes a value, never an option and never a word after a
+    /// name that took nothing; an unknown name keeps today's reading. Red
+    /// edit: pass over the next token whatever it is, and `--network` is
+    /// swallowed, leaving `testnet` a stray word.
+    #[test]
+    fn a_refused_name_passes_over_only_its_own_value() {
+        let codes_of = |list: &[&str]| -> Vec<Code> {
+            read_cli(&REFUSED, args(list))
+                .expect_err("refused")
+                .into_iter()
+                .map(|d| d.code)
+                .collect()
+        };
+        // No value given: one refusal, and the option after it is read.
+        assert_eq!(
+            codes_of(&["--admin-listen", "--network", "testnet"]),
+            [Code::NameRejected]
+        );
+        assert_eq!(codes_of(&["--admin-listen"]), [Code::NameRejected]);
+        // A name that took nothing passes over nothing.
+        assert_eq!(
+            codes_of(&["--detach", "status"]),
+            [Code::NameRejected, Code::CliSyntax]
+        );
+        // An unknown name does not say what it takes.
+        assert_eq!(
+            codes_of(&["--admin-lisen", "127.0.0.1:11029"]),
+            [Code::NameUnknown, Code::CliSyntax]
+        );
     }
 }

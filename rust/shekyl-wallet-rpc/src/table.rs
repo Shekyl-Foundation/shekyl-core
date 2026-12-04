@@ -11,7 +11,7 @@
 use shekyl_daemon_config::{log_category, BYTES, LEVEL, NETWORKS};
 use shekyl_logging::subsystem::{names, Subsystem};
 use shekyl_options::{
-    Default, EndpointRule, Grant, Kind, PeerRule, Row, Surface, Table, Visibility,
+    Default, EndpointRule, Grant, Kind, PeerRule, Row, Surface, Table, Takes, Visibility,
 };
 
 use crate::server::TOR_FILE_OPTION;
@@ -48,7 +48,7 @@ const fn row(
     }
 }
 
-const fn rejected(name: &'static str, reason: &'static str) -> Row {
+const fn rejected(name: &'static str, takes: Takes, reason: &'static str) -> Row {
     Row {
         name,
         kind: Kind::Switch,
@@ -56,7 +56,7 @@ const fn rejected(name: &'static str, reason: &'static str) -> Row {
         surface: Surface::Both,
         runtime: false,
         grant: Grant::Config,
-        visibility: Visibility::Rejected { reason },
+        visibility: Visibility::Rejected { reason, takes },
         help: "",
     }
 }
@@ -75,12 +75,12 @@ const ROWS: &[Row] = &[
     row("rpc-socket-file", Kind::PATH, Default::Unset, Surface::Both, "A Unix socket to listen on in place of rpc-listen, in a directory only this account can enter. Not on Windows."),
     row("rpc-username", Kind::Secret, Default::Unset, Surface::File, "The HTTP basic user clients must give. Set with rpc-password, or neither."),
     row("rpc-password", Kind::Secret, Default::Unset, Surface::File, "The HTTP basic password clients must give. Set with rpc-username, or neither."),
-    rejected("daemon-address", "use daemon-endpoint and daemon-bundle-file for the node’s authenticated channel"),
-    rejected("proxy", "use daemon-socks with daemon-endpoint to reach the node through SOCKS5"),
+    rejected("daemon-address", Takes::Value, "use daemon-endpoint and daemon-bundle-file for the node’s authenticated channel"),
+    rejected("proxy", Takes::Value, "use daemon-socks with daemon-endpoint to reach the node through SOCKS5"),
     row("daemon-bundle-file", Kind::PATH, Default::Unset, Surface::Both, "The node's public bundle exported by shekyl-cli rpc bundle show. Required with daemon-endpoint."),
     row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client-<network>.key"), Surface::Both, "The owner-only account key, created on first channel use."),
     row("daemon-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "The daemon on another computer: an IP address and a port, or an onion and a port (reached through daemon-socks). Unset is this computer's node."),
-    rejected("daemon-socket-file", NO_DAEMON_SOCKET),
+    rejected("daemon-socket-file", Takes::Value, NO_DAEMON_SOCKET),
     row("daemon-socks", Kind::Endpoint(EndpointRule::Any), Default::Unset, Surface::Both, "A SOCKS5 proxy to reach daemon-endpoint through; the proxy resolves its name. Required for an onion."),
     row("log-file", Kind::PATH, Default::Unset, Surface::Both, "A log file. Unset, the server logs to standard error and writes no file."),
     row("log-level", LEVEL, Default::Value("warn"), Surface::Both, "The log level: error, warn, info, debug or trace."),

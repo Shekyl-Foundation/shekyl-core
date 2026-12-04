@@ -415,6 +415,26 @@ mod tests {
         assert_eq!(refused(&["serve"]), [Code::CliSyntax]);
     }
 
+    /// An operator's `--daemon-address <url>` is one refusal: the URL is the
+    /// retired row's value, not a stray word, and the options after it are
+    /// still read. Red edit: record `daemon-address` as taking nothing, and
+    /// each case gains a `config.cli.syntax` for the URL.
+    #[test]
+    fn a_retired_daemon_address_with_its_url_is_one_refusal() {
+        for list in [
+            &["--daemon-address", "http://127.0.0.1:11029"][..],
+            &[
+                "--daemon-address",
+                "http://127.0.0.1:11029",
+                "--network",
+                "testnet",
+            ],
+            &["--proxy", "127.0.0.1:9050"],
+        ] {
+            assert_eq!(refused(list), [Code::NameRejected], "{list:?}");
+        }
+    }
+
     /// A client names no socket of the daemon's: the row is refused with its
     /// reason (`RPC_CHANNEL.md` RT-15; Rick, 2026-11-18).
     #[test]
