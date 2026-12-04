@@ -18,7 +18,7 @@ use shekyl_engine_state::pending_post_block::{
 };
 use shekyl_engine_state::StakeStage;
 use shekyl_rpc_transport::DaemonTarget;
-use shekyl_tx_builder::{LeafEntry, TreeContext};
+use shekyl_tx_builder::TreeContext;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
@@ -36,6 +36,7 @@ use super::holdings_fill::{CompleteTreeFillError, FilledHoldings, MarketFillErro
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
+use super::signing_assembly::membership_path_from;
 use super::stake_engine::{AssembledBondPost, PersonaHandle, StakeEngineError, StakeEngineHandle};
 use super::stake_persist::PersistedBondTicket;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
@@ -497,25 +498,15 @@ where
             tree_root: tree.tree_root,
             tree_depth: tree.tree_depth,
         };
-        // The batch is consumed into the operands. This copy is what
-        // [`super::signing_assembly::map_path_fault`] folds if the sign fails.
-        let diagnosis = paths.clone();
+        // The operands copy each path; the batch stays for
+        // [`super::signing_assembly::map_path_fault`] if the sign fails.
         let funding: Vec<FundingInputContext> = selection
             .records
             .into_iter()
-            .zip(paths.into_paths().map(|(_, path)| path.into_parts()))
+            .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
             .map(|(record, path)| FundingInputContext {
                 record,
-                leaf_chunk: path
-                    .leaf_chunk
-                    .iter()
-                    .map(|cl| LeafEntry {
-                        output_key: cl.output_key.to_bytes(),
-                        key_image_gen: cl.key_image_gen,
-                        commitment: cl.commitment.to_bytes(),
-                        cm_x: cl.cm_x,
-                    })
-                    .collect(),
+                leaf_chunk: path.leaf_chunk,
                 c1_layers: path.c1_layers,
                 c2_layers: path.c2_layers,
             })
@@ -525,7 +516,7 @@ where
             .await
             .map_err(|e| {
                 let sign_fault = e.sign_fault();
-                super::signing_assembly::map_path_fault(e, sign_fault, &diagnosis, |fault| {
+                super::signing_assembly::map_path_fault(e, sign_fault, &paths, |fault| {
                     StakeEngineError::from(BondAssemblyError::build(
                         "membership self-check",
                         format!("{:?}", CurveTreeHandleError::Client(fault)),

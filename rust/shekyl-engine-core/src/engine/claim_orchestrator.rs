@@ -89,7 +89,7 @@ use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::daemon::synced_chain_facts::TimelineBreak;
 use super::emission_source::{fetch_vouched_claim_source, EmissionSourceError};
 use super::prpc::WalletChainReader;
-use super::signing_assembly::{leaf_entry_from_chunk, tree_context_from};
+use super::signing_assembly::{membership_path_from, tree_context_from};
 use super::stake_engine::{
     AssembleEmissionClaim, AssembledEmissionClaim, PersonaHandle, StakeEngineError,
     StakeEngineHandle,
@@ -375,18 +375,12 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     // the path↔record pairing itself is the seal's — `with_paths` counts and
     // zips in the mint's own order, refusing a mismatch loudly.
     let tree_ctx = tree_context_from(&paths.tree());
-    // The batch is consumed into the operands. This copy is what
-    // [`super::signing_assembly::map_path_fault`] folds if the sign fails,
-    // and what the cause-blind backing check logs.
-    let diagnosis = paths.clone();
+    // The operands copy each path; the batch stays for
+    // [`super::signing_assembly::map_path_fault`] if the sign fails, and for
+    // the cause-blind backing check's log.
     let membership_paths: Vec<MembershipPath> = paths
-        .into_paths()
-        .map(|(_, path)| path.into_parts())
-        .map(|path| MembershipPath {
-            leaf_chunk: path.leaf_chunk.iter().map(leaf_entry_from_chunk).collect(),
-            c1_layers: path.c1_layers,
-            c2_layers: path.c2_layers,
-        })
+        .paths()
+        .map(|(_, path)| membership_path_from(path))
         .collect();
     let operands = swept.with_paths(membership_paths)?;
 
@@ -410,14 +404,14 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
                     super::emission_claim::EmissionClaimError::SelfCheckFailed
                 )
             ) {
-                super::signing_assembly::log_backing_path_fault(&diagnosis);
+                super::signing_assembly::log_backing_path_fault(&paths);
                 return ClaimOrchestrationError::from(e);
             }
             let sign_fault = e.sign_fault();
             super::signing_assembly::map_path_fault(
                 ClaimOrchestrationError::from(e),
                 sign_fault,
-                &diagnosis,
+                &paths,
                 |fault| ClaimOrchestrationError::Tree(CurveTreeHandleError::Client(fault)),
             )
         })?;

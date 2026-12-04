@@ -61,7 +61,7 @@ use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::pscan_state::{PFundingOutputRecord, PScanState};
 use shekyl_engine_state::PendingPostBlock;
 use shekyl_standoff::EXIT_FEE_RESERVE_ATOMIC;
-use shekyl_tx_builder::{LeafEntry, TreeContext};
+use shekyl_tx_builder::TreeContext;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId};
 use shekyl_units::AtomicUnits;
 
@@ -74,6 +74,7 @@ use super::drain_select::{
     select_for_drain, select_for_sweep, DrainCandidate, DrainSelectError, SweepSelectError,
 };
 
+use super::signing_assembly::membership_path_from;
 use super::stake_engine::{PersonaHandle, StakeEngineError, StakeEngineHandle};
 use shekyl_tx_weight::SpendLayers;
 
@@ -905,24 +906,14 @@ pub(crate) async fn orchestrate_drain(
         tree_root: tree.tree_root,
         tree_depth: tree.tree_depth,
     };
-    // The batch is consumed into the operands. This copy is what
-    // [`super::signing_assembly::map_path_fault`] folds if the sign fails.
-    let diagnosis = paths.clone();
+    // The operands copy each path; the batch stays for
+    // [`super::signing_assembly::map_path_fault`] if the sign fails.
     let funding: Vec<FundingInputContext> = selected
         .into_iter()
-        .zip(paths.into_paths().map(|(_, path)| path.into_parts()))
+        .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
         .map(|(record, path)| FundingInputContext {
             record,
-            leaf_chunk: path
-                .leaf_chunk
-                .iter()
-                .map(|cl| LeafEntry {
-                    output_key: cl.output_key.to_bytes(),
-                    key_image_gen: cl.key_image_gen,
-                    commitment: cl.commitment.to_bytes(),
-                    cm_x: cl.cm_x,
-                })
-                .collect(),
+            leaf_chunk: path.leaf_chunk,
             c1_layers: path.c1_layers,
             c2_layers: path.c2_layers,
         })
@@ -946,7 +937,7 @@ pub(crate) async fn orchestrate_drain(
             super::signing_assembly::map_path_fault(
                 DrainOrchestrationError::from(e),
                 sign_fault,
-                &diagnosis,
+                &paths,
                 |fault| DrainOrchestrationError::Tree(CurveTreeHandleError::Client(fault)),
             )
         })?;

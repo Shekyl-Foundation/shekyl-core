@@ -47,19 +47,19 @@ pub(crate) fn branch_holds(branch: &[[u8; 32]], child: &[u8; 32]) -> Choice {
 /// The layer's children from the capture row when `closed`, otherwise from
 /// the frontier's open branch.
 ///
-/// Both sources are widened to the layer's chunk width first. A missing
-/// row or an empty branch contributes zeros; the caller refuses those
-/// states on the selected source. The returned vector is the full width,
-/// and the `usize` beside it is the live count. A slot past that count
-/// holds slot 0.
+/// `captured` is the capture row's children at the layer's full width,
+/// zeros when the row is absent; the frontier is widened to that width. An
+/// absent row or an empty branch contributes zeros, and the caller refuses
+/// those states on the selected source. The returned vector is the full
+/// width, and the `usize` beside it is the live count. A slot past that
+/// count holds slot 0.
 pub(crate) fn select_layer_source(
     closed: Choice,
-    captured: Option<&[[u8; 32]]>,
+    captured: &[[u8; 32]],
     frontier: &[[u8; 32]],
     layer: u8,
 ) -> (Vec<[u8; 32]>, usize) {
     let width = chunk_width(layer);
-    let captured = captured.unwrap_or(&[]);
     let mut from_capture = vec![[0u8; 32]; width];
     let mut from_frontier = vec![[0u8; 32]; width];
     fill_prefix(&mut from_capture, captured);
@@ -100,15 +100,28 @@ mod tests {
         let frontier = [[1u8; 32], [2u8; 32]];
         let captured = vec![[7u8; 32]; width];
 
-        let (open, count) = select_layer_source(Choice::from(0), Some(&captured), &frontier, layer);
+        let (open, count) = select_layer_source(Choice::from(0), &captured, &frontier, layer);
         assert_eq!(count, 2);
         assert_eq!(open.len(), width);
         assert_eq!(&open[..2], &frontier);
         assert!(open[2..].iter().all(|slot| *slot == frontier[0]));
 
-        let (closed, count) =
-            select_layer_source(Choice::from(1), Some(&captured), &frontier, layer);
+        let (closed, count) = select_layer_source(Choice::from(1), &captured, &frontier, layer);
         assert_eq!(count, width);
         assert_eq!(closed, captured);
+    }
+
+    /// An absent capture row reaches the selection as one full width of
+    /// zeros, so the open edge walks the same width a closed chunk does.
+    #[test]
+    fn an_absent_row_is_a_full_width_of_zeros_and_the_frontier_is_selected() {
+        let layer = 2u8;
+        let width = chunk_width(layer);
+        let frontier = [[3u8; 32]];
+        let absent = vec![[0u8; 32]; width];
+
+        let (open, count) = select_layer_source(Choice::from(0), &absent, &frontier, layer);
+        assert_eq!(count, 1);
+        assert_eq!(open, vec![frontier[0]; width]);
     }
 }

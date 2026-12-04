@@ -1187,8 +1187,10 @@ none takes an output's position, so nothing about the path crosses the network.
   (`AssembledPaths::diagnose`, reported as `ClientError::PathRootMismatch`), and nothing retries
   around it. The same fold runs when proving fails before that self-verify. Every spending flow
   calls one mapper, `signing_assembly::map_path_fault`: the transfer flows, and the bond, drain,
-  release and emission-claim flows, which keep the batch beside the operands they consume. The
-  emission backing check logs the fold and still returns the cause-blind refusal.
+  release and emission-claim flows. Each copies its operands from the batch through one function,
+  `signing_assembly::membership_path_from`, and keeps the batch for the fold, so no flow copies a
+  batch to diagnose it. The emission backing check logs the fold and still returns the
+  cause-blind refusal.
 - **Each layer's source in constant time, every layer.** A layer comes from its capture row when
   its chunk has closed; while it is open, a layer above the leaves comes from the frontier
   snapshot's open branch and the leaf layer from the leaf rows. Which it is, and how far an open
@@ -1197,17 +1199,22 @@ none takes an output's position, so nothing about the path crosses the network.
   constant time; every leaf slot derives its key-image generator, and every branch slot is
   converted to its parent curve's scalar at the layer's full width, padding included, before the
   padding is dropped. Every leaf-row lookup reads a row that exists: a slot past an open chunk's
-  tail reads the chunk's first row.
+  tail reads the chunk's first row. A layer's capture row is taken at the layer's full width
+  whether it exists or not: an absent row, the open edge's case, is one full width of zeros,
+  decoded and offered to the selection as a present row is, and refused only when it is the
+  source selected.
 - **The spent output found among the wallet's own in constant time.** The wallet's owned
   positions are ordered by position, and the lookup of the spent output's position stopped at
   it, so its time followed the output's rank among the wallet's outputs. Every entry is now
   compared and the first match selected, with no early exit. A later duplicate does not move
   the spend.
-- **The signer's leaf scan and the funding-input scan.** Before proving, the signer walked the
-  stored leaf chunk and stopped at the first openable `(O, C, CM.x)`, and the bond and emission
-  funding preparation stopped at the first matching output key. Both now walk one Selene chunk
-  width (an over-wide chunk, which a well-formed tree does not produce, is walked at its own
-  length) and fold the comparisons. Duplicate `(O, C)` pairs stay an OR: one openable slot is
+- **The signer's leaf scan, the funding-input scan and the group spend's scan.** Before proving,
+  the signer walked the stored leaf chunk and stopped at the first openable `(O, C, CM.x)`, the
+  bond and emission funding preparation stopped at the first matching output key, and a group
+  spend's derivation (`shekyl-multisig`) stopped at the leaf carrying its record's `(O, C, CM.x)`.
+  All three now walk one Selene chunk width through one function, `shekyl-tx-builder`'s
+  `chunk_holds` (an over-wide chunk, which a well-formed tree does not produce, is walked at its
+  own length), and fold the comparisons. Duplicate `(O, C)` pairs stay an OR: one openable slot is
   enough, and an earlier output match does not hide a later opening.
 - **A prove that fails before self-verify still names the layer.** A path whose child is absent
   from its parent branch fails proving with an unsatisfied constraint, mapped to
@@ -1219,6 +1226,18 @@ none takes an output's position, so nothing about the path crosses the network.
 - **Spend-time assembly reads only local state.** `shekyl-curve-tree` depends on no network or
   RPC crate: a path is assembled from the wallet's own capture table, leaf rows and frontier
   snapshot.
+
+**What remains on the spend path: copies at the stored width.** A path leaves the assembler at
+the tree's stored width, short at the newest edge, and the wallet copies it at that width on the
+way to the prover: across the curve-tree to tx-builder boundary (`membership_path_from`), into
+the signer's input (`sign_bridge`), and into the prover's input (`shekyl-tx-builder` `sign.rs`; a
+group spend's `leaf_chunk` in `shekyl-multisig`). Each copy's length follows the fill of the
+path's open chunks; the prover's pad is the first step that walks the full width. A copy moves at
+most one leaf chunk and one branch per layer, far less work than the conversions the first
+session measured, and it is not yet measured. Closing it needs the path held at the circuit width
+from the assembler to the prover, which changes the stored-width shape the signer's and the
+group spend's types carry. With the database copy of a capture row (below), these are the
+remainder.
 
 **Close criterion.**
 - The shipped-binary branch gate shows no position-dependent branch on the lines the review named
@@ -1263,8 +1282,8 @@ and the sealed store defend there. The capture table is plaintext on disk until 
   After the bytes are in hand, the spend path walks one full tree of layer slots, each the size
   of one full leaf-chunk body, and selects the layer with no early exit. A missing row walks the
   same budget over zeros. The database's copy of a present value into that buffer still follows
-  the value's stored length, which is how many layers closed together at that leaf. That copy is
-  the remainder. The registered assembly session's open-versus-closed line, a missing row against
+  the value's stored length, which is how many layers closed together at that leaf. That copy and
+  the path's copies at its stored width (above) are the remainder. The registered assembly session's open-versus-closed line, a missing row against
   a present one, read flat before this walk; the walk is the same on both sides.
 - **Withdrawn: reading every held capture record and selecting the spent one in constant time**
   ("hold-and-read-all"), and loading the whole table at spend time. Both defend only against that

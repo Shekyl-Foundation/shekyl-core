@@ -761,21 +761,24 @@ impl CurveTreeClient {
                 // time.
                 let span = ChunkSpan::covering(position, layer);
                 let closed = span.end_leaf().ct_lt(&drained_count);
-                let captured = match self.captured_children(span.end_leaf(), layer) {
-                    Ok(children) => Some(children),
-                    Err(ClientError::CaptureMissing { .. }) => None,
-                    Err(other) => return Err(other),
-                };
+                let (body, captured) = self.capture_at_width(
+                    span.end_leaf(),
+                    layer,
+                    chunk_width(layer) * NODE_CHILD_BYTES,
+                )?;
+                let children: Vec<[u8; 32]> = body
+                    .chunks_exact(NODE_CHILD_BYTES)
+                    .map(|node| curve_element_at(node, 0))
+                    .collect();
                 let frontier = open
                     .get(usize::from(layer) - 1)
                     .cloned()
                     .unwrap_or_default();
-                let (selected, count) =
-                    select_layer_source(closed, captured.as_deref(), &frontier, layer);
+                let (selected, count) = select_layer_source(closed, &children, &frontier, layer);
                 // Refusals, decided on the selected source only: a closed
                 // chunk with no capture row, or an open chunk the frontier
                 // holds nothing for (a state the advance cannot produce).
-                let missing_capture = bool::from(closed) & captured.is_none();
+                let missing_capture = bool::from(closed) & !captured;
                 let empty_open = !bool::from(closed) & frontier.is_empty();
                 if missing_capture {
                     return Err(ClientError::CaptureMissing {
@@ -804,7 +807,8 @@ impl CurveTreeClient {
     /// Fixed work whatever the fill (Rick, 2026-11-30, `CA-7`): whether the
     /// span has closed, and how far its open tail reaches, follow the spent
     /// output's position. So both sources are read every time (the capture
-    /// row, if one exists, and exactly one chunk width of row slots), each
+    /// row at one full width, zeros when it is absent, and exactly one chunk
+    /// width of row slots), each
     /// slot's three fields are selected in constant time, every slot derives
     /// its key-image generator (a slot past the real leaves takes slot 0's
     /// bytes, and is dropped after), and the count is selected the same way.
@@ -819,11 +823,8 @@ impl CurveTreeClient {
     ) -> Result<Vec<ChunkLeaf>, ClientError> {
         let width = SELENE_CHUNK_WIDTH;
         let closed = span.end_leaf().ct_lt(&drained_count);
-        let captured = match self.captured_body(span.end_leaf(), 0) {
-            Ok(body) => Some(body),
-            Err(ClientError::CaptureMissing { .. }) => None,
-            Err(other) => return Err(other),
-        };
+        let (body, captured) =
+            self.capture_at_width(span.end_leaf(), 0, width * CAPTURED_IDENTITY_BYTES)?;
         // The open tail's real count; a closed chunk's is the width.
         let tail = drained_count.saturating_sub(span.start()).min(width as u64);
         let count = u64::conditional_select(&tail, &(width as u64), closed);
@@ -838,14 +839,6 @@ impl CurveTreeClient {
             })
             .collect();
         let rows = self.store.read_leaf_rows(&slots)?;
-
-        let full = width * CAPTURED_IDENTITY_BYTES;
-        let capture_bad = captured.as_ref().is_none_or(|body| body.len() != full);
-        let body = captured
-            .as_ref()
-            .filter(|body| body.len() == full)
-            .cloned()
-            .unwrap_or_else(|| vec![0u8; full]);
 
         let mut fields: Vec<[[u8; 32]; 3]> = Vec::with_capacity(width);
         let mut hole = Choice::from(0);
@@ -878,15 +871,11 @@ impl CurveTreeClient {
             fields.push(slot);
         }
         // Refusals, on the selected source only: a closed chunk with no
-        // capture row of one full width, or a hole in an open tail.
-        if bool::from(closed) & capture_bad {
-            return Err(if captured.is_none() {
-                ClientError::CaptureMissing {
-                    end_leaf: span.end_leaf(),
-                    layer: 0,
-                }
-            } else {
-                StoreError::CorruptMeta("captured leaf chunk is not one full width").into()
+        // capture row, or a hole in an open tail.
+        if bool::from(closed) & !captured {
+            return Err(ClientError::CaptureMissing {
+                end_leaf: span.end_leaf(),
+                layer: 0,
             });
         }
         if bool::from(hole) {
@@ -913,26 +902,38 @@ impl CurveTreeClient {
         Ok(leaves)
     }
 
-    /// The children of the closed layer-`layer` chunk that ended at
-    /// `end_leaf`, from the capture table.
-    fn captured_children(&self, end_leaf: u64, layer: u8) -> Result<Vec<[u8; 32]>, ClientError> {
-        let body = self.captured_body(end_leaf, layer)?;
-        let width = chunk_width(layer);
-        if body.len() != width * NODE_CHILD_BYTES {
-            return Err(
-                StoreError::CorruptMeta("captured node chunk is not one full width").into(),
-            );
-        }
-        Ok(body
-            .chunks_exact(NODE_CHILD_BYTES)
-            .map(|node| curve_element_at(node, 0))
-            .collect())
-    }
-
-    /// The captured body at `(end_leaf, layer)`, or [`ClientError::CaptureMissing`].
-    fn captured_body(&self, end_leaf: u64, layer: u8) -> Result<Vec<u8>, ClientError> {
-        self.store
+    /// The layer-`layer` body of the capture row at `end_leaf`, always
+    /// `full` bytes, and whether the row held it.
+    ///
+    /// Whether a row exists follows the spent output's position: a chunk
+    /// that has closed has one, the tree's newest edge does not (`CA-7`).
+    /// An absent body is `full` zero bytes, so the caller decodes and
+    /// selects over one full width either way and refuses an absent row on
+    /// the source it selects. A present body of any other length is a row
+    /// this store does not write.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::CorruptMeta`] when the row's body is not `full` bytes;
+    /// [`ClientError::Store`] on a read failure.
+    fn capture_at_width(
+        &self,
+        end_leaf: u64,
+        layer: u8,
+        full: usize,
+    ) -> Result<(Vec<u8>, bool), ClientError> {
+        match self
+            .store
             .captured_layer_body(TreePosition::from_raw(end_leaf), layer)?
-            .ok_or(ClientError::CaptureMissing { end_leaf, layer })
+        {
+            Some(body) if body.len() == full => Ok((body, true)),
+            Some(_) => Err(StoreError::CorruptMeta(if layer == 0 {
+                "captured leaf chunk is not one full width"
+            } else {
+                "captured node chunk is not one full width"
+            })
+            .into()),
+            None => Ok((vec![0u8; full], false)),
+        }
     }
 }

@@ -95,7 +95,7 @@ mod tests;
 pub use assemble::open_spend_seeded;
 pub use assemble::{open_spend, AuthSlots, OpenSpend, SpendLayout};
 pub use error::{InternalSignFault, SignFault, TxBuilderError};
-pub use leaf_chunk::chunk_holds_output;
+pub use leaf_chunk::{chunk_holds, chunk_holds_output};
 pub use sign::{
     prove_backing_membership, sign_pqc_auths, sign_transaction, sign_transaction_with_terms,
     tx_signable_for, MembershipOnlyProof,

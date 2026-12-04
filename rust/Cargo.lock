@@ -4334,6 +4334,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-units",
  "shekyl-wire",
+ "subtle",
  "thiserror",
  "zeroize",
 ]

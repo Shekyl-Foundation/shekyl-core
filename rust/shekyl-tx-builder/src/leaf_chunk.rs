@@ -18,21 +18,32 @@ use crate::types::LeafEntry;
 use shekyl_fcmp::fixed_width::for_each_slot;
 use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
 
-fn walk_width(chunk: &[LeafEntry]) -> usize {
-    SELENE_CHUNK_WIDTH.max(chunk.len())
+/// Visit one Selene chunk width of `chunk`'s slots, each with whether it
+/// is live. A slot past the chunk reads slot 0 and is not live. An empty
+/// chunk visits nothing.
+fn walk<T>(chunk: &[T], mut visit: impl FnMut(&T, Choice)) {
+    if chunk.is_empty() {
+        return;
+    }
+    let width = SELENE_CHUNK_WIDTH.max(chunk.len());
+    for_each_slot(width, chunk.len(), |idx, live| visit(&chunk[idx], live));
+}
+
+/// Whether any live slot is one `matches` accepts. Every slot of the width
+/// is compared and the results folded, so the time does not follow where
+/// the match sits. For a chunk of any entry type: the signer's
+/// [`LeafEntry`] and the curve tree's own leaves walk the same width.
+#[must_use]
+pub fn chunk_holds<T>(chunk: &[T], mut matches: impl FnMut(&T) -> Choice) -> bool {
+    let mut found = Choice::from(0);
+    walk(chunk, |entry, live| found |= live & matches(entry));
+    bool::from(found)
 }
 
 /// Whether any live slot carries `output_key`.
 #[must_use]
 pub fn chunk_holds_output(chunk: &[LeafEntry], output_key: &[u8; 32]) -> bool {
-    if chunk.is_empty() {
-        return false;
-    }
-    let mut found = Choice::from(0);
-    for_each_slot(walk_width(chunk), chunk.len(), |idx, live| {
-        found |= live & chunk[idx].output_key.ct_eq(output_key);
-    });
-    bool::from(found)
+    chunk_holds(chunk, |entry| entry.output_key.ct_eq(output_key))
 }
 
 /// Whether any live slot matches `(output_key, commitment)`, and whether
@@ -49,13 +60,9 @@ pub fn chunk_opening(
     commitment: &[u8; 32],
     cm_x: &[u8; 32],
 ) -> (bool, bool) {
-    if chunk.is_empty() {
-        return (false, false);
-    }
     let mut saw_output = Choice::from(0);
     let mut saw_openable = Choice::from(0);
-    for_each_slot(walk_width(chunk), chunk.len(), |idx, live| {
-        let entry = &chunk[idx];
+    walk(chunk, |entry, live| {
         let same = live & entry.output_key.ct_eq(output_key) & entry.commitment.ct_eq(commitment);
         saw_output |= same;
         saw_openable |= same & entry.cm_x.ct_eq(cm_x);
@@ -109,6 +116,22 @@ mod tests {
         let chunk = vec![entry(2, 3, 1), entry(2, 3, 4)];
         let (saw, openable) = chunk_opening(&chunk, &[2u8; 32], &[3u8; 32], &[4u8; 32]);
         assert!(saw && openable);
+    }
+
+    /// The walk takes any entry type (the multisig derivation passes the
+    /// curve tree's own leaves): a match in a full chunk's last slot is
+    /// found, and a short chunk's padding slots are not live.
+    #[test]
+    fn chunk_holds_walks_any_entry_type() {
+        let mut chunk = vec![[1u8; 32]; SELENE_CHUNK_WIDTH];
+        chunk[SELENE_CHUNK_WIDTH - 1] = [7u8; 32];
+        assert!(chunk_holds(&chunk, |slot| slot.ct_eq(&[7u8; 32])));
+        assert!(!chunk_holds(&chunk, |slot| slot.ct_eq(&[9u8; 32])));
+
+        let short = vec![[1u8; 32]];
+        assert!(chunk_holds(&short, |slot| slot.ct_eq(&[1u8; 32])));
+        assert!(!chunk_holds(&short, |slot| slot.ct_eq(&[7u8; 32])));
+        assert!(!chunk_holds(&Vec::<[u8; 32]>::new(), |_| Choice::from(1)));
     }
 
     #[test]

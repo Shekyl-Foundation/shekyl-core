@@ -116,7 +116,7 @@ use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
-use super::signing_assembly::{leaf_entry_from_chunk, tree_context_from};
+use super::signing_assembly::{membership_path_from, tree_context_from};
 use super::stake_engine::{
     AssembleRelease, AssembledReleasePost, PSlot, ReleaseRecordState, StakeEngineError,
 };
@@ -589,16 +589,15 @@ where
         // One path per input asked for, in that order, all to one tree: the
         // batch's own properties (R-26), so the records zip with its paths.
         let tree_ctx = tree_context_from(&paths.tree());
-        // The batch is consumed into the operands. This copy is what
-        // [`super::signing_assembly::map_path_fault`] folds if the sign fails.
-        let diagnosis = paths.clone();
+        // The operands copy each path; the batch stays for
+        // [`super::signing_assembly::map_path_fault`] if the sign fails.
         let funding: Vec<FundingInputContext> = selection
             .records
             .into_iter()
-            .zip(paths.into_paths().map(|(_, path)| path.into_parts()))
+            .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
             .map(|(record, path)| FundingInputContext {
                 record,
-                leaf_chunk: path.leaf_chunk.iter().map(leaf_entry_from_chunk).collect(),
+                leaf_chunk: path.leaf_chunk,
                 c1_layers: path.c1_layers,
                 c2_layers: path.c2_layers,
             })
@@ -619,7 +618,7 @@ where
             .await
             .map_err(|e| {
                 let sign_fault = e.sign_fault();
-                super::signing_assembly::map_path_fault(e, sign_fault, &diagnosis, |fault| {
+                super::signing_assembly::map_path_fault(e, sign_fault, &paths, |fault| {
                     StakeEngineError::from(BondAssemblyError::build(
                         "membership self-check",
                         format!("{:?}", CurveTreeHandleError::Client(fault)),
