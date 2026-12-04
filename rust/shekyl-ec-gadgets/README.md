@@ -28,6 +28,12 @@ see the audit and the divisor papers it cites.
 
 Since `6dc3332b`, newest first:
 
+- **2026-12-04, upstream `676a83a` (their #208), ported:** the discrete-logarithm gadget's
+  fixed-size arrays live behind a `Box`: `GeneratorTable`, `Divisor`'s `yx` and `x_from_power_of_2`,
+  `PointWithDlog`'s `dlog`, `ChallengePoint`'s three arrays and `ChallengedGenerator`, all in the
+  audited `src/dlog.rs`. Types only: every value, and every operation on it, is unchanged, and the
+  values moved are public (variable indices, challenges, generator tables). Upstream measured peak
+  stack falling from about 497 KB to about 33 KB in a release build. The pinned proof is unchanged.
 - **2026-12-04, first-party:** the package is `shekyl-ec-gadgets`, and its two glob imports of the
   circuit abstraction name that crate's new library, `shekyl_gbp_circuit` (was
   `generalized_bulletproofs_circuit_abstraction`). Each file gains its provenance comment. The
