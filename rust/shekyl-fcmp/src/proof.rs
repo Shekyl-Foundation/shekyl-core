@@ -1893,7 +1893,7 @@ mod tests {
     fn the_padding_leaf_is_zero_in_the_tree_and_no_output() {
         let point = decompress_leaf_point(&PADDING_LEAF_POINT, Choice::from(1))
             .expect("the padding point decompresses");
-        let (x, _) = <EdwardsPoint as ec_divisors::DivisorCurve>::to_xy(point)
+        let (x, _) = <EdwardsPoint as shekyl_ec_divisors::DivisorCurve>::to_xy(point)
             .expect("the padding point is not the identity");
         assert_eq!(
             x,
