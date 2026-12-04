@@ -933,8 +933,6 @@ dependencies = [
 [[package]]
 name = "dkg"
 version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "881ac13c8de9ec314164a624980704110bbba50f7f5027b4dc839ad9e060f001"
 dependencies = [
  "borsh",
  "ciphersuite",

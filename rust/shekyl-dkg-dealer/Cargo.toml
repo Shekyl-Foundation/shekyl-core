@@ -59,7 +59,7 @@ version = "^0.4.1"
 default-features = false
 
 [dependencies.dkg]
-version = "0.6"
+path = "../shekyl-dkg"
 default-features = false
 
 [dependencies.rand_core]

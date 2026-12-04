@@ -172,6 +172,10 @@ members = [
     # of a new multisig group. First-party since the serai round (2026-12-04);
     # see its README.
     "shekyl-dkg-dealer",
+    # Distributed key generation's common types: threshold parameters, keys and
+    # interpolation (serai's dkg). First-party since the serai round (2026-12-04);
+    # see its README.
+    "shekyl-dkg",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
