@@ -153,6 +153,10 @@ members = [
     # The divisor calculator the FCMP++ prover's witness comes from (from
     # divisors, published as ec-divisors). Never audited; see its README.
     "shekyl-ec-divisors",
+    # FCMP++'s full-chain membership proof (from fcmps, published as
+    # full-chain-membership-proofs), Shekyl's PL-D3 fork of it. Audited by
+    # Veridise; Shekyl's additions are not. See its README.
+    "shekyl-fcmp-membership",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
@@ -584,16 +588,6 @@ exclude = [
     "shekyl-engine-state/fuzz",
     "shekyl-p2p-transport/fuzz",
     "shekyl-noise/fuzz",
-    # FCMP++ research crypto, vendored from the monero-oxide fork (pinned by
-    # UPSTREAM_MONERO_OXIDE_COMMIT). The clean upstream-formatted mirror lives on
-    # the fork — the EC-membership review artifact; this vendored copy is
-    # reformatted to the workspace rustfmt style (the fork uses nightly-only
-    # rustfmt options Shekyl's stable toolchain can't replicate). Excluded from
-    # the workspace so upstream code is not subjected to Shekyl's clippy `-D`
-    # gate (it builds as a path-dep of consumers; `cargo fmt --all` still formats
-    # it to workspace style). The A1 content gate (CRYPTO_CONTENT_MANIFEST.sha256)
-    # verifies its integrity. See docs/design/SHEKYL_OXIDE_UNVENDOR.md §6 (A0/A1).
-    "shekyl-oxide/crypto/fcmps",
 ]
 resolver = "2"
 

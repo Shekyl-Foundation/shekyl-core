@@ -1291,6 +1291,7 @@ version = "0.1.0"
 dependencies = [
  "blake2",
  "ciphersuite",
+ "dalek-ff-group 0.5.0",
  "generic-array 1.4.5",
  "multiexp",
  "rand_core 0.6.4",
@@ -1298,6 +1299,7 @@ dependencies = [
  "shekyl-ec-gadgets",
  "shekyl-gbp",
  "shekyl-gbp-circuit",
+ "shekyl-helioselene",
  "std-shims",
  "subtle",
  "zeroize",

@@ -647,13 +647,5 @@ mod tests {
         );
         let closure = workspace.closure("shekyl-logging").expect("closure");
         assert!(closure.contains_key("shekyl-logging"), "{closure:?}");
-        // The vendored crates outside the workspace are read too.
-        assert!(
-            workspace
-                .members
-                .contains_key("full-chain-membership-proofs"),
-            "{:?}",
-            workspace.members.keys()
-        );
     }
 }
