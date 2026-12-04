@@ -46,11 +46,16 @@ Practical consequences for anonymity relay:
   `TX_WEIGHT_LIMIT`. The largest admissible serialized transaction is
   bounded by the limit, and it moves when the limit does, not with a shape
   quoted here.
-- On Tor a relay cell carries 498 bytes, so a one-input, two-output
-  transaction is a burst of about 27 to 33 cells. The largest is at most
-  ⌈`TX_WEIGHT_LIMIT` / 498⌉ cells, by the length bound above.
-  In TRC-1's guard-connection reading (#1388) every send was 13,619 bytes,
-  at least 28 cells.
+- On Tor a relay cell carries at most 498 bytes of payload, so a
+  transaction's own bytes fill at least ⌈bytes / 498⌉ cells: 27 to 33 for
+  a one-input, two-output transaction. No admissible transaction's bytes
+  fill more than ⌈`TX_WEIGHT_LIMIT` / 498⌉, by the length bound above.
+  Both count fully packed cells of transaction payload alone. Message
+  framing and other traffic on the circuit add cells, so the burst on the
+  wire is at least this, and no bound on it is derived here
+  ([TRC-1](benchmarks/trc1_guard_connection_20261112.md), Amendment 1,
+  item 4). In TRC-1's guard-connection reading (#1388) every send was
+  13,619 bytes, at least 28 cells.
 - Nothing pads or hides that burst on mainnet today. The cover carrier runs
   only under a testnet development flag and is being redesigned.
 
