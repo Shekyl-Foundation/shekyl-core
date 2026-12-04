@@ -27,8 +27,8 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
-    bond_funding_limit, sweep_funding_outputs, BondAssemblyError, SpentRecordsDurablyPruned,
-    SweepLimit, SweepOverflowPolicy,
+    bond_funding_limit, eligible_funding_count, sweep_funding_outputs, BondAssemblyError,
+    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
 };
 use super::curve_tree_actor::CurveTreeHandle;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError};
@@ -770,28 +770,25 @@ where
                 "the reference tree has nothing to spend",
             )
         })?;
-        let sweep_for = |required: AtomicUnits| {
-            sweep_funding_outputs(
-                pruning_landed,
-                &funding_records,
-                p_slot,
-                &reserved,
-                required,
-                reference_height,
-                SweepLimit {
-                    overflow: SweepOverflowPolicy::RefuseTooMany,
-                    funding_limit,
-                },
-            )
+        let sweep_limit = SweepLimit {
+            overflow: SweepOverflowPolicy::RefuseTooMany,
+            funding_limit,
         };
         // The post pays the floor rate on its own weight (P-lane fee ruling,
         // 2026-11-23). It spends every eligible output, so the count is known
-        // before the fee: sweep at the floor for the count, price that count
-        // at this reference's depth, and sweep again for the floor and fee.
-        let counted = sweep_for(floor)?;
+        // before the fee: count the eligible set, price that count at this
+        // reference's depth, and sweep once for the floor and fee.
+        let n_funding = eligible_funding_count(
+            pruning_landed,
+            &funding_records,
+            p_slot,
+            &reserved,
+            reference_height,
+            sweep_limit,
+        )?;
         let post = PLaneShape::new(
             PLaneLeg::bond_post(holdings)?,
-            InputCount::clamped(counted.records.len()),
+            InputCount::clamped(n_funding),
             layers.as_proof(),
         )
         .price(estimates)
@@ -801,7 +798,15 @@ where
         let required = floor
             .checked_add(post.fee())
             .ok_or(BondAssemblyError::AmountOverflow)?;
-        let selection = sweep_for(required)?;
+        let selection = sweep_funding_outputs(
+            pruning_landed,
+            &funding_records,
+            p_slot,
+            &reserved,
+            required,
+            reference_height,
+            sweep_limit,
+        )?;
         Ok(BondFunding {
             selection,
             reference,

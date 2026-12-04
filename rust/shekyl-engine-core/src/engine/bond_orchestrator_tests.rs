@@ -48,10 +48,26 @@ fn funding_refusal_detail_is_amount_free() {
     // volume (the redacted class); the public limit survives.
     let d = super::funding_refusal_detail(&super::BondAssemblyError::TooManyFundingInputs {
         count: 424_242,
-        max: 19,
+        max: a_post_funding_limit(),
     });
     assert!(!d.contains("424"), "no record count: {d}");
     assert!(d.contains("fragmented"));
+}
+
+/// A bond post's funding limit, as production derives it: the cheapest
+/// bond's post at the shallowest legal depth. The refusals only carry the
+/// limit, so the tests read it rather than pin a value the wire model owns.
+fn a_post_funding_limit() -> usize {
+    super::bond_funding_limit(
+        shekyl_tx_weight::SpendLayers::SHALLOWEST.get(),
+        shekyl_wire::transaction::BondInputKind::JoinMarket,
+        &shekyl_archival_retention::HoldingsDescriptor {
+            kind: shekyl_archival_retention::HoldingsKind::CompleteTree,
+            shard_ids: shekyl_archival_retention::ShardSet::empty(),
+        },
+    )
+    .expect("the shallowest depth is a spend depth")
+    .get()
 }
 
 /// The vin-headroom refusal takes its OWN first-stake arm — both standing
@@ -61,9 +77,7 @@ fn funding_refusal_detail_is_amount_free() {
 /// red.
 #[test]
 fn a_fragmented_pool_is_its_own_first_stake_refusal() {
-    // A post's funding limit at some depth: its class's legal shape, which
-    // `shekyl-wire` derives; the mapping only carries it.
-    let max = 19;
+    let max = a_post_funding_limit();
     let mapped = super::preflight_error(&super::BondAssemblyError::TooManyFundingInputs {
         count: max + 5,
         max,
