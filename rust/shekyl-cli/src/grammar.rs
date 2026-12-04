@@ -1089,6 +1089,32 @@ mod tests {
             parse(&format!("rpc client set {fingerprint} --ceiling admin")),
             ResolvedCommand::Enroll(Enroll::ClientSet { .. })
         ));
+        // The command a wallet prints for a missing grant parses back to the
+        // ceiling it was spelled from: one spelling, read by this grammar.
+        let raw = [0xab_u8; 32];
+        for ceiling in [
+            shekyl_rpc_grants::Preset::Wallet
+                .grants()
+                .union(shekyl_rpc_grants::GrantSet::of(&[
+                    shekyl_rpc_grants::Grant::MiningControl,
+                ])),
+            shekyl_rpc_grants::GrantSet::ALL,
+        ] {
+            let printed = shekyl_rpc_client::ceiling_command(&raw, ceiling);
+            let words = printed
+                .strip_prefix("shekyl-cli ")
+                .expect("the CLI's command");
+            match parse(words) {
+                ResolvedCommand::Enroll(Enroll::ClientSet {
+                    fingerprint: got,
+                    ceiling: parsed,
+                }) => {
+                    assert_eq!(got, hex::encode(raw));
+                    assert_eq!(CeilingWord::expand(&parsed), ceiling, "{printed}");
+                }
+                other => panic!("expected rpc client set from {printed}, got {other:?}"),
+            }
+        }
         assert!(matches!(
             parse(&format!("rpc client remove {fingerprint}")),
             ResolvedCommand::Enroll(Enroll::ClientRemove { .. })

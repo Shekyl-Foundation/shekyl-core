@@ -13,7 +13,9 @@ use shekyl_network::Network;
 use shekyl_rpc_channel::handshake::StaticPublic;
 use shekyl_rpc_grants::GrantSet;
 
-use super::{bundle_from_text, read_client_key, ChannelFault, ChannelTarget, Leg, Pool};
+use super::{
+    bundle_from_text, load_or_create_client_key, ChannelFault, ChannelTarget, KeyOrigin, Leg, Pool,
+};
 
 /// The stem of the account key's file name. The network's name follows it,
 /// so each network's enrollment is its own key (IG-Q108).
@@ -73,23 +75,13 @@ pub fn account_target(
         Some(path) => path.to_owned(),
         None => default_key_file(network).map_err(ChannelFault::Local)?,
     };
-    let key = match read_client_key(&path).map_err(ChannelFault::Local)? {
-        Some(key) => key,
-        None => match super::key::publish_client_key(&path).map_err(ChannelFault::Local)? {
-            Some(key) => {
-                return Err(ChannelFault::NotEnrolled {
-                    fingerprint: *key.public().fingerprint().as_bytes(),
-                })
-            }
-            None => read_client_key(&path)
-                .map_err(ChannelFault::Local)?
-                .ok_or_else(|| {
-                    ChannelFault::Local(format!(
-                        "rpc-key-file {} disappeared during creation",
-                        path.display()
-                    ))
-                })?,
-        },
+    let key = match load_or_create_client_key(&path).map_err(ChannelFault::Local)? {
+        (key, KeyOrigin::Read) => key,
+        (key, KeyOrigin::Created) => {
+            return Err(ChannelFault::NotEnrolled {
+                fingerprint: *key.public().fingerprint().as_bytes(),
+            })
+        }
     };
     Ok(ChannelTarget::new(network.network_id(), bundle, key, leg))
 }
@@ -147,6 +139,15 @@ impl WalletChannel {
     /// rechecked for revocation, and the body is not sent again.
     pub async fn post(&self, route: &str, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
         self.pool.post(route, body, self.within).await
+    }
+
+    /// The key's ceiling and the grant the node gave, once a session has
+    /// opened; `None` before. A refusal for a grant outside the ceiling
+    /// names the grant (`grant`), and [`shekyl_rpc_client::ceiling_command`]
+    /// spells the operator's command from this ceiling plus it.
+    #[must_use]
+    pub fn granted(&self) -> Option<(GrantSet, GrantSet)> {
+        self.pool.granted()
     }
 
     /// The bound this channel was opened under.
