@@ -150,6 +150,9 @@ members = [
     # The embedded-curve gadgets FCMP++'s circuit runs (from fcmps/ec-gadgets),
     # audited by Veridise with fcmps; see its README.
     "shekyl-ec-gadgets",
+    # The divisor calculator the FCMP++ prover's witness comes from (from
+    # divisors, published as ec-divisors). Never audited; see its README.
+    "shekyl-ec-divisors",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
@@ -590,7 +593,6 @@ exclude = [
     # gate (it builds as a path-dep of consumers; `cargo fmt --all` still formats
     # it to workspace style). The A1 content gate (CRYPTO_CONTENT_MANIFEST.sha256)
     # verifies its integrity. See docs/design/SHEKYL_OXIDE_UNVENDOR.md §6 (A0/A1).
-    "shekyl-oxide/crypto/divisors",
     "shekyl-oxide/crypto/fcmps",
 ]
 resolver = "2"

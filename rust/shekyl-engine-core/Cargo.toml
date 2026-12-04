@@ -139,7 +139,7 @@ shekyl-operator-alarm = { path = "../shekyl-operator-alarm" }
 # placeholder siblings in `engine::synthetic_tree`, consumed by assembly and
 # `sign_bridge` on the production send path.
 shekyl-fcmp-proofs = { path = "../shekyl-fcmp-proofs", default-features = false, features = ["std", "compile-time-generators"] }
-ec-divisors = { path = "../shekyl-oxide/crypto/divisors", features = ["ed25519"] }
+ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
 shekyl-helioselene = { path = "../shekyl-helioselene" }
 multiexp = { workspace = true, features = ["std"] }
 # `std` is required for `rand_core::Error: std::error::Error` (the `#[source]` of
@@ -486,7 +486,7 @@ shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
 # the `SignBond` handler landed), so tests reach them through the single
 # production edge — no duplicate dev-dep entries here.
 multiexp = { workspace = true, features = ["std"] }
-ec-divisors = { path = "../shekyl-oxide/crypto/divisors", features = ["ed25519"] }
+ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
 ciphersuite = "0.4"
 shekyl-helioselene = { path = "../shekyl-helioselene" }
 dalek-ff-group = "0.5"
