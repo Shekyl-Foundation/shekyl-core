@@ -224,7 +224,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`ARCHIVAL_SUPPORT_DRAW.md`](design/ARCHIVAL_SUPPORT_DRAW.md)
   - Target: pre-genesis
 
-- **Move gate-7's locked supply onto the byte fold.** `ArchivalLockModel` counts one shard per `blocks_per_shard` blocks, by default one per settlement epoch; the partition is by archival bytes and the stage-2 baseline closes one about every eleven blocks, so a gate-7 lock figure is low by a factor near 900. Declared in §4 at ESR-8 (Appendix A2, D1) and not changed there: the change moves gate-7's committed figures, and a step that moves figures writes its predictions first. The fix is EUP-4's: the assessment run produces the real figure, and the locked-supply numbers in [`ECONOMY_EXPLAINED.md`](ECONOMY_EXPLAINED.md) (117 coins and those beside it, under a DRIFT banner since 2026-10-02) are replaced then, not patched before.
+- **Replace the gate-7 locked-supply figures in [`ECONOMY_EXPLAINED.md`](ECONOMY_EXPLAINED.md) from EUP-4's run.** Gate 7 reads the byte fold since 2026-12-03 ([`STAKER_ARCHIVAL_SIM.md`](design/STAKER_ARCHIVAL_SIM.md), *Gate 7 on the byte fold — results*): the lean arm locks 1 034 388 coins at year 10, against the section's 117 and ~3,546. The section stays under its DRIFT banner (since 2026-10-02) until the assessment run produces its figures, and they are replaced then, not patched before.
   - Owner: EUP-4 ([`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md)); the row is [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](design/ECONOMICS_SIM_PRODUCTION_REBASE.md) §4, Appendix A2
   - Target: pre-genesis
 
