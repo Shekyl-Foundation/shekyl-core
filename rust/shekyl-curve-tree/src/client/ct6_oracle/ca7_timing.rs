@@ -8,7 +8,8 @@
 //! are? (`docs/design/CRYPTO_AUDIT.md` §7.)
 //!
 //! An ignored test, run only for a registered session (shekyl-dev
-//! `claude/CA7_TIMING_REGISTRATION_2026-12-01.md`):
+//! `claude/CA7_TIMING_REGISTRATION_<date>.md`; the 2026-12-04 registration
+//! is the first with every leaf owned and class `R`):
 //!
 //! ```text
 //! CA7_SAMPLES=N CA7_SEED=S CA7_SPIN_NS=NS CA7_OUT=DIR \
@@ -19,9 +20,11 @@
 //! # What is timed
 //!
 //! [`CurveTreeClient::assemble_paths`] for one input, from the capture table
-//! and the frontier snapshot: every layer's source read and selected, the
-//! leaf chunk's row slots, each slot's key-image generator. Each call is
-//! timed alone.
+//! and the frontier snapshot: the spent output's lookup among the owned
+//! positions, every layer's source read and selected and its members
+//! converted, the leaf chunk's row slots, each slot's key-image generator.
+//! Each call is timed alone. Every leaf is owned, as a wallet holding many
+//! outputs, so the lookup scans 723 positions.
 //!
 //! # The tree and the classes
 //!
@@ -31,10 +34,13 @@
 //! - `A`: position 0 (first leaf of a full, closed chunk under a closed node);
 //! - `M`: position 18;
 //! - `B`: position 37 (last leaf of that chunk);
-//! - `P`: position 722, the one-leaf newest chunk, open at layers 0 and 1.
+//! - `P`: position 722, the one-leaf newest chunk, open at layers 0 and 1;
+//! - `R`: position 683, the last leaf under the closed layer-1 node, so its
+//!   path is closed at every layer like `A`'s, and it is the 684th of the
+//!   wallet's outputs by position where `A` is the first.
 //!
 //! Lines as the prover's harness (`shekyl-fcmp/examples/ca7_position_timing.rs`):
-//! pass `A-vs-B` and `A-vs-P`, information `A-vs-M`, null `A-vs-A`, positive
+//! pass `A-vs-B`, `A-vs-P` and `A-vs-R`, information `A-vs-M`, null `A-vs-A`, positive
 //! control `A-vs-A+spin`; Welch's t raw and with each class's slowest 1 %
 //! cropped, threshold 4.5.
 
@@ -142,7 +148,7 @@ fn median(v: &[f64]) -> f64 {
 }
 
 #[test]
-#[ignore = "a registered CA-7 timing session only (shekyl-dev claude/CA7_TIMING_REGISTRATION_2026-12-01.md)"]
+#[ignore = "a registered CA-7 timing session only (shekyl-dev claude/CA7_TIMING_REGISTRATION_<date>.md)"]
 fn ca7_assembly_timing() {
     let samples = usize::try_from(env("CA7_SAMPLES")).expect("fits usize");
     let seed = env("CA7_SEED");
@@ -156,13 +162,15 @@ fn ca7_assembly_timing() {
         ("M", SELENE_CHUNK_WIDTH / 2 - 1),
         ("B", SELENE_CHUNK_WIDTH - 1),
         ("P", LEAVES - 1),
+        ("R", HELIOS_CHUNK_WIDTH * SELENE_CHUNK_WIDTH - 1),
         ("A+spin", 0),
     ];
     let inputs: Vec<AssembleInput> = positions
         .iter()
         .map(|(_, p)| input_at(&client, tip, *p))
         .collect();
-    for input in &inputs[..4] {
+    for position in 0..LEAVES {
+        let input = input_at(&client, tip, position);
         client
             .register_owned(input.gindex, input.output_key)
             .expect("a live client registers");
@@ -234,9 +242,10 @@ fn ca7_assembly_timing() {
     };
     line("A-vs-B", "pass", &times[0], &times[2]);
     line("A-vs-P", "pass", &times[0], &times[3]);
+    line("A-vs-R", "pass", &times[0], &times[4]);
     line("A-vs-M", "information", &times[0], &times[1]);
     line("A-vs-A", "null", &a1, &a2);
-    line("A-vs-A+spin", "control", &times[0], &times[4]);
+    line("A-vs-A+spin", "control", &times[0], &times[5]);
     let tail = format!(
         "assembly: samples per class (target) {samples}; seed {seed}; spin_ns {spin_ns}; wall {:.1} s; threshold |t| > {DUDECT_T_THRESHOLD}; crop {TAIL_CROP_PERCENT}%\n",
         wall.as_secs_f64()

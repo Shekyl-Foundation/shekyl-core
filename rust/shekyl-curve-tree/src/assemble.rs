@@ -42,6 +42,8 @@
 //!
 //! See `docs/design/CURVE_TREE_CLIENT.md` §3.5 / §5.
 
+use std::collections::BTreeMap;
+
 use crate::client::{
     ChunkSpan, ClientError, CurveTreeClient, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT,
     CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT, CURVE_ELEMENT_BYTES,
@@ -49,7 +51,7 @@ use crate::client::{
 };
 use crate::store::StoreError;
 use crate::types::{
-    AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreeContext,
+    AssembleInput, ChunkLeaf, CommitmentBytes, Gindex, OneTimePubkey, ReferenceBlock, TreeContext,
     TreePosition,
 };
 use shekyl_fcmp::tree::{
@@ -411,6 +413,21 @@ pub(crate) fn verify_path_against_its_branches(
     Ok(())
 }
 
+/// The tree position the wallet holds for `gindex`, found by a scan of
+/// every owned position with no early exit (`CA-7`): the map is ordered by
+/// position, so a scan that stopped at the match would take time that
+/// follows the spent output's rank among the wallet's outputs.
+fn owned_position(owned: &BTreeMap<u64, Gindex>, gindex: Gindex) -> Option<u64> {
+    let mut found = Choice::from(0);
+    let mut position = 0u64;
+    for (p, g) in owned {
+        let hit = g.to_raw().ct_eq(&gindex.to_raw());
+        position = u64::conditional_select(&position, p, hit);
+        found |= hit;
+    }
+    bool::from(found).then_some(position)
+}
+
 /// Is `child` among the branch's children? Every child is compared and the
 /// results folded, with no early exit, so the child's position in its branch
 /// does not decide how long this takes (Shekyl `CA-7`).
@@ -427,12 +444,18 @@ fn branch_holds(branch: &[[u8; 32]], child: &[u8; 32]) -> Choice {
 /// width: both are always read, each slot is a constant-time select, and the
 /// count is selected the same way. A missing row or an empty branch selects
 /// zeros; the caller refuses those states on the selected source.
+///
+/// Returned at the layer's full width with the real count beside it: a slot
+/// past the count holds slot 0's bytes, so the caller converts every slot,
+/// whatever the fill, and drops the padding after (`CA-7`: a newest-edge
+/// chunk's fill follows the spent output's position, and the 2026-12-03
+/// registered session measured the per-child conversion it skipped).
 fn select_layer_source(
     closed: Choice,
     captured: Option<&[[u8; 32]]>,
     frontier: &[[u8; 32]],
     layer: u8,
-) -> Vec<[u8; 32]> {
+) -> (Vec<[u8; 32]>, usize) {
     let width = chunk_width(layer);
     let mut out = vec![[0u8; 32]; width];
     for (j, slot) in out.iter_mut().enumerate() {
@@ -446,13 +469,19 @@ fn select_layer_source(
         }
     }
     let captured_len = captured.map_or(0, <[[u8; 32]]>::len) as u64;
-    let len = u64::conditional_select(&(frontier.len() as u64), &captured_len, closed);
-    out.truncate(
-        usize::try_from(len)
-            .expect("a chunk's width fits usize")
-            .min(width),
-    );
-    out
+    let len =
+        u64::conditional_select(&(frontier.len() as u64), &captured_len, closed).min(width as u64);
+    let first = out[0];
+    for (j, slot) in out.iter_mut().enumerate() {
+        let real = (j as u64).ct_lt(&len);
+        for (b, f) in slot.iter_mut().zip(&first) {
+            *b = u8::conditional_select(f, b, real);
+        }
+    }
+    (
+        out,
+        usize::try_from(len).expect("a chunk's width fits usize"),
+    )
 }
 
 /// One curve element at a named offset in a capture row.
@@ -482,6 +511,10 @@ fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
 /// as a corrupt store, where an `expect` would have taken the wallet down
 /// with it.
 ///
+/// Every slot of `children` is converted, then the branch keeps the first
+/// `count` (`CA-7`): the caller pads past the real children with slot 0, so
+/// the conversions do not follow the layer's fill.
+///
 /// # Errors
 ///
 /// [`StoreError::CorruptMeta`] if a child does not decode as a point of the
@@ -489,11 +522,12 @@ fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
 fn push_branch(
     layer: u8,
     children: &[[u8; 32]],
+    count: usize,
     c1_layers: &mut Vec<Vec<[u8; 32]>>,
     c2_layers: &mut Vec<Vec<[u8; 32]>>,
 ) -> Result<(), StoreError> {
     if layer_is_selene(layer) {
-        let scalars = children
+        let mut scalars = children
             .iter()
             .map(|p| {
                 helios_point_to_selene_scalar(p).ok_or(StoreError::CorruptMeta(
@@ -501,9 +535,10 @@ fn push_branch(
                 ))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        scalars.truncate(count);
         c1_layers.push(scalars);
     } else {
-        let scalars = children
+        let mut scalars = children
             .iter()
             .map(|p| {
                 selene_point_to_helios_scalar(p).ok_or(StoreError::CorruptMeta(
@@ -511,6 +546,7 @@ fn push_branch(
                 ))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        scalars.truncate(count);
         c2_layers.push(scalars);
     }
     Ok(())
@@ -736,12 +772,8 @@ impl CurveTreeClient {
         let depth = tree.tree_depth;
         let mut positions = Vec::with_capacity(inputs.len());
         for input in inputs {
-            match self
-                .owned_positions
-                .iter()
-                .find(|(_, gindex)| **gindex == input.gindex)
-            {
-                Some((position, _)) => positions.push(*position),
+            match owned_position(&self.owned_positions, input.gindex) {
+                Some(position) => positions.push(position),
                 // No resolved position. Two different states, told apart by
                 // the registry: a pair that IS held has simply not drained
                 // (the fold resolves a position at the drain, and a batch's
@@ -824,7 +856,8 @@ impl CurveTreeClient {
                     .get(usize::from(layer) - 1)
                     .cloned()
                     .unwrap_or_default();
-                let selected = select_layer_source(closed, captured.as_deref(), &frontier, layer);
+                let (selected, count) =
+                    select_layer_source(closed, captured.as_deref(), &frontier, layer);
                 // Refusals, decided on the selected source only: a closed
                 // chunk with no capture row, or an open chunk the frontier
                 // holds nothing for (a state the advance cannot produce).
@@ -842,7 +875,7 @@ impl CurveTreeClient {
                         source: crate::frontier::FrontierError::EmptyWithLeaves,
                     });
                 }
-                push_branch(layer, &selected, &mut c1_layers, &mut c2_layers)?;
+                push_branch(layer, &selected, count, &mut c1_layers, &mut c2_layers)?;
             }
 
             paths.push(seal_path(leaf_chunk, c1_layers, c2_layers, tree));
@@ -861,7 +894,10 @@ impl CurveTreeClient {
     /// slot's three fields are selected in constant time, every slot derives
     /// its key-image generator (a slot past the real leaves takes slot 0's
     /// bytes, and is dropped after), and the count is selected the same way.
-    /// The chunk is the one the old read returned.
+    /// Every row slot reads a row that exists: a slot past an open chunk's
+    /// tail reads the chunk's first row, which the spent output's own chunk
+    /// always has (the 2026-12-03 registered session's residual was a missing
+    /// row's cheaper lookup). The chunk is the one the old read returned.
     fn leaf_chunk_at(
         &self,
         span: ChunkSpan,
@@ -874,9 +910,20 @@ impl CurveTreeClient {
             Err(ClientError::CaptureMissing { .. }) => None,
             Err(other) => return Err(other),
         };
-        let rows = self
-            .store
-            .read_leaf_slots(TreePosition::from_raw(span.start()), width)?;
+        // The open tail's real count; a closed chunk's is the width.
+        let tail = drained_count.saturating_sub(span.start()).min(width as u64);
+        let count = u64::conditional_select(&tail, &(width as u64), closed);
+        let slots: Vec<TreePosition> = (0..width as u64)
+            .map(|j| {
+                let real = j.ct_lt(&count);
+                TreePosition::from_raw(u64::conditional_select(
+                    &span.start(),
+                    &(span.start() + j),
+                    real,
+                ))
+            })
+            .collect();
+        let rows = self.store.read_leaf_rows(&slots)?;
 
         let full = width * CAPTURED_IDENTITY_BYTES;
         let capture_bad = captured.as_ref().is_none_or(|body| body.len() != full);
@@ -885,10 +932,6 @@ impl CurveTreeClient {
             .filter(|body| body.len() == full)
             .cloned()
             .unwrap_or_else(|| vec![0u8; full]);
-
-        // The open tail's real count; a closed chunk's is the width.
-        let tail = drained_count.saturating_sub(span.start()).min(width as u64);
-        let count = u64::conditional_select(&tail, &(width as u64), closed);
 
         let mut fields: Vec<[[u8; 32]; 3]> = Vec::with_capacity(width);
         let mut hole = Choice::from(0);
@@ -982,5 +1025,42 @@ impl CurveTreeClient {
             .find(|chunk| chunk.layer == layer)
             .map(|chunk| chunk.bytes)
             .ok_or(ClientError::CaptureMissing { end_leaf, layer })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owned_position_finds_every_entry_and_refuses_an_absent_one() {
+        let owned: BTreeMap<u64, Gindex> = [(5u64, 10u64), (9, 20), (40, 30)]
+            .into_iter()
+            .map(|(p, g)| (p, Gindex::from_raw(g)))
+            .collect();
+        assert_eq!(owned_position(&owned, Gindex::from_raw(10)), Some(5));
+        assert_eq!(owned_position(&owned, Gindex::from_raw(20)), Some(9));
+        assert_eq!(owned_position(&owned, Gindex::from_raw(30)), Some(40));
+        assert_eq!(owned_position(&owned, Gindex::from_raw(99)), None);
+        assert_eq!(owned_position(&BTreeMap::new(), Gindex::from_raw(10)), None);
+    }
+
+    #[test]
+    fn an_open_layer_is_selected_at_full_width_padded_with_slot_zero() {
+        let layer = 1;
+        let width = chunk_width(layer);
+        let frontier = [[1u8; 32], [2u8; 32]];
+        let captured = vec![[7u8; 32]; width];
+
+        let (open, count) = select_layer_source(Choice::from(0), Some(&captured), &frontier, layer);
+        assert_eq!(count, 2);
+        assert_eq!(open.len(), width);
+        assert_eq!(&open[..2], &frontier);
+        assert!(open[2..].iter().all(|slot| *slot == frontier[0]));
+
+        let (closed, count) =
+            select_layer_source(Choice::from(1), Some(&captured), &frontier, layer);
+        assert_eq!(count, width);
+        assert_eq!(closed, captured);
     }
 }

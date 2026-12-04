@@ -1185,7 +1185,14 @@ none takes an output's position, so nothing about the path crosses the network.
   snapshot's open branch and the leaf layer from the leaf rows. Which it is, and how far an open
   tail reaches, follow the spent output's position. Both sources are read for every layer, the
   leaf rows always as one full chunk width of slots, and each slot and the count are selected in
-  constant time; every leaf slot derives its key-image generator.
+  constant time; every leaf slot derives its key-image generator, and every branch slot is
+  converted to its parent curve's scalar at the layer's full width, padding included, before the
+  padding is dropped. Every leaf-row lookup reads a row that exists: a slot past an open chunk's
+  tail reads the chunk's first row.
+- **The spent output found among the wallet's own in constant time.** The wallet's owned
+  positions are ordered by position, and the lookup of the spent output's position stopped at
+  it, so its time followed the output's rank among the wallet's outputs. Every entry is now
+  compared and the match selected, with no early exit.
 - **Spend-time assembly reads only local state.** `shekyl-curve-tree` depends on no network or
   RPC crate: a path is assembled from the wallet's own capture table, leaf rows and frontier
   snapshot.
@@ -1197,6 +1204,20 @@ none takes an output's position, so nothing about the path crosses the network.
   amended to it on 2026-12-03, before any run), with an ARM confirmation on the floor device as a
   second session: spends from the first, middle and last position of a full chunk, and from a
   partial newest chunk, read flat.
+
+**The first registered session (2026-12-03).** On the bare-metal x86 host at `b2a4517539`, the
+prover read flat on both pass lines, and so did the wallet's assembly within a full chunk. The
+wallet's assembly crossed at the tree's newest edge: a spend from the one-leaf newest chunk
+assembled about 134 µs (6.5 %) faster than one from a full chunk (median 1.918 against 2.052 ms,
+`t` 249.7, controls held). The cause was the conversion of each branch child to its parent
+curve's scalar (a point decode and its `x`), run only over the layer's real children: at the open
+layer-1 chunk the newest-edge spend converted 2 children where a full chunk converts 18. The
+conversion now runs over the full width. An unregistered diagnostic on the same harness then
+left about 5 µs, which a sub-step timing put on the leaf-row read: a missing row's lookup is
+cheaper than a present one's, and the newest-edge chunk's open tail had 37 missing slots. Every
+slot now reads a row that exists. Reading that code also found the owned-position lookup above,
+which the harness's four owned outputs could not show. A new registered session runs on the
+fixes. Results and raw data: shekyl-dev `claude/CA7_TIMING_RESULTS_2026-12-03.md`.
 
 **The attacker, and the capture read (Rick's ruling, 2026-12-03).** CA-7's attacker is T8's as
 `THREAT_MODEL_WALLET.md` writes it: another user, process or virtual machine that shares the CPU and

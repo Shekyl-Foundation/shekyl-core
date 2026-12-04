@@ -159,10 +159,10 @@ the values it works on.
 **The spent output's position (`CA-7`).** The same observer could also learn where in the curve
 tree the output you spend sits, on any processor: the prover's check that the output is in its
 leaf chunk stopped at that output, the wallet's check of its own path stopped at each layer's
-child, and every chunk was processed at its stored width, which is narrower at the tree's newest
-edge. Together these could name the output a spend spends. The fix compares every member,
-processes the prover's leaf chunk at its full width, reads each layer from both of its
-sources and selects one in constant time, and runs the wallet's check of its own path only
+child, its lookup of the output among its own stopped there too, and every chunk was processed
+at its stored width, which is narrower at the tree's newest edge. Together these could name the output a spend spends. The fix compares every member,
+finds the output among the wallet's own without stopping, processes every chunk at its full
+width, reads each layer from both of its sources and selects one in constant time, and runs the wallet's check of its own path only
 after a spend's proof fails to verify. The wallet never asks a daemon for its path, so none of
 this crosses the network. Status and evidence: [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7
 (`CA-7`).

@@ -2274,26 +2274,26 @@ impl LeafStore {
         Ok(out)
     }
 
-    /// Exactly `count` row slots from `start`, each `Some` when the row is
-    /// present and `None` when it is not: no early stop, so the work is
-    /// `count` lookups whatever the drained tail's length (`CA-7`: a leaf
-    /// chunk's fill follows the spent output's position).
+    /// One row slot per position in `positions`, in order, each `Some` when
+    /// the row is present and `None` when it is not: no early stop, so the
+    /// work is one lookup per position (`CA-7`: the caller asks for one full
+    /// chunk width, with every slot past an open chunk's tail at a row that
+    /// exists, so the lookups do not follow the spent output's position).
     ///
     /// # Errors
     ///
     /// [`StoreError::CorruptMeta`] if the two position-keyed tables disagree
     /// about a row in the range, as [`Self::read_drained_range`].
-    pub fn read_leaf_slots(
+    pub fn read_leaf_rows(
         &self,
-        start: TreePosition,
-        count: usize,
+        positions: &[TreePosition],
     ) -> Result<Vec<Option<LeafEntry>>, StoreError> {
         let txn = self.db.begin_read()?;
         let leaves = txn.open_table(LEAVES_TABLE)?;
         let meta = txn.open_table(LEAF_META_TABLE)?;
-        let mut out = Vec::with_capacity(count);
-        for raw in start.to_raw()..start.to_raw() + count as u64 {
-            let pos = TreePositionKey::from_raw(raw);
+        let mut out = Vec::with_capacity(positions.len());
+        for position in positions {
+            let pos = TreePositionKey::from(*position);
             let slot = match (leaves.get(pos)?, meta.get(pos)?) {
                 (Some(leaf), Some(meta_row)) => {
                     let stored = decode_stored_leaf_meta(meta_row.value())?;
