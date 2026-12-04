@@ -32,7 +32,7 @@ shekyl-helioselene = { path = "../shekyl-helioselene", default-features = false 
 ciphersuite = { version = "0.4", default-features = false }
 
 shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false, features = ["ed25519"] }
+shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false, features = ["ed25519"] }
 shekyl-ec-gadgets = { path = "../shekyl-ec-gadgets", default-features = false }
 fcmps = { package = "full-chain-membership-proofs", path = "../shekyl-oxide/crypto/fcmps", default-features = false }
 
@@ -44,7 +44,7 @@ transcript = { package = "flexible-transcript", version = "0.3", default-feature
 modular-frost = { version = "0.11", default-features = false, features = ["ed25519"], optional = true }
 
 [build-dependencies]
-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false, features = ["ed25519"] }
+shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false, features = ["ed25519"] }
 shekyl-helioselene = { path = "../shekyl-helioselene", default-features = false }
 ciphersuite = { version = "0.4", default-features = false }
 shekyl-curve-generators = { path = "../shekyl-curve-generators", default-features = false, features = ["std"] }
@@ -69,7 +69,7 @@ std = [
   "ciphersuite/std",
 
   "shekyl-gbp/std",
-  "ec-divisors/std",
+  "shekyl-ec-divisors/std",
   "shekyl-ec-gadgets/std",
   "fcmps/std",
 

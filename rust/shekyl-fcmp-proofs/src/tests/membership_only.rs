@@ -15,8 +15,8 @@ use ciphersuite::{
     Ciphersuite,
 };
 use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
-use ec_divisors::{DivisorCurve, ScalarDecomposition};
 use multiexp::multiexp_vartime;
+use shekyl_ec_divisors::{DivisorCurve, ScalarDecomposition};
 use shekyl_helioselene::{Helios, Selene};
 
 use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, T};

@@ -25,22 +25,22 @@ impl NewGenerators for shekyl_helioselene::Selene {
 #[cfg(feature = "compile-time-generators")]
 fn generator_set<C: NewGenerators>()
 where
-    C::G: ec_divisors::DivisorCurve,
+    C::G: shekyl_ec_divisors::DivisorCurve,
 {
     use ciphersuite::group::ff::PrimeField;
-    use ec_divisors::DivisorCurve;
+    use shekyl_ec_divisors::DivisorCurve;
 
     fn read_point(point: &str, x_str: &str, y_str: &str) -> String {
         format!(
             "
         shekyl_helioselene::{point}::from_xy(
           <
-            <shekyl_helioselene::{point} as ec_divisors::DivisorCurve>::FieldElement
+            <shekyl_helioselene::{point} as shekyl_ec_divisors::DivisorCurve>::FieldElement
               as
             ciphersuite::group::ff::PrimeField
           >::from_repr({x_str}).expect(\"build script x wasn't reduced\"),
           <
-            <shekyl_helioselene::{point} as ec_divisors::DivisorCurve>::FieldElement
+            <shekyl_helioselene::{point} as shekyl_ec_divisors::DivisorCurve>::FieldElement
               as
             ciphersuite::group::ff::PrimeField
           >::from_repr({y_str}).expect(\"build script y wasn't reduced\"),

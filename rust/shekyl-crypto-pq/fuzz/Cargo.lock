@@ -321,19 +321,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ec-divisors"
-version = "0.1.0"
-dependencies = [
- "dalek-ff-group 0.5.0",
- "ff",
- "group",
- "rand_core",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "ecdsa"
 version = "0.16.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -524,10 +511,10 @@ version = "0.1.0"
 dependencies = [
  "blake2",
  "ciphersuite",
- "ec-divisors",
  "generic-array 1.4.5",
  "multiexp",
  "rand_core",
+ "shekyl-ec-divisors",
  "shekyl-ec-gadgets",
  "shekyl-gbp",
  "shekyl-gbp-circuit",
@@ -1120,6 +1107,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-ec-divisors"
+version = "0.1.0"
+dependencies = [
+ "dalek-ff-group 0.5.0",
+ "ff",
+ "group",
+ "rand_core",
+ "std-shims",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-ec-gadgets"
 version = "0.1.0"
 dependencies = [
@@ -1178,11 +1178,11 @@ dependencies = [
  "ciphersuite",
  "crypto-bigint",
  "dalek-ff-group 0.5.0",
- "ec-divisors",
  "ff",
  "group",
  "rand_core",
  "shekyl-ct-barrier",
+ "shekyl-ec-divisors",
  "std-shims",
  "subtle",
  "zeroize",

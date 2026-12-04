@@ -841,7 +841,7 @@ crypto-bigint = { opt-level = 3 }
 dalek-ff-group = { opt-level = 3 }
 shekyl-helioselene = { opt-level = 3 }
 multiexp = { opt-level = 3 }
-ec-divisors = { opt-level = 3 }
+shekyl-ec-divisors = { opt-level = 3 }
 shekyl-gbp = { opt-level = 3 }
 shekyl-gbp-circuit = { opt-level = 3 }
 shekyl-ec-gadgets = { opt-level = 3 }

@@ -36,8 +36,8 @@ use ciphersuite::{
     group::{ff::PrimeField, GroupEncoding},
     Ciphersuite,
 };
-use ec_divisors::DivisorCurve;
 use shekyl_curve_generators::{HELIOS_HASH_INIT, SELENE_HASH_INIT};
+use shekyl_ec_divisors::DivisorCurve;
 use shekyl_fcmp_proofs::fcmps;
 use shekyl_helioselene::{Helios, Selene};
 
