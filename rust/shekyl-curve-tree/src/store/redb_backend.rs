@@ -2950,13 +2950,17 @@ fn decode_stored_leaf_meta(buf: &[u8; 192]) -> Result<StoredLeafMeta, StoreError
         BlockHeight::from_raw(u64::from_be_bytes(buf[8..16].try_into().expect("8 bytes")));
     let mut output_key = [0u8; 32];
     output_key.copy_from_slice(&buf[16..48]);
+    // Every row this codec stores is a leaf, drained or pending, and
+    // `try_build_leaf` builds no leaf for an output without a commitment.
+    // So a row without one is not a row this store writes: refused here,
+    // once, for every reader (the spend's leaf read included).
     let commitment = match buf[48] {
-        0 => None,
         1 => {
             let mut c = [0u8; 32];
             c.copy_from_slice(&buf[49..81]);
             Some(c)
         }
+        0 => return Err(StoreError::CorruptMeta("a leaf row has no commitment")),
         _ => return Err(StoreError::CorruptMeta("invalid leaf commitment tag")),
     };
     let mut cm = [0u8; 32];
@@ -3769,13 +3773,8 @@ mod tests {
         rng.fill_bytes(&mut output_key);
         let mut cm = [0u8; 32];
         rng.fill_bytes(&mut cm);
-        let commitment = if rng.next_u32().is_multiple_of(2) {
-            let mut c = [0u8; 32];
-            rng.fill_bytes(&mut c);
-            Some(c)
-        } else {
-            None
-        };
+        let mut commitment = [0u8; 32];
+        rng.fill_bytes(&mut commitment);
         let target = match rng.next_u32() % 3 {
             0 => TargetKind::TaggedKey,
             1 => TargetKind::Key,
@@ -3788,7 +3787,7 @@ mod tests {
             leaf: random_canonical_leaf(rng),
             identity: OutputIdentity {
                 output_key: crate::types::OneTimePubkey::from_bytes(output_key),
-                commitment: commitment.map(crate::types::CommitmentBytes::from_bytes),
+                commitment: Some(crate::types::CommitmentBytes::from_bytes(commitment)),
                 cm,
                 target,
             },
@@ -3939,6 +3938,20 @@ mod tests {
         buf[48] = 2;
         let err = decode_stored_leaf_meta(&buf).unwrap_err();
         assert!(matches!(err, StoreError::CorruptMeta(_)));
+    }
+
+    #[test]
+    fn decode_leaf_meta_refuses_a_row_without_a_commitment() {
+        // A leaf always has a commitment, so a row without one is corrupt:
+        // refused at the codec, never handed to a reader that would expect
+        // it (the spend's leaf read reads closed chunks' rows too).
+        let mut buf = encode_leaf_meta(&sample_entry(0, 0));
+        buf[48] = 0;
+        let err = decode_stored_leaf_meta(&buf).unwrap_err();
+        assert!(matches!(
+            err,
+            StoreError::CorruptMeta("a leaf row has no commitment")
+        ));
     }
 
     #[test]
