@@ -710,7 +710,7 @@ async fn the_console_leg_serves_the_console_key_alone_from_its_reserve() {
     let router = crate::server::channel_router(app_state(Arc::clone(&served.channel)), &[]);
     let (stop, stopped) = watch::channel(false);
     let serving = tokio::spawn(crate::server::serve_bound(
-        Vec::new(),
+        (axum::Router::new(), Vec::new()),
         None,
         Some(crate::server::ChannelServed {
             router,

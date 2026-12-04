@@ -271,7 +271,7 @@ mod tests {
             help: "",
         },
         Row {
-            name: "rpc-admin-listen",
+            name: "rpc-listen",
             kind: Kind::List(&ENDPOINT),
             default: Default::Value("127.0.0.1:11029"),
             surface: Surface::Both,
@@ -367,9 +367,9 @@ mod tests {
                 "--network",
                 "testnet",
                 "--console",
-                "--rpc-admin-listen",
+                "--rpc-listen",
                 "127.0.0.1:1",
-                "--rpc-admin-listen",
+                "--rpc-listen",
                 "[::1]:2",
             ]),
         )

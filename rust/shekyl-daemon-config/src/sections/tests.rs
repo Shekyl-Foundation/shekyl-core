@@ -82,7 +82,7 @@ fn the_defaults_build_a_managed_tor_clearnet_node_on_mainnet() {
     assert!(
         matches!(&c.clearnet, Clearnet::On { listen, socks: None, advertise } if listen.len() == 1 && listen[0].port() == 11021 && advertise.is_empty())
     );
-    assert_eq!(c.rpc.admin_listen, vec!["127.0.0.1:11029".parse().unwrap()]);
+    assert!(c.rpc.channel_listen.is_empty());
     assert!(c.rpc.view_listen.is_empty());
     assert_eq!(c.rpc.connections_max.get(), 25);
     assert_eq!(c.p2p.upload_max, None);
@@ -100,7 +100,6 @@ fn explicit_paths_are_taken_as_given_and_defaults_follow_the_network() {
     assert_eq!(c.data_dir, PathBuf::from(abs("/srv/chain")));
     assert_eq!(c.logging.file, PathBuf::from(abs("/var/log/s.log")));
     assert!(matches!(&c.clearnet, Clearnet::On { listen, .. } if listen[0].port() == 12021));
-    assert_eq!(c.rpc.admin_listen[0].port(), 12029);
 }
 
 #[test]
@@ -487,13 +486,32 @@ fn a_view_listener_without_a_port_takes_the_network_view_port() {
     assert_eq!(c.rpc.view_listen, vec!["127.0.0.1:2000".parse().unwrap()]);
     let c = build_from(&[], "rpc-view-listen = [\"127.0.0.1\"]\n").unwrap();
     assert_eq!(c.rpc.view_listen, vec!["127.0.0.1:11030".parse().unwrap()]);
-    assert!(build_from(&["--rpc-admin-listen", "127.0.0.1"], "").is_err());
 }
 
+/// The plaintext full-access listener is deleted (RT-W12 D7): the name is
+/// refused, on the command line and in the file, and the refusal names
+/// where its callers went. Red edit: restore the row as public, and both
+/// starts build.
 #[test]
-fn an_ipv6_admin_listener_is_accepted() {
-    let c = build_from(&["--rpc-admin-listen", "[::1]:11029"], "").unwrap();
-    assert_eq!(c.rpc.admin_listen, vec!["[::1]:11029".parse().unwrap()]);
+fn the_admin_listener_is_refused_and_names_its_successors() {
+    for result in [
+        build_from(&["--rpc-admin-listen", "127.0.0.1:11029"], ""),
+        build_from(&[], "rpc-admin-listen = [\"127.0.0.1:11029\"]\n"),
+    ] {
+        let refusals = result.expect_err("the admin listener is refused");
+        assert_eq!(
+            refusals
+                .iter()
+                .map(|d| (d.code, d.option.clone().unwrap_or_default()))
+                .collect::<Vec<_>>(),
+            vec![(Code::NameRejected, "rpc-admin-listen".into())]
+        );
+        let text = refusals[0].to_string();
+        assert!(
+            text.contains("rpc-listen") && text.contains("rpc-view-listen"),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -763,25 +781,15 @@ fn derived_defaults_are_in_the_map_and_clearnet_off_names_no_listen() {
         None,
     )
     .unwrap();
-    for name in [
-        "data-dir",
-        "log-file",
-        "clearnet-listen",
-        "rpc-admin-listen",
-    ] {
+    for name in ["data-dir", "log-file", "clearnet-listen"] {
         assert_eq!(resolved.source(name), Some(&Source::Default), "{name}");
     }
     assert!(resolved.get("tor-file").is_none());
+    // A node run as its owner has the owner's socket, not a channel.
+    assert!(resolved.get("rpc-listen").is_none());
     assert_eq!(
         resolved.get("data-dir").map(Value::render).as_deref(),
         Some(config.data_dir.display().to_string()).as_deref()
-    );
-    assert_eq!(
-        resolved
-            .get("rpc-admin-listen")
-            .map(Value::render)
-            .as_deref(),
-        Some("127.0.0.1:11029")
     );
 
     let mut off = resolve(
@@ -800,10 +808,6 @@ fn derived_defaults_are_in_the_map_and_clearnet_off_names_no_listen() {
     build(&mut off, Network::Mainnet, RunMode::User, &platform(), None).unwrap();
     assert!(off.get("clearnet-listen").is_none());
     assert_eq!(off.source("data-dir"), Some(&Source::Default));
-    assert_eq!(
-        off.get("rpc-admin-listen").map(Value::render).as_deref(),
-        Some("127.0.0.1:11029")
-    );
 }
 
 /// A `shekyld.toml` saved by a Windows editor ends its lines with CRLF.
@@ -905,12 +909,45 @@ fn a_service_is_given_no_socket_directory() {
     assert_eq!(c.rpc.socket_dir, Some(PathBuf::from("/run/shekyl")));
 }
 
-/// The channel's listeners are any address, a wildcard included (RT-14),
-/// and `none` by default (no channel port is ruled).
+/// The channel's listeners are any address, a wildcard included (RT-14).
+/// A node run as its owner has none by default: its owner uses the socket.
 #[test]
 fn the_channel_listens_where_it_is_told_and_nowhere_by_default() {
     assert!(build_from(&[], "").unwrap().rpc.channel_listen.is_empty());
     let c = build_from(&["--rpc-listen", "0.0.0.0:28100"], "").unwrap();
+    assert_eq!(
+        c.rpc.channel_listen,
+        vec!["0.0.0.0:28100".parse::<std::net::SocketAddr>().unwrap()]
+    );
+}
+
+/// A service listens on the channel at loopback and the network's channel
+/// port by default, and its record names it (RT-W12 D7); `none` turns it
+/// off and an explicit address replaces it. Red edit: write the default
+/// whatever the run mode, and the run-as-me default above is not empty.
+#[cfg(not(windows))]
+#[test]
+fn a_service_listens_on_the_loopback_channel_by_default() {
+    let service = [
+        "--service",
+        "--network",
+        "testnet",
+        "--data-dir",
+        "/var/lib/shekyl",
+        "--log-file",
+        "/var/log/shekyl/shekyld.log",
+    ];
+    let c = build_from(&service, "").unwrap();
+    assert_eq!(
+        c.rpc.channel_listen,
+        vec![std::net::SocketAddr::from((
+            std::net::Ipv4Addr::LOCALHOST,
+            Network::Testnet.ports().channel
+        ))]
+    );
+    let c = build_from(&service, "rpc-listen = \"none\"\n").unwrap();
+    assert!(c.rpc.channel_listen.is_empty());
+    let c = build_from(&service, "rpc-listen = [\"0.0.0.0:28100\"]\n").unwrap();
     assert_eq!(
         c.rpc.channel_listen,
         vec!["0.0.0.0:28100".parse::<std::net::SocketAddr>().unwrap()]

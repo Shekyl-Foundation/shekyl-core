@@ -269,8 +269,8 @@ mod tests {
             "{line}"
         );
         assert!(
-            line.contains("rpc-admin-listen=127.0.0.1:14029 (default)"),
-            "{line}"
+            !line.contains("rpc-listen="),
+            "a node run as its owner has no channel listener: {line}"
         );
         assert!(!line.contains("tor-file="), "{line}");
         assert!(resolved.get("tor-file").is_none());

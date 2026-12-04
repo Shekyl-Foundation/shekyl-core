@@ -139,7 +139,10 @@ fn refusal(reply: &Value) -> Option<(i64, String)> {
     ))
 }
 
-const ADMIN: Authority = Authority::admin_listener(true);
+/// The owner's authority, armed: every grant, the host, the levers on. A
+/// call sent with it here carries no owner's-leg mark, which only
+/// enrollment reads.
+const HOST: Authority = Authority::owner(true);
 
 /// An enrolled channel key holding `submit` alone: a foreign caller that
 /// may submit, which the view listener no longer is (RT-O33).
@@ -219,7 +222,7 @@ const OLD_NAMES: &[&str] = &[
 ];
 
 /// Every 3.x name is method-not-found with the `rpc.method` diagnostic
-/// naming it, on the armed admin listener (every grant) and on the view
+/// naming it, on the armed owner's authority (every grant) and on the view
 /// listener alike. Control: a 4.0 name on the same path is answered.
 /// Red check run: aliasing `get_info` to `daemon_status` in `answer`'s
 /// lookup (`Id::of(if method == "get_info" { "daemon_status" } else {
@@ -227,7 +230,7 @@ const OLD_NAMES: &[&str] = &[
 #[tokio::test]
 async fn every_old_name_is_method_not_found() {
     let state = state();
-    for authority in [ADMIN, Authority::VIEW_LISTENER] {
+    for authority in [HOST, Authority::VIEW_LISTENER] {
         for name in OLD_NAMES {
             let reply = send(&state, authority, &call(name, json!({}))).await;
             assert_eq!(
@@ -247,7 +250,7 @@ async fn every_old_name_is_method_not_found() {
     }
 }
 
-/// Every row of the method table is a method on the armed admin listener:
+/// Every row of the method table is a method to the armed owner:
 /// whatever it answers with every handle absent, it is not
 /// method-not-found. The 4.0 port of the 3.x
 /// `every_route_is_one_method_row_and_every_rest_row_is_routed`: there is
@@ -255,10 +258,10 @@ async fn every_old_name_is_method_not_found() {
 /// `fee` from the lookup in `answer` (`Id::of(&method).filter(|id| *id !=
 /// Id::Fee)`) turns this red.
 #[tokio::test]
-async fn every_table_row_is_answered_on_the_admin_listener() {
+async fn every_table_row_is_answered_to_the_owner() {
     let state = state();
     for row in TABLE {
-        let reply = send(&state, ADMIN, &call(row.name, json!({}))).await;
+        let reply = send(&state, HOST, &call(row.name, json!({}))).await;
         assert_ne!(
             refusal(&reply).map(|(code, _)| code),
             Some(METHOD_NOT_FOUND),
@@ -268,22 +271,23 @@ async fn every_table_row_is_answered_on_the_admin_listener() {
     }
 }
 
-/// Enrollment is not a plaintext method. The admin listener holds every
-/// grant and is reachable by any local account until RT-W12; an enrollment
-/// made there would outlive that listener (§5). The owner's socket is the
-/// host and is not refused for the leg: with no channel open it reaches
-/// the store. Red edit: treat a missing `ChannelCall` as the host, and
-/// the admin listener's code is `rpc.client.store`.
+/// Enrollment is served on the owner's leg and over the channel, and
+/// nowhere else (§5): the leg decides, not the grant. A call holding every
+/// grant that arrived on neither is refused for the leg; the view listener
+/// does not hold `enroll` and is refused at admission. The owner's socket
+/// is the host: with no channel open it reaches the store. Red edit: treat
+/// a missing `ChannelCall` as the host, and the legless call's code is
+/// `rpc.client.store`.
 #[tokio::test]
-async fn enrollment_is_refused_on_a_plaintext_listener() {
+async fn enrollment_is_refused_off_the_owners_leg_and_the_channel() {
     let state = state();
     let request = call("rpc_client_list", json!({}));
-    // The admin listener holds `enroll`. The refusal is the leg.
-    let admin = send(&state, ADMIN, &request).await;
+    // Every grant, `enroll` among them, and no leg. The refusal is the leg.
+    let legless = send(&state, HOST, &request).await;
     assert_eq!(
-        refusal(&admin).map(|(_, code)| code).as_deref(),
+        refusal(&legless).map(|(_, code)| code).as_deref(),
         Some(crate::channel::codes::PLAINTEXT),
-        "{admin}"
+        "{legless}"
     );
     // The view listener does not hold `enroll`, so admission refuses it
     // before the leg is asked.
@@ -324,7 +328,7 @@ async fn an_unknown_parameter_is_refused_for_every_row() {
     for row in TABLE {
         let reply = send(
             &state,
-            ADMIN,
+            HOST,
             &call(row.name, json!({"no-such-parameter": true})),
         )
         .await;
@@ -421,21 +425,22 @@ async fn what_is_not_one_request_is_an_envelope_refusal() {
         ),
     ];
     for (what, body, id) in cases {
-        let reply = reply_to(&state, ADMIN, &body).await;
+        let reply = reply_to(&state, HOST, &body).await;
         assert_eq!(refusal(&reply), envelope, "{what}: {reply}");
         assert_eq!(reply["id"], id, "{what}: {reply}");
     }
     // Control: the same envelope, well formed, is answered; `params` left
     // out is the same request as `{}`.
     let well_formed = json!({"jsonrpc": "2.0", "id": "s", "method": version});
-    let reply = send(&state, ADMIN, &well_formed).await;
+    let reply = send(&state, HOST, &well_formed).await;
     assert_ne!(refusal(&reply), envelope, "control: {reply}");
     assert_eq!(reply["id"], "s");
 }
 
 /// The view listener's methods, written out from the census (§17's Grant
-/// column against `RPC_CHANNEL.md` §6.2's view-listener grants: chain,
-/// pool, health, submit, mining-work, and the version under no grant).
+/// column against `RPC_CHANNEL.md` §6.2's view-listener grants: the `view`
+/// preset's chain, pool and health, and the version under no grant;
+/// `submit` and `mining-work` left it in RT-W12 step 3).
 /// Every other row is refused it. Changing what the view listener reaches
 /// must change this list in a diff a reviewer reads.
 const VIEW_ADMITTED: &[&str] = &[
@@ -464,8 +469,8 @@ const VIEW_ADMITTED: &[&str] = &[
 /// is answered on exactly its methods and refused every other with
 /// OutsideTheGrant — the anonymity graph (`relay_stats`) as host-only, the
 /// armed levers as host-only, node administration as outside the grant.
-/// The admin listener is refused nothing while armed, and only the two
-/// levers (`grant.unarmed`) while not. Red check run: skipping
+/// The owner is refused nothing while armed, and only the two levers
+/// (`grant.unarmed`) while not. Red check run: skipping
 /// `authority.admit(row)` in `answer` turns the view-listener arm red.
 #[tokio::test]
 async fn each_listener_is_admitted_to_its_rows_at_dispatch() {
@@ -484,9 +489,9 @@ async fn each_listener_is_admitted_to_its_rows_at_dispatch() {
             };
             assert_eq!(view, Some((outside, expected.to_owned())), "{}", row.name);
         }
-        let armed = refusal(&send(&state, ADMIN, &request).await);
+        let armed = refusal(&send(&state, HOST, &request).await);
         assert_ne!(armed.map(|(code, _)| code), Some(outside), "{}", row.name);
-        let unarmed = refusal(&send(&state, Authority::admin_listener(false), &request).await);
+        let unarmed = refusal(&send(&state, Authority::owner(false), &request).await);
         if matches!(row.policy, Policy::Armed) {
             assert_eq!(unarmed, Some((outside, UNARMED.to_owned())), "{}", row.name);
         } else {
@@ -524,7 +529,7 @@ async fn one_refusal_per_class_through_dispatch() {
     let over_cap: Vec<u64> = (0..=crate::methods::RESTRICTED_BLOCK_COUNT as u64).collect();
     let cases: Vec<(Authority, Value, ErrorClass, &str)> = vec![
         (
-            ADMIN,
+            HOST,
             call(wire::BlockList::NAME, json!({"height": "high"})),
             ErrorClass::BadParams,
             codes::PARAMS,
@@ -548,7 +553,7 @@ async fn one_refusal_per_class_through_dispatch() {
             crate::methods::codes::BOUND_BLOCK,
         ),
         (
-            ADMIN,
+            HOST,
             call(wire::ChainHeight::NAME, json!({})),
             ErrorClass::NotReady,
             crate::methods::codes::DAEMON_UNREADY,
@@ -564,7 +569,7 @@ async fn one_refusal_per_class_through_dispatch() {
     }
     let unready = send(
         &state,
-        ADMIN,
+        HOST,
         &call(wire::ShardFetch::NAME, json!({"id": 0})),
     )
     .await;
@@ -579,7 +584,7 @@ async fn one_refusal_per_class_through_dispatch() {
     let tor_off = state_with(Arc::new(TorOff));
     let shard = send(
         &tor_off,
-        ADMIN,
+        HOST,
         &call(wire::ShardFetch::NAME, json!({"id": 0})),
     )
     .await;
@@ -656,7 +661,7 @@ async fn an_unparseable_hash_is_a_params_refusal() {
     let state = state();
     let reply = send(
         &state,
-        ADMIN,
+        HOST,
         &call(wire::BlockHeaderShow::NAME, json!({"hash": "zz"})),
     )
     .await;

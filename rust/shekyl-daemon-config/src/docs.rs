@@ -83,7 +83,11 @@ pub fn example_toml(table: &Table, network: Network) -> String {
             out.push_str(&format!("# {line}\n"));
         }
         match &row.default {
-            Default::Derived(d) => out.push_str(&format!("# Default: {d}.\n")),
+            Default::Derived(d) => {
+                for line in wrap(&format!("Default: {d}."), 72) {
+                    out.push_str(&format!("# {line}\n"));
+                }
+            }
             Default::Unset | Default::Value(_) => {}
         }
         out.push_str(&format!(
@@ -491,9 +495,9 @@ mod tests {
                 "{name} clearnet-listen"
             );
             assert_eq!(
-                assignment(&text, "rpc-admin-listen"),
+                assignment(&text, "rpc-listen"),
                 format!("[\"127.0.0.1:{}\"]", ports.channel),
-                "{name} rpc-admin-listen"
+                "{name} rpc-listen"
             );
             assert_eq!(
                 assignment(&text, "clearnet-advertise"),

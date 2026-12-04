@@ -21,9 +21,11 @@
 //! A refusal is the JSON-RPC error object on every surface (`RPC_WIRE.md`
 //! RW-Q3): the class is the code, and `data` is the typed diagnostic.
 //!
-//! **Today's two plaintext listeners** stamp a fixed authority each
-//! ([`Authority::admin_listener`], [`Authority::VIEW_LISTENER`]). The view
-//! listener holds the `view` preset alone (RT-O33).
+//! The owner's leg stamps [`Authority::owner`], a channel connection its
+//! effective grant ([`Authority::channel`]), and the one plaintext
+//! listener, the view listener, [`Authority::VIEW_LISTENER`]: the `view`
+//! preset alone (RT-O33). The plaintext admin listener is deleted (RT-W12
+//! step 3).
 
 use axum::extract::Request;
 use axum::middleware::Next;
@@ -60,19 +62,6 @@ pub struct Authority {
 const VIEW_LISTENER_GRANTS: GrantSet = Preset::View.grants();
 
 impl Authority {
-    /// The plaintext admin listener: every grant, and the host's
-    /// administrator. It binds loopback only, which stands in for a host
-    /// identity until the same-user socket exists. `armed` is the node's
-    /// armed-lever switch.
-    #[must_use]
-    pub const fn admin_listener(armed: bool) -> Self {
-        Self {
-            grants: GrantSet::ALL,
-            host: true,
-            armed,
-        }
-    }
-
     /// The owner's socket or pipe (`RPC_CHANNEL.md` RT-15, §7.1): the
     /// daemon's own account, reached through a directory or a pipe only it
     /// can open, is the host's administrator and holds every grant. `armed`
@@ -90,7 +79,7 @@ impl Authority {
     /// the request clamped to the ceiling, fixed for the connection's life.
     /// The console key is the host's administrator (§5); an enrolled key
     /// never is, whatever its ceiling. The armed levers stay with the
-    /// owner's leg and the admin listener.
+    /// owner's leg.
     #[must_use]
     pub const fn channel(effective: GrantSet, console: bool) -> Self {
         Self {
@@ -326,15 +315,15 @@ mod tests {
             let refused = view.admit(&row).expect_err(row.name);
             assert_eq!(refused.diagnostic.code, codes::HOST_ONLY, "{}", row.name);
         }
-        assert!(Authority::admin_listener(false)
+        assert!(Authority::owner(false)
             .admit(&row::<wire::RelayStats>())
             .is_ok());
     }
 
     #[test]
     fn an_armed_lever_needs_the_switch_even_for_the_host() {
-        let unarmed = Authority::admin_listener(false);
-        let armed = Authority::admin_listener(true);
+        let unarmed = Authority::owner(false);
+        let armed = Authority::owner(true);
         for row in [row::<wire::DevBlockGenerate>(), row::<wire::DevChainPop>()] {
             let refused = unarmed.admit(&row).expect_err(row.name);
             assert_eq!(refused.class, ErrorClass::OutsideTheGrant, "{}", row.name);
@@ -343,14 +332,16 @@ mod tests {
         }
     }
 
-    /// `pow` and the coinbase sum are bounded reads, paid from the hash
-    /// budget and the coinbase permit, and are admitted on the view
-    /// listener.
+    /// The coinbase sum is a `view` read, paid from the coinbase permit, and
+    /// is admitted on the view listener. `pow` is `mining-work`, which left
+    /// the view listener in RT-W12 step 3: it is refused there, naming the
+    /// grant, and a miner asks the owner's socket.
     #[test]
-    fn pow_and_the_coinbase_sum_are_admitted_on_the_view_listener() {
+    fn the_coinbase_sum_is_admitted_on_the_view_listener_and_pow_is_not() {
         let view = Authority::VIEW_LISTENER;
-        assert!(view.admit(&row::<wire::Pow>()).is_ok());
         assert!(view.admit(&row::<wire::ChainCoinbaseSum>()).is_ok());
+        let refused = view.admit(&row::<wire::Pow>()).expect_err("mining-work");
+        assert_eq!(refused.diagnostic.code, codes::OUTSIDE_THE_GRANT);
     }
 
     /// The owner's socket is the host's administrator (RT-15): every row,
@@ -373,19 +364,9 @@ mod tests {
         assert_eq!(refused.diagnostic.code, UNARMED);
     }
 
-    /// Every row is admitted for the host with the switch on: the admin
-    /// listener's method set is the whole table.
-    #[test]
-    fn the_admin_listener_is_admitted_every_row() {
-        let armed = Authority::admin_listener(true);
-        for row in TABLE {
-            assert!(armed.admit(row).is_ok(), "{}", row.name);
-        }
-    }
-
-    /// The view listener's method set, written out from the grants it holds
-    /// (`view` plus `submit` and `mining-work`, RT-O33), not from the
-    /// table: a row that moves grant moves this list by hand.
+    /// The view listener's method set, written out from the grant it holds
+    /// (`view` alone, RT-O33 and RT-W12 step 3), not from the table: a row
+    /// that moves grant moves this list by hand.
     #[test]
     fn the_view_listener_serves_exactly_its_specified_set() {
         let specified = [
