@@ -1,5 +1,5 @@
 [package]
-name = "generalized-bulletproofs-ec-gadgets"
+name = "shekyl-ec-gadgets"
 version = "0.1.0"
 description = "Gadgets for working with an embedded Elliptic Curve in a Generalized Bulletproofs circuit"
 license = "MIT"
@@ -20,8 +20,8 @@ generic-array = { version = "1", default-features = false, features = ["alloc"] 
 
 ciphersuite = { version = "0.4", default-features = false }
 
-generalized-bulletproofs-circuit-abstraction = { package = "shekyl-gbp-circuit", path = "../shekyl-gbp-circuit", default-features = false }
+shekyl-gbp-circuit = { path = "../shekyl-gbp-circuit", default-features = false }
 
 [features]
-std = ["std-shims/std", "ciphersuite/std", "generalized-bulletproofs-circuit-abstraction/std"]
+std = ["std-shims/std", "ciphersuite/std", "shekyl-gbp-circuit/std"]
 default = ["std"]

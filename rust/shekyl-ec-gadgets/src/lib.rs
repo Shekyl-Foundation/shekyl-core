@@ -9,7 +9,7 @@ use generic_array::{typenum::Unsigned as _, ArrayLength, GenericArray};
 
 use ciphersuite::{group::ff::Field as _, Ciphersuite};
 
-use generalized_bulletproofs_circuit_abstraction::*;
+use shekyl_gbp_circuit::*;
 
 mod dlog;
 pub use dlog::*;

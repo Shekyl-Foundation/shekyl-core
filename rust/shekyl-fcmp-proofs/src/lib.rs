@@ -30,7 +30,7 @@ use shekyl_helioselene::{Helios, Selene};
 
 pub use fcmps;
 use fcmps::*;
-use generalized_bulletproofs_ec_gadgets::*;
+use shekyl_ec_gadgets::*;
 
 use shekyl_curve_generators::{
     FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, HELIOS_HASH_INIT, PQC_LEAF_COMMITMENT_J, SELENE_HASH_INIT,

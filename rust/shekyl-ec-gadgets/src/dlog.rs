@@ -11,7 +11,7 @@ use ciphersuite::{
     Ciphersuite,
 };
 
-use generalized_bulletproofs_circuit_abstraction::*;
+use shekyl_gbp_circuit::*;
 
 use crate::*;
 

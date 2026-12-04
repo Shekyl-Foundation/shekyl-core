@@ -1306,10 +1306,10 @@ dependencies = [
  "blake2",
  "ciphersuite",
  "ec-divisors",
- "generalized-bulletproofs-ec-gadgets",
  "generic-array 1.4.5",
  "multiexp",
  "rand_core 0.6.4",
+ "shekyl-ec-gadgets",
  "shekyl-gbp",
  "shekyl-gbp-circuit",
  "std-shims",
@@ -1409,16 +1409,6 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "generalized-bulletproofs-ec-gadgets"
-version = "0.1.0"
-dependencies = [
- "ciphersuite",
- "generic-array 1.4.5",
- "shekyl-gbp-circuit",
- "std-shims",
 ]
 
 [[package]]
@@ -3878,6 +3868,16 @@ name = "shekyl-draw-rng"
 version = "3.1.0"
 
 [[package]]
+name = "shekyl-ec-gadgets"
+version = "0.1.0"
+dependencies = [
+ "ciphersuite",
+ "generic-array 1.4.5",
+ "shekyl-gbp-circuit",
+ "std-shims",
+]
+
+[[package]]
 name = "shekyl-economics"
 version = "3.1.0"
 dependencies = [
@@ -4094,13 +4094,13 @@ dependencies = [
  "ec-divisors",
  "flexible-transcript",
  "full-chain-membership-proofs",
- "generalized-bulletproofs-ec-gadgets",
  "generic-array 1.4.5",
  "modular-frost",
  "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
  "shekyl-curve-generators",
+ "shekyl-ec-gadgets",
  "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-types",
