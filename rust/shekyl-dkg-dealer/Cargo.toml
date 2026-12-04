@@ -55,7 +55,7 @@ name = "shekyl_dkg_dealer"
 path = "src/lib.rs"
 
 [dependencies.ciphersuite]
-version = "^0.4.1"
+path = "../shekyl-ciphersuite"
 default-features = false
 
 [dependencies.dkg]

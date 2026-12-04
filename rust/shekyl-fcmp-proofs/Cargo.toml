@@ -29,7 +29,7 @@ blake2 = { version = "0.10", default-features = false }
 shekyl-multiexp = { workspace = true }
 shekyl-ed25519 = { path = "../shekyl-ed25519", default-features = false }
 shekyl-helioselene = { path = "../shekyl-helioselene", default-features = false }
-ciphersuite = { version = "0.4", default-features = false }
+ciphersuite = { path = "../shekyl-ciphersuite", default-features = false }
 
 shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false, features = ["ed25519"] }
@@ -46,7 +46,7 @@ shekyl-frost = { path = "../shekyl-frost", default-features = false, features = 
 [build-dependencies]
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false, features = ["ed25519"] }
 shekyl-helioselene = { path = "../shekyl-helioselene", default-features = false }
-ciphersuite = { version = "0.4", default-features = false }
+ciphersuite = { path = "../shekyl-ciphersuite", default-features = false }
 shekyl-curve-generators = { path = "../shekyl-curve-generators", default-features = false, features = ["std"] }
 
 [dev-dependencies]

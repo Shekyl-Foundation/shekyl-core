@@ -184,6 +184,10 @@ members = [
     # and the Ed25519 and Ristretto ciphersuites (serai's dalek-ff-group 0.5).
     # First-party since the serai round (2026-12-04); see its README.
     "shekyl-ed25519",
+    # The Ciphersuite trait over ff/group (serai's ciphersuite), which the FCMP++
+    # curves, FROST and the DKG are generic over. First-party since the serai round
+    # (2026-12-04); see its README.
+    "shekyl-ciphersuite",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked

@@ -174,8 +174,6 @@ dependencies = [
 [[package]]
 name = "ciphersuite"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ae44ce6224d75ced726e5597265b8f334b9bf4767b8b42e058f2304005d8475"
 dependencies = [
  "dalek-ff-group",
  "digest",

@@ -21,7 +21,7 @@ std-shims = { version = "^0.1.1", default-features = false }
 
 generic-array = { version = "1", default-features = false, features = ["alloc"] }
 
-ciphersuite = { version = "0.4", default-features = false }
+ciphersuite = { path = "../shekyl-ciphersuite", default-features = false }
 
 shekyl-gbp-circuit = { path = "../shekyl-gbp-circuit", default-features = false }
 

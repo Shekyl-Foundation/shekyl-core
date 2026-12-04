@@ -54,7 +54,7 @@ name = "shekyl_schnorr"
 path = "src/lib.rs"
 
 [dependencies.ciphersuite]
-version = "0.4.2"
+path = "../shekyl-ciphersuite"
 features = ["alloc"]
 default-features = false
 
@@ -84,7 +84,7 @@ features = ["zeroize_derive"]
 default-features = false
 
 [dev-dependencies.ciphersuite]
-version = "0.4.2"
+path = "../shekyl-ciphersuite"
 features = ["ed25519"]
 
 [dev-dependencies.dalek-ff-group]

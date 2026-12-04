@@ -59,7 +59,7 @@ name = "shekyl_frost"
 path = "src/lib.rs"
 
 [dependencies.ciphersuite]
-version = "^0.4.1"
+path = "../shekyl-ciphersuite"
 features = ["std"]
 default-features = false
 

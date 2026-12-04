@@ -34,7 +34,7 @@ crypto-bigint = { version = "0.5", default-features = false, features = ["zeroiz
 shekyl-ed25519 = { path = "../shekyl-ed25519", default-features = false }
 
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false, optional = true }
-ciphersuite = { version = "0.4.2", default-features = false }
+ciphersuite = { path = "../shekyl-ciphersuite", default-features = false }
 
 [dev-dependencies]
 hex = "0.4"
