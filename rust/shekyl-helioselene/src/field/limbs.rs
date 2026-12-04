@@ -398,7 +398,8 @@ impl<const LIMBS: usize> Uint<LIMBS> {
     }
 
     /// The position of the highest set bit, plus one. Variable-time; read only by
-    /// `debug_assertions` checks.
+    /// `debug_assertions` checks, so a release build does not compile it.
+    #[cfg(any(test, debug_assertions))]
     pub(crate) const fn bits(&self) -> usize {
         let mut i = LIMBS;
         while i > 0 {
