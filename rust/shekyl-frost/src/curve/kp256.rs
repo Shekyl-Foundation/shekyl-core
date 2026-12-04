@@ -1,9 +1,13 @@
+// Provenance: from serai's `crypto/frost` (upstream serai-dex/serai), published on crates.io as
+// modular-frost 0.11.1. First-party in shekyl-core since 2026-12-04; upstream changes are read and
+// ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
+
 use ciphersuite::{group::GroupEncoding, Ciphersuite};
 
-use crate::{curve::Curve, algorithm::Hram};
+use crate::{algorithm::Hram, curve::Curve};
 
 macro_rules! kp_curve {
-  (
+    (
     $feature: literal,
 
     $Curve: ident,
@@ -11,33 +15,38 @@ macro_rules! kp_curve {
 
     $CONTEXT: literal
   ) => {
-    pub use ciphersuite::$Curve;
+        pub use ciphersuite::$Curve;
 
-    impl Curve for $Curve {
-      const CONTEXT: &'static [u8] = $CONTEXT;
-    }
+        impl Curve for $Curve {
+            const CONTEXT: &'static [u8] = $CONTEXT;
+        }
 
-    /// The challenge function for this ciphersuite.
-    #[derive(Clone)]
-    pub struct $Hram;
-    impl Hram<$Curve> for $Hram {
-      #[allow(non_snake_case)]
-      fn hram(
-        R: &<$Curve as Ciphersuite>::G,
-        A: &<$Curve as Ciphersuite>::G,
-        m: &[u8],
-      ) -> <$Curve as Ciphersuite>::F {
-        <$Curve as Curve>::hash_to_F(
-          b"chal",
-          &[R.to_bytes().as_ref(), A.to_bytes().as_ref(), m].concat(),
-        )
-      }
-    }
-  };
+        /// The challenge function for this ciphersuite.
+        #[derive(Clone)]
+        pub struct $Hram;
+        impl Hram<$Curve> for $Hram {
+            #[allow(non_snake_case)]
+            fn hram(
+                R: &<$Curve as Ciphersuite>::G,
+                A: &<$Curve as Ciphersuite>::G,
+                m: &[u8],
+            ) -> <$Curve as Ciphersuite>::F {
+                <$Curve as Curve>::hash_to_F(
+                    b"chal",
+                    &[R.to_bytes().as_ref(), A.to_bytes().as_ref(), m].concat(),
+                )
+            }
+        }
+    };
 }
 
 #[cfg(feature = "p256")]
 kp_curve!("p256", P256, IetfP256Hram, b"FROST-P256-SHA256-v1");
 
 #[cfg(feature = "secp256k1")]
-kp_curve!("secp256k1", Secp256k1, IetfSecp256k1Hram, b"FROST-secp256k1-SHA256-v1");
+kp_curve!(
+    "secp256k1",
+    Secp256k1,
+    IetfSecp256k1Hram,
+    b"FROST-secp256k1-SHA256-v1"
+);

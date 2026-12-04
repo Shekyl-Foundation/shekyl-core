@@ -1,3 +1,7 @@
+// Provenance: from serai's `crypto/frost` (upstream serai-dex/serai), published on crates.io as
+// modular-frost 0.11.1. First-party in shekyl-core since 2026-12-04; upstream changes are read and
+// ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
+
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc = include_str!("../README.md")]
 
@@ -7,7 +11,7 @@ use std::collections::HashMap;
 use thiserror::Error;
 
 /// Distributed key generation protocol.
-pub use dkg::{self, Participant, ThresholdParams, ThresholdKeys, ThresholdView};
+pub use dkg::{self, Participant, ThresholdKeys, ThresholdParams, ThresholdView};
 
 /// Curve trait and provided curves/HRAMs, forming various ciphersuites.
 pub mod curve;
@@ -26,48 +30,51 @@ pub mod tests;
 /// Various errors possible during signing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Error)]
 pub enum FrostError {
-  #[error("internal error: {0}")]
-  InternalError(&'static str),
+    #[error("internal error: {0}")]
+    InternalError(&'static str),
 
-  #[error("invalid participant (0 < participant <= {0}, yet participant is {1})")]
-  InvalidParticipant(u16, Participant),
-  #[error("invalid signing set ({0})")]
-  InvalidSigningSet(&'static str),
-  #[error("invalid participant quantity (expected {0}, got {1})")]
-  InvalidParticipantQuantity(usize, usize),
-  #[error("duplicated participant ({0})")]
-  DuplicatedParticipant(Participant),
-  #[error("missing participant {0}")]
-  MissingParticipant(Participant),
+    #[error("invalid participant (0 < participant <= {0}, yet participant is {1})")]
+    InvalidParticipant(u16, Participant),
+    #[error("invalid signing set ({0})")]
+    InvalidSigningSet(&'static str),
+    #[error("invalid participant quantity (expected {0}, got {1})")]
+    InvalidParticipantQuantity(usize, usize),
+    #[error("duplicated participant ({0})")]
+    DuplicatedParticipant(Participant),
+    #[error("missing participant {0}")]
+    MissingParticipant(Participant),
 
-  #[error("invalid preprocess (participant {0})")]
-  InvalidPreprocess(Participant),
-  #[error("invalid share (participant {0})")]
-  InvalidShare(Participant),
+    #[error("invalid preprocess (participant {0})")]
+    InvalidPreprocess(Participant),
+    #[error("invalid share (participant {0})")]
+    InvalidShare(Participant),
 }
 
 /// Validate a map of values to have the expected participants.
 pub fn validate_map<T>(
-  map: &HashMap<Participant, T>,
-  included: &[Participant],
-  ours: Participant,
+    map: &HashMap<Participant, T>,
+    included: &[Participant],
+    ours: Participant,
 ) -> Result<(), FrostError> {
-  if (map.len() + 1) != included.len() {
-    Err(FrostError::InvalidParticipantQuantity(included.len(), map.len() + 1))?;
-  }
-
-  for included in included {
-    if *included == ours {
-      if map.contains_key(included) {
-        Err(FrostError::DuplicatedParticipant(*included))?;
-      }
-      continue;
+    if (map.len() + 1) != included.len() {
+        Err(FrostError::InvalidParticipantQuantity(
+            included.len(),
+            map.len() + 1,
+        ))?;
     }
 
-    if !map.contains_key(included) {
-      Err(FrostError::MissingParticipant(*included))?;
-    }
-  }
+    for included in included {
+        if *included == ours {
+            if map.contains_key(included) {
+                Err(FrostError::DuplicatedParticipant(*included))?;
+            }
+            continue;
+        }
 
-  Ok(())
+        if !map.contains_key(included) {
+            Err(FrostError::MissingParticipant(*included))?;
+        }
+    }
+
+    Ok(())
 }
