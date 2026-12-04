@@ -1093,9 +1093,9 @@ drives it):
        is built (RT-W9 step 5) and pinned by a test. The bounds are
        `MAX_TX_EXTRA` (24,576 bytes of `tx_extra`), `TX_WEIGHT_LIMIT` and
        `MAX_TX_SIZE` (1,000,000), all in `shekyl-wire`.
-     - The largest transaction the wallet builds is 97,585 bytes: 8 inputs
-       and 16 outputs at tree depth 24, from the weight crate's size
-       predictor. A valid transaction may carry more `tx_extra` than the
+     - The largest transaction the wallet builds is bounded by
+       `TX_WEIGHT_LIMIT`: the input cap (`MAX_FCMP_INPUTS`) is derived from
+       that limit, so no shape the wallet builds exceeds it. A valid transaction may carry more `tx_extra` than the
        wallet's own do.
      - The submission's body is the transaction base64-encoded in the
        JSON-RPC envelope, `66 + 4 × ⌈n / 3⌉` bytes for a transaction of
