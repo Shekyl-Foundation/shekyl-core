@@ -17,7 +17,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [package.metadata.cargo-machete]
-ignored = ["flexible-transcript", "ff"]
+ignored = ["shekyl-transcript", "ff"]
 
 [dependencies]
 std-shims = { version = "0.1.4", default-features = false }
@@ -30,7 +30,7 @@ subtle = { version = "^2.4", default-features = false }
 blake2 = { version = "0.10", default-features = false }
 
 shekyl-multiexp = { path = "../shekyl-multiexp", default-features = false, features = ["batch"] }
-flexible-transcript = { path = "../shekyl-transcript", default-features = false } # Needed minimum version for msrv
+shekyl-transcript = { path = "../shekyl-transcript", default-features = false } # Needed minimum version for msrv
 ff = { version = "0.13", default-features = false, features = ["alloc"] } # Needed feature for batch invert
 shekyl-ciphersuite = { path = "../shekyl-ciphersuite", default-features = false, features = ["alloc"] }
 
@@ -46,6 +46,6 @@ shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 shekyl-ed25519 = { path = "../shekyl-ed25519" }
 
 [features]
-std = ["std-shims/std", "rand_core/std", "zeroize/std", "subtle/std", "blake2/std", "shekyl-multiexp/std", "flexible-transcript/std", "shekyl-ciphersuite/std"]
+std = ["std-shims/std", "rand_core/std", "zeroize/std", "subtle/std", "blake2/std", "shekyl-multiexp/std", "shekyl-transcript/std", "shekyl-ciphersuite/std"]
 tests = ["std"]
 default = ["std"]

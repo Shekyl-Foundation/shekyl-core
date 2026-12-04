@@ -148,7 +148,7 @@ default-features = false
 [dependencies.transcript]
 path = "../shekyl-transcript"
 default-features = false
-package = "flexible-transcript"
+package = "shekyl-transcript"
 
 [dependencies.zeroize]
 version = "^1.5"

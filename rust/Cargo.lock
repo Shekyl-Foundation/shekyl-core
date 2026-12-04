@@ -1102,19 +1102,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "flexible-transcript"
-version = "0.3.4"
-dependencies = [
- "blake2",
- "digest",
- "merlin",
- "sha2",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "fn-dsa"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3308,7 +3295,6 @@ dependencies = [
  "elliptic-curve",
  "ff",
  "ff-group-tests",
- "flexible-transcript",
  "group",
  "hex",
  "k256",
@@ -3317,6 +3303,7 @@ dependencies = [
  "rand_core 0.6.4",
  "sha2",
  "sha3",
+ "shekyl-transcript",
  "std-shims",
  "subtle",
  "zeroize",
@@ -3967,7 +3954,6 @@ name = "shekyl-fcmp"
 version = "3.1.0"
 dependencies = [
  "curve25519-dalek",
- "flexible-transcript",
  "rand 0.8.8",
  "rand_chacha",
  "rand_core 0.6.4",
@@ -3985,6 +3971,7 @@ dependencies = [
  "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-multiexp",
+ "shekyl-transcript",
  "shekyl-types",
  "subtle",
  "thiserror",
@@ -4017,7 +4004,6 @@ name = "shekyl-fcmp-proofs"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "flexible-transcript",
  "generic-array 1.4.5",
  "rand_chacha",
  "rand_core 0.6.4",
@@ -4031,6 +4017,7 @@ dependencies = [
  "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-multiexp",
+ "shekyl-transcript",
  "shekyl-types",
  "std-shims",
  "zeroize",
@@ -4041,7 +4028,6 @@ name = "shekyl-frost"
 version = "0.11.1"
 dependencies = [
  "digest",
- "flexible-transcript",
  "hex",
  "minimal-ed448",
  "rand_chacha",
@@ -4053,6 +4039,7 @@ dependencies = [
  "shekyl-ed25519",
  "shekyl-multiexp",
  "shekyl-schnorr",
+ "shekyl-transcript",
  "subtle",
  "thiserror",
  "zeroize",
@@ -4064,12 +4051,12 @@ version = "0.1.0"
 dependencies = [
  "blake2",
  "ff",
- "flexible-transcript",
  "rand_core 0.6.4",
  "shekyl-ciphersuite",
  "shekyl-ed25519",
  "shekyl-gbp",
  "shekyl-multiexp",
+ "shekyl-transcript",
  "std-shims",
  "subtle",
  "zeroize",
@@ -4959,13 +4946,13 @@ dependencies = [
 name = "shekyl-schnorr"
 version = "0.5.3"
 dependencies = [
- "flexible-transcript",
  "hex",
  "rand_core 0.6.4",
  "sha2",
  "shekyl-ciphersuite",
  "shekyl-ed25519",
  "shekyl-multiexp",
+ "shekyl-transcript",
  "std-shims",
  "zeroize",
 ]
@@ -5182,6 +5169,19 @@ dependencies = [
  "shekyl-tor-control-client",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "shekyl-transcript"
+version = "0.3.4"
+dependencies = [
+ "blake2",
+ "digest",
+ "merlin",
+ "sha2",
+ "std-shims",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]

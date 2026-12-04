@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 rust-version = "1.66"
-name = "flexible-transcript"
+name = "shekyl-transcript"
 version = "0.3.4"
 authors = ["Luke Parker <lukeparker5132@gmail.com>"]
 build = false
@@ -48,7 +48,7 @@ std = [
 tests = []
 
 [lib]
-name = "flexible_transcript"
+name = "shekyl_transcript"
 path = "src/lib.rs"
 
 [dependencies.blake2]

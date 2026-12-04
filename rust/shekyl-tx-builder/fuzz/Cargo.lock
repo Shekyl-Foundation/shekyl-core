@@ -219,18 +219,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
-name = "flexible-transcript"
-version = "0.3.4"
-dependencies = [
- "blake2",
- "digest",
- "merlin",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -592,7 +580,6 @@ dependencies = [
  "digest",
  "elliptic-curve",
  "ff",
- "flexible-transcript",
  "group",
  "k256",
  "minimal-ed448",
@@ -600,6 +587,7 @@ dependencies = [
  "rand_core",
  "sha2",
  "sha3",
+ "shekyl-transcript",
  "std-shims",
  "subtle",
  "zeroize",
@@ -720,10 +708,10 @@ version = "0.1.0"
 dependencies = [
  "blake2",
  "ff",
- "flexible-transcript",
  "rand_core",
  "shekyl-ciphersuite",
  "shekyl-multiexp",
+ "shekyl-transcript",
  "std-shims",
  "subtle",
  "zeroize",
@@ -767,6 +755,18 @@ dependencies = [
  "rand_core",
  "subtle",
  "tap",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-transcript"
+version = "0.3.4"
+dependencies = [
+ "blake2",
+ "digest",
+ "merlin",
+ "std-shims",
+ "subtle",
  "zeroize",
 ]
 

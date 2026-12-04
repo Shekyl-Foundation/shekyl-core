@@ -571,18 +571,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "flexible-transcript"
-version = "0.3.4"
-dependencies = [
- "blake2",
- "digest",
- "merlin",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "fn-dsa"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1691,7 +1679,6 @@ dependencies = [
  "digest",
  "elliptic-curve",
  "ff",
- "flexible-transcript",
  "group",
  "k256",
  "minimal-ed448",
@@ -1699,6 +1686,7 @@ dependencies = [
  "rand_core",
  "sha2",
  "sha3",
+ "shekyl-transcript",
  "std-shims",
  "subtle",
  "zeroize",
@@ -2005,7 +1993,6 @@ name = "shekyl-fcmp-proofs"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "flexible-transcript",
  "generic-array 1.4.5",
  "rand_chacha",
  "rand_core",
@@ -2018,6 +2005,7 @@ dependencies = [
  "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-multiexp",
+ "shekyl-transcript",
  "shekyl-types",
  "std-shims",
  "zeroize",
@@ -2029,10 +2017,10 @@ version = "0.1.0"
 dependencies = [
  "blake2",
  "ff",
- "flexible-transcript",
  "rand_core",
  "shekyl-ciphersuite",
  "shekyl-multiexp",
+ "shekyl-transcript",
  "std-shims",
  "subtle",
  "zeroize",
@@ -2383,6 +2371,18 @@ name = "shekyl-tor-status"
 version = "3.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "shekyl-transcript"
+version = "0.3.4"
+dependencies = [
+ "blake2",
+ "digest",
+ "merlin",
+ "std-shims",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]

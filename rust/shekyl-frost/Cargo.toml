@@ -150,7 +150,7 @@ features = [
     "recommended",
 ]
 default-features = false
-package = "flexible-transcript"
+package = "shekyl-transcript"
 
 [dependencies.zeroize]
 version = "^1.5"
