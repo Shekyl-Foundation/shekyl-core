@@ -10,7 +10,7 @@ use ciphersuite::group::Group;
 use dalek_ff_group::{EdwardsPoint, Scalar};
 use multiexp::BatchVerifier;
 
-use modular_frost::tests::{algorithm_machines, key_gen, sign};
+use shekyl_frost::tests::{algorithm_machines, key_gen, sign};
 
 use crate::{
     sal::{multisig::*, *},
@@ -75,7 +75,7 @@ fn test_sal_multisig() {
 /// `r_y` drawn from the deterministic stream, the two shares would be equal.
 #[test]
 fn the_y_share_takes_its_nonce_from_frost_never_from_the_transcript() {
-    use modular_frost::{algorithm::Algorithm, Participant};
+    use shekyl_frost::{algorithm::Algorithm, Participant};
     use zeroize::Zeroizing;
 
     let x = Scalar::random(&mut OsRng);

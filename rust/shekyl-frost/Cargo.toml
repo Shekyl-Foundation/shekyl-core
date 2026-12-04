@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 rust-version = "1.80"
-name = "modular-frost"
+name = "shekyl-frost"
 version = "0.11.1"
 authors = ["Luke Parker <lukeparker5132@gmail.com>"]
 build = false
@@ -55,7 +55,7 @@ tests = [
 ]
 
 [lib]
-name = "modular_frost"
+name = "shekyl_frost"
 path = "src/lib.rs"
 
 [dependencies.ciphersuite]

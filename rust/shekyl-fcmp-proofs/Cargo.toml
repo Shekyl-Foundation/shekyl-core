@@ -41,7 +41,7 @@ shekyl-types = { path = "../shekyl-types" }
 
 rand_chacha = { version = "0.3", default-features = false, optional = true }
 transcript = { package = "flexible-transcript", version = "0.3", default-features = false, features = ["recommended"], optional = true }
-modular-frost = { path = "../shekyl-frost", default-features = false, features = ["ed25519"], optional = true }
+shekyl-frost = { path = "../shekyl-frost", default-features = false, features = ["ed25519"], optional = true }
 
 [build-dependencies]
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false, features = ["ed25519"] }
@@ -52,7 +52,7 @@ shekyl-curve-generators = { path = "../shekyl-curve-generators", default-feature
 [dev-dependencies]
 rand_chacha = { version = "0.3", default-features = false }
 transcript = { package = "flexible-transcript", version = "0.3", default-features = false, features = ["recommended"] }
-modular-frost = { path = "../shekyl-frost", default-features = false, features = ["ed25519", "tests"] }
+shekyl-frost = { path = "../shekyl-frost", default-features = false, features = ["ed25519", "tests"] }
 
 [features]
 std = [
@@ -79,5 +79,5 @@ std = [
   "transcript?/std",
 ]
 compile-time-generators = []
-multisig = ["std", "transcript", "modular-frost", "rand_chacha"]
+multisig = ["std", "transcript", "shekyl-frost", "rand_chacha"]
 default = ["std", "compile-time-generators"]

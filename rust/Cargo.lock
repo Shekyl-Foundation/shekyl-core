@@ -2060,28 +2060,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "modular-frost"
-version = "0.11.1"
-dependencies = [
- "ciphersuite",
- "dalek-ff-group 0.5.0",
- "digest",
- "dkg",
- "dkg-dealer",
- "dkg-recovery",
- "flexible-transcript",
- "hex",
- "minimal-ed448",
- "multiexp",
- "rand_chacha",
- "rand_core 0.6.4",
- "schnorr-signatures",
- "subtle",
- "thiserror",
- "zeroize",
-]
-
-[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4047,7 +4025,6 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "dkg-dealer",
  "flexible-transcript",
- "modular-frost",
  "multiexp",
  "rand 0.8.8",
  "rand_chacha",
@@ -4059,6 +4036,7 @@ dependencies = [
  "shekyl-curve-generators",
  "shekyl-ec-divisors",
  "shekyl-fcmp-proofs",
+ "shekyl-frost",
  "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-types",
@@ -4097,7 +4075,6 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "flexible-transcript",
  "generic-array 1.4.5",
- "modular-frost",
  "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
@@ -4105,10 +4082,33 @@ dependencies = [
  "shekyl-ec-divisors",
  "shekyl-ec-gadgets",
  "shekyl-fcmp-membership",
+ "shekyl-frost",
  "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-types",
  "std-shims",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-frost"
+version = "0.11.1"
+dependencies = [
+ "ciphersuite",
+ "dalek-ff-group 0.5.0",
+ "digest",
+ "dkg",
+ "dkg-dealer",
+ "dkg-recovery",
+ "flexible-transcript",
+ "hex",
+ "minimal-ed448",
+ "multiexp",
+ "rand_chacha",
+ "rand_core 0.6.4",
+ "schnorr-signatures",
+ "subtle",
+ "thiserror",
  "zeroize",
 ]
 

@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 //! The FROST spend-auth-and-linkability (SAL) leg of an Option E′ multisig
-//! spend, as a thin layer over `modular_frost`'s own signing machines.
+//! spend, as a thin layer over `shekyl_frost`'s own signing machines.
 //!
 //! A multisig output's key is `O = x·G + y·T` with `x = ho + b`, which every
 //! member computes, and `y = y_group + y_kem`. `y_group` is shared M-of-N
@@ -30,17 +30,17 @@
 //!   [`preprocess`] or [`HeldSession::resume`], and both offset the keys and
 //!   check that they open the rerandomized output, so the `SalAlgorithm`
 //!   contract ("the keys are already offset; undefined behavior if not") is
-//!   met by construction. The machine is not `modular_frost`'s: that type's
+//!   met by construction. The machine is not `shekyl_frost`'s: that type's
 //!   `cache` and `from_cache` are not methods of this one.
 //! - A round-1 state that has to wait for other members is a
 //!   [`HeldSession`]: the cached seed together with the parameters and keys
-//!   it was made under. `modular_frost`'s `from_cache` ignores the
+//!   it was made under. `shekyl_frost`'s `from_cache` ignores the
 //!   parameters (its nonces are a hash of the seed and the share), so a seed
 //!   resumed under other parameters would sign one nonce twice and reveal
 //!   the share. The only resume is [`HeldSession::resume`], which feeds
 //!   `from_cache` the parameters and keys the session holds.
 //!
-//! Nonce custody is the machine's: `modular_frost` hedges each nonce with
+//! Nonce custody is the machine's: `shekyl_frost` hedges each nonce with
 //! the secret share and binds every signer's nonces to the whole signing
 //! set (FROST's binding factor). Nothing here sees a nonce.
 //!
@@ -54,21 +54,21 @@ use std::fmt;
 use ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
 use ciphersuite::Ciphersuite;
 use dalek_ff_group::{EdwardsPoint, Scalar};
-use modular_frost::dkg::Interpolation;
-use modular_frost::sign::{
+use rand_chacha::ChaCha20Rng;
+use rand_core::{CryptoRng, OsRng, RngCore, SeedableRng};
+use shekyl_frost::dkg::Interpolation;
+use shekyl_frost::sign::{
     AlgorithmMachine, AlgorithmSignMachine, AlgorithmSignatureMachine, CachedPreprocess,
     PreprocessMachine, SignMachine, SignatureMachine, Writable,
 };
-use rand_chacha::ChaCha20Rng;
-use rand_core::{CryptoRng, OsRng, RngCore, SeedableRng};
 use transcript::{RecommendedTranscript, Transcript};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-pub use modular_frost::sign::{Preprocess, SignatureShare};
-pub use modular_frost::{FrostError, Participant, ThresholdKeys, ThresholdParams};
 pub use shekyl_fcmp_proofs::sal::multisig::{Ed25519T, SalAlgorithm};
 use shekyl_fcmp_proofs::sal::{RerandomizedOutput, SpendAuthAndLinkability};
 use shekyl_fcmp_proofs::Output;
+pub use shekyl_frost::sign::{Preprocess, SignatureShare};
+pub use shekyl_frost::{FrostError, Participant, ThresholdKeys, ThresholdParams};
 use shekyl_types::TxSignableHash;
 
 use shekyl_crypto_pq::multisig::{MAX_MULTISIG_PARTICIPANTS, MIN_MULTISIG_THRESHOLD};
@@ -85,7 +85,7 @@ pub type SalShare = SignatureShare<Ed25519T>;
 ///
 /// Built only by [`preprocess`] and [`HeldSession::resume`]. Both offset the
 /// keys and check that they open the output. The nonce seed stays inside:
-/// `modular_frost`'s `cache` and `from_cache` are not methods of this type,
+/// `shekyl_frost`'s `cache` and `from_cache` are not methods of this type,
 /// so a seed cannot be copied out and resumed under other parameters.
 ///
 /// ```compile_fail,E0599
@@ -577,7 +577,7 @@ pub fn preprocess(
 /// and the parameters and keys it was made under, owned together.
 ///
 /// The seed is as secret as the member's share and is used once: signing
-/// twice from one seed reveals the share. `modular_frost` does not tie the
+/// twice from one seed reveals the share. `shekyl_frost` does not tie the
 /// seed to its parameters (its nonces are a hash of the seed and the
 /// share, and every SAL commitment is on `T`), so this type does: the only
 /// way to use the seed is [`HeldSession::resume`], with the parameters it
@@ -678,7 +678,7 @@ pub fn preprocess_bytes(preprocess: &SalPreprocess) -> [u8; SAL_PREPROCESS_LEN] 
 }
 
 /// Another signer's preprocess, read by this signer's machine for the same
-/// input. `modular_frost` reads a preprocess only through a machine, which
+/// input. `shekyl_frost` reads a preprocess only through a machine, which
 /// knows the algorithm's generators.
 ///
 /// # Errors
@@ -727,7 +727,7 @@ pub fn read_share(
 ///
 /// # Errors
 ///
-/// `modular_frost`'s refusal of the signing set (too few signers, an
+/// `shekyl_frost`'s refusal of the signing set (too few signers, an
 /// unknown or repeated participant, a preprocess count that is not the
 /// set's).
 pub fn sign(
@@ -740,7 +740,7 @@ pub fn sign(
         .map(|(inner, share)| (SalSignatureMachine { inner }, share))
 }
 
-/// The aggregate SAL from every other signer's share. `modular_frost`
+/// The aggregate SAL from every other signer's share. `shekyl_frost`
 /// checks the aggregate and, when it fails, finds the signer whose share
 /// is bad.
 ///

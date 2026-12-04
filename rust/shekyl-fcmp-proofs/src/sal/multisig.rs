@@ -17,7 +17,7 @@ use ciphersuite::{
 };
 use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
 
-use modular_frost::{
+use shekyl_frost::{
     algorithm::Algorithm, curve::Curve, FrostError, Participant, ThresholdKeys, ThresholdView,
 };
 
