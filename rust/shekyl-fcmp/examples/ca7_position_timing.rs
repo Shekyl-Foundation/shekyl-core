@@ -24,8 +24,9 @@
 //!   tree's newest edge.
 //!
 //! Each class is one fixed tree and one fixed spend; the classes differ only
-//! in the chunk around the spent output. Before the loop a seeded coin draws
-//! which class each sample is; the loop reads sample `i`, times the call and
+//! in the chunk around the spent output. Before the loop each class is
+//! listed exactly `--samples` times and the list shuffled by a seeded
+//! generator; the loop reads sample `i`, times the call and
 //! stores the time; nothing is checked until the loop is over.
 //!
 //! # Lines (registered in shekyl-dev `claude/CA7_TIMING_REGISTRATION_*.md`)
@@ -149,6 +150,32 @@ fn spend(rng: &mut ChaCha20Rng, fill: usize, position: usize) -> Spend {
     }
 }
 
+/// `classes` class indexes, each exactly `per_class` times, in an order
+/// drawn by `rng`: every class gets its full count, and the interleaving
+/// stays random. A Fisher-Yates shuffle with an unbiased draw.
+fn balanced_schedule(rng: &mut ChaCha20Rng, classes: usize, per_class: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..classes)
+        .flat_map(|c| std::iter::repeat_n(c, per_class))
+        .collect();
+    for i in (1..order.len()).rev() {
+        order.swap(i, below(rng, i + 1));
+    }
+    order
+}
+
+/// A draw uniform on `0..n`, `n > 0`: a value in the top partial block of
+/// `u64` is drawn again, so no index is favoured.
+fn below(rng: &mut ChaCha20Rng, n: usize) -> usize {
+    let n = n as u64;
+    let zone = u64::MAX - u64::MAX % n;
+    loop {
+        let v = rng.next_u64();
+        if v < zone {
+            return usize::try_from(v % n).expect("an index below n fits usize");
+        }
+    }
+}
+
 fn spin(ns: u64) {
     let until = Instant::now() + Duration::from_nanos(ns);
     while Instant::now() < until {
@@ -228,9 +255,7 @@ fn main() {
             .unwrap_or_else(|e| panic!("class {name} does not prove: {e:?}"));
     }
 
-    let order: Vec<usize> = (0..samples * classes.len())
-        .map(|_| (rng.next_u32() as usize) % classes.len())
-        .collect();
+    let order = balanced_schedule(&mut rng, classes.len(), samples);
     let mut times: Vec<Vec<f64>> = vec![Vec::new(); classes.len()];
     let started = Instant::now();
     for &c in &order {
@@ -266,6 +291,11 @@ fn main() {
         }
     }
 
+    assert!(
+        a1.len() >= 2 && a2.len() >= 2,
+        "the null's split left a half with fewer than two samples; raise the sample count"
+    );
+
     let mut report = String::new();
     let mut line = |name: &str, kind: &str, a: &[f64], b: &[f64]| {
         let raw = welch_t(a, b);
@@ -289,7 +319,7 @@ fn main() {
     line("A-vs-A", "null", &a1, &a2);
     line("A-vs-A+spin", "control", &times[0], &times[4]);
     let tail = format!(
-        "samples per class (target) {samples}; seed {seed}; spin_ns {spin_ns}; wall {:.1} s; threshold |t| > {DUDECT_T_THRESHOLD}; crop {}%\n",
+        "samples per class {samples}; seed {seed}; spin_ns {spin_ns}; wall {:.1} s; threshold |t| > {DUDECT_T_THRESHOLD}; crop {}%\n",
         wall.as_secs_f64(),
         TAIL_CROP_PERCENT
     );

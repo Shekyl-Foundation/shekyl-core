@@ -60,6 +60,9 @@ shekyl-wire = { path = "../shekyl-wire" }
 shekyl-tx-builder = { path = "../shekyl-tx-builder" }
 shekyl-bulletproofs = { path = "../shekyl-bulletproofs" }
 shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
+# Constant-time leaf-chunk membership in the spend derivation (`CA-7`).
+# Already in the graph through `shekyl-fcmp` and `shekyl-tx-builder`.
+subtle = { version = "2.4", default-features = false }
 shekyl-curve-io = { path = "../shekyl-curve-io" }
 rand = "0.8"
 serde = { workspace = true }

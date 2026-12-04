@@ -178,6 +178,7 @@ spec = [
   "rust/shekyl-oxide/crypto/divisors/src",
 ]
 stale_through = [
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width, where it copied the live prefix and then decoded. The decodes were already one per slot. No verify code changed, so no block-weight cost moved." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", note = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. The verify path is unchanged, so no block-weight cost moved." },
   { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", note = "shekyl-ct-barrier created (#1597): the value barrier, an empty asm register identity. Nothing on the verify path calls it at this commit, so no cost moved." },
   { through = "1a7ae09f18c429bd8ca3127eaac50e229efaf7ed", note = "shekyl-helioselene: workspace lint allows and provenance header comments only. A release shekyl-cli built before and after #1598 has identical machine code in every function holding the field, so no cost moved." },
@@ -267,6 +268,7 @@ stale_through = [
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
 ]
 cleared = [
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", reason = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width. The verify path and the hybrid signature verify, which the current constants here price, are unchanged." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", reason = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. The verify path and the hybrid signature verify, which the current constants here price, are unchanged." },
   { through = "cbab1cea3fd38e261f9575a1d34f26e87d1b9304", reason = "#1597 and #1598 joined shekyl-ct-barrier/src and shekyl-helioselene/src to this path set: the value barrier (1d3742ecf0) and the Helios and Selene field arithmetic passing its masks through it (1a7ae09f18, e296b623c1, bfbe41e7d0 and their merges), heard at #1543's merge. The rows this path set holds current price the hybrid signature verify, Ed25519 + ML-DSA-65 in shekyl-crypto-pq's signature.rs, which depends on neither crate; that verify does not move. The FCMP++ field cost these crates carry is the stale rows' to re-measure." },
   { through = "e21bc63eef3e7027600d18b8decfaff4a3e12bce", reason = "helioselene moved to rust/shekyl-helioselene (git mv) and joined the workspace; path dependencies follow it. No source the signature rows price changed. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the hybrid signature verify does not move. This is not a verdict on RandomX or on S." },
@@ -383,6 +385,7 @@ spec = [
   "rust/shekyl-bulletproofs/src",
 ]
 stale_through = [
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width. No verify code changed, so the masks-and-proof term is unchanged." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", note = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. No verify code changed, so the masks-and-proof term is unchanged." },
   { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", note = "shekyl-ct-barrier created (#1597); nothing on the verify path calls it at this commit, so no cost moved." },
   { through = "1a7ae09f18c429bd8ca3127eaac50e229efaf7ed", note = "shekyl-helioselene lint allows and provenance comments; a release build has identical machine code in every function holding the field (#1598), so no cost moved." },
@@ -1328,6 +1331,8 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "2cb2c84842a6aafbe9080b507e89ea74116212c9", note = "CA-7: a layer whose capture row is absent, the newest edge, is decoded at full width from zeros as a present row is, so a spend from the newest edge pays the decode a closed chunk pays (one curve-element copy per slot). The bond, drain, release and emission-claim flows no longer clone the path batch for the failure-only fold, one stored-width copy less per spend. A group spend's leaf check walks the chunk width. The timing harnesses' schedule is balanced; no shipped cost there. Not measured on the floor device." },
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the layer-source select and the owned-position scan move beside the path walk and do the same work, the first match winning. A capture read, after the keyed fetch, walks one full tree of layer slots each the size of a full leaf chunk, including a missing row, so every spend pays that walk. The prover's pad walks the chunk width instead of copying the live prefix. Not measured on the floor device." },
   { through = "016544831dcac6c00f29eef3e5e53abd555fe6d4", note = "The CA-7 timing harness, an ignored test in shekyl-curve-tree's test-only oracle module: a larger tree and one more class; no shipped code changed, no cost moved." },
   { through = "80a3bab7b0b06d5533778eadec00a454f1813da4", note = "CA-7, after the 2026-12-03 registered session: every branch slot of a layer is converted to its parent curve's scalar at full width (a point decode and its x per slot), an open leaf chunk's slots past its tail read an existing row, and the owned-position lookup scans every owned output. A spend from the newest edge now costs what one from a full chunk costs (about 134 us more on the x86 build host than before); the lookup adds one compare per owned output. Not measured on the floor device here." },
   { through = "ef46e3f8df34932bc7994cc212e5ce8c386bfa6b", note = "An ignored test (the CA-7 timing harness) in shekyl-curve-tree's test-only oracle module; no shipped code changed, no cost moved." },
@@ -2040,8 +2045,10 @@ measured_by = ["BA-T2", "BA-T41"]
 path_set = "block-path"
 
 # The pool's owner (POOL_OWNER_ROUND.md, #1581): how many proof workers
-# it feeds, one always the chain's. Provisional at two until the floor
-# session reads the relayed lane at the design load (BA-T48).
+# it feeds, one always the chain's. Three (Rick, 2026-12-01), a constant
+# never scaled by the cores, chosen from the floor session's lane at the
+# design load (BA-T48), and read again at three with the form step on the
+# owner's thread (#1613).
 
 [[path_set]]
 id = "pool-owner"
@@ -2060,13 +2067,37 @@ spec = [
   "rust/shekyl-oxide/crypto/divisors/src",
   "rust/shekyl-oxide/crypto/generalized-bulletproofs",
 ]
+cleared = [
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", reason = "CA-7 (a2020babe7, 418e6403e5 and this commit), heard when #1609 took #1613's rows: the prover's membership scan in fcmps is a constant-time fold, and shekyl-fcmp pads a leaf chunk and each branch layer to full width before decoding (fixed_width.rs, the prove side of proof.rs). The owner's proof workers verify and its thread form-checks; neither runs a prover line, so the lane's wait and a pass's form checks do not move." },
+  { through = "95062abdc6c067dc86035cc662c7af47bf6aca04", reason = "Sets OFFERS_PER_SERVE to eight from this capture's form-check figures. The pass bound counts offers the owner takes before it reads its inbox; the design-load lane's offers each reach a worker, which ends a pass before the bound does, so the relayed lane's wait at three workers does not move." },
+  { through = "9e37a2e27942ede8cb648417aa177a6151084d3b", reason = "Review fixes. The owner's run loop now takes its choice of a blocking read or a poll from what the last pass returned, in place of a separate predicate; a pass still takes at most OFFERS_PER_SERVE offers and dispatches the same work, so neither the lane's wait nor a pass's form checks move. PARSED_HELD_PER_CHARGED_BYTE goes from three to four, a memory bound checked by a test, and an unused lane method is removed; neither runs on the owner's path." },
+]
 
 [[constant]]
 name = "pool_owner_proof_workers"
 defined_in = "rust/shekyl-mempool/src/owner/lanes.rs"
-needle = "pub const PROOF_WORKERS: usize = 2;"
+needle = "pub const PROOF_WORKERS: usize = 3;"
 measured_by = ["BA-T48"]
-status = "unmeasured"
-carrier = "BA-T48. Read on the floor device 2026-11-30 (docs/benchmarks/pool_owner_floor_pi4_20261130.md): the design load drains in 5.4 s at two workers, 2.8 s at three and 2.1 s at four. Two stays provisional until the worker count is decided from those figures."
+status = "current"
+capture = "docs/benchmarks/pool_owner_floor_pi4_20261204.txt"
+capture_rev = "40c715de3d7cb88b3870d9d65dfc4e41850b1f6f"
+rev_source = "capture header. The design load's 28 spends wait at most 2.67 s in the relayed lane at three workers with the block pipeline idle, 2.70 s busy (5.37 s at two, 1.92 s at four)."
 path_set = "pool-owner"
-disposition = "floor"
+
+# How many relayed offers the owner takes in one pass before it reads its
+# inbox again (POOL_OWNER_ROUND.md §5g): an offer answered before the
+# proofs holds no worker, so the workers alone would not end a pass, and
+# the form check now runs on the owner's thread. Sized from the form step's
+# worst case on the floor device so a pass of such answers costs no more
+# than one relayed proof there.
+
+[[constant]]
+name = "pool_owner_offers_per_serve"
+defined_in = "rust/shekyl-mempool/src/owner/core.rs"
+needle = "pub const OFFERS_PER_SERVE: usize = 8;"
+measured_by = ["BA-T48"]
+status = "current"
+capture = "docs/benchmarks/pool_owner_floor_pi4_20261204.txt"
+capture_rev = "40c715de3d7cb88b3870d9d65dfc4e41850b1f6f"
+rev_source = "capture header. One proof step 185 ms; the worst form check 22.5 ms (a spend at the output cap; 17.8 ms at the input cap); eight checks per proof, rounded down as the registration fixed."
+path_set = "pool-owner"

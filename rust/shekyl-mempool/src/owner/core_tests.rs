@@ -128,7 +128,7 @@ fn rig_planting(name: &str, planted: Vec<(Transaction, PoolRecord)>, judge: &Jud
             wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
             events: Arc::new(|_| {}),
             source_budget: 1 << 20,
-            workers: Capacity::new(PROOF_WORKERS).expect("two"),
+            workers: Capacity::new(PROOF_WORKERS).expect("PROOF_WORKERS is at least two"),
         },
         judge,
     )

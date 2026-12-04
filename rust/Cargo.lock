@@ -4024,6 +4024,7 @@ dependencies = [
  "shekyl-units",
  "shekyl-win-sec",
  "shekyl-wire",
+ "socket2",
  "tempfile",
  "thiserror",
  "tokio",
@@ -4334,6 +4335,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-units",
  "shekyl-wire",
+ "subtle",
  "thiserror",
  "zeroize",
 ]
@@ -5242,6 +5244,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-units",
  "shekyl-wire",
+ "subtle",
  "thiserror",
  "zeroize",
 ]

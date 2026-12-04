@@ -124,6 +124,32 @@ fn inputs_at(client: &CurveTreeClient, tip: BlockHeight) -> Vec<AssembleInput> {
         .collect()
 }
 
+/// `classes` class indexes, each exactly `per_class` times, in an order
+/// drawn by `rng`: every class gets its full count, and the interleaving
+/// stays random. A Fisher-Yates shuffle with an unbiased draw.
+fn balanced_schedule(rng: &mut ChaCha20Rng, classes: usize, per_class: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..classes)
+        .flat_map(|c| std::iter::repeat_n(c, per_class))
+        .collect();
+    for i in (1..order.len()).rev() {
+        order.swap(i, below(rng, i + 1));
+    }
+    order
+}
+
+/// A draw uniform on `0..n`, `n > 0`: a value in the top partial block of
+/// `u64` is drawn again, so no index is favoured.
+fn below(rng: &mut ChaCha20Rng, n: usize) -> usize {
+    let n = n as u64;
+    let zone = u64::MAX - u64::MAX % n;
+    loop {
+        let v = rng.next_u64();
+        if v < zone {
+            return usize::try_from(v % n).expect("an index below n fits usize");
+        }
+    }
+}
+
 fn spin(ns: u64) {
     let until = Instant::now() + Duration::from_nanos(ns);
     while Instant::now() < until {
@@ -157,6 +183,10 @@ fn median(v: &[f64]) -> f64 {
 #[ignore = "a registered CA-7 timing session only (shekyl-dev claude/CA7_TIMING_REGISTRATION_<date>.md)"]
 fn ca7_assembly_timing() {
     let samples = usize::try_from(env("CA7_SAMPLES")).expect("fits usize");
+    assert!(
+        samples >= 3,
+        "CA7_SAMPLES must be at least 3: each line's t takes two samples a side"
+    );
     let seed = env("CA7_SEED");
     let spin_ns = env("CA7_SPIN_NS");
     let out = std::path::PathBuf::from(std::env::var("CA7_OUT").expect("CA7_OUT is required"));
@@ -193,9 +223,7 @@ fn ca7_assembly_timing() {
     }
 
     let mut rng = ChaCha20Rng::seed_from_u64(seed);
-    let order: Vec<usize> = (0..samples * positions.len())
-        .map(|_| (rng.next_u32() as usize) % positions.len())
-        .collect();
+    let order = balanced_schedule(&mut rng, positions.len(), samples);
     let mut times: Vec<Vec<f64>> = vec![Vec::new(); positions.len()];
     let started = Instant::now();
     for &c in &order {
@@ -227,6 +255,10 @@ fn ca7_assembly_timing() {
             a2.push(*t);
         }
     }
+    assert!(
+        a1.len() >= 2 && a2.len() >= 2,
+        "the null's split left a half with fewer than two samples; raise the sample count"
+    );
     let mut report = String::new();
     let mut line = |name: &str, kind: &str, a: &[f64], b: &[f64]| {
         let raw = welch_t(a, b);
@@ -253,7 +285,7 @@ fn ca7_assembly_timing() {
     line("A-vs-A", "null", &a1, &a2);
     line("A-vs-A+spin", "control", &times[0], &times[5]);
     let tail = format!(
-        "assembly: samples per class (target) {samples}; seed {seed}; spin_ns {spin_ns}; wall {:.1} s; threshold |t| > {DUDECT_T_THRESHOLD}; crop {TAIL_CROP_PERCENT}%\n",
+        "assembly: samples per class {samples}; seed {seed}; spin_ns {spin_ns}; wall {:.1} s; threshold |t| > {DUDECT_T_THRESHOLD}; crop {TAIL_CROP_PERCENT}%\n",
         wall.as_secs_f64()
     );
     print!("{tail}");
