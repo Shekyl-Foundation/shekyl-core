@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(CORE_RPC_VERSION, 262_156);
         assert_eq!(CORE_RPC_VERSION, (4 << 16) | 12);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 11);
+        assert_eq!(CORE_RPC_VERSION_MINOR, 12);
         assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.12");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
