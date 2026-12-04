@@ -257,10 +257,14 @@ the three operands.
 3. **Tail.** "A criterion, not a number": at maturity the tail is at least
    `k` times the median per-block fee revenue on the baseline demand
    scenario, `k ≥ 1` ("Carlsten: the fixed reward must dominate fee
-   variance"). It is in §4, its wording ratified (Rick, 2026-11-13) and
-   `k` still open: Rick sets `k`. The ratio-of-asymptote figure is derived from EUP-4's tables and then
-   ratified as the inflation Rick is willing to carry. The structural arms
-   carry a per-block fee revenue and variance column to about year 135.
+   variance"). It is in §4, its wording ratified (Rick, 2026-11-13).
+   `k` is Rick's: provisional at 1 on the 95th-percentile block
+   (2026-11-19), it needs no ruling before EUP-4 runs (Rick, 2026-12-03),
+   and a later change is recorded with the numbers that prompted it (§4's
+   Tail row). The ratio-of-asymptote figure is derived from EUP-4's tables
+   and then ratified as the inflation Rick is willing to carry. The
+   structural arms carry a per-block fee revenue and variance column to
+   about year 135.
 4. **Fee basis: direction ruled, derivation open.** Fees are decoupled from
    the block reward. `F = R·C·w_ref/M²` keeps only the job it was derived
    for, the price of growing a block past the median, which is the penalty
@@ -285,12 +289,15 @@ principal (B); the knee stays held; nothing in EUP-5 moves before EUP-4's
 tables. Given 2026-11-13: §4's criteria and the horizon, ratified as
 written (the year-1 Standard-rung fee was ratified 2026-11-06, and the
 Tail's wording with its `k` left open), and the authorization to start
-EUP-3's coupling half. Still Rick's, before EUP-4 runs: the tail's `k` (§4),
-§4.2's boom/bust emission fraction, and what the growth schedule does past
-its supply break (§4.1). The GF-7 asymptote is EUP-5 F's, after BA-T10: the
-steepest member stays excluded until BA-T10 sets S (Rick, 2026-11-13). Also
-Rick's: whether a member is then admitted only if it passes the slew gate
-across BA-T10's whole plausible range of S (a review recommendation).
+EUP-3's coupling half. Ruled 2026-12-03 (Rick): §4.2's boom/bust emission
+fraction is withdrawn, and growth cells are a stress that runs until it
+stops (§4.1). The tail's `k` needs no ruling before EUP-4 runs: it stays
+at 1 on the 95th-percentile block, provisional since 2026-11-19 (§4's Tail
+row).
+The GF-7 asymptote is EUP-5 F's, after BA-T10: the steepest member stays
+excluded until BA-T10 sets S (Rick, 2026-11-13). Also Rick's: whether a
+member is then admitted only if it passes the slew gate across BA-T10's
+whole plausible range of S (a review recommendation).
 
 ---
 
@@ -304,8 +311,9 @@ all. A
 criterion with an April number takes it; a criterion April did not set is
 **PROPOSED** until Rick ratifies it, before EUP-4 runs — setting a
 threshold after seeing the numbers is the failure this section exists to
-prevent. Rick ratified the set as written on 2026-11-13; the Tail's `k` is
-still his to set.
+prevent. Rick ratified the set as written on 2026-11-13. The Tail's `k`
+stays his, provisional at 1 on the 95th-percentile block, and needs no
+ruling before EUP-4 runs (Rick, 2026-12-03).
 
 | Design goal (`DESIGN_CONCEPTS.md` §1) | Measured as | April's figure | Criterion |
 | --- | --- | --- | --- |
@@ -342,10 +350,14 @@ longer bounds a growth arm's horizon: every scenario's fold cost at 135 years
 is [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md)
 §5.28.1. The growth schedule stops in year 114 on production and year 80 on
 the flat control. That is the year its cumulative fee burn passes everything
-emitted, and the sim's supply invariant refuses the fold (§5.28.1). Whether the growth arm runs to
-the horizon is a question about that schedule, not about cost, and is still
-Rick's to rule. The structural arms carry a per-block fee
-revenue and variance column for the tail criterion (§3.2, 3).
+emitted, and the sim's supply invariant refuses the fold (§5.28.1).
+**Growth cells — RULED (Rick, 2026-12-03):** a growth cell is a stress that
+runs until it stops. A growth row ends at the supply's break above, at the
+reward's domain edge, or at the horizon (year 135); the economies table
+names which for each seed ([`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md)
+§5.37.1, its `stops` column). It is not graded against §4's criteria. The
+structural arms carry a per-block fee revenue and variance column for the
+tail criterion (§3.2, 3).
 
 Scenario 9 (high history, low activity) is the first of the structural arms.
 It was built to be the fee-era case, and its 60 years no longer reach that
@@ -402,11 +414,12 @@ ratified before the run, for the reason §4 gives.
    collapse, at several surge lengths. **Reads:** `M_r`'s excursion and
    the emission it pays against the neutral trajectory, `b`'s excursion,
    and how long the floor stays above its post-collapse steady state.
-   **Reopens 720 if:** a surge shorter than the window moves cumulative
-   emission by more than a **PROPOSED** fraction of the neutral
-   trajectory's, or after the collapse the standard rung prices the
+   **Reopens 720 if:** after the collapse the standard rung prices the
    baseline's demand out (the capacity criterion fails) for longer than
-   one window.
+   one window. The emission-fraction trigger is withdrawn (Rick,
+   2026-12-03). §4's restated Predictability row (criterion 3) covers what
+   it was for: emission stays inside the rails' envelope, and total supply
+   is unchanged.
 3. **A miner working the window's edge.** A miner stuffs its own blocks
    with transactions timed so they enter and leave the window at chosen
    heights, to raise `M_r` around blocks it produces. **Reads:** the
