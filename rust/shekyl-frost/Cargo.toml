@@ -159,3 +159,29 @@ features = [
     "zeroize_derive",
 ]
 default-features = false
+
+[dev-dependencies.dkg]
+package = "shekyl-dkg"
+path = "../shekyl-dkg"
+features = ["std"]
+default-features = false
+
+[dev-dependencies.dkg-dealer]
+package = "shekyl-dkg-dealer"
+path = "../shekyl-dkg-dealer"
+features = ["std"]
+default-features = false
+
+[dev-dependencies.dkg-recovery]
+package = "shekyl-dkg-recovery"
+path = "../shekyl-dkg-recovery"
+features = ["std"]
+default-features = false
+
+[dev-dependencies.hex]
+version = "0.4"
+
+[dev-dependencies.serde_json]
+version = "1"
+features = ["std"]
+default-features = false
