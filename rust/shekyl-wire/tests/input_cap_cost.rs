@@ -12,27 +12,30 @@
 //! not a reason for a consensus rule — generation time is the sender's cost.
 //! The only objective a consensus input cap defensibly bounds is **the
 //! verifier work one transaction can impose**, and that is observable. So
-//! this test builds real 1-, 2-, 4- and 8-input FCMP++ spends through the
-//! production builder (`sign_transaction`, `sign_pqc_auths`) over a real
-//! depth-3 curve tree, verifies each through the production verifiers
+//! this test builds real 1-, 2- and 4-input FCMP++ spends, and one at the
+//! derived input cap (`MAX_FCMP_INPUTS`), through the production builder
+//! (`sign_transaction`, `sign_pqc_auths`) over a real depth-3 curve tree,
+//! verifies each through the production verifiers
 //! (`shekyl_fcmp::proof::verify`, the hybrid Ed25519+ML-DSA-65 auths, the
 //! Bulletproof+), and measures:
 //!
 //! - **bytes per input** on the wire, broken into the PQC auth (key + sig),
 //!   the proof's growth, and the prefix (key image + pseudo-out);
 //! - **verifier time per input**, broken the same way;
-//! - the **implied cap** `(TX_WEIGHT_LIMIT − fixed) / weight_per_input` —
-//!   the input count CEN-H3's weight limit already refuses past.
-//!   If it is below 8 the cap is dead weight; if above, the cap is the
-//!   binding constraint and needs a derivation from a stated verifier
-//!   budget, not a number from RingCT's era. The parser's `MAX_TX_SIZE`
+//! - the **implied cap**, the input count CEN-H3's weight limit refuses
+//!   past at this depth ([`max_inputs_at`]). The parser's `MAX_TX_SIZE`
 //!   (1 MiB) is reported beside it as the wider, non-consensus ceiling.
 //!
-//! The prover refuses more than eight (`shekyl_fcmp::MAX_INPUTS`), so the
-//! sweep stops at the cap and the shape past it is read off the slope — the
-//! test asserts the per-input deltas are stable (linear) so the read is
-//! honest. `#[ignore]`d for the measurement lane: an 8-input proof is
-//! seconds in release and much more in debug. Run it as
+//! The proof does not grow by a fixed amount per input: its length is the
+//! closed form [`fcmp_proof_len`], which spreads each input's words over IPA
+//! rows padded to a power of two (`Fcmp::ipa_rows`), so the proof's bytes
+//! per input fall as the count grows (1→2 about 1 300 bytes per input, 4→22
+//! about 750, at depth 3). The sweep is held to that
+//! model, not to a straight line: every spend's proof is exactly
+//! [`fcmp_proof_len`] and its weight exactly [`spend_weight`], field by
+//! field. A slope read across the sweep is reported, never asserted.
+//! `#[ignore]`d for the measurement lane: a spend at the cap is many seconds
+//! in release and much more in debug. Run it as
 //! `cargo test --release -p shekyl-wire --test input_cap_cost -- --ignored --nocapture`.
 
 mod common;
@@ -55,6 +58,7 @@ use shekyl_crypto_pq::signature::{
     SCHEME_DOMAIN_PQC_AUTH_TX,
 };
 use shekyl_crypto_pq::TxKey;
+use shekyl_curve_generators::{ProofLayers, SpendLayers};
 use shekyl_curve_io::CompressedPoint;
 use shekyl_curve_tree::{
     AssembleInput, BlockHash, BlockHeight, BlockLeaves, CurveTreeClient, Gindex, RawOutput,
@@ -67,6 +71,10 @@ use shekyl_tx_builder::{
     TreeContext,
 };
 use shekyl_units::AtomicUnits;
+use shekyl_wire::transaction::weight::{
+    fcmp_proof_len, max_inputs_at, pqc_auth_weight, spend_weight, NonCoinbaseOutputs,
+    EXTRA_PUBKEY_FIELD_WEIGHT,
+};
 use shekyl_wire::transaction::{MAX_FCMP_INPUTS, MAX_TX_SIZE, TX_WEIGHT_LIMIT};
 use shekyl_wire::{BpPlus, Ct, CtBase, Input, Output, Prunable, Transaction, TxPrefix};
 
@@ -182,6 +190,10 @@ struct Spent {
 #[derive(Clone, Copy, Debug)]
 struct Measured {
     inputs: usize,
+    /// The proof's layer count (the tree's depth at the reference block).
+    layers: u8,
+    /// The fee the spend was signed with, an operand of the weight model.
+    fee: u64,
     /// Serialized wire bytes of the whole transaction.
     tx_bytes: usize,
     /// CEN-H3's operand: `Transaction::weight()` — the serialized bytes plus
@@ -566,6 +578,8 @@ fn measure(
 
     Measured {
         inputs: n,
+        layers: signed.tree_depth,
+        fee,
         tx_bytes: bytes.len(),
         tx_weight: wire_tx.weight(),
         proof_bytes: signed.fcmp_proof.len(),
@@ -582,7 +596,7 @@ fn measure(
 }
 
 #[test]
-#[ignore = "measurement lane: proves 1/2/4/8-input FCMP++ spends over a real tree; run with --release --nocapture"]
+#[ignore = "measurement lane: proves 1/2/4-input and input-cap FCMP++ spends over a real tree; run with --release --nocapture"]
 #[allow(clippy::cast_precision_loss)]
 fn the_input_caps_cost_is_measured_not_inherited() {
     let mut rng = ChaCha20Rng::seed_from_u64(RNG_SEED);
@@ -628,8 +642,9 @@ fn the_input_caps_cost_is_measured_not_inherited() {
         );
     }
 
-    // Per-input slopes from the widest pair (1 → 8), and their stability
-    // across the sweep: the read past 8 is a line only if these agree.
+    // Per-input slopes across the widest pair (1 → the cap): a reported
+    // average, not a model. The proof's share falls per input as its rows
+    // pad (see the module doc); the model is asserted below.
     let first = measured[0];
     let last = measured[measured.len() - 1];
     let span = (last.inputs - first.inputs) as f64;
@@ -654,16 +669,20 @@ fn the_input_caps_cost_is_measured_not_inherited() {
         .as_secs_f64()
         / span;
     let fixed_bytes = first.tx_bytes as f64 - bytes_per_input;
+    let weight_per_input = (last.tx_weight - first.tx_weight) as f64 / span;
     // Two ceilings, one binding. CEN-H3 refuses a transaction whose weight
     // exceeds `TX_WEIGHT_LIMIT` — that is the consensus bound an
     // accepted spend actually meets, and the one the input cap is measured
-    // against. `MAX_TX_SIZE` (1 MiB) is the parser's refusal, seven times
-    // wider; reported beside it so the two are never confused again (#853
-    // review: an earlier cut of this test read the cap off the parser
-    // bound and overstated the headroom sevenfold).
-    let weight_per_input = (last.tx_weight - first.tx_weight) as f64 / span;
-    let fixed_weight = first.tx_weight as f64 - weight_per_input;
-    let implied_cap = ((TX_WEIGHT_LIMIT as f64 - fixed_weight) / weight_per_input).floor();
+    // against: the model's count at this depth, which the assertions below
+    // hold to the measured spends. `MAX_TX_SIZE` (1 MiB) is the parser's
+    // refusal, several times wider; reported beside it so the two are never
+    // confused again (#853 review: an earlier cut of this test read the cap
+    // off the parser bound and overstated the headroom sevenfold). Its read
+    // is the average slope carried past the sweep; the proof's share per
+    // input only falls past the cap, so the read is a floor.
+    let spend_layers = SpendLayers::new(first.layers).expect("a spendable depth");
+    let two_outputs = NonCoinbaseOutputs::new(2).expect("two outputs is a legal shape");
+    let implied_cap = max_inputs_at(two_outputs, spend_layers);
     let parser_cap = ((MAX_TX_SIZE as f64 - fixed_bytes) / bytes_per_input).floor();
 
     println!();
@@ -683,31 +702,42 @@ fn the_input_caps_cost_is_measured_not_inherited() {
             first.verify_total().as_secs_f64() + verify_per_input * (MAX_FCMP_INPUTS - 1) as f64
         ),
         Duration::from_secs_f64(
-            first.verify_total().as_secs_f64() + verify_per_input * (implied_cap - 1.0)
+            first.verify_total().as_secs_f64() + verify_per_input * (implied_cap - 1) as f64
         )
     );
 
-    // Linearity in bytes: the 1→2, 2→4 and 4→8 per-input deltas agree within
-    // a few percent — auths are fixed-size and the proof grows by a fixed
-    // per-input term. A superlinear proof would show here first.
-    for pair in measured.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let delta = (b.tx_bytes - a.tx_bytes) as f64 / (b.inputs - a.inputs) as f64;
-        assert!(
-            (delta - bytes_per_input).abs() / bytes_per_input < 0.05,
-            "bytes per input is linear: {}→{} gives {delta:.0}/input against {bytes_per_input:.0}",
-            a.inputs,
-            b.inputs
+    // The bytes follow the model. Each spend's proof is the closed form at
+    // its depth, and its weight is the one field model a wallet prices and
+    // consensus judges: a proof that grew past its padded rows, or a field
+    // the model does not count, shows here.
+    for m in &measured {
+        let layers = ProofLayers::new(m.layers).expect("a proof depth");
+        assert_eq!(
+            m.proof_bytes,
+            fcmp_proof_len(m.inputs, layers),
+            "the {}-input proof is the closed form's length",
+            m.inputs
+        );
+        // The fixture's `tx_extra` (`conforming_pqc_extra`) carries the KEM
+        // ciphertexts and the leaf entries but no transaction public key; the
+        // model counts the one a wallet writes.
+        assert_eq!(
+            m.tx_weight,
+            spend_weight(m.inputs, 2, layers, m.fee, pqc_auth_weight(), 0)
+                - EXTRA_PUBKEY_FIELD_WEIGHT,
+            "the {}-input spend weighs what the model prices",
+            m.inputs
         );
     }
-    // H3 refuses past the implied cap; the consensus cap is either tighter
-    // (independent work) or looser (dead weight). Recorded, not asserted:
-    // which one it is, is the finding. What is asserted is the ordering of
-    // the two ceilings — the parser's is the wider one, and the finding is
-    // read off H3's.
-    assert!(weight_per_input > 0.0 && implied_cap >= 1.0);
+    // H3 refuses past the implied cap. The ceilings are ordered: the
+    // parser's is the wider one, and the finding is read off H3's.
+    assert!(weight_per_input > 0.0 && implied_cap >= 1);
     assert!(
-        parser_cap > implied_cap,
+        last.tx_weight <= TX_WEIGHT_LIMIT,
+        "the spend at the cap is under the weight limit"
+    );
+    assert!(
+        parser_cap > implied_cap as f64,
         "the parser bound is the wider ceiling"
     );
 }
