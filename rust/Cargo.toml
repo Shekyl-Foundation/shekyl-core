@@ -165,6 +165,9 @@ members = [
     # the FROST DKG's proofs of knowledge. First-party since the serai round
     # (2026-12-04); see its README.
     "shekyl-schnorr",
+    # Recovery of a group key from its threshold shares (serai's dkg-recovery).
+    # First-party since the serai round (2026-12-04); see its README.
+    "shekyl-dkg-recovery",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked

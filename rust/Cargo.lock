@@ -959,8 +959,6 @@ dependencies = [
 [[package]]
 name = "dkg-recovery"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19fd7ef12f5a35aa2fd29310211d51a72d41ee7fc529d66ef16c9262f65ccdf0"
 dependencies = [
  "ciphersuite",
  "dkg",
