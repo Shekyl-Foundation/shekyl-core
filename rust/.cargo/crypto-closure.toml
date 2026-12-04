@@ -31,27 +31,28 @@
 # hand and their output goes in the record of the change that moves the pin.
 #
 # A new primitive dependency adds its name to `roots` in the change that adds
-# it.
+# it. serai's crypto crates are first-party since 2026-12-04 (shekyl-frost,
+# shekyl-ciphersuite and the rest, rust/UPSTREAM_WATCH.toml), so the registry
+# packages they depend on directly are roots in their own name.
 
 roots = [
     "aes",
     "argon2",
     "bip39",
     "blake2",
+    "borsh",
     "chacha20",
     "chacha20poly1305",
     "cipher",
-    "ciphersuite",
     "crypto-bigint",
     "curve25519-dalek",
-    "dalek-ff-group",
-    "dkg-dealer",
+    "digest",
     "ed25519-dalek",
+    "elliptic-curve",
     "ff",
     "fips203",
     "fips204",
     "fips205",
-    "flexible-transcript",
     "fn-dsa",
     "fn-dsa-comm",
     "fn-dsa-kgen",
@@ -60,18 +61,24 @@ roots = [
     "generic-array",
     "getrandom",
     "group",
+    "hex",
     "hkdf",
     "hmac",
-    "modular-frost",
-    "multiexp",
+    "k256",
+    "merlin",
+    "minimal-ed448",
+    "p256",
     "poly1305",
     "rand",
     "rand_chacha",
     "rand_core",
+    "rustversion",
     "sha2",
     "sha3",
     "std-shims",
     "subtle",
+    "tap",
+    "thiserror",
     "x25519-dalek",
     "zeroize",
 ]
@@ -119,7 +126,7 @@ reason = "SHA-256 for bip39's mnemonic checksum word. 0.14.101 admitted after re
 [[package]]
 name = "bitvec"
 version = "1.1.1"
-reason = "Bit views under ff: scalar bit decomposition (PrimeFieldBits) in proofs and multiexp. 1.1.1 admitted after diffing src against 1.0.1 (the crate ships no CHANGELOG): BitSpan's address mask keeps pointer provenance (wrapping offsets, not an int-to-pointer cast), serde slice deserialization checks head plus length against the buffer (behind serde, not enabled here), shift_left/shift_right become shift_start/shift_end with deprecated aliases (no Shekyl code calls bitvec), and cast cleanups."
+reason = "Bit views under ff: scalar bit decomposition (PrimeFieldBits) in proofs and shekyl-multiexp. 1.1.1 admitted after diffing src against 1.0.1 (the crate ships no CHANGELOG): BitSpan's address mask keeps pointer provenance (wrapping offsets, not an int-to-pointer cast), serde slice deserialization checks head plus length against the buffer (behind serde, not enabled here), shift_left/shift_right become shift_start/shift_end with deprecated aliases (no Shekyl code calls bitvec), and cast cleanups."
 
 [[package]]
 name = "blake2"
@@ -134,7 +141,7 @@ reason = "Block buffering inside every RustCrypto digest (SHA-2, SHA-3, Blake2).
 [[package]]
 name = "borsh"
 version = "1.8.1"
-reason = "Serialization of DKG and FROST messages (dkg, modular-frost) on the multisig path. 1.8.1 admitted after diffing src: optional uuid impls (not enabled), import order, sort_by_key in the hash-map serializer (same order)."
+reason = "Serialization of DKG and FROST messages (shekyl-dkg, shekyl-frost) on the multisig path. 1.8.1 admitted after diffing src: optional uuid impls (not enabled), import order, sort_by_key in the hash-map serializer (same order)."
 
 [[package]]
 name = "borsh-derive"
@@ -182,11 +189,6 @@ version = "0.5.2"
 reason = "Block-cipher traits under aes 0.9 (RandomX)."
 
 [[package]]
-name = "ciphersuite"
-version = "0.4.2"
-reason = "Curve abstraction under FCMP++, generalized Bulletproofs and FROST."
-
-[[package]]
 name = "const-oid"
 version = "0.9.6"
 reason = "OID constants in DER encodings of keys (pkcs8, spki)."
@@ -232,16 +234,6 @@ version = "0.1.1"
 reason = "Generates curve25519-dalek's SIMD backend entry points."
 
 [[package]]
-name = "dalek-ff-group"
-version = "0.4.6"
-reason = "Ed25519 as a ff/group field under ciphersuite 0.4 (FROST's Ed25519 suite)."
-
-[[package]]
-name = "dalek-ff-group"
-version = "0.5.0"
-reason = "Ed25519 field under helioselene, shekyl-ec-divisors and the curve generators; Field25519 carries the prover's secret witness."
-
-[[package]]
 name = "der"
 version = "0.7.10"
 reason = "DER encodings of keys under pkcs8, sec1, spki and ecdsa."
@@ -252,24 +244,9 @@ version = "0.10.7"
 reason = "Hash traits under every digest, the FCMP++ transcripts and hash-to-curve."
 
 [[package]]
-name = "dkg"
-version = "0.6.1"
-reason = "Multisig distributed key generation (shekyl-fcmp)."
-
-[[package]]
-name = "dkg-dealer"
-version = "0.6.0"
-reason = "Trusted-dealer key generation for multisig (shekyl-fcmp)."
-
-[[package]]
-name = "dkg-recovery"
-version = "0.6.0"
-reason = "Multisig key recovery under modular-frost."
-
-[[package]]
 name = "ecdsa"
 version = "0.16.9"
-reason = "ECDSA under k256/p256, carried by ciphersuite's other suites."
+reason = "ECDSA under k256/p256, carried by shekyl-ciphersuite's other suites."
 
 [[package]]
 name = "ed25519"
@@ -284,7 +261,7 @@ reason = "Ed25519 signatures in the hybrid scheme and transaction proofs (shekyl
 [[package]]
 name = "elliptic-curve"
 version = "0.13.8"
-reason = "Curve traits under ciphersuite, k256 and p256."
+reason = "Curve traits under shekyl-ciphersuite, k256 and p256."
 
 [[package]]
 name = "ff"
@@ -311,11 +288,6 @@ reason = "ML-DSA-65: the post-quantum half of the hybrid signature (shekyl-crypt
 name = "fips205"
 version = "0.5.0"
 reason = "SLH-DSA-SHA2-192s: the inner signature of wallet message signing (shekyl-crypto-pq message_signing.rs). 0.5.0 reviewed (PR 2): CHANGELOG and traits.rs read; the exact-pin DummyRng is unchanged; keygen_with_seeds renamed keygen_from_seed, try_from_bytes takes the array by value, Ph removed; signing time no longer varies with the digest; deterministic keygen and signing byte-identical to 0.4.1."
-
-[[package]]
-name = "flexible-transcript"
-version = "0.3.4"
-reason = "Fiat-Shamir transcripts of FCMP++ and generalized Bulletproofs."
 
 [[package]]
 name = "fn-dsa"
@@ -380,7 +352,7 @@ reason = "Hash maps under std-shims, inside the proof crates."
 [[package]]
 name = "hex"
 version = "0.4.3"
-reason = "Hex under modular-frost's encodings."
+reason = "Hex under shekyl-frost's encodings."
 
 [[package]]
 name = "hex-conservative"
@@ -415,7 +387,7 @@ reason = "In-place buffers under cipher 0.5 (aes 0.9, RandomX). 0.2.6 admitted a
 [[package]]
 name = "k256"
 version = "0.13.4"
-reason = "secp256k1, carried by ciphersuite."
+reason = "secp256k1, carried by shekyl-ciphersuite."
 
 [[package]]
 name = "keccak"
@@ -430,22 +402,12 @@ reason = "The getrandom syscall and CPU-feature probes under getrandom, cpufeatu
 [[package]]
 name = "merlin"
 version = "3.0.0"
-reason = "STROBE transcripts under flexible-transcript."
+reason = "STROBE transcripts under shekyl-transcript."
 
 [[package]]
 name = "minimal-ed448"
 version = "0.4.2"
-reason = "Ed448, carried by ciphersuite."
-
-[[package]]
-name = "modular-frost"
-version = "0.11.1"
-reason = "Multisig FROST signing (shekyl-fcmp, shekyl-fcmp-proofs). 0.11.1 admitted after diffing it against 0.11.0: the manifest moves it to multiexp 0.5 (reviewed there) and spells optional features as dep:, lib.rs swaps doc_auto_cfg for doc_cfg."
-
-[[package]]
-name = "multiexp"
-version = "0.5.2"
-reason = "Multi-scalar multiplication and batch verification in the FCMP++ prover and verifier (shekyl-fcmp-membership, shekyl-gbp, shekyl-fcmp, shekyl-fcmp-proofs, shekyl-engine-core, shekyl-verify-cost; one workspace declaration with alloc) and under modular-frost 0.11.1 (multisig FROST). Every non-vartime multiexp in the prover takes secret scalars: generalized-bulletproofs lib.rs:323 (Pedersen commit) and :353 (PedersenVectorCommitment::commit), arithmetic_circuit_proof.rs:377 (AI), :390 (AO), :412 (S, the blinds) and :585/:591 (the t/tau transcript points), point_vector.rs:122, and fcmps tape.rs (the witness tape's commitments); the verifiers use verify_vartime. Admitted after diffing src against 0.4.2, which indexed its Straus tables and Pippenger buckets by secret scalar bits: 0.5's non-vartime Straus and Pippenger select table entries and buckets with subtle's conditional_assign over every index (the reason the group gains a ConditionallySelectable bound), BatchVerifier's constant-time verify moves to that bound's impl block with an unchanged body, std-shims gives way to alloc, and the vartime paths are unchanged. The full scan costs the prover 1.3-2.2x on the Pi 4 floor (rule 176; verification unaffected). Without its alloc feature multiexp is a naive sum, so the workspace declaration and modular-frost both enable it. Owner: the DRS lane (Rick, 2026-11-21)."
+reason = "Ed448, carried by shekyl-ciphersuite."
 
 [[package]]
 name = "once_cell"
@@ -460,7 +422,7 @@ reason = "Redacted Debug of poly1305's state."
 [[package]]
 name = "p256"
 version = "0.13.2"
-reason = "P-256, carried by ciphersuite."
+reason = "P-256, carried by shekyl-ciphersuite."
 
 [[package]]
 name = "password-hash"
@@ -515,12 +477,7 @@ reason = "curve25519-dalek 4.1.3's build.rs: reads the compiler's channel and ve
 [[package]]
 name = "rustversion"
 version = "1.0.23"
-reason = "Compiler-version gates in dalek-ff-group, generic-array, minimal-ed448, multiexp and std-shims. 1.0.23 admitted after diffing src: version string and a lint allowance."
-
-[[package]]
-name = "schnorr-signatures"
-version = "0.5.3"
-reason = "Schnorr signatures inside FROST's DKG (modular-frost). 0.5.3 admitted after diffing it against 0.5.2: no source change; dependency ranges widen to admit multiexp 0.5 and std-shims 0.3, and the crate drops its lint table."
+reason = "Compiler-version gates in shekyl-ed25519, generic-array, minimal-ed448, shekyl-multiexp and std-shims. 1.0.23 admitted after diffing src: version string and a lint allowance."
 
 [[package]]
 name = "sec1"
@@ -595,7 +552,7 @@ reason = "Helper traits under bitvec, elliptic-curve and wyz."
 [[package]]
 name = "thiserror"
 version = "2.0.21"
-reason = "Error types of dkg, dkg-recovery and modular-frost. 2.0.21 admitted after diffing src: the version string only."
+reason = "Error types of shekyl-dkg, shekyl-dkg-recovery and shekyl-frost. 2.0.21 admitted after diffing src: the version string only."
 
 [[package]]
 name = "thiserror-impl"
