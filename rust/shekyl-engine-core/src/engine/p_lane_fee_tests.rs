@@ -82,14 +82,17 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
 }
 
 /// What a `stake_in` must carry (§3.7) is the cheapest bond, its post's fee
-/// over one funding input and the exit's fee over one funding input and the
-/// `Release`, each the lane's own-weight fee at that rate and depth. Bites
-/// against a term being dropped, the post being priced over a heavier
-/// bond, or the exit being priced on a weight other than its own.
+/// over one funding input, and the exit's fee over the post's change beside
+/// the `Release`, each the lane's own-weight fee at that rate and depth. The
+/// post splits its change across the consensus minimum of outputs
+/// (`AssembleBond`'s `amounts`), and the exit sweeps every eligible record,
+/// so the exit spends that many funding inputs. Bites against a term being
+/// dropped, the post being priced over a heavier bond, or the exit being
+/// priced over one funding input (Bugbot, #1570).
 #[test]
 fn a_stake_in_must_carry_the_cheapest_bond_and_both_fees() {
-    use super::{p_lane_bond_post_fee, p_lane_extra_input_fee, stake_in_requirement};
-    use crate::engine::tx_fee_model::{InputCount, OutputCount, ProofLayers};
+    use super::{stake_in_requirement, PLaneLeg, PLaneShape};
+    use crate::engine::tx_fee_model::{InputCount, ProofLayers};
 
     let estimates = estimates(27_306);
     let floor = shekyl_archival_retention::archival_params().bond_floor_atomic;
@@ -102,18 +105,19 @@ fn a_stake_in_must_carry_the_cheapest_bond_and_both_fees() {
         shard_ids: ShardSet::new(vec![70_000]).expect("a shard set"),
     };
     let one = InputCount::clamped(1);
+    let post_change = InputCount::clamped(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS);
+    let fee = |leg: PLaneLeg, funding: InputCount, layers: ProofLayers| {
+        PLaneShape::new(leg, funding, layers)
+            .price(estimates)
+            .expect("a priced shape")
+            .fee()
+    };
     let mut previous = None;
     for depth in [2u8, 7, 14] {
         let layers = ProofLayers::new(depth).expect("a legal proof depth");
-        let post = p_lane_bond_post_fee(estimates, &cheapest, one, layers).expect("post fee");
-        let exit = p_lane_extra_input_fee(
-            estimates,
-            one,
-            OutputCount::clamped(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS),
-            layers,
-            shekyl_wire::transaction::weight::release_input_len(floor),
-        )
-        .expect("exit fee");
+        let post_leg = PLaneLeg::bond_post(&cheapest).expect("the cheapest bond posts");
+        let post = fee(post_leg, one, layers);
+        let exit = fee(PLaneLeg::exit(floor), post_change, layers);
         let required = stake_in_requirement(estimates, layers).expect("a requirement");
         assert_eq!(
             required.to_raw(),
@@ -121,7 +125,15 @@ fn a_stake_in_must_carry_the_cheapest_bond_and_both_fees() {
             "depth {depth}"
         );
         assert!(
-            post <= p_lane_bond_post_fee(estimates, &one_shard, one, layers).expect("post fee"),
+            exit > fee(PLaneLeg::exit(floor), one, layers),
+            "the exit over the post's change costs more than over one input at depth {depth}"
+        );
+        assert!(
+            post <= fee(
+                PLaneLeg::bond_post(&one_shard).expect("a one-shard bond posts"),
+                one,
+                layers
+            ),
             "the CompleteTree post is the cheapest at depth {depth}"
         );
         if let Some(shallower) = previous {
@@ -132,6 +144,29 @@ fn a_stake_in_must_carry_the_cheapest_bond_and_both_fees() {
         }
         previous = Some(required);
     }
+}
+
+/// A priced shape's weight is the shape's own at the fee it pays, so a fee
+/// that grows a varint byte grows the weight with it. Bites against the
+/// pricing caching a weight from a different fee than the one returned.
+#[test]
+fn a_priced_shape_weighs_its_own_fee() {
+    use super::{PLaneLeg, PLaneShape, PricedShape};
+    use crate::engine::tx_fee_model::{InputCount, ProofLayers};
+    let shape = PLaneShape::new(
+        PLaneLeg::Drain,
+        InputCount::clamped(2),
+        ProofLayers::new(7).expect("a legal proof depth"),
+    );
+    let priced = shape.price(estimates(27_306)).expect("a priced shape");
+    assert_eq!(priced, PricedShape::at_fee(shape, priced.fee()));
+    let (short_fee, long_fee) = (1u64, 1u64 << 14);
+    let short = PricedShape::at_fee(shape, shekyl_units::AtomicUnits::from_raw(short_fee));
+    let long = PricedShape::at_fee(shape, shekyl_units::AtomicUnits::from_raw(long_fee));
+    assert_eq!(
+        long.weight - short.weight,
+        shekyl_wire::varint::varint_len(long_fee) - shekyl_wire::varint::varint_len(short_fee)
+    );
 }
 
 /// A bond post carries at least one funding input at every legal depth, over

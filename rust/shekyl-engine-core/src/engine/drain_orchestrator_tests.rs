@@ -285,12 +285,12 @@ fn retired_sweep_ignores_the_reserve() {
 ///    still defined here as the public planner (so grepping the *file* is
 ///    vacuous) and anything defined *below* the function would otherwise
 ///    be scanned as if it were inside it — routes the payment arm through
-///    the F-D1 amount+select half ([`plan_from_operands`]) and the sweep
+///    the F-D1 amount+select half ([`select_from_operands`]) and the sweep
 ///    arm through [`select_for_sweep`], never the bond sweep
 ///    (`sweep_funding_outputs`), which would bypass the §12.3 drain-amount
 ///    taint-carve.
 ///
-/// Named edits that make this red: delete the `plan_from_operands(` call
+/// Named edits that make this red: delete the `select_from_operands(` call
 /// from the payment arm; delete the `select_for_sweep(` call from the
 /// sweep arm; add a `sweep_funding_outputs(` call in the body.
 #[test]
@@ -318,7 +318,7 @@ fn orchestrate_drain_is_a_free_function_over_the_fd1_carve() {
     // second bound the "body" is really "the whole production half below this
     // signature": today the two coincide only because `orchestrate_drain` is
     // the last item in the file (183 body lines out of a 185-line tail), and
-    // one helper added underneath would let a relocated `plan_from_operands(`
+    // one helper added underneath would let a relocated `select_from_operands(`
     // call satisfy a needle the payment arm had stopped satisfying. `expect`,
     // never `unwrap_or` — a boundary that stops naming the close must be red,
     // not a silently widened scan.
@@ -338,11 +338,11 @@ fn orchestrate_drain_is_a_free_function_over_the_fd1_carve() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    let payment_planner = concat!("plan_from", "_operands(");
+    let payment_planner = concat!("select_from", "_operands(");
     assert!(
         body.contains(payment_planner),
         "the payment arm must route through the F-D1 amount+select half \
-         (plan_from_operands) — grepping the file for plan_drain is vacuous \
+         (select_from_operands) — grepping the file for plan_drain is vacuous \
          because this module still defines that wrapper"
     );
     let sweep_select = concat!("select_for", "_sweep(");

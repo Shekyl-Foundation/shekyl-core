@@ -33,7 +33,7 @@ use super::bond_assembly::{
 use super::curve_tree_actor::CurveTreeHandle;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError};
 use super::fee_snapshot::map_daemon_engine_fee_error;
-use super::p_lane_fee::{p_lane_bond_post_fee, p_lane_estimates, BondFunding, BondPostFeeError};
+use super::p_lane_fee::{p_lane_estimates, BondFunding, PLaneLeg, PLaneShape};
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::dispatch::PendingPostStore;
@@ -46,7 +46,7 @@ use shekyl_engine_state::PendingPostBlock;
 
 /// The first-stake's fee snapshot, checked before anything is swept: the
 /// bond post pays the `P`-lane floor rate on its own weight
-/// ([`p_lane_bond_post_fee`]), and the sweep prices it once it knows the
+/// ([`PLaneLeg::BondPost`]), and the sweep prices it once it knows the
 /// funding count, so the snapshot is refused here, under the stake's own
 /// remedy, before the sweep meets it.
 ///
@@ -789,27 +789,24 @@ where
         // before the fee: sweep at the floor for the count, price that count
         // at this reference's depth, and sweep again for the floor and fee.
         let counted = sweep_for(floor)?;
-        let fee = p_lane_bond_post_fee(
-            estimates,
-            holdings,
+        let post = PLaneShape::new(
+            PLaneLeg::bond_post(holdings)?,
             InputCount::clamped(counted.records.len()),
             layers.as_proof(),
         )
-        .map_err(|e| match e {
-            BondPostFeeError::Holdings(e) => e,
-            // The caller minted a validated snapshot before the sweep, so a
-            // fee error here is the product not fitting in `u64`.
-            BondPostFeeError::Fee(_) => BondAssemblyError::AmountOverflow,
-        })?;
+        .price(estimates)
+        // The caller minted a validated snapshot before the sweep, so a fee
+        // error here is the product not fitting in `u64`.
+        .map_err(|_| BondAssemblyError::AmountOverflow)?;
         let required = floor
-            .checked_add(fee)
+            .checked_add(post.fee())
             .ok_or(BondAssemblyError::AmountOverflow)?;
         let selection = sweep_for(required)?;
         Ok(BondFunding {
             selection,
             reference,
             snapshot_generation,
-            fee,
+            post,
         })
     }
 }

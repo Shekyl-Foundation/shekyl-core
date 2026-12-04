@@ -868,7 +868,7 @@ where
 
             // The daemon's fee snapshot — fetched and validated once,
             // memoised, no override. It is the rate every slot's sweep is
-            // priced from, each on its own weight (`p_lane_spend_fee` in the
+            // priced from, each on its own weight (`PLaneLeg::Drain` in the
             // drain pipeline); a fee would be wrong for every slot but the
             // first, whose weight it was quoted for.
             let fee_estimates = match fee_estimates {

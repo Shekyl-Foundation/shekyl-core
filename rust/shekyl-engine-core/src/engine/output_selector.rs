@@ -273,6 +273,16 @@ pub struct SelectedOutputs {
     pub total_covered: AtomicUnits,
 }
 
+impl super::fee_convergence::Selection for SelectedOutputs {
+    fn input_count(&self) -> usize {
+        self.indices.len()
+    }
+
+    fn covered(&self) -> AtomicUnits {
+        self.total_covered
+    }
+}
+
 /// Trait isolating output-selection algorithm from the
 /// `LocalPendingTx::build` pipeline.
 ///

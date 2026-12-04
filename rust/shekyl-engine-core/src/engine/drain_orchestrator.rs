@@ -71,13 +71,14 @@ use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::drain_amount::{choose_drain_amount, DrainAmountError, DrainRequest};
 use super::drain_assembly::{AssembleDrain, AssembledDrain, DrainDestination};
 use super::drain_select::{
-    select_for_drain, select_for_sweep, DrainCandidate, DrainSelectError, SweepSelectError,
+    select_for_drain, select_for_sweep, DrainCandidate, DrainSelectError, DrainSelection,
+    SweepSelectError,
 };
-use super::fee_variant::converge_selection;
-use super::p_lane_fee::p_lane_spend_fee;
+use super::fee_convergence::{converge_selection, Converged};
+use super::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
 use super::stake_engine::{PersonaHandle, StakeEngineError, StakeEngineHandle};
-use super::tx_fee_model::{InputCount, OutputCount};
-use shekyl_tx_weight::{NonCoinbaseOutputs, ProofLayers, SpendLayers};
+use super::tx_fee_model::InputCount;
+use shekyl_tx_weight::{ProofLayers, SpendLayers};
 
 /// The drain-path `P`-balance surface: a single aggregate spendable scalar
 /// (F-D2 core-side). Carries no per-output/per-epoch breakdown by
@@ -446,32 +447,51 @@ pub fn plan_drain(
     max_inputs: usize,
 ) -> Result<DrainPlan, DrainError> {
     let operands = project_drain_operands(records, reference_height, reserved)?;
-    plan_from_operands(&operands, reference_height, target, max_inputs)
+    let selection = select_from_operands(&operands, reference_height, target, max_inputs)?;
+    DrainPlan::covering(selection, target)
 }
 
 /// Run the amount + select stages over already-projected [`DrainOperands`] —
 /// the half of [`plan_drain`] that follows the projection. Split out so a
 /// caller that already holds the operands (the orchestrator, which projects
 /// once to feed both the reserve gate and the planner) does not re-project the
-/// same records a second time.
-fn plan_from_operands(
+/// same records a second time, and so a caller whose target moves with the
+/// selection (the fee-converged payment) plans once, at its final target.
+fn select_from_operands(
     operands: &DrainOperands,
     reference_height: BlockHeight,
     target: AtomicUnits,
     max_inputs: usize,
-) -> Result<DrainPlan, DrainError> {
+) -> Result<DrainSelection, DrainError> {
     let amount = choose_drain_amount(DrainRequest { target }, operands.balance.spendable)?;
-    let selection = select_for_drain(&operands.candidates, amount, reference_height, max_inputs)?;
-    let change = selection
-        .input_total
-        .checked_sub(amount.get())
-        .ok_or(DrainError::AmountOverflow)?;
-    Ok(DrainPlan {
-        amount: amount.get(),
-        inputs: selection.chosen,
-        input_total: selection.input_total,
-        change,
-    })
+    Ok(select_for_drain(
+        &operands.candidates,
+        amount,
+        reference_height,
+        max_inputs,
+    )?)
+}
+
+impl DrainPlan {
+    /// The plan moving `amount` out of `selection`: its change is what the
+    /// selection holds past the amount.
+    ///
+    /// # Errors
+    ///
+    /// [`DrainError::Unaffordable`] when the selection holds less than
+    /// `amount`.
+    fn covering(selection: DrainSelection, amount: AtomicUnits) -> Result<Self, DrainError> {
+        let change = selection
+            .input_total
+            .checked_sub(amount)
+            .ok_or(DrainError::Unaffordable)?;
+        Ok(Self {
+            amount,
+            inputs: selection.chosen,
+            input_total: selection.input_total,
+            change,
+        })
+    }
 }
 
 /// Why the drain orchestration pipeline refused before (or at) the actor
@@ -585,8 +605,7 @@ pub(crate) struct DrainCtx<'a> {
     pub intent: DrainIntent,
     /// The validated daemon fee snapshot the drain is priced from: the
     /// `P`-lane floor fee on the drain's own weight
-    /// ([`p_lane_spend_fee`]),
-    /// which depends on how many inputs it selects. A transfer-shaped drain so
+    /// ([`PLaneLeg::Drain`]), which depends on how many inputs it selects. A transfer-shaped drain so
     /// pays what an ordinary transfer of its shape pays (T-DS-6/7).
     pub fee_estimates: super::fee_policy::ValidatedFeeEstimates,
     /// Whether the persona is **retired** (its terminal `Release` has
@@ -756,9 +775,12 @@ fn scoped_records(
 ///    rather than re-deriving `tip − REF_ANCHOR_AGE`.
 /// 2. **Scope + plan** — restrict to the handle slot's unreserved records
 ///    ([`scoped_records`]) and plan per the intent: a payment runs the F-D1
-///    amount+select half ([`plan_from_operands`]) for `payment + fee`; a
-///    terminal sweep runs [`select_for_sweep`] (payment is an output of
-///    selection; the F-D1 amount stage is not consulted).
+///    amount+select half ([`select_from_operands`]) at the fee-converged
+///    target (`payment + fee`), its change the surplus
+///    ([`DrainPlan::covering`]); a terminal sweep runs [`select_for_sweep`]
+///    (payment is an output of selection; the F-D1 amount stage is not
+///    consulted). Either way the drain is priced at the count it spends
+///    ([`PLaneShape::price`]) and that [`PricedShape`] travels to the build.
 /// 3. **Re-map** — the planner returns leaf positions (gindexes); this trust
 ///    boundary re-maps them to the full records the path assembly needs
 ///    (`output_key`, `commitment`), preserving the planner's selection order.
@@ -821,40 +843,39 @@ pub(crate) async fn orchestrate_drain(
     let operands = project_drain_operands(&scoped, reference_height, ctx.reserved)?;
     let scoped_spendable = operands.balance.spendable.to_raw();
 
-    // The drain's fee for `n_in` inputs: two outputs at the reference depth
-    // (T-DS-6), priced on that shape's own weight. With no spend depth the
+    // The drain priced over `n_in` inputs: a transfer of two outputs at the
+    // reference depth (T-DS-6) on its own weight. With no spend depth the
     // build does not assemble, and the fee is the one-layer formula, as the
     // transfer quotes it.
     let layers = SpendLayers::new(tree_depth).map_or(ProofLayers::ONE, SpendLayers::as_proof);
-    let fee_for = |n_in: usize| {
-        p_lane_spend_fee(
-            ctx.fee_estimates,
-            InputCount::clamped(n_in),
-            OutputCount::clamped(NonCoinbaseOutputs::FEWEST.get()),
-            layers,
-        )
+    let priced_over = |n_in: usize| -> Result<PricedShape, DrainOrchestrationError> {
+        PLaneShape::new(PLaneLeg::Drain, InputCount::clamped(n_in), layers)
+            .price(ctx.fee_estimates)
+            .map_err(DrainOrchestrationError::Fee)
     };
+    let fee_for = |n_in: usize| priced_over(n_in).map(|priced| priced.fee());
 
-    let (plan, moved, fee) = match ctx.intent {
+    let (plan, moved) = match ctx.intent {
         DrainIntent::Payment(payment) => {
             // The send path's convergence: the fee is the drain's own, and
-            // it depends on how many inputs the plan selects.
-            let (plan, converged) = converge_selection(
-                |n| fee_for(n).map_err(DrainOrchestrationError::Fee),
+            // it depends on how many inputs the plan selects. The plan is
+            // made once, at the converged target, so its change is the
+            // selection's surplus over the payment and that fee.
+            let Converged {
+                selection, target, ..
+            }: Converged<DrainSelection> = converge_selection(
+                fee_for,
                 |fee| {
                     payment
                         .checked_add(fee)
                         .ok_or(DrainOrchestrationError::from(DrainError::AmountOverflow))
                 },
                 |target| {
-                    plan_from_operands(&operands, reference_height, target, max_inputs)
+                    select_from_operands(&operands, reference_height, target, max_inputs)
                         .map_err(DrainOrchestrationError::from)
                 },
-                |plan: &DrainPlan| plan.inputs.len(),
+                |_| DrainOrchestrationError::from(DrainError::Unaffordable),
             )?;
-            let target = payment
-                .checked_add(converged)
-                .ok_or(DrainError::AmountOverflow)?;
 
             // DS-4 exit-reserve enforcement, before the plan is used: a
             // **live** persona must leave `EXIT_FEE_RESERVE_ATOMIC` in the
@@ -864,7 +885,8 @@ pub(crate) async fn orchestrate_drain(
             // unaffordability (`plan_drain`'s `Unaffordable`), so it surfaces
             // its own arm.
             enforce_exit_reserve(scoped_spendable, target.to_raw(), ctx.retired)?;
-            (plan, DrainMoved::Payment(payment), converged)
+            let plan = DrainPlan::covering(selection, target)?;
+            (plan, DrainMoved::Payment(payment))
         }
         DrainIntent::TerminalSweep(_witness) => {
             // The witness proposes; the seam's own basis resolution disposes
@@ -876,7 +898,7 @@ pub(crate) async fn orchestrate_drain(
             }
             let sweep =
                 select_for_sweep(&operands.candidates, fee_for, reference_height, max_inputs)
-                    .map_err(|err| sweep_select_error(err, DrainOrchestrationError::Fee))?;
+                    .map_err(|err| sweep_select_error(err, std::convert::identity))?;
             // The remainder is summed over the slot's UNfiltered records —
             // never the projection's mature-only candidates (its doc).
             let remainder =
@@ -895,10 +917,12 @@ pub(crate) async fn orchestrate_drain(
                     payment: sweep.payment,
                     remainder,
                 },
-                sweep.fee,
             )
         }
     };
+    // The drain at the count it spends: the shape its fee was priced on,
+    // carried to the build, which confirms it.
+    let priced = priced_over(plan.inputs.len())?;
 
     // 3. Re-map the selected leaf positions to the full records the path
     //    assembly consumes, preserving the planner's (largest-first) order.
@@ -968,7 +992,7 @@ pub(crate) async fn orchestrate_drain(
             tree_ctx,
             dest: ctx.dest,
             payment_amount: moved.payment().to_raw(),
-            fee: fee.to_raw(),
+            priced,
         })
         .await?;
     Ok(OrchestratedDrain {

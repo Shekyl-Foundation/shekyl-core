@@ -356,7 +356,7 @@ impl StakeEngineHandle {
         holdings: FilledHoldings,
         funding: Vec<FundingInputContext>,
         tree_ctx: TreeContext,
-        fee: u64,
+        post: crate::engine::p_lane_fee::PricedShape,
     ) -> Result<AssembledBondPost, StakeEngineError> {
         self.actor
             .ask(AssembleBond {
@@ -365,7 +365,7 @@ impl StakeEngineHandle {
                 holdings,
                 funding,
                 tree_ctx,
-                fee,
+                post,
             })
             .await
             .map_err(collapse_send_error)

@@ -35,7 +35,7 @@ use super::*;
 fn ready() -> ReleaseRecordState {
     ReleaseRecordState {
         p_id: PCanonicalId::from_bytes([7u8; 32]),
-        bonded_total_atomic: 3 * 750_000_000,
+        bonded_total_atomic: BONDED_TOTAL,
         bad_interval_count: 0,
         last_served: ServeAnchor::ServedAt(4),
         last_settled_slash: SlashWatermark::SettledThrough(4),
@@ -114,6 +114,28 @@ fn the_refusal_order_is_the_verifiers_where_two_conditions_both_hold() {
 /// the balance rule is an equation, not a threshold.
 const EXIT_FEE: u64 = 10_000;
 
+/// The bond these tests' records hold, which the `Release` debits.
+const BONDED_TOTAL: u64 = 3 * 750_000_000;
+
+/// The funding inputs [`exit_funding`] builds, and the depth of their tree.
+const EXIT_FUNDING_INPUTS: usize = 2;
+const EXIT_FUNDING_DEPTH: u8 = 2;
+
+/// The exit these tests build ([`exit_funding`]'s inputs beside the `Release`
+/// of [`BONDED_TOTAL`]) paying [`EXIT_FEE`]: the actor builds at that fee and
+/// confirms the bytes weigh what the shape predicts.
+fn exit_at_test_fee() -> crate::engine::p_lane_fee::PricedShape {
+    use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+    PricedShape::at_fee(
+        PLaneShape::new(
+            PLaneLeg::exit(BONDED_TOTAL),
+            shekyl_tx_weight::InputCount::clamped(EXIT_FUNDING_INPUTS),
+            shekyl_tx_weight::ProofLayers::new(EXIT_FUNDING_DEPTH).expect("a proof depth"),
+        ),
+        shekyl_units::AtomicUnits::from_raw(EXIT_FEE),
+    )
+}
+
 /// Two REAL P-paid funding inputs for `slot` in one depth-consistent
 /// synthetic leaf chunk — the same machinery the drain's actor tests use,
 /// so these exits are **proved**, not stubbed. Without real inputs the
@@ -138,7 +160,7 @@ fn exit_funding(slot: u32) -> (Vec<FundingInputContext>, TreeContext) {
         MintLineageOutput::ExternalTransfer,
     );
     let leaf_chunk = vec![leaf0, leaf1];
-    let depth = 2u8;
+    let depth = EXIT_FUNDING_DEPTH;
     let (c1_layers, c2_layers, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
     let tree_ctx = TreeContext {
         reference_block: BlockHash::from_bytes([7u8; 32]),
@@ -197,7 +219,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
                 shard_ids: ShardSet::new(vec![4]).expect("one shard"),
             },
             claimed_settlement_epochs: vec![1],
-            bonded_total_atomic: 3 * 750_000_000,
+            bonded_total_atomic: BONDED_TOTAL,
             bad_interval_count: 0,
             last_served: ServeAnchor::ServedAt(4),
             last_settled_slash: SlashWatermark::SettledThrough(4),
@@ -215,7 +237,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             record: ReleaseRecordState::from_claim_source(&theirs).expect("bond record"),
             funding,
             tree_ctx: tree_ctx.clone(),
-            fee: EXIT_FEE,
+            exit: exit_at_test_fee(),
         })
         .await
         .expect_err("a record read for another persona must not build this exit");
@@ -239,7 +261,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             record: ReleaseRecordState::from_claim_source(&ours).expect("bond record"),
             funding,
             tree_ctx,
-            fee: EXIT_FEE,
+            exit: exit_at_test_fee(),
         })
         .await
         .expect("this persona's own record assembles");
@@ -301,7 +323,7 @@ async fn an_exit_with_no_funding_inputs_is_refused_by_name() {
             record,
             funding: vec![],
             tree_ctx,
-            fee: EXIT_FEE,
+            exit: exit_at_test_fee(),
         })
         .await
         .expect_err("an exit with no funding input must not assemble");
@@ -361,7 +383,7 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
                     shard_ids: ShardSet::new(vec![4]).expect("one shard"),
                 },
                 claimed_settlement_epochs: vec![1],
-                bonded_total_atomic: 3 * 750_000_000,
+                bonded_total_atomic: BONDED_TOTAL,
                 bad_interval_count: 0,
                 last_served: ServeAnchor::ServedAt(4),
                 last_settled_slash: SlashWatermark::SettledThrough(4),
@@ -376,7 +398,7 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
             record: ReleaseRecordState::from_claim_source(&ours).expect("bond record"),
             funding,
             tree_ctx,
-            fee: EXIT_FEE,
+            exit: exit_at_test_fee(),
         })
         .await
         .expect("the exit assembles");
@@ -419,7 +441,7 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
         // And the exit's fee reads that input's length before any key
         // exists, from the record's balance alone.
         assert_eq!(
-            shekyl_wire::transaction::weight::release_input_len(3 * 750_000_000),
+            shekyl_wire::transaction::weight::release_input_len(BONDED_TOTAL),
             bond_input.serialized_len().expect("a written input"),
             "the wire's Release input length must be the built one's"
         );

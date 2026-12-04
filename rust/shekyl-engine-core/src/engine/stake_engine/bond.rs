@@ -60,8 +60,9 @@ pub(crate) struct AssembleBond {
     pub funding: Vec<FundingInputContext>,
     /// The curve-tree reference context the paths were assembled against.
     pub tree_ctx: TreeContext,
-    /// The fee the Engine-side selection was run against.
-    pub fee: u64,
+    /// The post priced over `funding`: the fee the Engine-side selection was
+    /// run against, and the weight the built post must have.
+    pub post: crate::engine::p_lane_fee::PricedShape,
 }
 
 /// Reply of [`AssembleBond`]: the persona-bound wire bytes (minted at the
@@ -129,9 +130,10 @@ impl Message<AssembleBond> for StakeEngine {
         // ── Step 8: funding arithmetic (§3.2 balance rule, checked) ──────
         // `funding == change + fee + credit` exactly; change splits across
         // the consensus minimum of outputs.
+        let fee = msg.post.fee().to_raw();
         let floor = built.vin().bond_credit;
         let required = floor
-            .checked_add(msg.fee)
+            .checked_add(fee)
             .ok_or(BondAssemblyError::AmountOverflow)?;
         let mut available: u64 = 0;
         for ctx in &msg.funding {
@@ -164,7 +166,7 @@ impl Message<AssembleBond> for StakeEngine {
                 persona,
                 funding: msg.funding,
                 tree_ctx: msg.tree_ctx,
-                fee: msg.fee,
+                fee,
                 amounts,
                 extra_input_terms: vec![],
                 extra_output_terms: vec![credit_term],
@@ -185,6 +187,13 @@ impl Message<AssembleBond> for StakeEngine {
             },
         )
         .await?;
+
+        // The post was priced on the JoinMarket input its holdings give before
+        // any key was at hand. The built post weighs what that fee paid for,
+        // or it is refused: the post is not rebuilt.
+        msg.post
+            .confirm(assembled.bound_tx.bytes())
+            .map_err(BondAssemblyError::from)?;
 
         Ok(AssembledBondPost {
             bound_tx: assembled.bound_tx,

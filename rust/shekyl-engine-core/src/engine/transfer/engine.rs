@@ -44,7 +44,8 @@ use super::super::transaction_submitter::{SubmitSuccess, SubmitterError, Transac
 use super::super::tx_counts::{InputCount, OutputCount};
 use super::super::tx_fee_model::build_fee_directive;
 
-use super::super::fee_variant::{converge_selection, selection_target};
+use super::super::fee_convergence::{converge_selection, Converged};
+use super::super::fee_variant::selection_target;
 use super::candidates::CandidatePartition;
 use super::dispatch::DispatchFacts;
 use super::support::{
@@ -448,9 +449,15 @@ where
                 .map_err(|err| map_fee_estimator_error(&err.into()))
         };
 
-        // The send path's convergence (`converge_selection`): one input's fee,
-        // select, the selected count's fee, and once more if it rose.
-        let (selected, fee): (SelectedOutputs, AtomicUnits) = converge_selection(
+        // The send path's convergence (`converge_selection`): select at one
+        // input's fee, price the count selected, and select again while the
+        // fee rises. It returns a selection that covers its own fee, or the
+        // shortfall as this path's insufficiency.
+        let Converged {
+            selection: selected,
+            fee,
+            ..
+        }: Converged<SelectedOutputs> = converge_selection(
             |input_count| {
                 estimate(input_count, payment_count.saturating_add(1))
                     .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))
@@ -471,21 +478,17 @@ where
                         mapped
                     })
             },
-            |selected| selected.indices.len(),
+            |required| {
+                let err = resolve_insufficiency(required.to_raw());
+                emit_pending_tx_diagnostic(
+                    self.sink.as_ref(),
+                    PendingTxDiagnostic::BuildFailed {
+                        kind: build_error_kind(&err),
+                    },
+                );
+                err
+            },
         )?;
-
-        let required = selection_target(total_amount, fee)
-            .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
-        if selected.total_covered < required {
-            let err = resolve_insufficiency(required.to_raw());
-            emit_pending_tx_diagnostic(
-                self.sink.as_ref(),
-                PendingTxDiagnostic::BuildFailed {
-                    kind: build_error_kind(&err),
-                },
-            );
-            return Err(err);
-        }
 
         let fee_directive = build_fee_directive(
             &rate,

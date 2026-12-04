@@ -55,7 +55,7 @@ const fn claims_vin_budget() -> usize {
 /// at one fee spend, [`CLAIM_OUTPUTS`], the deepest tree and the widest fee.
 ///
 /// The complement of [`EMISSION_CLAIMS_SIZE_BUDGET`]: the assembly bound.
-/// The claim's fee is priced on its own weight (`p_lane_fee::claim_weight`),
+/// The claim's fee is priced on its own weight (`p_lane_fee::PLaneLeg::Claim`),
 /// not on this reserve.
 pub const EMISSION_NON_CLAIMS_RESERVE_BYTES: usize = TX_WEIGHT_LIMIT - claims_vin_budget();
 

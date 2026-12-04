@@ -1884,6 +1884,26 @@ mod drain_assembly_shape {
     use crate::engine::drain_assembly::{AssembleDrain, DrainAssemblyError, DrainDestination};
     use crate::engine::synthetic_tree::consistent_synthetic_path;
 
+    /// The funding inputs [`drain_fixture`] builds, and the depth of their
+    /// tree.
+    const DRAIN_FUNDING_INPUTS: usize = 2;
+    const DRAIN_FUNDING_DEPTH: u8 = 2;
+
+    /// The drain [`drain_fixture`]'s funding makes, paying `fee`, which each
+    /// test chooses: the actor builds at that fee and confirms the bytes
+    /// weigh what the shape predicts.
+    fn drain_at_fee(fee: u64) -> crate::engine::p_lane_fee::PricedShape {
+        use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+        PricedShape::at_fee(
+            PLaneShape::new(
+                PLaneLeg::Drain,
+                shekyl_tx_weight::InputCount::clamped(DRAIN_FUNDING_INPUTS),
+                shekyl_tx_weight::ProofLayers::new(DRAIN_FUNDING_DEPTH).expect("a proof depth"),
+            ),
+            AtomicUnits::from_raw(fee),
+        )
+    }
+
     /// Two REAL P-paid funding inputs (`600_000 + 400_000`) in one
     /// depth-consistent synthetic leaf chunk, plus a valid principal
     /// destination (a distinct persona's public triple — the drain does not
@@ -1907,7 +1927,7 @@ mod drain_assembly_shape {
             MintLineageOutput::ExternalTransfer,
         );
         let leaf_chunk = vec![leaf0, leaf1];
-        let depth = 2u8;
+        let depth = DRAIN_FUNDING_DEPTH;
         let (c1_layers, c2_layers, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
         let tree_ctx = TreeContext {
             reference_block: BlockHash::from_bytes([7u8; 32]),
@@ -1958,7 +1978,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: 600_000, // change = 1_000_000 - 600_000 - 10_000 > 0
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect("drain assembly completes end-to-end");
@@ -2021,6 +2041,56 @@ mod drain_assembly_shape {
         );
     }
 
+    /// A drain priced over fewer funding inputs than it spends is refused
+    /// after it proves: its fee paid for a lighter transaction than the one
+    /// built. Bites against the actor building at the priced fee without
+    /// confirming the bytes weigh what was priced.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_drain_priced_over_fewer_inputs_than_it_spends_is_refused() {
+        use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+        let handle = spawn_over(&[0], &[], None);
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let (funding, tree_ctx, dest, _available) = drain_fixture();
+        let fee = AtomicUnits::from_raw(10_000);
+        let layers =
+            shekyl_tx_weight::ProofLayers::new(DRAIN_FUNDING_DEPTH).expect("a proof depth");
+        let drain_over = |inputs: usize| {
+            PLaneShape::new(
+                PLaneLeg::Drain,
+                shekyl_tx_weight::InputCount::clamped(inputs),
+                layers,
+            )
+        };
+        let lighter = drain_over(DRAIN_FUNDING_INPUTS - 1);
+        let under_priced = PricedShape::at_fee(lighter, fee);
+        let err = handle
+            .assemble_drain(AssembleDrain {
+                handle: h,
+                funding,
+                tree_ctx,
+                dest,
+                payment_amount: 600_000,
+                priced: under_priced,
+            })
+            .await
+            .expect_err("a drain heavier than its price is refused");
+        let StakeEngineError::DrainAssembly(DrainAssemblyError::WeightMispredicted {
+            predicted,
+            built,
+        }) = err
+        else {
+            panic!("expected DrainAssembly(WeightMispredicted), got {err:?}");
+        };
+        assert_eq!(Some(predicted), lighter.weight_paying(fee.to_raw()));
+        assert_eq!(
+            Some(built),
+            drain_over(DRAIN_FUNDING_INPUTS).weight_paying(fee.to_raw())
+        );
+    }
+
     /// A drain-**all** (`payment == available - fee`, change == 0) STILL
     /// emits two nonzero outputs: with no residual `P` value to return, the
     /// principal payment is SPLIT into two nonzero principal outputs (a sweep
@@ -2044,7 +2114,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: available - fee, // change == 0
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect("drain-all assembly completes end-to-end");
@@ -2086,7 +2156,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: 1,
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect_err("a 1-atomic net drain-all cannot be a modal 2-out");
@@ -2124,7 +2194,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: 0,
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect_err("a zero-payment drain pays nothing to principal");
@@ -2164,7 +2234,7 @@ mod drain_assembly_shape {
                     tree_ctx,
                     dest,
                     payment_amount: 600_000, // change = available - 600_000 - fee > 0
-                    fee,
+                    priced: drain_at_fee(fee),
                 })
                 .await
                 .expect("partial drain assembles");
@@ -2192,7 +2262,7 @@ mod drain_assembly_shape {
                     tree_ctx,
                     dest,
                     payment_amount: available - fee, // change == 0 ⇒ split
-                    fee,
+                    priced: drain_at_fee(fee),
                 })
                 .await
                 .expect("drain-all assembles");

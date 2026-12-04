@@ -72,6 +72,16 @@ pub(crate) struct DrainSelection {
     pub(crate) input_total: AtomicUnits,
 }
 
+impl super::fee_convergence::Selection for DrainSelection {
+    fn input_count(&self) -> usize {
+        self.chosen.len()
+    }
+
+    fn covered(&self) -> AtomicUnits {
+        self.input_total
+    }
+}
+
 impl std::fmt::Debug for DrainSelection {
     /// Redacted: `chosen` is the set of leaf positions `P` is about to drain
     /// together — a slice of `P`'s spend set, which the firewall keeps

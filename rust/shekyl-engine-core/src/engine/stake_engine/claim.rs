@@ -33,7 +33,7 @@ use crate::engine::emission_claim::{
     derive_claimable_epochs, emission_input_len, hold_below_own_fee, self_check_claims,
     size_claims, EmissionClaimError,
 };
-use crate::engine::p_lane_fee::{claim_weight, p_lane_claim_fee};
+use crate::engine::p_lane_fee::{BuiltWeightFault, PLaneLeg, PLaneShape};
 use shekyl_curve_generators::ProofLayers;
 use shekyl_tx_weight::InputCount;
 
@@ -167,7 +167,7 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
             BondAssemblyError::build("claim pricing", "the reference depth is not a proof depth")
         })?;
         let n_fee_inputs = InputCount::clamped(ops.fee_funding.len());
-        let (claims, input_len, own_fee) = {
+        let (claims, own) = {
             let derived = derive_claimable_epochs(&ops.source)?;
             if !derived.skipped.is_empty() {
                 // Local diagnostics only (CB-5: cause-blind toward the
@@ -182,21 +182,22 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
             // The claim's own fee: the floor rate on the weight its shape
             // predicts (the kept claims' emission input, these fee inputs,
             // the reference depth, the loud amount).
-            let input_len = emission_input_len(&claims, layers)?;
-            let own_fee = p_lane_claim_fee(
-                msg.estimates,
+            let own = PLaneShape::new(
+                PLaneLeg::Claim {
+                    emission_len: emission_input_len(&claims, layers)?,
+                    total_reward: claims.total_reward,
+                },
                 n_fee_inputs,
                 layers,
-                input_len,
-                claims.total_reward,
             )
-            .map_err(EmissionClaimError::Unpriceable)?
-            .to_raw();
+            .price(msg.estimates)
+            .map_err(EmissionClaimError::Unpriceable)?;
             // The value gate reads the claim's own fee, so it follows the
             // pricing, which follows the size loop.
-            hold_below_own_fee(&derived, &claims, own_fee)?;
-            (claims, input_len, own_fee)
+            hold_below_own_fee(&derived, &claims, own.fee().to_raw())?;
+            (claims, own)
         };
+        let own_fee = own.fee().to_raw();
         // A swept fee that is not this shape's own is a caller defect.
         // The orchestrator priced this count before it swept; a mismatch
         // means it priced a different shape. Nothing is proved.
@@ -572,20 +573,15 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         let bound_tx = finalize_bond_tx(persona, &wire)?;
 
         // ── Step 20: the built claim weighs what its fee was priced on.
-        let predicted = claim_weight(n_fee_inputs, layers, fee, input_len, total_reward);
-        match crate::engine::p_lane_fee::built_weight_is(bound_tx.bytes(), predicted) {
-            Ok(()) => {}
-            Err(crate::engine::p_lane_fee::BuiltWeightFault::Unreadable) => {
-                return Err(BondAssemblyError::build(
-                    "built claim parse",
-                    "the claim's own bytes do not parse",
-                )
-                .into());
+        own.confirm(bound_tx.bytes()).map_err(|fault| match fault {
+            BuiltWeightFault::Unreadable => StakeEngineError::from(BondAssemblyError::build(
+                "built claim parse",
+                "the claim's own bytes do not parse",
+            )),
+            BuiltWeightFault::Mispredicted { predicted, built } => {
+                EmissionClaimError::WeightMispredicted { predicted, built }.into()
             }
-            Err(crate::engine::p_lane_fee::BuiltWeightFault::Mispredicted { predicted, built }) => {
-                return Err(EmissionClaimError::WeightMispredicted { predicted, built }.into());
-            }
-        }
+        })?;
 
         Ok(AssembledEmissionClaim {
             bound_tx,

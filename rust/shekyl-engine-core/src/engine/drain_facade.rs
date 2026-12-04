@@ -376,7 +376,7 @@ where
         // The daemon's fee snapshot, validated here so a refused answer and a
         // failed query keep their remedies (-29109 vs -29102). The drain is
         // priced from it on its own weight once its selection is known
-        // (`p_lane_spend_fee`, `p_lane_floor_fee`'s transfer-shaped form).
+        // (`PLaneShape` over `PLaneLeg::Drain` in the pipeline).
         let fee_estimates = daemon
             .get_fee_estimates()
             .await
@@ -476,12 +476,12 @@ mod tests {
                 && !code.contains("fee_from_weight")
                 && !code.contains("p_lane_floor_fee("),
             "the façade validates the fee snapshot and prices nothing itself: the drain \
-             pays the shared P-lane floor fee on its own weight (`p_lane_spend_fee` in \
+             pays the shared P-lane floor fee on its own weight (`PLaneLeg::Drain` in \
              the pipeline), never a fee of the façade's own"
         );
         let orchestrator = include_str!("drain_orchestrator.rs");
         assert!(
-            orchestrator.contains("p_lane_spend_fee("),
+            orchestrator.contains("PLaneShape::new(PLaneLeg::Drain,"),
             "the drain pipeline prices the drain through the shared P-lane fee"
         );
         assert!(

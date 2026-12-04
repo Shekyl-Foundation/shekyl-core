@@ -510,8 +510,10 @@ pays for a funding transfer and then for its drain, and gets nothing.
   today's floor, and the exit fee (`stake_in_requirement`). The cheapest
   bond is one floor: a CompleteTree bond and a one-shard market bond both
   post it, and the CompleteTree input is the lighter. The post spends the
-  one output `stake_in` creates; the exit is a `Release` of that bond swept
-  with one funding input. Both fees are the lane's fee on each
+  one output `stake_in` creates. The post splits its change across the
+  consensus minimum of outputs, and the exit sweeps every eligible record,
+  so the exit is a `Release` of that bond beside the post's change outputs
+  as its funding inputs. Both fees are the lane's fee on each
   transaction's own weight at today's tree depth.
 - **No shard request is added to `stake_in`** (ruled 2026-11-28). Shard
   assignment is its own unruled round; its `FOLLOWUPS.md` row records that

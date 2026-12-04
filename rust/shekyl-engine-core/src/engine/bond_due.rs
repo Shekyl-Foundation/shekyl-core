@@ -20,7 +20,6 @@ use shekyl_engine_state::StakeStage;
 use shekyl_rpc_transport::DaemonTarget;
 use shekyl_tx_builder::{LeafEntry, TreeContext};
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
-use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
@@ -33,7 +32,7 @@ use super::drain_orchestrator::{DrainIntent, NoExitOwed};
 use super::fee_policy::FeeEstimatorError;
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::holdings_fill::{CompleteTreeFillError, FilledHoldings, MarketFillError};
-use super::p_lane_fee::{p_lane_estimates, BondFunding};
+use super::p_lane_fee::{p_lane_estimates, BondFunding, PricedShape};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
@@ -292,7 +291,7 @@ where
             selection,
             reference,
             snapshot_generation,
-            fee,
+            post,
         } = Self::sweep_bond_funding(
             self_arc.clone(),
             &store,
@@ -335,7 +334,7 @@ where
             filled,
             selection,
             reference,
-            fee,
+            post,
         )
         .await
         .map_err(DueBlock::from_engine)?;
@@ -470,7 +469,7 @@ where
         holdings: FilledHoldings,
         selection: FundingSelection,
         reference: ReferenceBlock,
-        fee: AtomicUnits,
+        post: PricedShape,
     ) -> Result<AssembledBondPost, StakeEngineError> {
         // SA-R1-c (GF4b-2): the common-case bond consumes exactly ONE
         // structured funding input; multi-tranche is a consciously LOGGED
@@ -530,7 +529,7 @@ where
             })
             .collect();
         stake
-            .assemble_bond(handle, ticket, holdings, funding, tree_ctx, fee.to_raw())
+            .assemble_bond(handle, ticket, holdings, funding, tree_ctx, post)
             .await
     }
 }

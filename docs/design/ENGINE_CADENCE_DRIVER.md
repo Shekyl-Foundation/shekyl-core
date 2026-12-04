@@ -450,12 +450,14 @@ caller chose.
   proved, so each claim is proved once (Rick, 2026-11-28). The
   orchestrator sizes the kept epochs, reads the emission input they
   complete into, counts the eligible fee spends (the sweep takes every
-  one of them), and prices `claim_weight` before any membership path is
-  assembled. It sweeps once at that fee. The stake engine derives the
-  same shape and refuses a swept fee that is not the claim's own
-  (`FeeNotTheClaimsOwn`, a caller defect; nothing is proved and nothing
-  is retried). After building, the engine checks the claim weighs what
-  was predicted and refuses by name if it does not (`WeightMispredicted`).
+  one of them), and prices the claim's shape (`PLaneShape` over
+  `PLaneLeg::Claim`) before any membership path is assembled. It sweeps
+  once at that fee. The stake engine derives the same shape and refuses
+  a swept fee that is not the claim's own (`FeeNotTheClaimsOwn`, a caller
+  defect; nothing is proved and nothing is retried). After building, the
+  priced shape confirms the claim weighs what its fee paid for and
+  refuses by name if it does not (`WeightMispredicted`). The drain, the
+  bond post and the exit carry the same priced shape to their builds.
   The exit is the same contract: one price at the eligible count, one
   proof, and a weight that is not the prediction is refused rather than
   rebuilt. A claim at the gate

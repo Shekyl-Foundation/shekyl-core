@@ -111,7 +111,7 @@ use super::daemon::synced_chain_facts::TimelineBreak;
 use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSourceError};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
-use super::p_lane_fee::p_lane_extra_input_fee;
+use super::p_lane_fee::{PLaneLeg, PLaneShape};
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
@@ -123,7 +123,7 @@ use super::stake_engine::{
 };
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
-use super::tx_fee_model::{InputCount, OutputCount};
+use super::tx_fee_model::InputCount;
 use super::Engine;
 
 /// What one dispatched terminal exit did: the assembled exit's public facts
@@ -539,15 +539,14 @@ where
             ))
         })?;
         let layers = spend_layers.as_proof();
-        let release_len =
-            shekyl_wire::transaction::weight::release_input_len(record.bonded_total_atomic());
-        let payout_outputs = OutputCount::clamped(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS);
+        let exit_leg = PLaneLeg::exit(record.bonded_total_atomic());
         // What the sources must cover beyond the released collateral at
-        // `fee`: see the paragraph above `anchored_reference_block`.
+        // `fee`, one atomic unit for each payout output: see the paragraph
+        // above `anchored_reference_block`.
         let required_at = |fee: AtomicUnits| {
             AtomicUnits::from_raw(
                 fee.to_raw()
-                    .saturating_add(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS as u64)
+                    .saturating_add(exit_leg.outputs().get() as u64)
                     .saturating_sub(record.bonded_total_atomic()),
             )
         };
@@ -587,20 +586,15 @@ where
             sweep_limit,
         )
         .map_err(|e| ReleaseRequestError::from(StakeEngineError::from(e)))?;
-        let fee = p_lane_extra_input_fee(
-            fee_estimates,
-            InputCount::clamped(n_funding),
-            payout_outputs,
-            layers,
-            release_len,
-        )
-        .map_err(ReleaseRequestError::Fee)?;
+        let exit = PLaneShape::new(exit_leg, InputCount::clamped(n_funding), layers)
+            .price(fee_estimates)
+            .map_err(ReleaseRequestError::Fee)?;
         let selection = sweep_funding_outputs(
             pruning_landed,
             funding_records,
             p_slot,
             reserved,
-            required_at(fee),
+            required_at(exit.fee()),
             reference_height,
             sweep_limit,
         )
@@ -651,7 +645,7 @@ where
                 record,
                 funding,
                 tree_ctx,
-                fee: fee.to_raw(),
+                exit,
             })
             .await?;
 
@@ -907,10 +901,10 @@ mod tests {
             "the bare fetch loses the persona binding the exit path requires"
         );
 
-        let fee_quote = "p_lane_extra_input_fee(";
+        let fee_quote = "PLaneShape::new(";
         assert!(
             code.contains(fee_quote) && !code.contains("p_lane_floor_fee("),
-            "the fee must be the shared P-lane floor fee on the exit's own weight"
+            "the fee must be the exit's own shape, priced at the shared P-lane floor"
         );
 
         let sweep = "sweep_funding_outputs(";

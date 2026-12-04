@@ -238,11 +238,13 @@ pub(crate) struct AssembleRelease {
     pub funding: Vec<FundingInputContext>,
     /// The curve-tree reference context the paths were assembled against.
     pub tree_ctx: TreeContext,
-    /// The canonical weight-priced P-lane floor fee, resolved engine-side.
+    /// The exit priced over `funding`: the canonical weight-priced P-lane
+    /// floor fee, resolved engine-side, and the weight the built exit must
+    /// have.
     ///
     /// No knob, by contract (§3.5 rule 3): a tunable fee on a `P`-attributed
     /// transaction is a wallet-fingerprint channel in a cleartext field.
-    pub fee: u64,
+    pub exit: crate::engine::p_lane_fee::PricedShape,
 }
 
 /// Reply of [`AssembleRelease`]: the persona-bound wire bytes minted at the
@@ -326,6 +328,7 @@ impl Message<AssembleRelease> for StakeEngine {
         // `an_exit_with_no_funding_inputs_is_refused_by_name` goes red if
         // both calls are deleted.
         require_funding_inputs(msg.funding.len())?;
+        let fee = msg.exit.fee().to_raw();
 
         // The DEBIT rule inverts the credit path rather than sharing it.
         // Released collateral is a *source*: `sum(funding) + bond_debit ==
@@ -341,10 +344,10 @@ impl Message<AssembleRelease> for StakeEngine {
         let sources = funding_total
             .checked_add(bond_debit)
             .ok_or(BondAssemblyError::AmountOverflow)?;
-        if sources < msg.fee {
+        if sources < fee {
             return Err(BondAssemblyError::InsufficientFunding {
                 available: sources,
-                required: msg.fee,
+                required: fee,
             }
             .into());
         }
@@ -356,7 +359,7 @@ impl Message<AssembleRelease> for StakeEngine {
         // returning collateral never draws the P↔principal edge on-chain, and
         // so the retire path's funded gate stays meaningful: wiping the slot
         // while these outputs are unspent would strand them.
-        let payout = sources - msg.fee;
+        let payout = sources - fee;
         let amounts =
             split_across_minimum_outputs(payout).ok_or(BondAssemblyError::OutputsUnfillable {
                 amount: payout,
@@ -382,7 +385,7 @@ impl Message<AssembleRelease> for StakeEngine {
         verify_debit_funding(
             AtomicUnits::from_raw(funding_total),
             AtomicUnits::from_raw(output_total),
-            AtomicUnits::from_raw(msg.fee),
+            AtomicUnits::from_raw(fee),
             &built,
         )
         .map_err(StakeEngineError::BondBuild)?;
@@ -400,8 +403,6 @@ impl Message<AssembleRelease> for StakeEngine {
             .to_canonical_bytes()
             .map_err(|e| BondAssemblyError::build("bond_spend_pk encoding", e))?;
 
-        let n_funding = msg.funding.len();
-        let depth = msg.tree_ctx.tree_depth;
         let assembled = assemble_signed_bond_post(
             BondPostAssembleArgs {
                 network: self.network,
@@ -409,7 +410,7 @@ impl Message<AssembleRelease> for StakeEngine {
                 persona,
                 funding: msg.funding,
                 tree_ctx: msg.tree_ctx,
-                fee: msg.fee,
+                fee,
                 amounts,
                 extra_input_terms: vec![debit_term],
                 extra_output_terms: vec![],
@@ -433,29 +434,9 @@ impl Message<AssembleRelease> for StakeEngine {
 
         // The fee was the floor rate on this shape. A built weight that is
         // not that prediction is a defect; the exit is not rebuilt.
-        let layers = shekyl_curve_generators::ProofLayers::new(depth).ok_or_else(|| {
-            BondAssemblyError::build("exit weight", "the reference depth is not a proof depth")
-        })?;
-        let predicted = shekyl_tx_weight::predict_weight_with_extra_input(
-            shekyl_tx_weight::InputCount::clamped(n_funding),
-            shekyl_tx_weight::OutputCount::clamped(MIN_NON_COINBASE_OUTPUTS),
-            layers,
-            msg.fee,
-            shekyl_wire::transaction::weight::release_input_len(bond_debit),
-        );
-        match crate::engine::p_lane_fee::built_weight_is(assembled.bound_tx.bytes(), predicted) {
-            Ok(()) => {}
-            Err(crate::engine::p_lane_fee::BuiltWeightFault::Unreadable) => {
-                return Err(BondAssemblyError::build(
-                    "built exit parse",
-                    "the exit's own bytes do not parse",
-                )
-                .into());
-            }
-            Err(crate::engine::p_lane_fee::BuiltWeightFault::Mispredicted { predicted, built }) => {
-                return Err(BondAssemblyError::WeightMispredicted { predicted, built }.into());
-            }
-        }
+        msg.exit
+            .confirm(assembled.bound_tx.bytes())
+            .map_err(BondAssemblyError::from)?;
 
         Ok(AssembledReleasePost {
             bound_tx: assembled.bound_tx,

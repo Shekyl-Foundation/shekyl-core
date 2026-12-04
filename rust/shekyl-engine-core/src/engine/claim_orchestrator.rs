@@ -84,7 +84,7 @@ use super::emission_claim::{
 };
 use super::emission_source::{fetch_vouched_claim_source, EmissionSourceError};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
-use super::p_lane_fee::{p_lane_claim_fee, p_lane_estimates};
+use super::p_lane_fee::{p_lane_estimates, PLaneLeg, PLaneShape};
 use super::prpc::WalletChainReader;
 use super::signing_assembly::{leaf_entry_from_chunk, tree_context_from};
 use super::stake_engine::{
@@ -436,14 +436,17 @@ async fn build_claim(
         ctx.reserved,
         funding_limit,
     )?;
-    let fee = p_lane_claim_fee(
-        estimates,
+    let fee = PLaneShape::new(
+        PLaneLeg::Claim {
+            emission_len: input_len,
+            total_reward: claims.total_reward,
+        },
         InputCount::clamped(n_fee_inputs),
         layers,
-        input_len,
-        claims.total_reward,
     )
-    .map_err(ClaimOrchestrationError::Fee)?;
+    .price(estimates)
+    .map_err(ClaimOrchestrationError::Fee)?
+    .fee();
     // The value gate before any path assembly. The actor runs it again on
     // the shape it derives, so a direct message cannot skip it.
     hold_below_own_fee(&derived, &claims, fee.to_raw()).map_err(ClaimOrchestrationError::Shape)?;
