@@ -1,3 +1,7 @@
+// Provenance: from serai's `crypto/schnorr` (upstream serai-dex/serai), published on crates.io as
+// schnorr-signatures 0.5.3. First-party in shekyl-core since 2026-12-04; upstream changes are read
+// and ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
+
 // RFC 8032 Ed25519 test vectors
 // The s = r + cx format modernly used for Schnorr signatures was popularized by EdDSA
 // While not all RFC 8032 signatures will work with this library, any canonical ones will, and
@@ -5,8 +9,8 @@
 
 use sha2::{Digest, Sha512};
 
-use dalek_ff_group::{Scalar, Ed25519};
 use ciphersuite::{group::GroupEncoding, Ciphersuite};
+use dalek_ff_group::{Ed25519, Scalar};
 
 use crate::SchnorrSignature;
 
@@ -46,14 +50,20 @@ const VECTORS: [(&str, &str, &str); 5] = [
 
 #[test]
 fn test_rfc8032() {
-  for vector in VECTORS {
-    let key = Ed25519::read_G::<&[u8]>(&mut hex::decode(vector.0).unwrap().as_ref()).unwrap();
-    let sig =
-      SchnorrSignature::<Ed25519>::read::<&[u8]>(&mut hex::decode(vector.2).unwrap().as_ref())
+    for vector in VECTORS {
+        let key = Ed25519::read_G::<&[u8]>(&mut hex::decode(vector.0).unwrap().as_ref()).unwrap();
+        let sig = SchnorrSignature::<Ed25519>::read::<&[u8]>(
+            &mut hex::decode(vector.2).unwrap().as_ref(),
+        )
         .unwrap();
-    let hram = Sha512::new_with_prefix(
-      [sig.R.to_bytes().as_ref(), &key.to_bytes(), &hex::decode(vector.1).unwrap()].concat(),
-    );
-    assert!(sig.verify(key, Scalar::from_hash(hram)));
-  }
+        let hram = Sha512::new_with_prefix(
+            [
+                sig.R.to_bytes().as_ref(),
+                &key.to_bytes(),
+                &hex::decode(vector.1).unwrap(),
+            ]
+            .concat(),
+        );
+        assert!(sig.verify(key, Scalar::from_hash(hram)));
+    }
 }
