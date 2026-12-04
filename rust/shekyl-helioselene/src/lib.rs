@@ -25,7 +25,7 @@ pub(crate) fn u8_from_bool(bit_ref: &mut bool) -> u8 {
     res
 }
 
-pub use dalek_ff_group::FieldElement as Field25519;
+pub use shekyl_ed25519::FieldElement as Field25519;
 
 mod field;
 pub use field::HelioseleneField;

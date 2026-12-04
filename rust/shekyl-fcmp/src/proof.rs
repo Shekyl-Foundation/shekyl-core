@@ -27,9 +27,9 @@ use ciphersuite::{
     },
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
 use rand_core::{CryptoRng, OsRng, RngCore};
 use shekyl_ec_divisors::{DivisorError, ScalarDecomposition};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 use shekyl_helioselene::{Helios, Selene};
 
 use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, PQC_LEAF_COMMITMENT_J, T};

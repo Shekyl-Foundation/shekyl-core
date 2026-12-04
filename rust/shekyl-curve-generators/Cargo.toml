@@ -32,7 +32,7 @@ ciphersuite = { version = "0.4", default-features = false, features = ["alloc"] 
 # shekyl-curve-generators` builds standalone.
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize", "precomputed-tables"] }
 crypto-bigint = { version = "0.5", default-features = false, features = ["alloc"] }
-dalek-ff-group = { path = "../shekyl-ed25519", default-features = false }
+shekyl-ed25519 = { path = "../shekyl-ed25519", default-features = false }
 shekyl-helioselene = { path = "../shekyl-helioselene", version = "0.1", default-features = false }
 
 shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
@@ -53,7 +53,7 @@ std = [
   "blake2/std",
 
   "ciphersuite/std",
-  "dalek-ff-group/std",
+  "shekyl-ed25519/std",
   "shekyl-helioselene/std",
 
   "shekyl-gbp/std",

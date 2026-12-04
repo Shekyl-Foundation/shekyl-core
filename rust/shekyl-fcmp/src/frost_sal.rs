@@ -53,9 +53,9 @@ use std::fmt;
 
 use ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
 use ciphersuite::Ciphersuite;
-use dalek_ff_group::{EdwardsPoint, Scalar};
 use rand_chacha::ChaCha20Rng;
 use rand_core::{CryptoRng, OsRng, RngCore, SeedableRng};
+use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_frost::dkg::Interpolation;
 use shekyl_frost::sign::{
     AlgorithmMachine, AlgorithmSignMachine, AlgorithmSignatureMachine, CachedPreprocess,

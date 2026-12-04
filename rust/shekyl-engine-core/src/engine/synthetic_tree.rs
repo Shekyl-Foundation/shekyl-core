@@ -25,9 +25,9 @@ pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafEntry]) -> CurveTr
         group::{ff::PrimeField, GroupEncoding},
         Ciphersuite,
     };
-    use dalek_ff_group::EdwardsPoint as DfgEdwardsPoint;
     use shekyl_curve_generators::SELENE_HASH_INIT;
     use shekyl_ec_divisors::DivisorCurve;
+    use shekyl_ed25519::EdwardsPoint as DfgEdwardsPoint;
     use shekyl_fcmp_proofs::SELENE_FCMP_GENERATORS;
     use shekyl_helioselene::Selene;
     use shekyl_multiexp::multiexp_vartime;

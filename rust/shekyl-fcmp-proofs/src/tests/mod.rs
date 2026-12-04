@@ -7,8 +7,8 @@ use ciphersuite::{
     group::{Group, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
 use shekyl_ec_divisors::{DivisorCurve, ScalarDecomposition};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 use shekyl_helioselene::{Helios, Selene};
 use shekyl_multiexp::multiexp_vartime;
 

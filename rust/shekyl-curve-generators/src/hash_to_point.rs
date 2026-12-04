@@ -6,8 +6,8 @@
 use subtle::ConditionallySelectable;
 
 use curve25519_dalek::edwards::EdwardsPoint;
-use dalek_ff_group::FieldElement;
 use group::ff::{Field, PrimeField};
+use shekyl_ed25519::FieldElement;
 
 use crate::keccak256;
 

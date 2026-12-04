@@ -13,8 +13,8 @@ use rand_core::OsRng;
 use generic_array::typenum::U;
 
 use ciphersuite::{group::Group as _, Ciphersuite};
-use dalek_ff_group::Ed25519;
 use shekyl_ec_divisors::{DivisorError, ScalarDecomposition};
+use shekyl_ed25519::Ed25519;
 use shekyl_helioselene::{Helios, Selene};
 use shekyl_multiexp::multiexp_vartime;
 

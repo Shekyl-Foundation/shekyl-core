@@ -147,11 +147,11 @@ impl PqcKeyScalar {
     /// compress/decompress round-trip. Multiplies over the generator's
     /// precomputed basepoint table.
     #[must_use]
-    pub fn key_point(&self) -> dalek_ff_group::EdwardsPoint {
+    pub fn key_point(&self) -> shekyl_ed25519::EdwardsPoint {
         use curve25519_dalek::scalar::Scalar;
         // Canonical by the constructors' invariant; reduction is the identity.
         let k = Scalar::from_bytes_mod_order(self.0);
-        dalek_ff_group::EdwardsPoint(&*shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K_TABLE * &k)
+        shekyl_ed25519::EdwardsPoint(&*shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K_TABLE * &k)
     }
 }
 

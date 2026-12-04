@@ -256,8 +256,8 @@ impl<C: DivisorCurve> Interpolator<C> {
 #[test]
 fn test_div_x_c() {
     use crate::Poly;
-    use dalek_ff_group::Scalar;
     use rand_core::OsRng;
+    use shekyl_ed25519::Scalar;
 
     {
         assert_eq!(
@@ -312,8 +312,8 @@ fn test_div_x_c() {
 
 #[test]
 fn interpolation() {
-    use dalek_ff_group::Scalar;
     use rand_core::OsRng;
+    use shekyl_ed25519::Scalar;
 
     for i in 2..256 {
         let mut evals = vec![Scalar::ZERO; i];

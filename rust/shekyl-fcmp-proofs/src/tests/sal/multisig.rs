@@ -7,7 +7,7 @@ use transcript::{RecommendedTranscript, Transcript};
 use zeroize::Zeroize;
 
 use ciphersuite::group::Group;
-use dalek_ff_group::{EdwardsPoint, Scalar};
+use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_multiexp::BatchVerifier;
 
 use shekyl_frost::tests::{algorithm_machines, key_gen, sign};

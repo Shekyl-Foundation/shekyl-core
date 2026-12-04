@@ -40,7 +40,7 @@ use ciphersuite::{
     group::{ff::PrimeField, Group, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 
 use shekyl_curve_generators::T;
 use shekyl_types::TxSignableHash;

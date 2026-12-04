@@ -146,7 +146,7 @@ shekyl-multiexp = { workspace = true, features = ["std"] }
 # `StakeEngineError::RngSourceFailed`); declared explicitly rather than relying on
 # transitive feature unification from sibling crypto deps.
 rand_core = { version = "0.6", features = ["std"] }
-dalek-ff-group = { path = "../shekyl-ed25519" }
+shekyl-ed25519 = { path = "../shekyl-ed25519" }
 ciphersuite = "0.4"
 # The multisig spend ceremony (Option E′) lives in its own crate,
 # `shekyl-multisig` (MS-1(a)): the dependency list *there* is the structural "no
@@ -489,7 +489,7 @@ shekyl-multiexp = { workspace = true, features = ["std"] }
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
 ciphersuite = "0.4"
 shekyl-helioselene = { path = "../shekyl-helioselene" }
-dalek-ff-group = { path = "../shekyl-ed25519" }
+shekyl-ed25519 = { path = "../shekyl-ed25519" }
 rand_core = "0.6"
 
 # `client_requests` builds `valgrind-requests`, whose build script refuses

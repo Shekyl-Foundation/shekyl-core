@@ -35,11 +35,11 @@
 //! points, would spend the measurement's whole budget on corpus construction.
 
 use ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
-use dalek_ff_group::{EdwardsPoint, Scalar};
 use rand_core::OsRng;
 use shekyl_crypto_pq::derivation::derive_pqc_public_key;
 use shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf;
 use shekyl_curve_generators::T;
+use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_fcmp::leaf::{PqcKeyScalar, PqcLeafScalar};
 use shekyl_fcmp::proof::{self, BranchLayer, KeyImage, ProveInput};
 use shekyl_fcmp::tree::{

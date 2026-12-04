@@ -32,12 +32,12 @@
 use ciphersuite::group::ff::PrimeField;
 use ciphersuite::group::{Group, GroupEncoding};
 use ciphersuite::Ciphersuite;
-use dalek_ff_group::{EdwardsPoint, Scalar};
 use rand_core::{CryptoRng, RngCore};
 use shekyl_ct_balance::{check_commitment_masks, MaskSubject, OutputPointsError};
 use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J};
 use shekyl_curve_generators::{SELENE_HASH_INIT, T};
 use shekyl_ec_divisors::DivisorCurve;
+use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_fcmp::proof::{
     prove_with_rng, verify, BranchLayer, KeyImage, ProveInput, ShekylFcmpProof, VerifyError,
 };

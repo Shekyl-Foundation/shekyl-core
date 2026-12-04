@@ -26,7 +26,7 @@ use ciphersuite::{
     group::{ff::PrimeField, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint};
+use shekyl_ed25519::{Ed25519, EdwardsPoint};
 use shekyl_helioselene::{Helios, Selene};
 
 pub use fcmps;

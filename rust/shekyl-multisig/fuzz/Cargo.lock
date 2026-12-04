@@ -213,7 +213,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ae44ce6224d75ced726e5597265b8f334b9bf4767b8b42e058f2304005d8475"
 dependencies = [
- "dalek-ff-group 0.4.6",
+ "dalek-ff-group",
  "digest",
  "elliptic-curve",
  "ff",
@@ -313,23 +313,6 @@ version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "231684731518402967286b76bedadedfd6b0867f814e2cd41d4a82bedea2902a"
 dependencies = [
- "crypto-bigint",
- "curve25519-dalek",
- "digest",
- "ff",
- "group",
- "rand_core",
- "rustversion",
- "sha2",
- "subtle",
- "zeroize",
-]
-
-[[package]]
-name = "dalek-ff-group"
-version = "0.5.0"
-dependencies = [
- "ciphersuite",
  "crypto-bigint",
  "curve25519-dalek",
  "digest",
@@ -1194,10 +1177,10 @@ dependencies = [
  "ciphersuite",
  "crypto-bigint",
  "curve25519-dalek",
- "dalek-ff-group 0.5.0",
  "group",
  "sha3",
  "shekyl-curve-io",
+ "shekyl-ed25519",
  "shekyl-fcmp-membership",
  "shekyl-gbp",
  "shekyl-helioselene",
@@ -1266,10 +1249,10 @@ name = "shekyl-ec-divisors"
 version = "0.1.0"
 dependencies = [
  "crypto-bigint",
- "dalek-ff-group 0.5.0",
  "ff",
  "group",
  "rand_core",
+ "shekyl-ed25519",
  "std-shims",
  "subtle",
  "zeroize",
@@ -1283,6 +1266,23 @@ dependencies = [
  "generic-array 1.4.5",
  "shekyl-gbp-circuit",
  "std-shims",
+]
+
+[[package]]
+name = "shekyl-ed25519"
+version = "0.5.0"
+dependencies = [
+ "ciphersuite",
+ "crypto-bigint",
+ "curve25519-dalek",
+ "digest",
+ "ff",
+ "group",
+ "rand_core",
+ "rustversion",
+ "sha2",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -1322,7 +1322,6 @@ version = "3.1.0"
 dependencies = [
  "ciphersuite",
  "curve25519-dalek",
- "dalek-ff-group 0.5.0",
  "flexible-transcript",
  "rand_chacha",
  "rand_core",
@@ -1332,6 +1331,7 @@ dependencies = [
  "shekyl-curve-generators",
  "shekyl-dkg-dealer",
  "shekyl-ec-divisors",
+ "shekyl-ed25519",
  "shekyl-fcmp-proofs",
  "shekyl-frost",
  "shekyl-gbp",
@@ -1368,7 +1368,6 @@ version = "0.1.0"
 dependencies = [
  "blake2",
  "ciphersuite",
- "dalek-ff-group 0.5.0",
  "flexible-transcript",
  "generic-array 1.4.5",
  "rand_chacha",
@@ -1376,6 +1375,7 @@ dependencies = [
  "shekyl-curve-generators",
  "shekyl-ec-divisors",
  "shekyl-ec-gadgets",
+ "shekyl-ed25519",
  "shekyl-fcmp-membership",
  "shekyl-frost",
  "shekyl-gbp",
@@ -1391,12 +1391,12 @@ name = "shekyl-frost"
 version = "0.11.1"
 dependencies = [
  "ciphersuite",
- "dalek-ff-group 0.5.0",
  "digest",
  "flexible-transcript",
  "rand_chacha",
  "rand_core",
  "shekyl-dkg",
+ "shekyl-ed25519",
  "shekyl-multiexp",
  "shekyl-schnorr",
  "subtle",
@@ -1444,12 +1444,12 @@ dependencies = [
  "blake2",
  "ciphersuite",
  "crypto-bigint",
- "dalek-ff-group 0.5.0",
  "ff",
  "group",
  "rand_core",
  "shekyl-ct-barrier",
  "shekyl-ec-divisors",
+ "shekyl-ed25519",
  "std-shims",
  "subtle",
  "zeroize",
