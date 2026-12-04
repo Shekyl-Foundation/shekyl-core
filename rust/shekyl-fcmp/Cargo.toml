@@ -56,7 +56,7 @@ shekyl-frost = { path = "../shekyl-frost", features = ["ed25519"], optional = tr
 # The dealer split of a new group's `y_group` (`frost_sal::dealer_split`): the
 # same publisher and pin family as `modular-frost`, already in the lockfile as
 # its optional dependency.
-dkg-dealer = { version = "0.6", default-features = false, features = ["std"], optional = true }
+dkg-dealer = { path = "../shekyl-dkg-dealer", default-features = false, features = ["std"], optional = true }
 
 tracing = "0.1"
 thiserror.workspace = true

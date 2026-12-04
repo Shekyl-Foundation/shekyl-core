@@ -168,6 +168,10 @@ members = [
     # Recovery of a group key from its threshold shares (serai's dkg-recovery).
     # First-party since the serai round (2026-12-04); see its README.
     "shekyl-dkg-recovery",
+    # A trusted dealer's key generation (serai's dkg-dealer), the dealer split
+    # of a new multisig group. First-party since the serai round (2026-12-04);
+    # see its README.
+    "shekyl-dkg-dealer",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked

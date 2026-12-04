@@ -381,8 +381,6 @@ dependencies = [
 [[package]]
 name = "dkg-dealer"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baf1230af3c12aa00106bbb6483b036dc7793e920802bbf9b4e7af6cf5ec41c0"
 dependencies = [
  "ciphersuite",
  "dkg",
