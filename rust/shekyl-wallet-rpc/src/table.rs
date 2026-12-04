@@ -78,7 +78,7 @@ const ROWS: &[Row] = &[
     rejected("daemon-address", "use daemon-endpoint and daemon-bundle-file for the node’s authenticated channel"),
     rejected("proxy", "use daemon-socks with daemon-endpoint to reach the node through SOCKS5"),
     row("daemon-bundle-file", Kind::PATH, Default::Unset, Surface::Both, "The node's public bundle exported by shekyl-cli rpc bundle show. Required with daemon-endpoint."),
-    row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client.key"), Surface::Both, "The owner-only account key, created on first channel use."),
+    row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client-<network>.key"), Surface::Both, "The owner-only account key, created on first channel use."),
     row("daemon-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "The daemon on another computer: an IP address and a port, or an onion and a port (reached through daemon-socks). Unset is this computer's node."),
     rejected("daemon-socket-file", NO_DAEMON_SOCKET),
     row("daemon-socks", Kind::Endpoint(EndpointRule::Any), Default::Unset, Surface::Both, "A SOCKS5 proxy to reach daemon-endpoint through; the proxy resolves its name. Required for an onion."),

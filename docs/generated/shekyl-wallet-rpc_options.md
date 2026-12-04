@@ -11,7 +11,7 @@
 | `rpc-username` | secret (file only, never shown) | — | file | no | The HTTP basic user clients must give. Set with rpc-password, or neither. |
 | `rpc-password` | secret (file only, never shown) | — | file | no | The HTTP basic password clients must give. Set with rpc-username, or neither. |
 | `daemon-bundle-file` | absolute path | — | both | no | The node's public bundle exported by shekyl-cli rpc bundle show. Required with daemon-endpoint. |
-| `rpc-key-file` | absolute path | this account's root and rpc-client.key | both | no | The owner-only account key, created on first channel use. |
+| `rpc-key-file` | absolute path | this account's root and rpc-client-<network>.key | both | no | The owner-only account key, created on first channel use. |
 | `daemon-endpoint` | IP endpoint or v3 onion with a port | — | both | no | The daemon on another computer: an IP address and a port, or an onion and a port (reached through daemon-socks). Unset is this computer's node. |
 | `daemon-socks` | IP endpoint (`address:port`) | — | both | no | A SOCKS5 proxy to reach daemon-endpoint through; the proxy resolves its name. Required for an onion. |
 | `log-file` | absolute path | — | both | no | A log file. Unset, the server logs to standard error and writes no file. |

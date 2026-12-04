@@ -80,7 +80,7 @@ const ROWS: &[Row] = &[
     row("daemon-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "The daemon on another computer: an IP address and a port, or an onion and a port (reached through daemon-socks). Unset is this computer's node."),
     rejected("daemon-socket-file", shekyl_wallet_rpc::table::NO_DAEMON_SOCKET),
     row("daemon-bundle-file", Kind::PATH, Default::Unset, Surface::Both, "The node's public bundle, as `rpc bundle show` prints it on that node. Set, the enrollment words reach the node at daemon-endpoint over the channel, and daemon-endpoint is required."),
-    row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client.key"), Surface::Both, "This client's channel key, readable by this account alone."),
+    row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client-<network>.key"), Surface::Both, "This client's channel key, readable by this account alone."),
     row("wallet-rpc-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "An external shekyl-wallet-rpc to use instead of hosting one: an IP address and a port, or an onion and a port (reached through daemon-socks)."),
     row("wallet-rpc-socket-file", Kind::PATH, Default::Unset, Surface::Both, "An external shekyl-wallet-rpc's Unix socket, in place of wallet-rpc-endpoint. Not on Windows."),
     row("daemon-socks", Kind::Endpoint(EndpointRule::Any), Default::Unset, Surface::Both, "A SOCKS5 proxy for the connections to another computer; the proxy resolves names. Required for an onion."),

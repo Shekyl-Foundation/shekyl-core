@@ -15,10 +15,27 @@ use shekyl_rpc_grants::GrantSet;
 
 use super::{bundle_from_text, read_client_key, ChannelFault, ChannelTarget, Leg, Pool};
 
-/// The account key used by all wallets and by the CLI's enrollment words.
-pub fn default_key_file() -> Result<PathBuf, String> {
+/// The stem of the account key's file name. The network's name follows it,
+/// so each network's enrollment is its own key (IG-Q108).
+pub const KEY_FILE_STEM: &str = "rpc-client";
+
+/// The account key's file inside the per-account root `root`:
+/// `rpc-client-<network>.key`. One key per account per network, shared by
+/// `shekyl-cli`, `shekyl-wallet-rpc` and the GUI wallet (Rick, 2026-11-23).
+#[must_use]
+pub fn key_file_in(root: &Path, network: Network) -> PathBuf {
+    root.join(format!("{KEY_FILE_STEM}-{}.key", network.name()))
+}
+
+/// The account key used by all wallets and by the CLI's enrollment words
+/// on `network`, when `rpc-key-file` is unset.
+///
+/// # Errors
+///
+/// The account has no home directory: `rpc-key-file` must be set.
+pub fn default_key_file(network: Network) -> Result<PathBuf, String> {
     shekyl_os_account::per_account_root()
-        .map(|root| root.join("rpc-client.key"))
+        .map(|root| key_file_in(&root, network))
         .ok_or_else(|| "set rpc-key-file: this account has no home directory".to_owned())
 }
 
@@ -54,7 +71,7 @@ pub fn account_target(
 ) -> Result<ChannelTarget, ChannelFault> {
     let path = match key_file {
         Some(path) => path.to_owned(),
-        None => default_key_file().map_err(ChannelFault::Local)?,
+        None => default_key_file(network).map_err(ChannelFault::Local)?,
     };
     let key = match read_client_key(&path).map_err(ChannelFault::Local)? {
         Some(key) => key,
@@ -137,5 +154,30 @@ impl WalletChannel {
     #[must_use]
     pub fn bound(&self) -> Duration {
         self.within
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each network's key is its own file, named by the network's row, so a
+    /// testnet enrollment never stands in for a mainnet one.
+    #[test]
+    fn each_network_has_its_own_key_file() {
+        let root = Path::new("root");
+        let names: Vec<PathBuf> = Network::ALL
+            .into_iter()
+            .map(|network| key_file_in(root, network))
+            .collect();
+        assert_eq!(
+            key_file_in(root, Network::Testnet),
+            root.join("rpc-client-testnet.key")
+        );
+        for (i, a) in names.iter().enumerate() {
+            for b in &names[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
     }
 }

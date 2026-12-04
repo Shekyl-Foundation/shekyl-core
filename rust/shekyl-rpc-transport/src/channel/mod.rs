@@ -62,4 +62,6 @@ pub use session::{is_submission, Session};
 pub use sync::ChannelDaemon;
 
 mod wallet;
-pub use wallet::{account_target, default_key_file, RemoteNode, WalletChannel};
+pub use wallet::{
+    account_target, default_key_file, key_file_in, RemoteNode, WalletChannel, KEY_FILE_STEM,
+};

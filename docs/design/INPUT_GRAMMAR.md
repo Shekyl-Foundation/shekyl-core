@@ -543,8 +543,8 @@ Legend as §5: **R** rename or fold, **K** kept, **X** REJECTED row, **–** rem
 | `wallet` (alias `engine-file`) | `wallet-file` | path | unset | both | | R (IG-3: a path ends in `file`); the alias goes. The absolute path of `<dir>/<name>.wallet`: the folder is the wallet directory and the server opens `<name>`. Another shape is refused, as is a `wallet-dir` naming another folder. Unconstructible with `wallet-rpc-endpoint` or `wallet-rpc-socket-file`, whose wallets are on that server's computer: `wallet open <name>` opens one |
 | `daemon-address` | `daemon-endpoint` | peer-endpoint | unset: "this computer" (RT-15) | both | | R (IG-Q31, default amended by RT-W10 step 5, Rick 2026-11-17: unset is the node this account runs, on its owner's leg, never a plaintext port; a wallet beside a service is told the service's view listener to set): an IP or an onion, because a local wallet with a remote daemon over Tor is a supported posture; a hostname or URL is refused |
 | (`daemon-address` `uds://`) | `daemon-socket-file` | | | | | X (Rick, 2026-11-18, RT-15): a client names "this computer" by its network alone, so it cannot name a wrong socket; `daemon-endpoint` unset is this account's node |
-| — | `daemon-bundle-file` | path | unset | both | | N (IG-Q108): the node's bundle as `rpc bundle show` prints it; set, the enrollment words reach the node at an explicit `daemon-endpoint` over the channel (the row's default is the plaintext listener, and `rpc-listen` has no default port) |
-| — | `rpc-key-file` | path | the account root + `rpc-shekyl-cli-<network>.key` | both | | N (IG-Q108, IG-Q109): this client's channel key, readable by this account alone; a file anyone else can read is refused |
+| — | `daemon-bundle-file` | path | unset | both | | N (IG-Q108): the node's bundle as `rpc bundle show` prints it; set, the client reaches the node at its `daemon-endpoint` over the channel; unset, it reaches "this computer" on its owner's leg (RT-15). No default reaches a plaintext listener: RT-W12 step 3 deleted the admin listener |
+| — | `rpc-key-file` | path | the account root + `rpc-client-<network>.key` | both | | N (IG-Q108, IG-Q109): this client's channel key, readable by this account alone; a file anyone else can read is refused |
 | `rpc-url` | `wallet-rpc-endpoint` | peer-endpoint | unset | both | | R (IG-Q31); set means an external `shekyl-wallet-rpc`, not self-hosting |
 | (`rpc-url` `uds://`) | `wallet-rpc-socket-file` | path | unset | both | | N; unconstructible together with `wallet-rpc-endpoint` |
 | `proxy` | `daemon-socks` | endpoint | unset | both | | R; SOCKS5, names resolved by the proxy |
@@ -1694,6 +1694,16 @@ words require an explicit `daemon-endpoint`: `rpc-listen` has no default
 port, and `daemon-endpoint`'s default is the plaintext listener. The
 values are the peer-endpoint and endpoint kinds (IG-Q31); a URL or a
 hostname is refused.
+**Amended for RT-W12 (Rick, 2026-11-23 and 2026-12-04).** The wallet
+clients' key is one per account per network, `rpc-client-<network>.key`
+in the account root, shared by `shekyl-cli`, `shekyl-wallet-rpc` and the
+GUI wallet (`shekyl_rpc_transport::channel::default_key_file`); the
+tunnel keeps its own, `rpc-shekyl-rpc-tunnel-<network>.key`, under its
+own account. Every client, the GUI included, asks for every grant and the
+node clamps the request to the key's ceiling; no client names its own
+grants. `daemon-endpoint` unset is "this computer" on its owner's leg
+(RT-W10 step 5), and RT-W12 step 3 deletes the plaintext admin listener,
+so no default reaches a plaintext listener.
 
 **IG-Q109 — making a client's key and showing its fingerprint — RULED
 2026-11-15, as recommended.** A key is made only when asked, never as a
