@@ -27,6 +27,13 @@ Usage:
   ct_branch_gate.py --selftest
 ARCH: x86_64 | aarch64 | x86_64-pe (windows-gnu) | x86_64-msvc | x86_64-macho | aarch64-macho
 
+Omitting --subject selects the release set. Each subject carries a role — enforce,
+report, or caller — and that run enforces the first and reports the second. A
+caller-judged subject is absent from the set: the frame that inlined it is judged.
+--report-only requires --subject; passing it alone is an error, so one flag cannot
+narrow a release run. A caller that names --subject owns its set (the tunnel gates
+fips203 only).
+
 x86_64-msvc reads a PE linked by MSVC's toolchain, whose line tables are in the PDB beside it (the
 path the PE records). LLVM's `llvm-symbolizer` reads it with LLVM's native PDB reader, which needs no
 Windows component. The image has no symbol table, so functions are the ranges of its exception
@@ -36,34 +43,73 @@ names as panics.
 
 import argparse
 import collections
+import contextlib
+import dataclasses
+import enum
 import hashlib
+import io
 import os
 import re
 import subprocess
 import sys
 import tempfile
 
-# Secret-handling source regions, by the path addr2line reports.
+
+class Role(enum.Enum):
+    """How a run that names no --subject treats a subject.
+
+    ENFORCE fails the run on an unclassified branch, and when the subject matches
+    no branch. REPORT is printed and does not fail the run. CALLER is not a
+    release subject: the frame that inlined it is judged.
+    """
+
+    ENFORCE = "enforce"
+    REPORT = "report"
+    CALLER = "caller"
+
+
+@dataclasses.dataclass(frozen=True)
+class Subject:
+    """A secret-handling source region and the role the release run gives it.
+
+    `pattern` is the compiled regex addr2line paths are matched against.
+    `role` is a Role. A string cannot stand in for one: constructing a subject
+    is where a new region chooses how the release run treats it.
+    """
+
+    pattern: re.Pattern
+    role: Role
+
+    def __post_init__(self):
+        if not isinstance(self.pattern, re.Pattern):
+            raise TypeError(f"a subject's pattern is a compiled regex, not {type(self.pattern).__name__}")
+        if not isinstance(self.role, Role):
+            raise TypeError(f"a subject's role is a Role, not {type(self.role).__name__}")
+
+
+# Secret-handling source regions, by the path addr2line reports. The role is the
+# release run's treatment of that subject (CRYPTO_AUDIT.md §2.2). Order within a
+# role is the order of the release set; roles are not interleaved in that set.
 SUBJECTS = {
     # HelioseleneField's arithmetic (red256/red512/red1, Sub, invert, pow, sqrt) and its wrappers.
-    "helioselene-field": re.compile(r"helioselene/src/field/"),
+    "helioselene-field": Subject(re.compile(r"helioselene/src/field/"), Role.ENFORCE),
     # ML-KEM (fips203): decapsulation's K-PKE decrypt/encrypt, NTT, compress/decompress, the compare.
-    "fips203": re.compile(r"fips203[^ ]*/src/"),
+    "fips203": Subject(re.compile(r"fips203[^ ]*/src/"), Role.ENFORCE),
     # ML-DSA (fips204): the coefficient helpers its fork made branch-free.
     # A git dependency (the Shekyl fork) sits at `fips204-<hash>/<rev>/src/`, a registry one at
     # `fips204-<version>/src/`.
-    "fips204-helpers": re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"),
+    "fips204-helpers": Subject(re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"), Role.ENFORCE),
     # ec-divisors (FCMP++'s divisor code: `Divisor::merge`, the polynomial arithmetic). Its own
     # selects go through `subtle`; this subject counts the branches its source lines carry.
-    "divisors": re.compile(r"crypto/divisors/src/"),
+    "divisors": Subject(re.compile(r"crypto/divisors/src/"), Role.ENFORCE),
     # ff's batch inversion (inlined copies of the field arithmetic).
-    "ff-batch": re.compile(r"/ff-0\.13[^/]*/src/batch\.rs"),
+    "ff-batch": Subject(re.compile(r"/ff-0\.13[^/]*/src/batch\.rs"), Role.ENFORCE),
     # The prover: generalized-bulletproofs and its circuit abstraction and EC gadgets, and FCMP++.
-    "prover": re.compile(r"crypto/(?:generalized-bulletproofs[^/]*|fcmps)/"),
+    "prover": Subject(re.compile(r"crypto/(?:generalized-bulletproofs[^/]*|fcmps)/"), Role.REPORT),
     # ML-DSA signing (fips204), all of it (the `fips204-helpers` subject is its old, narrower form).
-    "fips204": re.compile(r"fips204[^ ]*/src/"),
+    "fips204": Subject(re.compile(r"fips204[^ ]*/src/"), Role.REPORT),
     # subtle, when inlined under a subject (ct_ne, conditional_assign): judged by its caller's frame.
-    "subtle": re.compile(r"subtle-[0-9.]+/src/"),
+    "subtle": Subject(re.compile(r"subtle-[0-9.]+/src/"), Role.CALLER),
 }
 TOOLS = {
     "aarch64": ("aarch64-linux-gnu-objdump", "aarch64-linux-gnu-addr2line"),
@@ -353,7 +399,7 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
     listing = []
     for addr, name, back, panic, mnemonic in branches:
         fs = where.get(addr, [])
-        hit = [(s, f) for f in fs for s in subjects if SUBJECTS[s].search(f[1])]
+        hit = [(s, f) for f in fs for s in subjects if SUBJECTS[s].pattern.search(f[1])]
         if not hit:
             continue
         # The innermost frame of an ENFORCING subject takes the branch, wherever it sits in the
@@ -418,9 +464,174 @@ def verdict(tally, unclassified, examples, listing, subjects, report_only, out=p
     return 0
 
 
+class SubjectSelectionError(Exception):
+    """The flags do not name a usable subject set."""
+
+
+def release_subjects():
+    """Return (names, report_only) for a run that names no --subject.
+
+    `names` is every ENFORCE subject, then every REPORT subject, each group in
+    SUBJECTS order. CALLER subjects are absent. `report_only` is the REPORT names.
+    """
+    enforcing = [name for name, subject in SUBJECTS.items() if subject.role is Role.ENFORCE]
+    report = [name for name, subject in SUBJECTS.items() if subject.role is Role.REPORT]
+    return enforcing + report, set(report)
+
+
+def select_subjects(named, report_only):
+    """Return (subjects, report_only) for a run.
+
+    `named` is the --subject list, or None when the caller passed none.
+    `report_only` is the --report-only list.
+
+    None selects the release set. --report-only with no --subject is an error:
+    that flag names the caller's own set. A list is used as given, and each
+    --report-only name is added to it. An empty result, or a name that is not a
+    subject, is an error.
+    """
+    report_only = list(report_only or [])
+    if named is None:
+        if report_only:
+            raise SubjectSelectionError(
+                "--report-only names a caller's own set; pass --subject, "
+                "or omit both for the release set"
+            )
+        subjects, report = release_subjects()
+    else:
+        named = list(named)
+        subjects = named + [name for name in report_only if name not in named]
+        report = set(report_only)
+    if not subjects:
+        raise SubjectSelectionError("the subject set is empty")
+    unknown = [name for name in subjects if name not in SUBJECTS]
+    if unknown:
+        raise SubjectSelectionError(f"unknown subject(s): {', '.join(unknown)}")
+    return subjects, report
+
+
+def parser():
+    """The command line. Omitting --subject selects the release set."""
+    names, report = release_subjects()
+    enforcing = ", ".join(name for name in names if name not in report)
+    reporting = ", ".join(name for name in names if name in report)
+    command = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    command.add_argument("binary", nargs="?")
+    command.add_argument("arch", nargs="?", choices=sorted(TOOLS))
+    command.add_argument(
+        "--subject",
+        action="append",
+        choices=sorted(SUBJECTS),
+        help=(
+            "subject to gate; may repeat. Omit this and --report-only for the release set "
+            f"(enforce {enforcing}; report {reporting})"
+        ),
+    )
+    command.add_argument(
+        "--report-only",
+        action="append",
+        default=[],
+        choices=sorted(SUBJECTS),
+        help="with --subject, a subject that is printed and does not fail the run. Requires --subject",
+    )
+    command.add_argument("--allow", action="append", default=[], help="allowlist file; may repeat")
+    command.add_argument("--list", action="store_true", help="print every unclassified branch with its frames")
+    command.add_argument("--selftest", action="store_true")
+    return command
+
+
 def selftest():
     """Plant source files and synthetic branches; require each rule to hold."""
     ok = True
+    # Independent of SUBJECTS. A role change or a dropped name fails here until
+    # this list is edited on purpose.
+    release_names = (
+        "helioselene-field",
+        "fips203",
+        "fips204-helpers",
+        "divisors",
+        "ff-batch",
+        "prover",
+        "fips204",
+    )
+    release_report = frozenset({"prover", "fips204"})
+    caller_judged = frozenset({"subtle"})
+    enforcing = tuple(name for name in release_names if name not in release_report)
+    by_role = {role: [] for role in Role}
+    roles_are_roles = True
+    for name, subject in SUBJECTS.items():
+        if subject.role not in by_role:
+            roles_are_roles = False
+            continue
+        by_role[subject.role].append(name)
+    got_names, got_report = select_subjects(None, [])
+    named_subjects, named_report = select_subjects(["fips203"], [])
+    added_subjects, added_report = select_subjects(["helioselene-field"], ["prover"])
+    empty_text = None
+    try:
+        select_subjects([], [])
+    except SubjectSelectionError as err:
+        empty_text = str(err)
+    unknown_text = None
+    try:
+        select_subjects(["not-a-subject"], [])
+    except SubjectSelectionError as err:
+        unknown_text = str(err)
+    bad_role = False
+    try:
+        Subject(re.compile("x"), "enforce")
+    except TypeError:
+        bad_role = True
+    omitted = parser().parse_args(["bin", "x86_64"])
+    # The action's help, not the wrapped --help rendering: textwrap splits on
+    # the hyphens in flag names, so the rendered text is not the sentence.
+    option_help = {
+        action.option_strings[0]: action.help or ""
+        for action in parser()._actions if action.option_strings
+    }
+    report_only_status = None
+    report_only_err = io.StringIO()
+    with contextlib.redirect_stderr(report_only_err):
+        try:
+            report_only_status = main(["missing-bin", "x86_64", "--report-only", "prover"])
+        except SystemExit as err:
+            report_only_status = err.code
+        except Exception:
+            # Selection did not refuse, and the run went on to read a binary.
+            report_only_status = None
+    release_cases = [
+        ("no --subject selects the pinned release set",
+         got_names == list(release_names) and got_report == set(release_report)),
+        ("roles partition the subjects into that set",
+         roles_are_roles
+         and tuple(by_role[Role.ENFORCE]) == enforcing
+         and frozenset(by_role[Role.REPORT]) == release_report
+         and frozenset(by_role[Role.CALLER]) == caller_judged
+         and set(SUBJECTS) == set(release_names) | set(caller_judged)),
+        ("a subject role is a Role", bad_role),
+        ("omitting --subject leaves the flag unset",
+         omitted.subject is None and omitted.report_only == []),
+        ("the --subject help states the release default",
+         "Omit this and --report-only for the release set" in option_help["--subject"]
+         and all(name in option_help["--subject"] for name in release_names)
+         and "subtle" not in option_help["--subject"]
+         and option_help["--report-only"].endswith("Requires --subject")),
+        ("a named subject owns the set",
+         named_subjects == ["fips203"] and named_report == set()),
+        ("--report-only adds to a named set and does not enforce it",
+         added_subjects == ["helioselene-field", "prover"] and added_report == {"prover"}),
+        ("--report-only without --subject fails before the binary is read",
+         report_only_status == 2 and "pass --subject" in report_only_err.getvalue()),
+        ("an empty subject list is an error", empty_text == "the subject set is empty"),
+        ("an unknown subject is an error",
+         unknown_text is not None and unknown_text.startswith("unknown subject(s):")),
+    ]
+    for name, passed in release_cases:
+        print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
+        ok &= passed
     with tempfile.TemporaryDirectory() as t:
         src = os.path.join(t, "shekyl-helioselene", "src", "field", "verified")
         os.makedirs(src)
@@ -482,23 +693,16 @@ def selftest():
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("binary", nargs="?")
-    p.add_argument("arch", nargs="?", choices=sorted(TOOLS))
-    p.add_argument("--subject", action="append", choices=sorted(SUBJECTS))
-    p.add_argument("--report-only", action="append", default=[], choices=sorted(SUBJECTS),
-                   help="a subject that is printed but never fails (under review)")
-    p.add_argument("--allow", action="append", default=[], help="allowlist file; may repeat")
-    p.add_argument("--list", action="store_true", help="print every unclassified branch with its frames")
-    p.add_argument("--selftest", action="store_true")
-    a = p.parse_args(argv)
+    command = parser()
+    a = command.parse_args(argv)
     if a.selftest:
         return selftest()
     if not a.binary or not a.arch:
-        p.error("BINARY and ARCH are required")
-    subjects = (a.subject or []) + [s for s in a.report_only if s not in (a.subject or [])]
-    if not subjects:
-        p.error("name at least one --subject")
+        command.error("BINARY and ARCH are required")
+    try:
+        subjects, report_only = select_subjects(a.subject, a.report_only)
+    except SubjectSelectionError as err:
+        command.error(str(err))
     allowed = load_allowlist(a.allow)
     functions = disassemble(a.binary, a.arch)
     if a.arch == "x86_64-msvc":
@@ -523,7 +727,7 @@ def main(argv=None):
         print("FAIL: the binary has no line tables")
         return 1
     print(f"{a.arch} {os.path.basename(a.binary)}")
-    return verdict(*classify(branches, where, subjects, allowed, a.list, set(a.report_only)), subjects, set(a.report_only))
+    return verdict(*classify(branches, where, subjects, allowed, a.list, report_only), subjects, report_only)
 
 
 if __name__ == "__main__":
