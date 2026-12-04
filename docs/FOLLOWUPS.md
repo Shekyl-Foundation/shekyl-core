@@ -11,7 +11,6 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
-- **`stake_in` refuses an amount that cannot bond (ruled 2026-11-27).** The gate tests the user's amount alone, against the bond for the requested shards, the bond post's fee at today's floor and the exit fee, with its own `stake_in` code (`ARCHIVAL_BOND_POST_DELAY.md` §3.7). It reads the fee function PR A lands, so it is built with PR A. Falsify by: a `stake_in` of less than one bond plus its fees that the wallet accepts after PR A merges.
   - Owner: PR A, the fee on each transaction's own weight — [`ARCHIVAL_BOND_POST_DELAY.md`](design/ARCHIVAL_BOND_POST_DELAY.md) §3.7
   - Target: pre-genesis
 
@@ -336,6 +335,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`PHASE_2A_SEND_PATH.md`](design/PHASE_2A_SEND_PATH.md) (input selection; the ruling is `V3_WALLET_DECISION_LOG.md`, 2026-11-22)
   - Target: pre-genesis
 
+- **A transaction's age when first seen tells an observer how fast the sender's device proves (found 2026-11-28).** Every wallet anchors at `tip − REF_ANCHOR_AGE` (6) when it starts building ([`CURVE_TREE_CLIENT.md`](design/CURVE_TREE_CLIENT.md) §5.1), so the reference age is uniform on the wire. But the transaction leaves after its proofs are made, so its age when first seen is 6 plus its proving time in blocks. Its input count and depth are on the transaction, so an observer who times first sight against the reference height reads the sender's proving speed: a device-class fingerprint, under commitment 2. BD-Q3's "the first send carries reference age 6" ([`ARCHIVAL_BOND_POST_DELAY.md`](design/ARCHIVAL_BOND_POST_DELAY.md)) holds only while proving takes under a block. Today's largest spend, 8 inputs at depth 24, signs in 173 s on a Pi 4, more than one 120 s block (an ARM reading, 2026-11-28, not the floor device). At CEN-I4's derived cap the largest spends are 22 inputs on a shallow tree and 18 at depth 14, and their proving time on the floor device is the measurement this needs first. Falsify by: those two floor measurements, and a ruling that states how the send path equalizes the age at broadcast or accepts it with its cost stated.
+  - Owner: [`PHASE_2A_SEND_PATH.md`](design/PHASE_2A_SEND_PATH.md) (the send path; the uniformity it qualifies is [`CURVE_TREE_CLIENT.md`](design/CURVE_TREE_CLIENT.md) §5.1, and the bond post's case is BD-Q3)
+  - Target: pre-genesis
+
 - **The validator's remaining `unreachable!` arms: one structural, two type-carried.** Nine sites were read on #852's branch at its scenario-driver commit (E6 slice 6 review, 2026-09-24; the branch SHA first written here died in a rebase — the era of record is #852's merge into `dev`, and the falsifier below re-reads the tree at any era). Four were SI-7-deferred — a store invariant defending a validator panic — and were converted in the slice to `Corrupt::HoleBelowTip`, the halting class (`rules/mod.rs::recorded`, `pow.rs` D3's seed read, `timestamps.rs` C3's two window reads). One is compiler-proven (`difficulty.rs` `const ONE`, evaluated at build). One is priced-out by parameters with the analysis written at the site (`miner.rs::priced`). **Three remain, and none is remote-reachable today:** (1) *structural* — `timestamps.rs` C2 reads `cx.mtp_window: Option<_>` whose `None` is legal only at genesis and panics on the illegal pair; the fix is the type (a non-optional window above genesis, or a genesis-shaped context — the `connecting.is_zero()` early return is half the split); (2) *local-construction* — `timestamps.rs` `MtpWindow::is_above_median`'s FTL/width arms (the candidate is its own clock; C3 built the window at most eleven wide); (3) *local-construction* — `difficulty.rs` D4's `lwma1_next` `Count | Window | Overflow` arms (a monotone N+1 window past N; the walk refused a decrease before the fold). (2) and (3) would be carried by a `BoundedWindow` type; nothing external reaches either arm. The standard is `miner.rs:477`'s: a `unreachable!` in the validator is a panic a peer can trigger unless the argument is the type or the compiler. Falsify by `rg -n 'unreachable!' rust/shekyl-chain-rules/src --glob '!*tests*' --glob '!harness*'` returning only const-eval and type-carried sites.
   - Owner: [`CHAIN_RULES_CRATE.md`](design/CHAIN_RULES_CRATE.md) §8
   - Target: pre-genesis
@@ -468,8 +471,8 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`ENGINE_CADENCE_DRIVER.md`](design/ENGINE_CADENCE_DRIVER.md) (§3 leg 4)
   - Target: pre-genesis
 
-- **The claim leg prices an allowance, not the claim's weight.** The fee it pays and the relay policy's emission-claim hold are both taken at `CLAIM_PRICED_WEIGHT` (51 200, `cadence/claim.rs`), not the weight of the claim being built. The assembly reserve is separate and derived. A predictor from the assembled claim's shape replaces the allowance; the hold's test reads the same constant, so the hold follows with no second edit (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §5.26, ruling 9).
-  - Owner: [`ENGINE_CADENCE_DRIVER.md`](design/ENGINE_CADENCE_DRIVER.md) (§4)
+- **The claim's value gate rests on the fee floor following the block reward (ruled 2026-11-28).** A claim is made when its reward covers its own fee at the current rate (`ENGINE_CADENCE_DRIVER.md` §4); the fixed hold is deleted. That fee stays a small share of the reward only while the floor is reward-proportional, `F = R·C·w_ref/M²`. The floor's decoupling from the reward is ruled in direction and open in derivation (`ECONOMY_UMBRELLA_PLAN.md` §3.2 item 4, FL-R13's round). When the decoupled basis is chosen, the claim rule is re-checked against it: the claim's fee as a share of a late-chain staker's per-epoch reward, and how often the window floor forfeits. Falsify by: the decoupled-basis ruling, stating the claim rule's re-check and its result.
+  - Owner: [`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §1 — EUP-5 G (FL-R13's round)
   - Target: pre-genesis
 
 - **Q11 zero-fee-input emission claim has no settlement evidence** (destitute mint-pays-fee; named blocker: accrual has no claim-match set).
@@ -734,6 +737,7 @@ Default. Lands before genesis if it should exist at launch.
 
 - **Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.**
   - Target: pre-genesis
+  - Carries: a persona is funded once (decision log 2026-09-20), so when assignment exists the `stake_in` bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7) is sized for the whole assigned set; today it sizes for the cheapest bond, one floor (ruled 2026-11-28).
 
 - **F5 pruning inherits two constraints from the CompleteTree round** (recorded 2026-08-16; `COMPLETETREE_ACTIVATION.md` §10 item 2).
   - Target: pre-genesis

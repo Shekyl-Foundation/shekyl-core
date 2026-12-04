@@ -1323,10 +1323,13 @@ mod emission_claim_assembly {
     use crate::engine::bond_assembly::SpentRecordsDurablyPruned;
     use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
     use crate::engine::emission_claim::test_fixtures::{snapshot, source_with};
-    use crate::engine::emission_claim::{assemble_claims, derive_claimable_epochs};
+    use crate::engine::emission_claim::{derive_claimable_epochs, size_claims, EmissionClaimError};
     use crate::engine::emission_source::EmissionClaimSource;
+    use crate::engine::fee_policy::ValidatedFeeEstimates;
     use crate::engine::stake_engine::helpers::derive_spend_parts;
     use crate::engine::synthetic_tree::consistent_synthetic_path;
+    use crate::engine::traits::FeeEstimates;
+    use shekyl_rpc_client::FeeRate;
 
     /// The known-claimable source shape shared with the `emission_claim`
     /// step-7 differential (settled = 10, epochs 4 and 5 claimable) — one
@@ -1383,6 +1386,49 @@ mod emission_claim_assembly {
                 },
                 fee: 10_000,
             }
+        }
+
+        /// The fee rates the differential is priced at: the lowest a daemon
+        /// can quote, one atomic unit per byte on every tier.
+        fn estimates() -> ValidatedFeeEstimates {
+            let one = || FeeRate::new(1).expect("a non-zero rate");
+            ValidatedFeeEstimates::try_new(FeeEstimates {
+                economy: one(),
+                standard: one(),
+                high: one(),
+            })
+            .expect("a monotone band")
+        }
+
+        /// Learn the claim's own fee from the actor's refusal of a swept fee
+        /// that is not that own fee. Nothing is proved on that send
+        /// ([`EmissionClaimError::FeeNotTheClaimsOwn`]). Production prices
+        /// the fee before it sweeps, so it does not take this round trip.
+        async fn priced(mut self, handle: &StakeEngineHandle) -> Self {
+            let h = handle
+                .mint_handle(PSlot::from_raw(0))
+                .await
+                .expect("slot 0 held");
+            match handle
+                .assemble_emission_claim(AssembleEmissionClaim {
+                    handle: h,
+                    operands: self.operands(),
+                    tree_ctx: self.tree_ctx.clone(),
+                    estimates: Self::estimates(),
+                    tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
+                })
+                .await
+            {
+                Err(StakeEngineError::EmissionClaim(EmissionClaimError::FeeNotTheClaimsOwn {
+                    swept,
+                    own,
+                })) => {
+                    assert_eq!(swept, self.fee, "the refusal names the swept fee");
+                    self.fee = own;
+                }
+                other => panic!("the first send is refused with the claim's own fee: {other:?}"),
+            }
+            self
         }
 
         /// Mint the sealed operands through the ONLY route there is:
@@ -1472,7 +1518,7 @@ mod emission_claim_assembly {
             .mint_handle(PSlot::from_raw(0))
             .await
             .expect("slot 0 held");
-        let shape = DifferentialShape::build();
+        let shape = DifferentialShape::build().priced(&handle).await;
         let DifferentialShape {
             keys,
             source,
@@ -1489,12 +1535,9 @@ mod emission_claim_assembly {
                 handle: h,
                 operands: shape.operands(),
                 tree_ctx: tree_ctx.clone(),
-                // Value gate disabled: this differential's subject is the
-                // daemon-side wire re-derivation, not the §4 floor (the
-                // fixture-family rewards sit below the production floor by
-                // construction; the gate has its own boundary test in
-                // `emission_claim.rs`).
-                fee_floor: 0,
+                // Priced at the lowest rate, the fee settled on the claim's
+                // own by `priced`.
+                estimates: DifferentialShape::estimates(),
                 tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
             })
             .await
@@ -1709,7 +1752,7 @@ mod emission_claim_assembly {
             .mint_handle(PSlot::from_raw(0))
             .await
             .expect("slot 0 held");
-        let shape = DifferentialShape::build();
+        let shape = DifferentialShape::build().priced(&handle).await;
         // One key, pinned, so the two assemblies share it.
         const TX_KEY: [u8; 32] = [0x5cu8; 32];
 
@@ -1719,7 +1762,7 @@ mod emission_claim_assembly {
                 handle: h,
                 operands: shape.operands(),
                 tree_ctx: shape.tree_ctx.clone(),
-                fee_floor: 0,
+                estimates: DifferentialShape::estimates(),
                 tx_key: shekyl_crypto_pq::TxKey::seeded(TX_KEY),
             })
             .await
@@ -1727,10 +1770,10 @@ mod emission_claim_assembly {
 
         // The driver's claim over the same records, the same terms the
         // handler derived (the claims leg is the handler's own
-        // `derive_claimable_epochs` → `assemble_claims`; the driver
+        // `derive_claimable_epochs` → `size_claims`; the driver
         // takes the terms as given), the same fee, tree and key.
         let derived = derive_claimable_epochs(&shape.source).expect("epochs 4 and 5 derive");
-        let claims = assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, 0)
+        let claims = size_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET)
             .expect("the differential's claims assemble");
         assert_eq!(claims.total_reward, reply.total_reward);
         let drivers = assemble_emission_claim(
@@ -1841,6 +1884,26 @@ mod drain_assembly_shape {
     use crate::engine::drain_assembly::{AssembleDrain, DrainAssemblyError, DrainDestination};
     use crate::engine::synthetic_tree::consistent_synthetic_path;
 
+    /// The funding inputs [`drain_fixture`] builds, and the depth of their
+    /// tree.
+    const DRAIN_FUNDING_INPUTS: usize = 2;
+    const DRAIN_FUNDING_DEPTH: u8 = 2;
+
+    /// The drain [`drain_fixture`]'s funding makes, paying `fee`, which each
+    /// test chooses: the actor builds at that fee and confirms the bytes
+    /// weigh what the shape predicts.
+    fn drain_at_fee(fee: u64) -> crate::engine::p_lane_fee::PricedShape {
+        use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+        PricedShape::at_fee(
+            PLaneShape::new(
+                PLaneLeg::Drain,
+                shekyl_tx_weight::InputCount::clamped(DRAIN_FUNDING_INPUTS),
+                shekyl_tx_weight::ProofLayers::new(DRAIN_FUNDING_DEPTH).expect("a proof depth"),
+            ),
+            AtomicUnits::from_raw(fee),
+        )
+    }
+
     /// Two REAL P-paid funding inputs (`600_000 + 400_000`) in one
     /// depth-consistent synthetic leaf chunk, plus a valid principal
     /// destination (a distinct persona's public triple — the drain does not
@@ -1864,7 +1927,7 @@ mod drain_assembly_shape {
             MintLineageOutput::ExternalTransfer,
         );
         let leaf_chunk = vec![leaf0, leaf1];
-        let depth = 2u8;
+        let depth = DRAIN_FUNDING_DEPTH;
         let (c1_layers, c2_layers, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
         let tree_ctx = TreeContext {
             reference_block: BlockHash::from_bytes([7u8; 32]),
@@ -1915,7 +1978,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: 600_000, // change = 1_000_000 - 600_000 - 10_000 > 0
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect("drain assembly completes end-to-end");
@@ -1978,6 +2041,56 @@ mod drain_assembly_shape {
         );
     }
 
+    /// A drain priced over fewer funding inputs than it spends is refused
+    /// after it proves: its fee paid for a lighter transaction than the one
+    /// built. Bites against the actor building at the priced fee without
+    /// confirming the bytes weigh what was priced.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_drain_priced_over_fewer_inputs_than_it_spends_is_refused() {
+        use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+        let handle = spawn_over(&[0], &[], None);
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let (funding, tree_ctx, dest, _available) = drain_fixture();
+        let fee = AtomicUnits::from_raw(10_000);
+        let layers =
+            shekyl_tx_weight::ProofLayers::new(DRAIN_FUNDING_DEPTH).expect("a proof depth");
+        let drain_over = |inputs: usize| {
+            PLaneShape::new(
+                PLaneLeg::Drain,
+                shekyl_tx_weight::InputCount::clamped(inputs),
+                layers,
+            )
+        };
+        let lighter = drain_over(DRAIN_FUNDING_INPUTS - 1);
+        let under_priced = PricedShape::at_fee(lighter, fee);
+        let err = handle
+            .assemble_drain(AssembleDrain {
+                handle: h,
+                funding,
+                tree_ctx,
+                dest,
+                payment_amount: 600_000,
+                priced: under_priced,
+            })
+            .await
+            .expect_err("a drain heavier than its price is refused");
+        let StakeEngineError::DrainAssembly(DrainAssemblyError::WeightMispredicted {
+            predicted,
+            built,
+        }) = err
+        else {
+            panic!("expected DrainAssembly(WeightMispredicted), got {err:?}");
+        };
+        assert_eq!(Some(predicted), lighter.weight_paying(fee.to_raw()));
+        assert_eq!(
+            Some(built),
+            drain_over(DRAIN_FUNDING_INPUTS).weight_paying(fee.to_raw())
+        );
+    }
+
     /// A drain-**all** (`payment == available - fee`, change == 0) STILL
     /// emits two nonzero outputs: with no residual `P` value to return, the
     /// principal payment is SPLIT into two nonzero principal outputs (a sweep
@@ -2001,7 +2114,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: available - fee, // change == 0
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect("drain-all assembly completes end-to-end");
@@ -2043,7 +2156,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: 1,
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect_err("a 1-atomic net drain-all cannot be a modal 2-out");
@@ -2081,7 +2194,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: 0,
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect_err("a zero-payment drain pays nothing to principal");
@@ -2121,7 +2234,7 @@ mod drain_assembly_shape {
                     tree_ctx,
                     dest,
                     payment_amount: 600_000, // change = available - 600_000 - fee > 0
-                    fee,
+                    priced: drain_at_fee(fee),
                 })
                 .await
                 .expect("partial drain assembles");
@@ -2149,7 +2262,7 @@ mod drain_assembly_shape {
                     tree_ctx,
                     dest,
                     payment_amount: available - fee, // change == 0 ⇒ split
-                    fee,
+                    priced: drain_at_fee(fee),
                 })
                 .await
                 .expect("drain-all assembles");
@@ -2177,6 +2290,110 @@ mod drain_assembly_shape {
             crate::engine::test_support::whole_tx_wire_bytes(&drain_all_norm),
             "partial drain and drain-all are wire-identical modulo hidden \
                  leaves — the split-on-drain-all path did not perturb the skeleton"
+        );
+    }
+}
+
+/// The bond post confirms its built bytes against the shape its fee was
+/// priced on (Bugbot, #1570): a post priced over fewer funding inputs than
+/// it spends is refused after it proves, by name, with both weights.
+mod bond_post_weight {
+    use super::*;
+
+    use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind, ShardSet};
+    use shekyl_engine_state::pscan_state::MintLineageOutput;
+
+    use crate::engine::bond_assembly::BondAssemblyError;
+    use crate::engine::holdings_fill::FilledHoldings;
+    use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+    use crate::engine::stake_persist::PersistedBondTicket;
+    use crate::engine::synthetic_tree::consistent_synthetic_path;
+
+    /// The funding inputs [`bond_funding`] builds, and the depth of their
+    /// tree.
+    const BOND_FUNDING_INPUTS: usize = 2;
+    const BOND_FUNDING_DEPTH: u8 = 2;
+
+    /// The cheapest bond: a CompleteTree bond, whose input carries no shard
+    /// ids.
+    fn complete_tree() -> HoldingsDescriptor {
+        HoldingsDescriptor {
+            kind: HoldingsKind::CompleteTree,
+            shard_ids: ShardSet::empty(),
+        }
+    }
+
+    /// [`BOND_FUNDING_INPUTS`] REAL funding inputs of persona 0, in one
+    /// depth-consistent synthetic leaf chunk, together holding one bond
+    /// floor of the cheapest bond and `surplus` past it.
+    fn bond_funding(surplus: u64) -> (Vec<FundingInputContext>, TreeContext) {
+        let keys = derive_bundle(0);
+        let floor = shekyl_archival_retention::archival_params().bond_floor_atomic;
+        let (rec0, leaf0) =
+            constructed_record(&keys, 31, 5, floor, 0, MintLineageOutput::ExternalTransfer);
+        let (rec1, leaf1) = constructed_record(
+            &keys,
+            32,
+            6,
+            surplus,
+            1,
+            MintLineageOutput::ExternalTransfer,
+        );
+        let leaf_chunk = vec![leaf0, leaf1];
+        let (c1_layers, c2_layers, tree_root) =
+            consistent_synthetic_path(&leaf_chunk, BOND_FUNDING_DEPTH);
+        let tree_ctx = TreeContext {
+            reference_block: BlockHash::from_bytes([7u8; 32]),
+            tree_root,
+            tree_depth: BOND_FUNDING_DEPTH,
+        };
+        let funding = [rec0, rec1]
+            .into_iter()
+            .map(|record| FundingInputContext {
+                record,
+                leaf_chunk: leaf_chunk.clone(),
+                c1_layers: c1_layers.clone(),
+                c2_layers: c2_layers.clone(),
+            })
+            .collect();
+        (funding, tree_ctx)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bond_post_priced_over_fewer_inputs_than_it_spends_is_refused() {
+        let handle = spawn_over(&[0], &[], None);
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let fee = AtomicUnits::from_raw(10_000);
+        let (funding, tree_ctx) = bond_funding(1_000_000);
+        let layers = shekyl_tx_weight::ProofLayers::new(BOND_FUNDING_DEPTH).expect("a proof depth");
+        let leg = PLaneLeg::bond_post(&complete_tree()).expect("the cheapest bond posts");
+        let post_over = |inputs: usize| {
+            PLaneShape::new(leg, shekyl_tx_weight::InputCount::clamped(inputs), layers)
+        };
+        let lighter = post_over(BOND_FUNDING_INPUTS - 1);
+        let err = handle
+            .assemble_bond(
+                h,
+                PersistedBondTicket::__test_only_forge(PSlot::from_raw(0)),
+                FilledHoldings::__test_only_forge(complete_tree()),
+                funding,
+                tree_ctx,
+                PricedShape::at_fee(lighter, fee),
+            )
+            .await
+            .expect_err("a post heavier than its price is refused");
+        let StakeEngineError::Assembly(BondAssemblyError::WeightMispredicted { predicted, built }) =
+            err
+        else {
+            panic!("expected Assembly(WeightMispredicted), got {err:?}");
+        };
+        assert_eq!(Some(predicted), lighter.weight_paying(fee.to_raw()));
+        assert_eq!(
+            Some(built),
+            post_over(BOND_FUNDING_INPUTS).weight_paying(fee.to_raw())
         );
     }
 }
