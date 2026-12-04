@@ -2891,21 +2891,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "schnorr-signatures"
-version = "0.5.3"
-dependencies = [
- "ciphersuite",
- "dalek-ff-group 0.5.0",
- "flexible-transcript",
- "hex",
- "multiexp",
- "rand_core 0.6.4",
- "sha2",
- "std-shims",
- "zeroize",
-]
-
-[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4107,7 +4092,7 @@ dependencies = [
  "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
- "schnorr-signatures",
+ "shekyl-schnorr",
  "subtle",
  "thiserror",
  "zeroize",
@@ -4992,6 +4977,21 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-schnorr"
+version = "0.5.3"
+dependencies = [
+ "ciphersuite",
+ "dalek-ff-group 0.5.0",
+ "flexible-transcript",
+ "hex",
+ "multiexp",
+ "rand_core 0.6.4",
+ "sha2",
+ "std-shims",
  "zeroize",
 ]
 

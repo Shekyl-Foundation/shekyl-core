@@ -125,7 +125,7 @@ default-features = false
 path = "../shekyl-schnorr"
 features = ["std"]
 default-features = false
-package = "schnorr-signatures"
+package = "shekyl-schnorr"
 
 [dependencies.subtle]
 version = "^2.4"

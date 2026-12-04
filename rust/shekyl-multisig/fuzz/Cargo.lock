@@ -1028,18 +1028,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
-name = "schnorr-signatures"
-version = "0.5.3"
-dependencies = [
- "ciphersuite",
- "flexible-transcript",
- "multiexp",
- "rand_core",
- "std-shims",
- "zeroize",
-]
-
-[[package]]
 name = "sec1"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1430,7 +1418,7 @@ dependencies = [
  "multiexp",
  "rand_chacha",
  "rand_core",
- "schnorr-signatures",
+ "shekyl-schnorr",
  "subtle",
  "thiserror",
  "zeroize",
@@ -1539,6 +1527,18 @@ dependencies = [
  "rand",
  "sha2",
  "shekyl-heap-secret",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-schnorr"
+version = "0.5.3"
+dependencies = [
+ "ciphersuite",
+ "flexible-transcript",
+ "multiexp",
+ "rand_core",
+ "std-shims",
  "zeroize",
 ]
 

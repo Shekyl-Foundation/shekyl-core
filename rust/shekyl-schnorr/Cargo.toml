@@ -11,7 +11,7 @@
 
 [package]
 edition = "2021"
-name = "schnorr-signatures"
+name = "shekyl-schnorr"
 version = "0.5.3"
 authors = ["Luke Parker <lukeparker5132@gmail.com>"]
 build = false
@@ -50,7 +50,7 @@ std = [
 ]
 
 [lib]
-name = "schnorr_signatures"
+name = "shekyl_schnorr"
 path = "src/lib.rs"
 
 [dependencies.ciphersuite]
