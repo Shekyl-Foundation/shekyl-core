@@ -12,7 +12,7 @@ when the change touches any of:
 
 - a crate in the reverse-dependency closure, over normal edges, of the subject crates
   (shekyl-helioselene, shekyl-ct-barrier, fips203, fips204, shekyl-ec-divisors, and since CA-5 the
-  prover's shekyl-gbp, shekyl-fcmp-membership, shekyl-ec-gadgets and shekyl-gbp-circuit, and multiexp);
+  prover's shekyl-gbp, shekyl-fcmp-membership, shekyl-ec-gadgets and shekyl-gbp-circuit, and shekyl-multiexp);
 - `rust/Cargo.lock`, `rust/rust-toolchain.toml`, `rust/Cargo.toml` (the profiles), any Cargo
   config (`.cargo/config*`), `rust/xtask/matrix.toml`;
 - the gate itself: this script, `ct_branch_gate.py`, its allowlists, the Memcheck probe, the
@@ -41,7 +41,7 @@ SUBJECT_CRATES = (
     "shekyl-fcmp-membership",
     "shekyl-ec-gadgets",
     "shekyl-gbp-circuit",
-    "multiexp",
+    "shekyl-multiexp",
 )
 ALWAYS = (
     "rust/Cargo.lock",

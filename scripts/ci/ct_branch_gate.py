@@ -111,10 +111,10 @@ SUBJECTS = {
     ),
     # ML-DSA signing (fips204), all of it (the `fips204-helpers` subject is its old, narrower form).
     "fips204": Subject(re.compile(r"fips204[^ ]*/src/"), Role.ENFORCE),
-    # multiexp (serai's multi-scalar multiplication): the prover's constant-time multiexps over secret
-    # openings run its `multiexp`/straus/pippenger; its `*_vartime` forms run on public data, or on the
-    # inner-product argument's masked vectors (CA-5, CRYPTO_AUDIT.md §5).
-    "multiexp": Subject(re.compile(r"multiexp-[0-9.]+/src/"), Role.ENFORCE),
+    # shekyl-multiexp (serai's multi-scalar multiplication, first-party): the prover's constant-time
+    # multiexps over secret openings run its `multiexp`/straus/pippenger; its `*_vartime` forms run on
+    # public data, or on the inner-product argument's masked vectors (CA-5, CRYPTO_AUDIT.md §5).
+    "multiexp": Subject(re.compile(r"/shekyl-multiexp/src/"), Role.ENFORCE),
     # subtle, when inlined under a subject (ct_ne, conditional_assign): judged by its caller's frame.
     "subtle": Subject(re.compile(r"subtle-[0-9.]+/src/"), Role.CALLER),
 }
