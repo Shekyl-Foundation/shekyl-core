@@ -62,10 +62,10 @@ pub enum ListenClass {
 
 /// `true` for a loopback address after folding IPv4-mapped IPv6 to IPv4
 /// (`::ffff:127.0.0.1` is `127.0.0.1`), so every spelling of the same
-/// address answers the same way. The one loopback predicate, for listen
-/// addresses here and for outbound endpoints in
-/// [`crate::network_posture`] — the two sides cannot disagree about what
-/// loopback is.
+/// address answers the same way. The one loopback predicate: listen
+/// addresses here, outbound endpoints in [`crate::network_posture`], and
+/// a [`crate::channel::Leg`] that asks whether it is this computer. The
+/// sides cannot disagree about what loopback is.
 #[must_use]
 pub fn is_loopback_ip(ip: IpAddr) -> bool {
     ip.to_canonical().is_loopback()

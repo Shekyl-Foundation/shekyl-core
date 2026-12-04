@@ -21,7 +21,6 @@ use std::time::Duration;
 use shekyl_rpc_client::{wire, RpcMethod};
 use shekyl_rpc_transport::channel::{ChannelDaemon, ChannelFault};
 use shekyl_rpc_transport::local::{LocalFault, LocalTarget};
-use shekyl_rpc_transport::network_posture::{host_of, is_loopback_host};
 use shekyl_rpc_transport::{DaemonTarget, JsonRpcError, ResolvedDaemon};
 use shekyl_rpc_types::kinds::{Count, NoParams};
 use shekyl_rpc_types::wire::daemon::DaemonStatus;
@@ -136,19 +135,6 @@ pub struct DaemonClient {
     /// The handshake, computed once and reused (RK-Q6) until the connection
     /// it was computed on is dropped. `version` does not consult it.
     identity: Mutex<Option<Result<(), DaemonError>>>,
-}
-
-/// Whether `address` names a loopback host (`host:port`, `[::1]:port`).
-///
-/// This is the one loopback predicate: [`host_of`] + [`is_loopback_host`],
-/// the same classification the startup disclosure uses. A substring match
-/// on `127.0.0.1` would both miss `127.0.0.0/8` / mapped IPv6 and accept
-/// `127.0.0.1.evil.com`. Loopback is the silent default, not a force — a
-/// remote `daemon-endpoint` is a valid configuration
-/// (CLI_USABILITY.md §CU-3 F4).
-#[must_use]
-pub fn is_loopback_endpoint(address: &str) -> bool {
-    is_loopback_host(host_of(address))
 }
 
 /// The connection a client opened on its first request.
@@ -311,28 +297,19 @@ impl DaemonClient {
     // CLIPPY: `map_err` and `reply_error` pass the owned fault. The sentence
     // borrows it; the signature is the callback's.
     #[allow(clippy::needless_pass_by_value)]
-    /// The channel's own sentence. A loopback leg that did not answer also
-    /// carries the start-the-daemon hint, the same hint the owner socket
-    /// attaches to "not running".
+    /// The channel's own sentence. A node on this computer that did not
+    /// answer also carries the start-the-daemon hint, the same hint the
+    /// owner socket attaches to "not running". The fault's place is the
+    /// leg's display, which drops the proxy, so the hint follows the
+    /// configured target.
     fn channel_error(&self, fault: ChannelFault) -> DaemonError {
         let hint = match &fault {
-            ChannelFault::Unreachable { at, .. } if self.answers_on_this_machine(at) => {
+            ChannelFault::Unreachable { .. } if self.target.on_this_computer() => {
                 self.down_hint.clone()
             }
             _ => None,
         };
         DaemonError::Channel { fault, hint }
-    }
-
-    /// Whether `at` is this machine's node: the configured target is this
-    /// computer, or the leg that failed is loopback.
-    fn answers_on_this_machine(&self, at: &str) -> bool {
-        match &self.target {
-            DaemonTarget::Owner(_) | DaemonTarget::ThisComputer { .. } => true,
-            DaemonTarget::Channel { node, .. } => {
-                is_loopback_endpoint(&node.leg.to_string()) || is_loopback_endpoint(at)
-            }
-        }
     }
 
     /// Call method `M` after the handshake.
@@ -405,19 +382,15 @@ impl DaemonClient {
         self.down_hint.as_deref()
     }
 
-    /// True when the configured endpoint is this machine: "this computer",
-    /// or a channel whose leg is loopback.
+    /// True when the configured endpoint is this machine: the owner's door,
+    /// or a channel whose leg is [`shekyl_rpc_transport::channel::Leg::on_this_computer`].
     ///
-    /// Mining control does **not** refuse non-loopback (F4 is a reminder):
+    /// Mining control does not refuse a remote daemon (F4 is a reminder):
     /// the silent default is this machine, and a named remote daemon is an
-    /// advanced configuration the operator is allowed to keep. Classification
-    /// uses [`is_loopback_endpoint`].
+    /// advanced configuration the operator is allowed to keep.
     #[must_use]
-    pub fn is_loopback(&self) -> bool {
-        match &self.target {
-            DaemonTarget::Owner(_) | DaemonTarget::ThisComputer { .. } => true,
-            DaemonTarget::Channel { node, .. } => is_loopback_endpoint(&node.leg.to_string()),
-        }
+    pub fn on_this_computer(&self) -> bool {
+        self.target.on_this_computer()
     }
 
     /// Start the daemon's miner (`mine_start`). It mines to the daemon's
@@ -528,33 +501,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_loopback_endpoint, DaemonError};
-
-    #[test]
-    fn loopback_classification_uses_the_canonical_host_check() {
-        for addr in [
-            "127.0.0.1:11029",
-            "http://127.0.0.1:11029",
-            "http://localhost:11029",
-            "http://[::1]:11029",
-            "[::1]:11029",
-            "127.0.0.2:11029",
-            "http://[::ffff:127.0.0.1]:11029",
-        ] {
-            assert!(is_loopback_endpoint(addr), "expected loopback: {addr}");
-        }
-        for addr in [
-            "node.example.com:11029",
-            "http://127.0.0.1.evil.com:11029",
-            "10.0.0.5:11029",
-            "http://192.168.1.10:11029",
-        ] {
-            assert!(
-                !is_loopback_endpoint(addr),
-                "expected non-loopback (warn, do not refuse): {addr}"
-            );
-        }
-    }
+    use super::DaemonError;
 
     /// The mining gates read `synchronized` and the grant list from this
     /// reply. One missing either does not decode: a missing `grant` must
@@ -677,6 +624,30 @@ mod tests {
         assert!(
             matches!(remote_down, DaemonError::Channel { hint: None, .. }),
             "a remote leg gets no start-the-daemon hint: {remote_down:?}"
+        );
+
+        let proxied = super::DaemonClient::new(
+            shekyl_rpc_transport::DaemonTarget::Channel {
+                network: super::Network::Testnet,
+                node: shekyl_rpc_transport::channel::RemoteNode {
+                    leg: shekyl_rpc_transport::channel::Leg::ip(
+                        "127.0.0.1:12029".parse().expect("an address"),
+                        Some("127.0.0.1:9050".parse().expect("an address")),
+                    ),
+                    bundle_file: "absent.bundle".into(),
+                },
+                key_file: None,
+            },
+            Some("Start the testnet daemon with: shekyld --network testnet".into()),
+            super::Network::Testnet,
+        );
+        let proxied_down = proxied.channel_error(ChannelFault::Unreachable {
+            at: "127.0.0.1:12029".into(),
+            cause: "connection refused".into(),
+        });
+        assert!(
+            matches!(proxied_down, DaemonError::Channel { hint: None, .. }),
+            "a proxied loopback is not this machine, though its display is: {proxied_down:?}"
         );
     }
 }

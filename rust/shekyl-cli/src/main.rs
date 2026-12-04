@@ -333,18 +333,14 @@ fn daemon_down_hint(network: Network, target: &DaemonTarget) -> Option<String> {
             "Start the {network} daemon with: shekyld{flag} (this shell reaches it on its own \
              socket)."
         )),
-        // Same classification as the startup disclosure: a substring match
-        // on "127.0.0.1" would accept 127.0.0.1.evil.com and miss
-        // 127.0.0.0/8. Loopback-only hint — "start shekyld" is true of this
-        // machine, not of a remote node the operator named.
-        DaemonTarget::Channel { node, .. }
-            if daemon::is_loopback_endpoint(&node.leg.to_string()) =>
-        {
-            Some(format!(
-                "Start the {network} daemon with: shekyld{flag} (its channel answers on {leg}).",
-                leg = node.leg,
-            ))
-        }
+        // The leg knows. An unproxied loopback IP is this computer; a
+        // proxied address, an onion, a socket, and a pipe are another
+        // machine, and "start shekyld" would name a machine the operator
+        // may not control.
+        DaemonTarget::Channel { node, .. } if node.leg.on_this_computer() => Some(format!(
+            "Start the {network} daemon with: shekyld{flag} (its channel answers on {leg}).",
+            leg = node.leg,
+        )),
         DaemonTarget::Channel { .. } => None,
     }
 }
@@ -368,9 +364,9 @@ fn run_session(
 
     // F1 at startup (CLI_USABILITY.md §CU-5): a dead local daemon is the
     // most common first-run state; disclose it now rather than at the first
-    // command that needs it. Loopback only — probing a remote daemon at
-    // startup would spend a Tor circuit on a courtesy check.
-    if daemon_client.is_loopback() {
+    // command that needs it. This computer only — probing a remote daemon
+    // at startup would spend a Tor circuit on a courtesy check.
+    if daemon_client.on_this_computer() {
         if let Err(e) = daemon_client.daemon_status() {
             if matches!(e, daemon::DaemonError::ConnectionRefused { .. }) {
                 shekyl_cli::err_line!("Note: {e}");

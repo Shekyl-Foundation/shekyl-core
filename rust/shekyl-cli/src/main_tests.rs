@@ -200,6 +200,17 @@ fn the_daemon_down_hint_is_loopback_only_and_names_the_network() {
         .is_none(),
         "an onion is not this machine, though its proxy is"
     );
+    assert!(
+        daemon_down_hint(
+            testnet,
+            &channel_at(shekyl_rpc_transport::channel::Leg::ip(
+                "127.0.0.1:12029".parse().expect("an address"),
+                Some("127.0.0.1:9050".parse().expect("an address")),
+            )),
+        )
+        .is_none(),
+        "a loopback address reached through a proxy is not this machine"
+    );
     assert!(daemon_down_hint(testnet, &direct("[::1]:12029")).is_some());
     assert!(
         daemon_down_hint(testnet, &direct("127.0.0.2:12029")).is_some(),

@@ -127,7 +127,10 @@ pub fn service_channel(
                 .into(),
         )
     })?;
-    if !crate::listen::is_loopback_ip(service.address.ip()) {
+    // The record names an address and no proxy. The leg is what "this
+    // computer" means, the same predicate a configured channel uses.
+    let leg = channel::Leg::ip(service.address, None);
+    if !leg.on_this_computer() {
         return Err(channel::ChannelFault::Local(
             "the service record must name a loopback channel".into(),
         ));
@@ -135,16 +138,21 @@ pub fn service_channel(
     let bundle = channel::bundle_from_bytes(&service.bundle).ok_or_else(|| {
         channel::ChannelFault::Local("the local service published an invalid channel bundle".into())
     })?;
-    channel::account_target(
-        network,
-        channel::Leg::ip(service.address, None),
-        bundle,
-        key_file,
-    )
-    .map(Some)
+    channel::account_target(network, leg, bundle, key_file).map(Some)
 }
 
 impl DaemonTarget {
+    /// Whether a wallet configured with this target reaches a node on this
+    /// computer: the owner's door, or a channel whose
+    /// [`channel::Leg::on_this_computer`] is set.
+    #[must_use]
+    pub fn on_this_computer(&self) -> bool {
+        match self {
+            Self::Owner(_) | Self::ThisComputer { .. } => true,
+            Self::Channel { node, .. } => node.leg.on_this_computer(),
+        }
+    }
+
     /// Read this target once. A channel or a local service resolves here,
     /// before any dial. An owner socket does not.
     ///
@@ -296,5 +304,30 @@ mod tests {
             panic!("an owner target opens the owner socket");
         };
         assert_eq!(local.bound(), local::CALL_WITHIN);
+    }
+
+    /// The owner's door is this computer. A channel is this computer only
+    /// when its leg is. Red edit: decide the channel from the leg's display,
+    /// and a proxied loopback is this computer.
+    #[test]
+    fn this_computer_is_the_owner_door_or_an_unproxied_loopback_leg() {
+        let here = DaemonTarget::ThisComputer {
+            network: Network::Regtest,
+            key_file: None,
+        };
+        assert!(here.on_this_computer());
+
+        let loopback: std::net::SocketAddr = "127.0.0.1:11029".parse().expect("an address");
+        let proxy: std::net::SocketAddr = "127.0.0.1:9050".parse().expect("an address");
+        let channel = |leg| DaemonTarget::Channel {
+            network: Network::Regtest,
+            node: channel::RemoteNode {
+                leg,
+                bundle_file: PathBuf::new(),
+            },
+            key_file: None,
+        };
+        assert!(channel(channel::Leg::ip(loopback, None)).on_this_computer());
+        assert!(!channel(channel::Leg::ip(loopback, Some(proxy))).on_this_computer());
     }
 }

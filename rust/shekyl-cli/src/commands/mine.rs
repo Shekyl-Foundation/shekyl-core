@@ -84,7 +84,7 @@ fn gate(daemon: Option<&DaemonClient>) -> Result<(&DaemonClient, DaemonStatus), 
 /// Reminder, not a refusal. Mining on a daemon that is not on this machine
 /// uses that machine's CPU.
 fn remote_mining_note(dc: &DaemonClient) -> Option<String> {
-    if dc.is_loopback() {
+    if dc.on_this_computer() {
         None
     } else {
         Some(format!(
