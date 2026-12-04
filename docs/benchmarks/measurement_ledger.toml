@@ -1328,6 +1328,7 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "80a3bab7b0b06d5533778eadec00a454f1813da4", note = "CA-7, after the 2026-12-03 registered session: every branch slot of a layer is converted to its parent curve's scalar at full width (a point decode and its x per slot), an open leaf chunk's slots past its tail read an existing row, and the owned-position lookup scans every owned output. A spend from the newest edge now costs what one from a full chunk costs (about 134 us more on the x86 build host than before); the lookup adds one compare per owned output. Not measured on the floor device here." },
   { through = "ef46e3f8df34932bc7994cc212e5ce8c386bfa6b", note = "An ignored test (the CA-7 timing harness) in shekyl-curve-tree's test-only oracle module; no shipped code changed, no cost moved." },
   { through = "9c1783d4d3bcea2cf07869958690a9ef50a57300", note = "CA-7: the leaf layer reads its capture row and one full chunk width of leaf-row slots every time and derives a key-image generator per slot, so a spend from a partial leaf chunk costs what one from a full chunk costs. Not measured here." },
   { through = "942f760529807e0dd160614c06887f998653ec6c", note = "CA-7: the wallet no longer folds its paths onto the root on a spend (the fold runs only after a failed membership self-verify), which removes one hash per layer from the spend path; each layer above the leaves now reads both its capture row and the frontier branch and selects one. Net cost not measured here." },
