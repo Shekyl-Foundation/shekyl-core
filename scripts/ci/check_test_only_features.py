@@ -545,12 +545,6 @@ PERMANENT: dict[tuple[str, str], str] = {
     "when it became first-party (2026-12-04)",
     ("shekyl-frost", "ristretto"): "FROST over Ristretto through shekyl-ed25519. No crate here enables it; inherited with "
     "the crate when it became first-party (2026-12-04)",
-    ("shekyl-frost", "ed448"): "FROST over Ed448, outside the Cypher Stack audit. No crate here enables it; inherited "
-    "with the crate when it became first-party (2026-12-04)",
-    ("shekyl-frost", "p256"): "FROST over P-256. No crate here enables it; inherited with the crate when it became "
-    "first-party (2026-12-04)",
-    ("shekyl-frost", "secp256k1"): "FROST over secp256k1. No crate here enables it; inherited with the crate when it became "
-    "first-party (2026-12-04)",
     ("shekyl-schnorr", "std"): "the std build of the Schnorr signatures under FROST's DKG, which shekyl-frost takes. A "
     "production surface, inherited with the crate when it became first-party (2026-12-04)",
     ("shekyl-schnorr", "aggregate"): "half-aggregated Schnorr signatures. No crate here enables it; inherited with the crate "
@@ -589,30 +583,6 @@ PERMANENT: dict[tuple[str, str], str] = {
     "production surface, inherited with the crate when it became first-party (2026-12-04)",
     ("shekyl-ciphersuite", "std-shims"): "the optional std-shims dependency, which `alloc` turns on (a dependency's name as a "
     "feature). Inherited with the crate when it became first-party (2026-12-04)",
-    ("shekyl-ciphersuite", "kp256"): "the shared code of the secp256k1 and P-256 ciphersuites, which `secp256k1` and `p256` "
-    "turn on. No crate here enables either; inherited with the crate when it became "
-    "first-party (2026-12-04)",
-    ("shekyl-ciphersuite", "secp256k1"): "the secp256k1 ciphersuite. No crate here enables it; inherited with the crate when it "
-    "became first-party (2026-12-04)",
-    ("shekyl-ciphersuite", "p256"): "the P-256 ciphersuite. No crate here enables it; inherited with the crate when it became "
-    "first-party (2026-12-04)",
-    ("shekyl-ciphersuite", "ed448"): "the Ed448 ciphersuite, outside the Cypher Stack audit. No crate here enables it; "
-    "inherited with the crate when it became first-party (2026-12-04)",
-    ("shekyl-ciphersuite", "sha2"): "the optional sha2 dependency, which `kp256` turns on (a dependency's name as a feature). "
-    "No crate here enables it; inherited with the crate when it became first-party "
-    "(2026-12-04)",
-    ("shekyl-ciphersuite", "sha3"): "the optional sha3 dependency, which `ed448` turns on (a dependency's name as a feature). "
-    "No crate here enables it; inherited with the crate when it became first-party "
-    "(2026-12-04)",
-    ("shekyl-ciphersuite", "elliptic-curve"): "the optional elliptic-curve dependency, which `kp256` turns on (a dependency's name as a "
-    "feature). No crate here enables it; inherited with the crate when it became first-party "
-    "(2026-12-04)",
-    ("shekyl-ciphersuite", "k256"): "the optional k256 dependency, which `secp256k1` turns on (a dependency's name as a "
-    "feature). No crate here enables it; inherited with the crate when it became first-party "
-    "(2026-12-04)",
-    ("shekyl-ciphersuite", "minimal-ed448"): "the optional minimal-ed448 dependency, which `ed448` turns on (a dependency's name as a "
-    "feature). No crate here enables it; inherited with the crate when it became first-party "
-    "(2026-12-04)",
     ("shekyl-transcript", "tests"): "the transcript's generic test routine "
     "(`tests::test_transcript`), public under this feature for a downstream crate's tests; it "
     "holds no key or generator, so nothing in it is unsafe in a build. No crate here enables "
