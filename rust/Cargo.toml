@@ -140,6 +140,11 @@ members = [
     # its README.
     "shekyl-helioselene",
 
+    # Generalized Bulletproofs, the proof system FCMP++'s membership proof runs
+    # on. First-party since the first-party round (2026-12-04); audited by
+    # Cypher Stack and zkSecurity, see its README.
+    "shekyl-gbp",
+
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
     # copy (COPY_MANIFEST). See rust/shekyl-ct-barrier/AUDIT.md.
@@ -580,7 +585,6 @@ exclude = [
     # it to workspace style). The A1 content gate (CRYPTO_CONTENT_MANIFEST.sha256)
     # verifies its integrity. See docs/design/SHEKYL_OXIDE_UNVENDOR.md §6 (A0/A1).
     "shekyl-oxide/crypto/divisors",
-    "shekyl-oxide/crypto/generalized-bulletproofs",
     "shekyl-oxide/crypto/fcmps/circuit-abstraction",
     "shekyl-oxide/crypto/fcmps/ec-gadgets",
     "shekyl-oxide/crypto/fcmps",

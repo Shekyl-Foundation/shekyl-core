@@ -29,7 +29,7 @@ multiexp = { version = "0.5", default-features = false, features = ["batch"] }
 ciphersuite = { version = "0.4", default-features = false }
 
 ec-divisors = { path = "../divisors", default-features = false }
-generalized-bulletproofs = { path = "../generalized-bulletproofs", default-features = false }
+generalized-bulletproofs = { path = "../../../shekyl-gbp", default-features = false }
 generalized-bulletproofs-circuit-abstraction = { path = "./circuit-abstraction", default-features = false }
 generalized-bulletproofs-ec-gadgets = { path = "./ec-gadgets", default-features = false }
 
@@ -42,7 +42,7 @@ dalek-ff-group = "0.5"
 helioselene = { package = "shekyl-helioselene", path = "../../../shekyl-helioselene" }
 
 ec-divisors = { path = "../divisors", features = ["ed25519"] }
-generalized-bulletproofs = { path = "../generalized-bulletproofs", features = ["tests"] }
+generalized-bulletproofs = { path = "../../../shekyl-gbp", features = ["tests"] }
 
 [features]
 std = [

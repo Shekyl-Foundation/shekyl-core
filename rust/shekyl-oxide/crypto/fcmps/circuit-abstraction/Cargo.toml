@@ -21,7 +21,7 @@ subtle = { version = "2.4", default-features = false }
 
 ciphersuite = { version = "0.4", default-features = false }
 
-generalized-bulletproofs = { path = "../../generalized-bulletproofs", default-features = false }
+generalized-bulletproofs = { path = "../../../../shekyl-gbp", default-features = false }
 
 [features]
 std = ["std-shims/std", "zeroize/std", "subtle/std", "ciphersuite/std", "generalized-bulletproofs/std"]
