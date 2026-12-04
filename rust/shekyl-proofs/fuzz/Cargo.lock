@@ -525,12 +525,12 @@ dependencies = [
  "blake2",
  "ciphersuite",
  "ec-divisors",
- "generalized-bulletproofs",
  "generalized-bulletproofs-circuit-abstraction",
  "generalized-bulletproofs-ec-gadgets",
  "generic-array 1.4.5",
  "multiexp",
  "rand_core",
+ "shekyl-gbp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -543,26 +543,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6d5a32815ae3f33302d95fdcb2ce17862f8c65363dcfd29360480ba1001fc9c"
 
 [[package]]
-name = "generalized-bulletproofs"
-version = "0.1.0"
-dependencies = [
- "blake2",
- "ciphersuite",
- "ff",
- "flexible-transcript",
- "multiexp",
- "rand_core",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "generalized-bulletproofs-circuit-abstraction"
 version = "0.1.0"
 dependencies = [
  "ciphersuite",
- "generalized-bulletproofs",
+ "shekyl-gbp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -1115,10 +1100,10 @@ dependencies = [
  "curve25519-dalek",
  "dalek-ff-group 0.5.0",
  "full-chain-membership-proofs",
- "generalized-bulletproofs",
  "group",
  "sha3",
  "shekyl-curve-io",
+ "shekyl-gbp",
  "shekyl-helioselene",
  "std-shims",
  "subtle",
@@ -1151,6 +1136,21 @@ version = "3.1.0"
 dependencies = [
  "bech32",
  "thiserror",
+]
+
+[[package]]
+name = "shekyl-gbp"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "ciphersuite",
+ "ff",
+ "flexible-transcript",
+ "multiexp",
+ "rand_core",
+ "std-shims",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]

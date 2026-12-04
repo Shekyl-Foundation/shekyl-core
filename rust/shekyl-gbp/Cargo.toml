@@ -1,5 +1,5 @@
 [package]
-name = "generalized-bulletproofs"
+name = "shekyl-gbp"
 version = "0.1.0"
 description = "Generalized Bulletproofs"
 license = "MIT"

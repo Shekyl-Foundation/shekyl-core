@@ -383,7 +383,7 @@ pub static SELENE_HASH_INIT: LazyLock<SelenePoint> = LazyLock::new(|| {
 /// Container struct for FCMP generators.
 pub struct FcmpGenerators<C: ciphersuite::Ciphersuite> {
     /// The underlying generators.
-    pub generators: generalized_bulletproofs::Generators<C>,
+    pub generators: shekyl_gbp::Generators<C>,
 }
 impl<C: ciphersuite::Ciphersuite> FcmpGenerators<C>
 where
@@ -420,7 +420,7 @@ where
             h_bold.push(h_bold_i);
         }
         Self {
-            generators: generalized_bulletproofs::Generators::new(g, h, g_bold, h_bold)
+            generators: shekyl_gbp::Generators::new(g, h, g_bold, h_bold)
                 .expect("uniformly sampled points couldn't instantiate generators"),
         }
     }
@@ -486,7 +486,7 @@ where
         });
 
         Some(Self {
-            generators: generalized_bulletproofs::Generators::new(g, h, g_bold, h_bold)
+            generators: shekyl_gbp::Generators::new(g, h, g_bold, h_bold)
                 .expect("uniformly sampled points couldn't instantiate generators"),
         })
     }

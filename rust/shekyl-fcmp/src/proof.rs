@@ -1199,8 +1199,8 @@ pub fn verify(
     refuse_trailing_bytes(rest, proof.data.len(), layer_count)?;
 
     let mut ed_verifier = multiexp::BatchVerifier::new(num_inputs);
-    let mut c1_verifier = generalized_bulletproofs::Generators::batch_verifier();
-    let mut c2_verifier = generalized_bulletproofs::Generators::batch_verifier();
+    let mut c1_verifier = shekyl_gbp::Generators::batch_verifier();
+    let mut c2_verifier = shekyl_gbp::Generators::batch_verifier();
 
     fcmp_pp
         .verify(
@@ -1320,8 +1320,8 @@ pub fn verify_membership_only(
     refuse_trailing_bytes(rest, proof.data.len(), layer_count)?;
 
     let mut ed_verifier = multiexp::BatchVerifier::new(num_inputs);
-    let mut c1_verifier = generalized_bulletproofs::Generators::batch_verifier();
-    let mut c2_verifier = generalized_bulletproofs::Generators::batch_verifier();
+    let mut c1_verifier = shekyl_gbp::Generators::batch_verifier();
+    let mut c2_verifier = shekyl_gbp::Generators::batch_verifier();
 
     fcmp_mo
         .verify(

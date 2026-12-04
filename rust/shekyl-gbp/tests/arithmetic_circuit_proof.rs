@@ -6,7 +6,7 @@ use rand_core::{OsRng, RngCore as _};
 
 use ciphersuite::{group::ff::Field as _, Ciphersuite, Ristretto};
 
-use generalized_bulletproofs::{
+use shekyl_gbp::{
     arithmetic_circuit_proof::{
         AcProveError, AcStatementError, ArithmeticCircuitProver, ArithmeticCircuitStatement,
         LinComb, Variable,

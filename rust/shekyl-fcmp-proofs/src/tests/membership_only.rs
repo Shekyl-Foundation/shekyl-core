@@ -190,16 +190,16 @@ fn membership_only_proof(
 
 struct Verifiers {
     ed: multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
-    c1: generalized_bulletproofs::BatchVerifier<Selene>,
-    c2: generalized_bulletproofs::BatchVerifier<Helios>,
+    c1: shekyl_gbp::BatchVerifier<Selene>,
+    c2: shekyl_gbp::BatchVerifier<Helios>,
 }
 
 impl Verifiers {
     fn new() -> Self {
         Verifiers {
             ed: multiexp::BatchVerifier::new(8),
-            c1: generalized_bulletproofs::Generators::batch_verifier(),
-            c2: generalized_bulletproofs::Generators::batch_verifier(),
+            c1: shekyl_gbp::Generators::batch_verifier(),
+            c2: shekyl_gbp::Generators::batch_verifier(),
         }
     }
 

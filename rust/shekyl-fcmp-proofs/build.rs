@@ -125,7 +125,7 @@ where
           pub static {}_FCMP_GENERATORS:
             std_shims::sync::LazyLock<shekyl_curve_generators::FcmpGenerators<shekyl_helioselene::{}>> =
               std_shims::sync::LazyLock::new(|| shekyl_curve_generators::FcmpGenerators {{
-                generators: generalized_bulletproofs::Generators::new(
+                generators: shekyl_gbp::Generators::new(
                   {},
                   {},
                   {},

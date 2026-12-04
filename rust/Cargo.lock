@@ -1306,12 +1306,12 @@ dependencies = [
  "blake2",
  "ciphersuite",
  "ec-divisors",
- "generalized-bulletproofs",
  "generalized-bulletproofs-circuit-abstraction",
  "generalized-bulletproofs-ec-gadgets",
  "generic-array 1.4.5",
  "multiexp",
  "rand_core 0.6.4",
+ "shekyl-gbp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -1412,26 +1412,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "generalized-bulletproofs"
-version = "0.1.0"
-dependencies = [
- "blake2",
- "ciphersuite",
- "ff",
- "flexible-transcript",
- "multiexp",
- "rand_core 0.6.4",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "generalized-bulletproofs-circuit-abstraction"
 version = "0.1.0"
 dependencies = [
  "ciphersuite",
- "generalized-bulletproofs",
+ "shekyl-gbp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -3687,11 +3672,11 @@ dependencies = [
  "curve25519-dalek",
  "dalek-ff-group 0.5.0",
  "full-chain-membership-proofs",
- "generalized-bulletproofs",
  "group",
  "hex",
  "sha3",
  "shekyl-curve-io",
+ "shekyl-gbp",
  "shekyl-helioselene",
  "std-shims",
  "subtle",
@@ -4091,7 +4076,6 @@ dependencies = [
  "dkg-dealer",
  "ec-divisors",
  "flexible-transcript",
- "generalized-bulletproofs",
  "modular-frost",
  "multiexp",
  "rand 0.8.8",
@@ -4103,6 +4087,7 @@ dependencies = [
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
  "shekyl-fcmp-proofs",
+ "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-types",
  "thiserror",
@@ -4120,7 +4105,6 @@ dependencies = [
  "ec-divisors",
  "flexible-transcript",
  "full-chain-membership-proofs",
- "generalized-bulletproofs",
  "generalized-bulletproofs-ec-gadgets",
  "generic-array 1.4.5",
  "modular-frost",
@@ -4128,9 +4112,25 @@ dependencies = [
  "rand_chacha",
  "rand_core 0.6.4",
  "shekyl-curve-generators",
+ "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-types",
  "std-shims",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-gbp"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "ciphersuite",
+ "ff",
+ "flexible-transcript",
+ "multiexp",
+ "rand_core 0.6.4",
+ "std-shims",
+ "subtle",
  "zeroize",
 ]
 

@@ -31,7 +31,7 @@ dalek-ff-group = { version = "0.5", default-features = false }
 shekyl-helioselene = { path = "../shekyl-helioselene", default-features = false }
 ciphersuite = { version = "0.4", default-features = false }
 
-generalized-bulletproofs = { path = "../shekyl-gbp", default-features = false }
+shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
 ec-divisors = { path = "../shekyl-oxide/crypto/divisors", default-features = false, features = ["ed25519"] }
 generalized-bulletproofs-ec-gadgets = { path = "../shekyl-oxide/crypto/fcmps/ec-gadgets", default-features = false }
 fcmps = { package = "full-chain-membership-proofs", path = "../shekyl-oxide/crypto/fcmps", default-features = false }
@@ -68,7 +68,7 @@ std = [
   "shekyl-helioselene/std",
   "ciphersuite/std",
 
-  "generalized-bulletproofs/std",
+  "shekyl-gbp/std",
   "ec-divisors/std",
   "generalized-bulletproofs-ec-gadgets/std",
   "fcmps/std",

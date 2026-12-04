@@ -31,7 +31,7 @@ shekyl-curve-generators = { path = "../shekyl-curve-generators" }
 shekyl-helioselene = { path = "../shekyl-helioselene" }
 # Vendored FCMP++ research crypto, kept pristine and tracked in
 # Shekyl-Foundation/monero-oxide (workspace-excluded; A1 content gate).
-generalized-bulletproofs = { path = "../shekyl-gbp" }
+shekyl-gbp = { path = "../shekyl-gbp" }
 dalek-ff-group = "0.5"
 ciphersuite = "0.4"
 multiexp = { workspace = true, features = ["std"] }
