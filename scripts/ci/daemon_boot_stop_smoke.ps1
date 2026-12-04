@@ -540,10 +540,13 @@ function Get-DaemonWords {
     # `dev-difficulty` is a regtest-only row: on another network it is
     # refused at resolve (config.dev.network), before the data directory is
     # looked at, so the testnet daemon of case 4 must not carry it.
-    $lever = if ($Network -eq 'regtest') { @('--dev-difficulty', '1') } else { @() }
+    $lever = @(if ($Network -eq 'regtest') { '--dev-difficulty', '1' })
     # Windows refuses `rpc-socket-dir`: its rendezvous directory is fixed.
-    $place = if ($IsWindows) { @() } else { @('--rpc-socket-dir', $Place) }
-    return @('--network', $Network, '--clearnet', 'off', '--tor', 'off') + $lever + $place + @(
+    # Not named `$place`: PowerShell names are case-insensitive, so that is
+    # the `[string] $Place` parameter, which turns an empty list into one
+    # empty word, refused by the daemon as `config.cli.syntax`.
+    $socketDir = @(if (-not $IsWindows) { '--rpc-socket-dir', $Place })
+    return @('--network', $Network, '--clearnet', 'off', '--tor', 'off') + $lever + $socketDir + @(
         '--data-dir', $Data, '--log-file', $Log, '--log-level', 'warn') + $Extra
 }
 
