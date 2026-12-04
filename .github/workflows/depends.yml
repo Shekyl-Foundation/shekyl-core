@@ -149,7 +149,7 @@ jobs:
     - name: install Rust
       # Composite action (.github/actions/install-rust) with no extra
       # components — identical to the inline form this replaces (pinned
-      # 1.94.0, --profile minimal, GITHUB_PATH append, hardened
+      # 1.97.1, --profile minimal, GITHUB_PATH append, hardened
       # download-then-run): one definition to bump on a toolchain
       # change. Installed up front so the daemon build's parallel
       # cargos use the pin instead of racing to auto-install it.

@@ -18,7 +18,7 @@
 #
 # nextest is pinned: the runner decides which tests run and what counts as a
 # pass, so a new version is a change to the gate and comes in its own
-# commit. 0.9.138 needs Rust 1.91; the workspace pins 1.94.0.
+# commit. 0.9.138 needs Rust 1.91; the workspace pins 1.97.1.
 #
 # Run from `rust/` (install-nextest from anywhere). RUST_TESTS is
 # change_scope.py's `rust_tests` (`all` or

@@ -5,12 +5,15 @@
 # floating runner image or a developer's default toolchain can no longer cause
 # `cargo fmt --check` drift — the recurring "fighting the formatter" churn.
 #
-# Channel == the workspace MSRV (declared in Cargo.toml `rust-version`, gated by
-# the `rust-msrv-gate` CI job). We "develop on the floor": pinning to the MSRV
-# means accidental use of a newer-than-MSRV feature fails right here, not only in
-# the gate. The floor is dependency-driven (RandomX v2 `Box::new_zeroed_slice`
-# @ 1.92, redb 4.x @ 1.90) — keep it minimal; do NOT raise it without a
-# dependency that requires it.
+# Channel == the workspace MSRV (`rust-version` in Cargo.toml, patch release
+# included). We "develop on the floor": pinning to the MSRV means accidental use
+# of a newer-than-MSRV feature fails right here. The floor is set by
+# correctness, not only by dependencies: rustc before 1.97.0 miscompiles a
+# by-value `Copy` argument (rust-lang/rust issue 155241; the canaries in
+# shekyl-pow-randomx/tests/toolchain_canary.rs), so the pin moved to 1.97.1,
+# the release shekyl-prism pins. Raise it for a dependency that needs a newer
+# compiler or for a compiler fault that reaches this code, and for no other
+# reason.
 #
 # Channel ONLY — deliberately no `components`/`profile`. CI and gitian run several
 # cargo processes on one toolchain; if this file demanded components rustup
@@ -18,14 +21,14 @@
 # race to auto-install them into the shared ~/.rustup/downloads dir and the build
 # would die ("component download failed ... could not rename"). So CI installs this
 # exact toolchain (and its components) up front — see the Rust setup in build.yml /
-# depends.yml / codeql.yml (`--default-toolchain 1.94.0` / `dtolnay@1.94.0`) —
+# depends.yml / codeql.yml (`--default-toolchain 1.97.1` / `dtolnay@1.97.1`) —
 # leaving this file only to *select* an already-present toolchain. Locally, the
 # first cargo call auto-installs the default profile (rustfmt + clippy) serially —
 # no race for a single developer.
 #
 # Bump policy: raise `channel` here, `rust-version` in Cargo.toml, the
 # `--default-toolchain` / `dtolnay/rust-toolchain@` versions in the CI workflows,
-# AND the `--default-toolchain 1.94.0` pins in the gitian descriptors
+# AND the `--default-toolchain 1.97.1` pins in the gitian descriptors
 # (contrib/gitian/gitian-{linux,osx,win,freebsd}.yml) together, in one
 # deliberate PR; run `cargo fmt --all` in that PR so any rustfmt
 # layout change lands as a single reviewed reflow, and re-run the
@@ -36,4 +39,4 @@
 # stable would change. No `@beta`/nightly — controlled, audited bumps only.
 
 [toolchain]
-channel = "1.94.0"
+channel = "1.97.1"
