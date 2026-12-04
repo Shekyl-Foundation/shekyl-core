@@ -1,0 +1,208 @@
+#!/bin/sh
+#
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# Install and start the Shekyl daemon as a macOS service for one network:
+#
+#   sudo ./launchd/shekyld-install testnet      (or mainnet, stagenet)
+#
+# Run it as root from the unpacked release archive, which holds shekyld and
+# its Tor bundle (tor/) at the top and this script, shekyld-supervise and
+# org.shekyl.shekyld.plist in launchd/. Running it again installs the
+# archive's files again and restarts the service, so an upgrade is the new
+# archive's shekyld-install.
+#
+# The daemon runs as the account shekyl, a hidden system account with no
+# login, no home and no administrator rights (Rick, 2026-11-30). An existing
+# account of that name that is a person's login, or may administer, is
+# refused before anything changes: a compromised daemon would have its
+# rights. The refusal names the rename that frees the name.
+#
+# What it makes, each re-applied on every run. The daemon creates none of
+# these; it checks them and refuses to start naming the one that is wrong.
+#
+#   /usr/local/libexec/shekyl         shekyld, its Tor bundle beside it
+#                                     (tor/, which the daemon looks for
+#                                     there) and shekyld-supervise; root's
+#   /var/db/shekyl                    the service's data home: the
+#                                     account's alone (0700). The daemon
+#                                     makes the network's data directory in
+#                                     it, also 0700: it holds the console's
+#                                     key and socket
+#   /Library/Application Support/Shekyl
+#                                     the service's rendezvous directory:
+#                                     the account's, readable by every user,
+#                                     writable by no one else
+#   /var/log/shekyl/<network>         the daemon's log, and launchd.log,
+#                                     what the supervisor and a refused
+#                                     start print
+#   /etc/shekyl                       the settings directory, root:shekyl
+#                                     0750. The settings file is
+#                                     /etc/shekyl/shekyld-<network>.toml
+#                                     when one exists (root:shekyl 0640)
+#   /Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist
+#                                     the service; launchd starts it at boot
+#
+# None of these is under a directory macOS empties at boot, so the service
+# comes back after a restart as it was installed.
+#
+# Stop the service with `launchctl bootout system/org.shekyl.shekyld.<network>`;
+# it starts again at boot unless its plist is removed.
+set -eu
+
+ACCOUNT=shekyl
+LIBEXEC=/usr/local/libexec/shekyl
+
+die()
+{
+	echo "shekyld-install: $*" >&2
+	exit 1
+}
+
+# refuse REASON: the account named shekyl is someone's, and stays untouched.
+refuse()
+{
+	echo "shekyld-install: refused: $1." >&2
+	echo "shekyld-install: the daemon runs as the account $ACCOUNT, which must be a" >&2
+	echo "shekyld-install: system account that is no one's login. Rename the login" >&2
+	echo "shekyld-install: (System Settings > Users & Groups, or sysadminctl), then" >&2
+	echo "shekyld-install: run this again; it then creates $ACCOUNT itself." >&2
+	exit 1
+}
+
+# An existing account shekyl that is a login, may administer, or is a
+# person's (a uid from 500), and a group shekyl that anyone else belongs to.
+check_account()
+{
+	if dscl . -read "/Users/$ACCOUNT" UniqueID >/dev/null 2>&1; then
+		uid="$(dscl . -read "/Users/$ACCOUNT" UniqueID | awk '{ print $2 }')"
+		[ "$uid" -lt 500 ] || refuse "the account $ACCOUNT has the uid $uid, a person's"
+		shell="$(dscl . -read "/Users/$ACCOUNT" UserShell 2>/dev/null | awk '{ print $2 }')"
+		case "$shell" in
+		/usr/bin/false | /usr/sbin/nologin | /sbin/nologin) ;;
+		*) refuse "the account $ACCOUNT is a login (shell ${shell:-none})" ;;
+		esac
+		if dseditgroup -o checkmember -m "$ACCOUNT" admin >/dev/null 2>&1; then
+			refuse "the account $ACCOUNT is an administrator (a member of admin)"
+		fi
+		rules="$(LC_ALL=C sudo -n -l -U "$ACCOUNT" 2>&1)" || :
+		case "$rules" in
+		*"is not allowed to run sudo"*) ;;
+		*"may run the following commands"*) refuse "sudo lets the account $ACCOUNT run commands (sudo -l -U $ACCOUNT)" ;;
+		*) refuse "sudo could not say what the account $ACCOUNT may run: $(printf '%s' "$rules" | tail -n 1)" ;;
+		esac
+	fi
+	if dscl . -read "/Groups/$ACCOUNT" PrimaryGroupID >/dev/null 2>&1; then
+		gid="$(dscl . -read "/Groups/$ACCOUNT" PrimaryGroupID | awk '{ print $2 }')"
+		members="$(dscl . -read "/Groups/$ACCOUNT" GroupMembership 2>/dev/null | cut -d: -f2-)" || :
+		for member in $members; do
+			[ "$member" = "$ACCOUNT" ] || refuse "the group $ACCOUNT has the member $member"
+		done
+		primary="$(dscl . -list /Users PrimaryGroupID | awk -v g="$gid" -v a="$ACCOUNT" '$2 == g && $1 != a { print $1; exit }')"
+		[ -z "$primary" ] || refuse "the group $ACCOUNT is the primary group of $primary"
+	fi
+}
+
+# The lowest id from 200 to 399 that is no account's uid and no group's gid:
+# below 500, where macOS keeps system accounts, and clear of Apple's own,
+# which it names with a leading underscore and numbers from 1 upward.
+free_id()
+{
+	used="$( { dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } | awk '{ print $2 }')"
+	n=200
+	while [ "$n" -lt 400 ]; do
+		if ! printf '%s\n' "$used" | grep -qx "$n"; then
+			echo "$n"
+			return 0
+		fi
+		n=$((n + 1))
+	done
+	die "no id from 200 to 399 is free for the account $ACCOUNT"
+}
+
+create_account()
+{
+	if ! dscl . -read "/Groups/$ACCOUNT" PrimaryGroupID >/dev/null 2>&1; then
+		gid="$(free_id)"
+		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"
+		dscl . -create "/Groups/$ACCOUNT" RealName "Shekyl daemon"
+		dscl . -create "/Groups/$ACCOUNT" Password "*"
+	fi
+	gid="$(dscl . -read "/Groups/$ACCOUNT" PrimaryGroupID | awk '{ print $2 }')"
+	if ! dscl . -read "/Users/$ACCOUNT" UniqueID >/dev/null 2>&1; then
+		uid="$gid"
+		if dscl . -search /Users UniqueID "$uid" | grep -q .; then
+			uid="$(free_id)"
+		fi
+		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"
+		dscl . -create "/Users/$ACCOUNT" PrimaryGroupID "$gid"
+		dscl . -create "/Users/$ACCOUNT" UserShell /usr/bin/false
+		dscl . -create "/Users/$ACCOUNT" NFSHomeDirectory /var/empty
+		dscl . -create "/Users/$ACCOUNT" RealName "Shekyl daemon"
+		dscl . -create "/Users/$ACCOUNT" Password "*"
+		dscl . -create "/Users/$ACCOUNT" IsHidden 1
+	fi
+}
+
+[ "$(uname -s)" = Darwin ] || die "this installs a launchd service; run it on macOS"
+[ "$(id -u)" -eq 0 ] || die "run it as root: sudo $0 <network>"
+[ $# -eq 1 ] || die "name one network: mainnet, testnet or stagenet"
+network="$1"
+case "$network" in
+mainnet | testnet | stagenet) ;;
+*) die "$network is not a network this installs: mainnet, testnet or stagenet" ;;
+esac
+
+here="$(cd "$(dirname "$0")" && pwd)"
+archive="$(dirname "$here")"
+for f in "$archive/shekyld" "$archive/tor/tor" "$here/shekyld-supervise" "$here/org.shekyl.shekyld.plist"; do
+	[ -e "$f" ] || die "$f is missing; run this from the unpacked release archive"
+done
+
+check_account
+create_account
+
+label="org.shekyl.shekyld.$network"
+plist="/Library/LaunchDaemons/$label.plist"
+
+# Stopped before its files are replaced; started again below.
+launchctl bootout "system/$label" 2>/dev/null || :
+
+install -d -o root -g wheel -m 0755 /usr/local/libexec
+install -d -o root -g wheel -m 0755 "$LIBEXEC"
+install -m 0755 -o root -g wheel "$archive/shekyld" "$LIBEXEC/shekyld"
+install -m 0555 -o root -g wheel "$here/shekyld-supervise" "$LIBEXEC/shekyld-supervise"
+# The daemon checks that tor/ holds exactly the pinned files, so the old
+# bundle goes whole; ditto keeps the files' code signatures.
+rm -rf "$LIBEXEC/tor" "$LIBEXEC/tor-licenses"
+ditto "$archive/tor" "$LIBEXEC/tor"
+if [ -d "$archive/tor-licenses" ]; then
+	ditto "$archive/tor-licenses" "$LIBEXEC/tor-licenses"
+fi
+chown -R root:wheel "$LIBEXEC/tor"
+
+install -d -o shekyl -g shekyl -m 0700 /var/db/shekyl
+install -d -o shekyl -g shekyl -m 0755 "/Library/Application Support/Shekyl"
+install -d -o shekyl -g shekyl -m 0750 /var/log/shekyl
+install -d -o shekyl -g shekyl -m 0750 "/var/log/shekyl/$network"
+install -d -o root -g shekyl -m 0750 /etc/shekyl
+
+rendered="$(mktemp)"
+sed "s/@NETWORK@/$network/g" "$here/org.shekyl.shekyld.plist" >"$rendered"
+plutil -lint "$rendered" >/dev/null || die "the rendered plist does not parse: $(plutil -lint "$rendered")"
+install -m 0644 -o root -g wheel "$rendered" "$plist"
+rm -f "$rendered"
+
+# The check the supervisor makes before every start, here so a refusal is
+# read now and not in the log.
+if ! (cd / && sudo -u "$ACCOUNT" "$LIBEXEC/shekyld" --service --network "$network" \
+	--log-file "/var/log/shekyl/$network/shekyld.log" --config-verify); then
+	die "the daemon refused the configuration above; fix it and run this again (the service is installed and not started)"
+fi
+
+launchctl enable "system/$label"
+launchctl bootstrap system "$plist"
+echo "shekyld-install: $label started; its log is /var/log/shekyl/$network/shekyld.log"

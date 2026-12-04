@@ -303,6 +303,37 @@ start, and restarts it 30 seconds after a failed exit. A clean stop
 stays stopped. A refused start is a failed exit, so it is retried, and
 the refusal is in syslog.
 
+On macOS the release archive carries the daemon binary, its Tor bundle
+(`tor/`) and, in `launchd/`, an installer, the supervisor and the
+LaunchDaemon template (in the tree at `contrib/packaging/macos/`). From the
+unpacked archive, install and start one network's instance:
+
+```bash
+sudo ./launchd/shekyld-install testnet
+```
+
+The installer creates `shekyl`, a hidden system account with no login, no
+home and no administrator rights, and refuses to continue if an account of
+that name is a login, an administrator or has a sudo rule. It puts
+`shekyld`, its Tor bundle and the supervisor in `/usr/local/libexec/shekyl`
+and creates `/var/db/shekyl` (the data home, 0700),
+`/Library/Application Support/Shekyl` (where a wallet on this computer
+finds the service), `/var/log/shekyl/<network>` and `/etc/shekyl`. It then
+checks the configuration as `shekyl`, writes
+`/Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist` and starts it.
+launchd starts it again at every boot. The settings file is
+`/etc/shekyl/shekyld-<network>.toml` when you make one (root:shekyl 0640).
+Running the installer again, from this archive or a newer one, reinstalls
+the files and restarts the service.
+
+The daemon runs as `shekyl` with `--service`. Before every start the
+supervisor checks the configuration with the same arguments, and it
+restarts the daemon 30 seconds after a failed exit. A clean stop stays
+stopped. A refused start is in `/var/log/shekyl/<network>/launchd.log`.
+`sudo launchctl bootout system/org.shekyl.shekyld.testnet` stops the
+service until the next boot; remove its plist from `/Library/LaunchDaemons`
+to keep it stopped.
+
 `--detach`, `--pidfile`, and the Windows `--*-service` flags were
 removed in V3.1; the daemon now only runs in the foreground and is
 supervised externally. The GUI wallet embeds `shekyld` as a Tauri

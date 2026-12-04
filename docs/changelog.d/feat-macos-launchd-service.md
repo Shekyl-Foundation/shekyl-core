@@ -1,0 +1,6 @@
+- **macOS: the daemon runs as a launchd service under its own account.** The macOS archives now carry `launchd/shekyld-install`. Run it as root from the unpacked archive (`sudo ./launchd/shekyld-install testnet`) and it does three things:
+  - **The account.** It creates `shekyl`, a hidden system account with no login, no home and no administrator rights. It refuses an existing `shekyl` that is a login, an administrator or has a sudo rule, before it changes anything.
+  - **The files.** It puts `shekyld` and its Tor bundle in `/usr/local/libexec/shekyl`, and makes the data home `/var/db/shekyl`, the rendezvous directory `/Library/Application Support/Shekyl`, `/var/log/shekyl/<network>` and `/etc/shekyl`.
+  - **The service.** It checks the configuration as `shekyl`, then installs and starts `/Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist`.
+
+  launchd starts the service again at every boot. A supervisor checks the configuration before each start and restarts the daemon 30 seconds after a failed exit, as the Linux unit does. A clean stop, including a second stop's exit 130, stays stopped. Running the installer again restarts the service on the archive's files, so that is also how to upgrade. The launch-recipe gate holds the plist, the supervisor and the installer to the Linux unit and to the paths the daemon checks.
