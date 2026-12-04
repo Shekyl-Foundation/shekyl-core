@@ -384,13 +384,29 @@ def legacy_decoded(name):
 def function_hash(name):
     """A line-0 frame's binding when nothing inlined it: its function's name, with Rust's legacy
     escapes decoded, generic arguments, a trailing `::h<hash>` and MSVC's `impl$N` numbering
-    removed, hashed as a line is."""
+    removed, hashed as a line is.
+
+    Only generic arguments go. A qualified receiver (`<S as Trait>::go`) and an impl path
+    (`<impl Trait for S>::go`) are angle-bracketed too, but they say which implementation the
+    function is, so they stay: two implementations in one file never share a binding."""
     name = re.sub(r"::h[0-9a-f]{16}$", "", legacy_decoded(name.strip()))
+    kept = []
+
+    def generic_or_kept(group):
+        inner = group.group(0)[1:-1]
+        if inner.startswith("impl ") or " as " in inner:
+            kept.append(group.group(0))
+            return f"\x00{len(kept) - 1}\x00"
+        return ""
+
     while True:
-        stripped = re.sub(r"<[^<>]*>", "", name)
+        stripped = re.sub(r"<[^<>]*>", generic_or_kept, name)
         if stripped == name:
             break
         name = stripped
+    while "\x00" in name:
+        name = re.sub(r"\x00(\d+)\x00", lambda k: kept[int(k.group(1))], name)
+    name = re.sub(r"(?:::){2,}", "::", name).removesuffix("::")
     name = re.sub(r"impl\$\d+", "impl", name)
     return line_hash("fn " + name)
 
@@ -729,6 +745,13 @@ def selftest():
                       run([(1, "fn@0x140001000", False, False, "je")],
                           {1: [("crate::m::S<other::T>::verify", f"{redp}:0")]}, own,
                           symbol_names=False) == 0))
+        cases.append(("two implementations of one method keep distinct bindings",
+                      function_hash("<crate::Public as crate::Trait>::go") != function_hash("<crate::Secret as crate::OtherTrait>::go")
+                      and function_hash("<crate::Public as crate::Trait>::go") != function_hash("<crate::Public as crate::OtherTrait>::go")
+                      and function_hash("m::<impl crate::Tr for m::A<u8>>::go") != function_hash("m::<impl crate::Tr for m::B<u8>>::go")
+                      and function_hash("m::<impl crate::Tr for m::A<u8>>::go") == function_hash("m::<impl crate::Tr for m::A<u16>>::go")
+                      and function_hash("<crate::S<C> as crate::Tr<X>>::go") == function_hash("<crate::S<D> as crate::Tr<Y>>::go")
+                      and function_hash("crate::f::<u32>") == function_hash("crate::f")))
         cases.append(("a Mach-O name's legacy escapes decode to the GNU demangling",
                       function_hash("_$LT$crate..m..S$LT$C$C$R$GT$$u20$as$u20$crate..t..Tr$GT$::go::h0123456789abcdef") == trait_fh))
         cases.append(("an enforcing frame outside a report-only innermost frame is enforced",
