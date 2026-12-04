@@ -67,6 +67,9 @@ Since `6dc3332b`, newest first. The full list is in git; this is every change by
   - two PL-D3 lines, Shekyl's own, are fixed as upstream already writes them: `prover/mod.rs` names the
     per-input branch pair as `type BranchPair` (the same type), and the PL-D3 tests pass
     `core::slice::from_ref(&input)` in place of `&[input.clone()]`.
+- **2026-11-30, CA-7 (`a2020babe7`, shekyl-core #1609):** PL-D3's own `Path::opening_matches_chunk`
+  compares every leaf in constant time (`ct_eq` on all four members, folded into one `Choice`), so
+  nothing depends on the spent output's position (`CRYPTO_AUDIT.md` §7).
 - **2026-09-14 to 2026-11-29, Shekyl's PL-D3 fork and its ports, in shekyl-core:**
   - PL-D3 (`20738bf714`, `b16b7930db`, `cb8d4fa820`): the leaf's fourth scalar becomes the PQC key's
     Pedersen commitment, opened in the circuit; the extra-scalar generic and the hash-era leaf names

@@ -16,7 +16,7 @@ use shekyl_curve_tree::{
 use shekyl_engine_state::{LedgerBlock, SpendHorizon};
 use shekyl_units::AtomicUnits;
 
-use super::super::curve_tree_actor::CurveTreeHandle;
+use super::super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::super::diagnostics::{
     emit_pending_tx_diagnostic, BuildErrorKind, BuildRequestSummary, DiagnosticSink, DiscardReason,
     PendingTxDiagnostic,
@@ -51,7 +51,7 @@ use super::dispatch::DispatchFacts;
 use super::support::{
     assemble_input, build_error_kind, fail_build_after_attempted, map_fee_estimator_error,
     map_handle_err_to_reanchor, map_signer_error, release_output_locks_for,
-    selector_subset_violation, with_pending_tx_state_mut, TreeSpendGate,
+    selector_subset_violation, sign_fault_of, with_pending_tx_state_mut, TreeSpendGate,
 };
 use super::types::{
     ConsumerHeldEntry, ContentFingerprint, OutputId, PendingTxState, ReanchorError,
@@ -1004,7 +1004,12 @@ where
                 .await
                 .map_err(|err| {
                     let signer_err: SignerError = err.into();
-                    ReanchorError::Failed(map_signer_error(&signer_err))
+                    super::super::signing_assembly::map_path_fault(
+                        ReanchorError::Failed(map_signer_error(&signer_err)),
+                        sign_fault_of(&signer_err),
+                        &paths,
+                        |fault| map_handle_err_to_reanchor(&CurveTreeHandleError::Client(fault)),
+                    )
                 })?;
             // WI-RPC-3 retention: a reprove re-mints the per-tx secret
             // (fresh scalar → fresh output derivations → fresh bytes),

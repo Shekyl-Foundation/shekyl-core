@@ -16,10 +16,16 @@ All three signers have since passed their registered runs. CA-3 closed on
 ones on one Tiger Lake laptop, accepted under `RPC_CHANNEL.md` §4.3's
 bounds (§4). `CA-5` was registered by Rick's ruling of 2026-11-29: the
 prover's own code and the rest of fips204, widened into the shipped-binary
-branch gate by CA-2's fix, are reviewed under it (§5). `CA-6` is
+branch gate by CA-2's fix, are reviewed under it (§5). Its review found one
+secret-dependent branch class, CA-7 (§7). `CA-6` is
 RUSTSEC-2026-0620 in curve25519-dalek 4.1.3, ignored in `cargo audit` by
 Rick's ruling of 2026-11-29; the move to 5.x is queued for the end of the
-crypto audit (§6).
+crypto audit (§6). `CA-7` was found by CA-5's review and registered by Rick's
+ruling of 2026-11-30: the spend path's position in the curve tree decided
+branches and durations on the machine that builds the spend (§7). `CA-8` was
+registered by Rick's ruling of 2026-12-03, the receive side of the same
+attacker: does syncing or scanning do work that depends on which outputs are
+the wallet's (§8)?
 
 One row per advisory or audit finding that touches a cryptographic
 dependency or primitive and cannot be closed by a routine lockfile bump. A
@@ -34,8 +40,10 @@ bump's commit is its record.
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
 | `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **CLOSED with the fix's merge (#1599)**, by Rick's ruling of 2026-11-30: mechanism named, masks behind a value barrier, the shipped-binary branch gate holding it on every release target (§2.2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
-| `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
+| `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`), the rest of fips204 and multiexp under the shipped-binary branch gate | **REVIEWED 2026-11-30**: 1,066 lines, one finding (CA-7); enforcing, and CLOSED, when the allowlists merge after #1609, CA-7's prover fix; it does not wait for CA-7 to close (Rick, 2026-12-04) (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
+| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — the first fix is #1609: the prover reads flat on x86 and on the floor device; the wallet's assembly reads flat on x86 and, at #1609's final head, crosses on the floor device through the store's reads (2026-12-04, §7). The next fix holds every row a spend's assembly reads in memory and reads them all by one fixed pattern (Rick, 2026-12-04, §7). Closes when the gate shows no position-dependent branch on the reviewed lines, and registered sessions on the x86 host and the floor device read flat at that fix (§7) |
+| `CA-8` | Syncing and scanning: does the wallet do CPU work that depends on which outputs are its own, timed by T8's attacker? | **OPEN 2026-12-03** — registered by Rick's ruling, not yet reviewed (§8) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
 ## 1. `CA-1` — crypto-bigint 0.5.5, RUSTSEC-2026-0387
@@ -543,13 +551,14 @@ loop back-edge or a panic passes only on a reviewed line, because a
 secret-dependent jump laid out backwards is a back-edge too.
 - **Enforcing:** the field (including its inlined copies), the divisors, `ff`'s
   batch inversion, ML-KEM (fips203) and fips204's coefficient helpers.
-- **Report-only until CA-5's review:** the prover's own code and the rest of
-  fips204 (§5).
+- **Enforcing since CA-5's review (§5):** the prover's own code, the rest of
+  fips204 and multiexp.
 - **One owner.** Each subject in the script carries a role, `enforce`,
   `report`, or `caller`. A run that names no `--subject` enforces the first
-  and reports the second. `--report-only` requires `--subject`; passing it
-  alone is an error, so one flag cannot narrow a release run. A run that
-  names `--subject` owns its set. The tunnel names `fips203` only. `subtle`
+  and reports the second (no subject is `report` since CA-5's review).
+  `--report-only` requires `--subject`; passing it alone is an error, so one
+  flag cannot narrow a release run. A run that names `--subject` owns its
+  set. The tunnel names `fips203` only. `subtle`
   is `caller`: its branches are judged by the frame that inlined it. The
   self-test pins the release names with literals.
 - **Windows MSVC: where the shipped binary is built** (Rick, 2026-11-30). The
@@ -1121,36 +1130,123 @@ shekyl-dev (`claude/CA4_BAND_REGISTRATION_2026-11-29.md`,
 4. `RPC_CHANNEL.md` §4.3's bounds change, mac1 or the handshake budget
    among them.
 
-## 5. `CA-5` — the prover's own code and the rest of fips204, not yet reviewed under the gate
+## 5. `CA-5` — the prover's own code, the rest of fips204 and multiexp under the gate
 
 **Scope (Rick's ruling, 2026-11-29).** CA-2's fix brings a shipped-binary branch gate: every
 conditional jump attributed to a secret-handling subject must sit on a reviewed line, bound to a hash
-of that line's text. It enforces on:
-- the field, including its copies inlined into prover, divisor and curve functions;
-- the divisor crate;
-- `ff`'s batch inversion;
-- ML-KEM (fips203);
-- fips204's coefficient helpers.
+of that line's text. It enforced from the start on the field (with its inlined copies), the divisor
+crate, `ff`'s batch inversion, ML-KEM (fips203) and fips204's coefficient helpers. Two subjects ran
+report-only until reviewed: `prover` (`shekyl-gbp`, `shekyl-fcmp-membership`, `shekyl-ec-gadgets`,
+`shekyl-gbp-circuit`) and `fips204` beyond the helpers. The review added a third subject,
+`multiexp`: the prover's constant-time multi-scalar multiplications over secret openings run there,
+and an out-of-line callee is otherwise invisible to the gate.
 
-Two subjects are in the gate but not yet reviewed, and run **report-only**:
+**Method (2026-11-30).** The gate's per-line listing of every report-only jump in the four release
+binaries (Linux x86_64, line tables, shekyl-core dev): 834 prover lines, 157 fips204 lines, 75
+multiexp lines. Each line was read in its function and callers against a stated secret model:
+- **prover:** the spent output and its openings, every blind, the leaf's position in the tree, the
+  circuit's witness vectors, the inner-product witness, divisor coefficients and discrete-log
+  witnesses;
+- **fips204:** the private key, the mask `y` and everything derived before the rejection decision.
 
-| Subject | Source | Lines to review (dev, Linux x86_64 release, 2026-11-29) |
-| --- | --- | --- |
-| `prover` | `shekyl-gbp` (with `shekyl-gbp-circuit` and `shekyl-ec-gadgets`) and `shekyl-fcmp-membership` | about 800 |
-| `fips204` beyond the helpers | the ML-DSA crate | about 160 |
+Everything a verifier sees is public. The verdicts: public, secret (with its data path) or unsure.
+Unsure rows were settled by reading the disassembly; a row still unsure would have counted as secret.
 
-**Method.** Each line is classified as one of three:
-- **public:** the branch depends only on public data (lengths, indices, public parameters);
-- **never-taken panic:** an overflow or bounds check whose condition cannot hold for valid internal
-  state;
-- **secret-dependent:** a finding.
+**Result.**
 
-Each reviewed line goes on the gate's allowlist with its reason. When the review completes,
-report-only becomes enforcing in its own pull request.
+| Subject | Lines | Public on review | Ruled public | Settled by disassembly | Secret |
+| --- | --- | --- | --- | --- | --- |
+| prover | 834 | 810 | 11 (abort only) | 4 | 9 (CA-7) |
+| fips204 | 157 | 151 | 5 (ExpandS rejection) | 1 | 0 |
+| multiexp | 75 | 75 | | | 0 |
 
-**A secret-dependent branch is a finding.** It is kept private and the upstream's tracker is searched
-(issues open and closed, advisories). It is reported privately upstream only if it is new there, and
-the plan goes to Rick. This row does not hold CA-2's fix.
+The secret lines are one finding, CA-7: the spent output's position in the tree reached branches in
+Shekyl's own path code (§7). They are not allowlisted; CA-7's fix removes them.
+
+**Re-judged at CA-7's fix (#1609, 2026-12-04).** The gate's listing of prover lines was read again.
+The fix moved 50 of its keys, which keep their verdicts and are re-keyed to the lines they moved to.
+Eight are new to the listing or were held with CA-7, and all eight are public:
+- the two loops over the leaf chunk (`opening_matches_chunk`, `transcript_branches`), which is now
+  padded to its fixed 38 slots;
+- the padding loop after them, its test and its back-edge: an input's chunk always fills it, and only
+  a one-layer tree's root leaves, the whole public tree, can be shorter;
+- `Output`'s derived equality, reached only from `Branches::new`'s comparison of a one-layer tree's
+  root leaves across inputs;
+- `hash_grow`'s loop and bounds check, over public children and offsets. The wallet folds its own
+  path only after a failed membership self-verify (§7).
+
+**Rulings (Rick, 2026-11-30).**
+- **Abort-only checks:** inversions and zero tests on a secret blind, divisor coefficient or witness
+  value. Every valid witness takes the same direction; only a negligible fraction of secret values
+  flips it, and proving then aborts. Allowlisted, each reason saying so.
+- **fips204 key generation's ExpandS rejection:** the rejection of secret nibbles while sampling
+  `s1`/`s2` (FIPS 204 Algorithm 31). It shows which nibbles were rejected, not the accepted
+  coefficients; mldsa-native declassifies the same comparison ("it is fine to leak which coefficients
+  have been rejected"). Allowlisted as public by design.
+- **fips204's `sample_in_ball` on a rejected signing attempt (Rick, 2026-11-30):** public. In
+  signing, SampleInBall also runs on the challenge `c̃` of attempts that are rejected and never
+  published. `c̃` is a hash output, and the hash cannot be inverted to recover `w1`. The rejected
+  attempt's `y` is discarded and never reused, and its `z` is never released. mldsa-native
+  declassifies the same value, rejected attempts included (`sign.c`: "Leaking challenge_bytes does not
+  reveal any information about the secret key as H() is modelled as random oracle. This also applies
+  to challenges for rejected signatures", citing the Round 3 specification, section 5.5).
+  **Reopens** if a rejected attempt's `y` is ever reused, or its `w1` or `z` exposed.
+- **The inner-product argument's `multiexp_vartime`:** upstream's position that its witness is not
+  secret is accepted. The vectors are masked by fresh random `sL`/`sR`. **Reopens** if the IPA
+  vectors stop being masked by fresh random `sL`/`sR`.
+- **`multiexp` is a gate subject.** Its constant-time Straus and Pippenger select by
+  `conditional_assign`; their branches are public loop counts, bounds checks and zeroize loops. Its
+  `*_vartime` forms run only on public data: the verifiers, the tree hash over published tree
+  content, and the inner-product argument's masked vectors. **Reopens** if a new `multiexp_vartime`
+  call site takes a secret scalar: the gate reads the vartime body's lines, not its callers.
+
+**The gate's line-0 rule, widened.** A jump on line 0 with no inlining frame (a function's own
+compiler-generated code) is bound to a hash of its function's name, with generic arguments removed,
+in place of a source line it does not have. The name is the symbol table's, with Rust's legacy
+escapes decoded (`$LT$`, `..`), so one key binds on every object format: the LLVM tools that read
+Mach-O leave the escapes in, and a PE frame's own name is the bare `verify<…>`. An MSVC image has
+no symbol table, so there the name is the PDB's, which is qualified.
+
+**Read on every release target (2026-12-04, #1610's head).** The gate ran on each target's line-table
+twin, built to `cargo xtask plan`'s recipe: Linux x86_64 and aarch64, windows-gnu `shekyld`, macOS
+x86_64 and aarch64, and FreeBSD x86_64; and an MSVC `shekyld`, `shekyl-cli` and `shekyl-wallet-rpc`,
+the toolchain the GUI wallet ships with, read where they were built, as the GUI's release job reads
+its own (the `x86_64-msvc` mode hashes source at the PDB's Windows paths). Before the line-0 fix, macOS failed on line-0 keys that the
+Linux listing had already reviewed. After it, x86_64 macOS and FreeBSD pass unchanged. Three targets
+compile lines that x86_64 Linux does not branch on: 55 keys, all public:
+- **aarch64 (Linux and macOS alike, 15 keys):**
+  - the stack probe at a large frame's entry, a loop of page-sized stores down to the constant frame
+    size;
+  - loop exits over constant coefficient counts;
+  - Blake2b's buffer position and `poly_eval`'s zip bound, attributed to the calling line;
+  - `LinComb::term`'s match on the variable kind;
+  - the derived `Debug` of `FcmpError` and `AcProveError`, which runs only to format an error after
+    proving has already refused.
+- **windows-gnu (36 keys):**
+  - `core::array::from_fn` closures the mingw build keeps out of line. These are loop exits and index
+    checks over constant coefficient counts, including in `private_to_public_key` and the private
+    key's `into_bytes`; the coefficient helpers they call are branch-free.
+  - HashML-DSA's checks of the public OID and digest length, in parameter sets Shekyl does not call
+    but that this link keeps;
+  - `Fcmp`'s zeroize loop over the proof's public length;
+  - the daemon's `hash_trim` over public tree content;
+  - `LinComb`'s map entry over public commitment indices.
+- **MSVC (5 keys), each filed under a neighbour of a line already reviewed:**
+  - `hash_grow`'s generator bound test, children-loop entry and allocation-failure path, under
+    `return None`;
+  - the overflow tests of `discrete_log_challenge`'s `vec!` length over the public generator count;
+  - `Fcmp::input`'s test of `root_is_c1`, from the public layer count;
+  - `ScalarVector`'s derived clone over its public length;
+  - ML-DSA `bit_unpack`'s short-input arm and the overflow and sign tests of `b - 2^bitlen + 1`,
+    under its closing brace, on the input length and the public bounds only; its coefficient
+    compares are `is_in_range`'s, under that line's reviewed key.
+
+**Status.** All three subjects enforce, with #1609 (CA-7's fix in the prover) merged in: the
+allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and
+`allowlist-multiexp.tsv`. CA-5 closes with that merge, after #1609's. It does not wait for CA-7 to
+close: CA-7's remainder is the wallet's store reads (§7), outside the gate's subjects (Rick,
+2026-12-04). The per-line review tables are kept with the
+lane's records, outside this repository.
 
 ## 6. `CA-6` — curve25519-dalek 4.1.3, RUSTSEC-2026-0620
 
@@ -1176,3 +1272,234 @@ monero-oxide fork's `deny.toml`. **The move to 5.x is queued for the end of the 
 - (a) the 5.x move: bump, then drop the ignore;
 - (b) a shipped binary is built on a nightly toolchain, or with `--cfg curve25519_dalek_backend`;
 - (c) a 4.x release fixes it: bump, then drop the ignore.
+
+## 7. `CA-7` — the spend path's position, while the wallet builds a spend
+
+**Finding (2026-11-30, CA-5's line review).** Where the spent output sits in the curve tree decided
+branches and durations on the machine that builds the spend, at every level of its path. The threat
+is T8's (`THREAT_MODEL_WALLET.md`): a process on the proving machine, timing it.
+- **Within its leaf chunk:** the prover's `Path::opening_matches_chunk` (`shekyl-fcmp-membership/src/prover/mod.rs`,
+  Shekyl's PL-D3 check that the spent output is in its chunk) scanned the chunk with `any` and stopped
+  at the spent leaf.
+- **Within each branch layer:** the wallet's fold of its own path onto the root
+  (`shekyl-curve-tree` `assemble.rs`, `verify_path_against_its_branches`) tested membership with
+  `contains`, which stops at the child.
+- **Whether the path runs through the tree's newest chunks:** the tree stores a partial chunk at its
+  newest edge. The leaf chunk reached the prover at its stored width, and the wallet's fold hashed
+  every chunk at its stored width with `hash_grow`'s variable-time multiexp, so the work followed each
+  layer's fill. This class is public upstream as upstream monero-oxide issue 192 ("The index of the
+  output being spent is used in variable-time operations", open since 2026-07-30), and upstream's own
+  comments say so (`shekyl-fcmp-membership/src/lib.rs`, `prove`; `prover/mod.rs`, `transcript_branches`).
+
+Together they could name the output a spend spends, to a process on the same machine.
+
+**Does the wallet ask a daemon for its path? No.** The wallet syncs every block by height
+(`DaemonEngine::fetch_scannable_block`; each reply carries the block's first global output index),
+rebuilds the curve tree in its own store (`shekyl-curve-tree`), and assembles each path from that
+store (`CurveTreeClient::assemble_paths`). No daemon method returns a path, a chunk or a branch, and
+none takes an output's position, so nothing about the path crosses the network.
+
+**The fix (Rick's ruling, 2026-11-30).**
+- **Constant-time membership.** `opening_matches_chunk` compares every leaf (`ct_eq` on O, I, C and
+  `CM.x`) and folds the results; the wallet's fold compares the child with every member of its branch
+  and folds, with no early exit.
+- **The prover's leaf chunk at its full width.** `shekyl-fcmp` pads the leaf chunk to full width, as
+  the branches are. A padding slot holds the Ed25519 point whose Wei25519 `x` is zero, with a zero
+  `CM.x`: it flattens to the zero scalars the prover pads a leaf layer with, so the proof is the one
+  the narrow chunk gave. That point lies outside the prime-order subgroup, so no output can be it.
+  Each slot costs three decompressions and a torsion test; each branch layer is padded before it is
+  decoded. After that the prover's work is fixed-width: the tape records each leaf layer at its
+  constant `branch_len`, its opening is truncated to that length, and it is committed with the
+  constant-time multiexp. The only variable-time multiexps on the prover path are the inner-product
+  argument's, over vectors masked by fresh `sL`/`sR` (CA-5's ruling).
+- **The pinned seeded proof is unchanged:** `a_seeded_proof_is_pinned_byte_for_byte` holds.
+- **The wallet's path check runs only on failure (Rick, 2026-11-30).** The fold of each path onto
+  the root (`verify_path_against_its_branches`) hashed every chunk at its stored width with
+  `hash_grow`'s variable-time multiexp, whose work follows each layer's fill. It no longer runs on
+  a spend: the spend already proves the path reaches the root with the daemon's own verifier (the
+  signer's membership self-verify, `shekyl-tx-builder` step 8). Only when that self-verify fails
+  does the wallet fold the batch's paths, once, to name the layer
+  (`AssembledPaths::diagnose`, reported as `ClientError::PathRootMismatch`), and nothing retries
+  around it. The same fold runs when proving fails before that self-verify. Every spending flow
+  calls one mapper, `signing_assembly::map_path_fault`: the transfer flows, and the bond, drain,
+  release and emission-claim flows. Each copies its operands from the batch through one function,
+  `signing_assembly::membership_path_from`, and keeps the batch for the fold, so no flow copies a
+  batch to diagnose it. The emission backing check logs the fold and still returns the
+  cause-blind refusal.
+- **Each layer's source in constant time, every layer.** A layer comes from its capture row when
+  its chunk has closed; while it is open, a layer above the leaves comes from the frontier
+  snapshot's open branch and the leaf layer from the leaf rows. Which it is, and how far an open
+  tail reaches, follow the spent output's position. Both sources are read for every layer, the
+  leaf rows always as one full chunk width of slots, and each slot and the count are selected in
+  constant time; every leaf slot derives its key-image generator, and every branch slot is
+  converted to its parent curve's scalar at the layer's full width, padding included, before the
+  padding is dropped. Every leaf-row lookup reads a row that exists: a slot past an open chunk's
+  tail reads the chunk's first row. A layer's capture row is taken at the layer's full width
+  whether it exists or not: an absent row, the open edge's case, is one full width of zeros,
+  decoded and offered to the selection as a present row is, and refused only when it is the
+  source selected.
+- **The spent output found among the wallet's own in constant time.** The wallet's owned
+  positions are ordered by position, and the lookup of the spent output's position stopped at
+  it, so its time followed the output's rank among the wallet's outputs. Every entry is now
+  compared and the first match selected, with no early exit. A later duplicate does not move
+  the spend.
+- **The signer's leaf scan, the funding-input scan and the group spend's scan.** Before proving,
+  the signer walked the stored leaf chunk and stopped at the first openable `(O, C, CM.x)`, the
+  bond and emission funding preparation stopped at the first matching output key, and a group
+  spend's derivation (`shekyl-multisig`) stopped at the leaf carrying its record's `(O, C, CM.x)`.
+  All three now walk one Selene chunk width through one function, `shekyl-tx-builder`'s
+  `chunk_holds` (an over-wide chunk, which a well-formed tree does not produce, is walked at its
+  own length), and fold the comparisons. Duplicate `(O, C)` pairs stay an OR: one openable slot is
+  enough, and an earlier output match does not hide a later opening.
+- **A prove that fails before self-verify still names the layer.** A path whose child is absent
+  from its parent branch fails proving with an unsatisfied constraint, mapped to
+  `InternalSignFault::FcmpProveError`, and never reaches membership self-verify. The failure-only
+  fold runs for that fault as well as for `MembershipSelfCheck`. When every path folds, the
+  signer's own fault stands. The emission claim's backing self-check stays the cause-blind
+  `SelfCheckFailed` (CB-5); the same fold runs so the operator log can name the layer, and the
+  error returned does not.
+- **Spend-time assembly reads only local state.** `shekyl-curve-tree` depends on no network or
+  RPC crate: a path is assembled from the wallet's own capture table, leaf rows and frontier
+  snapshot.
+
+**What remains on the spend path: copies at the stored width.** A path leaves the assembler at
+the tree's stored width, short at the newest edge, and the wallet copies it at that width on the
+way to the prover: across the curve-tree to tx-builder boundary (`membership_path_from`), into
+the signer's input (`sign_bridge`), and into the prover's input (`shekyl-tx-builder` `sign.rs`; a
+group spend's `leaf_chunk` in `shekyl-multisig`). Each copy's length follows the fill of the
+path's open chunks; the prover's pad is the first step that walks the full width. A copy moves at
+most one leaf chunk and one branch per layer, far less work than the conversions the first
+session measured, and it is not yet measured. Closing it needs the path held at the circuit width
+from the assembler to the prover, which changes the stored-width shape the signer's and the
+group spend's types carry. The storage fix (below) removes the database's copy of a capture row;
+these copies are the rest.
+
+**Close criterion.**
+- The shipped-binary branch gate shows no position-dependent branch on the lines the review named
+  (`shekyl-fcmp-membership/src/lib.rs:87–88`, `prover/mod.rs:62, 336, 342–343`,
+  `shekyl-fcmp-membership/src/tree.rs:34–37`).
+- Registered timing runs on the bare-metal x86 host CA-2's dudect sessions used, with an ARM
+  confirmation on the floor device: spends from the first, middle and last position of a full chunk,
+  from a partial newest chunk, and (the wallet's assembly) from a closed path ranked deep among the
+  wallet's outputs, read flat. The prover's are met on both hosts (x86 on 2026-12-03; the floor
+  device at #1609's final head, the fourth session). The wallet's assembly read flat on x86
+  (2026-12-04) and crossed on the floor device at #1609's final head (the fourth session); it is
+  measured again on both hosts at the storage fix (below), with its pass lines registered before
+  the runs.
+
+**The first registered session (2026-12-03).** On the bare-metal x86 host at `b2a4517539`, the
+prover read flat on both pass lines, and so did the wallet's assembly within a full chunk. The
+wallet's assembly crossed at the tree's newest edge: a spend from the one-leaf newest chunk
+assembled about 134 µs (6.5 %) faster than one from a full chunk (median 1.918 against 2.052 ms,
+`t` 249.7, controls held). The cause was the conversion of each branch child to its parent
+curve's scalar (a point decode and its `x`), run only over the layer's real children: at the open
+layer-1 chunk the newest-edge spend converted 2 children where a full chunk converts 18. The
+conversion now runs over the full width. An unregistered diagnostic on the same harness then
+left about 5 µs, which a sub-step timing put on the leaf-row read: a missing row's lookup is
+cheaper than a present one's, and the newest-edge chunk's open tail had 37 missing slots. Every
+slot now reads a row that exists. Reading that code also found the owned-position lookup above,
+which the harness's four owned outputs could not show. Results and raw data: shekyl-dev
+`claude/CA7_TIMING_RESULTS_2026-12-03.md`.
+
+**The second registered session (2026-12-04).** Registered before it ran, on the same host, at
+`3337085928`: the wallet's assembly only (the prover's code had not changed), on a 9,615-leaf tree
+with every leaf owned, adding class `R`, a closed path ranked 9,576th among the wallet's outputs.
+Before it ran, the harness was shown to bite: on the first session's code `A-vs-P` and `A-vs-R`
+crossed. In the session every pass line read flat (`A-vs-B` t −0.84, `A-vs-P` 0.97 raw and 3.21
+cropped, `A-vs-R` −0.51), the null flat and the positive control crossed. With the first session's
+prover result, both hypotheses hold on x86. Results: shekyl-dev
+`claude/CA7_TIMING_RESULTS_2026-12-04.md`.
+
+**The third registered session: the ARM confirmation (2026-12-04).** Registered before it ran, on
+the floor device (Cortex-A72), at `454983e7fd`, which differs from the second session's code only
+by a docs commit. Both programs, the same classes and lines. The prover read flat on both pass
+lines, the null flat, the positive control crossed. The wallet's assembly crossed on two pass
+lines, with the null flat and the positive control crossed, so the session reads:
+- `A-vs-P`, the newest edge: about 14.4 µs faster than a closed chunk's first leaf, at every
+  quantile, out of a 22.01 ms call (0.065 %; `t` 26.95 raw, 58.62 cropped). On x86 the same line
+  leaned the same way, under the threshold (0.8 µs).
+- `A-vs-R`, the 9,576th owned output: about 1.8 µs faster (`t` 4.96 raw, 7.65 cropped).
+- `A-vs-B` read flat.
+
+At that code an absent capture row, the newest edge's case at layers 0 and 1, skipped the row's
+decode. Later commits of the fix remove that skip (an absent row decoded at full width from
+zeros, and the capture walk below); the fourth session shows `P`'s line did not move with it.
+Two logins to the host during the assembly program, against the registration, are recorded with
+the results and not used. Results and raw data: shekyl-dev
+`claude/CA7_TIMING_RESULTS_ARM_2026-12-04.md`.
+
+**The fourth registered session: the floor device at #1609's final head (2026-12-04).**
+Registered before it ran, at `9c86a5dba9`; the head's later commits touch neither measured path.
+Both programs, the same classes and lines as the third. The prover read flat on both pass lines
+(`A-vs-B` t −1.86, `A-vs-P` −0.41), with the null flat and the positive control crossed. The
+wallet's assembly read flat within a chunk (`A-vs-B` −0.97, `A-vs-M` 0.81) and crossed on two pass
+lines, with the null flat and the positive control crossed:
+- `A-vs-P`, the newest edge: 14.8 µs faster, at every quantile, out of a 25.35 ms call (`t` 43.65
+  raw, 52.80 cropped).
+- `A-vs-R`, the 9,576th owned output: 2.9 µs faster (`t` 7.99 raw, 9.59 cropped).
+
+The code does fixed work whatever the position; the store's reads under it do not. A spend from
+the newest edge misses all three capture lookups (its chunks are open), where a closed chunk's
+spend hits two; its 37 padding slots read the open chunk's first leaf row again, where a closed
+chunk reads 38 rows; and `R`'s layer-0 and layer-1 chunks closed at one leaf, so its two capture
+lookups read one row, where `A`'s read two. Which rows a spend reads, how many distinct ones, and
+whether each is found follow the spent output's position. The harness's store is in memory, so a
+wallet's on-disk store can only widen these differences. A sub-step diagnostic, registered with its
+predictions, tests this reading before the storage fix. Results and raw data: shekyl-dev
+`claude/CA7_TIMING_RESULTS_ARM_FINAL_2026-12-04.md`.
+
+**The attacker, and the capture read (Rick's rulings, 2026-12-03 and 2026-12-04).** CA-7's attacker is T8's as
+`THREAT_MODEL_WALLET.md` writes it: another user, process or virtual machine that shares the CPU and
+can time the wallet, but cannot read its files or memory. The same user and root are out of scope
+for side-channel engineering; the OS, the wallet file's owner-only permissions, process hardening
+and the sealed store defend there. The capture table is plaintext on disk until the sealing lands
+(`FOLLOWUPS.md`, the sealed-persistence row).
+- **At #1609 a spend reads its capture rows by key**, one per layer, keyed by the chunk's end
+  leaf. After the bytes are in hand, the spend path walks one full tree of layer slots, each the size
+  of one full leaf-chunk body, and selects the layer with no early exit. Every slot does the same
+  work whether it is live, past the row's end, or in a missing row: its checks are folded into
+  flags and a malformed row is refused after the walk. The database's read of a present value,
+  and its one copy into the walk's buffer, still follow the value's stored length, which is how
+  many layers closed together at that leaf.
+- **Which key a read fetches is not hidden from T8's attacker.** A keyed read does not cost the
+  same whichever record it fetches: a lookup that misses is cheaper than one that finds its row, and a row
+  read again is cheaper than a new one (the fourth session, on the floor device). That difference
+  is a duration, which T8's attacker times, so it is inside CA-7 (Rick, 2026-12-04).
+
+**The storage fix (Rick's ruling, 2026-12-04): hold and read all.**
+- **Every row a spend's assembly reads is held in memory** (the capture rows, and the open leaf
+  chunk's leaf rows) **and read by one fixed pattern on every spend:** every held record, the spent
+  one selected in constant time.
+- **Padding slots come from in-memory constants,** never from reading a row again.
+- **After the change, the only storage read at spend is the frontier snapshot at the reference
+  height.**
+- **Decoy reads are not the fix.** Reading extra rows to even out the count leaves which rows are
+  read, and whether each is found, to follow the position.
+- **A spent output's capture rows are dropped at confirmed depth,** once its spend is past the
+  rollback window, keeping any row an unspent output's path shares, with ordinary deletes. The
+  whole-table rewrite stays withdrawn.
+- **No fallback and no ceiling.** The memory the held rows take, about 4.5 KB per held output
+  (shekyl-dev `claude/CA7_CAPTURE_READ_MEASUREMENT_2026-12-03.md`: 3.5 to 5.5 KB with shared chunks
+  counted once), goes into the wallet's stated requirements.
+- **The sub-step diagnostic runs first, with its predictions registered.** If the key-image
+  generator or the point conversions contribute, padded and real leaves get the same work there
+  too.
+- **The timing pass lines are registered before the runs, on the floor device and the x86 host.**
+
+## 8. `CA-8` — whether an output is ours, while the wallet syncs
+
+**Registered 2026-12-03 by Rick's ruling, scoped to T8's attacker** (`THREAT_MODEL_WALLET.md` T8):
+does syncing or scanning do CPU work that depends on which outputs belong to the wallet? If it does,
+a process sharing the wallet's CPU could time which blocks, transactions or outputs pay it: the
+receive side of what CA-7 closes on the spend side. An observer of the wallet's files or memory is
+out of scope, as for CA-7.
+
+**Not yet reviewed.** The review follows a block from its arrival to the wallet's stored state, and
+names every place whose work differs for an output that is the wallet's: what runs for every output
+(the view-tag prefilter, decapsulation), what runs only once an output is recognised (decryption,
+key derivation, the output's post-quantum key, the curve tree's capture registration, the store
+writes), and whether that difference is visible in time at the granularity T8's attacker has.
+
+**Close criterion.** Every place in sync and scanning whose work depends on whether an output is the
+wallet's is named, and each is either made fixed-work or accepted by Rick's ruling with its bound; a
+place the review cannot settle is settled by a registered timing run.

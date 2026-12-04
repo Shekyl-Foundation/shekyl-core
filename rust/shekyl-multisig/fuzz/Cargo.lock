@@ -1312,6 +1312,7 @@ dependencies = [
  "shekyl-crypto-pq",
  "shekyl-fcmp",
  "shekyl-types",
+ "subtle",
 ]
 
 [[package]]
@@ -1391,6 +1392,7 @@ dependencies = [
  "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-types",
+ "subtle",
  "thiserror",
  "tracing",
  "zeroize",
@@ -1511,6 +1513,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-units",
  "shekyl-wire",
+ "subtle",
  "thiserror",
  "zeroize",
 ]
@@ -1564,6 +1567,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-units",
  "shekyl-wire",
+ "subtle",
  "thiserror",
  "zeroize",
 ]
