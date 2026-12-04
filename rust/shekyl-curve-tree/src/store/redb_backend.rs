@@ -24,7 +24,9 @@ use crate::types::{
 };
 use shekyl_fcmp::tree::{hash_grow_selene, selene_hash_init, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH};
 use shekyl_fcmp::MAX_TREE_DEPTH;
-use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
+use subtle::{
+    Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeGreater, ConstantTimeLess,
+};
 
 const LEAVES_TABLE: TableDefinition<TreePositionKey, &[u8; 128]> = TableDefinition::new("leaves");
 const LEAF_META_TABLE: TableDefinition<TreePositionKey, &[u8; 192]> =
@@ -2316,8 +2318,8 @@ impl LeafStore {
     /// `Ok(None)` when the row is absent or holds no chunk at that layer.
     /// The walk is one full tree of layer slots, each of one full leaf-chunk
     /// body, whether the row is missing, one chunk, or a cascade
-    /// (`CA-7`). The database's own copy of a present value still follows
-    /// that value's length.
+    /// (`CA-7`). The database's read of a present value, and the one copy of
+    /// it into the walk's buffer, still follow that value's length.
     ///
     /// # Errors
     ///
@@ -2330,11 +2332,10 @@ impl LeafStore {
     ) -> Result<Option<Vec<u8>>, StoreError> {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
-        let raw = match table.get(TreePositionKey::from(end_leaf))? {
-            Some(value) => value.value().to_vec(),
-            None => Vec::new(),
-        };
-        select_captured_layer(&raw, layer)
+        match table.get(TreePositionKey::from(end_leaf))? {
+            Some(value) => select_captured_layer(value.value(), layer),
+            None => select_captured_layer(&[], layer),
+        }
     }
 
     /// The chunks that closed at `end_leaf`, empty when none were captured.
@@ -2543,6 +2544,13 @@ const CAPTURE_ROW_BUDGET: usize =
 /// The body of `layer` in `raw`, walking [`MAX_TREE_DEPTH`] slots of
 /// [`CAPTURE_BODY_BUDGET`] bytes each.
 ///
+/// Every slot does the same work, live or past the row's end: its header is
+/// read, its body is masked into the result when it is `layer`, and its
+/// checks are folded into one refusal decided after the walk. So the time
+/// follows neither which slot is `layer` nor how many chunks the row holds,
+/// an absent row included. Only the copy of `raw` into the walk's buffer
+/// follows its length.
+///
 /// `Ok(None)` when no slot is that layer, including an empty row. A row
 /// this store cannot have written is [`StoreError::CorruptMeta`].
 fn select_captured_layer(raw: &[u8], layer: u8) -> Result<Option<Vec<u8>>, StoreError> {
@@ -2553,72 +2561,70 @@ fn select_captured_layer(raw: &[u8], layer: u8) -> Result<Option<Vec<u8>>, Store
     }
     let walk = CAPTURE_ROW_BUDGET + CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET;
     let mut buf = vec![0u8; walk];
+    buf[..raw.len()].copy_from_slice(raw);
     let raw_len = raw.len() as u64;
-    if !raw.is_empty() {
-        for (i, slot) in buf.iter_mut().take(CAPTURE_ROW_BUDGET).enumerate() {
-            let live = (i as u64).ct_lt(&raw_len);
-            let idx = usize::try_from(u64::conditional_select(&0, &(i as u64), live))
-                .expect("a capture offset fits usize");
-            *slot = u8::conditional_select(&0, &raw[idx], live);
-        }
-    } else {
-        for slot in buf.iter_mut().take(CAPTURE_ROW_BUDGET) {
-            *slot = u8::conditional_select(slot, &0, Choice::from(0));
-        }
-    }
+    let budget = CAPTURE_BODY_BUDGET as u64;
 
     let mut acc = vec![0u8; CAPTURE_BODY_BUDGET];
     let mut acc_len = 0u64;
     let mut found = Choice::from(0);
-    let mut cursor = 0usize;
-    let mut prev_layer: Option<u8> = None;
+    let mut cursor = 0u64;
+    let mut prev_layer = 0u8;
+    let mut seen = Choice::from(0);
+    let mut oversized = Choice::from(0);
+    let mut truncated = Choice::from(0);
+    let mut out_of_order = Choice::from(0);
     for _ in 0..usize::from(MAX_TREE_DEPTH) {
-        let in_real = (cursor as u64).ct_lt(&raw_len);
-        let header_at = cursor.min(CAPTURE_ROW_BUDGET);
+        let in_real = cursor.ct_lt(&raw_len);
+        // The cursor never passes the row's end plus one slot (below), and the
+        // row is at most `CAPTURE_ROW_BUDGET`, so the header and the body budget
+        // after it are inside `buf`.
+        let header_at = usize::try_from(cursor).expect("a capture offset fits usize");
         let slot_layer = buf[header_at];
         let mut len_bytes = [0u8; 4];
         len_bytes.copy_from_slice(&buf[header_at + 1..header_at + CAPTURE_HEADER_LEN]);
         let claimed = u64::from(u32::from_le_bytes(len_bytes));
-        let mut step = 0usize;
-        if bool::from(in_real) {
-            if claimed > CAPTURE_BODY_BUDGET as u64 {
-                return Err(StoreError::CorruptMeta(
-                    "captured chunk body exceeds one full leaf chunk",
-                ));
-            }
-            step = usize::try_from(claimed).expect("a captured body length fits usize");
-            let end = cursor
-                .checked_add(CAPTURE_HEADER_LEN)
-                .and_then(|start| start.checked_add(step))
-                .ok_or(StoreError::CorruptMeta("captured chunk length overflows"))?;
-            if end > raw.len() {
-                return Err(StoreError::CorruptMeta("captured chunk body is truncated"));
-            }
-            if prev_layer.is_some_and(|prev| prev >= slot_layer) {
-                return Err(StoreError::CorruptMeta(
-                    "captured chunk layers are not strictly increasing",
-                ));
-            }
-            prev_layer = Some(slot_layer);
-        }
-        let body_len = u64::conditional_select(&0, &claimed, in_real);
-        let body_at = cursor + CAPTURE_HEADER_LEN;
+        let over = claimed.ct_gt(&budget);
+        oversized |= in_real & over;
+        let body_len = u64::conditional_select(
+            &0,
+            &u64::conditional_select(&claimed, &budget, over),
+            in_real,
+        );
+        let end = cursor + CAPTURE_HEADER_LEN as u64 + body_len;
+        truncated |= in_real & end.ct_gt(&raw_len);
+        out_of_order |= in_real & seen & !prev_layer.ct_lt(&slot_layer);
+        prev_layer = u8::conditional_select(&prev_layer, &slot_layer, in_real);
+        seen |= in_real;
+
+        let body_at = header_at + CAPTURE_HEADER_LEN;
         let hit = in_real & slot_layer.ct_eq(&layer);
         for b in 0..CAPTURE_BODY_BUDGET {
             let live = (b as u64).ct_lt(&body_len);
-            let src = buf[body_at + b];
-            let masked = u8::conditional_select(&0, &src, live);
+            let masked = u8::conditional_select(&0, &buf[body_at + b], live);
             acc[b] = u8::conditional_select(&acc[b], &masked, hit);
         }
         acc_len = u64::conditional_select(&acc_len, &body_len, hit);
         found |= hit;
-        if bool::from(in_real) {
-            cursor = cursor
-                .saturating_add(CAPTURE_HEADER_LEN)
-                .saturating_add(step);
-        }
+        // A live slot moves past its body, clamped to the row's end so a
+        // truncated row's cursor stays inside `buf`; a slot past the end stays.
+        let next = u64::conditional_select(&raw_len, &end, end.ct_lt(&raw_len));
+        cursor = u64::conditional_select(&cursor, &next, in_real);
     }
-    if cursor < raw.len() {
+    if bool::from(oversized) {
+        return Err(StoreError::CorruptMeta(
+            "captured chunk body exceeds one full leaf chunk",
+        ));
+    }
+    if bool::from(truncated) {
+        return Err(StoreError::CorruptMeta("captured chunk body is truncated"));
+    }
+    if bool::from(out_of_order) {
+        return Err(StoreError::CorruptMeta(
+            "captured chunk layers are not strictly increasing",
+        ));
+    }
+    if cursor < raw_len {
         return Err(StoreError::CorruptMeta(
             "captured chunk row is longer than the tree",
         ));
@@ -4882,6 +4888,48 @@ mod tests {
             select_captured_layer(&full[..full.len() - 1], 1).is_err(),
             "the spend reader refuses the same short row"
         );
+    }
+
+    /// The spend reader decides its refusals after the full walk, from flags
+    /// every slot folds in, whichever layer it is asked for and wherever in
+    /// the row the fault is. It refuses each row the exact decoder refuses,
+    /// and two the decoder has no bound for: a body over one full leaf chunk,
+    /// and more chunks than the tree has layers.
+    #[test]
+    fn the_spend_capture_reader_refuses_a_row_this_store_cannot_write() {
+        let chunk = |layer: u8, len: usize| CapturedChunk {
+            layer,
+            bytes: vec![layer + 1; len],
+        };
+        let full = encode_captured_chunks(&[chunk(0, 96), chunk(2, 32)]);
+        let decoder_refuses = [
+            full[..full.len() - 1].to_vec(),
+            full[..CAPTURE_HEADER_LEN + 96 + 3].to_vec(),
+            encode_captured_chunks(&[chunk(1, 32), chunk(1, 32)]),
+            encode_captured_chunks(&[chunk(0, 96), chunk(2, 32), chunk(2, 32)]),
+            encode_captured_chunks(&[chunk(2, 32), chunk(1, 32)]),
+        ];
+        let mut oversized = encode_captured_chunks(&[chunk(0, 96)]);
+        let over = u32::try_from(CAPTURE_BODY_BUDGET + 1).unwrap();
+        oversized[1..CAPTURE_HEADER_LEN].copy_from_slice(&over.to_le_bytes());
+        oversized.resize(CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET + 1, 0);
+        let mut too_long = encode_captured_chunks(
+            &(0..MAX_TREE_DEPTH)
+                .map(|l| chunk(l, 32))
+                .collect::<Vec<_>>(),
+        );
+        too_long.extend_from_slice(&[MAX_TREE_DEPTH, 0, 0, 0, 0]);
+        for row in &decoder_refuses {
+            assert!(decode_captured_chunks(row).is_err(), "the decoder refuses");
+        }
+        for row in decoder_refuses.iter().chain([&oversized, &too_long]) {
+            for layer in 0..=MAX_TREE_DEPTH {
+                assert!(
+                    select_captured_layer(row, layer).is_err(),
+                    "the spend reader refuses the row at layer {layer}"
+                );
+            }
+        }
     }
 
     /// The spend reader returns the same body the exact decoder does, and a
