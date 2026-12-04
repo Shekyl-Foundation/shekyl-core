@@ -1093,10 +1093,14 @@ drives it):
        is built (RT-W9 step 5) and pinned by a test. The bounds are
        `MAX_TX_EXTRA` (24,576 bytes of `tx_extra`), `TX_WEIGHT_LIMIT` and
        `MAX_TX_SIZE` (1,000,000), all in `shekyl-wire`.
-     - The largest transaction the wallet builds is 97,585 bytes: 8 inputs
-       and 16 outputs at tree depth 24, from the weight crate's size
-       predictor. A valid transaction may carry more `tx_extra` than the
-       wallet's own do.
+     - CEN-H3 refuses a transaction whose weight is above `TX_WEIGHT_LIMIT`
+       (`shekyl-chain-rules` `rules/tx.rs`), whatever `tx_extra` it
+       carries. A transaction's weight is its serialized length plus the
+       Bp+ clawback, which is never negative, so weight ≥ serialized
+       length, and no valid transaction's serialized length exceeds
+       `TX_WEIGHT_LIMIT`. The input cap (`MAX_FCMP_INPUTS`) is derived from
+       the same limit, so the largest shape the wallet builds sits under
+       it.
      - The submission's body is the transaction base64-encoded in the
        JSON-RPC envelope, `66 + 4 × ⌈n / 3⌉` bytes for a transaction of
        `n` (the `bytes` kind's one encoding, IG-6; measured on the 4.x wire,
