@@ -288,10 +288,11 @@ Tail's wording with its `k` left open), and the authorization to start
 EUP-3's coupling half. Ruled 2026-12-03 (Rick): §4.2's boom/bust emission
 fraction is withdrawn, and growth cells are a stress that runs until it
 stops (§4.1). The tail's `k` needs no ruling: it stays at 1 on the
-95th-percentile block, provisional since 2026-11-19 (§4's Tail row). The GF-7 asymptote is EUP-5 F's, after BA-T10: the
-steepest member stays excluded until BA-T10 sets S (Rick, 2026-11-13). Also
-Rick's: whether a member is then admitted only if it passes the slew gate
-across BA-T10's whole plausible range of S (a review recommendation).
+95th-percentile block, provisional since 2026-11-19 (§4's Tail row).
+The GF-7 asymptote is EUP-5 F's, after BA-T10: the steepest member stays
+excluded until BA-T10 sets S (Rick, 2026-11-13). Also Rick's: whether a
+member is then admitted only if it passes the slew gate across BA-T10's
+whole plausible range of S (a review recommendation).
 
 ---
 
@@ -345,9 +346,10 @@ is [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md)
 the flat control. That is the year its cumulative fee burn passes everything
 emitted, and the sim's supply invariant refuses the fold (§5.28.1).
 **Growth cells — RULED (Rick, 2026-12-03):** a growth cell is a stress that
-runs until it stops, and it is not graded against §4's criteria. The
-structural arms carry a per-block fee revenue and variance column for the
-tail criterion (§3.2, 3).
+runs until it stops, that is, until the supply invariant refuses its fold as
+above, and it is not graded against §4's criteria. The structural arms
+carry a per-block fee revenue and variance column for the tail criterion
+(§3.2, 3).
 
 Scenario 9 (high history, low activity) is the first of the structural arms.
 It was built to be the fee-era case, and its 60 years no longer reach that
@@ -407,8 +409,9 @@ ratified before the run, for the reason §4 gives.
    **Reopens 720 if:** after the collapse the standard rung prices the
    baseline's demand out (the capacity criterion fails) for longer than
    one window. The emission-fraction trigger is withdrawn (Rick,
-   2026-12-03): the restated Predictability row, emission inside the
-   rails' envelope with total supply unchanged, covers what it was for.
+   2026-12-03): §4's restated Predictability row (criterion 3), emission
+   inside the rails' envelope with total supply unchanged, covers what it
+   was for.
 3. **A miner working the window's edge.** A miner stuffs its own blocks
    with transactions timed so they enter and leave the window at chosen
    heights, to raise `M_r` around blocks it produces. **Reads:** the
