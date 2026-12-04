@@ -1,3 +1,13 @@
+// Provenance: from monero-oxide's `crypto/generalized-bulletproofs` (upstream
+// monero-oxide/monero-oxide; the Shekyl fork, Shekyl-Foundation/monero-oxide), last vendored at
+// fork commit 100473a166. First-party in shekyl-core since 2026-12-04; upstream changes are read
+// and ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
+
+#![allow(
+    clippy::manual_is_multiple_of,
+    reason = "audited code (Cypher Stack, zkSecurity) kept as audited; see README.md, \"Provenance\""
+)]
+
 use core::ops::{Add, Index, IndexMut, Mul, Sub};
 use std_shims::vec::Vec;
 

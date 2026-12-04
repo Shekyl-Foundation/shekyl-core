@@ -1,3 +1,8 @@
+// Provenance: from monero-oxide's `crypto/generalized-bulletproofs` (upstream
+// monero-oxide/monero-oxide; the Shekyl fork, Shekyl-Foundation/monero-oxide), last vendored at
+// fork commit 100473a166. First-party in shekyl-core since 2026-12-04; upstream changes are read
+// and ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
+
 //! Tests for the arithmetic circuit proof.
 
 #![allow(non_snake_case)]
