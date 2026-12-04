@@ -122,7 +122,7 @@ features = ["std"]
 default-features = false
 
 [dependencies.schnorr]
-version = "^0.5.1"
+path = "../shekyl-schnorr"
 features = ["std"]
 default-features = false
 package = "schnorr-signatures"

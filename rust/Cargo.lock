@@ -2893,13 +2893,14 @@ dependencies = [
 [[package]]
 name = "schnorr-signatures"
 version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "037878e1cd9b8dcd0c9bcd1de2f8f4e14233b6a62cd08f34e6c9bade081f52e8"
 dependencies = [
  "ciphersuite",
+ "dalek-ff-group 0.5.0",
  "flexible-transcript",
+ "hex",
  "multiexp",
  "rand_core 0.6.4",
+ "sha2",
  "std-shims",
  "zeroize",
 ]

@@ -161,6 +161,10 @@ members = [
     # signature scheme. First-party since the serai round (2026-12-04); see its
     # README.
     "shekyl-frost",
+    # Schnorr signatures over a ciphersuite (serai's schnorr-signatures), used by
+    # the FROST DKG's proofs of knowledge. First-party since the serai round
+    # (2026-12-04); see its README.
+    "shekyl-schnorr",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
