@@ -2,8 +2,8 @@
 
 **Status:** RULED 2026-11-28, Round 0 (rule 126). Rick ruled the five open
 questions on 2026-11-28, how the node layer's announcements reach the
-cap on 2026-11-29, and how the instance's reports reach its host on
-2026-12-04 (§0.3). It settles the eight items and the five
+cap on 2026-11-29, and how the instance's reports reach its host and what
+it starts with on 2026-12-04 (§0.3). It settles the eight items and the five
 wargames that the `TSR-W2` brief (Rick, 2026-11-28) sets, under the rulings
 listed in §0.2 and §0.3. The lift lands as two PRs, L1 and L2 (§9.1), and
 implements what is ruled here for the daemon as the only host. `TSR-W3` then
@@ -139,6 +139,34 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
    2026-12-04; §11 item 2). The shape L2's first commit put in its PR body is
    approved as it stands, and the move builds on that signature. `Beside`
    joins ruling 8's reversion clause.
+
+8. **The values `Start` adds, and where the root is claimed** (Rick,
+   2026-12-04):
+   - **`fixes` moves into the node layer, and the core drops
+     `clearnet_on`.** The fixes are the daemon's settings advice, which
+     only the node layer holds (§3.3); the wire is unchanged. L1's trace
+     cannot prove it, since none of its worlds reaches an install cause, so
+     a table test does: for each install cause, with clearnet on and off,
+     the wire's fixes equal what the core computed before. The trace
+     digests pass without being re-pinned.
+   - **`socks_timeout: SocksTimeout` is a `Start` value.** The daemon fills
+     it from `TOR_SOCKS_TIMEOUT`, the constant its dialer reads as its
+     window, so the two stay one computation. A persona with no dial
+     deadline passes `TorDefault`.
+   - **The root is claimed inside the instance, before a spawn.** `Start`
+     takes the unclaimed root; only the driver claims it, beside the space
+     check, and nothing is written in it until then. `Held` and `Exposed`
+     end the instance (`SupervisorEnd`); `Exposed`, a directory another
+     account can write, is its own refusal. `Unusable` keeps §5.2's row:
+     `DirectoryUnusable`, Tor held and retried at the cap, the node running
+     on. The lift keeps its one visible change.
+   - **Lines said in spawned tasks reach `say` through the inbox.** A task
+     that already posts a result carries its line in that message, so its
+     order is exact; the others may land one pass later. A full inbox never
+     blocks a task.
+   - **`loop_tests.rs` splits** (§9.1): the tests that reach the driver
+     move with it and change only their host; the tests that run through
+     the node layer and a real network stay in the daemon.
 
 The rule numbers in this document are the renumbered ones (#1563): 125, 126,
 142, 176 and 194 for what the brief cites as 25, 26, 42, 76 and 94.
@@ -952,9 +980,12 @@ The lift has two validation surfaces, so it is **two PRs** (rule 119; Rick,
   - The daemon's root moves to `<data-dir>/tor/` (§5.2). The PR body names
     its one visible change: a running node refetches the directory cache
     once, and a persistent onion draws its guards again once.
-  - The proof is the moved tests passing unchanged: `loop_tests.rs`,
-    `inbox/tests.rs`, and the unit tests of `guards.rs`, `probe.rs` and
-    `requests.rs`.
+  - The proof is the moved tests passing with their assertions unchanged:
+    the `loop_tests.rs` tests that reach the driver (on a recording host in
+    place of the daemon's network), `inbox/tests.rs`, and the unit tests of
+    `guards.rs`, `probe.rs` and `requests.rs`. The `loop_tests.rs` tests
+    that run through the node layer and a real network stay in the daemon,
+    unchanged (§0.3 item 8).
   - The `Said` table test, the source gates (§5.1) and the two-instance test
     (§5.1) are new tests.
 
