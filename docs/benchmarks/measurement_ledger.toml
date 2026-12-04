@@ -139,6 +139,10 @@ note = "CA-1 (#1178): a comment-only change to rust-toolchain.toml; the bump pol
 commit = "240041ee2db6030a32281630d61436c246d65296"
 note = "Comment only (structural PR 3): the file's header stops naming the deleted CMake build. The channel does not move."
 
+[[toolchain]]
+commit = "71b51abfaaac90578712ebccbaab1362ecad412c"
+note = "Pins rustc at 1.97.1 (LLVM 22.1.6), for the by-value copy miscompile rust#155241 (Rick, 2026-12-04). Carried, compiler-independent: pi4_aes_bytes_per_sec (the device's OpenSSL, not built from this tree); tor_dial_within_ns, tor_gap_within_ns, tor_shutdown_timeout_ns, handshake_message1_deadline_s and handshake_whole_deadline_s (round trips over Tor and onion circuits, network latency at the 99th percentile, not this tree's CPU); serving_priority_nice (the daemon's sync rate with serving over without, both arms one build, set by the scheduler's nice weight). Compiler-built, stale at this commit with disposition floor: pi4_hybrid_sig_1in_ms, pi4_hybrid_sig_22in_ms, randomx_vm_allocation_target_us, and hash_cpu_nanos (re-measured in this pin's RT-P4 floor session). Compiler-built and still current: pi4_range_proof_lone_1in_2out_ms, pi4_range_proof_lone_8in_2out_ms, shard_render_floor_targets, handshake_daemon_cpu_ns, pool_owner_proof_workers and pool_owner_offers_per_serve. This commit touches none of their paths, and the ledger marks a row stale only at a commit that does; they are not re-measured at 1.97.1."
+
 # One ceiling for every path set whose measured cost does not run the crypto
 # its closure still links. The check computes the reach. A path set cites
 # this class and says what its own measurement does instead.
@@ -264,15 +268,7 @@ stale_through = [
   { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", note = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes. The block-weight rows stay stale from PL-D3." },
   { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "The census and the panic probe are test-only and run only while a test arms them; FDIV_M is counted once per program in that test build, and the five rounding operations are one macro. Production compute_hash is the same plain-or-block bodies, and record_census exists only under cfg(test). Not re-measured; the block-weight rows stay stale from PL-D3." },
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
-]
-cleared = [
-  { through = "cbab1cea3fd38e261f9575a1d34f26e87d1b9304", reason = "#1597 and #1598 joined shekyl-ct-barrier/src and shekyl-helioselene/src to this path set: the value barrier (1d3742ecf0) and the Helios and Selene field arithmetic passing its masks through it (1a7ae09f18, e296b623c1, bfbe41e7d0 and their merges), heard at #1543's merge. The rows this path set holds current price the hybrid signature verify, Ed25519 + ML-DSA-65 in shekyl-crypto-pq's signature.rs, which depends on neither crate; that verify does not move. The FCMP++ field cost these crates carry is the stale rows' to re-measure." },
-  { through = "e21bc63eef3e7027600d18b8decfaff4a3e12bce", reason = "helioselene moved to rust/shekyl-helioselene (git mv) and joined the workspace; path dependencies follow it. No source the signature rows price changed. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the hybrid signature verify does not move. This is not a verdict on RandomX or on S." },
-  { through = "9e08c032f69b27c50e177bf7536eda1469859167", reason = "helioselene renamed shekyl-helioselene: dependency keys and import paths only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the hybrid signature verify does not move. This is not a verdict on RandomX or on S." },
-  { through = "d45bb8d88dcce577a882df9de06cb9c99a8884cc", reason = "#1577 (fork PRs #12 and #13), merged here from dev with its own dev merges: cb4cf8daaf and 249412e594 re-vendor the divisor and helioselene fixes, 13a1b6d907 and 37aace9a2d wipe the SAL multisig state on drop, c60168347e is documentation. #1577 records that fcmps' verify, the circuit and its gadgets are unchanged, the verifier computes no divisor, and no verify step is added, removed or reordered; the hybrid signature verify is untouched. This merge keeps both sides' additions to proof.rs (#1543's depth helpers, #1577's blind errors). The verify cost the signature rows price does not move." },
-  { through = "455ddd9f2191e432e9699c136791ef0e743efe9c", reason = "#1582's landing of the weight model's move (6996d65124, d7efc17a7b, 455ddd9f21), merged here from dev. Each is patch-identical (git patch-id) to this branch's 55a8d08ab4, 9feecf217b and 7d045c4b21, which precede the signature rows' capture at 4354a1cf1d, so the tree that capture priced already held these changes and no verify cost moved. They surface only once a merge from dev touches this path set." },
-  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "#1575's RandomX rounding fix (fcc63aef32 through e53a042325). Its commits in this path set touch only shekyl-pow-randomx/src. The Ed25519 + ML-DSA-65 verify that pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_22in_ms price does not run RandomX and did not change, so those two readings do not move (ruled 2026-11-29). This is not a verdict on RandomX: it moved +5.6 % on the floor device, and the surge factor that reads it is stale." },
-  { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", reason = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; nothing the block-verify or the door's captures price moved." },
+  { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "rustc 1.97.1 pin (#1628): comments only in this path set (the MSRV named in cache.rs and vm.rs). The compiler change itself can move every compiler-built figure here; the rows stay stale and their floor session re-reads them at 1.97.1." },
 ]
 
 [[constant]]
@@ -409,11 +405,14 @@ name = "pi4_hybrid_sig_1in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 1.0121;"
 measured_by = ["BA-T10"]
-status = "current"
+status = "stale"
+stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
+carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the hybrid signature verify this row prices is Rust this tree compiles, captured at rustc 1.94.0, and the pin to 1.97.1 (LLVM 22) can move it. Stale at the pin by Rick's ruling of 2026-12-04; the pin's own edit to this path set is comments only. The floor session re-reads it at 1.97.1."
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
 capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
 rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, in the CEN-I4 floor session (ICD-R5, 2026-11-27) with the cells it composes into."
 path_set = "block-weight"
+disposition = "floor"
 
 
 [[constant]]
@@ -421,11 +420,14 @@ name = "pi4_hybrid_sig_22in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0145;"
 measured_by = ["BA-T10"]
-status = "current"
+status = "stale"
+stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
+carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the hybrid signature verify this row prices is Rust this tree compiles, captured at rustc 1.94.0, and the pin to 1.97.1 (LLVM 22) can move it. Stale at the pin by Rick's ruling of 2026-12-04; the pin's own edit to this path set is comments only. The floor session re-reads it at 1.97.1."
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
 capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
 rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
+disposition = "floor"
 
 
 [[constant]]
@@ -458,6 +460,7 @@ spec = ["rust/shekyl-relay-privacy/src/verify_cost.rs"]
 cleared = [
   { through = "3c9bc3066208b842ca30d536ac6bf998b811c25a", reason = "Documentation only: #1543's review round re-points the verify cell's doc links at the door operands. No code line changed, and the rate is the device's OpenSSL; the AES throughput this row prices does not move." },
   { through = "be825c7191c60a5986d061d8b9e3f6a3ad8fb21f", reason = "#1543's review round moves the embargo rows out of verify_cost.rs into verify_cost/rows.rs. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the device's OpenSSL, which no code here changes, so the throughput this row prices does not move." },
+  { through = "71b51abfaaac90578712ebccbaab1362ecad412c", reason = "rustc 1.97.1 pin (#1628): one comment in verify_cost.rs (`?` in a const fn, now naming rustc 1.97). The rate is the floor device's distribution OpenSSL, which no compiler of this tree builds, so the throughput this row prices does not move." },
 ]
 
 [[constant]]
@@ -1485,6 +1488,7 @@ stale_through = [
   { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", note = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes. The row stays stale." },
   { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "The census and the panic probe are test-only and run only while a test arms them. Cache derivation runs no floating-point instruction and is unchanged. The row stays stale." },
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute and a doc comment; cache derivation is unchanged. The row stays stale." },
+  { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "rustc 1.97.1 pin (#1628): comments only in this path set (the MSRV named in cache.rs and vm.rs). The compiler change itself can move every compiler-built figure here; the rows stay stale and their floor session re-reads them at 1.97.1." },
 ]
 
 [[constant]]
@@ -1505,14 +1509,8 @@ disposition = "floor"
 [[path_set]]
 id = "randomx-vm"
 spec = ["rust/shekyl-pow-randomx/src/vm.rs"]
-cleared = [
-  { through = "bb7f72df916f43282e96b5dcc660be285c17fa40", reason = "Two commits touch vm.rs after the capture. d27da3ad8 rewrites two `% n == 0` tests as `is_multiple_of`, in a const assertion and a decode predicate, neither on the allocation path. bb7f72df9 changes one comment in this file." },
-  { through = "d56e34bda4ac3b05c0018cbd8c4c607698aa2bab", reason = "In this path set, vm.rs's test module gains the_verifier_reproduces_the_canonical_known_answer (2f8386e9ae), which hashes one blob under the existing canonical test cache, its doc comment is reworded (df9ec749d1), and the test's seed check casts with try_from (d56e34bda4). Test code and a comment only: no code the verifier, the cache derivation or the VM runs is changed. VM allocation is unchanged." },
-  { through = "c42ef64a2d2d26391d73686c2a8cd026a8887c15", reason = "C++ removal (#1299): comments only in shekyl-pow-randomx vm.rs; no code path changed, and nothing the capture priced has moved." },
-  { through = "12bd06df77dadaad90ee68e61d503e1197dd67a4", reason = "Rustdoc only: the workspace rustdoc gate's link fixes (#1445, this commit and its parent a5e9d05d66) change doc and plain comment lines and no code; nothing the measurement ran is added, removed or reordered." },
-  { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", reason = "The RandomX rounding fix (option (b), RANDOMX_ROUNDING_DECISION.md): VmState gains one field, fp: FpEnv, a Copy struct of the caller's control word and a bool, held inline; no heap allocation is added, removed or resized, so the per-call Vm allocation the capture timed is unchanged. The rest is the instruction loop and tests." },
-  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", reason = "Test harness only: the instruction loop's cfg(test) watch, FDIV_M counted once per execute_program, and the hash-level tests moved beside vm.rs. record_census exists only under cfg(test), so a production VmState gains no field and no heap allocation. The per-call Vm allocation the capture timed is unchanged." },
-  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; VmState and the per-call Vm allocation are unchanged." },
+stale_through = [
+  { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "Seeded at the rustc 1.97.1 pin (#1628), where randomx_vm_allocation_target_us turns stale by Rick's ruling of 2026-12-04: the pin's edit to vm.rs is one comment, and the compiler change itself can move the allocation; the floor session re-reads it at 1.97.1." },
 ]
 
 [[constant]]
@@ -1520,11 +1518,14 @@ name = "randomx_vm_allocation_target_us"
 defined_in = "docs/design/RANDOMX_V2_RUST.md"
 needle = "Per-call `Vm` allocation must be at most 100 us."
 measured_by = ["BA-T14"]
-status = "current"
+status = "stale"
+stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
+carrier = "BA-T14 (shekyl-pow-randomx's per_call_alloc bench). Compiler-built: the per-call Vm allocation is Rust this tree compiles, and the pin to rustc 1.97.1 (LLVM 22) can move it. Stale at the pin by Rick's ruling of 2026-12-04; the pin's own edit to vm.rs is one comment. The floor session re-reads it at 1.97.1."
 capture = "rust/shekyl-pow-randomx/BENCH_RESULTS.md"
 capture_rev = "321b89edbe9867263d8cdf72d28c444b19b7efc7"
 rev_source = "not recorded in the record; the last commit touching the crate on the re-measurement date, 2026-05-24"
 path_set = "randomx-vm"
+disposition = "floor"
 
 [[path_set]]
 id = "chain-store-ibd"
@@ -1678,40 +1679,24 @@ spec = [
   # constant; this tree is the work the capture timed (BA-Q23).
   "rust/shekyl-pow-randomx/src",
 ]
-crypto_exempt = { class = "shared-types", reason = "The RPC hash budget: RandomX hashing; the measured path proves and verifies nothing." }
-cleared = [
-  { through = "e44ab0a578daaa4f45f079f5f713b521a1bdd40b", reason = "Introduces the hash budget and sets HASH_CPU_NANOS from the floor run at 3d0bf6844c. The instrument that produced the capture is not this file, and this commit does not change it." },
-  { through = "b257c61a6f5c43887c7ddff3a34b287d416d326d", reason = "fill_pow_hash reads the hash recorded at validation and no longer charges this budget. The module comment says so, and a test reads the balance. HASH_CPU_NANOS is unchanged, and the instrument the capture timed is unchanged." },
-  { through = "6d9cc0f756ed48a81fd2dc8f8dcc221d00d89ec5", reason = "The spend is judged at the caller's instant, so a test can hold time still. The charge is still one HASH_CPU_NANOS. The RandomX sources this row watches are unchanged." },
-  { through = "d56e34bda4ac3b05c0018cbd8c4c607698aa2bab", reason = "In this path set, vm.rs's test module gains the_verifier_reproduces_the_canonical_known_answer (2f8386e9ae), which hashes one blob under the existing canonical test cache, its doc comment is reworded (df9ec749d1), and the test's seed check casts with try_from (d56e34bda4). Test code and a comment only: no code the verifier, the cache derivation or the VM runs is changed. The hash the capture timed is unchanged." },
-  { through = "0d23fb567fb2ab41ad26abaa725bd6489ceda014", reason = "A2 (alpha.11 bug hunt): cache_store.rs gains CacheStore::release_transient, which empties the transient slot; nothing on the hash path calls it. lookup and compute_hash are unchanged, so the per-hash thread CPU the hash budget charges is the capture's." },
-  { through = "a395a325a122c66b70269707c21e1b12ea6f2c57", reason = "A2's fix (#1301): release_transient becomes release(seedhash), which empties the transient slot only when it holds that seed; nothing on the hash path calls it, and lookup and compute_hash are unchanged." },
-  { through = "aeca4af6dd1802bd0d933a660ba9cf14d3b79985", reason = "A2's record (#1338): CacheStore::slots reads the two slots' seedhashes; nothing on the hash path calls it, and lookup and compute_hash are unchanged." },
-  { through = "c42ef64a2d2d26391d73686c2a8cd026a8887c15", reason = "C++ removal (#1299): comments only in shekyl-pow-randomx lib.rs and vm.rs; no code path changed, and nothing the capture priced has moved." },
-  { through = "f4d64460e43de35cdb494639148d7904540a652c", reason = "rpc 4.0: HashBudget::spend drops its method-name argument and budget_empty no longer names the method. The charge is still one HASH_CPU_NANOS, and the diagnostic code is bound.hash. The RandomX sources this row watches are unchanged, so the capture still prices this tree." },
-  { through = "4943ebc7f774852834b447ace87569bd36451900", reason = "rpc 4.0: comments in hash_budget.rs rename calc_pow and fill_pow_hash to pow and a header read with pow, and one doc comment in shekyl-pow-randomx's lib.rs renames calc_pow to pow. HASH_CPU_NANOS is unchanged and no hash path changed, so the capture still prices this tree." },
-  { through = "28529f778001552baf1dc36f1891d0b46d7d2463", reason = "The hashing actor's cutover: in the RandomX sources this row watches, cache_store.rs is deleted and docs are restated. compute_hash is unchanged, and pow still runs one hash under one CalcPow permit, now on a warm loan from the hasher. The per-hash thread CPU the capture timed has not moved, and HASH_CPU_NANOS is unchanged. A later commit of the same change, 28529f7780, rewords one sentence of the crate's docs and touches no code." },
-  { through = "12bd06df77dadaad90ee68e61d503e1197dd67a4", reason = "Rustdoc only: the workspace rustdoc gate's link fixes (#1445, this commit and its parent a5e9d05d66) change doc and plain comment lines and no code; nothing the measurement ran is added, removed or reordered. HASH_CPU_NANOS is unchanged." },
-  { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", reason = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
-  { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", reason = "After the capture's build (2d5f7e1367): fpu_rounding.rs's x86_64 fixed words become promoted constants in place of a static. x86_64 only; the aarch64 code the capture timed is unchanged." },
-  { through = "3fd14496b7021fc271aab1dc3730efa84543efd2", reason = "Sets HASH_CPU_NANOS from this capture (1,526,655,460, the header CPU p99 at 2d5f7e1367) and the test of the interval it implies (6,107 ms). The instrument the capture timed is unchanged." },
-  { through = "707ebbb4e107f271d1a6db19bf89529808669930", reason = "fpu_rounding.rs's x86_64 fixed words become one promoted array reference (FIXED_TABLE), so a block's ldmxcsr operand is the table plus four times the mode with no pointer load in front. x86_64 only; the aarch64 code the floor captures timed is unchanged." },
-  { through = "2f9bbc2e938ba7c4a2c782cdcc75c818facf9d2a", reason = "A test only: fpu_rounding's tests gain a_new_thread_starts_at_the_fixed_nearest_word. No code the hash runs changes." },
-  { through = "a4a1d0fbdf579955023bf252b23838d189b5f46b", reason = "Sets HASH_CPU_NANOS from the floor of record's capture (1,337,826,433, the header CPU p99 at 4c495163aa, docs/benchmarks/rt_w10_hash_series_20261129.md), the doc comment beside it, and the interval test (5,352 ms). The instrument the capture timed is unchanged." },
-  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", reason = "Test harness only in shekyl-pow-randomx: the census and the panic probe run only while a test arms them, and the five rounding operations are one macro. Production compute_hash is unchanged, and HASH_CPU_NANOS is unchanged, so the capture still prices this tree." },
-  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; production compute_hash and HASH_CPU_NANOS are unchanged." },
+stale_through = [
+  { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "Seeded at the rustc 1.97.1 pin (#1628), where hash_cpu_nanos turns stale by Rick's ruling of 2026-12-04: the pin's edits to this path set are comments only (the MSRV in cache.rs and vm.rs), and the compiler change itself can move one hash; the pin's RT-P4 floor session re-measures it." },
 ]
+crypto_exempt = { class = "shared-types", reason = "The RPC hash budget: RandomX hashing; the measured path proves and verifies nothing." }
 
 [[constant]]
 name = "hash_cpu_nanos"
 defined_in = "rust/shekyl-daemon-rpc/src/hash_budget.rs"
 needle = "pub const HASH_CPU_NANOS: u64 = 1_337_826_433;"
 measured_by = ["BA-T40"]
-status = "current"
+status = "stale"
+stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
+carrier = "BA-T40 (RT-W10's hash series). Compiler-built: one RandomX hash is Rust this tree compiles, captured at rustc 1.94.0, and the pin to 1.97.1 (LLVM 22) can move it. Stale at the pin by Rick's ruling of 2026-12-04, which re-measures it in the pin's RT-P4 floor session; the pin's own edit to this path set is comments only."
 capture = "docs/benchmarks/rt_w10_hash_series_20261129.md"
 capture_rev = "4c495163aa4061da0c79f52e07b8d39e9f671dc3"
 rev_source = "capture header"
 path_set = "rpc-hash-budget"
+disposition = "floor"
 
 # --- gated rows: the daemon's block path ------------------------------
 #

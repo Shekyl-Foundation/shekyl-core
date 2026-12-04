@@ -38,6 +38,8 @@ cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
 | `spec_verify_cost_modal_cell` | the door's masks-and-proof term at depth 2, the modal cell, after CA-2's field masks |
+| `pi4_hybrid_sig_1in_ms` | the door's hybrid signature verify per input at the 1-input 2-output shape, at rustc 1.97.1 |
+| `pi4_hybrid_sig_22in_ms` | the same at the tail shape (22 inputs at the derived cap), at rustc 1.97.1 |
 
 ## 2. The serve path (`BA-T5`)
 
@@ -159,6 +161,7 @@ bench against it.
 | Constant | What the session reads |
 | --- | --- |
 | `randomx_cache_derivation_target_ms` | one cache derivation on the floor |
+| `randomx_vm_allocation_target_us` | one per-call `Vm` allocation (`per_call_alloc` bench), at rustc 1.97.1 |
 
 ## 10. The pool's owner (`BA-T48`)
 
@@ -203,3 +206,18 @@ No constant waits on this section: `pool_owner_proof_workers` and
 `pool_owner_offers_per_serve` are current from the session of 2026-12-03
 (`pool_owner_floor_pi4_20261204.md`). The instruments stay for the next
 change to the owner's path set.
+
+## 11. The RPC hash budget (`BA-T40`)
+
+**Instrument.** RT-W10's hash series, as
+[`rt_w10_hash_series_20261129.md`](rt_w10_hash_series_20261129.md) ran it:
+`rust/shekyl-pow-randomx/examples/rt_w10_request_cost.rs`, the `header`
+and `max` series, 5 warmup calls then 100 samples each, the thread-CPU
+99th percentile, pinned to core 3 at `nice -n 10` and `ionice -c3`.
+
+**Preconditions.** Run inside the rustc 1.97.1 pin's RT-P4 floor session
+(Rick, 2026-12-04), at the head that session registers.
+
+| Constant | What the session reads |
+| --- | --- |
+| `hash_cpu_nanos` | one RandomX hash's thread CPU at the 99th percentile, at rustc 1.97.1 |
