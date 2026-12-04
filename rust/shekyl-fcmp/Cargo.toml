@@ -37,6 +37,9 @@ ciphersuite = "0.4"
 multiexp = { workspace = true, features = ["std"] }
 ec-divisors = { path = "../shekyl-oxide/crypto/divisors", features = ["ed25519"] }
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize"] }
+# Constant-time selection and comparison for the leaf chunk at full width
+# (`CA-7`). Already in the graph through the FCMP++ crates.
+subtle = { version = "2.4", default-features = false }
 
 # Crypto primitives
 zeroize = { workspace = true }
