@@ -42,7 +42,7 @@ bump's commit is its record.
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`), the rest of fips204 and multiexp under the shipped-binary branch gate | **REVIEWED 2026-11-30**: 1,066 lines, one finding (CA-7); enforcing, and CLOSED, when CA-7's fix and the allowlists merge (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
-| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — fix in its own pull request (#1609); the registered timing runs read flat on x86 (2026-12-04); closes when the gate shows no position-dependent branch on the reviewed lines, and the ARM confirmation runs on the floor device (§7) |
+| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — fix in its own pull request (#1609); the registered timing runs read flat on x86 (2026-12-04); on the floor device the prover held and the wallet's assembly crossed at code x86 read flat (2026-12-04, §7); closes when the gate shows no position-dependent branch on the reviewed lines, and a floor-device session at the fix's final head reads flat (§7) |
 | `CA-8` | Syncing and scanning: does the wallet do CPU work that depends on which outputs are its own, timed by T8's attacker? | **OPEN 2026-12-03** — registered by Rick's ruling, not yet reviewed (§8) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
@@ -1333,7 +1333,8 @@ remainder.
   confirmation on the floor device: spends from the first, middle and last position of a full chunk,
   from a partial newest chunk, and (the wallet's assembly) from a closed path ranked deep among the
   wallet's outputs, read flat. Met on x86 by the two sessions below (the prover on 2026-12-03, the
-  wallet's assembly on 2026-12-04); the ARM confirmation is owed.
+  wallet's assembly on 2026-12-04). On the floor device the prover held and the wallet's assembly
+  crossed (the third session, below); a session at the fix's final head is owed.
 
 **The first registered session (2026-12-03).** On the bare-metal x86 host at `b2a4517539`, the
 prover read flat on both pass lines, and so did the wallet's assembly within a full chunk. The
@@ -1358,6 +1359,26 @@ cropped, `A-vs-R` −0.51), the null flat and the positive control crossed. With
 prover result, both hypotheses hold on x86. Results: shekyl-dev
 `claude/CA7_TIMING_RESULTS_2026-12-04.md`.
 
+**The third registered session: the ARM confirmation (2026-12-04).** Registered before it ran, on
+the floor device (Cortex-A72), at `454983e7fd`, which differs from the second session's code only
+by a docs commit. Both programs, the same classes and lines. The prover read flat on both pass
+lines, the null flat, the positive control crossed. The wallet's assembly crossed on two pass
+lines, with the null flat and the positive control crossed, so the session reads:
+- `A-vs-P`, the newest edge: about 14.4 µs faster than a closed chunk's first leaf, at every
+  quantile, out of a 22.01 ms call (0.065 %; `t` 26.95 raw, 58.62 cropped). On x86 the same line
+  leaned the same way, under the threshold (0.8 µs).
+- `A-vs-R`, the 9,576th owned output: about 1.8 µs faster (`t` 4.96 raw, 7.65 cropped).
+- `A-vs-B` read flat.
+
+At that code an absent capture row, the newest edge's case at layers 0 and 1, skipped the row's
+decode: the likely mechanism of `P`'s line. Later commits of the fix remove that skip (an absent
+row decoded at full width from zeros, and the capture walk below). No code reading explains
+`R`'s line: its layer-0 row holds two chunks where `A`'s holds one, which would make it slower.
+Whether the fix's final head holds on this device is a new session, registered before it runs.
+Two logins to the host during the assembly program, against the registration, are recorded with
+the results and not used. Results and raw data: shekyl-dev
+`claude/CA7_TIMING_RESULTS_ARM_2026-12-04.md`.
+
 **The attacker, and the capture read (Rick's ruling, 2026-12-03).** CA-7's attacker is T8's as
 `THREAT_MODEL_WALLET.md` writes it: another user, process or virtual machine that shares the CPU and
 can time the wallet, but cannot read its files or memory. The same user and root are out of scope
@@ -1372,8 +1393,9 @@ and the sealed store defend there. The capture table is plaintext on disk until 
   flags and a malformed row is refused after the walk. The database's read of a present value,
   and its one copy into the walk's buffer, still follow the value's stored length, which is how
   many layers closed together at that leaf. That copy and the path's copies at its stored width
-  (above) are the remainder. The registered assembly session's open-versus-closed line, a missing row against
-  a present one, read flat before this walk; the walk is the same on both sides.
+  (above) are the remainder. The registered assembly sessions' open-versus-closed line, a missing row against
+  a present one, read flat on x86 before this walk and crossed on the floor device (the third
+  session); the walk is the same on both sides.
 - **Withdrawn: reading every held capture record and selecting the spent one in constant time**
   ("hold-and-read-all"), and loading the whole table at spend time. Both defend only against that
   excluded observer. Their costing was measured before the withdrawal and is kept in shekyl-dev

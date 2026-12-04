@@ -8,11 +8,11 @@
 use shekyl_fcmp_proofs::FcmpPlusPlus;
 
 use super::weight::{
-    fcmp_proof_len, is_legal_shape, max_buildable_inputs, max_inputs_at, max_spends_beside,
-    pqc_auth_weight, spend_weight, spend_weight_beside, BesideSpend, NonCoinbaseOutputs,
-    TREE_DEPTH_FLOOR,
+    fcmp_proof_len, heaviest_legal_release_weight, is_legal_shape, max_buildable_inputs,
+    max_inputs_at, max_spends_beside, pqc_auth_weight, release_input_len, spend_weight,
+    spend_weight_beside, BesideSpend, NonCoinbaseOutputs, TREE_DEPTH_FLOOR,
 };
-use super::{MAX_FCMP_INPUTS, TX_WEIGHT_LIMIT};
+use super::{MAX_FCMP_INPUTS, PQC_HYBRID_SINGLE_KEY_LEN, TX_WEIGHT_LIMIT};
 use shekyl_curve_generators::{ProofLayers, SpendLayers, MAX_TREE_DEPTH};
 
 /// Measured FCMP++ proof sizes in bytes, indexed `[n_in][tree_depth]` over
@@ -225,6 +225,90 @@ fn the_buildable_limit_fits_at_the_widest_fee() {
     assert_eq!(max_buildable_inputs(two, SpendLayers::known(4)), 22);
     assert_eq!(max_buildable_inputs(two, SpendLayers::known(5)), 21);
     assert_eq!(max_buildable_inputs(two, SpendLayers::DEEPEST), 18);
+}
+
+/// The `Release` input's length is the writer's: a non-JoinMarket post over
+/// the empty compact holdings, zero total and credit, at a one-byte, a
+/// mid-width and the widest debit.
+#[test]
+fn the_release_input_length_is_what_the_writer_emits() {
+    use crate::{BondPost, BondPostKind, Holdings, Input};
+    for debit in [1u64, 2_250_000_000, u64::MAX] {
+        let input = Input::BondPost(Box::new(BondPost {
+            hybrid_public_key: vec![0; PQC_HYBRID_SINGLE_KEY_LEN],
+            p_canonical_id: shekyl_types::PCanonicalId::from_bytes([0; 32]),
+            kind: BondPostKind::Other(2),
+            holdings: Holdings::ShardSetCompact(Vec::new()),
+            bonded_total_atomic: 0,
+            bond_credit: 0,
+            bond_debit: debit,
+        }));
+        assert_eq!(
+            Some(release_input_len(debit)),
+            input.serialized_len(),
+            "debit {debit}"
+        );
+    }
+}
+
+/// `ICD-R10`'s weight, ruled 2026-11-23: the heaviest legal `Release` at
+/// today's weight limit is 148,388 bytes (19 funding inputs at depth 9, the
+/// widest debit and fee varints). The exit-fee reserve is priced on it, so
+/// a model or limit change that moves it fails here and goes back to the
+/// ruling.
+#[test]
+fn the_heaviest_legal_release_is_the_ruled_weight() {
+    assert_eq!(heaviest_legal_release_weight(), 148_388);
+}
+
+/// A funding limit beside a non-spend vin is the largest count whose `vin`,
+/// that input included, is within the cap, which consensus admits at the
+/// depth, and whose weight at the widest fee is within the limit: the next
+/// count fails one of the three, at every legal depth. Bites against the
+/// extra input being left out of the `vin` count, or the fee varint being
+/// priced at its narrowest.
+#[test]
+fn a_funding_limit_beside_a_vin_is_the_largest_count_that_fits() {
+    let release = BesideSpend::new(release_input_len(u64::MAX), pqc_auth_weight())
+        .expect("a Release input is a vin");
+    let small = BesideSpend::new(300, pqc_auth_weight()).expect("300 bytes is a vin");
+    for depth in SpendLayers::SHALLOWEST.get()..=MAX_TREE_DEPTH {
+        let layers = SpendLayers::new(depth).expect("a spend depth");
+        let proof = layers.as_proof();
+        for beside in [release, small] {
+            for outputs in [
+                NonCoinbaseOutputs::FEWEST,
+                NonCoinbaseOutputs::new(3).expect("three outputs"),
+            ] {
+                let n = max_spends_beside(outputs, layers, beside);
+                let weight_at =
+                    |n_in| spend_weight_beside(n_in, outputs.get(), proof, u64::MAX, beside);
+                assert!(
+                    n < MAX_FCMP_INPUTS,
+                    "depth {depth}: the extra input has a vin slot"
+                );
+                if n > 0 {
+                    assert!(weight_at(n) <= TX_WEIGHT_LIMIT, "depth {depth}, {n} inputs");
+                }
+                assert!(
+                    n + 1 == MAX_FCMP_INPUTS
+                        || n + 1 > max_inputs_at(outputs, layers)
+                        || weight_at(n + 1) > TX_WEIGHT_LIMIT,
+                    "depth {depth}: {} inputs also fit",
+                    n + 1
+                );
+            }
+        }
+    }
+    // The heaviest legal Release is a Release at its depth's funding limit:
+    // 19 funding inputs at depth 9.
+    let depth9 = SpendLayers::new(9).expect("depth 9");
+    let n = max_spends_beside(NonCoinbaseOutputs::FEWEST, depth9, release);
+    assert_eq!(n, 19);
+    assert_eq!(
+        spend_weight_beside(n, 2, depth9.as_proof(), u64::MAX, release),
+        heaviest_legal_release_weight()
+    );
 }
 
 /// A full count-headroom of funding spends beside a bond-post vin is not a

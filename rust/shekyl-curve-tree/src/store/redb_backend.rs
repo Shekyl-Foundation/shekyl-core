@@ -405,6 +405,14 @@ pub enum StoreError {
         /// Index of the offending entry within the append batch.
         batch_index: usize,
     },
+    /// An append was handed a leaf whose identity carries no amount
+    /// commitment. No leaf is built without one (`try_build_leaf`), and the
+    /// leaf-meta codec refuses a stored row without one, so the store
+    /// refuses to write it rather than write a row its own readers refuse.
+    LeafWithoutCommitment {
+        /// Index of the offending entry within the append batch.
+        batch_index: usize,
+    },
     /// `rollback_to_fork` was asked to roll back above the synced tip —
     /// a caller bug (there is nothing above the tip to roll back), never
     /// a recoverable store state.
@@ -511,6 +519,7 @@ impl StoreError {
             StoreError::CorruptMeta(_)
             | StoreError::MixedComposition(_)
             | StoreError::InvalidLeafBytes { .. }
+            | StoreError::LeafWithoutCommitment { .. }
             | StoreError::PendingRowMissing { .. }
             | StoreError::DuplicateGindex { .. }
             | StoreError::FrozenSegmentRecordMissing { .. }
@@ -992,7 +1001,9 @@ impl LeafStore {
     ///
     /// Leaf bytes in both `drained` and `pending_added` are validated as
     /// four canonical Selene scalars ([`StoreError::InvalidLeafBytes`],
-    /// `batch_index` counting `drained` first, then `pending_added`). Any
+    /// `batch_index` counting `drained` first, then `pending_added`), and
+    /// each entry must carry its amount commitment
+    /// ([`StoreError::LeafWithoutCommitment`], counted the same way). Any
     /// error aborts the whole transaction — no delta partially lands.
     ///
     /// All-empty deltas still advance the tip and freeze clock, exactly
@@ -1086,6 +1097,9 @@ impl LeafStore {
                 if !leaf_bytes_are_canonical(&entry.leaf) {
                     return Err(StoreError::InvalidLeafBytes { batch_index });
                 }
+                if entry.identity.commitment.is_none() {
+                    return Err(StoreError::LeafWithoutCommitment { batch_index });
+                }
                 let pos = TreePositionKey::from_raw(leaf_count);
                 leaves.insert(pos, &entry.leaf)?;
                 leaf_meta.insert(pos, &encode_leaf_meta(entry))?;
@@ -1104,6 +1118,11 @@ impl LeafStore {
             for (offset, entry) in pending_added.iter().enumerate() {
                 if !leaf_bytes_are_canonical(&entry.leaf) {
                     return Err(StoreError::InvalidLeafBytes {
+                        batch_index: drained.len() + offset,
+                    });
+                }
+                if entry.identity.commitment.is_none() {
+                    return Err(StoreError::LeafWithoutCommitment {
                         batch_index: drained.len() + offset,
                     });
                 }
@@ -2950,13 +2969,17 @@ fn decode_stored_leaf_meta(buf: &[u8; 192]) -> Result<StoredLeafMeta, StoreError
         BlockHeight::from_raw(u64::from_be_bytes(buf[8..16].try_into().expect("8 bytes")));
     let mut output_key = [0u8; 32];
     output_key.copy_from_slice(&buf[16..48]);
+    // Every row this codec stores is a leaf, drained or pending, and
+    // `try_build_leaf` builds no leaf for an output without a commitment.
+    // So a row without one is not a row this store writes: refused here,
+    // once, for every reader (the spend's leaf read included).
     let commitment = match buf[48] {
-        0 => None,
         1 => {
             let mut c = [0u8; 32];
             c.copy_from_slice(&buf[49..81]);
             Some(c)
         }
+        0 => return Err(StoreError::CorruptMeta("a leaf row has no commitment")),
         _ => return Err(StoreError::CorruptMeta("invalid leaf commitment tag")),
     };
     let mut cm = [0u8; 32];
@@ -3112,6 +3135,27 @@ mod tests {
                 target: TargetKind::TaggedKey,
             },
         }
+    }
+
+    #[test]
+    fn append_drained_refuses_a_leaf_without_a_commitment() {
+        // The codec refuses such a row on read, so the store refuses to
+        // write one; the failed batch leaves no partial state.
+        let store = LeafStore::open_ephemeral().unwrap();
+        let mut bad = sample_entry(1, 0);
+        bad.identity.commitment = None;
+        let err = store
+            .append_drained(&[sample_entry(0, 0), bad], BlockHeight::from_raw(1))
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            StoreError::LeafWithoutCommitment { batch_index: 1 }
+        ));
+        assert_eq!(
+            store.leaf_count().unwrap(),
+            0,
+            "aborted batch must not partially land"
+        );
     }
 
     #[test]
@@ -3769,13 +3813,8 @@ mod tests {
         rng.fill_bytes(&mut output_key);
         let mut cm = [0u8; 32];
         rng.fill_bytes(&mut cm);
-        let commitment = if rng.next_u32().is_multiple_of(2) {
-            let mut c = [0u8; 32];
-            rng.fill_bytes(&mut c);
-            Some(c)
-        } else {
-            None
-        };
+        let mut commitment = [0u8; 32];
+        rng.fill_bytes(&mut commitment);
         let target = match rng.next_u32() % 3 {
             0 => TargetKind::TaggedKey,
             1 => TargetKind::Key,
@@ -3788,7 +3827,7 @@ mod tests {
             leaf: random_canonical_leaf(rng),
             identity: OutputIdentity {
                 output_key: crate::types::OneTimePubkey::from_bytes(output_key),
-                commitment: commitment.map(crate::types::CommitmentBytes::from_bytes),
+                commitment: Some(crate::types::CommitmentBytes::from_bytes(commitment)),
                 cm,
                 target,
             },
@@ -3939,6 +3978,20 @@ mod tests {
         buf[48] = 2;
         let err = decode_stored_leaf_meta(&buf).unwrap_err();
         assert!(matches!(err, StoreError::CorruptMeta(_)));
+    }
+
+    #[test]
+    fn decode_leaf_meta_refuses_a_row_without_a_commitment() {
+        // A leaf always has a commitment, so a row without one is corrupt:
+        // refused at the codec, never handed to a reader that would expect
+        // it (the spend's leaf read reads closed chunks' rows too).
+        let mut buf = encode_leaf_meta(&sample_entry(0, 0));
+        buf[48] = 0;
+        let err = decode_stored_leaf_meta(&buf).unwrap_err();
+        assert!(matches!(
+            err,
+            StoreError::CorruptMeta("a leaf row has no commitment")
+        ));
     }
 
     #[test]

@@ -855,7 +855,7 @@ impl CurveTreeClient {
                     *entry
                         .identity
                         .commitment
-                        .expect("drained leaf has a commitment")
+                        .expect("the store decodes no leaf row without a commitment")
                         .as_bytes(),
                     entry.cm_x(),
                 ]
