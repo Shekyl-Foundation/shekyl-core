@@ -35,6 +35,11 @@ ff = { version = "0.13", default-features = false, features = ["alloc"] } # Need
 ciphersuite = { version = "0.4.2", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
+# Its own integration tests use the insecure test generators, which only the
+# `tests` feature exposes: a dev edge on itself turns it on for the crate's
+# test build, so `cargo test -p shekyl-gbp` builds them without relying on
+# another crate's dev-dependency to unify the feature in.
+shekyl-gbp = { path = ".", features = ["tests"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 
 ciphersuite = { version = "0.4", features = ["ristretto"] }
