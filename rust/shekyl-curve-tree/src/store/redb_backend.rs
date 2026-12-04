@@ -622,8 +622,8 @@ impl From<redb::DatabaseError> for StoreError {
 ///
 /// A function cannot name redb's table lifetime: `ReadableTable`'s value
 /// type borrows the table. [`LeafStore::read_drained_range`] stops at the
-/// first `None`; [`LeafStore::read_leaf_rows`] keeps it. One table holding
-/// the position and the other not is [`StoreError::CorruptMeta`].
+/// first `None`. One table holding the position and the other not is
+/// [`StoreError::CorruptMeta`].
 macro_rules! read_leaf_slot {
     ($leaves:expr, $meta:expr, $pos:expr) => {{
         match ($leaves.get($pos)?, $meta.get($pos)?) {
@@ -2424,31 +2424,6 @@ impl LeafStore {
                 // caller sizing a chunk against a partial tail should see.
                 None => break,
             }
-        }
-        Ok(out)
-    }
-
-    /// One row slot per position in `positions`, in order, each `Some` when
-    /// the row is present and `None` when it is not: no early stop, so the
-    /// work is one lookup per position (`CA-7`: the caller asks for one full
-    /// chunk width, with every slot past an open chunk's tail at a row that
-    /// exists, so the lookups do not follow the spent output's position).
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::CorruptMeta`] if the two position-keyed tables disagree
-    /// about a row in the range, as [`Self::read_drained_range`].
-    pub fn read_leaf_rows(
-        &self,
-        positions: &[TreePosition],
-    ) -> Result<Vec<Option<LeafEntry>>, StoreError> {
-        let txn = self.db.begin_read()?;
-        let leaves = txn.open_table(LEAVES_TABLE)?;
-        let meta = txn.open_table(LEAF_META_TABLE)?;
-        let mut out = Vec::with_capacity(positions.len());
-        for position in positions {
-            let pos = TreePositionKey::from(*position);
-            out.push(read_leaf_slot!(leaves, meta, pos)?);
         }
         Ok(out)
     }

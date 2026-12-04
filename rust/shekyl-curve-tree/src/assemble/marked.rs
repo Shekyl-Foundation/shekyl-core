@@ -21,12 +21,10 @@ use super::{
 };
 use crate::assemble_width::{owned_position, select_layer_source};
 use crate::store::HeldBody;
-use crate::types::{
-    AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreePosition,
-};
+use crate::types::{AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock};
 use shekyl_fcmp::fixed_width::select_word;
 use shekyl_fcmp::tree::{key_image_generator, SELENE_CHUNK_WIDTH};
-use subtle::{Choice, ConditionallySelectable, ConstantTimeLess};
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
 
 /// The steps, in the order they run. A tree of depth 3 has two branch
 /// layers; each contributes its pass over the held captures, its source
@@ -36,7 +34,7 @@ pub(crate) const STEPS: [&str; 13] = [
     "owned",
     "snapshot",
     "leaf_held",
-    "leaf_rows",
+    "tail",
     "leaf_select",
     "leaf_kig",
     "l1_held",
@@ -79,73 +77,50 @@ impl CurveTreeClient {
         let span = ChunkSpan::covering(position, 0);
         let width = SELENE_CHUNK_WIDTH;
         let closed = span.end_leaf().ct_lt(&drained_count);
-        let HeldBody {
-            body,
-            held: captured,
-        } = self
+        let held = self
             .store
             .held_bodies(0, &[span.end_leaf()])?
             .pop()
             .expect("one body per target");
-        let captured = bool::from(captured);
         marks[3] = Instant::now();
 
-        let tail = drained_count.saturating_sub(span.start()).min(width as u64);
-        let count = u64::conditional_select(&tail, &(width as u64), closed);
-        let slots: Vec<TreePosition> = (0..width as u64)
-            .map(|j| {
-                let real = j.ct_lt(&count);
-                TreePosition::from_raw(u64::conditional_select(
-                    &span.start(),
-                    &(span.start() + j),
-                    real,
-                ))
-            })
-            .collect();
-        let rows = self.store.read_leaf_rows(&slots)?;
+        let open_leaf = self
+            .open_tail
+            .open_chunk(drained_count)
+            .expect("the tail holds the reference's open chunk");
         marks[4] = Instant::now();
 
-        let mut fields: Vec<[[u8; 32]; 3]> = Vec::with_capacity(width);
-        for (j, row) in rows.iter().enumerate() {
+        let count = u64::conditional_select(&open_leaf.count, &(width as u64), closed);
+        let offset = position - span.start();
+        let mut chosen_slots = Vec::with_capacity(width);
+        let mut at_offset = [[0u8; 32]; 2];
+        for (j, open_slot) in open_leaf.slots.iter().enumerate() {
             let at = j * CAPTURED_IDENTITY_BYTES;
             let from_capture = [
-                curve_element_at(&body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
-                curve_element_at(&body[at..], CAPTURED_IDENTITY_COMMITMENT_AT),
-                curve_element_at(&body[at..], CAPTURED_IDENTITY_CM_X_AT),
+                curve_element_at(&held.body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
+                curve_element_at(&held.body[at..], CAPTURED_IDENTITY_COMMITMENT_AT),
+                curve_element_at(&held.body[at..], CAPTURED_IDENTITY_CM_X_AT),
             ];
-            let from_rows = row.as_ref().map_or([[0u8; 32]; 3], |entry| {
-                [
-                    *entry.identity.output_key.as_bytes(),
-                    *entry
-                        .identity
-                        .commitment
-                        .expect("the store decodes no leaf row without a commitment")
-                        .as_bytes(),
-                    entry.cm_x(),
-                ]
-            });
-            let mut slot = [[0u8; 32]; 3];
-            for (out, (row_word, capture_word)) in
-                slot.iter_mut().zip(from_rows.iter().zip(&from_capture))
-            {
-                *out = select_word(row_word, capture_word, closed);
-            }
-            fields.push(slot);
-        }
-        assert!(
-            !(bool::from(closed) & !captured),
-            "a closed chunk has its row"
-        );
-        let first = fields[0];
-        let mut chosen_slots = Vec::with_capacity(width);
-        for (j, slot) in fields.iter().enumerate() {
-            let real = (j as u64).ct_lt(&count);
             let mut chosen = [[0u8; 32]; 3];
-            for (out, (slot_word, first_word)) in chosen.iter_mut().zip(slot.iter().zip(&first)) {
-                *out = select_word(first_word, slot_word, real);
+            for (out, (open_word, capture_word)) in
+                chosen.iter_mut().zip(open_slot.iter().zip(&from_capture))
+            {
+                *out = select_word(open_word, capture_word, closed);
             }
+            let here = (j as u64).ct_eq(&offset);
+            at_offset[0] = select_word(&at_offset[0], &chosen[0], here);
+            at_offset[1] = select_word(&at_offset[1], &chosen[1], here);
             chosen_slots.push(chosen);
         }
+        assert!(
+            !bool::from(closed & !held.held),
+            "a closed chunk has its held body"
+        );
+        assert_eq!(
+            (at_offset[0], at_offset[1]),
+            (*input.output_key.as_bytes(), *input.commitment.as_bytes()),
+            "the diagnostic's inputs resolve to their own leaves"
+        );
         marks[5] = Instant::now();
 
         let mut leaves = Vec::with_capacity(width);

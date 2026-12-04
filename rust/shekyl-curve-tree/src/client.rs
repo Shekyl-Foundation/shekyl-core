@@ -71,6 +71,10 @@ use crate::types::{
 };
 
 mod capture;
+mod open_tail;
+
+pub(crate) use open_tail::OpenChunk;
+use open_tail::OpenLeafTail;
 
 pub(crate) use capture::{
     ChunkSpan, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT, CAPTURED_IDENTITY_COMMITMENT_AT,
@@ -563,6 +567,12 @@ pub struct CurveTreeClient {
     /// in-memory state ([`Self::resume`], [`Self::rollback_to_fork`])
     /// re-derives it from the store rather than adjusting it.
     frontier: Frontier,
+    /// The drained leaves' identities from the open leaf chunk at the
+    /// ring's floor to the tip, by position (`CA-7`): the spend copies the
+    /// open leaf chunk at its reference from here and reads no leaf row.
+    /// Like [`Self::frontier`], it is appended on ingest and re-derived from
+    /// the store by every path that rebuilds in-memory state.
+    pub(crate) open_tail: OpenLeafTail,
     /// Outputs whose membership-path material this client captures, as
     /// `gindex -> O`.
     ///
@@ -743,6 +753,7 @@ struct RebuiltState {
     entries_by_maturity: BTreeMap<BlockHeight, Vec<usize>>,
     ingested_tip_height: Option<BlockHeight>,
     frontier: Frontier,
+    open_tail: OpenLeafTail,
 }
 
 impl Default for CurveTreeClient {
@@ -763,6 +774,7 @@ impl CurveTreeClient {
             ingested_tip_height: None,
             poisoned: false,
             frontier: Frontier::new(),
+            open_tail: OpenLeafTail::default(),
             owned_outputs: BTreeMap::new(),
             owned_positions: BTreeMap::new(),
             expected_outputs: BTreeMap::new(),
@@ -1015,6 +1027,7 @@ impl CurveTreeClient {
             ingested_tip_height: rebuilt.ingested_tip_height,
             poisoned: false,
             frontier: rebuilt.frontier,
+            open_tail: rebuilt.open_tail,
             // A resumed client holds no registrations: the wallet's output
             // list is the wallet's, and re-registering is what tells this
             // client what to capture. See `owned_outputs`.
@@ -1084,6 +1097,18 @@ impl CurveTreeClient {
             }
         };
 
+        // The open tail starts at the open leaf chunk under the oldest ring
+        // row's drained count (that row's own count, C3): no reference the
+        // ring can serve has its open chunk lower. With no ring row nothing
+        // is served yet, and the tail starts at the open chunk under the
+        // store's count, where the next block's leaves land.
+        let floor_drained = match store.frontier_snapshot_span().map_err(ClientError::from)? {
+            Some((oldest, _)) => Self::snapshot_at_in(store, oldest)?
+                .map_or(stored, |snapshot| snapshot.leaf_count()),
+            None => stored,
+        };
+        let open_tail = OpenLeafTail::from_drained(&drained, floor_drained);
+
         let mut entries: Vec<LeafEntry> = drained;
         entries.extend(pending);
         entries.sort_by_key(|entry| entry.gindex);
@@ -1125,6 +1150,7 @@ impl CurveTreeClient {
             entries_by_maturity,
             ingested_tip_height,
             frontier,
+            open_tail,
         })
     }
 
@@ -1245,6 +1271,7 @@ impl CurveTreeClient {
             }
         }
         self.frontier = rebuilt.frontier;
+        self.open_tail = rebuilt.open_tail;
         self.poisoned = false;
         Ok(())
     }
@@ -1399,6 +1426,10 @@ impl CurveTreeClient {
         self.next_gindex = collected.next_gindex;
         self.ingested_tip_height = Some(block.height);
         self.frontier = advanced;
+        self.open_tail.push_drained(&drained);
+        let floor_drained = open_tail::ring_floor(block.height)
+            .map(|floor| self.drained_leaf_count_at(crate::reference::drained_through(floor)));
+        self.open_tail.trim_to(floor_drained);
         self.owned_positions.extend(captured.pending_owned);
         self.owned_outputs.extend(matched.registered);
         self.expected_output_mismatches += matched.mismatches;

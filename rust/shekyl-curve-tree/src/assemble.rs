@@ -45,6 +45,7 @@
 //! See `docs/design/CURVE_TREE_CLIENT.md` §3.5 / §5.
 
 use crate::assemble_width::{branch_holds, owned_position, select_layer_source};
+use crate::client::OpenChunk;
 use crate::client::{
     ChunkSpan, ClientError, CurveTreeClient, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT,
     CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT, CURVE_ELEMENT_BYTES,
@@ -53,7 +54,6 @@ use crate::client::{
 use crate::store::{HeldBody, StoreError};
 use crate::types::{
     AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreeContext,
-    TreePosition,
 };
 use shekyl_fcmp::fixed_width::select_word;
 use shekyl_fcmp::tree::{
@@ -61,7 +61,7 @@ use shekyl_fcmp::tree::{
     key_image_generator, layer_is_selene, selene_hash_init, selene_point_to_helios_scalar,
     SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
 };
-use subtle::{Choice, ConditionallySelectable, ConstantTimeLess};
+use subtle::{ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
 
 #[cfg(test)]
 pub(crate) mod marked;
@@ -424,9 +424,9 @@ pub(crate) fn verify_path_against_its_branches(
 ///
 /// The encoder in `client::capture` writes the same offsets into a fixed
 /// row. This read is written out beside it, so the two can disagree and a
-/// pass can see it. A swapped offset moves both; the leaf rows the chunk is
-/// also read from do not use the offsets, so a disagreement still fails the
-/// oracle.
+/// pass can see it. A swapped offset moves both; the held tail the open
+/// chunk is copied from does not use the offsets, so a disagreement still
+/// fails the oracle.
 fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
     let mut word = [0u8; CURVE_ELEMENT_BYTES];
     word.copy_from_slice(&row[at..at + CURVE_ELEMENT_BYTES]);
@@ -575,8 +575,10 @@ impl CurveTreeClient {
     /// taken by one pass over every body held at its layer, the same pass for
     /// the whole batch (`CA-7`: the spend reads no capture row by key). An
     /// open chunk at layer 1 and above is the snapshot's open branch. An open
-    /// layer-0 chunk is one full chunk width of leaf rows, each a row that
-    /// exists. An input with no resolved owned position is refused by name
+    /// layer-0 chunk is the reference's open leaf chunk, copied from the held
+    /// tail by the reference's drained count, one full width with the tail's
+    /// fixed padding slot past its leaves (the spend reads no leaf row). An
+    /// input with no resolved owned position is refused by name
     /// ([`ClientError::OutputNotRegistered`] or
     /// [`ClientError::OutputNotDrained`]); there is no rebuild from replay-held
     /// `entries`. `seal_path` does not fold the path onto the root. That fold
@@ -662,9 +664,11 @@ impl CurveTreeClient {
     /// is the exception in the open case. The snapshot persists that chunk's
     /// scalars and [`Frontier::open_branches`](crate::frontier::Frontier::open_branches) does not return them: it hashes
     /// them into the parent. The path types take sibling *points*, so the
-    /// identities come from one full chunk width of leaf rows. A slot past
-    /// an open tail reads the chunk's first row, which exists. That read is
-    /// the open-leaf-chunk reader in `CT6_PROVING_STATE.md` §11.11.
+    /// identities come from the held open tail: the drained leaves from the
+    /// open leaf chunk at the ring's floor to the tip, by position. The open
+    /// leaf chunk at a reference is the rightmost under its drained count,
+    /// the same for every spend there, so it is copied by that count and
+    /// never by the spent output's position (`CA-7`).
     ///
     /// Positions are permanent once assigned, so `position < drained count`
     /// is both "drained at this height" and "every closed chunk over it has
@@ -759,18 +763,27 @@ impl CurveTreeClient {
                 self.store.held_bodies(layer, &targets)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // The open leaf chunk at the reference, the same for every input: it
+        // is the rightmost leaf chunk under the reference's drained count, so
+        // it is copied from the held tail by that count, never by a position.
+        let open_leaf = self
+            .open_tail
+            .open_chunk(drained_count)
+            .ok_or(StoreError::CorruptMeta(
+                "the held tail lacks the reference's open leaf chunk",
+            ))?;
 
         let mut paths = Vec::with_capacity(inputs.len());
         for (i, (input, position)) in inputs.iter().zip(positions).enumerate() {
             let leaf_span = ChunkSpan::covering(position, 0);
-            let leaf_chunk = self.leaf_chunk_at(leaf_span, drained_count, &held[0][i])?;
-            let offset =
-                usize::try_from(position - leaf_span.start()).expect("an offset fits usize");
-            let resolved = leaf_chunk.get(offset).ok_or(ClientError::CaptureMissing {
-                end_leaf: leaf_span.end_leaf(),
-                layer: 0,
-            })?;
-            refuse_identity_mismatch(input, resolved.output_key, resolved.commitment)?;
+            let (leaf_chunk, output_key, commitment) = leaf_chunk_at(
+                leaf_span,
+                drained_count,
+                position - leaf_span.start(),
+                &held[0][i],
+                &open_leaf,
+            )?;
+            refuse_identity_mismatch(input, output_key, commitment)?;
 
             let mut c1_layers: Vec<Vec<[u8; 32]>> = Vec::new();
             let mut c2_layers: Vec<Vec<[u8; 32]>> = Vec::new();
@@ -819,109 +832,73 @@ impl CurveTreeClient {
         }
         Ok(paths)
     }
+}
 
-    /// The leaf chunk over `span` at a height with `drained_count` leaves:
-    /// the held capture body (`held`, from the batch's pass over every held
-    /// body) when the span has closed, the leaf rows while it is still open.
-    ///
-    /// Fixed work whatever the fill (Rick, 2026-11-30, `CA-7`): whether the
-    /// span has closed, and how far its open tail reaches, follow the spent
-    /// output's position. So both sources are used every time (the held
-    /// body at one full width, zeros when none is held, and exactly one chunk
-    /// width of row slots), each
-    /// slot's three fields are selected in constant time, every slot derives
-    /// its key-image generator (a slot past the real leaves takes slot 0's
-    /// bytes, and is dropped after), and the count is selected the same way.
-    /// Every row slot reads a row that exists: a slot past an open chunk's
-    /// tail reads the chunk's first row, which the spent output's own chunk
-    /// always has (the 2026-12-03 registered session's residual was a missing
-    /// row's cheaper lookup). The chunk is the one the old read returned.
-    fn leaf_chunk_at(
-        &self,
-        span: ChunkSpan,
-        drained_count: u64,
-        held: &HeldBody,
-    ) -> Result<Vec<ChunkLeaf>, ClientError> {
-        let width = SELENE_CHUNK_WIDTH;
-        let closed = span.end_leaf().ct_lt(&drained_count);
-        let HeldBody {
-            body,
-            held: captured,
-        } = held;
-        // The open tail's real count; a closed chunk's is the width.
-        let tail = drained_count.saturating_sub(span.start()).min(width as u64);
-        let count = u64::conditional_select(&tail, &(width as u64), closed);
-        let slots: Vec<TreePosition> = (0..width as u64)
-            .map(|j| {
-                let real = j.ct_lt(&count);
-                TreePosition::from_raw(u64::conditional_select(
-                    &span.start(),
-                    &(span.start() + j),
-                    real,
-                ))
-            })
-            .collect();
-        let rows = self.store.read_leaf_rows(&slots)?;
+/// The leaf chunk over `span` at a height with `drained_count` leaves, and
+/// the identity `(O, C)` at `offset` in it: the held capture body (`held`,
+/// from the batch's pass over every held body) when the span has closed, the
+/// reference's open leaf chunk (`open`, copied from the held tail by the
+/// reference's drained count) while it is still open.
+///
+/// Fixed work whatever the fill (Rick, 2026-11-30 and 2026-12-04, `CA-7`):
+/// whether the span has closed, how far its open tail reaches, and where the
+/// spent output sits in it follow the spent output's position. So both
+/// sources are one full width, each slot's three fields are selected in
+/// constant time, every slot derives its key-image generator (a slot past an
+/// open chunk's leaves holds the tail's fixed padding slot, and is dropped
+/// after), the count is selected the same way, and the
+/// identity at `offset` is taken by comparing every slot. Nothing here reads
+/// the store.
+fn leaf_chunk_at(
+    span: ChunkSpan,
+    drained_count: u64,
+    offset: u64,
+    held: &HeldBody,
+    open: &OpenChunk,
+) -> Result<(Vec<ChunkLeaf>, OneTimePubkey, CommitmentBytes), ClientError> {
+    let width = SELENE_CHUNK_WIDTH;
+    let closed = span.end_leaf().ct_lt(&drained_count);
+    let count = u64::conditional_select(&open.count, &(width as u64), closed);
 
-        let mut fields: Vec<[[u8; 32]; 3]> = Vec::with_capacity(width);
-        let mut hole = Choice::from(0);
-        for (j, row) in rows.iter().enumerate() {
-            let at = j * CAPTURED_IDENTITY_BYTES;
-            let from_capture = [
-                curve_element_at(&body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
-                curve_element_at(&body[at..], CAPTURED_IDENTITY_COMMITMENT_AT),
-                curve_element_at(&body[at..], CAPTURED_IDENTITY_CM_X_AT),
-            ];
-            let from_rows = row.as_ref().map_or([[0u8; 32]; 3], |entry| {
-                [
-                    *entry.identity.output_key.as_bytes(),
-                    *entry
-                        .identity
-                        .commitment
-                        .expect("the store decodes no leaf row without a commitment")
-                        .as_bytes(),
-                    entry.cm_x(),
-                ]
-            });
-            let real = (j as u64).ct_lt(&count);
-            hole |= real & !closed & Choice::from(u8::from(row.is_none()));
-            let mut slot = [[0u8; 32]; 3];
-            for (out, (row_word, capture_word)) in
-                slot.iter_mut().zip(from_rows.iter().zip(&from_capture))
-            {
-                *out = select_word(row_word, capture_word, closed);
-            }
-            fields.push(slot);
+    let mut leaves = Vec::with_capacity(width);
+    let mut at_offset = [[0u8; 32]; 2];
+    for (j, open_slot) in open.slots.iter().enumerate() {
+        let at = j * CAPTURED_IDENTITY_BYTES;
+        let from_capture = [
+            curve_element_at(&held.body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
+            curve_element_at(&held.body[at..], CAPTURED_IDENTITY_COMMITMENT_AT),
+            curve_element_at(&held.body[at..], CAPTURED_IDENTITY_CM_X_AT),
+        ];
+        let mut chosen = [[0u8; 32]; 3];
+        for (out, (open_word, capture_word)) in
+            chosen.iter_mut().zip(open_slot.iter().zip(&from_capture))
+        {
+            *out = select_word(open_word, capture_word, closed);
         }
-        // Refusals, on the selected source only: a closed chunk with no
-        // held body, or a hole in an open tail.
-        if bool::from(closed & !*captured) {
-            return Err(ClientError::CaptureMissing {
-                end_leaf: span.end_leaf(),
-                layer: 0,
-            });
-        }
-        if bool::from(hole) {
-            return Err(StoreError::CorruptMeta("a drained leaf row is missing").into());
-        }
-
-        let first = fields[0];
-        let mut leaves = Vec::with_capacity(width);
-        for (j, slot) in fields.iter().enumerate() {
-            let real = (j as u64).ct_lt(&count);
-            let mut chosen = [[0u8; 32]; 3];
-            for (out, (slot_word, first_word)) in chosen.iter_mut().zip(slot.iter().zip(&first)) {
-                *out = select_word(first_word, slot_word, real);
-            }
-            let [output_key, commitment, cm_x] = chosen;
-            leaves.push(ChunkLeaf {
-                output_key: OneTimePubkey::from_bytes(output_key),
-                key_image_gen: key_image_generator(&output_key),
-                commitment: CommitmentBytes::from_bytes(commitment),
-                cm_x,
-            });
-        }
-        leaves.truncate(usize::try_from(count).expect("a chunk's width fits usize"));
-        Ok(leaves)
+        let [output_key, commitment, cm_x] = chosen;
+        let here = (j as u64).ct_eq(&offset);
+        at_offset[0] = select_word(&at_offset[0], &output_key, here);
+        at_offset[1] = select_word(&at_offset[1], &commitment, here);
+        leaves.push(ChunkLeaf {
+            output_key: OneTimePubkey::from_bytes(output_key),
+            key_image_gen: key_image_generator(&output_key),
+            commitment: CommitmentBytes::from_bytes(commitment),
+            cm_x,
+        });
     }
+    // The one refusal, on the selected source only: a closed chunk with no
+    // held body.
+    if bool::from(closed & !held.held) {
+        return Err(ClientError::CaptureMissing {
+            end_leaf: span.end_leaf(),
+            layer: 0,
+        });
+    }
+    leaves.truncate(usize::try_from(count).expect("a chunk's width fits usize"));
+    let [output_key, commitment] = at_offset;
+    Ok((
+        leaves,
+        OneTimePubkey::from_bytes(output_key),
+        CommitmentBytes::from_bytes(commitment),
+    ))
 }
