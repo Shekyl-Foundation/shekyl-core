@@ -63,8 +63,9 @@ pub(crate) enum BondAssemblyError {
     /// The eligible funding set exceeds the transaction's funding limit (its
     /// class's legal shape at the reference depth, the one non-funding vin
     /// beside the funding: `max_spends_beside`) and the
-    /// caller's sweep semantics forbid a silent subset
-    /// ([`SweepOverflowPolicy::RefuseTooMany`](super::SweepOverflowPolicy::RefuseTooMany)).
+    /// caller's sweep semantics forbid a silent subset: the consume-everything
+    /// sweep ([`sweep_funding_outputs`](super::sweep_funding_outputs)) refuses
+    /// by name rather than leave records behind.
     /// Raised BEFORE assembly, so a transaction every public network would
     /// reject is never built —
     /// FAKECHAIN does not enforce the cap, so an e2e cannot catch this. The

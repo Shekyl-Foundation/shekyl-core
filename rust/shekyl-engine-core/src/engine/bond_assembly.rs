@@ -244,14 +244,16 @@ impl SpentRecordsDurablyPruned {
     }
 }
 
-/// The outcome of the D-A2 sweep: the consumed funding records (oldest-first
-/// order preserved) and their exact sum.
+/// The outcome of a funding selection: the consumed funding records
+/// (oldest-first order preserved) and their exact sum.
 ///
-/// **Invariant — `records` is non-empty.** [`sweep_funding_outputs`] is the
-/// sole constructor and refuses a sweep that consumes nothing, so possession
-/// of a `FundingSelection` is proof of ≥1 funding record. Callers rely on this
-/// (the orchestrator indexes `paths[0]` after a length-equality check against
-/// `records`); do not add a constructor that can bypass the refusal.
+/// **Invariant — `records` is non-empty.** `selection_of` is the sole
+/// constructor, and both selections ([`sweep_funding_outputs`] and
+/// [`select_exit_funding`]) reach it only past the empty-set refusal, so
+/// possession of a `FundingSelection` is proof of ≥1 funding record. Callers
+/// rely on this (the orchestrator indexes `paths[0]` after a length-equality
+/// check against `records`); do not add a constructor that can bypass the
+/// refusal.
 ///
 /// Redacted `Debug` via the contained records' own redaction; the struct adds
 /// nothing renderable beyond the total, so it derives nothing.
@@ -262,60 +264,6 @@ pub(crate) struct FundingSelection {
     pub total: AtomicUnits,
 }
 
-/// D-A2 funding **sweep** (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.2 as amended by
-/// `ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.1), Engine-side over public data
-/// only. Consumes the assembling persona's **entire** unreserved spendable
-/// eligible set — there is no way to express a subset:
-///
-/// 1. **Eligibility.** The sweep is scoped to `p_slot` — the assembling
-///    persona's outputs only. This is load-bearing, not a filter of
-///    convenience: the `AssembleBond` handler re-derives every input's spend
-///    secrets with **one** persona's keys ([`derive_p_source_secrets_bundle`]
-///    keyed on the handle's slot), so a record belonging to a *different*
-///    bonded persona would derive a wrong key image and the daemon would reject
-///    the post. The sealed set mixes every bonded persona's records
-///    (`bonded_scan_inputs` slot-tags each), so the slot filter is what keeps
-///    the sweep self-consistent with the single-persona derivation.
-///    Every persisted record is already final (the pscan ingest horizon is
-///    `tip − ARCHIVAL_REORG_DEPTH_BLOCKS`). Records whose `gindex` appears in
-///    `reserved` — the union of live pending posts' reservation sets — are
-///    excluded; the pending record is the single source of reservation truth.
-///    Records whose `spendable_height` exceeds `reference_height` are
-///    excluded (GF4b-6, §3.6): "consume everything" means everything
-///    *spendable* — an immature record's leaf is absent from the curve tree,
-///    so no membership proof exists and consuming it would deny bonding
-///    until maturity, whether it arrived by ordinary fresh funding
-///    (+`SPENDABLE_AGE`) or an adversarial coinbase-to-`P` (+60). Immature
-///    records survive the sweep **by design** and join the next one.
-///
-/// [`derive_p_source_secrets_bundle`]: super::stake_engine::derive_p_source_secrets_bundle
-/// 2. **Ramp.** If the swept total is below `required`, refuse with
-///    [`BondAssemblyError::InsufficientFunding`].
-/// 3. **Extent + order.** *All* eligible records, oldest-first
-///    `(height, gindex)` — D-A2's determinism/auditability rationale survives
-///    as the ordering of the swept input list. The early break at
-///    `sum ≥ required` is gone: a subset selector leaves rung-3 funding
-///    outputs alive in `P`'s spendable set, and GF-4b's structural-emptiness
-///    claim ("nothing raw survives backing-eligible") rests on the bond
-///    post consuming everything (§3.1's recorded argument; priority-2 binds
-///    over assembly convenience). The change-split math absorbs the larger
-///    remainder unchanged (`funding == change + fee + credit`).
-///
-/// `required` is `bond_floor(holdings) + fee`, computed by the caller with
-/// checked arithmetic. `reference_height` is the sweep's spendability
-/// anchor: the chain height the assemble path builds against (a record is in
-/// the tree iff [`in_tree_at_reference`](shekyl_curve_tree::in_tree_at_reference)
-/// holds for its `spendable_height`).
-///
-/// **Why the witness parameter (do not remove without the FOLLOWUP):**
-/// `reserved` covers only *live pending posts*. A funding output spent by a
-/// bond post that has since **confirmed** is un-reserved (its pending record
-/// cleared) yet still present in `records` — nothing prunes
-/// `funding_outputs` on spend today, and under sweep semantics such a record
-/// is in **every** subsequent sweep, poisoning every later bond post for the
-/// persona until durable removal lands. [`SpentRecordsDurablyPruned`] makes
-/// that sequencing compile-enforced. See FOLLOWUPS "2d-1 WI-2 — durable
-/// removal of SPENT funding outputs".
 /// The count headroom every consumer of [`sweep_funding_outputs`] has:
 /// [`shekyl_tx_builder::MAX_INPUTS`] **minus the one non-funding vin** each of
 /// those transactions appends (CEN-I4 counts the whole `vin`).
@@ -398,77 +346,39 @@ pub(crate) fn bond_funding_limit(
     )
 }
 
-/// What [`sweep_funding_outputs`] does when the eligible set exceeds the
-/// funding limit, and what that limit is. The policy is the caller's
-/// semantics. The limit is [`max_spends_beside`](shekyl_tx_weight::max_spends_beside)
-/// at the reference depth, and never above [`MAX_RETENTION_FUNDING_INPUTS`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SweepOverflowPolicy {
-    /// Refuse, typed ([`BondAssemblyError::TooManyFundingInputs`]). For the
-    /// consume-everything callers — the bond post and the claim's fee sweep
-    /// — whose GF-4b structural-emptiness argument ("nothing raw survives
-    /// backing-eligible") forbids silently leaving a subset alive: a loud
-    /// refusal trades a transaction every public network rejects for a
-    /// named state, and surrenders nothing GF-4b protects.
-    RefuseTooMany,
-    /// Select the funding limit's **largest** records
-    /// (ties `(height, gindex)` ascending), restored to oldest-first wire
-    /// order. For the terminal exit, which owes no consume-everything
-    /// invariant: leftovers stay spendable and the retired persona's drain
-    /// sweeps them to zero, while the greedy-max subset covers `required`
-    /// whenever any admissible subset does.
-    CapLargest,
-}
-
-/// The sweep's bound: how many funding spends it may take, and what it does
-/// with a pool that does not fit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SweepLimit {
-    /// Refuse or cap when the eligible set is longer than [`Self::funding_limit`].
-    pub overflow: SweepOverflowPolicy,
-    /// Funding spends that fit beside this transaction's non-spend vin.
-    pub funding_limit: FundingSpendLimit,
-}
-
-/// How many funding spends [`sweep_funding_outputs`] would take for this
-/// eligible set.
+/// How many funding spends [`sweep_funding_outputs`] takes for this
+/// eligible set: all of it, or a refusal by name past `funding_limit`.
 ///
-/// The sweep returns every eligible record, or the cap's largest under
-/// [`SweepOverflowPolicy::CapLargest`]. The count does not depend on the
-/// amount the set must cover. A caller that prices a fee from the count
-/// reads it here, then sweeps once at that fee. The records themselves
-/// still leave only through [`sweep_funding_outputs`].
+/// The count does not depend on the amount the set must cover. A caller
+/// that prices a fee from the count reads it here, then sweeps once at that
+/// fee. The records themselves still leave only through
+/// [`sweep_funding_outputs`].
 pub(crate) fn eligible_funding_count<'a, I>(
-    pruning_landed: &SpentRecordsDurablyPruned,
-    records: I,
-    p_slot: PSlot,
-    reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
-    reference_height: BlockHeight,
-    limit: SweepLimit,
-) -> Result<usize, BondAssemblyError>
-where
-    I: IntoIterator<Item = &'a PFundingOutputRecord>,
-{
-    Ok(eligible_funding(
-        pruning_landed,
-        records,
-        p_slot,
-        reserved,
-        reference_height,
-        limit,
-    )?
-    .len())
-}
-
-/// The records [`sweep_funding_outputs`] would take, before the coverage check.
-fn eligible_funding<'a, I>(
     _pruning_landed: &SpentRecordsDurablyPruned,
     records: I,
     p_slot: PSlot,
     reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
     reference_height: BlockHeight,
-    limit: SweepLimit,
-) -> Result<Vec<&'a PFundingOutputRecord>, BondAssemblyError>
+    funding_limit: FundingSpendLimit,
+) -> Result<usize, BondAssemblyError>
+where
+    I: IntoIterator<Item = &'a PFundingOutputRecord>,
+{
+    Ok(sweepable_funding(records, p_slot, reserved, reference_height, funding_limit)?.len())
+}
+
+/// The persona's spendable, unreserved funding records at
+/// `reference_height`, oldest-first `(height, gindex)`.
+///
+/// Both selections start here, so eligibility has one definition: the slot
+/// filter, the reservation union and the maturity anchor of
+/// [`sweep_funding_outputs`]'s step 1.
+fn eligible_funding<'a, I>(
+    records: I,
+    p_slot: PSlot,
+    reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
+    reference_height: BlockHeight,
+) -> Vec<&'a PFundingOutputRecord>
 where
     I: IntoIterator<Item = &'a PFundingOutputRecord>,
 {
@@ -483,92 +393,253 @@ where
     // Oldest-first: height, then gindex. Distinct outputs have distinct
     // gindexes, so the order is total and deterministic.
     eligible.sort_by_key(|r| (r.height, r.gindex));
-
-    // The caller's limit. It is already inside the vin-count headroom:
-    // [`FundingSpendLimit`] is constructed there. Applied before the
-    // sufficiency arithmetic, so a shortfall reported below is a shortfall
-    // of the selection that would actually assemble.
-    let funding_limit = limit.funding_limit.get();
-    if eligible.len() > funding_limit {
-        match limit.overflow {
-            SweepOverflowPolicy::RefuseTooMany => {
-                return Err(BondAssemblyError::TooManyFundingInputs {
-                    count: eligible.len(),
-                    max: funding_limit,
-                });
-            }
-            SweepOverflowPolicy::CapLargest => {
-                eligible.sort_by(|a, b| {
-                    b.amount
-                        .cmp(&a.amount)
-                        .then(a.height.cmp(&b.height))
-                        .then(a.gindex.cmp(&b.gindex))
-                });
-                eligible.truncate(funding_limit);
-                eligible.sort_by_key(|r| (r.height, r.gindex));
-            }
-        }
-    }
-
-    // An empty eligible set refuses structurally BEFORE any arithmetic —
-    // never as a `0 < required` shortfall, which would conflate "nothing to
-    // sweep" with "records exist but sum short" (the all-zero-amount case
-    // makes the two genuinely different states with different remedies).
-    // This is also what makes `FundingSelection` non-empty *by
-    // construction*, so the downstream `assemble_tx` / `paths[0]` path can
-    // never index an empty vec.
-    if eligible.is_empty() {
-        return Err(BondAssemblyError::NoSpendableFunding);
-    }
-    Ok(eligible)
+    eligible
 }
 
+/// The consume-everything selection: every eligible record, refused by name
+/// when the set is longer than `funding_limit`.
+///
+/// The limit is applied before the sufficiency arithmetic, so a shortfall
+/// reported after it is a shortfall of the selection that would actually
+/// assemble.
+fn sweepable_funding<'a, I>(
+    records: I,
+    p_slot: PSlot,
+    reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
+    reference_height: BlockHeight,
+    funding_limit: FundingSpendLimit,
+) -> Result<Vec<&'a PFundingOutputRecord>, BondAssemblyError>
+where
+    I: IntoIterator<Item = &'a PFundingOutputRecord>,
+{
+    let eligible = eligible_funding(records, p_slot, reserved, reference_height);
+    if eligible.len() > funding_limit.get() {
+        return Err(BondAssemblyError::TooManyFundingInputs {
+            count: eligible.len(),
+            max: funding_limit.get(),
+        });
+    }
+    non_empty(eligible)
+}
+
+/// An empty selection refuses structurally, before any arithmetic.
+///
+/// Never as a `0 < required` shortfall, which would conflate "nothing to
+/// sweep" with "records exist but sum short" (the all-zero-amount case
+/// makes the two genuinely different states with different remedies). This
+/// is also what makes [`FundingSelection`] non-empty by construction, so
+/// the downstream `assemble_tx` / `paths[0]` path never indexes an empty
+/// vec.
+fn non_empty<T>(selected: Vec<T>) -> Result<Vec<T>, BondAssemblyError> {
+    if selected.is_empty() {
+        Err(BondAssemblyError::NoSpendableFunding)
+    } else {
+        Ok(selected)
+    }
+}
+
+/// The selected records, cloned out in the order given, with their exact
+/// sum.
+///
+/// One pass sums and materializes the records together, so the reported
+/// `total` cannot drift from the `records` returned (the change-split
+/// invariant `funding == change + fee + credit` relies on that agreement).
+/// Both selections call it after [`non_empty`], which is what keeps
+/// [`FundingSelection`] non-empty.
+fn selection_of<'a>(
+    selected: impl IntoIterator<Item = &'a PFundingOutputRecord>,
+) -> Result<FundingSelection, BondAssemblyError> {
+    let mut total = AtomicUnits::ZERO;
+    let mut records = Vec::new();
+    for record in selected {
+        total = total
+            .checked_add(record.amount)
+            .ok_or(BondAssemblyError::AmountOverflow)?;
+        records.push(record.clone());
+    }
+    Ok(FundingSelection { records, total })
+}
+
+/// D-A2 funding **sweep** (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.2 as amended by
+/// `ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.1), Engine-side over public data
+/// only. Consumes the assembling persona's **entire** unreserved spendable
+/// eligible set — there is no way to express a subset:
+///
+/// 1. **Eligibility.** The sweep is scoped to `p_slot` — the assembling
+///    persona's outputs only. This is load-bearing, not a filter of
+///    convenience: the `AssembleBond` handler re-derives every input's spend
+///    secrets with **one** persona's keys ([`derive_p_source_secrets_bundle`]
+///    keyed on the handle's slot), so a record belonging to a *different*
+///    bonded persona would derive a wrong key image and the daemon would reject
+///    the post. The sealed set mixes every bonded persona's records
+///    (`bonded_scan_inputs` slot-tags each), so the slot filter is what keeps
+///    the sweep self-consistent with the single-persona derivation.
+///    Every persisted record is already final (the pscan ingest horizon is
+///    `tip − ARCHIVAL_REORG_DEPTH_BLOCKS`). Records whose `gindex` appears in
+///    `reserved` — the union of live pending posts' reservation sets — are
+///    excluded; the pending record is the single source of reservation truth.
+///    Records whose `spendable_height` exceeds `reference_height` are
+///    excluded (GF4b-6, §3.6): "consume everything" means everything
+///    *spendable* — an immature record's leaf is absent from the curve tree,
+///    so no membership proof exists and consuming it would deny bonding
+///    until maturity, whether it arrived by ordinary fresh funding
+///    (+`SPENDABLE_AGE`) or an adversarial coinbase-to-`P` (+60). Immature
+///    records survive the sweep **by design** and join the next one.
+///
+/// [`derive_p_source_secrets_bundle`]: super::stake_engine::derive_p_source_secrets_bundle
+/// 2. **Ramp.** If the swept total is below `required`, refuse with
+///    [`BondAssemblyError::InsufficientFunding`].
+/// 3. **Extent + order.** *All* eligible records, oldest-first
+///    `(height, gindex)` — D-A2's determinism/auditability rationale survives
+///    as the ordering of the swept input list. The early break at
+///    `sum ≥ required` is gone: a subset selector leaves rung-3 funding
+///    outputs alive in `P`'s spendable set, and GF-4b's structural-emptiness
+///    claim ("nothing raw survives backing-eligible") rests on the bond
+///    post consuming everything (§3.1's recorded argument; priority-2 binds
+///    over assembly convenience). The change-split math absorbs the larger
+///    remainder unchanged (`funding == change + fee + credit`).
+///
+/// `required` is `bond_floor(holdings) + fee`, computed by the caller with
+/// checked arithmetic. `reference_height` is the sweep's spendability
+/// anchor: the chain height the assemble path builds against (a record is in
+/// the tree iff [`in_tree_at_reference`](shekyl_curve_tree::in_tree_at_reference)
+/// holds for its `spendable_height`).
+///
+/// **Why the witness parameter (do not remove without the FOLLOWUP):**
+/// `reserved` covers only *live pending posts*. A funding output spent by a
+/// bond post that has since **confirmed** is un-reserved (its pending record
+/// cleared) yet still present in `records` — nothing prunes
+/// `funding_outputs` on spend today, and under sweep semantics such a record
+/// is in **every** subsequent sweep, poisoning every later bond post for the
+/// persona until durable removal lands. [`SpentRecordsDurablyPruned`] makes
+/// that sequencing compile-enforced. See FOLLOWUPS "2d-1 WI-2 — durable
+/// removal of SPENT funding outputs".
 pub(crate) fn sweep_funding_outputs<'a, I>(
-    pruning_landed: &SpentRecordsDurablyPruned,
+    _pruning_landed: &SpentRecordsDurablyPruned,
     records: I,
     p_slot: PSlot,
     reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
     required: AtomicUnits,
     reference_height: BlockHeight,
-    limit: SweepLimit,
+    funding_limit: FundingSpendLimit,
 ) -> Result<FundingSelection, BondAssemblyError>
 where
     I: IntoIterator<Item = &'a PFundingOutputRecord>,
 {
-    let eligible = eligible_funding(
-        pruning_landed,
+    // The entire eligible set, no early break: a subset is inexpressible
+    // from here down.
+    let selection = selection_of(sweepable_funding(
         records,
         p_slot,
         reserved,
         reference_height,
-        limit,
-    )?;
-
-    // Sweep: the entire eligible set, no early break — a subset is
-    // inexpressible from here down. One pass sums and materializes the
-    // records together, so the reported `total` cannot drift from the
-    // `records` actually returned (the change-split invariant
-    // `funding == change + fee + credit` relies on that agreement).
-    let mut total = AtomicUnits::ZERO;
-    let mut taken = Vec::with_capacity(eligible.len());
-    for record in eligible {
-        total = total
-            .checked_add(record.amount)
-            .ok_or(BondAssemblyError::AmountOverflow)?;
-        taken.push(record.clone());
-    }
-
-    if total < required {
+        funding_limit,
+    )?)?;
+    if selection.total < required {
         return Err(BondAssemblyError::InsufficientFunding {
-            available: total.to_raw(),
+            available: selection.total.to_raw(),
             required: required.to_raw(),
         });
     }
+    Ok(selection)
+}
 
-    Ok(FundingSelection {
-        records: taken,
-        total,
-    })
+/// What one funding count asks of the exit's sources: the shape priced at
+/// that count, and the amount its price requires the funding records to
+/// cover.
+pub(crate) struct FundingCharge<S> {
+    /// The shape priced at the count.
+    pub priced: S,
+    /// What the funding records must cover at that price.
+    pub required: AtomicUnits,
+}
+
+/// A funding selection and the priced shape it was chosen at.
+///
+/// The exit's fee depends on its input count, so the records and the price
+/// leave [`select_exit_funding`] together, and the build confirms its weight
+/// against `priced`, never against a second pricing of the same count.
+pub(crate) struct PricedFunding<S> {
+    /// The selected records, oldest-first.
+    pub selection: FundingSelection,
+    /// The shape priced at `selection`'s count.
+    pub priced: S,
+}
+
+/// The terminal exit's funding: the longest largest-first prefix of the
+/// eligible set, at most `funding_limit` records, that funds itself at its
+/// own price.
+///
+/// The exit owes no consume-everything invariant: what it leaves stays
+/// spendable, and the retired persona's drain sweeps it. It still takes as
+/// much as it can fund, because its released collateral can carry the fee
+/// of records too small to fund a drain pass of their own.
+///
+/// Its fee grows with its count, so the whole set is not always the most
+/// fundable selection: a record worth less than the fee it adds can sink a
+/// set that a shorter prefix funds. `charge(count)` prices the exit at
+/// `count` funding spends. The walk prices every count from the longest
+/// down and takes the first that funds. It does not stop at a refusal,
+/// because fundability need not be monotone in the count.
+///
+/// Largest-first, ties oldest-first `(height, gindex)`; the kept records
+/// are restored to oldest-first wire order. Refuses
+/// [`BondAssemblyError::NoSpendableFunding`] for an empty eligible set, and
+/// [`BondAssemblyError::InsufficientFunding`] at the longest prefix's
+/// charge when no prefix funds. A pricing error is the caller's, returned
+/// as it is.
+pub(crate) fn select_exit_funding<'a, I, S, E>(
+    _pruning_landed: &SpentRecordsDurablyPruned,
+    records: I,
+    p_slot: PSlot,
+    reserved: &std::collections::BTreeSet<GlobalOutputIndex>,
+    reference_height: BlockHeight,
+    funding_limit: FundingSpendLimit,
+    mut charge: impl FnMut(usize) -> Result<FundingCharge<S>, E>,
+) -> Result<PricedFunding<S>, E>
+where
+    I: IntoIterator<Item = &'a PFundingOutputRecord>,
+    E: From<BondAssemblyError>,
+{
+    let mut largest_first = eligible_funding(records, p_slot, reserved, reference_height);
+    largest_first.sort_by(|a, b| {
+        b.amount
+            .cmp(&a.amount)
+            .then(a.height.cmp(&b.height))
+            .then(a.gindex.cmp(&b.gindex))
+    });
+    largest_first.truncate(funding_limit.get());
+    let largest_first = non_empty(largest_first)?;
+
+    let mut prefix_totals = Vec::with_capacity(largest_first.len());
+    let mut running = AtomicUnits::ZERO;
+    for record in &largest_first {
+        running = running
+            .checked_add(record.amount)
+            .ok_or(BondAssemblyError::AmountOverflow)?;
+        prefix_totals.push(running);
+    }
+
+    let mut longest_shortfall = None;
+    for (index, &available) in prefix_totals.iter().enumerate().rev() {
+        let count = index + 1;
+        let FundingCharge { priced, required } = charge(count)?;
+        if available >= required {
+            let mut kept = largest_first[..count].to_vec();
+            kept.sort_by_key(|r| (r.height, r.gindex));
+            return Ok(PricedFunding {
+                selection: selection_of(kept)?,
+                priced,
+            });
+        }
+        longest_shortfall.get_or_insert(BondAssemblyError::InsufficientFunding {
+            available: available.to_raw(),
+            required: required.to_raw(),
+        });
+    }
+    Err(longest_shortfall
+        .expect("a non-empty selection prices at least its longest prefix")
+        .into())
 }
 
 // ---------------------------------------------------------------------------
@@ -674,24 +745,6 @@ mod tests {
         required: u64,
         reference_height: u64,
     ) -> Result<FundingSelection, BondAssemblyError> {
-        sweep_with_policy(
-            records,
-            p_slot,
-            reserved,
-            required,
-            reference_height,
-            SweepOverflowPolicy::RefuseTooMany,
-        )
-    }
-
-    fn sweep_with_policy(
-        records: &[PFundingOutputRecord],
-        p_slot: u32,
-        reserved: &std::collections::BTreeSet<u64>,
-        required: u64,
-        reference_height: u64,
-        overflow: SweepOverflowPolicy,
-    ) -> Result<FundingSelection, BondAssemblyError> {
         let reference_height = BlockHeight::from_raw(reference_height);
         let reserved: std::collections::BTreeSet<_> = reserved
             .iter()
@@ -705,9 +758,29 @@ mod tests {
             &reserved,
             AtomicUnits::from_raw(required),
             reference_height,
-            SweepLimit {
-                overflow,
-                funding_limit: FundingSpendLimit::CAP,
+            FundingSpendLimit::CAP,
+        )
+    }
+
+    /// The exit's selection over `records` (slot 0, nothing reserved, every
+    /// record mature), charged `required(count)` at each count. The priced
+    /// shape is the count itself, so a test reads which count was chosen.
+    fn select_exit(
+        records: &[PFundingOutputRecord],
+        required: impl Fn(usize) -> u64,
+    ) -> Result<PricedFunding<usize>, BondAssemblyError> {
+        select_exit_funding(
+            &SpentRecordsDurablyPruned::for_test(),
+            records,
+            shekyl_types::PSlot::from_raw(0),
+            &Default::default(),
+            BlockHeight::from_raw(REF_HEIGHT),
+            FundingSpendLimit::CAP,
+            |count| {
+                Ok(FundingCharge {
+                    priced: count,
+                    required: AtomicUnits::from_raw(required(count)),
+                })
             },
         )
     }
@@ -728,11 +801,11 @@ mod tests {
         );
     }
 
-    /// A pool past the headroom under RefuseTooMany refuses by name before any
+    /// A pool past the headroom refuses the sweep by name before any
     /// arithmetic. The transaction carries its own non-funding vin, so one
     /// record past the headroom is one vin over the consensus cap.
     #[test]
-    fn refuse_policy_names_a_pool_past_the_vin_headroom() {
+    fn the_sweep_names_a_pool_past_the_vin_headroom() {
         let records: Vec<_> = (0..=MAX_RETENTION_FUNDING_INPUTS as u64)
             .map(|g| record(g, g, 10))
             .collect();
@@ -750,45 +823,35 @@ mod tests {
         );
     }
 
-    /// Exactly the headroom passes under BOTH policies — the bound is the
+    /// Exactly the headroom passes both selections whole: the bound is the
     /// funding-input count, not the vin count the tx ends up with.
     #[test]
-    fn a_pool_at_the_headroom_sweeps_whole_under_both_policies() {
+    fn a_pool_at_the_headroom_is_taken_whole_by_both_selections() {
         let records: Vec<_> = (0..MAX_RETENTION_FUNDING_INPUTS as u64)
             .map(|g| record(g, g, 10))
             .collect();
-        for policy in [
-            SweepOverflowPolicy::RefuseTooMany,
-            SweepOverflowPolicy::CapLargest,
-        ] {
-            let selection =
-                sweep_with_policy(&records, 0, &Default::default(), 0, REF_HEIGHT, policy)
-                    .expect("at the headroom, both policies admit the whole set");
-            assert_eq!(selection.records.len(), MAX_RETENTION_FUNDING_INPUTS);
-        }
+        let swept = sweep(&records, 0, &Default::default(), 0, REF_HEIGHT)
+            .expect("at the headroom, the sweep admits the whole set");
+        assert_eq!(swept.records.len(), MAX_RETENTION_FUNDING_INPUTS);
+        let exit = select_exit(&records, |_| 0).expect("a free exit funds the whole set");
+        assert_eq!(exit.selection.records.len(), MAX_RETENTION_FUNDING_INPUTS);
+        assert_eq!(exit.priced, MAX_RETENTION_FUNDING_INPUTS);
     }
 
-    /// CapLargest selects the covering record over older dust: eight old
-    /// dust records must not shadow the one newer record that funds the
+    /// The exit selects the covering record over older dust: dust records
+    /// past the headroom must not shadow the one newer record that funds the
     /// requirement (an oldest-first truncation refused this shape forever,
     /// re-selecting the same dust on every retry), and the kept subset is
     /// restored to oldest-first wire order.
     #[test]
-    fn cap_largest_selects_a_covering_record_over_older_dust() {
+    fn the_exit_selects_a_covering_record_over_older_dust() {
         let mut records: Vec<_> = (0..=MAX_RETENTION_FUNDING_INPUTS as u64 + 1)
             .map(|g| record(g, g, 1))
             .collect();
         let whale = MAX_RETENTION_FUNDING_INPUTS as u64 + 2;
         records.push(record(whale, whale, 1_000));
-        let selection = sweep_with_policy(
-            &records,
-            0,
-            &Default::default(),
-            900,
-            REF_HEIGHT,
-            SweepOverflowPolicy::CapLargest,
-        )
-        .expect("the capped subset covers via the whale");
+        let exit = select_exit(&records, |_| 900).expect("the capped subset covers via the whale");
+        let selection = exit.selection;
         assert_eq!(selection.records.len(), MAX_RETENTION_FUNDING_INPUTS);
         assert!(
             selection.records.iter().any(|r| r.gindex.to_raw() == whale),
@@ -807,40 +870,23 @@ mod tests {
         );
     }
 
-    /// CapLargest with equal amounts tie-breaks oldest-first, and a
-    /// shortfall of the capped subset refuses by name with the CAPPED
-    /// total — because the subset is greedy-max, that refusal means no
-    /// admissible subset covers.
+    /// Equal amounts tie-break oldest-first, and when no prefix funds, the
+    /// refusal names the longest prefix's total and its charge.
     #[test]
-    fn cap_largest_ties_oldest_and_a_capped_shortfall_refuses_by_name() {
+    fn the_exit_ties_oldest_and_names_the_longest_shortfall() {
         let records: Vec<_> = (0..MAX_RETENTION_FUNDING_INPUTS as u64 + 3)
             .map(|g| record(g, g, 10))
             .collect();
-        let selection = sweep_with_policy(
-            &records,
-            0,
-            &Default::default(),
-            0,
-            REF_HEIGHT,
-            SweepOverflowPolicy::CapLargest,
-        )
-        .expect("cap admits");
+        let exit = select_exit(&records, |_| 0).expect("a free exit funds");
         assert_eq!(
-            picked_gindexes(&selection),
+            picked_gindexes(&exit.selection),
             (0..MAX_RETENTION_FUNDING_INPUTS as u64).collect::<Vec<_>>(),
             "equal amounts tie-break oldest-first"
         );
 
         let capped_total = 10 * MAX_RETENTION_FUNDING_INPUTS as u64;
-        let Err(err) = sweep_with_policy(
-            &records,
-            0,
-            &Default::default(),
-            capped_total + 5,
-            REF_HEIGHT,
-            SweepOverflowPolicy::CapLargest,
-        ) else {
-            panic!("full pool covers but the capped subset cannot");
+        let Err(err) = select_exit(&records, |_| capped_total + 5) else {
+            panic!("full pool covers but no capped prefix can");
         };
         assert!(
             matches!(
@@ -850,6 +896,29 @@ mod tests {
             ),
             "got {err:?}"
         );
+    }
+
+    /// The exit's fee grows with its count, so dust that adds less than its
+    /// own fee can sink the whole set while a shorter prefix funds. The
+    /// selection takes the longest prefix that funds itself at its own
+    /// price, and returns the shape priced at that count.
+    #[test]
+    fn the_exit_drops_dust_that_costs_more_than_it_adds() {
+        // One covering record and three dust records, each newer. Every
+        // input costs 5 more; dust adds 1.
+        let records = vec![
+            record(1, 1, 1),
+            record(2, 2, 1),
+            record(3, 3, 1_000),
+            record(4, 4, 1),
+        ];
+        let required = |count: usize| 995 + 5 * (count as u64 - 1);
+        // The whole set (1 003 against 1 010) and three records (1 002
+        // against 1 005) fall short; two records (1 001 against 1 000) fund.
+        let exit = select_exit(&records, required).expect("a shorter prefix funds the exit");
+        assert_eq!(exit.priced, 2, "the shape is priced at the kept count");
+        assert_eq!(picked_gindexes(&exit.selection), vec![1, 3]);
+        assert_eq!(exit.selection.total, AtomicUnits::from_raw(1_001));
     }
 
     fn picked_gindexes(selection: &FundingSelection) -> Vec<u64> {

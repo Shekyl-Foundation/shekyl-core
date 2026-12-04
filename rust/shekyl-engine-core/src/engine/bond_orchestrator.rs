@@ -28,7 +28,7 @@ use tokio::sync::RwLock;
 
 use super::bond_assembly::{
     bond_funding_limit, eligible_funding_count, sweep_funding_outputs, BondAssemblyError,
-    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
+    SpentRecordsDurablyPruned,
 };
 use super::curve_tree_actor::CurveTreeHandle;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError};
@@ -750,9 +750,10 @@ where
         if floor == AtomicUnits::ZERO {
             return Err(BondAssemblyError::BondFloorZero);
         }
-        // RefuseTooMany: the bond post's consume-everything semantics
-        // (GF-4b structural emptiness) forbid a silent subset. The limit is
-        // how many funding spends fit beside this post's vin at this depth.
+        // The bond post's consume-everything semantics (GF-4b structural
+        // emptiness) forbid a silent subset, so the sweep refuses a pool past
+        // the limit. The limit is how many funding spends fit beside this
+        // post's vin at this depth.
         let funding_limit = bond_funding_limit(
             tree_depth,
             shekyl_wire::transaction::BondInputKind::JoinMarket,
@@ -770,10 +771,6 @@ where
                 "the reference tree has nothing to spend",
             )
         })?;
-        let sweep_limit = SweepLimit {
-            overflow: SweepOverflowPolicy::RefuseTooMany,
-            funding_limit,
-        };
         // The post pays the floor rate on its own weight (P-lane fee ruling,
         // 2026-11-23). It spends every eligible output, so the count is known
         // before the fee: count the eligible set, price that count at this
@@ -784,7 +781,7 @@ where
             p_slot,
             &reserved,
             reference_height,
-            sweep_limit,
+            funding_limit,
         )?;
         let post = PLaneShape::new(
             PLaneLeg::bond_post(holdings)?,
@@ -805,7 +802,7 @@ where
             &reserved,
             required,
             reference_height,
-            sweep_limit,
+            funding_limit,
         )?;
         Ok(BondFunding {
             selection,
