@@ -69,16 +69,14 @@ impl DueBlock {
     }
 
     /// The fill's failures (`holdings_fill`): a node that discarded the
-    /// bodies ends the plan; a node that is not local, disagrees with the
-    /// scan, or a store that cannot write are limited; the rest are
-    /// temporary.
+    /// bodies ends the plan; a node that disagrees with the scan, or a store
+    /// that cannot write are limited; the rest are temporary.
     pub(crate) fn from_fill(e: CompleteTreeFillError) -> Self {
         use super::holdings_fill::FillFailure;
         match e {
             CompleteTreeFillError::ScanBehind { .. } => Self::Wait(PlanWait::WalletBehind),
             CompleteTreeFillError::Fill(f) => match f {
                 FillFailure::Discarded { .. } => Self::Unbondable,
-                FillFailure::LocalNodeRequired => Self::Wait(PlanWait::NodeNotLocal),
                 FillFailure::DaemonSyncing => Self::Wait(PlanWait::NodeSyncing),
                 FillFailure::Daemon { .. } => Self::Wait(PlanWait::NodeUnreachable),
                 FillFailure::ScanStateUnreadable { .. } => Self::Wait(PlanWait::WalletBehind),

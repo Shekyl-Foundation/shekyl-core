@@ -132,9 +132,9 @@ pub struct DaemonClient {
 }
 
 impl DaemonClient {
-    /// Wrap a transport: an [`HttpRpc`](shekyl_rpc_transport::HttpRpc) for a named address, or a
-    /// [`LocalRpc`](shekyl_rpc_transport::local::LocalRpc) for "this
-    /// computer".
+    /// Wrap a transport: the owner's leg
+    /// ([`LocalRpc`](shekyl_rpc_transport::local::LocalRpc)) for "this
+    /// computer", or an enrolled channel.
     ///
     /// **Performs no identity check.** For harnesses whose fake daemons serve
     /// no `version`, and for callers that have verified by other means.
@@ -398,7 +398,8 @@ mod tests {
     //! transport (`json_rpc_call` → `post`) is covered by the Phase 6
     //! live-`shekyld` harness, not here.
     use super::*;
-    use shekyl_rpc_transport::HttpRpc;
+    use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     // ── VC-4: the identity handshake ────────────────────────────────────
     //
@@ -409,32 +410,27 @@ mod tests {
     //
     // Each case disagrees on exactly ONE axis and agrees on the others, so a
     // passing test names which comparison fired rather than "something
-    // refused". The transport is a real loopback socket, so the refusal is
-    // reached through `post` — the funnel every wallet request uses — rather
-    // than by calling the checker directly.
-
-    use std::io::{Read as _, Write as _};
+    // refused". The transport is a real owner's leg (a socket, or on
+    // Windows a pipe), so the refusal is reached through `post` — the funnel
+    // every wallet request uses — rather than by calling the checker
+    // directly.
 
     /// A daemon that answers `version` with `reply`, whatever it is asked.
-    fn fake_daemon(reply: String) -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        std::thread::spawn(move || {
-            while let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let Ok(n) = s.read(&mut buf) else { return };
-                if n == 0 {
-                    return;
-                }
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.len()
-                );
-                drop(s.write_all(head.as_bytes()));
-                drop(s.write_all(reply.as_bytes()));
-            }
-        });
-        address
+    fn fake_daemon(reply: String) -> FakeOwner {
+        FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+            fake_owner::ok_json(reply.as_bytes())
+        })
+    }
+
+    /// A daemon that answers its `n`th connection with `replies[n]`, an
+    /// empty reply closing that connection unanswered, and the last reply
+    /// to every connection after.
+    fn scripted_daemon(replies: Vec<Vec<u8>>) -> FakeOwner {
+        let next = AtomicUsize::new(0);
+        FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+            let n = next.fetch_add(1, Ordering::SeqCst);
+            replies[n.min(replies.len() - 1)].clone()
+        })
     }
 
     /// A `version` reply agreeing with this build except where `edit`
@@ -457,11 +453,12 @@ mod tests {
         json!({"jsonrpc": "2.0", "id": "0", "result": reply}).to_string()
     }
 
-    async fn client_for(reply: String, expectation: DaemonExpectation) -> DaemonClient {
-        let rpc = HttpRpc::new(format!("http://{}", fake_daemon(reply)))
-            .await
-            .expect("loopback endpoint");
-        DaemonClient::verifying(rpc, expectation)
+    /// A verifying client of a daemon answering `reply`; the node is held
+    /// beside it, and dropping the node stops it.
+    fn client_for(reply: String, expectation: DaemonExpectation) -> (FakeOwner, DaemonClient) {
+        let node = fake_daemon(reply);
+        let client = DaemonClient::verifying(node.transport(), expectation);
+        (node, client)
     }
 
     fn mainnet_expectation() -> DaemonExpectation {
@@ -474,7 +471,7 @@ mod tests {
     /// checker called directly — otherwise a wallet operation could reach the
     /// daemon around it.
     async fn first_request_error(reply: String, expectation: DaemonExpectation) -> RpcError {
-        let client = client_for(reply, expectation).await;
+        let (_node, client) = client_for(reply, expectation);
         match client.post("/get_height", Vec::new()).await {
             Ok(_) => panic!("the request must be refused before it reaches the daemon"),
             Err(e) => e,
@@ -494,7 +491,7 @@ mod tests {
     async fn an_agreeing_daemon_is_not_refused() {
         // The check must be able to PASS, or every test below proves only
         // that something is broken.
-        let client = client_for(version_reply(|_| {}), mainnet_expectation()).await;
+        let (_node, client) = client_for(version_reply(|_| {}), mainnet_expectation());
         assert!(
             client.ensure_identity().await.is_ok(),
             "a daemon agreeing on every axis must pass"
@@ -603,13 +600,12 @@ mod tests {
             refused_on(&err),
             shekyl_rpc_types::IdentityMismatch::Network { .. }
         ));
-        let client = client_for(
+        let (_node, client) = client_for(
             regtest(),
             DaemonExpectation {
                 network: shekyl_address::Network::Regtest,
             },
-        )
-        .await;
+        );
         assert!(
             client.ensure_identity().await.is_ok(),
             "a regtest wallet runs against a regtest daemon"
@@ -678,37 +674,23 @@ mod tests {
     /// The edit that turns this red is posting `JSON_RPC_PATH` as the route.
     #[tokio::test]
     async fn the_version_read_is_posted_on_the_daemons_one_path() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
         let reply = version_reply(|_| {});
         let (seen_tx, seen_rx) = std::sync::mpsc::channel::<String>();
-        std::thread::spawn(move || {
-            if let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let Ok(n) = s.read(&mut buf) else { return };
-                let request = String::from_utf8_lossy(&buf[..n]).into_owned();
-                drop(seen_tx.send(request.lines().next().unwrap_or_default().to_owned()));
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.len()
-                );
-                drop(s.write_all(head.as_bytes()));
-                drop(s.write_all(reply.as_bytes()));
-            }
+        let seen_tx = std::sync::Mutex::new(seen_tx);
+        let node = FakeOwner::serve(shekyl_network::Network::Regtest, move |request| {
+            drop(
+                seen_tx
+                    .lock()
+                    .expect("the test's sender")
+                    .send(request.path.clone()),
+            );
+            fake_owner::ok_json(reply.as_bytes())
         });
-        let rpc = HttpRpc::new(format!("http://{address}"))
-            .await
-            .expect("loopback endpoint");
+        let rpc = node.transport();
         let client = DaemonClient::verifying(rpc, mainnet_expectation());
         assert!(client.ensure_identity().await.is_ok());
-        let line = seen_rx.recv().expect("the daemon saw a request");
-        assert_eq!(
-            line,
-            format!(
-                "POST {} HTTP/1.1",
-                shekyl_rpc_types::endpoint::JSON_RPC_PATH
-            )
-        );
+        let path = seen_rx.recv().expect("the daemon saw a request");
+        assert_eq!(path, shekyl_rpc_types::endpoint::JSON_RPC_PATH);
     }
 
     #[tokio::test]
@@ -738,7 +720,8 @@ mod tests {
         // second handshake would succeed — what this asserts is that the
         // second call does not repeat it, by observing that a refusal stays
         // refused rather than being re-derived.
-        let client = client_for(version_reply(|r| r.version.0 -= 1), mainnet_expectation()).await;
+        let (_node, client) =
+            client_for(version_reply(|r| r.version.0 -= 1), mainnet_expectation());
         let first = client.ensure_identity().await;
         let second = client.ensure_identity().await;
         assert!(
@@ -751,39 +734,19 @@ mod tests {
     async fn an_unverified_client_makes_no_handshake_at_all() {
         // `DaemonClient::new` is the harness constructor: it must not reach
         // for `version`, or every existing fixture would need one.
-        let rpc = HttpRpc::new(format!("http://{}", fake_daemon(String::new())))
-            .await
-            .expect("loopback endpoint");
-        let client = DaemonClient::new(rpc);
+        let node = fake_daemon(String::new());
+        let client = DaemonClient::new(node.transport());
         assert!(client.ensure_identity().await.is_ok());
     }
 
     #[tokio::test]
     async fn a_transport_failure_is_not_cached_as_a_mismatch() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        let reply = version_reply(|_| {});
-        std::thread::spawn(move || {
-            if let Ok((s, _)) = listener.accept() {
-                drop(s);
-            }
-            while let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let Ok(n) = s.read(&mut buf) else { return };
-                if n == 0 {
-                    return;
-                }
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.len()
-                );
-                drop(s.write_all(head.as_bytes()));
-                drop(s.write_all(reply.as_bytes()));
-            }
-        });
-        let rpc = HttpRpc::new(format!("http://{address}"))
-            .await
-            .expect("loopback endpoint");
+        // The first connection is closed unanswered; every later one agrees.
+        let node = scripted_daemon(vec![
+            Vec::new(),
+            fake_owner::ok_json(version_reply(|_| {}).as_bytes()),
+        ]);
+        let rpc = node.transport();
         let client = DaemonClient::verifying(rpc, mainnet_expectation());
         let first = client.ensure_identity().await;
         assert!(
@@ -799,29 +762,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_jsonrpc_error_is_not_cached_as_a_mismatch() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
         let error_body =
             json!({"jsonrpc":"2.0","id":0,"error":{"code":-1,"message":"not ready"}}).to_string();
-        let ok_body = version_reply(|_| {});
-        std::thread::spawn(move || {
-            for payload in [error_body, ok_body] {
-                let Ok((mut s, _)) = listener.accept() else {
-                    return;
-                };
-                let mut buf = [0u8; 8192];
-                drop(s.read(&mut buf));
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    payload.len()
-                );
-                drop(s.write_all(head.as_bytes()));
-                drop(s.write_all(payload.as_bytes()));
-            }
-        });
-        let rpc = HttpRpc::new(format!("http://{address}"))
-            .await
-            .expect("loopback endpoint");
+        let node = scripted_daemon(vec![
+            fake_owner::ok_json(error_body.as_bytes()),
+            fake_owner::ok_json(version_reply(|_| {}).as_bytes()),
+        ]);
+        let rpc = node.transport();
         let client = DaemonClient::verifying(rpc, mainnet_expectation());
         let first = client.ensure_identity().await;
         assert!(

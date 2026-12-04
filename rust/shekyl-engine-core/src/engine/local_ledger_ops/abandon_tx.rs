@@ -151,7 +151,6 @@ mod tests {
         SendInputRef, SendRecord, SendState, TransferDetails, TxSecretKey, TxSecretKeys,
         WalletLedger,
     };
-    use shekyl_rpc_transport::HttpRpc;
     use tempfile::TempDir;
     use tokio::sync::RwLock;
 
@@ -191,7 +190,7 @@ mod tests {
 
     /// `Engine<SoloSigner>` over an unreachable daemon (abandon is a
     /// local operation; no daemon I/O on any path under test).
-    async fn make_engine_arc() -> (Arc<RwLock<Engine<SoloSigner>>>, TempDir) {
+    fn make_engine_arc() -> (Arc<RwLock<Engine<SoloSigner>>>, TempDir) {
         let tmp = tempfile::tempdir().expect("tempdir");
         let base_path = tmp.path().join("wallet");
         let creds = Credentials::password_only(b"abandon_tx tests");
@@ -200,9 +199,9 @@ mod tests {
             *b = u8::try_from(i & 0xff).unwrap_or(0).wrapping_mul(11);
         }
         let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
-        let rpc = HttpRpc::new("http://127.0.0.1:1".to_string())
-            .await
-            .expect("construct HttpRpc against unreachable URL (no connect attempt yet)");
+        let rpc =
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+                .transport();
         let wallet = Engine::<SoloSigner>::create(params, DaemonClient::new(rpc))
             .expect("create FULL wallet for abandon_tx tests");
         (Arc::new(RwLock::new(wallet)), tmp)
@@ -242,7 +241,7 @@ mod tests {
     /// and terminal txids refused with their own shapes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn abandon_migrates_persists_and_is_idempotent() {
-        let (arc, _tmp) = make_engine_arc().await;
+        let (arc, _tmp) = make_engine_arc();
         let txid = [0x61; 32];
         {
             let engine = arc.write().await;
@@ -287,7 +286,7 @@ mod tests {
     /// cannot be given up on, and the client hears which state refused.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn abandon_refuses_terminal_states() {
-        let (arc, _tmp) = make_engine_arc().await;
+        let (arc, _tmp) = make_engine_arc();
         let confirmed = [0x62; 32];
         {
             let engine = arc.write().await;
@@ -328,7 +327,7 @@ mod tests {
     /// at each persisted point.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn drop_then_confirm_unabandons_loudly_with_keys_intact() {
-        let (arc, _tmp) = make_engine_arc().await;
+        let (arc, _tmp) = make_engine_arc();
         let txid = [0x63; 32];
         {
             let engine = arc.write().await;
@@ -394,7 +393,7 @@ mod tests {
     /// self-link defence for an abandoned-but-still-landable send).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn abandoned_row_relocks_inputs_across_a_rescan_wipe() {
-        let (arc, _tmp) = make_engine_arc().await;
+        let (arc, _tmp) = make_engine_arc();
         let txid = [0x64; 32];
         {
             let engine = arc.write().await;

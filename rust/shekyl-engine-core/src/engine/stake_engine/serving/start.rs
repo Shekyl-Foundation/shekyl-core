@@ -40,11 +40,6 @@ pub enum ServingStartError {
     /// `StakeEngineError` (same shape as `PScanStartError::LoadFailed`).
     #[error("the persona's serving identity is unavailable")]
     Identity(#[source] Box<dyn std::error::Error + Send + Sync>),
-    /// A plaintext daemon address is not this computer. The serve-set is
-    /// read from this computer or from an enrolled channel. The value does
-    /// not carry the address.
-    #[error("{}", shekyl_rpc_transport::PLAINTEXT_NOT_THIS_COMPUTER)]
-    PlaintextNotLocal,
     /// The daemon target failed before a serve-set could be read. A channel
     /// refusal keeps its own remedy.
     #[error("{0}")]
@@ -203,17 +198,9 @@ where
 
         let claim_rpc = crate::engine::prpc::open_chain_reader(daemon, CLAIM_SOURCE_TIMEOUT)
             .await
-            .map_err(|error| match error {
-                crate::engine::prpc::ChainOpen::PlaintextNotLocal => {
-                    ServingStartError::PlaintextNotLocal
-                }
-                crate::engine::prpc::ChainOpen::Channel { fault, detail } => {
-                    tracing::warn!(%detail, "serving could not open the claim source");
-                    ServingStartError::Daemon(shekyl_rpc_client::DaemonFault::Channel(fault))
-                }
-                crate::engine::prpc::ChainOpen::Unusable(error) => {
-                    ServingStartError::Daemon(error.fault())
-                }
+            .map_err(|crate::engine::prpc::ChainOpen { fault, detail }| {
+                tracing::warn!(%detail, "serving could not open the claim source");
+                ServingStartError::Daemon(shekyl_rpc_client::DaemonFault::Channel(fault))
             })?;
 
         // The `SF-D5` gate's height (`WSS-24`), on this same reader.
@@ -323,7 +310,8 @@ mod tests {
         let arc = Arc::new(RwLock::new(engine));
         let started = Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+                .daemon(),
             &TorFile::discover(),
         )
         .await
@@ -341,7 +329,8 @@ mod tests {
         let arc = Arc::new(RwLock::new(engine));
         let started = Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+                .daemon(),
             &TorFile::discover(),
         )
         .await
@@ -356,34 +345,45 @@ mod tests {
         );
     }
 
+    /// A channel that does not open refuses the start as the channel's
+    /// fault, releases the slot, and does not carry the node's address onto
+    /// the client surface (it crosses JSON-RPC through the wallet-rpc
+    /// `From` impl). Red edit: claim the slot before the claim source opens
+    /// and drop the release, and the slot stays claimed.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_remote_daemon_is_refused_rather_than_served_over_the_principal() {
-        let (_tmp, engine) = staker_engine(3).await;
+    async fn a_channel_that_does_not_open_refuses_and_releases_the_slot() {
+        let (tmp, engine) = staker_engine(3).await;
         activate(&engine, 3).await;
         let arc = Arc::new(RwLock::new(engine));
+        let target = shekyl_rpc_transport::DaemonTarget::Channel {
+            network: shekyl_network::Network::Regtest,
+            node: shekyl_rpc_transport::channel::RemoteNode {
+                leg: shekyl_rpc_transport::channel::Leg::ip(
+                    "192.0.2.7:18081".parse().expect("an address"),
+                    None,
+                ),
+                bundle_file: tmp.path().join("absent.bundle"),
+            },
+            key_file: Some(tmp.path().join("rpc-client-regtest.key")),
+        };
         let Err(err) = Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://example.com:18081"),
+            &target,
             &TorFile::discover(),
         )
         .await
         else {
-            panic!("non-loopback must fail closed");
+            panic!("a channel that does not open must fail closed");
         };
-        assert!(
-            matches!(err, ServingStartError::PlaintextNotLocal),
-            "got {err:?}"
-        );
+        assert!(matches!(err, ServingStartError::Daemon(_)), "got {err:?}");
         assert!(
             !arc.read().await.open_slots.serving.is_claimed(),
             "a refused start must release the slot"
         );
-        // The public Display must not carry the refused URL — that string
-        // crosses JSON-RPC via the wallet-rpc From impl.
         let shown = err.to_string();
         assert!(
-            !shown.contains("example.com"),
-            "the refused host must not leak onto a client surface: {shown}"
+            !shown.contains("192.0.2.7"),
+            "the node's address must not leak onto a client surface: {shown}"
         );
     }
 
@@ -402,7 +402,8 @@ mod tests {
         let arc = Arc::new(RwLock::new(engine));
         let handle = Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+                .daemon(),
             &TorFile::discover(),
         )
         .await
@@ -450,7 +451,8 @@ mod tests {
         let arc = Arc::new(RwLock::new(engine));
         let first = Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+                .daemon(),
             &TorFile::discover(),
         )
         .await
@@ -460,7 +462,8 @@ mod tests {
 
         match Engine::<SoloSigner>::start_serving_if_staker(
             arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+                .daemon(),
             &TorFile::discover(),
         )
         .await
