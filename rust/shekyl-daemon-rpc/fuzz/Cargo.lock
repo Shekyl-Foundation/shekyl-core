@@ -2290,6 +2290,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shekyl-economics",
+ "shekyl-rpc-grants",
  "shekyl-rpc-types",
  "shekyl-types",
  "std-shims",
