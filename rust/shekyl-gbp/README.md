@@ -46,6 +46,9 @@ Since `f3660043e0`, newest first:
 - **2026-12-04, first-party:** the package is `shekyl-gbp`, and the crate's integration test imports it
   by that name. Each file gains its provenance comment. `src/point_vector.rs` gains a scoped
   `#![allow(clippy::manual_is_multiple_of)]` for the workspace lints; no code changed for a lint.
+  When serai's crates became first-party (Part B), its tests' Ristretto came from shekyl-ed25519, whose
+  scalar is curve25519-dalek's with `ONE` and `random` inherent, so the now-unused `Field` import left
+  `src/tests/inner_product.rs` and `tests/arithmetic_circuit_proof.rs`.
 - **2026-11-22, fork PR #10:** `LinComb::evaluate`'s row sum is statically dispatched (the same values
   in the same order).
 - **2026-11-22, fork PR #9:** the prover proves only what it opened. Its inner-product prover takes no

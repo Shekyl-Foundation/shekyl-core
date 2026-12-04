@@ -9,7 +9,7 @@
 
 use rand_core::{OsRng, RngCore as _};
 
-use shekyl_ciphersuite::{group::ff::Field as _, Ciphersuite};
+use shekyl_ciphersuite::Ciphersuite;
 use shekyl_ed25519::Ristretto;
 
 use shekyl_gbp::{
