@@ -1,5 +1,5 @@
 [package]
-name = "generalized-bulletproofs-circuit-abstraction"
+name = "shekyl-gbp-circuit"
 version = "0.1.0"
 description = "An abstraction for arithmetic circuits over Generalized Bulletproofs"
 license = "MIT"
@@ -21,8 +21,8 @@ subtle = { version = "2.4", default-features = false }
 
 ciphersuite = { version = "0.4", default-features = false }
 
-generalized-bulletproofs = { package = "shekyl-gbp", path = "../shekyl-gbp", default-features = false }
+shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
 
 [features]
-std = ["std-shims/std", "zeroize/std", "subtle/std", "ciphersuite/std", "generalized-bulletproofs/std"]
+std = ["std-shims/std", "zeroize/std", "subtle/std", "ciphersuite/std", "shekyl-gbp/std"]
 default = ["std"]

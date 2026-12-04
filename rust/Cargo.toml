@@ -839,7 +839,7 @@ shekyl-helioselene = { opt-level = 3 }
 multiexp = { opt-level = 3 }
 ec-divisors = { opt-level = 3 }
 shekyl-gbp = { opt-level = 3 }
-generalized-bulletproofs-circuit-abstraction = { opt-level = 3 }
+shekyl-gbp-circuit = { opt-level = 3 }
 generalized-bulletproofs-ec-gadgets = { opt-level = 3 }
 full-chain-membership-proofs = { opt-level = 3 }
 shekyl-curve-io = { opt-level = 3 }

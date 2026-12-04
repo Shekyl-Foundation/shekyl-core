@@ -14,8 +14,8 @@ use ciphersuite::{
     Ciphersuite,
 };
 
-pub use generalized_bulletproofs::arithmetic_circuit_proof::{LinComb, Variable};
-use generalized_bulletproofs::{
+pub use shekyl_gbp::arithmetic_circuit_proof::{LinComb, Variable};
+use shekyl_gbp::{
     arithmetic_circuit_proof::{
         AcProveError, AcStatementError, ArithmeticCircuitProver, ArithmeticCircuitStatement,
         Assignment,

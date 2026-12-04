@@ -731,12 +731,12 @@ dependencies = [
  "blake2",
  "ciphersuite",
  "ec-divisors",
- "generalized-bulletproofs-circuit-abstraction",
  "generalized-bulletproofs-ec-gadgets",
  "generic-array 1.4.5",
  "multiexp",
  "rand_core",
  "shekyl-gbp",
+ "shekyl-gbp-circuit",
  "std-shims",
  "subtle",
  "zeroize",
@@ -782,23 +782,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "generalized-bulletproofs-circuit-abstraction"
-version = "0.1.0"
-dependencies = [
- "ciphersuite",
- "shekyl-gbp",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "generalized-bulletproofs-ec-gadgets"
 version = "0.1.0"
 dependencies = [
  "ciphersuite",
- "generalized-bulletproofs-circuit-abstraction",
  "generic-array 1.4.5",
+ "shekyl-gbp-circuit",
  "std-shims",
 ]
 
@@ -2082,6 +2071,17 @@ dependencies = [
  "flexible-transcript",
  "multiexp",
  "rand_core",
+ "std-shims",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-gbp-circuit"
+version = "0.1.0"
+dependencies = [
+ "ciphersuite",
+ "shekyl-gbp",
  "std-shims",
  "subtle",
  "zeroize",
