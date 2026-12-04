@@ -40,7 +40,7 @@ shekyl-curve-generators = { path = "../shekyl-curve-generators", default-feature
 shekyl-types = { path = "../shekyl-types" }
 
 rand_chacha = { version = "0.3", default-features = false, optional = true }
-transcript = { package = "flexible-transcript", version = "0.3", default-features = false, features = ["recommended"], optional = true }
+transcript = { package = "flexible-transcript", path = "../shekyl-transcript", default-features = false, features = ["recommended"], optional = true }
 shekyl-frost = { path = "../shekyl-frost", default-features = false, features = ["ed25519"], optional = true }
 
 [build-dependencies]
@@ -51,7 +51,7 @@ shekyl-curve-generators = { path = "../shekyl-curve-generators", default-feature
 
 [dev-dependencies]
 rand_chacha = { version = "0.3", default-features = false }
-transcript = { package = "flexible-transcript", version = "0.3", default-features = false, features = ["recommended"] }
+transcript = { package = "flexible-transcript", path = "../shekyl-transcript", default-features = false, features = ["recommended"] }
 shekyl-frost = { path = "../shekyl-frost", default-features = false, features = ["ed25519", "tests"] }
 
 [features]

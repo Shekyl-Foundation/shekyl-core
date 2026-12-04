@@ -188,6 +188,10 @@ members = [
     # curves, FROST and the DKG are generic over. First-party since the serai round
     # (2026-12-04); see its README.
     "shekyl-ciphersuite",
+    # Fiat-Shamir transcripts (serai's flexible-transcript): the Blake2b-based
+    # recommended transcript and the Merlin adapter. First-party since the serai
+    # round (2026-12-04); see its README.
+    "shekyl-transcript",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked

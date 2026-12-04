@@ -146,7 +146,7 @@ version = "^2.4"
 default-features = false
 
 [dependencies.transcript]
-version = "^0.3.2"
+path = "../shekyl-transcript"
 default-features = false
 package = "flexible-transcript"
 

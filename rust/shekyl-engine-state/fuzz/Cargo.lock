@@ -398,8 +398,6 @@ dependencies = [
 [[package]]
 name = "flexible-transcript"
 version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "329fdf3a39d36921c94b665764caa152fdf08f0ed631085ba4ee7e51899d93b4"
 dependencies = [
  "blake2",
  "digest",
