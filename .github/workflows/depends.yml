@@ -231,7 +231,6 @@ jobs:
           *) full="shekyld shekyl-cli shekyl-wallet-rpc" ;;
         esac
         allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv"
-        enforce="--subject helioselene-field --subject fips203 --subject fips204-helpers --subject divisors --subject ff-batch --subject prover --subject fips204 --subject multiexp"
         status=0
         for bin in $full shekyl-rpc-tunnel; do
           b="$rel/$bin$ext"
@@ -241,8 +240,9 @@ jobs:
             # shellcheck disable=SC2086
             python3 scripts/ci/ct_branch_gate.py "$b" "$arch" --subject fips203 $allow || status=1
           else
+            # No --subject: the script's release set, one owner.
             # shellcheck disable=SC2086
-            python3 scripts/ci/ct_branch_gate.py "$b" "$arch" $enforce $allow || status=1
+            python3 scripts/ci/ct_branch_gate.py "$b" "$arch" $allow || status=1
           fi
         done
         exit $status
