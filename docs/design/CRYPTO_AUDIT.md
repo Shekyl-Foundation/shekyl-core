@@ -1186,12 +1186,14 @@ compile lines that x86_64 Linux does not branch on: 55 keys, all public:
   - the daemon's `hash_trim` over public tree content;
   - `LinComb`'s map entry over public commitment indices.
 - **MSVC (5 keys), each filed under a neighbour of a line already reviewed:**
-  - `hash_grow`'s generator bound test and allocation-failure path, under `return None`;
+  - `hash_grow`'s generator bound test, children-loop entry and allocation-failure path, under
+    `return None`;
   - the overflow tests of `discrete_log_challenge`'s `vec!` length over the public generator count;
   - `Fcmp::input`'s test of `root_is_c1`, from the public layer count;
   - `ScalarVector`'s derived clone over its public length;
-  - ML-DSA `bit_unpack`'s short-input arm, comparing only the input length and the public bound
-    `a + b`, under its closing brace; no coefficient is compared there.
+  - ML-DSA `bit_unpack`'s short-input arm and the overflow and sign tests of `b - 2^bitlen + 1`,
+    under its closing brace, on the input length and the public bounds only; its coefficient
+    compares are `is_in_range`'s, under that line's reviewed key.
 
 **Status.** All three subjects enforce, CA-7's fix being in: the allowlists are
 `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and

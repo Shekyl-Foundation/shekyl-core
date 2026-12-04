@@ -37,7 +37,7 @@ ec-gadgets/src/dlog.rs:442	f432822e8bd5	`x1 == x2` on two transcript challenge p
 ec-gadgets/src/dlog.rs:458	4846a003a2cb	inversion Option of z3 computed from challenge points (public)
 ec-gadgets/src/dlog.rs:466	9e5a3410959b	expect on incomplete_add of challenge points (public); never taken barring negligible probability
 ec-gadgets/src/dlog.rs:472	87404ddce19c	invert().unwrap() of the difference of two challenge x coordinates (public); never taken
-ec-gadgets/src/dlog.rs:473	9afdba44a1c8	MSVC only: the overflow tests (jo, ja) of `3 + generators.len() * ScalarBits`, the vec! length on line 477, filed here; public generator count; never taken
+ec-gadgets/src/dlog.rs:473	9afdba44a1c8	MSVC only: the overflow test (jo) of `generators.len() * ScalarBits`, the vec! length on line 477, filed here; public generator count; never taken
 ec-gadgets/src/dlog.rs:477	f0f96e912cf7	vec! allocation and zero-fill loop of length 3 + generators.len()*ScalarBits, all public
 ec-gadgets/src/dlog.rs:487	a89f27ae6b28	loop exit over the public generator list
 ec-gadgets/src/dlog.rs:489	6f66a3191b14	loop exit over a generator table's constant ScalarBits entries
@@ -474,7 +474,7 @@ fcmps/src/tape.rs:96	01f0a7aee06f	slice-bounds/overflow checks of branch[(b*128)
 fcmps/src/tape.rs:97	d24050ed52a5	loop over 0..words_in_branch (public branch_len / 128) and the Some/None mode map
 fcmps/src/tape.rs:236	a4fb98b48aee	the stack probe at append_claimed_point's entry (aarch64: a loop of page-sized `str xzr` steps down to the constant frame size); no input is live there
 fcmps/src/tree.rs:18	54019cf419a9	`new_children.is_empty()`: every caller passes a non-empty chunk; never taken
-fcmps/src/tree.rs:19	cb343b84c5b7	MSVC only: hash_grow's `g_bold_slice().get(offset)?` bound test (generator count minus the public offset, jbe) and the allocation-failure path of its Vec::with_capacity (a backward je, not a loop), filed under `return None`; public chunk length and offset; never taken
+fcmps/src/tree.rs:19	cb343b84c5b7	MSVC only, all filed under `return None` in hash_grow: the `g_bold_slice().get(offset)?` bound test (generator count minus the public offset, jbe), the entry test of the children loop (`len == 1`, jne), and the allocation-failure path of its Vec::with_capacity (a backward je, not a loop); public chunk length and offset
 fcmps/src/tree.rs:22	55d958626322	hash_grow: Vec::with_capacity's size-overflow checks on the public chunk length (read by disassembly: a setne/seta overflow test and the allocation call); never taken
 fcmps/src/tree.rs:27	6553f35cc486	`g_bold_slice().get(offset)?` with offset 0 below the public generator count; never taken
 fcmps/src/tree.rs:29	b35b52231792	loop exit of hash_grow over a chunk's new children: the daemon's and the wallet's tree building from public outputs; the wallet's fold of its own path runs only after a failed membership self-verify (CA-7, Rick 2026-11-30)
@@ -809,7 +809,7 @@ generalized-bulletproofs/src/scalar_vector.rs:19	aac320ab72e0	inlined zeroize fr
 generalized-bulletproofs/src/scalar_vector.rs:26	7fb8cc311ebf	bounds check of `self.0[index]` on public indices (challenge powers, constraint indices, a[0]/b[0]); never taken
 generalized-bulletproofs/src/scalar_vector.rs:31	b5360992a211	bounds check of `self.0[index]` on public indices (constraint indices, coefficient slots); never taken
 generalized-bulletproofs/src/scalar_vector.rs:56	9edc66e9748e	loop over the public vector length
-generalized-bulletproofs/src/scalar_vector.rs:80	00ac3f27e3d5	MSVC only: ScalarVector's derived clone filed under this line (aL clone in ArithmeticCircuitWitness::new): Vec::with_capacity's size-overflow test and allocation-failure path, and the copy loop, over the public length; no eq frame
+generalized-bulletproofs/src/scalar_vector.rs:80	00ac3f27e3d5	the line is Mul's `zip_exact(..., "multiplication", ...)`: its jumps on any target are that call's length check and loop over the two vectors' public length. MSVC also files ScalarVector's derived clone here (aL clone in ArithmeticCircuitWitness::new, both curves): Vec::with_capacity's size-overflow test, its zero-length skip and its allocation-failure path, over the public length; no eq frame
 generalized-bulletproofs/src/scalar_vector.rs:88	dbf8d9969eed	`vec![F::ZERO; len]` allocation and fill over a public length
 generalized-bulletproofs/src/transcript.rs:102	66dbcc2f760e	Blake2b buffer handling of a one-byte tag (constant length)
 generalized-bulletproofs/src/transcript.rs:104	fb73d2d15a08	Blake2b buffer handling of a scalar encoding (constant length); the scalar is written into the proof
