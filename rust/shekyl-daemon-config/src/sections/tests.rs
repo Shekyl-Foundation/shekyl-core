@@ -475,7 +475,7 @@ fn a_cxx_log_category_is_refused_as_a_key() {
 
 /// A view listener given an address alone binds at the network's view port,
 /// the channel port plus one (Rick, 2026-11-17); a port given is kept; the file
-/// takes the same spelling; and the admin listener still needs its port.
+/// takes the same spelling.
 #[test]
 fn a_view_listener_without_a_port_takes_the_network_view_port() {
     let c = build_from(&["--rpc-view-listen", "127.0.0.1"], "").unwrap();
