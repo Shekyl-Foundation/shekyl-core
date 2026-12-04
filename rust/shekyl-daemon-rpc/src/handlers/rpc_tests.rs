@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 use shekyl_rpc_types::errors::{ErrorClass, RpcError, METHOD_NOT_FOUND};
-use shekyl_rpc_types::method::{RpcMethod, UNARMED};
+use shekyl_rpc_types::method::{Grant, GrantSet, RpcMethod, UNARMED};
 use shekyl_rpc_types::wire::{self, TABLE};
 use tokio::sync::Semaphore;
 
@@ -140,6 +140,10 @@ fn refusal(reply: &Value) -> Option<(i64, String)> {
 }
 
 const ADMIN: Authority = Authority::admin_listener(true);
+
+/// An enrolled channel key holding `submit` alone: a foreign caller that
+/// may submit, which the view listener no longer is (RT-O33).
+const SUBMITTER: Authority = Authority::channel(GrantSet::of(&[Grant::Submit]), false);
 
 /// Every 3.x method name the census lists (`INPUT_GRAMMAR.md` §17's "Served
 /// today" column), JSON-RPC and REST alike with the path's slash dropped,
@@ -454,10 +458,6 @@ const VIEW_ADMITTED: &[&str] = &[
     wire::OptionShow::NAME,
     wire::TxpoolList::NAME,
     wire::TxpoolStats::NAME,
-    wire::TxSubmit::NAME,
-    wire::BlockTemplate::NAME,
-    wire::BlockSubmit::NAME,
-    wire::Pow::NAME,
 ];
 
 /// Admission happens at dispatch, by the method's row: the view listener
@@ -530,7 +530,7 @@ async fn one_refusal_per_class_through_dispatch() {
             codes::PARAMS,
         ),
         (
-            Authority::VIEW_LISTENER,
+            SUBMITTER,
             call(wire::TxSubmit::NAME, json!({"body": "not base64!"})),
             ErrorClass::BadParams,
             codes::PARAMS,
@@ -600,7 +600,7 @@ async fn one_refusal_per_class_through_dispatch() {
     let verdict = serde_json::to_value(
         answer(
             &state,
-            Authority::VIEW_LISTENER,
+            SUBMITTER,
             None,
             false,
             crate::submit::connection(),

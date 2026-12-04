@@ -23,14 +23,14 @@
 //!
 //! **Today's two plaintext listeners** stamp a fixed authority each
 //! ([`Authority::admin_listener`], [`Authority::VIEW_LISTENER`]). The view
-//! listener keeps its method set until RT-W12 moves its clients (RT-O33).
+//! listener holds the `view` preset alone (RT-O33).
 
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, RpcError};
 use shekyl_rpc_types::method::{
-    admit_armed, caller_bounded, Grant, GrantSet, Policy, Preset, Row as Method,
+    admit_armed, caller_bounded, GrantSet, Policy, Preset, Row as Method,
 };
 
 use crate::info::Disclosure;
@@ -52,13 +52,12 @@ pub struct Authority {
     armed: bool,
 }
 
-/// The view listener's grants: the `view` preset, plus `submit` and
-/// `mining-work`, which the plaintext view listener serves today and keeps
-/// until RT-W12 moves its clients to the same-user socket (RT-O33, ruled
-/// 2026-10-25). The GUI submits and mines through it.
-const VIEW_LISTENER_GRANTS: GrantSet = Preset::View
-    .grants()
-    .union(GrantSet::of(&[Grant::Submit, Grant::MiningWork]));
+/// The view listener's grants: the `view` preset alone (RT-O33, ruled
+/// 2026-10-25). `submit` and `mining-work` left it in RT-W12 step 3, when the
+/// clients that used them moved: a wallet and the GUI to the channel or the
+/// owner's socket, a miner to the owner's socket. The view listener is for
+/// readers that are not wallets.
+const VIEW_LISTENER_GRANTS: GrantSet = Preset::View.grants();
 
 impl Authority {
     /// The plaintext admin listener: every grant, and the host's
@@ -280,7 +279,7 @@ mod tests {
     #[test]
     fn a_submit_only_key_reads_the_version() {
         let submit_only = Authority {
-            grants: GrantSet::of(&[Grant::Submit]),
+            grants: GrantSet::of(&[shekyl_rpc_types::method::Grant::Submit]),
             host: false,
             armed: false,
         };
@@ -305,11 +304,15 @@ mod tests {
         );
         assert!(view.admit(&row::<wire::ChainAlt>()).is_err(), "status");
         assert!(view.admit(&row::<wire::ChainHeight>()).is_ok(), "chain");
-        assert!(view.admit(&row::<wire::TxSubmit>()).is_ok(), "submit");
-        assert!(
-            view.admit(&row::<wire::BlockTemplate>()).is_ok(),
-            "mining-work"
-        );
+        for (refused, grant) in [
+            (row::<wire::TxSubmit>(), "submit"),
+            (row::<wire::BlockSubmit>(), "submit"),
+            (row::<wire::BlockTemplate>(), "mining-work"),
+        ] {
+            let error = view.admit(&refused).expect_err(grant);
+            assert_eq!(error.diagnostic.code, codes::OUTSIDE_THE_GRANT, "{grant}");
+            assert_eq!(error.diagnostic.parameter["grant"], grant);
+        }
     }
 
     #[test]
@@ -405,10 +408,6 @@ mod tests {
             row::<wire::OptionShow>(),
             row::<wire::TxpoolList>(),
             row::<wire::TxpoolStats>(),
-            row::<wire::TxSubmit>(),
-            row::<wire::BlockTemplate>(),
-            row::<wire::BlockSubmit>(),
-            row::<wire::Pow>(),
         ];
         let mut want: Vec<&str> = specified.iter().map(|row| row.name).collect();
         let mut got: Vec<&str> = TABLE
