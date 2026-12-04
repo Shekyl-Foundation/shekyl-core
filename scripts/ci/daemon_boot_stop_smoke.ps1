@@ -8,8 +8,9 @@
 # added to it:
 #
 #   1. boot: the built daemon, offline on regtest with a fresh data
-#      directory and a free RPC port, answers daemon_status; while it runs
-#      its data directory holds `shekyld.lock`;
+#      directory, answers daemon_status on its owner's leg (the pipe its
+#      rendezvous record names; RT-W12 deleted the plaintext admin
+#      listener); while it runs its data directory holds `shekyld.lock`;
 #   2. lock: a second daemon on the same data directory is refused with
 #      exit 2, naming the lock (DC-Q15);
 #   3. stop: asked over daemon_stop, the first daemon exits 0 within a timeout,
@@ -132,14 +133,6 @@ namespace ShekylSmoke {
     $attached = [ShekylSmoke.Console]::GetConsoleProcessList($consoleIds, [uint32] $consoleProcessSlots)
     $window = if ([ShekylSmoke.Console]::GetConsoleWindow() -eq [IntPtr]::Zero) { 'none' } else { 'present' }
     Write-Host "runner console: $attached process(es) attached, window $window"
-}
-
-function New-FreePort {
-    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-    $listener.Start()
-    $port = $listener.LocalEndpoint.Port
-    $listener.Stop()
-    return $port
 }
 
 # One argument as CreateProcess's command line carries it and
@@ -343,20 +336,83 @@ function Assert-RpcReplyReading {
 }
 Assert-RpcReplyReading
 
-# One call on the admin listener. No `params` member: omitting it is the
-# empty object.
-function Invoke-AdminRpc {
-    param([int] $Port, [string] $Method, [int] $TimeoutSec)
-    $body = '{"jsonrpc":"2.0","id":"0","method":"' + $Method + '"}'
-    return Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/json_rpc" -Body $body `
-        -ContentType 'application/json' -TimeoutSec $TimeoutSec -NoProxy
+# Where one daemon serves its owner (RPC_CHANNEL.md section 7.1). RT-W12
+# deleted the plaintext admin listener, so the smoke reaches the daemon as
+# its owner, which it is. On Windows the rendezvous directory is fixed,
+# `Shekyl\rendezvous` under the local application data folder, and the
+# daemon refuses `rpc-socket-dir`; elsewhere each daemon is named a short
+# private directory of its own (the socket path limit is 104 bytes on
+# macOS).
+function New-OwnerPlace {
+    if ($IsWindows) {
+        return Join-Path $env:LOCALAPPDATA 'Shekyl\rendezvous'
+    }
+    $dir = Join-Path '/tmp' ('shk-smoke-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    & chmod 0700 $dir
+    return $dir
 }
 
-# Polls daemon_status on the admin listener. Keeps the last error, so a
+# One call on the daemon's owner leg in `$Place`: the pipe its record names
+# (Windows) or its socket. The entry is the one written since `$Since`, the
+# daemon's start, so another node of this account beside the smoke is not
+# taken for it. No `params` member: omitting it is the empty object. One
+# request per connection: the daemon closes it after the reply.
+function Invoke-OwnerRpc {
+    param([string] $Place, [datetime] $Since, [string] $Method, [int] $TimeoutSec)
+    $body = [System.Text.Encoding]::UTF8.GetBytes('{"jsonrpc":"2.0","id":"0","method":"' + $Method + '"}')
+    $head = [System.Text.Encoding]::ASCII.GetBytes(
+        "POST /json_rpc HTTP/1.1`r`nHost: localhost`r`nContent-Type: application/json`r`n" +
+        "Content-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
+    $entries = @(Get-ChildItem -LiteralPath $Place -Filter 'shekyl-*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $Since.AddSeconds(-2) })
+    if ($entries.Count -ne 1) {
+        throw "$($entries.Count) owner rendezvous entries for this daemon in $Place, expected one"
+    }
+    $timeoutMs = $TimeoutSec * 1000
+    if ($IsWindows) {
+        $pipeLines = @(Get-Content -LiteralPath $entries[0].FullName | Where-Object { $_ -like 'pipe *' })
+        if ($pipeLines.Count -ne 1) {
+            throw "the rendezvous record $($entries[0].FullName) names no pipe"
+        }
+        $name = $pipeLines[0].Substring(5) -replace '^\\\\\.\\pipe\\', ''
+        $stream = [System.IO.Pipes.NamedPipeClientStream]::new('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
+        $stream.Connect($timeoutMs)
+    } else {
+        $socket = [System.Net.Sockets.Socket]::new(
+            [System.Net.Sockets.AddressFamily]::Unix,
+            [System.Net.Sockets.SocketType]::Stream,
+            [System.Net.Sockets.ProtocolType]::Unspecified)
+        $socket.ReceiveTimeout = $timeoutMs
+        $socket.Connect([System.Net.Sockets.UnixDomainSocketEndPoint]::new($entries[0].FullName))
+        $stream = [System.Net.Sockets.NetworkStream]::new($socket, $true)
+    }
+    try {
+        $stream.Write($head, 0, $head.Length)
+        $stream.Write($body, 0, $body.Length)
+        $stream.Flush()
+        $buffer = [System.IO.MemoryStream]::new()
+        $stream.CopyTo($buffer)
+        $text = [System.Text.Encoding]::UTF8.GetString($buffer.ToArray())
+    } finally {
+        $stream.Dispose()
+    }
+    $split = $text.IndexOf("`r`n`r`n")
+    if ($split -lt 0) {
+        throw "the owner leg's reply has no end of head: $text"
+    }
+    $status = ($text.Substring(0, $text.IndexOf("`r`n")) -split ' ')[1]
+    if ($status -ne '200') {
+        throw "the owner leg answered HTTP $status"
+    }
+    return $text.Substring($split + 4) | ConvertFrom-Json
+}
+
+# Polls daemon_status on the owner leg. Keeps the last error, so a
 # daemon that listens but answers with a refusal is reported as that
 # refusal and not as a bare timeout.
 function Wait-DaemonStatus {
-    param([System.Diagnostics.Process] $Proc, [int] $Port, [int] $TimeoutSeconds, [string] $Label)
+    param([System.Diagnostics.Process] $Proc, [string] $Place, [int] $TimeoutSeconds, [string] $Label)
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $lastError = 'no answer yet'
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -364,7 +420,7 @@ function Wait-DaemonStatus {
             throw "$Label exited with status $($Proc.ExitCode) before answering $DaemonStatusMethod"
         }
         try {
-            $reply = Invoke-AdminRpc -Port $Port -Method $DaemonStatusMethod -TimeoutSec $RpcProbeTimeoutSeconds
+            $reply = Invoke-OwnerRpc -Place $Place -Since $Proc.StartTime -Method $DaemonStatusMethod -TimeoutSec $RpcProbeTimeoutSeconds
             if (Test-DaemonStatusReply $reply) {
                 $height = Get-JsonProperty (Get-JsonProperty $reply 'result') 'height'
                 Write-Host "${Label}: $DaemonStatusMethod answered, height $height"
@@ -404,8 +460,8 @@ function Assert-Refused {
 }
 
 function Stop-OverRpc {
-    param([System.Diagnostics.Process] $Proc, [int] $Port, [string] $Label)
-    $stop = Invoke-AdminRpc -Port $Port -Method $DaemonStopMethod -TimeoutSec $RpcStopCallTimeoutSeconds
+    param([System.Diagnostics.Process] $Proc, [string] $Place, [string] $Label)
+    $stop = Invoke-OwnerRpc -Place $Place -Since $Proc.StartTime -Method $DaemonStopMethod -TimeoutSec $RpcStopCallTimeoutSeconds
     if (-not (Test-DaemonStopReply $stop)) {
         throw "$Label ${DaemonStopMethod} was refused: $($stop | ConvertTo-Json -Compress -Depth 4)"
     }
@@ -480,43 +536,43 @@ $logFile = Join-Path $dataDir 'shekyld.log'
 $lockFile = Join-Path $dataDir 'shekyld.lock'
 
 function Get-DaemonWords {
-    param([string] $Network, [string] $Data, [int] $Port, [string] $Log, [string[]] $Extra = @())
+    param([string] $Network, [string] $Data, [string] $Place, [string] $Log, [string[]] $Extra = @())
     # `dev-difficulty` is a regtest-only row: on another network it is
     # refused at resolve (config.dev.network), before the data directory is
     # looked at, so the testnet daemon of case 4 must not carry it.
     $lever = if ($Network -eq 'regtest') { @('--dev-difficulty', '1') } else { @() }
-    return @('--network', $Network, '--clearnet', 'off', '--tor', 'off') + $lever + @(
-        '--data-dir', $Data, '--rpc-admin-listen', "127.0.0.1:$Port", '--log-file', $Log,
-        '--log-level', 'warn') + $Extra
+    # Windows refuses `rpc-socket-dir`: its rendezvous directory is fixed.
+    $place = if ($IsWindows) { @() } else { @('--rpc-socket-dir', $Place) }
+    return @('--network', $Network, '--clearnet', 'off', '--tor', 'off') + $lever + $place + @(
+        '--data-dir', $Data, '--log-file', $Log, '--log-level', 'warn') + $Extra
 }
 
 $running = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 $failure = $null
 try {
     # 1. boot
-    $rpcPort = New-FreePort
-    Write-Host "starting $Daemon (data dir $dataDir, RPC port $rpcPort)"
-    $first = Start-Shekyld -Words (Get-DaemonWords -Network 'regtest' -Data $dataDir -Port $rpcPort -Log $logFile) -Label 'first'
+    $firstPlace = New-OwnerPlace
+    Write-Host "starting $Daemon (data dir $dataDir, owner rendezvous in $firstPlace)"
+    $first = Start-Shekyld -Words (Get-DaemonWords -Network 'regtest' -Data $dataDir -Place $firstPlace -Log $logFile) -Label 'first'
     $running.Add($first.Proc)
-    Wait-DaemonStatus -Proc $first.Proc -Port $rpcPort -TimeoutSeconds $StartTimeoutSeconds -Label 'first daemon'
+    Wait-DaemonStatus -Proc $first.Proc -Place $firstPlace -TimeoutSeconds $StartTimeoutSeconds -Label 'first daemon'
     if (-not (Test-Path -LiteralPath $lockFile -PathType Leaf)) {
         throw "no lock at '$lockFile' while the daemon runs"
     }
 
     # 2. lock: a second daemon on the same data directory
-    $secondPort = New-FreePort
-    Assert-Refused -Words (Get-DaemonWords -Network 'regtest' -Data $dataDir -Port $secondPort -Log (Join-Path $work 'second.log')) `
+    Assert-Refused -Words (Get-DaemonWords -Network 'regtest' -Data $dataDir -Place (New-OwnerPlace) -Log (Join-Path $work 'second.log')) `
         -Label 'second daemon on the same data directory' -Code 'config.data-dir.locked'
     if ($first.Proc.HasExited) {
         throw "the first daemon exited (status $($first.Proc.ExitCode)) while the second was refused"
     }
 
     # 3. stop, store, marker
-    Stop-OverRpc -Proc $first.Proc -Port $rpcPort -Label 'first daemon'
+    Stop-OverRpc -Proc $first.Proc -Place $firstPlace -Label 'first daemon'
     Assert-StoreKept -Data $dataDir -Network 'regtest' -Label 'first daemon'
 
     # 4. marker: another network on the same data directory
-    Assert-Refused -Words (Get-DaemonWords -Network 'testnet' -Data $dataDir -Port (New-FreePort) -Log (Join-Path $work 'testnet.log')) `
+    Assert-Refused -Words (Get-DaemonWords -Network 'testnet' -Data $dataDir -Place (New-OwnerPlace) -Log (Join-Path $work 'testnet.log')) `
         -Label 'testnet daemon on the regtest data directory' -Code 'config.marker.network'
 
     # 5. configuration file permissions (Windows access lists)
@@ -525,18 +581,18 @@ try {
         Set-Content -LiteralPath $cfgFile -Value 'log-level = "warn"' -NoNewline
         $cfgData = Join-Path $work 'cfgdata'
         New-Item -ItemType Directory -Path $cfgData | Out-Null
-        $cfgPort = New-FreePort
-        $cfgRun = Start-Shekyld -Words (Get-DaemonWords -Network 'regtest' -Data $cfgData -Port $cfgPort -Log (Join-Path $cfgData 'shekyld.log') -Extra @('--config-file', $cfgFile)) -Label 'config-accepted'
+        $cfgPlace = New-OwnerPlace
+        $cfgRun = Start-Shekyld -Words (Get-DaemonWords -Network 'regtest' -Data $cfgData -Place $cfgPlace -Log (Join-Path $cfgData 'shekyld.log') -Extra @('--config-file', $cfgFile)) -Label 'config-accepted'
         $running.Add($cfgRun.Proc)
-        Wait-DaemonStatus -Proc $cfgRun.Proc -Port $cfgPort -TimeoutSeconds $StartTimeoutSeconds -Label 'daemon with a config file in a private directory'
-        Stop-OverRpc -Proc $cfgRun.Proc -Port $cfgPort -Label 'daemon with a config file'
+        Wait-DaemonStatus -Proc $cfgRun.Proc -Place $cfgPlace -TimeoutSeconds $StartTimeoutSeconds -Label 'daemon with a config file in a private directory'
+        Stop-OverRpc -Proc $cfgRun.Proc -Place $cfgPlace -Label 'daemon with a config file'
         # Grant BUILTIN\Users write on the directory (S-1-5-32-545, by SID so
         # the runner's locale cannot rename it away).
         $icacls = & icacls $cfgDir /grant '*S-1-5-32-545:(OI)(CI)W' 2>&1
         if ($LASTEXITCODE -ne 0) {
             throw "icacls could not grant Users write on '$cfgDir': $icacls"
         }
-        Assert-Refused -Words (Get-DaemonWords -Network 'regtest' -Data (Join-Path $work 'cfgdata2') -Port (New-FreePort) -Log (Join-Path $work 'cfg2.log') -Extra @('--config-file', $cfgFile)) `
+        Assert-Refused -Words (Get-DaemonWords -Network 'regtest' -Data (Join-Path $work 'cfgdata2') -Place (New-OwnerPlace) -Log (Join-Path $work 'cfg2.log') -Extra @('--config-file', $cfgFile)) `
             -Label 'daemon with a config file whose directory grants Users write' -Code 'config.file.permissions'
     } else {
         Write-Host 'configuration-file access-list case: not run (Windows access lists only)'
@@ -549,12 +605,12 @@ try {
         }
         $brkData = Join-Path $work 'brkdata'
         New-Item -ItemType Directory -Path $brkData | Out-Null
-        $brkPort = New-FreePort
+        $brkPlace = New-OwnerPlace
         $brkLog = Join-Path $brkData 'shekyld.log'
         $brkLabel = 'daemon in its own process group'
-        $brk = Start-ShekyldInNewGroup -Words (Get-DaemonWords -Network 'regtest' -Data $brkData -Port $brkPort -Log $brkLog)
+        $brk = Start-ShekyldInNewGroup -Words (Get-DaemonWords -Network 'regtest' -Data $brkData -Place $brkPlace -Log $brkLog)
         $running.Add($brk)
-        Wait-DaemonStatus -Proc $brk -Port $brkPort -TimeoutSeconds $StartTimeoutSeconds -Label $brkLabel
+        Wait-DaemonStatus -Proc $brk -Place $brkPlace -TimeoutSeconds $StartTimeoutSeconds -Label $brkLabel
         Stop-ByCtrlBreak -Proc $brk -Data $brkData -Log $brkLog -Network 'regtest' -Label $brkLabel
     } else {
         Write-Host 'Ctrl-Break case: not run (a Windows console event)'

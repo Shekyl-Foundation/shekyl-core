@@ -13,8 +13,12 @@ import base64
 import json
 import os
 import socket
+import sys
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import owner_socket  # noqa: E402
 
 # Whole replies that are not a chain fact: every row of the daemon's
 # method table (`docs/generated/rpc_wire_schema.tsv`) is either asked by
@@ -150,16 +154,21 @@ def reserve_loopback_ports(n):
     return ports, socks
 
 
-def json_rpc(base_url, method, params=None, timeout=60):
-    """One JSON-RPC 2.0 call against `base_url`'s `/json_rpc`, the only
-    route the daemon serves.
+def json_rpc(base, method, params=None, timeout=60):
+    """One JSON-RPC 2.0 call against `base`'s `/json_rpc`, the only route
+    the daemon serves. `base` is a daemon's base URL, or the directory of
+    its owner's socket (its `--rpc-socket-dir`): the owner's socket is the
+    host's posture, which a capture of the host's replies needs (RT-W12
+    deleted the plaintext admin listener).
 
     `params` is the method's named object; None leaves it out, which is
     what a method with no parameters takes. The raw reply is returned:
     a `result`, or an `error` whose code is the class and whose data is
     the diagnostic.
     """
-    url = base_url.rstrip("/") + "/json_rpc"
+    if os.path.isdir(base):
+        return owner_socket.json_rpc(base, method, params, timeout=timeout)
+    url = base.rstrip("/") + "/json_rpc"
     body = {"jsonrpc": "2.0", "id": 0, "method": method}
     if params is not None:
         body["params"] = params
@@ -201,7 +210,7 @@ def occupied_replies_refusal(out_dir):
             "a second capture would mix replies from two runs")
 
 
-def capture(base_url, requests, out_dir, timeout=60):
+def capture(base, requests, out_dir, timeout=60):
     """Write one file per request. Returns the number written.
 
     Refuses a directory that already holds a capture, before any write.
@@ -211,7 +220,8 @@ def capture(base_url, requests, out_dir, timeout=60):
     if occupied:
         raise ValueError(occupied)
     os.makedirs(out_dir, exist_ok=True)
-    base = base_url.rstrip("/")
+    if not os.path.isdir(base):
+        base = base.rstrip("/")
     n = 0
     for item in requests:
         if set(item) != {"method", "params"}:

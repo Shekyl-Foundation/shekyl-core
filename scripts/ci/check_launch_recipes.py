@@ -786,7 +786,7 @@ def selftest() -> int:
         "| `log-file` | path | — | both | no | x |\n"
         "| `log-level` | word | `warn` | both | yes | x |\n"
         "| `clearnet-listen` | list | — | both | no | x |\n"
-        "| `rpc-admin-listen` | list | — | both | no | x |\n"
+        "| `rpc-listen` | list | — | both | no | x |\n"
         "| `tor` | word | `managed` | both | no | x |\n"
         "| `tor-socks` | endpoint | — | both | no | x |\n"
         "| `notify-block` | command | — | file | no | x |\n"

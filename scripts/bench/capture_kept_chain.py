@@ -31,9 +31,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import owner_socket  # noqa: E402
 import rpc_capture as C  # noqa: E402
 
-# The column talks to the admin listener. View listen defaults to none
-# and is not bound.
-ADMIN_LISTENER_COUNT = 1
+# The column talks to the owner's socket: the host's posture, every part
+# of every reply (RT-W12 deleted the plaintext admin listener). No TCP
+# listener is bound.
 
 READY_TIMEOUT_S = 60
 READY_POLL_S = 1
@@ -41,7 +41,7 @@ PROBE_TIMEOUT_S = 3
 GENESIS_TIMEOUT_S = 10
 STOP_TIMEOUT_S = 20
 
-def _wait_ready(proc, base_url, console_log):
+def _wait_ready(proc, socket_dir, console_log):
     """The daemon's `daemon_status`, or a refusal that names the console log.
 
     A process that has already exited is not a timeout. The log is where
@@ -54,7 +54,7 @@ def _wait_ready(proc, base_url, console_log):
             raise SystemExit(
                 f"the daemon exited {exited} before daemon_status; see {console_log}")
         try:
-            info = C.json_rpc(base_url, "daemon_status", timeout=PROBE_TIMEOUT_S)
+            info = C.json_rpc(socket_dir, "daemon_status", timeout=PROBE_TIMEOUT_S)
         except (OSError, urllib.error.URLError, TimeoutError):
             time.sleep(READY_POLL_S)
             continue
@@ -122,11 +122,7 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     console_log = os.path.join(args.out, "console.log")
     daemon_log = os.path.join(args.out, "daemon.log")
-    ports, held = C.reserve_loopback_ports(ADMIN_LISTENER_COUNT)
-    for sk in held:
-        sk.close()
-    admin_port = ports[0]
-    base_url = f"http://127.0.0.1:{admin_port}"
+    socket_dir = owner_socket.directory("capture")
 
     console = open(console_log, "w", encoding="utf-8")
     try:
@@ -137,15 +133,13 @@ def main():
             [args.daemon, "--network", "regtest", "--config-file", "none",
              "--data-dir", args.data,
              "--log-file", daemon_log, "--clearnet", "off", "--tor", "off",
-             "--p2p-local", "--dev-rpc",
-             "--rpc-admin-listen", f"127.0.0.1:{admin_port}"]
-            + owner_socket.argv("capture"),
+             "--p2p-local", "--dev-rpc", "--rpc-socket-dir", socket_dir],
             stdout=console, stderr=subprocess.STDOUT)
     finally:
         console.close()
 
     try:
-        result = _wait_ready(proc, base_url, console_log)
+        result = _wait_ready(proc, socket_dir, console_log)
         # The tip's height, an ordinal: genesis alone is height 0.
         height = result["height"]
         if not isinstance(height, int) or isinstance(height, bool) or height < 0:
@@ -153,14 +147,14 @@ def main():
                 f"daemon_status height {height!r} is not a tip; see {console_log}")
         tip = result["hash"]
         genesis = C.json_rpc(
-            base_url, "block_header_show", {"height": 0},
+            socket_dir, "block_header_show", {"height": 0},
             timeout=GENESIS_TIMEOUT_S)
         genesis_hash = genesis["result"]["hash"]
         requests = C.chain_requests(height, tip, genesis_hash, tx)
         with open(os.path.join(args.out, "requests.json"), "w", encoding="utf-8") as fh:
             json.dump(requests, fh, indent=2)
             fh.write("\n")
-        n = C.capture(base_url, requests, replies_dir)
+        n = C.capture(socket_dir, requests, replies_dir)
         record = {
             "datadir": args.data,
             "tip_height": height,
