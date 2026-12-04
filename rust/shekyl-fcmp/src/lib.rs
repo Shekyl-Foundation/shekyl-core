@@ -13,6 +13,7 @@
 #![deny(unsafe_code)]
 
 pub(crate) mod batch_weights;
+pub mod fixed_width;
 #[cfg(feature = "multisig")]
 pub mod frost_sal;
 pub mod leaf;

@@ -140,7 +140,10 @@ pub enum ClientError {
     },
     /// An assembled path does not commit to the root it claims (`CT-6` §11.6).
     ///
-    /// Raised after assembly, from `verify_path_against_its_branches`.
+    /// Raised only after a spend's membership self-verify failed, by
+    /// [`crate::AssembledPaths::diagnose`], which folds each path with
+    /// `verify_path_against_its_branches` (`CA-7`: the fold's time follows
+    /// the path's position, so it never runs on a spend that verified).
     /// The store gate above it compares two store reads and cannot see this:
     /// [`crate::types::TreeContext::tree_root`] is copied from the gated
     /// reference, and the branches come from the route that assembled the

@@ -3733,6 +3733,7 @@ dependencies = [
  "shekyl-fcmp",
  "shekyl-helioselene",
  "shekyl-types",
+ "subtle",
  "tempfile",
 ]
 
@@ -4105,6 +4106,7 @@ dependencies = [
  "shekyl-fcmp-proofs",
  "shekyl-helioselene",
  "shekyl-types",
+ "subtle",
  "thiserror",
  "tracing",
  "zeroize",
@@ -4333,6 +4335,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-units",
  "shekyl-wire",
+ "subtle",
  "thiserror",
  "zeroize",
 ]
@@ -5241,6 +5244,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-units",
  "shekyl-wire",
+ "subtle",
  "thiserror",
  "zeroize",
 ]

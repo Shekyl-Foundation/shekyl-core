@@ -1011,11 +1011,16 @@ widen the bound or derive from `chunk_width`. Named blocker.
 
 ### 11.6 The gate did not cover the path material — and now does
 
-**Current state:** `assemble_paths` refuses a path that does not commit to
-the root it claims, with `ClientError::PathRootMismatch`. The refusing step
-is `PathRootFault`: `ChildAbsent` when the leaf's scalar is missing from its
+**Current state:** a path that does not commit to the root it claims is
+refused by the spend, not by `assemble_paths`. The signer's membership
+self-verify (the daemon's verifier, in `shekyl-tx-builder`) or the prover
+rejects it, and only then does `AssembledPaths::diagnose` fold each path and
+name the fault as `ClientError::PathRootMismatch`. The refusing step is
+`PathRootFault`: `ChildAbsent` when the leaf's scalar is missing from its
 parent branch, `RootDisagrees` when the folded root is not the claimed root.
-The check runs for every assembled path.
+The fold runs only after that failure: its time follows the spent output's
+position (`CA-7`, CRYPTO_AUDIT.md §7). An assembled path is therefore not
+root-checked until a spend proves it.
 
 **What it closed, in the past tense it belongs in.** Building §11.5's red-bite
 turned up the gap. With `entries` reduced to the owned leaf alone,
@@ -1047,7 +1052,8 @@ and refuses on disagreement. That verifies the artifact, so it catches every way
 the branches can diverge rather than the one case a test happened to construct.
 
 **Built as the capture build's first production commit.**
-`verify_path_against_its_branches` runs after each path is assembled. It
+`verify_path_against_its_branches` runs in `AssembledPaths::diagnose`, after a
+spend's self-verify or proving fails (`CA-7`). It
 hashes the leaf chunk to a Selene point, then at each layer requires that
 point's converted scalar to be **present in the branch** before hashing the
 branch to the next point, and finally compares against `TreeContext::tree_root`.
