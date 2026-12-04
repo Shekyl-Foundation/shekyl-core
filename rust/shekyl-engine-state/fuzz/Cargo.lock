@@ -175,7 +175,6 @@ dependencies = [
 name = "ciphersuite"
 version = "0.4.2"
 dependencies = [
- "dalek-ff-group",
  "digest",
  "elliptic-curve",
  "ff",
@@ -267,24 +266,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "dalek-ff-group"
-version = "0.4.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "231684731518402967286b76bedadedfd6b0867f814e2cd41d4a82bedea2902a"
-dependencies = [
- "crypto-bigint",
- "curve25519-dalek",
- "digest",
- "ff",
- "group",
- "rand_core",
- "rustversion",
- "sha2",
- "subtle",
- "zeroize",
 ]
 
 [[package]]

@@ -42,7 +42,8 @@ ciphersuite = { path = "../shekyl-ciphersuite", default-features = false, featur
 shekyl-gbp = { path = ".", features = ["tests"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 
-ciphersuite = { path = "../shekyl-ciphersuite", features = ["ristretto"] }
+ciphersuite = { path = "../shekyl-ciphersuite" }
+shekyl-ed25519 = { path = "../shekyl-ed25519" }
 
 [features]
 std = ["std-shims/std", "rand_core/std", "zeroize/std", "subtle/std", "blake2/std", "shekyl-multiexp/std", "flexible-transcript/std", "ciphersuite/std"]

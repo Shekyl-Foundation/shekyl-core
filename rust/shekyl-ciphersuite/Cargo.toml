@@ -40,12 +40,7 @@ rustdoc-args = [
 
 [features]
 alloc = ["std-shims"]
-dalek = [
-    "sha2",
-    "dalek-ff-group",
-]
 default = ["std"]
-ed25519 = ["dalek"]
 ed448 = [
     "sha3",
     "minimal-ed448",
@@ -58,7 +53,6 @@ p256 = [
     "kp256",
     "dep:p256",
 ]
-ristretto = ["dalek"]
 secp256k1 = [
     "kp256",
     "k256",
@@ -73,7 +67,6 @@ std = [
     "sha2?/std",
     "sha3?/std",
     "ff/std",
-    "dalek-ff-group?/std",
     "elliptic-curve?/std",
     "p256?/std",
     "k256?/std",
@@ -83,11 +76,6 @@ std = [
 [lib]
 name = "ciphersuite"
 path = "src/lib.rs"
-
-[dependencies.dalek-ff-group]
-version = "0.4"
-optional = true
-default-features = false
 
 [dependencies.digest]
 version = "0.10"

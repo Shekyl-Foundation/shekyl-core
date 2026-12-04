@@ -85,7 +85,6 @@ default-features = false
 
 [dev-dependencies.ciphersuite]
 path = "../shekyl-ciphersuite"
-features = ["ed25519"]
 
 [dev-dependencies.dalek-ff-group]
 package = "shekyl-ed25519"
