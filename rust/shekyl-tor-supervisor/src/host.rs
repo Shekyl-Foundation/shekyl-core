@@ -28,9 +28,8 @@ use shekyl_socks::Proxy;
 use shekyl_timing_engine::Tick;
 use shekyl_tor_control_client::control::ServiceId;
 use shekyl_tor_control_client::supervisor::{Inbound, Report};
-use shekyl_tor_status::ManagedTor;
 
-use crate::IsolationPair;
+use crate::{IsolationPair, Said};
 
 /// One instance's domain: where its route, its onion's verdict and its words
 /// go, and where its probe's route and bytes come from.
@@ -136,17 +135,4 @@ pub struct ProbeTicket<H> {
     pub minted_at: Tick,
     /// The host's hold on the nonce ([`InstanceHost::Held`]).
     pub held: H,
-}
-
-/// Something the instance says (§3.5). Each field is typed, and none of them
-/// is an onion address: the daemon's own onion is logged in its
-/// [`InstanceHost::inbound`] body, and a persona never logs its onion.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Said {
-    /// The posture line, with this instance's part of the status as it reads
-    /// when the line is asked for. The daemon's node layer renders it beside
-    /// its own part.
-    Posture(Box<ManagedTor>),
-    /// The progress line, likewise.
-    Progress(Box<ManagedTor>),
 }

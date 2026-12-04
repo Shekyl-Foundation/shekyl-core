@@ -507,7 +507,7 @@ impl Live {
                 if let Some(request) = &self.request {
                     request.post(Arrival::Reply {
                         number: u64::try_from(self.fed).expect("small"),
-                        answer: Box::new(super::super::requests::Answer::Inputs(Vec::new())),
+                        answer: Box::new(super::super::requests::Answer::inputs(Vec::new())),
                     });
                     self.fed += 1;
                 }

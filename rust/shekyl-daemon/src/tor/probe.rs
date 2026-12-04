@@ -16,14 +16,13 @@
 //! ([`Drive::round_stuck`]), and every open round when the sink dropped
 //! events ([`Drive::round_resync`]).
 
-use shekyl_node::Network;
 use shekyl_p2p::ProbeHandshake;
 use shekyl_timing_engine::Tick;
 use shekyl_tor_control_client::control::{DescriptorKey, HsDescEvent, UploadRounds};
 use shekyl_tor_control_client::supervisor::{
     directory_input_of, round_inputs, Inbound, InboundCause, Input,
 };
-use shekyl_tor_supervisor::{probe_own_onion, ProbeDial};
+use shekyl_tor_supervisor::{probe_own_onion, Said};
 use tokio::task::JoinHandle;
 
 use super::Drive;
@@ -68,32 +67,19 @@ impl Drive {
         let minted_at = handshake.minted_at.get();
         let request = std::mem::take(&mut handshake.request);
         let port = self.virtual_port;
+        let lines = self.lines();
+        // The dial's end is the task's one message: its line.
         let task = tokio::spawn(async move {
             let started = std::time::Instant::now();
-            let dialed = probe_own_onion(&proxy, &service, port, &request).await;
+            let dial = probe_own_onion(&proxy, &service, port, &request).await;
             let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            match dialed {
-                ProbeDial::Delivered => {
-                    tracing::info!(
-                        target: "tor",
-                        elapsed_ms,
-                        "the onion probe's request was delivered"
-                    );
-                }
-                other => {
-                    tracing::info!(
-                        target: "tor",
-                        elapsed_ms,
-                        "the onion probe's dial ended: {other:?}"
-                    );
-                }
-            }
+            lines.say(Said::ProbeDialEnded { elapsed_ms, dial });
         });
         self.probe = Some(Flight {
             handshake: Some(handshake),
             task,
         });
-        tracing::info!(target: "tor", "probing this node's onion");
+        self.say(Said::Probing);
         Input::ProbeDialed { minted_at }
     }
 
@@ -118,7 +104,9 @@ impl Drive {
         if let Some(rounds) = self.rounds.as_mut() {
             let marks = rounds.observe(event);
             for input in round_inputs(&marks, || self.network.probe_delay_draw()) {
-                say_round(&input);
+                if let Input::UploadRoundEnded { tally, .. } = &input {
+                    self.say(Said::RoundEnded(*tally));
+                }
                 inputs.push(input);
             }
         }
@@ -131,11 +119,9 @@ impl Drive {
     /// coalescer, so that descriptor's next uploads start a round of their
     /// own instead of joining one that will never end (§10).
     pub(super) fn round_stuck(&mut self, descriptor: DescriptorKey) -> Vec<Input> {
-        tracing::debug!(
-            target: "tor",
-            events_dropped = self.events.dropped(),
-            "a descriptor upload round has been open for five minutes; ending it"
-        );
+        self.say(Said::RoundStuck {
+            events_dropped: self.events.dropped(),
+        });
         let Some(mark) = self
             .rounds
             .as_mut()
@@ -148,7 +134,7 @@ impl Drive {
 
     /// The sink dropped events since the last look: an open round's ends may
     /// be among them, so every open round ends now and the next can trigger.
-    /// The end is not said by [`say_round`]: a resync is not a round's own end.
+    /// The end is not said: a resync is not a round's own end.
     pub(super) fn round_resync(&mut self) -> Vec<Input> {
         let dropped = self.events.dropped();
         if dropped == self.dropped_seen {
@@ -177,29 +163,17 @@ impl Drive {
     }
 }
 
-/// Tor reported a clock jump while Running (§4.5, "Overdue"): draw the
-/// probe's delay from the CSPRNG, as a round's probe does. Tor's own
-/// `ClockJumped` is already logged; the probe logs itself when it runs, and
-/// does not while the clock is named.
-pub(super) fn jump_probe(network: &Network) -> Input {
-    tracing::debug!(target: "tor", "a probe delay is drawn after Tor's clock jump");
-    Input::JumpProbeDrawn {
-        draw: network.probe_delay_draw(),
-    }
-}
-
-/// A descriptor round's mark, said as it arrives. The probe's delay draw is
-/// not said: its point is that no directory can predict the probe, and a
-/// log line is one more copy of it.
-pub(super) fn say_round(input: &Input) {
-    if let Input::UploadRoundEnded { tally, .. } = input {
-        tracing::info!(
-            target: "tor",
-            uploaded = tally.uploaded,
-            refused = tally.refused,
-            begun = tally.begun,
-            "descriptor round: ended"
-        );
+impl Drive {
+    /// Tor reported a clock jump while Running (§4.5, "Overdue"): draw the
+    /// probe's delay from the CSPRNG, as a round's probe does. Tor's own
+    /// `ClockJumped` is already said; the probe says itself when it runs,
+    /// and does not while the clock is named. The draw is never said: its
+    /// point is that no directory can predict the probe.
+    pub(super) fn jump_probe(&self) -> Input {
+        self.say(Said::JumpProbeDrawn);
+        Input::JumpProbeDrawn {
+            draw: self.network.probe_delay_draw(),
+        }
     }
 }
 

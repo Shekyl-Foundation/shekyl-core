@@ -38,8 +38,8 @@ use shekyl_tor_control_client::binary::{
     discover_and_verify, discover_and_verify_at, TorBinaryError,
 };
 use shekyl_tor_control_client::control::{
-    parse_event, resume_lateness, BootstrapState, ControlReply, EventSink, LogEvent, LogSeverity,
-    Resume, ServiceId, SocksTimeout, TorEvent, UploadRounds,
+    parse_event, resume_lateness, BootstrapState, ControlReply, EventSink, Resume, ServiceId,
+    SocksTimeout, TorEvent, UploadRounds,
 };
 use shekyl_tor_control_client::directory_cache::GuardState;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
@@ -50,9 +50,8 @@ use shekyl_tor_control_client::supervisor::{
 use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMode};
 use shekyl_tor_status::{held_at_start_sentence, install_sentence, TorStatus};
 use shekyl_tor_supervisor::{
-    space_needed, sweep_stale_data_dirs, CacheSave, ClaimedRoot, DaemonTorControl,
-    DaemonTorStartError, InstanceRoot, IsolationPair, KeptDataDir, KeptLog, KeptSave, Retirement,
-    RootRefused, TombstoneEnd, TorDeath,
+    space_needed, sweep_stale_data_dirs, ClaimedRoot, DaemonTorControl, DaemonTorStartError,
+    InstanceRoot, IsolationPair, KeptDataDir, RootRefused, Said, TorDeath,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -65,10 +64,11 @@ mod node;
 pub(crate) mod onion_key;
 mod probe;
 mod requests;
+mod said;
 #[cfg(test)]
 mod trace_tests;
 
-use self::inbox::{inbox, Arrival, Changed, Inbox, Owner, Timer, Wanted, Woken};
+use self::inbox::{inbox, Arrival, Changed, Inbox, Left, Owner, Timer, Wanted, Woken};
 use self::node::actor::{
     node_inbox, Line, NodeActor, NodeArrival, NodeAsker, NodeInbox, NodeOwner, NodePoster,
 };
@@ -510,11 +510,9 @@ enum PinCheck {
 }
 
 impl PinCheck {
-    /// Log a refusal this check's caller does not announce elsewhere.
-    fn say_refusal(self, error: &TorBinaryError) {
-        if self == Self::Recheck {
-            tracing::warn!(target: "global", "{}", pin_refusal_line(error));
-        }
+    /// A refusal this check's caller does not announce elsewhere, to say.
+    fn refusal(self, error: &TorBinaryError) -> Option<Said> {
+        (self == Self::Recheck).then(|| Said::PinRefused(error.clone()))
     }
 }
 
@@ -572,99 +570,6 @@ pub fn begin(
         owner,
         task: Some(task),
         managed,
-    }
-}
-
-/// Say once that a wait came due `late_by` late: the machine slept. The
-/// managed Tor's loop says it for its own windows; with no managed Tor, the
-/// node layer says it for its own.
-fn say_resumed(late_by: Duration) {
-    // Milliseconds, not whole seconds: a wake 10 s and a fraction late is
-    // past the threshold, and whole seconds would record it as the
-    // threshold itself.
-    let late_by_ms = u64::try_from(late_by.as_millis()).unwrap_or(u64::MAX);
-    tracing::info!(
-        target: "tor",
-        late_by_ms,
-        "a timer the supervisor was waiting on came due late: this machine slept, and its windows start again from the wake"
-    );
-}
-
-/// Tor's log line in the daemon's log, under `tor` at Tor's severity
-/// (§4.10). `TSR-M9` found no onion address in these lines at `notice`.
-fn say_tor_log(line: &LogEvent) {
-    let text = tor_log_text(&line.message);
-    match line.severity {
-        LogSeverity::Notice => tracing::info!(target: "tor", "Tor: {text}"),
-        LogSeverity::Warn => tracing::warn!(target: "tor", "Tor: {text}"),
-        LogSeverity::Err => tracing::error!(target: "tor", "Tor: {text}"),
-    }
-}
-
-/// Tor's text with every control character replaced: the text can carry what
-/// relays sent, and the daemon's log is read in a terminal.
-fn tor_log_text(message: &str) -> String {
-    message
-        .chars()
-        .map(|c| {
-            if c.is_control() {
-                char::REPLACEMENT_CHARACTER
-            } else {
-                c
-            }
-        })
-        .collect()
-}
-
-/// Say a clean stop's write-back when it failed. The next start then fetches
-/// the network directory again, or keeps the guards saved before this stop.
-fn say_kept(saved: &KeptSave) {
-    if let CacheSave::Failed(error) = &saved.cache {
-        tracing::warn!(
-            target: "global",
-            "Tor's directory cache was not saved ({error}); the next start fetches the network directory again"
-        );
-    }
-    if let Some(CacheSave::Failed(error)) = &saved.guards {
-        tracing::warn!(
-            target: "global",
-            "this onion's Tor guards were not saved ({error}); the next start keeps the guards saved before"
-        );
-    }
-}
-
-/// Say what became of a retired directory. Tor's kept log is where a run
-/// looks for why Tor stopped (§4.10); a failure leaves the next start's sweep
-/// to finish.
-fn say_retirement(retirement: &Retirement) {
-    match &retirement.log {
-        KeptLog::Kept(path) => tracing::info!(
-            target: "tor",
-            "Tor's log is kept at {}",
-            path.display()
-        ),
-        KeptLog::Absent => {}
-        KeptLog::NotMoved(error) => tracing::warn!(
-            target: "tor",
-            "Tor's log was not kept ({error}); it is removed with Tor's directory"
-        ),
-    }
-    match &retirement.tombstone {
-        TombstoneEnd::Deleted => {}
-        TombstoneEnd::Outlived(path) => tracing::debug!(
-            target: "tor",
-            "Tor's old directory {} is still being deleted; the next start removes what is left",
-            path.display()
-        ),
-        TombstoneEnd::NotDeleted(path, error) => tracing::warn!(
-            target: "tor",
-            "Tor's old directory {} was not deleted ({error}); the next start tries again",
-            path.display()
-        ),
-        TombstoneEnd::NotRenamed(error) => tracing::warn!(
-            target: "tor",
-            "Tor's directory was not renamed for deletion ({error}); the next start removes it"
-        ),
     }
 }
 
@@ -932,19 +837,17 @@ impl Drive {
                 // A persistent onion's guards live in the root: read now,
                 // and not before, since nothing in the root is touched
                 // until it is claimed.
-                self.managed.guards = self
-                    .managed
-                    .guard_state
-                    .as_ref()
-                    .map(guards::GuardSlot::load);
+                if let Some(state) = &self.managed.guard_state {
+                    let (slot, lines) = guards::GuardSlot::load(state);
+                    self.managed.guards = Some(slot);
+                    for said in lines {
+                        self.say(said);
+                    }
+                }
                 Ok(Some(root))
             }
             Err(refused @ RootRefused::Unusable { .. }) => {
-                tracing::warn!(
-                    target: "global",
-                    "{refused}. {}; Tor is held and tried again",
-                    refused.remedy()
-                );
+                self.say(Said::RootUnusable(refused));
                 Ok(None)
             }
             Err(refused) => Err(SupervisorEnd::TorRoot(refused.into())),
@@ -1082,23 +985,33 @@ impl Drive {
         self.cancel_probe();
         if let Some(held) = self.held.take() {
             if let Err(error) = held.await {
-                tracing::warn!(target: "tor", "Tor's process work ended abnormally at the stop: {error}");
+                self.say(Said::WorkEndedAtStop(error));
             }
         }
-        for answer in self.inbox.replies_left() {
-            answer.discard().await;
+        // What the work posted and the loop has not taken: its lines are
+        // said in the order they were posted, and what its answers hold is
+        // ended.
+        for left in self.inbox.left() {
+            match left {
+                Left::Said(said) => self.say(said),
+                Left::Reply(answer) => {
+                    for said in answer.discard().await {
+                        self.say(said);
+                    }
+                }
+            }
         }
         if let Some(control) = self.control.take() {
             let teardown = control.shutdown().await;
-            say_kept(&teardown.saved);
+            self.say(Said::Kept(teardown.saved));
             if let Some(retirement) = teardown.retirement {
-                say_retirement(&retirement);
+                self.say(Said::Retirement(retirement));
             }
         }
         // Tor was down at the stop: the directory held for its respawn ends
         // here, the same way.
         if let Some(kept) = self.kept.take() {
-            say_retirement(&kept.retire().await);
+            self.say(Said::Retirement(kept.retire().await));
         }
         ending.map_or(Ok(()), Err)
     }
@@ -1226,7 +1139,7 @@ impl Drive {
             | Action::FetchFromDirectory { .. }
             | Action::PinGuards) => Acted::fold(self.send(action)?),
             Action::RotationFailed(fault) => {
-                Self::rotation_failed(fault);
+                self.rotation_failed(fault);
                 Acted::fold(Vec::new())
             }
             Action::WatchState => Acted::fold(self.watch_state().into_iter().collect()),
@@ -1238,35 +1151,22 @@ impl Drive {
             }
             Action::RoundStuck { descriptor } => Acted::fold(self.round_stuck(descriptor)),
             Action::Resumed { late_by } => {
-                say_resumed(late_by);
+                self.say(Said::Resumed { late_by });
                 Acted::fold(Vec::new())
             }
-            Action::ProbeAfterJump => Acted::fold(vec![probe::jump_probe(&self.network)]),
+            Action::ProbeAfterJump => Acted::fold(vec![self.jump_probe()]),
             Action::DirectoriesUnmatched => {
-                tracing::info!(
-                    target: "tor",
-                    "no directory the last upload round reached holds the descriptor Tor's client asks for; the probe alone decided"
-                );
+                self.say(Said::DirectoriesUnmatched);
                 Acted::fold(Vec::new())
             }
             Action::DirectoriesSettled(report) => {
                 for line in report {
-                    tracing::debug!(
-                        target: "tor",
-                        hsdir = ?line.hsdir,
-                        upload = ?line.upload,
-                        answer = ?line.answer,
-                        counted = ?line.counted,
-                        "this onion's descriptor at one directory, as the directory check counted it"
-                    );
+                    self.say(Said::DirectoryCounted(line));
                 }
                 Acted::fold(Vec::new())
             }
             Action::DescriptorOverdue => {
-                tracing::info!(
-                    target: "tor",
-                    "no descriptor upload began within the descriptor's lifetime"
-                );
+                self.say(Said::DescriptorOverdue);
                 Acted::fold(Vec::new())
             }
             Action::PublishInbound(inbound) => {
@@ -1322,7 +1222,7 @@ impl Drive {
                 }
             }
             Arrival::Probe(arrival) => {
-                tracing::info!(target: "tor", "this node's onion probe arrived");
+                self.say(Said::ProbeArrived);
                 inputs.push(Input::ProbeArrived {
                     minted_at: arrival.minted_at.get(),
                     arrived_at: arrival.arrived_at.get(),
@@ -1330,6 +1230,8 @@ impl Drive {
             }
             Arrival::Host(input) => inputs.push(input),
             Arrival::Reply { number, answer } => inputs.extend(self.answered(number, *answer)),
+            // A line a task said: said now, in the order it was posted.
+            Arrival::Said(said) => self.say(said),
             Arrival::View(reply) => {
                 // Answered from the one place that holds this Tor's state, at
                 // once: nothing on this loop waits on Tor. Every age is taken
@@ -1366,14 +1268,12 @@ impl Drive {
             // ended. A run reads them to see where a descriptor went.
             if let TorEvent::HsDesc(desc) = &parsed {
                 if desc.address.is_some() && desc.address == self.service {
-                    tracing::debug!(
-                        target: "tor",
-                        action = ?desc.action,
-                        hsdir = ?desc.hsdir,
-                        descriptor_id = ?desc.descriptor_id,
-                        reason = ?desc.reason,
-                        "Tor's descriptor event"
-                    );
+                    self.say(Said::DescriptorEvent {
+                        action: desc.action,
+                        hsdir: desc.hsdir,
+                        descriptor_id: desc.descriptor_id.clone(),
+                        reason: desc.reason.clone(),
+                    });
                     // One consumer: an upload's line is the round's, a fetch's
                     // is the directory check's.
                     inputs.extend(self.read_hs_desc(desc));
@@ -1384,31 +1284,29 @@ impl Drive {
             // itself is not logged.
             if let TorEvent::HsDescContent(content) = &parsed {
                 if content.address.is_some() && content.address == self.service {
-                    tracing::debug!(
-                        target: "tor",
-                        hsdir = ?content.hsdir,
-                        descriptor_id = ?content.descriptor_id,
-                        revision_counter = ?content.revision_counter,
-                        "a directory's copy of this onion's descriptor"
-                    );
+                    self.say(Said::DescriptorCopy {
+                        hsdir: content.hsdir,
+                        descriptor_id: content.descriptor_id.clone(),
+                        revision_counter: content.revision_counter,
+                    });
                     inputs.extend(directory_content_input_of(content));
                 }
             }
             // Tor's own log line, in the daemon's log (§4.10). A run reads
             // why Tor did what it did here, after the daemon has stopped.
             if let TorEvent::Log(line) = &parsed {
-                say_tor_log(line);
+                self.say(Said::TorLog(line.clone()));
             }
             // Evidence first: a problem that is also the blocked link is
             // judged against the clock it may already name.
             if let Some(input) = clock_evidence_of(&parsed) {
-                tracing::debug!(target: "tor", "Tor's clock evidence {input:?}");
+                self.say(Said::ClockEvidence(input.clone()));
                 inputs.push(input);
             }
             if let Some(input) = input_of(&parsed) {
                 // A Tor statement the supervisor acts on, said as it
                 // arrives: what a run records.
-                tracing::info!(target: "tor", "Tor says {input:?}");
+                self.say(Said::TorSays(input.clone()));
                 inputs.push(input);
             }
         }
@@ -1426,7 +1324,9 @@ impl Drive {
         let input = match verified {
             Ok(binary) => Input::PinAccepted { binary },
             Err(error) => {
-                self.next_pin.say_refusal(&error);
+                if let Some(said) = self.next_pin.refusal(&error) {
+                    self.say(said);
+                }
                 classify_pin(&error).input
             }
         };
@@ -1484,10 +1384,16 @@ impl Drive {
     /// it reads now. The node layer renders it beside its own part, through
     /// the one renderer every client speaks it with.
     fn speak(&self, line: Line) {
-        self.node.post(NodeArrival::Speak {
-            line,
-            tor: Box::new(self.core.view(self.now())),
+        let tor = Box::new(self.core.view(self.now()));
+        self.say(match line {
+            Line::Posture => Said::Posture(tor),
+            Line::Progress => Said::Progress(tor),
         });
+    }
+
+    /// Say `said` through the daemon's renderer (§3.5).
+    pub(super) fn say(&self, said: Said) {
+        said::say(said, &self.node);
     }
 
     fn now(&self) -> u64 {
@@ -1561,7 +1467,7 @@ fn observed_death(death: TorDeath) -> Option<Input> {
 /// any replacement (§5, "Data directory unusable"). `new_directory` counts
 /// the cache a created directory is seeded from; a reused one already holds
 /// it. An unreadable figure starts Tor anyway.
-fn space_short(root: &ClaimedRoot, new_directory: bool) -> Option<Input> {
+fn space_short(root: &ClaimedRoot, new_directory: bool, say: impl FnOnce(Said)) -> Option<Input> {
     let needed = space_needed(root, new_directory);
     match shekyl_node::free_bytes(root.path()) {
         Ok(available) if available < needed => Some(Input::DirectoryUnusable {
@@ -1569,12 +1475,10 @@ fn space_short(root: &ClaimedRoot, new_directory: bool) -> Option<Input> {
         }),
         Ok(_) => None,
         Err(error) => {
-            tracing::warn!(
-                target: "global",
-                path = %root.path().display(),
-                %error,
-                "the free space for Tor's data directory could not be read; starting Tor anyway"
-            );
+            say(Said::FreeSpaceUnread {
+                path: root.path().to_path_buf(),
+                error,
+            });
             None
         }
     }
@@ -1602,7 +1506,6 @@ fn consensus_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::logged;
     use shekyl_tor_status::TorCause;
 
     /// A bootstrap sample does not ask Tor about its network. A Running
@@ -1795,56 +1698,19 @@ mod tests {
     #[test]
     fn a_re_checks_refusal_names_the_file_and_the_reason() {
         let refused = TorBinaryError::NotExecutable(PathBuf::from("/srv/tor/tor"));
-        let first = logged(|| PinCheck::Start.say_refusal(&refused));
-        assert!(first.is_empty(), "{first}");
-        let again = logged(|| PinCheck::Recheck.say_refusal(&refused));
+        assert!(
+            PinCheck::Start.refusal(&refused).is_none(),
+            "the first pin's refusal is the start's to announce"
+        );
+        let again = said::rendered(
+            PinCheck::Recheck
+                .refusal(&refused)
+                .expect("a re-check's refusal is said"),
+        );
         assert_eq!(again.lines().count(), 1, "{again}");
         assert!(again.contains("WARN"), "{again}");
         assert!(again.contains("/srv/tor/tor"), "{again}");
         assert!(again.contains("not executable"), "{again}");
         assert!(again.contains("failed its check"), "{again}");
-    }
-
-    /// Tor's log lines reach the daemon's log under `tor`, each at Tor's own
-    /// severity (§4.10). Red edit: log every line at `info`, and the warning
-    /// and the error read as notices.
-    #[test]
-    fn tors_log_lines_reach_the_daemons_log_at_tors_severity() {
-        let line = |severity, message: &str| LogEvent {
-            severity,
-            message: message.to_owned(),
-        };
-        let out = logged(|| {
-            say_tor_log(&line(LogSeverity::Notice, "Bootstrapped 100% (done): Done"));
-            say_tor_log(&line(LogSeverity::Warn, "Problem bootstrapping."));
-            say_tor_log(&line(LogSeverity::Err, "Couldn't open file for 'Log'"));
-        });
-        let lines: Vec<&str> = out.lines().map(str::trim).collect();
-        assert_eq!(
-            lines,
-            vec![
-                "INFO tor: Tor: Bootstrapped 100% (done): Done",
-                "WARN tor: Tor: Problem bootstrapping.",
-                "ERROR tor: Tor: Couldn't open file for 'Log'",
-            ]
-        );
-    }
-
-    /// A control character in Tor's text, which can carry what a relay sent,
-    /// does not reach the log as itself. Red edit: log the text as Tor sent
-    /// it, and the escape sequence is in the log.
-    #[test]
-    fn a_control_character_in_tors_text_is_replaced() {
-        let out = logged(|| {
-            say_tor_log(&LogEvent {
-                severity: LogSeverity::Notice,
-                message: "relay \u{1b}[31mred\u{7} said hi".to_owned(),
-            });
-        });
-        assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
-        assert!(
-            out.contains("relay \u{fffd}[31mred\u{fffd} said hi"),
-            "{out:?}"
-        );
     }
 }

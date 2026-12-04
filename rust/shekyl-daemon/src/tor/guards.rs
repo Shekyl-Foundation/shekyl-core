@@ -39,6 +39,7 @@ use shekyl_tor_control_client::vanguard_rotation::{
     RotationError, VanguardManager, VanguardsAbort, VanguardsActive, VanguardsError, VanguardsMode,
     VanguardsWarning,
 };
+use shekyl_tor_supervisor::Said;
 
 use super::requests::Answer;
 use super::{Drive, SupervisorEnd};
@@ -58,23 +59,23 @@ impl GuardSlot {
     /// The persistent onion's manager, loaded from its guard directory. A
     /// state file that could not be used is said now: the first pin draws a
     /// new set, which is the redraw the manager exists to prevent.
-    pub(super) fn load(guard_state: &GuardState) -> Self {
+    /// Returned with what the load says, in order.
+    pub(super) fn load(guard_state: &GuardState) -> (Self, Vec<Said>) {
+        let mut lines = Vec::new();
         if let Err(error) = guard_state.ensure() {
-            tracing::warn!(
-                target: "tor",
-                "this onion's guard directory could not be made, so its guards cannot be kept across a restart: {error}"
-            );
+            lines.push(Said::GuardDirectoryUnmade(error));
         }
         let manager = VanguardManager::load(VanguardsMode::Managed, guard_state.path());
         let said = manager.warning();
         if let Some(warning) = &said {
-            tracing::warn!(target: "tor", "{warning}");
+            lines.push(Said::GuardWarning(warning.clone()));
         }
-        Self {
+        let slot = Self {
             home: Some(manager),
             waiting: None,
             said,
-        }
+        };
+        (slot, lines)
     }
 
     /// Take the manager out, as a pin in flight holds it.
@@ -95,16 +96,17 @@ impl GuardSlot {
         self.waiting
     }
 
-    /// Say the manager's warning when it changed.
-    fn say(&mut self, now: Option<VanguardsWarning>) {
+    /// The manager's warning to say, when it changed.
+    fn changed(&mut self, now: Option<VanguardsWarning>) -> Option<Said> {
         if now == self.said {
-            return;
+            return None;
         }
-        match &now {
-            Some(warning) => tracing::warn!(target: "tor", "{warning}"),
-            None => tracing::info!(target: "tor", "this onion's guard state is saved again"),
-        }
+        let said = match &now {
+            Some(warning) => Said::GuardWarning(warning.clone()),
+            None => Said::GuardStateSaved,
+        };
         self.said = now;
+        Some(said)
     }
 }
 
@@ -173,18 +175,20 @@ impl Drive {
         took: Duration,
     ) -> Vec<Input> {
         let took_ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
-        tracing::info!(target: "tor", took_ms, "this onion's guard pin answered");
+        self.say(Said::PinAnswered { took_ms });
         let next_expiry = manager.next_expiry();
         let warning = manager.warning();
-        let waiting = match self.guard_slot() {
+        let (changed, waiting) = match self.guard_slot() {
             Ok(slot) => {
                 slot.home = Some(manager);
-                slot.say(warning);
-                slot.waiting.take()
+                (slot.changed(warning), slot.waiting.take())
             }
             // A pin's answer reaches only a driver that sent one.
             Err(_) => return Vec::new(),
         };
+        if let Some(said) = changed {
+            self.say(said);
+        }
         if self.core.in_flight() != Some(number) {
             // A pin asked while this one was out goes now that the manager
             // is home.
@@ -214,7 +218,7 @@ impl Drive {
         match outcome {
             Ok(witness) => {
                 self.witness = Some(witness);
-                tracing::info!(target: "tor", "this onion's second-layer guards are pinned");
+                self.say(Said::GuardsPinned);
                 vec![Input::GuardsPinned {
                     // No expiry is a set the clock does not rotate.
                     next_expiry: next_expiry.map(unix_seconds),
@@ -223,18 +227,11 @@ impl Drive {
             }
             Err(VanguardsAbort::ActorGone) => vec![Input::ControlEnded],
             Err(VanguardsAbort::Failed(VanguardsError::Control(error))) => {
-                tracing::info!(
-                    target: "tor",
-                    "pinning this onion's guards failed on the control connection, so Tor is started again: {error}"
-                );
+                self.say(Said::PinControlFailed(error));
                 vec![Input::ControlEnded]
             }
             Err(VanguardsAbort::Failed(VanguardsError::PinsRefused { status })) => {
-                tracing::warn!(
-                    target: "tor",
-                    status,
-                    "Tor refused this onion's guard pins; the onion is not published on unpinned guards, and the pin is asked again"
-                );
+                self.say(Said::PinsRefused { status });
                 vec![Input::GuardsRefused]
             }
             Err(VanguardsAbort::Failed(
@@ -243,10 +240,7 @@ impl Drive {
                     RotationError::TooFewEligible { .. } | RotationError::ConsensusUnusable { .. },
                 )),
             )) => {
-                tracing::info!(
-                    target: "tor",
-                    "this onion's guards wait for a fuller view of the network: {error}"
-                );
+                self.say(Said::GuardsWait(error));
                 vec![Input::GuardsUnfilled]
             }
             Err(VanguardsAbort::Failed(VanguardsError::Rotation(
@@ -259,15 +253,8 @@ impl Drive {
     }
 
     /// A rotation on a pinned Tor did not take.
-    pub(super) fn rotation_failed(fault: GuardFault) {
-        let why = match fault {
-            GuardFault::Refused => "Tor refused the new pins",
-            GuardFault::Unfilled => "Tor's view of the network could not fill the set",
-        };
-        tracing::warn!(
-            target: "tor",
-            "this onion's guards due for rotation were not replaced ({why}); it keeps serving on the guards Tor confirmed, and the rotation is asked again"
-        );
+    pub(super) fn rotation_failed(&self, fault: GuardFault) {
+        self.say(Said::RotationNotReplaced(fault));
     }
 }
 

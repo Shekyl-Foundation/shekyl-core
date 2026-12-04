@@ -52,7 +52,7 @@ use shekyl_tor_control_client::control::{
 };
 use shekyl_tor_control_client::supervisor::Input;
 use shekyl_tor_status::ManagedTor;
-use shekyl_tor_supervisor::TorDeath;
+use shekyl_tor_supervisor::{Said, TorDeath};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 /// One thing that happened, in the order it was posted.
@@ -86,8 +86,20 @@ pub(super) enum Arrival {
     /// shape at the moment it is taken. The loop answers in the pass that
     /// takes this.
     View(oneshot::Sender<ManagedTor>),
+    /// A line a task said (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8),
+    /// said when the loop takes it.
+    Said(Said),
     /// The daemon is stopping.
     Stop,
+}
+
+/// What the loop had not taken at the stop and still has to end: a task's
+/// line, or an answer, in the order they were posted.
+pub(super) enum Left {
+    /// A line a task said.
+    Said(Said),
+    /// An answer, whose holdings are ended.
+    Reply(super::requests::Answer),
 }
 
 /// The cell: the value the loop has not taken yet, or nothing.
@@ -281,15 +293,16 @@ impl Inbox {
         }
     }
 
-    /// At the stop: the answers still queued, each to have what it holds
-    /// ended. Everything else queued is dropped with the loop; a status
-    /// ask among it hears that the loop has gone.
-    pub(super) fn replies_left(&mut self) -> Vec<super::requests::Answer> {
+    /// At the stop: the lines and answers still queued, in order, each line
+    /// to be said and each answer to have what it holds ended. Everything
+    /// else queued is dropped with the loop; a status ask among it hears
+    /// that the loop has gone.
+    pub(super) fn left(&mut self) -> Vec<Left> {
         let mut answers = Vec::new();
-        let mut take = |arrival| {
-            if let Arrival::Reply { answer, .. } = arrival {
-                answers.push(*answer);
-            }
+        let mut take = |arrival| match arrival {
+            Arrival::Reply { answer, .. } => answers.push(Left::Reply(*answer)),
+            Arrival::Said(said) => answers.push(Left::Said(said)),
+            _ => {}
         };
         while let Some(arrival) = self.ahead.pop_front() {
             take(arrival);

@@ -45,7 +45,8 @@ use shekyl_tor_status::{render, ManagedTor, TorStatus};
 use tokio::sync::{mpsc, oneshot, Notify};
 
 use super::super::inbox::{self as instance, Arrival as InstanceArrival, DeadlinePost, Timer};
-use super::super::{say_resumed, slept, SupervisorEnd};
+use super::super::said::say_resumed;
+use super::super::{slept, SupervisorEnd};
 use super::{Connectors, DialTally, NodeEffect, NodeFact, NodeLayer, Sessions, TorCensus};
 
 /// One thing that happened, in the order it was posted.

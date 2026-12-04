@@ -421,7 +421,7 @@ impl ManagedRunning {
 }
 
 /// What the driver observed.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
     /// The pin accepted the binary: the witness the next launch spawns.
     PinAccepted {
