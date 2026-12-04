@@ -189,6 +189,52 @@ row in [`FOLLOWUPS.md`](../FOLLOWUPS.md).
    `drivers/dfg050.rs`, or a new secret-exponent path into `Residue::pow`) —
    the pin becomes blocking for the next release.
 
+### 1.1 Who uses crypto-bigint 0.5, and what a fiat-crypto `Field25519` would remove (2026-12-04)
+
+The first-party round's inventory (Rick's brief of 2026-12-04, B7), read from `rust/Cargo.lock` and
+`cargo tree` over normal and build edges. It records; it changes no dependency. The decision is Rick's.
+
+| Crate | Reached from | What it uses crypto-bigint 0.5 for | Secret data? |
+|---|---|---|---|
+| `dalek-ff-group` 0.5.0 | `shekyl-helioselene` (`Field25519` is its `FieldElement`), `shekyl-ec-divisors` (`ed25519`), `shekyl-curve-generators`, `shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-fcmp-membership`, `shekyl-engine-core`, `shekyl-verify-cost`, `shekyl-wss-q1b-bench`; and `modular-frost` 0.11.1 | `FieldElement`'s arithmetic: `Residue` (Montgomery mul/sub/invert), `U512::rem` for wide reduction | **Yes**: the prover's witness (Ed25519 coordinates, Selene's scalars). Measured secure (§1 above) |
+| `dalek-ff-group` 0.4.6 | `ciphersuite` 0.4.2 alone, an unconditional dependency of that crate; `ciphersuite` 0.4 is the group abstraction of the whole FCMP++ stack | the same `FieldElement` | no Shekyl code names this version |
+| `shekyl-helioselene` | its consumers | `HelioseleneField`'s U256 limb plumbing: `sbb`/`adc`, wide multiplication, `ct_eq`/`ct_lt`, `conditional_select`, and `Split`/`Concat` in the Veridise-verified `src/field/verified/red.rs`; division only under `cfg(test)` | **Yes**: Helios and Selene field elements of the witness |
+| `shekyl-curve-generators` | its consumers | `hash_to_point`: the hash's bytes as a `U256`, and the Curve25519 `A` and modulus as constants | no: public generators |
+| `shekyl-ec-divisors` | its `ed25519` feature | Wei25519's `a` and `b` from hex, and three constants (`D`, the y-to-x map's, `C`) const-evaluated with `DynResidue` | no: public constants |
+| `elliptic-curve` 0.13.8, `minimal-ed448` 0.4.2 | `ciphersuite` 0.4.2's optional features, which no workspace crate enables | in the lockfile, not compiled | — |
+
+**Would a fiat-crypto `Field25519` beside the first-party crates remove crypto-bigint 0.5 entirely?
+No, not by itself.** It removes the one use that carries the prover's witness through
+`dalek-ff-group`; crypto-bigint 0.5 stays in the graph through three other paths. Each step, and what
+it would cost:
+
+1. **`Field25519` on fiat-crypto** (formally verified field code) in place of `dalek_ff_group::
+   FieldElement`. `shekyl-helioselene` re-exports `Field25519` and Selene's scalar field is it, so
+   the change reaches `shekyl-helioselene`, the Ed25519 `DivisorCurve` in `shekyl-ec-divisors` (its
+   `FieldElement`), `shekyl-curve-generators` and every prover crate that names the field; the Ed25519
+   group itself (`dalek_ff_group::EdwardsPoint`, `Ed25519`) keeps its own field unless it is replaced
+   too. Cost: a new field crate implementing `ff`'s `Field`/`PrimeField` (and `PrimeFieldBits`) over
+   fiat-crypto's 25519 code, the conversions where the Ed25519 group meets it, and the pinned proof
+   (`a_seeded_proof_is_pinned_byte_for_byte`) and the FCMP++ and curve-tree vectors held byte-identical.
+   It ends crypto-bigint on the witness's Ed25519 and Selene-scalar arithmetic.
+2. **`HelioseleneField` off crypto-bigint's limbs.** The plumbing above sits partly in the
+   Veridise-verified code, so this edits audited code for a reason other than a lint: Rick's decision
+   under the round's rules. Cost: its own limb type (or core's `u64` arithmetic) under the verified
+   reductions, the 1,000,000-iteration equivalence against the current field, and the CA-2 gate re-run.
+3. **The public constants** in `shekyl-curve-generators` and `shekyl-ec-divisors`: a few lines each
+   (the values as constants of the new field). Small.
+4. **`ciphersuite` 0.4.2 and `modular-frost` 0.11.1**, serai's crates: `ciphersuite` 0.4.2 always pulls
+   `dalek-ff-group` 0.4.6, and `modular-frost` 0.11.1 pulls `dalek-ff-group` 0.5.0. crypto-bigint 0.5
+   leaves the graph only when both stop, which is a release of serai's `next` (where `dalek-ff-group`
+   moves to `prime-field` over crypto-bigint 0.7, unreleased; §1, "Why it is not fixed now"), a pin of
+   it by git rev, or Shekyl replacing both crates. This step gates the outcome.
+
+So: steps 1 and 3 take crypto-bigint 0.5 off every secret the FCMP++ prover holds in Ed25519's field;
+step 2 takes it off Helios and Selene's; step 4 is what removes the crate. The pin of serai's `next`
+(§1) is the other route for `dalek-ff-group` and `ciphersuite`: it moves both onto crypto-bigint 0.7
+in place of steps 1 and 4 for them, and leaves `shekyl-helioselene` (step 2) and, unless that branch
+covers it, `modular-frost` to follow.
+
 ## 2. `CA-2` — operand-dependent timing in `HelioseleneField` on x86_64
 
 **Finding (2026-10-24).** CA-1's dynamic test (dudect's method, the
