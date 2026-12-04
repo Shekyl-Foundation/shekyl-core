@@ -203,8 +203,17 @@ fn serve_at(record: &Path, handler: Arc<Handler>) {
         hex::encode(draw)
     );
     let session = shekyl_win_sec::current_logon_sid().expect("this logon session");
-    let mut listener =
-        shekyl_win_sec::OwnerOnlyPipeListener::bind(pipe.clone()).expect("the owner pipe binds");
+    // The pipe registers with the reactor that serves it, so it binds
+    // inside the serving runtime: a synchronous test has no runtime of its
+    // own on this thread.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()
+        .expect("a test runtime");
+    let mut listener = {
+        let _serving = runtime.enter();
+        shekyl_win_sec::OwnerOnlyPipeListener::bind(pipe.clone()).expect("the owner pipe binds")
+    };
     let bytes = shekyl_rpc_rendezvous::Record {
         pipe,
         session: session.as_str().to_owned(),
@@ -213,10 +222,6 @@ fn serve_at(record: &Path, handler: Arc<Handler>) {
     shekyl_os_account::private_file::write_private(record, &bytes)
         .expect("the rendezvous record is written");
     std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_io()
-            .build()
-            .expect("a test runtime");
         runtime.block_on(async move {
             loop {
                 let Ok(mut pipe) = listener.accept().await else {
