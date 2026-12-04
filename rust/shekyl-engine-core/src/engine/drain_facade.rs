@@ -24,7 +24,7 @@
 //! - **No `fee` parameter (P-lane fee-uniformity CONTRACT PIN).** The fee is
 //!   the canonical `P`-lane floor, quoted internally from the **same**
 //!   function the bond post uses
-//!   ([`p_lane_floor_fee`]) — a
+//!   ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee)) — a
 //!   user fee control would be a wallet fingerprint in a cleartext field.
 //! - **No `destination` parameter.** The dispatch seam pins the principal
 //!   output to the wallet's own principal address (T-DS-3); the façade adds nothing a
@@ -45,11 +45,10 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::SpentRecordsDurablyPruned;
-use super::bond_orchestrator::p_lane_floor_fee;
 use super::drain_dispatch::DrainRequestError;
 use super::drain_orchestrator::DrainIntent;
 use super::drain_orchestrator::{DrainError, DrainOrchestrationError};
-use super::fee_policy::FeeEstimatorError;
+use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
@@ -260,6 +259,14 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                     context: "drain assembly",
                     detail: e.to_string(),
                 },
+                DrainOrchestrationError::Fee(
+                    super::fee_policy::FeeEstimatorError::DaemonFeeUnreasonable(v),
+                ) => Self::FeeUnreasonable {
+                    reason: v.reason(),
+                    rate: v.rate(),
+                    bound: v.bound(),
+                },
+                DrainOrchestrationError::Fee(e) => Self::FeeEstimate(e),
                 // Unreachable through this façade (it only ever sends a
                 // `Payment` intent — the structural test pins that); mapped
                 // for totality, as a defect rather than a user remedy.
@@ -366,15 +373,15 @@ where
             return Err(DrainToPrincipalError::InFlight);
         }
 
-        // Canonical P-lane floor fee — the same function the bond post
-        // quotes, preserving the -29109 vs -29102 remedy split.
-        let fee = p_lane_floor_fee(
-            daemon
-                .get_fee_estimates()
-                .await
-                .map_err(|e| DrainToPrincipalError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
-        )
-        .map_err(|e| match e {
+        // The daemon's fee snapshot, validated here so a refused answer and a
+        // failed query keep their remedies (-29109 vs -29102). The drain is
+        // priced from it on its own weight once its selection is known
+        // (`PLaneShape` over `PLaneLeg::Drain` in the pipeline).
+        let fee_estimates = daemon
+            .get_fee_estimates()
+            .await
+            .map_err(|e| DrainToPrincipalError::FeeEstimate(map_daemon_engine_fee_error(e)))?;
+        let fee_estimates = ValidatedFeeEstimates::try_new(fee_estimates).map_err(|e| match e {
             FeeEstimatorError::DaemonFeeUnreasonable(v) => DrainToPrincipalError::FeeUnreasonable {
                 reason: v.reason(),
                 rate: v.rate(),
@@ -391,7 +398,7 @@ where
             self_arc,
             identity.p_slot,
             DrainIntent::Payment(payment),
-            fee,
+            fee_estimates,
             &witness,
         )
         .await?;
@@ -465,8 +472,17 @@ mod tests {
             "the SP-R0 production witness mint"
         );
         assert!(
-            code.contains("p_lane_floor_fee("),
-            "the fee must be the shared canonical P-lane floor quote"
+            code.contains("ValidatedFeeEstimates::try_new(fee_estimates)")
+                && !code.contains("fee_from_weight")
+                && !code.contains("p_lane_floor_fee("),
+            "the façade validates the fee snapshot and prices nothing itself: the drain \
+             pays the shared P-lane floor fee on its own weight (`PLaneLeg::Drain` in \
+             the pipeline), never a fee of the façade's own"
+        );
+        let orchestrator = include_str!("drain_orchestrator.rs");
+        assert!(
+            orchestrator.contains("PLaneShape::new(PLaneLeg::Drain,"),
+            "the drain pipeline prices the drain through the shared P-lane fee"
         );
         assert!(
             code.contains("Engine::submit_drain("),

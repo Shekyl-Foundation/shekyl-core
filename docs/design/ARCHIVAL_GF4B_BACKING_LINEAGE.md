@@ -591,7 +591,7 @@ reopenable on wallet-convenience grounds.
    `height + SPENDABLE_AGE` (both values produced by the *shared*
    `eligible_height` function, §3.6 — the KAT pins the seam calls it, not
    a local formula).
-2. **Sweep KATs** (`bond_assembly.rs`): full-set consumption (the
+2. **Sweep KATs** (`bond_funding_selection.rs`): full-set consumption (the
    multi-record case greedy would have truncated); reserved exclusion
    retained; slot scoping retained; `InsufficientFunding` ramp refusal
    retained; deterministic oldest-first ordering of the swept list;

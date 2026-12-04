@@ -335,9 +335,9 @@ macro_rules! stage2_common {
 
 /// `--stage2` on the production fee arm: the common set, the long-term
 /// clamp, and the relay fields the production ladder prices the fee with
-/// (`w_ref`, the Standard ratio, the lattice). The lookback, the slack, the
-/// claim hold and the High factor are not read: every ordinary
-/// transaction pays Standard and no fold admits against a window.
+/// (`w_ref`, the Standard ratio, the lattice). The lookback, the slack and
+/// the High factor are not read: every ordinary transaction pays Standard
+/// and no fold admits against a window.
 pub const STAGE2_PRODUCTION_READS: &[Reader] = &{
     let common = stage2_common!();
     let more = [
@@ -821,7 +821,7 @@ mod tests {
             header,
             "baseline params digest:    9aded74c2c705bfc3dacdfc26e68f89a8df12e19cdd78a4d6029088dfeec036b\n\
              baseline consensus digest: 62a95a90866f76029eee435168c529fd142d584830abdb3e1227f22d3806eff6\n\
-             baseline relay digest:     5f19950d8d031d0efa1f8e09f06d92c3b9a357175a9685ab7bd7fd49b45cc6b2\n\
+             baseline relay digest:     ac865b99bf2914f7087fe8d9b96b7ffc2d53a42e32e1d645e7b75de6bc3eac85\n\
              overrides: (none)\n\
              \n"
         );

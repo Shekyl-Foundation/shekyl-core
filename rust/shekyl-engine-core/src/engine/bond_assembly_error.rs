@@ -60,11 +60,12 @@ pub(crate) enum BondAssemblyError {
     )]
     NoSpendableFunding,
 
-    /// The eligible funding set exceeds the per-transaction vin headroom
-    /// ([`MAX_RETENTION_FUNDING_INPUTS`](super::MAX_RETENTION_FUNDING_INPUTS):
-    /// the consensus vin cap minus the one non-funding vin this transaction
-    /// carries) and the caller's sweep semantics forbid a silent subset
-    /// ([`SweepOverflowPolicy::RefuseTooMany`](super::SweepOverflowPolicy::RefuseTooMany)).
+    /// The eligible funding set exceeds the transaction's funding limit (its
+    /// class's legal shape at the reference depth, the one non-funding vin
+    /// beside the funding: `max_spends_beside`) and the
+    /// caller's sweep semantics forbid a silent subset: the consume-everything
+    /// sweep ([`sweep_funding_outputs`](super::sweep_funding_outputs)) refuses
+    /// by name rather than leave records behind.
     /// Raised BEFORE assembly, so a transaction every public network would
     /// reject is never built —
     /// FAKECHAIN does not enforce the cap, so an e2e cannot catch this. The
@@ -192,6 +193,17 @@ pub(crate) enum BondAssemblyError {
     /// persisted (§3.6).
     #[error("the signer refused the spend: {0}")]
     Signer(shekyl_tx_builder::SignFault),
+
+    /// The built transaction's weight is not the weight its fee was priced
+    /// on. The fee would not be the lane's own. A defect in the weight
+    /// model or the assembly, refused before the bytes are returned.
+    #[error("the built transaction weighs {built} bytes; its shape predicted {predicted}")]
+    WeightMispredicted {
+        /// The weight the fee was priced on.
+        predicted: usize,
+        /// The built transaction's weight.
+        built: usize,
+    },
 }
 
 impl BondAssemblyError {

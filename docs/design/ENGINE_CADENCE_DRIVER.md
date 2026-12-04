@@ -3,7 +3,7 @@
 **Status: LIVING CONTRACT — implemented 2026-09-07 (legs 1–3 live;
 leg 4 slot registered, body staged per FOLLOWUPS); leg 5, pending
 outcomes, live in #1109; one alarm board per open wallet and its reader,
-2026-11-28; last verified 2026-11-28.**
+2026-11-28; last verified 2026-11-30.**
 
 Ruling of record: `.cursor/plans/wallet_rewrite_audit_cbf7c720.plan.md`
 §"Engine cadence driver" (2026-09-07). This document is the contract of
@@ -431,41 +431,52 @@ which means a successful assembly's `value_deferred` field would be
 empty always (an all-deferred assembly has no vin to build; an empty
 claims leg is unrepresentable on the wire). The gate therefore
 surfaces as a typed refusal, `EmissionClaimError::ValueDeferred
-{ value_deferred: Vec<(epoch, reward)>, total_reward, fee_floor }`,
-raised in `assemble_claims` **before** the size loop (a set that
-cannot pay for its one tx has no subset that should). The rewards
+{ value_deferred: Vec<(epoch, reward)>, total_reward, fee }`,
+raised by `hold_below_own_fee` **after** the size loop (`size_claims`)
+and the pricing, over the epochs the size bound keeps: the fee is the
+fee of the claim that carries them (ruled 2026-11-28). The rewards
 ride the refusal because they are recomputed inside derivation and
 are no longer derivable once the window expires an epoch — the leg
-needs them to price a forfeit honestly. The floor reaches the
-assembly as a field on `AssembleEmissionClaim`, passed by its sole
-production sender (the claim orchestrator) as
-`claim_value_floor(live fee, hold)` — a parameter for the same reason
-`assemble_claims` takes its size budget: testable at exact
-boundaries.
+needs them to price a forfeit honestly. The stake engine prices the
+fee itself, from the fee snapshot `AssembleEmissionClaim` carries
+(`estimates`), so the gate reads the claim's own fee and nothing a
+caller chose.
 
 ### The floor and the window
 
-- **Value floor:** `Σreward ≥ max(live fee, hold)` over the candidate
-  set (`claim_value_floor`, ruling 9, 2026-10-24; built in the ESR-16
-  completion). The live fee is the fee the leg prices the claim at, so
-  a claim at the gate nets zero or more. The hold is
-  `RelayPolicy::emission_claim_fee_floor`, generated from
-  `config/relay_policy.json`: the fee on the shipped lattice for the
-  claim leg's priced weight (`EMISSION_NON_CLAIMS_RESERVE_BYTES` +
-  `CLAIM_VIN_ALLOWANCE_BYTES` = 51 200) at the chain's genesis Economy
-  rung (27 306 atomic per weight unit), 1 398 068 000 atomic, about
-  1.40 SKL. `shekyl-engine-core` recomputes it from `relay_floor_from`
-  at the genesis operands and that weight, so a change to either fails
-  a test. Both operands are chain state and a uniform constant, so
-  every wallet reaches the same decision — anti-fingerprint: a
-  per-wallet knob or a config value partitions the anonymity set by
-  fee policy. The hold is **not** in `config/consensus_constants.json`
-  or any digest: freezing a wallet fee-policy threshold into consensus
-  buys nothing and costs a consensus retune to adjust; only a release
-  changes it, after a ruling. Not a per-wallet setting (rule 00 §2:
-  privacy is never a setting). The weight is an allowance, not the
-  claim's predicted weight; the predictor is a `FOLLOWUPS.md` row, and
-  when it lands the hold's test reads its weight.
+- **Value gate:** the claim's reward covers **its own fee at the current
+  rate** (ruled 2026-11-28). The fee is the `P`-lane floor rate on the
+  claim's own weight, priced from the claim's shape before anything is
+  proved, so each claim is proved once (Rick, 2026-11-28). The
+  orchestrator sizes the kept epochs, reads the emission input they
+  complete into, counts the eligible fee spends (the sweep takes every
+  one of them), and prices the claim's shape (`PLaneShape` over
+  `PLaneLeg::Claim`) before any membership path is assembled. It sweeps
+  once at that fee. The stake engine derives the same shape and refuses
+  a swept fee that is not the claim's own (`FeeNotTheClaimsOwn`, a caller
+  defect; nothing is proved and nothing is retried). After building, the
+  priced shape confirms the claim weighs what its fee paid for and
+  refuses by name if it does not (`WeightMispredicted`). The drain, the
+  bond post and the exit carry the same priced shape to their builds.
+  The exit is the same contract: one price at the eligible count, one
+  proof, and a weight that is not the prediction is refused rather than
+  rebuilt. A claim at the gate
+  nets zero or more. The live fee is chain state, so every wallet reaches
+  the same decision — anti-fingerprint: a per-wallet knob or a config
+  value partitions the anonymity set by fee policy. Not a per-wallet
+  setting (rule 00 §2: privacy is never a setting).
+  - **The fixed hold is deleted** (2026-11-28, reversing the "floored by
+    the hold" half of ruling 9, 2026-10-24). It was 1.398 SKL, the fee of
+    a 51 200-weight allowance at the genesis Economy rung. At genesis
+    stakers share about 1.5 million SKL an epoch (1 024 SKL a block ×
+    15 % × 10 000 blocks), so the hold never bound early; fixed in SKL at
+    the genesis rate while the reward shrinks, it would late in the
+    chain's life force forfeits at the window floor while the real fee
+    was a small fraction of it. Ruling 9's record gives it no purpose the
+    live fee does not serve.
+  - **Dependency:** the claim's fee stays a small share of its reward only
+    while the fee floor follows the block reward. When the floor is
+    decoupled (EUP-5 G), this rule is re-checked (`FOLLOWUPS.md`).
 - **At the window floor: evaluate-and-forfeit, never force.** The
   claim window is bounded by the existing prune horizon
   (`prune_below_epoch_at_height`). When held epochs reach the window

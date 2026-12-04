@@ -32,15 +32,30 @@ transaction input (`pqc_auth_weight()`; see `docs/V3_ROLLOUT.md`).
 Practical consequences for anonymity relay:
 
 - A one-input, two-output transaction is 13,240 bytes at the genesis curve
-  tree depth (2) and 17,080 bytes at the deepest (24), with the fee varint at
-  its widest. Two inputs and two outputs is 21,224 bytes at depth 2 and
-  26,088 at depth 24, and the largest admissible transaction (8 inputs,
-  16 outputs, depth 24) is 97,585 bytes (`shekyl-tx-weight`
+  tree depth (2) and 16,312 bytes at the deepest (14, `MAX_TREE_DEPTH`), with
+  the fee varint at its widest. Two inputs and two outputs is 21,224 bytes at
+  depth 2 and 24,040 at depth 14 (`shekyl-tx-weight`
   `predict_size_and_weight`).
-- On Tor a relay cell carries 498 bytes, so a one-input, two-output
-  transaction is a burst of about 27 to 35 cells, and the largest about 196.
-  In TRC-1's guard-connection reading (#1388) every send was 13,619 bytes,
-  at least 28 cells.
+- No admissible transaction weighs more than `TX_WEIGHT_LIMIT`
+  (`shekyl-wire`: half the minimum block weight, less the coinbase
+  reserve; CEN-H3 refuses a heavier one), and the input cap is derived
+  from that limit (`MAX_FCMP_INPUTS`). The limit is in weight units, not
+  bytes. A transaction's weight is its serialized length plus the Bp+
+  clawback, which is never negative (`bp_plus_clawback_weight`), so its
+  serialized length is at most its weight, and so at most
+  `TX_WEIGHT_LIMIT`. The largest admissible serialized transaction is
+  bounded by the limit, and it moves when the limit does, not with a shape
+  quoted here.
+- On Tor a relay cell carries at most 498 bytes of payload, so a
+  transaction's own bytes fill at least ⌈bytes / 498⌉ cells: 27 to 33 for
+  a one-input, two-output transaction. No admissible transaction's bytes
+  fill more than ⌈`TX_WEIGHT_LIMIT` / 498⌉, by the length bound above.
+  Both count fully packed cells of transaction payload alone. Message
+  framing and other traffic on the circuit add cells, so the burst on the
+  wire is at least this, and no bound on it is derived here
+  ([TRC-1](benchmarks/trc1_guard_connection_20261112.md), Amendment 1,
+  item 4). In TRC-1's guard-connection reading (#1388) every send was
+  13,619 bytes, at least 28 cells.
 - Nothing pads or hides that burst on mainnet today. The cover carrier runs
   only under a testnet development flag and is being redesigned.
 

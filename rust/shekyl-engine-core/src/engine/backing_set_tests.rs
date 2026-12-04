@@ -11,9 +11,7 @@
 //! module (the `bond_orchestrator_tests.rs` pattern).
 
 use super::*;
-use crate::engine::bond_assembly::{
-    sweep_funding_outputs, SpentRecordsDurablyPruned, SweepOverflowPolicy,
-};
+use crate::engine::bond_assembly::{sweep_funding_outputs, SpentRecordsDurablyPruned};
 use crate::engine::emission_claim::test_fixtures::source_at_count;
 use crate::engine::test_support::funding_record;
 use shekyl_types::BlockHeight;
@@ -164,10 +162,7 @@ fn zero_pre_bond_output_survives_the_sweep() {
         &Default::default(),
         shekyl_units::AtomicUnits::from_raw(required),
         reference_height,
-        crate::engine::bond_assembly::SweepLimit {
-            overflow: SweepOverflowPolicy::RefuseTooMany,
-            funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
-        },
+        crate::engine::bond_assembly::FundingSpendLimit::CAP,
     )
     .expect("sweep succeeds");
 
@@ -412,10 +407,7 @@ fn fee_sweep_excludes_the_designated_backing() {
         &reserved,
         AtomicUnits::ZERO,
         reference_height,
-        crate::engine::bond_assembly::SweepLimit {
-            overflow: SweepOverflowPolicy::RefuseTooMany,
-            funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
-        },
+        crate::engine::bond_assembly::FundingSpendLimit::CAP,
     )
     .expect("plain sweep succeeds");
     assert!(
@@ -567,9 +559,33 @@ fn fee_sweep_refuses_a_stale_anchor() {
         matches!(
             err,
             ClaimFundingError::StaleClaimAnchor { anchor, tip: t }
-                if anchor == tip + 2 && t == tip
+                if anchor == BlockHeight::from_raw(tip + 2)
+                    && t == Some(BlockHeight::from_raw(tip))
         ),
         "expected StaleClaimAnchor with both operands, got {err:?}"
+    );
+
+    // A source whose chain holds no block has no tip: the refusal says so
+    // as `None`, never as a height-0 tip, which is a real block.
+    let mut empty_chain = source_at_tip(tip);
+    empty_chain.chain_height = shekyl_types::ChainCount::from_raw(0);
+    let err = designate_at(tip)
+        .fee_sweep(
+            empty_chain,
+            &SpentRecordsDurablyPruned::for_test(),
+            &records,
+            PSlot::from_raw(0),
+            &Default::default(),
+            ClaimFee {
+                fee: AtomicUnits::ZERO,
+                funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
+            },
+        )
+        .err()
+        .expect("an anchor against a chain with no blocks must refuse");
+    assert!(
+        matches!(err, ClaimFundingError::StaleClaimAnchor { tip: None, .. }),
+        "expected StaleClaimAnchor with no tip, got {err:?}"
     );
 
     // The block COUNT as the anchor (the unit mismatch this check pins):
@@ -621,6 +637,20 @@ fn fee_sweep_requires_a_fee_input_structurally() {
         .expect("one eligible record designates")
     };
 
+    // Arm 0: the count probe, which runs before any fee exists, refuses
+    // the same way and names no amount.
+    let probe = designate().fee_spend_count(
+        &SpentRecordsDurablyPruned::for_test(),
+        &records,
+        PSlot::from_raw(0),
+        &Default::default(),
+        crate::engine::bond_assembly::FundingSpendLimit::CAP,
+    );
+    assert!(
+        matches!(probe, Err(ClaimFundingError::ClaimFeeInputsRequired)),
+        "expected the probe's ClaimFeeInputsRequired, got {probe:?}"
+    );
+
     // Arm 1: nothing selectable — structural refusal, at fee 1 000 AND
     // at fee 0 (the 0/0 shortfall trap the variant exists to avoid).
     for fee in [1_000u64, 0] {
@@ -639,10 +669,7 @@ fn fee_sweep_requires_a_fee_input_structurally() {
             .err()
             .expect("an empty fee selection must refuse");
         assert!(
-            matches!(
-                err,
-                ClaimFundingError::ClaimFeeInputsRequired { fee: f } if f == fee
-            ),
+            matches!(err, ClaimFundingError::ClaimFeeInputsRequired),
             "expected ClaimFeeInputsRequired at fee {fee}, got {err:?}"
         );
     }
