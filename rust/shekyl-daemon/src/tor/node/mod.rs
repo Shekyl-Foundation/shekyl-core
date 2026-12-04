@@ -206,7 +206,10 @@ impl NodeLayer {
                     age: age(since, now),
                 },
             }),
-            tor,
+            tor: tor.map(|tor| ManagedTor {
+                fix: fixes(tor.cause.as_ref(), self.connectors.clearnet_on),
+                ..tor
+            }),
         }
     }
 
@@ -326,7 +329,30 @@ impl NodeLayer {
     }
 }
 
+/// The fixes the node's status offers for the managed Tor's `cause`
+/// (`TOR_SUPERVISOR.md` §5): advice about this node's own settings, so the
+/// node layer gives it, never the instance (`TOR_SUPERVISOR_LIFT_ROUND.md`
+/// §0.3 item 8). Only an install cause carries fixes: the bundle missing,
+/// the pin refused, or no Tor for this platform. Turning clearnet on is
+/// offered only while it is off.
+fn fixes(cause: Option<&wire::TorCause>, clearnet_on: bool) -> Vec<wire::Fix> {
+    let install = matches!(
+        cause,
+        Some(wire::TorCause::Missing | wire::TorCause::InstallDefect | wire::TorCause::Unavailable)
+    );
+    if !install {
+        return Vec::new();
+    }
+    let mut offered = vec![wire::Fix::RestoreManaged, wire::Fix::Operator];
+    if !clearnet_on {
+        offered.push(wire::Fix::ClearnetOn);
+    }
+    offered.push(wire::Fix::ClearnetOnly);
+    offered
+}
+
 #[cfg(test)]
 pub(super) mod coupled;
+
 #[cfg(test)]
 mod tests;

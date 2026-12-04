@@ -753,7 +753,6 @@ async fn drive(
         pin,
         onion,
         policy,
-        clearnet_on,
         virtual_port,
         root: Arc::new(root),
     };
@@ -774,8 +773,6 @@ struct ManagedStart {
     onion: OnionSource,
     /// The supervisor's waits.
     policy: Policy,
-    /// Whether clearnet is on beside this Tor.
-    clearnet_on: bool,
     /// The onion's virtual port.
     virtual_port: u16,
     /// The managed Tor's root, claimed.
@@ -852,7 +849,6 @@ impl Drive {
             pin,
             onion,
             policy,
-            clearnet_on,
             virtual_port,
             root,
         } = start;
@@ -876,7 +872,7 @@ impl Drive {
         let poster = inbox.poster();
         let timer = Timer::start(owner, poster.clone());
         let started = clock.now().get();
-        let (core, step) = Core::start(policy, clearnet_on, started);
+        let (core, step) = Core::start(policy, started);
         let mut drive = Drive {
             core,
             step,

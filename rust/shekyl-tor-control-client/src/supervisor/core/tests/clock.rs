@@ -203,7 +203,7 @@ fn the_clock_is_named_while_running_and_clears() {
 /// ignored. Fails if `consensus_clock` reads only Running.
 #[test]
 fn the_clock_is_named_while_bootstrapping() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(clock(VALID_AFTER, VALID_AFTER - DAY), 0);
     assert_eq!(core.status().clock_behind, None, "no Tor yet");
     core.on(Input::accepted(), 0);

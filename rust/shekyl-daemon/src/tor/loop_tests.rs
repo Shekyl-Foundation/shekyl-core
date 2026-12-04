@@ -422,7 +422,6 @@ fn start_drive_reporting(
             pin,
             onion,
             policy: super::policy(),
-            clearnet_on: true,
             virtual_port: 18_021,
             root: Arc::new(root),
         },

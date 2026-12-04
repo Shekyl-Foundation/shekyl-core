@@ -260,7 +260,7 @@ fn the_node_actor_speaks_beside_its_own_part_at_the_postures_level() {
 
     super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
         let (mut actor, _instance, owners, network) = actor_beside_an_instance(dir.path());
-        let tor = Core::start(Policy::provisional(), true, 0).0.view(0);
+        let tor = Core::start(Policy::provisional(), 0).0.view(0);
         let held = crate::logged(|| actor.speak(Line::Posture, tor.clone(), 1));
         assert!(held.contains("WARN"), "{held}");
         assert!(held.contains("holding its own transactions"), "{held}");
