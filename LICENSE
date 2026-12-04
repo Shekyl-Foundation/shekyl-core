@@ -53,5 +53,21 @@ Each keeps its original licence file:
     rust/shekyl-ec-divisors/LICENSE (MIT; first-party since 2026-12-04)
     rust/shekyl-fcmp-membership/LICENSE (MIT; first-party since 2026-12-04)
 
-Upstream changes are read and ported by review (rust/UPSTREAM_WATCH.toml,
-docs/SHEKYL_OXIDE_VENDORING.md).
+Crypto crates from serai
+------------------------
+
+serai's crypto crates (upstream serai-dex/serai, taken from their crates.io
+releases) are first-party here. Each keeps its original licence file:
+
+    rust/shekyl-frost/LICENSE (MIT; first-party since 2026-12-04)
+    rust/shekyl-schnorr/LICENSE (MIT; first-party since 2026-12-04)
+    rust/shekyl-dkg/LICENSE (MIT; first-party since 2026-12-04)
+    rust/shekyl-dkg-dealer/LICENSE (MIT; first-party since 2026-12-04)
+    rust/shekyl-dkg-recovery/LICENSE (MIT; first-party since 2026-12-04)
+    rust/shekyl-multiexp/LICENSE (MIT; first-party since 2026-12-04)
+    rust/shekyl-ed25519/LICENSE (MIT; first-party since 2026-12-04)
+    rust/shekyl-ciphersuite/LICENSE (MIT; first-party since 2026-12-04)
+    rust/shekyl-transcript/LICENSE (MIT; first-party since 2026-12-04)
+
+Upstream changes to both sets are read and ported by review
+(rust/UPSTREAM_WATCH.toml, docs/SHEKYL_OXIDE_VENDORING.md).
