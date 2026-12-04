@@ -1,8 +1,9 @@
 name: upstream watch
 
-# Has upstream changed code a first-party crate came from? Six crates here came
-# from monero-oxide's FCMP++ crypto (the first-party round); upstream changes are
-# read and ported by review, not copied. rust/UPSTREAM_WATCH.toml names upstream's
+# Has upstream changed code a first-party crate came from? Crates here came from
+# monero-oxide: its FCMP++ crypto (the first-party round) and code forked out of
+# its application layer; upstream changes are read and ported by review, not
+# copied. rust/UPSTREAM_WATCH.toml names upstream's
 # repository and branch, the last upstream commit reviewed, and which upstream path
 # each crate came from. Weekly, this resolves upstream's tip and, when it is past
 # the reviewed commit, lists every upstream commit since then that touches a

@@ -24,8 +24,9 @@ residual-move track is a **reversible code reorg**, not a consensus decision.
 > and `helioselene` before them) are first-party workspace crates (`shekyl-ec-divisors`,
 > `shekyl-gbp`, `shekyl-gbp-circuit`, `shekyl-ec-gadgets`, `shekyl-fcmp-membership`,
 > `shekyl-helioselene`). The pin, the content manifest and its gate, and the staleness canary set
-> up below are deleted; an upstream watch reads upstream's changes instead. Current state:
-> [`../SHEKYL_OXIDE_VENDORING.md`](../SHEKYL_OXIDE_VENDORING.md).
+> up below are deleted; an upstream watch reads upstream's changes instead. The watch also reads the
+> upstream paths the crates this plan forked out came from, so "not upstream-tracked" below no longer
+> holds for them. Current state: [`../SHEKYL_OXIDE_VENDORING.md`](../SHEKYL_OXIDE_VENDORING.md).
 
 ## 0. Posture — legibility, not ownership
 

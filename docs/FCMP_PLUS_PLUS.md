@@ -1229,9 +1229,9 @@ cd rust/shekyl-crypto-pq && cargo bench --bench pqc_rederivation
 The FCMP++ Rust crypto stack descends from the
 [Shekyl Foundation monero-oxide fork](https://github.com/Shekyl-Foundation/monero-oxide)
 (`fcmp++` branch). Every crate of it is first-party now. The proof/generator/support
-crates were forked out in the un-vendor (slice 2, `SHEKYL_OXIDE_UNVENDOR.md`) and are
-not upstream-tracked; the research crypto left the vendored set in the first-party
-round (2026-11-29 and 2026-12-04), and upstream changes to it are listed by the
+crates were forked out in the un-vendor (slice 2, `SHEKYL_OXIDE_UNVENDOR.md`); the
+research crypto left the vendored set in the first-party round (2026-11-29 and
+2026-12-04). Upstream changes to the code either came from are listed by the
 upstream watch (`SHEKYL_OXIDE_VENDORING.md`). `rust/shekyl-fcmp/Cargo.toml` consumes
 them by path:
 

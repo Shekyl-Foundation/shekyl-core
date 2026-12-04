@@ -1,8 +1,9 @@
 # The FCMP++ crypto's upstream: the upstream watch
 
 Nothing in shekyl-core is vendored from monero-oxide. The FCMP++ crypto that once was is
-first-party: six workspace crates, under the workspace lints, maintained here. Upstream
-changes to the code they came from are read and ported by review. This document is how that
+first-party: six workspace crates, under the workspace lints, maintained here. So is the code
+forked out of monero-oxide's application layer in the un-vendor's slice 2. Upstream changes to
+the code all of them came from are read and ported by review. This document is how that
 reading is kept honest, and the record of how the crates left the vendored set.
 
 ## The crates
@@ -21,6 +22,26 @@ every change since the audited commit, and the upstream commits it does not take
 reason. Each source file starts with a provenance comment. The original licences (MIT) and
 copyrights are unchanged (rule 92).
 
+The crates forked out in slice 2, and two files adapted from monero-oxide's wallet, are
+Shekyl's own code that diverged from upstream long ago. The watch reads the upstream paths
+they came from all the same, because a fix there can matter here (the SAL's multisig
+zeroization, `cc4812f`, arrived that way):
+
+| Crate | Upstream path (`monero-oxide/monero-oxide`) |
+|---|---|
+| `shekyl-fcmp-proofs` | `monero-oxide/ringct/fcmp++` (the FCMP++ proof and its SAL) |
+| `shekyl-curve-generators` | `monero-oxide/ringct/fcmp++/generators`, `monero-oxide/ringct/bulletproofs/generators`, `monero-oxide/ed25519/src/point.rs` |
+| `shekyl-bulletproofs` | `monero-oxide/ringct/bulletproofs` |
+| `shekyl-curve-io` | `monero-oxide/io`, `monero-oxide/ed25519/src/compressed_point.rs` |
+| `shekyl-curve-primitives` | `monero-oxide/primitives`, the rest of `monero-oxide/ed25519` |
+| `shekyl-rpc-client` | `monero-oxide/interface` |
+| `shekyl-rpc-transport` | `monero-oxide/interface/daemon/simple-request` |
+| `shekyl-scanner`, `shekyl-crypto-pq` | `monero-oxide/wallet/src/view_pair.rs` (and `scan.rs`, the scanner's) |
+
+Each has an "Upstream" section in its README with the commits read and what became of them.
+**Every crate whose sources carry the monero-oxide stamp is mapped:** `upstream_watch.py
+--stamps`, with the grep gates, fails when one is not.
+
 ## The upstream watch
 
 - **`rust/UPSTREAM_WATCH.toml`** names upstream's repository and branch
@@ -29,10 +50,11 @@ copyrights are unchanged (rule 92).
   audits.
 - **`scripts/ci/upstream_watch.py`** resolves upstream's tip. When the tip is past `reviewed`, it
   fetches upstream's history without file contents into a temporary repository, lists every
-  commit since `reviewed` that touches a mapped directory with the crates it concerns, and
-  fails naming them. It refuses a `reviewed` commit that is not on upstream's branch. Nothing
-  it fetches reaches a build. `--selftest` runs its rules on a local repository, with the
-  bundled grep gates.
+  commit since `reviewed` that touches a mapped path with the crates it concerns, and fails
+  naming them. A path may carry its own `reviewed`: a newly mapped path starts at the upstream
+  commit its crate left from. It refuses a `reviewed` commit that is not on upstream's branch.
+  Nothing it fetches reaches a build. `--selftest` runs its rules on a local repository, and
+  `--stamps` checks that every stamped crate is mapped, both with the bundled grep gates.
 - **`.github/workflows/upstream-watch.yml`** runs it weekly (Monday 04:41 UTC) and on dispatch.
 
 ### Closing a red run
@@ -52,14 +74,10 @@ For each listed commit, in order:
    freeze ([`design/GENESIS_TX_WIRE_FORMAT.md`](design/GENESIS_TX_WIRE_FORMAT.md) §6) before the
    digest is re-pinned.
 4. **Advance `reviewed`** to the tip the run read, in the pull request that closes the last listed
-   commit.
+   commit, and drop any path's own `reviewed`.
 
 ## What is not watched
 
-- **The crates un-vendored in slice 2** (`shekyl-curve-io`, `shekyl-curve-generators`,
-  `shekyl-curve-primitives`, `shekyl-bulletproofs`, `shekyl-fcmp-proofs`, `shekyl-rpc-client`,
-  `shekyl-rpc-transport`) were forked out of monero-oxide's application layer and are not
-  upstream-tracked ([`completed/SHEKYL_OXIDE_UNVENDOR.md`](completed/SHEKYL_OXIDE_UNVENDOR.md)).
 - **`shekyl-ct-barrier`** is first-party and canonical here; another repository carries a
   hash-checked copy of it.
 - **The Shekyl fork, `Shekyl-Foundation/monero-oxide`,** is not this code's upstream. It carried
@@ -95,4 +113,8 @@ With nothing vendored, the vendoring machinery was deleted: `rust/shekyl-oxide/`
 `UPSTREAM_MONERO_OXIDE_COMMIT` and `CRYPTO_CONTENT_MANIFEST.sha256`,
 `scripts/ci/check_vendored_crypto_manifest.sh`, and the `vendored-crypto-content` and
 `shekyl-oxide-divergence` workflows. The upstream watch replaces them. The first watch reviewed
-upstream through `63e7e7d215`, the last of the 2026-11-26 commits Shekyl's fork had read.
+upstream through `63e7e7d215`, the last of the 2026-11-26 commits Shekyl's fork had read. Its
+first run on 2026-12-04 listed `676a83a` (boxing the discrete-logarithm gadget's arrays),
+ported into `shekyl-ec-gadgets` and `shekyl-fcmp-membership`. The slice-2 crates' paths were
+mapped the same day, from upstream `066229801a`, where their copies came from; their 14 commits
+were read and recorded in each crate's README.

@@ -109,8 +109,10 @@ the V3.x daemon-validation port.
 
 ## Upstream changes
 
-Nothing is vendored. The six crates that came from monero-oxide's FCMP++ crypto are first-party, and
-the upstream watch lists every upstream commit that touches the code they came from, one by one. Each
+Nothing is vendored. The crates that came from monero-oxide (its FCMP++ crypto, and code forked out of
+its application layer) are first-party, and the upstream watch lists every upstream commit that
+touches the code they came from, one by one. Every crate whose sources carry the monero-oxide stamp
+is mapped: the grep gates check it. Each
 is read, then ported into its crate or recorded as rejected in the crate's README, before the reviewed
 commit advances. A security-relevant upstream change cannot sit unseen inside a window: the watch names
 it the week it lands. The procedure is in [`SHEKYL_OXIDE_VENDORING.md`](SHEKYL_OXIDE_VENDORING.md).
