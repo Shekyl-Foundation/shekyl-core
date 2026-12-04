@@ -594,7 +594,12 @@ impl Holdings {
                         "shekyl-wire: holdings shard count {count} exceeds {MAX_HOLDINGS_SHARDS}"
                     )));
                 }
-                let mut shard_ids = Vec::new();
+                // Exactly `count`, which the cap above bounds (at most
+                // `MAX_HOLDINGS_SHARDS` ids): a list grown by pushes could
+                // hold twice what it carries, and a parsed transaction's
+                // memory is bounded against its bytes on the wire (the pool
+                // owner's per-source bound, `POOL_OWNER_ROUND.md` §5g).
+                let mut shard_ids = Vec::with_capacity(count);
                 for _ in 0..count {
                     shard_ids.push(read_varint(r)?);
                 }

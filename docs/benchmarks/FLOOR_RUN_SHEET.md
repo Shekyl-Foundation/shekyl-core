@@ -162,20 +162,44 @@ bench against it.
 
 ## 10. The pool's owner (`BA-T48`)
 
-**Instrument.** `shekyl-chain-ingest`'s `pool_owner_floor_tests` (both
-`#[ignore]`d): `the_relayed_lane_at_the_design_load` offers the committed
-design-load block's spends at once through as many peer doors, at each
-proof-worker count from two to the device's cores, with the block pipeline
-idle and then busy, and prints one line a burst; `the_owners_threads`
-prints the threads an owner starts, the owner's part of the A7 thread
-table; `a_relayed_flood_leaves_the_chain_and_reads_served` floods the
-relayed lane from twenty peers and records the slowest reconcile and read
-answered meanwhile, the owner's half of the build brief's flood proof. The relayed lane's wait at the design load is also `RV-Q1`'s
-lane-wait term (`POOL_OWNER_ROUND.md` §5e, A6), derived with the
-embargo's shape term from one session.
+**Instrument.** `shekyl-chain-ingest`'s `pool_owner_floor_tests` (each
+`#[ignore]`d):
 
-**Preconditions.** None beyond the device: the fixture is in the tree.
+- `the_relayed_lane_at_the_design_load` offers the committed design-load
+  block's spends at once through as many peer doors, at each proof-worker
+  count from two to the device's cores, with the block pipeline idle and
+  then busy, and prints one line a burst. The relayed lane's wait at the
+  design load is also `RV-Q1`'s lane-wait term (`POOL_OWNER_ROUND.md` §5e,
+  A6), derived with the embargo's shape term from one session.
+- `the_owners_threads` prints the threads an owner starts, the owner's part
+  of the A7 thread table.
+- `a_relayed_flood_leaves_the_chain_and_reads_served` floods the relayed
+  lane from twenty peers and records the slowest reconcile and read
+  answered meanwhile, the owner's half of the build brief's flood proof.
+- `a_fee_refused_flood_leaves_the_chain_and_reads_served` does the same
+  with every offer refused for its fee: answered before any proof, taken
+  in passes of `OFFERS_PER_SERVE`, each one's form check on the owner's
+  thread (§5g).
+- `the_form_step_at_its_worst` times `tx_form` on a spend at the output
+  cap, a real spend at the input cap, a bond post at the holdings cap and
+  a design-load spend, and one proof step in the same run, and prints the
+  proof's time over the worst form check.
 
-| Constant | What the session reads |
-| --- | --- |
-| `pool_owner_proof_workers` | the relayed lane's wait at the design load by worker count, the block pipeline idle and busy |
+And `shekyl-engine-core`'s
+`engine::regtest_e2e::flood::a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered`,
+the flood proof's live half: twenty peers flood a live daemon with
+well-formed spends refused for their fee, through three timed phases (the
+node held behind, then synchronised, then no flood), while a standing
+session's timed syncs and new sessions' handshakes are timed. Its
+proposition is that every handshake and timed sync is answered; its line
+per phase records their times and the CPU the daemon and the rig spent (the
+rig's peers share the device's cores).
+
+**Preconditions.** For the live flood, an `aarch64` `shekyld` as
+`SHEKYLD_BIN` and the engine's test binary, cross-built at the head the
+session registers. Nothing else: the other fixtures are in the tree.
+
+No constant waits on this section: `pool_owner_proof_workers` and
+`pool_owner_offers_per_serve` are current from the session of 2026-12-03
+(`pool_owner_floor_pi4_20261204.md`). The instruments stay for the next
+change to the owner's path set.
