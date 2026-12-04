@@ -315,7 +315,7 @@ Within a crate that is read, "production code" excludes `#[cfg(test)]` items, `t
 | G0 | `shekyl-crypto-pq/src/fn_dsa_hybrid.rs` | `generate_keypair` | both key seeds fresh from the OS |
 | G0 | `shekyl-fcmp/src/frost_sal.rs` | `algorithm` | filled from `OsRng`; weights the aggregate's batch check only (`CF-F14`) |
 | G0 | `shekyl-onion-key/src/lib.rs` | `ephemeral` | filled from `OsRng` |
-| G0 | `shekyl-frost/src/sign.rs` | `seeded_preprocess` | the `CachedPreprocess` that `preprocess` fills from its caller's `CryptoRng` just before; `from_cache` re-enters one, and its only caller, `HeldSession::resume`, owns that seed with its parameters and consumes it (`PQC_MULTISIG.md` §11.4) |
+| G0 | `shekyl-frost/src/sign.rs` | `seeded_preprocess` | the `CachedPreprocess` that `preprocess` fills just before from the `CryptoRng` shekyl-multisig's ceremony takes from its caller; no production code calls the ceremony until multisig slice 4a-2 wires the wallet engine, which reviews that RNG. `from_cache` re-enters a held seed, and its only caller, `HeldSession::resume`, owns it with its parameters and consumes it (`PQC_MULTISIG.md` §11.4) |
 | G0 | `shekyl-frost/src/sign.rs` | `complete` | 32 bytes of `seeded_preprocess`'s stream; weights the batch check that names an invalid share, never a nonce |
 | G1 | `shekyl-crypto-pq/src/account.rs` | `ml_kem_keypair_from_d_z` | ML-KEM's `(d, z)` from the master seed |
 | G1 | `shekyl-crypto-pq/src/archival_p.rs` | `build_hybrid` | the persona's ML-DSA seed from the master seed |

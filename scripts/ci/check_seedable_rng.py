@@ -144,12 +144,15 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
     ("shekyl-onion-key/src/lib.rs", "ephemeral"): (
         "G0", 1, "an onion key's seed filled from OsRng on the spot"),
     ("shekyl-frost/src/sign.rs", "seeded_preprocess"): (
-        "G0", 1, "the 32-byte CachedPreprocess that preprocess fills from the caller's "
-        "CryptoRng just before (a seeded generator a caller builds is a site this gate reads); "
-        "from_cache re-enters a seed an earlier preprocess drew, and its one caller, "
-        "shekyl-fcmp's HeldSession::resume, owns that seed with the parameters it was made "
-        "under and consumes it (PQC_MULTISIG.md section 11.4). The nonces hash this stream with "
-        "the member's share"),
+        "G0", 1, "the 32-byte CachedPreprocess that preprocess fills just before from the "
+        "RngCore + CryptoRng it is passed: shekyl-fcmp's frost_sal::preprocess and hold pass "
+        "on the one shekyl-multisig's ceremony takes from its caller (Responder::respond, and "
+        "Proposer through hold_all). No production code calls the ceremony yet: the wallet "
+        "engine wires it in multisig slice 4a-2, and its RNG is reviewed there (a seeded "
+        "generator it built would be a site this gate reads). from_cache re-enters a seed an "
+        "earlier preprocess drew; its one caller, frost_sal's HeldSession::resume, owns that "
+        "seed with the parameters it was made under and consumes it (PQC_MULTISIG.md section "
+        "11.4). The nonces hash this stream with the member's share"),
     ("shekyl-frost/src/sign.rs", "complete"): (
         "G0", 1, "blame_entropy, 32 bytes of seeded_preprocess's stream; it only weights the "
         "batch check that names an invalid share and never reaches a nonce"),
