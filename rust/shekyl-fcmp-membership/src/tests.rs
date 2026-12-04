@@ -1,3 +1,13 @@
+// Provenance: from monero-oxide's `crypto/fcmps` (upstream monero-oxide/monero-oxide; the Shekyl
+// fork, Shekyl-Foundation/monero-oxide), last vendored at fork commit 100473a166. First-party in
+// shekyl-core since 2026-12-04; upstream changes are read and ported by review. Licence: MIT
+// (LICENSE). See README.md, "Provenance".
+
+#![allow(
+    clippy::manual_is_multiple_of,
+    reason = "inherited from the audited fcmps (Veridise), kept as audited; see README.md, \"Provenance\""
+)]
+
 use rand_core::OsRng;
 
 use generic_array::typenum::U;
@@ -896,7 +906,7 @@ fn verify_benchmark() {
         &params,
         root,
         TARGET_LAYERS,
-        &[input.clone()],
+        core::slice::from_ref(&input),
     );
     verify_fn(
         100,
@@ -905,7 +915,7 @@ fn verify_benchmark() {
         &params,
         root,
         TARGET_LAYERS,
-        &[input.clone()],
+        core::slice::from_ref(&input),
     );
     verify_fn(100, 100, &proof, &params, root, TARGET_LAYERS, &[input]);
 }
