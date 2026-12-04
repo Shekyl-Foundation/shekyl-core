@@ -178,6 +178,7 @@ spec = [
   "rust/shekyl-oxide/crypto/divisors/src",
 ]
 stale_through = [
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width, where it copied the live prefix and then decoded. The decodes were already one per slot. No verify code changed, so no block-weight cost moved." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", note = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. The verify path is unchanged, so no block-weight cost moved." },
   { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", note = "shekyl-ct-barrier created (#1597): the value barrier, an empty asm register identity. Nothing on the verify path calls it at this commit, so no cost moved." },
   { through = "1a7ae09f18c429bd8ca3127eaac50e229efaf7ed", note = "shekyl-helioselene: workspace lint allows and provenance header comments only. A release shekyl-cli built before and after #1598 has identical machine code in every function holding the field, so no cost moved." },
@@ -267,6 +268,7 @@ stale_through = [
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
 ]
 cleared = [
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", reason = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width. The verify path and the hybrid signature verify, which the current constants here price, are unchanged." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", reason = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. The verify path and the hybrid signature verify, which the current constants here price, are unchanged." },
   { through = "cbab1cea3fd38e261f9575a1d34f26e87d1b9304", reason = "#1597 and #1598 joined shekyl-ct-barrier/src and shekyl-helioselene/src to this path set: the value barrier (1d3742ecf0) and the Helios and Selene field arithmetic passing its masks through it (1a7ae09f18, e296b623c1, bfbe41e7d0 and their merges), heard at #1543's merge. The rows this path set holds current price the hybrid signature verify, Ed25519 + ML-DSA-65 in shekyl-crypto-pq's signature.rs, which depends on neither crate; that verify does not move. The FCMP++ field cost these crates carry is the stale rows' to re-measure." },
   { through = "e21bc63eef3e7027600d18b8decfaff4a3e12bce", reason = "helioselene moved to rust/shekyl-helioselene (git mv) and joined the workspace; path dependencies follow it. No source the signature rows price changed. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the hybrid signature verify does not move. This is not a verdict on RandomX or on S." },
@@ -383,6 +385,7 @@ spec = [
   "rust/shekyl-bulletproofs/src",
 ]
 stale_through = [
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width. No verify code changed, so the masks-and-proof term is unchanged." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", note = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. No verify code changed, so the masks-and-proof term is unchanged." },
   { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", note = "shekyl-ct-barrier created (#1597); nothing on the verify path calls it at this commit, so no cost moved." },
   { through = "1a7ae09f18c429bd8ca3127eaac50e229efaf7ed", note = "shekyl-helioselene lint allows and provenance comments; a release build has identical machine code in every function holding the field (#1598), so no cost moved." },
@@ -1328,6 +1331,7 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the layer-source select and the owned-position scan move beside the path walk and do the same work, the first match winning. A capture read, after the keyed fetch, walks one full tree of layer slots each the size of a full leaf chunk, including a missing row, so every spend pays that walk. The prover's pad walks the chunk width instead of copying the live prefix. Not measured on the floor device." },
   { through = "016544831dcac6c00f29eef3e5e53abd555fe6d4", note = "The CA-7 timing harness, an ignored test in shekyl-curve-tree's test-only oracle module: a larger tree and one more class; no shipped code changed, no cost moved." },
   { through = "80a3bab7b0b06d5533778eadec00a454f1813da4", note = "CA-7, after the 2026-12-03 registered session: every branch slot of a layer is converted to its parent curve's scalar at full width (a point decode and its x per slot), an open leaf chunk's slots past its tail read an existing row, and the owned-position lookup scans every owned output. A spend from the newest edge now costs what one from a full chunk costs (about 134 us more on the x86 build host than before); the lookup adds one compare per owned output. Not measured on the floor device here." },
   { through = "ef46e3f8df34932bc7994cc212e5ce8c386bfa6b", note = "An ignored test (the CA-7 timing harness) in shekyl-curve-tree's test-only oracle module; no shipped code changed, no cost moved." },
