@@ -1,0 +1,48 @@
+# BA-T48 floor session, pi4 (the floor device), 2026-12-03, run 1
+# git revision 40c715de3d7cb88b3870d9d65dfc4e41850b1f6f: shekyld, the shekyl-chain-ingest test binary (release, pipeline) and the shekyl-engine-core test binary (release), cross-built aarch64-unknown-linux-gnu on a build VM, checksums below
+start 2026-12-03T22-15-08Z kernel 7.0.0-1024-raspi governor ondemand temp 47.2C load 0.63 0.35 0.21
+binaries db22e2c7a43c shekyld 9e412ab79012 shekyl_chain_ingest-4c27a18bfde02e57 db5713f68c9e shekyl_engine_core-f907863bae4f04ef 
+testnet stopped rc=0 2026-12-03T22-15-09Z active=inactive
+the_relayed_lane_at_the_design_load rc=0 2026-12-03T22-21-50Z temp 53.6C freqs 1800000 1800000 1800000 1800000 
+the_form_step_at_its_worst rc=0 2026-12-03T22-24-55Z temp 52.1C freqs 1800000 1800000 1800000 1800000 
+a_relayed_flood_leaves_the_chain_and_reads_served rc=0 2026-12-03T22-31-39Z temp 55.0C freqs 1800000 1800000 1800000 1800000 
+a_fee_refused_flood_leaves_the_chain_and_reads_served rc=0 2026-12-03T22-34-36Z temp 52.6C freqs 1400000 1400000 1400000 1400000 
+live_flood rc=101 2026-12-03T22-37-28Z temp 49.7C freqs 1800000 1800000 1800000 1800000 
+testnet restarted 2026-12-03T22-37-38Z active=active
+pool-owner-floor fee-flood peers=20 offered=560 refused_for_fee=560 samples=10 proofs=0 slowest_reconcile=565.393141ms slowest_read=72.770232ms reconciles=[565.393141ms, 45.388154ms, 45.36021ms, 45.374265ms, 45.741839ms, 45.425098ms, 45.335061ms, 45.302562ms, 45.259303ms, 45.321544ms] reads=[72.770232ms, 72.699973ms, 72.666602ms, 72.71514ms, 72.698343ms, 72.649843ms, 72.662065ms, 72.609251ms, 72.631399ms, 32.796µs]
+pool-owner-floor flood peers=20 offered=560 answered=560 samples=100 proofs_while_sampled=560 slowest_reconcile=185.672175ms slowest_read=14.006223ms reconciles=[461.609µs, 13.704816ms, 21.451767ms, 13.686112ms, 13.598224ms, 20.276994ms, 21.414989ms, 20.066532ms, 21.126102ms, 26.911949ms, 26.857153ms, 26.491858ms, 26.849801ms, 41.999742ms, 33.42422ms, 34.048069ms, 33.287017ms, 40.167397ms, 41.865205ms, 40.017027ms, 40.093176ms, 47.321091ms, 46.947611ms, 49.040714ms, 46.918148ms, 53.368549ms, 55.573058ms, 53.018735ms, 60.101003ms, 61.693164ms, 59.683227ms, 60.428835ms, 68.534433ms, 70.492666ms, 66.813885ms, 68.187601ms, 77.881656ms, 73.165249ms, 73.577783ms, 82.151232ms, 79.119281ms, 79.405854ms, 80.6927ms, 88.416799ms, 92.662801ms, 86.863065ms, 86.658529ms, 94.209684ms, 95.251995ms, 101.922283ms, 108.682127ms, 99.518181ms, 99.497978ms, 99.019535ms, 105.598787ms, 107.441354ms, 108.307258ms, 114.843473ms, 114.802344ms, 114.875898ms, 120.265804ms, 121.061375ms, 120.713524ms, 120.023638ms, 126.274743ms, 125.569486ms, 125.433228ms, 132.305848ms, 132.153812ms, 132.063701ms, 137.974215ms, 138.632379ms, 138.746582ms, 138.983637ms, 146.247479ms, 146.30546ms, 145.696314ms, 151.2692ms, 152.254696ms, 152.03203ms, 158.729263ms, 159.001392ms, 158.797003ms, 158.610726ms, 164.910016ms, 164.869831ms, 165.195904ms, 171.044103ms, 172.114895ms, 170.841271ms, 177.23306ms, 178.67648ms, 178.86035ms, 179.923883ms, 185.589046ms, 184.931289ms, 185.133492ms, 185.014252ms, 184.948048ms, 185.672175ms] reads=[443.276µs, 37.167µs, 34.741µs, 38.056µs, 46.722µs, 37.351µs, 43.907µs, 37.278µs, 40.259µs, 42.37µs, 39.888µs, 13.711427ms, 39.574µs, 51.333µs, 39.611µs, 43.389µs, 13.813945ms, 54.981µs, 59.481µs, 42.389µs, 41.759µs, 9.202779ms, 36.611µs, 44.259µs, 13.920964ms, 42.888µs, 44.981µs, 13.918464ms, 44.407µs, 43.833µs, 13.851742ms, 41.185µs, 43.667µs, 6.958287ms, 53.241µs, 42.907µs, 11.597824ms, 43.648µs, 53.685µs, 47.907µs, 13.758316ms, 43.981µs, 46.481µs, 47.537µs, 9.190501ms, 45.315µs, 60.981µs, 46.482µs, 47.722µs, 44.926µs, 9.465537ms, 13.846853ms, 45.055µs, 51.482µs, 59.37µs, 42.37µs, 45.889µs, 49.815µs, 50.703µs, 39.426µs, 44.185µs, 45.481µs, 46.759µs, 50.796µs, 51.574µs, 7.026287ms, 13.872908ms, 13.832408ms, 13.899353ms, 13.915279ms, 13.783705ms, 13.875463ms, 13.878704ms, 13.969741ms, 13.899409ms, 13.907297ms, 13.93563ms, 13.959297ms, 13.879945ms, 13.901834ms, 13.866446ms, 13.878556ms, 13.86076ms, 13.891315ms, 13.967908ms, 13.848186ms, 13.875482ms, 13.953556ms, 13.725409ms, 13.808038ms, 14.006223ms, 13.860593ms, 13.963242ms, 13.999685ms, 13.883797ms, 13.887223ms, 13.86413ms, 13.869501ms, 13.85039ms, 13.853149ms]
+flood peers=20 spends_per_batch=188 batch_bytes=996826 phase_secs=30
+flood phase=behind handshakes=10 unanswered=0 mid_ms=1342 max_ms=1838 timed_syncs=29 unanswered=0 mid_ms=249 max_ms=884 behind=29/29 batches=399 daemon_cpu_pct=203 rig_cpu_pct=12
+flood phase=synchronised handshakes=10 unanswered=0 mid_ms=3 max_ms=1402 timed_syncs=27 unanswered=0 mid_ms=0 max_ms=450 behind=0/27 batches=54 daemon_cpu_pct=128 rig_cpu_pct=2
+flood phase=idle handshakes=10 unanswered=0 mid_ms=5 max_ms=5 timed_syncs=30 unanswered=0 mid_ms=0 max_ms=0 behind=0/30 batches=0 daemon_cpu_pct=24 rig_cpu_pct=0
+pool-owner-floor form shape=output_cap_1x16 bytes=23260 median=22.472897ms max=22.516897ms
+pool-owner-floor form shape=input_cap_22x2 bytes=142564 median=17.76427ms max=21.778956ms
+pool-owner-floor form shape=bond_post_at_holdings_cap bytes=17405 median=3.784909ms max=3.797779ms
+pool-owner-floor form shape=design_load_spend bytes=21219 median=4.332147ms max=4.39111ms
+pool-owner-floor form one_proof=184.649934ms worst_form=22.472897ms form_checks_per_proof=8
+pool-owner-floor workers=2 pipeline_busy=false offered=28 first=201.782152ms per_proof=198.134557ms lane_wait=5.366314306s drained=5.568096458s pipeline_blocks=0
+pool-owner-floor workers=2 pipeline_busy=true offered=28 first=200.306418ms per_proof=197.457116ms lane_wait=5.331171984s drained=5.531478402s pipeline_blocks=1
+pool-owner-floor workers=3 pipeline_busy=false offered=28 first=199.628106ms per_proof=7.006524ms lane_wait=2.668656469s drained=2.868284575s pipeline_blocks=0
+pool-owner-floor workers=3 pipeline_busy=true offered=28 first=202.936276ms per_proof=7.920075ms lane_wait=2.69639975s drained=2.899336026s pipeline_blocks=1
+pool-owner-floor workers=4 pipeline_busy=false offered=28 first=201.15484ms per_proof=7.094875ms lane_wait=1.92286047s drained=2.12401531s pipeline_blocks=0
+pool-owner-floor workers=4 pipeline_busy=true offered=28 first=204.896285ms per_proof=12.256222ms lane_wait=1.929093072s drained=2.133989357s pipeline_blocks=1
+end 2026-12-03T22-37-38Z temp 56.0C
+
+# run 2, 2026-12-03
+# git revision 15be4de21015e4afdd3e6b6df4162e0ad89bd665: the same three binaries, cross-built aarch64-unknown-linux-gnu on a build VM, checksums below
+start 2026-12-03T23-11-38Z kernel 7.0.0-1024-raspi governor ondemand temp 48.7C load 0.89 0.45 0.42
+binaries 4aed1c096ce8 shekyld 235bf407f336 shekyl_chain_ingest-4c27a18bfde02e57 999fc5504733 shekyl_engine_core-f907863bae4f04ef 
+testnet stopped rc=0 2026-12-03T23-11-39Z active=inactive
+a_fee_refused_flood rc=0 2026-12-03T23-15-05Z temp 50.6C freqs 1800000 1800000 1800000 1800000 
+live_flood rc=101 2026-12-03T23-20-18Z temp 48.2C freqs 1200000 1800000 1800000 1800000 
+testnet restarted 2026-12-03T23-20-28Z active=active
+pool-owner-floor fee-flood peers=20 offered=560 refused_for_fee=560 samples=17 proofs=0 slowest_reconcile=272.561164ms slowest_read=36.321787ms reconciles=[272.561164ms, 8.720041ms, 8.716134ms, 8.715263ms, 8.720596ms, 8.700411ms, 8.7583ms, 8.68043ms, 8.71893ms, 8.668763ms, 8.66967ms, 8.684375ms, 8.723634ms, 8.698578ms, 8.682782ms, 8.746503ms, 111.74µs] reads=[36.321787ms, 36.222732ms, 36.23251ms, 36.241102ms, 36.222584ms, 36.320398ms, 36.233529ms, 36.213769ms, 36.250492ms, 36.204306ms, 36.255825ms, 36.257398ms, 36.287362ms, 36.270399ms, 36.24577ms, 36.277658ms, 24.999µs]
+flood peers=20 spends_per_batch=188 batch_bytes=996826 phase_secs=30
+flood phase=behind handshakes=9 unanswered=1 mid_ms=1231 max_ms=1804 timed_syncs=28 unanswered=0 mid_ms=310 max_ms=1388 behind=29/29 batches=476 daemon_cpu_pct=244 rig_cpu_pct=14
+flood phase=synchronised handshakes=10 unanswered=0 mid_ms=3 max_ms=1398 timed_syncs=29 unanswered=0 mid_ms=0 max_ms=335 behind=0/29 batches=57 daemon_cpu_pct=131 rig_cpu_pct=2
+flood phase=idle handshakes=10 unanswered=0 mid_ms=5 max_ms=6 timed_syncs=30 unanswered=0 mid_ms=0 max_ms=31 behind=0/30 batches=0 daemon_cpu_pct=21 rig_cpu_pct=0
+thread 'engine::regtest_e2e::flood::a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered' (150671) panicked at shekyl-engine-core/src/engine/regtest_e2e_flood.rs:420:9:
+assertion `left == right` failed: behind: every handshake and timed sync is answered
+  left: (1, 0)
+ right: (0, 0)
+end 2026-12-03T23-20-28Z temp 51.6C
