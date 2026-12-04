@@ -285,7 +285,13 @@ mod tests {
     use super::super::loop_tests::{on_the_loops_runtime, persistent, start_drive};
     use super::super::{Drive, OnionSource, PinSource, SupervisorEnd};
 
+    /// The guard manager, read when the root is claimed: claimed here first,
+    /// as a launch would.
     fn guard_slot(drive: &mut Drive) -> &mut super::GuardSlot {
+        drive
+            .claimed_root()
+            .expect("the root is not refused")
+            .expect("the root is claimed");
         drive
             .managed
             .guards
@@ -344,7 +350,7 @@ mod tests {
     fn a_pin_answer_the_core_gave_up_on_brings_the_manager_home() {
         on_the_loops_runtime(|dir| async move {
             let mut drive = persistent(dir.path());
-            assert!(guard_slot(&mut drive).is_home(), "loaded at the start");
+            assert!(guard_slot(&mut drive).is_home(), "loaded at the claim");
             let manager = guard_slot(&mut drive)
                 .take_home()
                 .expect("the manager is home");

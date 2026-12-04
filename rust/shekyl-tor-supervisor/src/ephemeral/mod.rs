@@ -37,7 +37,7 @@ use shekyl_tor_control_client::directory_cache;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 
 use crate::data_dir::{EphemeralDataDir, KeptLog};
-use crate::InstanceRoot;
+use crate::ClaimedRoot;
 
 mod asker;
 mod kept;
@@ -87,7 +87,7 @@ pub struct DaemonTorConfig {
     pub tor_binary: VerifiedTorBinary,
     /// The instance's root: this boot's data directory, the directory cache
     /// and a persistent onion's guards all live in it.
-    pub root: Arc<InstanceRoot>,
+    pub root: Arc<ClaimedRoot>,
     /// Events the supervisor reads. One sink lives for the boot; each
     /// incarnation gets a clone.
     pub events: EventSink,
@@ -730,11 +730,15 @@ pub(crate) mod tests {
     }
 
     /// `dir`, claimed as an instance's root.
-    fn claimed(dir: &Path) -> Arc<InstanceRoot> {
-        Arc::new(InstanceRoot::claim(dir).expect("the root is claimed"))
+    fn claimed(dir: &Path) -> Arc<ClaimedRoot> {
+        Arc::new(
+            crate::InstanceRoot::at(dir)
+                .claim()
+                .expect("the root is claimed"),
+        )
     }
 
-    fn config_with(binary: VerifiedTorBinary, root: Arc<InstanceRoot>) -> DaemonTorConfig {
+    fn config_with(binary: VerifiedTorBinary, root: Arc<ClaimedRoot>) -> DaemonTorConfig {
         DaemonTorConfig {
             tor_binary: binary,
             root,

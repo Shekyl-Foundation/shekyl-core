@@ -56,7 +56,7 @@ use shekyl_tor_supervisor::{
 use super::inbox::Arrival;
 use super::{
     consensus_sample, incarnation, input_of_ask, sample_keys, say_kept, say_retirement,
-    space_short, sweep_stale_data_dirs, Drive, CONSENSUS_VALID_AFTER, MAX_STREAMS, SOCKS_TIMEOUT,
+    space_short, sweep_stale_data_dirs, Drive, CONSENSUS_VALID_AFTER, MAX_STREAMS,
 };
 
 /// A request's answer, posted back to the loop.
@@ -159,7 +159,7 @@ impl Drive {
         };
         let answered = match action {
             Action::Reap => self.send_reap(number),
-            Action::Spawn(launch) => self.send_launch(number, launch),
+            Action::Spawn(launch) => self.send_launch(number, launch)?,
             Action::SubscribeEvents => self.send_subscribe(number),
             Action::Sample => self.send_sample(number),
             Action::SetConfAvoidDiskWrites => self.send_defer(number),
@@ -275,7 +275,18 @@ impl Drive {
     /// driver abandons the launch, and the task then stops that Tor and
     /// retires its directory itself, so the next launch, which waits for
     /// this task, finds nothing of it.
-    fn send_launch(&mut self, number: u64, launch: Launch) -> Option<Vec<Input>> {
+    ///
+    /// The root is claimed first, before anything is written in it. A
+    /// claim that cannot make the directory answers at once as an unusable
+    /// directory; a refused one is the supervisor's end.
+    fn send_launch(
+        &mut self,
+        number: u64,
+        launch: Launch,
+    ) -> Result<Option<Vec<Input>>, super::SupervisorEnd> {
+        let Some(root) = self.claimed_root()? else {
+            return Ok(Some(vec![Input::DirectoryUnusable { space: None }]));
+        };
         let Launch { binary, directory } = launch;
         // The guards are this boot's, read before anything a launch changes.
         let guard_state = self.managed.guard_state.clone();
@@ -295,7 +306,7 @@ impl Drive {
         // with nothing held creates one.
         let plan = directory.plan(self.kept.take());
         let events = self.events.clone();
-        let root = Arc::clone(&self.root);
+        let socks_timeout = self.socks_timeout;
         let (abandon, abandoned) = watch::channel(false);
         self.launch = Some((number, abandon));
         self.hold_later(number, async move {
@@ -329,7 +340,7 @@ impl Drive {
                     binary,
                     events,
                     REPLY_BOUND,
-                    SOCKS_TIMEOUT,
+                    socks_timeout,
                     guard_state,
                     until,
                 )
@@ -341,7 +352,7 @@ impl Drive {
                         root,
                         events,
                         reply_deadline: REPLY_BOUND,
-                        socks_timeout: SOCKS_TIMEOUT,
+                        socks_timeout,
                         guard_state,
                     },
                     until,
@@ -364,7 +375,7 @@ impl Drive {
             }
             answer
         });
-        None
+        Ok(None)
     }
 
     fn send_subscribe(&self, number: u64) -> Option<Vec<Input>> {
@@ -464,7 +475,7 @@ impl Drive {
         // An onion that keeps its guards is published only through the pin
         // confirmed on this Tor (`TSR-W1`); a per-boot onion's Tor keeps its
         // own, and publishes on its control.
-        let asker = if boot.guards.is_some() {
+        let asker = if boot.guard_state.is_some() {
             let Some(witness) = &self.witness else {
                 return Err(super::SupervisorEnd::UnpinnedPublish);
             };

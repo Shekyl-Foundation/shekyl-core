@@ -6,6 +6,13 @@
 //! The instance's root: the one directory everything it writes or removes
 //! lives in (`TOR_SUPERVISOR_LIFT_ROUND.md` §5.2).
 //!
+//! A host names the root ([`InstanceRoot`]); only the instance claims it
+//! ([`ClaimedRoot`]), before its first spawn, beside the space check, and
+//! nothing is written in it until then (§0.3 item 8). A claim that cannot
+//! make or open the directory holds Tor and is tried again at the cap;
+//! one that finds the root held, or writable by another account, ends the
+//! instance.
+//!
 //! Tor's per-boot directories, their kept logs and tombstones, the public
 //! directory cache and a persistent onion's guard state all resolve inside
 //! it, and the sweep reads only it. Two instances on one host therefore
@@ -32,18 +39,25 @@ use shekyl_tor_control_client::directory_cache::GuardState;
 /// The lock file inside every root. Not a sweep target.
 pub const LOCK_FILE_NAME: &str = "instance.lock";
 
+/// One instance's root as its host names it: a directory, not yet claimed.
+/// The instance claims it ([`Self::claim`]) before it writes anything there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceRoot {
+    dir: PathBuf,
+}
+
 /// One instance's root, claimed: the directory exists, only its account can
 /// write it, and this process holds its lock until the root drops.
-pub struct InstanceRoot {
+pub struct ClaimedRoot {
     dir: PathBuf,
     // Held, not read: dropping it closes the handle, which releases the
     // lock (module doc).
     _lock: RwLock<File>,
 }
 
-impl std::fmt::Debug for InstanceRoot {
+impl std::fmt::Debug for ClaimedRoot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("InstanceRoot")
+        f.debug_struct("ClaimedRoot")
             .field("dir", &self.dir)
             .finish_non_exhaustive()
     }
@@ -120,14 +134,33 @@ impl RootRefused {
 }
 
 impl InstanceRoot {
-    /// Claim `dir` as an instance's root: create it private (0700), or
-    /// refuse one that exists and another account can write; then take its
-    /// lock without waiting. This is the only way to have a root.
+    /// The root at `dir`. Nothing is made or opened.
+    #[must_use]
+    pub fn at(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    /// The root's directory.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.dir
+    }
+
+    /// A persistent onion's guard state, kept in this root. Only its path:
+    /// nothing is read or written here.
+    #[must_use]
+    pub fn guard_state(&self, service_id: &str) -> GuardState {
+        GuardState::for_onion(&self.dir, service_id)
+    }
+
+    /// Claim this root: create it private (0700), or refuse one that exists
+    /// and another account can write; then take its lock without waiting.
+    /// This is the only way to have a [`ClaimedRoot`].
     ///
     /// # Errors
     /// [`RootRefused`], one variant per remedy.
-    pub fn claim(dir: impl Into<PathBuf>) -> Result<Self, RootRefused> {
-        let dir = dir.into();
+    pub fn claim(&self) -> Result<ClaimedRoot, RootRefused> {
+        let dir = self.dir.clone();
         let unusable = |source| RootRefused::Unusable {
             path: dir.clone(),
             source,
@@ -153,9 +186,11 @@ impl InstanceRoot {
             }
             Err(error) => return Err(unusable(error)),
         }
-        Ok(Self { dir, _lock: lock })
+        Ok(ClaimedRoot { dir, _lock: lock })
     }
+}
 
+impl ClaimedRoot {
     /// The root's directory.
     #[must_use]
     pub fn path(&self) -> &Path {
@@ -168,8 +203,8 @@ impl InstanceRoot {
     }
 
     /// A persistent onion's guard state, kept in this root.
-    #[must_use]
-    pub fn guard_state(&self, service_id: &str) -> GuardState {
+    #[cfg(test)]
+    pub(crate) fn guard_state(&self, service_id: &str) -> GuardState {
         GuardState::for_onion(&self.dir, service_id)
     }
 }
@@ -216,20 +251,26 @@ mod tests {
     fn a_second_claim_of_one_root_is_refused_as_held() {
         let parent = tempfile::tempdir().expect("tempdir");
         let dir = parent.path().join("tor");
-        let first = InstanceRoot::claim(&dir).expect("the first claim");
+        let first = InstanceRoot::at(&dir).claim().expect("the first claim");
         assert!(
-            matches!(InstanceRoot::claim(&dir), Err(RootRefused::Held(path)) if path == dir),
+            matches!(InstanceRoot::at(&dir).claim(), Err(RootRefused::Held(path)) if path == dir),
             "the root is held while the first claim lives"
         );
         drop(first);
-        InstanceRoot::claim(&dir).expect("a dropped root can be claimed again");
+        InstanceRoot::at(&dir)
+            .claim()
+            .expect("a dropped root can be claimed again");
     }
 
     #[test]
     fn two_roots_under_one_parent_are_each_claimed() {
         let parent = tempfile::tempdir().expect("tempdir");
-        let _a = InstanceRoot::claim(parent.path().join("a")).expect("a");
-        let _b = InstanceRoot::claim(parent.path().join("b")).expect("b");
+        let _a = InstanceRoot::at(parent.path().join("a"))
+            .claim()
+            .expect("a");
+        let _b = InstanceRoot::at(parent.path().join("b"))
+            .claim()
+            .expect("b");
     }
 
     #[cfg(unix)]
@@ -238,7 +279,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let parent = tempfile::tempdir().expect("tempdir");
         let dir = parent.path().join("tor");
-        let root = InstanceRoot::claim(&dir).expect("claim");
+        let root = InstanceRoot::at(&dir).claim().expect("claim");
         let mode = std::fs::metadata(&dir).expect("meta").permissions().mode();
         assert_eq!(mode & 0o777, 0o700, "a root this claim made is private");
         drop(root);
@@ -248,7 +289,7 @@ mod tests {
         std::fs::set_permissions(&exposed, std::fs::Permissions::from_mode(0o775)).expect("chmod");
         assert!(
             matches!(
-                InstanceRoot::claim(&exposed),
+                InstanceRoot::at(&exposed).claim(),
                 Err(RootRefused::Exposed { mode: 0o775, .. })
             ),
             "a group-writable root is refused, not tightened"

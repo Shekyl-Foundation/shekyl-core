@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 //! Per-boot tor `DataDirectory` for an instance (PWD-E7), inside its root
-//! ([`InstanceRoot`]).
+//! ([`ClaimedRoot`]).
 //!
 //! The wallet supervisor keeps a durable data directory — vanguards and a
 //! stable onion need one. The daemon posture is ephemeral for identity by
@@ -32,7 +32,7 @@ use std::sync::Arc;
 use shekyl_tor_control_client::control::LOG_FILE_NAME;
 use shekyl_tor_control_client::directory_cache::DirectoryCache;
 
-use crate::InstanceRoot;
+use crate::ClaimedRoot;
 
 /// Name prefix of every per-boot directory, kept log and tombstone. The
 /// sweep removes whatever carries it.
@@ -59,7 +59,7 @@ pub const TOR_WRITE_HEADROOM: u64 = 32 * 1024 * 1024;
 /// needs the bytes [`DirectoryCache::copy_bytes`] would write; a reused one
 /// (a respawn into a kept directory) already holds that copy.
 #[must_use]
-pub fn space_needed(root: &InstanceRoot, new_directory: bool) -> u64 {
+pub fn space_needed(root: &ClaimedRoot, new_directory: bool) -> u64 {
     let cache = if new_directory {
         DirectoryCache::at(root.cache_dir()).copy_bytes()
     } else {
@@ -78,7 +78,7 @@ pub fn space_needed(root: &InstanceRoot, new_directory: bool) -> u64 {
 /// as a link; what it points to is not followed (`TOR_SUPERVISOR.md` §8). A
 /// fresh spawn sweeps before it measures free space: otherwise a crashed
 /// boot's directories hold the disk and every retry refuses.
-pub fn sweep_stale_data_dirs(root: &InstanceRoot, spare: Option<&Path>) {
+pub fn sweep_stale_data_dirs(root: &ClaimedRoot, spare: Option<&Path>) {
     let Ok(entries) = fs::read_dir(root.path()) else {
         return;
     };
@@ -125,14 +125,14 @@ pub(crate) struct EphemeralDataDir {
     path: PathBuf,
     /// The root it lives in, held while it does: its lock outlasts every
     /// write and removal inside it.
-    root: Arc<InstanceRoot>,
+    root: Arc<ClaimedRoot>,
 }
 
 impl EphemeralDataDir {
     /// Create a unique 0700 subdirectory of `root`. Leftovers of earlier
     /// incarnations are the caller's sweep ([`sweep_stale_data_dirs`]): a
     /// sweep here would remove the log a retired directory just kept.
-    pub(crate) fn create_in(root: &Arc<InstanceRoot>) -> io::Result<Self> {
+    pub(crate) fn create_in(root: &Arc<ClaimedRoot>) -> io::Result<Self> {
         let path = unique_child(root.path());
         fs::create_dir(&path)?;
         #[cfg(unix)]
@@ -151,7 +151,7 @@ impl EphemeralDataDir {
     }
 
     /// The root this directory lives in.
-    pub(crate) fn root(&self) -> &Arc<InstanceRoot> {
+    pub(crate) fn root(&self) -> &Arc<ClaimedRoot> {
         &self.root
     }
 
@@ -227,11 +227,11 @@ fn unique_child(root: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::LOCK_FILE_NAME;
+    use crate::{InstanceRoot, LOCK_FILE_NAME};
 
     /// `parent`, claimed as an instance's root.
-    fn claimed(parent: &tempfile::TempDir) -> Arc<InstanceRoot> {
-        Arc::new(InstanceRoot::claim(parent.path()).unwrap())
+    fn claimed(parent: &tempfile::TempDir) -> Arc<ClaimedRoot> {
+        Arc::new(InstanceRoot::at(parent.path()).claim().unwrap())
     }
 
     /// The names under `parent`, sorted.

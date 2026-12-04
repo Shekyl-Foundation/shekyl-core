@@ -39,7 +39,7 @@ use super::node::actor::{Line, NodeArrival, NodeInbox, NodeOwner, NodeWoken};
 use super::node::TorSetting;
 use super::{
     drive, prepare, Drive, Inboxes, ManagedStart, OnionSource, PinSource, Prepared, Supervises,
-    Supervisor,
+    Supervisor, SupervisorEnd,
 };
 
 struct NoSync;
@@ -408,7 +408,6 @@ fn start_drive_reporting(
 ) -> (Drive, NodeInbox, NodeOwner) {
     let data_dir = dir.join("data");
     std::fs::create_dir_all(&data_dir).expect("the data directory");
-    let root = InstanceRoot::claim(data_dir.join(super::TOR_ROOT_NAME)).expect("the Tor root");
     let (prepared, feeds) = prepare(None);
     let Prepared {
         node_owner,
@@ -423,7 +422,8 @@ fn start_drive_reporting(
             onion,
             policy: super::policy(),
             virtual_port: 18_021,
-            root: Arc::new(root),
+            root: InstanceRoot::at(data_dir.join(super::TOR_ROOT_NAME)),
+            socks_timeout: super::SOCKS_TIMEOUT,
         },
         inbox,
         node_inbox.poster(),
@@ -628,7 +628,10 @@ fn an_upload_before_the_add_onion_reply_is_read() {
         let up = DaemonTorControl::spawn_keeping(
             DaemonTorConfig {
                 tor_binary: tor,
-                root: Arc::clone(&drive.root),
+                root: drive
+                    .claimed_root()
+                    .expect("the Tor root")
+                    .expect("claimed"),
                 events,
                 reply_deadline: Duration::from_secs(5),
                 socks_timeout: SocksTimeout::TorDefault,
@@ -835,11 +838,125 @@ fn the_networks_verdict_reaches_hiding_and_the_status_through_the_node_layer() {
 }
 
 /// A driver for a persistent onion: its guard manager is loaded from the
-/// onion's own guard directory under `dir`.
+/// onion's own guard directory under `dir` when the root is claimed.
 pub(super) fn persistent(dir: &Path) -> Drive {
     start_drive(
         dir,
         PinSource::Discover(None),
         OnionSource::Persistent(DaemonTorControl::mint_identity().expect("an onion identity")),
     )
+}
+
+/// **Nothing is written in the root until the driver claims it, and it is
+/// claimed once**, for a per-boot onion and for a persistent one, whose
+/// guards live in the root. A started driver has not made its root; the
+/// first claim makes it, private, with its lock, and loads a persistent
+/// onion's guard manager; a second hands back the same claim. Red edits:
+/// claim at the start, or read the guards at the start (either makes the
+/// root before the first launch), or claim on every launch (a second claim
+/// of a held root is refused).
+#[test]
+fn the_root_is_claimed_at_the_first_launch_and_once() {
+    on_the_loops_runtime(|dir| async move {
+        for (name, keeps_guards) in [("per-boot", false), ("persistent", true)] {
+            let dir = dir.path().join(name);
+            let mut drive = if keeps_guards {
+                persistent(&dir)
+            } else {
+                start_drive(&dir, PinSource::Discover(None), OnionSource::PerBoot)
+            };
+            let root = dir.join("data").join(super::TOR_ROOT_NAME);
+            assert!(!root.exists(), "{name}: a started driver wrote its root");
+            assert!(
+                drive.managed.guards.is_none(),
+                "{name}: guards read before the claim"
+            );
+            let first = drive.claimed_root().expect("not refused").expect("claimed");
+            assert_eq!(first.path(), root, "{name}");
+            let mode = std::fs::metadata(&root)
+                .expect("the root")
+                .permissions()
+                .mode();
+            assert_eq!(
+                mode & 0o777,
+                0o700,
+                "{name}: the claim made the root private"
+            );
+            assert_eq!(
+                drive.managed.guards.is_some(),
+                keeps_guards,
+                "{name}: the guard manager is loaded at the claim"
+            );
+            let second = drive.claimed_root().expect("not refused").expect("claimed");
+            assert!(
+                Arc::ptr_eq(&first, &second),
+                "{name}: the root is claimed once"
+            );
+            tokio::task::spawn_blocking(move || drop(drive))
+                .await
+                .expect("the driver drops");
+        }
+    });
+}
+
+/// **A root another process holds ends the supervisor before any launch.**
+/// The root is claimed first by the test; the supervisor's first launch
+/// finds it held and ends with `TorRoot`, and no Tor was started. Red edit:
+/// treat a held root as unusable (Tor is held and the supervisor runs on).
+#[test]
+fn a_held_root_ends_the_supervisor_and_launches_nothing() {
+    stand_in_if_requested();
+    on_the_loops_runtime(|dir| async move {
+        let tor = quiet_tor(
+            dir.path(),
+            concat!(
+                module_path!(),
+                "::a_held_root_ends_the_supervisor_and_launches_nothing"
+            ),
+        );
+        let root = dir.path().join("data").join(super::TOR_ROOT_NAME);
+        let _held = InstanceRoot::at(&root).claim().expect("the test's claim");
+        let mut supervisor = supervise(dir.path(), tor, super::policy());
+        let end = tokio::time::timeout(Duration::from_secs(5), supervisor.ended())
+            .await
+            .expect("a held root ends the supervisor");
+        assert!(matches!(end, SupervisorEnd::TorRoot(_)), "{end:?}");
+        assert!(launches(dir.path()).is_empty(), "a Tor was launched");
+    });
+}
+
+/// **A root that cannot be made holds Tor, and the node runs on** (§5.2's
+/// row). A file stands where the root goes; the first launch's claim cannot
+/// make the directory, so Tor is held as an unusable directory, no Tor is
+/// started, the supervisor answers, and the file is left as it was. Red
+/// edit: end the supervisor on an unusable root.
+#[test]
+fn an_unusable_root_holds_tor_and_the_supervisor_runs_on() {
+    stand_in_if_requested();
+    on_the_loops_runtime(|dir| async move {
+        let tor = quiet_tor(
+            dir.path(),
+            concat!(
+                module_path!(),
+                "::an_unusable_root_holds_tor_and_the_supervisor_runs_on"
+            ),
+        );
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).expect("the data directory");
+        let root = data_dir.join(super::TOR_ROOT_NAME);
+        std::fs::write(&root, b"not a directory").expect("the file in the way");
+        let supervisor = supervise(dir.path(), tor, super::policy());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let status = status_of(&supervisor, "the held launch").await;
+        assert_eq!(status.cause, Some(TorCause::Unusable(None)), "{status:?}");
+        assert!(launches(dir.path()).is_empty(), "a Tor was launched");
+        assert_eq!(
+            std::fs::read(&root).expect("the file"),
+            b"not a directory",
+            "the file in the way is left as it was"
+        );
+        tokio::time::timeout(Duration::from_secs(5), supervisor.shutdown())
+            .await
+            .expect("the stop");
+    });
 }

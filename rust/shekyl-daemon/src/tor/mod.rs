@@ -50,9 +50,9 @@ use shekyl_tor_control_client::supervisor::{
 use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMode};
 use shekyl_tor_status::{held_at_start_sentence, install_sentence, TorStatus};
 use shekyl_tor_supervisor::{
-    space_needed, sweep_stale_data_dirs, CacheSave, DaemonTorControl, DaemonTorStartError,
-    InstanceRoot, IsolationPair, KeptDataDir, KeptLog, KeptSave, Retirement, RootRefused,
-    TombstoneEnd, TorDeath,
+    space_needed, sweep_stale_data_dirs, CacheSave, ClaimedRoot, DaemonTorControl,
+    DaemonTorStartError, InstanceRoot, IsolationPair, KeptDataDir, KeptLog, KeptSave, Retirement,
+    RootRefused, TombstoneEnd, TorDeath,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -745,16 +745,16 @@ async fn drive(
             .await;
         return Ok(());
     };
-    let root =
-        InstanceRoot::claim(&tor_root).map_err(|refused| SupervisorEnd::TorRoot(refused.into()))?;
     let to_node = node.poster();
     let to_instance = instance.poster();
+    // Named, not claimed: the driver claims it before its first launch.
     let start = ManagedStart {
         pin,
         onion,
         policy,
         virtual_port,
-        root: Arc::new(root),
+        root: InstanceRoot::at(&tor_root),
+        socks_timeout: SOCKS_TIMEOUT,
     };
     let managed = Drive::start(start, instance, to_node, network.clone())?.run();
     let node = NodeActor::new(connectors, node, network, Some(to_instance), tor_root)?.run();
@@ -775,8 +775,10 @@ struct ManagedStart {
     policy: Policy,
     /// The onion's virtual port.
     virtual_port: u16,
-    /// The managed Tor's root, claimed.
-    root: Arc<InstanceRoot>,
+    /// The managed Tor's root, unclaimed: the driver claims it.
+    root: InstanceRoot,
+    /// Tor's SOCKS timeout: the dialer's window, so one computation.
+    socks_timeout: SocksTimeout,
 }
 
 /// What a managed Tor holds for the boot: the binary's source, the onion
@@ -792,8 +794,9 @@ struct ManagedBoot {
     /// A persistent onion's kept guards, handed to every launch; `None` for
     /// a per-boot onion.
     guard_state: Option<GuardState>,
-    /// A persistent onion's second-layer guard manager (`TSR-W1`); `None`
-    /// for a per-boot onion, whose Tor keeps its own.
+    /// A persistent onion's second-layer guard manager (`TSR-W1`), loaded
+    /// from the root once it is claimed; `None` before that, and always for
+    /// a per-boot onion, whose Tor keeps its own.
     guards: Option<guards::GuardSlot>,
     /// The probe's isolation pair, held beside the onion for the boot.
     probe_pair: IsolationPair,
@@ -823,12 +826,12 @@ impl ManagedBoot {
             ),
         };
         let probe_pair = IsolationPair::mint().map_err(|_| SupervisorEnd::NoProbeIsolation)?;
-        let guards = guard_state.as_ref().map(guards::GuardSlot::load);
+        // The guards are read from the root only once it is claimed.
         Ok(Self {
             pin,
             onion: Arc::new(onion),
             guard_state,
-            guards,
+            guards: None,
             probe_pair,
         })
     }
@@ -851,6 +854,7 @@ impl Drive {
             policy,
             virtual_port,
             root,
+            socks_timeout,
         } = start;
         let engine = network.engine();
         let owner = engine
@@ -859,7 +863,7 @@ impl Drive {
         let managed = ManagedBoot::mint(pin, onion, &root)?;
         // An onion that keeps its guards pins them before each publish
         // (`TSR-W1`); a per-boot onion's Tor keeps its own.
-        let vanguards = if managed.guards.is_some() {
+        let vanguards = if managed.guard_state.is_some() {
             VanguardsMode::Managed
         } else {
             VanguardsMode::Off
@@ -880,6 +884,8 @@ impl Drive {
             managed,
             node,
             root,
+            claimed: None,
+            socks_timeout,
             events: poster.events(),
             poster,
             inbox,
@@ -909,6 +915,41 @@ impl Drive {
         drive.fold_after_start(first, started);
         Ok(drive)
     }
+
+    /// The claimed root, claiming it on the first call: a pre-spawn
+    /// precondition, beside the space check (§0.3 item 8). `Ok(None)` when
+    /// the directory cannot be made or opened: Tor is held, and the next
+    /// launch tries again. A root held by another process, or writable by
+    /// another account, ends the supervisor.
+    pub(super) fn claimed_root(&mut self) -> Result<Option<Arc<ClaimedRoot>>, SupervisorEnd> {
+        if let Some(root) = &self.claimed {
+            return Ok(Some(Arc::clone(root)));
+        }
+        match self.root.claim() {
+            Ok(root) => {
+                let root = Arc::new(root);
+                self.claimed = Some(Arc::clone(&root));
+                // A persistent onion's guards live in the root: read now,
+                // and not before, since nothing in the root is touched
+                // until it is claimed.
+                self.managed.guards = self
+                    .managed
+                    .guard_state
+                    .as_ref()
+                    .map(guards::GuardSlot::load);
+                Ok(Some(root))
+            }
+            Err(refused @ RootRefused::Unusable { .. }) => {
+                tracing::warn!(
+                    target: "global",
+                    "{refused}. {}; Tor is held and tried again",
+                    refused.remedy()
+                );
+                Ok(None)
+            }
+            Err(refused) => Err(SupervisorEnd::TorRoot(refused.into())),
+        }
+    }
 }
 
 /// The process, the directory, and the route. The phase lives in [`Core`].
@@ -922,9 +963,14 @@ struct Drive {
     /// The node layer's inbox: where this loop reports, and asks for its
     /// lines (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3).
     node: NodePoster,
-    /// The managed Tor's root: everything this Tor writes or removes is in
-    /// it, and its lock is held while this driver is.
-    root: Arc<InstanceRoot>,
+    /// The managed Tor's root as the daemon named it.
+    root: InstanceRoot,
+    /// The root, once this driver has claimed it: everything this Tor writes
+    /// or removes is in it, and its lock is held while this driver is.
+    /// `None` until the first launch claims it (§0.3 item 8).
+    claimed: Option<Arc<ClaimedRoot>>,
+    /// Tor's SOCKS timeout, handed to every launch.
+    socks_timeout: SocksTimeout,
     /// The sink Tor's control connection routes its events into. Each
     /// incarnation gets a clone; the drop count spans them all.
     events: EventSink,
@@ -1515,7 +1561,7 @@ fn observed_death(death: TorDeath) -> Option<Input> {
 /// any replacement (§5, "Data directory unusable"). `new_directory` counts
 /// the cache a created directory is seeded from; a reused one already holds
 /// it. An unreadable figure starts Tor anyway.
-fn space_short(root: &InstanceRoot, new_directory: bool) -> Option<Input> {
+fn space_short(root: &ClaimedRoot, new_directory: bool) -> Option<Input> {
     let needed = space_needed(root, new_directory);
     match shekyl_node::free_bytes(root.path()) {
         Ok(available) if available < needed => Some(Input::DirectoryUnusable {

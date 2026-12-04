@@ -36,7 +36,8 @@ use crate::ephemeral::tests::wait_for_the_network;
 use crate::probe::{probe_own_onion, ProbeDial};
 use crate::test_support::tor_binary;
 use crate::{
-    DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, InstanceRoot, IsolationPair, OnionPow,
+    ClaimedRoot, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, InstanceRoot,
+    IsolationPair, OnionPow,
 };
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 
@@ -123,7 +124,7 @@ fn request() -> Vec<u8> {
 
 fn subscribed_config(
     binary: VerifiedTorBinary,
-    root: Arc<InstanceRoot>,
+    root: Arc<ClaimedRoot>,
     events: EventSink,
 ) -> DaemonTorConfig {
     DaemonTorConfig {
@@ -137,8 +138,8 @@ fn subscribed_config(
 }
 
 /// `dir`, claimed as an instance's root.
-fn claimed(dir: &std::path::Path) -> Arc<InstanceRoot> {
-    Arc::new(InstanceRoot::claim(dir).expect("the root is claimed"))
+fn claimed(dir: &std::path::Path) -> Arc<ClaimedRoot> {
+    Arc::new(InstanceRoot::at(dir).claim().expect("the root is claimed"))
 }
 
 async fn subscribe(boot: &DaemonTorControl) {
