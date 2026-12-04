@@ -323,9 +323,15 @@ shekyl-p-serve = { path = "../shekyl-p-serve" }
 # the C++ daemon judges it (CEN-F14), so the producer crate and the rules
 # crate's public definitions (`EMISSION_SPLIT_EPOCH`, the rule set's
 # unlock window) are read here, not restated. Test-only; both are already
-# normal dependencies of shekyl-chain-ingest (rule 17).
+# normal dependencies of shekyl-chain-ingest (rule 17). The live flood
+# (`regtest_e2e_flood.rs`, BA-T48) floods with the rules' own fixture
+# spend, form-valid and refused for its fee (`harness`, test-only).
 shekyl-block-template = { path = "../shekyl-block-template" }
-shekyl-chain-rules = { path = "../shekyl-chain-rules" }
+shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
+# The live flood's peers each dial from their own loopback host, which a
+# socket bound before it connects gives and `std` cannot. Already in the
+# lock through shekyl-levin's dev edge (rule 17).
+socket2 = "0.6"
 # The embargo walks wait for a real embargo fire
 # (`shekyl_relay::embargo_fire_wait_secs`, `embargo_quiet_wait_secs`). The
 # harness does not spell the seconds. Dev edge only: the wallet does not link the relay.

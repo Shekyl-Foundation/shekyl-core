@@ -33,10 +33,19 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// The proof workers the owner feeds. **Provisional:** a structural floor
-/// (one for the chain alone, one for everything else) until it is measured
-/// on the floor device with the block pipeline running (build brief §10).
-pub const PROOF_WORKERS: usize = 2;
+/// The proof workers the owner feeds, one of them the chain's alone (Rick,
+/// 2026-12-01, from the floor session `BA-T48`,
+/// `docs/benchmarks/pool_owner_floor_pi4_20261130.md`). At the design load
+/// three halve the relayed lane's wait against two (2.6 s against 5.2 s on
+/// the floor device); a fourth buys 0.7 s more.
+///
+/// A constant, never scaled by the cores: the embargo is derived from the
+/// relayed lane's wait on the floor device (`RV-Q1`), and a count that grew
+/// with the machine would leave that derivation true on the floor device
+/// alone. The contention with block validation is small: while the node is
+/// behind the relayed lane waits and is not judged, so these workers are
+/// idle through a sync and compete only at the tip, one block at a time.
+pub const PROOF_WORKERS: usize = 3;
 
 /// Who asked, for the relayed lane. A local fact, never a claim of the
 /// asker's.
@@ -68,6 +77,26 @@ impl From<Outside> for Source {
         }
     }
 }
+
+/// What a waiting offer's parsed transaction holds in memory, at most, per
+/// byte its source is charged for it (its serialized length; Rick,
+/// 2026-12-01, `POOL_OWNER_ROUND.md` §5g). An upper bound over every shape
+/// the door's parse admits, not an average.
+///
+/// A shard id is a varint of one or two bytes and eight bytes parsed, so
+/// the ratio is highest where that list is the whole transaction. The door
+/// admits a proof-less bond post — no funding spend, no outputs, no
+/// prunable region — and at the holdings cap that post is 10,141 bytes
+/// holding 35,484 (3.50). Inside one varint width the ratio moves in one
+/// direction, so the cap is the top of the two-byte band. A balanced post
+/// carries proofs, which only lower the ratio. The wire reads the list at
+/// exactly its count; grown by pushes, the proof-less post one past half
+/// the cap holds about 5.9 times its bytes.
+///
+/// So a source's waiting offers hold at most this many times its budget in
+/// parsed transactions. A peer's offer also keeps its bytes once more, in
+/// the relay's reply, to stem or fluff on admission.
+pub const PARSED_HELD_PER_CHARGED_BYTE: usize = 4;
 
 /// One source's bound, held where its offers are made. Shared by every
 /// handle that offers as that source (the operator's are clones of one).

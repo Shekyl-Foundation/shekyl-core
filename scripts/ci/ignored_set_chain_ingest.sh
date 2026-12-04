@@ -94,7 +94,9 @@ helpers=(
   'bench_fixture_tests::regenerate_block_path_fixtures'
   # The pool owner's floor figures (A6, A7): run on the floor device by the
   # floor run sheet, not on a CI runner (rule 176).
+  'pool_owner_floor_tests::a_fee_refused_flood_leaves_the_chain_and_reads_served'
   'pool_owner_floor_tests::a_relayed_flood_leaves_the_chain_and_reads_served'
+  'pool_owner_floor_tests::the_form_step_at_its_worst'
   'pool_owner_floor_tests::the_owners_threads'
   'pool_owner_floor_tests::the_relayed_lane_at_the_design_load'
 )

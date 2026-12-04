@@ -4024,6 +4024,7 @@ dependencies = [
  "shekyl-units",
  "shekyl-win-sec",
  "shekyl-wire",
+ "socket2",
  "tempfile",
  "thiserror",
  "tokio",

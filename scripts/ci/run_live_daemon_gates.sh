@@ -448,8 +448,16 @@ ARMED_EMBARGO=(
 #     did not start (SHEKYL_BENCH_DAEMON_RPC); without that daemon it has
 #     nothing to do. Not a pass/fail proposition: the crash harness judges
 #     the subject, and the source only feeds it.
+#   flood::a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered
+#     — BA-T48's live flood (POOL_OWNER_ROUND.md §5g): twenty peers flood a
+#     daemon for three timed phases while probes read its handshakes and
+#     timed syncs. A registered floor measurement, run by hand on the floor
+#     device (FLOOR_RUN_SHEET.md §10); its times mean something there and
+#     nowhere else, and on a CI runner it would spend minutes of every
+#     run's cores for a figure no one reads.
 DECIDED_DARK=(
   engine::regtest_e2e::bench_source::bench_tx_source
+  engine::regtest_e2e::flood::a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered
   engine::regtest_e2e::capture_chain_keeps_its_datadir
   engine::regtest_e2e::sync::a_node_and_an_alpha_11_node_refuse_each_other_cleanly
   engine::regtest_e2e::generate_ct2_tier_b_fixture
