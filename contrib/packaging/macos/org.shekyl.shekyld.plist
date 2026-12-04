@@ -11,8 +11,8 @@
   /Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist with @NETWORK@
   replaced, and starts it. launchd loads every plist there at boot.
 
-  launchd runs shekyld-supervise as the account shekyl. The words after the
-  script's path are shekyld's arguments. The script checks the configuration
+  launchd runs the network's shekyld-supervise as the account shekyl. The
+  words after the script's path are shekyld's arguments. The script checks the configuration
   with them plus `config-verify` and then starts the daemon. It is also the
   restart policy: launchd's KeepAlive counts only exit 0 as clean, and the
   Linux unit counts exit 130 clean too (Rick, 2026-11-21), so launchd does
@@ -27,7 +27,7 @@
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/sh</string>
-		<string>/usr/local/libexec/shekyl/shekyld-supervise</string>
+		<string>/usr/local/libexec/shekyl/@NETWORK@/shekyld-supervise</string>
 		<string>--service</string>
 		<string>--network</string>
 		<string>@NETWORK@</string>

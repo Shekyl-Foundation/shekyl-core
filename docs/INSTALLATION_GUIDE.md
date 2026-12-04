@@ -313,18 +313,29 @@ sudo ./launchd/shekyld-install testnet
 ```
 
 The installer creates `shekyl`, a hidden system account with no login, no
-home and no administrator rights, and refuses to continue if an account of
-that name is a login, an administrator or has a sudo rule. It puts
-`shekyld`, its Tor bundle and the supervisor in `/usr/local/libexec/shekyl`
-and creates `/var/db/shekyl` (the data home, 0700),
+home and no administrator rights. It refuses to continue if an account or
+group of that name already exists and could give the daemon more than its
+own files: a login, an administrator, a member of `wheel`, a sudo rule, a
+uid or gid outside the system range or shared with another account, or a
+group with other members. It checks again once the account exists, and
+removes what it created if that check refuses. It creates
+`/var/db/shekyl` (the data home, 0700),
 `/Library/Application Support/Shekyl` (where a wallet on this computer
-finds the service), `/var/log/shekyl/<network>` and `/etc/shekyl`. It then
-checks the configuration as `shekyl`, writes
-`/Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist` and starts it.
-launchd starts it again at every boot. The settings file is
+finds the service), `/var/log/shekyl/<network>` and `/etc/shekyl`.
+
+Each network gets its own copy of `shekyld`, its Tor bundle and the
+supervisor, in `/usr/local/libexec/shekyl/<network>`. The installer puts
+the new copy beside the installed one and checks the configuration with
+it, as `shekyl`, while the service keeps running. If the daemon refuses the
+configuration, the installer removes the new copy and changes nothing. If
+it accepts, the installer stops the service, puts the new copy in place,
+writes `/Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist` and
+starts it. launchd starts it again at every boot. The settings file is
 `/etc/shekyl/shekyld-<network>.toml` when you make one (root:shekyl 0640).
 Running the installer again, from this archive or a newer one, reinstalls
-the files and restarts the service.
+that network's copy and restarts its service; another network on the same
+computer keeps running on its own copy, so two networks can run different
+releases.
 
 The daemon runs as `shekyl` with `--service`. Before every start the
 supervisor checks the configuration with the same arguments, and it
