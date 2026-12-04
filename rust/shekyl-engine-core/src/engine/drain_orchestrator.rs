@@ -905,6 +905,9 @@ pub(crate) async fn orchestrate_drain(
         tree_root: tree.tree_root,
         tree_depth: tree.tree_depth,
     };
+    // Kept for the failure-only path fold after a refused self-verify
+    // (`CA-7`); the batch below is consumed into the operands.
+    let diagnosis = paths.clone();
     let funding: Vec<FundingInputContext> = selected
         .into_iter()
         .zip(paths.into_paths().map(|(_, path)| path.into_parts()))
@@ -937,7 +940,13 @@ pub(crate) async fn orchestrate_drain(
             payment_amount: moved.payment().to_raw(),
             fee: ctx.fee,
         })
-        .await?;
+        .await
+        .map_err(|e| {
+            match super::signing_assembly::path_fault_after_self_check(e.sign_fault(), &diagnosis) {
+                Some(fault) => DrainOrchestrationError::Tree(CurveTreeHandleError::Client(fault)),
+                None => DrainOrchestrationError::from(e),
+            }
+        })?;
     Ok(OrchestratedDrain {
         assembled,
         moved,

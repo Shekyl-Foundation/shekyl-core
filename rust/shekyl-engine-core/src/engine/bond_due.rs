@@ -497,6 +497,9 @@ where
             tree_root: tree.tree_root,
             tree_depth: tree.tree_depth,
         };
+        // Kept for the failure-only path fold after a refused self-verify
+        // (`CA-7`); the batch below is consumed into the operands.
+        let diagnosis = paths.clone();
         let funding: Vec<FundingInputContext> = selection
             .records
             .into_iter()
@@ -520,6 +523,18 @@ where
         stake
             .assemble_bond(handle, ticket, holdings, funding, tree_ctx, fee.to_raw())
             .await
+            .map_err(|e| {
+                match super::signing_assembly::path_fault_after_self_check(
+                    e.sign_fault(),
+                    &diagnosis,
+                ) {
+                    Some(fault) => StakeEngineError::from(BondAssemblyError::build(
+                        "membership self-check",
+                        format!("{:?}", CurveTreeHandleError::Client(fault)),
+                    )),
+                    None => e,
+                }
+            })
     }
 }
 

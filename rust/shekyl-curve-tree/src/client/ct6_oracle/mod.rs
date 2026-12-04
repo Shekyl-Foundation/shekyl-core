@@ -738,6 +738,7 @@ mod ring;
 
 // Capture's own passes: what the fold wrote, graded against what assembly
 // builds from the whole tree.
+mod ca7_timing;
 mod capture;
 mod expected;
 

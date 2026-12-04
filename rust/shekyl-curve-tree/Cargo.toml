@@ -28,6 +28,9 @@ redb = { workspace = true }
 # through FFI, so leaf construction cannot diverge (CT2_DRAIN_ORDER.md
 # §3.2).
 shekyl-fcmp = { path = "../shekyl-fcmp" }
+# Constant-time membership and slot masks in the path check (`CA-7`). Already
+# in this crate's graph through `shekyl-fcmp`.
+subtle = { version = "2.4", default-features = false }
 # Single owner of the `0x07` entry's 32/32 byte split
 # (`PQC_LEAF_POINT_LEN` / `PQC_LEAF_RECORD_LEN`). Already in this crate's
 # production graph transitively (`shekyl-fcmp` re-exports its

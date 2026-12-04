@@ -1,6 +1,7 @@
 use std_shims::{vec, vec::Vec};
 
 use ciphersuite::{group::ff::Field as _, Ciphersuite};
+use subtle::{Choice, ConstantTimeEq};
 
 use ec_divisors::DivisorCurve;
 
@@ -44,6 +45,11 @@ where
 {
     /// The spent output's `CM.x` is the chunk entry for this output: the
     /// opening point and the tree encoding cannot disagree.
+    ///
+    /// Constant-time in the spent output's position (Shekyl `CA-7`): every
+    /// leaf is compared, each comparison is `ct_eq` on all four members, and
+    /// the results are folded into one `Choice`, so no branch and no
+    /// iteration count depends on which leaf is the spent one.
     fn opening_matches_chunk(&self) -> bool {
         if self.leaves.len() != self.leaves_cm_x.len() {
             return false;
@@ -51,10 +57,14 @@ where
         let Some((cm_x, _)) = <C::OC as Ciphersuite>::G::to_xy(self.output_cm) else {
             return false;
         };
-        self.leaves
-            .iter()
-            .zip(self.leaves_cm_x.iter())
-            .any(|(leaf, x)| leaf == &self.output && *x == cm_x)
+        let mut found = Choice::from(0);
+        for (leaf, x) in self.leaves.iter().zip(self.leaves_cm_x.iter()) {
+            found |= leaf.O.ct_eq(&self.output.O)
+                & leaf.I.ct_eq(&self.output.I)
+                & leaf.C.ct_eq(&self.output.C)
+                & x.ct_eq(&cm_x);
+        }
+        bool::from(found)
     }
 }
 

@@ -1179,6 +1179,7 @@ dependencies = [
  "shekyl-fcmp-proofs",
  "shekyl-helioselene",
  "shekyl-types",
+ "subtle",
  "thiserror",
  "tracing",
  "zeroize",
