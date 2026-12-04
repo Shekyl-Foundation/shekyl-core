@@ -263,6 +263,9 @@
 3	SpendAuthAndLinkability Multisig	rust/shekyl-fcmp-proofs/src/sal/multisig.rs	(transcript.domain_separate)	frozen-inherited	enclosed-by:Shekyl FROST SAL v1	-	plain		byte-identical to monero-oxide fcmp++ sal/multisig.rs:319
 3	FROST-ED25519-FCMP++-v1	rust/shekyl-fcmp-proofs/src/sal/multisig.rs	Ed25519T::CONTEXT	frozen-inherited	enclosed-by:Shekyl FROST SAL v1	-	plain		byte-identical to monero-oxide fcmp++ sal/multisig.rs:47
 3	Ed25519 Monero T	rust/shekyl-fcmp-proofs/src/sal/multisig.rs	Ed25519T::ID	frozen-inherited	enclosed-by:Shekyl FROST SAL v1	-	plain		byte-identical to monero-oxide fcmp++ sal/multisig.rs:36
+3	FROST	rust/shekyl-frost/src/sign.rs	(transcript.domain_separate)	frozen-inherited	enclosed-by:Shekyl FROST SAL v1	-	plain		serai's modular-frost 0.11.1 (first-party 2026-12-04): sign() separates its binding of every participant's preprocess in the algorithm's transcript; byte-identical to the published crate
+3	nonce	rust/shekyl-frost/src/nonce.rs	(NonceCommitments::transcript domain_separate)	frozen-inherited	enclosed-by:Shekyl FROST SAL v1	-	plain		serai's modular-frost 0.11.1: one nonce's commitments in the algorithm's transcript; byte-identical to the published crate
+3	commitments	rust/shekyl-frost/src/nonce.rs	(Commitments::transcript domain_separate)	frozen-inherited	enclosed-by:Shekyl FROST SAL v1	-	plain		serai's modular-frost 0.11.1: a participant's preprocess commitments in the algorithm's transcript; byte-identical to the published crate
 #
 # ── Mechanism 4 — Blake2b DST ──────────────────────────────────────────
 4	Shekyl FCMP++ SAL full v1	rust/shekyl-fcmp-proofs/src/sal/mod.rs	SAL_FULL_DST	shekyl-live	input:TxSignableHash	-	auth		
@@ -328,6 +331,9 @@
 1	shekyl/domain-b-v1	rust/shekyl-crypto-hash/src/lib.rs	(cfg(test) inline)	test-only	-	-	-		domain-separation smoke test
 1	shekyl/randomx-rotating-corpus-v1	rust/shekyl-randomx-differential/src/rotating_corpus.rs	ROTATING_CORPUS_CUSTOMIZATION	test-only	-	-	-		rotating differential-lane corpus seed = cSHAKE256-32(customization, index_le); derived-not-drawn so a red reproduces by index (MUTATION_REGIME MR-R1). Test-harness surface, not consensus: never mixed with RANDOM_CORPUS_SEED_V1 (bare SHA-256, positionally bound to the canonical tables)
 1	shekyl/chain-forge/seed-v1	rust/shekyl-chain-forge/src/seed.rs	SEED_CUSTOMIZATION	test-only	-	-	-		the chain forge's seed derivation (CHAIN_FORGE.md §5.1). seed_for(plan_seed, role, index) = cSHAKE256(customization, plan_seed ‖ role ‖ index_le8)[..32]. seed_for_message(plan_seed, role, message) = cSHAKE256(customization, plan_seed ‖ role_len_le8 ‖ role ‖ message)[..32], for a producer receipt whose transcript the plan does not number. A role name starts with a letter and is shorter than 32 bytes, so the two preimages cannot meet. Every seed a forged regtest chain draws its randomness from, public by design (the plan carries it); the crate is NOT_SHIPPED (shipped_graph.py) and its executor a test-kind target
+3	d	rust/shekyl-transcript/src/tests.rs	(test_transcript domain_separate)	test-only	-	-	-		serai's flexible-transcript 0.3.4 (first-party 2026-12-04): its transcript test suite, cfg(any(test, feature = "tests"))
+3	d1	rust/shekyl-transcript/src/tests.rs	(test_transcript domain_separate)	test-only	-	-	-		serai's flexible-transcript 0.3.4: its transcript test suite, two transcripts separated apart
+3	d2	rust/shekyl-transcript/src/tests.rs	(test_transcript domain_separate)	test-only	-	-	-		serai's flexible-transcript 0.3.4: its transcript test suite, two transcripts separated apart
 5	shekyl/schnorr-test-v1	rust/shekyl-crypto-pq/src/schnorr.rs	DOMAIN	test-only	-	-	-		cfg(test) module schnorr domain
 #
 # ── RETIRED AFTER GENESIS — labels mainnet used, never to be reused ───────────
@@ -339,6 +345,7 @@
 # The binding gate refuses any Rust source holding b"<literal>" for a row here.
 #
 # ── EXCLUDED — named, not domain separation for our purposes ────────────────
+x	signatures	rust/shekyl-schnorr/src/aggregate.rs	(SchnorrAggregate transcript domain_separate)	excluded	-	-	-		serai's schnorr-signatures 0.5.3 (first-party 2026-12-04): half-aggregation's transcript label, under a domain its caller passes; no Shekyl crate aggregates, so it separates nothing of ours. Two sites (SchnorrAggregate::verify, SchnorrAggregator::new)
 x	RandomX\x03	rust/shekyl-pow-randomx/src/argon2d.rs	RANDOMX_ARGON_SALT	excluded	-	-	-		RandomX upstream Argon2d salt (configuration.md §7.1), byte-identical; not a Shekyl domain
 x	Tor safe cookie authentication server-to-controller hash	rust/shekyl-tor-control-client/src/control/safecookie.rs	(SAFECOOKIE HMAC key)	excluded	-	-	-		Tor control-protocol constant, not our DST
 x	.onion checksum	rust/shekyl-onion-v3/src/lib.rs	ONION_CHECKSUM_PREFIX	excluded	-	-	-		Tor v3 onion-address checksum prefix, protocol-fixed. One home: wallet OnionIdentity and daemon ServingEndpoint both read shekyl-onion-v3.

@@ -63,8 +63,19 @@ status:
 | `b"FROST-ED25519-FCMP++-v1"` (`Ed25519T::CONTEXT`) | FROST protocol context | same FROST session-binding change — old and new participants compute different binding factors, so **no multisig session completes** |
 | `b"SpendAuthAndLinkability Multisig"` (`transcript.domain_separate`) | SAL multisig transcript root | re-computes the multisig SAL challenge; **every multisig SAL proof fails to verify → multisig-held funds become unspendable** |
 
-These are marked inline with `// FROZEN DST (inherited)`. They are **not** rule-93
-targets and are skipped by any rebrand sweep. A `MONERO_`→`SHEKYL_` identifier sweep
+Three more are serai's own, in `shekyl-frost` (serai's `modular-frost` 0.11.1,
+first-party since 2026-12-04, its sources as published). Each separates part of the
+algorithm transcript the SAL multisig signs under, which `b"Shekyl FROST SAL v1"` roots:
+
+| DST byte-string | Mechanism | Consequence of changing a single byte |
+|---|---|---|
+| `b"FROST"` (`sign.rs`, `transcript.domain_separate`) | FROST's binding of the preprocesses | participants bind the preprocesses under different bytes, so their binding factors and the SAL challenge differ — **no multisig session completes** |
+| `b"nonce"` (`nonce.rs`, `NonceCommitments::transcript`) | one nonce's commitments | same: a different transcript, so **no multisig session completes** between old and new participants |
+| `b"commitments"` (`nonce.rs`, `Commitments::transcript`) | a participant's preprocess commitments | same: **no multisig session completes** between old and new participants |
+
+The first three are marked inline with `// FROZEN DST (inherited)`; serai's three keep
+their sources as published and are held by this table and the registry. None of the six is a
+rule-93 target, and any rebrand sweep skips them. A `MONERO_`→`SHEKYL_` identifier sweep
 does not touch them (they are hash-input bytes, not identifiers).
 
 **Not frozen — the LIVE sibling.** `b"Shekyl FROST SAL v1"`

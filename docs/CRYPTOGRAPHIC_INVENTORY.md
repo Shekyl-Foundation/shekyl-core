@@ -313,11 +313,21 @@ with no production caller does before genesis (the registry's retired
 section, 2026-11-05). Mechanism 2 is 46, and the five mechanisms total
 130 (135 with the two micro-buckets).
 
+The 2026-12-04 refresh (serai's crypto crates first-party, #1631) adds three
+frozen-inherited mechanism-3 labels: `shekyl-frost`'s `FROST`, `nonce` and
+`commitments`, which separate parts of the algorithm transcript the SAL
+multisig signs under (`FROZEN_DOMAIN_SEPARATORS.md`). They were in the graph
+before as the published `modular-frost`; they are rowed now because the crate
+is workspace code. `shekyl-schnorr`'s half-aggregation label (`signatures`)
+is an excluded row, since no Shekyl crate aggregates, and
+`shekyl-transcript`'s test suite adds three test-only rows. Mechanism 3 is 7,
+and the five mechanisms total 133 (138 with the two micro-buckets).
+
 | Mechanism | Entry point | Count | Frozen-inherited |
 |---|---|---|---|
 | 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 58 | 0 |
 | 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 39 infos | 0 |
-| 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 4 | 3 |
+| 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 7 | 6 |
 | 4 — Blake2b DST | first `Blake2b512::update`; `sal_dst` tags | 8 | 0 |
 | 5 — keccak / schnorr challenge DST | schnorr domain; `keccak256(..)` hash-to-point/scalar prefix | 14 | 8 |
 | 6 — SHA3-256 direct-prefix (micro-bucket) | prefix fed straight to `Sha3_256` | 1 | 0 |
@@ -328,8 +338,8 @@ three info labels (`shekyl-ed25519-spend/-view/-ml-kem-768`) are reused by the w
 derivation and the harness fixture wallet's test-only derivation, which differ only by
 salt — legitimately distinct, not a collision.
 
-**Frozen vs. live.** 11 of the 136 are **frozen-inherited** (mech-3: the FROST
-ciphersuite id/context and the SAL-multisig transcript root; mech-5: the FCMP++
+**Frozen vs. live.** 14 of the 139 are **frozen-inherited** (mech-3: the FROST
+ciphersuite id/context, the SAL-multisig transcript root and three of `shekyl-frost`'s own labels; mech-5: the FCMP++
 generator and Bulletproof(+) DSTs). Frozen strings are byte-identical to the
 un-vendored upstream, are pinned by derived-output KATs, and are **rule-93
 carve-outs** (a rebrand sweep skips them) — enumerated with per-seam consequences in
