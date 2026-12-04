@@ -44,10 +44,10 @@ pub(crate) fn branch_holds(branch: &[[u8; 32]], child: &[u8; 32]) -> Choice {
     found
 }
 
-/// The layer's children from the capture row when `closed`, otherwise from
+/// The layer's children from the held capture when `closed`, otherwise from
 /// the frontier's open branch.
 ///
-/// `captured` is the capture row's children at the layer's full width,
+/// `captured` is the held capture's children at the layer's full width,
 /// zeros when the row is absent; the frontier is widened to that width. An
 /// absent row or an empty branch contributes zeros, and the caller refuses
 /// those states on the selected source. The returned vector is the full
@@ -111,7 +111,7 @@ mod tests {
         assert_eq!(closed, captured);
     }
 
-    /// An absent capture row reaches the selection as one full width of
+    /// An absent held capture reaches the selection as one full width of
     /// zeros, so the open edge walks the same width a closed chunk does.
     #[test]
     fn an_absent_row_is_a_full_width_of_zeros_and_the_frontier_is_selected() {

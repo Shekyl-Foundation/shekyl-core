@@ -20,28 +20,29 @@ use super::{
     CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT, NODE_CHILD_BYTES,
 };
 use crate::assemble_width::{owned_position, select_layer_source};
+use crate::store::HeldBody;
 use crate::types::{
     AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreePosition,
 };
 use shekyl_fcmp::fixed_width::select_word;
-use shekyl_fcmp::tree::{chunk_width, key_image_generator, SELENE_CHUNK_WIDTH};
+use shekyl_fcmp::tree::{key_image_generator, SELENE_CHUNK_WIDTH};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeLess};
 
 /// The steps, in the order they run. A tree of depth 3 has two branch
-/// layers; each contributes its capture read, its source selection and its
-/// conversion.
+/// layers; each contributes its pass over the held captures, its source
+/// selection and its conversion.
 pub(crate) const STEPS: [&str; 13] = [
     "gate",
     "owned",
     "snapshot",
-    "leaf_capture",
+    "leaf_held",
     "leaf_rows",
     "leaf_select",
     "leaf_kig",
-    "l1_capture",
+    "l1_held",
     "l1_select",
     "l1_convert",
-    "l2_capture",
+    "l2_held",
     "l2_select",
     "l2_convert",
 ];
@@ -78,8 +79,15 @@ impl CurveTreeClient {
         let span = ChunkSpan::covering(position, 0);
         let width = SELENE_CHUNK_WIDTH;
         let closed = span.end_leaf().ct_lt(&drained_count);
-        let (body, captured) =
-            self.capture_at_width(span.end_leaf(), 0, width * CAPTURED_IDENTITY_BYTES)?;
+        let HeldBody {
+            body,
+            held: captured,
+        } = self
+            .store
+            .held_bodies(0, &[span.end_leaf()])?
+            .pop()
+            .expect("one body per target");
+        let captured = bool::from(captured);
         marks[3] = Instant::now();
 
         let tail = drained_count.saturating_sub(span.start()).min(width as u64);
@@ -158,11 +166,15 @@ impl CurveTreeClient {
             let base = 7 + 3 * usize::from(layer - 1);
             let span = ChunkSpan::covering(position, layer);
             let closed: Choice = span.end_leaf().ct_lt(&drained_count);
-            let (body, captured) = self.capture_at_width(
-                span.end_leaf(),
-                layer,
-                chunk_width(layer) * NODE_CHILD_BYTES,
-            )?;
+            let HeldBody {
+                body,
+                held: captured,
+            } = self
+                .store
+                .held_bodies(layer, &[span.end_leaf()])?
+                .pop()
+                .expect("one body per target");
+            let captured = bool::from(captured);
             marks[base] = Instant::now();
 
             let children: Vec<[u8; 32]> = body

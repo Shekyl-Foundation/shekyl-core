@@ -6,7 +6,9 @@
 //! redb-backed `LeafStore` tables and transactional operations.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockWriteGuard};
+
+use super::held::{check_capture_widths, HeldBody, HeldCaptures};
 
 use redb::backends::InMemoryBackend;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
@@ -22,11 +24,7 @@ use crate::types::{
     BlockHeight, BlockHeightKey, Gindex, GindexKey, LeafEntry, TargetKind, TreePosition,
     TreePositionKey,
 };
-use shekyl_fcmp::tree::{hash_grow_selene, selene_hash_init, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH};
-use shekyl_fcmp::MAX_TREE_DEPTH;
-use subtle::{
-    Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeGreater, ConstantTimeLess,
-};
+use shekyl_fcmp::tree::{hash_grow_selene, selene_hash_init, SCALARS_PER_LEAF};
 
 const LEAVES_TABLE: TableDefinition<TreePositionKey, &[u8; 128]> = TableDefinition::new("leaves");
 const LEAF_META_TABLE: TableDefinition<TreePositionKey, &[u8; 192]> =
@@ -246,6 +244,10 @@ pub enum PostureDeclaration {
 /// Persistent curve-tree leaf store (redb).
 pub struct LeafStore {
     db: Database,
+    /// The capture table, held in memory and read whole at spend (`CA-7`).
+    /// Changed only after a write to the table commits, by the method that
+    /// wrote it; loaded from the table at open.
+    held: RwLock<HeldCaptures>,
 }
 
 impl std::fmt::Debug for LeafStore {
@@ -493,6 +495,24 @@ pub enum StoreError {
         /// The store's current sync tip.
         sync_tip: u64,
     },
+    /// A capture was offered at a width its layer does not hold. Every body
+    /// is its layer's full width whatever the chunk's fill
+    /// ([`captured_body_width`](super::held::captured_body_width)), because
+    /// the spend reads every held body by one fixed pattern (`CA-7`). Refused
+    /// before anything is written: a caller bug, not a store state.
+    CaptureNotFullWidth {
+        /// The row the chunk was offered for.
+        end_leaf: u64,
+        /// The chunk's layer.
+        layer: u8,
+        /// The width offered.
+        len: usize,
+    },
+    /// The held captures' lock was poisoned: a panic interrupted a change to
+    /// the held set, so it may no longer equal the capture table. Every read
+    /// of it is refused until the store is opened again, which reloads it
+    /// from the table.
+    HeldCapturesPoisoned,
 }
 
 impl StoreError {
@@ -533,7 +553,9 @@ impl StoreError {
             | StoreError::UnrepresentableShardId { .. }
             | StoreError::InvalidRollback { .. }
             | StoreError::PendingGindexCollision { .. }
-            | StoreError::SnapshotBelowSyncTip { .. } => StoreOpenFault::Internal,
+            | StoreError::SnapshotBelowSyncTip { .. }
+            | StoreError::CaptureNotFullWidth { .. }
+            | StoreError::HeldCapturesPoisoned => StoreOpenFault::Internal,
         }
     }
 }
@@ -637,11 +659,15 @@ impl LeafStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let existed = path.as_ref().exists();
         let db = Database::create(path).map_err(StoreError::from)?;
-        let store = Self { db };
+        let store = Self {
+            db,
+            held: RwLock::new(HeldCaptures::default()),
+        };
         if existed {
             store.check_schema_version()?;
         }
         store.init_tables()?;
+        store.load_held_captures()?;
         Ok(store)
     }
 
@@ -650,9 +676,97 @@ impl LeafStore {
         let db = Database::builder()
             .create_with_backend(InMemoryBackend::new())
             .map_err(StoreError::from)?;
-        let store = Self { db };
+        let store = Self {
+            db,
+            held: RwLock::new(HeldCaptures::default()),
+        };
         store.init_tables()?;
         Ok(store)
+    }
+
+    /// Load the held captures from the table (`CA-7`): one scan at open,
+    /// so the spend reads no capture row.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::CorruptMeta`] when a row does not decode or a body is
+    /// not its layer's width.
+    fn load_held_captures(&self) -> Result<(), StoreError> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
+        let mut rows = Vec::new();
+        for row in table.iter()? {
+            let (key, value) = row?;
+            rows.push((key.value().to_raw(), decode_captured_chunks(value.value())?));
+        }
+        *self.held_mut()? = HeldCaptures::from_rows(rows)?;
+        Ok(())
+    }
+
+    /// The held captures, for a change after a write commits.
+    fn held_mut(&self) -> Result<RwLockWriteGuard<'_, HeldCaptures>, StoreError> {
+        self.held
+            .write()
+            .map_err(|_| StoreError::HeldCapturesPoisoned)
+    }
+
+    /// Hold the rows a merge just committed.
+    fn hold_merged(&self, rows: &[(TreePosition, Vec<CapturedChunk>)]) -> Result<(), StoreError> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut held = self.held_mut()?;
+        for (end_leaf, chunks) in rows {
+            held.merge(end_leaf.to_raw(), chunks);
+        }
+        Ok(())
+    }
+
+    /// Each target's body at `layer` from the held captures, by one pass
+    /// over every held body ([`HeldCaptures::select`]): the spend's only
+    /// read of the captures, and no table read.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::HeldCapturesPoisoned`] when the held set may no longer
+    /// equal the table.
+    pub(crate) fn held_bodies(
+        &self,
+        layer: u8,
+        targets: &[u64],
+    ) -> Result<Vec<HeldBody>, StoreError> {
+        let held = self
+            .held
+            .read()
+            .map_err(|_| StoreError::HeldCapturesPoisoned)?;
+        Ok(held.select(layer, targets))
+    }
+
+    /// The held captures as table rows, for the mirror tests.
+    #[cfg(test)]
+    pub(crate) fn held_rows_for_test(&self) -> Vec<(u64, Vec<CapturedChunk>)> {
+        self.held
+            .read()
+            .expect("the tests do not poison the lock")
+            .rows()
+    }
+
+    /// The capture table's rows, decoded, for the mirror tests.
+    #[cfg(test)]
+    pub(crate) fn capture_rows_for_test(&self) -> Vec<(u64, Vec<CapturedChunk>)> {
+        let txn = self.db.begin_read().expect("read txn");
+        let table = txn.open_table(CAPTURED_CHUNKS_TABLE).expect("table");
+        table
+            .iter()
+            .expect("iter")
+            .map(|row| {
+                let (key, value) = row.expect("row");
+                (
+                    key.value().to_raw(),
+                    decode_captured_chunks(value.value()).expect("row decodes"),
+                )
+            })
+            .collect()
     }
 
     /// Read-and-check the schema version of an existing store, in a read
@@ -727,6 +841,7 @@ impl LeafStore {
         txn.delete_table(FRONTIER_SNAPSHOTS_TABLE)?;
         txn.delete_table(META_TABLE)?;
         txn.commit()?;
+        self.held_mut()?.clear();
         self.init_tables()
     }
 
@@ -1171,7 +1286,7 @@ impl LeafStore {
             meta.insert(META_NEXT_FREEZE_SEG, &next_freeze_seg)?;
         }
         txn.commit()?;
-        Ok(())
+        self.hold_merged(captures)
     }
 
     /// Write `height`'s frontier snapshot and drop everything that has
@@ -1517,6 +1632,7 @@ impl LeafStore {
             ring.retain(|_, _| false)?;
         }
         txn.commit()?;
+        self.held_mut()?.truncate_from(pos.to_raw());
         Ok(())
     }
 
@@ -1825,6 +1941,7 @@ impl LeafStore {
             }
         }
         txn.commit()?;
+        self.held_mut()?.truncate_from(partition);
         Ok(())
     }
 
@@ -2146,7 +2263,7 @@ impl LeafStore {
             merge_captured_chunks(&txn, *end_leaf, chunks)?;
         }
         txn.commit()?;
-        Ok(())
+        self.hold_merged(rows)
     }
 
     /// Remove the leaf **and** meta rows at `position`, leaving
@@ -2206,6 +2323,9 @@ impl LeafStore {
             )?;
         }
         txn.commit()?;
+        let mut held = self.held_mut()?;
+        held.remove_row(end_leaf.to_raw());
+        held.merge(end_leaf.to_raw(), chunks);
         Ok(())
     }
 
@@ -2226,6 +2346,7 @@ impl LeafStore {
             drop(table.remove(TreePositionKey::from(end_leaf))?);
         }
         txn.commit()?;
+        self.held_mut()?.remove_row(end_leaf.to_raw());
         Ok(())
     }
 
@@ -2265,7 +2386,7 @@ impl LeafStore {
         let txn = self.db.begin_write()?;
         merge_captured_chunks(&txn, end_leaf, chunks)?;
         txn.commit()?;
-        Ok(())
+        self.hold_merged(&[(end_leaf, chunks.to_vec())])
     }
 
     /// Drained entries at positions `start..=end`, in position order.
@@ -2330,31 +2451,6 @@ impl LeafStore {
             out.push(read_leaf_slot!(leaves, meta, pos)?);
         }
         Ok(out)
-    }
-
-    /// The body of layer `layer` in the capture row at `end_leaf`.
-    ///
-    /// `Ok(None)` when the row is absent or holds no chunk at that layer.
-    /// The walk is one full tree of layer slots, each of one full leaf-chunk
-    /// body, whether the row is missing, one chunk, or a cascade
-    /// (`CA-7`). The database's read of a present value, and the one copy of
-    /// it into the walk's buffer, still follow that value's length.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::CorruptMeta`] when the row is not one this store writes:
-    /// truncated, oversized, or with layers that are not strictly increasing.
-    pub(crate) fn captured_layer_body(
-        &self,
-        end_leaf: TreePosition,
-        layer: u8,
-    ) -> Result<Option<Vec<u8>>, StoreError> {
-        let txn = self.db.begin_read()?;
-        let table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
-        match table.get(TreePositionKey::from(end_leaf))? {
-            Some(value) => select_captured_layer(value.value(), layer),
-            None => select_captured_layer(&[], layer),
-        }
     }
 
     /// The chunks that closed at `end_leaf`, empty when none were captured.
@@ -2520,6 +2616,7 @@ fn merge_captured_chunks(
     if chunks.is_empty() {
         return Ok(());
     }
+    check_capture_widths(end_leaf.to_raw(), chunks)?;
     let key = TreePositionKey::from(end_leaf);
     let mut table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
     let mut merged = match table.get(key)? {
@@ -2544,112 +2641,6 @@ fn merge_captured_chunks(
     let encoded = encode_captured_chunks(&merged);
     table.insert(key, encoded.as_slice())?;
     Ok(())
-}
-
-/// Bytes of one captured identity: `O ‖ C ‖ CM.x`.
-const CAPTURE_IDENTITY_LEN: usize = 32 * 3;
-
-/// The largest body a captured layer holds: one full Selene leaf chunk.
-/// Node chunks are one curve element per child and are narrower.
-const CAPTURE_BODY_BUDGET: usize = SELENE_CHUNK_WIDTH * CAPTURE_IDENTITY_LEN;
-
-const CAPTURE_HEADER_LEN: usize = 1 + 4;
-
-/// One full tree of captured layers, plus one spare body so a slot read
-/// never indexes past the buffer.
-const CAPTURE_ROW_BUDGET: usize =
-    (MAX_TREE_DEPTH as usize) * (CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET);
-
-/// The body of `layer` in `raw`, walking [`MAX_TREE_DEPTH`] slots of
-/// [`CAPTURE_BODY_BUDGET`] bytes each.
-///
-/// Every slot does the same work, live or past the row's end: its header is
-/// read, its body is masked into the result when it is `layer`, and its
-/// checks are folded into one refusal decided after the walk. So the time
-/// follows neither which slot is `layer` nor how many chunks the row holds,
-/// an absent row included. Only the copy of `raw` into the walk's buffer
-/// follows its length.
-///
-/// `Ok(None)` when no slot is that layer, including an empty row. A row
-/// this store cannot have written is [`StoreError::CorruptMeta`].
-fn select_captured_layer(raw: &[u8], layer: u8) -> Result<Option<Vec<u8>>, StoreError> {
-    if raw.len() > CAPTURE_ROW_BUDGET {
-        return Err(StoreError::CorruptMeta(
-            "captured chunk row exceeds one full tree",
-        ));
-    }
-    let walk = CAPTURE_ROW_BUDGET + CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET;
-    let mut buf = vec![0u8; walk];
-    buf[..raw.len()].copy_from_slice(raw);
-    let raw_len = raw.len() as u64;
-    let budget = CAPTURE_BODY_BUDGET as u64;
-
-    let mut acc = vec![0u8; CAPTURE_BODY_BUDGET];
-    let mut acc_len = 0u64;
-    let mut found = Choice::from(0);
-    let mut cursor = 0u64;
-    let mut prev_layer = 0u8;
-    let mut seen = Choice::from(0);
-    let mut oversized = Choice::from(0);
-    let mut truncated = Choice::from(0);
-    let mut out_of_order = Choice::from(0);
-    for _ in 0..usize::from(MAX_TREE_DEPTH) {
-        let in_real = cursor.ct_lt(&raw_len);
-        // The cursor never passes the row's end plus one slot (below), and the
-        // row is at most `CAPTURE_ROW_BUDGET`, so the header and the body budget
-        // after it are inside `buf`.
-        let header_at = usize::try_from(cursor).expect("a capture offset fits usize");
-        let slot_layer = buf[header_at];
-        let mut len_bytes = [0u8; 4];
-        len_bytes.copy_from_slice(&buf[header_at + 1..header_at + CAPTURE_HEADER_LEN]);
-        let claimed = u64::from(u32::from_le_bytes(len_bytes));
-        let over = claimed.ct_gt(&budget);
-        oversized |= in_real & over;
-        let body_len = u64::conditional_select(
-            &0,
-            &u64::conditional_select(&claimed, &budget, over),
-            in_real,
-        );
-        let end = cursor + CAPTURE_HEADER_LEN as u64 + body_len;
-        truncated |= in_real & end.ct_gt(&raw_len);
-        out_of_order |= in_real & seen & !prev_layer.ct_lt(&slot_layer);
-        prev_layer = u8::conditional_select(&prev_layer, &slot_layer, in_real);
-        seen |= in_real;
-
-        let body_at = header_at + CAPTURE_HEADER_LEN;
-        let hit = in_real & slot_layer.ct_eq(&layer);
-        for b in 0..CAPTURE_BODY_BUDGET {
-            let live = (b as u64).ct_lt(&body_len);
-            let masked = u8::conditional_select(&0, &buf[body_at + b], live);
-            acc[b] = u8::conditional_select(&acc[b], &masked, hit);
-        }
-        acc_len = u64::conditional_select(&acc_len, &body_len, hit);
-        found |= hit;
-        // A live slot moves past its body, clamped to the row's end so a
-        // truncated row's cursor stays inside `buf`; a slot past the end stays.
-        let next = u64::conditional_select(&raw_len, &end, end.ct_lt(&raw_len));
-        cursor = u64::conditional_select(&cursor, &next, in_real);
-    }
-    if bool::from(oversized) {
-        return Err(StoreError::CorruptMeta(
-            "captured chunk body exceeds one full leaf chunk",
-        ));
-    }
-    if bool::from(truncated) {
-        return Err(StoreError::CorruptMeta("captured chunk body is truncated"));
-    }
-    if bool::from(out_of_order) {
-        return Err(StoreError::CorruptMeta(
-            "captured chunk layers are not strictly increasing",
-        ));
-    }
-    if cursor < raw_len {
-        return Err(StoreError::CorruptMeta(
-            "captured chunk row is longer than the tree",
-        ));
-    }
-    let len = usize::try_from(acc_len).expect("a captured body fits usize");
-    Ok(bool::from(found).then(|| acc[..len].to_vec()))
 }
 
 /// `layer ‖ len ‖ bytes`, repeated. Self-describing, because a cascade writes
@@ -4367,6 +4358,50 @@ mod tests {
         assert!(store.frozen_segment(SegmentId(3)).unwrap().is_none());
     }
 
+    /// A store opened on a file holds the captures its table holds
+    /// (`CA-7`): the held set is loaded at open, so a resumed wallet's spend
+    /// reads no capture row.
+    #[test]
+    fn a_reopened_store_holds_its_table_captures() {
+        let width = |layer| super::super::held::captured_body_width(layer);
+        let rows = vec![
+            (
+                37,
+                vec![CapturedChunk {
+                    layer: 0,
+                    bytes: vec![1u8; width(0)],
+                }],
+            ),
+            (
+                683,
+                vec![
+                    CapturedChunk {
+                        layer: 0,
+                        bytes: vec![2u8; width(0)],
+                    },
+                    CapturedChunk {
+                        layer: 1,
+                        bytes: vec![3u8; width(1)],
+                    },
+                ],
+            ),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.redb");
+        {
+            let store = LeafStore::open(&path).unwrap();
+            let keyed: Vec<_> = rows
+                .iter()
+                .map(|(end_leaf, chunks)| (TreePosition::from_raw(*end_leaf), chunks.clone()))
+                .collect();
+            store.merge_captured_chunk_rows(&keyed).unwrap();
+            assert_eq!(store.held_rows_for_test(), rows);
+        }
+        let reopened = LeafStore::open(&path).unwrap();
+        assert_eq!(reopened.held_rows_for_test(), rows);
+        assert_eq!(reopened.capture_rows_for_test(), rows);
+    }
+
     /// The cursor is persisted state, not session state: it survives a
     /// close/reopen unchanged.
     #[test]
@@ -4822,7 +4857,7 @@ mod tests {
         let end = 40_u64;
         let chunks = vec![CapturedChunk {
             layer: 1,
-            bytes: vec![7u8; 32],
+            bytes: vec![7u8; super::super::held::captured_body_width(1)],
         }];
 
         // Above the edge: the chunk's last leaf survives, so the chunk does.
@@ -4837,6 +4872,7 @@ mod tests {
             chunks,
             "a cut whose first removed position is end_leaf + 1 leaves the chunk whole"
         );
+        assert_eq!(keep.held_rows_for_test(), keep.capture_rows_for_test());
 
         // At the edge: the chunk's last leaf is removed, so the chunk is not
         // final any more.
@@ -4852,6 +4888,10 @@ mod tests {
                 .is_empty(),
             "a cut whose first removed position IS end_leaf takes the chunk's last leaf, \
              so the capture must go"
+        );
+        assert!(
+            drop.held_rows_for_test().is_empty(),
+            "the held set drops it too"
         );
     }
 
@@ -4937,79 +4977,6 @@ mod tests {
             );
         }
         assert!(decode_captured_chunks(&full).is_ok());
-        assert!(
-            select_captured_layer(&full[..full.len() - 1], 1).is_err(),
-            "the spend reader refuses the same short row"
-        );
-    }
-
-    /// The spend reader decides its refusals after the full walk, from flags
-    /// every slot folds in, whichever layer it is asked for and wherever in
-    /// the row the fault is. It refuses each row the exact decoder refuses,
-    /// and two the decoder has no bound for: a body over one full leaf chunk,
-    /// and more chunks than the tree has layers.
-    #[test]
-    fn the_spend_capture_reader_refuses_a_row_this_store_cannot_write() {
-        let chunk = |layer: u8, len: usize| CapturedChunk {
-            layer,
-            bytes: vec![layer + 1; len],
-        };
-        let full = encode_captured_chunks(&[chunk(0, 96), chunk(2, 32)]);
-        let decoder_refuses = [
-            full[..full.len() - 1].to_vec(),
-            full[..CAPTURE_HEADER_LEN + 96 + 3].to_vec(),
-            encode_captured_chunks(&[chunk(1, 32), chunk(1, 32)]),
-            encode_captured_chunks(&[chunk(0, 96), chunk(2, 32), chunk(2, 32)]),
-            encode_captured_chunks(&[chunk(2, 32), chunk(1, 32)]),
-        ];
-        let mut oversized = encode_captured_chunks(&[chunk(0, 96)]);
-        let over = u32::try_from(CAPTURE_BODY_BUDGET + 1).unwrap();
-        oversized[1..CAPTURE_HEADER_LEN].copy_from_slice(&over.to_le_bytes());
-        oversized.resize(CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET + 1, 0);
-        let mut too_long = encode_captured_chunks(
-            &(0..MAX_TREE_DEPTH)
-                .map(|l| chunk(l, 32))
-                .collect::<Vec<_>>(),
-        );
-        too_long.extend_from_slice(&[MAX_TREE_DEPTH, 0, 0, 0, 0]);
-        for row in &decoder_refuses {
-            assert!(decode_captured_chunks(row).is_err(), "the decoder refuses");
-        }
-        for row in decoder_refuses.iter().chain([&oversized, &too_long]) {
-            for layer in 0..=MAX_TREE_DEPTH {
-                assert!(
-                    select_captured_layer(row, layer).is_err(),
-                    "the spend reader refuses the row at layer {layer}"
-                );
-            }
-        }
-    }
-
-    /// The spend reader returns the same body the exact decoder does, and a
-    /// missing layer or an empty row is absence rather than an error.
-    #[test]
-    fn the_spend_capture_reader_matches_the_exact_decoder() {
-        let chunks = [
-            CapturedChunk {
-                layer: 0,
-                bytes: vec![1u8; 96],
-            },
-            CapturedChunk {
-                layer: 2,
-                bytes: vec![2u8; 32],
-            },
-        ];
-        let raw = encode_captured_chunks(&chunks);
-        let decoded = decode_captured_chunks(&raw).unwrap();
-        for chunk in &decoded {
-            let body = select_captured_layer(&raw, chunk.layer)
-                .unwrap()
-                .expect("the layer is in the row");
-            assert_eq!(body, chunk.bytes);
-        }
-        assert!(select_captured_layer(&raw, 1).unwrap().is_none());
-        assert!(select_captured_layer(&[], 0).unwrap().is_none());
-        assert!(select_captured_layer(&raw, 3).unwrap().is_none());
     }
 
     /// Leaves so a truncation has something to partition; the capture rows

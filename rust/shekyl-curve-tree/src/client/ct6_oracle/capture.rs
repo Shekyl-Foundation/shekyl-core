@@ -1111,6 +1111,61 @@ fn fork_between() -> BlockHeight {
     BlockHeight::from_raw(keep)
 }
 
+/// The held captures equal the capture table after every kind of write the
+/// client makes (`CA-7`): the fold's ingest, the late registration's
+/// backfill, a rollback, and the clear a replay starts with. The spend reads
+/// only the held set, so a write that reached the table and not the held
+/// set would serve a path the table no longer agrees with.
+#[test]
+fn the_held_captures_equal_the_table_after_every_write() {
+    let agree = |client: &CurveTreeClient, after: &str| {
+        assert_eq!(
+            client.store.held_rows_for_test(),
+            client.store.capture_rows_for_test(),
+            "the held captures differ from the table after {after}"
+        );
+    };
+
+    // The fold's ingest writes rows for the outputs registered before it.
+    let (mut client, _) = drained_chunks(&[SURVIVES, REMOVED]);
+    assert!(
+        !client.store.capture_rows_for_test().is_empty(),
+        "the ingest must have captured something, or the comparison is empty"
+    );
+    agree(&client, "the ingest");
+
+    // The backfill writes rows for a registration after the drain.
+    assert_eq!(
+        client
+            .register_owned(Gindex::from_raw(OWNED_POSITION), owned_key(OWNED_POSITION))
+            .expect("a live client registers"),
+        OwnedRegistration::AfterDrain,
+    );
+    let before = client.store.capture_rows_for_test().len();
+    client.reconcile_captures().expect("reconciliation runs");
+    assert!(
+        client.store.capture_rows_for_test().len() > before,
+        "the backfill must have written a row"
+    );
+    agree(&client, "the backfill");
+
+    // A rollback deletes every row at or above the cut.
+    let before = client.store.capture_rows_for_test().len();
+    client
+        .rollback_to_fork(fork_between())
+        .expect("the fork rolls back");
+    assert!(
+        client.store.capture_rows_for_test().len() < before,
+        "the rollback must have dropped a row"
+    );
+    agree(&client, "the rollback");
+
+    // A replay clears the store first.
+    client.store.clear().expect("the store clears");
+    assert!(client.store.held_rows_for_test().is_empty());
+    agree(&client, "the clear");
+}
+
 /// A rollback drops a registration exactly when its output is gone.
 ///
 /// Three states, because the rule has to get all three right and two
