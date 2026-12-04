@@ -12,8 +12,8 @@ repos: [core, gui, prism]
 # Rust lint checks
 
 Every Rust workspace in the Shekyl ecosystem (`shekyl-core/rust/`,
-`shekyl-gui-wallet/src-tauri/`, vendored `rust/shekyl-oxide/`, the
-`shekyl-prism` workspace, and any future Rust tree) enforces formatting and clippy gates. CI rejects
+`shekyl-gui-wallet/src-tauri/`, the `shekyl-prism` workspace, and any future Rust tree)
+enforces formatting and clippy gates. CI rejects
 violations; agents must run them locally before claiming a Rust change is
 done.
 
