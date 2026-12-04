@@ -370,6 +370,13 @@ enum Peering {
     /// every relay of its mesh but the one that dials nobody
     /// ([`RegtestDaemon::start_tor_mesh`]).
     TorPeers { peers: Vec<tor::OnionPeer> },
+    /// Bound on loopback and naming no peer: an open network. Regtest has
+    /// no seeds and Tor is off, so the node dials nobody, and it has no view
+    /// (`SyncState::NoView`) until the sessions that dial it resolve their
+    /// opening. One whose claim is ahead of the node's work and who never
+    /// answers what that claim draws keeps it there: the live flood's
+    /// behind phase (`regtest_e2e_flood.rs`).
+    Open { p2p_port: u16 },
 }
 
 impl Peering {
@@ -1032,7 +1039,7 @@ impl RegtestDaemon {
                 p2p_port,
                 peer_p2p_port,
             } => vec![*p2p_port, *peer_p2p_port],
-            Peering::Listening { p2p_port, .. } => vec![*p2p_port],
+            Peering::Listening { p2p_port, .. } | Peering::Open { p2p_port } => vec![*p2p_port],
             Peering::Closed { p2p_port, peers } => {
                 let mut ports = vec![*p2p_port];
                 ports.extend(peers.iter().map(std::net::SocketAddrV4::port));
@@ -1208,6 +1215,9 @@ impl RegtestDaemon {
                 for onion in peers {
                     cmd.args(["--p2p-closed-peer", &onion.to_string()]);
                 }
+            }
+            Peering::Open { p2p_port } => {
+                cmd.args(["--clearnet-listen", &format!("127.0.0.1:{p2p_port}")]);
             }
         }
         let restricted_port = restricted_listener.then(|| {
@@ -8080,6 +8090,9 @@ async fn peer_words_answer_through_shekyl_cli() {
 
 #[path = "regtest_e2e_bench_source.rs"]
 mod bench_source;
+
+#[path = "regtest_e2e_flood.rs"]
+mod flood;
 
 #[path = "regtest_e2e_full_disk.rs"]
 mod full_disk;
