@@ -1,8 +1,9 @@
 # TSR-W2 Round 0: the Tor supervisor's driver in a shared crate
 
 **Status:** RULED 2026-11-28, Round 0 (rule 126). Rick ruled the five open
-questions on 2026-11-28, and how the node layer's announcements reach the
-cap on 2026-11-29 (§0.3). It settles the eight items and the five
+questions on 2026-11-28, how the node layer's announcements reach the
+cap on 2026-11-29, and how the instance's reports reach its host on
+2026-12-04 (§0.3). It settles the eight items and the five
 wargames that the `TSR-W2` brief (Rick, 2026-11-28) sets, under the rulings
 listed in §0.2 and §0.3. The lift lands as two PRs, L1 and L2 (§9.1), and
 implements what is ruled here for the daemon as the only host. `TSR-W3` then
@@ -66,7 +67,9 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
    only the daemon can fill means the trait is wrong. The reversion: if
    `TSR-W3` is dropped, or re-scoped so that no persona host implements the
    trait, one PR folds the trait back into the daemon's concrete host and
-   changes nothing else.
+   changes nothing else. **`Beside` lands under the same condition** (Rick,
+   2026-12-04; §11 item 2): if `TSR-W3` is dropped or so re-scoped, the same
+   PR folds `Beside` back into the node layer's reports and drops `Alone`.
 9. **There is no principal Tor.** A wallet's own traffic goes through its
    daemon, and there is one persona per wallet process. The topology is the
    daemon and one or more persona processes on one host (§1).
@@ -131,6 +134,11 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
      for one.
 
    Where the cap should live in the end is §11's open item.
+
+7. **Reports reach the host through `Beside`, a second trait** (Rick,
+   2026-12-04; §11 item 2). The shape L2's first commit put in its PR body is
+   approved as it stands, and the move builds on that signature. `Beside`
+   joins ruling 8's reversion clause.
 
 The rule numbers in this document are the renumbered ones (#1563): 125, 126,
 142, 176 and 194 for what the brief cites as 25, 26, 42, 76 and 94.
@@ -233,6 +241,9 @@ trait. Those are the node layer's (§3.3).
 ```rust
 /// One instance's domain: where its route, verdict and words go.
 pub trait InstanceHost: Send + 'static {
+    /// The host's hold on a probe's nonce, dropped when the probe ends,
+    /// before its dial is aborted (§4.4).
+    type Held: Send + 'static;
     /// The instance's Tor is running with SOCKS at `socks`.
     /// Returns the mark the host's later calls name.
     fn route_up(&mut self, socks: SocketAddr) -> RouteMark;
@@ -241,8 +252,8 @@ pub trait InstanceHost: Send + 'static {
     /// The SOCKS route the probe dials, isolated by `pair`.
     /// `None` while there is none.
     fn probe_route(&self, pair: &IsolationPair) -> Option<Proxy>;
-    /// A probe: the bytes to write, and the nonce, held until the probe ends.
-    fn mint_probe(&mut self) -> Option<ProbeTicket>;
+    /// A probe: the bytes to write, and the host's hold on the nonce.
+    fn mint_probe(&mut self) -> Option<ProbeTicket<Self::Held>>;
     /// The onion's reachability verdict, on route `mark`.
     fn inbound(&mut self, mark: RouteMark, onion: &ServiceId, verdict: Inbound);
     /// Something the instance says.
@@ -266,6 +277,14 @@ The trait has three `TSR-W3`-new persona bodies (`mint_probe`, `inbound`,
 that only the daemon has. `TSR-W3` implements the trait without editing any
 signature the lift lands (rule 126 A1). The A1 reopening criterion stays as
 rule 126 states it.
+
+**The nonce's hold is the host's own type.** The daemon's `Held` is the
+session layer's in-flight nonce. The persona's is its serving endpoint's
+table slot (§4). The driver's `Flight` keeps the hold while the probe is in
+flight and drops it before it aborts the dial (§4.4), whatever the type.
+
+**Reports are not a seventh method.** They go through `Beside` (§11 item 2),
+which the daemon's node layer fills and a persona fills with `Alone`.
 
 **The `inbound` timing.** Today `note_own_onion` and the address line run
 when `ADD_ONION` is answered (`requests.rs:780–790`). The core then folds
@@ -1037,7 +1056,8 @@ None that blocks L1 or L2. Rick ruled the five that this round asked (§0.3,
 2026-11-28) and how announcements reach the cap (2026-11-29). `TSR-F27`'s
 shape is `TSR-W3`'s open design point (§10), not a question for this round.
 
-Two open items, to be decided on purpose rather than left by accident:
+One open item, to be decided on purpose rather than left by accident, and
+one that L2 answered:
 
 1. **Where the posture line's cap lives** (Rick, 2026-11-29). The daemon's
    log line arguably belongs to whoever composes `daemon_status`, which
@@ -1045,8 +1065,32 @@ Two open items, to be decided on purpose rather than left by accident:
    speaks through its alarm board, not through announcements. If that holds
    up, the cap moves to the node layer in a later PR. Not in L1, whose
    trace keeps the cap where it was.
-2. **How the instance's reports reach its host once the driver is lifted**
-   (L2). §3.1's six methods carry no report, and L1 adds them (§3.3). L2
-   names their way through `InstanceHost` before it lands the trait, so
-   `TSR-W3` implements it without editing a signature the lift lands (rule
-   126 A1).
+2. **How the instance's reports reach its host once the driver is lifted:
+   answered** (L2's first commit; Rick, 2026-12-04, §0.3 item 7). Through a
+   second trait, not a seventh `InstanceHost` method:
+
+   ```rust
+   pub trait Beside: Send + 'static {
+       fn report(&mut self, report: Report);
+   }
+   pub struct Alone;                  // its body is empty
+   ```
+
+   - **Why not a seventh method.** L1's reports (`Checked`, `Alive`,
+     `Running`, `Woke`, `Standing`, `Unreachable`, §3.3) gate the
+     onion-path reading and the quiet line, facts only a node keeps. A
+     persona's body for that method could only be empty, and a method only
+     the daemon can fill makes the trait wrong (ruling 8).
+   - **Who fills it.** The daemon's node layer implements `Beside`. A
+     persona starts its instance with `Alone`. Whether anything keeps facts
+     beside the instance is chosen by type in `Start<H, B>`, never by an
+     `Option` in the driver.
+   - **One sequence.** The driver calls both traits from its one loop, in
+     the order the core produced them. The daemon's `report` body and its
+     `say` bodies for the posture and progress lines post to the node
+     layer's one inbox, so the node layer hears reports and lines in L1's
+     order: `Report::Running` before the `route_up` that follows it. The
+     moved loop tests and L1's action trace hold this unchanged.
+   - **`TSR-W3`** implements `InstanceHost` and passes `Alone`, editing no
+     signature L2 lands (rule 126 A1). `Beside` reverts with the host trait
+     (ruling 8).
