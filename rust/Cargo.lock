@@ -190,12 +190,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "base16ct"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c7f02d4ea65f2c1853089ffd8d2787bdbc63de2f0d29dedbcf8ccdfa0ccd4cf"
-
-[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -728,17 +722,6 @@ name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
-
-[[package]]
-name = "crypto-bigint"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0dc92fb57ca44df6db8059111ab3af99a63d5d0f8375d9972e319a379c6bab76"
-dependencies = [
- "serdect",
- "subtle",
- "zeroize",
-]
 
 [[package]]
 name = "crypto-common"
@@ -2802,16 +2785,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serdect"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a84f14a19e9a014bb9f4512488d9829a68e04ecabffb0f9904cd1ace94598177"
-dependencies = [
- "base16ct",
- "serde",
-]
-
-[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3368,7 +3341,6 @@ name = "shekyl-curve-generators"
 version = "0.4.0"
 dependencies = [
  "blake2",
- "crypto-bigint",
  "curve25519-dalek",
  "group",
  "hex",
@@ -3626,7 +3598,6 @@ version = "3.1.0"
 name = "shekyl-ec-divisors"
 version = "0.1.0"
 dependencies = [
- "crypto-bigint",
  "ff",
  "group",
  "hex",
@@ -3687,17 +3658,18 @@ dependencies = [
 name = "shekyl-ed25519"
 version = "0.5.0"
 dependencies = [
- "crypto-bigint",
  "curve25519-dalek",
  "digest",
  "ff",
  "ff-group-tests",
+ "fiat-crypto",
  "group",
  "hex",
  "rand_core 0.6.4",
  "rustversion",
  "sha2",
  "shekyl-ciphersuite",
+ "shekyl-ct-barrier",
  "subtle",
  "zeroize",
 ]
@@ -4055,7 +4027,6 @@ name = "shekyl-helioselene"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "crypto-bigint",
  "ff",
  "ff-group-tests",
  "group",

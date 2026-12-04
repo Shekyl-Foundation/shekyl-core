@@ -573,7 +573,7 @@ field_equivalence!(
             inputs.extend(edges32(modulus()));
             for b in &inputs {
                 let o = O::from_u256(&old_crypto_bigint::U256::from_le_slice(b));
-                let n = N::from_u256(&old_crypto_bigint::U256::from_le_slice(b));
+                let n = N::from_u256(b);
                 same(o, n, "from_u256", &[b]);
                 let x = u128::from_le_bytes(b[..16].try_into().unwrap());
                 same(O::from(x), N::from(x), "From<u128>", &[b]);

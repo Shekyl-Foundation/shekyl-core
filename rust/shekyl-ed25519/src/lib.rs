@@ -30,6 +30,7 @@ pub use curve25519_dalek::{RistrettoPoint, Scalar};
 
 use group::{prime::PrimeGroup, Group, GroupEncoding};
 
+mod fiat;
 mod field;
 pub use field::FieldElement;
 
@@ -95,7 +96,6 @@ macro_rules! constant_time {
         }
     };
 }
-pub(crate) use constant_time;
 
 macro_rules! math_op_without_wrapping {
     (

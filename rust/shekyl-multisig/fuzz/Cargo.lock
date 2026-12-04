@@ -38,12 +38,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
-name = "base16ct"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c7f02d4ea65f2c1853089ffd8d2787bdbc63de2f0d29dedbcf8ccdfa0ccd4cf"
-
-[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -229,17 +223,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "crypto-bigint"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0dc92fb57ca44df6db8059111ab3af99a63d5d0f8375d9972e319a379c6bab76"
-dependencies = [
- "serdect",
- "subtle",
- "zeroize",
 ]
 
 [[package]]
@@ -890,16 +873,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serdect"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a84f14a19e9a014bb9f4512488d9829a68e04ecabffb0f9904cd1ace94598177"
-dependencies = [
- "base16ct",
- "serde",
-]
-
-[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1036,7 +1009,6 @@ name = "shekyl-curve-generators"
 version = "0.4.0"
 dependencies = [
  "blake2",
- "crypto-bigint",
  "curve25519-dalek",
  "group",
  "sha3",
@@ -1110,7 +1082,6 @@ dependencies = [
 name = "shekyl-ec-divisors"
 version = "0.1.0"
 dependencies = [
- "crypto-bigint",
  "ff",
  "group",
  "rand_core",
@@ -1134,15 +1105,16 @@ dependencies = [
 name = "shekyl-ed25519"
 version = "0.5.0"
 dependencies = [
- "crypto-bigint",
  "curve25519-dalek",
  "digest",
  "ff",
+ "fiat-crypto",
  "group",
  "rand_core",
  "rustversion",
  "sha2",
  "shekyl-ciphersuite",
+ "shekyl-ct-barrier",
  "subtle",
  "zeroize",
 ]
@@ -1304,7 +1276,6 @@ name = "shekyl-helioselene"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "crypto-bigint",
  "ff",
  "group",
  "rand_core",

@@ -528,19 +528,13 @@ macro_rules! curve {
 }
 
 mod helios {
-    use crypto_bigint::U256;
-
     use super::*;
     curve!(
         HelioseleneField,
         Field25519,
         HeliosPoint,
-        Field25519::from_u256(&U256::from_be_hex(
-            "26bdec0884fe05f20cb42071569fab6432be360d07da8c5b460b82b980fd8c60"
-        )),
-        Field25519::from_u256(&U256::from_be_hex(
-            "611dffc62fe02c759e5ac10f40e009b8e3b147387068aaf810dbdf2d817c67ba"
-        )),
+        Field25519::from_be_hex("26bdec0884fe05f20cb42071569fab6432be360d07da8c5b460b82b980fd8c60"),
+        Field25519::from_be_hex("611dffc62fe02c759e5ac10f40e009b8e3b147387068aaf810dbdf2d817c67ba"),
     );
 
     #[test]

@@ -57,10 +57,12 @@ package = "shekyl-ciphersuite"
 path = "../shekyl-ciphersuite"
 default-features = false
 
-[dependencies.crypto-bigint]
-version = "0.5"
-features = ["zeroize"]
+[dependencies.fiat-crypto]
+version = "0.2.9"
 default-features = false
+
+[dependencies.shekyl-ct-barrier]
+path = "../shekyl-ct-barrier"
 
 [dependencies.curve25519-dalek]
 version = ">= 4.0, < 4.2.0"

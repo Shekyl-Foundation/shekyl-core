@@ -21,7 +21,7 @@ old-ed25519 = { package = "dalek-ff-group", version = "=0.5.0" }
 # HelioseleneField and the two curves as dev was before the removal (crypto-bigint 0.5 limbs),
 # over the same dalek-ff-group 0.5.0.
 old-helioselene = { package = "shekyl-helioselene", git = "https://github.com/Shekyl-Foundation/shekyl-core", rev = "a77fbb4af8663379ce81887c27b9c5e2f9389d98" }
-# Read only to build the oracle's own inputs (`from_u256`); the new side never sees it.
+# Read only to build the oracle's own `from_u256` input; the new side takes the bytes.
 old-crypto-bigint = { package = "crypto-bigint", version = "0.5", default-features = false }
 
 # The code under test: this tree's crates.

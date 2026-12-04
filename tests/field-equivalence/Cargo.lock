@@ -600,15 +600,16 @@ dependencies = [
 name = "shekyl-ed25519"
 version = "0.5.0"
 dependencies = [
- "crypto-bigint",
  "curve25519-dalek",
  "digest",
  "ff",
+ "fiat-crypto",
  "group",
  "rand_core",
  "rustversion",
  "sha2",
  "shekyl-ciphersuite",
+ "shekyl-ct-barrier 3.1.0",
  "subtle",
  "zeroize",
 ]
@@ -618,7 +619,6 @@ name = "shekyl-helioselene"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "crypto-bigint",
  "ff",
  "group",
  "rand_core",

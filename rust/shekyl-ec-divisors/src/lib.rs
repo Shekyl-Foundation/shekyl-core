@@ -697,6 +697,61 @@ mod ed25519 {
 
     use crate::{Interpolator, Projective};
 
+    // The constants of the map from Ed25519 to Wei25519, modulo `p = 2 ** 255 - 19`. The test below
+    // recomputes each from its definition.
+
+    /// Ed25519's `d`: `-121665 / 121666`.
+    const D: FieldElement = FieldElement::from_be_hex(
+        "52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3",
+    );
+    /// `486662 / 3`, Curve25519's `A / 3`.
+    const Y_TO_X_MAP_CONST: FieldElement = FieldElement::from_be_hex(
+        "2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaad2451",
+    );
+    /// `-(486662 + 2)`.
+    const C_SQUARE: FieldElement = FieldElement::from_be_hex(
+        "7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff892e5",
+    );
+    /// A square root of `C_SQUARE`: `-(C_SQUARE ** ((p + 3) / 8) * sqrt(-1))`.
+    const C: FieldElement = FieldElement::from_be_hex(
+        "70d9120b9f5ff9442d84f723fc03b0813a5e2c2eb482e57d3391fb5500ba81e7",
+    );
+
+    #[test]
+    fn map_constants() {
+        let p_plus_3_over_8 = FieldElement::from_be_hex(
+            "0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        );
+        let sqrt_m1 = FieldElement::from_be_hex(
+            "2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0",
+        );
+        assert_eq!(sqrt_m1.square(), -FieldElement::ONE);
+        assert_eq!(
+            D * FieldElement::from(121_666u64),
+            -FieldElement::from(121_665u64)
+        );
+        assert_eq!(
+            Y_TO_X_MAP_CONST * FieldElement::from(3u64),
+            FieldElement::from(486_662u64)
+        );
+        assert_eq!(C_SQUARE, -FieldElement::from(486_664u64));
+        assert_eq!(C, -(C_SQUARE.pow(p_plus_3_over_8) * sqrt_m1));
+        assert_eq!(C.square(), C_SQUARE);
+        // Wei25519's a and b from Curve25519's `A = 486662` (and `B = 1`), by the Montgomery to
+        // short Weierstrass map: `a = (3 - A^2) / 3` and `b = (2 A^3 - 9 A) / 27`
+        let a = FieldElement::from(486_662u64);
+        let three_inv = FieldElement::from(3u64).invert().unwrap();
+        assert_eq!(
+            <EdwardsPoint as crate::DivisorCurve>::a(),
+            FieldElement::ONE - (a.square() * three_inv)
+        );
+        assert_eq!(
+            <EdwardsPoint as crate::DivisorCurve>::b(),
+            (FieldElement::from(2u64) * a.square() * a * three_inv.square() * three_inv)
+                - (a * three_inv)
+        );
+    }
+
     impl crate::DivisorCurve for EdwardsPoint {
         type FieldElement = FieldElement;
         type XyPoint = Projective<Self>;
@@ -704,16 +759,14 @@ mod ed25519 {
         // Wei25519 a/b
         // https://www.ietf.org/archive/id/draft-ietf-lwig-curve-representations-02.pdf E.3
         fn a() -> Self::FieldElement {
-            use crypto_bigint::U256;
-            Self::FieldElement::from_u256(&U256::from_be_hex(
+            Self::FieldElement::from_be_hex(
                 "2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa984914a144",
-            ))
+            )
         }
         fn b() -> Self::FieldElement {
-            use crypto_bigint::U256;
-            Self::FieldElement::from_u256(&U256::from_be_hex(
+            Self::FieldElement::from_be_hex(
                 "7b425ed097b425ed097b425ed097b425ed097b425ed097b4260b5e9c7710c864",
-            ))
+            )
         }
 
         fn interpolator_for_scalar_mul() -> &'static Interpolator<Self> {
@@ -735,27 +788,8 @@ mod ed25519 {
             let edwards_y = Self::FieldElement::from_repr(edwards_y)
                 .expect("valid point compressed had an invalid coordinate");
 
-            use crypto_bigint::{
-                modular::runtime_mod::{DynResidue, DynResidueParams},
-                U256,
-            };
-            const MODULUS: DynResidueParams<{ U256::LIMBS }> = DynResidueParams::new(
-                &U256::ONE.shl_vartime(255).wrapping_sub(&U256::from_u64(19)),
-            );
-
             // Recover the x coordinate
             let edwards_y_sq = edwards_y * edwards_y;
-
-            const D: FieldElement = FieldElement::from_u256(
-                &DynResidue::new(&U256::from_u64(121_665), MODULUS)
-                    .neg()
-                    .mul(
-                        &DynResidue::new(&U256::from_u64(121_666), MODULUS)
-                            .invert()
-                            .0,
-                    )
-                    .retrieve(),
-            );
 
             let mut edwards_x = ((edwards_y_sq - Self::FieldElement::ONE)
                 * ((D * edwards_y_sq) + Self::FieldElement::ONE)
@@ -771,12 +805,6 @@ mod ed25519 {
                 edwards_x.is_odd() ^ Choice::from(x_is_odd),
             );
 
-            const Y_TO_X_MAP_CONST: FieldElement = FieldElement::from_u256(
-                &DynResidue::new(&U256::from_u64(486_662), MODULUS)
-                    .mul(&DynResidue::new(&U256::from_u64(3), MODULUS).invert().0)
-                    .retrieve(),
-            );
-
             // Calculate the x and y coordinates for Wei25519
             let edwards_y_plus_one = Self::FieldElement::ONE + edwards_y;
             let one_minus_edwards_y = Self::FieldElement::ONE - edwards_y;
@@ -786,23 +814,7 @@ mod ed25519 {
                 ))
                 + Y_TO_X_MAP_CONST;
 
-            const C_SQUARE: DynResidue<{ U256::LIMBS }> =
-                DynResidue::new(&U256::from_u64(486_662 + 2), MODULUS).neg();
-            const C_I: DynResidue<{ U256::LIMBS }> = C_SQUARE.pow(
-                &MODULUS
-                    .modulus()
-                    .wrapping_add(&U256::from_u64(3))
-                    .shr_vartime(3),
-            );
-            const SQRT_M1: DynResidue<{ U256::LIMBS }> = DynResidue::new(
-                &U256::from_be_hex(
-                    "2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0",
-                ),
-                MODULUS,
-            );
-            const C: FieldElement = FieldElement::from_u256(&C_I.mul(&SQRT_M1).neg().retrieve());
-            debug_assert_eq!(C.square(), FieldElement::from_u256(&C_SQUARE.retrieve()));
-
+            debug_assert_eq!(C.square(), C_SQUARE);
             let wei_y = C
                 * edwards_y_plus_one
                 * (one_minus_edwards_y * edwards_x)

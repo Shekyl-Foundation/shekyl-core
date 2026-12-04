@@ -31,7 +31,6 @@ shekyl-ciphersuite = { path = "../shekyl-ciphersuite", default-features = false,
 # than inherited through feature unification so `cargo test -p
 # shekyl-curve-generators` builds standalone.
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize", "precomputed-tables"] }
-crypto-bigint = { version = "0.5", default-features = false, features = ["alloc"] }
 shekyl-ed25519 = { path = "../shekyl-ed25519", default-features = false }
 shekyl-helioselene = { path = "../shekyl-helioselene", version = "0.1", default-features = false }
 

@@ -44,11 +44,11 @@ roots = [
     "chacha20",
     "chacha20poly1305",
     "cipher",
-    "crypto-bigint",
     "curve25519-dalek",
     "digest",
     "ed25519-dalek",
     "ff",
+    "fiat-crypto",
     "fips203",
     "fips204",
     "fips205",
@@ -98,11 +98,6 @@ reason = "Wallet envelope key derivation (shekyl-crypto-pq wallet_envelope.rs) a
 name = "arrayvec"
 version = "0.7.8"
 reason = "Fixed-capacity buffers under hex-conservative, on bip39's checksum path. 0.7.8 admitted after reading its CHANGELOG (0.7.7-0.7.8) and diffing src: a double drop of zero-sized elements fixed (extend), spare_capacity_mut added, a 16-bit length on 16-bit targets, a lifetime spelled out."
-
-[[package]]
-name = "base16ct"
-version = "0.2.0"
-reason = "Constant-time hex for serdect's encodings, under crypto-bigint."
 
 [[package]]
 name = "base64ct"
@@ -205,11 +200,6 @@ version = "0.3.1"
 reason = "Runtime AES-NI / ARMv8 crypto detection inside aes 0.9 (RandomX). 0.3.1 admitted after diffing src: AVX detection now checks the OS saves ymm state (was xmm), under Miri the target features compiled in are reported, u8::MAX spelling."
 
 [[package]]
-name = "crypto-bigint"
-version = "0.5.5"
-reason = "Field and wide arithmetic of helioselene, shekyl-ec-divisors and the curve generators; CA-1 holds its timing (RUSTSEC-2026-0387)."
-
-[[package]]
 name = "crypto-common"
 version = "0.1.7"
 reason = "Key/nonce/output size types of the RustCrypto 0.10 family (digests, AEAD, ciphers). 0.1.7 admitted after diffing it: no source change; it pins generic-array =0.14.7, the last release before 0.14.8/0.14.9's crate-level deprecation (see generic-array 0.14.7)."
@@ -257,7 +247,7 @@ reason = "Prime-field traits of every FCMP++ curve and proof."
 [[package]]
 name = "fiat-crypto"
 version = "0.2.9"
-reason = "Formally generated field arithmetic backend of curve25519-dalek."
+reason = "Formally generated arithmetic of Field25519 (shekyl-ed25519, the FCMP++ prover's witness field), and of curve25519-dalek's fiat backend."
 
 [[package]]
 name = "fips203"
@@ -448,7 +438,7 @@ reason = "Parses the compiler version for rustc_version, in curve25519-dalek's b
 [[package]]
 name = "serde"
 version = "1.0.229"
-reason = "Serialization of keys and signatures (bip39, ed25519-dalek, x25519-dalek, serdect). 1.0.229 admitted after diffing src: the in-place seq visitors reborrow through &mut *self.0, a lint renamed, never_type gated to docs."
+reason = "Serialization of keys and signatures (bip39, ed25519-dalek, x25519-dalek). 1.0.229 admitted after diffing src: the in-place seq visitors reborrow through &mut *self.0, a lint renamed, never_type gated to docs."
 
 [[package]]
 name = "serde_core"
@@ -459,11 +449,6 @@ reason = "serde's core traits. 1.0.229: the same in-place seq visitor reborrow a
 name = "serde_derive"
 version = "1.0.229"
 reason = "Derives serde encodings of key and signature types. 1.0.229 admitted after diffing src: a port from syn 2 to syn 3 (already in the lock) with iterator chains written as loops; the expansion's field and bound logic is unchanged. Any change to generated encodings would show in the persisted-schema snapshots (rule 142) and the key/signature round-trip tests."
-
-[[package]]
-name = "serdect"
-version = "0.2.0"
-reason = "Constant-time serde encodings of crypto-bigint values."
 
 [[package]]
 name = "sha2"
