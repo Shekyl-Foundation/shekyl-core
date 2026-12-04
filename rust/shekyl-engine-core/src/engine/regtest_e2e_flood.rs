@@ -171,10 +171,30 @@ impl Phase {
     }
 }
 
-/// Run one phase: a timed sync on `standing` each second (the next asked
-/// once the last is answered, or counted unanswered after `ANSWER_WAIT`), a
-/// new session every `HANDSHAKE_EVERY` from a fresh host, and the node's
-/// sync state sampled.
+/// A finished handshake. A completion within [`ANSWER_WAIT`] is answered;
+/// a later completion is not. `true` when the dial is done.
+fn take_handshake(asked: Instant, peer: &TestPeer, read: &mut Phase) -> bool {
+    if let Some(took) = peer.handshake() {
+        if took <= ANSWER_WAIT {
+            read.handshakes.push(took);
+        } else {
+            read.handshakes_unanswered += 1;
+        }
+        return true;
+    }
+    if asked.elapsed() > ANSWER_WAIT {
+        read.handshakes_unanswered += 1;
+        return true;
+    }
+    false
+}
+
+/// Run one phase: a timed sync on `standing` (the next asked once the last
+/// is answered; one is in flight, and its deadline is the ask plus
+/// [`ANSWER_WAIT`]), a new session every `HANDSHAKE_EVERY` from a fresh
+/// host, and the node's sync state sampled. CPU and batches are the phase
+/// window's. Replies are waited on only until the deadline they were asked
+/// under.
 async fn phase(
     name: &'static str,
     daemon: &RegtestDaemon,
@@ -202,31 +222,15 @@ async fn phase(
     let mut next_dial = start;
     let mut dialing: Vec<(Instant, TestPeer)> = Vec::new();
     let syncs_before = standing.timed_syncs().len();
-    let mut answered = syncs_before;
-    let mut asked_at: Option<Instant> = None;
-    let collect = |dialing: &mut Vec<(Instant, TestPeer)>, read: &mut Phase, all: bool| {
-        dialing.retain(|(at, peer)| {
-            if let Some(took) = peer.handshake() {
-                read.handshakes.push(took);
-                return false;
-            }
-            if all || at.elapsed() > ANSWER_WAIT {
-                read.handshakes_unanswered += 1;
-                return false;
-            }
-            true
-        });
-    };
+    // Replies asked for. One is in flight: the next is asked when that one
+    // is recorded, and its deadline does not move.
+    let mut syncs_asked = syncs_before;
+    let mut sync_deadline: Option<Instant> = None;
     while start.elapsed() < PHASE {
-        let now_answered = standing.timed_syncs().len();
-        if now_answered > answered || asked_at.is_none() {
-            answered = now_answered;
+        if standing.timed_syncs().len() == syncs_asked {
             standing.ask_timed_sync();
-            asked_at = Some(Instant::now());
-        } else if asked_at.is_some_and(|at| at.elapsed() > ANSWER_WAIT) {
-            read.timed_syncs_unanswered += 1;
-            standing.ask_timed_sync();
-            asked_at = Some(Instant::now());
+            syncs_asked += 1;
+            sync_deadline = Some(Instant::now() + ANSWER_WAIT);
         }
         if Instant::now() >= next_dial {
             *next_host += 1;
@@ -243,30 +247,48 @@ async fn phase(
             ));
             next_dial += HANDSHAKE_EVERY;
         }
-        collect(&mut dialing, &mut read, false);
+        dialing.retain(|(asked, peer)| !take_handshake(*asked, peer, &mut read));
         read.samples += 1;
         if !daemon.status().await.synchronized {
             read.behind_samples += 1;
         }
-        tokio::time::sleep(PROBE_EVERY).await;
+        let rest = PHASE.saturating_sub(start.elapsed());
+        if rest.is_zero() {
+            break;
+        }
+        tokio::time::sleep(rest.min(PROBE_EVERY)).await;
     }
-    let by = Instant::now() + ANSWER_WAIT;
-    while !dialing.is_empty() && Instant::now() < by {
-        collect(&mut dialing, &mut read, false);
-        tokio::time::sleep(PROBE_EVERY / 4).await;
-    }
-    collect(&mut dialing, &mut read, true);
-    let by = Instant::now() + ANSWER_WAIT;
-    while standing.timed_syncs().len() <= answered && Instant::now() < by {
-        tokio::time::sleep(PROBE_EVERY / 4).await;
-    }
-    if standing.timed_syncs().len() <= answered {
-        read.timed_syncs_unanswered += 1;
-    }
-    read.timed_syncs = standing.timed_syncs()[syncs_before..].to_vec();
+    // The window's work, before replies are waited out.
     read.batches = flood.iter().map(TestPeer::flooded).sum::<u64>() - batches_before;
     read.daemon_cpu = cpu(&pid).saturating_sub(daemon_before);
     read.rig_cpu = cpu("self").saturating_sub(rig_before);
+    let until = dialing
+        .iter()
+        .map(|(asked, _)| *asked + ANSWER_WAIT)
+        .chain(sync_deadline)
+        .max();
+    if let Some(until) = until {
+        while Instant::now() < until
+            && (!dialing.is_empty() || standing.timed_syncs().len() < syncs_asked)
+        {
+            dialing.retain(|(asked, peer)| !take_handshake(*asked, peer, &mut read));
+            tokio::time::sleep(PROBE_EVERY / 4).await;
+        }
+    }
+    for (asked, peer) in dialing {
+        if !take_handshake(asked, &peer, &mut read) {
+            read.handshakes_unanswered += 1;
+        }
+    }
+    let recorded = standing.timed_syncs()[syncs_before..].to_vec();
+    for took in &recorded {
+        if *took <= ANSWER_WAIT {
+            read.timed_syncs.push(*took);
+        } else {
+            read.timed_syncs_unanswered += 1;
+        }
+    }
+    read.timed_syncs_unanswered += syncs_asked.saturating_sub(syncs_before + recorded.len());
     read
 }
 

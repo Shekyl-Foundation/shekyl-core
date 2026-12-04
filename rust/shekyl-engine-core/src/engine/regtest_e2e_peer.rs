@@ -310,6 +310,9 @@ pub(super) enum Ended {
     ClosedByDaemon,
     /// A read failed.
     ReadFailed,
+    /// A channel record did not open: decrypt, length, or state. The bytes
+    /// never became a message this peer could refuse as malformed.
+    Record,
     /// The daemon sent what this peer could not read.
     Malformed,
     /// The test stopped the peer.
@@ -609,7 +612,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                 continue;
             }
             Ok(None) => {}
-            Err(_) => return Ended::Malformed,
+            Err(_) => return Ended::Record,
         }
         match s.sock.read(&mut buf) {
             Ok(0) => return Ended::ClosedByDaemon,

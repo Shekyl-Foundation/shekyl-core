@@ -394,9 +394,11 @@ async fn a_fee_refused_flood_leaves_the_chain_and_reads_served() {
 /// spend, one input to sixteen outputs), on a real spend at the input cap
 /// (22 coinbases to two outputs), on a bond post at the holdings cap and on
 /// a design-load spend; and one proof step on that design-load spend in the
-/// same run. `OFFERS_PER_SERVE` is sized so a pass of early answers costs no
-/// more than one relayed proof: the line prints the proof's time over the
-/// worst form check.
+/// same run. A filler that is wide in both directions is refused on H18,
+/// its balance, so it does not run the rows; these two form-valid extremes
+/// are what a pass is sized against. `OFFERS_PER_SERVE` is sized so a pass
+/// of early answers costs no more than one relayed proof: the line prints
+/// the proof's time over the worst form check.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "floor device (rule 176): tx_form's worst case on the owner's thread; the floor run sheet records the lines"]
 async fn the_form_step_at_its_worst() {
