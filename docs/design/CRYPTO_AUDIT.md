@@ -41,7 +41,7 @@ bump's commit is its record.
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`) and the rest of fips204: conditional branches not yet classified under the shipped-binary branch gate | **OPEN 2026-11-29** — report-only in the gate until reviewed (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
-| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — fix in its own pull request; closes when the gate shows no position-dependent branch on those lines and the registered timing runs read flat (§7) |
+| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — fix in its own pull request (#1609); the registered timing runs read flat on x86 (2026-12-04); closes when the gate shows no position-dependent branch on the reviewed lines, and the ARM confirmation runs on the floor device (§7) |
 | `CA-8` | Syncing and scanning: does the wallet do CPU work that depends on which outputs are its own, timed by T8's attacker? | **OPEN 2026-12-03** — registered by Rick's ruling, not yet reviewed (§8) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
@@ -1207,10 +1207,11 @@ none takes an output's position, so nothing about the path crosses the network.
 **Close criterion.**
 - The shipped-binary branch gate shows no position-dependent branch on the lines the review named
   (`fcmps/src/lib.rs:82–83`, `prover/mod.rs:57, 331, 337–338`, `fcmps/src/tree.rs:29–32`).
-- A registered timing run on the bare-metal x86 host CA-2's dudect sessions used (the registration
-  amended to it on 2026-12-03, before any run), with an ARM confirmation on the floor device as a
-  second session: spends from the first, middle and last position of a full chunk, and from a
-  partial newest chunk, read flat.
+- Registered timing runs on the bare-metal x86 host CA-2's dudect sessions used, with an ARM
+  confirmation on the floor device: spends from the first, middle and last position of a full chunk,
+  from a partial newest chunk, and (the wallet's assembly) from a closed path ranked deep among the
+  wallet's outputs, read flat. Met on x86 by the two sessions below (the prover on 2026-12-03, the
+  wallet's assembly on 2026-12-04); the ARM confirmation is owed.
 
 **The first registered session (2026-12-03).** On the bare-metal x86 host at `b2a4517539`, the
 prover read flat on both pass lines, and so did the wallet's assembly within a full chunk. The
@@ -1223,8 +1224,17 @@ conversion now runs over the full width. An unregistered diagnostic on the same 
 left about 5 µs, which a sub-step timing put on the leaf-row read: a missing row's lookup is
 cheaper than a present one's, and the newest-edge chunk's open tail had 37 missing slots. Every
 slot now reads a row that exists. Reading that code also found the owned-position lookup above,
-which the harness's four owned outputs could not show. A new registered session runs on the
-fixes. Results and raw data: shekyl-dev `claude/CA7_TIMING_RESULTS_2026-12-03.md`.
+which the harness's four owned outputs could not show. Results and raw data: shekyl-dev
+`claude/CA7_TIMING_RESULTS_2026-12-03.md`.
+
+**The second registered session (2026-12-04).** Registered before it ran, on the same host, at
+`3337085928`: the wallet's assembly only (the prover's code had not changed), on a 9,615-leaf tree
+with every leaf owned, adding class `R`, a closed path ranked 9,576th among the wallet's outputs.
+Before it ran, the harness was shown to bite: on the first session's code `A-vs-P` and `A-vs-R`
+crossed. In the session every pass line read flat (`A-vs-B` t −0.84, `A-vs-P` 0.97 raw and 3.21
+cropped, `A-vs-R` −0.51), the null flat and the positive control crossed. With the first session's
+prover result, both hypotheses hold on x86. Results: shekyl-dev
+`claude/CA7_TIMING_RESULTS_2026-12-04.md`.
 
 **The attacker, and the capture read (Rick's ruling, 2026-12-03).** CA-7's attacker is T8's as
 `THREAT_MODEL_WALLET.md` writes it: another user, process or virtual machine that shares the CPU and
