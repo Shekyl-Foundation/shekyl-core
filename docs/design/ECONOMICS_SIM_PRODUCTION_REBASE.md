@@ -3839,7 +3839,9 @@ below are recomputed on it. That 19 939 B is the spend weighed at one
 layer, a weight no spend can have: a one-layer tree has nothing to
 spend. Rick's ruling of 2026-11-30 weighs the reference spend at the
 shallowest spendable depth, 21 219 B, and §5.39.2 records what that
-moved. Rick's rulings of
+moved: `w_ref′` is 13 235 B, `zone′` 1 323 500 B and N = 90
+1 911 096 B. The consensus maximum is now depth 14 (`ICD-R9`), where
+the spend weighs 24 035 B, not depth 24 at 26 083 B. Rick's rulings of
 2026-11-15: J reopens to cover the volume signal's form; the sim tests
 three of its arms; block capacity must increase, to a number not yet
 derived, and that is factored in from the start
