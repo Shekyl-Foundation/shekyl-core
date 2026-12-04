@@ -1156,7 +1156,32 @@ Eight are new to the listing or were held with CA-7, and all eight are public:
 
 **The gate's line-0 rule, widened.** A jump on line 0 with no inlining frame (a function's own
 compiler-generated code) is bound to a hash of its function's name, with generic arguments removed,
-in place of a source line it does not have.
+in place of a source line it does not have. The name is the symbol table's, with Rust's legacy
+escapes decoded (`$LT$`, `..`), so one key binds on every object format: the LLVM tools that read
+Mach-O leave the escapes in, and a PE frame's own name is the bare `verify<…>`.
+
+**Read on every release target (2026-12-04, #1610's head).** The gate ran on each target's line-table
+twin, built to `cargo xtask plan`'s recipe: Linux x86_64 and aarch64, windows-gnu `shekyld`, macOS
+x86_64 and aarch64, and FreeBSD x86_64. Before the line-0 fix, macOS failed on line-0 keys that the
+Linux listing had already reviewed. After it, x86_64 macOS and FreeBSD pass unchanged. Two targets
+compile lines that x86_64 Linux does not branch on: 50 keys, all public:
+- **aarch64 (Linux and macOS alike, 15 keys):**
+  - the stack probe at a large frame's entry, a loop of page-sized stores down to the constant frame
+    size;
+  - loop exits over constant coefficient counts;
+  - Blake2b's buffer position and `poly_eval`'s zip bound, attributed to the calling line;
+  - `LinComb::term`'s match on the variable kind;
+  - the derived `Debug` of `FcmpError` and `AcProveError`, which runs only to format an error after
+    proving has already refused.
+- **windows-gnu (36 keys):**
+  - `core::array::from_fn` closures the mingw build keeps out of line. These are loop exits and index
+    checks over constant coefficient counts, including in `private_to_public_key` and the private
+    key's `into_bytes`; the coefficient helpers they call are branch-free.
+  - HashML-DSA's checks of the public OID and digest length, in parameter sets Shekyl does not call
+    but that this link keeps;
+  - `Fcmp`'s zeroize loop over the proof's public length;
+  - the daemon's `hash_trim` over public tree content;
+  - `LinComb`'s map entry over public commitment indices.
 
 **Status.** All three subjects enforce, CA-7's fix being in: the allowlists are
 `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and

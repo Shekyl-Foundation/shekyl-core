@@ -369,10 +369,23 @@ def source_line(path_line):
     return lines[n - 1] if lines and 0 < n <= len(lines) else None
 
 
+LEGACY_ESCAPES = {"SP": "@", "BP": "*", "RF": "&", "LT": "<", "GT": ">", "LP": "(", "RP": ")", "C": ","}
+
+
+def legacy_decoded(name):
+    """Rust's legacy symbol escapes decoded: `Fcmp$LT$C$GT$` is `Fcmp<C>`, `..` is `::`, `$u20$` a
+    space. GNU's demangler decodes them; the LLVM tools the Mach-O mode reads with do not."""
+    name = re.sub(r"(^|::|\.\.)_\$", r"\1$", name)
+    name = re.sub(r"\$u([0-9a-f]{2})\$", lambda m: chr(int(m.group(1), 16)), name)
+    name = re.sub(r"\$([A-Z]{1,2})\$", lambda m: LEGACY_ESCAPES.get(m.group(1), m.group(0)), name)
+    return name.replace("..", "::")
+
+
 def function_hash(name):
-    """A line-0 frame's binding when nothing inlined it: its function's name, with generic
-    arguments, a trailing `::h<hash>` and MSVC's `impl$N` numbering removed, hashed as a line is."""
-    name = re.sub(r"::h[0-9a-f]{16}$", "", name.strip())
+    """A line-0 frame's binding when nothing inlined it: its function's name, with Rust's legacy
+    escapes decoded, generic arguments, a trailing `::h<hash>` and MSVC's `impl$N` numbering
+    removed, hashed as a line is."""
+    name = re.sub(r"::h[0-9a-f]{16}$", "", legacy_decoded(name.strip()))
     while True:
         stripped = re.sub(r"<[^<>]*>", "", name)
         if stripped == name:
@@ -431,7 +444,9 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
         # next frame out). The tools name such a frame's function differently, so the key carries
         # none. With no outer frame (the line-0 code is the function's own, not inlined), it is
         # bound to its function instead: the hash of the function's name with generics stripped
-        # (`function_hash`), which the GNU, LLVM and MSVC demanglings agree on.
+        # (`function_hash`). The name is the branch's outermost function, which is that function
+        # here, read from the symbol table: the frame's own name is the bare DWARF name on PE
+        # (`verify<…>`), where the symbol table's is qualified on every object format.
         bind = None
         if re.search(r":(?:0|\?)(?:\D|$)", frame[1]):
             key = re.sub(r":\?$", ":0", key.split(" ")[0])
@@ -439,7 +454,7 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
             if outer:
                 frame = (frame[0], outer)
             else:
-                bind = function_hash(frame[0])
+                bind = function_hash(name)
         # A back-edge is a loop only on a reviewed line: a secret-dependent jump laid out backwards
         # is a back-edge too (53 of CA-2's carry jumps at red.rs were). A never-taken panic passes
         # only on a reviewed line too: the six-instruction panic test is a heuristic.
@@ -694,12 +709,20 @@ def selftest():
                  {key(0): {line_hash(lines[2]): "bounds check inlined at line 3"}}) == 0),
         ]
         fh = function_hash("crate::m::S<C>::verify")
+        own = {key(0): {fh: "the function's own line-0 code"}}
         cases.append(("a line-0 frame with no outer frame binds to its function",
-                      run([(1, "f", False, False, "jb")], {1: [("crate::m::S<C>::verify", f"{redp}:0")]},
-                          {key(0): {fh: "the function's own line-0 code"}}) == 0
-                      and run([(1, "f", False, False, "jb")], {1: [("crate::m::S<C>::prove", f"{redp}:0")]},
-                              {key(0): {fh: "the function's own line-0 code"}}) == 1
-                      and function_hash("crate::m::S<other::T<U>>::verify::h0123456789abcdef") == fh))
+                      run([(1, "crate::m::S<C>::verify", False, False, "jb")],
+                          {1: [("crate::m::S<C>::verify", f"{redp}:0")]}, own) == 0
+                      and run([(1, "crate::m::S<C>::prove", False, False, "jb")],
+                              {1: [("crate::m::S<C>::prove", f"{redp}:0")]}, own) == 1
+                      and function_hash("crate::m::S<other::T<U>>::verify::h0123456789abcdef") == fh
+                      and function_hash("crate::m::S$LT$other..T$LT$U$GT$$GT$::verify::h0123456789abcdef") == fh))
+        trait_fh = function_hash("<crate::m::S<C,R> as crate::t::Tr>::go")
+        cases.append(("a line-0 function binding reads the symbol table, not the frame's bare PE name",
+                      run([(1, "crate::m::S<C>::verify", False, False, "je")],
+                          {1: [("verify<other::T>", f"{redp}:0")]}, own) == 0))
+        cases.append(("a Mach-O name's legacy escapes decode to the GNU demangling",
+                      function_hash("_$LT$crate..m..S$LT$C$C$R$GT$$u20$as$u20$crate..t..Tr$GT$::go::h0123456789abcdef") == trait_fh))
         cases.append(("an enforcing frame outside a report-only innermost frame is enforced",
                       run([(1, "f", False, False, "jb")],
                           {1: [("p", "/x/crypto/fcmps/src/lib.rs:9"), ("red512", f"{redp}:2")]},

@@ -3,6 +3,8 @@
 # (CRYPTO_AUDIT.md §5). A re-vendor re-reviews this list: its keys are path and line.
 # Abort-only checks carry Rick's ruling of 2026-11-30 in their reason. CA-7's position lines were
 # held out until its fix (#1609): the lines that fix leaves are reviewed here, keyed as it leaves them.
+# The cross-target read of 2026-12-04 (CRYPTO_AUDIT.md §5) added the lines only aarch64 or the
+# windows-gnu build branches on (the twin listings of #1610's head).
 circuit-abstraction/src/gadgets.rs:24	e06af1794357	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `f.invert().unwrap()` tests the witness f for zero; f is bx - O~.x from incomplete_add_fixed's inequality (b is the secret blind point r*T etc.) or the output-interpolation eval of the secret point in discrete_log.
 circuit-abstraction/src/lib.rs:113	5e2321eae2ec	`witness.expect` tests the Option discriminant, which the role and call structure fix (always Some when proving); never taken
 circuit-abstraction/src/lib.rs:114	b91d2d6e48c9	Vec::push capacity check on aL, whose length is the public multiplication count
@@ -259,6 +261,10 @@ fcmps/src/lib.rs:873	15fbf5889bc5	in Fcmp::verify (verifier-only, all data publi
 fcmps/src/lib.rs:882	c9c2e432bfbe	in Fcmp::verify (verifier-only, all data public): push of the Variable-index branch returned by append_branch(constant length, None) (reallocation)
 fcmps/src/lib.rs:888	525c373f35fc	in Fcmp::verify (verifier-only, all data public): loop/branch over the public input count and layer index (`i % 2`, `layers % 2`)
 fcmps/src/lib.rs:90	153df79e2ad4	the `||` short-circuit over is_identity() of O, I, C in Output::new; for the spent output and for each (public) chunk leaf this is true only for an identity point, which aborts the proof, so the direction is fixed for every spend that yields a proof (never taken)
+fcmps/src/lib.rs:175	e1af248d1627	FcmpError's derived Debug: the variant match and the formatter's flags, run only to format an error after proving or verifying has already refused; no witness is live
+fcmps/src/lib.rs:229	6215abb27915	zeroize of the proof bytes: the loop over the Vec's public length and its 8-byte alignment test; the bytes are written, never tested
+fcmps/src/lib.rs:348	22110131fa6b	Blake2b buffer-position branches in res.update over the fixed-length public tree root (aarch64 attributes them to the update line)
+fcmps/src/lib.rs:352	22110131fa6b	Blake2b buffer-position branches in res.update over the fixed-length public tree root (aarch64 attributes them to the update line)
 fcmps/src/lib.rs:907	f65f0ac4aa62	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
 fcmps/src/lib.rs:908	ec5438e07214	in Fcmp::verify (verifier-only, all data public): loop/branch over the public input count and layer index (`i % 2`, `layers % 2`)
 fcmps/src/lib.rs:925	9eb94da622a7	in Fcmp::verify (verifier-only, all data public): clone/index of fixed-length Variable-index arrays (constant bounds)
@@ -464,12 +470,19 @@ fcmps/src/tape.rs:94	983fe62414a8	loop over 0..words_in_branch (public branch_le
 fcmps/src/tape.rs:95	3df07f9fa734	loop over 0..words_in_branch (public branch_len / 128) and the Some/None mode map
 fcmps/src/tape.rs:96	01f0a7aee06f	slice-bounds/overflow checks of branch[(b*128)..((b+1)*128)] with b below the public word count; never taken
 fcmps/src/tape.rs:97	d24050ed52a5	loop over 0..words_in_branch (public branch_len / 128) and the Some/None mode map
+fcmps/src/tape.rs:236	a4fb98b48aee	the stack probe at append_claimed_point's entry (aarch64: a loop of page-sized `str xzr` steps down to the constant frame size); no input is live there
 fcmps/src/tree.rs:18	54019cf419a9	`new_children.is_empty()`: every caller passes a non-empty chunk; never taken
 fcmps/src/tree.rs:22	55d958626322	hash_grow: Vec::with_capacity's size-overflow checks on the public chunk length (read by disassembly: a setne/seta overflow test and the allocation call); never taken
 fcmps/src/tree.rs:27	6553f35cc486	`g_bold_slice().get(offset)?` with offset 0 below the public generator count; never taken
 fcmps/src/tree.rs:29	b35b52231792	loop exit of hash_grow over a chunk's new children: the daemon's and the wallet's tree building from public outputs; the wallet's fold of its own path runs only after a failed membership self-verify (CA-7, Rick 2026-11-30)
 fcmps/src/tree.rs:30	5d3d7c060824	the bounds check of generators.g_bold_slice()[offset + i] in hash_grow, both public chunk offsets; never taken, and the push's reallocation
 fcmps/src/tree.rs:33	d10b36aa74a5	hash_grow's drop glue (read by disassembly): `test capacity; je` before the deallocation of pairs, on its public capacity
+fcmps/src/tree.rs:47	506eb4b3c76b	the daemon's tree trim: Vec allocation for the public children count; the tree's children are public chain data
+fcmps/src/tree.rs:48	3f5509ef5ebd	the daemon's tree trim: loop over the public children; the tree's children are public chain data
+fcmps/src/tree.rs:50	6de0e322f85e	the daemon's tree trim: Vec push capacity check on the public children count
+fcmps/src/tree.rs:52	3a4b2fae45c0	the daemon's tree trim: the overflow check of `offset + i` and the generator lookup at the public offset
+fcmps/src/tree.rs:55	7201e5a3bca6	the daemon's tree trim: loop exit, the overflow check of `offset + i`, the generator lookup at the public offset and the push capacity check
+fcmps/src/tree.rs:59	d10b36aa74a5	the daemon's tree trim: drop glue of the pairs Vec (public capacity)
 generalized-bulletproofs/src/arithmetic_circuit_proof.rs:0	8653d68da4a9	verifier-only (ArithmeticCircuitStatement::verify): line-0 compiler glue (drop/length glue with no source line) inside the verifier; everything in a verifier function is public
 generalized-bulletproofs/src/arithmetic_circuit_proof.rs:151	5ce3d37b4e94	`vec![false; V.len()]` allocation and fill over the public Pedersen-commitment count (statement constructor shared with the verifier)
 generalized-bulletproofs/src/arithmetic_circuit_proof.rs:152	47bf9fde3c93	loop exit of `for constraint in &constraints` over the public constraint list the verifier rebuilds
@@ -617,6 +630,9 @@ generalized-bulletproofs/src/arithmetic_circuit_proof.rs:839	d10b36aa74a5	verifi
 generalized-bulletproofs/src/arithmetic_circuit_proof.rs:851	7dd3e26c1195	verifier-only (ArithmeticCircuitStatement::verify): `expect` on IpStatement::new over public generator lengths; never taken
 generalized-bulletproofs/src/arithmetic_circuit_proof.rs:854	d10b36aa74a5	verifier-only (ArithmeticCircuitStatement::verify): function-end drop glue over public lengths
 generalized-bulletproofs/src/arithmetic_circuit_proof.rs:89	d10b36aa74a5	function-end drop/zeroize glue of ArithmeticCircuitWitness::new (error path) over public vector lengths
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:239	42856de1e4a3	AcProveError's derived Debug: the variant match and the formatter's flags, run only to format an error after proving has already refused; no witness is live
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:584	606552e56308	poly_eval's zip bound inlined at its call: the public coefficient index against the public vector length (aarch64 attributes it to the call)
+generalized-bulletproofs/src/arithmetic_circuit_proof.rs:585	2f7a6ed44a54	poly_eval's zip bound inlined at its call: the public coefficient index against the public vector length (aarch64 attributes it to the call)
 generalized-bulletproofs/src/inner_product.rs:0	94f255c09513	verifier-only (IpStatement::verify): line-0 compiler glue (drop/length glue with no source line) inside the verifier; everything in a verifier function is public
 generalized-bulletproofs/src/inner_product.rs:123	4ea9a646d249	compares the public generator count with the IPA witness length (public n)
 generalized-bulletproofs/src/inner_product.rs:127	c317fdde7666	`to_vec` copy of the public g_bold generators (allocation and copy over a public length)
@@ -749,6 +765,7 @@ generalized-bulletproofs/src/lincomb.rs:145	1f8105d74fa7	`extend` over the publi
 generalized-bulletproofs/src/lincomb.rs:146	042c87eb8963	loop over the public WCG BTreeMap entries (with BTreeMap search over public keys)
 generalized-bulletproofs/src/lincomb.rs:149	ce94e9763b20	BTreeMap `entry` search over public commitment indices
 generalized-bulletproofs/src/lincomb.rs:150	e59194f381bf	`and_modify` on the public entry state and extend over a public length
+generalized-bulletproofs/src/lincomb.rs:151	19b90f658f4d	the BTreeMap entry over the constraint's public commitment indices (or_insert_with's search and its collect loop); structural, no values
 generalized-bulletproofs/src/lincomb.rs:154	91b70fb06eb6	`extend` over the public WV term list (negated)
 generalized-bulletproofs/src/lincomb.rs:164	826f7fd39c6b	loop over the public WL terms
 generalized-bulletproofs/src/lincomb.rs:167	00379279cf67	loop over the public WR terms
@@ -756,6 +773,7 @@ generalized-bulletproofs/src/lincomb.rs:170	90defdc3d803	loop over the public WO
 generalized-bulletproofs/src/lincomb.rs:173	c2f1a25583af	loop over the public WCG BTreeMap values
 generalized-bulletproofs/src/lincomb.rs:174	1dafb030e5a2	loop over a public WCG term list
 generalized-bulletproofs/src/lincomb.rs:178	e1bda6afbe9f	loop over the public WV terms
+generalized-bulletproofs/src/lincomb.rs:189	67b50381dcdf	LinComb::term's match on the Variable kind, which the circuit's call structure fixes; structural, no values
 generalized-bulletproofs/src/lincomb.rs:192	b2eef133ce27	push capacity check on the public WL term list
 generalized-bulletproofs/src/lincomb.rs:196	ed4f4e8a0cae	push capacity check on the public WR term list
 generalized-bulletproofs/src/lincomb.rs:200	a29bb5994dd9	push capacity check on the public WO term list

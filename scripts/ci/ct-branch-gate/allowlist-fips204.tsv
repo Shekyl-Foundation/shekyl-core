@@ -1,6 +1,8 @@
 # ct_branch_gate.py: reviewed lines of fips204 (ML-DSA; the Shekyl fork at the rev Cargo.lock pins) outside
 # its coefficient helpers (those are in allowlist.tsv), CA-5's review of 2026-11-30 (CRYPTO_AUDIT.md §5).
 # Keys start with the git checkout's short rev: a new rev re-reviews this list.
+# The cross-target read of 2026-12-04 (CRYPTO_AUDIT.md §5) added the lines only aarch64 or the
+# windows-gnu build branches on (the twin listings of #1610's head).
 54b76cf/src/conversion.rs:0	df50d10fc875	the inlined sign test of i32::abs at :259, on b - 2^bitlen + 1 from the public parameters a, b; no coefficient is live there
 54b76cf/src/conversion.rs:156	a3f2f110f00b	the overflow check of a + b on the public bit-pack bounds (eta, 2^12, gamma1, ... constants); never taken
 54b76cf/src/conversion.rs:162	77068289daeb	loop exit of `for coeff in w.0` over the fixed 256 coefficients (plus the unswitched `a > 0` test on the public bound a); bit_pack never branches on a coefficient's value (abs_diff/unsigned_abs at :165/:168 compiled branch-free: no jump there)
@@ -30,12 +32,15 @@
 54b76cf/src/conversion.rs:52	0ba0078c429d	CoeffFromThreeBytes' rejection `z < Q` inside rej_ntt_poly, on the SHAKE128 stream of the public rho (ExpandA)
 54b76cf/src/conversion.rs:89	a5087f554c6b	read by disassembly: the jne tests the public eta == 2 and the je behind it (the nibble == 15 rejection) runs only for eta 2, which ML-DSA-65 (eta 4) never takes; it is ExpandS rejection, public by design either way (CA-5 ruling, 2026-11-30)
 54b76cf/src/conversion.rs:99	b28f44097bd7	ExpandS (FIPS 204 Algorithm 31) rejection on key generation's secret rho' stream: public by design (CA-5 ruling, 2026-11-30). It leaks which nibbles were rejected, not the accepted s1/s2 coefficients; mldsa-native declassifies the same comparison (poly_kl.c: it is fine to leak which coefficients have been rejected)
+54b76cf/src/conversion.rs:354	ca1b3e361c13	loop exit of `for i in 0..K` in hint_bit_unpack, K the parameter set's constant (mingw keeps the loop where other targets unroll it); the hint bytes it reads are the public signature's
 54b76cf/src/encodings.rs:116	41a1693536d3	the ilog2 sign check in bit_length(2*eta) on the public eta; never taken
 54b76cf/src/encodings.rs:120	ca89a031dc41	slice bounds of sk[start + i*step ..] with i below the public L and step from eta, and the loop jump; the s1 values go to bit_pack, which does not branch on them
 54b76cf/src/encodings.rs:130	5287dab75202	slice bounds of sk[start + i*step ..] with i below the public K, and the loop jump; s2 values are not tested
 54b76cf/src/encodings.rs:141	22282ad401e7	slice bounds of sk[start + i*step ..] with i below the public K, and the loop jump; t0 values are not tested
+54b76cf/src/encodings.rs:167	256d22cb18cb	the stack probe at sk_decode's entry (aarch64: a loop of page-sized `str xzr` steps down to the constant frame size); no input is live there
 54b76cf/src/encodings.rs:188	41a1693536d3	the ilog2 sign check in bit_length(2*eta) on the public eta; never taken
 54b76cf/src/encodings.rs:192	3551dad6b905	slice bounds and the loop over the public L, and the `?` on bit_unpack(eta, eta) of the secret s1 bytes, which cannot fail: 4-bit fields give 4 - [0, 15] = [-11, 4] and bot = |4 - 16 + 1| = 11, so is_in_range(w, 11, 4) always holds; never taken (the real s1/s2 range check is the fold at :211-214)
+54b76cf/src/encodings.rs:199	ca1b3e361c13	loop exit of `for i in 0..K` over the constant K (mingw keeps the loop); the coefficient decode inside it is bit_unpack's, reviewed at conversion.rs
 54b76cf/src/encodings.rs:202	90cd567f7be0	slice bounds and the loop over the public K, and the `?` on bit_unpack(eta, eta) of the secret s2 bytes, which cannot fail (range [-11, 4] equals the checked [-bot, b] with bot = 11); never taken
 54b76cf/src/encodings.rs:211	0e91f5bbe86b	loop control of the chain/flat_map iterator over the fixed (L+K)*256 coefficients; no coefficient value is tested
 54b76cf/src/encodings.rs:212	b64131d20bfd	the overflow checks of eta - x and x + eta with x in [-11, 4] (bit_unpack's output range) and eta = 4; never taken
@@ -83,20 +88,37 @@
 54b76cf/src/hashing.rs:66	42bd89b68e79	Shake128::update's block-buffer logic on the public input lengths (public rho)
 54b76cf/src/hashing.rs:86	f3fe5b441639	the sign check of usize::try_from(tau) on the public tau; never taken
 54b76cf/src/hashing.rs:98	b53b7664fd33	the XOF reader's buffer-position checks squeezing the first 8 bytes of H(c_tilde) (lengths only; c is public: published in the signature)
+54b76cf/src/hashing.rs:330	50f158de045f	the overflow check of `r + L` on core::array::from_fn's public index r and the constant L, in its own closure on mingw; never taken
+54b76cf/src/lib.rs:131	010927fa6baf	HashML-DSA's check that the public hash OID is not empty; branches on the OID's length only
+54b76cf/src/lib.rs:133	9ac542012aea	HashML-DSA's DER check of the public hash OID (length at least 3)
+54b76cf/src/lib.rs:134	93cbcee7c2a5	HashML-DSA's DER check of the public hash OID (tag byte 0x06)
+54b76cf/src/lib.rs:135	8ea06a0ac5d2	HashML-DSA's DER check of the public hash OID (short-form length byte)
+54b76cf/src/lib.rs:140	08b178bfe887	HashML-DSA's bound on the length of the message digest (a public length, not a value)
+54b76cf/src/lib.rs:279	ee9e70ca97a0	the stack probe at try_keygen_with_rng's entry (aarch64: a loop of page-sized `str xzr` steps down to the constant frame size); no input is live there
 54b76cf/src/lib.rs:280	68038ff8d7fa	the `?` on ml_dsa::key_gen's Result, which fails only when the RNG fails (Shekyl's SeededRng); no key value decides it
+54b76cf/src/lib.rs:313	c3b048581a4c	`ensure!(ctx.len() < 256)` on the public context string's length
 54b76cf/src/lib.rs:323	188cf0867e38	the `?` on rng.try_fill_bytes for rnd, which fails only when the RNG fails; not a test of the random bytes
 54b76cf/src/lib.rs:332	53ecb71ac2dd	the `?` on sign_internal's Result, Err only after MAX_SIGN_ATTEMPTS = 814 attempts (public-by-design: the attempt bound of the rejection loop)
 54b76cf/src/lib.rs:414	a494264b75a8	the verifier's `ctx.len() > 255` check on the public context length
+54b76cf/src/lib.rs:443	a494264b75a8	hash_verify's test of the public context string's length
+54b76cf/src/lib.rs:447	e1e77867fc47	hash_verify's result test of check_pre_hash, on the public OID and digest length
 54b76cf/src/lib.rs:549	bacae9ac8f0a	the `?` on expand_private, which propagates sk_decode's well-formedness verdict (the encodings.rs:214 judgement call): not taken for any keygen-encoded key, and the verdict is the returned Result
 54b76cf/src/lib.rs:554	35f1fdde2e63	the stack-probe loop at into_bytes' entry (back-edge on the signature line), over the fixed frame size
 54b76cf/src/lib.rs:561	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients (mont_reduce has no branch)
+54b76cf/src/lib.rs:562	8a43db7a374f	core::array::from_fn's loop exit and index check over the constant L x 256 coefficients (a closure of its own on mingw); mont_reduce is branch-free
 54b76cf/src/lib.rs:566	20c04b602059	loop exit of core::array::from_fn over the fixed 256 coefficients (center_mod is branch-free)
+54b76cf/src/lib.rs:567	3a71ac67b550	core::array::from_fn's loop exit and index check over the constant L x 256 coefficients (a closure of its own on mingw); center_mod is branch-free
 54b76cf/src/lib.rs:571	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients
 54b76cf/src/lib.rs:575	20c04b602059	loop exit of core::array::from_fn over the fixed 256 coefficients
+54b76cf/src/lib.rs:576	29c8ee5333a6	core::array::from_fn's loop exit and index check over the constant K x 256 coefficients (a closure of its own on mingw); center_mod is branch-free
 54b76cf/src/lib.rs:581	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients
 54b76cf/src/lib.rs:585	20c04b602059	loop exit of core::array::from_fn over the fixed 256 coefficients
+54b76cf/src/lib.rs:586	49c4de54c497	core::array::from_fn's loop exit and index check over the constant K x 256 coefficients (a closure of its own on mingw); center_mod is branch-free
 54b76cf/src/lib.rs:599	aea09a5cea51	the `?` on expand_public of the public key bytes (public)
+54b76cf/src/lib.rs:605	35f1fdde2e63	the stack probe at the public key's into_bytes entry (aarch64: a loop of page-sized `str xzr` steps down to the constant frame size); the key is public
 54b76cf/src/lib.rs:612	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients of the public key
+54b76cf/src/lib.rs:613	9496344d2677	core::array::from_fn's loop exit and index check over the constant K x 256 coefficients of the public key (a closure of its own on mingw)
+54b76cf/src/lib.rs:617	c01db8296c1b	core::array::from_fn's loop exit and index check over the constant K x 256 coefficients of the public key (a closure of its own on mingw)
 54b76cf/src/ml_dsa.rs:110	9702794e2951	the XOF reader's buffer-position checks squeezing tr = H(pk) (lengths only; pk public)
 54b76cf/src/ml_dsa.rs:120	ac41224340a3	loop exit of core::array::from_fn over the fixed 256 coefficients of the public t1
 54b76cf/src/ml_dsa.rs:150	d10b36aa74a5	the zeroize loop of key_gen_internal's Zeroizing buffers (h2, 128 bytes) at scope exit, over the fixed length
@@ -138,6 +160,15 @@
 54b76cf/src/ml_dsa.rs:514	ac41224340a3	loop exit of core::array::from_fn over the fixed 256 coefficients of the public t1
 54b76cf/src/ml_dsa.rs:52	ed51871c1289	the `?` on rng.try_fill_bytes for xi, which fails only when the RNG fails; not a test of the seed bytes
 54b76cf/src/ml_dsa.rs:99	b6f430a997bf	loop exit of core::array::from_fn over the fixed 256 coefficients (full_reduce32 branch-free)
+54b76cf/src/ml_dsa.rs:532	b30f13555e15	core::array::from_fn's loop exits (`cmp $0x100`) and index checks over the constant L x 256 coefficients in private_to_public_key; mont_reduce is branch-free, so no coefficient is tested
+54b76cf/src/ml_dsa.rs:537	dec8486f8919	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients in private_to_public_key; mont_reduce is branch-free, so no coefficient is tested
+54b76cf/src/ml_dsa.rs:541	be50e5ae4803	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients in private_to_public_key; center_mod is branch-free, so no coefficient is tested
+54b76cf/src/ml_dsa.rs:544	daa7cb8fee85	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients in private_to_public_key; mont_reduce is branch-free, so no coefficient is tested
+54b76cf/src/ml_dsa.rs:547	0dcd8f624c7e	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients in private_to_public_key; center_mod is branch-free, so no coefficient is tested
+54b76cf/src/ml_dsa.rs:553	e308f0a235fd	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients in private_to_public_key; full_reduce32 is branch-free, so no coefficient is tested
+54b76cf/src/ml_dsa.rs:564	ac41224340a3	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients of the public t1; mont_reduce is branch-free
+54b76cf/src/ntt.rs:22	7d6dadb3f8f9	core::array::from_fn's loop exit and index check over the constant KL x 256 coefficients (a closure of its own on mingw); a copy, no coefficient is tested
+54b76cf/src/ntt.rs:25	57c0525cfc09	loop exit of `for w_poly in &mut w_hat` over the constant KL polynomials (the counter is compared to KL x 1024 bytes)
 54b76cf/src/ntt.rs:124	9f69f9fafcbc	loop exit of `for w_poly in &mut w_out` over the fixed KL polynomials
 54b76cf/src/ntt.rs:133	f6d895363752	loop exit of `while len < 256`, len a fixed power-of-two schedule
 54b76cf/src/ntt.rs:139	a524f542879d	loop exit of `while start < 256` on the fixed start/len schedule
@@ -156,6 +187,11 @@
 54b76cf/src/ntt.rs:52	97187b0035a6	the bounds check of w_poly.0[j + len], j + len < 256 on the fixed schedule; never taken
 54b76cf/src/ntt.rs:55	630e9dd2e608	the overflow check of w[j] - t on secret coefficients (y, c, s1, s2, t0): every input is at most 2^19 in magnitude and each of the 8 layers adds a Montgomery result below Q, so |w| < 2^19 + 8Q < 2^27 (ntt.rs:15-17); never taken
 54b76cf/src/ntt.rs:58	6adc030070ba	the overflow check of w[j] + t, bounded like :55 by 2^19 + 8Q < 2^27; never taken
+54b76cf/src/ntt.rs:93	468a2325eb8d	the stack probe at inv_ntt's entry (aarch64: a loop of page-sized `str xzr` steps down to the constant frame size); no input is live there
 54b76cf/src/ntt.rs:96	1d6937bc3f24	loop exits of core::array::from_fn over the fixed KL x 256 coefficients (partial_reduce32 branch-free)
+54b76cf/src/ntt.rs:97	3dcee0488f71	inv_ntt_reduced's layer loop inlined at its call: the compare of the constant layer length (256) with the coefficient count; never taken
+54b76cf/src/ntt.rs:121	4a8834affd9e	core::array::from_fn's loop exit and index check over the constant KL x 256 coefficients (a closure of its own on mingw); a copy, no coefficient is tested
+54b76cf/src/traits.rs:403	bdfec3d1d186	copy_from_slice's length check, between DummyRng's fixed seed buffer and the requested length (both public); never taken
+54b76cf/src/types.rs:75	4d13f5fab467	digest_len's search of the constant OID table for the public hash OID, compared by length then bytes; no secret is live
 54b76cf/src/types.rs:110	e4668f62e69c	the derived Zeroize/ZeroizeOnDrop loop over R's fixed 256 coefficients (drop glue), a back-edge on a fixed count
 54b76cf/src/types.rs:117	dd73dcb5ae81	the derived Zeroize/ZeroizeOnDrop loop over T's fixed 256 coefficients (drop glue, including [[T; 5]; 6]), a back-edge on a fixed count
