@@ -405,6 +405,14 @@ pub enum StoreError {
         /// Index of the offending entry within the append batch.
         batch_index: usize,
     },
+    /// An append was handed a leaf whose identity carries no amount
+    /// commitment. No leaf is built without one (`try_build_leaf`), and the
+    /// leaf-meta codec refuses a stored row without one, so the store
+    /// refuses to write it rather than write a row its own readers refuse.
+    LeafWithoutCommitment {
+        /// Index of the offending entry within the append batch.
+        batch_index: usize,
+    },
     /// `rollback_to_fork` was asked to roll back above the synced tip —
     /// a caller bug (there is nothing above the tip to roll back), never
     /// a recoverable store state.
@@ -511,6 +519,7 @@ impl StoreError {
             StoreError::CorruptMeta(_)
             | StoreError::MixedComposition(_)
             | StoreError::InvalidLeafBytes { .. }
+            | StoreError::LeafWithoutCommitment { .. }
             | StoreError::PendingRowMissing { .. }
             | StoreError::DuplicateGindex { .. }
             | StoreError::FrozenSegmentRecordMissing { .. }
@@ -992,7 +1001,9 @@ impl LeafStore {
     ///
     /// Leaf bytes in both `drained` and `pending_added` are validated as
     /// four canonical Selene scalars ([`StoreError::InvalidLeafBytes`],
-    /// `batch_index` counting `drained` first, then `pending_added`). Any
+    /// `batch_index` counting `drained` first, then `pending_added`), and
+    /// each entry must carry its amount commitment
+    /// ([`StoreError::LeafWithoutCommitment`], counted the same way). Any
     /// error aborts the whole transaction — no delta partially lands.
     ///
     /// All-empty deltas still advance the tip and freeze clock, exactly
@@ -1086,6 +1097,9 @@ impl LeafStore {
                 if !leaf_bytes_are_canonical(&entry.leaf) {
                     return Err(StoreError::InvalidLeafBytes { batch_index });
                 }
+                if entry.identity.commitment.is_none() {
+                    return Err(StoreError::LeafWithoutCommitment { batch_index });
+                }
                 let pos = TreePositionKey::from_raw(leaf_count);
                 leaves.insert(pos, &entry.leaf)?;
                 leaf_meta.insert(pos, &encode_leaf_meta(entry))?;
@@ -1104,6 +1118,11 @@ impl LeafStore {
             for (offset, entry) in pending_added.iter().enumerate() {
                 if !leaf_bytes_are_canonical(&entry.leaf) {
                     return Err(StoreError::InvalidLeafBytes {
+                        batch_index: drained.len() + offset,
+                    });
+                }
+                if entry.identity.commitment.is_none() {
+                    return Err(StoreError::LeafWithoutCommitment {
                         batch_index: drained.len() + offset,
                     });
                 }
@@ -3116,6 +3135,27 @@ mod tests {
                 target: TargetKind::TaggedKey,
             },
         }
+    }
+
+    #[test]
+    fn append_drained_refuses_a_leaf_without_a_commitment() {
+        // The codec refuses such a row on read, so the store refuses to
+        // write one; the failed batch leaves no partial state.
+        let store = LeafStore::open_ephemeral().unwrap();
+        let mut bad = sample_entry(1, 0);
+        bad.identity.commitment = None;
+        let err = store
+            .append_drained(&[sample_entry(0, 0), bad], BlockHeight::from_raw(1))
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            StoreError::LeafWithoutCommitment { batch_index: 1 }
+        ));
+        assert_eq!(
+            store.leaf_count().unwrap(),
+            0,
+            "aborted batch must not partially land"
+        );
     }
 
     #[test]
