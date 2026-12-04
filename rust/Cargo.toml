@@ -144,6 +144,9 @@ members = [
     # on. First-party since the first-party round (2026-12-04); audited by
     # Cypher Stack and zkSecurity, see its README.
     "shekyl-gbp",
+    # Its circuit abstraction (from fcmps/circuit-abstraction), audited by
+    # Veridise with fcmps; see its README.
+    "shekyl-gbp-circuit",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
@@ -585,7 +588,6 @@ exclude = [
     # it to workspace style). The A1 content gate (CRYPTO_CONTENT_MANIFEST.sha256)
     # verifies its integrity. See docs/design/SHEKYL_OXIDE_UNVENDOR.md §6 (A0/A1).
     "shekyl-oxide/crypto/divisors",
-    "shekyl-oxide/crypto/fcmps/circuit-abstraction",
     "shekyl-oxide/crypto/fcmps/ec-gadgets",
     "shekyl-oxide/crypto/fcmps",
 ]

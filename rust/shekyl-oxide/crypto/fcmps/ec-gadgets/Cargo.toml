@@ -20,7 +20,7 @@ generic-array = { version = "1", default-features = false, features = ["alloc"] 
 
 ciphersuite = { version = "0.4", default-features = false }
 
-generalized-bulletproofs-circuit-abstraction = { path = "../circuit-abstraction", default-features = false }
+generalized-bulletproofs-circuit-abstraction = { path = "../../../../shekyl-gbp-circuit", default-features = false }
 
 [features]
 std = ["std-shims/std", "ciphersuite/std", "generalized-bulletproofs-circuit-abstraction/std"]
