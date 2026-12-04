@@ -366,17 +366,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dkg"
-version = "0.6.1"
-dependencies = [
- "borsh",
- "ciphersuite",
- "std-shims",
- "thiserror",
- "zeroize",
-]
-
-[[package]]
 name = "ecdsa"
 version = "0.16.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1267,12 +1256,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-dkg"
+version = "0.6.1"
+dependencies = [
+ "borsh",
+ "ciphersuite",
+ "std-shims",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-dkg-dealer"
 version = "0.6.0"
 dependencies = [
  "ciphersuite",
- "dkg",
  "rand_core",
+ "shekyl-dkg",
  "std-shims",
  "zeroize",
 ]
@@ -1409,11 +1409,11 @@ dependencies = [
  "ciphersuite",
  "dalek-ff-group 0.5.0",
  "digest",
- "dkg",
  "flexible-transcript",
  "multiexp",
  "rand_chacha",
  "rand_core",
+ "shekyl-dkg",
  "shekyl-schnorr",
  "subtle",
  "thiserror",

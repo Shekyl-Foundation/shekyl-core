@@ -58,6 +58,7 @@ version = "^0.4.1"
 default-features = false
 
 [dependencies.dkg]
+package = "shekyl-dkg"
 path = "../shekyl-dkg"
 default-features = false
 
