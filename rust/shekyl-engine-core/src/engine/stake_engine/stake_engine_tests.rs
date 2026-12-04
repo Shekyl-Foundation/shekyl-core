@@ -2293,3 +2293,107 @@ mod drain_assembly_shape {
         );
     }
 }
+
+/// The bond post confirms its built bytes against the shape its fee was
+/// priced on (Bugbot, #1570): a post priced over fewer funding inputs than
+/// it spends is refused after it proves, by name, with both weights.
+mod bond_post_weight {
+    use super::*;
+
+    use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind, ShardSet};
+    use shekyl_engine_state::pscan_state::MintLineageOutput;
+
+    use crate::engine::bond_assembly::BondAssemblyError;
+    use crate::engine::holdings_fill::FilledHoldings;
+    use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+    use crate::engine::stake_persist::PersistedBondTicket;
+    use crate::engine::synthetic_tree::consistent_synthetic_path;
+
+    /// The funding inputs [`bond_funding`] builds, and the depth of their
+    /// tree.
+    const BOND_FUNDING_INPUTS: usize = 2;
+    const BOND_FUNDING_DEPTH: u8 = 2;
+
+    /// The cheapest bond: a CompleteTree bond, whose input carries no shard
+    /// ids.
+    fn complete_tree() -> HoldingsDescriptor {
+        HoldingsDescriptor {
+            kind: HoldingsKind::CompleteTree,
+            shard_ids: ShardSet::empty(),
+        }
+    }
+
+    /// [`BOND_FUNDING_INPUTS`] REAL funding inputs of persona 0, in one
+    /// depth-consistent synthetic leaf chunk, together holding one bond
+    /// floor of the cheapest bond and `surplus` past it.
+    fn bond_funding(surplus: u64) -> (Vec<FundingInputContext>, TreeContext) {
+        let keys = derive_bundle(0);
+        let floor = shekyl_archival_retention::archival_params().bond_floor_atomic;
+        let (rec0, leaf0) =
+            constructed_record(&keys, 31, 5, floor, 0, MintLineageOutput::ExternalTransfer);
+        let (rec1, leaf1) = constructed_record(
+            &keys,
+            32,
+            6,
+            surplus,
+            1,
+            MintLineageOutput::ExternalTransfer,
+        );
+        let leaf_chunk = vec![leaf0, leaf1];
+        let (c1_layers, c2_layers, tree_root) =
+            consistent_synthetic_path(&leaf_chunk, BOND_FUNDING_DEPTH);
+        let tree_ctx = TreeContext {
+            reference_block: BlockHash::from_bytes([7u8; 32]),
+            tree_root,
+            tree_depth: BOND_FUNDING_DEPTH,
+        };
+        let funding = [rec0, rec1]
+            .into_iter()
+            .map(|record| FundingInputContext {
+                record,
+                leaf_chunk: leaf_chunk.clone(),
+                c1_layers: c1_layers.clone(),
+                c2_layers: c2_layers.clone(),
+            })
+            .collect();
+        (funding, tree_ctx)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bond_post_priced_over_fewer_inputs_than_it_spends_is_refused() {
+        let handle = spawn_over(&[0], &[], None);
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let fee = AtomicUnits::from_raw(10_000);
+        let (funding, tree_ctx) = bond_funding(1_000_000);
+        let layers = shekyl_tx_weight::ProofLayers::new(BOND_FUNDING_DEPTH).expect("a proof depth");
+        let leg = PLaneLeg::bond_post(&complete_tree()).expect("the cheapest bond posts");
+        let post_over = |inputs: usize| {
+            PLaneShape::new(leg, shekyl_tx_weight::InputCount::clamped(inputs), layers)
+        };
+        let lighter = post_over(BOND_FUNDING_INPUTS - 1);
+        let err = handle
+            .assemble_bond(
+                h,
+                PersistedBondTicket::__test_only_forge(PSlot::from_raw(0)),
+                FilledHoldings::__test_only_forge(complete_tree()),
+                funding,
+                tree_ctx,
+                PricedShape::at_fee(lighter, fee),
+            )
+            .await
+            .expect_err("a post heavier than its price is refused");
+        let StakeEngineError::Assembly(BondAssemblyError::WeightMispredicted { predicted, built }) =
+            err
+        else {
+            panic!("expected Assembly(WeightMispredicted), got {err:?}");
+        };
+        assert_eq!(Some(predicted), lighter.weight_paying(fee.to_raw()));
+        assert_eq!(
+            Some(built),
+            post_over(BOND_FUNDING_INPUTS).weight_paying(fee.to_raw())
+        );
+    }
+}
