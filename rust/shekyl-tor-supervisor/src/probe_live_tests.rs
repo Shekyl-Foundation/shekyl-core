@@ -17,6 +17,7 @@
 //! republish, which must delete before it adds.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_socks::Proxy;
@@ -28,15 +29,15 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 
-use std::path::PathBuf;
-
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{AddOnionReplyError, SocksTimeout};
 
 use crate::ephemeral::tests::wait_for_the_network;
 use crate::probe::{probe_own_onion, ProbeDial};
 use crate::test_support::tor_binary;
-use crate::{DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, IsolationPair, OnionPow};
+use crate::{
+    DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, InstanceRoot, IsolationPair, OnionPow,
+};
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 
 /// The onion's virtual port in these tests.
@@ -122,17 +123,22 @@ fn request() -> Vec<u8> {
 
 fn subscribed_config(
     binary: VerifiedTorBinary,
-    parent: PathBuf,
+    root: Arc<InstanceRoot>,
     events: EventSink,
 ) -> DaemonTorConfig {
     DaemonTorConfig {
         tor_binary: binary,
-        data_dir_parent: parent,
+        root,
         events,
         reply_deadline: Duration::from_secs(30),
         socks_timeout: SocksTimeout::TorDefault,
         guard_state: None,
     }
+}
+
+/// `dir`, claimed as an instance's root.
+fn claimed(dir: &std::path::Path) -> Arc<InstanceRoot> {
+    Arc::new(InstanceRoot::claim(dir).expect("the root is claimed"))
 }
 
 async fn subscribe(boot: &DaemonTorControl) {
@@ -322,14 +328,11 @@ fn proxy_for(boot: &DaemonTorControl, pair: &IsolationPair) -> Proxy {
 async fn a_cold_start_is_reachable_and_the_probe_is_on_its_own_circuit() {
     let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
     let parent = tempfile::tempdir().expect("tempdir");
+    let root = claimed(parent.path());
     let (events, mut received) = EventSink::bounded();
-    let mut boot = DaemonTorControl::launch(subscribed_config(
-        binary,
-        parent.path().to_path_buf(),
-        events,
-    ))
-    .await
-    .expect("start");
+    let mut boot = DaemonTorControl::launch(subscribed_config(binary, Arc::clone(&root), events))
+        .await
+        .expect("start");
     subscribe(&boot).await;
     wait_for_the_network(&mut boot).await;
 
@@ -374,9 +377,10 @@ async fn a_cold_start_is_reachable_and_the_probe_is_on_its_own_circuit() {
 async fn a_respawn_republishes_the_same_onion_and_is_reachable_again() {
     let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
     let parent = tempfile::tempdir().expect("tempdir");
+    let root = claimed(parent.path());
     let (events, mut received) = EventSink::bounded();
     let mut boot = DaemonTorControl::spawn_keeping(
-        subscribed_config(binary.clone(), parent.path().to_path_buf(), events.clone()),
+        subscribed_config(binary.clone(), Arc::clone(&root), events.clone()),
         tokio::time::sleep(Duration::from_secs(30)),
     )
     .await
@@ -474,14 +478,11 @@ async fn a_respawn_republishes_the_same_onion_and_is_reachable_again() {
 async fn a_deleted_onion_is_missed_and_the_republish_restores_it() {
     let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
     let parent = tempfile::tempdir().expect("tempdir");
+    let root = claimed(parent.path());
     let (events, mut received) = EventSink::bounded();
-    let mut boot = DaemonTorControl::launch(subscribed_config(
-        binary,
-        parent.path().to_path_buf(),
-        events,
-    ))
-    .await
-    .expect("start");
+    let mut boot = DaemonTorControl::launch(subscribed_config(binary, Arc::clone(&root), events))
+        .await
+        .expect("start");
     subscribe(&boot).await;
     wait_for_the_network(&mut boot).await;
 

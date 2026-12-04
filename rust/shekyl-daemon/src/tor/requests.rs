@@ -295,7 +295,7 @@ impl Drive {
         // with nothing held creates one.
         let plan = directory.plan(self.kept.take());
         let events = self.events.clone();
-        let data_dir = self.data_dir.clone();
+        let root = Arc::clone(&self.root);
         let (abandon, abandoned) = watch::channel(false);
         self.launch = Some((number, abandon));
         self.hold_later(number, async move {
@@ -311,9 +311,9 @@ impl Drive {
             // retirement just swept them. A reused directory is left as it is.
             let new_directory = reuse.is_none();
             if new_directory && !retired {
-                sweep_stale_data_dirs(&data_dir, None);
+                sweep_stale_data_dirs(&root, None);
             }
-            if let Some(input) = space_short(&data_dir, new_directory) {
+            if let Some(input) = space_short(&root, new_directory) {
                 return Answer::Held { input, kept: reuse };
             }
             let mut waiting = abandoned.clone();
@@ -338,7 +338,7 @@ impl Drive {
                 None => match DaemonTorControl::spawn_keeping(
                     DaemonTorConfig {
                         tor_binary: binary,
-                        data_dir_parent: data_dir,
+                        root,
                         events,
                         reply_deadline: REPLY_BOUND,
                         socks_timeout: SOCKS_TIMEOUT,

@@ -40,6 +40,10 @@ shekyl-onion-key = { path = "../shekyl-onion-key" }
 # uses.
 tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros", "process", "fs"] }
 kameo = { workspace = true }
+# The root's exclusive lock (`TOR_SUPERVISOR_LIFT_ROUND.md` §5.2): flock(2)
+# on POSIX, LockFileEx on Windows, behind a safe API. Already a workspace
+# dependency (shekyl-engine-file's keys-file lock).
+fd-lock = "4"
 # OS CSPRNG for the probe's per-boot isolation pair and the data directory's
 # name. The onion key's seed is drawn inside `shekyl-onion-key`.
 getrandom = "0.2"

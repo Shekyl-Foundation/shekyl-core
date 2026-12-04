@@ -32,7 +32,7 @@ use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{ReplyFramer, SocksTimeout};
 use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
-use shekyl_tor_supervisor::{DaemonTorConfig, DaemonTorControl};
+use shekyl_tor_supervisor::{DaemonTorConfig, DaemonTorControl, InstanceRoot};
 use tokio::sync::watch;
 
 use super::node::actor::{Line, NodeArrival, NodeInbox, NodeOwner, NodeWoken};
@@ -393,9 +393,8 @@ fn supervise(dir: &Path, tor: VerifiedTorBinary, policy: super::Policy) -> Super
     )
 }
 
-/// A managed Tor's driver for `pin` and `onion`, its data directory
-/// `dir/data`, beside a node layer's inbox nobody reads: what it reports
-/// goes nowhere.
+/// A managed Tor's driver for `pin` and `onion`, its root `dir/data/tor`,
+/// beside a node layer's inbox nobody reads: what it reports goes nowhere.
 pub(super) fn start_drive(dir: &Path, pin: PinSource, onion: OnionSource) -> Drive {
     start_drive_reporting(dir, pin, onion).0
 }
@@ -409,6 +408,7 @@ fn start_drive_reporting(
 ) -> (Drive, NodeInbox, NodeOwner) {
     let data_dir = dir.join("data");
     std::fs::create_dir_all(&data_dir).expect("the data directory");
+    let root = InstanceRoot::claim(data_dir.join(super::TOR_ROOT_NAME)).expect("the Tor root");
     let (prepared, feeds) = prepare(None);
     let Prepared {
         node_owner,
@@ -424,7 +424,7 @@ fn start_drive_reporting(
             policy: super::policy(),
             clearnet_on: true,
             virtual_port: 18_021,
-            data_dir,
+            root: Arc::new(root),
         },
         inbox,
         node_inbox.poster(),
@@ -619,7 +619,6 @@ fn an_upload_before_the_add_onion_reply_is_read() {
                 "::an_upload_before_the_add_onion_reply_is_read"
             ),
         );
-        let data_dir = dir.path().join("data");
         let mut drive = start_drive(
             dir.path(),
             PinSource::Unchecked(tor.clone()),
@@ -630,7 +629,7 @@ fn an_upload_before_the_add_onion_reply_is_read() {
         let up = DaemonTorControl::spawn_keeping(
             DaemonTorConfig {
                 tor_binary: tor,
-                data_dir_parent: data_dir,
+                root: Arc::clone(&drive.root),
                 events,
                 reply_deadline: Duration::from_secs(5),
                 socks_timeout: SocksTimeout::TorDefault,

@@ -51,7 +51,8 @@ use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMod
 use shekyl_tor_status::{held_at_start_sentence, install_sentence, TorStatus};
 use shekyl_tor_supervisor::{
     space_needed, sweep_stale_data_dirs, CacheSave, DaemonTorControl, DaemonTorStartError,
-    IsolationPair, KeptDataDir, KeptLog, KeptSave, Retirement, TombstoneEnd, TorDeath,
+    InstanceRoot, IsolationPair, KeptDataDir, KeptLog, KeptSave, Retirement, RootRefused,
+    TombstoneEnd, TorDeath,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -83,6 +84,11 @@ fn policy() -> Policy {
 }
 /// The onion's stream cap.
 const MAX_STREAMS: u16 = 8;
+/// The managed Tor's root under the daemon's data directory
+/// (`TOR_SUPERVISOR_LIFT_ROUND.md` §5.2, Rick's (a)): its per-boot
+/// directories, their kept logs, the directory cache and a persistent onion's
+/// guards, and nothing else's.
+const TOR_ROOT_NAME: &str = "tor";
 /// `GETINFO` key for the bootstrap phase. One sample asks this and the listener.
 const BOOTSTRAP_PHASE: &str = "status/bootstrap-phase";
 /// `GETINFO` key for the bytes Tor has read: with the bootstrap phase, it
@@ -227,6 +233,9 @@ pub struct Supervisor {
 pub enum SupervisorEnd {
     /// The node's timing engine refused the supervisor's registration.
     NoScheduler(EngineError),
+    /// The managed Tor's root (`<data-dir>/tor/`) was not claimed: another
+    /// process holds it, another account can write it, or it cannot be made.
+    TorRoot(RootRefusal),
     /// The operating system's random source refused the managed Tor's
     /// per-boot onion key. There is no fallback: a weaker source would mint
     /// a guessable key.
@@ -265,6 +274,7 @@ impl SupervisorEnd {
     #[must_use]
     pub fn remedy(&self) -> &'static str {
         match self {
+            Self::TorRoot(refusal) => refusal.remedy,
             Self::NoOnionKey | Self::NoProbeIsolation | Self::NoGuardDraw => {
                 "Check that the system's random source works, then start the daemon again"
             }
@@ -285,6 +295,9 @@ impl std::fmt::Display for SupervisorEnd {
                 f,
                 "the Tor supervisor did not start: the node's timing engine refused it ({error:?})"
             ),
+            Self::TorRoot(refusal) => {
+                write!(f, "the Tor supervisor did not start: {}", refusal.said)
+            }
             Self::NoOnionKey => f.write_str(
                 "the Tor supervisor did not start: the system's random source refused this node's onion key",
             ),
@@ -303,6 +316,25 @@ impl std::fmt::Display for SupervisorEnd {
             Self::Returned => f.write_str("the Tor supervisor stopped though no stop was asked"),
             Self::Panicked(words) => write!(f, "the Tor supervisor panicked: {words}"),
             Self::Cancelled => f.write_str("the Tor supervisor's task was cancelled"),
+        }
+    }
+}
+
+/// A refused claim of the managed Tor's root, as it is said: the end is
+/// cloned and compared, and the refusal's I/O error is neither.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RootRefusal {
+    /// The refusal in words: which directory, and what is wrong with it.
+    said: String,
+    /// What the operator does about it.
+    remedy: &'static str,
+}
+
+impl From<RootRefused> for RootRefusal {
+    fn from(refused: RootRefused) -> Self {
+        Self {
+            said: refused.to_string(),
+            remedy: refused.remedy(),
         }
     }
 }
@@ -705,12 +737,16 @@ async fn drive(
         clearnet_on,
     };
     let Inboxes { node, instance } = inboxes;
+    // The render names Tor's directory: the root a managed Tor writes in.
+    let tor_root = data_dir.join(TOR_ROOT_NAME);
     let Supervises::Managed { pin, onion } = supervises else {
-        NodeActor::new(connectors, node, network, None, data_dir)?
+        NodeActor::new(connectors, node, network, None, tor_root)?
             .run()
             .await;
         return Ok(());
     };
+    let root =
+        InstanceRoot::claim(&tor_root).map_err(|refused| SupervisorEnd::TorRoot(refused.into()))?;
     let to_node = node.poster();
     let to_instance = instance.poster();
     let start = ManagedStart {
@@ -719,10 +755,10 @@ async fn drive(
         policy,
         clearnet_on,
         virtual_port,
-        data_dir: data_dir.clone(),
+        root: Arc::new(root),
     };
     let managed = Drive::start(start, instance, to_node, network.clone())?.run();
-    let node = NodeActor::new(connectors, node, network, Some(to_instance), data_dir)?.run();
+    let node = NodeActor::new(connectors, node, network, Some(to_instance), tor_root)?.run();
     tokio::pin!(managed, node);
     tokio::select! {
         ended = &mut managed => ended,
@@ -742,8 +778,8 @@ struct ManagedStart {
     clearnet_on: bool,
     /// The onion's virtual port.
     virtual_port: u16,
-    /// The daemon's data directory.
-    data_dir: PathBuf,
+    /// The managed Tor's root, claimed.
+    root: Arc<InstanceRoot>,
 }
 
 /// What a managed Tor holds for the boot: the binary's source, the onion
@@ -771,13 +807,17 @@ impl ManagedBoot {
     /// guards, or a new onion; and the probe's isolation pair, minted beside
     /// the onion and held with it for the boot (§4.5), so the probe's
     /// circuits are its own.
-    fn mint(pin: PinSource, onion: OnionSource, data_dir: &Path) -> Result<Self, SupervisorEnd> {
+    fn mint(
+        pin: PinSource,
+        onion: OnionSource,
+        root: &InstanceRoot,
+    ) -> Result<Self, SupervisorEnd> {
         // A persistent onion keeps its guards beside the directory cache, in
         // a directory of its own (`TSR-Q2` as amended); a per-boot onion keeps
         // none. Both mints fail only when the random source refuses.
         let (onion, guard_state) = match onion {
             OnionSource::Persistent(onion) => {
-                let guards = GuardState::for_onion(data_dir, onion.service_id().as_str());
+                let guards = root.guard_state(onion.service_id().as_str());
                 (onion, Some(guards))
             }
             OnionSource::PerBoot => (
@@ -814,13 +854,13 @@ impl Drive {
             policy,
             clearnet_on,
             virtual_port,
-            data_dir,
+            root,
         } = start;
         let engine = network.engine();
         let owner = engine
             .register(OwnerClass::Housekeeping)
             .map_err(SupervisorEnd::NoScheduler)?;
-        let managed = ManagedBoot::mint(pin, onion, &data_dir)?;
+        let managed = ManagedBoot::mint(pin, onion, &root)?;
         // An onion that keeps its guards pins them before each publish
         // (`TSR-W1`); a per-boot onion's Tor keeps its own.
         let vanguards = if managed.guards.is_some() {
@@ -843,7 +883,7 @@ impl Drive {
             clock,
             managed,
             node,
-            data_dir,
+            root,
             events: poster.events(),
             poster,
             inbox,
@@ -886,7 +926,9 @@ struct Drive {
     /// The node layer's inbox: where this loop reports, and asks for its
     /// lines (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3).
     node: NodePoster,
-    data_dir: PathBuf,
+    /// The managed Tor's root: everything this Tor writes or removes is in
+    /// it, and its lock is held while this driver is.
+    root: Arc<InstanceRoot>,
     /// The sink Tor's control connection routes its events into. Each
     /// incarnation gets a clone; the drop count spans them all.
     events: EventSink,
@@ -1477,9 +1519,9 @@ fn observed_death(death: TorDeath) -> Option<Input> {
 /// any replacement (§5, "Data directory unusable"). `new_directory` counts
 /// the cache a created directory is seeded from; a reused one already holds
 /// it. An unreadable figure starts Tor anyway.
-fn space_short(data_dir: &Path, new_directory: bool) -> Option<Input> {
-    let needed = space_needed(data_dir, new_directory);
-    match shekyl_node::free_bytes(data_dir) {
+fn space_short(root: &InstanceRoot, new_directory: bool) -> Option<Input> {
+    let needed = space_needed(root, new_directory);
+    match shekyl_node::free_bytes(root.path()) {
         Ok(available) if available < needed => Some(Input::DirectoryUnusable {
             space: Some(Space { available, needed }),
         }),
@@ -1487,7 +1529,7 @@ fn space_short(data_dir: &Path, new_directory: bool) -> Option<Input> {
         Err(error) => {
             tracing::warn!(
                 target: "global",
-                path = %data_dir.display(),
+                path = %root.path().display(),
                 %error,
                 "the free space for Tor's data directory could not be read; starting Tor anyway"
             );

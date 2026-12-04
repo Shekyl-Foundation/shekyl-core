@@ -32,7 +32,7 @@ use shekyl_tor_control_client::directory_cache;
 use super::{
     kept, retire, DaemonTorConfig, DaemonTorControl, DaemonTorStartError, KeptSave, Retirement,
 };
-use crate::data_dir::{sweep_stale_data_dirs, EphemeralDataDir, CACHE_DIR_NAME};
+use crate::data_dir::{sweep_stale_data_dirs, EphemeralDataDir};
 
 /// A data directory kept across a respawn. [`Self::retire`] ends it; a drop
 /// retires it too and leaves the tombstone to the next start's sweep.
@@ -63,9 +63,7 @@ impl KeptDataDir {
     /// tombstone's delete may still be running when the caller next reads
     /// the disk; a later sweep that meets the same tree finds it gone.
     pub async fn replace(self) -> Retirement {
-        if let Some(parent) = self.path().parent() {
-            sweep_stale_data_dirs(parent, Some(self.path()));
-        }
+        sweep_stale_data_dirs(self.dir.root(), Some(self.path()));
         self.retire().await
     }
 }
@@ -108,8 +106,7 @@ impl DaemonTorControl {
         config: DaemonTorConfig,
         until: impl Future<Output = ()> + Send,
     ) -> Result<Self, SpawnError> {
-        let data_dir =
-            EphemeralDataDir::create_under(&config.data_dir_parent).map_err(SpawnError::DataDir)?;
+        let data_dir = EphemeralDataDir::create_in(&config.root).map_err(SpawnError::DataDir)?;
         let kept = KeptDataDir { dir: data_dir };
         Self::spawn_in(kept, config, true, until)
             .await
@@ -145,16 +142,12 @@ impl DaemonTorControl {
         guard_state: Option<directory_cache::GuardState>,
         until: impl Future<Output = ()> + Send,
     ) -> Result<Self, LaunchFailure> {
-        let parent = directory
-            .path()
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
+        let root = Arc::clone(directory.dir.root());
         Self::spawn_in(
             directory,
             DaemonTorConfig {
                 tor_binary,
-                data_dir_parent: parent,
+                root,
                 events,
                 reply_deadline,
                 socks_timeout,
@@ -182,11 +175,7 @@ impl DaemonTorControl {
         // A fresh directory takes the cache and, for a persistent onion, its
         // guards, in one copy. A kept directory already holds both.
         let copied = if install_cache {
-            let cache_dir = directory
-                .path()
-                .parent()
-                .map(|parent| parent.join(CACHE_DIR_NAME))
-                .unwrap_or_default();
+            let cache_dir = directory.dir.root().cache_dir();
             let data_path = directory.path().to_path_buf();
             let guards = guard_state.clone();
             match tokio::task::spawn_blocking(move || {

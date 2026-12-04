@@ -51,6 +51,7 @@ pub mod ephemeral;
 mod host;
 mod isolation;
 pub mod probe;
+mod root;
 
 pub use data_dir::{space_needed, sweep_stale_data_dirs, KeptLog, TOR_WRITE_HEADROOM};
 pub use ephemeral::{
@@ -61,6 +62,7 @@ pub use ephemeral::{
 pub use host::{Alone, Beside, InstanceHost, ProbeTicket, RouteDown, RouteMark, Said};
 pub use isolation::{IsolationPair, PairRefused};
 pub use probe::{probe_own_onion, ProbeDial};
+pub use root::{InstanceRoot, RootRefused, LOCK_FILE_NAME};
 pub use shekyl_tor_control_client::control::OnionPow;
 // Re-exported so the daemon's start seam names one crate (this one) rather
 // than reaching around it to the client for the error type alone.
