@@ -1,11 +1,13 @@
 # The upstream watch (scripts/ci/upstream_watch.py; docs/SHEKYL_OXIDE_VENDORING.md).
 #
-# Six crates here came from monero-oxide's FCMP++ crypto. Nothing copies upstream
-# into them: upstream changes are read and ported by review. A weekly run lists
-# every upstream commit after `reviewed` that touches a path below, and fails
-# naming them. Close a red run by porting each listed commit into its crate, or
-# recording it as rejected in that crate's README with a one-line reason; then set
-# `reviewed` to the tip the run read.
+# Crates here came from monero-oxide: its FCMP++ crypto, and code forked out of
+# its application layer. Nothing copies upstream into them: upstream changes are
+# read and ported by review. A weekly run lists every upstream commit after
+# `reviewed` that touches a path below, and fails naming them. Close a red run by
+# porting each listed commit into its crate, or recording it as rejected in that
+# crate's README with a one-line reason; then set `reviewed` to the tip the run
+# read. Every crate whose sources carry the monero-oxide stamp is mapped here
+# (`upstream_watch.py --stamps`, with the grep gates).
 
 [upstream]
 repository = "https://github.com/monero-oxide/monero-oxide"
@@ -14,44 +16,126 @@ branch = "fcmp++"
 # (its PR #12) apart from 3383652 and 33c42e2 (see shekyl-ec-divisors' README).
 reviewed = "63e7e7d215355a60793f209fbfbdb02d058c745b"
 
-# Each upstream directory, and the crate that came from it. A file belongs to the
-# longest directory containing it. An audit folder maps to the crate it audits.
+# Each upstream directory or file, and the crates that came from it. A file belongs
+# to the longest path containing it. An audit folder maps to the crate it audits. A
+# path with its own `reviewed` has been read only through that commit: a newly
+# mapped path starts at the upstream commit its crate left from.
 [[path]]
 upstream = "crypto/helioselene"
-crate = "rust/shekyl-helioselene"
+crates = ["rust/shekyl-helioselene"]
 
 [[path]]
 upstream = "audits/helioselene"
-crate = "rust/shekyl-helioselene"
+crates = ["rust/shekyl-helioselene"]
 
 [[path]]
 upstream = "crypto/generalized-bulletproofs"
-crate = "rust/shekyl-gbp"
+crates = ["rust/shekyl-gbp"]
 
 [[path]]
 upstream = "audits/generalized-bulletproofs"
-crate = "rust/shekyl-gbp"
+crates = ["rust/shekyl-gbp"]
 
 [[path]]
 upstream = "crypto/fcmps/circuit-abstraction"
-crate = "rust/shekyl-gbp-circuit"
+crates = ["rust/shekyl-gbp-circuit"]
 
 [[path]]
 upstream = "crypto/fcmps/ec-gadgets"
-crate = "rust/shekyl-ec-gadgets"
+crates = ["rust/shekyl-ec-gadgets"]
 
 [[path]]
 upstream = "crypto/divisors"
-crate = "rust/shekyl-ec-divisors"
+crates = ["rust/shekyl-ec-divisors"]
 
 [[path]]
 upstream = "audits/divisors"
-crate = "rust/shekyl-ec-divisors"
+crates = ["rust/shekyl-ec-divisors"]
 
 [[path]]
 upstream = "crypto/fcmps"
-crate = "rust/shekyl-fcmp-membership"
+crates = ["rust/shekyl-fcmp-membership"]
 
 [[path]]
 upstream = "audits/fcmps"
-crate = "rust/shekyl-fcmp-membership"
+crates = ["rust/shekyl-fcmp-membership"]
+
+# Code forked out of monero-oxide's application layer in the un-vendor (slice 2):
+# shekyl-core's copies were last taken from the Shekyl fork at 2753111c50, which
+# stood on upstream 066229801a (2026-06-05), so each path starts there.
+[[path]]
+upstream = "monero-oxide/ringct/fcmp++"
+crates = ["rust/shekyl-fcmp-proofs"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/ringct/fcmp++/generators"
+crates = ["rust/shekyl-curve-generators"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/ringct/bulletproofs"
+crates = ["rust/shekyl-bulletproofs"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/ringct/bulletproofs/generators"
+crates = ["rust/shekyl-curve-generators"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/io"
+crates = ["rust/shekyl-curve-io"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/primitives"
+crates = ["rust/shekyl-curve-primitives"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+# Upstream's ed25519 crate went three ways: its point compression to shekyl-curve-io,
+# its hash to point to shekyl-curve-generators, the rest (Commitment) to
+# shekyl-curve-primitives. Its tests are the hash-to-point and decompression vectors.
+[[path]]
+upstream = "monero-oxide/ed25519"
+crates = ["rust/shekyl-curve-primitives"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/ed25519/src/compressed_point.rs"
+crates = ["rust/shekyl-curve-io"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/ed25519/src/point.rs"
+crates = ["rust/shekyl-curve-generators"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/ed25519/tests"
+crates = ["rust/shekyl-curve-generators", "rust/shekyl-curve-io"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/interface"
+crates = ["rust/shekyl-rpc-client"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/interface/daemon/simple-request"
+crates = ["rust/shekyl-rpc-transport"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+# Adapted from monero-oxide's wallet through an earlier Shekyl fork of it; the
+# commit they were taken at is not recorded, so they start with the forked crates.
+# The view pair holds the subaddress derivation shekyl-crypto-pq's spend offset
+# came from.
+[[path]]
+upstream = "monero-oxide/wallet/src/view_pair.rs"
+crates = ["rust/shekyl-crypto-pq", "rust/shekyl-scanner"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
+
+[[path]]
+upstream = "monero-oxide/wallet/src/scan.rs"
+crates = ["rust/shekyl-scanner"]
+reviewed = "066229801a18bb11679113c93971c4f19fde0cd0"
