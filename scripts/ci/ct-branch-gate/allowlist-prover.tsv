@@ -14,7 +14,7 @@ circuit-abstraction/src/lib.rs:196	164baff99b15	overflow check of the public mul
 circuit-abstraction/src/lib.rs:199	af30f6128872	`if let Some(a)` on the constraint LinComb option, fixed by the gadget's call structure
 circuit-abstraction/src/lib.rs:202	a21fd34024d8	`if let Some(b)` on the constraint LinComb option, fixed by the gadget's call structure
 circuit-abstraction/src/lib.rs:211	73055bf70949	Vec::push capacity check on constraints, whose length is the public constraint count
-ec-gadgets/src/dlog.rs:0	3d982d74a2b3	no source line; the ja sits between the :489 and :491 jumps in discrete_log_challenge, so it is the index/overflow check of `inversions[3 + i*ScalarBits + j]` over public generator counts; discrete_log_challenge touches only transcript challenges, the curve and generator tables
+ec-gadgets/src/dlog.rs:0	47309b66d720	bound to `<Circuit<C,R> as EcDlogGadgets<C>>::discrete_log_challenge`; no source line; the ja sits between the :489 and :491 jumps in discrete_log_challenge, so it is the index/overflow check of `inversions[3 + i*ScalarBits + j]` over public generator counts; discrete_log_challenge touches only transcript challenges, the curve and generator tables
 ec-gadgets/src/dlog.rs:107	f2f70a7178e1	`z3.invert().unwrap()` while doubling a public generator into its GeneratorTable; never taken
 ec-gadgets/src/dlog.rs:116	c8fe9fdd0516	loop exit of `for i in 1..ScalarBits` (typenum constant) building a public generator table
 ec-gadgets/src/dlog.rs:189	f5009fcb1c2d	loop exit over the constant XCoefficients length computing powers of a public challenge x
