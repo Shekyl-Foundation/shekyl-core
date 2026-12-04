@@ -188,18 +188,25 @@ pub(crate) struct Zone {
     pub(crate) bytes: u64,
 }
 
-/// The 2-in/2-out spend's weight at the genesis Standard fee: the zone's
-/// reference transaction. It weighs at the shallowest spendable depth, as
-/// the ordinary transaction does (calibration's `spend_layers`): a genesis
-/// tree has one layer, and no spend has a one-layer proof.
-pub(crate) fn reference_spend_weight(base: &SimParams) -> u64 {
+/// The 2-in/2-out spend's weight at the genesis Standard fee, its proof
+/// priced at the layers a spend from a tree of `tree_depth` carries
+/// (calibration's `spend_layers`).
+pub(crate) fn spend_weight_at_depth(base: &SimParams, tree_depth: u8) -> u64 {
     let fee = genesis_standard_tx(base).fee_atomic;
     predict_weight(
         InputCount::clamped(2),
         OutputCount::clamped(2),
-        crate::calibration::spend_layers(tree_depth_for_leaves(0)).as_proof(),
+        crate::calibration::spend_layers(tree_depth).as_proof(),
         fee,
     ) as u64
+}
+
+/// The zone's reference transaction: the 2-in/2-out spend at the genesis
+/// tree's depth. It weighs at the shallowest spendable depth, as the
+/// ordinary transaction does: a genesis tree has one layer, and no spend
+/// has a one-layer proof.
+pub(crate) fn reference_spend_weight(base: &SimParams) -> u64 {
+    spend_weight_at_depth(base, tree_depth_for_leaves(0))
 }
 
 /// The zone of `spends` reference transactions plus the coinbase reserve.
@@ -788,6 +795,18 @@ mod tests {
             rederived_pair(&base).w_ref
         );
         assert_eq!(design_load_txs(&base), 49);
+    }
+
+    /// The same spend from a tree at the consensus maximum depth weighs
+    /// 24 035 B: the far end of the range `ECONOMY_UMBRELLA_PLAN.md` §4.3
+    /// states beside the 21 219 B reference.
+    #[test]
+    fn the_reference_spend_at_the_maximum_depth() {
+        let base = SimParams::default();
+        assert_eq!(
+            spend_weight_at_depth(&base, shekyl_tx_weight::MAX_TREE_DEPTH),
+            24_035
+        );
     }
 
     /// The axis holds the brief's points, smallest first: N spends plus the
