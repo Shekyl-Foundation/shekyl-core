@@ -1158,7 +1158,8 @@ Eight are new to the listing or were held with CA-7, and all eight are public:
 compiler-generated code) is bound to a hash of its function's name, with generic arguments removed,
 in place of a source line it does not have. The name is the symbol table's, with Rust's legacy
 escapes decoded (`$LT$`, `..`), so one key binds on every object format: the LLVM tools that read
-Mach-O leave the escapes in, and a PE frame's own name is the bare `verify<…>`.
+Mach-O leave the escapes in, and a PE frame's own name is the bare `verify<…>`. An MSVC image has
+no symbol table, so there the name is the PDB's, which is qualified.
 
 **Read on every release target (2026-12-04, #1610's head).** The gate ran on each target's line-table
 twin, built to `cargo xtask plan`'s recipe: Linux x86_64 and aarch64, windows-gnu `shekyld`, macOS

@@ -417,10 +417,12 @@ def short(path_line):
     return path_line
 
 
-def classify(branches, where, subjects, allowed, want_list=False, report_only=()):
+def classify(branches, where, subjects, allowed, want_list=False, report_only=(), symbol_names=True):
     """Classify each branch by the first subject frame inlined at it.
 
-    `branches`: (addr, function name, is back-edge, reaches panic, mnemonic);
+    `branches`: (addr, function name, is back-edge, reaches panic, mnemonic). `symbol_names`: the
+    function name is the image's symbol for it. It is not on MSVC, whose image has no symbol table:
+    there a function is a `.pdata` range, named by its address;
     `where`: addr -> [(function, "path:line"), ...] innermost first (addr2line -i order).
     Returns (tally, unclassified, examples, listing)."""
     tally = {s: collections.Counter() for s in subjects}
@@ -444,9 +446,10 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
         # next frame out). The tools name such a frame's function differently, so the key carries
         # none. With no outer frame (the line-0 code is the function's own, not inlined), it is
         # bound to its function instead: the hash of the function's name with generics stripped
-        # (`function_hash`). The name is the branch's outermost function, which is that function
-        # here, read from the symbol table: the frame's own name is the bare DWARF name on PE
-        # (`verify<…>`), where the symbol table's is qualified on every object format.
+        # (`function_hash`), which needs the function's qualified name. With no outer frame, the
+        # frame's function is the branch's own. On ELF, Mach-O and PE the name comes from the
+        # symbol table, because a PE frame names only `verify<…>`. MSVC has no symbol table; its
+        # frame name comes from the PDB, which is qualified.
         bind = None
         if re.search(r":(?:0|\?)(?:\D|$)", frame[1]):
             key = re.sub(r":\?$", ":0", key.split(" ")[0])
@@ -454,7 +457,7 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
             if outer:
                 frame = (frame[0], outer)
             else:
-                bind = function_hash(name)
+                bind = function_hash(name if symbol_names else frame[0])
         # A back-edge is a loop only on a reviewed line: a secret-dependent jump laid out backwards
         # is a back-edge too (53 of CA-2's carry jumps at red.rs were). A never-taken panic passes
         # only on a reviewed line too: the six-instruction panic test is a heuristic.
@@ -686,8 +689,9 @@ def selftest():
         fr = lambda n: [("red512", f"{redp}:{n}")]
         subj = ["helioselene-field"]
 
-        def run(branches, where, allow=allowed, report_only=(), subjects=subj):
-            res = classify(branches, where, subjects, allow, report_only=set(report_only))
+        def run(branches, where, allow=allowed, report_only=(), subjects=subj, symbol_names=True):
+            res = classify(branches, where, subjects, allow, report_only=set(report_only),
+                           symbol_names=symbol_names)
             return verdict(*res, subjects, set(report_only), out=lambda *_: None)
 
         cases = [
@@ -721,6 +725,10 @@ def selftest():
         cases.append(("a line-0 function binding reads the symbol table, not the frame's bare PE name",
                       run([(1, "crate::m::S<C>::verify", False, False, "je")],
                           {1: [("verify<other::T>", f"{redp}:0")]}, own) == 0))
+        cases.append(("an MSVC line-0 function binding reads the PDB frame, not the .pdata label",
+                      run([(1, "fn@0x140001000", False, False, "je")],
+                          {1: [("crate::m::S<other::T>::verify", f"{redp}:0")]}, own,
+                          symbol_names=False) == 0))
         cases.append(("a Mach-O name's legacy escapes decode to the GNU demangling",
                       function_hash("_$LT$crate..m..S$LT$C$C$R$GT$$u20$as$u20$crate..t..Tr$GT$::go::h0123456789abcdef") == trait_fh))
         cases.append(("an enforcing frame outside a report-only innermost frame is enforced",
@@ -783,7 +791,9 @@ def main(argv=None):
         print("FAIL: the binary has no line tables")
         return 1
     print(f"{a.arch} {os.path.basename(a.binary)}")
-    return verdict(*classify(branches, where, subjects, allowed, a.list, report_only), subjects, report_only)
+    res = classify(branches, where, subjects, allowed, a.list, report_only,
+                   symbol_names=a.arch != "x86_64-msvc")
+    return verdict(*res, subjects, report_only)
 
 
 if __name__ == "__main__":
