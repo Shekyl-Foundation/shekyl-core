@@ -164,7 +164,9 @@ at its stored width, which is narrower at the tree's newest edge. Together these
 finds the output among the wallet's own without stopping, processes every chunk at its full
 width, reads each layer from both of its sources and selects one in constant time, and runs the wallet's check of its own path only
 after a spend's proof fails to verify. The wallet never asks a daemon for its path, so none of
-this crosses the network. Status and evidence: [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7
+this crosses the network. What remains, measured on the floor device: which rows the wallet's
+store reads while it builds a spend, and whether each is found, still follow the position. The
+next fix holds those rows in memory and reads all of them on every spend. Status and evidence: [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7
 (`CA-7`).
 
 **Whether an output is ours, while the wallet syncs (`CA-8`).** Open: does syncing or scanning
