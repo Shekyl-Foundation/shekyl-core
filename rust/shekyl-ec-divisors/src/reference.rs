@@ -1,3 +1,8 @@
+// Provenance: from monero-oxide's `crypto/divisors` (upstream monero-oxide/monero-oxide; the Shekyl
+// fork, Shekyl-Foundation/monero-oxide), last vendored at fork commit 100473a166. First-party in
+// shekyl-core since 2026-12-04; upstream changes are read and ported by review. Licence: MIT
+// (LICENSE). See README.md, "Provenance".
+
 //! The divisor construction over [`Poly`]'s arithmetic, as upstream ships it.
 //!
 //! It is complete wherever its long division is defined, and it shares no arithmetic with the

@@ -1,3 +1,8 @@
+// Provenance: from monero-oxide's `crypto/divisors` (upstream monero-oxide/monero-oxide; the Shekyl
+// fork, Shekyl-Foundation/monero-oxide), last vendored at fork commit 100473a166. First-party in
+// shekyl-core since 2026-12-04; upstream changes are read and ported by review. Licence: MIT
+// (LICENSE). See README.md, "Provenance".
+
 //! Tests of the divisor calculator, generic to the curve.
 //!
 //! These are exported, under the `testing` feature, for a crate which implements [`DivisorCurve`]

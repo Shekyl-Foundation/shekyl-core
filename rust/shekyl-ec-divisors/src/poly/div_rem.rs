@@ -1,3 +1,8 @@
+// Provenance: from monero-oxide's `crypto/divisors` (upstream monero-oxide/monero-oxide; the Shekyl
+// fork, Shekyl-Foundation/monero-oxide), last vendored at fork commit 100473a166. First-party in
+// shekyl-core since 2026-12-04; upstream changes are read and ported by review. Licence: MIT
+// (LICENSE). See README.md, "Provenance".
+
 #![allow(clippy::as_conversions)]
 
 use super::*;
@@ -379,7 +384,11 @@ impl<F: Zeroize + PrimeField> Poly<F> {
 impl<F: Zeroize + PrimeField> Rem<&mut Self> for Poly<F> {
     type Output = Self;
 
-    /// For further information, please refer to [`Poly::div_rem`].
+    /// The remainder of division by `modulus`.
+    ///
+    /// This will NOT mutate the modulus, despite taking a mutable reference. It runs in time solely
+    /// variable to the structure of the polynomials, if the modulus is not the zero polynomial, and
+    /// panics upon division by the zero polynomial.
     fn rem(self, modulus: &mut Self) -> Self {
         self.div_rem(modulus).1
     }
