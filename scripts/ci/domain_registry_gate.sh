@@ -483,7 +483,8 @@ fi
 # (those are typed associated consts; covered by row-presence + const binding,
 # and by the ciphersuite pin below scoped to shekyl-fcmp-proofs).
 # serai's crates first-party (2026-12-04): 2 -> 10. shekyl-frost's sign.rs
-# (FROST) and nonce.rs (nonce, commitments), three frozen rows; shekyl-schnorr's
+# (FROST) and nonce.rs (nonce, commitments), three frozen rows (sign.rs's
+# FROST_rho, built through A::Transcript::new, is rowed but not counted here); shekyl-schnorr's
 # aggregate.rs (signatures, two sites, one excluded row: no Shekyl crate
 # aggregates); shekyl-transcript's src/tests.rs (d, d1, d2, test-only rows,
 # under cfg(any(test, feature = "tests")) in a file this count reads).
