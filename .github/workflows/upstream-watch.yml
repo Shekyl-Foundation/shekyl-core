@@ -1,0 +1,33 @@
+name: upstream watch
+
+# Has upstream changed code a first-party crate came from? Six crates here came
+# from monero-oxide's FCMP++ crypto (the first-party round); upstream changes are
+# read and ported by review, not copied. rust/UPSTREAM_WATCH.toml names upstream's
+# repository and branch, the last upstream commit reviewed, and which upstream path
+# each crate came from. Weekly, this resolves upstream's tip and, when it is past
+# the reviewed commit, lists every upstream commit since then that touches a
+# mapped path, with its crates, and fails naming them. A red run is closed by
+# porting each listed commit or recording it as rejected in its crate's README,
+# then advancing `reviewed` (docs/SHEKYL_OXIDE_VENDORING.md).
+#
+# It fetches upstream's history without file contents into a temporary
+# repository; nothing upstream reaches a build. The script's selftest runs with
+# the bundled grep gates.
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: Upstream commits since the reviewed one
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # a new job: one ls-remote and one blobless fetch; the floor
+    steps:
+      - uses: actions/checkout@v5
+      - name: list unread upstream commits
+        run: python3 scripts/ci/upstream_watch.py
