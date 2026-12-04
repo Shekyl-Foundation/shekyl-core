@@ -1,5 +1,5 @@
 ---
-description: How Rust code is structured in Shekyl. Workspace layout and dependency rules.
+description: How Rust code is structured in Shekyl. Workspace layout, dependency rules, and the core-only reason behind estate rule 44 on decoders.
 globs:
   - rust/**
 scope: core
@@ -75,3 +75,12 @@ New functionality:
   a `pub(crate)` type, is out of reach of other crates and out of scope.
   `scripts/ci/check_feature_gated_members.py` holds this; the cases that
   predate the rule are its allowlist, which only shrinks.
+
+## Decoding untrusted bytes
+
+How a decoder treats bytes from outside the process is estate rule
+`44-decoding-untrusted-bytes.mdc`. In shekyl-core its second item has a
+further reason: the workspace denies the cast lints
+(`[workspace.lints.clippy]` in `rust/Cargo.toml`), and a crate- or
+module-wide allow overrides that deny exactly where a length or count
+conversion matters.

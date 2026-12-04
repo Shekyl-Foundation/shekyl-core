@@ -1,7 +1,10 @@
 ---
 description: How a decoder treats untrusted bytes. Bound a count before it sizes an allocation, no wide allow of the cast lints, refuse and never panic. Apply when writing or reviewing any code that decodes bytes from outside the process.
 globs:
-  - "**/*.rs"
+  - rust/**
+  - src-tauri/**
+  - prism-*/**
+  - shekyl-prism/**
 scope: estate
 repos: [core, gui, prism]
 ---
@@ -9,9 +12,7 @@ repos: [core, gui, prism]
 # Decoding untrusted bytes
 
 Every decoder of bytes from outside the process (a peer, the network, an
-RPC caller, a file) follows these rules. A library cannot see where its
-caller's bytes came from, so a library entry point that decodes bytes its
-caller passes in is such a decoder.
+RPC caller, a file) follows these rules.
 
 - **Bound a count before it sizes an allocation.** A count read from the
   input is bounded before `Vec::with_capacity`, `reserve` or `vec![_; n]`
@@ -19,13 +20,11 @@ caller passes in is such a decoder.
   remaining bytes cannot back is malformed) and, for cheap-per-element
   counts, a protocol ceiling (a fully backed input can still buy
   amplification at a few bytes per element; shekyl-core's
-  `MAX_TREE_DEPTH` on curve-tree branch layers is the precedent). Apply
-  whichever is tighter; never cap at an arbitrary large constant.
-- **No crate- or module-wide allow of the cast lints in a decoder.** A wide
-  allow silences them exactly where a length or count conversion matters,
-  and where the workspace denies them (shekyl-core's does) it overrides
-  that deny. Allows are per site, each with a one-line rationale for why
-  the value is preserved.
+  `MAX_TREE_DEPTH` on branch layers is the precedent). Apply whichever is
+  tighter; never cap at an arbitrary large constant.
+- **No crate- or module-wide allow of the cast lints covers a decoder.**
+  Allows are per site, each with a one-line rationale for why the value
+  is preserved.
 - **Refuse, never panic.** Malformed input decodes to `None` or a typed
   error, and the caller returns its own failure shape. A panic on hostile
   input is a crash the operator did not choose: a remote denial of service
