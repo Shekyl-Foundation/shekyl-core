@@ -287,8 +287,8 @@ written (the year-1 Standard-rung fee was ratified 2026-11-06, and the
 Tail's wording with its `k` left open), and the authorization to start
 EUP-3's coupling half. Ruled 2026-12-03 (Rick): §4.2's boom/bust emission
 fraction is withdrawn, and growth cells are a stress that runs until it
-stops (§4.1). The tail's `k` stays provisional at 1 on the 95th-percentile
-block (§4). The GF-7 asymptote is EUP-5 F's, after BA-T10: the
+stops (§4.1). The tail's `k` needs no ruling: it stays at 1 on the
+95th-percentile block, provisional since 2026-11-19 (§4's Tail row). The GF-7 asymptote is EUP-5 F's, after BA-T10: the
 steepest member stays excluded until BA-T10 sets S (Rick, 2026-11-13). Also
 Rick's: whether a member is then admitted only if it passes the slew gate
 across BA-T10's whole plausible range of S (a review recommendation).
@@ -343,10 +343,11 @@ longer bounds a growth arm's horizon: every scenario's fold cost at 135 years
 is [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md)
 §5.28.1. The growth schedule stops in year 114 on production and year 80 on
 the flat control. That is the year its cumulative fee burn passes everything
-emitted, and the sim's supply invariant refuses the fold (§5.28.1). **Growth cells — RULED (Rick,
-2026-12-03):** a growth cell is a stress that runs until it stops, and it is
-not graded against §4's criteria. The structural arms carry a per-block fee
-revenue and variance column for the tail criterion (§3.2, 3).
+emitted, and the sim's supply invariant refuses the fold (§5.28.1).
+**Growth cells — RULED (Rick, 2026-12-03):** a growth cell is a stress that
+runs until it stops, and it is not graded against §4's criteria. The
+structural arms carry a per-block fee revenue and variance column for the
+tail criterion (§3.2, 3).
 
 Scenario 9 (high history, low activity) is the first of the structural arms.
 It was built to be the fee-era case, and its 60 years no longer reach that
