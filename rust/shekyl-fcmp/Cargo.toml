@@ -52,7 +52,7 @@ shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 
 # FROST multisig (optional)
 transcript = { package = "flexible-transcript", version = "0.3", features = ["recommended"], optional = true }
-modular-frost = { version = "0.11", features = ["ed25519"], optional = true }
+modular-frost = { path = "../shekyl-frost", features = ["ed25519"], optional = true }
 # The dealer split of a new group's `y_group` (`frost_sal::dealer_split`): the
 # same publisher and pin family as `modular-frost`, already in the lockfile as
 # its optional dependency.
@@ -67,7 +67,7 @@ rand = "0.8"
 # `PqcKeyScalar`'s manual `Deserialize` is a refuse-don't-reduce boundary
 # check; its refusal test exercises it through a real serde format.
 serde_json = "1"
-modular-frost = { version = "0.11", features = ["ed25519", "tests"] }
+modular-frost = { path = "../shekyl-frost", features = ["ed25519", "tests"] }
 transcript = { package = "flexible-transcript", version = "0.3", features = ["recommended"] }
 rand_chacha = "0.3"
 # The tests pin an input's rerandomization seed (`RerandomizationSeed::seeded`)

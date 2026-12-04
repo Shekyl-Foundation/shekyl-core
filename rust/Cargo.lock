@@ -2062,8 +2062,6 @@ dependencies = [
 [[package]]
 name = "modular-frost"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24faa8d191d82ae1e418a7dc13de3690adf4bf8b23d556f84cb163176eeb5dfc"
 dependencies = [
  "ciphersuite",
  "dalek-ff-group 0.5.0",
@@ -2073,6 +2071,7 @@ dependencies = [
  "dkg-recovery",
  "flexible-transcript",
  "hex",
+ "minimal-ed448",
  "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",

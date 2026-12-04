@@ -157,6 +157,10 @@ members = [
     # full-chain-membership-proofs), Shekyl's PL-D3 fork of it. Audited by
     # Veridise; Shekyl's additions are not. See its README.
     "shekyl-fcmp-membership",
+    # FROST threshold signing (serai's modular-frost), the multisig ceremony's
+    # signature scheme. First-party since the serai round (2026-12-04); see its
+    # README.
+    "shekyl-frost",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
