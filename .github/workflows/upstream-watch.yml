@@ -1,19 +1,21 @@
 name: upstream watch
 
 # Has upstream changed code a first-party crate came from? Crates here came from
-# monero-oxide: its FCMP++ crypto (the first-party round) and code forked out of
-# its application layer; upstream changes are read and ported by review, not
-# copied. rust/UPSTREAM_WATCH.toml names upstream's
-# repository and branch, the last upstream commit reviewed, and which upstream path
-# each crate came from. Weekly, this resolves upstream's tip and, when it is past
-# the reviewed commit, lists every upstream commit since then that touches a
-# mapped path, with its crates, and fails naming them. A red run is closed by
-# porting each listed commit or recording it as rejected in its crate's README,
-# then advancing `reviewed` (docs/SHEKYL_OXIDE_VENDORING.md).
+# monero-oxide (its FCMP++ crypto and code forked out of its application layer)
+# and from serai (its FROST, DKG, Schnorr, multiexp, Ed25519 group, ciphersuite and
+# transcript crates); upstream changes are read and ported by review, not copied.
+# rust/UPSTREAM_WATCH.toml lists the upstreams: each one's repository and branch,
+# the last commit reviewed, and which upstream path each crate came from, plus the
+# crates.io packages watched by release where no upstream commit is established.
+# Weekly, this resolves each upstream's tip and lists every commit since the
+# reviewed one that touches a mapped path, with its crates, and every unread
+# release, and fails naming them. A red run is closed by porting each listed
+# commit or release or recording it as rejected in its crate's README, then
+# advancing `reviewed` (docs/SHEKYL_OXIDE_VENDORING.md).
 #
-# It fetches upstream's history without file contents into a temporary
-# repository; nothing upstream reaches a build. The script's selftest runs with
-# the bundled grep gates.
+# It fetches upstream history without file contents into a temporary repository,
+# and reads the crates.io index's version list; nothing upstream reaches a build.
+# The script's selftest runs with the bundled grep gates.
 
 on:
   schedule:
@@ -27,7 +29,7 @@ jobs:
   watch:
     name: Upstream commits since the reviewed one
     runs-on: ubuntu-latest
-    timeout-minutes: 10  # a new job: one ls-remote and one blobless fetch; the floor
+    timeout-minutes: 10  # two ls-remotes, two blobless fetches and two index reads; the floor
     steps:
       - uses: actions/checkout@v5
       - name: list unread upstream commits
