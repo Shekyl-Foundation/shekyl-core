@@ -33,7 +33,7 @@ ciphersuite = { version = "0.4", default-features = false }
 
 shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
 ec-divisors = { path = "../shekyl-oxide/crypto/divisors", default-features = false, features = ["ed25519"] }
-generalized-bulletproofs-ec-gadgets = { path = "../shekyl-oxide/crypto/fcmps/ec-gadgets", default-features = false }
+generalized-bulletproofs-ec-gadgets = { path = "../shekyl-ec-gadgets", default-features = false }
 fcmps = { package = "full-chain-membership-proofs", path = "../shekyl-oxide/crypto/fcmps", default-features = false }
 
 shekyl-curve-generators = { path = "../shekyl-curve-generators", default-features = false }

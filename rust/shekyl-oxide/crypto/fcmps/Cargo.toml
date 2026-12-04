@@ -31,7 +31,7 @@ ciphersuite = { version = "0.4", default-features = false }
 ec-divisors = { path = "../divisors", default-features = false }
 generalized-bulletproofs = { package = "shekyl-gbp", path = "../../../shekyl-gbp", default-features = false }
 generalized-bulletproofs-circuit-abstraction = { package = "shekyl-gbp-circuit", path = "../../../shekyl-gbp-circuit", default-features = false }
-generalized-bulletproofs-ec-gadgets = { path = "./ec-gadgets", default-features = false }
+generalized-bulletproofs-ec-gadgets = { path = "../../../shekyl-ec-gadgets", default-features = false }
 
 [dev-dependencies]
 rand_core = { version = "0.6", features = ["getrandom"] }
