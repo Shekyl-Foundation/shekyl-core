@@ -31,7 +31,7 @@ macro_rules! curve {
     $B: expr,
     $G_Y: expr,
   ) => {
-        const G_X: $Field = $Field::from_u256(&U256::from_u8(1));
+        const G_X: $Field = $Field::ONE;
         const G_Y: $Field = $G_Y;
 
         const B: $Field = $B;
@@ -565,7 +565,7 @@ mod helios {
 pub use helios::HeliosPoint;
 
 mod selene {
-    use crypto_bigint::U256;
+    use crate::field::U256;
 
     use super::*;
 

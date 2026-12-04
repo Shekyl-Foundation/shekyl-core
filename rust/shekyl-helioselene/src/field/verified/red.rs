@@ -139,44 +139,32 @@ pub(crate) fn red512(wide: (U256, U256)) -> HelioseleneField {
     red256(res)
 }
 
-// The following tests assume a 64-bit host as it uses crypto-bigint's limbs directly
 #[cfg(test)]
-#[cfg(target_pointer_width = "64")]
-mod tests_assuming_64_bits {
+mod tests_reduction {
     use super::*;
-
-    #[inline(always)]
-    fn lo_hi_split<T, S: crypto_bigint::Split<Output = T>>(a: &S) -> (T, T) {
-        let (hi, lo) = a.split();
-        (lo, hi)
-    }
-
-    #[inline(always)]
-    fn lo_hi_concat<T, S: crypto_bigint::Concat<Output = T>>(a: &S, b: &S) -> T {
-        S::concat(b, a)
-    }
+    use crate::field::limbs::reference::rem_wide;
 
     #[test]
     fn test_reduction_of_each_bit() {
         for b in 0..512usize {
-            let to_reduce = crypto_bigint::U512::ONE << b;
-            let reduced = to_reduce
-                .checked_rem(&lo_hi_concat(&MODULUS, &U256::ZERO))
-                .unwrap();
+            let (lo, hi) = if b < 256 {
+                (U256::ONE.shl_vartime(b), U256::ZERO)
+            } else {
+                (U256::ZERO, U256::ONE.shl_vartime(b - 256))
+            };
+            let reduced = rem_wide(lo, hi, &MODULUS);
 
             if b < 256 {
-                let reduced_apo = red256(lo_hi_split(&to_reduce).0);
+                let reduced_apo = red256(lo);
                 assert_eq!(
-                    &reduced.as_limbs()[..4],
-                    reduced_apo.0.as_limbs(),
+                    reduced, reduced_apo.0,
                     "failed to reduce the 256-bit 1 << {b}"
                 );
             }
 
-            let reduced_apo = red512(lo_hi_split(&to_reduce));
+            let reduced_apo = red512((lo, hi));
             assert_eq!(
-                &reduced.as_limbs()[..4],
-                reduced_apo.0.as_limbs(),
+                reduced, reduced_apo.0,
                 "failed to reduce the 512-bit 1 << {b}"
             );
         }
