@@ -12,11 +12,14 @@
 //! ([`OnCopy::proofs_run`]); an answer comes after its proofs, so a count
 //! read after the answer includes them.
 
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 
 use shekyl_chain_rules::CenRow;
 use shekyl_harness_spender::Spender;
-use shekyl_mempool::owner::{Answer, Carriage, Outside, PROOF_WORKERS};
+use shekyl_mempool::owner::{
+    Answer, Carriage, Facts, NodeDoor, OfferReply, OperatorDoor, Outside, PoolRead, PROOF_WORKERS,
+};
 use shekyl_mempool::{Admission, Duplicate, Judged};
 use shekyl_wire::{Ct, Transaction};
 
@@ -394,14 +397,36 @@ async fn a_malformed_underpaying_offer_is_refused_on_its_form_and_takes_its_peer
     assert_eq!(rows.len(), 1, "only the admitted spend is held");
 }
 
+/// Queues an operator read and pauses the lane when its offer is answered.
+/// Both sends run on the owner's thread, before the pass returns, so both
+/// messages are handled before the next pass. The pause holds the lane
+/// there: the count of answers at the read cannot move until the test
+/// lets the lane run again.
+struct ReadAndPause {
+    answer: mpsc::Sender<Answer>,
+    operator: OperatorDoor,
+    node: NodeDoor,
+    read: Arc<Mutex<Option<Receiver<PoolRead>>>>,
+}
+
+impl OfferReply for ReadAndPause {
+    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
+        let read = self.operator.read_held().expect("the owner runs");
+        self.node.set_behind(true);
+        *self.read.lock().expect("the read slot") = Some(read);
+        let _gone = self.answer.send(answer);
+    }
+}
+
 /// A pass of offers answered before the proofs yields to the inbox (§5g):
 /// a form or fee refusal holds no worker, so the workers alone would never
 /// end the pass, and the chain's messages would wait behind every offer the
 /// lane holds, each one's form check run on the owner's thread. Twenty
-/// passes' worth of fee-refused offers are queued while the node is behind;
-/// once the first is answered, an operator's read is sent, and it is
-/// answered while most of the run still waits. Red edit: drop the bound on
-/// a pass: the read is answered only after the whole run.
+/// passes' worth of fee-refused offers are queued while the node is behind.
+/// The first offer answered asks for a read and pauses the lane, on the
+/// owner's thread, before that pass returns. The read is answered with
+/// exactly one pass done, and every later offer is still waiting. Red edit:
+/// drop the bound on a pass: the read is answered only after the whole run.
 #[tokio::test]
 async fn a_run_of_offers_answered_before_the_proofs_yields_to_the_inbox() {
     use shekyl_mempool::owner::OFFERS_PER_SERVE;
@@ -425,25 +450,40 @@ async fn a_run_of_offers_answered_before_the_proofs_yields_to_the_inbox() {
                 .outside(Outside::Peer(u64::try_from(peer).expect("few peers") + 1))
         })
         .collect();
+    let asked = Arc::new(Mutex::new(None));
     node.set_behind(true);
-    let answers: Vec<_> = (0..run)
+    let (sent, first) = mpsc::channel();
+    peers[0].offer(
+        cheap.clone(),
+        Carriage::Stem,
+        Box::new(ReadAndPause {
+            answer: sent,
+            operator: operator.clone(),
+            node: node.clone(),
+            read: Arc::clone(&asked),
+        }),
+    );
+    let answers: Vec<_> = (1..run)
         .map(|offer| offer_through(&peers[offer / per_peer], cheap.clone(), Carriage::Stem))
         .collect();
     let rows = held(&operator);
     assert!(rows.is_empty(), "nothing judged while behind");
     node.set_behind(false);
-    let first = answers[0].recv_timeout(WAIT).expect("the run starts");
-    let read = operator
-        .read_held()
-        .expect("the owner runs")
+    let first = first.recv_timeout(WAIT).expect("the run starts");
+    let read = asked
+        .lock()
+        .expect("the read slot")
+        .take()
+        .expect("the first offer asked")
         .recv_timeout(WAIT)
-        .expect("the read is answered");
-    let early: Vec<Option<Answer>> = answers[1..]
+        .expect("the read is answered at the pass boundary");
+    let early: Vec<Option<Answer>> = answers
         .iter()
         .map(|answer| answer.try_recv().ok())
         .collect();
-    let answered_by_then = 1 + early.iter().flatten().count();
-    let rest: Vec<Answer> = answers[1..]
+    let in_the_pass = 1 + early.iter().flatten().count();
+    node.set_behind(false);
+    let rest: Vec<Answer> = answers
         .iter()
         .zip(early)
         .map(|(answer, early)| {
@@ -454,6 +494,10 @@ async fn a_run_of_offers_answered_before_the_proofs_yields_to_the_inbox() {
     drop(pool);
     scenario.close().await;
     assert!(read.is_empty(), "nothing is held: {}", read.len());
+    assert_eq!(
+        in_the_pass, OFFERS_PER_SERVE,
+        "one pass is answered when the read returns; {run} were queued"
+    );
     for answer in std::iter::once(&first).chain(rest.iter()) {
         assert!(
             matches!(
@@ -463,10 +507,6 @@ async fn a_run_of_offers_answered_before_the_proofs_yields_to_the_inbox() {
             "every offer is refused for its fee: {answer:?}"
         );
     }
-    assert!(
-        answered_by_then < run / 2,
-        "the read waited for {answered_by_then} of {run} offers"
-    );
 }
 
 /// RV-9's second proof, at the owner: a held relayed lane does not hold the

@@ -67,6 +67,19 @@ enum Arrived {
     Stop,
 }
 
+/// What a relayed pass left the owner to do. This is the only signal `run`
+/// uses to choose a blocking read or a poll: the pass that stopped is the
+/// one that knows why.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Served {
+    /// Wait for a message. The lane is idle, the node is behind, or every
+    /// relayed slot is busy.
+    Wait,
+    /// The pass stopped at [`OFFERS_PER_SERVE`] and a worker can still take
+    /// relayed work. Read the inbox, then serve again.
+    Capped,
+}
+
 /// What the owner needs to start.
 pub struct OwnerParts {
     /// The pool it now owns.
@@ -121,29 +134,28 @@ pub(super) struct Owner {
 
 impl Owner {
     /// Handle what has arrived, at most [`MESSAGES_PER_SERVE`] at a time,
-    /// then hand out proof work. While relayed work a pass left behind can
-    /// still be taken, the owner does not wait for a message: it reads what
-    /// has arrived and serves again.
+    /// then hand out proof work. A pass that returns [`Served::Capped`]
+    /// does not wait: the owner reads what has arrived and serves again.
     fn run(mut self, inbox: &Receiver<Msg>) {
+        let mut served = Served::Wait;
         loop {
-            let first = if self.relayed_ready() {
-                match inbox.try_recv() {
+            let arrived = match served {
+                Served::Wait => match inbox.recv() {
+                    Ok(message) => Some(message),
+                    Err(_) => return,
+                },
+                Served::Capped => match inbox.try_recv() {
                     Ok(message) => Some(message),
                     Err(TryRecvError::Empty) => None,
                     Err(TryRecvError::Disconnected) => return,
-                }
-            } else {
-                match inbox.recv() {
-                    Ok(message) => Some(message),
-                    Err(_) => return,
-                }
+                },
             };
-            if let Some(first) = first {
+            if let Some(first) = arrived {
                 if self.handle_arrived(first, inbox) == Arrived::Stop {
                     return;
                 }
             }
-            self.serve();
+            served = self.serve();
         }
     }
 
@@ -164,13 +176,6 @@ impl Owner {
             }
         }
         Arrived::Handled
-    }
-
-    /// Whether the relayed lane has work the workers can take now.
-    fn relayed_ready(&self) -> bool {
-        !self.behind
-            && self.capacity.can_take(WorkClass::Relayed)
-            && !(self.rerun.is_empty() && self.lane.is_empty())
     }
 
     fn handle(&mut self, message: Msg) {
@@ -313,8 +318,13 @@ impl Owner {
         gone
     }
 
-    /// Give free workers their next job: the chain's first.
-    fn serve(&mut self) {
+    /// Give free workers their next job: the chain's first, then at most
+    /// [`OFFERS_PER_SERVE`] relayed offers.
+    ///
+    /// A rerun takes a worker and does not count toward that cap. It is a
+    /// dispatch; the cap bounds the form checks an early answer runs on
+    /// this thread, which hold no worker.
+    fn serve(&mut self) -> Served {
         while self.capacity.can_take(WorkClass::Chain) {
             let Some((holder, tx)) = self.chain_queue.pop_front() else {
                 break;
@@ -323,7 +333,7 @@ impl Owner {
             self.dispatch(holder, tx);
         }
         if self.behind {
-            return;
+            return Served::Wait;
         }
         let mut taken = 0;
         while taken < OFFERS_PER_SERVE && self.capacity.can_take(WorkClass::Relayed) {
@@ -338,6 +348,15 @@ impl Owner {
             };
             self.take_offer(offer.source, offer);
             taken += 1;
+        }
+        // The cap ended the pass, and a worker can still take what is left.
+        if taken == OFFERS_PER_SERVE
+            && self.capacity.can_take(WorkClass::Relayed)
+            && (self.lane.has_waiting() || !self.rerun.is_empty())
+        {
+            Served::Capped
+        } else {
+            Served::Wait
         }
     }
 
