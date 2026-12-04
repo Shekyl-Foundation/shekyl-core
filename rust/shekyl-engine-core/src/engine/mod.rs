@@ -311,6 +311,8 @@ pub(crate) mod fault_injecting_pending_tx;
 #[cfg(any(test, feature = "test-helpers"))]
 pub(crate) mod fault_injecting_refresh;
 pub mod fee_estimator;
+// A spend's fee convergence over the inputs it selects (send and drain).
+pub(crate) mod fee_convergence;
 pub(crate) mod fee_policy;
 // WI-RPC-1: read-only fee/weight query projection for the wallet-RPC surface.
 pub mod fee_query;
@@ -347,6 +349,9 @@ pub mod message_signing;
 pub mod network;
 pub mod output_selector;
 pub(crate) mod ownership;
+// The `P` lane's fees: the floor rate on a transaction's own weight and each
+// leg's weight from its shape (bond post, claim, drain, exit, `stake_in`).
+pub(crate) mod p_lane_fee;
 pub mod payment_requests;
 pub mod pending;
 // Pending-post family coordination: the seal write lock + the foreground

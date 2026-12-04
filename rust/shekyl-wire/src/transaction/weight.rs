@@ -539,6 +539,64 @@ pub const fn max_buildable_inputs(outputs: NonCoinbaseOutputs, layers: SpendLaye
     max_spends_beside(outputs, layers, BesideSpend::NONE)
 }
 
+/// The length of the bond-post input a full `Release` of `bond_debit` writes,
+/// tag included: [`Input::write`] over a non-JoinMarket post whose holdings
+/// are the empty compact set and whose post-connect total and credit are
+/// zero, which is the only `Release` consensus admits (its vin statics in
+/// `shekyl-archival-retention`). Only the debit's varint varies.
+///
+/// [`Input::write`]: super::Input::write
+#[must_use]
+pub const fn release_input_len(bond_debit: u64) -> usize {
+    1 // input tag (`TAG_INPUT_BOND_POST`)
+        + varint_len(PQC_HYBRID_SINGLE_KEY_LEN as u64) // hybrid_public_key length
+        + PQC_HYBRID_SINGLE_KEY_LEN // hybrid_public_key
+        + P_CANONICAL_ID_LEN // p_canonical_id
+        + 1 // post_kind
+        + 1 // holdings kind (`HOLDINGS_SHARD_SET_COMPACT`)
+        + varint_len(0) // holdings shard count: none
+        + varint_len(0) // bonded_total_atomic
+        + varint_len(0) // bond_credit
+        + varint_len(bond_debit) // bond_debit
+}
+
+/// `p_canonical_id`'s length on the wire: a `PCanonicalId`'s 32 bytes,
+/// written whole.
+const P_CANONICAL_ID_LEN: usize = 32;
+
+/// The weight of the heaviest legal `Release` (`ICD-R10`): over every legal
+/// depth and every funding count the weight limit admits, a `Release` paying
+/// the consensus minimum of outputs, with the widest debit and the widest
+/// fee varint. The exit-fee reserve is priced on it.
+#[must_use]
+pub const fn heaviest_legal_release_weight() -> usize {
+    let Some(release) = BesideSpend::new(release_input_len(u64::MAX), pqc_auth_weight()) else {
+        panic!("a Release input is a vin")
+    };
+    let mut heaviest = 0;
+    let mut depth = MIN_SPEND_LAYERS;
+    while depth <= MAX_TREE_DEPTH {
+        let layers = SpendLayers::known(depth);
+        // Weight grows with every input, so a depth's heaviest Release is the
+        // one at its funding limit.
+        let n_in = max_spends_beside(NonCoinbaseOutputs::FEWEST, layers, release);
+        if n_in > 0 {
+            let weight = spend_weight_beside(
+                n_in,
+                MIN_NON_COINBASE_OUTPUTS,
+                layers.as_proof(),
+                u64::MAX,
+                release,
+            );
+            if weight > heaviest {
+                heaviest = weight;
+            }
+        }
+        depth += 1;
+    }
+    heaviest
+}
+
 /// The input limit when the build has no spend depth.
 ///
 /// The consensus count cap. That path classifies and does not assemble, so

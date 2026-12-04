@@ -11,8 +11,7 @@ use shekyl_archival_retention::MAX_BACKING_PROOF_BYTES;
 use shekyl_crypto_pq::multisig::{SINGLE_KEY_CANONICAL_LEN, SINGLE_SIG_CANONICAL_LEN};
 use shekyl_wire::transaction::TX_WEIGHT_LIMIT;
 
-/// The claim's outputs: the loud reward plus the consensus minimum of change.
-const CLAIM_OUTPUTS: usize = shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS + 1;
+use super::emission_claim::CLAIM_OUTPUTS;
 
 /// The largest emission-vin body that still leaves one fee spend at the
 /// deepest tree, at the widest fee varint.
@@ -55,12 +54,12 @@ const fn claims_vin_budget() -> usize {
 /// Bytes of the [`TX_WEIGHT_LIMIT`] envelope that are not the emission vin,
 /// at one fee spend, [`CLAIM_OUTPUTS`], the deepest tree and the widest fee.
 ///
-/// The complement of [`EMISSION_CLAIMS_SIZE_BUDGET`]. The claim leg's quoted
-/// fee is a separate allowance (`CLAIM_PRICED_WEIGHT`); this reserve is the
-/// assembly bound.
+/// The complement of [`EMISSION_CLAIMS_SIZE_BUDGET`]: the assembly bound.
+/// The claim's fee is priced on its own weight (`p_lane_fee::PLaneLeg::Claim`),
+/// not on this reserve.
 pub const EMISSION_NON_CLAIMS_RESERVE_BYTES: usize = TX_WEIGHT_LIMIT - claims_vin_budget();
 
-/// Default claims-leg size budget for [`assemble_claims`](super::emission_claim::assemble_claims):
+/// Default claims-leg size budget for [`size_claims`](super::emission_claim::size_claims):
 /// the largest emission-vin body that still leaves one fee spend.
 /// [`MAX_TX_SIZE`](shekyl_wire::transaction::MAX_TX_SIZE) is only the parse
 /// cap; a vin bounded against it would be permanently unsubmittable.

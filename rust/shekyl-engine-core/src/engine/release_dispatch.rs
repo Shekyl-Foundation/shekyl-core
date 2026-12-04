@@ -102,15 +102,16 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
-    bond_funding_limit, sweep_funding_outputs, BondAssemblyError, FundingInputContext,
-    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
+    select_exit_funding, BondAssemblyError, FundingCharge, FundingInputContext, PricedFunding,
+    SpentRecordsDurablyPruned,
 };
-use super::bond_orchestrator::{anchored_reference_block, p_lane_floor_fee};
+use super::bond_orchestrator::anchored_reference_block;
 use super::curve_tree_actor::CurveTreeHandleError;
 use super::daemon::synced_chain_facts::TimelineBreak;
 use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSourceError};
-use super::fee_policy::FeeEstimatorError;
+use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
+use super::p_lane_fee::{PLaneLeg, PLaneShape};
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
@@ -122,6 +123,7 @@ use super::stake_engine::{
 };
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
+use super::tx_fee_model::InputCount;
 use super::Engine;
 
 /// What one dispatched terminal exit did: the assembled exit's public facts
@@ -180,7 +182,7 @@ pub(crate) enum ReleaseRequestError {
     /// The canonical P-lane floor fee could not be quoted — the daemon's
     /// answer was refused ([`FeeEstimatorError::DaemonFeeUnreasonable`]) or
     /// malformed. The exit pays the same single fee decision every P-lane
-    /// spend quotes ([`p_lane_floor_fee`]); there is no caller override to
+    /// spend quotes ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee)); there is no caller override to
     /// fall back to.
     #[error("P-lane floor fee: {0}")]
     Fee(#[from] FeeEstimatorError),
@@ -276,6 +278,14 @@ pub(crate) enum ReleaseRequestError {
     Submit(#[from] BroadcastSubmitError),
 }
 
+/// A funding or assembly refusal reaches the caller through the stake
+/// engine's error, as every other refusal of the exit's construction does.
+impl From<BondAssemblyError> for ReleaseRequestError {
+    fn from(err: BondAssemblyError) -> Self {
+        Self::Stake(StakeEngineError::from(err))
+    }
+}
+
 impl ReleaseRequestError {
     /// A fail-closed **local** sealed-state read refusal, context named.
     fn state(context: &'static str, detail: impl std::fmt::Display) -> Self {
@@ -352,26 +362,26 @@ where
     /// persona being exited is routinely *not* the active one).
     ///
     /// **Takes no fee** — the exit pays the canonical weight-priced P-lane
-    /// floor ([`p_lane_floor_fee`], the same single fee decision the bond
+    /// floor ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee), the same single fee decision the bond
     /// post and drain quote; §3.5 rule 3: a tunable fee on a `P`-attributed
     /// transaction is a wallet-fingerprint channel in a cleartext field).
     ///
-    /// **Sweeps the persona's eligible funding pool, bounded at the vin
-    /// headroom.** The exit is the terminal post, so it is the one
-    /// constructor permitted to spend below the exit-fee reserve — that
-    /// reserve exists to keep *this* transaction fundable — and the sweep
-    /// consolidates the pool into the exit's two payout outputs (to `P`'s
-    /// own base address), which is what the composed `unstake`'s
+    /// **Takes as much of the persona's eligible funding pool as it can
+    /// fund, bounded at the vin headroom.** The exit is the terminal post,
+    /// so it is the one constructor permitted to spend below the exit-fee
+    /// reserve — that reserve exists to keep *this* transaction fundable —
+    /// and it consolidates the pool into the exit's two payout outputs (to
+    /// `P`'s own base address), which is what the composed `unstake`'s
     /// decorrelated drain then sweeps to zero for the funded-gated
-    /// retirement. A pool fragmented past
-    /// [`MAX_RETENTION_FUNDING_INPUTS`](super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS)
-    /// (the consensus vin cap minus the exit's own `Release` vin) caps to
-    /// the largest subset rather than refusing
-    /// ([`SweepOverflowPolicy::CapLargest`]) — leftovers stay spendable for
-    /// the drain's own capped passes. The sweep's shortfall bound is the
-    /// fee beyond the released collateral (zero in practice: the debit is
-    /// at least the bond floor); the actor's `verify_debit_funding` is the
-    /// authoritative sufficiency check.
+    /// retirement. The selection ([`select_exit_funding`]) is the longest
+    /// largest-first prefix, at most the exit's funding limit (its own
+    /// legal shape at the reference depth, the `Release` vin beside the
+    /// funding: `max_spends_beside`), that funds itself at its own price.
+    /// What it leaves stays spendable for the drain's own capped passes.
+    /// The sources' shortfall bound is the fee beyond the released
+    /// collateral (zero in practice: the debit is at least the bond floor),
+    /// but the selection does not rely on that; the actor's
+    /// `verify_debit_funding` is the authoritative sufficiency check.
     ///
     /// `release_rpc` is the persona-isolated transport the record fetch rides
     /// (§7.4 pin: the principal's daemon session cannot be passed here — it
@@ -407,18 +417,14 @@ where
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
         let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
 
-        // Canonical P-lane floor fee — the shared single fee decision (doc
-        // comment). BOTH halves stay typed through the `Fee` arm so the RPC
-        // layer keeps the -29109 (refused answer) vs -29102 (failed query)
-        // remedy split: the query-transport failure was previously wrapped
-        // as a `State` read error, which routed a reachable daemon-down
-        // condition to -32603.
-        let fee = p_lane_floor_fee(
-            daemon
-                .get_fee_estimates()
-                .await
-                .map_err(|e| ReleaseRequestError::Fee(map_daemon_engine_fee_error(e)))?,
-        )?;
+        // The daemon's fee snapshot, validated here so the RPC layer keeps the
+        // -29109 (refused answer) vs -29102 (failed query) remedy split. The
+        // exit is priced from it on its own weight below.
+        let fee_estimates = daemon
+            .get_fee_estimates()
+            .await
+            .map_err(|e| ReleaseRequestError::Fee(map_daemon_engine_fee_error(e)))?;
+        let fee_estimates = ValidatedFeeEstimates::try_new(fee_estimates)?;
 
         // Two independent reads, joined: the persona canonical id (a pure
         // actor projection over the resident keys — never a caller-supplied
@@ -510,10 +516,10 @@ where
         // not restated, at both sites, so the two verdicts cannot drift).
         record.ensure_exit_ready().map_err(StakeEngineError::from)?;
 
-        // Anchor + sweep + membership paths (the WI-2 shape). The sweep
-        // body is the bond path's own (`sweep_funding_outputs`): everything
-        // eligible, oldest-first, reserved and immature records excluded —
-        // bounded at the vin headroom by the sweep's own overflow policy.
+        // Anchor + selection + membership paths (the WI-2 shape). The
+        // selection is the bond module's (`select_exit_funding`), over the
+        // bond path's own eligibility: reserved and immature records
+        // excluded, bounded at the vin headroom.
         // `required` is what the sources must cover beyond the released
         // collateral: the debit is a SOURCE on the exit (`sum(funding) +
         // debit == outputs + fee`), and the payout splits across the
@@ -527,45 +533,71 @@ where
                 .await
                 .map_err(StakeEngineError::from)?;
         let reference_height = reference.height;
-        let required = AtomicUnits::from_raw(
-            fee.to_raw()
-                .saturating_add(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS as u64)
-                .saturating_sub(record.bonded_total_atomic()),
-        );
-        // CapLargest: the exit owes no consume-everything invariant, so a
-        // pool fragmented past the vin headroom caps to the largest subset
-        // (see `SweepOverflowPolicy`) instead of refusing — leftovers go to
-        // the retired persona's drain.
-        let holdings = fetched
-            .source()
-            .bond
-            .as_ref()
-            .map(|bond| &bond.holdings)
-            .ok_or(ReleaseRequestError::NoBondRecord)?;
-        let funding_limit = bond_funding_limit(
-            tree_depth,
-            shekyl_wire::transaction::BondInputKind::Other,
-            holdings,
-        )
-        .ok_or_else(|| {
+
+        // The exit's fee is the `P`-lane floor fee on its own weight: the
+        // extra-input model over its `Release` vin. The fee grows with the
+        // count, so the selection prices each count it weighs and returns
+        // the records with the shape priced at their count. The actor
+        // refuses a built weight that is not that prediction.
+        let spend_layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
             StakeEngineError::from(BondAssemblyError::build(
                 "reference tree depth",
                 "the reference tree has nothing to spend",
             ))
         })?;
-        let selection = sweep_funding_outputs(
+        let layers = spend_layers.as_proof();
+        let exit_leg = PLaneLeg::exit(record.bonded_total_atomic());
+        // What the sources must cover beyond the released collateral at
+        // `fee`, one atomic unit for each payout output: see the paragraph
+        // above `anchored_reference_block`.
+        let required_at = |fee: AtomicUnits| {
+            AtomicUnits::from_raw(
+                fee.to_raw()
+                    .saturating_add(exit_leg.outputs().get() as u64)
+                    .saturating_sub(record.bonded_total_atomic()),
+            )
+        };
+        // The exit owes no consume-everything invariant, so a pool
+        // fragmented past the exit's funding limit — its own legal shape at
+        // this depth, the Release beside the funding — caps to a
+        // largest-first prefix instead of refusing; leftovers go to the
+        // retired persona's drain.
+        // The Release vin at its widest debit, so the amounts the exit
+        // computes cannot push the selection over CEN-H3; the heaviest legal
+        // Release (`ICD-R10`) is priced on the same vin.
+        let release_widest = shekyl_tx_weight::BesideSpend::new(
+            shekyl_wire::transaction::weight::release_input_len(u64::MAX),
+            shekyl_wire::transaction::weight::pqc_auth_weight(),
+        )
+        .expect("a Release input is a vin");
+        let funding_limit = super::bond_assembly::FundingSpendLimit::within_cap(
+            shekyl_tx_weight::max_spends_beside(
+                shekyl_tx_weight::NonCoinbaseOutputs::FEWEST,
+                spend_layers,
+                release_widest,
+            ),
+        )
+        .expect("a beside vin occupies one slot of the input cap");
+        let PricedFunding {
+            selection,
+            priced: exit,
+        } = select_exit_funding(
             pruning_landed,
             funding_records,
             p_slot,
             reserved,
-            required,
             reference_height,
-            SweepLimit {
-                overflow: SweepOverflowPolicy::CapLargest,
-                funding_limit,
+            funding_limit,
+            |count| {
+                let priced = PLaneShape::new(exit_leg, InputCount::clamped(count), layers)
+                    .price(fee_estimates)
+                    .map_err(ReleaseRequestError::Fee)?;
+                Ok::<_, ReleaseRequestError>(FundingCharge {
+                    required: required_at(priced.fee()),
+                    priced,
+                })
             },
-        )
-        .map_err(StakeEngineError::from)?;
+        )?;
 
         let assemble_inputs: Vec<AssembleInput> = selection
             .records
@@ -602,8 +634,9 @@ where
             .collect();
 
         // Assemble inside the actor — the reply comes back unbroadcast; the
-        // handler re-proves the record↔handle persona binding and re-runs
-        // the readiness predicates before anything is built.
+        // handler re-proves the record↔handle persona binding, re-runs the
+        // readiness predicates, and refuses a weight that is not the
+        // prediction, before anything is returned.
         let handle = stake.mint_handle(p_slot).await?;
         let assembled = stake
             .assemble_release(AssembleRelease {
@@ -611,7 +644,7 @@ where
                 record,
                 funding,
                 tree_ctx,
-                fee: fee.to_raw(),
+                exit,
             })
             .await?;
 
@@ -832,9 +865,9 @@ mod tests {
     ///    of whose they are;
     /// 2. the fee is ONLY the shared canonical P-lane floor quote
     ///    (`p_lane_floor_fee`) — the fee-uniformity contract pin;
-    /// 3. the funding sweep is ONLY the bond path's own body
-    ///    (`sweep_funding_outputs`) — one sweep implementation, no local
-    ///    re-derivation of eligibility;
+    /// 3. the funding selection is ONLY the bond module's own
+    ///    (`select_exit_funding`) — one eligibility definition, no local
+    ///    re-derivation;
     /// 4. dispatch rides ONLY the audited posture→submitter choke point
     ///    (`BroadcastSubmitter::for_wallet` + `submit_bound`) — never a bare
     ///    submitter and never a raw `DaemonClient` (T-DS-2);
@@ -867,16 +900,16 @@ mod tests {
             "the bare fetch loses the persona binding the exit path requires"
         );
 
-        let fee_quote = "p_lane_floor_fee(";
+        let fee_quote = "PLaneShape::new(";
         assert!(
-            code.contains(fee_quote),
-            "the fee must be the shared canonical P-lane floor quote"
+            code.contains(fee_quote) && !code.contains("p_lane_floor_fee("),
+            "the fee must be the exit's own shape, priced at the shared P-lane floor"
         );
 
-        let sweep = "sweep_funding_outputs(";
+        let selection = "select_exit_funding(";
         assert!(
-            code.contains(sweep),
-            "the funding sweep must be the bond path's own body"
+            code.contains(selection),
+            "the funding selection must be the bond module's own"
         );
 
         let choke_construct = "BroadcastSubmitter::for_wallet(";
