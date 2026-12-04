@@ -224,8 +224,8 @@ pub(crate) enum SweepSelectError<E> {
     /// yet. Distinct from [`Self::DustPool`]: the remedy is "wait for
     /// maturity", not "the residue is uncollectable".
     NothingSpendable,
-    /// The mature candidates cannot fund a valid pass: `input_total − fee`
-    /// is below **2 atomic units** — the minimum the zero-change assembly
+    /// No largest-first prefix of the mature candidates funds a valid pass:
+    /// for each, `input_total − fee` is below **2 atomic units** — the minimum the zero-change assembly
     /// can pay, since T-DS-6 requires every tx to carry two nonzero outputs
     /// and a drain-all splits its payment into both (`PaymentUnsplittable`
     /// is the assembly's own refusal of net < 2; classifying it HERE keeps a
@@ -240,9 +240,17 @@ pub(crate) enum SweepSelectError<E> {
     Fee(E),
 }
 
-/// Select one terminal-sweep pass: **all** mature candidates, largest-first
-/// (ties by output id ascending), capped at `max_inputs`;
-/// the payment is what they fund after the fee.
+/// Select one terminal-sweep pass: the mature candidates largest-first
+/// (ties by output id ascending), capped at `max_inputs`; the payment is
+/// what they fund after the fee.
+///
+/// The pass is the **longest** prefix of that ranking that funds a valid
+/// payment. The fee grows with the count, so an input worth less than the
+/// weight it adds lowers the payment, and the whole ranking can be dust when
+/// a prefix of it is not. The longest viable prefix still empties the slot
+/// as far as one pass can, which is what the funded retirement gate needs;
+/// the inputs it leaves are the orchestrator's remainder, as a capped
+/// pass's are.
 ///
 /// This is the one selection arm whose payment is an **output of selection**
 /// rather than a caller target — deliberately, and only here: the funded
@@ -289,39 +297,41 @@ pub(crate) fn select_for_sweep<E>(
         return Err(SweepSelectError::NothingSpendable);
     }
 
-    let mut chosen = Vec::new();
-    let mut input_total = AtomicUnits::ZERO;
-    for candidate in mature {
-        if chosen.len() == max_inputs {
-            break;
-        }
-        chosen.push(candidate.output_id);
-        input_total = input_total
+    // The ranking's running totals, one per prefix length.
+    let mut chosen = Vec::with_capacity(mature.len().min(max_inputs));
+    let mut prefix_totals = Vec::with_capacity(chosen.capacity());
+    let mut running = AtomicUnits::ZERO;
+    for candidate in mature.into_iter().take(max_inputs) {
+        running = running
             .checked_add(candidate.amount)
             .ok_or(SweepSelectError::Overflow)?;
+        chosen.push(candidate.output_id);
+        prefix_totals.push(running);
     }
 
-    // The pass's own fee: its swept count's weight, priced once the count is
-    // known (the sweep takes every mature input it can, so the count does
-    // not depend on the fee).
-    let fee = fee_for(chosen.len()).map_err(SweepSelectError::Fee)?;
-
-    // A net that cannot give every required output one atomic unit is dust,
+    // Longest first: each count's own fee, priced at that count's weight. A
+    // net that cannot give every required output one atomic unit is dust,
     // not merely net zero: the zero-change assembly splits the payment into
-    // nonzero principal outputs (T-DS-6) — refuse it here as the named
-    // dust condition rather than let the assembly's PaymentUnsplittable
-    // surface a user-reachable state as an internal fault.
-    let payment = input_total
-        .checked_sub(fee)
-        .filter(|p| split_across_minimum_outputs(p.to_raw()).is_some())
-        .ok_or(SweepSelectError::DustPool)?;
-
-    Ok(SweepSelection {
-        chosen,
-        input_total,
-        payment,
-        fee,
-    })
+    // nonzero principal outputs (T-DS-6), so it is refused here as the named
+    // dust condition rather than surfacing as the assembly's
+    // PaymentUnsplittable, an internal fault.
+    for (count, &input_total) in prefix_totals.iter().enumerate().rev() {
+        let count = count + 1;
+        let fee = fee_for(count).map_err(SweepSelectError::Fee)?;
+        let payment = input_total
+            .checked_sub(fee)
+            .filter(|p| split_across_minimum_outputs(p.to_raw()).is_some());
+        if let Some(payment) = payment {
+            chosen.truncate(count);
+            return Ok(SweepSelection {
+                chosen,
+                input_total,
+                payment,
+                fee,
+            });
+        }
+    }
+    Err(SweepSelectError::DustPool)
 }
 
 #[cfg(test)]
@@ -580,6 +590,39 @@ mod tests {
         assert_eq!(sel.chosen.len(), 4);
         assert_eq!(sel.fee, AtomicUnits::from_raw(28));
         assert_eq!(sel.payment, AtomicUnits::from_raw(400 - 28));
+    }
+
+    /// This bites against the sweep refusing the whole ranking as dust when
+    /// a prefix of it funds a valid pass (Copilot, #1570). The fee rises with
+    /// the count, so the last, smallest input costs more than it carries:
+    /// both inputs net 1 (dust), the larger alone nets 10. The pass takes
+    /// the larger and leaves the smaller to the remainder.
+    #[test]
+    fn sweep_takes_the_longest_prefix_that_funds_a_pass() {
+        let fee_by_count = |n: usize| fee_of(if n == 1 { 990 } else { 1_000 });
+        let candidates = [candidate(1, 1_000, 10), candidate(2, 1, 10)];
+        let sel = select_for_sweep(
+            &candidates,
+            fee_by_count,
+            REFERENCE,
+            shekyl_tx_builder::MAX_INPUTS,
+        )
+        .expect("the larger input alone funds a pass");
+        assert_eq!(sel.chosen, vec![GlobalOutputIndex::from_raw(1)]);
+        assert_eq!(sel.input_total, AtomicUnits::from_raw(1_000));
+        assert_eq!(sel.fee, AtomicUnits::from_raw(990));
+        assert_eq!(sel.payment, AtomicUnits::from_raw(10));
+
+        // Where every input pays for itself, the pass is still the whole
+        // ranking.
+        let all = select_for_sweep(
+            &candidates,
+            |n: usize| fee_of(n as u64 - 1),
+            REFERENCE,
+            shekyl_tx_builder::MAX_INPUTS,
+        )
+        .expect("both inputs fund a pass");
+        assert_eq!(all.chosen.len(), 2);
     }
 
     /// This bites against the sweep refusing (or panicking) at the input cap
