@@ -957,16 +957,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dkg-recovery"
-version = "0.6.0"
-dependencies = [
- "ciphersuite",
- "dkg",
- "thiserror",
- "zeroize",
-]
-
-[[package]]
 name = "downcast-rs"
 version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3794,6 +3784,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-dkg-recovery"
+version = "0.6.0"
+dependencies = [
+ "ciphersuite",
+ "dkg",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-draw-rng"
 version = "3.1.0"
 
@@ -4083,13 +4083,13 @@ dependencies = [
  "digest",
  "dkg",
  "dkg-dealer",
- "dkg-recovery",
  "flexible-transcript",
  "hex",
  "minimal-ed448",
  "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
+ "shekyl-dkg-recovery",
  "shekyl-schnorr",
  "subtle",
  "thiserror",
