@@ -1,9 +1,10 @@
 # Crypto audit — advisories and audit findings against the cryptographic stack
 
 **Status:** OPEN — register opened 2026-10-24 (family `CA-`, registered at
-birth in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2). `CA-1` is
-ignored in `cargo audit` by ruling (Rick, 2026-10-24); its long-term fix is
-not yet designed. `CA-2` opened 2026-10-24 from CA-1's dynamic measurement:
+birth in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2). `CA-1`,
+crypto-bigint 0.5.5's advisory, was ignored in `cargo audit` by ruling (Rick,
+2026-10-24). Its fix removes crypto-bigint 0.5 from the shipped graph and drops
+the ignore (#1632, §1.1); CA-1 closes with that merge. `CA-2` opened 2026-10-24 from CA-1's dynamic measurement:
 operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64.
 Its mechanism is LLVM's x86 CMOV converter turning the field's carry masks into
 branches inside loops, and its fix passes the masks through a value barrier
@@ -37,7 +38,7 @@ bump's commit is its record.
 
 | Id | Finding | Status |
 | --- | --- | --- |
-| `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
+| `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **CLOSED with the removal's merge (#1632)**: `Field25519` on fiat-crypto, `HelioseleneField` on its own limbs, crypto-bigint 0.5 in no shipped, fuzz or harness lock but the equivalence test's oracle, and the `cargo audit` ignore dropped (§1, §1.1) |
 | `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **CLOSED with the fix's merge (#1599)**, by Rick's ruling of 2026-11-30: mechanism named, masks behind a value barrier, the shipped-binary branch gate holding it on every release target (§2.2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`), the rest of fips204 and multiexp (`shekyl-multiexp`) under the shipped-binary branch gate | **REVIEWED 2026-11-30**: 1,066 lines, one finding (CA-7); enforcing, and CLOSED, when the allowlists merge after #1609, CA-7's prover fix; it does not wait for CA-7 to close (Rick, 2026-12-04) (§5) |
@@ -54,14 +55,14 @@ depending on compiler and target: subtraction, zero counting, division,
 Montgomery multiplication. Patched only in 0.7.6. The advisory lists no
 affected functions, so it covers every 0.5.x release.
 
-**Consumers in `rust/Cargo.lock`.** `shekyl-ed25519` (serai's
+**Consumers in `rust/Cargo.lock`, until the removal (§1.1).** `shekyl-ed25519` (serai's
 `dalek-ff-group` 0.5.0, first-party since 2026-12-04), `elliptic-curve` 0.13.8
 and `minimal-ed448` 0.4.2 (both via `shekyl-ciphersuite`), and our
 `shekyl-helioselene`, `shekyl-ec-divisors` and `shekyl-curve-generators`.
 
-**Where secrets meet it.** `shekyl_helioselene::Field25519` is
-`shekyl_ed25519::FieldElement`, whose arithmetic is crypto-bigint's
-`Residue` (Montgomery mul/sub). `Field25519` is the Ed25519 base field (the
+**Where secrets met it.** `shekyl_helioselene::Field25519` is
+`shekyl_ed25519::FieldElement`, whose arithmetic was crypto-bigint's
+`Residue` (Montgomery mul/sub) until the removal. `Field25519` is the Ed25519 base field (the
 coordinates of the output being spent) and Selene's scalar field (that
 layer's blinds), so it carries the FCMP++ prover's secret witness on the
 wallet. The adversary is a co-located timing or microarchitectural observer
@@ -161,12 +162,12 @@ branch.
 
 **The fix.** Every consumer is first-party since 2026-12-04, when serai's
 crypto crates moved into the workspace, so the fix is ours: CA-1's
-removal, Part C of the first-party round (Rick's brief of 2026-12-04;
-§1.1's four steps). `Field25519` moves to fiat-crypto's arithmetic with
-every select and mask through `shekyl-ct-barrier`, `HelioseleneField` to a
-first-party limb module, the public constants to the new field types, and
-`shekyl-ciphersuite` is trimmed to its trait and the Ed25519 and Ristretto
-suites.
+removal, Part C of the first-party round (Rick's brief of 2026-12-04,
+#1632; §1.1). `Field25519` runs on fiat-crypto's arithmetic with every
+select and mask through `shekyl-ct-barrier`, `HelioseleneField` on a
+first-party limb module, the public constants are constants of the new
+field types, and `shekyl-ciphersuite` is trimmed to its trait and the
+Ed25519 and Ristretto suites.
 
 **Acceptance (definition of done).** crypto-bigint 0.5 in no workspace or
 fuzz lockfile; the pinned proof, the curve-tree KAT, the frozen generators
@@ -175,30 +176,33 @@ field against the current one; the branch gate on every target; this
 harness's dynamic rows on the x86 laptop and the floor device; the ignore
 dropped.
 
-**Disposition.** `RUSTSEC-2026-0387` is in the `ignore` list of
-[`rust/.cargo/audit.toml`](../../rust/.cargo/audit.toml), whose block
-repeats the consumers and the reopen criteria. The fix is one pre-genesis
-row in [`FOLLOWUPS.md`](../FOLLOWUPS.md).
+**Disposition: closed with #1632's merge.** `RUSTSEC-2026-0387` is no
+longer in [`rust/.cargo/audit.toml`](../../rust/.cargo/audit.toml)'s
+`ignore` list, so `cargo audit` fails on any lockfile it reads that brings
+crypto-bigint 0.5 back. The one lock that keeps it is the field-equivalence
+test's (`tests/field-equivalence/`), whose oracle is the replaced code
+pinned exactly; that crate is its own workspace, never built into anything
+shipped (§1.1).
 
 **Reopen when any of:**
 
-1. the fix above lands — drop the ignore;
-2. the toolchain is bumped — re-measure, with the result tables and
-   `results/measured.toml` updated in the same PR (the gate makes a bump
-   without them red);
+1. crypto-bigint 0.5 re-enters a shipped or fuzz lock (`cargo audit` fails
+   on it);
+2. the toolchain is bumped: re-measure the `fe25519` and `helio` drivers,
+   with the result tables and `results/measured.toml` updated in the same
+   PR (the gate makes a bump without them red);
 3. a static or dynamic row on a shipped target shows a branch, a
    secret-dependent access or a class difference in an operation our call
-   graph reaches with a secret (the `FieldElement` entrypoints of
-   `drivers/dfg050.rs`, or a new secret-exponent path into `Residue::pow`) —
-   the pin becomes blocking for the next release.
+   graph reaches with a secret (the entrypoints of `drivers/fe25519.rs` and
+   `drivers/helio.rs`), or the branch gate's `field25519` or
+   `helioselene-field` subject finds an unreviewed branch.
 
-### 1.1 Who uses crypto-bigint 0.5, and what a fiat-crypto `Field25519` would remove (2026-12-04)
+### 1.1 The removal (2026-12-04, #1632)
 
-The first-party round's inventory (Rick's brief of 2026-12-04, B7), read from `rust/Cargo.lock` and
-`cargo tree` over normal and build edges. Rick's brief of the same day decided the removal (§1, "The
-fix").
+**Who used crypto-bigint 0.5.** The first-party round's inventory (Rick's brief of 2026-12-04, B7),
+read from `rust/Cargo.lock` and `cargo tree` over normal and build edges before the removal:
 
-| Crate | Reached from | What it uses crypto-bigint 0.5 for | Secret data? |
+| Crate | Reached from | What it used crypto-bigint 0.5 for | Secret data? |
 |---|---|---|---|
 | `shekyl-ed25519` (serai's `dalek-ff-group` 0.5.0) | `shekyl-helioselene` (`Field25519` is its `FieldElement`), `shekyl-ec-divisors` (`ed25519`), `shekyl-curve-generators`, `shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-fcmp-membership`, `shekyl-engine-core`, `shekyl-verify-cost`, `shekyl-wss-q1b-bench`, `shekyl-ciphersuite`'s users through its Ed25519 and Ristretto suites; and `shekyl-frost` | `FieldElement`'s arithmetic: `Residue` (Montgomery mul/sub/invert), `U512::rem` for wide reduction | **Yes**: the prover's witness (Ed25519 coordinates, Selene's scalars). Measured secure (§1 above) |
 | `shekyl-helioselene` | its consumers | `HelioseleneField`'s U256 limb plumbing: `sbb`/`adc`, wide multiplication, `ct_eq`/`ct_lt`, `conditional_select`, and `Split`/`Concat` in the Veridise-verified `src/field/verified/red.rs`; division only under `cfg(test)` | **Yes**: Helios and Selene field elements of the witness |
@@ -206,34 +210,45 @@ fix").
 | `shekyl-ec-divisors` | its `ed25519` feature | Wei25519's `a` and `b` from hex, and three constants (`D`, the y-to-x map's, `C`) const-evaluated with `DynResidue` | no: public constants |
 | `elliptic-curve` 0.13.8, `minimal-ed448` 0.4.2 | `shekyl-ciphersuite`'s optional features (its secp256k1, P-256 and Ed448 suites), which no workspace crate enables | in the lockfile, not compiled | — |
 
-**Would a fiat-crypto `Field25519` beside the first-party crates remove crypto-bigint 0.5 entirely?
-No, not by itself.** It removes the one use that carries the prover's witness through
-`shekyl-ed25519`; crypto-bigint 0.5 stays in the graph through three other paths. Each step, and what
-it would cost:
+`ciphersuite` 0.4.2's dependency on `dalek-ff-group` 0.4.6 was optional. Its `dalek` feature turns
+it on, and two of the workspace's crates turned that on: `shekyl-wss-q1b-bench` through `ed25519`,
+and `shekyl-gbp`'s dev-dependency through `ristretto`. It left the graph with serai's move (#1631),
+because `shekyl-ed25519` defines both suites.
 
-1. **`Field25519` on fiat-crypto** (formally verified field code) in place of `shekyl_ed25519::
-   FieldElement`'s crypto-bigint arithmetic. `shekyl-helioselene` re-exports `Field25519` and Selene's scalar field is it, so
-   the change reaches `shekyl-helioselene`, the Ed25519 `DivisorCurve` in `shekyl-ec-divisors` (its
-   `FieldElement`), `shekyl-curve-generators` and every prover crate that names the field; the Ed25519
-   group itself (`shekyl_ed25519::EdwardsPoint`, `Ed25519`) uses that field. Cost: a new field crate implementing `ff`'s `Field`/`PrimeField` (and `PrimeFieldBits`) over
-   fiat-crypto's 25519 code, the conversions where the Ed25519 group meets it, and the pinned proof
-   (`a_seeded_proof_is_pinned_byte_for_byte`) and the FCMP++ and curve-tree vectors held byte-identical.
-   It ends crypto-bigint on the witness's Ed25519 and Selene-scalar arithmetic.
-2. **`HelioseleneField` off crypto-bigint's limbs.** The plumbing above sits partly in the
-   Veridise-verified code, so this edits audited code for a reason other than a lint: Rick's decision
-   under the round's rules. Cost: its own limb type (or core's `u64` arithmetic) under the verified
-   reductions, the 1,000,000-iteration equivalence against the current field, and the CA-2 gate re-run.
-3. **The public constants** in `shekyl-curve-generators` and `shekyl-ec-divisors`: a few lines each
-   (the values as constants of the new field). Small.
-4. **`shekyl-ciphersuite` and `shekyl-frost`** (serai's `ciphersuite` 0.4.2 and `modular-frost`
-   0.11.1, first-party since 2026-12-04): `dalek-ff-group` 0.4.6 left the graph with the move, since
-   `shekyl-ed25519` defines the Ed25519 and Ristretto suites. What remains is `shekyl-ciphersuite`'s
-   secp256k1, P-256 and Ed448 suites, whose `elliptic-curve` and `minimal-ed448` carry crypto-bigint
-   0.5 into the lockfile; trimming the crate to its trait and the Ed25519 and Ristretto suites (and
-   `shekyl-frost`'s matching curves) takes them out.
+**The four steps, as landed.**
 
-So: steps 1 and 3 take crypto-bigint 0.5 off every secret the FCMP++ prover holds in Ed25519's field;
-step 2 takes it off Helios and Selene's; step 4 takes the last lockfile entries with it.
+1. **`Field25519` on fiat-crypto.** `shekyl_ed25519::FieldElement` is five 51-bit limbs over
+   fiat-crypto 0.2.9's `curve25519_64` (formally verified field code): `carry_mul`,
+   `carry_square`, and `add`, `sub` and `opp` each followed by `carry`. Every conditional select
+   and mask goes through `shekyl-ct-barrier`: `ConditionallySelectable` builds its mask with
+   `value_barrier_u64`, and fiat's `to_bytes`, whose one select is a `cmovznz`, is copied into
+   `src/fiat.rs` with that line built through the barrier instead. A value has more than one limb
+   representation, so equality, `is_zero` and `is_odd` read the canonical bytes. The API and every
+   encoding are unchanged but one: `FieldElement::from_u256` takes the integer as 32 little-endian
+   bytes, where it took crypto-bigint's `U256`. An element is 40 bytes in memory (it was 32);
+   `to_repr` is 32 bytes as before.
+2. **`HelioseleneField` on its own limbs.** `src/field/limbs.rs` holds the fixed-width integers the
+   field used, under crypto-bigint 0.5.5's names and conventions (`Limb`, `Uint`, `adc`/`sbb`/`mac`,
+   `mul_wide`/`square_wide`, `ct_eq`, a `conditional_select` whose mask goes through the barrier).
+   Inside `src/field/verified/` only types changed; the verified reductions' logic did not
+   (Rick's approval of 2026-12-04). The crate's README logs each changed line. The tests' division
+   is a shift-and-subtract reference reduction in the test module.
+3. **The public constants** of `shekyl-curve-generators` (`hash_to_point`'s `A` and `-A`) and
+   `shekyl-ec-divisors` (Wei25519's `a` and `b`, `D`, the y-to-x map's constant, `C` and `C^2`)
+   are literals of the new field, each recomputed from its definition by a test.
+4. **`shekyl-ciphersuite` and `shekyl-frost` trimmed** to the trait and the Ed25519 and Ristretto
+   suites, taking `elliptic-curve` and `minimal-ed448` out of the lockfiles.
+
+**Acceptance, at the PR's head.**
+
+| Criterion | Result |
+|---|---|
+| crypto-bigint 0.5 in no workspace or fuzz lock | `cargo tree -i crypto-bigint` finds nothing in `rust/`, any `rust/*/fuzz`, `checkct/ctprobe` or `checkct/dynamic`. The one lock that holds it is `tests/field-equivalence/`'s oracle |
+| The pinned proof, the curve-tree KATs, the frozen generators and the FCMP++ vectors byte-identical | runs at the PR's head |
+| An equivalence test of each new field against the code it replaces | `tests/field-equivalence/`: 1,000,000 random inputs per operation and the edge values, both fields, and Helios and Selene point operations; it fails when one constant of either field is wrong |
+| The branch gate on every target | a `field25519` subject (shekyl-ed25519 and fiat-crypto), enforcing; runs at the PR's head |
+| The dynamic rows on the x86 laptop and the floor device | the crypto-audit lane's registered session at the PR's head |
+| The ignore dropped | `cargo audit` passes with `RUSTSEC-2026-0387` out of `rust/.cargo/audit.toml` |
 
 ## 2. `CA-2` — operand-dependent timing in `HelioseleneField` on x86_64
 
@@ -545,6 +560,9 @@ secret-dependent jump laid out backwards is a back-edge too.
   batch inversion, ML-KEM (fips203) and fips204's coefficient helpers.
 - **Enforcing since CA-5's review (§5):** the prover's own code, the rest of
   fips204 and multiexp.
+- **Enforcing since CA-1's removal (§1.1):** `Field25519`, the `field25519`
+  subject: `shekyl-ed25519`'s source and fiat-crypto's, wherever it is
+  inlined.
 - **One owner.** Each subject in the script carries a role, `enforce`,
   `report`, or `caller`. A run that names no `--subject` enforces the first
   and reports the second (no subject is `report` since CA-5's review).
