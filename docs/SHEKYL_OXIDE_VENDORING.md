@@ -46,8 +46,8 @@ Each has an "Upstream" section in its README with the commits read and what beca
 
 - **`rust/UPSTREAM_WATCH.toml`** names upstream's repository and branch
   (`monero-oxide/monero-oxide`, `fcmp++`), the last upstream commit reviewed (`reviewed`), and
-  which upstream directory each crate came from. An upstream audit folder maps to the crate it
-  audits.
+  which upstream directory each crate came from. An upstream audit folder maps to the crates it
+  audits, and `audits` itself maps to every crypto crate, so a new audit folder is listed too.
 - **`scripts/ci/upstream_watch.py`** resolves upstream's tip. When the tip is past `reviewed`, it
   fetches upstream's history without file contents into a temporary repository, lists every
   commit since `reviewed` that touches a mapped path with the crates it concerns, and fails

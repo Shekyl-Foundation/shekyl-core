@@ -21,6 +21,23 @@ reviewed = "676a83a1cdcc574241025cca099c560e2899b498"
 # to the longest path containing it. An audit folder maps to the crate it audits. A
 # path with its own `reviewed` has been read only through that commit: a newly
 # mapped path starts at the upstream commit its crate left from.
+# Any audit folder upstream adds is listed: a folder no line below names falls to
+# this one, which names every crypto crate here; the reader narrows it.
+[[path]]
+upstream = "audits"
+crates = ["rust/shekyl-helioselene", "rust/shekyl-gbp", "rust/shekyl-gbp-circuit", "rust/shekyl-ec-gadgets", "rust/shekyl-ec-divisors", "rust/shekyl-fcmp-membership", "rust/shekyl-fcmp-proofs", "rust/shekyl-bulletproofs", "rust/shekyl-curve-generators"]
+
+# The FCMP++ protocol's review record (its papers and their reviews).
+[[path]]
+upstream = "audits/fcmp++"
+crates = ["rust/shekyl-fcmp-proofs", "rust/shekyl-fcmp-membership"]
+
+# Cypher Stack's May 2025 audit of the code that became monero-oxide's
+# `monero-oxide` folder, where the slice-2 crates came from.
+[[path]]
+upstream = "audits/Cypher Stack May 2025"
+crates = ["rust/shekyl-fcmp-proofs", "rust/shekyl-bulletproofs", "rust/shekyl-curve-generators", "rust/shekyl-curve-io", "rust/shekyl-curve-primitives", "rust/shekyl-rpc-client", "rust/shekyl-rpc-transport", "rust/shekyl-scanner", "rust/shekyl-crypto-pq"]
+
 [[path]]
 upstream = "crypto/helioselene"
 crates = ["rust/shekyl-helioselene"]
