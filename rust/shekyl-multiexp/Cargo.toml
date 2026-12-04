@@ -88,7 +88,7 @@ features = ["zeroize_derive"]
 default-features = false
 
 [dev-dependencies.dalek-ff-group]
-version = "0.5"
+path = "../shekyl-ed25519"
 default-features = false
 
 [dev-dependencies.k256]

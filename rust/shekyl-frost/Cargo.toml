@@ -64,7 +64,7 @@ features = ["std"]
 default-features = false
 
 [dependencies.dalek-ff-group]
-version = "0.5"
+path = "../shekyl-ed25519"
 features = ["std"]
 optional = true
 default-features = false

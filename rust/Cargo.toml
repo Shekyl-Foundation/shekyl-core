@@ -180,6 +180,10 @@ members = [
     # verification (serai's multiexp). First-party since the serai round
     # (2026-12-04); see its README.
     "shekyl-multiexp",
+    # Ed25519's scalar field and group over curve25519-dalek, the 2^255-19 field,
+    # and the Ed25519 and Ristretto ciphersuites (serai's dalek-ff-group 0.5).
+    # First-party since the serai round (2026-12-04); see its README.
+    "shekyl-ed25519",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked

@@ -32,7 +32,7 @@ shekyl-helioselene = { path = "../shekyl-helioselene" }
 # Vendored FCMP++ research crypto, kept pristine and tracked in
 # Shekyl-Foundation/monero-oxide (workspace-excluded; A1 content gate).
 shekyl-gbp = { path = "../shekyl-gbp" }
-dalek-ff-group = "0.5"
+dalek-ff-group = { path = "../shekyl-ed25519" }
 ciphersuite = "0.4"
 shekyl-multiexp = { workspace = true, features = ["std"] }
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }

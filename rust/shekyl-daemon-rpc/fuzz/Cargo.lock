@@ -438,8 +438,6 @@ dependencies = [
 [[package]]
 name = "dalek-ff-group"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26103554e8f7857b6015a4a9ef551c6ce0669f6caa040785d4394bf52041ccaf"
 dependencies = [
  "ciphersuite",
  "crypto-bigint",

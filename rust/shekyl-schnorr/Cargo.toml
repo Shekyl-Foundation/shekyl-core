@@ -88,7 +88,7 @@ version = "0.4.2"
 features = ["ed25519"]
 
 [dev-dependencies.dalek-ff-group]
-version = "0.5"
+path = "../shekyl-ed25519"
 
 [dev-dependencies.hex]
 version = "0.4"

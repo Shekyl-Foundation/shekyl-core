@@ -29,7 +29,7 @@ shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
 shekyl-curve-generators = { path = "../shekyl-curve-generators" }
 curve25519-dalek = "4"
 ciphersuite = "0.4"
-dalek-ff-group = "0.5"
+dalek-ff-group = { path = "../shekyl-ed25519" }
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors" }
 shekyl-helioselene = { path = "../shekyl-helioselene" }
 shekyl-multiexp = { workspace = true, features = ["std"] }
