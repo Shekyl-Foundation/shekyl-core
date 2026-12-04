@@ -1280,10 +1280,12 @@ and the sealed store defend there. The capture table is plaintext on disk until 
 - **A spend reads its capture rows by key**, one per layer, keyed by the chunk's end leaf. Which
   key was fetched is visible only to an observer of the store file's pages, whom T8 excludes.
   After the bytes are in hand, the spend path walks one full tree of layer slots, each the size
-  of one full leaf-chunk body, and selects the layer with no early exit. A missing row walks the
-  same budget over zeros. The database's copy of a present value into that buffer still follows
-  the value's stored length, which is how many layers closed together at that leaf. That copy and
-  the path's copies at its stored width (above) are the remainder. The registered assembly session's open-versus-closed line, a missing row against
+  of one full leaf-chunk body, and selects the layer with no early exit. Every slot does the same
+  work whether it is live, past the row's end, or in a missing row: its checks are folded into
+  flags and a malformed row is refused after the walk. The database's read of a present value,
+  and its one copy into the walk's buffer, still follow the value's stored length, which is how
+  many layers closed together at that leaf. That copy and the path's copies at its stored width
+  (above) are the remainder. The registered assembly session's open-versus-closed line, a missing row against
   a present one, read flat before this walk; the walk is the same on both sides.
 - **Withdrawn: reading every held capture record and selecting the spent one in constant time**
   ("hold-and-read-all"), and loading the whole table at spend time. Both defend only against that
