@@ -32,16 +32,6 @@ const HELP_NOTE: &str = "Shekyl wallet. Options come before the command; `shekyl
                          the commands. Values come from the command line, then the \
                          configuration file, then the defaults.";
 
-/// The daemon connection this invocation opens: where it dials, and how the
-/// transport that dials it resolves a hostname under `daemon-socks` — which is
-/// what decides whether the DNS-leak half of the disclosure is true of it.
-/// Named for the endpoint, not the daemon: the `daemon` module beside it
-/// holds the client that dials this.
-struct DaemonEndpoint {
-    target: DaemonTarget,
-    resolution: ProxyResolution,
-}
-
 /// Every endpoint this invocation opens, decided once from the options.
 ///
 /// The wallet server and the daemon are separately configurable, and the
@@ -50,24 +40,18 @@ struct DaemonEndpoint {
 enum Endpoints {
     /// An external wallet-RPC server does the wallet work. The session
     /// additionally opens its own daemon client.
-    External { url: String, daemon: DaemonEndpoint },
+    External { url: String, daemon: DaemonTarget },
     /// The default: a wallet-RPC server hosted in this process, scanning
     /// over its own daemon connection.
     SelfHosted {
         network: Network,
-        daemon: DaemonEndpoint,
+        daemon: DaemonTarget,
     },
 }
 
 impl Endpoints {
-    /// The session's direct daemon client honors the proxy's scheme, and
-    /// the options only ever name `socks5h://`, so the proxy resolves names
-    /// on every path.
     fn of(options: &Options) -> Self {
-        let daemon = DaemonEndpoint {
-            target: options.daemon.clone(),
-            resolution: ProxyResolution::HonorsScheme,
-        };
+        let daemon = options.daemon.clone();
         match &options.wallet_rpc {
             Some(url) => Self::External {
                 url: url.clone(),
@@ -81,7 +65,7 @@ impl Endpoints {
     }
 
     /// The daemon this run dials.
-    fn daemon(&self) -> &DaemonEndpoint {
+    fn daemon(&self) -> &DaemonTarget {
         match self {
             Self::External { daemon, .. } | Self::SelfHosted { daemon, .. } => daemon,
         }
@@ -190,12 +174,6 @@ fn verify(options: &Options) {
             std::process::exit(EXIT_REFUSED);
         }
     }
-    if let DaemonTarget::Address { url, proxy, .. } = &options.daemon {
-        if let Err(e) = shekyl_rpc_transport::validate_endpoint(url, proxy.as_deref()) {
-            shekyl_cli::err_line!("{PROGRAM}: {e}");
-            std::process::exit(EXIT_REFUSED);
-        }
-    }
     disclose_network_posture(options, &Endpoints::of(options));
     shekyl_cli::out_line!("{PROGRAM}: configuration verified");
     shekyl_cli::out_line!("{PROGRAM}: {}", options.effective);
@@ -280,21 +258,9 @@ fn disclose_network_posture(options: &Options, endpoints: &Endpoints) {
         }
     }
 
-    if let DaemonTarget::Channel { node, .. } = &endpoints.daemon().target {
-        say(node.leg.disclosures("daemon endpoint"));
-    }
     // "This computer" is no network path: nothing to disclose.
-    if let DaemonEndpoint {
-        target: DaemonTarget::Address { url, proxy, .. },
-        resolution,
-    } = endpoints.daemon()
-    {
-        say(network_posture::daemon_disclosures(
-            "daemon endpoint",
-            url,
-            proxy.as_deref(),
-            *resolution,
-        ));
+    if let DaemonTarget::Channel { node, .. } = endpoints.daemon() {
+        say(node.leg.disclosures("daemon endpoint"));
     }
 }
 
@@ -319,7 +285,7 @@ fn build_session(
             host_session(
                 wallet_dir,
                 *network,
-                daemon.target.clone(),
+                daemon.clone(),
                 options.tor_file.clone(),
                 options.debug,
                 shekyl_os_account::per_account_root().as_deref(),
@@ -371,11 +337,15 @@ fn daemon_down_hint(network: Network, target: &DaemonTarget) -> Option<String> {
         // on "127.0.0.1" would accept 127.0.0.1.evil.com and miss
         // 127.0.0.0/8. Loopback-only hint — "start shekyld" is true of this
         // machine, not of a remote node the operator named.
-        DaemonTarget::Address { url, .. } if daemon::is_loopback_endpoint(url) => Some(format!(
-            "Start the {network} daemon with: shekyld{flag} (its RPC answers on port {port}).",
-            port = network.ports().channel,
-        )),
-        DaemonTarget::Channel { .. } | DaemonTarget::Address { .. } => None,
+        DaemonTarget::Channel { node, .. }
+            if daemon::is_loopback_endpoint(&node.leg.to_string()) =>
+        {
+            Some(format!(
+                "Start the {network} daemon with: shekyld{flag} (its channel answers on {leg}).",
+                leg = node.leg,
+            ))
+        }
+        DaemonTarget::Channel { .. } => None,
     }
 }
 
@@ -392,28 +362,18 @@ fn run_session(
     disclose_network_posture(options, &endpoints);
 
     let network = options.network;
-    let target = &endpoints.daemon().target;
+    let target = endpoints.daemon();
     let daemon_client =
-        match daemon::DaemonClient::new(target.clone(), daemon_down_hint(network, target), network)
-        {
-            Ok(dc) => Some(dc),
-            Err(daemon::DaemonError::NotConfigured) => None,
-            Err(e) => {
-                shekyl_cli::err_line!("Warning: daemon client init failed: {e}");
-                None
-            }
-        };
+        daemon::DaemonClient::new(target.clone(), daemon_down_hint(network, target), network);
 
     // F1 at startup (CLI_USABILITY.md §CU-5): a dead local daemon is the
     // most common first-run state; disclose it now rather than at the first
     // command that needs it. Loopback only — probing a remote daemon at
     // startup would spend a Tor circuit on a courtesy check.
-    if let Some(ref dc) = daemon_client {
-        if dc.is_loopback() {
-            if let Err(e) = dc.daemon_status() {
-                if matches!(e, daemon::DaemonError::ConnectionRefused { .. }) {
-                    shekyl_cli::err_line!("Note: {e}");
-                }
+    if daemon_client.is_loopback() {
+        if let Err(e) = daemon_client.daemon_status() {
+            if matches!(e, daemon::DaemonError::ConnectionRefused { .. }) {
+                shekyl_cli::err_line!("Note: {e}");
             }
         }
     }
@@ -430,7 +390,7 @@ fn run_session(
     };
     commands::run(
         rpc,
-        daemon_client.as_ref(),
+        Some(&daemon_client),
         &enroll,
         options.password.as_ref(),
         network,

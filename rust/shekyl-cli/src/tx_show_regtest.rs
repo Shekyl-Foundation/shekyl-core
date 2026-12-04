@@ -133,8 +133,7 @@ fn a_failed_wallet_read_does_not_ask_the_daemon() {
         shekyl_rpc_transport::DaemonTarget::Owner(daemon.owner.clone()),
         None,
         Network::Regtest,
-    )
-    .expect("daemon client");
+    );
     let at = daemon.marks();
     let error = super::command(&session, Some(&client), &"ab".repeat(32), false)
         .expect_err("the wallet read fails");
@@ -322,16 +321,15 @@ fn section_13_words_answer_a_regtest_daemon() {
         "startup row is the daemon's class and diagnostic: {startup}"
     );
 
-    let view = daemon.view_client();
-    let grant = crate::console::execute(
-        &view,
-        &View::OptionSet {
-            name: "log-level".to_owned(),
-            value: "info".to_owned(),
-        },
-    )
-    .expect_err("the view listener refuses option set");
-    assert!(grant.contains("OutsideTheGrant"), "{grant}");
+    let grant = daemon.view_call(
+        <wire::OptionSet as RpcMethod>::NAME,
+        &serde_json::json!({ "value": { "log-level": "info" } }),
+    );
+    assert_eq!(
+        grant["error"]["code"],
+        shekyl_rpc_types::errors::ErrorClass::OutsideTheGrant.code(),
+        "the view listener refuses option set: {grant}"
+    );
 
     let flushed =
         crate::console::execute(&client, &View::TxpoolFlush { id: None }).expect("txpool flush");
@@ -357,8 +355,7 @@ fn section_13_words_answer_a_regtest_daemon() {
         shekyl_rpc_transport::DaemonTarget::Owner(daemon.owner.clone()),
         None,
         Network::Mainnet,
-    )
-    .expect("a mainnet client of the same daemon");
+    );
     let mismatch = crate::console::execute(&wrong, &View::ChainHeight).expect_err("wrong network");
     assert!(mismatch.contains("network mismatch"), "{mismatch}");
     let asked = daemon.delta_since(&marks);
@@ -472,8 +469,6 @@ impl Regtest {
             "off",
             "--clearnet",
             "off",
-            "--rpc-admin-listen",
-            "none",
             "--rpc-view-listen",
             &format!("127.0.0.1:{view_port}"),
             "--data-dir",
@@ -521,16 +516,25 @@ impl Regtest {
             None,
             Network::Regtest,
         )
-        .expect("daemon client")
     }
 
-    fn view_client(&self) -> crate::daemon::DaemonClient {
-        crate::daemon::DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::fixture_address(self.view_url.as_str()),
-            None,
-            Network::Regtest,
-        )
-        .expect("view client")
+    /// `method` with `params`, posted to the view listener as a reader
+    /// does: a view reader, never a wallet's client (RT-W12 D1). The
+    /// daemon's reply envelope.
+    fn view_call(&self, method: &str, params: &serde_json::Value) -> serde_json::Value {
+        let view =
+            shekyl_rpc_transport::HttpRpc::new(self.view_url.clone()).expect("a view reader");
+        let body = serde_json::to_vec(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 0, "method": method, "params": params,
+        }))
+        .expect("a call");
+        let reply = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(view.post(shekyl_rpc_types::endpoint::JSON_RPC_PATH, body))
+            .expect("the view listener answers");
+        serde_json::from_slice(&reply).expect("a reply envelope")
     }
 
     fn wait_exit(&mut self) {

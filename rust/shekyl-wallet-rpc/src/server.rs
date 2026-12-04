@@ -32,7 +32,7 @@ use shekyl_engine_core::Network;
 use shekyl_options::{Code, Diagnostic, Source};
 use shekyl_process::stop::{FirstStop, Inherited, Stops};
 use shekyl_rpc_transport::listen::{classify_listen, ListenClass, WILDCARD_REASON};
-use shekyl_rpc_transport::network_posture::{DaemonDisclosures, ProxyResolution};
+use shekyl_rpc_transport::network_posture::DaemonDisclosures;
 use shekyl_rpc_types::endpoint::{unrouted_path, JSON_RPC_PATH};
 use tokio::net::TcpListener;
 #[cfg(unix)]
@@ -392,57 +392,38 @@ impl Drop for UdsCleanup {
     }
 }
 
-/// Refuse a malformed `daemon-endpoint` / `daemon-socks` at startup (offline
-/// shape check only — an unreachable daemon stays fine for offline
-/// commands). Deferred to first use, a bad flag would surface on
-/// `open_wallet` as "daemon unreachable": the wrong remedy pointer
-/// (rule 82 — the failure must name the flag, at the moment it can be
-/// fixed).
+/// Refuse an unreadable node bundle at startup (offline check only — an
+/// unreachable daemon stays fine for offline commands). Deferred to first
+/// use, a bad bundle would surface on `open_wallet` as "daemon
+/// unreachable": the wrong remedy pointer (rule 82 — the failure must name
+/// the file, at the moment it can be fixed). The endpoint's and the
+/// proxy's shapes are the grammar's, checked when the configuration loads.
 fn validate_daemon_endpoint(config: &ServerConfig) -> Result<(), BoxErr> {
-    if let DaemonTarget::Channel { node, .. } = &config.daemon {
-        node.bundle()?;
-        return Ok(());
+    match &config.daemon {
+        DaemonTarget::Channel { node, .. } => {
+            node.bundle()?;
+            Ok(())
+        }
+        // "This computer" has no address to check: its rendezvous is read
+        // at each call.
+        DaemonTarget::Owner(_) | DaemonTarget::ThisComputer { .. } => Ok(()),
     }
-    let DaemonTarget::Address { url, proxy, .. } = &config.daemon else {
-        // "This computer" has no address to check: its rendezvous is read at
-        // each call.
-        return Ok(());
-    };
-    shekyl_rpc_transport::validate_endpoint(url, proxy.as_deref()).map_err(|e| {
-        // Both flags are named here; the inner cause identifies the half
-        // ("daemon URL ..." / "proxy ..." / "TLS connector ...").
-        // Attributing one flag per failure would need either a second
-        // validation pass (mislabeling a TLS-root failure as
-        // daemon-endpoint) or matching on error text — both worse than
-        // naming the pair.
-        format!("invalid daemon endpoint configuration (daemon-endpoint / daemon-socks): {e}")
-            .into()
-    })
 }
 
 /// What `daemon-endpoint` discloses at startup: the network-path warning
 /// and, for a daemon that is not loopback, the §1 operator statement
 /// (`RPC_TRANSPORT_POSTURE.md`, RT-W7) — discouragement at the point of
 /// configuration, which for this binary is the moment it starts. Pure; the
-/// caller logs each statement. The daemon transport resolves hostnames at the
-/// proxy regardless of scheme, so the local-DNS-leak warning never applies
-/// here ([`ProxyResolution::AlwaysRemote`]).
+/// caller logs each statement. The channel's leg resolves hostnames at the
+/// proxy, so the local-DNS-leak warning never applies here.
 ///
-/// Runs after [`validate_daemon_endpoint`]: an address that is refused is
-/// not an endpoint this server uses, so there is nothing to disclose about
-/// it. Empty for "this computer", which is no network path.
+/// Runs after [`validate_daemon_endpoint`]: a node whose bundle is refused
+/// is not one this server uses, so there is nothing to disclose about it.
+/// Empty for "this computer", which is no network path.
 fn daemon_disclosures(config: &ServerConfig) -> DaemonDisclosures {
     match &config.daemon {
         DaemonTarget::Channel { node, .. } => node.leg.disclosures("daemon-endpoint"),
         DaemonTarget::Owner(_) | DaemonTarget::ThisComputer { .. } => DaemonDisclosures::default(),
-        DaemonTarget::Address { url, proxy, .. } => {
-            shekyl_rpc_transport::network_posture::daemon_disclosures(
-                "daemon-endpoint",
-                url,
-                proxy.as_deref(),
-                ProxyResolution::AlwaysRemote,
-            )
-        }
     }
 }
 
@@ -1091,17 +1072,23 @@ mod tests {
         assert!(text.contains("shekyl-rpc-9-1"), "{text}");
     }
 
+    use shekyl_rpc_transport::channel::{Leg, RemoteNode};
     use tracing::instrument::WithSubscriber as _;
 
     /// The credential-redaction pin: no `Debug` of server configuration —
-    /// the shapes that reach logs and panic output — renders the digest
-    /// credentials a daemon address may carry, a proxy userinfo, or the
-    /// `rpc-password` value (rules 30/35).
+    /// the shapes that reach logs and panic output — renders the
+    /// `rpc-password` value (rules 30/35). A daemon target carries no
+    /// credential to redact: a channel names its node by address and bundle
+    /// file, and its proxy by address (RT-W12 D1).
     #[test]
     fn debug_of_server_state_never_renders_credentials() {
-        let endpoint = DaemonTarget::fixture_with_proxy(
-            "http://user:hunter2@127.0.0.1:28581/prefix".into(),
-            Some("socks5h://puser:swordfish@127.0.0.1:9050".into()),
+        let dir = tempfile::tempdir().expect("a test directory");
+        let endpoint = channel_to(
+            dir.path(),
+            Leg::ip(
+                "127.0.0.1:28581".parse().expect("an address"),
+                Some("127.0.0.1:9050".parse().expect("an address")),
+            ),
         );
         let config = ServerConfig {
             listen: ListenAddr::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], 0))),
@@ -1115,23 +1102,35 @@ mod tests {
             tor_file: TorFile::discover(),
         };
 
-        for rendered in [
-            format!("{endpoint:?}"),
-            format!("{config:?}"),
-            format!("{:?}", config.auth),
-        ] {
-            for secret in ["hunter2", "swordfish", "opensesame"] {
-                assert!(
-                    !rendered.contains(secret),
-                    "a Debug render leaked {secret:?}: {rendered}"
-                );
-            }
+        for rendered in [format!("{config:?}"), format!("{:?}", config.auth)] {
+            assert!(
+                !rendered.contains("opensesame"),
+                "a Debug render leaked the password: {rendered}"
+            );
         }
-        // The redaction is visible (not silently dropping the field), and
-        // the non-secret parts survive for diagnostics.
-        assert!(format!("{endpoint:?}").contains("<redacted>"));
+        // The non-secret parts survive for diagnostics.
         assert!(format!("{endpoint:?}").contains("127.0.0.1:28581"));
         assert!(format!("{:?}", config.auth).contains("rpcuser"));
+    }
+
+    /// An enrolled channel's target at `leg`, its bundle a real one written
+    /// in `dir`, so the start's bundle check passes.
+    fn channel_to(dir: &std::path::Path, leg: Leg) -> DaemonTarget {
+        let key = shekyl_rpc_transport::channel::create_client_key(&dir.join("daemon.key"))
+            .expect("a key");
+        let mut bytes = key.public().x25519().to_vec();
+        bytes.extend_from_slice(key.public().mlkem_ek());
+        let bundle_file = dir.join("bundle");
+        std::fs::write(
+            &bundle_file,
+            shekyl_rpc_transport::channel::bundle_text(&bytes),
+        )
+        .expect("the bundle");
+        DaemonTarget::Channel {
+            network: Network::Stagenet,
+            node: RemoteNode { leg, bundle_file },
+            key_file: None,
+        }
     }
 
     /// A config with the given listen address and auth; everything else is
@@ -1141,7 +1140,10 @@ mod tests {
             listen: ListenAddr::Tcp(listen.parse().expect("listen parses")),
             wallet_dir: std::path::PathBuf::from("."),
             network: Network::Stagenet,
-            daemon: DaemonTarget::fixture_address("http://127.0.0.1:1"),
+            daemon: DaemonTarget::ThisComputer {
+                network: Network::Stagenet,
+                key_file: None,
+            },
             auth,
             kdf: KdfParams::default(),
             tor_file: TorFile::discover(),
@@ -1225,35 +1227,28 @@ mod tests {
     }
 
     /// RT-W7's binary-specific facts — the predicate itself is pinned in the
-    /// transport module: the label names the flag, the loopback default is
-    /// silent, and the daemon transport resolves at the proxy regardless of
-    /// scheme, so a `socks5://` proxy is not a DNS leak here and must not be
-    /// reported as one.
+    /// transport module: the label names the flag, "this computer" is
+    /// silent, and the channel's leg resolves at the proxy, so a proxied
+    /// node is not a DNS leak here and must not be reported as one.
     #[test]
     fn daemon_disclosures_name_the_flag_and_never_a_dns_leak() {
         let mut config = listen_config("127.0.0.1:0", AuthConfig::Disabled);
         assert!(
             daemon_disclosures(&config).is_empty(),
-            "the loopback default is silent"
-        );
-        config.daemon = DaemonTarget::ThisComputer {
-            network: Network::Stagenet,
-            key_file: None,
-        };
-        assert!(
-            daemon_disclosures(&config).is_empty(),
             "this computer is no network path"
         );
 
-        config.daemon = DaemonTarget::fixture_address("http://node.example.com:11029");
+        let dir = tempfile::tempdir().expect("a test directory");
+        let node: std::net::SocketAddr = "203.0.113.7:11029".parse().expect("an address");
+        config.daemon = channel_to(dir.path(), Leg::ip(node, None));
         let direct = daemon_disclosures(&config);
         let path = direct.path.as_deref().expect("path warning");
         assert!(path.contains("daemon-endpoint"), "{path}");
         assert!(direct.operator.is_some(), "{direct:?}");
 
-        config.daemon = DaemonTarget::fixture_with_proxy(
-            "http://node.example.com:11029".into(),
-            Some("socks5://127.0.0.1:9050".into()),
+        config.daemon = channel_to(
+            dir.path(),
+            Leg::ip(node, Some("127.0.0.1:9050".parse().expect("an address"))),
         );
         let proxied = daemon_disclosures(&config);
         assert!(
@@ -1300,7 +1295,11 @@ mod tests {
         let held = std::net::TcpListener::bind("127.0.0.1:0").expect("hold a port");
         let port = held.local_addr().expect("local addr").port();
         let mut config = listen_config(&format!("127.0.0.1:{port}"), AuthConfig::Disabled);
-        config.daemon = DaemonTarget::fixture_address("http://203.0.113.7:11029");
+        let dir = tempfile::tempdir().expect("a test directory");
+        config.daemon = channel_to(
+            dir.path(),
+            Leg::ip("203.0.113.7:11029".parse().expect("an address"), None),
+        );
         let err = async { arm_server(config)?.serve().await }
             .with_subscriber(subscriber)
             .await

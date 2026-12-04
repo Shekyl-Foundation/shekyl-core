@@ -6,11 +6,12 @@
 //! The shell's daemon client.
 //!
 //! One target (`RPC_CHANNEL.md` RT-15; RT-W10 step 5): "this computer"
-//! (a local service's enrolled channel, otherwise the owner's leg), an
-//! enrolled channel, or a plaintext address through one [`SyncDaemon`].
-//! Connected on the first request, and reused. The daemon supplies the enrolled
-//! grants for the channel, including which fields `daemon_status` can show. The SOCKS proxy, the down-hint and the timeout are
-//! this client's; the bytes are the shared transports'.
+//! (a local service's enrolled channel, otherwise the owner's leg) or an
+//! enrolled channel. No target is a plaintext address (RT-W12 D1).
+//! Connected on the first request, and reused. The daemon supplies the
+//! enrolled grants for the channel, including which fields `daemon_status`
+//! can show. The down-hint and the timeout are this client's; the bytes are
+//! the shared transports'.
 
 use serde_json::Value;
 use std::fmt;
@@ -21,9 +22,7 @@ use shekyl_rpc_client::{wire, RpcMethod};
 use shekyl_rpc_transport::channel::{ChannelDaemon, ChannelFault};
 use shekyl_rpc_transport::local::{LocalFault, LocalTarget};
 use shekyl_rpc_transport::network_posture::{host_of, is_loopback_host};
-use shekyl_rpc_transport::{
-    DaemonTarget, JsonRpcError, PostFault, ResolvedDaemon, SyncDaemon, TransportFault,
-};
+use shekyl_rpc_transport::{DaemonTarget, JsonRpcError, ResolvedDaemon};
 use shekyl_rpc_types::kinds::{Count, NoParams};
 use shekyl_rpc_types::wire::daemon::DaemonStatus;
 use shekyl_rpc_types::wire::node::{MineStart, MineStatus, Threads};
@@ -36,13 +35,11 @@ pub enum DaemonError {
     ConnectionRefused {
         detail: String,
         /// Recovery copy naming the daemon invocation that would fix it
-        /// (`shekyld --testnet` + port), filled by the client for loopback
-        /// endpoints (CU-1; CLI_USABILITY.md §CU-5 F1). `None` for a remote
-        /// daemon, where "start it" would mislead.
+        /// (`shekyld --network testnet`), filled by the client for this
+        /// computer's node (CU-1; CLI_USABILITY.md §CU-5 F1). `None` for a
+        /// remote daemon, where "start it" would mislead.
         hint: Option<String>,
     },
-    SocksFailure(String),
-    TlsFailure(String),
     MalformedResponse(String),
     /// The identity handshake refused this daemon. The line is
     /// [`identity_line`].
@@ -89,14 +86,6 @@ impl fmt::Display for DaemonError {
                 }
                 Ok(())
             }
-            Self::SocksFailure(detail) => write!(
-                f,
-                "SOCKS/Tor proxy connection failed (check daemon-socks and Tor status). Detail: {detail}"
-            ),
-            Self::TlsFailure(detail) => write!(
-                f,
-                "TLS verification failed for daemon (the connection uses the system roots). Detail: {detail}"
-            ),
             Self::MalformedResponse(detail) => {
                 write!(f, "Daemon returned a malformed response: {detail}")
             }
@@ -123,8 +112,8 @@ impl fmt::Display for DaemonError {
 
 impl std::error::Error for DaemonError {}
 
-/// How long one daemon request waits. The owner socket, the enrolled
-/// channel, and plaintext share this one bound.
+/// How long one daemon request waits. The owner socket and the enrolled
+/// channel share this one bound.
 const DAEMON_TIMEOUT: Duration = shekyl_rpc_transport::local::CALL_WITHIN;
 
 /// The shell's one daemon client. The connection is opened on the first
@@ -132,10 +121,10 @@ const DAEMON_TIMEOUT: Duration = shekyl_rpc_transport::local::CALL_WITHIN;
 /// channel pool replaces a session the node closed and does not resend the
 /// body that was on it. A deadline is the channel's budget fault.
 pub struct DaemonClient {
-    /// Where the words go: this computer, or a named address and its SOCKS
-    /// proxy, so every request uses the same circuit.
+    /// Where the words go: this computer, or an enrolled channel and its
+    /// SOCKS proxy, so every request uses the same circuit.
     target: DaemonTarget,
-    /// The target as copy names it: the URL, or "this computer".
+    /// The target as copy names it: the channel's leg, or "this computer".
     label: String,
     /// See [`DaemonError::ConnectionRefused`]: attached to every refused
     /// connection this client reports.
@@ -149,17 +138,7 @@ pub struct DaemonClient {
     identity: Mutex<Option<Result<(), DaemonError>>>,
 }
 
-/// Normalize a daemon address to the URL form the transports expect: a
-/// scheme-less `host:port` is `http://host:port`; a URL is itself. The one
-/// reading of `daemon-endpoint`, for the self-hosted server's scan
-/// transport and the REPL's direct client alike.
-#[must_use]
-pub fn daemon_url(daemon_address: &str) -> String {
-    shekyl_rpc_transport::daemon_address_url(daemon_address)
-}
-
-/// Whether `address` names a loopback host, in any form the CLI accepts
-/// (`host:port`, `http://host:port`, `[::1]:port`).
+/// Whether `address` names a loopback host (`host:port`, `[::1]:port`).
 ///
 /// This is the one loopback predicate: [`host_of`] + [`is_loopback_host`],
 /// the same classification the startup disclosure uses. A substring match
@@ -174,8 +153,6 @@ pub fn is_loopback_endpoint(address: &str) -> bool {
 
 /// The connection a client opened on its first request.
 enum Connection {
-    /// Plaintext HTTP.
-    Address(SyncDaemon),
     /// The owner's socket or pipe.
     Owner(LocalTarget),
     /// One enrolled session, holding the target's grants.
@@ -188,35 +165,25 @@ pub const THIS_COMPUTER: &str = "this computer";
 impl DaemonClient {
     /// Build a new daemon client.
     ///
-    /// - `target`: "this computer", or a named address (e.g.
-    ///   `http://127.0.0.1:11029` or `https://remote:11029`) and its optional
-    ///   SOCKS5 proxy, which the transport passes to `SyncDaemon`. An
-    ///   `https://` daemon uses the system root store (RT-W12 removes that
-    ///   arm).
+    /// - `target`: "this computer", or an enrolled channel and its optional
+    ///   SOCKS5 proxy.
     /// - `down_hint`: recovery copy attached to refused connections (the
     ///   caller knows whether the endpoint is this machine).
     /// - `network`: this shell's network. One client has one.
-    pub fn new(
-        target: DaemonTarget,
-        down_hint: Option<String>,
-        network: Network,
-    ) -> Result<Self, DaemonError> {
+    #[must_use]
+    pub fn new(target: DaemonTarget, down_hint: Option<String>, network: Network) -> Self {
         let label = match &target {
-            DaemonTarget::Address { url, .. } if url.is_empty() => {
-                return Err(DaemonError::NotConfigured)
-            }
-            DaemonTarget::Address { url, .. } => daemon_url(url),
             DaemonTarget::Channel { node, .. } => node.leg.to_string(),
             DaemonTarget::Owner(_) | DaemonTarget::ThisComputer { .. } => THIS_COMPUTER.to_owned(),
         };
-        Ok(Self {
+        Self {
             target,
             label,
             down_hint,
             network,
             connection: Mutex::new(None),
             identity: Mutex::new(None),
-        })
+        }
     }
 
     /// The network this client handshakes against.
@@ -250,15 +217,6 @@ impl DaemonClient {
             .resolve()
             .map_err(|fault| self.channel_error(fault))?
         {
-            ResolvedDaemon::Address { url, proxy } => {
-                if url.is_empty() {
-                    return Err(DaemonError::NotConfigured);
-                }
-                Ok(Connection::Address(
-                    SyncDaemon::connect(daemon_url(&url), proxy, DAEMON_TIMEOUT)
-                        .map_err(|error| self.error_of_post(error))?,
-                ))
-            }
             ResolvedDaemon::Channel(target) => Ok(Connection::Channel(
                 ChannelDaemon::connect_enrolled(&target, DAEMON_TIMEOUT)
                     .map_err(|fault| self.channel_error(fault))?,
@@ -326,9 +284,6 @@ impl DaemonClient {
     fn read_version(&self, connection: &Arc<Connection>) -> Result<Value, DaemonError> {
         let name = <wire::Version as RpcMethod>::NAME;
         match &**connection {
-            Connection::Address(rpc) => rpc
-                .json_rpc(name, &NoParams)
-                .map_err(|error| self.error_of_json_rpc(error)),
             Connection::Owner(target) => target
                 .json_rpc(name, &NoParams, DAEMON_TIMEOUT)
                 .map_err(|error| reply_error(error, |fault| self.owner_fault(fault))),
@@ -377,9 +332,6 @@ impl DaemonClient {
             DaemonTarget::Channel { node, .. } => {
                 is_loopback_endpoint(&node.leg.to_string()) || is_loopback_endpoint(at)
             }
-            DaemonTarget::Address { url, .. } => {
-                is_loopback_endpoint(url) || is_loopback_endpoint(at)
-            }
         }
     }
 
@@ -405,9 +357,6 @@ impl DaemonClient {
         connection: &Arc<Connection>,
     ) -> Result<M::Reply, DaemonError> {
         match &**connection {
-            Connection::Address(rpc) => rpc
-                .call::<M>(request)
-                .map_err(|error| self.error_of_json_rpc(error)),
             Connection::Owner(target) => target
                 .call::<M>(request, DAEMON_TIMEOUT)
                 .map_err(|error| reply_error(error, |fault| self.owner_fault(fault))),
@@ -440,7 +389,7 @@ impl DaemonClient {
         self.call::<wire::ShardCoverage>(&NoParams)
     }
 
-    /// The configured daemon URL, or [`THIS_COMPUTER`], for copy that names
+    /// The enrolled channel's leg, or [`THIS_COMPUTER`], for copy that names
     /// the endpoint (CLI_USABILITY.md §CU-5 F4).
     #[must_use]
     pub fn url(&self) -> &str {
@@ -457,7 +406,7 @@ impl DaemonClient {
     }
 
     /// True when the configured endpoint is this machine: "this computer",
-    /// or a loopback address.
+    /// or a channel whose leg is loopback.
     ///
     /// Mining control does **not** refuse non-loopback (F4 is a reminder):
     /// the silent default is this machine, and a named remote daemon is an
@@ -468,7 +417,6 @@ impl DaemonClient {
         match &self.target {
             DaemonTarget::Owner(_) | DaemonTarget::ThisComputer { .. } => true,
             DaemonTarget::Channel { node, .. } => is_loopback_endpoint(&node.leg.to_string()),
-            DaemonTarget::Address { url, .. } => is_loopback_endpoint(url),
         }
     }
 
@@ -549,10 +497,6 @@ pub(crate) fn identity_line(mismatch: &IdentityMismatch, url: &str) -> String {
 }
 
 impl DaemonClient {
-    fn error_of_json_rpc(&self, error: JsonRpcError) -> DaemonError {
-        reply_error(error, |fault| self.error_of_post(fault))
-    }
-
     /// The owner's leg's fault, in the shell's errors. A service is not a
     /// refused connection: the start-the-daemon hint would name the wrong
     /// remedy.
@@ -565,14 +509,6 @@ impl DaemonClient {
                 hint: None,
             }),
         }
-    }
-
-    fn error_of_post(&self, fault: PostFault) -> DaemonError {
-        let error = match fault {
-            PostFault::Connection(fault) => from_transport(fault),
-            PostFault::Protocol(error) => DaemonError::Other(error.to_string()),
-        };
-        self.with_down_hint(error)
     }
 }
 
@@ -590,20 +526,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn from_transport(fault: TransportFault) -> DaemonError {
-    match fault {
-        TransportFault::Proxy(detail) => DaemonError::SocksFailure(detail),
-        TransportFault::Tls(detail) => DaemonError::TlsFailure(detail),
-        TransportFault::Unreachable(detail) => {
-            DaemonError::ConnectionRefused { detail, hint: None }
-        }
-        TransportFault::Runtime(detail) => DaemonError::Other(detail),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{from_transport, is_loopback_endpoint, DaemonError};
+    use super::{is_loopback_endpoint, DaemonError};
 
     #[test]
     fn loopback_classification_uses_the_canonical_host_check() {
@@ -651,28 +576,6 @@ mod tests {
         assert!(status.synchronized);
     }
 
-    /// A proxy fault, a TLS-connector fault, and an unreachable daemon stay
-    /// three errors. The variant is the classification; the sentence is not.
-    #[test]
-    fn a_named_transport_fault_keeps_its_name() {
-        use shekyl_rpc_transport::TransportFault;
-        let proxy = from_transport(TransportFault::Proxy(
-            "invalid daemon-socks for the daemon transport: missing port".into(),
-        ));
-        assert!(matches!(proxy, DaemonError::SocksFailure(_)), "{proxy}");
-        let socks = from_transport(TransportFault::Proxy("socks: refused".into()));
-        assert!(matches!(socks, DaemonError::SocksFailure(_)), "{socks}");
-        let tls = from_transport(TransportFault::Tls(
-            "TLS connector unavailable: no roots".into(),
-        ));
-        assert!(matches!(tls, DaemonError::TlsFailure(_)), "{tls}");
-        let refused = from_transport(TransportFault::Unreachable("connection refused".into()));
-        assert!(
-            matches!(refused, DaemonError::ConnectionRefused { .. }),
-            "{refused}"
-        );
-    }
-
     /// A service at this computer is its own error. The start-the-daemon
     /// hint stays on "not running". Red edit: fold `LocalFault::Service`
     /// into `ConnectionRefused`.
@@ -686,8 +589,7 @@ mod tests {
             },
             Some("Start the testnet daemon with: shekyld --network testnet".into()),
             super::Network::Testnet,
-        )
-        .expect("this computer");
+        );
         let service = client.owner_fault(LocalFault::Service {
             node: "testnet".into(),
             view: Some("127.0.0.1:12030".parse().unwrap()),
@@ -721,8 +623,7 @@ mod tests {
             },
             Some("Start the testnet daemon with: shekyld --network testnet".into()),
             super::Network::Testnet,
-        )
-        .expect("this computer");
+        );
         let enrolled = client.channel_error(ChannelFault::NotEnrolled {
             fingerprint: [9; 32],
         });
@@ -755,11 +656,20 @@ mod tests {
         );
 
         let remote = super::DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::fixture_address("http://203.0.113.5:18081"),
+            shekyl_rpc_transport::DaemonTarget::Channel {
+                network: super::Network::Testnet,
+                node: shekyl_rpc_transport::channel::RemoteNode {
+                    leg: shekyl_rpc_transport::channel::Leg::ip(
+                        "203.0.113.5:18081".parse().expect("an address"),
+                        None,
+                    ),
+                    bundle_file: "absent.bundle".into(),
+                },
+                key_file: None,
+            },
             None,
             super::Network::Testnet,
-        )
-        .expect("a named node");
+        );
         let remote_down = remote.channel_error(ChannelFault::Unreachable {
             at: "203.0.113.5:18081".into(),
             cause: "timed out".into(),

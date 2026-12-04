@@ -156,7 +156,7 @@ pub fn get_version_result() -> GetVersionResult {
 mod tests {
     use super::*;
     use crate::error::WalletRpcErrorCode;
-    use crate::tenant::{DaemonTarget, TenantState};
+    use crate::tenant::TenantState;
     use serde_json::json;
     use shekyl_engine_core::Network;
 
@@ -164,7 +164,7 @@ mod tests {
         tokio::sync::Mutex::new(TenantState::new(
             std::env::temp_dir(),
             Network::Stagenet,
-            DaemonTarget::fixture_with_proxy("http://127.0.0.1:1".into(), None),
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
             crate::server::TorFile::discover(),
         ))
     }
