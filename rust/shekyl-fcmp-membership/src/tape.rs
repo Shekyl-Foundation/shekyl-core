@@ -10,8 +10,8 @@ use generic_array::{typenum::Unsigned as _, GenericArray};
 
 use ciphersuite::{group::ff::PrimeFieldBits, Ciphersuite};
 
-use ec_divisors::Poly;
-use generalized_bulletproofs::PedersenVectorOpening;
+use shekyl_ec_divisors::Poly;
+use shekyl_gbp::PedersenVectorOpening;
 
 use crate::{
     gadgets::{DiscreteLogParameters, Divisor, PointWithDlog},

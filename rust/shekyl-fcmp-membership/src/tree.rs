@@ -3,7 +3,7 @@ use std_shims::vec::Vec;
 use ciphersuite::Ciphersuite;
 use multiexp::multiexp_vartime;
 
-use generalized_bulletproofs::Generators;
+use shekyl_gbp::Generators;
 
 /// Add children to an existing hash.
 ///

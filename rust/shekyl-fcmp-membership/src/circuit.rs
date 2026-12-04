@@ -2,8 +2,8 @@ use std_shims::{vec, vec::Vec};
 
 use ciphersuite::{group::ff::FromUniformBytes, Ciphersuite};
 
-pub(crate) use generalized_bulletproofs::arithmetic_circuit_proof::{LinComb, Variable};
-use generalized_bulletproofs::{
+pub(crate) use shekyl_gbp::arithmetic_circuit_proof::{LinComb, Variable};
+use shekyl_gbp::{
     arithmetic_circuit_proof::{
         AcProveError, AcStatementError, ArithmeticCircuitProver, ArithmeticCircuitStatement,
     },
@@ -11,10 +11,8 @@ use generalized_bulletproofs::{
     ProofGenerators,
 };
 
-use generalized_bulletproofs_circuit_abstraction::Circuit as UnderlyingCircuit;
-pub(crate) use generalized_bulletproofs_circuit_abstraction::{
-    Proving, Role, Transcript, Verifying,
-};
+use shekyl_gbp_circuit::Circuit as UnderlyingCircuit;
+pub(crate) use shekyl_gbp_circuit::{Proving, Role, Transcript, Verifying};
 
 use crate::*;
 

@@ -506,24 +506,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
-name = "full-chain-membership-proofs"
-version = "0.1.0"
-dependencies = [
- "blake2",
- "ciphersuite",
- "generic-array 1.4.5",
- "multiexp",
- "rand_core",
- "shekyl-ec-divisors",
- "shekyl-ec-gadgets",
- "shekyl-gbp",
- "shekyl-gbp-circuit",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "funty"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1081,10 +1063,10 @@ dependencies = [
  "crypto-bigint",
  "curve25519-dalek",
  "dalek-ff-group 0.5.0",
- "full-chain-membership-proofs",
  "group",
  "sha3",
  "shekyl-curve-io",
+ "shekyl-fcmp-membership",
  "shekyl-gbp",
  "shekyl-helioselene",
  "std-shims",
@@ -1145,6 +1127,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-fcmp-membership"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "ciphersuite",
+ "generic-array 1.4.5",
+ "multiexp",
+ "rand_core",
+ "shekyl-ec-divisors",
+ "shekyl-ec-gadgets",
+ "shekyl-gbp",
+ "shekyl-gbp-circuit",
+ "std-shims",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-fcmp-proofs"
 version = "0.1.0"
 dependencies = [
@@ -1152,7 +1152,6 @@ dependencies = [
  "ciphersuite",
  "dalek-ff-group 0.5.0",
  "flexible-transcript",
- "full-chain-membership-proofs",
  "generic-array 1.4.5",
  "multiexp",
  "rand_chacha",
@@ -1160,6 +1159,7 @@ dependencies = [
  "shekyl-curve-generators",
  "shekyl-ec-divisors",
  "shekyl-ec-gadgets",
+ "shekyl-fcmp-membership",
  "shekyl-gbp",
  "shekyl-helioselene",
  "shekyl-types",

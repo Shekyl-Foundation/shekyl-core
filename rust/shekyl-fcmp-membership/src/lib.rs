@@ -25,8 +25,8 @@ use ciphersuite::{
     Ciphersuite,
 };
 
-use ec_divisors::DivisorCurve;
-use generalized_bulletproofs::{
+use shekyl_ec_divisors::DivisorCurve;
+use shekyl_gbp::{
     arithmetic_circuit_proof::{AcProveError, AcStatementError, AcVerifyError},
     transcript::{Transcript as ProverTranscript, VerifierTranscript},
     BatchVerifier, Openings,

@@ -4,9 +4,9 @@ use generic_array::typenum::U;
 
 use ciphersuite::{group::Group as _, Ciphersuite};
 use dalek_ff_group::Ed25519;
-use ec_divisors::{DivisorError, ScalarDecomposition};
-use helioselene::{Helios, Selene};
 use multiexp::multiexp_vartime;
+use shekyl_ec_divisors::{DivisorError, ScalarDecomposition};
+use shekyl_helioselene::{Helios, Selene};
 
 use crate::{tree::hash_grow, *};
 
@@ -57,12 +57,12 @@ fn random_params(
     let J = <Ed25519 as Ciphersuite>::G::random(&mut OsRng);
 
     let params = FcmpParams::<ShekylCurves>::new(
-        generalized_bulletproofs::tests::insecure_test_generators::<_, Selene>(
+        shekyl_gbp::tests::insecure_test_generators::<_, Selene>(
             &mut OsRng,
             2 * (input_limit * 256),
         )
         .unwrap(),
-        generalized_bulletproofs::tests::insecure_test_generators::<_, Helios>(
+        shekyl_gbp::tests::insecure_test_generators::<_, Helios>(
             &mut OsRng,
             2 * (input_limit * 128),
         )
@@ -577,8 +577,8 @@ fn verify_fn(
     for _ in 0..iters {
         let instant = std::time::Instant::now();
 
-        let mut verifier_1 = generalized_bulletproofs::Generators::batch_verifier();
-        let mut verifier_2 = generalized_bulletproofs::Generators::batch_verifier();
+        let mut verifier_1 = shekyl_gbp::Generators::batch_verifier();
+        let mut verifier_2 = shekyl_gbp::Generators::batch_verifier();
 
         for _ in 0..batch {
             proof
@@ -693,8 +693,8 @@ fn test_multiple_inputs() {
         }
     }
 
-    let mut verifier_1 = generalized_bulletproofs::Generators::batch_verifier();
-    let mut verifier_2 = generalized_bulletproofs::Generators::batch_verifier();
+    let mut verifier_1 = shekyl_gbp::Generators::batch_verifier();
+    let mut verifier_2 = shekyl_gbp::Generators::batch_verifier();
 
     for (root, layers, inputs, proof) in all_proofs {
         proof
@@ -751,8 +751,8 @@ fn test_malleated_proofs() {
                     buf[i] = u8::try_from(OsRng.next_u64() & u64::from(u8::MAX)).unwrap();
                 }
                 if let Ok(proof) = Fcmp::read(&mut buf.as_slice(), paths, layers) {
-                    let mut verifier_1 = generalized_bulletproofs::Generators::batch_verifier();
-                    let mut verifier_2 = generalized_bulletproofs::Generators::batch_verifier();
+                    let mut verifier_1 = shekyl_gbp::Generators::batch_verifier();
+                    let mut verifier_2 = shekyl_gbp::Generators::batch_verifier();
 
                     if proof
                         .verify(
@@ -798,8 +798,8 @@ fn test_wrong_opening_fails() {
     let blinded = blind_branches(&params, branches, vec![output_blinds]);
     let proof = Fcmp::prove(&mut OsRng, &params, blinded).unwrap();
 
-    let mut verifier_1 = generalized_bulletproofs::Generators::batch_verifier();
-    let mut verifier_2 = generalized_bulletproofs::Generators::batch_verifier();
+    let mut verifier_1 = shekyl_gbp::Generators::batch_verifier();
+    let mut verifier_2 = shekyl_gbp::Generators::batch_verifier();
     proof
         .verify(
             &mut OsRng,

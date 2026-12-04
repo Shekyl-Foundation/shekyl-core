@@ -36,7 +36,7 @@ dalek-ff-group = { version = "0.5", default-features = false }
 shekyl-helioselene = { path = "../shekyl-helioselene", version = "0.1", default-features = false }
 
 shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
-full-chain-membership-proofs = { path = "../shekyl-fcmp-membership", default-features = false }
+shekyl-fcmp-membership = { path = "../shekyl-fcmp-membership", default-features = false }
 
 shekyl-curve-io = { path = "../shekyl-curve-io", version = "0.1", default-features = false }
 

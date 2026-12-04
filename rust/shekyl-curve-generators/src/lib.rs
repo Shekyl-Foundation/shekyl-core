@@ -297,7 +297,7 @@ pub const fn fcmp_fits_generators(inputs: usize, layers: ProofLayers) -> bool {
         return false;
     }
     let (selene, helios) =
-        full_chain_membership_proofs::Fcmp::<()>::ipa_rows(inputs, layers.get() as usize);
+        shekyl_fcmp_membership::Fcmp::<()>::ipa_rows(inputs, layers.get() as usize);
     selene <= FCMP_SELENE_GENERATORS && helios <= FCMP_HELIOS_GENERATORS
 }
 

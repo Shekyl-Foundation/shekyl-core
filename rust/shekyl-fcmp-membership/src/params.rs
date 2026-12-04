@@ -1,7 +1,7 @@
 use ciphersuite::Ciphersuite;
 
-use ec_divisors::DivisorCurve;
-use generalized_bulletproofs::Generators;
+use shekyl_ec_divisors::DivisorCurve;
+use shekyl_gbp::Generators;
 
 use crate::*;
 

@@ -839,7 +839,7 @@ shekyl-ec-divisors = { opt-level = 3 }
 shekyl-gbp = { opt-level = 3 }
 shekyl-gbp-circuit = { opt-level = 3 }
 shekyl-ec-gadgets = { opt-level = 3 }
-full-chain-membership-proofs = { opt-level = 3 }
+shekyl-fcmp-membership = { opt-level = 3 }
 shekyl-curve-io = { opt-level = 3 }
 shekyl-curve-generators = { opt-level = 3 }
 shekyl-curve-primitives = { opt-level = 3 }

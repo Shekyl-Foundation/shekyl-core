@@ -2,7 +2,7 @@ use std_shims::{vec, vec::Vec};
 
 use ciphersuite::{group::ff::FromUniformBytes, Ciphersuite};
 
-pub(crate) use generalized_bulletproofs_ec_gadgets::*;
+pub(crate) use shekyl_ec_gadgets::*;
 
 use crate::*;
 

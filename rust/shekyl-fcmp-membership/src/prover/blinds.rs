@@ -4,7 +4,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use ciphersuite::group::ff::PrimeFieldBits;
 
-use ec_divisors::{DivisorCurve, DivisorError, Poly, ScalarDecomposition};
+use shekyl_ec_divisors::{DivisorCurve, DivisorError, Poly, ScalarDecomposition};
 
 use crate::{FcmpError, Input, Output};
 

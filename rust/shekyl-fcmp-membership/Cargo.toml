@@ -1,5 +1,5 @@
 [package]
-name = "full-chain-membership-proofs"
+name = "shekyl-fcmp-membership"
 version = "0.1.0"
 description = "Implementation of full-chain membership proofs for Confidential Transaction protocols"
 license = "MIT"
@@ -28,10 +28,10 @@ blake2 = { version = "0.10", default-features = false }
 multiexp = { version = "0.5", default-features = false, features = ["batch"] }
 ciphersuite = { version = "0.4", default-features = false }
 
-ec-divisors = { package = "shekyl-ec-divisors", path = "../shekyl-ec-divisors", default-features = false }
-generalized-bulletproofs = { package = "shekyl-gbp", path = "../shekyl-gbp", default-features = false }
-generalized-bulletproofs-circuit-abstraction = { package = "shekyl-gbp-circuit", path = "../shekyl-gbp-circuit", default-features = false }
-generalized-bulletproofs-ec-gadgets = { package = "shekyl-ec-gadgets", path = "../shekyl-ec-gadgets", default-features = false }
+shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false }
+shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
+shekyl-gbp-circuit = { path = "../shekyl-gbp-circuit", default-features = false }
+shekyl-ec-gadgets = { path = "../shekyl-ec-gadgets", default-features = false }
 
 [dev-dependencies]
 rand_core = { version = "0.6", features = ["getrandom"] }
@@ -39,10 +39,10 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 ciphersuite = { version = "0.4" }
 
 dalek-ff-group = "0.5"
-helioselene = { package = "shekyl-helioselene", path = "../shekyl-helioselene" }
+shekyl-helioselene = { path = "../shekyl-helioselene" }
 
-ec-divisors = { package = "shekyl-ec-divisors", path = "../shekyl-ec-divisors", features = ["ed25519"] }
-generalized-bulletproofs = { package = "shekyl-gbp", path = "../shekyl-gbp", features = ["tests"] }
+shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
+shekyl-gbp = { path = "../shekyl-gbp", features = ["tests"] }
 
 [features]
 std = [
@@ -58,9 +58,9 @@ std = [
   "multiexp/std",
   "ciphersuite/std",
 
-  "ec-divisors/std",
-  "generalized-bulletproofs/std",
-  "generalized-bulletproofs-circuit-abstraction/std",
-  "generalized-bulletproofs-ec-gadgets/std"
+  "shekyl-ec-divisors/std",
+  "shekyl-gbp/std",
+  "shekyl-gbp-circuit/std",
+  "shekyl-ec-gadgets/std"
 ]
 default = ["std"]
