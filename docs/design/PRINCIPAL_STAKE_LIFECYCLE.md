@@ -206,7 +206,7 @@ and "implement." Status per method is the §4a row's.
   and funds each admission as **one** structured output —
   `stake_in_request_is_a_single_output_to_the_active_persona` (`principal_stake.rs` L276)
   asserts the shape, citing GF-4b. The sweep half is `sweep_funding_outputs`
-  ([`bond_assembly.rs`](../../rust/shekyl-engine-core/src/engine/bond_assembly.rs) L517):
+  ([`bond_funding_selection.rs`](../../rust/shekyl-engine-core/src/engine/bond_funding_selection.rs) L211):
   it takes `P`'s **whole** funding-record set as an iterator and filters only by slot,
   reservation and spendability (`SpentRecordsDurablyPruned`-witness-gated) — there is
   no subset parameter, so the non-sweep state is a function that was never written;
