@@ -2068,6 +2068,7 @@ spec = [
   "rust/shekyl-oxide/crypto/generalized-bulletproofs",
 ]
 cleared = [
+  { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", reason = "CA-7 (a2020babe7, 418e6403e5 and this commit), heard when #1609 took #1613's rows: the prover's membership scan in fcmps is a constant-time fold, and shekyl-fcmp pads a leaf chunk and each branch layer to full width before decoding (fixed_width.rs, the prove side of proof.rs). The owner's proof workers verify and its thread form-checks; neither runs a prover line, so the lane's wait and a pass's form checks do not move." },
   { through = "95062abdc6c067dc86035cc662c7af47bf6aca04", reason = "Sets OFFERS_PER_SERVE to eight from this capture's form-check figures. The pass bound counts offers the owner takes before it reads its inbox; the design-load lane's offers each reach a worker, which ends a pass before the bound does, so the relayed lane's wait at three workers does not move." },
   { through = "9e37a2e27942ede8cb648417aa177a6151084d3b", reason = "Review fixes. The owner's run loop now takes its choice of a blocking read or a poll from what the last pass returned, in place of a separate predicate; a pass still takes at most OFFERS_PER_SERVE offers and dispatches the same work, so neither the lane's wait nor a pass's form checks move. PARSED_HELD_PER_CHARGED_BYTE goes from three to four, a memory bound checked by a test, and an unused lane method is removed; neither runs on the owner's path." },
 ]
