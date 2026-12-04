@@ -224,7 +224,7 @@ pub fn dealer_split(
     check_group_shape(n, m)?;
     // `key_gen` refuses only a shape `check_group_shape` already refused.
     // A refusal here is dkg disagreeing with that check, not a caller's group.
-    let keys = dkg_dealer::key_gen::<_, Ed25519T>(rng, u16::from(m), u16::from(n))
+    let keys = shekyl_dkg_dealer::key_gen::<_, Ed25519T>(rng, u16::from(m), u16::from(n))
         .expect("dkg-dealer splits every group check_group_shape accepts");
     let first = &keys[&participant(0)];
     let mut shares = Vec::with_capacity(usize::from(n));

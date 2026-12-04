@@ -379,17 +379,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dkg-dealer"
-version = "0.6.0"
-dependencies = [
- "ciphersuite",
- "dkg",
- "rand_core",
- "std-shims",
- "zeroize",
-]
-
-[[package]]
 name = "ecdsa"
 version = "0.16.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1280,6 +1269,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-dkg-dealer"
+version = "0.6.0"
+dependencies = [
+ "ciphersuite",
+ "dkg",
+ "rand_core",
+ "std-shims",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-ec-divisors"
 version = "0.1.0"
 dependencies = [
@@ -1341,7 +1341,6 @@ dependencies = [
  "ciphersuite",
  "curve25519-dalek",
  "dalek-ff-group 0.5.0",
- "dkg-dealer",
  "flexible-transcript",
  "multiexp",
  "rand_chacha",
@@ -1350,6 +1349,7 @@ dependencies = [
  "shekyl-crypto-hash",
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
+ "shekyl-dkg-dealer",
  "shekyl-ec-divisors",
  "shekyl-fcmp-proofs",
  "shekyl-frost",

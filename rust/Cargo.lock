@@ -944,17 +944,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dkg-dealer"
-version = "0.6.0"
-dependencies = [
- "ciphersuite",
- "dkg",
- "rand_core 0.6.4",
- "std-shims",
- "zeroize",
-]
-
-[[package]]
 name = "downcast-rs"
 version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3782,6 +3771,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-dkg-dealer"
+version = "0.6.0"
+dependencies = [
+ "ciphersuite",
+ "dkg",
+ "rand_core 0.6.4",
+ "std-shims",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-dkg-recovery"
 version = "0.6.0"
 dependencies = [
@@ -4005,7 +4005,6 @@ dependencies = [
  "ciphersuite",
  "curve25519-dalek",
  "dalek-ff-group 0.5.0",
- "dkg-dealer",
  "flexible-transcript",
  "multiexp",
  "rand 0.8.8",
@@ -4016,6 +4015,7 @@ dependencies = [
  "shekyl-crypto-hash",
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
+ "shekyl-dkg-dealer",
  "shekyl-ec-divisors",
  "shekyl-fcmp-proofs",
  "shekyl-frost",
@@ -4080,13 +4080,13 @@ dependencies = [
  "dalek-ff-group 0.5.0",
  "digest",
  "dkg",
- "dkg-dealer",
  "flexible-transcript",
  "hex",
  "minimal-ed448",
  "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
+ "shekyl-dkg-dealer",
  "shekyl-dkg-recovery",
  "shekyl-schnorr",
  "subtle",

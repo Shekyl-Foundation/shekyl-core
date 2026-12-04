@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 rust-version = "1.80"
-name = "dkg-dealer"
+name = "shekyl-dkg-dealer"
 version = "0.6.0"
 authors = ["Luke Parker <lukeparker5132@gmail.com>"]
 build = false
@@ -51,7 +51,7 @@ std = [
 ]
 
 [lib]
-name = "dkg_dealer"
+name = "shekyl_dkg_dealer"
 path = "src/lib.rs"
 
 [dependencies.ciphersuite]
