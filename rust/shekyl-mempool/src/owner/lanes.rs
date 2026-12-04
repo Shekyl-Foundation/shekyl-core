@@ -83,24 +83,20 @@ impl From<Outside> for Source {
 /// 2026-12-01, `POOL_OWNER_ROUND.md` §5g). An upper bound over every shape
 /// the door's parse admits, not an average.
 ///
-/// Derived from the largest shapes the caps allow: an input or an output
-/// costs about as much parsed as on the wire, since its PQC key, signature
-/// and KEM blobs are held byte for byte, so every spend up to the input cap
-/// (22) by the output cap (16) holds at most 1.31 times its bytes (the
-/// smallest, where the transaction's own fixed size weighs most). The one
-/// list that costs more parsed is a bond post's holdings: a shard id is a
-/// varint of one or two bytes and eight parsed, so the worst is a bond post
-/// carrying the cap of `MAX_HOLDINGS_SHARDS` (4,096) ids, 17,405 bytes that
-/// hold 43,843 (2.52). A JoinMarket post adds byte blobs held one for one,
-/// which only lower the ratio. The wire reads that list at exactly its
-/// count; grown by pushes it would reach 3.3.
+/// A shard id is a varint of one or two bytes and eight bytes parsed, so
+/// the ratio is highest where that list is the whole transaction. The door
+/// admits a proof-less bond post — no funding spend, no outputs, no
+/// prunable region — and at the holdings cap that post is 10,141 bytes
+/// holding 35,484 (3.50). Inside one varint width the ratio moves in one
+/// direction, so the cap is the top of the two-byte band. A balanced post
+/// carries proofs, which only lower the ratio. The wire reads the list at
+/// exactly its count; grown by pushes, the proof-less post one past half
+/// the cap holds about 5.9 times its bytes.
 ///
 /// So a source's waiting offers hold at most this many times its budget in
 /// parsed transactions. A peer's offer also keeps its bytes once more, in
-/// the relay's reply, to stem or fluff on admission, and a few hundred
-/// bytes of bookkeeping against an offer of several kilobytes: every spend
-/// carries a hybrid signature, and every output a KEM ciphertext.
-pub const PARSED_HELD_PER_CHARGED_BYTE: usize = 3;
+/// the relay's reply, to stem or fluff on admission.
+pub const PARSED_HELD_PER_CHARGED_BYTE: usize = 4;
 
 /// One source's bound, held where its offers are made. Shared by every
 /// handle that offers as that source (the operator's are clones of one).
@@ -202,12 +198,6 @@ impl<T> RelayedLane<T> {
             sources: HashMap::new(),
             turns: VecDeque::new(),
         }
-    }
-
-    /// Whether no source has anything waiting.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.turns.is_empty()
     }
 
     /// Queue `item` from `source`.

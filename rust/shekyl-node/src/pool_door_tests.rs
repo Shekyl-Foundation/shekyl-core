@@ -191,9 +191,10 @@ fn spend_shape(inputs: usize, outputs: usize) -> Transaction {
 }
 
 /// A bond post carrying `shards` shard ids under the fixture persona's
-/// canonical key: the one input whose list costs more parsed than on the
-/// wire (a shard id is a varint of one or two bytes for small ids, eight
-/// bytes parsed).
+/// canonical key, beside the fixture's funding spend: the one input whose
+/// list costs more parsed than on the wire (a shard id is a varint of one
+/// or two bytes for small ids, eight bytes parsed). The proofs and the
+/// outputs dilute that ratio.
 fn bond_post_shape(shards: u64) -> Transaction {
     let who = fixture::persona([0xa1; 32]);
     fixture::balanced_bond_post(
@@ -208,6 +209,36 @@ fn bond_post_shape(shards: u64) -> Transaction {
             bond_debit: 0,
         },
     )
+}
+
+/// The same post with nothing beside it: no funding spend, no outputs, no
+/// extra, no authorisations, no prunable region. The wire's full validation
+/// admits that shape (a fee-only body whose one input is not a key image),
+/// and the door queues what that validation admits. The holdings list is
+/// then almost the whole transaction, so this is the retained ratio the
+/// balanced post does not show.
+fn proof_less_bond_post(shards: u64) -> Transaction {
+    let mut tx = bond_post_shape(shards);
+    tx.prefix
+        .inputs
+        .retain(|input| matches!(input, Input::BondPost(_)));
+    tx.prefix.outputs.clear();
+    tx.prefix.extra.clear();
+    let Ct::Fcmp {
+        base,
+        pqc_auths,
+        prunable,
+        ..
+    } = &mut tx.ct
+    else {
+        panic!("the fixture bond post is an FCMP body");
+    };
+    base.enc_amounts.clear();
+    base.enc_labels.clear();
+    base.commitments.clear();
+    pqc_auths.clear();
+    *prunable = None;
+    tx
 }
 
 /// Parse `tx`'s bytes as the door does, and the bytes' length.
@@ -228,15 +259,35 @@ fn emission_shape() -> Transaction {
     fixture::balanced_emission([7; 32], canonical_bytes, 5)
 }
 
+/// Holdings counts that can move the retained ratio.
+///
+/// None. The largest list whose ids are still one varint byte. One past
+/// half the cap: the cap is a power of two, so a list grown by pushes
+/// doubles there and a list read at its count does not. The cap itself,
+/// where an exact-capacity list holds the most against its bytes.
+fn holdings_counts() -> [u64; 4] {
+    let cap = u64::try_from(MAX_HOLDINGS_SHARDS).expect("the cap fits");
+    assert!(
+        MAX_HOLDINGS_SHARDS.is_power_of_two() && MAX_HOLDINGS_SHARDS > 1,
+        "one past half the cap is where a push-grown list doubles"
+    );
+    let one_byte = (0u64..)
+        .find(|id| shekyl_wire::varint::varint_len(*id) > 1)
+        .expect("a varint widens");
+    [0, one_byte, cap / 2 + 1, cap]
+}
+
 /// What a parsed transaction holds against its charge (Rick, 2026-12-01;
-/// `POOL_OWNER_ROUND.md` §5g): every shape the door's parse admits, each
-/// read from its bytes as the door reads it, holds at most
-/// `PARSED_HELD_PER_CHARGED_BYTE` times those bytes. The shapes are every
-/// spend from one input to the input cap by two outputs to the output cap,
-/// a bond post at every holdings count up to the cap, and an emission claim.
+/// `POOL_OWNER_ROUND.md` §5g). Each shape is read from its bytes as the
+/// door reads it, and holds at most `PARSED_HELD_PER_CHARGED_BYTE` times
+/// those bytes. The shapes are every spend from one input to the input cap
+/// by two outputs to the output cap, a balanced bond post and a proof-less
+/// bond post at the counts `holdings_counts` names, and an emission claim.
 /// The subject exists: the worst is the bond post at the holdings cap, more
-/// than twice its bytes. Red edit: read a bond post's holdings by pushes, without the
-/// exact capacity; a post past 2,048 ids holds 3.3 times its bytes.
+/// than twice its bytes, and past three times, so the bound is four.
+/// Red edit: read a bond post's holdings by pushes, without the exact
+/// capacity; the proof-less post one past half the cap holds about 5.9
+/// times its bytes.
 #[test]
 fn every_shape_the_door_admits_holds_at_most_its_bound_per_charged_byte() {
     let mut worst = (0, 1, String::new());
@@ -260,17 +311,22 @@ fn every_shape_the_door_admits_holds_at_most_its_bound_per_charged_byte() {
             );
         }
     }
-    for shards in 0..=u64::try_from(MAX_HOLDINGS_SHARDS).expect("fits") {
+    for shards in holdings_counts() {
         judge(
             format!("a bond post holding {shards} shards"),
             bond_post_shape(shards),
+        );
+        judge(
+            format!("a proof-less bond post holding {shards} shards"),
+            proof_less_bond_post(shards),
         );
     }
     judge("an emission claim".to_owned(), emission_shape());
     let (held, len, label) = worst;
     assert!(
-        label.ends_with(&format!("holding {MAX_HOLDINGS_SHARDS} shards")) && held > 2 * len,
-        "the worst shape is the bond post at the holdings cap, more than twice its bytes: \
-         {label}, {len} bytes hold {held}"
+        label == format!("a proof-less bond post holding {MAX_HOLDINGS_SHARDS} shards")
+            && held > (PARSED_HELD_PER_CHARGED_BYTE - 1) * len,
+        "the worst shape is the proof-less bond post at the holdings cap, past three times \
+         its bytes: {label}, {len} bytes hold {held}"
     );
 }
