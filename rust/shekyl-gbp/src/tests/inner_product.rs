@@ -7,7 +7,7 @@
 
 use rand_core::OsRng;
 
-use ciphersuite::{group::ff::Field as _, Ciphersuite};
+use shekyl_ciphersuite::{group::ff::Field as _, Ciphersuite};
 use shekyl_ed25519::Ristretto;
 
 use crate::{

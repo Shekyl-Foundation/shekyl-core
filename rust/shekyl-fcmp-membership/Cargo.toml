@@ -29,7 +29,7 @@ generic-array = { version = "1", default-features = false, features = ["alloc"] 
 blake2 = { version = "0.10", default-features = false }
 
 shekyl-multiexp = { path = "../shekyl-multiexp", default-features = false, features = ["batch"] }
-ciphersuite = { path = "../shekyl-ciphersuite", default-features = false }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite", default-features = false }
 
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false }
 shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
@@ -39,7 +39,7 @@ shekyl-ec-gadgets = { path = "../shekyl-ec-gadgets", default-features = false }
 [dev-dependencies]
 rand_core = { version = "0.6", features = ["getrandom"] }
 
-ciphersuite = { path = "../shekyl-ciphersuite" }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 
 shekyl-ed25519 = { path = "../shekyl-ed25519" }
 shekyl-helioselene = { path = "../shekyl-helioselene" }
@@ -59,7 +59,7 @@ std = [
   "blake2/std",
 
   "shekyl-multiexp/std",
-  "ciphersuite/std",
+  "shekyl-ciphersuite/std",
 
   "shekyl-ec-divisors/std",
   "shekyl-gbp/std",

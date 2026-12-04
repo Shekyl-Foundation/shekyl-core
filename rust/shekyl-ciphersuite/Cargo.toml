@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 rust-version = "1.66"
-name = "ciphersuite"
+name = "shekyl-ciphersuite"
 version = "0.4.2"
 authors = ["Luke Parker <lukeparker5132@gmail.com>"]
 build = false
@@ -74,7 +74,7 @@ std = [
 ]
 
 [lib]
-name = "ciphersuite"
+name = "shekyl_ciphersuite"
 path = "src/lib.rs"
 
 [dependencies.digest]

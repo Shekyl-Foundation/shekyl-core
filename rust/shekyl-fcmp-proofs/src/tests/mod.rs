@@ -3,7 +3,7 @@ mod sal;
 
 use rand_core::OsRng;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{Group, GroupEncoding},
     Ciphersuite,
 };

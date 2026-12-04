@@ -14,7 +14,7 @@ use std_shims::{vec, vec::Vec};
 use subtle::ConditionallySelectable;
 use zeroize::Zeroizing;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::ff::{Field as _, FromUniformBytes},
     Ciphersuite,
 };

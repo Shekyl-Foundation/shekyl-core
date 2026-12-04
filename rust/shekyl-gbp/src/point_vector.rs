@@ -13,7 +13,7 @@ use std_shims::vec::Vec;
 
 use zeroize::Zeroize;
 
-use ciphersuite::Ciphersuite;
+use shekyl_ciphersuite::Ciphersuite;
 
 use crate::{zip_exact, ScalarVector};
 

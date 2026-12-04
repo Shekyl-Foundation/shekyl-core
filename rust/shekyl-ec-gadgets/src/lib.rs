@@ -12,7 +12,7 @@
 
 use generic_array::{typenum::Unsigned as _, ArrayLength, GenericArray};
 
-use ciphersuite::{group::ff::Field as _, Ciphersuite};
+use shekyl_ciphersuite::{group::ff::Field as _, Ciphersuite};
 
 use shekyl_gbp_circuit::*;
 

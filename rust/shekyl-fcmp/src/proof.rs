@@ -20,14 +20,14 @@ use subtle::{Choice, ConstantTimeLess};
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use ciphersuite::{
+use rand_core::{CryptoRng, OsRng, RngCore};
+use shekyl_ciphersuite::{
     group::{
         ff::{Field, PrimeField},
         Group, GroupEncoding,
     },
     Ciphersuite,
 };
-use rand_core::{CryptoRng, OsRng, RngCore};
 use shekyl_ec_divisors::{DivisorError, ScalarDecomposition};
 use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 use shekyl_helioselene::{Helios, Selene};
@@ -1046,7 +1046,7 @@ impl ProveInputLeafChunk {
 
 /// Each PQC key point in its compressed encoding, as the seed reads it.
 fn compressed(points: &[<Ed25519 as Ciphersuite>::G]) -> Vec<[u8; 32]> {
-    use ciphersuite::group::GroupEncoding;
+    use shekyl_ciphersuite::group::GroupEncoding;
     points.iter().map(GroupEncoding::to_bytes).collect()
 }
 

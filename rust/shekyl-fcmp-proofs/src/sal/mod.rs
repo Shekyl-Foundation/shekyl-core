@@ -5,7 +5,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use blake2::{Blake2b512, Digest};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{
         ff::{Field, PrimeField},
         Group, GroupEncoding,

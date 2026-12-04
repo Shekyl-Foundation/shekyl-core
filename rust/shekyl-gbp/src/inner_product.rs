@@ -7,7 +7,7 @@ use std_shims::{vec, vec::Vec};
 
 use subtle::ConditionallySelectable;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::ff::{BatchInvert as _, Field as _, FromUniformBytes},
     Ciphersuite,
 };

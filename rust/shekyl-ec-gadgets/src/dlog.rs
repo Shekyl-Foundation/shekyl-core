@@ -11,7 +11,7 @@ use std_shims::{alloc::boxed::Box, vec, vec::Vec};
 
 use generic_array::typenum::{Diff, Quot, Sum, U1, U2};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::ff::{BatchInverter, Field as _, FromUniformBytes, PrimeField},
     Ciphersuite,
 };

@@ -51,10 +51,10 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
-use ciphersuite::Ciphersuite;
 use rand_chacha::ChaCha20Rng;
 use rand_core::{CryptoRng, OsRng, RngCore, SeedableRng};
+use shekyl_ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
+use shekyl_ciphersuite::Ciphersuite;
 use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_frost::dkg::Interpolation;
 use shekyl_frost::sign::{

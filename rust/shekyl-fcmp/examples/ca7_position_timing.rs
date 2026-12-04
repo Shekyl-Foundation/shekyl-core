@@ -56,11 +56,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
 use rand_chacha::{
     rand_core::{RngCore, SeedableRng},
     ChaCha20Rng,
 };
+use shekyl_ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
 use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J, T};
 use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_fcmp::{

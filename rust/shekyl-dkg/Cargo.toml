@@ -64,6 +64,7 @@ optional = true
 default-features = false
 
 [dependencies.ciphersuite]
+package = "shekyl-ciphersuite"
 path = "../shekyl-ciphersuite"
 features = ["alloc"]
 default-features = false

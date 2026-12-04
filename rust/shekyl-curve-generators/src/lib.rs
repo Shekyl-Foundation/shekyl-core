@@ -382,11 +382,11 @@ pub static SELENE_HASH_INIT: LazyLock<SelenePoint> = LazyLock::new(|| {
 });
 
 /// Container struct for FCMP generators.
-pub struct FcmpGenerators<C: ciphersuite::Ciphersuite> {
+pub struct FcmpGenerators<C: shekyl_ciphersuite::Ciphersuite> {
     /// The underlying generators.
     pub generators: shekyl_gbp::Generators<C>,
 }
-impl<C: ciphersuite::Ciphersuite> FcmpGenerators<C>
+impl<C: shekyl_ciphersuite::Ciphersuite> FcmpGenerators<C>
 where
     C::G: GroupEncoding<Repr = [u8; 32]>,
 {

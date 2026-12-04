@@ -1,6 +1,6 @@
 use rand_core::OsRng;
 
-use ciphersuite::group::Group;
+use shekyl_ciphersuite::group::Group;
 use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_multiexp::BatchVerifier;
 

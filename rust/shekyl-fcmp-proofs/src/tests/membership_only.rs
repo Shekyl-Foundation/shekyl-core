@@ -10,7 +10,7 @@
 
 use rand_core::{CryptoRng, OsRng, RngCore};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{ff::PrimeField, Group, GroupEncoding},
     Ciphersuite,
 };

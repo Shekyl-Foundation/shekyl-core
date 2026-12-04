@@ -6,7 +6,7 @@ use rand_core::OsRng;
 use transcript::{RecommendedTranscript, Transcript};
 use zeroize::Zeroize;
 
-use ciphersuite::group::Group;
+use shekyl_ciphersuite::group::Group;
 use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_multiexp::BatchVerifier;
 

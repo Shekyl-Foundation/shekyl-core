@@ -22,7 +22,7 @@ use blake2::{
     Blake2b,
 };
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{
         ff::{Field as _, FromUniformBytes, PrimeField},
         Group, GroupEncoding,

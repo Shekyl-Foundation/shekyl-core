@@ -147,7 +147,7 @@ shekyl-multiexp = { workspace = true, features = ["std"] }
 # transitive feature unification from sibling crypto deps.
 rand_core = { version = "0.6", features = ["std"] }
 shekyl-ed25519 = { path = "../shekyl-ed25519" }
-ciphersuite = { path = "../shekyl-ciphersuite" }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 # The multisig spend ceremony (Option E′) lives in its own crate,
 # `shekyl-multisig` (MS-1(a)): the dependency list *there* is the structural "no
 # transport" ban. This optional edge is all engine-core needs to wire the
@@ -487,7 +487,7 @@ shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
 # production edge — no duplicate dev-dep entries here.
 shekyl-multiexp = { workspace = true, features = ["std"] }
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
-ciphersuite = { path = "../shekyl-ciphersuite" }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 shekyl-helioselene = { path = "../shekyl-helioselene" }
 shekyl-ed25519 = { path = "../shekyl-ed25519" }
 rand_core = "0.6"

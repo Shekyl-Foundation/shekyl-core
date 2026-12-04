@@ -32,7 +32,7 @@
 pub use crate::leaf::LeafInput;
 use crate::leaf::ShekylLeaf;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{ff::PrimeField, GroupEncoding},
     Ciphersuite,
 };

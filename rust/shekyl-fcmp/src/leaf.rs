@@ -220,7 +220,7 @@ impl ShekylLeaf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ciphersuite::group::ff::PrimeField;
+    use shekyl_ciphersuite::group::ff::PrimeField;
     use shekyl_helioselene::HelioseleneField;
 
     // The byte pins for `PqcKeyScalar::from_pqc_public_key` live in
@@ -360,7 +360,7 @@ mod tests {
     /// between them would split the prover's and verifier's public input.
     #[test]
     fn key_point_agrees_with_compressed_point() {
-        use ciphersuite::group::GroupEncoding;
+        use shekyl_ciphersuite::group::GroupEncoding;
         let s = PqcKeyScalar::from_pqc_public_key(&[0xab; 1952]);
         assert_eq!(s.key_point().to_bytes(), s.point());
     }

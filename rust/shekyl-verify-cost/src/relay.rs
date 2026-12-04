@@ -29,10 +29,10 @@
 //! (`shekyl-tx-builder`), which draws from `OsRng` and so cannot give the
 //! drift gate a byte-identical fixture.
 
-use ciphersuite::group::ff::PrimeField;
-use ciphersuite::group::{Group, GroupEncoding};
-use ciphersuite::Ciphersuite;
 use rand_core::{CryptoRng, RngCore};
+use shekyl_ciphersuite::group::ff::PrimeField;
+use shekyl_ciphersuite::group::{Group, GroupEncoding};
+use shekyl_ciphersuite::Ciphersuite;
 use shekyl_ct_balance::{check_commitment_masks, MaskSubject, OutputPointsError};
 use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J};
 use shekyl_curve_generators::{SELENE_HASH_INIT, T};

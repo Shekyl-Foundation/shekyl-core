@@ -22,7 +22,7 @@ use generic_array::typenum::U;
 
 use blake2::{Blake2b512, Digest};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{ff::PrimeField, GroupEncoding},
     Ciphersuite,
 };

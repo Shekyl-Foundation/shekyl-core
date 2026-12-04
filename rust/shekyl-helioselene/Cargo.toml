@@ -34,7 +34,7 @@ crypto-bigint = { version = "0.5", default-features = false, features = ["zeroiz
 shekyl-ed25519 = { path = "../shekyl-ed25519", default-features = false }
 
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false, optional = true }
-ciphersuite = { path = "../shekyl-ciphersuite", default-features = false }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite", default-features = false }
 
 [dev-dependencies]
 hex = "0.4"
@@ -54,7 +54,7 @@ harness = false
 [features]
 # `dep:` turns the optional crates on without publishing them as features.
 # Every cfg in this crate reads `alloc`, not those dependency names.
-alloc = ["dep:std-shims", "ciphersuite/alloc", "dep:shekyl-ec-divisors"]
+alloc = ["dep:std-shims", "shekyl-ciphersuite/alloc", "dep:shekyl-ec-divisors"]
 std = [
   "alloc",
 
@@ -71,6 +71,6 @@ std = [
   "shekyl-ed25519/std",
 
   "shekyl-ec-divisors/std",
-  "ciphersuite/std",
+  "shekyl-ciphersuite/std",
 ]
 default = ["std"]

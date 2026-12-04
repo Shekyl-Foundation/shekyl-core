@@ -3,7 +3,7 @@
 // shekyl-core since 2026-12-04; upstream changes are read and ported by review. Licence: MIT
 // (LICENSE). See README.md, "Provenance".
 
-use ciphersuite::Ciphersuite;
+use shekyl_ciphersuite::Ciphersuite;
 
 use shekyl_ec_divisors::DivisorCurve;
 use shekyl_gbp::Generators;

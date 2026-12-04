@@ -8,7 +8,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use transcript::Transcript;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{
         ff::{Field, PrimeField},
         Group, GroupEncoding,

@@ -34,8 +34,8 @@
 //! unaffected — and the alternative, generating millions of independent curve
 //! points, would spend the measurement's whole budget on corpus construction.
 
-use ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
 use rand_core::OsRng;
+use shekyl_ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
 use shekyl_crypto_pq::derivation::derive_pqc_public_key;
 use shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf;
 use shekyl_curve_generators::T;

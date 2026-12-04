@@ -33,7 +33,7 @@ shekyl-helioselene = { path = "../shekyl-helioselene" }
 # Shekyl-Foundation/monero-oxide (workspace-excluded; A1 content gate).
 shekyl-gbp = { path = "../shekyl-gbp" }
 shekyl-ed25519 = { path = "../shekyl-ed25519" }
-ciphersuite = { path = "../shekyl-ciphersuite" }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 shekyl-multiexp = { workspace = true, features = ["std"] }
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize"] }

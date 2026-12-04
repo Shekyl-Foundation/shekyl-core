@@ -28,7 +28,7 @@ shekyl-curve-io = { path = "../shekyl-curve-io" }
 shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
 shekyl-curve-generators = { path = "../shekyl-curve-generators" }
 curve25519-dalek = "4"
-ciphersuite = { path = "../shekyl-ciphersuite" }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 shekyl-ed25519 = { path = "../shekyl-ed25519" }
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors" }
 shekyl-helioselene = { path = "../shekyl-helioselene" }

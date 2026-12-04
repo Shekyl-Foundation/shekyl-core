@@ -8,7 +8,7 @@ use std_shims::vec::Vec;
 use subtle::ConditionallySelectable;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use ciphersuite::Ciphersuite;
+use shekyl_ciphersuite::Ciphersuite;
 
 use crate::{Generators, PedersenOpening, PedersenVectorOpening, PointVector};
 

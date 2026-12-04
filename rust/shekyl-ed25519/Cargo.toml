@@ -61,6 +61,7 @@ name = "shekyl_ed25519"
 path = "src/lib.rs"
 
 [dependencies.ciphersuite]
+package = "shekyl-ciphersuite"
 path = "../shekyl-ciphersuite"
 default-features = false
 

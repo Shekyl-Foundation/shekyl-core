@@ -80,7 +80,7 @@ test-tamper = []
 test-paths = []
 
 [dev-dependencies]
-ciphersuite = { path = "../shekyl-ciphersuite" }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 # The reference-window predicates are pinned against CEN-I11 itself
 # (`reference::tests::the_window_is_cen_i11`): the wallet's window is
 # the consensus window, measured from the connecting height, or the test

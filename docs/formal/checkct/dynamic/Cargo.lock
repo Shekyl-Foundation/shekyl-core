@@ -39,19 +39,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "ciphersuite"
-version = "0.4.2"
-dependencies = [
- "digest",
- "ff",
- "flexible-transcript",
- "group",
- "rand_core",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -272,6 +259,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-ciphersuite"
+version = "0.4.2"
+dependencies = [
+ "digest",
+ "ff",
+ "flexible-transcript",
+ "group",
+ "rand_core",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-ct-barrier"
 version = "3.1.0"
 
@@ -279,7 +279,6 @@ version = "3.1.0"
 name = "shekyl-ed25519"
 version = "0.5.0"
 dependencies = [
- "ciphersuite",
  "crypto-bigint",
  "curve25519-dalek",
  "digest",
@@ -288,6 +287,7 @@ dependencies = [
  "rand_core",
  "rustversion",
  "sha2",
+ "shekyl-ciphersuite",
  "subtle",
  "zeroize",
 ]
@@ -297,11 +297,11 @@ name = "shekyl-helioselene"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "ciphersuite",
  "crypto-bigint",
  "ff",
  "group",
  "rand_core",
+ "shekyl-ciphersuite",
  "shekyl-ct-barrier",
  "shekyl-ed25519",
  "subtle",

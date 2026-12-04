@@ -18,7 +18,7 @@ use group::Group;
 #[cfg(feature = "alloc")]
 use group::GroupEncoding;
 
-use ciphersuite::Ciphersuite;
+use shekyl_ciphersuite::Ciphersuite;
 
 /// The ciphersuite definition for the Helios elliptic curve.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Zeroize)]

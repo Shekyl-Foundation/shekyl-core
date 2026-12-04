@@ -12,7 +12,7 @@ use rand_core::OsRng;
 
 use generic_array::typenum::U;
 
-use ciphersuite::{group::Group as _, Ciphersuite};
+use shekyl_ciphersuite::{group::Group as _, Ciphersuite};
 use shekyl_ec_divisors::{DivisorError, ScalarDecomposition};
 use shekyl_ed25519::Ed25519;
 use shekyl_helioselene::{Helios, Selene};

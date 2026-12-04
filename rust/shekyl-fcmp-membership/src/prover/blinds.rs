@@ -7,7 +7,7 @@ use core::ops::Deref as _;
 
 use zeroize::{Zeroize, Zeroizing};
 
-use ciphersuite::group::ff::PrimeFieldBits;
+use shekyl_ciphersuite::group::ff::PrimeFieldBits;
 
 use shekyl_ec_divisors::{DivisorCurve, DivisorError, Poly, ScalarDecomposition};
 
