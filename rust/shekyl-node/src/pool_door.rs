@@ -179,3 +179,7 @@ fn parse(blob: &[u8]) -> Option<Transaction> {
     }
     Some(tx)
 }
+
+#[cfg(test)]
+#[path = "pool_door_tests.rs"]
+mod tests;
