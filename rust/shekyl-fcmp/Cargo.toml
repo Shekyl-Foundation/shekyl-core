@@ -53,9 +53,8 @@ shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 # FROST multisig (optional)
 transcript = { package = "shekyl-transcript", path = "../shekyl-transcript", features = ["recommended"], optional = true }
 shekyl-frost = { path = "../shekyl-frost", features = ["ed25519"], optional = true }
-# The dealer split of a new group's `y_group` (`frost_sal::dealer_split`): the
-# same publisher and pin family as `modular-frost`, already in the lockfile as
-# its optional dependency.
+# The dealer split of a new group's `y_group` (`frost_sal::dealer_split`): serai's
+# dkg-dealer, first-party with shekyl-frost, whose `tests` feature also takes it.
 shekyl-dkg-dealer = { path = "../shekyl-dkg-dealer", default-features = false, features = ["std"], optional = true }
 
 tracing = "0.1"

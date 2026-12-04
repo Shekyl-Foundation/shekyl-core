@@ -35,7 +35,7 @@ The Helios, Selene curves use the `2**255-19` finite field used by Ed25519,
 along with a finite field over the prime
 `0x7ffffffffffffffffffffffffffffffff735481d1969f317f9850b68df11df53`. The
 mutual field, over `2**255-19`, has its implementation provided by
-`dalek-ff-group`. The bespoke field has its implementation within this crate.
+`shekyl-ed25519` (serai's `dalek-ff-group`). The bespoke field has its implementation within this crate.
 
 The implementation is technically premised on `crypto-bigint` yet implements
 most arithmetic itself for performance reasons, such as the modular reduction
