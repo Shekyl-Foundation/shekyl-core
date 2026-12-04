@@ -55,9 +55,8 @@ if ! command -v rg >/dev/null 2>&1; then
 fi
 
 # The subject itself, and exactly the subject: the corpus is the set of Rust
-# sources git TRACKS under rust/ (the vendored shekyl-oxide fork excluded —
-# rule 110, it is a disposable downstream consumer). Two reasons this is a
-# file list handed to rg rather than a directory walk with globs:
+# sources git TRACKS under rust/. Two reasons this is a file list handed to
+# rg rather than a directory walk with globs:
 #
 #   * A magic floor ("expect >= 100 files") is a number someone has to keep
 #     true; "at least one" is too weak to catch a wrong cwd or a shallow
@@ -75,11 +74,9 @@ fi
 #
 # `-z` / `mapfile -d ''`: paths are NUL-delimited end to end, so a filename
 # with a space cannot split into two arguments.
-# The exclusion is a git pathspec, not a grep: one process, and no reliance
-# on GNU grep's `-z` (BSD grep lacks it — this script also runs on dev boxes).
-mapfile -d '' CORPUS < <(git ls-files -z -- 'rust/**/*.rs' ':(exclude)rust/shekyl-oxide/**')
+mapfile -d '' CORPUS < <(git ls-files -z -- 'rust/**/*.rs')
 if [ "${#CORPUS[@]}" -eq 0 ]; then
-  echo "FAIL: git tracks no Rust sources under rust/ (outside shekyl-oxide)." >&2
+  echo "FAIL: git tracks no Rust sources under rust/." >&2
   echo "      A gate that searches nothing passes for the wrong reason." >&2
   exit 1
 fi

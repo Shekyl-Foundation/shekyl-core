@@ -123,20 +123,19 @@ CRYPTO_EXEMPT_KEYS = {"class", "reason"}
 EXEMPT_CLASS_KEYS = {"why", "crates"}
 
 # The cost-bearing crypto and arithmetic crates (Rick, 2026-11-30): the field,
-# its barrier, the vendored FCMP++ stack and the first-party proof crates.
+# its barrier, the FCMP++ stack and the first-party proof crates.
 # Proving and verifying run on them. A path set whose dependency closure
 # reaches one covers that crate's source in `spec`, or cites an exempt
 # class whose ceiling includes it and says why this measurement does not
-# run it. Package names, as their manifests spell them. A crate leaving
-# the vendored set keeps its row here under its new name.
+# run it. Package names, as their manifests spell them.
 COST_CRATES = (
     "shekyl-helioselene",
     "shekyl-ct-barrier",
-    "ec-divisors",
-    "generalized-bulletproofs",
-    "full-chain-membership-proofs",
-    "generalized-bulletproofs-ec-gadgets",
-    "generalized-bulletproofs-circuit-abstraction",
+    "shekyl-ec-divisors",
+    "shekyl-gbp",
+    "shekyl-fcmp-membership",
+    "shekyl-ec-gadgets",
+    "shekyl-gbp-circuit",
     "shekyl-fcmp",
     "shekyl-fcmp-proofs",
     "shekyl-bulletproofs",
