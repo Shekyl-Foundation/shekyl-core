@@ -61,6 +61,9 @@ use shekyl_fcmp::tree::{
 };
 use subtle::{Choice, ConditionallySelectable, ConstantTimeLess};
 
+#[cfg(test)]
+pub(crate) mod marked;
+
 /// A locally-assembled FCMP++ membership path for one owned output, public
 /// material only (no secrets, no `ZeroizeOnDrop`). The secret-bearing
 /// `shekyl_tx_builder::types::SpendInput` is a *different* type; the
