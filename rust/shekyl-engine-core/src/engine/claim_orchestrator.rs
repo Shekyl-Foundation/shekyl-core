@@ -375,8 +375,9 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     // the path↔record pairing itself is the seal's — `with_paths` counts and
     // zips in the mint's own order, refusing a mismatch loudly.
     let tree_ctx = tree_context_from(&paths.tree());
-    // Kept for the failure-only path fold after a refused self-verify
-    // (`CA-7`); the batch below is consumed into the operands.
+    // The batch is consumed into the operands. This copy is what
+    // [`super::signing_assembly::map_path_fault`] folds if the sign fails,
+    // and what the cause-blind backing check logs.
     let diagnosis = paths.clone();
     let membership_paths: Vec<MembershipPath> = paths
         .into_paths()
@@ -402,11 +403,23 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
             tx_key: shekyl_crypto_pq::TxKey::random()?,
         })
         .await
-        .map_err(|e| {
-            match super::signing_assembly::path_fault_after_self_check(e.sign_fault(), &diagnosis) {
-                Some(fault) => ClaimOrchestrationError::Tree(CurveTreeHandleError::Client(fault)),
-                None => ClaimOrchestrationError::from(e),
+        .map_err(|e| -> ClaimOrchestrationError {
+            if matches!(
+                &e,
+                super::stake_engine::StakeEngineError::EmissionClaim(
+                    super::emission_claim::EmissionClaimError::SelfCheckFailed
+                )
+            ) {
+                super::signing_assembly::log_backing_path_fault(&diagnosis);
+                return ClaimOrchestrationError::from(e);
             }
+            let sign_fault = e.sign_fault();
+            super::signing_assembly::map_path_fault(
+                ClaimOrchestrationError::from(e),
+                sign_fault,
+                &diagnosis,
+                |fault| ClaimOrchestrationError::Tree(CurveTreeHandleError::Client(fault)),
+            )
         })?;
     Ok(OrchestratedClaim {
         assembled,

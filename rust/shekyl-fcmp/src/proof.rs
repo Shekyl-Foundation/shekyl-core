@@ -12,6 +12,7 @@
 //! the spend reveals. The key is bound to the spent leaf without the leaf value
 //! being a public function of the key.
 
+use crate::fixed_width::fill_prefix;
 use crate::leaf::PqcKeyScalar;
 use crate::MAX_TREE_DEPTH;
 use shekyl_curve_generators::{fcmp_fits_generators, ProofLayers};
@@ -514,55 +515,7 @@ fn assemble_input_path(
         });
     }
 
-    // The leaf chunk at its full width (Shekyl `CA-7`), as the branch layers
-    // are: every slot past the chunk's real leaves holds the padding leaf
-    // (`PADDING_LEAF_POINT` for O, I and C, a zero `CM.x`), which flattens to
-    // the zero scalars the prover pads a leaf layer with, so the proof is the
-    // one the narrow chunk gave. Every slot costs the same: three
-    // decompressions, one torsion test, one scalar decode. The only step whose
-    // length follows the chunk is the copy of its real entries below.
-    let width = crate::tree::SELENE_CHUNK_WIDTH;
-    if data.leaf_outputs.len() > width {
-        return Err(ProveError::BranchChunkTooWide {
-            input_index: idx,
-            field: "leaf_chunk",
-            len: data.leaf_outputs.len(),
-            max: width,
-        });
-    }
-    let real = data.leaf_outputs.len();
-    let mut slot_outputs = [(PADDING_LEAF_POINT, PADDING_LEAF_POINT, PADDING_LEAF_POINT);
-        crate::tree::SELENE_CHUNK_WIDTH];
-    let mut slot_cm_x = [[0u8; 32]; crate::tree::SELENE_CHUNK_WIDTH];
-    slot_outputs[..real].copy_from_slice(data.leaf_outputs);
-    slot_cm_x[..real].copy_from_slice(data.leaf_cm_x);
-
-    let mut chunk_outputs = Vec::with_capacity(width);
-    let mut chunk_cm_x = Vec::with_capacity(width);
-    for (j, ((o, i, c), cm)) in slot_outputs.iter().zip(slot_cm_x.iter()).enumerate() {
-        let padding = !(j as u64).ct_lt(&(real as u64));
-        let lo = decompress_leaf_point(o, padding).ok_or(ProveError::InvalidPoint {
-            input_index: idx,
-            field: "leaf_O",
-        })?;
-        let li = decompress_leaf_point(i, padding).ok_or(ProveError::InvalidPoint {
-            input_index: idx,
-            field: "leaf_I",
-        })?;
-        let lc = decompress_leaf_point(c, padding).ok_or(ProveError::InvalidPoint {
-            input_index: idx,
-            field: "leaf_C",
-        })?;
-        chunk_outputs.push(Output::new(lo, li, lc).map_err(|e| {
-            ProveError::UpstreamError(format!("leaf Output::new at input {idx}, leaf {j}: {e:?}"))
-        })?);
-
-        let cm_x = deserialize_selene_scalar(cm).ok_or(ProveError::InvalidScalar {
-            input_index: idx,
-            field: "leaf_cm_x",
-        })?;
-        chunk_cm_x.push(cm_x);
-    }
+    let (chunk_outputs, chunk_cm_x) = pad_leaf_chunk(data.leaf_outputs, data.leaf_cm_x, idx)?;
 
     // Zero-pad partial branch chunks to the full chunk width — see
     // `pad_branch_chunk` for the rationale (the consensus tree stores narrow
@@ -1383,6 +1336,87 @@ fn decompress_leaf_point(bytes: &[u8; 32], padding: Choice) -> Option<EdwardsPoi
     bool::from(torsion_free | padding).then_some(EdwardsPoint(point))
 }
 
+/// The leaf chunk at [`crate::tree::SELENE_CHUNK_WIDTH`].
+///
+/// Every slot past the chunk's real leaves holds the padding leaf
+/// ([`PADDING_LEAF_POINT`] for O, I and C, a zero `CM.x`), which flattens to
+/// the zero scalars the prover pads a leaf layer with, so the proof is the
+/// one the narrow chunk gave. The live prefix is written by a walk of the
+/// width, then every slot is decompressed and decoded. `outputs` and `cm_x`
+/// are the same length; the caller checked that.
+///
+/// # Errors
+///
+/// [`ProveError::BranchChunkTooWide`] when the chunk is wider than the
+/// circuit. [`ProveError::InvalidPoint`] or [`ProveError::InvalidScalar`]
+/// when a real slot does not decode. A padding slot decodes: its point is
+/// not torsion-free, and the padding flag admits it.
+fn pad_leaf_chunk(
+    outputs: &[([u8; 32], [u8; 32], [u8; 32])],
+    cm_x: &[[u8; 32]],
+    input_index: usize,
+) -> Result<(Vec<Output>, Vec<<Selene as Ciphersuite>::F>), ProveError> {
+    let width = crate::tree::SELENE_CHUNK_WIDTH;
+    debug_assert_eq!(
+        outputs.len(),
+        cm_x.len(),
+        "the caller checked the leaf chunk's arity"
+    );
+    if outputs.len() > width {
+        return Err(ProveError::BranchChunkTooWide {
+            input_index,
+            field: "leaf_chunk",
+            len: outputs.len(),
+            max: width,
+        });
+    }
+    let mut slot_o = [PADDING_LEAF_POINT; crate::tree::SELENE_CHUNK_WIDTH];
+    let mut slot_i = [PADDING_LEAF_POINT; crate::tree::SELENE_CHUNK_WIDTH];
+    let mut slot_c = [PADDING_LEAF_POINT; crate::tree::SELENE_CHUNK_WIDTH];
+    let mut slot_cm_x = [[0u8; 32]; crate::tree::SELENE_CHUNK_WIDTH];
+    if !outputs.is_empty() {
+        let live_count = outputs.len() as u64;
+        for j in 0..width {
+            let live = (j as u64).ct_lt(&live_count);
+            let idx = crate::fixed_width::live_index(live, j);
+            let (o, i, c) = outputs[idx];
+            slot_o[j] = crate::fixed_width::select_word(&slot_o[j], &o, live);
+            slot_i[j] = crate::fixed_width::select_word(&slot_i[j], &i, live);
+            slot_c[j] = crate::fixed_width::select_word(&slot_c[j], &c, live);
+            slot_cm_x[j] = crate::fixed_width::select_word(&slot_cm_x[j], &cm_x[idx], live);
+        }
+    }
+
+    let mut chunk_outputs = Vec::with_capacity(width);
+    let mut chunk_cm_x = Vec::with_capacity(width);
+    for j in 0..width {
+        let padding = !(j as u64).ct_lt(&(outputs.len() as u64));
+        let lo = decompress_leaf_point(&slot_o[j], padding).ok_or(ProveError::InvalidPoint {
+            input_index,
+            field: "leaf_O",
+        })?;
+        let li = decompress_leaf_point(&slot_i[j], padding).ok_or(ProveError::InvalidPoint {
+            input_index,
+            field: "leaf_I",
+        })?;
+        let lc = decompress_leaf_point(&slot_c[j], padding).ok_or(ProveError::InvalidPoint {
+            input_index,
+            field: "leaf_C",
+        })?;
+        chunk_outputs.push(Output::new(lo, li, lc).map_err(|e| {
+            ProveError::UpstreamError(format!(
+                "leaf Output::new at input {input_index}, leaf {j}: {e:?}"
+            ))
+        })?);
+        let scalar = deserialize_selene_scalar(&slot_cm_x[j]).ok_or(ProveError::InvalidScalar {
+            input_index,
+            field: "leaf_cm_x",
+        })?;
+        chunk_cm_x.push(scalar);
+    }
+    Ok((chunk_outputs, chunk_cm_x))
+}
+
 fn decompress_ed25519(bytes: &[u8; 32]) -> Option<EdwardsPoint> {
     let ct = <EdwardsPoint as GroupEncoding>::from_bytes(bytes);
     if bool::from(ct.is_some()) {
@@ -1463,8 +1497,11 @@ where
             max: width,
         });
     }
-    let mut padded = siblings.to_vec();
-    padded.resize(width, [0u8; 32]);
+    // The buffer is the full width before any sibling is copied, and the
+    // copy walks that width. A partial chunk and a full one allocate once
+    // and decode `width` slots (`CA-7`).
+    let mut padded = vec![[0u8; 32]; width];
+    fill_prefix(&mut padded, siblings);
     padded
         .iter()
         .map(|bytes| {

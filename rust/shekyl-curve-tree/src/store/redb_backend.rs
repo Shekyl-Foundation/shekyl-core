@@ -22,7 +22,9 @@ use crate::types::{
     BlockHeight, BlockHeightKey, Gindex, GindexKey, LeafEntry, TargetKind, TreePosition,
     TreePositionKey,
 };
-use shekyl_fcmp::tree::{hash_grow_selene, selene_hash_init, SCALARS_PER_LEAF};
+use shekyl_fcmp::tree::{hash_grow_selene, selene_hash_init, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH};
+use shekyl_fcmp::MAX_TREE_DEPTH;
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
 
 const LEAVES_TABLE: TableDefinition<TreePositionKey, &[u8; 128]> = TableDefinition::new("leaves");
 const LEAF_META_TABLE: TableDefinition<TreePositionKey, &[u8; 192]> =
@@ -581,6 +583,33 @@ impl From<redb::DatabaseError> for StoreError {
     fn from(e: redb::DatabaseError) -> Self {
         Self::from(redb::Error::from(e))
     }
+}
+
+/// One leaf row, or `None` when both tables lack the position.
+///
+/// A function cannot name redb's table lifetime: `ReadableTable`'s value
+/// type borrows the table. [`LeafStore::read_drained_range`] stops at the
+/// first `None`; [`LeafStore::read_leaf_rows`] keeps it. One table holding
+/// the position and the other not is [`StoreError::CorruptMeta`].
+macro_rules! read_leaf_slot {
+    ($leaves:expr, $meta:expr, $pos:expr) => {{
+        match ($leaves.get($pos)?, $meta.get($pos)?) {
+            (Some(leaf), Some(meta_row)) => {
+                let stored = decode_stored_leaf_meta(meta_row.value())?;
+                Ok(Some(LeafEntry {
+                    gindex: stored.gindex,
+                    maturity: stored.maturity,
+                    creation_height: stored.creation_height,
+                    leaf: *leaf.value(),
+                    identity: stored.identity,
+                }))
+            }
+            (None, None) => Ok(None),
+            _ => Err(StoreError::CorruptMeta(
+                "leaves/leaf_meta key-set asymmetry",
+            )),
+        }
+    }};
 }
 
 impl LeafStore {
@@ -2247,28 +2276,11 @@ impl LeafStore {
         let mut out = Vec::new();
         for raw in start.to_raw()..=end.to_raw() {
             let pos = TreePositionKey::from_raw(raw);
-            match (leaves.get(pos)?, meta.get(pos)?) {
-                (Some(leaf), Some(meta_row)) => {
-                    let stored = decode_stored_leaf_meta(meta_row.value())?;
-                    out.push(LeafEntry {
-                        gindex: stored.gindex,
-                        maturity: stored.maturity,
-                        creation_height: stored.creation_height,
-                        leaf: *leaf.value(),
-                        identity: stored.identity,
-                    });
-                }
-                // Absence of BOTH is the end of the drained range, which a
+            match read_leaf_slot!(leaves, meta, pos)? {
+                Some(entry) => out.push(entry),
+                // Absence of both is the end of the drained range, which a
                 // caller sizing a chunk against a partial tail should see.
-                (None, None) => break,
-                // One table holding a position the other does not is the
-                // asymmetry `read_drained_entries` refuses across the whole
-                // table; this refuses it across the range it reads.
-                _ => {
-                    return Err(StoreError::CorruptMeta(
-                        "leaves/leaf_meta key-set asymmetry",
-                    ))
-                }
+                None => break,
             }
         }
         Ok(out)
@@ -2294,27 +2306,35 @@ impl LeafStore {
         let mut out = Vec::with_capacity(positions.len());
         for position in positions {
             let pos = TreePositionKey::from(*position);
-            let slot = match (leaves.get(pos)?, meta.get(pos)?) {
-                (Some(leaf), Some(meta_row)) => {
-                    let stored = decode_stored_leaf_meta(meta_row.value())?;
-                    Some(LeafEntry {
-                        gindex: stored.gindex,
-                        maturity: stored.maturity,
-                        creation_height: stored.creation_height,
-                        leaf: *leaf.value(),
-                        identity: stored.identity,
-                    })
-                }
-                (None, None) => None,
-                _ => {
-                    return Err(StoreError::CorruptMeta(
-                        "leaves/leaf_meta key-set asymmetry",
-                    ))
-                }
-            };
-            out.push(slot);
+            out.push(read_leaf_slot!(leaves, meta, pos)?);
         }
         Ok(out)
+    }
+
+    /// The body of layer `layer` in the capture row at `end_leaf`.
+    ///
+    /// `Ok(None)` when the row is absent or holds no chunk at that layer.
+    /// The walk is one full tree of layer slots, each of one full leaf-chunk
+    /// body, whether the row is missing, one chunk, or a cascade
+    /// (`CA-7`). The database's own copy of a present value still follows
+    /// that value's length.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::CorruptMeta`] when the row is not one this store writes:
+    /// truncated, oversized, or with layers that are not strictly increasing.
+    pub(crate) fn captured_layer_body(
+        &self,
+        end_leaf: TreePosition,
+        layer: u8,
+    ) -> Result<Option<Vec<u8>>, StoreError> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
+        let raw = match table.get(TreePositionKey::from(end_leaf))? {
+            Some(value) => value.value().to_vec(),
+            None => Vec::new(),
+        };
+        select_captured_layer(&raw, layer)
     }
 
     /// The chunks that closed at `end_leaf`, empty when none were captured.
@@ -2504,6 +2524,107 @@ fn merge_captured_chunks(
     let encoded = encode_captured_chunks(&merged);
     table.insert(key, encoded.as_slice())?;
     Ok(())
+}
+
+/// Bytes of one captured identity: `O ‖ C ‖ CM.x`.
+const CAPTURE_IDENTITY_LEN: usize = 32 * 3;
+
+/// The largest body a captured layer holds: one full Selene leaf chunk.
+/// Node chunks are one curve element per child and are narrower.
+const CAPTURE_BODY_BUDGET: usize = SELENE_CHUNK_WIDTH * CAPTURE_IDENTITY_LEN;
+
+const CAPTURE_HEADER_LEN: usize = 1 + 4;
+
+/// One full tree of captured layers, plus one spare body so a slot read
+/// never indexes past the buffer.
+const CAPTURE_ROW_BUDGET: usize =
+    (MAX_TREE_DEPTH as usize) * (CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET);
+
+/// The body of `layer` in `raw`, walking [`MAX_TREE_DEPTH`] slots of
+/// [`CAPTURE_BODY_BUDGET`] bytes each.
+///
+/// `Ok(None)` when no slot is that layer, including an empty row. A row
+/// this store cannot have written is [`StoreError::CorruptMeta`].
+fn select_captured_layer(raw: &[u8], layer: u8) -> Result<Option<Vec<u8>>, StoreError> {
+    if raw.len() > CAPTURE_ROW_BUDGET {
+        return Err(StoreError::CorruptMeta(
+            "captured chunk row exceeds one full tree",
+        ));
+    }
+    let walk = CAPTURE_ROW_BUDGET + CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET;
+    let mut buf = vec![0u8; walk];
+    let raw_len = raw.len() as u64;
+    if !raw.is_empty() {
+        for (i, slot) in buf.iter_mut().take(CAPTURE_ROW_BUDGET).enumerate() {
+            let live = (i as u64).ct_lt(&raw_len);
+            let idx = usize::try_from(u64::conditional_select(&0, &(i as u64), live))
+                .expect("a capture offset fits usize");
+            *slot = u8::conditional_select(&0, &raw[idx], live);
+        }
+    } else {
+        for slot in buf.iter_mut().take(CAPTURE_ROW_BUDGET) {
+            *slot = u8::conditional_select(slot, &0, Choice::from(0));
+        }
+    }
+
+    let mut acc = vec![0u8; CAPTURE_BODY_BUDGET];
+    let mut acc_len = 0u64;
+    let mut found = Choice::from(0);
+    let mut cursor = 0usize;
+    let mut prev_layer: Option<u8> = None;
+    for _ in 0..usize::from(MAX_TREE_DEPTH) {
+        let in_real = (cursor as u64).ct_lt(&raw_len);
+        let header_at = cursor.min(CAPTURE_ROW_BUDGET);
+        let slot_layer = buf[header_at];
+        let mut len_bytes = [0u8; 4];
+        len_bytes.copy_from_slice(&buf[header_at + 1..header_at + CAPTURE_HEADER_LEN]);
+        let claimed = u64::from(u32::from_le_bytes(len_bytes));
+        let mut step = 0usize;
+        if bool::from(in_real) {
+            if claimed > CAPTURE_BODY_BUDGET as u64 {
+                return Err(StoreError::CorruptMeta(
+                    "captured chunk body exceeds one full leaf chunk",
+                ));
+            }
+            step = usize::try_from(claimed).expect("a captured body length fits usize");
+            let end = cursor
+                .checked_add(CAPTURE_HEADER_LEN)
+                .and_then(|start| start.checked_add(step))
+                .ok_or(StoreError::CorruptMeta("captured chunk length overflows"))?;
+            if end > raw.len() {
+                return Err(StoreError::CorruptMeta("captured chunk body is truncated"));
+            }
+            if prev_layer.is_some_and(|prev| prev >= slot_layer) {
+                return Err(StoreError::CorruptMeta(
+                    "captured chunk layers are not strictly increasing",
+                ));
+            }
+            prev_layer = Some(slot_layer);
+        }
+        let body_len = u64::conditional_select(&0, &claimed, in_real);
+        let body_at = cursor + CAPTURE_HEADER_LEN;
+        let hit = in_real & slot_layer.ct_eq(&layer);
+        for b in 0..CAPTURE_BODY_BUDGET {
+            let live = (b as u64).ct_lt(&body_len);
+            let src = buf[body_at + b];
+            let masked = u8::conditional_select(&0, &src, live);
+            acc[b] = u8::conditional_select(&acc[b], &masked, hit);
+        }
+        acc_len = u64::conditional_select(&acc_len, &body_len, hit);
+        found |= hit;
+        if bool::from(in_real) {
+            cursor = cursor
+                .saturating_add(CAPTURE_HEADER_LEN)
+                .saturating_add(step);
+        }
+    }
+    if cursor < raw.len() {
+        return Err(StoreError::CorruptMeta(
+            "captured chunk row is longer than the tree",
+        ));
+    }
+    let len = usize::try_from(acc_len).expect("a captured body fits usize");
+    Ok(bool::from(found).then(|| acc[..len].to_vec()))
 }
 
 /// `layer ‖ len ‖ bytes`, repeated. Self-describing, because a cascade writes
@@ -4757,6 +4878,37 @@ mod tests {
             );
         }
         assert!(decode_captured_chunks(&full).is_ok());
+        assert!(
+            select_captured_layer(&full[..full.len() - 1], 1).is_err(),
+            "the spend reader refuses the same short row"
+        );
+    }
+
+    /// The spend reader returns the same body the exact decoder does, and a
+    /// missing layer or an empty row is absence rather than an error.
+    #[test]
+    fn the_spend_capture_reader_matches_the_exact_decoder() {
+        let chunks = [
+            CapturedChunk {
+                layer: 0,
+                bytes: vec![1u8; 96],
+            },
+            CapturedChunk {
+                layer: 2,
+                bytes: vec![2u8; 32],
+            },
+        ];
+        let raw = encode_captured_chunks(&chunks);
+        let decoded = decode_captured_chunks(&raw).unwrap();
+        for chunk in &decoded {
+            let body = select_captured_layer(&raw, chunk.layer)
+                .unwrap()
+                .expect("the layer is in the row");
+            assert_eq!(body, chunk.bytes);
+        }
+        assert!(select_captured_layer(&raw, 1).unwrap().is_none());
+        assert!(select_captured_layer(&[], 0).unwrap().is_none());
+        assert!(select_captured_layer(&raw, 3).unwrap().is_none());
     }
 
     /// Leaves so a truncation has something to partition; the capture rows

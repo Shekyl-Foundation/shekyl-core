@@ -54,6 +54,7 @@
 #![deny(unsafe_code)]
 
 pub mod assemble;
+mod assemble_width;
 pub mod client;
 pub mod frontier;
 pub mod recon;

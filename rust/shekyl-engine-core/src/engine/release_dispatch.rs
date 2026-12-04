@@ -589,8 +589,8 @@ where
         // One path per input asked for, in that order, all to one tree: the
         // batch's own properties (R-26), so the records zip with its paths.
         let tree_ctx = tree_context_from(&paths.tree());
-        // Kept for the failure-only path fold after a refused self-verify
-        // (`CA-7`); the batch below is consumed into the operands.
+        // The batch is consumed into the operands. This copy is what
+        // [`super::signing_assembly::map_path_fault`] folds if the sign fails.
         let diagnosis = paths.clone();
         let funding: Vec<FundingInputContext> = selection
             .records
@@ -618,16 +618,13 @@ where
             })
             .await
             .map_err(|e| {
-                match super::signing_assembly::path_fault_after_self_check(
-                    e.sign_fault(),
-                    &diagnosis,
-                ) {
-                    Some(fault) => StakeEngineError::from(BondAssemblyError::build(
+                let sign_fault = e.sign_fault();
+                super::signing_assembly::map_path_fault(e, sign_fault, &diagnosis, |fault| {
+                    StakeEngineError::from(BondAssemblyError::build(
                         "membership self-check",
                         format!("{:?}", CurveTreeHandleError::Client(fault)),
-                    )),
-                    None => e,
-                }
+                    ))
+                })
             })?;
 
         // Persist-before-dispatch (module docs; pin P-2's sibling): seal the

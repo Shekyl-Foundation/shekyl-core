@@ -8,7 +8,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use shekyl_curve_tree::{
-    AssembleInput, AssembledPaths, ClientError, CommitmentBytes, OneTimePubkey, StoreOpenFault,
+    AssembleInput, ClientError, CommitmentBytes, OneTimePubkey, StoreOpenFault,
 };
 use shekyl_engine_state::TransferDetails;
 use shekyl_tx_builder::SignFault;
@@ -280,25 +280,13 @@ pub(super) fn map_fee_estimator_error(err: &FeeEstimatorError) -> SendError {
     SendError::Fee(*err)
 }
 
-/// After a failed sign: when the signer's membership self-verify refused the
-/// proof, fold the batch's paths onto their root to name the layer
-/// ([`AssembledPaths::diagnose`]), the error the user gets. `None` for any
-/// other sign failure, or when every path folds (the fault is not in the
-/// paths, and the self-verify's own error stands).
-///
-/// Failure-only (Rick, 2026-11-30, `CA-7`): the fold's time follows the
-/// spent output's position, so it runs only here, once, and the caller does
-/// not retry around it.
-pub(super) fn diagnose_membership_failure(
-    err: &SignerError,
-    paths: &AssembledPaths,
-) -> Option<CurveTreeHandleError> {
-    let sign_fault = match err {
+/// The signer's [`SignFault`], when the refusal is a sign rather than the
+/// signer being unavailable or failing inside itself.
+pub(super) fn sign_fault_of(err: &SignerError) -> Option<shekyl_tx_builder::SignFault> {
+    match err {
         SignerError::Sign(fault) => Some(*fault),
         _ => None,
-    };
-    super::super::signing_assembly::path_fault_after_self_check(sign_fault, paths)
-        .map(CurveTreeHandleError::Client)
+    }
 }
 
 pub(super) fn map_signer_error(err: &SignerError) -> SendError {

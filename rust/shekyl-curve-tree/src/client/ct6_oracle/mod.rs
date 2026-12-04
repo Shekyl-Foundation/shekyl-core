@@ -791,7 +791,11 @@ fn a_mutated_leaf_chunk_is_absent_from_its_branch() {
     assert_eq!(
         verify_path_against_its_branches(only_path(&batch), &tree),
         Ok(()),
-        "the path assemble just accepted must fold"
+        "the path just assembled must fold"
+    );
+    assert!(
+        batch.diagnose().is_ok(),
+        "diagnose agrees with the fold on a path that reaches its root"
     );
 
     let (input, path) = batch
@@ -806,6 +810,16 @@ fn a_mutated_leaf_chunk_is_absent_from_its_branch() {
         verify_path_against_its_branches(only_path(&spliced), &tree),
         Err(PathRootFault::ChildAbsent),
         "the folded root is unchanged; only membership can refuse this path"
+    );
+    assert!(
+        matches!(
+            spliced.diagnose(),
+            Err(crate::client::ClientError::PathRootMismatch {
+                fault: PathRootFault::ChildAbsent,
+                ..
+            })
+        ),
+        "diagnose names the missing child"
     );
 }
 
