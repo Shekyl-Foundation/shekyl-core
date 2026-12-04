@@ -29,6 +29,8 @@ use shekyl_ct_balance::{verify_ct_balance, InputTerm, OutputTerm, PseudoOutBlind
 use shekyl_curve_primitives::Commitment;
 use shekyl_fcmp::proof::{self, BranchLayer, ProveError, ProveInput, ProveResult};
 use shekyl_fcmp::{PqcKeyScalar, PqcLeafScalar};
+
+use crate::leaf_chunk::chunk_opening;
 use shekyl_network::NetworkId;
 use shekyl_types::{
     BlockHash, CurveTreeRoot, KeyImage, PrefixHash, SigningPayloadHash, TxSignableHash,
@@ -774,19 +776,15 @@ pub(crate) fn prove_input_from_spend(
         }
     })?;
     // Consensus does not forbid duplicate (O, C) pairs in a chunk; only
-    // `CM.x` names the spent leaf. Prefer the matching opening, and only
-    // then fall back to "present but unopenable".
-    let mut saw_output = false;
-    let mut saw_openable = false;
-    for e in &input.leaf_chunk {
-        if e.output_key == input.output_key && e.commitment == input.commitment {
-            saw_output = true;
-            if e.cm_x == derived_x.0 {
-                saw_openable = true;
-                break;
-            }
-        }
-    }
+    // `CM.x` names the spent leaf. Any matching opening counts, and a slot
+    // that matches the output but not the opening does not hide a later one.
+    // The walk is one full chunk (`CA-7`).
+    let (saw_output, saw_openable) = chunk_opening(
+        &input.leaf_chunk,
+        &input.output_key,
+        &input.commitment,
+        &derived_x.0,
+    );
     if !saw_output {
         return Err(TxBuilderError::SpentOutputNotInLeafChunk { index });
     }

@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::future::Future;
 
 use shekyl_curve_tree::{BlockHash, BlockHeight, CurveTreeRoot, ReferenceBlock};
+
+use super::super::curve_tree_actor::CurveTreeHandleError;
 use shekyl_engine_state::LedgerBlock;
 
 use super::super::diagnostics::{
@@ -30,7 +32,8 @@ use super::engine::{BuildSelected, LocalPendingTx};
 use super::reservation_cleanup::BuildReservationCleanup;
 use super::support::{
     build_error_kind, emit_build_failed, fail_build_after_attempted,
-    map_curve_tree_handle_error_for_send, map_fee_estimator_error, map_signer_error, TreeSpendGate,
+    map_curve_tree_handle_error_for_send, map_fee_estimator_error, map_signer_error, sign_fault_of,
+    TreeSpendGate,
 };
 use super::types::{RescanRequest, Stage1LedgerSpendableAccess};
 
@@ -420,7 +423,15 @@ where
             .await
             .map_err(|err| {
                 let signer_err: SignerError = err.into();
-                fail_build_after_attempted(self.sink.as_ref(), map_signer_error(&signer_err))
+                let send_err = super::super::signing_assembly::map_path_fault(
+                    map_signer_error(&signer_err),
+                    sign_fault_of(&signer_err),
+                    &paths,
+                    |fault| {
+                        map_curve_tree_handle_error_for_send(&CurveTreeHandleError::Client(fault))
+                    },
+                );
+                fail_build_after_attempted(self.sink.as_ref(), send_err)
             })?;
         let pending =
             self.commit_built_sync(&request, &meta, &assemble_inputs, reference, signed)?;

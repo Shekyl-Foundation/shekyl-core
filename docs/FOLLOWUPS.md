@@ -152,7 +152,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: [`DAEMON_RELAY_PRIVACY.md`](design/DAEMON_RELAY_PRIVACY.md)
   - Target: pre-genesis
 
-- **Retire the plaintext `captured_chunks` table for sealed persistence in the wallet's sealed proving state (`CT-6` Q3), deleting it rather than migrating it** (why it is plaintext now, and why no nettype branch may stand in: `CT6_PROVING_STATE.md` §11.8; the persona's rows are part of that one proving state: §11.12). Falsify by `captured_chunks` being absent from `redb_backend.rs` with the path set riding the sealed file Q3 names.
+- **Retire the plaintext `captured_chunks` table for sealed persistence in the wallet's sealed proving state (`CT-6` Q3), deleting it rather than migrating it** (why it is plaintext now, and why no nettype branch may stand in: `CT6_PROVING_STATE.md` §11.8; the persona's rows are part of that one proving state: §11.12). Dropping a spent output's capture rows at confirmed depth is CA-7's storage fix, not this row's (Rick, 2026-12-04, `CRYPTO_AUDIT.md` §7). Falsify by `captured_chunks` being absent from `redb_backend.rs` with the path set riding the sealed file Q3 names.
   - Owner: [`CT6_PROVING_STATE.md`](design/CT6_PROVING_STATE.md)
   - Target: pre-genesis
 

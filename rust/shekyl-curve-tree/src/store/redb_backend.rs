@@ -22,7 +22,11 @@ use crate::types::{
     BlockHeight, BlockHeightKey, Gindex, GindexKey, LeafEntry, TargetKind, TreePosition,
     TreePositionKey,
 };
-use shekyl_fcmp::tree::{hash_grow_selene, selene_hash_init, SCALARS_PER_LEAF};
+use shekyl_fcmp::tree::{hash_grow_selene, selene_hash_init, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH};
+use shekyl_fcmp::MAX_TREE_DEPTH;
+use subtle::{
+    Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeGreater, ConstantTimeLess,
+};
 
 const LEAVES_TABLE: TableDefinition<TreePositionKey, &[u8; 128]> = TableDefinition::new("leaves");
 const LEAF_META_TABLE: TableDefinition<TreePositionKey, &[u8; 192]> =
@@ -401,6 +405,14 @@ pub enum StoreError {
         /// Index of the offending entry within the append batch.
         batch_index: usize,
     },
+    /// An append was handed a leaf whose identity carries no amount
+    /// commitment. No leaf is built without one (`try_build_leaf`), and the
+    /// leaf-meta codec refuses a stored row without one, so the store
+    /// refuses to write it rather than write a row its own readers refuse.
+    LeafWithoutCommitment {
+        /// Index of the offending entry within the append batch.
+        batch_index: usize,
+    },
     /// `rollback_to_fork` was asked to roll back above the synced tip —
     /// a caller bug (there is nothing above the tip to roll back), never
     /// a recoverable store state.
@@ -507,6 +519,7 @@ impl StoreError {
             StoreError::CorruptMeta(_)
             | StoreError::MixedComposition(_)
             | StoreError::InvalidLeafBytes { .. }
+            | StoreError::LeafWithoutCommitment { .. }
             | StoreError::PendingRowMissing { .. }
             | StoreError::DuplicateGindex { .. }
             | StoreError::FrozenSegmentRecordMissing { .. }
@@ -581,6 +594,33 @@ impl From<redb::DatabaseError> for StoreError {
     fn from(e: redb::DatabaseError) -> Self {
         Self::from(redb::Error::from(e))
     }
+}
+
+/// One leaf row, or `None` when both tables lack the position.
+///
+/// A function cannot name redb's table lifetime: `ReadableTable`'s value
+/// type borrows the table. [`LeafStore::read_drained_range`] stops at the
+/// first `None`; [`LeafStore::read_leaf_rows`] keeps it. One table holding
+/// the position and the other not is [`StoreError::CorruptMeta`].
+macro_rules! read_leaf_slot {
+    ($leaves:expr, $meta:expr, $pos:expr) => {{
+        match ($leaves.get($pos)?, $meta.get($pos)?) {
+            (Some(leaf), Some(meta_row)) => {
+                let stored = decode_stored_leaf_meta(meta_row.value())?;
+                Ok(Some(LeafEntry {
+                    gindex: stored.gindex,
+                    maturity: stored.maturity,
+                    creation_height: stored.creation_height,
+                    leaf: *leaf.value(),
+                    identity: stored.identity,
+                }))
+            }
+            (None, None) => Ok(None),
+            _ => Err(StoreError::CorruptMeta(
+                "leaves/leaf_meta key-set asymmetry",
+            )),
+        }
+    }};
 }
 
 impl LeafStore {
@@ -961,7 +1001,9 @@ impl LeafStore {
     ///
     /// Leaf bytes in both `drained` and `pending_added` are validated as
     /// four canonical Selene scalars ([`StoreError::InvalidLeafBytes`],
-    /// `batch_index` counting `drained` first, then `pending_added`). Any
+    /// `batch_index` counting `drained` first, then `pending_added`), and
+    /// each entry must carry its amount commitment
+    /// ([`StoreError::LeafWithoutCommitment`], counted the same way). Any
     /// error aborts the whole transaction — no delta partially lands.
     ///
     /// All-empty deltas still advance the tip and freeze clock, exactly
@@ -1055,6 +1097,9 @@ impl LeafStore {
                 if !leaf_bytes_are_canonical(&entry.leaf) {
                     return Err(StoreError::InvalidLeafBytes { batch_index });
                 }
+                if entry.identity.commitment.is_none() {
+                    return Err(StoreError::LeafWithoutCommitment { batch_index });
+                }
                 let pos = TreePositionKey::from_raw(leaf_count);
                 leaves.insert(pos, &entry.leaf)?;
                 leaf_meta.insert(pos, &encode_leaf_meta(entry))?;
@@ -1073,6 +1118,11 @@ impl LeafStore {
             for (offset, entry) in pending_added.iter().enumerate() {
                 if !leaf_bytes_are_canonical(&entry.leaf) {
                     return Err(StoreError::InvalidLeafBytes {
+                        batch_index: drained.len() + offset,
+                    });
+                }
+                if entry.identity.commitment.is_none() {
+                    return Err(StoreError::LeafWithoutCommitment {
                         batch_index: drained.len() + offset,
                     });
                 }
@@ -2247,31 +2297,64 @@ impl LeafStore {
         let mut out = Vec::new();
         for raw in start.to_raw()..=end.to_raw() {
             let pos = TreePositionKey::from_raw(raw);
-            match (leaves.get(pos)?, meta.get(pos)?) {
-                (Some(leaf), Some(meta_row)) => {
-                    let stored = decode_stored_leaf_meta(meta_row.value())?;
-                    out.push(LeafEntry {
-                        gindex: stored.gindex,
-                        maturity: stored.maturity,
-                        creation_height: stored.creation_height,
-                        leaf: *leaf.value(),
-                        identity: stored.identity,
-                    });
-                }
-                // Absence of BOTH is the end of the drained range, which a
+            match read_leaf_slot!(leaves, meta, pos)? {
+                Some(entry) => out.push(entry),
+                // Absence of both is the end of the drained range, which a
                 // caller sizing a chunk against a partial tail should see.
-                (None, None) => break,
-                // One table holding a position the other does not is the
-                // asymmetry `read_drained_entries` refuses across the whole
-                // table; this refuses it across the range it reads.
-                _ => {
-                    return Err(StoreError::CorruptMeta(
-                        "leaves/leaf_meta key-set asymmetry",
-                    ))
-                }
+                None => break,
             }
         }
         Ok(out)
+    }
+
+    /// One row slot per position in `positions`, in order, each `Some` when
+    /// the row is present and `None` when it is not: no early stop, so the
+    /// work is one lookup per position (`CA-7`: the caller asks for one full
+    /// chunk width, with every slot past an open chunk's tail at a row that
+    /// exists, so the lookups do not follow the spent output's position).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::CorruptMeta`] if the two position-keyed tables disagree
+    /// about a row in the range, as [`Self::read_drained_range`].
+    pub fn read_leaf_rows(
+        &self,
+        positions: &[TreePosition],
+    ) -> Result<Vec<Option<LeafEntry>>, StoreError> {
+        let txn = self.db.begin_read()?;
+        let leaves = txn.open_table(LEAVES_TABLE)?;
+        let meta = txn.open_table(LEAF_META_TABLE)?;
+        let mut out = Vec::with_capacity(positions.len());
+        for position in positions {
+            let pos = TreePositionKey::from(*position);
+            out.push(read_leaf_slot!(leaves, meta, pos)?);
+        }
+        Ok(out)
+    }
+
+    /// The body of layer `layer` in the capture row at `end_leaf`.
+    ///
+    /// `Ok(None)` when the row is absent or holds no chunk at that layer.
+    /// The walk is one full tree of layer slots, each of one full leaf-chunk
+    /// body, whether the row is missing, one chunk, or a cascade
+    /// (`CA-7`). The database's read of a present value, and the one copy of
+    /// it into the walk's buffer, still follow that value's length.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::CorruptMeta`] when the row is not one this store writes:
+    /// truncated, oversized, or with layers that are not strictly increasing.
+    pub(crate) fn captured_layer_body(
+        &self,
+        end_leaf: TreePosition,
+        layer: u8,
+    ) -> Result<Option<Vec<u8>>, StoreError> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
+        match table.get(TreePositionKey::from(end_leaf))? {
+            Some(value) => select_captured_layer(value.value(), layer),
+            None => select_captured_layer(&[], layer),
+        }
     }
 
     /// The chunks that closed at `end_leaf`, empty when none were captured.
@@ -2461,6 +2544,112 @@ fn merge_captured_chunks(
     let encoded = encode_captured_chunks(&merged);
     table.insert(key, encoded.as_slice())?;
     Ok(())
+}
+
+/// Bytes of one captured identity: `O ‖ C ‖ CM.x`.
+const CAPTURE_IDENTITY_LEN: usize = 32 * 3;
+
+/// The largest body a captured layer holds: one full Selene leaf chunk.
+/// Node chunks are one curve element per child and are narrower.
+const CAPTURE_BODY_BUDGET: usize = SELENE_CHUNK_WIDTH * CAPTURE_IDENTITY_LEN;
+
+const CAPTURE_HEADER_LEN: usize = 1 + 4;
+
+/// One full tree of captured layers, plus one spare body so a slot read
+/// never indexes past the buffer.
+const CAPTURE_ROW_BUDGET: usize =
+    (MAX_TREE_DEPTH as usize) * (CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET);
+
+/// The body of `layer` in `raw`, walking [`MAX_TREE_DEPTH`] slots of
+/// [`CAPTURE_BODY_BUDGET`] bytes each.
+///
+/// Every slot does the same work, live or past the row's end: its header is
+/// read, its body is masked into the result when it is `layer`, and its
+/// checks are folded into one refusal decided after the walk. So the time
+/// follows neither which slot is `layer` nor how many chunks the row holds,
+/// an absent row included. Only the copy of `raw` into the walk's buffer
+/// follows its length.
+///
+/// `Ok(None)` when no slot is that layer, including an empty row. A row
+/// this store cannot have written is [`StoreError::CorruptMeta`].
+fn select_captured_layer(raw: &[u8], layer: u8) -> Result<Option<Vec<u8>>, StoreError> {
+    if raw.len() > CAPTURE_ROW_BUDGET {
+        return Err(StoreError::CorruptMeta(
+            "captured chunk row exceeds one full tree",
+        ));
+    }
+    let walk = CAPTURE_ROW_BUDGET + CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET;
+    let mut buf = vec![0u8; walk];
+    buf[..raw.len()].copy_from_slice(raw);
+    let raw_len = raw.len() as u64;
+    let budget = CAPTURE_BODY_BUDGET as u64;
+
+    let mut acc = vec![0u8; CAPTURE_BODY_BUDGET];
+    let mut acc_len = 0u64;
+    let mut found = Choice::from(0);
+    let mut cursor = 0u64;
+    let mut prev_layer = 0u8;
+    let mut seen = Choice::from(0);
+    let mut oversized = Choice::from(0);
+    let mut truncated = Choice::from(0);
+    let mut out_of_order = Choice::from(0);
+    for _ in 0..usize::from(MAX_TREE_DEPTH) {
+        let in_real = cursor.ct_lt(&raw_len);
+        // The cursor never passes the row's end plus one slot (below), and the
+        // row is at most `CAPTURE_ROW_BUDGET`, so the header and the body budget
+        // after it are inside `buf`.
+        let header_at = usize::try_from(cursor).expect("a capture offset fits usize");
+        let slot_layer = buf[header_at];
+        let mut len_bytes = [0u8; 4];
+        len_bytes.copy_from_slice(&buf[header_at + 1..header_at + CAPTURE_HEADER_LEN]);
+        let claimed = u64::from(u32::from_le_bytes(len_bytes));
+        let over = claimed.ct_gt(&budget);
+        oversized |= in_real & over;
+        let body_len = u64::conditional_select(
+            &0,
+            &u64::conditional_select(&claimed, &budget, over),
+            in_real,
+        );
+        let end = cursor + CAPTURE_HEADER_LEN as u64 + body_len;
+        truncated |= in_real & end.ct_gt(&raw_len);
+        out_of_order |= in_real & seen & !prev_layer.ct_lt(&slot_layer);
+        prev_layer = u8::conditional_select(&prev_layer, &slot_layer, in_real);
+        seen |= in_real;
+
+        let body_at = header_at + CAPTURE_HEADER_LEN;
+        let hit = in_real & slot_layer.ct_eq(&layer);
+        for b in 0..CAPTURE_BODY_BUDGET {
+            let live = (b as u64).ct_lt(&body_len);
+            let masked = u8::conditional_select(&0, &buf[body_at + b], live);
+            acc[b] = u8::conditional_select(&acc[b], &masked, hit);
+        }
+        acc_len = u64::conditional_select(&acc_len, &body_len, hit);
+        found |= hit;
+        // A live slot moves past its body, clamped to the row's end so a
+        // truncated row's cursor stays inside `buf`; a slot past the end stays.
+        let next = u64::conditional_select(&raw_len, &end, end.ct_lt(&raw_len));
+        cursor = u64::conditional_select(&cursor, &next, in_real);
+    }
+    if bool::from(oversized) {
+        return Err(StoreError::CorruptMeta(
+            "captured chunk body exceeds one full leaf chunk",
+        ));
+    }
+    if bool::from(truncated) {
+        return Err(StoreError::CorruptMeta("captured chunk body is truncated"));
+    }
+    if bool::from(out_of_order) {
+        return Err(StoreError::CorruptMeta(
+            "captured chunk layers are not strictly increasing",
+        ));
+    }
+    if cursor < raw_len {
+        return Err(StoreError::CorruptMeta(
+            "captured chunk row is longer than the tree",
+        ));
+    }
+    let len = usize::try_from(acc_len).expect("a captured body fits usize");
+    Ok(bool::from(found).then(|| acc[..len].to_vec()))
 }
 
 /// `layer ‖ len ‖ bytes`, repeated. Self-describing, because a cascade writes
@@ -2780,13 +2969,17 @@ fn decode_stored_leaf_meta(buf: &[u8; 192]) -> Result<StoredLeafMeta, StoreError
         BlockHeight::from_raw(u64::from_be_bytes(buf[8..16].try_into().expect("8 bytes")));
     let mut output_key = [0u8; 32];
     output_key.copy_from_slice(&buf[16..48]);
+    // Every row this codec stores is a leaf, drained or pending, and
+    // `try_build_leaf` builds no leaf for an output without a commitment.
+    // So a row without one is not a row this store writes: refused here,
+    // once, for every reader (the spend's leaf read included).
     let commitment = match buf[48] {
-        0 => None,
         1 => {
             let mut c = [0u8; 32];
             c.copy_from_slice(&buf[49..81]);
             Some(c)
         }
+        0 => return Err(StoreError::CorruptMeta("a leaf row has no commitment")),
         _ => return Err(StoreError::CorruptMeta("invalid leaf commitment tag")),
     };
     let mut cm = [0u8; 32];
@@ -2942,6 +3135,27 @@ mod tests {
                 target: TargetKind::TaggedKey,
             },
         }
+    }
+
+    #[test]
+    fn append_drained_refuses_a_leaf_without_a_commitment() {
+        // The codec refuses such a row on read, so the store refuses to
+        // write one; the failed batch leaves no partial state.
+        let store = LeafStore::open_ephemeral().unwrap();
+        let mut bad = sample_entry(1, 0);
+        bad.identity.commitment = None;
+        let err = store
+            .append_drained(&[sample_entry(0, 0), bad], BlockHeight::from_raw(1))
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            StoreError::LeafWithoutCommitment { batch_index: 1 }
+        ));
+        assert_eq!(
+            store.leaf_count().unwrap(),
+            0,
+            "aborted batch must not partially land"
+        );
     }
 
     #[test]
@@ -3599,13 +3813,8 @@ mod tests {
         rng.fill_bytes(&mut output_key);
         let mut cm = [0u8; 32];
         rng.fill_bytes(&mut cm);
-        let commitment = if rng.next_u32().is_multiple_of(2) {
-            let mut c = [0u8; 32];
-            rng.fill_bytes(&mut c);
-            Some(c)
-        } else {
-            None
-        };
+        let mut commitment = [0u8; 32];
+        rng.fill_bytes(&mut commitment);
         let target = match rng.next_u32() % 3 {
             0 => TargetKind::TaggedKey,
             1 => TargetKind::Key,
@@ -3618,7 +3827,7 @@ mod tests {
             leaf: random_canonical_leaf(rng),
             identity: OutputIdentity {
                 output_key: crate::types::OneTimePubkey::from_bytes(output_key),
-                commitment: commitment.map(crate::types::CommitmentBytes::from_bytes),
+                commitment: Some(crate::types::CommitmentBytes::from_bytes(commitment)),
                 cm,
                 target,
             },
@@ -3769,6 +3978,20 @@ mod tests {
         buf[48] = 2;
         let err = decode_stored_leaf_meta(&buf).unwrap_err();
         assert!(matches!(err, StoreError::CorruptMeta(_)));
+    }
+
+    #[test]
+    fn decode_leaf_meta_refuses_a_row_without_a_commitment() {
+        // A leaf always has a commitment, so a row without one is corrupt:
+        // refused at the codec, never handed to a reader that would expect
+        // it (the spend's leaf read reads closed chunks' rows too).
+        let mut buf = encode_leaf_meta(&sample_entry(0, 0));
+        buf[48] = 0;
+        let err = decode_stored_leaf_meta(&buf).unwrap_err();
+        assert!(matches!(
+            err,
+            StoreError::CorruptMeta("a leaf row has no commitment")
+        ));
     }
 
     #[test]
@@ -4714,6 +4937,79 @@ mod tests {
             );
         }
         assert!(decode_captured_chunks(&full).is_ok());
+        assert!(
+            select_captured_layer(&full[..full.len() - 1], 1).is_err(),
+            "the spend reader refuses the same short row"
+        );
+    }
+
+    /// The spend reader decides its refusals after the full walk, from flags
+    /// every slot folds in, whichever layer it is asked for and wherever in
+    /// the row the fault is. It refuses each row the exact decoder refuses,
+    /// and two the decoder has no bound for: a body over one full leaf chunk,
+    /// and more chunks than the tree has layers.
+    #[test]
+    fn the_spend_capture_reader_refuses_a_row_this_store_cannot_write() {
+        let chunk = |layer: u8, len: usize| CapturedChunk {
+            layer,
+            bytes: vec![layer + 1; len],
+        };
+        let full = encode_captured_chunks(&[chunk(0, 96), chunk(2, 32)]);
+        let decoder_refuses = [
+            full[..full.len() - 1].to_vec(),
+            full[..CAPTURE_HEADER_LEN + 96 + 3].to_vec(),
+            encode_captured_chunks(&[chunk(1, 32), chunk(1, 32)]),
+            encode_captured_chunks(&[chunk(0, 96), chunk(2, 32), chunk(2, 32)]),
+            encode_captured_chunks(&[chunk(2, 32), chunk(1, 32)]),
+        ];
+        let mut oversized = encode_captured_chunks(&[chunk(0, 96)]);
+        let over = u32::try_from(CAPTURE_BODY_BUDGET + 1).unwrap();
+        oversized[1..CAPTURE_HEADER_LEN].copy_from_slice(&over.to_le_bytes());
+        oversized.resize(CAPTURE_HEADER_LEN + CAPTURE_BODY_BUDGET + 1, 0);
+        let mut too_long = encode_captured_chunks(
+            &(0..MAX_TREE_DEPTH)
+                .map(|l| chunk(l, 32))
+                .collect::<Vec<_>>(),
+        );
+        too_long.extend_from_slice(&[MAX_TREE_DEPTH, 0, 0, 0, 0]);
+        for row in &decoder_refuses {
+            assert!(decode_captured_chunks(row).is_err(), "the decoder refuses");
+        }
+        for row in decoder_refuses.iter().chain([&oversized, &too_long]) {
+            for layer in 0..=MAX_TREE_DEPTH {
+                assert!(
+                    select_captured_layer(row, layer).is_err(),
+                    "the spend reader refuses the row at layer {layer}"
+                );
+            }
+        }
+    }
+
+    /// The spend reader returns the same body the exact decoder does, and a
+    /// missing layer or an empty row is absence rather than an error.
+    #[test]
+    fn the_spend_capture_reader_matches_the_exact_decoder() {
+        let chunks = [
+            CapturedChunk {
+                layer: 0,
+                bytes: vec![1u8; 96],
+            },
+            CapturedChunk {
+                layer: 2,
+                bytes: vec![2u8; 32],
+            },
+        ];
+        let raw = encode_captured_chunks(&chunks);
+        let decoded = decode_captured_chunks(&raw).unwrap();
+        for chunk in &decoded {
+            let body = select_captured_layer(&raw, chunk.layer)
+                .unwrap()
+                .expect("the layer is in the row");
+            assert_eq!(body, chunk.bytes);
+        }
+        assert!(select_captured_layer(&raw, 1).unwrap().is_none());
+        assert!(select_captured_layer(&[], 0).unwrap().is_none());
+        assert!(select_captured_layer(&raw, 3).unwrap().is_none());
     }
 
     /// Leaves so a truncation has something to partition; the capture rows
