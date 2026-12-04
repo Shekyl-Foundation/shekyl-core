@@ -491,11 +491,12 @@ fn a_view_listener_without_a_port_takes_the_network_view_port() {
 /// The plaintext full-access listener is deleted (RT-W12 D7): the name is
 /// refused, on the command line and in the file, and the refusal names
 /// where its callers went. Red edit: restore the row as public, and both
-/// starts build.
+/// starts build. A rejected row parses as a switch, so the command line
+/// gives the bare name: a value after it is a stray word of its own.
 #[test]
 fn the_admin_listener_is_refused_and_names_its_successors() {
     for result in [
-        build_from(&["--rpc-admin-listen", "127.0.0.1:11029"], ""),
+        build_from(&["--rpc-admin-listen"], ""),
         build_from(&[], "rpc-admin-listen = [\"127.0.0.1:11029\"]\n"),
     ] {
         let refusals = result.expect_err("the admin listener is refused");

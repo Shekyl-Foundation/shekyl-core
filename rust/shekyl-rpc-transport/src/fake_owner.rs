@@ -121,6 +121,15 @@ fn place(network: Network) -> (tempfile::TempDir, LocalTarget) {
     #[cfg(not(unix))]
     let dir = builder.tempdir();
     let dir = dir.expect("a private test directory");
+    // The owner's socket binds only in a directory nobody else can enter,
+    // as the daemon's own rendezvous directory is; a temporary directory
+    // is created at the umask's mode.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("the test directory is the owner's alone");
+    }
     let target = LocalTarget::test_override(network, &Instance::Default, Some(dir.path()), None);
     (dir, target)
 }

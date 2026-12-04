@@ -295,7 +295,7 @@ mod tests {
         assert!(view.admit(&row::<wire::ChainHeight>()).is_ok(), "chain");
         for (refused, grant) in [
             (row::<wire::TxSubmit>(), "submit"),
-            (row::<wire::BlockSubmit>(), "submit"),
+            (row::<wire::BlockSubmit>(), "mining-work"),
             (row::<wire::BlockTemplate>(), "mining-work"),
         ] {
             let error = view.admit(&refused).expect_err(grant);

@@ -1116,8 +1116,9 @@ mod tests {
     /// An enrolled channel's target at `leg`, its bundle a real one written
     /// in `dir`, so the start's bundle check passes.
     fn channel_to(dir: &std::path::Path, leg: Leg) -> DaemonTarget {
-        let key = shekyl_rpc_transport::channel::create_client_key(&dir.join("daemon.key"))
-            .expect("a key");
+        let (key, _) =
+            shekyl_rpc_transport::channel::load_or_create_client_key(&dir.join("daemon.key"))
+                .expect("a key");
         let mut bytes = key.public().x25519().to_vec();
         bytes.extend_from_slice(key.public().mlkem_ek());
         let bundle_file = dir.join("bundle");
