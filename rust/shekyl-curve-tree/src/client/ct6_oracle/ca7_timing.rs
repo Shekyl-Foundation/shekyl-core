@@ -24,20 +24,21 @@
 //! positions, every layer's source read and selected and its members
 //! converted, the leaf chunk's row slots, each slot's key-image generator.
 //! Each call is timed alone. Every leaf is owned, as a wallet holding many
-//! outputs, so the lookup scans 723 positions.
+//! outputs, so the lookup scans 9,615 positions.
 //!
 //! # The tree and the classes
 //!
-//! 723 leaves, all coinbase, so drain order is gindex order: 19 full leaf
-//! chunks and a one-leaf newest chunk, depth 3. Layer-1 node 0 (the first 18
-//! leaf chunks) has closed; layer-1 node 1 is open.
+//! 9,615 leaves, all coinbase, so drain order is gindex order: 253 full leaf
+//! chunks and a one-leaf newest chunk, depth 3. Layer-1 nodes 0 to 13 (18
+//! leaf chunks each) have closed; layer-1 node 14 is open.
 //! - `A`: position 0 (first leaf of a full, closed chunk under a closed node);
 //! - `M`: position 18;
 //! - `B`: position 37 (last leaf of that chunk);
-//! - `P`: position 722, the one-leaf newest chunk, open at layers 0 and 1;
-//! - `R`: position 683, the last leaf under the closed layer-1 node, so its
-//!   path is closed at every layer like `A`'s, and it is the 684th of the
-//!   wallet's outputs by position where `A` is the first.
+//! - `P`: position 9,614, the one-leaf newest chunk, open at layers 0 and 1;
+//! - `R`: position 9,575, the last leaf under the last closed layer-1 node,
+//!   so its path is closed at every layer like `A`'s, and it is the 9,576th
+//!   of the wallet's outputs by position where `A` is the first. The tree is
+//!   that size so a lookup that stopped at the spent output would show.
 //!
 //! Lines as the prover's harness (`shekyl-fcmp/examples/ca7_position_timing.rs`):
 //! pass `A-vs-B`, `A-vs-P` and `A-vs-R`, information `A-vs-M`, null `A-vs-A`, positive
@@ -64,8 +65,11 @@ use shekyl_fcmp::tree::{HELIOS_CHUNK_WIDTH, SELENE_CHUNK_WIDTH};
 const DUDECT_T_THRESHOLD: f64 = 4.5;
 const TAIL_CROP_PERCENT: usize = 1;
 
-/// 19 full leaf chunks and one leaf more.
-const LEAVES: usize = (HELIOS_CHUNK_WIDTH + 1) * SELENE_CHUNK_WIDTH + 1;
+/// The layer-1 nodes that have closed.
+const CLOSED_NODES: usize = 14;
+
+/// `CLOSED_NODES` full layer-1 nodes, one full leaf chunk more, and one leaf.
+const LEAVES: usize = (CLOSED_NODES * HELIOS_CHUNK_WIDTH + 1) * SELENE_CHUNK_WIDTH + 1;
 
 fn env(name: &str) -> u64 {
     std::env::var(name)
@@ -105,17 +109,19 @@ fn tree() -> (CurveTreeClient, BlockHeight) {
     (client, tip)
 }
 
-fn input_at(client: &CurveTreeClient, tip: BlockHeight, position: usize) -> AssembleInput {
-    let drained = crate::recon::drained_sorted(&client.entries, tip - BlockCount::ONE);
-    let e = drained[position];
-    AssembleInput {
-        gindex: e.gindex,
-        output_key: e.identity.output_key,
-        commitment: e
-            .identity
-            .commitment
-            .expect("a drained leaf carries a commitment"),
-    }
+/// Every drained leaf as an input, in position order.
+fn inputs_at(client: &CurveTreeClient, tip: BlockHeight) -> Vec<AssembleInput> {
+    crate::recon::drained_sorted(&client.entries, tip - BlockCount::ONE)
+        .into_iter()
+        .map(|e| AssembleInput {
+            gindex: e.gindex,
+            output_key: e.identity.output_key,
+            commitment: e
+                .identity
+                .commitment
+                .expect("a drained leaf carries a commitment"),
+        })
+        .collect()
 }
 
 fn spin(ns: u64) {
@@ -162,15 +168,15 @@ fn ca7_assembly_timing() {
         ("M", SELENE_CHUNK_WIDTH / 2 - 1),
         ("B", SELENE_CHUNK_WIDTH - 1),
         ("P", LEAVES - 1),
-        ("R", HELIOS_CHUNK_WIDTH * SELENE_CHUNK_WIDTH - 1),
+        (
+            "R",
+            CLOSED_NODES * HELIOS_CHUNK_WIDTH * SELENE_CHUNK_WIDTH - 1,
+        ),
         ("A+spin", 0),
     ];
-    let inputs: Vec<AssembleInput> = positions
-        .iter()
-        .map(|(_, p)| input_at(&client, tip, *p))
-        .collect();
-    for position in 0..LEAVES {
-        let input = input_at(&client, tip, position);
+    let all = inputs_at(&client, tip);
+    let inputs: Vec<AssembleInput> = positions.iter().map(|(_, p)| all[*p]).collect();
+    for input in &all {
         client
             .register_owned(input.gindex, input.output_key)
             .expect("a live client registers");
