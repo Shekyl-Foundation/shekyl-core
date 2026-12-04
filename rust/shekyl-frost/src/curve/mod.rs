@@ -27,7 +27,6 @@ pub use dalek::{Ed25519, IetfEd25519Hram};
 #[cfg(feature = "ristretto")]
 pub use dalek::{IetfRistrettoHram, Ristretto};
 
-
 /// FROST Ciphersuite.
 ///
 /// This exclude the signing algorithm specific H2, making this solely the curve, its associated
