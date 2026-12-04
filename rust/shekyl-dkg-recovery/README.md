@@ -12,3 +12,41 @@ Before being smashed, this crate was [audited by Cypher Stack in March 2023](
 ), culminating in commit [669d2dbffc1dafb82a09d9419ea182667115df06](
   https://github.com/serai-dex/serai/tree/669d2dbffc1dafb82a09d9419ea182667115df06
 ). Any subsequent changes have not undergone auditing.
+
+## Provenance
+
+- **Origin.** serai's `crypto/dkg/recovery` (upstream: `serai-dex/serai`), by Luke Parker, MIT (`LICENSE`,
+  unchanged), published on crates.io as `dkg-recovery` 0.6.0 (2025-08-18). Shekyl took it from crates.io: the
+  `.crate` whose SHA-256 is `19fd7ef12f5a35aa2fd29310211d51a72d41ee7fc529d66ef16c9262f65ccdf0`, the checksum the lockfile pinned.
+- **Its serai commit.** **Established.** The packaging record names serai `a42c461e07f73b67da15f3fa8162ff43c2127bf2` at `crypto/dkg/recovery`, and that commit holds exactly these sources. That commit sits on a pull request's branch; serai's `next` holds the same tree at `cc662cb591`, so the list below and the upstream watch run from there.
+- **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
+  at `rust/shekyl-dkg-recovery` as the workspace crate `shekyl-dkg-recovery`, under the workspace lints. Upstream changes are read and
+  ported by review; nothing syncs it automatically.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg/recovery` to this crate from `cc662cb591`: every later commit on serai's `next` that touches it is listed for reading.
+- Each source file starts with a provenance comment saying the same.
+
+### The audit
+
+Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03-15), excluding the
+`ed448` crate, ciphersuite's `Ed448` and dleq's experimental feature: `Audit.pdf` in serai's
+[audit folder](<https://github.com/serai-dex/serai/tree/f483295da99c35267372d2d8b1c965b4e2dc81c1/audits/crypto/Cypher%20Stack%20March%202023>), with its provenance at
+<https://github.com/cypherstack/serai-audit>. The crate did not exist at the audited commit: serai `6e7a0f9d` (2025-08-18) split it out of `dkg`, so its changes are listed from there. Nothing since that commit has been audited.
+
+### Every change since the audited commit
+
+In Shekyl, newest first:
+
+- **2026-12-04, first-party:** the package is `shekyl-dkg-recovery`, and Shekyl's crates import it by that name. Each
+  file gains its provenance comment, and the code is formatted with shekyl-core's rustfmt style rather
+  than serai's (whitespace and import order only). The manifest names shekyl-core as its repository and
+  takes the workspace's `rust-version` and lints in place of serai's own lint tables (`[lints.clippy]`, `[lints.rust]`).
+
+
+In serai, from the audited commit to `cc662cb591`, newest first (4 commits touching `crypto/dkg/recovery`):
+
+| Commit | Date | Subject |
+|---|---|---|
+| `cc662cb5` | 2025-08-18 | Version bumps, add necessary version specifications |
+| `b6edc94b` | 2025-08-18 | Add dealer key generation crate |
+| `cfce2b26` | 2025-08-18 | Update READMEs, targeting an 80-character line limit |
+| `9f84adf8` | 2025-08-18 | Smash dkg into dkg, dkg-\[recovery, promote, musig, pedpop\] |
