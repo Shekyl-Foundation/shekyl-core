@@ -21,10 +21,13 @@ theirs.
 It fails on, in every tracked text file but the data file itself:
 
   - a rule file in `.cursor/rules/` whose number is vacated (reuse);
-  - "rule NN", "rules NN/MM", "rules NN and MM", "rules NN to MM",
-    "rule-NN", "rule #NN", including across a line break behind a comment
-    or quote prefix, when any listed number is vacated. A separator is
-    required: "ruleNN" is one token. A parenthesis is not a list separator;
+  - "rule NN", "rules NN/MM", "rules NN, MM", "rules NN and MM",
+    "rules NN to MM", "rule-NN", "rule #NN", including across a line
+    break behind a comment or quote prefix, when any listed number is
+    vacated. A separator is required: "ruleNN" is one token. Between
+    numbers the separator is a slash, a comma, or the word and, or, or
+    to. A parenthesis is not one: "rules 15 (NN minutes)" is a citation
+    of 15 and a quantity;
   - a parenthetical gloss list, "rules (NN subject; MM subject)", when an
     item is vacated. An item sits at the opening parenthesis, a comma, or
     a semicolon, and the next word is the rule's subject. A list is two
@@ -75,6 +78,15 @@ SERIES_NUMBER = r"\d{2,3}"
 # parentheses is a quantity or a count. The sweep carries the same floor;
 # its --selftest is what keeps the two honest.
 GLOSS_LIST_FLOOR = 2
+# Between the numbers of one citation. A slash, a comma, or the word
+# and, or, or to. A parenthesis, a period and a colon are not in this
+# set: "rules 15 (07 minutes)" is a citation and a quantity. ", and" is
+# its own arm: the comma arm consumes the comma, so the word arm never
+# sees it. The sweep's LIST_MARK names the same marks and does not
+# import this file.
+LIST_MARK = r"[/,]"
+LIST_WORD = r"\s+(?:and|or|to)\s+"
+LIST_COMMA_WORD = r",\s*(?:and|or)\s+"
 
 
 def load(root: str) -> list[dict[str, str]]:
@@ -143,7 +155,7 @@ def detector(rows: list[dict[str, str]], repo: str | None = None):
         return "; ".join(f"{n} -> {successor_note(rows, n, repo)}" for n in bad)
     sep = r"(?:[ \t]*[#-][ \t]*|[ \t]+|[ \t]*\n[ \t]*(?:(?:///|//!|//|#|\*|>|--)[ \t]*)?)"
     num = rf"({ESTATE_NUMBER})"
-    listsep = r"(?:\s*[^\w\s]{1,2}\s*|\s+(?:and|or|to)\s+|,\s*(?:and|or)\s+)"
+    listsep = rf"(?:\s*{LIST_MARK}\s*|{LIST_WORD}|{LIST_COMMA_WORD})"
     cite = re.compile(rf"\brules?{sep}{num}((?:{listsep}{ESTATE_NUMBER})*)", re.I)
     gloss = re.compile(r"\brules?\s*\(([^)]*)\)", re.I)
     gloss_item = re.compile(rf"(?:^|[,;])\s*({ESTATE_NUMBER})(?=\s+[A-Za-z])")
@@ -234,10 +246,11 @@ def check(root: str, repo: str) -> int:
         for f in failures:
             print("  " + f)
         print(f"Fix: shekyl-core's scripts/rules/sweep_rule_citations.py --repo {repo} --write")
-        print("  rewrites rule NN, rule #NN, rule-NN, rules NN/MM, rules NN and MM,")
-        print("  rules NN to MM, a gloss list rules (NN …; MM …), a file stem, a")
-        print("  .cursor/rules/NN-… path, and a rule link. A label on a path that")
-        print("  already names the successor moves, and that path stays. Anything")
+        print("  rewrites rule NN, rule #NN, rule-NN, rules NN/MM, rules NN, MM,")
+        print("  rules NN and MM, rules NN to MM, a gloss list rules (NN …; MM …),")
+        print("  a file stem, a .cursor/rules/NN-… path, and a rule link. A label")
+        print("  on a path that already names the successor moves, and that path")
+        print("  stays. Anything")
         print("  left is a hand edit to the successor column of")
         print("  .cursor/rules/vacated-numbers.tsv.")
         return 1
@@ -254,6 +267,7 @@ def plants(rows: list[dict[str, str]]) -> list[tuple[str, str, str]]:
             (f"rule {n}", "doc.md", f"see rule {n} for this\n"),
             (f"Rule {n}'s", "doc.md", f"Rule {n}'s scope\n"),
             (f"rules 05/{n}", "doc.md", f"rules 05/{n} both apply\n"),
+            (f"rules 05, {n}", "doc.md", f"rules 05, {n} both apply\n"),
             (f"rules 05 and {n}", "doc.md", f"rules 05 and {n} both apply\n"),
             (f"rules 05 to {n}", "doc.md", f"rules 05 to {n} both apply\n"),
             (f"rule-{n}", "doc.md", f"the rule-{n} floor\n"),
@@ -303,6 +317,8 @@ def selftest(root: str, repo: str) -> int:
         "one number and a unit": f"rule ({ren['number']} minutes)\n",
         "a count in parentheses": f"Rules ({ren['number']}, plain data)\n",
         "one bare number in a tally": f"rules (**05** live; {ren['number']} at close)\n",
+        "a citation and a parenthetical quantity": f"rules 15 ({ren['number']} minutes)\n",
+        "a citation and a parenthetical count": f"see rule 15 ({ren['number']} pages)\n",
     }
     for name, body in must_flag.items():
         count += 1
