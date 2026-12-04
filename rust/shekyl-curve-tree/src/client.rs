@@ -1598,6 +1598,21 @@ impl CurveTreeClient {
         &self,
         reference_height: BlockHeight,
     ) -> Result<(CurveTreeRoot, u8), ClientError> {
+        self.reading_at(reference_height)
+            .map(|(root, depth, _)| (root, depth))
+    }
+
+    /// [`Self::root_and_depth_at`]'s reading, and the snapshot it came from
+    /// when the ring covers the height.
+    ///
+    /// Assembly takes the snapshot from here, so a batch reads and decodes
+    /// the ring row once: the gate's root and the paths' open branches are
+    /// then the same decoded row (`CA-7`: the row at the reference is the
+    /// one storage read a spend makes).
+    pub(crate) fn reading_at(
+        &self,
+        reference_height: BlockHeight,
+    ) -> Result<(CurveTreeRoot, u8, Option<Frontier>), ClientError> {
         self.ensure_live()?;
         let within_chain = self
             .ingested_tip_height
@@ -1623,9 +1638,11 @@ impl CurveTreeClient {
                     expected: n,
                 });
             }
-            return Self::snapshot_reading(reference_height, &snapshot);
+            let (root, depth) = Self::snapshot_reading(reference_height, &snapshot)?;
+            return Ok((root, depth, Some(snapshot)));
         }
-        self.segment_tier_reading_at_count(n)
+        let (root, depth) = self.segment_tier_reading_at_count(n)?;
+        Ok((root, depth, None))
     }
 
     /// Root and depth off one snapshot, both taken from **its own** leaf

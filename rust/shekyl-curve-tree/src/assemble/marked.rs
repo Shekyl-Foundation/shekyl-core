@@ -55,7 +55,7 @@ impl CurveTreeClient {
         reference: &ReferenceBlock,
         marks: &mut [Instant; STEPS.len()],
     ) -> Result<AssembledPath, ClientError> {
-        let (got, depth) = self.root_and_depth_at(reference.height)?;
+        let (got, depth, snapshot) = self.reading_at(reference.height)?;
         assert_eq!(got, reference.curve_tree_root, "the diagnostic's reference");
         assert_eq!(depth, 3, "the diagnostic's tree has depth 3");
         let tree = tree_at(reference, depth);
@@ -67,9 +67,7 @@ impl CurveTreeClient {
 
         let cutoff = crate::reference::drained_through(reference.height);
         let drained_count = self.drained_leaf_count_at(cutoff);
-        let snapshot = self
-            .snapshot_at(reference.height)?
-            .expect("the reference is in the ring");
+        let snapshot = snapshot.expect("the reference is in the ring");
         let open = snapshot.open_branches().expect("the snapshot's branches");
         marks[2] = Instant::now();
 

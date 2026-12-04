@@ -51,6 +51,7 @@ use crate::client::{
     CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT, CURVE_ELEMENT_BYTES,
     NODE_CHILD_BYTES,
 };
+use crate::frontier::Frontier;
 use crate::store::{HeldBody, StoreError};
 use crate::types::{
     AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreeContext,
@@ -620,7 +621,7 @@ impl CurveTreeClient {
         // snapshot where it covers the height, the count-keyed store path
         // otherwise. Reading depth beside it from a second derivation would
         // let the two describe different tree states.
-        let (got, depth) = self.root_and_depth_at(reference.height)?;
+        let (got, depth, snapshot) = self.reading_at(reference.height)?;
         if got != reference.curve_tree_root {
             return Err(ClientError::RootMismatch {
                 height: reference.height,
@@ -634,7 +635,7 @@ impl CurveTreeClient {
         // reaches this registered — the curve-tree actor syncs a batch's
         // inputs before assembling — or it is refused by name.
         let tree = tree_at(reference, depth);
-        let paths = self.assemble_from_captures(inputs, reference, &tree)?;
+        let paths = self.assemble_from_captures(inputs, reference, &tree, snapshot)?;
         Ok(AssembledPaths {
             reference: *reference,
             tree_depth: depth,
@@ -693,6 +694,7 @@ impl CurveTreeClient {
         inputs: &[AssembleInput],
         reference: &ReferenceBlock,
         tree: &TreeContext,
+        snapshot: Option<Frontier>,
     ) -> Result<Vec<AssembledPath>, ClientError> {
         let depth = tree.tree_depth;
         let mut positions = Vec::with_capacity(inputs.len());
@@ -731,18 +733,11 @@ impl CurveTreeClient {
             }
         }
 
-        let snapshot = self.snapshot_at(reference.height)?.ok_or(
-            ClientError::ReferenceOutsideSnapshotRing {
-                height: reference.height,
-            },
-        )?;
-        if snapshot.leaf_count() != drained_count {
-            return Err(ClientError::SnapshotLeafCountMismatch {
-                height: reference.height,
-                snapshot: snapshot.leaf_count(),
-                expected: drained_count,
-            });
-        }
+        // The gate's own snapshot, already checked against this height's
+        // drained count (C3): the batch reads the ring row once.
+        let snapshot = snapshot.ok_or(ClientError::ReferenceOutsideSnapshotRing {
+            height: reference.height,
+        })?;
         let open = snapshot
             .open_branches()
             .map_err(|source| ClientError::Frontier {
