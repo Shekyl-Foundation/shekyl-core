@@ -13,10 +13,10 @@
 //! (`TSR-Q14`). The bound is the supervisor's deadline, which drops this
 //! dial; there is no timer here.
 //!
-//! The dial presents its own isolation pair
-//! (`shekyl_tor_supervisor::IsolationPair`), a fixed per-boot username
-//! minted beside the onion identity. Tor isolates streams by SOCKS credentials (`IsolateSOCKSAuth`, its default), so the probe's
-//! circuits are its own, apart from the peer dials, which offer no
+//! The dial presents its own isolation pair ([`crate::IsolationPair`]), a
+//! fixed per-boot username minted beside the onion identity. Tor isolates
+//! streams by SOCKS credentials (`IsolateSOCKSAuth`, its default), so the
+//! probe's circuits are its own, apart from the peer dials, which offer no
 //! authentication. One Tor process has one guard set: the guard can still
 //! correlate the probe's client rendezvous with the service's, and only a
 //! second Tor would remove that, which is worse (Rick, 2026-10-23).
@@ -92,8 +92,9 @@ mod tests {
     use std::sync::Arc;
 
     use shekyl_socks::accept_userpass;
-    use shekyl_tor_supervisor::IsolationPair;
     use tokio::net::TcpListener;
+
+    use crate::IsolationPair;
 
     /// A stand-in for the managed Tor's SOCKS port: it accepts only the
     /// username/password method, reads one CONNECT by name, answers

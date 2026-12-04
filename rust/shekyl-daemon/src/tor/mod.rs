@@ -48,12 +48,11 @@ use shekyl_tor_control_client::supervisor::{
     Input, ManagedRunning, NetworkView, Policy, Produced, Space, Step, READING_WAIT,
 };
 use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMode};
-use shekyl_tor_control_daemon::{
-    space_needed, sweep_stale_data_dirs, CacheSave, DaemonTorControl, DaemonTorStartError,
-    KeptDataDir, KeptLog, KeptSave, Retirement, TombstoneEnd, TorDeath,
-};
 use shekyl_tor_status::{held_at_start_sentence, install_sentence, TorStatus};
-use shekyl_tor_supervisor::IsolationPair;
+use shekyl_tor_supervisor::{
+    space_needed, sweep_stale_data_dirs, CacheSave, DaemonTorControl, DaemonTorStartError,
+    IsolationPair, KeptDataDir, KeptLog, KeptSave, Retirement, TombstoneEnd, TorDeath,
+};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 

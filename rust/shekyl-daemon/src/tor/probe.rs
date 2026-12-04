@@ -23,7 +23,7 @@ use shekyl_tor_control_client::control::{DescriptorKey, HsDescEvent, UploadRound
 use shekyl_tor_control_client::supervisor::{
     directory_input_of, round_inputs, Inbound, InboundCause, Input,
 };
-use shekyl_tor_control_daemon::{probe_own_onion, ProbeDial};
+use shekyl_tor_supervisor::{probe_own_onion, ProbeDial};
 use tokio::task::JoinHandle;
 
 use super::Drive;

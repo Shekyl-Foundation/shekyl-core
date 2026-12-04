@@ -36,9 +36,8 @@ use shekyl_tor_control_client::control::{AddOnionReplyError, SocksTimeout};
 use crate::ephemeral::tests::wait_for_the_network;
 use crate::probe::{probe_own_onion, ProbeDial};
 use crate::test_support::tor_binary;
-use crate::{DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, OnionPow};
+use crate::{DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, IsolationPair, OnionPow};
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
-use shekyl_tor_supervisor::IsolationPair;
 
 /// The onion's virtual port in these tests.
 const VIRTUAL_PORT: u16 = 11021;

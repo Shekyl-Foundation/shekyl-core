@@ -21,7 +21,7 @@
 #     staged directory. These are the crash/reap/hang guarantees whose whole
 #     point is that a unit test cannot reach them. On Windows this is TB-11's
 #     launch test: the pinned tor.exe started by Shekyl's own launcher.
-#  3. daemon ephemeral-onion lifecycle (PWD-E7) — `shekyl-tor-control-daemon`'s
+#  3. daemon ephemeral-onion lifecycle (PWD-E7) — `shekyl-tor-supervisor`'s
 #     `#[ignore]`d live tests: two boots publishing two different onion
 #     addresses with real reaps, and (Linux) the death watcher telling a
 #     killed tor from a stopped one.
@@ -289,7 +289,7 @@ jobs:
           cd rust
           SHEKYL_TEST_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
           SHEKYL_TEST_TOR_DIRECTORY_CACHE="$cache" \
-            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-control-daemon ignored-cold.out \
+            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-supervisor ignored-cold.out \
               --exact ephemeral::tests::a_cold_boot_saves_the_public_directory_cache
           ../scripts/ci/require_live_tests.sh ignored-cold.out \
             ephemeral::tests::a_cold_boot_saves_the_public_directory_cache
@@ -357,12 +357,12 @@ jobs:
           ../scripts/ci/require_live_tests.sh owning-tor.out tor_does_not_hold_the_owning_connection
           ../scripts/ci/check_no_orphan_tor.sh "$TOR_DIR/$TOR_EXE"
 
-      - name: live ephemeral-onion lifecycle (shekyl-tor-control-daemon)
+      - name: live ephemeral-onion lifecycle (shekyl-tor-supervisor)
         run: |
           set -o pipefail
           cd rust
           SHEKYL_TEST_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
-            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-control-daemon ignored-daemon.out \
+            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-supervisor ignored-daemon.out \
               --skip a_cold_boot_saves_the_public_directory_cache
           # The PWD-E7 posture end-to-end: spawn → bootstrap → ADD_ONION with
           # DiscardPK → ServiceID verified → bounded teardown with a real reap,

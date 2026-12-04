@@ -58,8 +58,8 @@ const REAP_TIMEOUT: Duration = Duration::from_secs(15);
 /// 13 ms; x86 max 7 ms).
 const FLOOR_DELETE_MAX_MS: u64 = 13;
 
-/// How long a stop waits for a tombstone's delete: ten times
-/// [`FLOOR_DELETE_MAX_MS`], provisioned at the floor device. A delete that
+/// How long a stop waits for a tombstone's delete: ten times the longest
+/// delete measured on the floor device (13 ms, `TSR-M10`). A delete that
 /// outlives it costs nothing but disk until the next start's sweep, so the
 /// bound need not cover every delete, only keep the stop from waiting on a
 /// stalled card. The daemon's runtime ends without waiting for a delete still

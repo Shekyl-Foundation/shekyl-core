@@ -48,7 +48,7 @@ use shekyl_tor_control_client::supervisor::{
 use shekyl_tor_control_client::vanguard_rotation::{
     VanguardManager, VanguardsAbort, VanguardsActive,
 };
-use shekyl_tor_control_daemon::{
+use shekyl_tor_supervisor::{
     ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, DaemonTorStartError,
     KeptDataDir, OnionPow, SpawnError,
 };

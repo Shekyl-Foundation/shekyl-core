@@ -22,7 +22,7 @@
 //! comes home within one bound of being sent.
 //!
 //! A confirmed pin mints the witness the onion's publish is sent through
-//! ([`shekyl_tor_control_daemon::ControlAsker::pinned`]). It is held for the incarnation it was minted
+//! ([`shekyl_tor_supervisor::ControlAsker::pinned`]). It is held for the incarnation it was minted
 //! on and dropped when that Tor goes, so no publish of this onion reaches a
 //! Tor whose guards were never pinned. The wallet consumes its witness at
 //! its one publish; this driver republishes on a running Tor (§4.4,

@@ -51,8 +51,8 @@ use shekyl_tor_control_client::control::{
     BootstrapState, ControlReply, EventSink, Fed, EVENT_QUEUE_EVENTS,
 };
 use shekyl_tor_control_client::supervisor::Input;
-use shekyl_tor_control_daemon::TorDeath;
 use shekyl_tor_status::ManagedTor;
+use shekyl_tor_supervisor::TorDeath;
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 /// One thing that happened, in the order it was posted.

@@ -19,7 +19,7 @@ use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_tor_control_client::control::{
     BootstrapState, ControlReply, EventSink, ReplyFramer, EVENT_QUEUE_EVENTS,
 };
-use shekyl_tor_control_daemon::TorDeath;
+use shekyl_tor_supervisor::TorDeath;
 use tokio::sync::{oneshot, watch};
 
 use super::super::incarnation;

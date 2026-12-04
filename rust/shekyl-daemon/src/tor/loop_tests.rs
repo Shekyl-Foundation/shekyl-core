@@ -31,8 +31,8 @@ use shekyl_p2p::{
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{ReplyFramer, SocksTimeout};
 use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
-use shekyl_tor_control_daemon::{DaemonTorConfig, DaemonTorControl};
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
+use shekyl_tor_supervisor::{DaemonTorConfig, DaemonTorControl};
 use tokio::sync::watch;
 
 use super::node::actor::{Line, NodeArrival, NodeInbox, NodeOwner, NodeWoken};
