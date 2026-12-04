@@ -3,13 +3,14 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Minimal hyper HTTP(S) client with an **optional SOCKS5h** connector.
+//! Minimal hyper plaintext HTTP client with an **optional SOCKS5h** connector.
 //!
 //! The direct (no-proxy) path is a port of the vendored `simple-request` client
 //! (which this crate was relocated from; see the crate root): a pooled
-//! `hyper-util` client. An `https://` endpoint wraps the connector in
-//! `HttpsConnector` with native roots; an `http://` endpoint gets a bare
-//! `HttpConnector` / `SocksConnector` and never loads a root store.
+//! `hyper-util` client over a bare `HttpConnector` / `SocksConnector`. There
+//! is no TLS: a wallet reaches a daemon over the channel (RT-W12, RT-O8
+//! deleted the `https://` arm), and this client serves the readers left on
+//! plain HTTP, the view listener's and a wallet server's own.
 //! `simple-request`'s connector is private and un-injectable, so proxy
 //! support could not be added to it externally — re-absorbing the client
 //! here lets us add the one thing it could not do.
@@ -39,7 +40,6 @@ use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
 use hyper::http::uri::Authority;
 use hyper::Uri;
-use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::connect::{Connected, Connection, HttpConnector};
 use hyper_util::client::legacy::Client as HyperClient;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -72,8 +72,6 @@ impl std::error::Error for SocksTunnel {}
 pub(crate) enum HttpError {
     /// The `daemon-socks` value was not a usable SOCKS5 `host:port`.
     InvalidProxy(String),
-    /// The TLS connector could not be built (no roots available).
-    Tls(String),
     /// The SOCKS tunnel refused the dial. The string is the cause chain.
     ProxyTunnel(String),
     /// A request failed at the hyper layer, and it was not a tunnel fault.
@@ -87,9 +85,6 @@ impl HttpError {
             Self::InvalidProxy(detail) => crate::TransportFault::Proxy(format!(
                 "invalid daemon-socks for the daemon transport: {detail}"
             )),
-            Self::Tls(detail) => {
-                crate::TransportFault::Tls(format!("TLS connector unavailable: {detail}"))
-            }
             Self::ProxyTunnel(detail) => crate::TransportFault::Proxy(detail),
             Self::Request(detail) => crate::TransportFault::Unreachable(detail),
         }
@@ -102,7 +97,6 @@ impl std::fmt::Display for HttpError {
             Self::InvalidProxy(detail) => {
                 write!(f, "invalid daemon-socks for the daemon transport: {detail}")
             }
-            Self::Tls(detail) => write!(f, "TLS connector unavailable: {detail}"),
             Self::ProxyTunnel(detail) | Self::Request(detail) => write!(f, "{detail}"),
         }
     }
@@ -229,10 +223,8 @@ impl Service<Uri> for SocksConnector {
                 .host()
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "target has no host"))?
                 .to_owned();
-            let port = dst.port_u16().unwrap_or(match dst.scheme_str() {
-                Some("https") => 443,
-                _ => 80,
-            });
+            // The client is `http://` alone, so a URI without a port is 80.
+            let port = dst.port_u16().unwrap_or(80);
             // `Destination::Name` is ATYP=DOMAIN: the proxy resolves the
             // name (SOCKS5h). Never pass a pre-resolved `SocketAddr` here.
             // `Isolation::Principal` is this transport: no SOCKS
@@ -258,58 +250,16 @@ impl Service<Uri> for SocksConnector {
     }
 }
 
-/// Build the direct `HttpConnector` with the same settings `simple-request` used.
-fn http_connector() -> HttpConnector {
+/// The direct connector, with the settings `simple-request` used.
+/// `enforce_http(true)`: it refuses an `https://` request URI outright
+/// instead of speaking plaintext to a TLS port.
+fn plain_http_connector() -> HttpConnector {
     let mut http = HttpConnector::new();
     http.set_keepalive(Some(Duration::from_secs(60)));
     http.set_nodelay(true);
     http.set_reuse_address(true);
-    // Required so the connector will produce a plaintext stream for `http://`
-    // targets when wrapped by `HttpsConnector`.
-    http.enforce_http(false);
-    http
-}
-
-/// The direct connector for a **plaintext** endpoint — no TLS layer wrapped
-/// around it. `enforce_http(true)` makes the plaintext choice structural: a
-/// client built this way refuses an `https://` request URI outright instead
-/// of speaking plaintext to a TLS port.
-fn plain_http_connector() -> HttpConnector {
-    let mut http = http_connector();
     http.enforce_http(true);
     http
-}
-
-/// Wrap `inner` in a rustls HTTPS connector using the system's native roots —
-/// the same root strategy `simple-request`'s `tls` feature used (native only;
-/// no webpki fallback).
-///
-/// `https_only()`: a [`TransportTls::On`] client is *incapable* of speaking
-/// plaintext, not merely never asked to. The plaintext arms refuse an
-/// `https://` URI in [`HttpClient::request`]; this is the mirror image, and
-/// for the same reason — "unreachable because the URL was validated
-/// upstream" is a property of today's callers, not of the client.
-fn https<C>(inner: C) -> Result<HttpsConnector<C>, HttpError>
-where
-    C: Service<Uri>,
-{
-    Ok(HttpsConnectorBuilder::new()
-        .with_native_roots()
-        .map_err(|e| HttpError::Tls(format!("{e:?}")))?
-        .https_only()
-        .enable_http1()
-        .wrap_connector(inner))
-}
-
-/// Whether the pooled client builds a TLS layer. Encoded as a type rather
-/// than a `bool` so a fifth `(proxy, tls)` arm cannot appear as another
-/// silent boolean combination.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TransportTls {
-    /// `https://` endpoint: rustls + native roots.
-    On,
-    /// `http://` endpoint: no TLS layer, no root store.
-    Off,
 }
 
 fn pooled<C>(connector: C) -> HyperClient<C, Full<Bytes>>
@@ -321,20 +271,9 @@ where
         .build(connector)
 }
 
-/// A pooled HTTP(S) client — direct or through a SOCKS5h proxy.
-///
-/// The TLS layer is built **only for an `https://` endpoint**. A plaintext
-/// endpoint gets a client with no TLS connector at all, so a host with no
-/// native root store (a minimal container image, a freshly provisioned
-/// device) can still dial a plaintext daemon — the loopback default — instead
-/// of failing at construction with "no native root CA certificates found".
-/// Before this split every endpoint paid for roots it would never use.
+/// A pooled plaintext HTTP client — direct or through a SOCKS5h proxy.
 #[derive(Clone)]
 pub(crate) enum HttpClient {
-    /// `https://`, no proxy: connect directly, resolving DNS locally.
-    TlsDirect(HyperClient<HttpsConnector<HttpConnector>, Full<Bytes>>),
-    /// `https://` through a SOCKS5h proxy: the proxy resolves DNS.
-    TlsSocks(HyperClient<HttpsConnector<SocksConnector>, Full<Bytes>>),
     /// Plaintext `http://` endpoint, no proxy: no TLS layer is built.
     PlainDirect(HyperClient<HttpConnector, Full<Bytes>>),
     /// Plaintext `http://` endpoint through a SOCKS5h proxy: no TLS layer.
@@ -346,8 +285,6 @@ impl std::fmt::Debug for HttpClient {
     // hyper client's Debug bounds; the transport mode is all that's useful here.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::TlsDirect(_) => "HttpClient::TlsDirect",
-            Self::TlsSocks(_) => "HttpClient::TlsSocks",
             Self::PlainDirect(_) => "HttpClient::PlainDirect",
             Self::PlainSocks(_) => "HttpClient::PlainSocks",
         })
@@ -355,22 +292,12 @@ impl std::fmt::Debug for HttpClient {
 }
 
 impl HttpClient {
-    /// Build the client, selecting the SOCKS path when `proxy` is `Some` and
-    /// the TLS-wrapped connector only when `tls` is [`TransportTls::On`].
-    /// A plaintext endpoint never loads a root store.
-    pub(crate) fn new(proxy: Option<&str>, tls: TransportTls) -> Result<Self, HttpError> {
-        match (proxy, tls) {
-            (None, TransportTls::On) => Ok(Self::TlsDirect(pooled(https(http_connector())?))),
-            (Some(p), TransportTls::On) => {
-                Ok(Self::TlsSocks(pooled(https(SocksConnector::new(p)?)?)))
-            }
-            (None, TransportTls::Off) => Ok(Self::PlainDirect(pooled(plain_http_connector()))),
-            (Some(p), TransportTls::Off) => Ok(Self::PlainSocks(pooled(SocksConnector::new(p)?))),
+    /// Build the client, selecting the SOCKS path when `proxy` is `Some`.
+    pub(crate) fn new(proxy: Option<&str>) -> Result<Self, HttpError> {
+        match proxy {
+            None => Ok(Self::PlainDirect(pooled(plain_http_connector()))),
+            Some(p) => Ok(Self::PlainSocks(pooled(SocksConnector::new(p)?))),
         }
-    }
-
-    fn is_plaintext(&self) -> bool {
-        matches!(self, Self::PlainDirect(_) | Self::PlainSocks(_))
     }
 
     /// Send `request` and return the response.
@@ -379,23 +306,21 @@ impl HttpClient {
     /// selects the connection from it. `hyper` rewrites it to origin-form on the
     /// wire, so a digest-auth `uri=` computed over the path still matches.
     ///
-    /// A plaintext client refuses a non-`http` URI here, before the connector:
-    /// `PlainDirect` also has `enforce_http(true)` on the connector, but
-    /// `SocksConnector` has no scheme check of its own (it is also the inner
-    /// of `TlsSocks`), so this is the one place both plaintext arms share.
+    /// A non-`http` URI is refused here, before the connector: `PlainDirect`
+    /// also has `enforce_http(true)` on the connector, but `SocksConnector`
+    /// has no scheme check of its own, so this is the one place both arms
+    /// share.
     pub(crate) async fn request(
         &self,
         request: hyper::Request<Full<Bytes>>,
     ) -> Result<hyper::Response<Incoming>, HttpError> {
-        if self.is_plaintext() && request.uri().scheme_str() != Some("http") {
+        if request.uri().scheme_str() != Some("http") {
             return Err(HttpError::Request(format!(
                 "scheme is not http: {}",
                 request.uri().scheme_str().unwrap_or("<none>")
             )));
         }
         let res = match self {
-            Self::TlsDirect(c) => c.request(request).await,
-            Self::TlsSocks(c) => c.request(request).await,
             Self::PlainDirect(c) => c.request(request).await,
             Self::PlainSocks(c) => c.request(request).await,
         };
@@ -462,19 +387,15 @@ pub(crate) fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
 mod tests {
     use super::*;
 
-    /// A plaintext endpoint selects a client with **no TLS layer**, with or
-    /// without a proxy. This is the property that keeps a root-store-less
-    /// host able to dial a plaintext daemon: the `https()` builder (and its
-    /// `with_native_roots()` load) is never reached on this arm. Routing
-    /// `TransportTls::Off` back through `TlsDirect`/`TlsSocks` turns this red.
+    /// The proxy selects the arm: direct without one, SOCKS5h with one.
     #[test]
-    fn plaintext_endpoint_builds_no_tls_layer() {
+    fn the_proxy_selects_the_arm() {
         assert!(matches!(
-            HttpClient::new(None, TransportTls::Off).expect("plain direct"),
+            HttpClient::new(None).expect("plain direct"),
             HttpClient::PlainDirect(_)
         ));
         assert!(matches!(
-            HttpClient::new(Some("127.0.0.1:9050"), TransportTls::Off).expect("plain socks"),
+            HttpClient::new(Some("127.0.0.1:9050")).expect("plain socks"),
             HttpClient::PlainSocks(_)
         ));
     }
@@ -503,39 +424,12 @@ mod tests {
 
     #[tokio::test]
     async fn plaintext_direct_client_refuses_a_tls_uri() {
-        plaintext_refuses_https(HttpClient::new(None, TransportTls::Off).expect("plain direct"))
-            .await;
+        plaintext_refuses_https(HttpClient::new(None).expect("plain direct")).await;
     }
 
     #[tokio::test]
     async fn plaintext_socks_client_refuses_a_tls_uri() {
-        plaintext_refuses_https(
-            HttpClient::new(Some("127.0.0.1:1"), TransportTls::Off).expect("plain socks"),
-        )
-        .await;
-    }
-
-    /// The mirror image: a TLS client handed an `http://` URI refuses at the
-    /// connector (`https_only`) instead of downgrading to plaintext. Swapping
-    /// `https_only()` back to `https_or_http()` turns this red — the request
-    /// would then dial port 1 and fail with a connect error, not the scheme
-    /// refusal. (Needs a native root store to construct, as every `On`
-    /// client does.)
-    #[tokio::test]
-    async fn tls_client_refuses_a_plaintext_uri() {
-        let client = HttpClient::new(None, TransportTls::On).expect("tls direct");
-        let err = client
-            .request(
-                hyper::Request::post("http://127.0.0.1:1/json_rpc")
-                    .body(Full::new(Bytes::new()))
-                    .expect("request"),
-            )
-            .await
-            .expect_err("an http URI on a TLS client must refuse");
-        assert!(
-            format!("{err}").contains("unsupported scheme http"),
-            "expected the connector's https-only refusal, got: {err}"
-        );
+        plaintext_refuses_https(HttpClient::new(Some("127.0.0.1:1")).expect("plain socks")).await;
     }
 
     #[test]
@@ -716,7 +610,5 @@ mod tests {
 
         let proxy = HttpError::InvalidProxy("missing port".to_owned()).fault();
         assert!(matches!(proxy, crate::TransportFault::Proxy(_)));
-        let tls = HttpError::Tls("no roots".to_owned()).fault();
-        assert!(matches!(tls, crate::TransportFault::Tls(_)));
     }
 }

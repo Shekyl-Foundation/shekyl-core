@@ -55,8 +55,8 @@ use zeroize::Zeroizing;
 use crate::JsonRpcError;
 
 /// The default bound on one daemon call, connect to last byte, when the
-/// caller does not name one. The owner socket, the enrolled channel, and
-/// plaintext all use it.
+/// caller does not name one. The owner socket and the enrolled channel
+/// both use it.
 pub const CALL_WITHIN: Duration = Duration::from_secs(30);
 
 /// Why a call on "this computer" did not reach the daemon. The two classes
@@ -347,9 +347,9 @@ impl LocalTarget {
         exchange(stream, &path, body, deadline, within)
     }
 
-    /// One call of method `M`, the same envelope and checks
-    /// [`crate::SyncDaemon::call`] makes. `within` bounds the whole call,
-    /// the same bound a channel post and a plaintext post take.
+    /// One call of method `M`, the same envelope and checks a channel call
+    /// makes. `within` bounds the whole call, the same bound a channel post
+    /// takes.
     ///
     /// # Errors
     ///

@@ -14,8 +14,7 @@
 //! - [`Leg`]: where the daemon is. An IP may be direct or through a SOCKS
 //!   proxy. An onion carries its proxy. A service's console leg is a
 //!   socket or a Windows pipe. Dialed into a [`LegStream`]. A grammar peer
-//!   becomes that leg through [`PeerRoute`], which is also the plaintext
-//!   HTTP base.
+//!   becomes that leg through [`PeerRoute`].
 //! - [`handshake_over`]: the client's side of the handshake over any
 //!   stream, ending in the record stream and the ceiling message 4 carried.
 //!   [`ChannelTarget::open`] dials and runs it under §4.3's policy: the
@@ -32,8 +31,8 @@
 //!   beyond the cap waits for a session, bounded by the handshake deadline.
 //!   A revocation stops the pool, which does not dial again.
 //!
-//! [`ChannelDaemon`] is the synchronous shell over one [`Session`], the
-//! shape [`crate::SyncDaemon`] has for plaintext HTTP. The key and bundle
+//! [`ChannelDaemon`] is the synchronous shell over one [`Session`]. The key
+//! and bundle
 //! helpers read and write the files a client holds.
 //!
 //! Every failure is a [`ChannelFault`], worded for the person who reads it
