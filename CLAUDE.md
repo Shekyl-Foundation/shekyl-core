@@ -75,7 +75,7 @@ Foundations & process
 
 Architecture & scope
 
-- [`110-shekyl-first`](.cursor/rules/110-shekyl-first.mdc) — shekyl-core is primary; the `shekyl-oxide` fork is a disposable downstream consumer
+- [`110-shekyl-first`](.cursor/rules/110-shekyl-first.mdc) — shekyl-core is primary; the monero-oxide fork is a disposable downstream consumer
 - [`15-deletion-and-debt`](.cursor/rules/15-deletion-and-debt.mdc) — when to delete vs. defer; migration-code lifecycle
 - [`16-architectural-inheritance`](.cursor/rules/16-architectural-inheritance.mdc) — inherited code is not inherited architecture; migrate flows that contradict the threat model
 - [`119-validation-surface-discipline`](.cursor/rules/119-validation-surface-discipline.mdc) — bundle work by validation surface, not feature topic
@@ -135,9 +135,11 @@ inherited from the Monero/CryptoNote lineage and keep their original
 copyright, but **Monero is not an upstream to track** — the codebases are
 siblings, and inherited data flows that contradict Shekyl's threat model are
 *migrated, not rationalized* ([`16`](.cursor/rules/16-architectural-inheritance.mdc),
-[`60`](.cursor/rules/60-no-monero-legacy.mdc)). The vendored
-`rust/shekyl-oxide/` is a **disposable downstream consumer**, used for its
-crypto primitives; the rest of that tree's application/protocol code is ours
+[`60`](.cursor/rules/60-no-monero-legacy.mdc)). Nothing is vendored: the
+FCMP++ crypto crates that came from monero-oxide are first-party, and an
+upstream watch lists upstream's changes to read and port by review
+([`SHEKYL_OXIDE_VENDORING.md`](docs/SHEKYL_OXIDE_VENDORING.md)). The Shekyl
+fork of monero-oxide is a **disposable downstream consumer**
 ([`110`](.cursor/rules/110-shekyl-first.mdc)).
 
 ---
