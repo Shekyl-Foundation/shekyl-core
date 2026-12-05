@@ -41,6 +41,9 @@ use crate::test_paths::{tmp, TestPath};
 /// How long a test waits for the owner's answer before it fails.
 const WAIT: Duration = Duration::from_secs(60);
 
+/// A source bound no test's offers come near.
+const ROOMY_SOURCE_BUDGET: usize = 1 << 20;
+
 /// A planted entry: admitted, public.
 const ADMITTED: PoolRecord = PoolRecord {
     received: ReceivedHour::from_raw(1),
@@ -106,7 +109,7 @@ fn rig(name: &str, planted: Vec<Transaction>, judge: &Judge) -> Rig {
 }
 
 fn rig_planting(name: &str, planted: Vec<(Transaction, PoolRecord)>, judge: &Judge) -> Rig {
-    rig_told(name, planted, judge, Arc::new(|_| {}))
+    rig_told(name, planted, judge, Arc::new(|_| {}), ROOMY_SOURCE_BUDGET)
 }
 
 /// [`rig_planting`], with the owner's events told to `events`.
@@ -115,6 +118,7 @@ fn rig_told(
     planted: Vec<(Transaction, PoolRecord)>,
     judge: &Judge,
     events: EventSink,
+    source_budget: usize,
 ) -> Rig {
     let chain_path = tmp(&format!("{name}-chain"));
     let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
@@ -136,7 +140,7 @@ fn rig_told(
             policy: AdmissionPolicy::GENESIS,
             wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
             events,
-            source_budget: 1 << 20,
+            source_budget,
             workers: Capacity::new(PROOF_WORKERS).expect("PROOF_WORKERS is at least two"),
         },
         judge,
@@ -192,6 +196,61 @@ fn an_outside_door_charges_its_source_before_anything_reaches_the_owner() {
     assert!(
         matches!(received.try_recv(), Ok(OutsideMsg::Offer(_))),
         "the first released its charge when it was dropped"
+    );
+}
+
+/// What a caller does that offers again the moment its verdict arrives:
+/// tell the verdict, then offer `next` through `door`, its answer told too.
+struct OffersAgain {
+    told: mpsc::Sender<&'static str>,
+    door: Arc<OutsideDoor>,
+    next: Transaction,
+}
+
+impl OfferReply for OffersAgain {
+    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
+        let _gone = self.told.send(name(&answer));
+        self.door
+            .offer(self.next, Carriage::Stem, Box::new(Told(self.told)));
+    }
+}
+
+/// An offer's charge is given back as its verdict is given, never after:
+/// a caller whose source is bounded to one message, and that offers again
+/// the moment its verdict arrives (an RPC connection submits one at a time,
+/// on the last one's verdict), has its next offer taken. Here the verdict
+/// is a duplicate's, given before the proofs, on the owner's thread.
+/// Red edit: release the charge after the verdict: the next offer is
+/// ignored, its source still holding the last one's bytes.
+#[test]
+fn an_offer_made_on_the_last_ones_verdict_finds_its_bound_given_back() {
+    let chain = spendable_chain();
+    let held = listed_on(&chain, [0x7a; 32]);
+    let next = listed_on(&chain, [0x7b; 32]);
+    let one_message = held.serialized_len().max(next.serialized_len());
+    let rig = rig_told(
+        "offer-on-verdict",
+        vec![(held.clone(), ADMITTED)],
+        &judge(Vec::new()),
+        Arc::new(|_| {}),
+        one_message,
+    );
+    let door = Arc::new(rig.owner.outside(Outside::Rpc(9)));
+    let (told, answers) = mpsc::channel();
+    door.offer(
+        held,
+        Carriage::Stem,
+        Box::new(OffersAgain {
+            told,
+            door: Arc::clone(&door),
+            next,
+        }),
+    );
+    assert_eq!(answers.recv_timeout(WAIT), Ok("settled"), "the duplicate");
+    assert_ne!(
+        answers.recv_timeout(WAIT),
+        Ok("ignored"),
+        "the next offer found its source's bound given back"
     );
 }
 
@@ -413,6 +472,7 @@ fn a_node_message_is_read_before_outside_messages_queued_ahead_of_it() {
         vec![(stall, ADMITTED), (unshown, UNPUBLISHED)],
         &judge(Vec::new()),
         events,
+        ROOMY_SOURCE_BUDGET,
     );
     let operator = rig.owner.operator();
     let first = operator.flush(Some(vec![stall_id])).expect("running");
@@ -448,7 +508,7 @@ fn a_node_message_is_read_before_outside_messages_queued_ahead_of_it() {
 #[test]
 fn an_offer_left_in_the_outside_inbox_when_the_owner_stops_is_answered_as_a_fault() {
     let chain = spendable_chain();
-    let (outside, received) = door(Source::Operator, 1 << 20);
+    let (outside, received) = door(Source::Operator, ROOMY_SOURCE_BUDGET);
     let (told, answers) = mpsc::channel();
     outside.offer(
         listed_on(&chain, [0x76; 32]),

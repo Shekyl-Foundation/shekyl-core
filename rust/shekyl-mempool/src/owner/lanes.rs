@@ -24,8 +24,10 @@
 //! of the sources.
 //!
 //! An offer stays charged to its source until the owner is done with it, its
-//! proofs included: the [`Charge`] travels with the offer and is released
-//! when it is dropped, on whichever path the offer ends.
+//! proofs included: the [`Charge`] travels with the offer's reply and is
+//! released as the offer is answered, before the verdict is given, on
+//! whichever path the offer ends; an offer dropped unanswered releases it
+//! as it drops.
 //!
 //! This module decides and does nothing else: it holds no thread, reads no
 //! clock, and judges no transaction.

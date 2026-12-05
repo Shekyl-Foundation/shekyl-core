@@ -23,7 +23,7 @@ use shekyl_types::{
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Transaction;
 
-use super::lanes::Source;
+use super::lanes::{Charge, Source};
 use crate::block::Offers;
 use crate::evict::Evicted;
 use crate::pool::{Admission, ReadScope};
@@ -240,28 +240,37 @@ pub trait OfferReply: Send {
     fn answered(self: Box<Self>, answer: Answer, facts: Option<Facts<'_, '_, '_>>);
 }
 
-/// An offer's reply, owed exactly once. It is answered where the offer's
-/// way ends, and an offer dropped unanswered is answered as a
-/// [`Answer::Fault`] as it drops: one left in the outside inbox when the
+/// What an offer owes, paid once and together: its verdict to its caller,
+/// and its bytes back to its source's bound. The charge is released as the
+/// verdict is given, never after, so a caller that offers again on its
+/// verdict finds its bound as the owner left it (an offer stays charged
+/// until the owner is done with it, and it is done once it answers). It is
+/// paid where the offer's way ends, and an offer dropped unanswered pays as
+/// a [`Answer::Fault`] as it drops: one left in the outside inbox when the
 /// owner stops, or sent to it after, or held by the owner as it ends. So no
-/// path that loses an offer can leave its caller waiting.
-pub(super) struct OwedReply(Option<Box<dyn OfferReply>>);
+/// path that loses an offer can leave its caller waiting or its bound held.
+pub(super) struct OwedReply(Option<(Charge, Box<dyn OfferReply>)>);
 
 impl OwedReply {
-    pub(super) fn new(reply: Box<dyn OfferReply>) -> Self {
-        Self(Some(reply))
+    pub(super) fn new(charge: Charge, reply: Box<dyn OfferReply>) -> Self {
+        Self(Some((charge, reply)))
     }
 
     /// The first reading, when the owner takes the offer.
     pub(super) fn first_reading(&mut self, reading: &FirstReading<'_, '_>) {
-        if let Some(reply) = &mut self.0 {
+        if let Some((_, reply)) = &mut self.0 {
             reply.first_reading(reading);
         }
     }
 
-    /// Pay the debt: the verdict.
+    /// Pay: the bytes back, then the verdict.
     pub(super) fn answered(mut self, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
-        if let Some(reply) = self.0.take() {
+        self.pay(answer, facts);
+    }
+
+    fn pay(&mut self, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
+        if let Some((charge, reply)) = self.0.take() {
+            drop(charge);
             reply.answered(answer, facts);
         }
     }
@@ -269,9 +278,7 @@ impl OwedReply {
 
 impl Drop for OwedReply {
     fn drop(&mut self) {
-        if let Some(reply) = self.0.take() {
-            reply.answered(Answer::Fault, None);
-        }
+        self.pay(Answer::Fault, None);
     }
 }
 

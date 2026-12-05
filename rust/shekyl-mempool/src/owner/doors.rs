@@ -22,9 +22,9 @@
 //! and nothing outside can stop the owner.
 //!
 //! What a message owes its sender is paid when it drops, wherever it is
-//! dropped: an offer's charge is released and an unanswered offer is
-//! answered as a fault ([`OwedReply`]), and an outside door's read in
-//! flight is released ([`ReadLatch`]). A stopped owner drops what is left
+//! dropped: an unanswered offer gives its charge back and is answered as a
+//! fault ([`OwedReply`]), and an outside door's read in flight is released
+//! ([`ReadLatch`]). A stopped owner drops what is left
 //! in its inboxes, so stopping needs no path of its own.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,7 +35,7 @@ use crossbeam_channel::SendError;
 use shekyl_types::{BlockHash, TxHash};
 use shekyl_wire::Transaction;
 
-use super::lanes::{Charge, Outside, Source, SourceBound};
+use super::lanes::{Outside, Source, SourceBound};
 use super::proof::ProofDone;
 use super::reading::{
     Answer, Carriage, CarriedAnswer, EvictAnswer, NotRead, OfferReply, OwedReply, PoolRead,
@@ -54,8 +54,8 @@ pub(super) struct Offer {
     pub(super) tx: Transaction,
     pub(super) source: Source,
     pub(super) carriage: Carriage,
-    /// Its share of the source's bound, released when the offer is dropped.
-    pub(super) charge: Charge,
+    /// Its verdict, and its share of the source's bound, given back as the
+    /// verdict is given.
     pub(super) reply: OwedReply,
 }
 
@@ -149,7 +149,6 @@ pub(super) fn send_offer(
     carriage: Carriage,
     reply: Box<dyn OfferReply>,
 ) {
-    let reply = OwedReply::new(reply);
     let Some(charge) = bound.charge(tx.serialized_len()) else {
         reply.answered(Answer::Ignored, None);
         return;
@@ -158,8 +157,7 @@ pub(super) fn send_offer(
         tx,
         source,
         carriage,
-        charge,
-        reply,
+        reply: OwedReply::new(charge, reply),
     };
     if let Err(SendError(OutsideMsg::Offer(offer))) = inbox.send(OutsideMsg::Offer(Box::new(offer)))
     {
