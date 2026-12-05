@@ -468,7 +468,11 @@ that no LLVM pass sees through:
 - `invert`'s `a_is_odd`, `a_lt_b`, `u_sub_v_neg` and `result_is_odd`.
 
 The divisor code gets no barrier: a Memcheck taint probe of the divisor path
-found only validity exits and overflow checks that are never taken. Every
+found only validity exits and overflow checks that are never taken. The probe's
+release and toolchain-bump run reads each such report against the reviewed lines
+in `docs/formal/checkct/ctprobe/memcheck-reviewed.tsv`, keyed and hash-bound as
+the branch gate keys a line: a report on any other line, or on an edited one,
+fails. The field's operations must report none. Every
 value is the one the verified code computes. A 1,000,000-iteration
 equivalence against the field before the change is bit-identical, and the
 change to `src/field/verified/` is logged in the crate's README.
