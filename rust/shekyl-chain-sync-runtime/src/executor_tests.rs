@@ -124,6 +124,24 @@ impl Rig {
         self.hasher.resident().borrow().builds
     }
 
+    /// Wait until the hasher counts `jobs` waiting, or a job behind the
+    /// first has run (`order` holds a second entry). Panics with what the
+    /// hasher published when neither happens within a minute.
+    async fn waiting_for(&self, jobs: usize, order: &Mutex<Vec<&'static str>>) {
+        let resident = self.hasher.resident();
+        let waited = tokio::time::timeout(Duration::from_secs(60), async {
+            while resident.borrow().waiting < jobs && order.lock().expect("order").len() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert!(
+            waited.is_ok(),
+            "{jobs} jobs never waited: {:?}",
+            *resident.borrow()
+        );
+    }
+
     /// Wait until every resident cache is warm and they are exactly
     /// `expected`, which is what the hasher is quiet on. Panics with what
     /// is resident when that does not happen within a minute.
@@ -465,9 +483,8 @@ async fn an_evidence_check_runs_after_the_one_job_ahead_of_it_not_the_stream() {
             results
         })
     };
-    // It is queued once the hasher has reserved nothing new and the check
-    // has not answered: give its request time to reach the queue.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The hasher counts it waiting once its request has reached the queue.
+    rig.waiting_for(1, &order).await;
     assert!(!check.is_finished(), "the check waits for the place");
     // The stream behind it: three more jobs on the resident seed.
     let stream: Vec<_> = (0..3)
@@ -480,7 +497,9 @@ async fn an_evidence_check_runs_after_the_one_job_ahead_of_it_not_the_stream() {
             })
         })
         .collect();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The stream is queued behind the check, or (the red edit) one of it
+    // has passed: either ends the wait, and the assert tells them apart.
+    rig.waiting_for(4, &order).await;
     assert_eq!(
         *order.lock().expect("order"),
         vec!["first header job"],

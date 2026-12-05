@@ -779,6 +779,15 @@ fn run_sequence(ops: &[Op]) -> Result<(), TestCaseError> {
         // the claim term from `Core::quiet`.
         let at_rest = world.quiet() && world.claimed.is_none() && world.deriving.is_none();
         prop_assert_eq!(world.core.quiet(), at_rest, "quiet after {:?}", op);
+        // The published `waiting` is the model's own count of requests
+        // neither granted nor left. Red edit: count only the fifo in
+        // `Core::waiting`.
+        prop_assert_eq!(
+            world.core.waiting(),
+            world.pending.len(),
+            "waiting after {:?}",
+            op
+        );
         // A job that waits always shows: no published state has a
         // waiter beside caches that are all warm.
         prop_assert!(

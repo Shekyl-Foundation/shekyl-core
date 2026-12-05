@@ -564,6 +564,14 @@ impl Core {
                 .all(|entry| entry.state == EntryState::Resident)
     }
 
+    /// The jobs not yet granted, in both collections: the published
+    /// [`Resident::waiting`](crate::Resident::waiting). The property test
+    /// holds it to the model's own count of requests neither granted nor
+    /// left, after every event.
+    pub(crate) fn waiting(&self) -> usize {
+        self.queue.len()
+    }
+
     /// Whether the hasher is stopping.
     pub(crate) const fn closed(&self) -> bool {
         self.closed

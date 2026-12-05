@@ -175,6 +175,7 @@ mod quiet_wait {
             caches: vec![(Seedhash::from_bytes([0x5e; 32]), Residency::Leased)],
             builds: 0,
             build_ns: 0,
+            waiting: 0,
             quiet: false,
         }
     }
