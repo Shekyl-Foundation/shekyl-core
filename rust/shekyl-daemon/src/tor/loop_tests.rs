@@ -127,12 +127,35 @@ pub(super) fn on_the_loops_runtime<F: std::future::Future<Output = ()>>(
     test: impl FnOnce(Dir) -> F,
 ) {
     let dir = tempfile::tempdir().expect("tempdir");
+    // Made before the runtime, so dropped after it, a failed test included.
+    let _held = Released;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .expect("the loop's runtime");
     runtime.block_on(test(Dir(dir.path().to_path_buf())));
+}
+
+thread_local! {
+    /// The networks [`supervise_fed`] handed a supervisor, held as the
+    /// daemon's node holds its own (`run.rs` passes the supervisor a clone):
+    /// a supervisor that ends by itself then never drops the last one on
+    /// its task. A network owns a runtime, which is not dropped on an async
+    /// thread.
+    static HELD_NETWORKS: std::cell::RefCell<Vec<Network>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Drops the networks a loop test's supervisors were handed, on the test's
+/// own thread once its runtime is gone.
+struct Released;
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        let held = HELD_NETWORKS.with(|held| std::mem::take(&mut *held.borrow_mut()));
+        drop(held);
+    }
 }
 
 /// The relay's verdict feed, as the network holds it.
@@ -165,6 +188,7 @@ fn supervise_fed(
         ..
     } = prepared;
     let network = network(dir, feeds);
+    HELD_NETWORKS.with(|held| held.borrow_mut().push(network.clone()));
     let forward = ForwardNoted::default();
     let task = tokio::spawn(drive(
         supervises,

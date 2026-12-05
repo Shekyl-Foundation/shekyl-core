@@ -141,8 +141,10 @@ fn replied(number: Option<u64>) -> Input {
 }
 
 /// Serve every deadline up to `to`, stopping at an `ADD_ONION` left in
-/// flight or a launch, whichever comes first; the time it stopped at.
+/// flight or a launch in this run, whichever comes first; the time it
+/// stopped at. A launch before the run (the start's) does not stop it.
 fn run_to(drive: &mut TestDrive, served: &mut Served, to: u64) -> u64 {
+    served.spawned = false;
     let mut at = 0;
     while let Some(due) = served.deadline.filter(|due| *due <= to) {
         at = due;
@@ -331,7 +333,6 @@ fn a_respawn_tells_nothing_before_the_new_tors_add_onion_is_answered() {
         assert_eq!(published(&log).len(), 1, "a stale answer tells nothing");
 
         // The respawn: launched at the backoff, up, its route in.
-        served.spawned = false;
         let launched = run_to(&mut drive, &mut served, at + secs(3_600));
         assert!(served.spawned, "the respawn");
         let before = heard(&log).len();

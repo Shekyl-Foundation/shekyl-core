@@ -320,6 +320,7 @@ mod tests {
     #[tokio::test]
     async fn a_kept_durable_directory_is_never_retired() {
         let parent = tempfile::tempdir().unwrap();
+        crate::root::owner_only(parent.path());
         let root = Arc::new(InstanceRoot::at(parent.path()).claim().unwrap());
         let stale = parent.path().join("ephemeral-tor-deadbeef");
         std::fs::create_dir(&stale).unwrap();

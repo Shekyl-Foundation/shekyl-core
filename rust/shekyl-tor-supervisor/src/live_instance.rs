@@ -64,6 +64,9 @@ pub(crate) enum Heard {
     Inbound(RouteMark, Inbound),
     /// The forward listener read a probe's head and asked the table.
     Took(NonceTake),
+    /// What the instance said ([`InstanceHost::say`]), as text: the run's
+    /// record, kept for a failure's message.
+    Said(String),
 }
 
 /// The daemon-shaped host: its route, its probe table, what it hears.
@@ -117,9 +120,7 @@ impl InstanceHost for LiveHost {
     }
 
     fn say(&self, said: Said) {
-        // The run's record: what the instance said, beside the test's own
-        // lines, on standard error.
-        eprintln!("said: {said:?}");
+        let _heard = self.heard.send(Heard::Said(format!("{said:?}")));
     }
 }
 
@@ -203,6 +204,9 @@ pub(crate) struct LiveInstance {
     forward: JoinHandle<()>,
     clock: MonotonicClock,
     rng: SplitMix64,
+    /// Every fact [`Self::until`] passed over, the run's record for its
+    /// failure's message.
+    transcript: Vec<String>,
     _engine: EngineService<MonotonicClock>,
 }
 
@@ -258,6 +262,7 @@ impl LiveInstance {
             forward,
             clock: MonotonicClock::new(),
             rng: SplitMix64::new(seed()),
+            transcript: Vec::new(),
             _engine: engine,
         }
     }
@@ -282,9 +287,12 @@ impl LiveInstance {
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             let Some(heard) = self.next(left).await else {
-                panic!("{what}: not heard within {within:?}");
+                panic!(
+                    "{what}: not heard within {within:?}; the last facts:\n{}",
+                    tail(&self.transcript)
+                );
             };
-            eprintln!("heard: {heard:?}");
+            self.transcript.push(format!("{heard:?}"));
             if let Some(found) = pick(&heard) {
                 return found;
             }
@@ -346,4 +354,10 @@ fn seed() -> u64 {
     let mut bytes = [0u8; 8];
     getrandom::getrandom(&mut bytes).expect("entropy");
     u64::from_le_bytes(bytes)
+}
+
+/// The last lines of a run's record, for a failure's message.
+pub(crate) fn tail(lines: &[String]) -> String {
+    const SHOWN: usize = 60;
+    lines[lines.len().saturating_sub(SHOWN)..].join("\n")
 }

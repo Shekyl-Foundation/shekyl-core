@@ -138,8 +138,9 @@ fn subscribed_config(
     }
 }
 
-/// `dir`, claimed as an instance's root.
+/// `dir`, made owner-only and claimed as an instance's root.
 fn claimed(dir: &std::path::Path) -> Arc<ClaimedRoot> {
+    crate::root::owner_only(dir);
     Arc::new(InstanceRoot::at(dir).claim().expect("the root is claimed"))
 }
 

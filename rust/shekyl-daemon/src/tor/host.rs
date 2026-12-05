@@ -282,7 +282,11 @@ mod tests {
                 "INFO global: Tor is up: overlay inbound is published at {}.onion:14021, forwarded from 127.0.0.1:35287",
                 onion.as_str()
             );
-            assert!(log.lines().any(|logged| logged == line), "{log}");
+            // The formatter pads the level to five columns (` INFO`).
+            assert!(
+                log.lines().any(|logged| logged.trim_start() == line),
+                "{log}"
+            );
             let host = format!("host: \"{}.onion\", port: 14021", onion.as_str());
             assert!(
                 log.lines()

@@ -733,8 +733,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// `dir`, claimed as an instance's root.
+    /// `dir`, made owner-only and claimed as an instance's root.
     fn claimed(dir: &Path) -> Arc<ClaimedRoot> {
+        crate::root::owner_only(dir);
         Arc::new(
             crate::InstanceRoot::at(dir)
                 .claim()

@@ -24,6 +24,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shekyl_p2p_session::NonceTake;
@@ -34,7 +35,7 @@ use tokio::sync::mpsc;
 
 use shekyl_transport_layer::ConnectorId;
 
-use crate::live_instance::{Heard, LiveInstance, Next};
+use crate::live_instance::{tail, Heard, LiveInstance, Next};
 use crate::root::LOCK_FILE_NAME;
 use crate::{DataDirs, RouteDown};
 
@@ -162,6 +163,7 @@ fn line_of(heard: &Heard) -> String {
             format!("inbound {} {}", mark.get(), verdict_word(verdict))
         }
         Heard::Took(take) => format!("took {}", take_word(*take)),
+        Heard::Said(said) => format!("said {said}"),
     }
 }
 
@@ -208,8 +210,11 @@ struct Part {
     process: Child,
     asks: Option<ChildStdin>,
     lines: mpsc::UnboundedReceiver<String>,
-    /// Every line read so far, for the checks that look back.
+    /// Every report read so far, for the checks that look back.
     read: Vec<String>,
+    /// Every line the child wrote, reports and the test runner's own: the
+    /// run's record, kept for a failure's message.
+    transcript: Arc<Mutex<Vec<String>>>,
 }
 
 impl Part {
@@ -233,10 +238,12 @@ impl Part {
         let asks = process.stdin.take();
         let out = process.stdout.take().expect("the child's output");
         let (tx, lines) = mpsc::unbounded_channel();
+        let transcript = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&transcript);
         std::thread::spawn(move || {
             for line in BufReader::new(out).lines() {
                 let Ok(line) = line else { return };
-                println!("{name}: {line}");
+                kept.lock().expect("the transcript").push(line.clone());
                 if let Some((_, report)) = line.split_once(LINE) {
                     if tx.send(report.to_owned()).is_err() {
                         return;
@@ -250,6 +257,7 @@ impl Part {
             asks,
             lines,
             read: Vec::new(),
+            transcript,
         }
     }
 
@@ -272,7 +280,11 @@ impl Part {
         loop {
             let line = tokio::time::timeout_at(deadline, self.lines.recv()).await;
             let Ok(Some(line)) = line else {
-                panic!("{}: {what}: not reported within {within:?}", self.name);
+                panic!(
+                    "{}: {what}: not reported within {within:?}; its last lines:\n{}",
+                    self.name,
+                    self.last_lines()
+                );
             };
             let found = pick(&line);
             self.read.push(line);
@@ -339,7 +351,16 @@ impl Part {
         }
         let _killed = self.process.kill();
         let _reaped = self.process.wait();
-        panic!("{}: did not exit within {EXIT_BOUND:?}", self.name);
+        panic!(
+            "{}: did not exit within {EXIT_BOUND:?}; its last lines:\n{}",
+            self.name,
+            self.last_lines()
+        );
+    }
+
+    /// The end of the child's record.
+    fn last_lines(&self) -> String {
+        tail(&self.transcript.lock().expect("the transcript"))
     }
 }
 

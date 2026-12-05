@@ -277,6 +277,21 @@ fn private(dir: &Path, pre_existing: bool) -> Result<(), RootRefused> {
     Ok(())
 }
 
+/// Make `dir`, a directory a test made, owner-only, as an operator's root
+/// is: a temporary directory takes the process's umask (0775 under 002), and
+/// the claim refuses a root another account can write ([`private`]).
+#[cfg(test)]
+pub(crate) fn owner_only(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .expect("the root's mode");
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 /// Windows has no mode bits to read: the directory takes the ACL its parent
 /// passes down.
 #[cfg(not(unix))]

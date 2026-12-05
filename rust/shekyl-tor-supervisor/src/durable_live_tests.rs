@@ -60,14 +60,7 @@ async fn a_durable_directory_is_reused_and_never_swept() {
     let parent = tempfile::tempdir().expect("tempdir");
     let root = parent.path().join("durable");
     std::fs::create_dir(&root).expect("the root");
-    // Owner-only whatever the umask: the claim refuses a root another
-    // account can write.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
-            .expect("the root's mode");
-    }
+    crate::root::owner_only(&root);
     let durable = root.join(DURABLE_DIR_NAME);
     let stale = root.join("ephemeral-tor-stale");
     std::fs::create_dir(&stale).expect("a stale entry");

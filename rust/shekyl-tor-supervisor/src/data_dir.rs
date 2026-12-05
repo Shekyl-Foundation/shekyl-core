@@ -349,8 +349,9 @@ mod tests {
     use super::*;
     use crate::{InstanceRoot, LOCK_FILE_NAME};
 
-    /// `parent`, claimed as an instance's root.
+    /// `parent`, made owner-only and claimed as an instance's root.
     fn claimed(parent: &tempfile::TempDir) -> Arc<ClaimedRoot> {
+        crate::root::owner_only(parent.path());
         Arc::new(InstanceRoot::at(parent.path()).claim().unwrap())
     }
 
