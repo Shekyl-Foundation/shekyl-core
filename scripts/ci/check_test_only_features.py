@@ -261,10 +261,15 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "holdable there, so shekyl-chain-ingest's tests can hold that a "
     "concealed answer verifies what a fresh one does and that a held worker "
     "leaves the owner serving; FreshWork::for_tests lets shekyl-daemon-rpc's "
-    "race suite script the pool's concealed answer (F41). Enabled from those "
+    "race suite script the pool's concealed answer (F41); AtTip::with_floors "
+    "and CommittedBlock::listing let shekyl-chain-ingest's lookup tests "
+    "reconcile at floors no regtest chain records and tell a pool of a block "
+    "without the connector (POOL_OWNER_ROUND.md 5i). Enabled from those "
     "three crates' dev-dependency edges only; a shipped pool holds only what "
-    "its door admitted, its proofs are not counted, and its concealed answer "
-    "exists only once its fresh path ran",
+    "its door admitted, its proofs are not counted, its concealed answer "
+    "exists only once its fresh path ran, it judges at the floors its chain "
+    "recorded, and it is told of a block only by the connector that "
+    "committed it",
     (
         "shekyl-chain-sync-runtime",
         "publish-for-test",
