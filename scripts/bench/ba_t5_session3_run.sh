@@ -55,7 +55,7 @@ export PATH=$HOME/.cargo/bin:$PATH
 unset RUSTFLAGS
 
 SYS_PID=$(pgrep -x shekyld | head -1)
-SYNC_RPC=13030; SYNC_P2P=13021; SYNC_RPC_R=13029
+SYNC_P2P=13021; SYNC_RPC_R=13029
 SYNC_PID=""
 SCOPE_UNIT="ba-t5-s3-$STAMP"
 QUIET_S=45
@@ -176,7 +176,7 @@ sync_start() {  # a fresh data directory, then the daemon, then wait until it is
   local cmd=("$SHEKYLD" --network testnet --data-dir "$WORK/syncdata"
     --rpc-socket-dir "$WORK/syncdata/sock"
     --clearnet-listen none --tor off
-    --rpc-admin-listen "127.0.0.1:$SYNC_RPC" --rpc-view-listen "127.0.0.1:$SYNC_RPC_R"
+    --rpc-view-listen "127.0.0.1:$SYNC_RPC_R"
     --p2p-closed-peer "$PEER"
     --log-file "$WORK/syncdata/sync.log" --log-level info)
   case $TOPO in

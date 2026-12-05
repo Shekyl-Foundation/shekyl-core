@@ -279,12 +279,13 @@ impl Prefixes {
 pub struct Ports {
     /// Peer-to-peer.
     pub p2p: u16,
-    /// RPC: the plaintext admin listener's port.
-    pub rpc: u16,
-    /// The plaintext view listener's port, the RPC port plus one (Rick,
+    /// The RPC channel's port (Rick, 2026-11-21: the network's RPC port is
+    /// the channel's): where a service's loopback channel listener binds by
+    /// default, and the port a client's `daemon-endpoint` names.
+    pub channel: u16,
+    /// The plaintext view listener's port, the channel port plus one (Rick,
     /// 2026-11-17): where `rpc-view-listen` binds when given an address with
-    /// no port, and the `daemon-address` a wallet beside a service is told to
-    /// set.
+    /// no port, for readers that are not wallets.
     pub view: u16,
 }
 
@@ -471,7 +472,7 @@ const ROWS: [Row; 4] = [
         },
         ports: Ports {
             p2p: 11021,
-            rpc: 11029,
+            channel: 11029,
             view: 11030,
         },
         subdirectory: None,
@@ -496,7 +497,7 @@ const ROWS: [Row; 4] = [
         },
         ports: Ports {
             p2p: 12021,
-            rpc: 12029,
+            channel: 12029,
             view: 12030,
         },
         subdirectory: Some("testnet"),
@@ -521,7 +522,7 @@ const ROWS: [Row; 4] = [
         },
         ports: Ports {
             p2p: 13021,
-            rpc: 13029,
+            channel: 13029,
             view: 13030,
         },
         subdirectory: Some("stagenet"),
@@ -546,7 +547,7 @@ const ROWS: [Row; 4] = [
         },
         ports: Ports {
             p2p: 14021,
-            rpc: 14029,
+            channel: 14029,
             view: 14030,
         },
         subdirectory: Some("regtest"),

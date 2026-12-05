@@ -11,7 +11,7 @@
 use shekyl_daemon_config::{log_category, BYTES, LEVEL, NETWORKS};
 use shekyl_logging::subsystem::{names, Subsystem};
 use shekyl_options::{
-    Default, EndpointRule, Grant, Kind, PeerRule, Row, Surface, Table, Visibility,
+    Default, EndpointRule, Grant, Kind, PeerRule, Row, Surface, Table, Takes, Visibility,
 };
 use shekyl_wallet_rpc::server::TOR_FILE_OPTION;
 
@@ -51,7 +51,7 @@ const fn row(
     }
 }
 
-const fn rejected(name: &'static str, reason: &'static str) -> Row {
+const fn rejected(name: &'static str, takes: Takes, reason: &'static str) -> Row {
     Row {
         name,
         kind: Kind::Switch,
@@ -59,7 +59,7 @@ const fn rejected(name: &'static str, reason: &'static str) -> Row {
         surface: Surface::Both,
         runtime: false,
         grant: Grant::Config,
-        visibility: Visibility::Rejected { reason },
+        visibility: Visibility::Rejected { reason, takes },
         help: "",
     }
 }
@@ -75,16 +75,16 @@ const ROWS: &[Row] = &[
     row("config-file", Kind::PATH, Default::Derived("this account's root and shekyl-cli-<network>.toml"), Surface::Cli, "The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused."),
     row("wallet-dir", Kind::PATH, Default::Derived("this account's root and wallets/<network>"), Surface::Both, "The directory of wallet files, for the wallet server this program hosts."),
     row("wallet-file", Kind::PATH, Default::Unset, Surface::Both, "The wallet to open at start, as the absolute path of its <name>.wallet file. Its folder is the wallet directory. Not with wallet-rpc-endpoint or wallet-rpc-socket-file: that server's wallets are on its computer, so use `wallet open <name>`."),
-    rejected("daemon-address", "use daemon-endpoint and daemon-bundle-file for the node’s authenticated channel"),
-    rejected("proxy", "use daemon-socks with daemon-endpoint to reach the node through SOCKS5"),
+    rejected("daemon-address", Takes::Value, "use daemon-endpoint and daemon-bundle-file for the node’s authenticated channel"),
+    rejected("proxy", Takes::Value, "use daemon-socks with daemon-endpoint to reach the node through SOCKS5"),
     row("daemon-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "The daemon on another computer: an IP address and a port, or an onion and a port (reached through daemon-socks). Unset is this computer's node."),
-    rejected("daemon-socket-file", shekyl_wallet_rpc::table::NO_DAEMON_SOCKET),
+    rejected("daemon-socket-file", Takes::Value, shekyl_wallet_rpc::table::NO_DAEMON_SOCKET),
     row("daemon-bundle-file", Kind::PATH, Default::Unset, Surface::Both, "The node's public bundle, as `rpc bundle show` prints it on that node. Set, the enrollment words reach the node at daemon-endpoint over the channel, and daemon-endpoint is required."),
-    row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client.key"), Surface::Both, "This client's channel key, readable by this account alone."),
+    row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client-<network>.key"), Surface::Both, "This client's channel key, readable by this account alone."),
     row("wallet-rpc-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "An external shekyl-wallet-rpc to use instead of hosting one: an IP address and a port, or an onion and a port (reached through daemon-socks)."),
     row("wallet-rpc-socket-file", Kind::PATH, Default::Unset, Surface::Both, "An external shekyl-wallet-rpc's Unix socket, in place of wallet-rpc-endpoint. Not on Windows."),
     row("daemon-socks", Kind::Endpoint(EndpointRule::Any), Default::Unset, Surface::Both, "A SOCKS5 proxy for the connections to another computer; the proxy resolves names. Required for an onion."),
-    rejected("daemon-ca-cert", "the https arm is removed: the RPC channel replaces TLS (RPC_TRANSPORT_POSTURE.md RT-O8)"),
+    rejected("daemon-ca-cert", Takes::Value, "the https arm is removed: the RPC channel replaces TLS (RPC_TRANSPORT_POSTURE.md RT-O8)"),
     row("debug", Kind::Switch, Default::Unset, Surface::Both, "Print the machine detail of a failure."),
     row("wallet-password-file", Kind::Path { keywords: &[PASSWORD_STDIN] }, Default::Unset, Surface::Both, "The wallet password: a file only this account can read, or `stdin` for one line of standard input. Required when standard input is not a terminal."),
     row("archival-complete-tree", Kind::Switch, Default::Unset, Surface::Both, "Post a Foundation CompleteTree bond before the first command: unbounded disk, no reward. Needs wallet-file."),

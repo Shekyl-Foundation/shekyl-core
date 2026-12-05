@@ -31,7 +31,7 @@ import armed_lever  # noqa: E402
 import owner_socket  # noqa: E402
 
 # A bounded caller is refused a `block_header_list` range longer than this
-# (`bound.header`, RESTRICTED_BLOCK_HEADER_RANGE). The admin listener is
+# (`bound.header`, RESTRICTED_BLOCK_HEADER_RANGE). The owner's socket is
 # not bounded. A chunk of the cap is a complete read on either door.
 HEADER_RANGE = 1000
 # Chain identity only. The schedule pair is the tool's production default.
@@ -50,8 +50,11 @@ def run_tool(argv):
         B._fail(f"`{os.path.basename(argv[0])} {argv[1]}` exited {proc.returncode}: "
                 f"{(proc.stderr or proc.stdout).strip()[-2000:]}")
     return proc.stdout
-# The crash and power-loss harnesses each run a seed, a fork and a subject.
-PORTS = 6
+# The crash and power-loss harnesses each run a seed, a fork and a subject:
+# a P2P port each, and a view port for the seed and for the fork, each of
+# which the replay tool fetches its chain from over plaintext HTTP (reads
+# only).
+PORTS = 5
 _GEN_TIMEOUT_S = 86400
 
 
@@ -87,10 +90,19 @@ class Session:
         self.work = B.owner_dir(args.work_dir)
         self.daemon = B.daemon_executable(args.daemon)
         self.replay = os.path.abspath(args.replay_bin)
-        (self.sp2p, self.srpc, self.fp2p, self.frpc, self.bp2p, self.brpc), held = \
-            B._reserve_ports(PORTS)
+        (self.sp2p, self.fp2p, self.bp2p, sview, fview), held = B._reserve_ports(PORTS)
         for sk in held:
             sk.close()
+        # Each role's owner socket, one directory for the session: a respawn
+        # of the role binds it again (a dead socket is replaced, a live one
+        # refused). Every call goes there (`B._rpc`), levers included.
+        self.srpc = owner_socket.directory("seed")
+        self.frpc = owner_socket.directory("fork")
+        self.brpc = owner_socket.directory("subject")
+        # The view port each chain's role serves, for the replay tool's
+        # fetch (`digest_chain`). The subject serves none: nothing fetches
+        # from it.
+        self.views = {self.srpc: sview, self.frpc: fview}
         # chain key -> {tip index: digest hex}, filled by one baseline walk.
         self.digests = {}
         self.hashes = {"main": {}, "fork": {}}
@@ -104,10 +116,11 @@ class Session:
                   "--dev-difficulty", "1", "--p2p-local",
                   "--tor", "off", "--log-level", "info"]
         net = ["--clearnet", "off"] if offline else ["--clearnet-listen", f"127.0.0.1:{p2p}"]
-        argv = [self.daemon] + common + ["--data-dir", data_dir] + net + [
-            "--rpc-admin-listen", f"127.0.0.1:{rpc}",
+        view = self.views.get(rpc)
+        view_argv = [] if view is None else ["--rpc-view-listen", f"127.0.0.1:{view}"]
+        argv = [self.daemon] + common + ["--data-dir", data_dir] + net + view_argv + [
             "--log-file", os.path.join(self.work, f"{tag}.daemon.log")] + extra + \
-            owner_socket.argv(tag)
+            ["--rpc-socket-dir", rpc]
         log = open(os.path.join(self.work, f"{tag}.log"), "a", encoding="utf-8")
         try:
             return subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, cwd=data_dir)
@@ -157,6 +170,13 @@ class Session:
         if main_tip is None or fork_tip is None:
             B._fail("a laid chain published no tip")
         return prefix, main_tip, fork_tip
+
+    def view_url(self, rpc):
+        """The plaintext view listener of the role whose socket is `rpc`:
+        reads only, what the replay tool's `fetch` needs."""
+        if rpc not in self.views:
+            B._fail(f"the role on {rpc} serves no view listener")
+        return f"http://127.0.0.1:{self.views[rpc]}"
 
     def observed_tip(self, rpc, timeout=60):
         """The tip index this daemon's `chain_height` has published."""
@@ -230,7 +250,7 @@ class Session:
             os.makedirs(store_dir)
             store = os.path.join(store_dir, "chain.db")
             table_path = os.path.join(directory, "digests.json")
-            run_tool([self.replay, "fetch", "--daemon", f"http://127.0.0.1:{seed_rpc}",
+            run_tool([self.replay, "fetch", "--daemon", self.view_url(seed_rpc),
                       *FETCH_CHAIN, "--from", "0", "--to", str(tip + 1), "--out", corpus])
             run_tool([self.replay, "baseline", "--corpus", corpus, "--store", store,
                       *REPLAY_CHAIN, "--out", os.path.join(directory, "trace.e2"),

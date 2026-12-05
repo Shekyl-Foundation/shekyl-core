@@ -47,7 +47,15 @@
 #
 # Inventory format, one node per line, '#' comments and blanks ignored:
 #
-#   <ssh-host> <rpc-port> <label>
+#   <ssh-host> <instance> <label>
+#
+# `<instance>` is the fleet index the node's units carry (`skl-node@<i>`,
+# `skl-clearnet@<i>`). The node is read on its owner's socket in
+# /run/shekyl-fleet/<i>, the one door to a node run as its account since the
+# plaintext admin listener was deleted (RT-W12). The socket admits the
+# daemon's account alone, so the ssh account reads it through
+# `sudo -n -u shekyl`: that account needs a sudo rule for it, and a missing
+# rule fails the reading rather than reading zero.
 #
 # Usage: read_anon_histogram.sh [--tsv] <inventory-file>
 #
@@ -106,16 +114,15 @@ else
   echo "reading at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 fi
 
-while read -r host port label; do
+while read -r host instance label; do
   case "${host:-}" in ''|'#'*) continue ;; esac
 
   # An inventory is a file, and a file is input. A host beginning with `-` is
-  # read by ssh as an OPTION, and a non-numeric port is interpolated into a
+  # read by ssh as an OPTION, and a non-numeric instance is interpolated into a
   # remote shell command. Neither is a plausible typo that fails loudly, so both
   # are refused here rather than producing a confusing reading later.
   case "$host" in -*) echo "REFUSE: host '$host' starts with '-' and would be read as an ssh option" >&2; exit 2 ;; esac
-  case "${port:-}" in ''|*[!0-9]*) echo "REFUSE: port '${port:-}' for '$label' is not numeric" >&2; exit 2 ;; esac
-  [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || { echo "REFUSE: port $port for '$label' is out of range" >&2; exit 2; }
+  case "${instance:-}" in ''|*[!0-9]*) echo "REFUSE: instance '${instance:-}' for '$label' is not a fleet index" >&2; exit 2 ;; esac
 
   # TWO readings, one round trip, measuring DIFFERENT quantities — not one
   # quantity twice.
@@ -138,11 +145,14 @@ while read -r host port label; do
   # default would narrow the reading from stored candidates to the publicly
   # shareable ones — the instrument changing what it counts without changing
   # what it says.
+  # The daemon names its socket `shekyl-<rendezvous name>.sock`; the
+  # directory is this instance's alone, so the one match is the node's.
   out=$(timeout "$SSH_TIMEOUT" ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$host" \
-    "curl -s -m 10 http://127.0.0.1:$port/json_rpc -H 'Content-Type: application/json' \
+    "sock=\$(sudo -n -u shekyl sh -c 'ls /run/shekyl-fleet/$instance/shekyl-*.sock')
+     sudo -n -u shekyl curl -s -m 10 --unix-socket \"\$sock\" http://localhost/json_rpc -H 'Content-Type: application/json' \
      -d '{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"peer_connections\"}'
      echo '@@SPLIT@@'
-     curl -s -m 10 http://127.0.0.1:$port/json_rpc -H 'Content-Type: application/json' \
+     sudo -n -u shekyl curl -s -m 10 --unix-socket \"\$sock\" http://localhost/json_rpc -H 'Content-Type: application/json' \
        -d '{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"peer_list\",\"params\":{\"local\":true}}'" 2>/dev/null)
 
   # An RPC ERROR MUST NOT READ AS ZERO CONNECTIONS. `peer_connections` is

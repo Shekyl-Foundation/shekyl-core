@@ -295,8 +295,8 @@ fn a_sign_wait_is_written_on_the_row_that_is_waiting() {
 
     let g = block.generation();
     assert_eq!(block.sign_plan(post(0xA1, &[1]), g), SignAdmission::Signed);
-    assert!(block.set_sign_wait(&persona, Some(PlanWait::NodeNotLocal)));
-    assert_eq!(block.posts()[0].wait, Some(PlanWait::NodeNotLocal));
+    assert!(block.set_sign_wait(&persona, Some(PlanWait::NodeMismatch)));
+    assert_eq!(block.posts()[0].wait, Some(PlanWait::NodeMismatch));
     assert!(block
         .mark_dispatched(&persona, ChainCount::from_raw(5_020))
         .is_some());
@@ -306,14 +306,14 @@ fn a_sign_wait_is_written_on_the_row_that_is_waiting() {
     );
     assert_eq!(
         block.posts()[0].wait,
-        Some(PlanWait::NodeNotLocal),
+        Some(PlanWait::NodeMismatch),
         "the writer leaves a sent post unchanged"
     );
 }
 
-/// A v16 block round-trips with a plan, a post and an ended plan.
+/// A v17 block round-trips with a plan, a post and an ended plan.
 #[test]
-fn a_v16_block_round_trips_every_stake_stage() {
+fn a_v17_block_round_trips_every_stake_stage() {
     let mut block = planned(&[plan(0xA1, &[1]), plan(0xA2, &[2]), plan(0xA3, &[3])]);
     let g = block.generation();
     assert_eq!(block.sign_plan(post(0xA2, &[2]), g), SignAdmission::Signed);
@@ -324,7 +324,7 @@ fn a_v16_block_round_trips_every_stake_stage() {
     let bytes = block.to_postcard_bytes().expect("encode");
     let back = PendingPostBlock::from_postcard_bytes(&bytes).expect("decode");
     assert_eq!(back, block);
-    assert_eq!(back.version(), 16);
+    assert_eq!(back.version(), 17);
 }
 
 /// One scan names the stage. A plan, a post never sent, a sent post, and an

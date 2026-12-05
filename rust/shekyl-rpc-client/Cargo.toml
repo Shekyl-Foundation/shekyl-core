@@ -49,6 +49,8 @@ serde_json = { version = "1", default-features = false, features = ["alloc"] }
 # wire contract itself is still draft (`DAEMON_SUBMIT_VERDICT.md` §8 parity
 # matrix open).
 shekyl-rpc-types = { path = "../shekyl-rpc-types", default-features = false }
+# `ceiling_command` spells a ceiling's grants by their table names.
+shekyl-rpc-grants = { path = "../shekyl-rpc-grants" }
 # Decode edge for `Rpc::get_height` (`HEIGHT_SEMANTICS.md` C2). `no_std`
 # so this crate's aspirational `--no-default-features` path stays open.
 shekyl-types = { path = "../shekyl-types", default-features = false }

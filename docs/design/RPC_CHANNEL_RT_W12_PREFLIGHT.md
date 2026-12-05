@@ -1,6 +1,6 @@
 # RT-W12 client transport pre-flight
 
-**Status: OPEN** — RT-W12 step 1. Authorized 2026-11-21. Core client implementation is in draft review. The wallet grammar and RT-W12 steps 1–3 ship together in alpha.13. See the [channel design](RPC_CHANNEL.md) and the [wallet grammar PR](https://github.com/Shekyl-Foundation/shekyl-core/pull/1553).
+**Status: OPEN** — RT-W12. Authorized 2026-11-21. Step 1 (core clients on the channel) merged in #1555; step 2 is the GUI's move (`shekyl-gui-wallet` #110); step 3, the daemon half and the deletions, is in draft review (#1624), paired with step 2. The wallet grammar and RT-W12 steps 1–3 ship together in alpha.13. See the [channel design](RPC_CHANNEL.md) and the [wallet grammar PR](https://github.com/Shekyl-Foundation/shekyl-core/pull/1553).
 
 ## What landed
 
@@ -45,3 +45,14 @@ keeps its existing grant request and configuration.
 - Two jobs open a resolved daemon, each under one call bound applied to the owner socket, the enrolled channel, and plaintext. `ResolvedDaemon::open` is a wallet session's transport and dials nothing, so a wallet is created, opened, and restored while its node is down, on every transport; a key that is not enrolled is the first call's fault. `ResolvedDaemon::admit` is a chain read's: an enrolled channel is admitted before it returns, under the same bound, so a key that is not enrolled fails as that read. The CLI's synchronous channel client is that same pool, under the same bound, and it reports the channel fault as its own sentence. A deadline is `CHANNEL_BUDGET`. A connection that actually ends is the only path that rechecks revocation. That path does not resend the body. A session the recheck opens is parked for the next call. An admission fault from the recheck, including revocation, is the call's fault. A later read keeps [`DaemonFault::has_own_remedy`](../../rust/shekyl-rpc-client/src/lib.rs): a channel fault is not reported as "the daemon did not answer".
 - Locked Linux dependency trees for the CLI, wallet RPC and daemon no longer include `ureq`. All three still reach `hyper-rustls`, `rustls` and native roots through the shared transport. Their removal follows the paired GUI migration in step 3.
 - Physical LAN and onion wallet acceptance, LAN capture, floor-device pool-load measurement, and Windows pipe execution remain outstanding. RT-P9's earlier handshake timings are a separate measurement.
+
+## Step 3, the daemon half and the deletions
+
+Rulings of 2026-12-04 (Rick): step 3 is authorized under the 2026-11-21 slice authorization. Every client, the GUI included, asks for every grant and the node cuts the request down to the enrolled limit; no client names its own grants. A wallet's channel key is one per network, `rpc-client-<network>.key`.
+
+- **D1.** `DaemonTarget` has no plaintext arm: a daemon is the owner's leg, "this computer" (the owner's leg, or the service record's loopback channel when no owner socket exists) or an enrolled channel. `HttpRpc` stays for view readers only.
+- **D7.** `rpc-admin-listen` is an X row: set, `none` included, it is refused at start as `config.name.rejected`, naming its successors. A service listens on the loopback channel at its network's channel port by default and its record names it; a node run as its owner keeps `rpc-listen = none`. The view listener serves `view` alone (chain, pool, health), RPC 4.12.
+- **D8.** HTTPS, digest authentication, `hyper-rustls` and the native root store leave the transport, so the locked CLI, wallet RPC and daemon trees reach no TLS library.
+- **D9.** Every test stand-in node serves on the owner's leg (`shekyl_rpc_transport::fake_owner`, `test-override` only), through the client's own peer check.
+- **Contracts.** Pending-post files are v17 (`PlanWait::NodeNotLocal` is gone; a v16 file is refused at open). The wallet RPC contract is 0.31.0, with -29528, -29533 and -29541 retired.
+- **Release.** A Foundation node drops `rpc-admin-listen` before the first release carrying step 3 reaches it (`RELEASE_CHECKLIST.md`). RT-P10 runs after the crypto-audit lane releases the floor device.

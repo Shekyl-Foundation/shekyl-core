@@ -473,12 +473,11 @@ wallet_rpc_error_codes! {
     /// Collect: no submittable curve-tree reference can be anchored yet —
     /// transient; sync and retry.
     CollectSyncing = -29527 => "COLLECT_SYNCING",
-    /// Unstake: the exit's record fetch rides the wallet's OWN node on
-    /// loopback only (the local transport posture; remote posture for the
-    /// exit lands with posture selection, DQ-T2.3) — this server's daemon
-    /// address is not loopback. Operator-actionable configuration, never an
-    /// internal fault.
-    UnstakeLocalNodeRequired = -29528 => "UNSTAKE_LOCAL_NODE_REQUIRED",
+    // -29528 UNSTAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it
+    // refused a plaintext daemon address on another computer. RT-W12
+    // deleted the plaintext target (a wallet's node is this computer or an
+    // enrolled channel), so the refusal is unreachable. The number stays
+    // recorded in wallet_rpc.yaml so it is never reallocated.
     /// Collect: a daemon query needed to prepare the sweep failed (the
     /// dispatch-tip clock read) before anything was sealed — the daemon is
     /// unreachable, not the wallet out of sync (`-29527`) nor an internal
@@ -492,8 +491,11 @@ wallet_rpc_error_codes! {
     ServingTorUnusable = -29531 => "SERVING_TOR_UNUSABLE",
     /// Open (staker): the persona's serving identity is unavailable.
     ServingIdentityUnavailable = -29532 => "SERVING_IDENTITY_UNAVAILABLE",
-    /// Open (staker): serving needs the wallet's own node on loopback.
-    ServingLocalNodeRequired = -29533 => "SERVING_LOCAL_NODE_REQUIRED",
+    // -29533 SERVING_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it
+    // refused a plaintext daemon address on another computer. RT-W12
+    // deleted the plaintext target (a wallet's node is this computer or an
+    // enrolled channel), so the refusal is unreachable. The number stays
+    // recorded in wallet_rpc.yaml so it is never reallocated.
     /// `get_shard_view`: the shard is still open — the chain has not filled
     /// it, so it has no view yet (the daemon's `-24`). Wait for it to close.
     ShardStillOpen = -29534 => "SHARD_STILL_OPEN",
@@ -523,9 +525,11 @@ wallet_rpc_error_codes! {
     /// chain the persona scan verified. Nothing was written; the node needs
     /// attention.
     StakeDaemonMismatch = -29540 => "STAKE_DAEMON_MISMATCH",
-    /// Stake: the persona body store is filled from the wallet's own node on
-    /// loopback, and this server's daemon address is not loopback.
-    StakeLocalNodeRequired = -29541 => "STAKE_LOCAL_NODE_REQUIRED",
+    // -29541 STAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it
+    // refused a plaintext daemon address on another computer. RT-W12
+    // deleted the plaintext target (a wallet's node is this computer or an
+    // enrolled channel), so the refusal is unreachable. The number stays
+    // recorded in wallet_rpc.yaml so it is never reallocated.
     /// Stake: the persona body store could not write a shard the bond owes.
     /// Nothing was posted; check the disk.
     StakeBodyStoreFailed = -29542 => "STAKE_BODY_STORE_FAILED",
@@ -1407,16 +1411,6 @@ pub enum WalletRpcError {
         /// Which daemon query failed, and the transport's own reason.
         detail: String,
     },
-    /// `unstake` (`-29528`): the exit's record fetch uses this computer or
-    /// an enrolled channel. A plaintext address on another computer is neither.
-    #[error(
-        "unstake reads the exit from your own node or from the enrolled channel. \
-         A plaintext address on another computer is not that node."
-    )]
-    UnstakeLocalNodeRequired {
-        /// The transport constructor's own refusal.
-        detail: String,
-    },
     /// `-29530`: a staker's sealed scan state would not load, and a staker
     /// does not open without its scan (privacy is not a degraded mode).
     #[error(
@@ -1458,12 +1452,6 @@ pub enum WalletRpcError {
     /// `-29532`: the persona's serving identity is unavailable.
     #[error("the persona's serving identity is unavailable, so serving cannot start")]
     ServingIdentityUnavailable,
-    /// `-29533`: serving needs the wallet's own node on loopback.
-    #[error(
-        "serving needs this wallet's own node: point the wallet server's daemon \
-         address at a local node"
-    )]
-    ServingLocalNodeRequired,
 
     /// `get_shard_view` (`-29534`): the shard is still open. Its picture
     /// would change every block, so no view exists until it closes
@@ -1547,17 +1535,6 @@ pub enum WalletRpcError {
         /// The shard being filled.
         shard: u64,
         /// What disagreed.
-        detail: String,
-    },
-    /// `stake` (`-29541`): the persona body store is filled from this
-    /// computer or an enrolled channel. A plaintext address on another
-    /// computer is neither.
-    #[error(
-        "staking reads the bond's shards from your own node or from the enrolled channel. \
-         A plaintext address on another computer is not that node."
-    )]
-    StakeLocalNodeRequired {
-        /// The transport constructor's own refusal.
         detail: String,
     },
     /// `stake` (`-29542`): the persona body store could not write `shard`.
@@ -1743,13 +1720,11 @@ impl WalletRpcError {
             }
             Self::CollectSyncing { .. } => WalletRpcErrorCode::CollectSyncing,
             Self::CollectDaemonUnreachable { .. } => WalletRpcErrorCode::CollectDaemonUnreachable,
-            Self::UnstakeLocalNodeRequired { .. } => WalletRpcErrorCode::UnstakeLocalNodeRequired,
             Self::StakeStateUnreadable | Self::StakeStateVersionUnsupported { .. } => {
                 WalletRpcErrorCode::StakeStateUnreadable
             }
             Self::ServingTorUnusable => WalletRpcErrorCode::ServingTorUnusable,
             Self::ServingIdentityUnavailable => WalletRpcErrorCode::ServingIdentityUnavailable,
-            Self::ServingLocalNodeRequired => WalletRpcErrorCode::ServingLocalNodeRequired,
             Self::ShardStillOpen { .. } => WalletRpcErrorCode::ShardStillOpen,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
@@ -1757,7 +1732,6 @@ impl WalletRpcError {
             Self::StakeScanBehind { .. } => WalletRpcErrorCode::StakeScanBehind,
             Self::StakeShardDiscarded { .. } => WalletRpcErrorCode::StakeShardDiscarded,
             Self::StakeDaemonMismatch { .. } => WalletRpcErrorCode::StakeDaemonMismatch,
-            Self::StakeLocalNodeRequired { .. } => WalletRpcErrorCode::StakeLocalNodeRequired,
             Self::StakeBodyStoreFailed { .. } => WalletRpcErrorCode::StakeBodyStoreFailed,
             Self::StakeDaemonSyncing => WalletRpcErrorCode::StakeDaemonSyncing,
             Self::StakeDaemonUnreachable { .. } => WalletRpcErrorCode::StakeDaemonUnreachable,
@@ -1792,11 +1766,9 @@ impl WalletRpcError {
             | Self::UnstakeFateUnknown { detail }
             | Self::CollectSyncing { detail }
             | Self::CollectDaemonUnreachable { detail }
-            | Self::UnstakeLocalNodeRequired { detail }
             | Self::ShardStillOpen { detail }
             | Self::ShardUnavailable { detail }
             | Self::ShardViewBusy { detail }
-            | Self::StakeLocalNodeRequired { detail }
             | Self::StakeDaemonUnreachable { detail } => Some(json!({ "detail": detail })),
             Self::StakeAmountCannotBond {
                 required,
@@ -2115,10 +2087,6 @@ impl From<ServingStartError> for WalletRpcError {
             ServingStartError::Identity(source) => {
                 tracing::warn!(error = %source, "serving start: persona identity unavailable");
                 Self::ServingIdentityUnavailable
-            }
-            ServingStartError::PlaintextNotLocal => {
-                tracing::warn!("serving start: plaintext daemon is not this computer");
-                Self::ServingLocalNodeRequired
             }
             ServingStartError::Daemon(fault) => from_daemon_fault(fault, "serving start"),
         }
@@ -3012,11 +2980,6 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
                 tracing::warn!(detail = %detail, "unstake dispatch fate unknown; seal held");
                 Self::UnstakeFateUnknown { detail }
             }
-            // NOT -32603: a non-loopback daemon address
-            // is operator-fixable configuration — every other verb works over
-            // a remote daemon, so "internal error" on exactly this one is the
-            // hard-to-diagnose shape rule 82 forbids. Named code + remedy.
-            E::Transport { detail } => Self::UnstakeLocalNodeRequired { detail },
             E::Signer(fault) => fault.into(),
             E::Engine { context, detail } => internal_detail(context, detail),
         }
@@ -3907,15 +3870,6 @@ mod tests {
             fee_refused.code().as_i32(),
             -29109,
             "a refused fee ANSWER keeps the shared sanity-ceiling code"
-        );
-        let transport: WalletRpcError = E::Transport {
-            detail: "not loopback".into(),
-        }
-        .into();
-        assert_eq!(
-            transport.code().as_i32(),
-            -29528,
-            "a non-loopback daemon is operator config, never -32603"
         );
         // The shared-transient pair splits on data.cause, the -29511 shape.
         let syncing: WalletRpcError = E::Resyncing {

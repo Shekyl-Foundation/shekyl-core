@@ -222,9 +222,8 @@ async fn restricted_listener_is_withheld_status_and_capped_by_native_handlers() 
     const BLOCK_CAP: usize = 1000;
 
     let daemon = RegtestDaemon::start_with_restricted_listener().await;
-    let restricted = HttpRpc::new(daemon.restricted_url().to_owned())
-        .await
-        .expect("restricted rpc client");
+    let restricted =
+        HttpRpc::new(daemon.restricted_url().to_owned()).expect("restricted rpc client");
     let unrestricted = daemon.wallet_rpc();
 
     // ── daemon_status: the listener decides the disclosure ──────────────
@@ -360,9 +359,8 @@ async fn restricted_listener_hides_a_transaction_this_node_has_not_broadcast() {
     let seed = [0x5eu8; shekyl_crypto_pq::account::SEED_BYTES];
     let pair = StemSinkPair::start_for_seed(&seed).await;
     let origin = pair.origin();
-    let restricted = HttpRpc::new(origin.restricted_url().to_owned())
-        .await
-        .expect("restricted rpc client");
+    let restricted =
+        HttpRpc::new(origin.restricted_url().to_owned()).expect("restricted rpc client");
     let admin = origin.wallet_rpc();
 
     // RK-D14, on a live node. The origin holds a handshaken session to the
@@ -563,9 +561,8 @@ async fn restricted_listener_names_a_transaction_this_node_shows() {
 
     let seed = [0x5fu8; shekyl_crypto_pq::account::SEED_BYTES];
     let daemon = RegtestDaemon::start_for_seed_with_restricted_listener(&seed).await;
-    let restricted = HttpRpc::new(daemon.restricted_url().to_owned())
-        .await
-        .expect("restricted rpc client");
+    let restricted =
+        HttpRpc::new(daemon.restricted_url().to_owned()).expect("restricted rpc client");
     let (wallet, _tmp, address) = mainnet_wallet(daemon.wallet_rpc(), 0x5f);
     let arc = Arc::new(RwLock::new(wallet));
     mine_until_spendable(&daemon, &arc, MINE_BATCH_BLOCKS, MAX_MINE_BATCHES).await;

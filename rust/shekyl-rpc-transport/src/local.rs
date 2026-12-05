@@ -55,8 +55,8 @@ use zeroize::Zeroizing;
 use crate::JsonRpcError;
 
 /// The default bound on one daemon call, connect to last byte, when the
-/// caller does not name one. The owner socket, the enrolled channel, and
-/// plaintext all use it.
+/// caller does not name one. The owner socket and the enrolled channel
+/// both use it.
 pub const CALL_WITHIN: Duration = Duration::from_secs(30);
 
 /// Why a call on "this computer" did not reach the daemon. The two classes
@@ -324,7 +324,9 @@ impl LocalTarget {
     }
 
     /// POST `body` to `route` on the owner's leg and return the reply's
-    /// body: one connection, closed after the reply. `within` bounds the
+    /// body: one connection, closed after the reply. `route` is relative,
+    /// with no leading slash, and is sent as `/{route}`, the join every
+    /// transport makes ([`shekyl_rpc_client::Rpc::post`]). `within` bounds the
     /// whole call, one deadline from before the dial to the reply's last
     /// byte: a daemon that answers slowly, or a byte at a time, cannot hold
     /// the caller past it. On Unix the connect itself returns at once
@@ -342,14 +344,14 @@ impl LocalTarget {
         within: Duration,
     ) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
         let deadline = Instant::now() + within;
-        let path = format!("/{}", route.trim_start_matches('/'));
+        let path = format!("/{route}");
         let stream = self.dial_by(Some(deadline))?;
         exchange(stream, &path, body, deadline, within)
     }
 
-    /// One call of method `M`, the same envelope and checks
-    /// [`crate::SyncDaemon::call`] makes. `within` bounds the whole call,
-    /// the same bound a channel post and a plaintext post take.
+    /// One call of method `M`, the same envelope and checks a channel call
+    /// makes. `within` bounds the whole call, the same bound a channel post
+    /// takes.
     ///
     /// # Errors
     ///
@@ -1049,7 +1051,7 @@ mod tests {
             .build()
             .unwrap();
         let error = rt
-            .block_on(client.post("json_rpc", b"{}".to_vec()))
+            .block_on(client.post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, b"{}".to_vec()))
             .unwrap_err();
         assert!(matches!(error, RpcError::PeerCheck(_)), "{error:?}");
         assert_eq!(error.fault(), shekyl_rpc_client::DaemonFault::PeerCheck);
@@ -1069,7 +1071,7 @@ mod tests {
             }
         });
         let again = rt
-            .block_on(client.post("json_rpc", b"{}".to_vec()))
+            .block_on(client.post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, b"{}".to_vec()))
             .unwrap_err();
         assert!(
             matches!(again, RpcError::PeerCheck(_)),
@@ -1090,7 +1092,7 @@ mod tests {
         let (sent, outcome) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let started = Instant::now();
-            let result = target.post("json_rpc", b"{}", within);
+            let result = target.post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, b"{}", within);
             drop(sent.send((result, started.elapsed())));
         });
         outcome.recv_timeout(guard).ok()
@@ -1172,7 +1174,11 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
                 .unwrap();
         });
-        let reply = target.post("json_rpc", b"{}", Duration::from_secs(5));
+        let reply = target.post(
+            shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
+            b"{}",
+            Duration::from_secs(5),
+        );
         daemon.join().unwrap();
         assert_eq!(&reply.expect("the reply")[..], b"{}");
     }
@@ -1273,7 +1279,11 @@ mod tests {
         });
         for _ in 0..CALLS {
             let started = Instant::now();
-            let outcome = target.post("json_rpc", b"{}", Duration::from_millis(300));
+            let outcome = target.post(
+                shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
+                b"{}",
+                Duration::from_millis(300),
+            );
             assert!(
                 matches!(outcome, Err(LocalFault::Unreachable(_))),
                 "{outcome:?}"

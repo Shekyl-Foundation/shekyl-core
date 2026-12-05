@@ -263,9 +263,10 @@ through the rendezvous (`shekyl-rpc-transport`'s `local::LocalTarget`, which
 keeps this section's two failures apart). The wallet engine's own calls move
 onto it with RT-W10 step 5: with no daemon address a wallet's daemon is
 "this computer", and the failed peer check is a failure of its own in the
-engine's `Rpc`. A wallet beside a service reads the service's record only
-to say so, naming its view listener as the address to set, and dials
-nothing (Rick, 2026-11-17). §7.1 is unchanged: the rendezvous
+engine's `Rpc`. A wallet beside a service reads the service's record and
+reaches the service on the loopback channel the record names, with this
+account's key enrolled there (RT-W12 D7); a service with no channel
+listener is refused, naming `rpc-listen` as what to set on the node. §7.1 is unchanged: the rendezvous
 watch stays, and either one stops the daemon.
 
 *Plaintext loopback TCP stays as an operator option, at view* (RT-O5,
@@ -1040,7 +1041,7 @@ drives it):
     first note. RT-W10's `tx_submit` method refuses any body for which
     that verdict is false when the body has been read.
   - **Tested through hyper:** every `tx_submit` upload, for a
-    transaction of 0, 1, 26,599, 97,585 and `TX_WEIGHT_LIMIT` bytes, is
+    transaction of 0, 1, 26,599 (RT-P5's smallest), `MAX_PAYLOAD` and `TX_WEIGHT_LIMIT` bytes, is
     exactly `SUBMISSION_RECORDS` records, and the handler has them all open
     before it has the body. hyper flushes once per message in both
     directions, which is RT-P5's registered flush policy, observed. Both
@@ -1278,10 +1279,8 @@ R0 RT-7 stands: generated material only, never typed from memory.
 - **Enrollment and revocation are operator actions over the channel**:
   the methods `rpc_client_add`, `rpc_client_set`, `rpc_client_remove` and `rpc_client_list`, with `shekyl-cli`'s words `rpc client add <fingerprint> --ceiling <grants>` and the rest (`INPUT_GRAMMAR.md` IG-Q87; a ceiling is stored as its expanded grants, never as a preset's name).
   `rpc_bundle_show` gives the daemon's public bundle. No CA, no issuance key (R0 RT-4's
-  argument carries over). The plaintext listeners do not serve these
-  methods. The admin listener is reachable by any local account until
-  RT-W12 retires it (RT-O33), and an enrollment made there would outlive
-  that listener. A run-as-me daemon's owner enrolls on the owner's socket;
+  argument carries over). The plaintext view listener does not serve these
+  methods. A run-as-me daemon's owner enrolls on the owner's socket;
   a service's administrator enrolls with the console key, over the channel
   on the service's console leg (§7, RT-O37).
 - **Who may enroll, and how far (RULED, RT-O9.1).** Enrollment is the `enroll`
@@ -1606,7 +1605,7 @@ What a caller **may** ask for is its grant. How **much** work one request
 may cost is this policy. They are separate: today's restriction encodes
 both as authority, which is why an expensive public fact
 (`chain_coinbase_sum`) and a computation service (`pow`) sat behind
-the admin listener.
+full-access authority.
 
 - **What is bounded:** the four batch caps
   ([`methods.rs:249-255`](../../rust/shekyl-daemon-rpc/src/methods.rs):
@@ -1675,8 +1674,8 @@ the admin listener.
   is a compromised enrolled host on that network, the internet-facing
   website tunnel the likeliest, filling the connection limit with silent
   connections to lock the administrator out of revoking it. The owner's
-  reserve also covers local accounts reaching the plaintext view listener
-  until RT-W12. A channel connection is identified only at message 3, so
+  reserve also holds against local accounts filling the shared pool through
+  the plaintext view listener. A channel connection is identified only at message 3, so
   the console's reserve is reached through a leg only an administrator can
   open, not through a peer address: an onion service or a tunnel ending on
   the daemon's host delivers a remote client from loopback too.
@@ -1943,7 +1942,7 @@ the Python framework (`daemon.py:217-221`) and the CT-2 fixture generator
 key; paired with an eclipse, it lets someone rewind a node and then feed
 it a chain. RT-W10 step 1 built it: the row's policy is `Armed`, and
 `admit_armed` lives beside that policy (`shekyl-rpc-types` `methods.rs`).
-The HTTP request's authority admits it there, on the admin listener with
+The HTTP request's authority admits it there, on the owner's leg with
 the start switch set
 ([`authority.rs`](../../rust/shekyl-daemon-rpc/src/authority.rs)); the
 router test `pop_blocks_needs_the_armed_switch` holds that gate. The
@@ -2031,12 +2030,13 @@ a demonstrated operator recovery need returns it as a ruled capability.
   A start replaces a record a previous run left at its path, so a crash's
   leftover never names the previous endpoint, and announces what the
   record names.
-  Until RT-W12, a same-user tool reaches a run-as-me daemon on the owner's
-  socket or the plaintext admin listener. A service's shell words use its
-  console leg; a wallet reads the service record and names the view
-  listener, and dials nothing the record names (RT-W10 step 5). **RT-W12
-  rules the channel port and gives a service a loopback channel listener
-  by default before it retires the plaintext admin listener.**
+  A same-user tool reaches a run-as-me daemon on the owner's socket. A
+  service's shell words use its console leg. A service listens on a
+  loopback channel at its network's channel port by default, and its
+  record names it; a wallet on the machine reaches the service there with
+  this account's enrolled key (RT-W12 D7). No plaintext listener serves a
+  wallet: the full-access one is deleted, and the view listener holds the
+  `view` preset alone (RT-O33).
 - **Every new surface is Rust-owned** (`RULE_20_RUST_VS_CPP`). The channel listener's
   flags, the key paths, the enrolled set, and `rpc client add` / `rpc client remove`
   are parsed, stored and served in `shekyl-daemon-rpc`. Nothing is added
@@ -2243,8 +2243,8 @@ client never reaches the wrong network's node.
   address and the daemon's public bundle only when the channel is on, and
   the view listener's endpoint only when that listener is on
   (`shekyl-rpc-rendezvous`'s `ServiceRecord`, format 2). A wallet on the
-  machine reads it only to tell a service from no node: it dials nothing it
-  names, and says what to set (RT-W10 step 5).
+  machine dials the loopback channel it names, pinning the bundle, and is
+  refused when the record names no channel (RT-W12 D7).
   `<name>` is the RT-O10 derivation — the same function and the same
   known-answer test as the Unix socket and the Windows rendezvous file.
   **The service's rendezvous directory is fixed per platform and separate
@@ -2685,7 +2685,6 @@ RK-5c commit 7, 2026-10-10). RT-W13 confirms the read is gone.
 
 | What describes today's code | Removed by |
 |---|---|
-| The daemon client's `https://` arm (`rust/shekyl-rpc-transport/src/http_client.rs`, its `HttpsConnector`), and with it `hyper-rustls` and native-roots loading in the wallet's graph — not before the channel client exists (RT-O8) | RT-W12 |
 | Shipped Windows guidance that points operators at Task Scheduler (`INSTALLATION_GUIDE.md`'s service-manager paragraph): replaced by RT-16's two run modes (the scheduled task is rejected, §12) | RT-W14 |
 
 RT-W13 is the check that this table is empty: every row above gone, and
@@ -2815,4 +2814,4 @@ not only the daemon's owner.
 | RT-W12 | Clients on the channel: the engine's daemon client and `shekyl-wallet-rpc` (L1); `shekyl-cli`, which serves the console on `SyncDaemon` (RT-W15, landed 2026-11-03); `shekyl-gui-wallet`, which dials `HttpRpc::new` directly (open since R0's RT-W7 landing review, `RPC_TRANSPORT_POSTURE.md` §7 RT-O4); mobile is outside this slice (Rick, 2026-11-25); **deletes the daemon client's `https://` arm**, `hyper-rustls` and native-roots loading with it (RT-O8); shows the engine pages its requests within §6.3's batch caps (RT-O9). **Before the plaintext admin listener goes, a service listens on the channel by default:** this slice rules a channel port and gives a service a loopback channel listener without `rpc-listen` (Rick, 2026-11-14; until then `rpc-listen` is `none` by default, §7). **Once these clients have moved, plaintext loopback is re-scoped to `view` and the plaintext admin listener (`rpc-admin-listen`) is retired (RT-O33, ruled 2026-10-25):** until then the admin listener is reachable by any local user, not only the daemon's owner, which is why this slice follows RT-W11 directly. **Client contracts for a submission (close-out F2, 2026-10-22):** each client holds its own connections (hyper's `client::conn::http1`, not the pooled `Client`) and arms `SubmissionMark` on the connection it sends the submission on, and that connection carries nothing else until the response; the submission body is one complete, buffered body (`Full`), never a streaming one. **Gated on RT-P5's 4.x re-measurement** (Rick, 2026-11-12), which is made ([`rt_p5_rpc_message_sizes_20261115.md`](../benchmarks/rt_p5_rpc_message_sizes_20261115.md)); its findings F1 and F2 are ruled (Rick, 2026-11-16). **Cannot land before RT-W10 step 5** (Rick, 2026-11-13): this slice takes `submit` from the view listener, and until step 5 a GUI's engine sends over that listener, because the owner's leg has no engine `Rpc` yet; landing first breaks the GUI's sending | RT-W9, RT-W10 step 5 | authorized 2026-11-21; [client pre-flight and 2026-11-25 rulings](RPC_CHANNEL_RT_W12_PREFLIGHT.md) |
 | RT-W13 | The check that §11.2 is empty: every row gone, no reader of a deleted flag or field left | lands with RT-W10; re-run after RT-W12 and RT-W14 | not authorized |
 | RT-W14 | Service mode (RT-16): the declared-mode switch; console key and its offline reset; enroll at install; machine-wide rendezvous (on Windows a value under `HKLM\SOFTWARE\Shekyl\Rendezvous`: the installer creates the key once, together with the service account, with its final DACL, owner Administrators or SYSTEM, every account may read, only the service account, Administrators and SYSTEM may write, and no installer amends an existing key's DACL; the daemon checks it and never creates it; §7.1, Rick 2026-11-18); Windows service under a virtual account and its installer step (service first, fresh data home never adopted, inheritance broken); Linux unit under a dedicated user; machine-wide data home and ACL; Tor as the service's child; side-by-side refusal | RT-W10, RT-P8, the Rust process entry (the daemon-configuration cutover, PR #1066) | not authorized |
-| RT-W15 | R8: `shekyl-cli` serves the daemon console (`INPUT_GRAMMAR.md` §13), on `shekyl-rpc-client` and `shekyl-rpc-types` (RK-D1, `RPC_WIRE.md`); the Rust console's renderers move into it with their tests; its private HTTP client, its reply types and its free-text status matching go; the C++ console, `shekyld <command>`'s client mode and `rpc_client.h` are deleted | — | **LANDED 2026-11-03** (PR #1259). The daemon client posts through `SyncDaemon`. A refusal is the error class and the diagnostic code. The wallet session's HTTP agent is still ureq. |
+| RT-W15 | R8: `shekyl-cli` serves the daemon console (`INPUT_GRAMMAR.md` §13), on `shekyl-rpc-client` and `shekyl-rpc-types` (RK-D1, `RPC_WIRE.md`); the Rust console's renderers move into it with their tests; its private HTTP client, its reply types and its free-text status matching go; the C++ console, `shekyld <command>`'s client mode and `rpc_client.h` are deleted | — | **LANDED 2026-11-03** (PR #1259). A refusal is the error class and the diagnostic code. The daemon client now posts on the owner's leg or an enrolled channel, and the wallet session's agent is the transport's `wallet_http` (RT-W12). |
