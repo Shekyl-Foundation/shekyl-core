@@ -71,7 +71,7 @@ flood phases.
 
 **The proposition holds in every phase.** Behind, the flooding peers
 sent 3,386 batches in 30 s, against 476 on 2026-12-03: a blob past its
-session's bound is now dropped unread, so the daemon reads the flood at
+session's bound is now dropped unparsed, so the daemon reads the flood at
 the transport's pace without parsing it, and the peers send faster. The
 rig's peers share the device's four cores and spent 114 % of one doing
 so; the daemon spent 196 %, against 244 % when it parsed every blob.

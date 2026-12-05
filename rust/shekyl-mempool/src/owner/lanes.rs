@@ -165,11 +165,6 @@ impl Charge {
     pub(super) const fn amount(&self) -> usize {
         self.amount
     }
-
-    /// The bound it is charged to.
-    pub(super) const fn bound(&self) -> &Arc<SourceBound> {
-        &self.bound
-    }
 }
 
 impl Drop for Charge {
