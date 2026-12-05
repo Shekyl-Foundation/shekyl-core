@@ -162,6 +162,23 @@ pub(crate) enum BondAssemblyError {
         gindex: u64,
     },
 
+    /// A funding output the curve tree has not registered yet, so the tree
+    /// holds no captures for its membership path. The tree registers every
+    /// output the wallet holds at a refresh, and a spend never registers
+    /// one (`CA-7`: the only store read at a spend is the frontier
+    /// snapshot), so this is the window before the first refresh after the
+    /// wallet opens: wait-and-retry, like [`Self::OutputNotYetDrained`],
+    /// and never folded into it (its cause and its end are the refresh's,
+    /// not the tree's drain).
+    #[error(
+        "funding output (gindex {gindex}) is not ready to spend yet, the wallet is \
+         still syncing; retry after the next refresh"
+    )]
+    OutputNotYetRegistered {
+        /// The global output index the curve tree holds no registration for.
+        gindex: u64,
+    },
+
     /// The funding arithmetic (`floor + fee`, change split, balance rule)
     /// overflowed u64 — unreachable with consensus-bounded amounts; fail
     /// closed rather than wrap.

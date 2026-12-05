@@ -20,7 +20,7 @@ use common::wallet::{
 };
 use common::{found_group, pay_group_twice, Paid, NET};
 use shekyl_address::multisig_address::MultisigAddressPayload;
-use shekyl_curve_tree::{AssembleInput, PathParts};
+use shekyl_curve_tree::{AssembleInput, LeafSlot, WideLeafChunk, WidePath};
 use shekyl_engine_state::GroupCoin;
 use shekyl_fcmp::frost_sal::{participant, FrostError};
 use shekyl_multisig::ceremony::context::ContextError;
@@ -722,7 +722,7 @@ fn a_derivation_orders_its_inputs_by_key_image() {
 #[test]
 fn a_derivation_spends_the_intents_inputs_as_their_secrets_derive() {
     let (s, m, ..) = setup();
-    let derive_with = |records: Ledger, paths: Vec<(AssembleInput, PathParts)>| {
+    let derive_with = |records: Ledger, paths: Vec<(AssembleInput, WidePath)>| {
         DerivedSpend::derive(
             spend_paths(
                 &validate(&m.b, s.intent.clone()),
@@ -770,10 +770,13 @@ fn a_derivation_spends_the_intents_inputs_as_their_secrets_derive() {
     // A path whose leaf chunk does not hold the output it was asked for.
     let mut paths = asked(&s.paid);
     let spent = paths[0].0.output_key;
-    paths[0]
-        .1
-        .leaf_chunk
-        .retain(|leaf| leaf.output_key != spent);
+    let held = &paths[0].1.leaf;
+    let kept: Vec<LeafSlot> = held.slots()[..held.count().get()]
+        .iter()
+        .filter(|leaf| leaf.output_key != spent.to_bytes())
+        .copied()
+        .collect();
+    paths[0].1.leaf = WideLeafChunk::from_prefix(&kept).expect("the other leaf remains");
     assert!(matches!(
         derive_with(ledger(&m.b, &s.paid), paths),
         Some(DeriveError::Path { .. })

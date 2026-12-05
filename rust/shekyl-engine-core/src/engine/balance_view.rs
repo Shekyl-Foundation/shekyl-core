@@ -9,8 +9,10 @@
 //! view's [`StakedBalance`].
 //!
 //! The ledger's half is [`BalanceSummary`] whole: balance = spendable +
-//! incoming, with outgoing and unspendable beside it
+//! syncing + incoming, with outgoing and unspendable beside it
 //! (A17; the legs are defined in `shekyl-scanner`'s `balance` module).
+//! Syncing is read against the curve tree's spend-ready set as the last
+//! refresh left it (`CA-7`).
 //!
 //! Before this module the projection — how the two bonded legs sum, what an unreadable staking seal does to the staking
 //! fields — lived in `shekyl-wallet-rpc` alone, and every other consumer of
@@ -177,8 +179,18 @@ where
     R: RefreshEngine,
     P: PendingTxEngine,
 {
-    let ((summary, extra), read) =
-        engine.staking_read_with_ledger(|wallet| (wallet.balance(), under_guard(wallet)));
+    // A spendable output the curve tree cannot serve yet is not spendable
+    // yet, still syncing (`CA-7`): the set is the one the last refresh read,
+    // and before the session's first refresh nothing is registered, so
+    // nothing is served.
+    let ready = engine.curve_tree.spend_ready_remembered();
+    let served = |td: &shekyl_engine_state::TransferDetails| {
+        ready
+            .as_deref()
+            .is_some_and(|ready| ready.contains(&super::ownership::owned_output(td)))
+    };
+    let ((summary, extra), read) = engine
+        .staking_read_with_ledger(|wallet| (wallet.balance_served(served), under_guard(wallet)));
     let staking = degrade_or_loud(read)?;
     let view = project_balance(&summary, staking.as_ref().map(|v| &v.balance)).inspect_err(
         |e| tracing::warn!(error = %e, "balance projection refused a corrupt staking total"),

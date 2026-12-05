@@ -22,7 +22,7 @@ use shekyl_crypto_pq::multisig_intent::IntentSeed;
 use shekyl_crypto_pq::signature::{verify_pqc_auth, HYBRID_SCHEME_ID_ED25519_ML_DSA_65};
 use shekyl_curve_tree::{
     AssembleInput, AssembledPaths, BlockHeight, CommitmentBytes, CurveTreeRoot, Gindex,
-    OneTimePubkey, PathParts, ReferenceBlock,
+    OneTimePubkey, ReferenceBlock, WidePath,
 };
 use shekyl_engine_state::{ChainPlace, GroupCoin, GroupOutput, GroupWalletLedger};
 use shekyl_fcmp::proof::{verify, ShekylFcmpProof};
@@ -278,7 +278,7 @@ pub fn with_field_of(
 
 /// What a wallet asks its tree for, for each of `paid`'s outputs, beside
 /// the path's parts: in the intent's input order.
-pub fn asked(paid: &Paid) -> Vec<(AssembleInput, PathParts)> {
+pub fn asked(paid: &Paid) -> Vec<(AssembleInput, WidePath)> {
     paid.outputs
         .iter()
         .zip(GLOBAL_INDICES)
@@ -299,7 +299,7 @@ pub fn asked(paid: &Paid) -> Vec<(AssembleInput, PathParts)> {
 /// against the intents' reference block in a tree with `root` and
 /// `layers` (R-26).
 pub fn batch_in(
-    paths: Vec<(AssembleInput, PathParts)>,
+    paths: Vec<(AssembleInput, WidePath)>,
     root: CurveTreeRoot,
     layers: u8,
 ) -> AssembledPaths {

@@ -115,9 +115,10 @@ impl DueBlock {
             StakeEngineError::Assembly(BondAssemblyError::InsufficientFunding { .. }) => {
                 Self::Wait(PlanWait::FeeAboveFunding)
             }
-            StakeEngineError::Assembly(BondAssemblyError::OutputNotYetDrained { .. }) => {
-                Self::Wait(PlanWait::WalletBehind)
-            }
+            StakeEngineError::Assembly(
+                BondAssemblyError::OutputNotYetDrained { .. }
+                | BondAssemblyError::OutputNotYetRegistered { .. },
+            ) => Self::Wait(PlanWait::WalletBehind),
             // A node fault is named and temporary: it never ends a plan.
             StakeEngineError::Daemon(_) => Self::Wait(PlanWait::NodeUnreachable),
             other => Self::assembly("bond assembly", other),
@@ -492,13 +493,18 @@ where
             .assemble_tx(reference, assemble_inputs)
             .await
             .map_err(|e| match e {
-                // The one retryable path-assembly refusal, kept typed across
+                // The two retryable path-assembly refusals, kept typed across
                 // the boundary.
                 CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
                     BondAssemblyError::OutputNotYetDrained {
                         gindex: gindex.to_raw(),
                     }
                 }
+                CurveTreeHandleError::Client(ClientError::OutputNotRegistered {
+                    gindex, ..
+                }) => BondAssemblyError::OutputNotYetRegistered {
+                    gindex: gindex.to_raw(),
+                },
                 other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
             })?;
         // One path per input asked for, in that order, all to one tree: the
@@ -515,12 +521,7 @@ where
             .records
             .into_iter()
             .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
-            .map(|(record, path)| FundingInputContext {
-                record,
-                leaf_chunk: path.leaf_chunk,
-                c1_layers: path.c1_layers,
-                c2_layers: path.c2_layers,
-            })
+            .map(|(record, path)| FundingInputContext { record, path })
             .collect();
         stake
             .assemble_bond(handle, ticket, holdings, funding, tree_ctx, post)

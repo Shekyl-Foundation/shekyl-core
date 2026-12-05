@@ -45,6 +45,7 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::SpentRecordsDurablyPruned;
+use super::curve_tree_actor::CurveTreeHandleError;
 use super::drain_dispatch::DrainRequestError;
 use super::drain_orchestrator::DrainIntent;
 use super::drain_orchestrator::{DrainError, DrainOrchestrationError};
@@ -57,6 +58,7 @@ use super::signer::EngineSignerKind;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::SubmitSuccess;
 use super::Engine;
+use shekyl_curve_tree::ClientError;
 use shekyl_engine_file::WalletFile;
 
 /// What one drain did, projected public: the network verdict plus the
@@ -183,6 +185,15 @@ pub enum DrainToPrincipalError {
     /// The node named its own remedy. The fault is the sentence.
     #[error("{0}")]
     Daemon(shekyl_rpc_client::DaemonFault),
+    /// A persona output the drain would spend is not ready yet: the curve
+    /// tree registers the wallet's outputs at a refresh and a spend never
+    /// registers one (`CA-7`), so before the first refresh after the wallet
+    /// opens the drain waits on it. Transient; retry after the wallet syncs
+    /// (`-29111`, the send path's "not spendable yet, still syncing").
+    /// Never folded into [`Self::Unanchorable`] (the reference, not an
+    /// input) or [`Self::State`] (not a fault).
+    #[error("a persona output is not ready to spend yet; the wallet is still syncing")]
+    Syncing,
     /// A non-transient engine fault: a sealed-state read, a corrupted
     /// resident key, the curve-tree actor, or the assembly itself. Fail
     /// closed; not retryable by waiting.
@@ -251,6 +262,9 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                 DrainOrchestrationError::Plan(e) => Self::Refused {
                     detail: e.to_string(),
                 },
+                DrainOrchestrationError::Tree(CurveTreeHandleError::Client(
+                    ClientError::OutputNotRegistered { .. },
+                )) => Self::Syncing,
                 DrainOrchestrationError::Tree(e) => Self::State {
                     context: "curve tree",
                     detail: format!("{e:?}"),
@@ -422,7 +436,7 @@ mod tests {
 
     use super::super::drain_dispatch::DrainRequestError;
     use super::super::drain_orchestrator::{DrainError, DrainOrchestrationError};
-    use super::DrainToPrincipalError;
+    use super::{ClientError, CurveTreeHandleError, DrainToPrincipalError};
     use crate::engine::Engine;
 
     /// The façade's structural pins, `drain_dispatch`-tripwire style (comment
@@ -527,6 +541,23 @@ mod tests {
             unanchored,
             DrainToPrincipalError::Unanchorable { .. }
         ));
+
+        // An input the tree has not registered yet is still syncing, not a
+        // state fault (`CA-7`); any other tree refusal stays a fault.
+        let syncing: DrainToPrincipalError =
+            DrainRequestError::Drain(DrainOrchestrationError::Tree(CurveTreeHandleError::Client(
+                ClientError::OutputNotRegistered {
+                    gindex: shekyl_curve_tree::Gindex::from_raw(7),
+                    output_key: shekyl_curve_tree::OneTimePubkey::from_bytes([1; 32]),
+                },
+            )))
+            .into();
+        assert!(matches!(syncing, DrainToPrincipalError::Syncing));
+        let poisoned: DrainToPrincipalError = DrainRequestError::Drain(
+            DrainOrchestrationError::Tree(CurveTreeHandleError::Client(ClientError::Poisoned)),
+        )
+        .into();
+        assert!(matches!(poisoned, DrainToPrincipalError::State { .. }));
 
         let zero: DrainToPrincipalError =
             DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest))

@@ -21,11 +21,10 @@ use super::super::{
 use super::{lock_count, only_path, reference_at};
 use crate::store::CapturedChunk;
 use crate::types::{
-    AssembleInput, BlockHeight, ChunkLeaf, CommitmentBytes, Gindex, OneTimePubkey, ReferenceBlock,
-    TargetKind,
+    AssembleInput, BlockHeight, CommitmentBytes, Gindex, OneTimePubkey, ReferenceBlock, TargetKind,
 };
 use crate::TreePosition;
-use crate::{AssembledPaths, CurveTreeClient, PathParts};
+use crate::{AssembledPaths, CurveTreeClient, LeafSlot, WideLeafChunk, WidePath};
 use shekyl_fcmp::tree::{
     key_image_generator, selene_point_to_helios_scalar, HELIOS_CHUNK_WIDTH, SELENE_CHUNK_WIDTH,
 };
@@ -266,13 +265,13 @@ fn creation_block_of(position: u64) -> u64 {
 /// encoder's inverse would agree with it by construction. The offsets are
 /// the layout's names. A closed chunk is exactly one Selene width; a short
 /// body is not a chunk this oracle accepts.
-fn decode_identities(bytes: &[u8]) -> Vec<ChunkLeaf> {
+fn decode_identities(bytes: &[u8]) -> WideLeafChunk {
     assert_eq!(
         bytes.len(),
         SELENE_CHUNK_WIDTH * CAPTURED_IDENTITY_BYTES,
         "a closed layer-0 chunk is one full width"
     );
-    bytes
+    let leaves: Vec<LeafSlot> = bytes
         .chunks_exact(CAPTURED_IDENTITY_BYTES)
         .map(|row| {
             let mut o = [0u8; CURVE_ELEMENT_BYTES];
@@ -283,14 +282,15 @@ fn decode_identities(bytes: &[u8]) -> Vec<ChunkLeaf> {
             );
             c.copy_from_slice(&row[CAPTURED_IDENTITY_COMMITMENT_AT..CAPTURED_IDENTITY_CM_X_AT]);
             cm_x.copy_from_slice(&row[CAPTURED_IDENTITY_CM_X_AT..CAPTURED_IDENTITY_BYTES]);
-            ChunkLeaf {
-                output_key: OneTimePubkey::from_bytes(o),
+            LeafSlot {
+                output_key: o,
                 key_image_gen: key_image_generator(&o),
-                commitment: CommitmentBytes::from_bytes(c),
+                commitment: c,
                 cm_x,
             }
         })
-        .collect()
+        .collect();
+    WideLeafChunk::from_prefix(&leaves).expect("a closed chunk is one width")
 }
 
 fn held_at(client: &CurveTreeClient, end_leaf: u64) -> Vec<CapturedChunk> {
@@ -340,7 +340,7 @@ fn a_captured_chunk_equals_what_assembly_builds() {
     // Layer 0: the siblings as a path carries them.
     assert_eq!(
         decode_identities(&body_at(&held, 0)),
-        path.leaf_chunk.as_slice(),
+        path.leaf,
         "the captured leaf chunk must be the leaf chunk assembly builds"
     );
 
@@ -358,11 +358,12 @@ fn a_captured_chunk_equals_what_assembly_builds() {
         })
         .collect();
     assert_eq!(
-        captured, path.c2_layers[0],
+        captured,
+        path.c2[0].children().to_vec(),
         "the captured layer-1 chunk must be the branch assembly walks"
     );
     assert_eq!(
-        path.c1_layers.len(),
+        path.c1.len(),
         1,
         "the layer-2 branch is the root's child set, which never closes — it \
          comes from the ring snapshot, not from a capture"
@@ -1111,6 +1112,72 @@ fn fork_between() -> BlockHeight {
     BlockHeight::from_raw(keep)
 }
 
+/// The held captures equal the capture table after every kind of write the
+/// client makes (`CA-7`): the fold's ingest, the late registration's
+/// backfill, a rollback, and the clear a replay starts with. The spend reads
+/// only the held set, so a write that reached the table and not the held
+/// set would serve a path the table no longer agrees with.
+#[test]
+fn the_held_captures_equal_the_table_after_every_write() {
+    let agree = |client: &CurveTreeClient, after: &str| {
+        assert_eq!(
+            client.store.held_rows_for_test(),
+            client.store.capture_rows_for_test(),
+            "the held captures differ from the table after {after}"
+        );
+    };
+
+    // The fold's ingest writes rows for the outputs registered before it.
+    let (mut client, _) = drained_chunks(&[SURVIVES, REMOVED]);
+    assert!(
+        !client.store.capture_rows_for_test().is_empty(),
+        "the ingest must have captured something, or the comparison is empty"
+    );
+    agree(&client, "the ingest");
+
+    // The backfill writes rows for a registration after the drain.
+    assert_eq!(
+        client
+            .register_owned(Gindex::from_raw(OWNED_POSITION), owned_key(OWNED_POSITION))
+            .expect("a live client registers"),
+        OwnedRegistration::AfterDrain,
+    );
+    // A row holds every layer captured at its key, so count chunks: the
+    // backfill's layer-0 chunk lands in a row the fold already wrote at its
+    // layer-1 key (`OWNED_POSITION` closes both).
+    let chunks = |client: &CurveTreeClient| -> usize {
+        client
+            .store
+            .capture_rows_for_test()
+            .iter()
+            .map(|(_, layers)| layers.len())
+            .sum()
+    };
+    let before = chunks(&client);
+    client.reconcile_captures().expect("reconciliation runs");
+    assert!(
+        chunks(&client) > before,
+        "the backfill must have written a chunk"
+    );
+    agree(&client, "the backfill");
+
+    // A rollback deletes every row at or above the cut.
+    let before = client.store.capture_rows_for_test().len();
+    client
+        .rollback_to_fork(fork_between())
+        .expect("the fork rolls back");
+    assert!(
+        client.store.capture_rows_for_test().len() < before,
+        "the rollback must have dropped a row"
+    );
+    agree(&client, "the rollback");
+
+    // A replay clears the store first.
+    client.store.clear().expect("the store clears");
+    assert!(client.store.held_rows_for_test().is_empty());
+    agree(&client, "the clear");
+}
+
 /// A rollback drops a registration exactly when its output is gone.
 ///
 /// Three states, because the rule has to get all three right and two
@@ -1300,7 +1367,7 @@ fn a_reorg_past_creation_retires_the_registration_and_rebinds_it() {
         - 1;
     assert_eq!(
         decode_identities(&body_at(&held_at(&client, end_leaf), 0)),
-        path.leaf_chunk.as_slice(),
+        path.leaf,
         "the capture at the new position must be the leaf chunk assembly builds \
          from the post-reorg tree"
     );
@@ -1411,7 +1478,7 @@ fn rebuilt_path(
     client: &CurveTreeClient,
     position: u64,
     reference: &ReferenceBlock,
-) -> (PathParts, u8) {
+) -> (WidePath, u8) {
     use shekyl_fcmp::tree::{
         build_layers, chunk_width, helios_point_to_selene_scalar, layer_is_selene,
         selene_point_to_helios_scalar,
@@ -1425,15 +1492,16 @@ fn rebuilt_path(
 
     let leaf_start = pos / SELENE_CHUNK_WIDTH * SELENE_CHUNK_WIDTH;
     let leaf_end = (leaf_start + SELENE_CHUNK_WIDTH).min(drained.len());
-    let leaf_chunk: Vec<ChunkLeaf> = drained[leaf_start..leaf_end]
+    let leaf_chunk: Vec<LeafSlot> = drained[leaf_start..leaf_end]
         .iter()
-        .map(|e| ChunkLeaf {
-            output_key: e.identity.output_key,
+        .map(|e| LeafSlot {
+            output_key: *e.identity.output_key.as_bytes(),
             key_image_gen: key_image_generator(e.identity.output_key.as_bytes()),
-            commitment: e
+            commitment: *e
                 .identity
                 .commitment
-                .expect("a drained leaf carries a commitment"),
+                .expect("a drained leaf carries a commitment")
+                .as_bytes(),
             cm_x: e.cm_x(),
         })
         .collect();
@@ -1465,11 +1533,8 @@ fn rebuilt_path(
         node = parent;
     }
     (
-        PathParts {
-            leaf_chunk,
-            c1_layers,
-            c2_layers,
-        },
+        WidePath::from_narrow(&leaf_chunk, &c1_layers, &c2_layers)
+            .expect("the tree's own chunks fit their widths"),
         depth,
     )
 }
@@ -1559,7 +1624,7 @@ fn a_path_from_captures_equals_the_rebuilt_one_with_every_foreign_leaf_gone() {
         "the test-side rebuild must fold to the reference root, or it is no oracle"
     );
     assert!(
-        only_path(&full).leaf_chunk().len() > 1,
+        only_path(&full).wide().leaf.count().get() > 1,
         "the owned leaf's real chunk holds its siblings; a one-leaf chunk here would \
          mean the fixture, not the mechanism, is doing the work"
     );
@@ -1666,7 +1731,7 @@ fn an_owned_leaf_in_the_open_leaf_chunk_assembles_from_the_tail() {
     let input = input_at(&twin, tip, position);
     let full = rebuilt_batch(&twin, position, &input, &reference);
     assert_eq!(
-        only_path(&full).leaf_chunk().len(),
+        only_path(&full).wide().leaf.count().get(),
         into_tail,
         "the open chunk is the tail"
     );
@@ -1686,6 +1751,15 @@ fn an_owned_leaf_in_the_open_leaf_chunk_assembles_from_the_tail() {
         .assemble_paths(std::slice::from_ref(&input), &reference)
         .expect("the open chunk assembles from the tail and the snapshot");
     assert_eq!(sparse, full, "the open-tail path is the rebuilt path");
+    // Its 33 padding slots hold a point outside the prime-order subgroup:
+    // the fold that names a failing layer reads each slot with whether it is
+    // padding, as the prover does, so a path that reaches its root folds.
+    assert_eq!(
+        crate::assemble::verify_path_against_its_branches(only_path(&sparse), &sparse.tree()),
+        Ok(()),
+        "an open-chunk path folds onto its root"
+    );
+    assert!(sparse.diagnose().is_ok(), "diagnose agrees with the fold");
 }
 
 /// A reference height the ring no longer holds is refused by name.
@@ -1939,4 +2013,341 @@ fn a_captured_child_that_is_not_a_point_is_refused_not_a_panic() {
             .is_err(),
         "still refusing, still live: the client was not poisoned by the refusal"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The sweep: a whole offer keeps exactly what its outputs need (CA-7)
+// ---------------------------------------------------------------------------
+
+/// The owned output in leaf chunk 0, which shares layer-1 node 0 with
+/// [`OWNED_POSITION`] (that node covers leaves `0..=683`).
+const SHARES_NODE: u64 = 0;
+
+/// The `(end_leaf, layer)` keys the table holds, in key order.
+fn held_keys(client: &CurveTreeClient) -> Vec<(u64, u8)> {
+    client
+        .store
+        .capture_rows_for_test()
+        .into_iter()
+        .flat_map(|(end_leaf, chunks)| chunks.into_iter().map(move |c| (end_leaf, c.layer)))
+        .collect()
+}
+
+fn pair(gindex: u64) -> (Gindex, OneTimePubkey) {
+    (Gindex::from_raw(gindex), owned_key(gindex))
+}
+
+/// A whole offer, as the refresh makes it: register, then sweep.
+fn offer(
+    client: &mut CurveTreeClient,
+    offered: &[(Gindex, OneTimePubkey)],
+    expected: &[crate::ExpectedOutput],
+) -> crate::CaptureSweep {
+    client.sync_owned(offered).expect("a live client syncs");
+    client
+        .sweep_captures(offered, expected)
+        .expect("a live client sweeps")
+}
+
+/// The path the whole tree gives the output at `position`, from a twin
+/// client that captured nothing.
+fn whole_tree_path(
+    tip: BlockHeight,
+    position: u64,
+) -> (AssembleInput, ReferenceBlock, AssembledPaths) {
+    let (twin, _) = drained_chunks(&[]);
+    let reference = reference_at(&twin, tip);
+    let input = input_at(&twin, tip, position);
+    let full = rebuilt_batch(&twin, position, &input, &reference);
+    (input, reference, full)
+}
+
+/// An offer that stops naming an output sweeps the chunks only it was due
+/// and keeps the one a remaining output's path reads; the remaining output
+/// still assembles the path the whole tree gives; the held set follows the
+/// table; and the same offer again sweeps nothing.
+#[test]
+fn a_sweep_keeps_the_chunk_a_remaining_output_shares() {
+    let (mut client, tip) = drained_chunks(&[OWNED_POSITION, SHARES_NODE, FOREIGN_CHUNK_END]);
+    let end_of_chunk_0 = SELENE_CHUNK_WIDTH as u64 - 1;
+    assert_eq!(
+        held_keys(&client),
+        vec![
+            (end_of_chunk_0, 0),
+            (OWNED_POSITION, 0),
+            (OWNED_POSITION, 1),
+            (FOREIGN_CHUNK_END, 0),
+        ],
+        "the fold captured each owned output's closed chunks"
+    );
+
+    let offered = [pair(SHARES_NODE), pair(FOREIGN_CHUNK_END)];
+    assert_eq!(
+        offer(&mut client, &offered, &[]),
+        crate::CaptureSweep {
+            registrations_dropped: 1,
+            bodies_deleted: 1,
+        }
+    );
+    assert_eq!(
+        held_keys(&client),
+        vec![
+            (end_of_chunk_0, 0),
+            (OWNED_POSITION, 1),
+            (FOREIGN_CHUNK_END, 0),
+        ],
+        "the departed output's leaf chunk goes; layer-1 node 0 stays for {SHARES_NODE}"
+    );
+    assert_eq!(
+        client.store.held_rows_for_test(),
+        client.store.capture_rows_for_test(),
+        "the held set follows the sweep"
+    );
+    assert!(!client
+        .owned_outputs
+        .contains_key(&Gindex::from_raw(OWNED_POSITION)));
+    assert!(!client.owned_positions.contains_key(&OWNED_POSITION));
+
+    let swept = client.store.capture_rows_for_test();
+    assert_eq!(
+        offer(&mut client, &offered, &[]),
+        crate::CaptureSweep::default(),
+        "the same offer again sweeps nothing"
+    );
+    assert_eq!(client.store.capture_rows_for_test(), swept);
+
+    let (input, reference, full) = whole_tree_path(tip, SHARES_NODE);
+    keep_only(&mut client, input.gindex);
+    let path = client
+        .assemble_paths(std::slice::from_ref(&input), &reference)
+        .expect("the remaining output assembles after the sweep");
+    assert_eq!(path, full, "the sweep kept every chunk its path reads");
+}
+
+/// The first whole offer after a restart sweeps what an earlier session
+/// left: the registry does not persist, so a spent output's captures, or a
+/// persona output's whose record was pruned before the wallet closed, are
+/// named by nothing and go, every layer, since nothing remains to share
+/// them.
+#[test]
+fn the_first_sweep_after_open_takes_what_an_earlier_session_left() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION, FOREIGN_CHUNK_END]);
+    // A restart loses the registry.
+    client.owned_outputs.clear();
+    client.owned_positions.clear();
+    let report = offer(&mut client, &[pair(FOREIGN_CHUNK_END)], &[]);
+    assert_eq!(report.registrations_dropped, 0, "nothing was registered");
+    assert_eq!(
+        report.bodies_deleted, 2,
+        "the unnamed output's leaf chunk and layer-1 node 0"
+    );
+    assert_eq!(held_keys(&client), vec![(FOREIGN_CHUNK_END, 0)]);
+    assert_eq!(
+        client.store.held_rows_for_test(),
+        client.store.capture_rows_for_test()
+    );
+}
+
+/// An output registered from an expectation stays while the offer still
+/// expects it, though the wallet's records do not name it yet: its chunks
+/// close before the persona's scan reaches it. Once the offer neither
+/// names nor expects it, it goes.
+#[test]
+fn a_sweep_keeps_an_expected_outputs_registration_and_captures() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION, FOREIGN_CHUNK_END]);
+    let expected = [crate::ExpectedOutput {
+        tx_hash: shekyl_types::TxHash::from_bytes([0x5a; 32]),
+        vout: 0,
+        output_key: owned_key(FOREIGN_CHUNK_END),
+    }];
+    let report = offer(&mut client, &[pair(OWNED_POSITION)], &expected);
+    assert_eq!(report, crate::CaptureSweep::default());
+    assert!(client
+        .owned_outputs
+        .contains_key(&Gindex::from_raw(FOREIGN_CHUNK_END)));
+    assert!(held_keys(&client).contains(&(FOREIGN_CHUNK_END, 0)));
+
+    let report = offer(&mut client, &[pair(OWNED_POSITION)], &[]);
+    assert_eq!(
+        report,
+        crate::CaptureSweep {
+            registrations_dropped: 1,
+            bodies_deleted: 1,
+        }
+    );
+    assert!(!held_keys(&client).contains(&(FOREIGN_CHUNK_END, 0)));
+}
+
+/// A chunk swept wrongly is recoverable: an offer that leaves out an output
+/// the wallet still holds costs it its captures, and the next offer that
+/// names it registers it after the drain, so the backfill rebuilds every
+/// chunk it is due, the same bytes the fold first wrote, and its path
+/// assembles as the whole tree gives it.
+#[test]
+fn a_wrongly_swept_output_is_rebuilt_when_offered_again() {
+    let (mut client, tip) = drained_chunks(&[OWNED_POSITION, SHARES_NODE]);
+    let folded = client.store.capture_rows_for_test();
+
+    // `OWNED_POSITION` left out by mistake: its leaf chunk goes, and layer-1
+    // node 0 stays only because `SHARES_NODE` is due it.
+    offer(&mut client, &[pair(SHARES_NODE)], &[]);
+    assert!(!held_keys(&client).contains(&(OWNED_POSITION, 0)));
+
+    client
+        .sync_owned(&[pair(OWNED_POSITION), pair(SHARES_NODE)])
+        .map(|sync| {
+            assert_eq!(sync.after_drain, 1, "it registers after the drain");
+            let report = sync.reconciliation.expect("owed, so reconciled");
+            assert_eq!(report.chunks_written, 1, "its leaf chunk, rebuilt");
+            assert!(report.leaves_rebuilt > 0);
+        })
+        .expect("a live client syncs");
+    assert_eq!(client.store.capture_rows_for_test(), folded);
+    assert_eq!(client.store.held_rows_for_test(), folded);
+
+    let (input, reference, full) = whole_tree_path(tip, OWNED_POSITION);
+    keep_only(&mut client, input.gindex);
+    let path = client
+        .assemble_paths(std::slice::from_ref(&input), &reference)
+        .expect("the rebuilt output assembles");
+    assert_eq!(path, full);
+}
+
+/// A rollback inside the margin after a sweep leaves every remaining
+/// output's path intact: the re-drain captures again what the rollback
+/// un-finalized for a registered output, the departed output's chunk does
+/// not come back, and the output the sweep kept a chunk for assembles the
+/// whole tree's path.
+#[test]
+fn a_rollback_after_a_sweep_keeps_every_remaining_path() {
+    let (mut client, tip) = drained_chunks(&[OWNED_POSITION, SHARES_NODE, FOREIGN_CHUNK_END]);
+    let end_of_chunk_0 = SELENE_CHUNK_WIDTH as u64 - 1;
+    offer(
+        &mut client,
+        &[pair(OWNED_POSITION), pair(FOREIGN_CHUNK_END)],
+        &[],
+    );
+    assert!(!held_keys(&client).contains(&(end_of_chunk_0, 0)));
+
+    // Un-finalize the last leaf chunk, which only `FOREIGN_CHUNK_END` owns,
+    // then drain forward again.
+    let cutoff = tip - BlockCount::ONE;
+    let drained = crate::recon::drained_sorted(&client.entries, cutoff);
+    let maturity =
+        drained[usize::try_from(FOREIGN_CHUNK_END).expect("position fits usize")].maturity;
+    client
+        .rollback_to_fork(maturity)
+        .expect("the fork rolls back");
+    assert!(!held_keys(&client).contains(&(FOREIGN_CHUNK_END, 0)));
+    let end = tip
+        .checked_add(BlockCount::ONE)
+        .expect("tip has a successor");
+    for height in (maturity + BlockCount::ONE).ordinals_until(end) {
+        let txs: Vec<TxLeafInputs<'_>> = Vec::new();
+        client
+            .ingest_block(BlockLeaves { height, txs: &txs })
+            .expect("a re-drain ingests");
+    }
+    assert_eq!(
+        held_keys(&client),
+        vec![
+            (OWNED_POSITION, 0),
+            (OWNED_POSITION, 1),
+            (FOREIGN_CHUNK_END, 0),
+        ],
+        "the registered output's chunk is captured again; the departed one's is not"
+    );
+    assert_eq!(
+        client.store.held_rows_for_test(),
+        client.store.capture_rows_for_test()
+    );
+
+    let (input, reference, full) = whole_tree_path(tip, OWNED_POSITION);
+    keep_only(&mut client, input.gindex);
+    let path = client
+        .assemble_paths(std::slice::from_ref(&input), &reference)
+        .expect("a remaining output assembles after the sweep and the rollback");
+    assert_eq!(path, full);
+}
+
+/// A spend's assembly reads storage once, for the reference's ring row, and
+/// nothing else (`CA-7`): every capture comes from the held set and the open
+/// leaf chunk from the held tail. Graded on a closed path, on a path in the
+/// open leaf chunk, and on one batch holding both, which still reads once.
+#[test]
+fn assembly_reads_only_the_ring_row() {
+    let into_tail = 5usize;
+    let counts = counts_totalling(CHUNKS * SELENE_CHUNK_WIDTH + into_tail);
+    let tip = tip_for(&counts);
+    let open = (CHUNKS * SELENE_CHUNK_WIDTH) as u64 + 2;
+
+    let mut client = CurveTreeClient::new();
+    for gindex in [OWNED_POSITION, open] {
+        client
+            .register_owned(Gindex::from_raw(gindex), owned_key(gindex))
+            .expect("a live client registers");
+    }
+    ingest_fixture(&mut client, tip, &counts);
+    let reference = reference_at(&client, tip);
+    let closed_input = input_at(&client, tip, OWNED_POSITION);
+    let open_input = input_at(&client, tip, open);
+
+    for (what, inputs) in [
+        ("a closed path", vec![closed_input]),
+        ("a path in the open leaf chunk", vec![open_input]),
+        ("a batch of both", vec![closed_input, open_input]),
+    ] {
+        client.store.take_reads_for_test();
+        client
+            .assemble_paths(&inputs, &reference)
+            .unwrap_or_else(|e| panic!("{what} assembles: {e:?}"));
+        assert_eq!(
+            client.store.take_reads_for_test(),
+            vec!["frontier_snapshot_at"],
+            "{what}: the ring row is the only storage read"
+        );
+    }
+}
+
+/// The spend-ready set is exactly the registered outputs whose position is
+/// resolved: an output registered before its leaf drains is not in it, nor
+/// one never registered, nor one a sweep dropped until a refresh offers it
+/// again. A poisoned client refuses to answer.
+#[test]
+fn the_spend_ready_set_holds_only_registered_and_resolved_outputs() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION, SHARES_NODE]);
+    let undrained = u64::try_from(CHUNKS * SELENE_CHUNK_WIDTH).expect("fits u64") + 5;
+    assert_eq!(
+        client
+            .register_owned(Gindex::from_raw(undrained), owned_key(undrained))
+            .expect("a live client registers"),
+        OwnedRegistration::BeforeDrain,
+    );
+    let ready = client.spend_ready().expect("a live client answers");
+    assert_eq!(
+        ready,
+        [pair(SHARES_NODE), pair(OWNED_POSITION)]
+            .into_iter()
+            .collect(),
+        "registered and drained; the undrained and the unregistered are left out"
+    );
+    assert!(!ready.contains(&pair(FOREIGN_CHUNK_END)));
+
+    offer(&mut client, &[pair(SHARES_NODE)], &[]);
+    let swept = client.spend_ready().expect("a live client answers");
+    assert_eq!(swept, [pair(SHARES_NODE)].into_iter().collect());
+
+    client
+        .sync_owned(&[pair(OWNED_POSITION), pair(SHARES_NODE)])
+        .expect("a live client syncs");
+    assert!(client
+        .spend_ready()
+        .expect("a live client answers")
+        .contains(&pair(OWNED_POSITION)));
+
+    client.poisoned = true;
+    assert!(matches!(
+        client.spend_ready(),
+        Err(crate::ClientError::Poisoned)
+    ));
 }

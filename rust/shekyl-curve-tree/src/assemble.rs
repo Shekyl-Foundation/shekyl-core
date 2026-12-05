@@ -13,7 +13,9 @@
 //! wrong tree is a wrong proof, so assembly applies the integrity gate (§3.3)
 //! before building. The gate is [`CurveTreeClient::root_and_depth_at`]: one
 //! reading supplies the root and the depth the batch is stamped with. A batch
-//! reads its branches from the capture table and the frontier snapshot; an
+//! reads its branches from the held captures (the capture table, held in
+//! memory and read whole by one pass per layer per batch, `CA-7`) and the
+//! frontier snapshot; an
 //! input not registered is refused by name. The gate does not see those
 //! branches; the spend's membership self-verify (the daemon's verifier, in
 //! the signer) proves each path reaches the root, and only when it fails does
@@ -29,11 +31,11 @@
 //!
 //! - The leaf chunk hashes to a **C1 (Selene)** point; its x-coordinates feed
 //!   a **C2 (Helios)** node; that feeds C1; alternating upward. So the odd
-//!   tree layers (1, 3, …) are Helios → [`AssembledPath::c2_layers`], and the
-//!   even internal layers (2, 4, …) are Selene → [`AssembledPath::c1_layers`].
+//!   tree layers (1, 3, …) are Helios → the path's [`WidePath::c2`], and the
+//!   even internal layers (2, 4, …) are Selene → its [`WidePath::c1`].
 //! - Each branch is the **full child chunk** of the path node (siblings are
-//!   not excluded); the prover pads each chunk to the layer width, so only the
-//!   real children are emitted here.
+//!   not excluded), held at the layer width with zero past the real children
+//!   ([`WideBranch`]), as the leaf chunk is held at its width (`CA-7`).
 //! - The topmost branch is the root node's children; the root *point* itself
 //!   is excluded (it is supplied separately as the batch's
 //!   [`TreeContext::tree_root`], the prover's `TreeRoot`). The C3 invariant
@@ -42,24 +44,24 @@
 //!
 //! See `docs/design/CURVE_TREE_CLIENT.md` §3.5 / §5.
 
-use crate::assemble_width::{branch_holds, owned_position, select_layer_source};
+use crate::assemble_width::{branch_holds, leaf_chunk_at, owned_position, select_layer_source};
 use crate::client::{
-    ChunkSpan, ClientError, CurveTreeClient, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT,
-    CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT, CURVE_ELEMENT_BYTES,
-    NODE_CHILD_BYTES,
+    ChunkSpan, ClientError, CurveTreeClient, CURVE_ELEMENT_BYTES, NODE_CHILD_BYTES,
 };
-use crate::store::StoreError;
-use crate::types::{
-    AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreeContext,
-    TreePosition,
-};
+use crate::frontier::Frontier;
+use crate::store::{HeldBody, StoreError};
+use crate::types::{AssembleInput, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreeContext};
 use shekyl_fcmp::fixed_width::select_word;
 use shekyl_fcmp::tree::{
-    chunk_width, hash_grow_helios, hash_grow_selene, helios_hash_init,
-    helios_point_to_selene_scalar, key_image_generator, layer_is_selene, selene_hash_init,
-    selene_point_to_helios_scalar, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
+    hash_grow_helios, hash_grow_selene, helios_hash_init, helios_point_to_selene_scalar,
+    layer_is_selene, leaf_from_chunk_slot, selene_hash_init, selene_point_to_helios_scalar,
+    SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
 };
-use subtle::{Choice, ConditionallySelectable, ConstantTimeLess};
+use shekyl_fcmp::wide_path::{WideBranch, WidePath};
+use subtle::ConstantTimeLess;
+
+#[cfg(test)]
+pub(crate) mod marked;
 
 /// A locally-assembled FCMP++ membership path for one owned output, public
 /// material only (no secrets, no `ZeroizeOnDrop`). The secret-bearing
@@ -79,18 +81,19 @@ use subtle::{Choice, ConditionallySelectable, ConstantTimeLess};
 /// the batch holds the one tree all its paths are to
 /// ([`AssembledPaths::tree`]).
 ///
-/// `c1_layers`/`c2_layers` are node x-coordinate scalars, each layer the
-/// **full chunk including the path node** (siblings are not excluded),
-/// ordered bottom-to-top, matching the FCMP++ prover's `Path`. The C3
-/// invariant `c1_layers.len() + c2_layers.len() + 1 == tree_depth` holds on
-/// a successful assembly (the leaf layer is the `+1`; the root layer is
+/// The branches ([`WidePath::c1`], [`WidePath::c2`]) are node x-coordinate
+/// scalars, each layer the **whole chunk including the path node**
+/// (siblings are not excluded) held at its layer's width, zero past the real
+/// children, ordered bottom-to-top, matching the FCMP++ prover's `Path`.
+/// The C3 invariant `c1.len() + c2.len() + 1 == tree_depth` holds on a
+/// successful assembly (the leaf layer is the `+1`; the root layer is
 /// excluded — it is the prover's `TreeRoot`).
 ///
 /// A path is read, never built, outside this crate:
 ///
 /// ```
 /// fn branches(path: &shekyl_curve_tree::AssembledPath) -> usize {
-///     path.c1_layers().len() + path.c2_layers().len()
+///     path.wide().c1.len() + path.wide().c2.len()
 /// }
 /// ```
 ///
@@ -99,32 +102,13 @@ use subtle::{Choice, ConditionallySelectable, ConstantTimeLess};
 /// ```compile_fail,E0451
 /// use shekyl_curve_tree::AssembledPath;
 ///
-/// let made_up = AssembledPath {
-///     leaf_chunk: Vec::new(),
-///     c1_layers: Vec::new(),
-///     c2_layers: Vec::new(),
-/// };
+/// let made_up = AssembledPath { path: todo!() };
 /// ```
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AssembledPath {
-    /// The path leaf node's outputs (including the target), in chunk order.
-    leaf_chunk: Vec<ChunkLeaf>,
-    /// Selene-node chunks as x-coordinate scalars, bottom-to-top.
-    c1_layers: Vec<Vec<[u8; 32]>>,
-    /// Helios-node chunks as x-coordinate scalars, bottom-to-top.
-    c2_layers: Vec<Vec<[u8; 32]>>,
-}
-
-/// An [`AssembledPath`] taken apart by [`AssembledPath::into_parts`]: plain
-/// data, which no public function turns back into a path.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct PathParts {
-    /// The path leaf node's outputs (including the target), in chunk order.
-    pub leaf_chunk: Vec<ChunkLeaf>,
-    /// Selene-node chunks as x-coordinate scalars, bottom-to-top.
-    pub c1_layers: Vec<Vec<[u8; 32]>>,
-    /// Helios-node chunks as x-coordinate scalars, bottom-to-top.
-    pub c2_layers: Vec<Vec<[u8; 32]>>,
+    /// The path at the circuit's width (`CA-7`): the leaf chunk holding the
+    /// spent output and both branch sets, bottom to top.
+    path: WidePath,
 }
 
 /// Every membership path of one transaction, as the assembler made them
@@ -237,23 +221,14 @@ impl AssembledPaths {
     pub fn from_parts_unchecked(
         reference: ReferenceBlock,
         tree_depth: u8,
-        paths: Vec<(AssembleInput, PathParts)>,
+        paths: Vec<(AssembleInput, WidePath)>,
     ) -> Self {
         Self {
             reference,
             tree_depth,
             paths: paths
                 .into_iter()
-                .map(|(input, parts)| {
-                    (
-                        input,
-                        AssembledPath {
-                            leaf_chunk: parts.leaf_chunk,
-                            c1_layers: parts.c1_layers,
-                            c2_layers: parts.c2_layers,
-                        },
-                    )
-                })
+                .map(|(input, path)| (input, AssembledPath { path }))
                 .collect(),
         }
     }
@@ -269,33 +244,20 @@ fn tree_at(reference: &ReferenceBlock, depth: u8) -> TreeContext {
 }
 
 impl AssembledPath {
-    /// The path leaf node's outputs (including the target), in chunk order.
+    /// The path at the circuit's width. A reader walks every slot of its
+    /// leaf chunk with whether it is real; no reader gets the real leaves
+    /// as a shorter slice (`CA-7`).
     #[must_use]
-    pub fn leaf_chunk(&self) -> &[ChunkLeaf] {
-        &self.leaf_chunk
+    pub fn wide(&self) -> &WidePath {
+        &self.path
     }
 
-    /// Selene-node chunks as x-coordinate scalars, bottom-to-top.
+    /// The path, for a reader that consumes it (a signer moving it into its
+    /// spend input). Plain data: no public function turns it back into an
+    /// [`AssembledPath`].
     #[must_use]
-    pub fn c1_layers(&self) -> &[Vec<[u8; 32]>] {
-        &self.c1_layers
-    }
-
-    /// Helios-node chunks as x-coordinate scalars, bottom-to-top.
-    #[must_use]
-    pub fn c2_layers(&self) -> &[Vec<[u8; 32]>] {
-        &self.c2_layers
-    }
-
-    /// The path's parts, for a reader that consumes them (a signer moving
-    /// the branches into its spend input).
-    #[must_use]
-    pub fn into_parts(self) -> PathParts {
-        PathParts {
-            leaf_chunk: self.leaf_chunk,
-            c1_layers: self.c1_layers,
-            c2_layers: self.c2_layers,
-        }
+    pub fn into_parts(self) -> WidePath {
+        self.path
     }
 }
 
@@ -331,7 +293,7 @@ pub enum PathRootFault {
 ///
 /// The store gate is [`CurveTreeClient::root_and_depth_at`]: it checks the
 /// reference's root and supplies the depth. The branches come from the route
-/// that assembled the path — the capture table and the frontier snapshot, or
+/// that assembled the path — the held captures and the frontier snapshot, or
 /// the rebuild of replay-held `entries`. [`TreeContext::tree_root`] is copied
 /// from the reference, so the gate's two answers do not see the branches.
 /// This fold reads the path.
@@ -369,20 +331,30 @@ pub(crate) fn verify_path_against_its_branches(
 ) -> Result<(), PathRootFault> {
     const ZERO: [u8; 32] = [0u8; 32];
 
-    // Layer 0: the leaf chunk hashes to a Selene point.
-    let mut leaf_scalars: Vec<[u8; 32]> =
-        Vec::with_capacity(path.leaf_chunk.len() * SCALARS_PER_LEAF);
-    for leaf in &path.leaf_chunk {
-        let scalars = leaf.scalars().ok_or(PathRootFault::LeafRejected)?;
-        leaf_scalars.extend_from_slice(&scalars);
+    // Layer 0: the leaf chunk hashes to a Selene point. Every slot is
+    // hashed: a padding slot's scalars are zeros, which the hash absorbs as
+    // the narrow chunk's. A padding slot's point is outside the prime-order
+    // subgroup, so each slot is read with whether it is padding, as the
+    // prover reads it.
+    let path = &path.path;
+    let mut leaf_scalars: Vec<[u8; 32]> = Vec::with_capacity(SELENE_CHUNK_WIDTH * SCALARS_PER_LEAF);
+    let count = path.leaf.count();
+    for (j, leaf) in path.leaf.slots().iter().enumerate() {
+        let scalars =
+            leaf_from_chunk_slot(leaf, !count.is_real(j)).ok_or(PathRootFault::LeafRejected)?;
+        leaf_scalars.extend(scalars.chunks_exact(32).map(|word| {
+            let mut scalar = [0u8; 32];
+            scalar.copy_from_slice(word);
+            scalar
+        }));
     }
     let mut point = hash_grow_selene(&selene_hash_init(), 0, &ZERO, &leaf_scalars)
         .ok_or(PathRootFault::LeafChunkRejected)?;
 
     // Layers 1..depth: the child must be in its parent's branch, and the
     // branch hashes to the parent.
-    let mut c1 = path.c1_layers.iter();
-    let mut c2 = path.c2_layers.iter();
+    let mut c1 = path.c1.iter().map(|chunk| &chunk.children()[..]);
+    let mut c2 = path.c2.iter().map(|chunk| &chunk.children()[..]);
     for layer in 1..tree.tree_depth {
         let selene = layer_is_selene(layer);
         let branch = if selene { c1.next() } else { c2.next() }.ok_or(PathRootFault::ShortPath)?;
@@ -419,10 +391,10 @@ pub(crate) fn verify_path_against_its_branches(
 ///
 /// The encoder in `client::capture` writes the same offsets into a fixed
 /// row. This read is written out beside it, so the two can disagree and a
-/// pass can see it. A swapped offset moves both; the leaf rows the chunk is
-/// also read from do not use the offsets, so a disagreement still fails the
-/// oracle.
-fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
+/// pass can see it. A swapped offset moves both; the held tail the open
+/// chunk is copied from does not use the offsets, so a disagreement still
+/// fails the oracle.
+pub(crate) fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
     let mut word = [0u8; CURVE_ELEMENT_BYTES];
     word.copy_from_slice(&row[at..at + CURVE_ELEMENT_BYTES]);
     word
@@ -442,9 +414,11 @@ fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
 /// as a corrupt store, where an `expect` would have taken the wallet down
 /// with it.
 ///
-/// Every slot of `children` is converted, then the branch keeps the first
-/// `count` (`CA-7`): the caller pads past the real children with slot 0, so
-/// the conversions do not follow the layer's fill.
+/// Every slot of `children` is converted (the caller pads past the real
+/// children with slot 0, so the conversions do not follow the layer's fill),
+/// then every slot at or past `count` is set to zero by a constant-time
+/// select, the tree's own padding (`CA-7`). The branch stays at the layer's
+/// width; nothing is truncated.
 ///
 /// # Errors
 ///
@@ -454,31 +428,41 @@ fn push_branch(
     layer: u8,
     children: &[[u8; 32]],
     count: usize,
-    c1_layers: &mut Vec<Vec<[u8; 32]>>,
-    c2_layers: &mut Vec<Vec<[u8; 32]>>,
+    path: &mut WidePath,
 ) -> Result<(), StoreError> {
+    fn widen<const W: usize>(
+        children: &[[u8; 32]],
+        count: usize,
+        convert: impl Fn(&[u8; 32]) -> Option<[u8; 32]>,
+        not_a_point: &'static str,
+    ) -> Result<WideBranch<W>, StoreError> {
+        if children.len() != W {
+            return Err(StoreError::CorruptMeta(
+                "a branch layer's children are not its width",
+            ));
+        }
+        let count = count as u64;
+        let mut wide = [[0u8; 32]; W];
+        for (j, (slot, child)) in wide.iter_mut().zip(children).enumerate() {
+            let scalar = convert(child).ok_or(StoreError::CorruptMeta(not_a_point))?;
+            *slot = select_word(&[0u8; 32], &scalar, (j as u64).ct_lt(&count));
+        }
+        Ok(WideBranch::new(wide))
+    }
     if layer_is_selene(layer) {
-        let mut scalars = children
-            .iter()
-            .map(|p| {
-                helios_point_to_selene_scalar(p).ok_or(StoreError::CorruptMeta(
-                    "captured child is not a Helios point",
-                ))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        scalars.truncate(count);
-        c1_layers.push(scalars);
+        path.c1.push(widen(
+            children,
+            count,
+            helios_point_to_selene_scalar,
+            "captured child is not a Helios point",
+        )?);
     } else {
-        let mut scalars = children
-            .iter()
-            .map(|p| {
-                selene_point_to_helios_scalar(p).ok_or(StoreError::CorruptMeta(
-                    "captured child is not a Selene point",
-                ))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        scalars.truncate(count);
-        c2_layers.push(scalars);
+        path.c2.push(widen(
+            children,
+            count,
+            selene_point_to_helios_scalar,
+            "captured child is not a Selene point",
+        )?);
     }
     Ok(())
 }
@@ -508,24 +492,15 @@ fn refuse_identity_mismatch(
 /// with the daemon's own verifier (the signer's membership self-verify). The
 /// fold runs only after that self-verify fails, to name the layer
 /// ([`AssembledPaths::diagnose`]).
-fn seal_path(
-    leaf_chunk: Vec<ChunkLeaf>,
-    c1_layers: Vec<Vec<[u8; 32]>>,
-    c2_layers: Vec<Vec<[u8; 32]>>,
-    tree: &TreeContext,
-) -> AssembledPath {
+fn seal_path(path: WidePath, tree: &TreeContext) -> AssembledPath {
     // C3: the leaf layer is the `+1`; the root point is excluded. Holds by
     // construction of the walk `1..depth`. A violation is a logic bug.
     debug_assert_eq!(
-        c1_layers.len() + c2_layers.len() + 1,
+        path.c1.len() + path.c2.len() + 1,
         usize::from(tree.tree_depth),
         "assembled path depth must match the tree depth"
     );
-    AssembledPath {
-        leaf_chunk,
-        c1_layers,
-        c2_layers,
-    }
+    AssembledPath { path }
 }
 
 impl CurveTreeClient {
@@ -565,11 +540,15 @@ impl CurveTreeClient {
     /// ([`ClientError::RootMismatch`] returns no paths) and the depth the
     /// batch holds.
     ///
-    /// Every path is assembled from the capture table and the frontier
-    /// snapshot at the reference height. A closed chunk is the table row. An
+    /// Every path is assembled from the held captures and the frontier
+    /// snapshot at the reference height. A closed chunk is its held body,
+    /// taken by one pass over every body held at its layer, the same pass for
+    /// the whole batch (`CA-7`: the spend reads no capture row by key). An
     /// open chunk at layer 1 and above is the snapshot's open branch. An open
-    /// layer-0 chunk is one full chunk width of leaf rows, each a row that
-    /// exists. An input with no resolved owned position is refused by name
+    /// layer-0 chunk is the reference's open leaf chunk, copied from the held
+    /// tail by the reference's drained count, one full width with the tail's
+    /// fixed padding slot past its leaves (the spend reads no leaf row). An
+    /// input with no resolved owned position is refused by name
     /// ([`ClientError::OutputNotRegistered`] or
     /// [`ClientError::OutputNotDrained`]); there is no rebuild from replay-held
     /// `entries`. `seal_path` does not fold the path onto the root. That fold
@@ -598,7 +577,7 @@ impl CurveTreeClient {
     /// [`ClientError::OutputNotRegistered`] if an input was never registered.
     /// [`ClientError::ReferenceOutsideSnapshotRing`],
     /// [`ClientError::SnapshotLeafCountMismatch`], [`ClientError::CaptureMissing`],
-    /// and [`ClientError::Frontier`] when the snapshot or the table cannot
+    /// and [`ClientError::Frontier`] when the snapshot or the held captures cannot
     /// serve the path. A path that does not fold onto the root is not an
     /// error of this function; [`AssembledPaths::diagnose`] reports it as
     /// [`ClientError::PathRootMismatch`].
@@ -611,7 +590,7 @@ impl CurveTreeClient {
         // snapshot where it covers the height, the count-keyed store path
         // otherwise. Reading depth beside it from a second derivation would
         // let the two describe different tree states.
-        let (got, depth) = self.root_and_depth_at(reference.height)?;
+        let (got, depth, snapshot) = self.reading_at(reference.height)?;
         if got != reference.curve_tree_root {
             return Err(ClientError::RootMismatch {
                 height: reference.height,
@@ -625,7 +604,7 @@ impl CurveTreeClient {
         // reaches this registered — the curve-tree actor syncs a batch's
         // inputs before assembling — or it is refused by name.
         let tree = tree_at(reference, depth);
-        let paths = self.assemble_from_captures(inputs, reference, &tree)?;
+        let paths = self.assemble_from_captures(inputs, reference, &tree, snapshot)?;
         Ok(AssembledPaths {
             reference: *reference,
             tree_depth: depth,
@@ -649,15 +628,17 @@ impl CurveTreeClient {
     /// A layer-`L` chunk over position `p` is **closed** at the reference
     /// height iff its end is strictly below the drained count — the one
     /// comparison the capture key, the rollback and the backfill share — and
-    /// then its contents are fixed and come from the table. Otherwise it is
+    /// then its contents are fixed and come from the held captures. Otherwise it is
     /// the rightmost chunk at its layer, still open, and its children are the
     /// snapshot's [`Frontier::open_branches`](crate::frontier::Frontier::open_branches) entry for that layer. Layer 0
     /// is the exception in the open case. The snapshot persists that chunk's
     /// scalars and [`Frontier::open_branches`](crate::frontier::Frontier::open_branches) does not return them: it hashes
     /// them into the parent. The path types take sibling *points*, so the
-    /// identities come from one full chunk width of leaf rows. A slot past
-    /// an open tail reads the chunk's first row, which exists. That read is
-    /// the open-leaf-chunk reader in `CT6_PROVING_STATE.md` §11.11.
+    /// identities come from the held open tail: the drained leaves from the
+    /// open leaf chunk at the ring's floor to the tip, by position. The open
+    /// leaf chunk at a reference is the rightmost under its drained count,
+    /// the same for every spend there, so it is copied by that count and
+    /// never by the spent output's position (`CA-7`).
     ///
     /// Positions are permanent once assigned, so `position < drained count`
     /// is both "drained at this height" and "every closed chunk over it has
@@ -682,6 +663,7 @@ impl CurveTreeClient {
         inputs: &[AssembleInput],
         reference: &ReferenceBlock,
         tree: &TreeContext,
+        snapshot: Option<Frontier>,
     ) -> Result<Vec<AssembledPath>, ClientError> {
         let depth = tree.tree_depth;
         let mut positions = Vec::with_capacity(inputs.len());
@@ -690,10 +672,11 @@ impl CurveTreeClient {
                 Some(position) => positions.push(position),
                 // No resolved position. Two different states, told apart by
                 // the registry: a pair that IS held has simply not drained
-                // (the fold resolves a position at the drain, and a batch's
-                // sync reconciles anything held-and-drained before this is
-                // called), which is the §4.3 lookup miss; a pair that is not
-                // held was never registered, or the sync reported it stale.
+                // (the fold resolves a position at the drain, and the
+                // refresh's sync reconciles anything held-and-drained), which
+                // is the §4.3 lookup miss; a pair that is not held has not
+                // been registered by a refresh yet, or the sync reported it
+                // stale. A spend never registers (`CA-7`).
                 None if self.owned_outputs.get(&input.gindex) == Some(&input.output_key) => {
                     return Err(ClientError::OutputNotDrained {
                         gindex: input.gindex,
@@ -720,18 +703,11 @@ impl CurveTreeClient {
             }
         }
 
-        let snapshot = self.snapshot_at(reference.height)?.ok_or(
-            ClientError::ReferenceOutsideSnapshotRing {
-                height: reference.height,
-            },
-        )?;
-        if snapshot.leaf_count() != drained_count {
-            return Err(ClientError::SnapshotLeafCountMismatch {
-                height: reference.height,
-                snapshot: snapshot.leaf_count(),
-                expected: drained_count,
-            });
-        }
+        // The gate's own snapshot, already checked against this height's
+        // drained count (C3): the batch reads the ring row once.
+        let snapshot = snapshot.ok_or(ClientError::ReferenceOutsideSnapshotRing {
+            height: reference.height,
+        })?;
         let open = snapshot
             .open_branches()
             .map_err(|source| ClientError::Frontier {
@@ -739,33 +715,58 @@ impl CurveTreeClient {
                 source,
             })?;
 
-        let mut paths = Vec::with_capacity(inputs.len());
-        for (input, position) in inputs.iter().zip(positions) {
-            let leaf_span = ChunkSpan::covering(position, 0);
-            let leaf_chunk = self.leaf_chunk_at(leaf_span, drained_count)?;
-            let offset =
-                usize::try_from(position - leaf_span.start()).expect("an offset fits usize");
-            let resolved = leaf_chunk.get(offset).ok_or(ClientError::CaptureMissing {
-                end_leaf: leaf_span.end_leaf(),
-                layer: 0,
-            })?;
-            refuse_identity_mismatch(input, resolved.output_key, resolved.commitment)?;
+        // Every layer's captures for the whole batch, each from one pass over
+        // every body the store holds at that layer (Rick, 2026-12-04, `CA-7`:
+        // no keyed read of the capture table at spend, and one pass per batch,
+        // not one per input). `held[layer][i]` is input `i`'s.
+        let held = (0..depth)
+            .map(|layer| {
+                let targets: Vec<u64> = positions
+                    .iter()
+                    .map(|position| ChunkSpan::covering(*position, layer).end_leaf())
+                    .collect();
+                self.store.held_bodies(layer, &targets)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // The open leaf chunk at the reference, the same for every input: it
+        // is the rightmost leaf chunk under the reference's drained count, so
+        // it is copied from the held tail by that count, never by a position.
+        let open_leaf = self
+            .open_tail
+            .open_chunk(drained_count)
+            .ok_or(StoreError::CorruptMeta(
+                "the held tail lacks the reference's open leaf chunk",
+            ))?;
 
-            let mut c1_layers: Vec<Vec<[u8; 32]>> = Vec::new();
-            let mut c2_layers: Vec<Vec<[u8; 32]>> = Vec::new();
+        let mut paths = Vec::with_capacity(inputs.len());
+        for (i, (input, position)) in inputs.iter().zip(positions).enumerate() {
+            let leaf_span = ChunkSpan::covering(position, 0);
+            let (leaf, output_key, commitment) = leaf_chunk_at(
+                leaf_span,
+                drained_count,
+                position - leaf_span.start(),
+                &held[0][i],
+                &open_leaf,
+            )?;
+            refuse_identity_mismatch(input, output_key, commitment)?;
+
+            let mut path = WidePath {
+                leaf,
+                c1: Vec::new(),
+                c2: Vec::new(),
+            };
             for layer in 1..depth {
                 // Both sources, every layer (Rick, 2026-11-30, `CA-7`): whether
                 // the chunk over the position has closed follows the spent
-                // output's position, so the capture row and the frontier's
+                // output's position, so the held body and the frontier's
                 // open branch are both read and one is selected in constant
                 // time.
                 let span = ChunkSpan::covering(position, layer);
                 let closed = span.end_leaf().ct_lt(&drained_count);
-                let (body, captured) = self.capture_at_width(
-                    span.end_leaf(),
-                    layer,
-                    chunk_width(layer) * NODE_CHILD_BYTES,
-                )?;
+                let HeldBody {
+                    body,
+                    held: captured,
+                } = &held[usize::from(layer)][i];
                 let children: Vec<[u8; 32]> = body
                     .chunks_exact(NODE_CHILD_BYTES)
                     .map(|node| curve_element_at(node, 0))
@@ -776,9 +777,9 @@ impl CurveTreeClient {
                     .unwrap_or_default();
                 let (selected, count) = select_layer_source(closed, &children, &frontier, layer);
                 // Refusals, decided on the selected source only: a closed
-                // chunk with no capture row, or an open chunk the frontier
+                // chunk with no held body, or an open chunk the frontier
                 // holds nothing for (a state the advance cannot produce).
-                let missing_capture = bool::from(closed) & !captured;
+                let missing_capture = bool::from(closed & !*captured);
                 let empty_open = !bool::from(closed) & frontier.is_empty();
                 if missing_capture {
                     return Err(ClientError::CaptureMissing {
@@ -792,148 +793,11 @@ impl CurveTreeClient {
                         source: crate::frontier::FrontierError::EmptyWithLeaves,
                     });
                 }
-                push_branch(layer, &selected, count, &mut c1_layers, &mut c2_layers)?;
+                push_branch(layer, &selected, count, &mut path)?;
             }
 
-            paths.push(seal_path(leaf_chunk, c1_layers, c2_layers, tree));
+            paths.push(seal_path(path, tree));
         }
         Ok(paths)
-    }
-
-    /// The leaf chunk over `span` at a height with `drained_count` leaves:
-    /// the capture body when the span has closed, the leaf rows while it is
-    /// still open.
-    ///
-    /// Fixed work whatever the fill (Rick, 2026-11-30, `CA-7`): whether the
-    /// span has closed, and how far its open tail reaches, follow the spent
-    /// output's position. So both sources are read every time (the capture
-    /// row at one full width, zeros when it is absent, and exactly one chunk
-    /// width of row slots), each
-    /// slot's three fields are selected in constant time, every slot derives
-    /// its key-image generator (a slot past the real leaves takes slot 0's
-    /// bytes, and is dropped after), and the count is selected the same way.
-    /// Every row slot reads a row that exists: a slot past an open chunk's
-    /// tail reads the chunk's first row, which the spent output's own chunk
-    /// always has (the 2026-12-03 registered session's residual was a missing
-    /// row's cheaper lookup). The chunk is the one the old read returned.
-    fn leaf_chunk_at(
-        &self,
-        span: ChunkSpan,
-        drained_count: u64,
-    ) -> Result<Vec<ChunkLeaf>, ClientError> {
-        let width = SELENE_CHUNK_WIDTH;
-        let closed = span.end_leaf().ct_lt(&drained_count);
-        let (body, captured) =
-            self.capture_at_width(span.end_leaf(), 0, width * CAPTURED_IDENTITY_BYTES)?;
-        // The open tail's real count; a closed chunk's is the width.
-        let tail = drained_count.saturating_sub(span.start()).min(width as u64);
-        let count = u64::conditional_select(&tail, &(width as u64), closed);
-        let slots: Vec<TreePosition> = (0..width as u64)
-            .map(|j| {
-                let real = j.ct_lt(&count);
-                TreePosition::from_raw(u64::conditional_select(
-                    &span.start(),
-                    &(span.start() + j),
-                    real,
-                ))
-            })
-            .collect();
-        let rows = self.store.read_leaf_rows(&slots)?;
-
-        let mut fields: Vec<[[u8; 32]; 3]> = Vec::with_capacity(width);
-        let mut hole = Choice::from(0);
-        for (j, row) in rows.iter().enumerate() {
-            let at = j * CAPTURED_IDENTITY_BYTES;
-            let from_capture = [
-                curve_element_at(&body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
-                curve_element_at(&body[at..], CAPTURED_IDENTITY_COMMITMENT_AT),
-                curve_element_at(&body[at..], CAPTURED_IDENTITY_CM_X_AT),
-            ];
-            let from_rows = row.as_ref().map_or([[0u8; 32]; 3], |entry| {
-                [
-                    *entry.identity.output_key.as_bytes(),
-                    *entry
-                        .identity
-                        .commitment
-                        .expect("the store decodes no leaf row without a commitment")
-                        .as_bytes(),
-                    entry.cm_x(),
-                ]
-            });
-            let real = (j as u64).ct_lt(&count);
-            hole |= real & !closed & Choice::from(u8::from(row.is_none()));
-            let mut slot = [[0u8; 32]; 3];
-            for (out, (row_word, capture_word)) in
-                slot.iter_mut().zip(from_rows.iter().zip(&from_capture))
-            {
-                *out = select_word(row_word, capture_word, closed);
-            }
-            fields.push(slot);
-        }
-        // Refusals, on the selected source only: a closed chunk with no
-        // capture row, or a hole in an open tail.
-        if bool::from(closed) & !captured {
-            return Err(ClientError::CaptureMissing {
-                end_leaf: span.end_leaf(),
-                layer: 0,
-            });
-        }
-        if bool::from(hole) {
-            return Err(StoreError::CorruptMeta("a drained leaf row is missing").into());
-        }
-
-        let first = fields[0];
-        let mut leaves = Vec::with_capacity(width);
-        for (j, slot) in fields.iter().enumerate() {
-            let real = (j as u64).ct_lt(&count);
-            let mut chosen = [[0u8; 32]; 3];
-            for (out, (slot_word, first_word)) in chosen.iter_mut().zip(slot.iter().zip(&first)) {
-                *out = select_word(first_word, slot_word, real);
-            }
-            let [output_key, commitment, cm_x] = chosen;
-            leaves.push(ChunkLeaf {
-                output_key: OneTimePubkey::from_bytes(output_key),
-                key_image_gen: key_image_generator(&output_key),
-                commitment: CommitmentBytes::from_bytes(commitment),
-                cm_x,
-            });
-        }
-        leaves.truncate(usize::try_from(count).expect("a chunk's width fits usize"));
-        Ok(leaves)
-    }
-
-    /// The layer-`layer` body of the capture row at `end_leaf`, always
-    /// `full` bytes, and whether the row held it.
-    ///
-    /// Whether a row exists follows the spent output's position: a chunk
-    /// that has closed has one, the tree's newest edge does not (`CA-7`).
-    /// An absent body is `full` zero bytes, so the caller decodes and
-    /// selects over one full width either way and refuses an absent row on
-    /// the source it selects. A present body of any other length is a row
-    /// this store does not write.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::CorruptMeta`] when the row's body is not `full` bytes;
-    /// [`ClientError::Store`] on a read failure.
-    fn capture_at_width(
-        &self,
-        end_leaf: u64,
-        layer: u8,
-        full: usize,
-    ) -> Result<(Vec<u8>, bool), ClientError> {
-        match self
-            .store
-            .captured_layer_body(TreePosition::from_raw(end_leaf), layer)?
-        {
-            Some(body) if body.len() == full => Ok((body, true)),
-            Some(_) => Err(StoreError::CorruptMeta(if layer == 0 {
-                "captured leaf chunk is not one full width"
-            } else {
-                "captured node chunk is not one full width"
-            })
-            .into()),
-            None => Ok((vec![0u8; full], false)),
-        }
     }
 }

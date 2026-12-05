@@ -30,6 +30,8 @@ ARCH: x86_64 | aarch64 | x86_64-pe (windows-gnu) | x86_64-msvc | x86_64-macho | 
 Omitting --subject selects the release set. Each subject carries a role — enforce,
 report, or caller — and that run enforces the first and reports the second. A
 caller-judged subject is absent from the set: the frame that inlined it is judged.
+A subject that names its binaries (`ca7-spend`: the wallet's two) is absent from
+the release set of any other binary, by the binary's file name.
 --report-only requires --subject; passing it alone is an error, so one flag cannot
 narrow a release run. A caller that names --subject owns its set (the tunnel gates
 fips203 only).
@@ -75,16 +77,32 @@ class Subject:
     `pattern` is the compiled regex addr2line paths are matched against.
     `role` is a Role. A string cannot stand in for one: constructing a subject
     is where a new region chooses how the release run treats it.
+    `binaries` names the shipped binaries that link the region, by file name
+    without `.exe`; None is every binary. The release set for a binary leaves
+    out a subject it does not link, because an enforcing subject with no branch
+    fails: that failure must mean the region is missing from a binary that
+    should carry it, never that it was gated where it cannot be.
     """
 
     pattern: re.Pattern
     role: Role
+    binaries: frozenset = None
 
     def __post_init__(self):
         if not isinstance(self.pattern, re.Pattern):
             raise TypeError(f"a subject's pattern is a compiled regex, not {type(self.pattern).__name__}")
         if not isinstance(self.role, Role):
             raise TypeError(f"a subject's role is a Role, not {type(self.role).__name__}")
+        if self.binaries is not None and not (
+            isinstance(self.binaries, frozenset)
+            and self.binaries
+            and all(isinstance(b, str) and b and not b.endswith(".exe") for b in self.binaries)
+        ):
+            raise TypeError("a subject's binaries are None or a non-empty frozenset of names without .exe")
+
+    def links_into(self, binary):
+        """Whether the release run of `binary` (a file name, or None for every binary) gates this subject."""
+        return self.binaries is None or binary is None or binary in self.binaries
 
 
 # Secret-handling source regions, by the path addr2line reports. The role is the
@@ -113,6 +131,15 @@ SUBJECTS = {
     # inner-product argument's masked vectors (CA-5, CRYPTO_AUDIT.md §5).
     "multiexp": Subject(re.compile(r"multiexp-[0-9.]+/src/"), Role.ENFORCE),
     # subtle, when inlined under a subject (ct_ne, conditional_assign): judged by its caller's frame.
+    # CA-7's spend-path selection (CRYPTO_AUDIT.md §7): the pass over every held capture body
+    # (store/held.rs), the open leaf chunk's slice of the held tail (client/open_tail.rs), and each
+    # layer's fixed-width selection, the leaf layer's included (assemble_width.rs). Only the wallet
+    # binaries assemble a spend's path.
+    "ca7-spend": Subject(
+        re.compile(r"shekyl-curve-tree/src/(?:store/held|client/open_tail|assemble_width)\.rs"),
+        Role.ENFORCE,
+        frozenset({"shekyl-cli", "shekyl-wallet-rpc"}),
+    ),
     "subtle": Subject(re.compile(r"subtle-[0-9.]+/src/"), Role.CALLER),
 }
 TOOLS = {
@@ -522,22 +549,30 @@ def verdict(tally, unclassified, examples, listing, subjects, report_only, out=p
     return 0
 
 
+def binary_name(path):
+    """A binary's name as `Subject.binaries` spells it: the file name without `.exe`."""
+    name = os.path.basename(path)
+    return name[:-4] if name.endswith(".exe") else name
+
+
 class SubjectSelectionError(Exception):
     """The flags do not name a usable subject set."""
 
 
-def release_subjects():
+def release_subjects(binary=None):
     """Return (names, report_only) for a run that names no --subject.
 
     `names` is every ENFORCE subject, then every REPORT subject, each group in
-    SUBJECTS order. CALLER subjects are absent. `report_only` is the REPORT names.
+    SUBJECTS order, less any subject `binary` does not link (None: every
+    subject). CALLER subjects are absent. `report_only` is the REPORT names.
     """
-    enforcing = [name for name, subject in SUBJECTS.items() if subject.role is Role.ENFORCE]
-    report = [name for name, subject in SUBJECTS.items() if subject.role is Role.REPORT]
+    linked = {name: s for name, s in SUBJECTS.items() if s.links_into(binary)}
+    enforcing = [name for name, subject in linked.items() if subject.role is Role.ENFORCE]
+    report = [name for name, subject in linked.items() if subject.role is Role.REPORT]
     return enforcing + report, set(report)
 
 
-def select_subjects(named, report_only):
+def select_subjects(named, report_only, binary=None):
     """Return (subjects, report_only) for a run.
 
     `named` is the --subject list, or None when the caller passed none.
@@ -555,7 +590,7 @@ def select_subjects(named, report_only):
                 "--report-only names a caller's own set; pass --subject, "
                 "or omit both for the release set"
             )
-        subjects, report = release_subjects()
+        subjects, report = release_subjects(binary)
     else:
         named = list(named)
         subjects = named + [name for name in report_only if name not in named]
@@ -615,6 +650,7 @@ def selftest():
         "prover",
         "fips204",
         "multiexp",
+        "ca7-spend",
     )
     # CA-5 (Rick, 2026-11-30): the prover, the rest of fips204 and multiexp enforce once reviewed.
     release_report = frozenset()
@@ -628,6 +664,16 @@ def selftest():
             continue
         by_role[subject.role].append(name)
     got_names, got_report = select_subjects(None, [])
+    daemon_names, _ = select_subjects(None, [], "shekyld")
+    wallet_names, _ = select_subjects(None, [], "shekyl-wallet-rpc")
+    named_daemon, _ = select_subjects(["ca7-spend"], [], "shekyld")
+    bad_binaries = []
+    for binaries in (frozenset(), {"shekyl-cli"}, frozenset({"shekyl-cli.exe"})):
+        try:
+            Subject(re.compile("x"), Role.ENFORCE, binaries)
+            bad_binaries.append(False)
+        except TypeError:
+            bad_binaries.append(True)
     named_subjects, named_report = select_subjects(["fips203"], [])
     added_subjects, added_report = select_subjects(["helioselene-field"], ["prover"])
     empty_text = None
@@ -672,6 +718,14 @@ def selftest():
          and frozenset(by_role[Role.CALLER]) == caller_judged
          and set(SUBJECTS) == set(release_names) | set(caller_judged)),
         ("a subject role is a Role", bad_role),
+        ("a subject's binaries are None or a non-empty frozenset of bare names", all(bad_binaries)),
+        ("a binary's release set leaves out a subject it does not link",
+         "ca7-spend" not in daemon_names
+         and daemon_names == [n for n in release_names if n != "ca7-spend"]
+         and wallet_names == list(release_names)),
+        ("a named subject is gated whatever the binary", named_daemon == ["ca7-spend"]),
+        ("a binary's name drops .exe and its directory",
+         binary_name("C:/x/shekyl-cli.exe") == "shekyl-cli" and binary_name("a/b/shekyld") == "shekyld"),
         ("omitting --subject leaves the flag unset",
          omitted.subject is None and omitted.report_only == []),
         ("the --subject help states the release default",
@@ -787,7 +841,7 @@ def main(argv=None):
     if not a.binary or not a.arch:
         command.error("BINARY and ARCH are required")
     try:
-        subjects, report_only = select_subjects(a.subject, a.report_only)
+        subjects, report_only = select_subjects(a.subject, a.report_only, binary_name(a.binary))
     except SubjectSelectionError as err:
         command.error(str(err))
     allowed = load_allowlist(a.allow)

@@ -10,8 +10,8 @@
 //! ([`shekyl_engine_state::TransferDetails::state`], A17) at the build's
 //! horizon, the same horizon its reference block was bound from. The tree
 //! gate is applied after the classifier: an output spendable by the rule is
-//! a candidate when the wallet's tree has reached the reference, and money
-//! waiting on the rebuild otherwise. Outputs reserved by other built,
+//! a candidate when the wallet's tree has reached the reference and can
+//! serve that output's path, and money waiting on the rebuild otherwise. Outputs reserved by other built,
 //! unsubmitted sends are skipped: they are spendable money already promised.
 
 use std::collections::HashSet;
@@ -33,7 +33,8 @@ pub(super) struct CandidatePartition {
     /// Σ of the candidates.
     pub spendable_now: u64,
     /// Spendable by the rule while the wallet's tree has not reached the
-    /// reference block: the rebuild's money.
+    /// reference block, or cannot serve the output's path yet: the
+    /// rebuild's money, which the balance shows as still syncing.
     pub pending_rebuild: u64,
     /// Received and not yet spendable, `(eligible_height, amount)` each.
     pub incoming: Vec<(BlockHeight, u64)>,
@@ -47,7 +48,7 @@ impl CandidatePartition {
     pub fn of(
         wallet: &WalletLedger,
         horizon: SpendHorizon,
-        tree_gate: TreeSpendGate,
+        tree_gate: &TreeSpendGate,
         reserved: &HashSet<OutputId>,
     ) -> Self {
         let locks = wallet.spend_locks();
@@ -61,10 +62,12 @@ impl CandidatePartition {
             match td.state(horizon, &locks) {
                 OutputState::Spendable => {
                     // Spendable means the horizon anchors a reference; the
-                    // gate asks whether the wallet's tree has reached it.
+                    // gate asks whether the wallet's tree has reached it,
+                    // and whether it holds this output's path.
                     let covered = horizon
                         .reference()
-                        .is_some_and(|reference| tree_gate.covers(reference));
+                        .is_some_and(|reference| tree_gate.covers(reference))
+                        && tree_gate.serves(td);
                     if covered {
                         partition.spendable_now = partition.spendable_now.saturating_add(raw);
                         partition.candidates.push(OutputCandidate { index, amount });

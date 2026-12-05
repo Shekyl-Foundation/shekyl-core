@@ -77,10 +77,11 @@ use shekyl_curve_tree::{
     ReferenceBlock, TargetKind, TxLeafInputs,
 };
 use shekyl_fcmp::proof::{self, KeyImage, ShekylFcmpProof};
+use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
 use shekyl_fcmp::PqcKeyScalar;
 use shekyl_tx_builder::{
-    sign_pqc_auths, sign_transaction, tx_prefix_hash_from_parts, tx_signable_for, LeafEntry,
-    OutputInfo, SpendInput, TreeContext,
+    sign_pqc_auths, sign_transaction, tx_prefix_hash_from_parts, tx_signable_for, OutputInfo,
+    SpendInput, TreeContext,
 };
 use shekyl_types::{SigningPayloadHash, TxSignableHash};
 use shekyl_units::AtomicUnits;
@@ -170,8 +171,33 @@ fn bp_plus_from_blob(blob: &[u8]) -> BpPlus {
     }
 }
 
+/// The spend from the tree's first chunk, which [`TREE_OUTPUTS`] fills.
 #[test]
 fn fcmp_spend_real_tree_verifies_against_consensus() {
+    spend_from_real_tree(0, ChunkShape::Full);
+}
+
+/// The spend from the tree's newest chunk, which holds only
+/// `TREE_OUTPUTS % SELENE_CHUNK_WIDTH` leaves (`CA-7`): the assembler widens
+/// the short chunk with the padding leaf, and the proof over that width
+/// verifies under consensus exactly as a full chunk's does.
+#[test]
+fn fcmp_spend_from_a_partial_leaf_chunk_verifies_against_consensus() {
+    let last = u64::try_from(TREE_OUTPUTS - 1).expect("an output index fits u64");
+    spend_from_real_tree(last, ChunkShape::Partial);
+}
+
+/// Whether the spent output's leaf chunk is the full width or short.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChunkShape {
+    Full,
+    Partial,
+}
+
+/// Build the tree with the wallet's output at genesis position `spent_index`,
+/// assemble its path, sign, and verify every part under consensus. The
+/// chunk the output lands in must have the `shape` the caller names.
+fn spend_from_real_tree(spent_index: u64, shape: ChunkShape) {
     // ── 1. Wallet + the output we will spend ─────────────────────────────
     // One seeded RNG threaded through every fixture draw so the witness (and
     // therefore the accept/reject result) is reproducible — see `RNG_SEED`.
@@ -180,7 +206,6 @@ fn fcmp_spend_real_tree_verifies_against_consensus() {
     let input_amount: u64 = 1_000_000_000;
     let fee: u64 = 1_000_000;
     let output_amount: u64 = input_amount - fee;
-    let spent_index: u64 = 0;
 
     // Construct the spent output to our own wallet (a self-spend), then recover
     // the per-output secrets the prover needs as the recipient would.
@@ -215,26 +240,21 @@ fn fcmp_spend_real_tree_verifies_against_consensus() {
         .expect("compute key image");
 
     // ── 2. Build a real multi-layer curve tree ───────────────────────────
-    // Genesis coinbase: the spent output at vout 0, then decoy members. Every
-    // output shares the spent output's (valid) 0x07 entry; they differ by
-    // their O/C points, so their leaves still differ.
+    // Genesis coinbase: the spent output at vout `spent_index`, decoy members
+    // everywhere else. Every output shares the spent output's (valid) 0x07
+    // entry; they differ by their O/C points, so their leaves still differ.
     let spent_entry = spent.pqc_leaf.entry_bytes();
     let mut genesis_outputs: Vec<RawOutput> = Vec::with_capacity(TREE_OUTPUTS);
     let mut genesis_blob: Vec<u8> = Vec::with_capacity(TREE_OUTPUTS * 64);
-    genesis_outputs.push(RawOutput {
-        output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(spent.output_key),
-        commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(
-            spent.commitment,
-        )),
-        target: TargetKind::TaggedKey,
-    });
-    genesis_blob.extend_from_slice(&spent_entry);
-    for _ in 1..TREE_OUTPUTS {
+    for vout in 0..TREE_OUTPUTS {
+        let (output_key, commitment) = if vout as u64 == spent_index {
+            (spent.output_key, spent.commitment)
+        } else {
+            (random_point(&mut rng), random_point(&mut rng))
+        };
         genesis_outputs.push(RawOutput {
-            output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(random_point(&mut rng)),
-            commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(
-                random_point(&mut rng),
-            )),
+            output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(output_key),
+            commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(commitment)),
             target: TargetKind::TaggedKey,
         });
         genesis_blob.extend_from_slice(&spent_entry);
@@ -297,7 +317,7 @@ fn fcmp_spend_real_tree_verifies_against_consensus() {
         block_hash: BlockHash::from_bytes([0xAB; 32]),
     };
     let target = AssembleInput {
-        gindex: Gindex::from_raw(spent_index), // genesis vout 0 → first drained leaf
+        gindex: Gindex::from_raw(spent_index), // genesis drains first: vout = gindex
         output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(spent.output_key),
         commitment: shekyl_curve_tree::CommitmentBytes::from_bytes(spent.commitment),
     };
@@ -314,26 +334,25 @@ fn fcmp_spend_real_tree_verifies_against_consensus() {
     let (_, path) = paths.into_paths().next().expect("one input, one path");
     let path = path.into_parts();
     assert_eq!(
-        path.c1_layers.len() + path.c2_layers.len() + 1,
+        path.c1.len() + path.c2.len() + 1,
         usize::from(tree.tree_depth),
         "C3 invariant: c1 + c2 + 1 (leaf) == tree_depth"
     );
     assert!(
-        !path.c1_layers.is_empty() && !path.c2_layers.is_empty(),
+        !path.c1.is_empty() && !path.c2.is_empty(),
         "a depth-3 path must populate both Selene (c1) and Helios (c2) branches"
     );
+    let leaves = path.leaf.count().get();
+    match shape {
+        ChunkShape::Full => assert_eq!(leaves, SELENE_CHUNK_WIDTH, "the first chunk is full"),
+        ChunkShape::Partial => assert_eq!(
+            leaves,
+            TREE_OUTPUTS % SELENE_CHUNK_WIDTH,
+            "the newest chunk holds the leaves past the last full one"
+        ),
+    }
 
     // ── 4. Map the assembled path + recovered secrets into a SpendInput ───
-    let leaf_chunk: Vec<LeafEntry> = path
-        .leaf_chunk
-        .iter()
-        .map(|cl| LeafEntry {
-            output_key: cl.output_key.to_bytes(),
-            key_image_gen: cl.key_image_gen,
-            commitment: cl.commitment.to_bytes(),
-            cm_x: cl.cm_x,
-        })
-        .collect();
     let spend_input = SpendInput {
         output_key: spent.output_key,
         commitment: spent.commitment,
@@ -343,9 +362,7 @@ fn fcmp_spend_real_tree_verifies_against_consensus() {
         commitment_mask: spent.z,        // C = z*G + amount*H
         combined_ss: combined_ss.0.to_vec(),
         output_index: spent_index,
-        leaf_chunk,
-        c1_layers: path.c1_layers,
-        c2_layers: path.c2_layers,
+        path,
     };
 
     // ── 5. Two destination outputs: a payment + change ────────────────────

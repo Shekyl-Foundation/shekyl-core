@@ -355,15 +355,15 @@ fcmps/src/prover/mod.rs:361	b44aa6af4918	`if let Some(leaves)`, fixed by root_is
 fcmps/src/prover/mod.rs:363	022533c9412c	the Option test of leaves_cm_x (as_ref/unwrap_or, structural) before the out-of-line flatten_leaves call; the closure's own jumps are :341-:348
 fcmps/src/prover/mod.rs:364	14f4f5d1f813	Vec push capacity over the public layer count; append_branch takes the constant leaf_layer_len
 fcmps/src/prover/mod.rs:366	6ef8053d919d	loop exit over curve_1_layers (public tree depth)
-fcmps/src/prover/mod.rs:367	c749dfef3d58	clone of a branch whose length is constant: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so this is an allocation of fixed size
-fcmps/src/prover/mod.rs:368	c00ccec9b8d1	exit test of `while branch.len() < LAYER_ONE_LEN`: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so the test is false on entry for every path
-fcmps/src/prover/mod.rs:369	e651abb522c6	padding loop back-edge: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so it never runs
+fcmps/src/prover/mod.rs:367	c749dfef3d58	clone of a branch whose length is constant: every non-leaf branch reaches the prover at full width (shekyl-fcmp wide_path.rs's WideBranch, decoded whole by proof.rs's decode_branch), so this is an allocation of fixed size
+fcmps/src/prover/mod.rs:368	c00ccec9b8d1	exit test of `while branch.len() < LAYER_ONE_LEN`: every non-leaf branch reaches the prover at full width (shekyl-fcmp wide_path.rs's WideBranch, decoded whole by proof.rs's decode_branch), so the test is false on entry for every path
+fcmps/src/prover/mod.rs:369	e651abb522c6	padding loop back-edge: every non-leaf branch reaches the prover at full width (shekyl-fcmp wide_path.rs's WideBranch, decoded whole by proof.rs's decode_branch), so it never runs
 fcmps/src/prover/mod.rs:371	9cb3eb28185a	Vec push and clone of a constant-width branch, public layer count
 fcmps/src/prover/mod.rs:372	d10b36aa74a5	drop glue of the constant-width branch clone
 fcmps/src/prover/mod.rs:373	937e6a72ec10	loop exit over curve_2_layers (public tree depth)
-fcmps/src/prover/mod.rs:374	c749dfef3d58	clone of a branch whose length is constant: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so this is an allocation of fixed size
-fcmps/src/prover/mod.rs:375	459546584b2a	exit test of `while branch.len() < LAYER_TWO_LEN`: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so the test is false on entry for every path
-fcmps/src/prover/mod.rs:376	9a9839298e5e	padding loop back-edge: pad_branch_chunk (shekyl-fcmp proof.rs) already resized every non-leaf branch to full width, so it never runs
+fcmps/src/prover/mod.rs:374	c749dfef3d58	clone of a branch whose length is constant: every non-leaf branch reaches the prover at full width (shekyl-fcmp wide_path.rs's WideBranch, decoded whole by proof.rs's decode_branch), so this is an allocation of fixed size
+fcmps/src/prover/mod.rs:375	459546584b2a	exit test of `while branch.len() < LAYER_TWO_LEN`: every non-leaf branch reaches the prover at full width (shekyl-fcmp wide_path.rs's WideBranch, decoded whole by proof.rs's decode_branch), so the test is false on entry for every path
+fcmps/src/prover/mod.rs:376	9a9839298e5e	padding loop back-edge: every non-leaf branch reaches the prover at full width (shekyl-fcmp wide_path.rs's WideBranch, decoded whole by proof.rs's decode_branch), so it never runs
 fcmps/src/prover/mod.rs:378	66b29751be2c	Vec push and clone of a constant-width branch, public layer count
 fcmps/src/prover/mod.rs:379	d10b36aa74a5	drop glue of the constant-width branch clone
 fcmps/src/prover/mod.rs:380	bad3ad1fca3a	Vec push over the public input count
@@ -393,7 +393,7 @@ fcmps/src/prover/mod.rs:505	c5496363200a	Vec push over the public input count
 fcmps/src/prover/mod.rs:517	d10b36aa74a5	loop/drop glue over the public input count
 fcmps/src/prover/mod.rs:528	a5f6b4d988d3	loop exit over branches_2_blinds (public count from the depth and input count)
 fcmps/src/prover/mod.rs:529	a5d4667c3f17	Vec push over the public blind count
-fcmps/src/prover/mod.rs:54	c32539d41ce0	compares the lengths of leaves and leaves_cm_x, which assemble_input_path already forced equal (LeafChunkArityMismatch); never taken
+fcmps/src/prover/mod.rs:54	c32539d41ce0	compares the lengths of leaves and leaves_cm_x, which proof.rs's decode_leaf_chunk builds from one WideLeafChunk, both at the chunk width; never taken
 fcmps/src/prover/mod.rs:541	9d8b2b5670d1	tuple/drop glue of append_claimed_point's result; decomposition and divisor lengths are fixed and public
 fcmps/src/prover/mod.rs:546	ef548603c2f5	loop exit over branches_1_blinds (public count from the depth and input count)
 fcmps/src/prover/mod.rs:547	6d7c764d8fdb	Vec push over the public blind count

@@ -224,16 +224,14 @@ async fn sync_owned_registers_through_the_handle_and_a_re_offer_is_held() {
     assert_eq!(again.already_held, 1, "the same pair is held and served");
 }
 
-/// `AssembleTx` registers its inputs before assembling, so an input the
-/// wallet never registered is not refused as unregistered — it is refused
-/// for the real reason, which on an empty tree is that it has not drained.
+/// `AssembleTx` registers nothing (`CA-7`): an input the wallet never
+/// registered is refused by name, and the handler leaves the registry as it
+/// found it, so a later offer of the pair registers it for the first time.
 ///
-/// The discriminator: the registry holds the pair (the handler's sync put
-/// it there) and no position is resolved, which is `OutputNotDrained`;
-/// `OutputNotRegistered` would mean the handler assembled without
-/// syncing first.
+/// The discriminator: `OutputNotRegistered`, not `OutputNotDrained`. The
+/// second would mean the handler registered the pair before assembling.
 #[tokio::test]
-async fn assemble_tx_registers_its_inputs_before_assembling() {
+async fn assemble_tx_registers_nothing_and_refuses_an_unregistered_input() {
     let (_dir, client) = fresh_client();
     let handle = CurveTreeHandle::spawn(client);
     let input = AssembleInput {
@@ -257,21 +255,52 @@ async fn assemble_tx_registers_its_inputs_before_assembling() {
     let err = handle
         .assemble_tx(reference, vec![input])
         .await
-        .expect_err("an undrained input cannot have a path");
+        .expect_err("an unregistered input has no path");
     assert!(
         matches!(
             err,
-            CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. })
+            CurveTreeHandleError::Client(ClientError::OutputNotRegistered { gindex, .. })
                 if gindex == input.gindex
         ),
-        "expected OutputNotDrained after the handler's own sync; got {err:?}"
+        "expected OutputNotRegistered: the handler registers nothing; got {err:?}"
     );
-    // And the sync did register it: a re-offer is held.
-    let again = handle
+    let first = handle
         .sync_owned(vec![(input.gindex, input.output_key)])
         .await
         .expect("sync on a live actor");
-    assert_eq!(again.already_held, 1, "the handler registered the pair");
+    assert_eq!(
+        first.before_drain, 1,
+        "the offer registers the pair for the first time"
+    );
+}
+
+/// The ready set is every registered output resolved to a drained position:
+/// a pair registered before its drain is not in it, and the set the handle
+/// remembers is the one its last read took, `None` before the first.
+#[tokio::test]
+async fn the_ready_set_holds_only_resolved_registrations_and_is_remembered() {
+    let (_dir, client) = fresh_client();
+    let handle = CurveTreeHandle::spawn(client);
+    assert!(handle.spend_ready_remembered().is_none(), "no read yet");
+    let pair = (
+        shekyl_curve_tree::Gindex::from_raw(3),
+        shekyl_curve_tree::OneTimePubkey::from_bytes([0x22u8; 32]),
+    );
+    handle
+        .sync_owned(vec![pair])
+        .await
+        .expect("sync on a live actor");
+    handle
+        .remember_spend_ready()
+        .await
+        .expect("a live actor answers");
+    let ready = handle
+        .spend_ready_remembered()
+        .expect("the read is remembered");
+    assert!(
+        ready.is_empty(),
+        "registered before its drain, so no path to serve yet"
+    );
 }
 
 #[tokio::test]
