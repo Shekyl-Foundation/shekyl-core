@@ -91,7 +91,8 @@ Architecture & scope
 
 Rust
 
-- [`125-rust-architecture`](.cursor/rules/125-rust-architecture.mdc) — workspace layout, no first-party C and no C ABI, dependency rules, decoding untrusted bytes
+- [`125-rust-architecture`](.cursor/rules/125-rust-architecture.mdc) — workspace layout, no first-party C and no C ABI, dependency rules
+- [`44-decoding-untrusted-bytes`](.cursor/rules/44-decoding-untrusted-bytes.mdc) — a decoded count is bounded before it sizes an allocation; no wide allow of the cast lints; refuse, never panic
 - [`17-dependency-discipline`](.cursor/rules/17-dependency-discipline.mdc) — verify deps at source before adding
 - [`118-type-placement`](.cursor/rules/118-type-placement.mdc) — transform- vs state-shaped types; byte-layout discipline
 - [`142-serialization-policy`](.cursor/rules/142-serialization-policy.mdc) — persisted-block wire change ⇒ version-constant bump (CI-enforced)
