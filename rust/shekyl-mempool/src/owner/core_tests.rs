@@ -508,6 +508,25 @@ fn a_read_dropped_unread_releases_its_doors_read_in_flight() {
     assert_eq!(door.read_shown().err(), Some(NotRead::Stopped));
 }
 
+/// An outside door may read again the moment its answer arrives: the owner
+/// releases the door's read in flight once the read is built, before the
+/// answer is sent. Many reads in a row, each sent on the last one's
+/// answer, are each let through.
+/// Red edit: release the latch after the answer is sent (the window is the
+/// owner's few instructions between the two; the reads below find it).
+#[test]
+fn an_outside_door_may_read_again_on_its_answer() {
+    const READS_ON_ANSWERS: usize = 20_000;
+    let rig = rig("read-on-answer", Vec::new(), &judge(Vec::new()));
+    let door = rig.owner.outside(Outside::Peer(5));
+    for read in 0..READS_ON_ANSWERS {
+        let answer = door
+            .read_shown()
+            .unwrap_or_else(|refused| panic!("read {read} was refused: {refused:?}"));
+        answer.recv_timeout(WAIT).expect("answered");
+    }
+}
+
 /// The owner ends only when the node's inbox closes, never because the
 /// outside one did: with no outside sender left, it reads the node's alone,
 /// waiting and polling, and does not turn on the closed side.

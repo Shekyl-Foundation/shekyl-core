@@ -75,7 +75,9 @@ impl ReadAsk {
 /// An outside door's one read in flight. The door sets it when it sends the
 /// read; dropping this releases it, so the door may read again, wherever
 /// the read ends: answered, dropped unread when the owner stops, or refused
-/// at the send.
+/// at the send. The owner releases it once the read is built, before the
+/// answer is sent, so an asker that reads again on its answer is never told
+/// its last read is still waiting.
 pub(super) struct ReadLatch(Arc<AtomicBool>);
 
 impl Drop for ReadLatch {
@@ -124,9 +126,12 @@ pub(super) enum OutsideMsg {
     Offer(Box<Offer>),
     SourceClosed(Source),
     Read {
-        ask: ReadAsk,
         /// An outside door's read in flight; the operator's reads have none.
+        /// Declared first, so a read dropped unread releases it before its
+        /// asker's reply is disconnected: an asker woken by that sees the
+        /// door free.
         latch: Option<ReadLatch>,
+        ask: ReadAsk,
     },
     Flush {
         ids: Option<Vec<TxHash>>,
@@ -189,7 +194,7 @@ fn ask_read<M>(
 
 /// A read through the outside inbox, without a latch: the operator's.
 fn outside_read(inbox: &OutsideInbox, scope: ReadScope) -> Option<Receiver<PoolRead>> {
-    ask_read(inbox, scope, |ask| OutsideMsg::Read { ask, latch: None })
+    ask_read(inbox, scope, |ask| OutsideMsg::Read { latch: None, ask })
 }
 
 /// A share of an outside source's bound, taken for a blob before it is
@@ -285,8 +290,8 @@ impl OutsideDoor {
         let latch = ReadLatch(Arc::clone(&self.reading));
         // Refused, the message drops here and its latch with it.
         ask_read(&self.inbox, ReadScope::Shown, |ask| OutsideMsg::Read {
-            ask,
             latch: Some(latch),
+            ask,
         })
         .ok_or(NotRead::Stopped)
     }
