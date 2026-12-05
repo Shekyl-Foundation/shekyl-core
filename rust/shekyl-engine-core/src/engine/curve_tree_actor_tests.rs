@@ -346,10 +346,7 @@ async fn the_ready_set_holds_only_resolved_registrations_and_a_read_publishes_it
         read.ready.is_empty(),
         "registered before its drain, so no path to serve yet"
     );
-    assert_eq!(
-        read.covered_through, None,
-        "and a fresh tree covers nothing"
-    );
+    assert_eq!(read.anchors, None, "and a fresh tree anchors nothing");
     let published = handle.published_readiness().expect("the read is published");
     assert!(
         Arc::ptr_eq(&read, &published),
@@ -358,8 +355,9 @@ async fn the_ready_set_holds_only_resolved_registrations_and_a_read_publishes_it
 }
 
 /// Every change that can take readiness away publishes what it leaves, in
-/// its own handler: a rollback its lowered tip, a poisoned client nothing,
-/// an in-place rebuild its empty registry. A stopped actor serves nothing.
+/// its own handler: a rollback its lowered ring, an ingest its moved ring, a
+/// poisoned client nothing, an in-place rebuild its empty registry. A
+/// stopped actor serves nothing.
 #[tokio::test]
 async fn a_change_that_takes_readiness_away_publishes_what_it_leaves() {
     let (_dir, client) = fresh_client();
@@ -377,7 +375,7 @@ async fn a_change_that_takes_readiness_away_publishes_what_it_leaves() {
     let covered = |handle: &CurveTreeHandle| {
         handle
             .published_readiness()
-            .map(|readiness| readiness.covered_through)
+            .map(|readiness| readiness.anchors.map(|(_, tip)| tip))
     };
     assert_eq!(covered(&handle), Some(Some(BlockHeight::from_raw(4))));
 
@@ -389,6 +387,15 @@ async fn a_change_that_takes_readiness_away_publishes_what_it_leaves() {
         covered(&handle),
         Some(Some(BlockHeight::from_raw(2))),
         "the rollback published its tip, with no read after it"
+    );
+    handle
+        .ingest(BlockHeight::from_raw(3), Arc::new(Vec::new()))
+        .await
+        .expect("the next block ingests");
+    assert_eq!(
+        covered(&handle),
+        Some(Some(BlockHeight::from_raw(3))),
+        "an ingest published the ring's new span"
     );
 
     handle.poison_for_test().await;

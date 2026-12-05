@@ -57,9 +57,9 @@ pub(super) fn with_pending_tx_state_mut<R>(
 /// A wallet whose ledger tip has outrun its curve tree (an adopting wallet,
 /// or one whose `.curvetree` store was rebuilt) must not select outputs the
 /// local tree cannot yet assemble a membership path for. With a tree, an
-/// output is selected only when [`SpendReadiness::serves`] it: the tree has
-/// reached the spend's reference block and holds the output registered and
-/// resolved. The balance applies the same predicate. The refresh registers
+/// output is selected only when [`SpendReadiness::serves`] it: the tree's
+/// snapshot ring holds the spend's reference block, and the tree holds the
+/// output registered and resolved. The balance applies the same predicate. The refresh registers
 /// what the wallet holds and the spend path never registers or rebuilds
 /// (`CA-7`, Rick 2026-12-04), so an output not yet served waits, still
 /// syncing, with the rebuild's money ([`SendError::SpendUnavailableRebuilding`]).
@@ -73,7 +73,7 @@ pub(super) enum TreeSpendGate {
 }
 
 impl TreeSpendGate {
-    /// Whether the tree has ingested through `height`.
+    /// Whether the tree can anchor a spend at `height`.
     pub(super) fn covers(&self, height: shekyl_types::BlockHeight) -> bool {
         match self {
             TreeSpendGate::Unenforced => true,

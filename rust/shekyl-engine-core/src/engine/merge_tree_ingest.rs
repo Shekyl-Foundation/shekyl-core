@@ -85,9 +85,9 @@ pub(in crate::engine) async fn curve_tree_ingest_scan_result_with_recovery<D: Da
             other => other,
         }?;
     // The ingest, the registration and the sweep are done: publish what a
-    // spend can be served now, for the balance (`CA-7`). A rollback or sweep
-    // on the way here published what it left, so a refresh that fails before
-    // this point leaves no readiness the tree no longer serves.
+    // spend can be served now, for the balance (`CA-7`). A rollback, a sweep
+    // or an ingest on the way here published what it left, so a refresh that
+    // fails before this point leaves no readiness the tree no longer serves.
     curve_tree
         .spend_readiness()
         .await

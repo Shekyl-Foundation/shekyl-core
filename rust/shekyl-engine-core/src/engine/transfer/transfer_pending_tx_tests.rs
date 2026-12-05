@@ -46,7 +46,7 @@ use crate::engine::pending::{
     TxDestination, TxRecipient, TxRequest,
 };
 use crate::engine::signer::LocalSigner;
-use crate::engine::spend_readiness::{SpendReadiness, SpendReadySet};
+use crate::engine::spend_readiness::SpendReadiness;
 use crate::engine::traits::FeeEstimates;
 use crate::engine::traits::PendingTxEngine;
 use crate::engine::transaction_submitter::{
@@ -675,8 +675,9 @@ fn fresh_tree_handle() -> (TempDir, CurveTreeHandle) {
 /// A curve-tree handle whose resume cursor has been advanced to `cap` by
 /// ingesting empty leaves for every block `0..=cap`. Empty-leaf ingest
 /// advances `ingested_tip_height` without contributing leaves (the
-/// merge-driven ingest KATs rely on the same property), which is all the
-/// spend gate reads — it compares `eligible_height <= covered_through`.
+/// merge-driven ingest KATs rely on the same property), and each block
+/// writes its snapshot ring row, which is what the spend gate's coverage
+/// reads.
 async fn tree_handle_ingested_through(cap: u64) -> (TempDir, CurveTreeHandle) {
     let (dir, handle) = fresh_tree_handle();
     for h in 0..=cap {
@@ -975,20 +976,22 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
 }
 
 /// `TreeSpendGate::covers` boundary: the inert (no-tree) gate covers
-/// everything; a fresh tree covers nothing; a cursor at `H` covers
-/// heights `<= H` and excludes `H + 1`.
+/// everything; a tree with an empty snapshot ring covers nothing; a ring
+/// holding `[L, H]` covers exactly those heights.
 #[test]
 fn tree_spend_gate_covers_boundary() {
-    assert!(TreeSpendGate::Unenforced.covers(shekyl_types::BlockHeight::from_raw(0)));
-    assert!(TreeSpendGate::Unenforced.covers(shekyl_types::BlockHeight::from_raw(u64::MAX)));
-    assert!(!TreeSpendGate::Enforced(Arc::default()).covers(shekyl_types::BlockHeight::ZERO));
+    let at = shekyl_types::BlockHeight::from_raw;
+    assert!(TreeSpendGate::Unenforced.covers(at(0)));
+    assert!(TreeSpendGate::Unenforced.covers(at(u64::MAX)));
+    assert!(!TreeSpendGate::Enforced(Arc::default()).covers(at(0)));
     let gate = TreeSpendGate::Enforced(Arc::new(SpendReadiness {
-        covered_through: Some(shekyl_types::BlockHeight::from_raw(11)),
-        ready: SpendReadySet::default(),
+        anchors: Some((at(3), at(11))),
+        ready: Arc::default(),
     }));
-    assert!(gate.covers(shekyl_types::BlockHeight::from_raw(0)));
-    assert!(gate.covers(shekyl_types::BlockHeight::from_raw(11)));
-    assert!(!gate.covers(shekyl_types::BlockHeight::from_raw(12)));
+    assert!(!gate.covers(at(2)), "evicted from the ring");
+    assert!(gate.covers(at(3)));
+    assert!(gate.covers(at(11)));
+    assert!(!gate.covers(at(12)), "beyond the ingested tip");
 }
 
 /// D1/D3 core KAT — the adopting / first-run wallet. Matured balance is in
@@ -4601,11 +4604,56 @@ async fn a_rollback_the_refresh_does_not_finish_leaves_the_balance_agreeing_with
         2,
         "both outputs are still registered and resolved below the fork"
     );
-    assert_eq!(fresh.covered_through, Some(keep));
+    assert_eq!(
+        fresh.anchors.map(|(_, tip)| tip),
+        Some(keep),
+        "the ring ends at the fork"
+    );
     assert_eq!(
         (partition.spendable_now, partition.pending_rebuild),
         (0, 80_000),
         "selection holds both back until the tree reaches the reference again"
+    );
+    assert_eq!(
+        (balance.spendable.to_raw(), balance.syncing.to_raw()),
+        (partition.spendable_now, partition.pending_rebuild),
+        "and the balance says so"
+    );
+}
+
+/// An ingest publishes the ring's span (`CA-7`): during a long refresh the
+/// tree ingests far past the ledger before the merge, and its snapshot ring
+/// drops the ledger's reference block, which assembly then refuses
+/// (`ReferenceOutsideSnapshotRing`). The balance must say so with selection,
+/// though nothing but ingests ran since the last full publication.
+#[tokio::test]
+async fn a_reference_the_ring_has_evicted_leaves_the_balance_agreeing_with_selection() {
+    let (ledger, _dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    tree.spend_readiness()
+        .await
+        .expect("the refresh publishes as it ends");
+
+    // The ledger stays at 20 while the tree runs on until its ring no longer
+    // holds the ledger's reference block.
+    let reference = select_reference_height(BlockHeight::from_raw(20)).expect("old enough");
+    let past = reference.to_raw() + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS + 1;
+    for height in 21..=past {
+        tree.ingest(BlockHeight::from_raw(height), Arc::new(Vec::new()))
+            .await
+            .expect("an empty block ingests");
+    }
+
+    let (balance, partition, fresh) = balance_and_selection(&ledger, &tree).await;
+    assert!(
+        fresh.anchors.is_some_and(|(oldest, _)| reference < oldest),
+        "the ring has evicted the reference: {:?}",
+        fresh.anchors
+    );
+    assert_eq!(fresh.ready.len(), 2, "both outputs are still resolved");
+    assert_eq!(
+        (partition.spendable_now, partition.pending_rebuild),
+        (0, 80_000),
+        "selection holds both back until the ledger catches up"
     );
     assert_eq!(
         (balance.spendable.to_raw(), balance.syncing.to_raw()),

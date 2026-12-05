@@ -1742,8 +1742,13 @@ impl CurveTreeClient {
 
     /// Heights the snapshot ring currently covers, or `None` when it is
     /// empty — the snapshot tier's `HeightSpan`, read off the rows it has.
-    #[cfg(test)]
-    pub(crate) fn snapshot_span(&self) -> Result<Option<(BlockHeight, BlockHeight)>, ClientError> {
+    /// These are the reference heights a spend's paths can be assembled at
+    /// (`ReferenceOutsideSnapshotRing` refuses any other).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Store`] on a read failure.
+    pub fn snapshot_span(&self) -> Result<Option<(BlockHeight, BlockHeight)>, ClientError> {
         self.store
             .frontier_snapshot_span()
             .map_err(ClientError::from)

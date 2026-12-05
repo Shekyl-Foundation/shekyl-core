@@ -198,6 +198,8 @@ pub(crate) struct IngestBlock {
     /// survives for the recover-and-retry resend ([`Recover`]) — no deep
     /// clone, no lost leaf set.
     pub txs: Arc<Vec<OwnedTxLeaves>>,
+    /// Where the ring's span after the block is published.
+    pub published: PublishedReadiness,
 }
 
 /// Actor message for [`CurveTreeClient::rollback_to_fork`]: drop all leaves
@@ -461,10 +463,12 @@ impl Message<IngestBlock> for CurveTreeActor {
                 outputs: tx.outputs.as_slice(),
             })
             .collect();
-        self.client().ingest_block(BlockLeaves {
+        let ingested = self.client().ingest_block(BlockLeaves {
             height: msg.height,
             txs: &txs,
-        })
+        });
+        let published = msg.published.publish_after_ingest(self.client());
+        ingested.and(published)
     }
 }
 
@@ -951,7 +955,11 @@ impl CurveTreeHandle {
         txs: Arc<Vec<OwnedTxLeaves>>,
     ) -> Result<(), CurveTreeHandleError> {
         self.actor_ref()
-            .ask(IngestBlock { height, txs })
+            .ask(IngestBlock {
+                height,
+                txs,
+                published: self.published.clone(),
+            })
             .await
             .map_err(collapse_send_error)
     }

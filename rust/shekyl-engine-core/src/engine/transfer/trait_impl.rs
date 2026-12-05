@@ -264,7 +264,7 @@ where
             fail_build_after_attempted(self.sink.as_ref(), map_fee_estimator_error(&err))
         })?;
         // CT-5 §3.2.1 D1/D3, `CA-7`: read what the curve tree can serve,
-        // its ingested tip and the outputs it holds resolved, in one actor
+        // the heights its ring anchors and the outputs it holds resolved, in one actor
         // round-trip *before* the synchronous selection. This is the only
         // `.await` the gate needs — `build_assemble_sync` then runs entirely
         // under the state lock with the snapshot in hand. A failed read is the
