@@ -2,11 +2,12 @@
 
 **State of this record: RESULTS 2026-12-05.** Registered 2026-11-20; the
 run's 72 hours were 2026-11-21T17:11:29Z to 2026-11-24T17:11:29Z on
-`v3.1.0-alpha.12`. The reduced tables are beside this record. The guard
-reading is not here: its dated amendment comes first. The raw captures stay
-on their hosts until Rick has read these tables and confirmed they give the
-figures the link layer needs (piece size, K, floor rate, the speed-up
-curve); then they are deleted on his acceptance (Rick, 2026-12-05).
+`v3.1.0-alpha.12`. The reduced tables are beside this record. Rick
+confirmed them on 2026-12-05 as giving the link layer's piece size and
+floor rate, and the speed-up curve to a quarter of the design load; K is
+derived from the protocol (`WSZ-8`, amended 2026-12-05). The raw captures
+were deleted the same day (Amendment 1). The guard reading is not here
+yet; Amendment 1 registers it.
 Everything under "Registered before the run" is fixed from the
 moment this record is pushed. A change after that is a dated amendment
 that says what had been read by then. Results are added below.
@@ -423,8 +424,8 @@ scope"). Whether they are enough is Rick's reading.
 
 ### Not here
 
-- The guard reading. Its dated amendment (the 72-hour horizon, the
-  30-minute drop rule) is registered before any guard figure is read.
+- The guard reading, registered by Amendment 1 before any guard figure
+  is read.
 - Load host D's generator record. The host is still unreachable.
 
 ### The tables
@@ -447,3 +448,43 @@ The load tables are the same for every node, so they are kept once:
 against the computed boundaries, by load host). The tables name a
 connection by its local index only. They hold no host and no peer
 address.
+
+## Amendment 1, 2026-12-05: the guard reading, and the raw captures deleted
+
+*Written 2026-12-05, before any of this run's guard-connection figures was
+read. What had been read by then: the results above, and on each host the
+names and sizes of the run's files, for the deletion below. The guard
+sampler's files were listed, not opened.*
+
+1. **What the guard reading is.** Item 6's "TRC-1's own test on the guard
+   connections for the same hours", on the three nodes that run Tor (the
+   Tor node, the node with both connectors, and the floor device), reported
+   per segment and pooled, in the layout of TRC-1's table and beside this
+   record's item 6. TRC-1's definitions hold (its Part 7, and its
+   Amendment 1's guard coverage, sample validity and matching rule) with
+   the changes below. The sampler is the version this run ran (version 3,
+   `shekyl-dev` `infrastructure/trc1/guard_sample.py`).
+2. **The horizon.** The registered 72 hours, 2026-11-21T17:11:29Z to
+   2026-11-24T17:11:29Z, the hours of the tables above. It replaces TRC-1's
+   48. No sampler row outside it goes into a figure.
+3. **The 30-minute drop.** TRC-1's Part 7 line 1, applied to Tor's
+   process: each Tor process that runs inside the horizon starts a new
+   series, and its first 30 minutes are dropped. A process already running
+   at the horizon's start is dropped for whatever of its first 30 minutes
+   falls inside the horizon.
+4. **What it reads.** The sampler's rows, state and log; each node's own
+   send log; and each accepted send's serialized size. The daemon's side
+   of the delay is the sampler's own loopback columns, as in TRC-1's item
+   3. The send test runs on the two nodes with a send loop of their own
+   (the node with both connectors and the floor device). The Tor node sends
+   nothing of its own, so it reports volume and delay only.
+5. **Not reported.** TRC-1's item 2 share, the guards' share of a relay's
+   carried bytes: it reads a relay's own counters, and no node here ran a
+   relay.
+6. **The raw captures, deleted.** On Rick's ruling of 2026-12-05, every
+   packet capture and socket log of the run was deleted from the four
+   measuring hosts that day, the copies made for the reduction with them.
+   None is left on any of them. The guard reading needs nothing from them:
+   items 1 to 5 read the sampler's files and the send records only. Those
+   stay on their hosts, which the run's peer addresses never left, until
+   the guard reading is recorded here. A load host holds no capture.
