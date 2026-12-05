@@ -14,16 +14,14 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use shekyl_p2p::{ProbeArrival, SupervisorFeeds};
+use crate::{ProbeArrival, TorDeath};
 use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_tor_control_client::control::{
     BootstrapState, ControlReply, EventSink, ReplyFramer, EVENT_QUEUE_EVENTS,
 };
-use shekyl_tor_supervisor::TorDeath;
 use tokio::sync::{oneshot, watch};
 
 use super::super::incarnation;
-use super::super::node::actor::node_inbox;
 use super::{inbox, Arrival, Inbox, Owner, Poster, Timer, Woken};
 
 fn secs(seconds: u64) -> u64 {
@@ -144,14 +142,12 @@ async fn the_event_sink_ending_wakes_nothing() {
     assert!(pending_a_minute(&mut inbox).await.is_none());
 }
 
-/// The managed Tor's inbox and the feeds the network publishes into: each
-/// probe into this inbox, the node's facts into a node layer's inbox nobody
-/// reads here.
-fn fed() -> (Owner, Inbox, SupervisorFeeds) {
-    let (_node_owner, node_inbox) = node_inbox();
+/// The managed Tor's inbox, and the end its host posts each probe's
+/// arrival through (in the daemon, the network's probe sink).
+fn fed() -> (Owner, Inbox, Poster) {
     let (owner, inbox) = inbox();
-    let feeds = super::super::feeds(&node_inbox.poster(), inbox.poster());
-    (owner, inbox, feeds)
+    let probes = inbox.poster();
+    (owner, inbox, probes)
 }
 
 /// A probe's arrival is discrete: two arrivals are two, in order. A cell
@@ -160,7 +156,7 @@ fn fed() -> (Owner, Inbox, SupervisorFeeds) {
 async fn each_probe_arrival_is_its_own() {
     let (_owner, mut inbox, feeds) = fed();
     for minted in [1, 2] {
-        feeds.probes.probe_arrived(ProbeArrival {
+        feeds.probe_arrived(ProbeArrival {
             minted_at: Tick::new(minted),
             arrived_at: Tick::new(minted + 10),
         });
@@ -386,7 +382,7 @@ async fn a_deadline_goes_after_the_arrivals_already_queued_behind_it() {
     let poster = inbox.poster();
     let sink: EventSink = poster.events();
     poster.post(Arrival::Deadline { generation: 7 });
-    feeds.probes.probe_arrived(ProbeArrival {
+    feeds.probe_arrived(ProbeArrival {
         minted_at: Tick::new(1),
         arrived_at: Tick::new(secs(45)),
     });
@@ -399,7 +395,7 @@ async fn a_deadline_goes_after_the_arrivals_already_queued_behind_it() {
     );
     sink.route(framed_notice());
     assert_eq!(sink.dropped(), 0, "the events moved ahead made room");
-    feeds.probes.probe_arrived(ProbeArrival {
+    feeds.probe_arrived(ProbeArrival {
         minted_at: Tick::new(2),
         arrived_at: Tick::new(secs(70)),
     });
@@ -431,13 +427,13 @@ async fn a_deadline_goes_after_the_arrivals_already_queued_behind_it() {
 /// The six producers of the inbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Producer {
-    /// The supervisor's handle: the forward listener and the stop; with it,
-    /// while the queue is open, the node layer's ask for this Tor's part of
-    /// the status.
+    /// The host's handle: the forward listener and the stop; with it,
+    /// while the queue is open, the host's ask for this Tor's part of the
+    /// status.
     Owner,
     /// A request to Tor run off the loop: its answer (`super::requests`).
     Request,
-    /// The network: probe arrivals. Its other feeds are the node layer's.
+    /// The network: probe arrivals. Its other feeds are the host's.
     Network,
     /// Tor's control connection: its events.
     Events,
@@ -476,10 +472,10 @@ fn orders(items: &[Producer]) -> Vec<Vec<Producer>> {
 /// The producers, live, as one run holds them.
 struct Live {
     owner: Option<Owner>,
-    /// The node layer's end: it asks while the owner holds the queue open.
+    /// The host's poster: it asks while the owner holds the queue open.
     node: Poster,
     request: Option<Poster>,
-    feeds: Option<SupervisorFeeds>,
+    feeds: Option<Poster>,
     events: Option<EventSink>,
     boot: Option<watch::Sender<BootstrapState>>,
     died: Option<oneshot::Sender<TorDeath>>,
@@ -514,7 +510,7 @@ impl Live {
             }
             Producer::Network => {
                 if let Some(feeds) = &self.feeds {
-                    feeds.probes.probe_arrived(ProbeArrival {
+                    feeds.probe_arrived(ProbeArrival {
                         minted_at: Tick::new(1),
                         arrived_at: Tick::new(2),
                     });

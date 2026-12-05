@@ -611,7 +611,7 @@ counter's meaning, the operator's capacity signal, is kept.
 There is one nonce per probe. It is in the table before the request bytes are
 written. It leaves the table on arrival (the take erases it) or when the
 instance's `Flight` drops at the bound. The drop erases first, then aborts the
-dial, on the driver's task (`shekyl-daemon/src/tor/probe.rs:31–48`). This is
+dial, on the driver's task (`shekyl-tor-supervisor/src/driver/probe.rs:37–47`). This is
 the same order as `InFlightNonce` (`nonce.rs:192–212`). A replay finds an empty
 slot and falls through. A nonce taken at or after the bound is not evidence:
 the core judges the take against the bound
@@ -782,7 +782,7 @@ lines cannot reach another process's file through this code.
 | --- | --- | --- | --- |
 | **Data directory** | A new directory per boot. One kept for a respawn inside the boot (`TSR-Q1`). The directory cache as a sibling (`TSR-Q8`), guard state as a sibling (`TSR-Q15`, `TSR-Q2` as amended). Retired by tombstone (`data_dir.rs:1–25`) | One durable directory, reused across incarnations and sessions (`service.rs:394–400`, DQ-T0.7) | `DataDirs::PerBoot` or `DataDirs::Durable`, a value at start. Both live in the shared crate under the root (§5.2). The persona's cache is its own directory, never shared (§11.1) |
 | **Bootstrap** | The core's bootstrap judgment and its progress window | A 300 s kill (`service.rs:279, 305, 770`) | The 300 s kill goes at `TSR-W3`. The persona takes the core's judgment |
-| **The binary's source** | `Action::CheckPin` before the first launch and before every respawn (`core/mod.rs:759–762`, `shekyl-daemon/src/tor/mod.rs:489–503`) | A re-check on every spawn (`service.rs:17–23`) | One mechanism already: the core's `CheckPin`. `TSR-W3` deletes the wallet's re-check |
+| **The binary's source** | `Action::CheckPin` before the first launch and before every respawn (`core/mod.rs:759–762`, `shekyl-tor-supervisor/src/driver/mod.rs:597`) | A re-check on every spawn (`service.rs:17–23`) | One mechanism already: the core's `CheckPin`. `TSR-W3` deletes the wallet's re-check |
 | **SOCKS** | `SocksPort auto`, discovered (`ephemeral/spawn.rs:227`, `parse_socks_listeners`) | The same (`service.rs:35–42`) | The same shape. The address goes to `route_up` |
 | **Key and guards** | Per boot or persistent. Guards managed only when persistent | Always persistent (seed-derived), so guards always managed | The value at start (§3.2) |
 | **Stream cap and PoW** | `MaxStreams = 8`, PoW on | The spec's value with close-circuit on, PoW on | The value at start |
@@ -1090,7 +1090,7 @@ Route, by trigger:
 - **Host boot: a `TSR-W3` mechanism** (`TSR-F27`, ruled by Rick, §0.3 item 5).
   It is the one trigger that creates a new onion. The daemon's per-boot onion
   is minted once per start and kept across its respawns
-  (`shekyl-daemon/src/tor/mod.rs:768–790`). So on a boot, a new daemon onion
+  (`shekyl-tor-supervisor/src/driver/mod.rs:179–193`). So on a boot, a new daemon onion
   publishes in the same window as the persona's long-lived one. Anyone who
   sees both publish together links them, and every boot repeats it, so every
   daemon onion links to the same persona and therefore to each other. That

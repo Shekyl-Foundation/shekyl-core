@@ -19,7 +19,7 @@
 //! one before it has finished ([`Drive::hold_later`]), so a late launch's
 //! directory is not swept by the next, and the stop waits for the last of
 //! them. A launch waits for Tor's first reply with no clock of its own: the
-//! core's bound decides, and when the core gives up on it, or the daemon
+//! core's bound decides, and when the core gives up on it, or the host
 //! stops, the driver abandons it ([`Drive::abandon_launch`]).
 //!
 //! What a request needs from the loop is read when it is sent: the control,
@@ -36,6 +36,11 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
+use crate::{
+    Beside, ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError,
+    DaemonTorStartError, InstanceEnd, InstanceHost, KeptDataDir, OnionPow, RouteMark, Said,
+    SpawnError,
+};
 use shekyl_tor_control_client::control::{
     parse_bootstrap_progress, parse_consensus_valid_after, parse_network_view,
     parse_service_descriptor, parse_socks_listeners, parse_traffic_read, Command, ControlReply,
@@ -46,11 +51,6 @@ use shekyl_tor_control_client::supervisor::{
 };
 use shekyl_tor_control_client::vanguard_rotation::{
     VanguardManager, VanguardsAbort, VanguardsActive,
-};
-use shekyl_tor_supervisor::{
-    Beside, ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError,
-    DaemonTorStartError, InstanceEnd, InstanceHost, KeptDataDir, OnionPow, RouteMark, Said,
-    SpawnError,
 };
 
 use super::inbox::Arrival;

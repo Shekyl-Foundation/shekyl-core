@@ -24,6 +24,7 @@ use shekyl_tor_control_client::supervisor::{
     Action, Core, Input, OnionPath, PathReading, Policy, Report, RunState, SayAsk, Shown,
 };
 use shekyl_tor_status::{render, ManagedTor};
+use shekyl_tor_supervisor::HostInput;
 
 use super::coupled::{Coupled, Seen};
 use super::facts::{OwnTx, Syncing, TorQuiet};
@@ -472,13 +473,18 @@ fn readings(effects: &[NodeEffect]) -> Vec<PathReading> {
 fn asks_for_check(effects: &[NodeEffect]) -> bool {
     effects
         .iter()
-        .any(|effect| matches!(effect, NodeEffect::Instance(Input::CheckWanted { .. })))
+        .any(|effect| matches!(effect, NodeEffect::Instance(HostInput::CheckWanted { .. })))
 }
 
 fn says_progress(effects: &[NodeEffect]) -> usize {
     effects
         .iter()
-        .filter(|effect| matches!(effect, NodeEffect::Instance(Input::Say(SayAsk::Progress))))
+        .filter(|effect| {
+            matches!(
+                effect,
+                NodeEffect::Instance(HostInput::Say(SayAsk::Progress))
+            )
+        })
         .count()
 }
 
@@ -574,12 +580,16 @@ fn a_fact_the_node_learns_is_told_to_the_instance() {
     let between = node.on(NodeFact::PathWorked { at: secs(5) }, secs(12));
     assert_eq!(readings(&between), [working(secs(5))]);
     assert!(
-        between.contains(&NodeEffect::Instance(Input::CheckAnswered { at: secs(5) })),
+        between.contains(&NodeEffect::Instance(HostInput::CheckAnswered {
+            at: secs(5)
+        })),
         "{between:?}"
     );
     let after = node.on(NodeFact::PathWorked { at: secs(11) }, secs(13));
     assert!(
-        after.contains(&NodeEffect::Instance(Input::CheckAnswered { at: secs(11) })),
+        after.contains(&NodeEffect::Instance(HostInput::CheckAnswered {
+            at: secs(11)
+        })),
         "{after:?}"
     );
 }
@@ -641,10 +651,10 @@ fn the_line_stands_on_an_impaired_reading_with_peers_and_a_failed_dial() {
     let again = node.on(held_failing(Some(failed + secs(9))), failed + secs(9));
     assert_eq!(says_progress(&again), 0, "not said again");
     assert!(
-        again
-            .iter()
-            .chain(&first)
-            .all(|effect| matches!(effect, NodeEffect::Instance(Input::Say(SayAsk::Progress)))),
+        again.iter().chain(&first).all(|effect| matches!(
+            effect,
+            NodeEffect::Instance(HostInput::Say(SayAsk::Progress))
+        )),
         "a fact, never a cause: nothing but the line is asked for"
     );
     let at = failed + secs(10);

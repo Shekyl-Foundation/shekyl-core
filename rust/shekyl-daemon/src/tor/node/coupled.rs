@@ -144,7 +144,7 @@ impl Coupled {
                     let Some(core) = self.core.as_mut() else {
                         continue;
                     };
-                    let step = core.on(input, now);
+                    let step = core.on(input.into(), now);
                     self.expand_step(step, now, seen);
                 }
             }

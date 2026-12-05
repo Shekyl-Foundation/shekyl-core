@@ -47,15 +47,23 @@
 #![deny(unsafe_code)]
 
 mod data_dir;
+mod driver;
 pub mod ephemeral;
 mod host;
 mod isolation;
 pub mod probe;
 mod root;
 mod said;
+#[cfg(all(unix, any(test, feature = "unpinned-tor-for-tests")))]
+pub mod stand_in;
 mod start;
 
 pub use data_dir::{space_needed, sweep_stale_data_dirs, KeptLog, TOR_WRITE_HEADROOM};
+pub use driver::inbox::{
+    inbox as instance_inbox, DeadlinePost, HostInput, Inbox as InstanceInbox,
+    Owner as InstanceOwner, Poster as InstancePoster, Timer, Wanted,
+};
+pub use driver::{slept, Instance};
 pub use ephemeral::{
     CacheSave, ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError,
     DaemonTorStartError, KeptDataDir, KeptSave, LaunchFailure, RespawnKept, Retirement, SpawnError,

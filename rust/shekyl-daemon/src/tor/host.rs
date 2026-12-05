@@ -201,12 +201,64 @@ fn link_inbound(inbound: Inbound) -> shekyl_p2p::InboundFacet {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use shekyl_tor_supervisor::{Beside, DaemonTorControl, RouteMark};
+    use shekyl_tor_control_client::supervisor::{Core, Policy, Report};
+    use shekyl_tor_supervisor::{Beside, DaemonTorControl, InstanceHost, RouteMark, Said};
 
-    use super::{ForwardNoted, NodeBeside};
+    use super::{ForwardNoted, NodeBeside, NodeHost};
     use crate::tor::loop_tests::{network, on_the_loops_runtime};
-    use crate::tor::node::actor::node_inbox;
+    use crate::tor::node::actor::{node_inbox, Line, NodeArrival, NodeWoken};
     use crate::tor::prepare;
+
+    /// **The node layer hears the instance's reports and is asked for its
+    /// lines** (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3, §3.5). A report reaches
+    /// the node layer's inbox as it was; the posture and the progress line
+    /// arrive as asks to speak, each with the instance's part of the status
+    /// as the driver gave it. That the driver reports and asks for both
+    /// lines is the crate's `the_driver_reports_beside_it_and_says_its_lines`.
+    /// Red edits: drop the report in the `Beside` body, say a line on the
+    /// host instead of asking the node layer, or swap the two lines.
+    #[test]
+    fn the_node_layer_hears_the_reports_and_is_asked_for_the_lines() {
+        on_the_loops_runtime(|dir| async move {
+            let (_prepared, feeds) = prepare(None);
+            let network = network(dir.path(), feeds);
+            let (_owner, mut inbox) = node_inbox();
+            let mut beside = NodeBeside::new(
+                inbox.poster(),
+                network.clone(),
+                14_021,
+                ForwardNoted::default(),
+            );
+            let host = NodeHost::new(network.clone(), inbox.poster());
+            let running = Report::Running { at: 5 };
+            beside.report(running);
+            let reported = inbox.wait().await;
+            assert!(
+                matches!(&reported, NodeWoken::Arrived(NodeArrival::Report(report)) if *report == running),
+                "{reported:?}"
+            );
+            let tor = Core::start(Policy::provisional(), 0).0.view(0);
+            for (said, line) in [
+                (Said::Posture(Box::new(tor.clone())), Line::Posture),
+                (Said::Progress(Box::new(tor.clone())), Line::Progress),
+            ] {
+                host.say(said);
+                let NodeWoken::Arrived(NodeArrival::Speak {
+                    line: asked,
+                    tor: spoken,
+                }) = inbox.wait().await
+                else {
+                    panic!("an ask for {line:?}");
+                };
+                assert_eq!(asked, line);
+                assert_eq!(*spoken, tor, "the instance's part, as it was given");
+            }
+            // The network owns a runtime, which is not dropped on an async thread.
+            tokio::task::spawn_blocking(move || drop((beside, host, network)))
+                .await
+                .expect("the network drops");
+        });
+    }
 
     /// **The node layer's `published` body is the publish's two calls, as
     /// before the lift** (§0.3 item 9). The dialer is told this node's own

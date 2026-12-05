@@ -13,10 +13,10 @@
 //! alone. Under a managed Tor it sits beside that Tor's instance, and the two
 //! reach each other by messages only, never a shared read (Rick, 2026-11-28):
 //!
-//! - **To the instance** go the [`Input`]s any host may send: a want for a
-//!   check ([`Input::CheckWanted`]), a fact that answered one
-//!   ([`Input::CheckAnswered`]), and a cadence for the posture line
-//!   ([`Input::Say`]). When the daemon speaks stays the instance's, under its
+//! - **To the instance** go the [`HostInput`]s any host may send: a want
+//!   for a check ([`HostInput::CheckWanted`]), a fact that answered one
+//!   ([`HostInput::CheckAnswered`]), and a cadence for the posture line
+//!   ([`HostInput::Say`]). When the daemon speaks stays the instance's, under its
 //!   one cap.
 //! - **From the instance** come its [`Report`]s: a check's verdict, where it
 //!   stands after each fold, a restart, the live check. The reading and the
@@ -30,9 +30,10 @@
 //! and its actor ([`actor`]) performs them.
 
 use shekyl_tor_control_client::supervisor::{
-    age, Input, OnionPath, PathReading, Report, RunState, SayAsk,
+    age, OnionPath, PathReading, Report, RunState, SayAsk,
 };
 use shekyl_tor_status::{self as wire, ManagedTor, TorStatus};
+use shekyl_tor_supervisor::HostInput;
 
 pub(super) mod actor;
 mod dials;
@@ -81,7 +82,7 @@ pub(super) enum NodeEffect {
     /// Send the instance this input. With no instance (`off`, an operator's
     /// Tor) there is no one to send it to, and it is dropped: nothing the
     /// node layer asks of a Tor exists without one.
-    Instance(Input),
+    Instance(HostInput),
 }
 
 /// The node layer's state.
@@ -253,7 +254,7 @@ impl NodeLayer {
         } else {
             SayAsk::Once
         };
-        vec![NodeEffect::Instance(Input::Say(ask))]
+        vec![NodeEffect::Instance(HostInput::Say(ask))]
     }
 
     /// The dialer's tally moved. Display only (`TSR-Q14`): which reply a
@@ -272,7 +273,7 @@ impl NodeLayer {
             return Vec::new();
         }
         if self.dials.evaluate(self.latest) && !self.tor.cause_named {
-            vec![NodeEffect::Instance(Input::Say(SayAsk::Progress))]
+            vec![NodeEffect::Instance(HostInput::Say(SayAsk::Progress))]
         } else {
             Vec::new()
         }
@@ -294,7 +295,7 @@ impl NodeLayer {
         let mut effects = vec![NodeEffect::Reading(reading)];
         effects.extend(self.quiet_line());
         if answers {
-            effects.push(NodeEffect::Instance(Input::CheckAnswered { at }));
+            effects.push(NodeEffect::Instance(HostInput::CheckAnswered { at }));
         }
         effects
     }
@@ -311,7 +312,7 @@ impl NodeLayer {
         if self.tor.unreachable {
             return self.path_fact(OnionPath::Impaired, now, true);
         }
-        vec![NodeEffect::Instance(Input::CheckWanted { after, draw })]
+        vec![NodeEffect::Instance(HostInput::CheckWanted { after, draw })]
     }
 
     /// Tor's own statement that it cannot reach its network is an impaired

@@ -8,151 +8,41 @@
 //! (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 9).
 //!
 //! The driver runs with a host and a `Beside` that record what they are
-//! told. Its core is brought along by the answers the daemon's driver gives,
-//! as the core's own tests answer them; the route, the facet and the
-//! `ADD_ONION` answer go through the driver itself.
+//! told. Its core is brought along by the answers the driver gives, as the
+//! core's own tests answer them; the route, the facet and the `ADD_ONION`
+//! answer go through the driver itself.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use shekyl_node::Network;
-use shekyl_socks::Proxy;
-use shekyl_timing_engine::Tick;
+use crate::{OnionSource, PinSource, RouteDown, RouteMark};
+use shekyl_timing_engine::{EngineService, MonotonicClock};
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
-use shekyl_tor_control_client::control::{DescriptorKey, ServiceId};
-use shekyl_tor_control_client::supervisor::{Action, Core, Inbound, Input, Report, RoundTally};
-use shekyl_tor_supervisor::{
-    Beside, InstanceHost, InstanceRoot, IsolationPair, OnionPorts, OnionSource, PinSource,
-    ProbeTicket, RouteDown, RouteMark, Said, Start,
-};
+use shekyl_tor_control_client::control::DescriptorKey;
+use shekyl_tor_control_client::supervisor::{Action, Core, Inbound, Input, Policy, RoundTally};
 
-use super::host::NetworkDraws;
-use super::loop_tests::{network, on_the_loops_runtime};
 use super::requests::Answer;
-use super::{prepare, Acted, Drive, Prepared};
+use super::test_host::{on_the_loops_runtime, test_drive, Heard, Recorded, TestDrive};
+use super::Acted;
 
-/// What the host and the `Beside` were told, in order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Heard {
-    RouteUp(RouteMark),
-    RouteDown(RouteMark, RouteDown),
-    Inbound(RouteMark, Inbound),
-    Published(RouteMark, ServiceId),
-}
+/// The engine a test's driver waits on, kept for the test.
+type Engine = EngineService<MonotonicClock>;
 
-type Log = Arc<Mutex<Vec<Heard>>>;
+type Log = Recorded;
 
 fn heard(log: &Log) -> Vec<Heard> {
-    log.lock().expect("the log").clone()
+    log.heard()
 }
 
 fn published(log: &Log) -> Vec<Heard> {
-    heard(log)
-        .into_iter()
-        .filter(|heard| matches!(heard, Heard::Published(..)))
-        .collect()
+    log.published()
 }
-
-/// A host that records its route, its facet and nothing else.
-struct RecordingHost {
-    log: Log,
-    routes: u64,
-}
-
-impl InstanceHost for RecordingHost {
-    type Held = ();
-
-    fn route_up(&mut self, _socks: std::net::SocketAddr) -> RouteMark {
-        self.routes += 1;
-        let mark = RouteMark::new(self.routes);
-        self.log.lock().expect("the log").push(Heard::RouteUp(mark));
-        mark
-    }
-
-    fn route_down(&mut self, mark: RouteMark, cause: RouteDown) {
-        self.log
-            .lock()
-            .expect("the log")
-            .push(Heard::RouteDown(mark, cause));
-    }
-
-    fn probe_route(&self, _pair: &IsolationPair) -> Option<Proxy> {
-        None
-    }
-
-    fn mint_probe(&mut self) -> Option<ProbeTicket<()>> {
-        Some(ProbeTicket {
-            request: Vec::new(),
-            minted_at: Tick::new(0),
-            held: (),
-        })
-    }
-
-    fn inbound(&mut self, mark: RouteMark, _onion: &ServiceId, verdict: Inbound) {
-        self.log
-            .lock()
-            .expect("the log")
-            .push(Heard::Inbound(mark, verdict));
-    }
-
-    fn say(&self, _said: Said) {}
-}
-
-/// A `Beside` that records each publish it is told.
-struct RecordingBeside {
-    log: Log,
-}
-
-impl Beside for RecordingBeside {
-    fn report(&mut self, _report: Report) {}
-
-    fn published(&mut self, mark: RouteMark, onion: &ServiceId) {
-        self.log
-            .lock()
-            .expect("the log")
-            .push(Heard::Published(mark, onion.clone()));
-    }
-}
-
-type Recording = Drive<RecordingHost, RecordingBeside>;
 
 /// A per-boot onion's driver over the recording host and `Beside`, its core
-/// fresh at 0. The network only owns the engine the driver's waits are on.
-fn recording_drive(dir: &Path) -> (Recording, Log, Network) {
-    let data_dir = dir.join("data");
-    std::fs::create_dir_all(&data_dir).expect("the data directory");
-    let (prepared, feeds) = prepare(None);
-    let Prepared { inbox, .. } = prepared;
-    let network = network(dir, feeds);
-    let log = Log::default();
-    let drive = Drive::start(
-        Start {
-            host: RecordingHost {
-                log: Arc::clone(&log),
-                routes: 0,
-            },
-            beside: RecordingBeside {
-                log: Arc::clone(&log),
-            },
-            root: InstanceRoot::at(data_dir.join(super::TOR_ROOT_NAME)),
-            onion: OnionSource::PerBoot,
-            pin: PinSource::Discover(None),
-            ports: OnionPorts {
-                virtual_port: 18_021,
-                max_streams: super::MAX_STREAMS,
-            },
-            socks_timeout: super::SOCKS_TIMEOUT,
-            engine: network.engine(),
-            draws: Box::new(NetworkDraws::new(network.clone())),
-            free_space: shekyl_node::free_bytes,
-            policy: super::policy(),
-        },
-        inbox,
-    )
-    .expect("the driver");
-    (drive, log, network)
+/// fresh at 0, and the engine its waits are owned on.
+fn recording_drive(dir: &Path) -> (TestDrive, Log, Engine) {
+    test_drive(dir, PinSource::Discover(None), OnionSource::PerBoot)
 }
 
 fn secs(seconds: u64) -> u64 {
@@ -169,17 +59,17 @@ struct Served {
 }
 
 /// Fold `input` at `at`, then serve what it asks.
-fn fold(drive: &mut Recording, input: Input, at: u64, served: &mut Served) {
+fn fold(drive: &mut TestDrive, input: Input, at: u64, served: &mut Served) {
     let step = drive.core.on(input, at);
     served.deadline = step.deadline;
     serve(drive, step.into_actions(), at, served);
 }
 
-/// Answer `actions` as the daemon's driver does, each answer's decisions
-/// ahead of the tail. The route and the facet go through the driver. An
-/// `ADD_ONION` is left in flight for the test to answer. A probe arrives at
+/// Answer `actions` as the driver does, each answer's decisions ahead of
+/// the tail. The route and the facet go through the driver. An `ADD_ONION`
+/// is left in flight for the test to answer. A probe arrives at
 /// once.
-fn serve(drive: &mut Recording, actions: Vec<Action>, at: u64, served: &mut Served) {
+fn serve(drive: &mut TestDrive, actions: Vec<Action>, at: u64, served: &mut Served) {
     let mut queue: VecDeque<Action> = actions.into();
     while let Some(action) = queue.pop_front() {
         let number = drive.core.in_flight();
@@ -252,7 +142,7 @@ fn replied(number: Option<u64>) -> Input {
 
 /// Serve every deadline up to `to`, stopping at an `ADD_ONION` left in
 /// flight or a launch, whichever comes first; the time it stopped at.
-fn run_to(drive: &mut Recording, served: &mut Served, to: u64) -> u64 {
+fn run_to(drive: &mut TestDrive, served: &mut Served, to: u64) -> u64 {
     let mut at = 0;
     while let Some(due) = served.deadline.filter(|due| *due <= to) {
         at = due;
@@ -267,7 +157,7 @@ fn run_to(drive: &mut Recording, served: &mut Served, to: u64) -> u64 {
 }
 
 /// The `ADD_ONION` in flight, answered: Tor took the onion.
-fn answer_add(drive: &mut Recording, served: &mut Served, at: u64) {
+fn answer_add(drive: &mut TestDrive, served: &mut Served, at: u64) {
     let number = served.add_onion.take().expect("an ADD_ONION in flight");
     let mark = drive.route.expect("a route");
     let onion = drive.managed.onion.service_id().clone();
@@ -285,8 +175,8 @@ fn answer_add(drive: &mut Recording, served: &mut Served, at: u64) {
 
 /// A fresh core at 0, its start served: the pin, the launch, the
 /// subscription and the first sample.
-fn started(drive: &mut Recording) -> Served {
-    let (core, step) = Core::start(super::policy(), 0);
+fn started(drive: &mut TestDrive) -> Served {
+    let (core, step) = Core::start(Policy::provisional(), 0);
     drive.core = core;
     let mut served = Served {
         deadline: step.deadline,
@@ -298,7 +188,7 @@ fn started(drive: &mut Recording) -> Served {
 
 /// Launch, pass the ready gate, and put the route up: the core then asks
 /// for the onion, and its `ADD_ONION` is left in flight.
-fn bring_up(drive: &mut Recording, served: &mut Served, at: u64) {
+fn bring_up(drive: &mut TestDrive, served: &mut Served, at: u64) {
     fold(drive, Input::BootstrapComplete, at, served);
     assert!(
         served.add_onion.is_some(),
@@ -306,8 +196,8 @@ fn bring_up(drive: &mut Recording, served: &mut Served, at: u64) {
     );
 }
 
-async fn dropped(drive: Recording, network: Network) {
-    // The network owns a runtime, which is not dropped on an async thread.
+async fn dropped(drive: TestDrive, network: Engine) {
+    // The engine joins its thread, which is not done on an async thread.
     tokio::task::spawn_blocking(move || drop((drive, network)))
         .await
         .expect("the driver drops");

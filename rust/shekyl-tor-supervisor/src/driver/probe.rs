@@ -16,9 +16,9 @@
 //! ([`Drive::round_stuck`]), and every open round when the sink dropped
 //! events ([`Drive::round_resync`]).
 
+use crate::{probe_own_onion, Beside, InstanceHost, Said};
 use shekyl_tor_control_client::control::{DescriptorKey, HsDescEvent, UploadRounds};
 use shekyl_tor_control_client::supervisor::{directory_input_of, round_inputs, Inbound, Input};
-use shekyl_tor_supervisor::{probe_own_onion, Beside, InstanceHost, Said};
 use tokio::task::JoinHandle;
 
 use super::Drive;

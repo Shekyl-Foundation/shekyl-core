@@ -22,7 +22,7 @@
 //! comes home within one bound of being sent.
 //!
 //! A confirmed pin mints the witness the onion's publish is sent through
-//! ([`shekyl_tor_supervisor::ControlAsker::pinned`]). It is held for the incarnation it was minted
+//! ([`crate::ControlAsker::pinned`]). It is held for the incarnation it was minted
 //! on and dropped when that Tor goes, so no publish of this onion reaches a
 //! Tor whose guards were never pinned. The wallet consumes its witness at
 //! its one publish; this driver republishes on a running Tor (§4.4,
@@ -30,6 +30,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::{Beside, InstanceHost, Said};
 use shekyl_timing_engine::{Clock, MonotonicClock};
 use shekyl_tor_control_client::awake;
 use shekyl_tor_control_client::control::ControlError;
@@ -39,10 +40,9 @@ use shekyl_tor_control_client::vanguard_rotation::{
     RotationError, VanguardManager, VanguardsAbort, VanguardsActive, VanguardsError, VanguardsMode,
     VanguardsWarning,
 };
-use shekyl_tor_supervisor::{Beside, InstanceHost, Said};
 
 use super::requests::Answer;
-use shekyl_tor_supervisor::InstanceEnd;
+use crate::InstanceEnd;
 
 use super::Drive;
 
@@ -271,12 +271,13 @@ mod tests {
         RotationError, VanguardsAbort, VanguardsError,
     };
 
-    use super::super::loop_tests::{on_the_loops_runtime, persistent, start_drive};
-    use shekyl_tor_supervisor::{InstanceEnd, OnionSource, PinSource};
+    use super::super::loop_tests::{persistent, start_drive};
+    use super::super::test_host::{on_the_loops_runtime, TestDrive};
+    use crate::{InstanceEnd, OnionSource, PinSource, Said};
 
     /// The guard manager, read when the root is claimed: claimed here first,
     /// as a launch would.
-    fn guard_slot(drive: &mut super::super::NodeDrive) -> &mut super::GuardSlot {
+    fn guard_slot(drive: &mut TestDrive) -> &mut super::GuardSlot {
         drive
             .claimed_root()
             .expect("the root is not refused")
@@ -296,7 +297,7 @@ mod tests {
 
     /// Bring the core to Running with its pin in flight. The driver has not
     /// sent it: the manager is still home.
-    fn pin_in_flight(drive: &mut super::super::NodeDrive) -> u64 {
+    fn pin_in_flight(drive: &mut TestDrive) -> u64 {
         let core = &mut drive.core;
         core.on(
             Input::PinAccepted {
@@ -338,7 +339,7 @@ mod tests {
     #[test]
     fn a_pin_answer_the_core_gave_up_on_brings_the_manager_home() {
         on_the_loops_runtime(|dir| async move {
-            let mut drive = persistent(dir.path());
+            let (mut drive, recorded, engine) = persistent(dir.path());
             assert!(guard_slot(&mut drive).is_home(), "loaded at the claim");
             let manager = guard_slot(&mut drive)
                 .take_home()
@@ -353,18 +354,18 @@ mod tests {
                 None,
                 "the first pin is not in flight"
             );
-            let mut folded = Vec::new();
-            let log = crate::logged(|| {
-                folded = drive.guards_answered(
-                    5,
-                    manager,
-                    Err(VanguardsAbort::ActorGone),
-                    Duration::from_millis(12_345),
-                );
-            });
+            drop(recorded.said());
+            let folded = drive.guards_answered(
+                5,
+                manager,
+                Err(VanguardsAbort::ActorGone),
+                Duration::from_millis(12_345),
+            );
+            let said = recorded.said();
             assert!(
-                log.contains("took_ms=12345"),
-                "a stale answer still says how long the pin took: {log}"
+                said.iter()
+                    .any(|said| matches!(said, Said::PinAnswered { took_ms: 12_345 })),
+                "a stale answer still says how long the pin took: {said:?}"
             );
             assert!(
                 folded.is_empty(),
@@ -373,7 +374,7 @@ mod tests {
             assert!(guard_slot(&mut drive).is_home(), "the manager came home");
             assert!(drive.witness.is_none());
             assert!(drive.ending.is_none());
-            tokio::task::spawn_blocking(move || drop(drive))
+            tokio::task::spawn_blocking(move || drop((drive, engine)))
                 .await
                 .expect("the driver drops");
         });
@@ -387,7 +388,7 @@ mod tests {
     #[test]
     fn a_pin_asked_while_the_manager_is_out_is_sent_when_it_comes_home() {
         on_the_loops_runtime(|dir| async move {
-            let mut drive = persistent(dir.path());
+            let (mut drive, _recorded, engine) = persistent(dir.path());
             let number = pin_in_flight(&mut drive);
             let manager = guard_slot(&mut drive)
                 .take_home()
@@ -421,7 +422,7 @@ mod tests {
             );
             assert_eq!(guard_slot(&mut drive).waiting(), None);
             assert!(drive.ending.is_none());
-            tokio::task::spawn_blocking(move || drop(drive))
+            tokio::task::spawn_blocking(move || drop((drive, engine)))
                 .await
                 .expect("the driver drops");
         });
@@ -436,7 +437,7 @@ mod tests {
     #[test]
     fn each_pin_outcome_reaches_the_core_as_its_remedy() {
         on_the_loops_runtime(|dir| async move {
-            let mut drive = persistent(dir.path());
+            let (mut drive, _recorded, engine) = persistent(dir.path());
             let failed = |error| Err(VanguardsAbort::Failed(error));
             let cases = [
                 (Err(VanguardsAbort::ActorGone), vec![Input::ControlEnded]),
@@ -479,7 +480,7 @@ mod tests {
                 )
                 .is_empty());
             assert_eq!(drive.ending.take(), Some(InstanceEnd::NoGuardDraw));
-            tokio::task::spawn_blocking(move || drop(drive))
+            tokio::task::spawn_blocking(move || drop((drive, engine)))
                 .await
                 .expect("the driver drops");
         });
@@ -495,14 +496,14 @@ mod tests {
     #[test]
     fn a_persistent_onion_is_not_published_without_its_pin() {
         on_the_loops_runtime(|dir| async move {
-            let mut drive = persistent(dir.path());
+            let (mut drive, _recorded, engine) = persistent(dir.path());
             drive.forward = Some(std::net::SocketAddr::from(([127, 0, 0, 1], 18_022)));
             assert_eq!(drive.send_add(1), Err(InstanceEnd::UnpinnedPublish));
-            tokio::task::spawn_blocking(move || drop(drive))
+            tokio::task::spawn_blocking(move || drop((drive, engine)))
                 .await
                 .expect("the driver drops");
 
-            let mut per_boot = start_drive(
+            let (mut per_boot, _per_boot_recorded, per_boot_engine) = start_drive(
                 &dir.path().join("per-boot"),
                 PinSource::Discover(None),
                 OnionSource::PerBoot,
@@ -521,7 +522,7 @@ mod tests {
                 Ok(Some(vec![Input::ControlEnded])),
                 "with no Tor, a per-boot publish answers at once"
             );
-            tokio::task::spawn_blocking(move || drop(per_boot))
+            tokio::task::spawn_blocking(move || drop((per_boot, per_boot_engine)))
                 .await
                 .expect("the driver drops");
         });

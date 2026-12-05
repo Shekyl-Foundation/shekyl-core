@@ -42,7 +42,7 @@ pub enum PinSource {
     Discover(Option<PathBuf>),
     /// A binary a test names, not checked. Only a dev-dependency edge
     /// enables the feature (`scripts/ci/check_test_only_features.py`).
-    #[cfg(feature = "unpinned-tor-for-tests")]
+    #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
     Unchecked(VerifiedTorBinary),
 }
 
@@ -58,7 +58,7 @@ impl PinSource {
         match self {
             Self::Discover(Some(path)) => discover_and_verify_at(path),
             Self::Discover(None) => discover_and_verify(),
-            #[cfg(feature = "unpinned-tor-for-tests")]
+            #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
             Self::Unchecked(binary) => Ok(binary.clone()),
         }
     }

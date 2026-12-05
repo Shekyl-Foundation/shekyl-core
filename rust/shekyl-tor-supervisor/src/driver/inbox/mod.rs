@@ -8,18 +8,16 @@
 //!
 //! - **The queue** holds what happened, in the order it happened: Tor's
 //!   events, a process's death and its bootstrap transitions, a probe's
-//!   arrival, a deadline, what the node layer asks of this Tor, and the
-//!   stop. Every producer posts and never waits.
+//!   arrival, a deadline, what the host asks of this Tor, and the stop.
+//!   Every producer posts and never waits.
 //! - **The cell** holds state, latest value only: the forward listener. A
 //!   change rings the doorbell. A value the loop has not taken is replaced,
-//!   never queued. The node's own facts (the relay's verdict, the dial
-//!   tally, the sessions) are the node layer's, in its own inbox
-//!   (`super::node::actor`).
+//!   never queued. A host's own facts are the host's, on its own loop.
 //!
 //! A producer that ends stops posting and stops ringing, and nothing in the
 //! loop waits on its end: the loop cannot spin on a closed source. Only the
-//! [`Owner`], which [`super::Supervisor`] holds, keeps the queue open; every
-//! other producer holds it weakly. The queue closing is the stop.
+//! [`Owner`], which the host holds, keeps the queue open; every other
+//! producer holds it weakly. The queue closing is the stop.
 //!
 //! The deadline is a producer too. The [`Timer`] keeps the engine armed for
 //! the deadline the loop wants and posts it, tagged with the generation the
@@ -36,8 +34,8 @@
 //!
 //! Nothing between waits waits on Tor (Rick, 2026-11-10): a request to Tor
 //! runs in a task that posts its answer here ([`Arrival::Reply`]). So the
-//! stop, the queue's close said once, and the node layer's ask for this
-//! Tor's part of the status ([`Arrival::View`]) are folded in the next
+//! stop, the queue's close said once, and the host's ask for this Tor's
+//! part of the status ([`Arrival::View`]) are folded in the next
 //! pass, whatever Tor is doing.
 
 use std::collections::VecDeque;
@@ -45,14 +43,13 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use shekyl_p2p::ProbeSink;
+use crate::{ProbeArrival, Said, TorDeath};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 use shekyl_tor_control_client::control::{
     BootstrapState, ControlReply, EventSink, Fed, EVENT_QUEUE_EVENTS,
 };
-use shekyl_tor_control_client::supervisor::Input;
+use shekyl_tor_control_client::supervisor::{Input, SayAsk};
 use shekyl_tor_status::ManagedTor;
-use shekyl_tor_supervisor::{ProbeArrival, Said, TorDeath};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 /// One thing that happened, in the order it was posted.
@@ -69,7 +66,7 @@ pub(super) enum Arrival {
     },
     /// A probe's nonce came back through this node's onion.
     Probe(ProbeArrival),
-    /// An input the node layer sends this Tor: a want for a check, a fact
+    /// An input the host sends this Tor: a want for a check, a fact
     /// that answered one, a cadence for the posture line
     /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). Each is an event.
     Host(Input),
@@ -82,14 +79,14 @@ pub(super) enum Arrival {
         number: u64,
         answer: Box<super::requests::Answer>,
     },
-    /// The node layer asks for this Tor's part of the status, in the wire's
+    /// The host asks for this Tor's part of the status, in the wire's
     /// shape at the moment it is taken. The loop answers in the pass that
     /// takes this.
     View(oneshot::Sender<ManagedTor>),
     /// A line a task said (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8),
     /// said when the loop takes it.
     Said(Said),
-    /// The daemon is stopping.
+    /// The host is stopping.
     Stop,
 }
 
@@ -129,7 +126,7 @@ impl Shared {
 /// Make the managed Tor's inbox: its owner and the loop's end. Made before
 /// the network starts, so the probe sink it hands the network posts into it
 /// from the first probe.
-pub(super) fn inbox() -> (Owner, Inbox) {
+pub fn inbox() -> (Owner, Inbox) {
     let shared = Arc::new(Shared {
         cells: Mutex::new(Changed::default()),
         doorbell: Notify::new(),
@@ -154,22 +151,22 @@ pub(super) fn inbox() -> (Owner, Inbox) {
     (owner, inbox)
 }
 
-/// The end that keeps the queue open: [`super::Supervisor`]'s. Dropping it
-/// closes the queue, which the loop reads as the stop.
-pub(super) struct Owner {
+/// The end that keeps the queue open, the host's. Dropping it closes the
+/// queue, which the loop reads as the stop.
+pub struct Owner {
     queue: Option<mpsc::UnboundedSender<Arrival>>,
     shared: Arc<Shared>,
 }
 
 impl Owner {
     /// The forward listener is bound.
-    pub(super) fn forward(&self, at: SocketAddr) {
+    pub fn forward(&self, at: SocketAddr) {
         self.shared.set(|cells| cells.forward = Some(at));
     }
 
     /// Close the queue. That close is the stop, said once. Posting a stop
     /// as well would say it a second time when the loop reads the close.
-    pub(super) fn stop(&mut self) {
+    pub fn stop(&mut self) {
         self.queue.take();
     }
 }
@@ -183,7 +180,7 @@ impl Drop for Owner {
 /// A producer's end: it posts and rings while the inbox lives, and does
 /// nothing after.
 #[derive(Clone)]
-pub(super) struct Poster {
+pub struct Poster {
     queue: mpsc::WeakUnboundedSender<Arrival>,
     shared: Weak<Shared>,
 }
@@ -236,13 +233,57 @@ impl Poster {
     }
 }
 
-/// The session layer's probe arrival, as the instance takes it (§3.4).
-impl ProbeSink for Poster {
-    fn probe_arrived(&self, arrival: shekyl_p2p::ProbeArrival) {
-        self.post(Arrival::Probe(ProbeArrival {
-            minted_at: arrival.minted_at,
-            arrived_at: arrival.arrived_at,
-        }));
+impl Poster {
+    /// What a host asks of the instance (`TOR_SUPERVISOR_LIFT_ROUND.md`
+    /// §3.4), folded in the order posted.
+    pub fn ask(&self, ask: HostInput) {
+        self.post(Arrival::Host(ask.into()));
+    }
+
+    /// Ask the instance for its part of the status, in the wire's shape at
+    /// the moment the loop takes this. `reply` hears nothing if the loop has
+    /// gone.
+    pub fn view(&self, reply: oneshot::Sender<ManagedTor>) {
+        self.post(Arrival::View(reply));
+    }
+
+    /// A probe's nonce came back through the instance's own onion (§3.4).
+    pub fn probe_arrived(&self, arrival: ProbeArrival) {
+        self.post(Arrival::Probe(arrival));
+    }
+}
+
+/// What a host may ask of the instance (`TOR_SUPERVISOR_LIFT_ROUND.md`
+/// §3.4): the core's three host inputs, and no other. The rest of the core's
+/// inputs are what the instance itself observes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostInput {
+    /// The host saw the onion path fail and wants the directories checked
+    /// ([`Input::CheckWanted`]).
+    CheckWanted {
+        /// The failure's instant, on the engine clock.
+        after: u64,
+        /// The draw for the check's delay.
+        draw: u64,
+    },
+    /// The host learned a fact about the onion path at `at`, on its own: a
+    /// waiting want is answered before it is checked
+    /// ([`Input::CheckAnswered`]).
+    CheckAnswered {
+        /// When, on the engine clock.
+        at: u64,
+    },
+    /// The host asks for a line, at a cadence it keeps.
+    Say(SayAsk),
+}
+
+impl From<HostInput> for Input {
+    fn from(ask: HostInput) -> Self {
+        match ask {
+            HostInput::CheckWanted { after, draw } => Self::CheckWanted { after, draw },
+            HostInput::CheckAnswered { at } => Self::CheckAnswered { at },
+            HostInput::Say(ask) => Self::Say(ask),
+        }
     }
 }
 
@@ -256,7 +297,7 @@ pub(super) enum Woken {
 }
 
 /// The loop's end.
-pub(super) struct Inbox {
+pub struct Inbox {
     queue: mpsc::UnboundedReceiver<Arrival>,
     /// Arrivals taken from the queue to go ahead of a deadline, the
     /// deadline last. Handed out before the queue is read again.
@@ -265,6 +306,21 @@ pub(super) struct Inbox {
     closed: bool,
     shared: Arc<Shared>,
     poster: Poster,
+}
+
+/// A host's tests read what its layer asked of the instance, as the loop
+/// would take it. Under the crate's test-only feature, which only a
+/// dev-dependency edge enables.
+#[cfg(any(test, feature = "unpinned-tor-for-tests"))]
+impl Inbox {
+    /// The next arrival, when it is a host's ask, as the core will fold
+    /// it; `None` when the next arrival is anything else.
+    pub async fn next_asked(&mut self) -> Option<Input> {
+        match self.wait().await {
+            Woken::Arrived(Arrival::Host(input)) => Some(input),
+            _ => None,
+        }
+    }
 }
 
 impl Inbox {
@@ -363,21 +419,21 @@ impl Inbox {
     }
 
     /// A producer's end.
-    pub(super) fn poster(&self) -> Poster {
+    pub fn poster(&self) -> Poster {
         self.poster.clone()
     }
 }
 
 /// The deadline the loop wants, and the generation it gave it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Wanted {
-    pub(super) generation: u64,
-    pub(super) at: u64,
+pub struct Wanted {
+    pub generation: u64,
+    pub at: u64,
 }
 
 /// Where a [`Timer`] posts the deadline it was armed for: a loop's inbox.
-/// The managed Tor's loop and the node layer's each keep one.
-pub(super) trait DeadlinePost: Clone + Send + Sync + 'static {
+/// The managed Tor's loop keeps one, and a host's own loop may.
+pub trait DeadlinePost: Clone + Send + Sync + 'static {
     /// The deadline the loop gave `generation` came due.
     fn deadline(&self, generation: u64);
 }
@@ -390,7 +446,7 @@ impl DeadlinePost for Poster {
 
 /// The producer that keeps the engine armed for the loop's deadline and
 /// posts it when due.
-pub(super) struct Timer {
+pub struct Timer {
     wanted: watch::Sender<Option<Wanted>>,
     next: u64,
 }
@@ -399,7 +455,7 @@ impl Timer {
     /// Start the timer on `owner`, posting through `poster`. It ends when
     /// this handle drops or the engine closes: then nothing posts a
     /// deadline, and nothing waits on that end.
-    pub(super) fn start<C: Clock + Send + Sync + 'static>(
+    pub fn start<C: Clock + Send + Sync + 'static>(
         owner: OwnerHandle<C>,
         poster: impl DeadlinePost,
     ) -> Self {
@@ -410,7 +466,7 @@ impl Timer {
 
     /// The loop folded the deadline it wanted: the next one it wants gets a
     /// new generation, even at the same instant, and is armed again.
-    pub(super) fn spent(&mut self) {
+    pub fn spent(&mut self) {
         self.wanted.send_replace(None);
     }
 
@@ -418,7 +474,7 @@ impl Timer {
     /// generation; a new one gets the next. The generation does not wrap:
     /// zero is never issued, and a wrapped zero would alias a generation
     /// the loop has already folded.
-    pub(super) fn want(&mut self, deadline: Option<u64>) -> Option<Wanted> {
+    pub fn want(&mut self, deadline: Option<u64>) -> Option<Wanted> {
         let current = *self.wanted.borrow();
         let wanted = match (current, deadline) {
             (_, None) => None,

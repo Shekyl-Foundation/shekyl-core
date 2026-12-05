@@ -14,10 +14,12 @@ description = "One managed Tor instance's driver, shared as code by every host t
 publish = false
 
 [features]
-# The `PinSource::Unchecked` arm: a launch of a binary a test names, not
-# checked against the pin. Only dev-dependency edges enable it
+# The crate's test surface: the `PinSource::Unchecked` arm (a launch of a
+# binary a test names, not checked against the pin), the stand-in Tor
+# (`stand_in`) and the instance inbox's reader (`InstanceInbox::next_asked`).
+# Only dev-dependency edges enable it
 # (scripts/ci/check_test_only_features.py); it enables the client's arm.
-unpinned-tor-for-tests = ["shekyl-tor-control-client/unpinned-tor-for-tests"]
+unpinned-tor-for-tests = ["shekyl-tor-control-client/unpinned-tor-for-tests", "dep:rustix"]
 
 [dependencies]
 # The core the driver folds, its reports, the onion's verdict and its id;
@@ -59,7 +61,15 @@ getrandom = "0.2"
 # Wipe-on-drop for the isolation username's draw (35-secure-memory).
 zeroize = { version = "1", default-features = false }
 
+# The stand-in Tor's liveness check (`stand_in::alive`, signal 0). Optional:
+# only `unpinned-tor-for-tests` enables it.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"], optional = true }
+
 [dev-dependencies]
+# The driver's tests run on the loop's runtime (two workers) and on tokio's
+# paused clock.
+tokio = { version = "1", features = ["rt-multi-thread", "test-util", "macros"] }
 # The SP-T0c gate's bypass for the live lifecycle tests that inject an
 # arbitrary (unpinned) tor via `VerifiedTorBinary::unchecked_for_test`. A
 # **dev**-dependency edge deliberately: `resolver = "2"` keeps dev-dep
@@ -68,6 +78,13 @@ zeroize = { version = "1", default-features = false }
 shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = ["unpinned-tor-for-tests"] }
 # Per-test tor DataDirectory trees, reaped with the test.
 tempfile = "3"
+# The driver's tests draw their probe delays from a seeded generator
+# (TEST_ONLY: a dev edge alone enables it).
+shekyl-draw-rng = { path = "../shekyl-draw-rng", features = ["splitmix"] }
+
+# The stand-in's liveness check, in this crate's own tests.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["process"] }
 
 [lints]
 workspace = true
