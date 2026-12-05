@@ -4,7 +4,3 @@
 
 #[cfg(any(feature = "ristretto", feature = "ed25519"))]
 mod dalek;
-#[cfg(feature = "ed448")]
-mod ed448;
-#[cfg(any(feature = "secp256k1", feature = "p256"))]
-mod kp256;

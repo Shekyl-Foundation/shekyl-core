@@ -1,9 +1,9 @@
 # The first-party round: the vendored crypto leaves the vendored set
 
-**Status:** OPEN for one decision (below) and CA-1's removal (Part C). Opened 2026-11-29 by Rick's
-brief (the reorder); `helioselene` went first, the other five crates followed on 2026-12-04, and
-serai's nine crypto crates the same day (Rick's brief of that date, Part B). Nothing in shekyl-core is
-vendored now.
+**Status:** OPEN for one decision (below). Opened 2026-11-29 by Rick's brief (the reorder);
+`helioselene` went first, the other five crates followed on 2026-12-04, serai's nine crypto crates the
+same day (Rick's brief of that date, Part B), and CA-1's removal of crypto-bigint 0.5 with them
+(Part C). Nothing in shekyl-core is vendored now.
 
 ## Why
 
@@ -44,7 +44,7 @@ by review, not mirrored.
 
 ## Decided
 
-- **CA-1's crypto-bigint 0.5** (`CRYPTO_AUDIT.md` §1): removed, by Rick's brief of 2026-12-04, Part C,
-  on the inventory in `CRYPTO_AUDIT.md` §1.1: `Field25519` on fiat-crypto's arithmetic, a first-party
-  limb module for `shekyl-helioselene`, the public constants on the new field types, and
-  `shekyl-ciphersuite` trimmed to its trait and the Ed25519 and Ristretto suites.
+- **CA-1's crypto-bigint 0.5** (`CRYPTO_AUDIT.md` §1): removed (#1632), by Rick's brief of
+  2026-12-04, Part C: `Field25519` on fiat-crypto's arithmetic, a first-party limb module for
+  `shekyl-helioselene`, the public constants on the new field types, and `shekyl-ciphersuite` trimmed
+  to its trait and the Ed25519 and Ristretto suites. The removal record is `CRYPTO_AUDIT.md` §1.1.

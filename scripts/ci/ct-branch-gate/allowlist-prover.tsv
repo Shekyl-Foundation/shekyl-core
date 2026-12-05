@@ -7,6 +7,8 @@
 # held out until its fix (#1609): the lines that fix leaves are reviewed here, keyed as it leaves them.
 # The cross-target read of 2026-12-04 (CRYPTO_AUDIT.md §5) added the lines only aarch64, the
 # windows-gnu or the MSVC build branches on (the twin listings of #1610's head).
+# CA-1's removal (#1632) added the lines the new fields' inlining branches on, read on every target;
+# lib.rs:707 and :729 sit on the secret root blind and were read by disassembly.
 shekyl-gbp-circuit/src/gadgets.rs:29	e06af1794357	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `f.invert().unwrap()` tests the witness f for zero; f is bx - O~.x from incomplete_add_fixed's inequality (b is the secret blind point r*T etc.) or the output-interpolation eval of the secret point in discrete_log.
 shekyl-gbp-circuit/src/lib.rs:118	5e2321eae2ec	`witness.expect` tests the Option discriminant, which the role and call structure fix (always Some when proving); never taken
 shekyl-gbp-circuit/src/lib.rs:119	b91d2d6e48c9	Vec::push capacity check on aL, whose length is the public multiplication count
@@ -274,6 +276,10 @@ shekyl-fcmp-membership/src/lib.rs:180	e1af248d1627	FcmpError's derived Debug: th
 shekyl-fcmp-membership/src/lib.rs:234	6215abb27915	zeroize of the proof bytes: the loop over the Vec's public length and its 8-byte alignment test; the bytes are written, never tested
 shekyl-fcmp-membership/src/lib.rs:353	22110131fa6b	Blake2b buffer-position branches in res.update over the fixed-length public tree root (aarch64 attributes them to the update line)
 shekyl-fcmp-membership/src/lib.rs:357	22110131fa6b	Blake2b buffer-position branches in res.update over the fixed-length public tree root (aarch64 attributes them to the update line)
+shekyl-fcmp-membership/src/lib.rs:618	7e0386005aee	loop over the root branch zipped with public generators; root branch = published root layer, public
+shekyl-fcmp-membership/src/lib.rs:628	7d1927c74706	loop over the root branch zipped with public generators; root branch = published root layer, public
+shekyl-fcmp-membership/src/lib.rs:707	6a6a2c923c72	`root_blind_r_C1 = Some(root_blind_r)` drops the previous value first: the test of its `Option` discriminant (None from its declaration, so the zeroizing drop is skipped); the discriminant is structure, never the scalar
+shekyl-fcmp-membership/src/lib.rs:729	b631a6563468	`root_blind_r_C1.unwrap()` tests the discriminant line 707 set to Some on the same branch (the public tree root's variant); never taken
 shekyl-fcmp-membership/src/lib.rs:912	f65f0ac4aa62	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
 shekyl-fcmp-membership/src/lib.rs:913	ec5438e07214	in Fcmp::verify (verifier-only, all data public): loop/branch over the public input count and layer index (`i % 2`, `layers % 2`)
 shekyl-fcmp-membership/src/lib.rs:930	9eb94da622a7	in Fcmp::verify (verifier-only, all data public): clone/index of fixed-length Variable-index arrays (constant bounds)
@@ -643,6 +649,7 @@ shekyl-gbp/src/arithmetic_circuit_proof.rs:94	d10b36aa74a5	function-end drop/zer
 shekyl-gbp/src/arithmetic_circuit_proof.rs:244	42856de1e4a3	AcProveError's derived Debug: the variant match and the formatter's flags, run only to format an error after proving has already refused; no witness is live
 shekyl-gbp/src/arithmetic_circuit_proof.rs:589	606552e56308	poly_eval's zip bound inlined at its call: the public coefficient index against the public vector length (aarch64 attributes it to the call)
 shekyl-gbp/src/arithmetic_circuit_proof.rs:590	2f7a6ed44a54	poly_eval's zip bound inlined at its call: the public coefficient index against the public vector length (aarch64 attributes it to the call)
+shekyl-gbp/src/arithmetic_circuit_proof.rs:726	781ac7344fbf	verifier-only (ArithmeticCircuitStatement::verify), MSVC only: the reads of T_after_ni (lines 718-724) filed here: Vec::with_capacity's size-overflow test and allocation-failure path over the public t_poly_len - (ni + 1), the loop bound, `read_point`'s result on the proof's bytes (public), the push's capacity test, and the drop of its io::Error; everything in the verifier is public
 shekyl-gbp/src/inner_product.rs:0	c653dbc8a815	verifier-only (IpStatement::verify): line-0 compiler glue (drop/length glue with no source line) inside the verifier; everything in a verifier function is public
 shekyl-gbp/src/inner_product.rs:128	4ea9a646d249	compares the public generator count with the IPA witness length (public n)
 shekyl-gbp/src/inner_product.rs:132	c317fdde7666	`to_vec` copy of the public g_bold generators (allocation and copy over a public length)
@@ -757,6 +764,7 @@ shekyl-gbp/src/lib.rs:369	d10b36aa74a5	function-end drop glue (capacity test)
 shekyl-gbp/src/lib.rs:69	26a8ec882cf7	inlined clone frames of the derived Clone of Generators (g_bold Vec field) under FnOnce::call_once, copy over the public generator count
 shekyl-gbp/src/lib.rs:70	b9d124348494	inlined clone frames of the derived Clone of Generators (h_bold Vec field) under FnOnce::call_once, copy over the public generator count
 shekyl-gbp/src/lib.rs:71	f42fbb26de3b	inlined clone frames of the derived Clone of Generators (h_sum Vec field) under FnOnce::call_once, copy over the public generator count
+shekyl-gbp/src/lib.rs:346	fa7c8b99b09e	MSVC only: PedersenVectorOpening's derived ZeroizeOnDrop, filed under the derive: the loop over g_values zeroizing each element and the capacity test before the dealloc; the vector's length, never a value
 shekyl-gbp/src/lincomb.rs:106	c2bc127a3540	`max` of public highest-a-index Options (constraint construction, rebuilt by the verifier)
 shekyl-gbp/src/lincomb.rs:107	7ccbf7a2a60e	`max` of public highest-c-index Options (constraint construction)
 shekyl-gbp/src/lincomb.rs:108	245c5e900af8	`max` of public highest-v-index Options (constraint construction)
@@ -804,6 +812,7 @@ shekyl-gbp/src/openings.rs:17	3fd8c47f6db3	derive line of Openings: the inlined 
 shekyl-gbp/src/openings.rs:55	04bc8501919d	iterator glue over the public vector-commitment count
 shekyl-gbp/src/openings.rs:62	125bb5c6b27e	`ok_or` on the commit length check over public lengths (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
 shekyl-gbp/src/openings.rs:64	e3760cd609dc	`collect` / `?` over the public commitment count; error only on a length mismatch
+shekyl-gbp/src/openings.rs:69	b67f9b842f52	the scalar openings' `map(..).collect()` over their public count: the capacity-overflow, zero-size and null-allocation tests, the empty-slice test and the loop exit; the multiexp it calls is constant-time
 shekyl-gbp/src/openings.rs:75	d10b36aa74a5	function-end drop glue over public lengths
 shekyl-gbp/src/point_vector.rs:112	c6df201bf875	`split_off(len / 2)` bound check on the public generator count
 shekyl-gbp/src/point_vector.rs:108	c93dda582aff	assert on the public, even, nonzero generator count; never taken

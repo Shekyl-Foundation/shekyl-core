@@ -44,12 +44,11 @@ roots = [
     "chacha20",
     "chacha20poly1305",
     "cipher",
-    "crypto-bigint",
     "curve25519-dalek",
     "digest",
     "ed25519-dalek",
-    "elliptic-curve",
     "ff",
+    "fiat-crypto",
     "fips203",
     "fips204",
     "fips205",
@@ -64,10 +63,7 @@ roots = [
     "hex",
     "hkdf",
     "hmac",
-    "k256",
     "merlin",
-    "minimal-ed448",
-    "p256",
     "poly1305",
     "rand",
     "rand_chacha",
@@ -102,11 +98,6 @@ reason = "Wallet envelope key derivation (shekyl-crypto-pq wallet_envelope.rs) a
 name = "arrayvec"
 version = "0.7.8"
 reason = "Fixed-capacity buffers under hex-conservative, on bip39's checksum path. 0.7.8 admitted after reading its CHANGELOG (0.7.7-0.7.8) and diffing src: a double drop of zero-sized elements fixed (extend), spare_capacity_mut added, a 16-bit length on 16-bit targets, a lifetime spelled out."
-
-[[package]]
-name = "base16ct"
-version = "0.2.0"
-reason = "Constant-time hex for SEC1 and serdect encodings of curve points and scalars."
 
 [[package]]
 name = "base64ct"
@@ -161,7 +152,7 @@ reason = "Byte buffers under borsh's DKG and FROST encodings. 1.12.2 admitted af
 [[package]]
 name = "cfg-if"
 version = "1.0.5"
-reason = "Backend selection inside chacha20, curve25519-dalek, getrandom, k256 and sha2. 1.0.5 admitted after diffing src: a doc note pointing at core's cfg_select!."
+reason = "Backend selection inside chacha20, curve25519-dalek, getrandom and sha2. 1.0.5 admitted after diffing src: a doc note pointing at core's cfg_select!."
 
 [[package]]
 name = "cfg_aliases"
@@ -209,11 +200,6 @@ version = "0.3.1"
 reason = "Runtime AES-NI / ARMv8 crypto detection inside aes 0.9 (RandomX). 0.3.1 admitted after diffing src: AVX detection now checks the OS saves ymm state (was xmm), under Miri the target features compiled in are reported, u8::MAX spelling."
 
 [[package]]
-name = "crypto-bigint"
-version = "0.5.5"
-reason = "Field and wide arithmetic of helioselene, shekyl-ec-divisors and the curve generators; CA-1 holds its timing (RUSTSEC-2026-0387)."
-
-[[package]]
 name = "crypto-common"
 version = "0.1.7"
 reason = "Key/nonce/output size types of the RustCrypto 0.10 family (digests, AEAD, ciphers). 0.1.7 admitted after diffing it: no source change; it pins generic-array =0.14.7, the last release before 0.14.8/0.14.9's crate-level deprecation (see generic-array 0.14.7)."
@@ -236,17 +222,12 @@ reason = "Generates curve25519-dalek's SIMD backend entry points."
 [[package]]
 name = "der"
 version = "0.7.10"
-reason = "DER encodings of keys under pkcs8, sec1, spki and ecdsa."
+reason = "DER encodings of keys under pkcs8 and spki."
 
 [[package]]
 name = "digest"
 version = "0.10.7"
 reason = "Hash traits under every digest, the FCMP++ transcripts and hash-to-curve."
-
-[[package]]
-name = "ecdsa"
-version = "0.16.9"
-reason = "ECDSA under k256/p256, carried by shekyl-ciphersuite's other suites."
 
 [[package]]
 name = "ed25519"
@@ -259,11 +240,6 @@ version = "2.2.0"
 reason = "Ed25519 signatures in the hybrid scheme and transaction proofs (shekyl-crypto-pq, shekyl-proofs, shekyl-tx-builder)."
 
 [[package]]
-name = "elliptic-curve"
-version = "0.13.8"
-reason = "Curve traits under shekyl-ciphersuite, k256 and p256."
-
-[[package]]
 name = "ff"
 version = "0.13.1"
 reason = "Prime-field traits of every FCMP++ curve and proof."
@@ -271,7 +247,7 @@ reason = "Prime-field traits of every FCMP++ curve and proof."
 [[package]]
 name = "fiat-crypto"
 version = "0.2.9"
-reason = "Formally generated field arithmetic backend of curve25519-dalek."
+reason = "Formally generated arithmetic of Field25519 (shekyl-ed25519, the FCMP++ prover's witness field), and of curve25519-dalek's fiat backend."
 
 [[package]]
 name = "fips203"
@@ -385,11 +361,6 @@ version = "0.2.6"
 reason = "In-place buffers under cipher 0.5 (aes 0.9, RandomX). 0.2.6 admitted after reading the 0.2.3-0.2.6 CHANGELOG and diffing src: soundness fixes in InOutBufReserved/PaddedInOutBuf (the output length checked before padded blocks are formed, a Stacked and a Tree Borrows violation removed), pointer casts via ptr::from_ref/from_mut/cast, must_use attributes."
 
 [[package]]
-name = "k256"
-version = "0.13.4"
-reason = "secp256k1, carried by shekyl-ciphersuite."
-
-[[package]]
 name = "keccak"
 version = "0.1.6"
 reason = "Keccak-f permutation under sha3 and merlin: Shekyl's Keccak hashes, hash-to-point, transcripts."
@@ -405,24 +376,9 @@ version = "3.0.0"
 reason = "STROBE transcripts under shekyl-transcript."
 
 [[package]]
-name = "minimal-ed448"
-version = "0.4.2"
-reason = "Ed448, carried by shekyl-ciphersuite."
-
-[[package]]
-name = "once_cell"
-version = "1.21.4"
-reason = "Lazy statics inside k256."
-
-[[package]]
 name = "opaque-debug"
 version = "0.3.1"
 reason = "Redacted Debug of poly1305's state."
-
-[[package]]
-name = "p256"
-version = "0.13.2"
-reason = "P-256, carried by shekyl-ciphersuite."
 
 [[package]]
 name = "password-hash"
@@ -432,7 +388,7 @@ reason = "PHC string handling under argon2."
 [[package]]
 name = "pkcs8"
 version = "0.10.2"
-reason = "PKCS#8 key encodings under ed25519 and elliptic-curve."
+reason = "PKCS#8 key encodings under ed25519."
 
 [[package]]
 name = "poly1305"
@@ -443,11 +399,6 @@ reason = "The MAC of ChaCha20-Poly1305 (shekyl-noise)."
 name = "ppv-lite86"
 version = "0.2.21"
 reason = "SIMD lanes of rand_chacha's ChaCha core."
-
-[[package]]
-name = "primeorder"
-version = "0.13.6"
-reason = "Prime-order curve formulas under p256."
 
 [[package]]
 name = "radium"
@@ -480,11 +431,6 @@ version = "1.0.23"
 reason = "Compiler-version gates in shekyl-ed25519, generic-array, minimal-ed448, shekyl-multiexp and std-shims. 1.0.23 admitted after diffing src: version string and a lint allowance."
 
 [[package]]
-name = "sec1"
-version = "0.7.3"
-reason = "SEC1 point encodings under elliptic-curve."
-
-[[package]]
 name = "semver"
 version = "1.0.28"
 reason = "Parses the compiler version for rustc_version, in curve25519-dalek's build script."
@@ -492,7 +438,7 @@ reason = "Parses the compiler version for rustc_version, in curve25519-dalek's b
 [[package]]
 name = "serde"
 version = "1.0.229"
-reason = "Serialization of keys and signatures (bip39, ed25519-dalek, x25519-dalek, serdect). 1.0.229 admitted after diffing src: the in-place seq visitors reborrow through &mut *self.0, a lint renamed, never_type gated to docs."
+reason = "Serialization of keys and signatures (bip39, ed25519-dalek, x25519-dalek). 1.0.229 admitted after diffing src: the in-place seq visitors reborrow through &mut *self.0, a lint renamed, never_type gated to docs."
 
 [[package]]
 name = "serde_core"
@@ -503,11 +449,6 @@ reason = "serde's core traits. 1.0.229: the same in-place seq visitor reborrow a
 name = "serde_derive"
 version = "1.0.229"
 reason = "Derives serde encodings of key and signature types. 1.0.229 admitted after diffing src: a port from syn 2 to syn 3 (already in the lock) with iterator chains written as loops; the expansion's field and bound logic is unchanged. Any change to generated encodings would show in the persisted-schema snapshots (rule 142) and the key/signature round-trip tests."
-
-[[package]]
-name = "serdect"
-version = "0.2.0"
-reason = "Constant-time serde encodings of crypto-bigint values."
 
 [[package]]
 name = "sha2"
@@ -522,7 +463,7 @@ reason = "SHA-3/Keccak: Shekyl's Keccak hashes, hash-to-point, key derivation."
 [[package]]
 name = "signature"
 version = "2.2.0"
-reason = "Signature traits under ed25519 and ecdsa."
+reason = "Signature traits under ed25519."
 
 [[package]]
 name = "spin"
@@ -532,7 +473,7 @@ reason = "Spin locks under std-shims, inside the proof crates."
 [[package]]
 name = "spki"
 version = "0.7.3"
-reason = "SubjectPublicKeyInfo encodings under pkcs8 and ecdsa."
+reason = "SubjectPublicKeyInfo encodings under pkcs8."
 
 [[package]]
 name = "std-shims"
@@ -547,7 +488,7 @@ reason = "Constant-time comparison and selection across every primitive."
 [[package]]
 name = "tap"
 version = "1.0.1"
-reason = "Helper traits under bitvec, elliptic-curve and wyz."
+reason = "Helper traits under bitvec and wyz."
 
 [[package]]
 name = "thiserror"

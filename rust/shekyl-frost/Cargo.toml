@@ -32,13 +32,7 @@ rustdoc-args = [
 
 [features]
 ed25519 = ["dep:dalek-ff-group"]
-ed448 = [
-    "dep:minimal-ed448",
-    "ciphersuite/ed448",
-]
-p256 = ["ciphersuite/p256"]
 ristretto = ["dep:dalek-ff-group"]
-secp256k1 = ["ciphersuite/secp256k1"]
 tests = [
     "dep:hex",
     "rand_core/getrandom",
@@ -89,12 +83,6 @@ optional = true
 default-features = false
 
 [dependencies.hex]
-version = "0.4"
-features = ["std"]
-optional = true
-default-features = false
-
-[dependencies.minimal-ed448]
 version = "0.4"
 features = ["std"]
 optional = true

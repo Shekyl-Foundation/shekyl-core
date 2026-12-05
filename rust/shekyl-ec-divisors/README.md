@@ -70,6 +70,10 @@ when it lands.
 
 The library was never audited, so this log runs from Shekyl's first change to it. Newest first:
 
+- **2026-12-04, crypto-bigint 0.5's removal (`CA-1`):** the `ed25519` feature no longer pulls
+  crypto-bigint. Wei25519's `a` and `b` are built with `FieldElement::from_be_hex`, and the map's
+  constants (`D`, `Y_TO_X_MAP_CONST`, `C_SQUARE`, `C`) are literals of the field in place of
+  `DynResidue` const evaluation. A test recomputes each from its definition; the values are unchanged.
 - **2026-12-04, first-party:** the package is `shekyl-ec-divisors`. Each file gains its provenance
   comment. The workspace lints needed no allow and no code change. `Poly`'s `Rem::rem` documents its
   own contract instead of linking the crate-private `div_rem`, which rustdoc refuses.

@@ -84,13 +84,8 @@ package = "shekyl-ed25519"
 path = "../shekyl-ed25519"
 default-features = false
 
-[dev-dependencies.k256]
-version = "0.13.1"
-features = [
-    "arithmetic",
-    "bits",
-]
-default-features = false
+[dev-dependencies.shekyl-helioselene]
+path = "../shekyl-helioselene"
 
 [dev-dependencies.rand_core]
 version = "0.6"
