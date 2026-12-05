@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026, The Shekyl Foundation
+# All rights reserved.
+# BSD-3-Clause
+#
+# rustc's `-C dlltool` for the x86_64-pc-windows-gnu release build
+# (rust/xtask/matrix.toml, the `{dlltool}` placeholder).
+#
+# rustc builds an import library for each DLL a crate links as raw-dylib by
+# running dlltool in a temporary folder it names at random (`rustcXXXXXX`),
+# with the library's absolute path as `-l`. dlltool names the library's
+# `_head_<lib>` and `<lib>_iname` symbols after that path, so the random
+# folder name lands in the executable's symbol table and two builds of one
+# commit differ (docs/FOLLOWUPS.md, the Windows reproducibility row).
+#
+# This runs the same dlltool, from the library's folder, on a name that does
+# not depend on the folder: the library's file name and a hash of its .def
+# file and that name. The hash keeps two import libraries for one DLL apart
+# (a link can carry one from each rustc invocation that has raw-dylib
+# imports). The library is then moved to the path rustc asked for. A call
+# that names no `-l` or no `-d` is refused, never passed through: a rustc
+# that calls dlltool another way must be read before the build trusts it.
+set -euo pipefail
+
+real=x86_64-w64-mingw32-dlltool
+args=("$@")
+out=
+def=
+lib_at=
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    -l | --output-lib)
+      out=${args[i + 1]:-}
+      lib_at=$((i + 1))
+      ;;
+    -d | --input-def)
+      def=${args[i + 1]:-}
+      ;;
+  esac
+done
+if [ -z "$out" ] || [ -z "$def" ]; then
+  echo "dlltool-stable-names: refused: the call names no -l <library> or no -d <def>: $*" >&2
+  exit 2
+fi
+
+dir=$(dirname -- "$out")
+base=$(basename -- "$out" .lib)
+hash=$({ printf '%s\n' "$base"; cat -- "$def"; } | sha256sum | cut -c1-16)
+local_name="${base}_${hash}.lib"
+args[lib_at]=$local_name
+
+cd -- "$dir"
+"$real" "${args[@]}"
+mv -f -- "$local_name" "$out"

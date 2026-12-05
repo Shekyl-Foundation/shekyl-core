@@ -185,6 +185,19 @@ jobs:
         esac
         # shellcheck disable=SC2086
         scripts/ci/check_binary_hardening.sh --tool-prefix "contrib/depends/$host/native/bin/$host-" $bins
+    # The Windows binaries' import-library symbols name no build folder: rustc's
+    # random temporary folder, which dlltool spelt into them, made two builds of
+    # one commit differ (docs/FOLLOWUPS.md). The release recipe runs dlltool
+    # through rust/xtask/tools/dlltool-stable-names; this reads the result off
+    # the staged files and fails when the wrapper did not run.
+    - name: import-library names on the staged Windows binaries
+      if: ${{ matrix.toolchain.host == 'x86_64-w64-mingw32' }}
+      shell: bash
+      run: |
+        bindir=build/x86_64-w64-mingw32/release/bin
+        python3 scripts/ci/check_import_library_names.py \
+          --tool-prefix contrib/depends/x86_64-w64-mingw32/native/bin/x86_64-w64-mingw32- \
+          --target-dir rust/target "$bindir/shekyld.exe" "$bindir/shekyl-rpc-tunnel.exe"
     # The shipped-binary branch gate on this leg's binaries (CA-2, CRYPTO_AUDIT.md §2.2), the
     # cross-target tier of the ct-gate workflow's per-PR Linux x86_64 check. It runs on the
     # Monday run of the daily schedule (weekly, without a second matrix run) and on a dispatch

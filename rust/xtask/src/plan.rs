@@ -244,12 +244,24 @@ fn resolve(key: &str, fill: &Fill, path_var: Option<&std::ffi::OsStr>) -> Result
         "is_release" => version_value(VersionKey::IsRelease, fill)?,
         "macos_minimum" => macos()?.value.clone(),
         "macos_minimum_depends" => macos()?.depends_spelling.clone(),
+        "dlltool" => {
+            let wrapper = std::path::Path::new(DLLTOOL_WRAPPER);
+            if !wrapper.is_file() {
+                return Err(format!("{{dlltool}}: {DLLTOOL_WRAPPER} is not a file"));
+            }
+            DLLTOOL_WRAPPER.to_owned()
+        }
         other => match other.strip_prefix("which:") {
             Some(name) => which(name, path_var)?,
             None => return Err(format!("{{{other}}} is not a placeholder the xtask fills")),
         },
     })
 }
+
+/// `{dlltool}`: the wrapper rustc runs as `-C dlltool` for windows-gnu, so the
+/// import libraries' symbol names do not carry rustc's random temporary
+/// folder (the script's header says how).
+const DLLTOOL_WRAPPER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tools/dlltool-stable-names");
 
 /// One of the three version placeholders.
 #[derive(Clone, Copy)]

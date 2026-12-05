@@ -63,6 +63,7 @@ scripts/ci/check_followups_row_prose.py	docs-gates:check-doc-links
 scripts/ci/check_followups_targets.py	docs-gates:check-doc-links
 scripts/ci/check_golden_revision_bump.py	rust-audit-test:rust-audit-and-test
 scripts/ci/check_ignore_reasons.sh	grep-gates:grep-gates
+scripts/ci/check_import_library_names.py	depends:build-cross,grep-gates:grep-gates
 scripts/ci/check_index_prefix_uniqueness.py	docs-gates:check-doc-links
 scripts/ci/check_index_table_shape.py	docs-gates:check-doc-links
 scripts/ci/check_inland_height_u64.py	grep-gates:grep-gates
