@@ -80,9 +80,7 @@ async fn sync_from_a_peer(blocks: u64, seed: [u8; shekyl_crypto_pq::account::SEE
     .await;
     first_block_once_linked(&source, "the source", &sink, "the sink", LINK_WAIT).await;
     // The chain is topped up from what it holds, not from the count of
-    // successful calls: a call that mined and then failed in transport is
-    // retried in the first block's wait, and a second block would
-    // overshoot `blocks`.
+    // successful calls, as the first block's wait counts its block.
     let mined = source.height().await;
     if let Some(more) = (blocks + 1).checked_sub(mined).filter(|more| *more > 0) {
         source.generate_blocks(more).await;
@@ -146,7 +144,10 @@ async fn sync_from_a_peer(blocks: u64, seed: [u8; shekyl_crypto_pq::account::SEE
 /// Its miner posts a job one follower pass after the state, so the miner
 /// is asked rather than the flag (`daemon_status` said synchronized while
 /// the posting still read `no_view`, observed 2026-10-29). The refusal
-/// retried is the wire-pinned `mine.syncing`.
+/// retried is the wire-pinned `mine.syncing`; a lost connection is retried
+/// too. The block counts once the chain holds it, not once a call says
+/// so: a call that mined and then lost its reply is not mined again, so
+/// `node` comes out exactly one block taller.
 async fn first_block_once_linked(
     node: &RegtestDaemon,
     node_name: &str,
@@ -177,21 +178,32 @@ async fn first_block_once_linked(
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+    let start = node.height().await;
     let deadline = Instant::now() + wait;
     loop {
-        match try_generate_blocks(&node.rpc, 1).await {
-            Ok(_) => return,
-            Err(e) if format!("{e:?}").contains("mine.syncing") && Instant::now() < deadline => {
-                tokio::time::sleep(Duration::from_millis(250)).await;
+        let Err(fault) = try_generate_blocks(&node.rpc, 1).await else {
+            return;
+        };
+        if node.height().await > start {
+            return;
+        }
+        let retried = match &fault {
+            shekyl_rpc_client::RpcError::Refused(refusal) => {
+                refusal.diagnostic.code == "mine.syncing"
             }
-            Err(e) => node.panic_with_log(
+            shekyl_rpc_client::RpcError::ConnectionError(_) => true,
+            _ => false,
+        };
+        if !retried || Instant::now() >= deadline {
+            node.panic_with_log(
                 &format!(
                     "{node_name}'s miner never posted a job \
                      ({node_name} never synchronized against {peer_name}?)"
                 ),
-                format!("{e:?}; {peer_name}'s log tail:\n{}", peer.log_tail()),
-            ),
+                format!("{fault:?}; {peer_name}'s log tail:\n{}", peer.log_tail()),
+            );
         }
+        tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
 
