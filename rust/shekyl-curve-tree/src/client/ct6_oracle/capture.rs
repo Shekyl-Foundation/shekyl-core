@@ -2241,3 +2241,42 @@ fn a_rollback_after_a_release_keeps_every_unreleased_path() {
         .expect("an unreleased output assembles after the release and the rollback");
     assert_eq!(path, full);
 }
+
+/// A spend's assembly reads storage once, for the reference's ring row, and
+/// nothing else (`CA-7`): every capture comes from the held set and the open
+/// leaf chunk from the held tail. Graded on a closed path, on a path in the
+/// open leaf chunk, and on one batch holding both, which still reads once.
+#[test]
+fn assembly_reads_only_the_ring_row() {
+    let into_tail = 5usize;
+    let counts = counts_totalling(CHUNKS * SELENE_CHUNK_WIDTH + into_tail);
+    let tip = tip_for(&counts);
+    let open = (CHUNKS * SELENE_CHUNK_WIDTH) as u64 + 2;
+
+    let mut client = CurveTreeClient::new();
+    for gindex in [OWNED_POSITION, open] {
+        client
+            .register_owned(Gindex::from_raw(gindex), owned_key(gindex))
+            .expect("a live client registers");
+    }
+    ingest_fixture(&mut client, tip, &counts);
+    let reference = reference_at(&client, tip);
+    let closed_input = input_at(&client, tip, OWNED_POSITION);
+    let open_input = input_at(&client, tip, open);
+
+    for (what, inputs) in [
+        ("a closed path", vec![closed_input]),
+        ("a path in the open leaf chunk", vec![open_input]),
+        ("a batch of both", vec![closed_input, open_input]),
+    ] {
+        client.store.take_reads_for_test();
+        client
+            .assemble_paths(&inputs, &reference)
+            .unwrap_or_else(|e| panic!("{what} assembles: {e:?}"));
+        assert_eq!(
+            client.store.take_reads_for_test(),
+            vec!["frontier_snapshot_at"],
+            "{what}: the ring row is the only storage read"
+        );
+    }
+}

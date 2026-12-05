@@ -248,6 +248,11 @@ pub struct LeafStore {
     /// Changed only after a write to the table commits, by the method that
     /// wrote it; loaded from the table at open.
     held: RwLock<HeldCaptures>,
+    /// Every read transaction this store opened, by the method that opened
+    /// it: the test that a spend's assembly reads storage only for the ring
+    /// row reads it (`CA-7`).
+    #[cfg(test)]
+    reads: std::sync::Mutex<Vec<&'static str>>,
 }
 
 impl std::fmt::Debug for LeafStore {
@@ -311,7 +316,7 @@ impl FrozenSegmentBody {
         }
         let leaves_wanted = u64::try_from((max_bytes / LEAF_BYTES).max(1)).expect("chunk fits u64");
         let stop = self.end.min(self.next + leaves_wanted);
-        let txn = self.store.db.begin_read()?;
+        let txn = self.store.read_txn("next_chunk")?;
         let table = txn.open_table(LEAVES_TABLE)?;
         let mut out = Vec::with_capacity(
             usize::try_from(stop - self.next).expect("chunk fits usize") * LEAF_BYTES,
@@ -662,6 +667,8 @@ impl LeafStore {
         let store = Self {
             db,
             held: RwLock::new(HeldCaptures::default()),
+            #[cfg(test)]
+            reads: std::sync::Mutex::new(Vec::new()),
         };
         if existed {
             store.check_schema_version()?;
@@ -679,6 +686,8 @@ impl LeafStore {
         let store = Self {
             db,
             held: RwLock::new(HeldCaptures::default()),
+            #[cfg(test)]
+            reads: std::sync::Mutex::new(Vec::new()),
         };
         store.init_tables()?;
         Ok(store)
@@ -692,7 +701,7 @@ impl LeafStore {
     /// [`StoreError::CorruptMeta`] when a row does not decode or a body is
     /// not its layer's width.
     fn load_held_captures(&self) -> Result<(), StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("load_held_captures")?;
         let table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
         let mut rows = Vec::new();
         for row in table.iter()? {
@@ -701,6 +710,28 @@ impl LeafStore {
         }
         *self.held_mut()? = HeldCaptures::from_rows(rows)?;
         Ok(())
+    }
+
+    /// A read transaction, named by the method that opens it so a test can
+    /// see which reads a call made (`take_reads_for_test`, test builds only).
+    fn read_txn(
+        &self,
+        site: &'static str,
+    ) -> Result<redb::ReadTransaction, redb::TransactionError> {
+        #[cfg(test)]
+        self.reads
+            .lock()
+            .expect("the tests do not poison the lock")
+            .push(site);
+        #[cfg(not(test))]
+        let _ = site;
+        self.db.begin_read()
+    }
+
+    /// The read transactions opened since the last call, by method.
+    #[cfg(test)]
+    pub(crate) fn take_reads_for_test(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *self.reads.lock().expect("the tests do not poison the lock"))
     }
 
     /// The held captures, for a change after a write commits.
@@ -774,7 +805,7 @@ impl LeafStore {
     /// cell — or without a meta table at all — is the implicit version-1
     /// (CT-1/CT-2) layout.
     fn check_schema_version(&self) -> Result<(), StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("check_schema_version")?;
         let found = match txn.open_table(META_TABLE) {
             Ok(meta) => meta
                 .get(META_SCHEMA_VERSION)?
@@ -847,7 +878,7 @@ impl LeafStore {
 
     /// Drained leaf count in the store.
     pub fn leaf_count(&self) -> Result<u64, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("leaf_count")?;
         let meta = txn.open_table(META_TABLE)?;
         Ok(meta.get(META_LEAF_COUNT)?.map(|v| v.value()).unwrap_or(0))
     }
@@ -863,7 +894,7 @@ impl LeafStore {
     /// quietly report as zero. The serving host's staleness reading relies
     /// on this (`shekyl-p-host`'s `Staleness::RolledBack`).
     pub fn sync_tip_height(&self) -> Result<BlockHeight, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("sync_tip_height")?;
         let meta = txn.open_table(META_TABLE)?;
         Ok(BlockHeight::from_raw(
             meta.get(META_SYNC_TIP)?.map(|v| v.value()).unwrap_or(0),
@@ -913,7 +944,7 @@ impl LeafStore {
     /// exists to report the prefix, not to trust a value the prefix cannot
     /// have. Same decoder as `verify_frozen_tail`.
     pub fn next_freeze_seg(&self) -> Result<u64, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("next_freeze_seg")?;
         let meta = txn.open_table(META_TABLE)?;
         next_freeze_seg_in(&meta)
     }
@@ -922,7 +953,7 @@ impl LeafStore {
     /// [`Self::set_prune_disabled`]. Absent reads `false`: a store that
     /// never declared the posture prunes as before.
     pub fn prune_disabled(&self) -> Result<bool, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("prune_disabled")?;
         let meta = txn.open_table(META_TABLE)?;
         prune_disabled_in(&meta)
     }
@@ -1003,7 +1034,7 @@ impl LeafStore {
     ///
     /// Store failure.
     pub fn pruned_frozen_segments(&self) -> Result<Vec<u64>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("pruned_frozen_segments")?;
         let frozen = txn.open_table(FROZEN_SEGMENTS_TABLE)?;
         let leaves = txn.open_table(LEAVES_TABLE)?;
         let e = leaves_per_segment() as u64;
@@ -1068,7 +1099,7 @@ impl LeafStore {
     ///
     /// Store I/O opening the read transaction or the pinned-segment table.
     pub fn members_missing_pins(&self, shard_ids: &[u64]) -> Result<Vec<u64>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("members_missing_pins")?;
         let pinned = txn.open_table(PINNED_SEGMENTS_TABLE)?;
         let mut missing = Vec::new();
         for &shard_id in shard_ids {
@@ -1345,7 +1376,7 @@ impl LeafStore {
     /// would make a ring that never captured anything indistinguishable from
     /// one that is working.
     pub fn frontier_snapshot_at(&self, height: BlockHeight) -> Result<Option<Vec<u8>>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("frontier_snapshot_at")?;
         let ring = txn.open_table(FRONTIER_SNAPSHOTS_TABLE)?;
         Ok(ring
             .get(BlockHeightKey::from(height))?
@@ -1390,7 +1421,7 @@ impl LeafStore {
     /// claim coverage for every height in the window including the ones a
     /// pre-ring store never wrote.
     pub fn frontier_snapshot_span(&self) -> Result<Option<(BlockHeight, BlockHeight)>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("frontier_snapshot_span")?;
         let ring = txn.open_table(FRONTIER_SNAPSHOTS_TABLE)?;
         let Some(first) = ring.first()? else {
             return Ok(None);
@@ -1412,7 +1443,7 @@ impl LeafStore {
     /// [`StoreError::CorruptMeta`] — no skip-and-continue, a corrupt
     /// pending row is a hard error, not a silently dropped output.
     pub fn read_pending_candidates(&self) -> Result<Vec<LeafEntry>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("read_pending_candidates")?;
         let pending = txn.open_table(PENDING_TABLE)?;
         let mut out = Vec::new();
         for row in pending.iter()? {
@@ -1447,7 +1478,7 @@ impl LeafStore {
     ///   design-doc assumption into a precondition verified on every
     ///   resume, at one comparison per row.
     pub fn read_drained_entries(&self) -> Result<Vec<LeafEntry>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("read_drained_entries")?;
         let leaves = txn.open_table(LEAVES_TABLE)?;
         let meta = txn.open_table(LEAF_META_TABLE)?;
         let mut out = Vec::new();
@@ -1567,7 +1598,7 @@ impl LeafStore {
         if leaf_count == 0 {
             return Ok(selene_hash_init());
         }
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("root_at_count")?;
         // Bounds check and leaf reads share the one read txn (one snapshot).
         let stored = {
             let meta = txn.open_table(META_TABLE)?;
@@ -2106,7 +2137,7 @@ impl LeafStore {
     ///
     /// [`StoreError`] on a read fault.
     pub fn pinned_shard_ids(&self) -> Result<Vec<u64>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("pinned_shard_ids")?;
         let pinned = txn.open_table(PINNED_SEGMENTS_TABLE)?;
         pinned
             .iter()?
@@ -2471,7 +2502,7 @@ impl LeafStore {
         start: TreePosition,
         end: TreePosition,
     ) -> Result<Vec<LeafEntry>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("read_drained_range")?;
         let leaves = txn.open_table(LEAVES_TABLE)?;
         let meta = txn.open_table(LEAF_META_TABLE)?;
         let mut out = Vec::new();
@@ -2496,7 +2527,7 @@ impl LeafStore {
         &self,
         end_leaf: TreePosition,
     ) -> Result<Vec<CapturedChunk>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("captured_chunks")?;
         let table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
         match table.get(TreePositionKey::from(end_leaf))? {
             Some(v) => decode_captured_chunks(v.value()),
@@ -2506,7 +2537,7 @@ impl LeafStore {
 
     /// Read frozen segment record, if present.
     pub fn frozen_segment(&self, id: SegmentId) -> Result<Option<FrozenSegmentRecord>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("frozen_segment")?;
         let frozen = txn.open_table(FROZEN_SEGMENTS_TABLE)?;
         Ok(frozen.get(id)?.map(|v| decode_frozen_segment(v.value())))
     }
@@ -2544,7 +2575,7 @@ impl LeafStore {
         let e = leaves_per_segment() as u64;
         let start = u64::from(id.0) * e;
         {
-            let txn = self.db.begin_read()?;
+            let txn = self.read_txn("open_frozen_segment_body")?;
             let frozen = txn.open_table(FROZEN_SEGMENTS_TABLE)?;
             if frozen.get(id)?.is_none() {
                 return Ok(None);
@@ -2573,7 +2604,7 @@ impl LeafStore {
     /// checks after `rollback_to_fork`. This is intentionally O(one
     /// segment), not a full-store scan.
     pub(crate) fn verify_frozen_tail(&self) -> Result<(), StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("verify_frozen_tail")?;
         let next_freeze_seg = {
             let meta = txn.open_table(META_TABLE)?;
             next_freeze_seg_in(&meta)?
