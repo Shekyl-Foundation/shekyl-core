@@ -1483,15 +1483,16 @@ def audit_constant(
     cleared: tuple[str, ...],
     stale_through: tuple[str, ...],
     notes: list[str],
-    moves: dict[str, ChannelMove] | None = None,
+    history: "ChannelHistory | None" = None,
 ) -> tuple[list[str], str | None]:
     """Findings for one constant, and its capture base when the constant is current.
 
     The base is the toolchain question's input. `cleared` and `stale_through`
     are already resolved on the path set; a stale constant does not read `cleared`.
-    `moves` are the acknowledged commits that move the pinned channel.
+    `history` answers which acknowledged channel moves a capture lacks; it
+    reads the toolchain history only when a row asks.
     """
-    moves = moves or {}
+    history = history or ChannelHistory.empty()
     fails = _needle(root, constant)
     if constant.status is Status.ESTIMATED:
         for capture in constant.basis_captures:
@@ -1522,12 +1523,12 @@ def audit_constant(
                 "Land a newer capture, add a cleared note on its path set, or mark it stale"
             )
         if constant.compiler_built:
-            for oid in moves_after(root, base, moves):
+            for oid in history.after(base):
                 fails.append(
                     f"{constant.name}: is compiler-built and says current, but its "
                     f"capture at {base[:OID_SHOWN]} does not contain "
                     f"{describe(root, oid)}, which moved the channel "
-                    f"{moves[oid].shown()}. Mark it stale at {oid[:OID_SHOWN]}, or "
+                    f"{history.moves[oid].shown()}. Mark it stale at {oid[:OID_SHOWN]}, or "
                     "land a capture built by the new compiler"
                 )
         return fails, base
@@ -1542,11 +1543,13 @@ def audit_constant(
     newer = newer_commits(root, [base], path_set.spec)
     # A compiler-independent row is staled by its paths alone; a channel move
     # is a cause only for a compiler-built row.
-    after = moves_after(root, base, moves) if constant.compiler_built else []
     by_path = since in newer
+    after = history.after(base) if constant.compiler_built and not by_path else []
     by_move = since in after
     if not by_path and not by_move:
-        if since in moves and not constant.compiler_built:
+        # Only a move the capture lacks can be the row's stale cause; an
+        # older toolchain commit is judged like any other commit.
+        if not constant.compiler_built and since in history.after(base):
             fails.append(
                 f"{constant.name}: stale_since {since[:OID_SHOWN]} is a toolchain change "
                 "that touches none of its paths, and the row says compiler_built = "
@@ -1580,18 +1583,6 @@ def audit_constant(
     return fails, None
 
 
-def moves_after(root: Path, base: str, moves: dict[str, "ChannelMove"]) -> list[str]:
-    """The channel moves a capture at `base` was not built under.
-
-    A move counts when it is in HEAD's history and not in the capture's:
-    the capture predates it, or the two landed through parallel branches.
-    """
-    return [
-        oid for oid in moves
-        if not is_ancestor(root, oid, base) and is_ancestor(root, oid, "HEAD")
-    ]
-
-
 @dataclass(frozen=True)
 class ChannelMove:
     """The pinned channel before and after one acknowledged commit."""
@@ -1603,18 +1594,70 @@ class ChannelMove:
         return f"{self.before or 'unpinned'} -> {self.after or 'unpinned'}"
 
 
+class ChannelHistory:
+    """The acknowledged channel moves, read from git only when a row asks.
+
+    `after(base)` is the set of moves a capture at `base` was not built
+    under: a move in HEAD's history and not in the capture's (the capture
+    predates it, or the two landed through parallel branches). It is
+    remembered per base, since many rows share a capture commit.
+    """
+
+    def __init__(self, root: Path, data: dict) -> None:
+        self._root = root
+        self._data = data
+        self._moves: dict[str, ChannelMove] | None = None
+        self._after: dict[str, list[str]] = {}
+
+    @classmethod
+    def empty(cls) -> "ChannelHistory":
+        history = cls(Path("."), {})
+        history._moves = {}
+        return history
+
+    @property
+    def moves(self) -> dict[str, ChannelMove]:
+        if self._moves is None:
+            self._moves = channel_moves(self._root, self._data)
+        return self._moves
+
+    def after(self, base: str) -> list[str]:
+        if base not in self._after:
+            self._after[base] = [
+                oid for oid in self.moves
+                if not is_ancestor(self._root, oid, base)
+                and is_ancestor(self._root, oid, "HEAD")
+            ]
+        return self._after[base]
+
+
 def channel_at(root: Path, rev: str, toolchain_file: str) -> str | None:
     """The channel the toolchain file pins at `rev`; None when the file is absent.
 
     A file that is present and names no channel, or does not parse, means
     the question could not be asked (exit 2).
     """
+    exists = git(root, "cat-file", "-e", f"{rev}^{{commit}}")
+    if exists.code != 0:
+        raise GateError(f"cannot read commit {rev[:OID_SHOWN]}: {exists.err}")
+    listed = git(root, "ls-tree", rev, "--", toolchain_file)
+    if listed.code != 0:
+        raise GateError(
+            f"cannot list {toolchain_file} at {rev[:OID_SHOWN]}: {listed.err}"
+        )
+    if not listed.out.strip():
+        return None
+    kind = listed.out.split()[1]
+    if kind != "blob":
+        raise GateError(
+            f"{toolchain_file} at {rev[:OID_SHOWN]} is a {kind}, not a file, so "
+            "the channel it pins cannot be read"
+        )
     shown = git(root, "show", f"{rev}:{toolchain_file}")
     if shown.code != 0:
-        exists = git(root, "cat-file", "-e", rev)
-        if exists.code != 0:
-            raise GateError(f"cannot read commit {rev[:OID_SHOWN]}: {exists.err}")
-        return None
+        raise GateError(
+            f"cannot read {toolchain_file} at {rev[:OID_SHOWN]}: {shown.err}"
+        )
     try:
         parsed = tomllib.loads(shown.out)
     except tomllib.TOMLDecodeError as exc:
@@ -2012,14 +2055,14 @@ def run(root: Path) -> int:
                 )
                 fails.extend(problems)
                 stale_of[path_set.id] = oids
-        moves = channel_moves(root, data)
+        history = ChannelHistory(root, data)
         for constant in constants:
             path_set = path_sets.get(constant.path_set)
             found, base = audit_constant(
                 root, constant, path_set, spec_ok.get(constant.path_set, False),
                 cleared_of.get(constant.path_set, ()),
                 stale_of.get(constant.path_set, ()),
-                notes, moves,
+                notes, history,
             )
             fails.extend(found)
             if base is not None:

@@ -1088,6 +1088,82 @@ def scenario_channel_move_edges(results: Results) -> None:
         )
 
 
+def scenario_channel_move_reading(results: Results) -> None:
+    """Second review of #1635: an older move is no stale cause of its own,
+    a pin that is not a file is exit 2, and the history is read only when a
+    row asks."""
+    def ack(oid: str) -> str:
+        return f'[[toolchain]]\ncommit = "{oid}"\nnote = "{SENTENCE}"\n\n'
+
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        sh(root, "init", "-q", "-b", "main")
+        write(root, "src/consts.txt", "LIMIT = 4\n")
+        write(root, "src/hot/a.rs", "fn a() {}\n")
+        write(root, "docs/design/TRACKED.md", TRACKED)
+        write(root, "toolchain.toml", '[toolchain]\nchannel = "1.0"\n')
+        commit(root, "pin: 1.0")
+        # A move that also edits the hot path, then a capture after it.
+        write(root, "toolchain.toml", '[toolchain]\nchannel = "2.0"\n')
+        write(root, "src/hot/a.rs", "fn a() { let _ = 1; }\n")
+        old_move = commit(root, "bump to 2.0 and edit the hot path")
+        write(root, "docs/benchmarks/cap.txt", f"# git_rev={old_move}\nvalue=1\n")
+        commit(root, "capture on 2.0")
+        capture = old_move
+        write(root, "src/hot/a.rs", "fn a() { let _ = 2; }\n")
+        edit = commit(root, "the hot path changes")
+        sets = path_set(body=heard(edit))
+        results.expect(
+            root, document(sets, constant(
+                "tor", "stale", capture, built=NOT_BUILT, body=stale_body(old_move)
+            ), ack(old_move)), 1,
+            "a compiler-independent row stale at a move older than its capture is "
+            "told which path commits are newer",
+            "is not among the 1 commit(s) touching its paths after its capture",
+        )
+        results.expect(
+            root, document(sets, constant(
+                "tor", "stale", capture, built=NOT_BUILT, body=stale_body(edit)
+            ), ack(old_move)), 0,
+            "the same row stale at the path commit",
+        )
+
+    # A toolchain path that is a gitlink, not a file: unreadable, not unpinned.
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        sh(root, "init", "-q", "-b", "main")
+        write(root, "src/consts.txt", "LIMIT = 4\n")
+        write(root, "src/hot/a.rs", "fn a() {}\n")
+        write(root, "docs/design/TRACKED.md", TRACKED)
+        write(root, "toolchain.toml", '[toolchain]\nchannel = "1.0"\n')
+        pin = commit(root, "pin: 1.0")
+        write(root, "docs/benchmarks/cap.txt", f"# git_rev={pin}\nvalue=1\n")
+        commit(root, "capture")
+        sh(root, "rm", "-q", "--cached", "toolchain.toml")
+        (root / "toolchain.toml").unlink()
+        sh(root, "update-index", "--add", "--cacheinfo", f"160000,{pin},toolchain.toml")
+        # Committed as staged: the helper's `add -A` would stage a deletion.
+        sh(root, "commit", "-q", "-m", "the pin becomes a gitlink")
+        link = sh(root, "rev-parse", "HEAD")
+        sh(root, "rm", "-q", "--cached", "toolchain.toml")
+        write(root, "toolchain.toml", '[toolchain]\nchannel = "1.0"\n')
+        back = commit(root, "the pin is a file again")
+        acks = ack(pin) + ack(link) + ack(back)
+        current = constant("cpu", "current", pin)
+        results.expect(
+            root, document(path_set(), current, acks), 2,
+            "a toolchain path that is a gitlink is exit 2, not a move to unpinned",
+            "is a commit, not a file",
+        )
+        # No row asks the toolchain question: the history is not read.
+        results.expect(
+            root, document(path_set(), constant(
+                "tor", "current", pin, built=NOT_BUILT
+            ), acks), 0,
+            "with no compiler-built row, an unreadable pin is not read",
+        )
+
+
 def scenario_estimated(results: Results) -> None:
     """A prediction with its arithmetic, and the one way it becomes a measurement."""
     with tempfile.TemporaryDirectory() as raw:
@@ -1742,6 +1818,7 @@ def selftest() -> int:
     scenario_toolchain(results)
     scenario_compiler_built(results)
     scenario_channel_move_edges(results)
+    scenario_channel_move_reading(results)
     if results.failures:
         print("SELFTEST FAIL:")
         for failure in results.failures:
