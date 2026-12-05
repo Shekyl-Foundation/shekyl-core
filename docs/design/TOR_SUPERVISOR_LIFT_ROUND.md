@@ -503,6 +503,14 @@ to the node layer. The lift proves this:
   literal;
 - the daemon's existing `crate::logged` assertions pass unchanged.
 
+As built in L2, `Said` has 47 variants, which the table test indexes by an
+exhaustive match: 45 logged lines, and the posture and progress lines the
+node layer renders. The two lines that name the onion are the daemon's host
+bodies, not variants (§3.1, §0.3 item 9). The tests that moved with the
+driver assert on the `Said` the recording host was handed, not on the
+daemon's log: the guard test reads the pin round's time from
+`Said::PinAnswered`, whose words the table test pins.
+
 The shared crate joins `WSS-20`'s `P_PATH_CRATES_WITHOUT_LOGGING`
 (`shekyl-logging/tests/p_correlated_ids_absent_from_logs.rs:190–195`) in the
 lift. Nothing in it can log, and that check can fail.
