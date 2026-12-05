@@ -26,7 +26,7 @@ use super::lanes::{Charge, Source, WorkClass};
 use super::open::with_chain;
 use super::proof::Proved;
 use super::reading::{
-    scope_of, Answer, Carriage, Facts, FirstReading, KeyedChain, KeyedPool, OfferReply, PoolEvent,
+    scope_of, Answer, Carriage, Facts, FirstReading, KeyedChain, KeyedPool, OwedReply, PoolEvent,
     ProvedReading,
 };
 use crate::door::Judged;
@@ -43,7 +43,7 @@ pub(super) struct InFlight {
     pub(super) source: Source,
     pub(super) carriage: Carriage,
     pub(super) charge: Charge,
-    pub(super) reply: Box<dyn OfferReply>,
+    pub(super) reply: OwedReply,
 }
 
 impl Owner {

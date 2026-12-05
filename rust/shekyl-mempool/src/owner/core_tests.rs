@@ -14,7 +14,6 @@
 //! the daemon does not have. Admitting real spends needs a chain that carries
 //! them, and is the callers' conversion's to test.
 
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -27,13 +26,13 @@ use shekyl_types::archival::SettlementEpochBlocks;
 use shekyl_types::{KeyImage, TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
-use super::super::doors::{Msg, OutsideDoor};
+use super::super::doors::{NodeMsg, OutsideDoor, OutsideMsg};
 use super::super::proof::Judge;
 use super::super::reading::{
     Answer, Carriage, CarriedAnswer, EventSink, Facts, FirstReading, NotRead, NotReconciled,
     OfferReply, PoolEvent, PoolRead,
 };
-use super::{spawn_judged, Inboxes, OwnerParts, OwnerThread, MESSAGES_PER_SERVE};
+use super::{spawn_judged, Closed, Inbound, Inboxes, OwnerParts, OwnerThread, MESSAGES_PER_SERVE};
 use crate::owner::lanes::{Capacity, Outside, Source, PROOF_WORKERS};
 use crate::pool::Pool;
 use crate::pool::ReadScope;
@@ -74,7 +73,7 @@ impl OfferReply for Told {
 }
 
 /// A door over a bare inbox, for `source` with a bound of `budget`.
-fn door(source: Source, budget: usize) -> (OutsideDoor, crossbeam_channel::Receiver<Msg>) {
+fn door(source: Source, budget: usize) -> (OutsideDoor, crossbeam_channel::Receiver<OutsideMsg>) {
     let (inbox, received) = crossbeam_channel::unbounded();
     (OutsideDoor::on_inbox(source, budget, inbox), received)
 }
@@ -183,7 +182,7 @@ fn an_outside_door_charges_its_source_before_anything_reaches_the_owner() {
         "the second is past the bound and is answered at the door"
     );
     let first = received.try_recv().expect("the first was sent");
-    assert!(matches!(first, Msg::Offer(_)));
+    assert!(matches!(first, OutsideMsg::Offer(_)));
     assert!(
         received.try_recv().is_err(),
         "the ignored offer never reached the inbox"
@@ -191,7 +190,7 @@ fn an_outside_door_charges_its_source_before_anything_reaches_the_owner() {
     drop(first);
     door.offer(tx, Carriage::Broadcast, Box::new(Told(told)));
     assert!(
-        matches!(received.try_recv(), Ok(Msg::Offer(_))),
+        matches!(received.try_recv(), Ok(OutsideMsg::Offer(_))),
         "the first released its charge when it was dropped"
     );
 }
@@ -205,20 +204,19 @@ fn an_outside_door_reads_shown_one_at_a_time_and_closes_its_own_source() {
     let (door, received) = door(Source::Rpc(7), 10);
     let _first = door.read_shown().expect("the first read is sent");
     assert_eq!(door.read_shown().err(), Some(NotRead::Waiting));
-    let Ok(Msg::Read { scope, pending, .. }) = received.try_recv() else {
+    let Ok(OutsideMsg::Read { ask, latch }) = received.try_recv() else {
         panic!("a read was sent");
     };
-    assert_eq!(scope, ReadScope::Shown);
-    // What the owner does once it has answered.
-    pending
-        .expect("an outside read is counted")
-        .store(false, Ordering::Release);
+    assert_eq!(ask.scope, ReadScope::Shown);
+    assert!(latch.is_some(), "an outside read is counted");
+    // What the owner does once it has answered: the read drops.
+    drop(latch);
     let _second = door.read_shown().expect("answered, the next is sent");
-    assert!(matches!(received.try_recv(), Ok(Msg::Read { .. })));
+    assert!(matches!(received.try_recv(), Ok(OutsideMsg::Read { .. })));
     drop(door);
     assert!(matches!(
         received.try_recv(),
-        Ok(Msg::SourceClosed(Source::Rpc(7)))
+        Ok(OutsideMsg::SourceClosed(Source::Rpc(7)))
     ));
 }
 
@@ -443,12 +441,12 @@ fn a_node_message_is_read_before_outside_messages_queued_ahead_of_it() {
     );
 }
 
-/// Stopping answers every offer still in the outside inbox as a fault, as
-/// the lane's are: the stop comes through the node's inbox, which is read
-/// first, so outside offers can be left unread when it arrives.
-/// Red edit: drop what is left in the outside inbox without answering it.
+/// An offer dropped unanswered is answered as a fault as it drops: here,
+/// one left in the outside inbox when the owner stops and drops its
+/// inboxes, or sent after, which no drain could reach.
+/// Red edit: let an `OwedReply` drop without answering.
 #[test]
-fn an_offer_left_in_the_outside_inbox_at_a_stop_is_answered_as_a_fault() {
+fn an_offer_left_in_the_outside_inbox_when_the_owner_stops_is_answered_as_a_fault() {
     let chain = spendable_chain();
     let (outside, received) = door(Source::Operator, 1 << 20);
     let (told, answers) = mpsc::channel();
@@ -457,11 +455,85 @@ fn an_offer_left_in_the_outside_inbox_at_a_stop_is_answered_as_a_fault() {
         Carriage::Stem,
         Box::new(Told(told)),
     );
-    let (_node, node_inbox) = crossbeam_channel::unbounded();
-    Inboxes {
-        node: node_inbox,
-        outside: received,
+    assert_eq!(
+        answers.try_recv(),
+        Err(mpsc::TryRecvError::Empty),
+        "sent, not yet answered"
+    );
+    drop(received);
+    assert_eq!(answers.try_recv(), Ok("fault"));
+}
+
+/// A stopped owner answers every relayed offer it holds as a fault: here,
+/// two waiting in the lane while the node is behind.
+/// Red edit: let an `OwedReply` drop without answering.
+#[test]
+fn a_stopped_owner_answers_the_offers_it_holds_as_faults() {
+    let chain = spendable_chain();
+    let rig = rig("stopped", Vec::new(), &judge(Vec::new()));
+    rig.owner.node().set_behind(true);
+    let (told, answers) = mpsc::channel();
+    let peer = rig.owner.outside(Outside::Peer(4));
+    peer.offer(
+        listed_on(&chain, [0x77; 32]),
+        Carriage::Broadcast,
+        Box::new(Told(told.clone())),
+    );
+    rig.owner.operator().offer(
+        listed_on(&chain, [0x78; 32]),
+        Carriage::Stem,
+        Box::new(Told(told)),
+    );
+    // The operator's read comes through the outside inbox behind both
+    // offers: once it is answered, both wait in the lane.
+    let read = rig.owner.operator().read_held().expect("running");
+    assert!(read.recv_timeout(WAIT).expect("answered").is_empty());
+    rig.owner.stop();
+    for _ in 0..2 {
+        assert_eq!(answers.recv_timeout(WAIT), Ok("fault"));
     }
-    .drain_outside_on_stop();
-    assert_eq!(answers.recv_timeout(WAIT), Ok("fault"));
+}
+
+/// An outside door's read that the owner drops unread, as a stopping owner
+/// drops what is left in its inboxes, releases the door's one read in
+/// flight: the door's next read is told the owner stopped, not that its
+/// last read is still waiting.
+/// Red edit: release the latch only when the owner answers the read.
+#[test]
+fn a_read_dropped_unread_releases_its_doors_read_in_flight() {
+    let (door, received) = door(Source::Rpc(8), 10);
+    let first = door.read_shown().expect("the first read is sent");
+    drop(received);
+    assert!(first.recv().is_err(), "the read was dropped unanswered");
+    assert_eq!(door.read_shown().err(), Some(NotRead::Stopped));
+}
+
+/// The owner ends only when the node's inbox closes, never because the
+/// outside one did: with no outside sender left, it reads the node's alone,
+/// waiting and polling, and does not turn on the closed side.
+/// Red edit: end the owner when either inbox closes.
+#[test]
+fn a_closed_outside_inbox_leaves_the_node_served() {
+    let (node, node_inbox) = crossbeam_channel::unbounded();
+    let (outside, outside_inbox) = crossbeam_channel::unbounded::<OutsideMsg>();
+    let mut inboxes = Inboxes::new(node_inbox, outside_inbox);
+    drop(outside);
+    assert!(
+        matches!(inboxes.poll(), Ok(None)),
+        "the closed side is empty"
+    );
+    node.send(NodeMsg::Behind(true))
+        .expect("the node's inbox is open");
+    assert!(matches!(
+        inboxes.wait(),
+        Ok(Inbound::Node(NodeMsg::Behind(true)))
+    ));
+    node.send(NodeMsg::Behind(false))
+        .expect("the node's inbox is open");
+    assert!(matches!(
+        inboxes.poll(),
+        Ok(Some(Inbound::Node(NodeMsg::Behind(false))))
+    ));
+    drop(node);
+    assert!(matches!(inboxes.wait(), Err(Closed)));
 }

@@ -227,7 +227,10 @@ pub enum Answer {
     Fault,
 }
 
-/// Where an offer's verdict goes. Both calls run on the owner's thread.
+/// Where an offer's verdict goes. The first reading runs on the owner's
+/// thread, and so does the verdict, except one the door gives (ignored
+/// past the bound, or the owner stopped), which runs on the thread that
+/// offered.
 pub trait OfferReply: Send {
     /// The first reading, when the owner takes the offer.
     fn first_reading(&mut self, _reading: &FirstReading<'_, '_>) {}
@@ -235,6 +238,41 @@ pub trait OfferReply: Send {
     /// The verdict, with what the owner read when it gave it. `None` when
     /// the chain or the pool could not be read.
     fn answered(self: Box<Self>, answer: Answer, facts: Option<Facts<'_, '_, '_>>);
+}
+
+/// An offer's reply, owed exactly once. It is answered where the offer's
+/// way ends, and an offer dropped unanswered is answered as a
+/// [`Answer::Fault`] as it drops: one left in the outside inbox when the
+/// owner stops, or sent to it after, or held by the owner as it ends. So no
+/// path that loses an offer can leave its caller waiting.
+pub(super) struct OwedReply(Option<Box<dyn OfferReply>>);
+
+impl OwedReply {
+    pub(super) fn new(reply: Box<dyn OfferReply>) -> Self {
+        Self(Some(reply))
+    }
+
+    /// The first reading, when the owner takes the offer.
+    pub(super) fn first_reading(&mut self, reading: &FirstReading<'_, '_>) {
+        if let Some(reply) = &mut self.0 {
+            reply.first_reading(reading);
+        }
+    }
+
+    /// Pay the debt: the verdict.
+    pub(super) fn answered(mut self, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
+        if let Some(reply) = self.0.take() {
+            reply.answered(answer, facts);
+        }
+    }
+}
+
+impl Drop for OwedReply {
+    fn drop(&mut self) {
+        if let Some(reply) = self.0.take() {
+            reply.answered(Answer::Fault, None);
+        }
+    }
 }
 
 /// What the owner tells the rest of the node. One sender for each fact, so
