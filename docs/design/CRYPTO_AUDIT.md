@@ -1199,6 +1199,34 @@ compile lines that x86_64 Linux does not branch on: 55 keys, all public:
     under its closing brace, on the input length and the public bounds only; its coefficient
     compares are `is_in_range`'s, under that line's reviewed key.
 
+**Read again at rustc 1.97.1 (2026-12-05, #1628).** The compiler pin moved code the gate had
+reviewed, so the gate was re-read on the release twins of every target, built at #1628's head to
+the plan's recipe: Linux x86_64 and aarch64, windows-gnu, and macOS x86_64 and aarch64. Each was read
+with the tools each CI job reads it with: binutils 2.38 for the depends legs, 2.42 for the PR job,
+and LLVM 14 for Mach-O. Three things changed:
+- **The gate's line-0 binding read v0 names wrongly.** rustc 1.97 mangles symbols as v0, which
+  demangles an inherent method as `<path::Type<…>>::m` and a closure as `{closure#N}`. The binding
+  removed the receiver's brackets as if they were generic arguments, so every function-bound line-0
+  key collapsed to its method's bare name (every `verify` bound alike), which weakened the binding.
+  The gate now spells a v0 name as the legacy demangling does before hashing it, so the 1.94.0
+  bindings hold unchanged; its selftest pins both forms and two same-named inherent methods.
+- **Stack probes are line 0.** A large frame's entry probe (x86_64 inline, aarch64 a loop of
+  page-sized stores down to the constant frame size) has no source line at 1.97.1. Each is bound to
+  its function: `Fcmp::prove` and `verify`, ML-DSA `key_gen`, `sign_internal`, `sk_decode` and the
+  keys' `into_bytes`, `expand_a`, `inv_ntt`, SLH-DSA signing, and the prover's circuit, transcript
+  and tape functions. No input is live at a probe.
+- **Lines moved.** Loop exits over constant coefficient counts and the public seed in fips203 and
+  fips204, ML-KEM's `?` on the stored public key, `chunks_exact`'s end test over the key's constant
+  length, the barycentric weights' collect, the prover's map iteration over public commitment
+  indices, and empty tests on a constraint's public term lists, attributed to new lines. On aarch64,
+  ML-KEM's `base_mul` tests the high word of its constant reduction operand, a register loaded once
+  and never written, and a derived `Clone` tests a public length for capacity overflow.
+
+binutils 2.38 also prints some line-0 frames with no file, so their code is attributed to the calling
+line (`Self::input(` in `Fcmp::prove` and `verify`); 2.42 and 2.44 give the same addresses as the
+reviewed line-0 key bound to that line. Every new key is public. The 1.94.0 entries stay, because the
+GUI wallet still builds at 1.94.0.
+
 **Status.** All three subjects enforce, with #1609 (CA-7's fix in the prover) merged in: the
 allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and
 `allowlist-multiexp.tsv`. CA-5 closes with that merge, after #1609's. It does not wait for CA-7 to
