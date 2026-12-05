@@ -63,6 +63,15 @@ CRYPTO_CRATES = (
     "shekyl-ct-balance",  # commitment-mask balancing
     "shekyl-curve-primitives",
     "shekyl-onion-key",  # v3 onion seed expansion and its public key
+    "shekyl-fcmp-membership",  # the membership prover: blinds the output it spends, builds the witness
+    "shekyl-gbp",  # the Generalized Bulletproofs prover: commits to the secret witness under its blinds
+    "shekyl-ec-divisors",  # decomposes a secret scalar and builds the divisor of its multiple
+    "shekyl-frost",  # FROST: nonces derived from the secret share, signature shares
+    "shekyl-schnorr",  # Schnorr signing over the secret key and its nonce
+    "shekyl-dkg",  # threshold keys: the secret share scaled by its Lagrange coefficient and offset
+    "shekyl-dkg-dealer",  # deals the shares of a secret polynomial
+    "shekyl-dkg-recovery",  # recombines the shares into the group secret
+    "shekyl-ed25519",  # the Ed25519 scalar reduction of a secret-derived hash (hash_to_F)
 )
 TEST_DIRS = {"tests", "benches", "fuzz", "examples"}
 SKIP_DIRS = {"target", ".git", "node_modules"}
