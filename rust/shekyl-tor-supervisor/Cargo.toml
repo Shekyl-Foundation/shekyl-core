@@ -16,7 +16,8 @@ publish = false
 [features]
 # The crate's test surface: the `PinSource::Unchecked` arm (a launch of a
 # binary a test names, not checked against the pin), the stand-in Tor
-# (`stand_in`) and the instance inbox's reader (`InstanceInbox::next_asked`).
+# (`stand_in`), the instance inbox's reader (`InstanceInbox::next_asked`) and
+# a root held as another process would hold it (`InstanceRoot::held_elsewhere`).
 # Only dev-dependency edges enable it
 # (scripts/ci/check_test_only_features.py); it enables the client's arm.
 unpinned-tor-for-tests = ["shekyl-tor-control-client/unpinned-tor-for-tests", "dep:rustix"]

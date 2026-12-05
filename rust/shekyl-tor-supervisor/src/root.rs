@@ -181,13 +181,25 @@ impl InstanceRoot {
         GuardState::for_onion(&self.dir, service_id)
     }
 
+    /// Hold this root as another process would, so a host's tests can show
+    /// what its instance does with a root it cannot claim. Under the crate's
+    /// test-only feature, which only a dev-dependency edge enables.
+    ///
+    /// # Errors
+    /// [`RootRefused`], as the instance's own claim.
+    #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
+    pub fn held_elsewhere(&self) -> Result<ClaimedRoot, RootRefused> {
+        self.claim()
+    }
+
     /// Claim this root: create it private (0700), or refuse one that exists
     /// and another account can write; then take its lock without waiting.
-    /// This is the only way to have a [`ClaimedRoot`].
+    /// This is the only way to have a [`ClaimedRoot`], and only the driver
+    /// claims, at its first launch.
     ///
     /// # Errors
     /// [`RootRefused`], one variant per remedy.
-    pub fn claim(&self) -> Result<ClaimedRoot, RootRefused> {
+    pub(crate) fn claim(&self) -> Result<ClaimedRoot, RootRefused> {
         let dir = self.dir.clone();
         let unusable = |source| RootRefused::Unusable {
             path: dir.clone(),
