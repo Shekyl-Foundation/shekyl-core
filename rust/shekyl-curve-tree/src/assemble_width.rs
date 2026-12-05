@@ -8,15 +8,24 @@
 //! Which source is live, and how full an open chunk is, follow the spent
 //! output's position. Both sources are presented at the layer's width, one
 //! is selected, and every slot past the live count holds slot 0 so the
-//! conversion that follows walks the whole width.
+//! conversion that follows walks the whole width. The leaf layer's
+//! selection ([`leaf_chunk_at`]) lives here too, so the branch gate's
+//! `ca7-spend` subject reads this file whole.
 
 use std::collections::BTreeMap;
 
-use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
 
-use crate::types::Gindex;
+use crate::assemble::curve_element_at;
+use crate::client::{
+    ChunkSpan, ClientError, OpenChunk, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT,
+    CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT,
+};
+use crate::store::{HeldBody, StoreError};
+use crate::types::{CommitmentBytes, Gindex, OneTimePubkey};
 use shekyl_fcmp::fixed_width::{cover_tail_with_first, fill_prefix, select_word};
-use shekyl_fcmp::tree::chunk_width;
+use shekyl_fcmp::tree::{chunk_width, key_image_generator, SELENE_CHUNK_WIDTH};
+use shekyl_fcmp::wide_path::{LeafCount, LeafSlot, WideLeafChunk, PADDING_LEAF};
 
 /// The tree position the wallet holds for `gindex`.
 ///
@@ -75,6 +84,80 @@ pub(crate) fn select_layer_source(
         selected,
         usize::try_from(live).expect("a chunk's width fits usize"),
     )
+}
+
+/// The leaf chunk over `span` at a height with `drained_count` leaves, and
+/// the identity `(O, C)` at `offset` in it: the held capture body (`held`,
+/// from the batch's pass over every held body) when the span has closed, the
+/// reference's open leaf chunk (`open`, copied from the held tail by the
+/// reference's drained count) while it is still open.
+///
+/// Fixed work whatever the fill (Rick, 2026-11-30 and 2026-12-04, `CA-7`):
+/// whether the span has closed, how far its open tail reaches, and where the
+/// spent output sits in it follow the spent output's position. So both
+/// sources are one full width, each slot's three fields are selected in
+/// constant time, every slot derives its key-image generator (a slot past an
+/// open chunk's leaves holds the tail's fixed padding slot, and is dropped
+/// after), the count is selected the same way, and the
+/// identity at `offset` is taken by comparing every slot. Nothing here reads
+/// the store.
+pub(crate) fn leaf_chunk_at(
+    span: ChunkSpan,
+    drained_count: u64,
+    offset: u64,
+    held: &HeldBody,
+    open: &OpenChunk,
+) -> Result<(WideLeafChunk, OneTimePubkey, CommitmentBytes), ClientError> {
+    let width = SELENE_CHUNK_WIDTH;
+    let closed = span.end_leaf().ct_lt(&drained_count);
+    let count = u64::conditional_select(&open.count, &(width as u64), closed);
+
+    let mut slots = [PADDING_LEAF; SELENE_CHUNK_WIDTH];
+    let mut at_offset = [[0u8; 32]; 2];
+    for (j, (open_slot, slot)) in open.slots.iter().zip(slots.iter_mut()).enumerate() {
+        let at = j * CAPTURED_IDENTITY_BYTES;
+        let from_capture = [
+            curve_element_at(&held.body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
+            curve_element_at(&held.body[at..], CAPTURED_IDENTITY_COMMITMENT_AT),
+            curve_element_at(&held.body[at..], CAPTURED_IDENTITY_CM_X_AT),
+        ];
+        let mut chosen = [[0u8; 32]; 3];
+        for (out, (open_word, capture_word)) in
+            chosen.iter_mut().zip(open_slot.iter().zip(&from_capture))
+        {
+            *out = select_word(open_word, capture_word, closed);
+        }
+        let [output_key, commitment, cm_x] = chosen;
+        let here = (j as u64).ct_eq(&offset);
+        at_offset[0] = select_word(&at_offset[0], &output_key, here);
+        at_offset[1] = select_word(&at_offset[1], &commitment, here);
+        *slot = LeafSlot {
+            output_key,
+            key_image_gen: key_image_generator(&output_key),
+            commitment,
+            cm_x,
+        };
+    }
+    // The one refusal, on the selected source only: a closed chunk with no
+    // held body.
+    if bool::from(closed & !held.held) {
+        return Err(ClientError::CaptureMissing {
+            end_leaf: span.end_leaf(),
+            layer: 0,
+        });
+    }
+    // The chunk's one constructor writes the padding leaf over every slot
+    // past the count, by a constant-time select over all of them. A count of
+    // zero is a chunk with no leaf, which a spent output's chunk is not.
+    let count = LeafCount::new(usize::try_from(count).expect("a chunk's width fits usize")).ok_or(
+        StoreError::CorruptMeta("the spent output's leaf chunk has no leaf"),
+    )?;
+    let [output_key, commitment] = at_offset;
+    Ok((
+        WideLeafChunk::new(slots, count),
+        OneTimePubkey::from_bytes(output_key),
+        CommitmentBytes::from_bytes(commitment),
+    ))
 }
 
 #[cfg(test)]

@@ -44,12 +44,9 @@
 //!
 //! See `docs/design/CURVE_TREE_CLIENT.md` §3.5 / §5.
 
-use crate::assemble_width::{branch_holds, owned_position, select_layer_source};
-use crate::client::OpenChunk;
+use crate::assemble_width::{branch_holds, leaf_chunk_at, owned_position, select_layer_source};
 use crate::client::{
-    ChunkSpan, ClientError, CurveTreeClient, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT,
-    CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT, CURVE_ELEMENT_BYTES,
-    NODE_CHILD_BYTES,
+    ChunkSpan, ClientError, CurveTreeClient, CURVE_ELEMENT_BYTES, NODE_CHILD_BYTES,
 };
 use crate::frontier::Frontier;
 use crate::store::{HeldBody, StoreError};
@@ -57,13 +54,11 @@ use crate::types::{AssembleInput, CommitmentBytes, OneTimePubkey, ReferenceBlock
 use shekyl_fcmp::fixed_width::select_word;
 use shekyl_fcmp::tree::{
     hash_grow_helios, hash_grow_selene, helios_hash_init, helios_point_to_selene_scalar,
-    key_image_generator, layer_is_selene, leaf_from_chunk_entry, selene_hash_init,
-    selene_point_to_helios_scalar, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
+    layer_is_selene, leaf_from_chunk_entry, selene_hash_init, selene_point_to_helios_scalar,
+    SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
 };
-use shekyl_fcmp::wide_path::{
-    LeafCount, LeafSlot, WideBranch, WideLeafChunk, WidePath, PADDING_LEAF,
-};
-use subtle::{ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
+use shekyl_fcmp::wide_path::{WideBranch, WidePath};
+use subtle::ConstantTimeLess;
 
 #[cfg(test)]
 pub(crate) mod marked;
@@ -401,7 +396,7 @@ pub(crate) fn verify_path_against_its_branches(
 /// pass can see it. A swapped offset moves both; the held tail the open
 /// chunk is copied from does not use the offsets, so a disagreement still
 /// fails the oracle.
-fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
+pub(crate) fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
     let mut word = [0u8; CURVE_ELEMENT_BYTES];
     word.copy_from_slice(&row[at..at + CURVE_ELEMENT_BYTES]);
     word
@@ -807,78 +802,4 @@ impl CurveTreeClient {
         }
         Ok(paths)
     }
-}
-
-/// The leaf chunk over `span` at a height with `drained_count` leaves, and
-/// the identity `(O, C)` at `offset` in it: the held capture body (`held`,
-/// from the batch's pass over every held body) when the span has closed, the
-/// reference's open leaf chunk (`open`, copied from the held tail by the
-/// reference's drained count) while it is still open.
-///
-/// Fixed work whatever the fill (Rick, 2026-11-30 and 2026-12-04, `CA-7`):
-/// whether the span has closed, how far its open tail reaches, and where the
-/// spent output sits in it follow the spent output's position. So both
-/// sources are one full width, each slot's three fields are selected in
-/// constant time, every slot derives its key-image generator (a slot past an
-/// open chunk's leaves holds the tail's fixed padding slot, and is dropped
-/// after), the count is selected the same way, and the
-/// identity at `offset` is taken by comparing every slot. Nothing here reads
-/// the store.
-fn leaf_chunk_at(
-    span: ChunkSpan,
-    drained_count: u64,
-    offset: u64,
-    held: &HeldBody,
-    open: &OpenChunk,
-) -> Result<(WideLeafChunk, OneTimePubkey, CommitmentBytes), ClientError> {
-    let width = SELENE_CHUNK_WIDTH;
-    let closed = span.end_leaf().ct_lt(&drained_count);
-    let count = u64::conditional_select(&open.count, &(width as u64), closed);
-
-    let mut slots = [PADDING_LEAF; SELENE_CHUNK_WIDTH];
-    let mut at_offset = [[0u8; 32]; 2];
-    for (j, (open_slot, slot)) in open.slots.iter().zip(slots.iter_mut()).enumerate() {
-        let at = j * CAPTURED_IDENTITY_BYTES;
-        let from_capture = [
-            curve_element_at(&held.body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
-            curve_element_at(&held.body[at..], CAPTURED_IDENTITY_COMMITMENT_AT),
-            curve_element_at(&held.body[at..], CAPTURED_IDENTITY_CM_X_AT),
-        ];
-        let mut chosen = [[0u8; 32]; 3];
-        for (out, (open_word, capture_word)) in
-            chosen.iter_mut().zip(open_slot.iter().zip(&from_capture))
-        {
-            *out = select_word(open_word, capture_word, closed);
-        }
-        let [output_key, commitment, cm_x] = chosen;
-        let here = (j as u64).ct_eq(&offset);
-        at_offset[0] = select_word(&at_offset[0], &output_key, here);
-        at_offset[1] = select_word(&at_offset[1], &commitment, here);
-        *slot = LeafSlot {
-            output_key,
-            key_image_gen: key_image_generator(&output_key),
-            commitment,
-            cm_x,
-        };
-    }
-    // The one refusal, on the selected source only: a closed chunk with no
-    // held body.
-    if bool::from(closed & !held.held) {
-        return Err(ClientError::CaptureMissing {
-            end_leaf: span.end_leaf(),
-            layer: 0,
-        });
-    }
-    // The chunk's one constructor writes the padding leaf over every slot
-    // past the count, by a constant-time select over all of them. A count of
-    // zero is a chunk with no leaf, which a spent output's chunk is not.
-    let count = LeafCount::new(usize::try_from(count).expect("a chunk's width fits usize")).ok_or(
-        StoreError::CorruptMeta("the spent output's leaf chunk has no leaf"),
-    )?;
-    let [output_key, commitment] = at_offset;
-    Ok((
-        WideLeafChunk::new(slots, count),
-        OneTimePubkey::from_bytes(output_key),
-        CommitmentBytes::from_bytes(commitment),
-    ))
 }

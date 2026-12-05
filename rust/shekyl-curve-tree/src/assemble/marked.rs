@@ -16,10 +16,13 @@ use std::time::Instant;
 
 use super::{
     curve_element_at, push_branch, seal_path, tree_at, AssembledPath, ChunkSpan, ClientError,
-    CurveTreeClient, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT,
-    CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT, NODE_CHILD_BYTES,
+    CurveTreeClient, NODE_CHILD_BYTES,
 };
 use crate::assemble_width::{owned_position, select_layer_source};
+use crate::client::{
+    CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT, CAPTURED_IDENTITY_COMMITMENT_AT,
+    CAPTURED_IDENTITY_OUTPUT_KEY_AT,
+};
 use crate::store::HeldBody;
 use crate::types::{AssembleInput, ReferenceBlock};
 use shekyl_fcmp::fixed_width::select_word;
