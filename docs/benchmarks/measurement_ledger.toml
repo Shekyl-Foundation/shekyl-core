@@ -2082,6 +2082,7 @@ cleared = [
   { through = "30fd5dc757d026b2acb17231e4a5c7d785802c74", reason = "F-C's review fixes merged under F-A: a reserved blob is sent as an owed offer to the typed outside inbox, as every other offer is. The owner's offer path, its passes and its proofs are those of 2670bbb90b, so neither the lane's wait nor a pass's form checks move." },
   { through = "b86d1f8669101e98b14995aa9127cf4ff2ab6a79", reason = "The merge of F-C's latch fix under F-A (3f54455c27), and Reserved::offer comparing a transaction's canonical length with its reservation before it is sent. The comparison runs on the session's thread, before the owner; the owner's offer path, passes and proofs are unchanged, so neither the lane's wait nor a pass's form checks move." },
   { through = "f3f1fedb65ae39fd7bb7ea1c766a494daf8fbd03", reason = "The merge of F-C's charge-with-verdict fix under F-A: a reserved blob's charge is owed with its reply, as every offer's now is. The owner's offer path, passes and proofs are those of #1633's head, so neither the lane's wait nor a pass's form checks move." },
+  { through = "c1fd6bd15a23b0a2ae87a8d6539137820c92a08b", reason = "F-B RV-Q2 (POOL_OWNER_ROUND.md 5i): the tip's facts (the reference window's claims, the relay floors, the rule set) are read once per tip and handed to each judgement, where the door read them per transaction. The relayed lane's offers are judged by the same rows against the same facts, and its proofs are untouched, so the lane's wait can only fall; a pass's form checks do not move." },
 ]
 
 [[constant]]
