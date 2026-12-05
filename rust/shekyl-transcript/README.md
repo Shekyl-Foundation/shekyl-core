@@ -57,6 +57,12 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-05:** the Merlin adapter (`merlin.rs`, the `merlin` feature) is deleted: no Shekyl crate
+  enabled it, and Shekyl's transcripts are Blake2b (STROBE was rejected, FCMP_MEMBERSHIP_ONLY.md).
+  The `tests` feature, which exported the test suite to other crates, is gone too; the suite runs
+  under `cfg(test)`. The unused `subtle` and `std-shims` dependencies are dropped (upstream did the
+  same for `subtle` in `677a2e5`). `merlin` and `byteorder` leave the lockfiles and the crypto
+  closure record.
 - **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
   changes.
 - **2026-12-04, first-party:** the package is `shekyl-transcript`, and Shekyl's crates import it by that name. Each

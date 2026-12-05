@@ -42,6 +42,9 @@ In Shekyl, newest first:
   (`b8c7295`, serai issue 685), where a short list panicked on its index once the group key was
   interpolated; the crate's first test holds it. The `Zeroize` impls of `ThresholdCore` and
   `ThresholdView` name every field, and `ThresholdView`'s wipes its `interpolation` (`846fbb2`).
+- **2026-12-05:** the `borsh` feature is deleted: no Shekyl crate enabled it, and Shekyl writes
+  and reads keys through `ThresholdKeys::write` and `read`. `borsh`, `borsh-derive`, `bytes` and
+  `cfg_aliases` leave the crypto closure record, which held them for this encoding only.
 - **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
   changes.
 - **2026-12-04, first-party:** the package is `shekyl-dkg`, and Shekyl's crates import it by that name. Each

@@ -319,9 +319,9 @@ frozen-inherited mechanism-3 labels: `shekyl-frost`'s `FROST`, `nonce` and
 multisig signs under, and `FROST_rho`, the root of the transcript its binding
 factors come from (`FROZEN_DOMAIN_SEPARATORS.md`). They were in the graph
 before as the published `modular-frost`; they are rowed now because the crate
-is workspace code. `shekyl-schnorr`'s half-aggregation label (`signatures`)
-is an excluded row, since no Shekyl crate aggregates, and
-`shekyl-transcript`'s test suite adds three test-only rows. Mechanism 3 is 8,
+is workspace code. `shekyl-schnorr`'s half-aggregation, which no Shekyl crate
+called, is deleted with its label (`signatures`), and `shekyl-transcript`'s
+test suite adds three test-only rows. Mechanism 3 is 8,
 and the five mechanisms total 134 (139 with the two micro-buckets).
 
 | Mechanism | Entry point | Count | Frozen-inherited |

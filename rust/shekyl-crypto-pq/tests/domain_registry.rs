@@ -78,8 +78,9 @@ const PRODUCTION_PINS: [(&str, usize, usize); 7] = [
 /// Pinned counts for the non-production sections.
 // RT-W9 step 6: +2 (the two Noise protocol names, one reason: the RPC
 // channel's hybridXK and the P2P handshake's NNhfs).
-// serai's crates first-party (2026-12-04): +1 (shekyl-schnorr's half-aggregation label, which no Shekyl crate calls).
-const EXCLUDED_EXPECTED: usize = 11;
+// serai's crates first-party (2026-12-04): +1 (shekyl-schnorr's half-aggregation label, which no Shekyl crate calls);
+// -1 (2026-12-05: the half-aggregation is deleted, with its label).
+const EXCLUDED_EXPECTED: usize = 10;
 // One derivation (NI-R7): +4 (the harness fixture wallet's fixed salt and its three infos).
 // CF-1c: +1 (shekyl/chain-forge/seed-v1, the chain forge's seed derivation).
 // serai's crates first-party (2026-12-04): +3 (shekyl-transcript's test suite: d, d1, d2).

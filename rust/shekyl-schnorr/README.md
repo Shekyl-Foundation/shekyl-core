@@ -41,6 +41,9 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-05:** the half-aggregation (`aggregate.rs`, the `aggregate` feature, and the optional
+  `shekyl-transcript` dependency only it used) is deleted. No Shekyl crate enabled it, and nothing
+  plans to aggregate; its transcript label (`signatures`) leaves the domain registry with it.
 - **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
   changes.
 - **2026-12-04, first-party:** the package is `shekyl-schnorr`, and Shekyl's crates import it by that name. Each

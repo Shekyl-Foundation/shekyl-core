@@ -98,9 +98,3 @@ fn test_digest() {
 fn test_recommended() {
     test_transcript::<crate::RecommendedTranscript>();
 }
-
-#[cfg(feature = "merlin")]
-#[test]
-fn test_merlin() {
-    test_transcript::<crate::MerlinTranscript>();
-}

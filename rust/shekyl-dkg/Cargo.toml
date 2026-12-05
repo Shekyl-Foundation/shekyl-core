@@ -33,27 +33,16 @@ rustdoc-args = [
 ]
 
 [features]
-borsh = ["dep:borsh"]
 default = ["std"]
 std = [
     "thiserror/std",
     "std-shims/std",
-    "borsh?/std",
     "ciphersuite/std",
 ]
 
 [lib]
 name = "shekyl_dkg"
 path = "src/lib.rs"
-
-[dependencies.borsh]
-version = "1"
-features = [
-    "derive",
-    "de_strict_order",
-]
-optional = true
-default-features = false
 
 [dependencies.ciphersuite]
 package = "shekyl-ciphersuite"

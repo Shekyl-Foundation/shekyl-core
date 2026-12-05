@@ -346,7 +346,6 @@
 # The binding gate refuses any Rust source holding b"<literal>" for a row here.
 #
 # ── EXCLUDED — named, not domain separation for our purposes ────────────────
-x	signatures	rust/shekyl-schnorr/src/aggregate.rs	(SchnorrAggregate transcript domain_separate)	excluded	-	-	-		serai's schnorr-signatures 0.5.3 (first-party 2026-12-04): half-aggregation's transcript label, under a domain its caller passes; no Shekyl crate aggregates, so it separates nothing of ours. Two sites (SchnorrAggregate::verify, SchnorrAggregator::new)
 x	RandomX\x03	rust/shekyl-pow-randomx/src/argon2d.rs	RANDOMX_ARGON_SALT	excluded	-	-	-		RandomX upstream Argon2d salt (configuration.md §7.1), byte-identical; not a Shekyl domain
 x	Tor safe cookie authentication server-to-controller hash	rust/shekyl-tor-control-client/src/control/safecookie.rs	(SAFECOOKIE HMAC key)	excluded	-	-	-		Tor control-protocol constant, not our DST
 x	.onion checksum	rust/shekyl-onion-v3/src/lib.rs	ONION_CHECKSUM_PREFIX	excluded	-	-	-		Tor v3 onion-address checksum prefix, protocol-fixed. One home: wallet OnionIdentity and daemon ServingEndpoint both read shekyl-onion-v3.

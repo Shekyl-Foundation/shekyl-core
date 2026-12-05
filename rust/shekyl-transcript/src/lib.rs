@@ -7,9 +7,6 @@
 #![doc = include_str!("../README.md")]
 #![no_std]
 
-#[allow(unused_imports)]
-use std_shims::prelude::*;
-
 use zeroize::Zeroize;
 
 use digest::{
@@ -21,14 +18,9 @@ use digest::{
     Digest, HashMarker, Output,
 };
 
-#[cfg(feature = "merlin")]
-mod merlin;
-#[cfg(feature = "merlin")]
-pub use crate::merlin::MerlinTranscript;
-
 /// Tests for a transcript.
-#[cfg(any(test, feature = "tests"))]
-pub mod tests;
+#[cfg(test)]
+mod tests;
 
 /// A transcript trait valid over a variety of transcript formats.
 pub trait Transcript: Send + Clone {
