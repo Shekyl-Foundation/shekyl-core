@@ -40,13 +40,27 @@ pub enum PinSource {
     /// Discovered and checked against the pin: at this path, or the
     /// bundle's.
     Discover(Option<PathBuf>),
-    /// A binary a test names, not checked. Only a dev-dependency edge
-    /// enables the feature (`scripts/ci/check_test_only_features.py`).
-    #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
-    Unchecked(VerifiedTorBinary),
+    /// A binary a test names, not checked. The variant exists in every
+    /// build (rule 125); only a test can make one ([`UnpinnedBinary`]).
+    Unchecked(UnpinnedBinary),
 }
 
+/// A binary a test names, launched without the pin's check. Its one
+/// constructor is under the crate's test-only feature, which only a
+/// dev-dependency edge enables (`scripts/ci/check_test_only_features.py`),
+/// so no host can name a binary that skips the check before each spawn
+/// (`TSR-F6`).
+#[derive(Clone, Debug)]
+pub struct UnpinnedBinary(VerifiedTorBinary);
+
 impl PinSource {
+    /// A launch of `binary`, not checked against the pin. For tests only.
+    #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
+    #[must_use]
+    pub fn unchecked(binary: VerifiedTorBinary) -> Self {
+        Self::Unchecked(UnpinnedBinary(binary))
+    }
+
     /// The binary a launch runs: discovered and checked against the pin, or
     /// the one a test named.
     ///
@@ -58,8 +72,7 @@ impl PinSource {
         match self {
             Self::Discover(Some(path)) => discover_and_verify_at(path),
             Self::Discover(None) => discover_and_verify(),
-            #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
-            Self::Unchecked(binary) => Ok(binary.clone()),
+            Self::Unchecked(UnpinnedBinary(binary)) => Ok(binary.clone()),
         }
     }
 }

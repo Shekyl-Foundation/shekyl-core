@@ -197,7 +197,7 @@ fn supervise(dir: &Path, tor: VerifiedTorBinary, policy: super::Policy) -> Super
     supervise_as(
         dir,
         Supervises::Managed {
-            pin: PinSource::Unchecked(tor),
+            pin: PinSource::unchecked(tor),
             onion: OnionSource::PerBoot,
         },
         policy,
@@ -443,7 +443,7 @@ fn the_networks_verdict_reaches_hiding_and_the_status_through_the_node_layer() {
             (
                 "managed",
                 Supervises::Managed {
-                    pin: PinSource::Unchecked(tor.clone()),
+                    pin: PinSource::unchecked(tor.clone()),
                     onion: OnionSource::PerBoot,
                 },
             ),

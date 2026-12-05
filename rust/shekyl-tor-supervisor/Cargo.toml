@@ -14,7 +14,7 @@ description = "One managed Tor instance's driver, shared as code by every host t
 publish = false
 
 [features]
-# The crate's test surface: the `PinSource::Unchecked` arm (a launch of a
+# The crate's test surface: `PinSource::unchecked` (a launch of a
 # binary a test names, not checked against the pin), the stand-in Tor
 # (`stand_in`), the instance inbox's reader (`InstanceInbox::next_asked`) and
 # a root held as another process would hold it (`InstanceRoot::held_elsewhere`).

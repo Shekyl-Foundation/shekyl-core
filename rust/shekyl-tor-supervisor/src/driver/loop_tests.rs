@@ -83,7 +83,7 @@ fn an_upload_before_the_add_onion_reply_is_read() {
         );
         let (mut drive, _recorded, engine) = start_drive(
             dir.path(),
-            PinSource::Unchecked(tor.clone()),
+            PinSource::unchecked(tor.clone()),
             OnionSource::PerBoot,
         );
         let events = drive.events.clone();

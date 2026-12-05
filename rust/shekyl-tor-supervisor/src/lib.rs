@@ -77,7 +77,7 @@ pub use said::Said;
 pub use shekyl_tor_control_client::control::OnionPow;
 pub use start::{
     classify_pin, FreeSpace, InstanceEnd, OnionPorts, OnionSource, PinClass, PinSource,
-    ProbeArrival, Start,
+    ProbeArrival, Start, UnpinnedBinary,
 };
 // Re-exported so the daemon's start seam names one crate (this one) rather
 // than reaching around it to the client for the error type alone.

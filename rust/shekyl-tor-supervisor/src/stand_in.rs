@@ -5,7 +5,7 @@
 
 //! A stand-in `tor` for the tests of an instance's loop, in this crate and
 //! in its hosts: launched through the unpinned witness
-//! ([`crate::PinSource::Unchecked`]), it plays a Tor that does not answer.
+//! ([`crate::PinSource::unchecked`]), it plays a Tor that does not answer.
 //! Test-only: a host reaches it through `unpinned-tor-for-tests`, which only
 //! a dev-dependency edge enables (`scripts/ci/check_test_only_features.py`).
 //!
