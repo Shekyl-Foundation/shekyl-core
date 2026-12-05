@@ -35,6 +35,7 @@ pub fn program_data() -> Option<PathBuf> {
 /// `KF_FLAG_DEFAULT`: the folder's current path, no creation, no alias.
 const DEFAULT_FLAGS: u32 = 0;
 
+#[allow(unsafe_code)]
 fn known_folder(id: &GUID) -> Option<PathBuf> {
     let mut wide: *mut u16 = std::ptr::null_mut();
     // SAFETY: `id` is a live GUID; `wide` receives a `CoTaskMemAlloc`ed

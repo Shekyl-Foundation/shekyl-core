@@ -589,6 +589,7 @@ fn place(dir: &Path, name: &str, bytes: &[u8], durability: Durability) -> io::Re
     commit(stage(dir, name, bytes, durability)?)
 }
 
+#[allow(unsafe_code)]
 fn create_owner_only(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -768,6 +769,7 @@ fn is_regular_file(path: &Path) -> bool {
 }
 
 #[cfg(unix)]
+#[allow(unsafe_code)]
 fn open_at(dir: &File, name: &str) -> io::Result<File> {
     use std::os::fd::{AsRawFd, FromRawFd};
     let c_name = std::ffi::CString::new(name)
@@ -795,6 +797,7 @@ enum OpenAs {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn open_handle(path: &Path, kind: OpenAs) -> io::Result<File> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
@@ -831,6 +834,7 @@ fn open_handle(path: &Path, kind: OpenAs) -> io::Result<File> {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn file_info(
     file: &File,
 ) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
@@ -1149,6 +1153,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[allow(unsafe_code)]
     fn a_fifo_at_a_cache_name_is_refused() {
         // Fails by hanging if the open blocks, and by copying if a fifo is
         // accepted as the file. `O_NONBLOCK` is what makes the open return.

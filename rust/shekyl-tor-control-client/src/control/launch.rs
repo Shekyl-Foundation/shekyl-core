@@ -297,6 +297,7 @@ pub(crate) fn managed_tor_command(
 /// tor), then clear the flag on tor's end alone. The parent's copy keeps it, so no
 /// other spawn can inherit tor's end, concurrent or not.
 #[cfg(unix)]
+#[allow(unsafe_code)]
 fn inherit_in_the_child_only(cmd: &mut Command, tor_end: TorEndNumber) {
     let keeps = shekyl_spawn::pair::ChildKeeps::prepare(tor_end);
     // SAFETY: the closure runs in the child between `fork` and `exec`, and
@@ -309,6 +310,7 @@ fn inherit_in_the_child_only(cmd: &mut Command, tor_end: TorEndNumber) {
 /// The test sleeper's copy of the same clear. `std`'s `Command`, where the tor
 /// launch uses tokio's; one `shekyl_spawn::pair::clear_cloexec` underneath both.
 #[cfg(all(test, unix))]
+#[allow(unsafe_code)]
 fn inherit_in_the_sleeper(sleeper: &mut std::process::Command, tor_end: TorEndNumber) {
     use std::os::unix::process::CommandExt;
     // SAFETY: as [`inherit_in_the_child_only`].
@@ -616,6 +618,7 @@ async fn secure_owned_directory(path: &Path) -> Result<(), ControlError> {
 }
 
 #[cfg(unix)]
+#[allow(unsafe_code)]
 fn owned_by_caller(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: `geteuid` has no preconditions. It returns the effective user id.
@@ -693,6 +696,7 @@ async fn write_blank_file(path: &Path) -> Result<(), ControlError> {
 /// and the one field does not justify the `Win32_Storage_FileSystem` module.
 /// The query is one call on a handle already open, not a path walk.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn link_count(file: &tokio::fs::File) -> Result<u32, ControlError> {
     use std::os::windows::io::AsRawHandle;
 
@@ -1195,6 +1199,7 @@ mod tests {
     /// the parent. The child looks at its own descriptor table with `fcntl`, never
     /// at `/dev/fd`: FreeBSD without `fdescfs` lists only 0 to 2 there.
     #[cfg(unix)]
+    #[allow(unsafe_code)]
     fn probe_if_requested() {
         use std::os::fd::FromRawFd;
         use std::os::unix::fs::MetadataExt;
@@ -1334,6 +1339,7 @@ mod tests {
     /// [`shekyl_spawn::inherit::StdioOnly::apply`].
     #[cfg(unix)]
     #[test]
+    #[allow(unsafe_code)]
     fn the_child_handed_tors_end_holds_nothing_else_of_ours() {
         probe_if_requested();
         after_the_probe(async {

@@ -25,6 +25,8 @@
 //! With no `--out`, writes to stdout (the file is ~150 MiB; prefer
 //! `--out` outside of pipelines). Progress goes to stderr.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::fs::File;
 use std::io::{BufWriter, Write};

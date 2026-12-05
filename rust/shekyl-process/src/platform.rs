@@ -15,6 +15,7 @@ use std::path::PathBuf;
 /// daemon's signal owner at start; the notify runner changes no
 /// disposition (DC-F12).
 #[cfg(unix)]
+#[allow(unsafe_code)]
 pub fn ignore_sigpipe() {
     // SAFETY: `signal(2)` with a constant signal and the `SIG_IGN`
     // constant; it reads and writes no memory of ours.
