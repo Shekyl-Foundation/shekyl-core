@@ -39,6 +39,9 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-05, from upstream:** `BatchVerifier` is bounded by `PrimeGroup` (`c1913f2`, in the table
+  below): in a group with a cofactor a torsion term can vanish under a batch weight. Every Shekyl
+  caller already instantiates it over a prime-order group, so the workspace builds unchanged.
 - **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
   changes.
 - **2026-12-04, first-party:** the package is `shekyl-multiexp`, and Shekyl's crates import it by that name. Each
@@ -99,3 +102,12 @@ In serai, from the audited commit to `b26ac40677`, newest first (47 commits touc
 | `4ed819fc` | 2023-03-16 | Document crypto crates with audit notices |
 | `caf37527` | 2023-03-16 | Merge branch 'develop' into crypto-tweaks |
 | `375887bb` | 2023-01-11 | Update licenses |
+
+### Upstream commits read
+
+The upstream watch maps serai's `crypto/multiexp` to this crate from `b26ac40677`. These are the
+commits on serai's `next` up to `f483295da9` that touch it, each ported or recorded here.
+
+| Upstream commit | What it changes | Taken? |
+|---|---|---|
+| `c1913f2` | Bounds `BatchVerifier` by `PrimeGroup` in place of `Group`. `group` requires a prime-field scalar, so a group with a cofactor (curve25519-dalek's `EdwardsPoint`) has points the scalars cannot fully reach: a torsion term in an invalid statement vanishes under a weight that is a multiple of its order, and a batch can accept what a single verification refuses. Reported through Immunefi. | Yes: ported (the `PrimeGroup` bound on `BatchVerifier`, its two impl blocks, `flat` and the batch test). Every Shekyl instantiation is already over a `PrimeGroup` type, so no caller changes. |
