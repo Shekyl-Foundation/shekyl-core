@@ -165,8 +165,7 @@ jobs:
             python3 scripts/ci/failed_tests.py --selftest
           # The nightly workflows' reporters run on every run not cancelled
           # as a whole, so a leg cut at its timeout opens an issue named as
-          # a timeout; each needs every job, and the slow workflow's two
-          # lane jobs run one set of steps.
+          # a timeout, and each needs every job.
           run_one "A nightly timeout is a red, named as one (selftest)" \
             python3 scripts/ci/nightly_red.py --selftest
           run_one "The nightly reporters need every job and report timeouts" \
