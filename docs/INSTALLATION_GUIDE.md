@@ -322,7 +322,9 @@ the run stops at any point before the account is accepted, it removes the
 account and group it created. It creates
 `/var/db/shekyl` (the data home, 0700),
 `/Library/Application Support/Shekyl` (where a wallet on this computer
-finds the service), `/var/log/shekyl/<network>` and `/etc/shekyl`.
+finds the service), `/var/log/shekyl/<network>` and `/etc/shekyl`, and
+clears any access control list on each of them, so only their modes
+decide who can reach them.
 Only one run of the installer at a time is allowed, for any network. A
 second run stops with a message while the first is still going.
 

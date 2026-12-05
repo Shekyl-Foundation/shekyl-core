@@ -361,12 +361,20 @@ cleanup()
 	[ -z "$rendered" ] || rm -f "$rendered"
 	if [ -z "$accepted" ] && [ -n "$created" ]; then
 		removed=1
+		# A record is gone only when the directory says so: a delete
+		# that fails is followed by a read, and only eDSRecordNotFound
+		# (a create that never made it) counts as gone.
 		for record in $created; do
 			dscl . -delete "$record" 2>/dev/null && continue
-			if dscl . -read "$record" RecordName >/dev/null 2>&1; then
-				echo "shekyld-install: $record, which this run created, could not be removed: dscl . -delete $record" >&2
-				removed=""
+			if answer="$(dscl . -read "$record" RecordName 2>&1)"; then
+				answer="it is still there"
+			else
+				case "$answer" in
+				*eDSRecordNotFound*) continue ;;
+				esac
 			fi
+			echo "shekyld-install: $record, which this run created, could not be removed ($answer); remove it with: dscl . -delete $record" >&2
+			removed=""
 		done
 		[ -z "$removed" ] || echo "shekyld-install: the account and group this run created are removed again." >&2
 	fi
@@ -396,6 +404,14 @@ install -d -o shekyl -g shekyl -m 0755 "/Library/Application Support/Shekyl"
 install -d -o root -g shekyl -m 0750 /var/log/shekyl
 install -d -o shekyl -g shekyl -m 0750 "/var/log/shekyl/$network"
 install -d -o root -g shekyl -m 0750 /etc/shekyl
+# install -d keeps a directory's access control list, and a new directory
+# inherits its parent's, so an allow entry could open what the modes above
+# close (the daemon checks only the modes). Each directory's own list is
+# cleared. Not what is inside: those are the account's files, and a link
+# there would turn root's change onto another file.
+for dir in /var/db/shekyl "/Library/Application Support/Shekyl" /var/log/shekyl "/var/log/shekyl/$network" /etc/shekyl; do
+	chmod -N "$dir"
+done
 
 # The new copy, staged beside the installed one. The daemon checks that
 # tor/ holds exactly the pinned files, so the bundle is copied whole; ditto

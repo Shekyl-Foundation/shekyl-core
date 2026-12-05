@@ -114,7 +114,9 @@ Five checks over an enumerated set of files:
    `RuntimeDirectoryMode`), the log directories (0750; the parent root's,
    so the account cannot swap the network's directory for a link) and
    `/etc/shekyl` (root:shekyl 0750, as `shekyl.tmpfiles` makes it on
-   Linux).
+   Linux), and clears each of those directories' own access control list.
+   A record it created is reported removed only when the directory says
+   it is gone (`eDSRecordNotFound`).
 
 Exit 0 when every check holds; 1 naming each failure; 2 on a subject that
 could not be read (rule 47: a gate asserts its own subject).
@@ -698,6 +700,11 @@ def check_macos(
     ):
         if needle not in check_body:
             errors.append(f"{installer_rel}: check_account() does not refuse {what}")
+    if "*eDSRecordNotFound*) continue ;;" not in cleanup_body:
+        errors.append(
+            f"{installer_rel}: cleanup() confirms a removed record by something other than eDSRecordNotFound; a read that "
+            "failed for another reason would report the account removed while it remains"
+        )
     create_body = function_body(installer_text, "create_account") or ""
     for kind, first in (("Groups", "PrimaryGroupID"), ("Users", "UniqueID")):
         listed = create_body.find(f'created="/{kind}/$ACCOUNT')
@@ -725,6 +732,14 @@ def check_macos(
         errors.append(
             f"{installer_rel}: /var/log/shekyl is not made root:{SERVICE_ACCOUNT} {LOG_DIRECTORY_MODE}; an account that "
             "owns it could swap the network's log directory for a link the next run follows as root"
+        )
+    cleared = re.search(r'^for dir in (.*); do\n\tchmod -N "\$dir"\ndone$', installer_text, flags=re.M)
+    cleared_dirs = set(shlex.split(cleared.group(1))) if cleared else set()
+    service_dirs = (set(made) | set(root_made)) - {"/usr/local/libexec", "$LIBEXEC", "$stage"}
+    if not service_dirs or cleared_dirs != service_dirs:
+        errors.append(
+            f"{installer_rel}: does not clear the access control list of each service directory it makes "
+            f"(chmod -N on {sorted(service_dirs)}); an allow entry would open what its mode closes"
         )
     if root_made.get("/etc/shekyl") != "0750":
         errors.append(f"{installer_rel}: /etc/shekyl is not made root:{SERVICE_ACCOUNT} 0750")
@@ -1263,6 +1278,9 @@ def selftest() -> int:
             ("an installer that does not guard the copy's path is named", 2, 'protected "$home"', ': "$home"', ["does not refuse a path to the network's copy"]),
             ("an installer that reads dscl through a pipe is named", 2, '	users="$(listing Users UniqueID)" || exit 1', '	users="$(dscl . -list /Users UniqueID | sort)"', ["reads a dscl query through a pipe"]),
             ("an installer that takes a failed membership query for no is named", 2, "67) ;;", "*) ;;", ["a membership dseditgroup could not answer"]),
+            ("an installer that keeps a service directory's ACL is named", 2, ' "/var/log/shekyl/$network" /etc/shekyl; do\n\tchmod -N', ' /etc/shekyl; do\n\tchmod -N', ["does not clear the access control list of each service directory"]),
+            ("an installer that clears no service directory's ACL is named", 2, '\tchmod -N "$dir"\n', '\t:\n', ["does not clear the access control list of each service directory"]),
+            ("an installer that takes a failed read for a removed record is named", 2, "*eDSRecordNotFound*) continue ;;", "*) continue ;;", ["confirms a removed record"]),
             ("an installer that keeps the archive's ACLs on the copy is named", 2, 'chmod -R -N "$stage"\n', "", ["with no access control list"]),
             ("an installer that drops a swap stopped between its moves is named", 2, "swapping=1\n", "", ["does not put the installed copy back"]),
             ("an installer that lists the group for removal only after creating it is named", 2, '		created="/Groups/$ACCOUNT"\n		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"\n', '		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"\n		created="/Groups/$ACCOUNT"\n', ["does not list /Groups/$ACCOUNT for removal"]),
@@ -1272,7 +1290,7 @@ def selftest() -> int:
             ("an installer that accepts another member by name is named", 2, "for member in $members; do", "for member in; do", ["another member by name"]),
             ("an installer that accepts a group another account has as its primary group is named", 2, 'holder="$(others_with Users PrimaryGroupID "$gid")" || exit 1', 'holder=""', ["a group that is another account's primary group"]),
             ("an installer that leaves the archive's modes on the copy is named", 2, 'chmod -R u=rwX,go=rX "$stage"', 'chmod -R u=rwX "$stage"', ["readable by every account with nothing set-id"]),
-            ("an installer without the network's log directory is named", 2, '-m 0750 "/var/log/shekyl/$network"', '-m 0750 "/var/log/other/$network"', ["/var/log/shekyl/$network is not made at mode 0750"]),
+            ("an installer without the network's log directory is named", 2, '-m 0750 "/var/log/shekyl/$network"', '-m 0750 "/var/log/other/$network"', ["/var/log/shekyl/$network is not made at mode 0750", "does not clear the access control list of each service directory"]),
             ("an installer /etc/shekyl other than root:shekyl 0750 is named", 2, "-o root -g shekyl -m 0750 /etc/shekyl", "-o root -g shekyl -m 0755 /etc/shekyl", ["/etc/shekyl is not made root:shekyl 0750"]),
             ("an installer that creates the account before checking it is named", 2, "check_account\ncreate_account", "create_account\ncheck_account", ["before it creates the account"]),
             ("an installer that does not refuse an administrator is named", 2, "for group in admin wheel", "for group in staff", ["does not refuse an administrator or a member of wheel"]),
