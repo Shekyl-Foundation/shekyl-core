@@ -154,7 +154,7 @@ note = "Comment only (structural PR 3): the file's header stops naming the delet
 # this class and says what its own measurement does instead.
 
 [crypto_exempt_class.shared-types]
-why = "Reached through shekyl-curve-generators or shekyl-wire (the curve tree links shekyl-fcmp), or through the FCMP++ stack's own dependencies (shekyl-multiexp, shekyl-ed25519). The measured path does not run these crates."
+why = "Reached through shekyl-curve-generators or shekyl-wire (the curve tree links shekyl-fcmp), or through the FCMP++ stack's own dependencies (shekyl-multiexp, shekyl-ed25519, shekyl-ciphersuite, shekyl-transcript). The measured path does not run these crates."
 crates = [
   "shekyl-helioselene",
   "shekyl-ct-barrier",
@@ -169,6 +169,8 @@ crates = [
   "shekyl-ct-balance",
   "shekyl-multiexp",
   "shekyl-ed25519",
+  "shekyl-ciphersuite",
+  "shekyl-transcript",
 ]
 
 # --- consensus: block weight ------------------------------------------
@@ -192,6 +194,8 @@ spec = [
   "rust/shekyl-ec-divisors/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 stale_through = [
   { through = "60d3764b98844e906fa7893bdfacd13b30612cda", note = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. The rows stay stale." },
@@ -370,6 +374,8 @@ spec = [
   "rust/shekyl-bulletproofs/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[constant]]
@@ -399,6 +405,8 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[constant]]
@@ -432,6 +440,8 @@ spec = [
   "rust/shekyl-bulletproofs/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 stale_through = [
   { through = "60d3764b98844e906fa7893bdfacd13b30612cda", note = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. The rows stay stale." },
@@ -1428,6 +1438,8 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 stale_through = [
   { through = "60d3764b98844e906fa7893bdfacd13b30612cda", note = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. The rows stay stale." },
@@ -1909,6 +1921,8 @@ spec = [
   "rust/shekyl-gbp",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[gated_row]]
@@ -2130,6 +2144,8 @@ spec = [
   "rust/shekyl-ct-balance/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[gated_row]]
@@ -2206,6 +2222,8 @@ spec = [
   "rust/shekyl-gbp",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 cleared = [
   { through = "6781512d465158baa6a5dcb51c23a083e5299b8b", reason = "Sets OFFERS_PER_SERVE to seven from the form-step rounds of 2026-12-05 (docs/benchmarks/pool_owner_form_step_pi4_20261205.txt), which make pool_owner_offers_per_serve current. A pass still counts the offers the owner takes before it reads its inbox; the design-load lane's offers each reach a worker, and the three workers end a pass before seven offers do, so the relayed lane's wait at three workers does not move." },
