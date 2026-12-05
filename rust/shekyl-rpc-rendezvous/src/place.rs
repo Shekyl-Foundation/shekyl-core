@@ -70,7 +70,8 @@ const LINUX_SERVICE_RENDEZVOUS: &str = "/run/shekyl";
 /// constant and requires the rc.d script to create it.
 const FREEBSD_SERVICE_RENDEZVOUS: &str = "/var/run/shekyl";
 
-/// macOS, created by the installer.
+/// macOS (`contrib/packaging/macos/shekyld-install`). The launch-recipe
+/// gate reads this constant and requires the installer to create it.
 const MACOS_SERVICE_RENDEZVOUS: &str = "/Library/Application Support/Shekyl";
 
 /// The fixed rendezvous directory for `os` (`std::env::consts::OS`), or
