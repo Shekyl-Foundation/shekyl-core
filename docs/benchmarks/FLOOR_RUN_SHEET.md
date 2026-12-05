@@ -210,3 +210,17 @@ change to the owner's path set.
 The behind phase that failed on 2026-12-03 now passes on the floor device:
 every handshake and timed sync answered while behind, the slowest
 handshake 239 ms.
+
+**Owed: the reconcile at the design load, for F-B** (`POOL_OWNER_ROUND.md`
+§5h, §5i). On 2026-12-03 the paying flood's reconciles rose from 13 ms to
+186 ms as the pool filled, about 6.6 ms a held entry at the door. With
+F-B a reconcile at a tip the pool was told of looks up each held spend
+whose pass stands, and the paying flood's reconciles after the first are
+lookups: `a_relayed_flood_leaves_the_chain_and_reads_served` now records
+how many spends each judged by lookup (`stood`) and refuses a reading
+whose reconciles are not lookups over held spends. The session runs it
+and `the_relayed_lane_at_the_design_load`. The lane's wait is read
+against the 2026-12-03 figures the two pool-owner rows rest on (2.67 s
+idle and 2.70 s busy at three workers), which the ledger says F-B can
+only lower. No pass line for the reconcile: the per-entry figure is the
+reading.
