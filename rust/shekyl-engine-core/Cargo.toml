@@ -255,6 +255,10 @@ kameo = { workspace = true }
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
 [dev-dependencies]
+# The stop-signal gate (`regtest_e2e_send_durable.rs`) reads the ignores its
+# own launch handed down, which every wallet server it spawns inherits,
+# through the stop module the server itself reads them with.
+shekyl-process = { path = "../shekyl-process" }
 # Live regtest nodes publish their owner socket or pipe in a private fixture directory.
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
 shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }

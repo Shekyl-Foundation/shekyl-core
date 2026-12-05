@@ -172,6 +172,28 @@ impl Inherited {
         }
     }
 
+    /// Whether this process takes `trigger`: `false` only for a stop its
+    /// start inherited an ignore of, which a child it spawns inherits too.
+    /// `SIGTERM` is always taken. Windows cannot read its one request, so
+    /// every trigger reads as taken there.
+    #[must_use]
+    pub fn takes(self, trigger: Trigger) -> bool {
+        match trigger {
+            #[cfg(unix)]
+            Trigger::Interrupt => !self.interrupt_ignored,
+            #[cfg(unix)]
+            Trigger::Hangup => !self.hangup_ignored,
+            #[cfg(unix)]
+            Trigger::Terminate => true,
+            #[cfg(windows)]
+            Trigger::CtrlC
+            | Trigger::CtrlBreak
+            | Trigger::WindowClose
+            | Trigger::Logoff
+            | Trigger::Shutdown => true,
+        }
+    }
+
     /// The IG-14 line this start owes, naming `program`, if it owes one.
     ///
     /// Unix owes a line only when `SIGINT` was ignored. Windows owes its
@@ -396,17 +418,17 @@ struct Streams {
 impl Streams {
     fn open(inherited: Inherited) -> io::Result<Self> {
         use tokio::signal::unix::{signal, SignalKind};
-        let taken = |ignored: bool, kind: SignalKind| -> io::Result<_> {
-            if ignored {
-                Ok(None)
-            } else {
+        let taken = |trigger: Trigger, kind: SignalKind| -> io::Result<_> {
+            if inherited.takes(trigger) {
                 signal(kind).map(Some)
+            } else {
+                Ok(None)
             }
         };
         Ok(Self {
             terminate: signal(SignalKind::terminate())?,
-            interrupt: taken(inherited.interrupt_ignored, SignalKind::interrupt())?,
-            hangup: taken(inherited.hangup_ignored, SignalKind::hangup())?,
+            interrupt: taken(Trigger::Interrupt, SignalKind::interrupt())?,
+            hangup: taken(Trigger::Hangup, SignalKind::hangup())?,
         })
     }
 
@@ -471,10 +493,12 @@ mod tests {
 
     /// What a start says about an interrupt. On Unix only an ignored
     /// `SIGINT` is said, naming the program and the stop that works; an
-    /// ignored `SIGHUP` alone says nothing. On Windows every start names
-    /// the stops that always work, except where the operator's own console
-    /// is the program's. Red edits: say the Unix line when `SIGINT` is
-    /// taken, say a line for `nohup`, or drop the program's name.
+    /// ignored `SIGHUP` alone says nothing, and an ignored trigger is not
+    /// taken while `SIGTERM` always is. On Windows every start names the
+    /// stops that always work, except where the operator's own console is
+    /// the program's. Red edits: say the Unix line when `SIGINT` is taken,
+    /// say a line for `nohup`, drop the program's name, or take an ignored
+    /// trigger.
     #[test]
     fn the_start_names_the_program_and_the_stops_that_work() {
         assert_eq!(Inherited::none().observed_line("shekyld"), None);
@@ -486,6 +510,7 @@ mod tests {
                 hangup_ignored: true,
             };
             assert_eq!(nohup.line("shekyld"), None, "nohup is not announced");
+            assert!(!nohup.takes(Trigger::Hangup) && nohup.takes(Trigger::Interrupt));
             let background = Inherited {
                 interrupt_ignored: true,
                 hangup_ignored: false,
@@ -499,6 +524,10 @@ mod tests {
                  it. Stop it with SIGTERM or the service stop."
             );
             assert_eq!(background.observed_line("shekyl-wallet-rpc"), Some(line));
+            assert!(!background.takes(Trigger::Interrupt) && background.takes(Trigger::Hangup));
+            for ignored in [nohup, background] {
+                assert!(ignored.takes(Trigger::Terminate), "SIGTERM is always taken");
+            }
         }
         #[cfg(windows)]
         {
