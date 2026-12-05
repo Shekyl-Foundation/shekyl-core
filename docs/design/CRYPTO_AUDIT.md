@@ -1231,7 +1231,13 @@ line (`Self::input(` in `Fcmp::prove` and `verify`); 2.42 and 2.44 give the same
 reviewed line-0 key bound to that line. Every new key is public. The 1.94.0 entries stay, because the
 GUI wallet still builds at 1.94.0. The divisor path under Memcheck reports the same 25 jumps per curve
 at 1.97.1 as at 1.94.0, every one on a reviewed line, and no other error: Memcheck counts 25 error
-contexts per curve (§2.2).
+contexts per curve (§2.2). The pin's record of it is a run of the probe at `ca945578e4` in ubuntu
+22.04 (valgrind 3.18.1, rustc 1.97.1): the planted control detected, the field's five operations
+clean, and each curve's 25 jumps on reviewed lines (shekyl-dev
+`claude/tc1628_memcheck_20261205/`, each operation's stderr kept). The `ct_gate` dispatch's own
+Memcheck step has not yet reached valgrind in CI; its FOLLOWUPS row is the CI lane's, due before the
+next release cut. The branch gate passes on all six release targets in that dispatch at `f8cd61923d`
+(run 47561505077).
 
 **Status.** All three subjects enforce, with #1609 (CA-7's fix in the prover) merged in: the
 allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and
