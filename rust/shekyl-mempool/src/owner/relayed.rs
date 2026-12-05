@@ -22,11 +22,11 @@ use shekyl_wire::Transaction;
 use super::batch::Holder;
 use super::core::Owner;
 use super::doors::Offer;
-use super::lanes::{Charge, Source, WorkClass};
+use super::lanes::{Source, WorkClass};
 use super::open::with_chain;
 use super::proof::Proved;
 use super::reading::{
-    scope_of, Answer, Carriage, Facts, FirstReading, KeyedChain, KeyedPool, OfferReply, PoolEvent,
+    scope_of, Answer, Carriage, Facts, FirstReading, KeyedChain, KeyedPool, OwedReply, PoolEvent,
     ProvedReading,
 };
 use crate::door::Judged;
@@ -42,8 +42,8 @@ pub(super) struct InFlight {
     pub(super) tx: Arc<Transaction>,
     pub(super) source: Source,
     pub(super) carriage: Carriage,
-    pub(super) charge: Charge,
-    pub(super) reply: Box<dyn OfferReply>,
+    /// Its verdict, and its share of its source's bound.
+    pub(super) reply: OwedReply,
 }
 
 impl Owner {
@@ -64,12 +64,11 @@ impl Owner {
     }
 
     /// Steps 1 to 5 for an offer whose turn it is. The offer's charge is
-    /// released wherever it ends: it is dropped with the offer.
+    /// released wherever it ends, as it is answered ([`OwedReply`]).
     pub(super) fn take_offer(&mut self, source: Source, offer: Offer) {
         let Offer {
             tx,
             carriage,
-            charge,
             reply,
             ..
         } = offer;
@@ -129,7 +128,6 @@ impl Owner {
                 tx: Arc::new(tx),
                 source,
                 carriage,
-                charge,
                 reply,
             };
             // A resent broadcast whose proofs already passed is judged again
@@ -183,7 +181,6 @@ impl Owner {
             tx,
             source,
             carriage,
-            charge,
             reply,
         } = held;
         let Ok(step1) = step1 else {
@@ -209,7 +206,6 @@ impl Owner {
                         tx,
                         source,
                         carriage,
-                        charge,
                         reply,
                     });
                     return;
@@ -235,7 +231,6 @@ impl Owner {
                 rule_set,
                 &self.policy,
             );
-            drop(charge);
             let Ok(admission) = admitted else {
                 reply.answered(Answer::Fault, None);
                 return;

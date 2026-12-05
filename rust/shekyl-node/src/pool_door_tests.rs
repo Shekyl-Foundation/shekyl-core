@@ -4,21 +4,31 @@
 // BSD-3-Clause
 
 //! What a parsed transaction holds in memory against the bytes its source
-//! is charged for it (`POOL_OWNER_ROUND.md` §5g).
+//! is charged for it (`POOL_OWNER_ROUND.md` §5g), and that a session's blob
+//! is charged before it is parsed (F-A, §5h).
 
 use std::mem::size_of;
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
+use shekyl_chain_store::store::{ChainStore, SnapshotView};
+use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread, PROOF_WORKERS};
+use shekyl_mempool::Pool;
+use shekyl_relay::owner::{Admit, Arrival, SessionPool};
+use shekyl_types::UnixSeconds;
 
 use shekyl_chain_rules::harness::fixture;
 use shekyl_mempool::owner::PARSED_HELD_PER_CHARGED_BYTE;
-use shekyl_types::archival::MAX_HOLDINGS_SHARDS;
 use shekyl_types::archival::RECEIPT_SIGN_PK_LEN;
+use shekyl_types::archival::{SettlementEpochBlocks, MAX_HOLDINGS_SHARDS};
 use shekyl_wire::transaction::{
     BondPost, BondPostKind, BpPlus, Ct, CtBase, Holdings, Input, Output, PqcAuth, Prunable,
     TxPrefix, MAX_FCMP_INPUTS, MAX_OUTPUTS,
 };
 use shekyl_wire::Transaction;
 
-use super::parse;
+use super::{parse, NodeSession};
 
 fn vec_heap<T>(v: &Vec<T>) -> usize {
     v.capacity() * size_of::<T>()
@@ -329,4 +339,155 @@ fn every_shape_the_door_admits_holds_at_most_its_bound_per_charged_byte() {
         "the worst shape is the proof-less bond post at the holdings cap, past three times \
          its bytes: {label}, {len} bytes hold {held}"
     );
+}
+
+/// How long a test waits for the owner to answer its operator before it
+/// fails: a stalled owner fails the test, never hangs the suite.
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+
+/// A running owner over an empty chain store, held behind so a session's
+/// offers wait at it holding their charges, each session's bound `budget`
+/// bytes. Fields drop in order: the owner stops before its files go.
+struct HeldBehind {
+    owner: OwnerThread,
+    _dir: tempfile::TempDir,
+}
+
+impl HeldBehind {
+    /// Whether `offer` is still unanswered once the owner has taken it: an
+    /// operator read sent after it, through the same inbox in order, has
+    /// been answered. The owner may judge what it took after that, partly
+    /// on its workers, so one call does not prove the offer is never
+    /// answered; a held-behind owner never answers a relayed offer, and a
+    /// test checks again at its end, after more round trips, where an
+    /// answer the owner gave in between would show.
+    fn still_waiting(&self, offer: &Offered) -> bool {
+        let Offered::Waiting(answer) = offer else {
+            return false;
+        };
+        let _read = self
+            .owner
+            .operator()
+            .read_held()
+            .expect("the owner runs")
+            .recv_timeout(ANSWER_WAIT)
+            .expect("the owner answers its operator");
+        matches!(answer.try_recv(), Err(mpsc::TryRecvError::Empty))
+    }
+
+    fn new(budget: usize) -> Self {
+        let dir = tempfile::tempdir().expect("temp");
+        let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
+        let store =
+            Arc::new(ChainStore::create(dir.path().join("chain"), epoch).expect("an empty chain"));
+        let pool = {
+            let snap = store.begin_read().expect("read");
+            Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK_ID).expect("an empty pool")
+        };
+        let owner = spawn(OwnerParts {
+            pool,
+            store,
+            rules: Arc::new(|_| RuleSet::GENESIS),
+            policy: AdmissionPolicy::GENESIS,
+            wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
+            events: Arc::new(|_| {}),
+            source_budget: budget,
+            workers: Capacity::new(PROOF_WORKERS).expect("PROOF_WORKERS is at least two"),
+        })
+        .expect("the owner starts");
+        owner.node().set_behind(true);
+        Self { owner, _dir: dir }
+    }
+
+    fn session(&self, peer: u64) -> NodeSession {
+        NodeSession {
+            door: self.owner.outside(Outside::Peer(peer)),
+        }
+    }
+}
+
+/// An offer made on a session: answered at the door before `offer`
+/// returned (a refused form, an ignored offer), or waiting at the owner,
+/// which holds relayed offers while the node is behind, with the way its
+/// answer would come.
+enum Offered {
+    AtTheDoor(Admit),
+    Waiting(mpsc::Receiver<Admit>),
+}
+
+impl Offered {
+    /// The door's answer, if it gave one.
+    fn at_the_door(&self) -> Option<Admit> {
+        match self {
+            Self::AtTheDoor(admit) => Some(*admit),
+            Self::Waiting(_) => None,
+        }
+    }
+}
+
+/// Offer `blob` on `session`.
+fn offered(session: &NodeSession, blob: Vec<u8>) -> Offered {
+    let (told, answer) = mpsc::channel();
+    session.offer(
+        blob,
+        Arrival::Fluff,
+        Box::new(move |admit| {
+            // The receiver lives in `Offered` until the test's last check;
+            // an answer after that has no one to tell.
+            let _gone = told.send(admit);
+        }),
+    );
+    match answer.try_recv() {
+        Ok(admit) => Offered::AtTheDoor(admit),
+        Err(mpsc::TryRecvError::Empty) => Offered::Waiting(answer),
+        Err(mpsc::TryRecvError::Disconnected) => panic!("an offer is answered once"),
+    }
+}
+
+/// Bytes that are no transaction.
+fn not_a_transaction() -> Vec<u8> {
+    vec![0xFF; 64]
+}
+
+/// F-A: a blob that would take its session past its bound is ignored
+/// before it is parsed. The session's first offer, a message's worth,
+/// waits at the owner while the node is behind, holding its charge; the
+/// next blob, no transaction at all, is ignored, never refused for its
+/// form: it was not parsed. That the second is ignored shows the first
+/// still held its charge, which is released only as its verdict is given;
+/// the first is checked again after it.
+/// Red edit: parse the blob before charging it.
+#[test]
+fn a_blob_past_its_sessions_bound_is_ignored_unparsed() {
+    let spend = spend_shape(2, 2).serialize();
+    let owner = HeldBehind::new(spend.len());
+    let session = owner.session(1);
+    let first = offered(&session, spend);
+    assert!(
+        owner.still_waiting(&first),
+        "the first offer waits at the owner"
+    );
+    assert_eq!(
+        offered(&session, not_a_transaction()).at_the_door(),
+        Some(Admit::Ignored)
+    );
+    assert!(owner.still_waiting(&first), "holding its charge");
+}
+
+/// F-A: a blob the parse refuses gives its charge back. A session's bytes
+/// that are no transaction are refused for their form; its next offer, a
+/// message's worth, is then the only thing charged, so it reaches the
+/// owner. Were the refused bytes still charged, it would be ignored.
+/// Red edit: keep the refused blob's charge.
+#[test]
+fn a_blob_refused_for_its_form_gives_its_charge_back() {
+    let spend = spend_shape(2, 2).serialize();
+    let owner = HeldBehind::new(spend.len());
+    let session = owner.session(2);
+    assert_eq!(
+        offered(&session, not_a_transaction()).at_the_door(),
+        Some(Admit::RefusedForm)
+    );
+    let next = offered(&session, spend);
+    assert!(owner.still_waiting(&next), "the offer reached the owner");
 }

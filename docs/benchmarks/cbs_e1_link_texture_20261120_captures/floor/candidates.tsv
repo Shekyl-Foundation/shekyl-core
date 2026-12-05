@@ -1,0 +1,25 @@
+connector	scope	segment	matched_sends	share_with_one_candidate	p50_candidates	p90_candidates	max_candidates
+clearnet	sum	all	152	0.157895	4	7	12
+clearnet	sum	resync	0				
+clearnet	sum	idle	16	0.25	3	6	6
+clearnet	sum	low	19	0.210526	3	5	5
+clearnet	sum	typical	40	0.175	3	5	7
+clearnet	sum	high	77	0.116883	5	9	12
+clearnet	links	all	152	0.151316	5	10	17
+clearnet	links	resync	0				
+clearnet	links	idle	16	0.25	3	6	7
+clearnet	links	low	19	0.210526	3	5	6
+clearnet	links	typical	40	0.175	4	6	10
+clearnet	links	high	77	0.103896	6	11	17
+tor	sum	all	855	0.692398	1	11	26
+tor	sum	resync	0				
+tor	sum	idle	211	0.838863	1	2	17
+tor	sum	low	215	0.786047	1	4	21
+tor	sum	typical	214	0.654206	1	10	20
+tor	sum	high	215	0.493023	2	16	26
+tor	links	all	855	0.723977	1	17	47
+tor	links	resync	0				
+tor	links	idle	211	0.890995	1	2	22
+tor	links	low	215	0.813953	1	4	27
+tor	links	typical	214	0.686916	1	15	34
+tor	links	high	215	0.506977	1	25	47
