@@ -168,6 +168,29 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
      move with it and change only their host; the tests that run through
      the node layer and a real network stay in the daemon.
 
+9. **The onion-address line and `note_own_onion` go through
+   `Beside::published`** (Rick, 2026-12-05; §3.1). `Beside` gains
+   `fn published(&mut self, mark: RouteMark, onion: &ServiceId)`, and
+   `Alone`'s body is empty. The driver calls it at every successful
+   `ADD_ONION`, before the core folds `Input::OnionPublished`: today's
+   order, and within `Beside`'s ordering promise. The node layer's body runs
+   `note_own_onion` and writes the line. It is what `Beside` is for: a fact
+   only the node keeps, which a persona fills with nothing. The core's
+   reports and actions are unchanged, so L1's trace is not re-pinned. The
+   ruling's four conditions:
+   - the address is never a `Said` field (§3.5 item 1, `WSS-20`);
+   - the host is told the `ServiceId` on every successful publish, not only
+     when the verdict changes;
+   - `note_own_onion` stays on that same path, as it is today;
+   - a loop test with a recording `Beside` shows a republish while
+     `Reachable` still writes the line and calls `note_own_onion`, and a
+     respawn tells nothing before the new Tor's `ADD_ONION` is answered.
+
+   The options it was chosen over are in L2's PR body: a `Said` with no
+   address in it, a seventh `InstanceHost` method, the `inbound` trigger
+   §3.1 first named, and `inbound` widened with the publish as a second
+   cause.
+
 The rule numbers in this document are the renumbered ones (#1563): 125, 126,
 142, 176 and 194 for what the brief cites as 25, 26, 42, 76 and 94.
 
@@ -236,7 +259,7 @@ disposition:
 | `Network::publish_managed_running(socks)` | `mod.rs:1398` (`network.rs:704–722`) | **H** `route_up` |
 | `Network::publish_tor_down(id, cause)` | `mod.rs:1408` (`network.rs:762–767`) | **H** `route_down` |
 | `Network::publish_tor_inbound(id, facet)` | `probe.rs:171–181` (`network.rs:755–760`) | **H** `inbound` |
-| `Network::note_own_onion(id, port)` | `requests.rs:783–790`, beside the onion-address log line. The brief's list omits it (`network.rs:769`) | **H** `inbound`, in the daemon's body (§3.1) |
+| `Network::note_own_onion(id, port)` | `requests.rs:783–790`, beside the onion-address log line. The brief's list omits it (`network.rs:769`) | **N**, through `Beside::published` (§3.1, §0.3 item 9) |
 | `Network::publish_onion_path(reading, at)` | `mod.rs:1207–1214`, the `Action::PathReading` arm (`network.rs:691–694`) | **N** |
 | `SupervisorFeeds`: tally, verdict, sessions, path, probes, `reading_wait` | `inbox/mod.rs:128–154` makes them; `shekyl-p2p/src/tor.rs:47–67` declares them | Probes: **M**, behind a crate-owned arrival type (§3.4). Tally, verdict, sessions and path: **N** |
 | The inbox's `Changed` cells: tally, verdict, sessions, forward | `inbox/mod.rs:97–107` | Forward: **M**. The other three: **N** |
@@ -297,7 +320,7 @@ Each body, daemon beside persona:
 | `route_down` | `Network::publish_tor_down` (`network.rs:762–767`) | Publishes `Restarting`/`Degraded` on the same watch | Today's code: the same `TorPosture` |
 | `probe_route` | `Network::managed_route` (`network.rs:746–753`) | `Proxy::authenticated_shared(socks, pair)` over the recorded `socks` (`shekyl-socks`, as `tor.rs:109–118` builds it) | Today's code |
 | `mint_probe` | `Network::mint_probe` (`network.rs:695–700`): the 1001 frame, with the nonce in `HandshakeNonceSet` (`shekyl-p2p-session/src/nonce.rs:136–146`) | Mints into the serving endpoint's probe table (§4) and returns the HTTP request bytes | **`TSR-W3`-new**: the table in `shekyl-p-serve` |
-| `inbound` | `Network::publish_tor_inbound` (`network.rs:755–760`). On the route's first `Publishing`, it also runs `note_own_onion` and the onion-address line (`requests.rs:783–790`), moved here word for word | Writes the onion row on the wallet's alarm board (§7). `onion` is its own derived id; it is never written anywhere | **`TSR-W3`-new**: the alarm variant and its producer (§7). The board is today's |
+| `inbound` | `Network::publish_tor_inbound` (`network.rs:755–760`) | Writes the onion row on the wallet's alarm board (§7). `onion` is its own derived id; it is never written anywhere | **`TSR-W3`-new**: the alarm variant and its producer (§7). The board is today's |
 | `say` | Renders each `Said` to today's target, level and text (§3.5) | Renders the allowed subset to the wallet's log under the `WSS-20` gate. The onion address is never a `Said` field | **`TSR-W3`-new**: the persona's rendering table |
 
 The trait has three `TSR-W3`-new persona bodies (`mint_probe`, `inbound`,
@@ -312,14 +335,29 @@ table slot (§4). The driver's `Flight` keeps the hold while the probe is in
 flight and drops it before it aborts the dial (§4.4), whatever the type.
 
 **Reports are not a seventh method.** They go through `Beside` (§11 item 2),
-which the daemon's node layer fills and a persona fills with `Alone`.
+which the daemon's node layer fills and a persona fills with `Alone`. So does
+each successful publish's onion (`published`, §0.3 item 9).
 
-**The `inbound` timing.** Today `note_own_onion` and the address line run
-when `ADD_ONION` is answered (`requests.rs:780–790`). The core then folds
-`Input::OnionPublished` and asks for `PublishInbound(Publishing)` in the same
-pass. Moving the two into the daemon's `inbound` body keeps their order
-relative to every other host call: nothing reaches the host between them. The
-lift's loop tests pin that order (§9.1).
+**The onion-address line is not `inbound`'s** (§0.3 item 9). Today
+`note_own_onion` and the line run on every successful `ADD_ONION`
+(`requests.rs` `added`). `inbound` cannot carry them, because it is called only
+when the verdict changes:
+
+- the core moves to `Publishing` from `NotOffered` alone
+  (`shekyl-tor-control-client/src/supervisor/core/mod.rs:1451`), so a
+  republish while `Reachable` or `Unreachable` calls no `inbound`;
+- a respawn sets `Publishing` when the new Tor is running, before its
+  `ADD_ONION` is sent (`core/running.rs:41–42`), so the line would come before
+  the publish, which may still fail.
+
+The driver calls `Beside::published(mark, onion)` where `added` runs today,
+before the core folds `Input::OnionPublished`. That keeps today's order,
+inside `Beside`'s promise that its calls reach the node layer in the core's
+order. The node layer's body runs `note_own_onion` and writes the line, and
+`Alone`'s does nothing. A loop test with a recording `Beside` pins it (§9.1):
+a republish while `Reachable` is told the onion again, and across a respawn
+nothing is told before the new Tor's `ADD_ONION` is answered. What the
+verdict itself claims at those two moments is §11 item 3.
 
 ### 3.2 Values at start
 
@@ -466,8 +504,8 @@ lift. Nothing in it can log, and that check can fail.
 
 Four lines in today's driver need care:
 
-1. **The onion-address line** becomes the daemon's `inbound` body (§3.1).
-   `Said` has no variant carrying a `ServiceId`.
+1. **The onion-address line** becomes the node layer's `Beside::published`
+   body (§3.1, §0.3 item 9). `Said` has no variant carrying a `ServiceId`.
 2. **Tor's own log lines** (`say_tor_log`, `mod.rs:554–561`) become
    `Said::TorLog(LogEvent)`. The daemon relays them as now. Under `TSR-W3`,
    the persona host does not relay them to the wallet's log. They stay in
@@ -1088,7 +1126,7 @@ None that blocks L1 or L2. Rick ruled the five that this round asked (§0.3,
 2026-11-28) and how announcements reach the cap (2026-11-29). `TSR-F27`'s
 shape is `TSR-W3`'s open design point (§10), not a question for this round.
 
-One open item, to be decided on purpose rather than left by accident, and
+Two open items, to be decided on purpose rather than left by accident, and
 one that L2 answered:
 
 1. **Where the posture line's cap lives** (Rick, 2026-11-29). The daemon's
@@ -1104,8 +1142,9 @@ one that L2 answered:
    ```rust
    pub trait Beside: Send + 'static {
        fn report(&mut self, report: Report);
+       fn published(&mut self, mark: RouteMark, onion: &ServiceId);
    }
-   pub struct Alone;                  // its body is empty
+   pub struct Alone;                  // its bodies are empty
    ```
 
    - **Why not a seventh method.** L1's reports (`Checked`, `Alive`,
@@ -1126,3 +1165,20 @@ one that L2 answered:
    - **`TSR-W3`** implements `InstanceHost` and passes `Alone`, editing no
      signature L2 lands (rule 126 A1). `Beside` reverts with the host trait
      (ruling 8).
+   - **`published`** (§0.3 item 9) is the onion-address line's and
+     `note_own_onion`'s path, on every successful publish.
+3. **The verdict claims more than the instance knows at three moments**
+   (found building L2, 2026-12-04 and 2026-12-05). Not in L2, whose trace is
+   pinned. All three belong in the core PR after L2, which waits on Rick's
+   ruling on the first, the wake.
+   - **After a wake.** The core restarts its windows and reports `Woke`
+     (`core/resume.rs`), but leaves the published `Inbound` alone, and the
+     engine clock leaves the sleep out. A pre-sleep
+     `Reachable { evidence_at }` therefore reads as fresh after the wake,
+     until the next probe. Under `Alone` a persona never hears `Woke`, and
+     the daemon's RPC answer is stale in the same way.
+   - **On a respawn.** `Publishing` is set when the new Tor is running,
+     before its `ADD_ONION` is sent (`core/running.rs:41–42`).
+   - **After a rejected publish.** `onion_rejected`
+     (`shekyl-tor-control-client/src/supervisor/core/mod.rs:1458`) leaves
+     `Publishing` in place.
