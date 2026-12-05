@@ -101,6 +101,23 @@ expect "aes as a receiver" 0
 install_nm "$PLAIN_OK" '0000000000695950 T shekyl_pow_randomx_v2_hash'
 expect "aes symbols absent" 1
 
+# aes:: deeper in a path is not the aes crate's code: drop glue over an
+# aes type, a foreign type's impl of an aes trait, and a data symbol.
+install_nm "$PLAIN_OK" '0000000000695950 T shekyl_pow_randomx_v2_hash
+0000000000aaaaaa t core::ptr::drop_in_place::<aes::soft::Aes128>'
+expect "drop glue over an aes type is not aes code" 1
+
+install_nm "$PLAIN_OK" '0000000000695950 T shekyl_pow_randomx_v2_hash
+0000000000aaaaaa t <u64 as aes::soft::Word>::bitslice'
+expect "a foreign type's impl of an aes trait is not aes code" 1
+
+install_nm "$PLAIN_OK" '0000000000695950 T shekyl_pow_randomx_v2_hash
+0000000000aaaaaa D aes::features_aes::STORAGE'
+expect "an aes data symbol is not aes code" 1
+
+install_nm "$PLAIN_OK" "$(printf '0000000000695950\tT\tshekyl_pow_randomx_v2_hash\n0000000000aaaaaa\tt\taes::soft::some')"
+expect "tab-separated nm still finds aes code" 0
+
 # Another crate whose name ends in aes is not the aes crate.
 install_nm "$PLAIN_OK" '0000000000695950 T shekyl_pow_randomx_v2_hash
 0000000000aaaaaa t shekyl_aes::some'

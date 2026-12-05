@@ -133,7 +133,15 @@ else
 fi
 
 # --- Check 4: aes-crate symbols present (expected disposition) ---
-if printf '%s\n' "$SYMS_DEMANGLED" | grep -E '[[:space:]<]aes::' >/dev/null; then
+# The aes crate's own code: a function symbol (T/t/W/w) whose demangled
+# path starts at the crate root, `aes::...` or a receiver `<aes::...`
+# (v0's inherent `<aes::T>::f`, or `<aes::T as Trait>::f`, which the
+# orphan rule places in aes or in the trait's crate, and the traits aes
+# implements come from crates that cannot depend on aes). `aes::` deeper
+# in a path is not aes code: drop glue `core::ptr::drop_in_place<aes::..>`,
+# a foreign type's `<X as aes::Trait>` impl, or a data symbol would keep
+# this anchor green with the crate's functions gone.
+if printf '%s\n' "$SYMS_DEMANGLED" | grep -E '^[[:xdigit:]]+[[:space:]]+[TtWw][[:space:]]+<?aes::' >/dev/null; then
   echo "OK: aes-crate symbols (aes::) present, per the recorded disposition"
 else
   echo "FAIL: no aes-crate symbols found; the verifier's AES layer is" >&2
