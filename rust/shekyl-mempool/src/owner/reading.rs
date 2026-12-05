@@ -228,9 +228,12 @@ pub enum Answer {
 }
 
 /// Where an offer's verdict goes. The first reading runs on the owner's
-/// thread, and so does the verdict, except one the door gives (ignored
-/// past the bound, or the owner stopped), which runs on the thread that
-/// offered.
+/// thread, and so does every verdict the owner gives, the
+/// [`Answer::Fault`] included that an offer it held, or left in its inbox,
+/// is given as the owner ends ([`OwedReply`]). Only the door's own answers
+/// run on the thread that offered: an offer past its source's bound
+/// ([`Answer::Ignored`]), and one sent after the owner stopped
+/// ([`Answer::Fault`]).
 pub trait OfferReply: Send {
     /// The first reading, when the owner takes the offer.
     fn first_reading(&mut self, _reading: &FirstReading<'_, '_>) {}
