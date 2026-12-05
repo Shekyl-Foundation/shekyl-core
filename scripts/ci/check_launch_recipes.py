@@ -102,10 +102,12 @@ Five checks over an enumerated set of files:
    membership `dseditgroup` cannot answer), a sudo rule, a uid or gid
    another record has, another primary group and another member of the
    group (by name, by identity or nested); creates it with no login and
-   hidden; stages the network's copy (the daemon and the supervisor beside
-   it, all root's and readable by every account), checks it as the service's account and group before it
+   hidden, listing each record for removal before it creates it; stages
+   the network's copy (the daemon and the supervisor beside it, all root's,
+   with no ACL and readable by every account), checks it as the service's account and group before it
    stops the service and writes the plist, and moves it where the plist
-   runs it; renders the plist into `/Library/LaunchDaemons`; and makes the
+   runs it, putting the installed copy back if the swap stops between its
+   moves; renders the plist into `/Library/LaunchDaemons`; and makes the
    data home (`SERVICE_DATA_HOME`
    under `MACOS_SERVICE_PARENT`, mode 0700), the rendezvous directory
    (`MACOS_SERVICE_RENDEZVOUS`, at the shipped unit's
@@ -598,10 +600,11 @@ def check_macos(
         errors.append(f"{installer_rel}: does not put the supervisor in the network's copy, where the plist runs it ({supervise_at})")
     if not re.search(r'^install -m 0755 -o root -g wheel "\$archive/shekyld" "\$stage/shekyld"$', installer_text, flags=re.M):
         errors.append(f"{installer_rel}: does not put shekyld beside the supervisor, where the supervisor runs it")
-    if not re.search(r'^chown -R root:wheel "\$stage"\nchmod -R u=rwX,go=rX "\$stage"$', installer_text, flags=re.M):
+    if not re.search(r'^chown -R root:wheel "\$stage"\nchmod -R -N "\$stage"\nchmod -R u=rwX,go=rX "\$stage"$', installer_text, flags=re.M):
         errors.append(
-            f"{installer_rel}: does not make the whole staged copy root's and readable by every account with nothing set-id "
-            "(chown -R root:wheel, then chmod -R u=rwX,go=rX); the archive's files are whoever unpacked it, at the modes they chose"
+            f"{installer_rel}: does not make the whole staged copy root's, with no access control list, and readable by every "
+            "account with nothing set-id (chown -R root:wheel, chmod -R -N, chmod -R u=rwX,go=rX); the archive's files are "
+            "whoever unpacked it, at the modes and ACLs they chose"
         )
     verified = re.search(r'sudo -u "\$ACCOUNT" -g "\$ACCOUNT" "\$stage/shekyld" .*\n.*--config-verify\); then$', installer_text, flags=re.M)
     stopped = re.search(r'^launchctl bootout ', installer_text, flags=re.M)
@@ -617,6 +620,20 @@ def check_macos(
         errors.append(
             f"{installer_rel}: does not wait for launchd to remove the job after the stop; bootout returns first, "
             "and a bootstrap of the label before the job is gone fails"
+        )
+    swapping = re.search(r"^swapping=1$", installer_text, flags=re.M)
+    aside = re.search(r'^\s*mv "\$home" "\$home\.old"$', installer_text, flags=re.M)
+    cleanup_body = function_body(installer_text, "cleanup") or ""
+    if (
+        swapping is None
+        or aside is None
+        or swapped is None
+        or not swapping.start() < aside.start() < swapped.start()
+        or 'mv "$home.old" "$home"' not in cleanup_body
+    ):
+        errors.append(
+            f"{installer_rel}: a swap stopped between its two moves does not put the installed copy back and start it "
+            "(swapping=1 before the moves, and cleanup() moving $home.old back); the plist would point at nothing"
         )
     if not re.search(rf'^sed "s/{MACOS_NETWORK}/\$network/g" "\$here/org\.shekyl\.shekyld\.plist" >"\$rendered"$', installer_text, flags=re.M):
         errors.append(f"{installer_rel}: does not render the plist template's {MACOS_NETWORK}")
@@ -668,6 +685,10 @@ def check_macos(
         ("UserShell", "a login shell"),
         ("for group in admin wheel", "an administrator or a member of wheel"),
         ("67) ;;", "a membership dseditgroup could not answer"),
+        ('system_id "$gid" || refuse', "a gid outside the system range"),
+        ('system_id "$uid" || refuse', "a uid outside the system range"),
+        ('for member in $members; do', "another member by name"),
+        ("others_with Users PrimaryGroupID", "a group that is another account's primary group"),
         ("sudo -n -l -U", "a sudo rule"),
         ("others_with Users UniqueID", "a uid another account has"),
         ("others_with Groups PrimaryGroupID", "a gid another group has"),
@@ -678,6 +699,14 @@ def check_macos(
         if needle not in check_body:
             errors.append(f"{installer_rel}: check_account() does not refuse {what}")
     create_body = function_body(installer_text, "create_account") or ""
+    for kind, first in (("Groups", "PrimaryGroupID"), ("Users", "UniqueID")):
+        listed = create_body.find(f'created="/{kind}/$ACCOUNT')
+        made = create_body.find(f'dscl . -create "/{kind}/$ACCOUNT" {first}')
+        if listed < 0 or made < 0 or listed > made:
+            errors.append(
+                f"{installer_rel}: create_account() does not list /{kind}/$ACCOUNT for removal before it creates it; "
+                "a create macOS refuses can leave the record"
+            )
     for needle in ('UserShell /usr/bin/false', 'IsHidden 1', 'NFSHomeDirectory /var/empty'):
         if needle not in create_body:
             errors.append(f"{installer_rel}: create_account() does not set {needle}")
@@ -1234,6 +1263,14 @@ def selftest() -> int:
             ("an installer that does not guard the copy's path is named", 2, 'protected "$home"', ': "$home"', ["does not refuse a path to the network's copy"]),
             ("an installer that reads dscl through a pipe is named", 2, '	users="$(listing Users UniqueID)" || exit 1', '	users="$(dscl . -list /Users UniqueID | sort)"', ["reads a dscl query through a pipe"]),
             ("an installer that takes a failed membership query for no is named", 2, "67) ;;", "*) ;;", ["a membership dseditgroup could not answer"]),
+            ("an installer that keeps the archive's ACLs on the copy is named", 2, 'chmod -R -N "$stage"\n', "", ["with no access control list"]),
+            ("an installer that drops a swap stopped between its moves is named", 2, "swapping=1\n", "", ["does not put the installed copy back"]),
+            ("an installer that lists the group for removal only after creating it is named", 2, '		created="/Groups/$ACCOUNT"\n		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"\n', '		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"\n		created="/Groups/$ACCOUNT"\n', ["does not list /Groups/$ACCOUNT for removal"]),
+            ("an installer that lists the account for removal only after creating it is named", 2, '		created="/Users/$ACCOUNT $created"\n		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"\n', '		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"\n		created="/Users/$ACCOUNT $created"\n', ["does not list /Users/$ACCOUNT for removal"]),
+            ("an installer that accepts a gid outside the system range is named", 2, 'system_id "$gid" || refuse', 'system_id "$gid" || :', ["a gid outside the system range"]),
+            ("an installer that accepts a uid outside the system range is named", 2, 'system_id "$uid" || refuse', 'system_id "$uid" || :', ["a uid outside the system range"]),
+            ("an installer that accepts another member by name is named", 2, "for member in $members; do", "for member in; do", ["another member by name"]),
+            ("an installer that accepts a group another account has as its primary group is named", 2, 'holder="$(others_with Users PrimaryGroupID "$gid")" || exit 1', 'holder=""', ["a group that is another account's primary group"]),
             ("an installer that leaves the archive's modes on the copy is named", 2, 'chmod -R u=rwX,go=rX "$stage"', 'chmod -R u=rwX "$stage"', ["readable by every account with nothing set-id"]),
             ("an installer without the network's log directory is named", 2, '-m 0750 "/var/log/shekyl/$network"', '-m 0750 "/var/log/other/$network"', ["/var/log/shekyl/$network is not made at mode 0750"]),
             ("an installer /etc/shekyl other than root:shekyl 0750 is named", 2, "-o root -g shekyl -m 0750 /etc/shekyl", "-o root -g shekyl -m 0755 /etc/shekyl", ["/etc/shekyl is not made root:shekyl 0750"]),

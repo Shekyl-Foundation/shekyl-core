@@ -286,8 +286,10 @@ create_account()
 {
 	if ! record Groups; then
 		gid="$(free_id)" || exit 1
-		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"
+		# Listed before the create: a create that fails can leave the
+		# record (macOS refuses a duplicate id after making it).
 		created="/Groups/$ACCOUNT"
+		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"
 		dscl . -create "/Groups/$ACCOUNT" RealName "Shekyl daemon"
 		dscl . -create "/Groups/$ACCOUNT" Password "*"
 	fi
@@ -300,8 +302,8 @@ create_account()
 		if [ -n "$holder" ]; then
 			uid="$(free_id)" || exit 1
 		fi
-		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"
 		created="/Users/$ACCOUNT $created"
+		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"
 		dscl . -create "/Users/$ACCOUNT" PrimaryGroupID "$gid"
 		dscl . -create "/Users/$ACCOUNT" UserShell /usr/bin/false
 		dscl . -create "/Users/$ACCOUNT" NFSHomeDirectory /var/empty
@@ -331,24 +333,37 @@ plist="/Library/LaunchDaemons/$label.plist"
 home="$LIBEXEC/$network"
 stage="$home.new"
 
-# What a run that stops removes: the records it created until the account
-# is accepted (newest first), the staged copy until it is moved, and the
-# rendered plist until it is installed. Set by the steps below; the lock is
-# set once it is held.
+# What a run that stops undoes: the records it created or began to create,
+# until the account is accepted (newest first); the staged copy until it is
+# moved; the rendered plist until it is installed; and a swap stopped
+# between its two moves, whose installed copy is put back and started
+# again. Set by the steps below; the lock is set once it is held.
 created=""
 accepted=""
 staged=""
 rendered=""
+swapping=""
 lock=""
 cleanup()
 {
 	status=$?
+	if [ -n "$swapping" ]; then
+		if [ ! -e "$home" ] && [ -e "$home.old" ]; then
+			mv "$home.old" "$home" || :
+		fi
+		if [ -e "$home" ] && [ -e "$plist" ] && launchctl bootstrap system "$plist"; then
+			echo "shekyld-install: the copy that was installed is in $home again and its service started." >&2
+		else
+			echo "shekyld-install: $label is stopped; the copy that was installed is $home.old or $home. Run this again." >&2
+		fi
+	fi
 	[ -z "$staged" ] || rm -rf "$stage"
 	[ -z "$rendered" ] || rm -f "$rendered"
 	if [ -z "$accepted" ] && [ -n "$created" ]; then
 		removed=1
 		for record in $created; do
-			if ! dscl . -delete "$record"; then
+			dscl . -delete "$record" 2>/dev/null && continue
+			if dscl . -read "$record" RecordName >/dev/null 2>&1; then
 				echo "shekyld-install: $record, which this run created, could not be removed: dscl . -delete $record" >&2
 				removed=""
 			fi
@@ -385,9 +400,11 @@ install -d -o root -g shekyl -m 0750 /etc/shekyl
 # The new copy, staged beside the installed one. The daemon checks that
 # tor/ holds exactly the pinned files, so the bundle is copied whole; ditto
 # keeps the files' code signatures. Everything in it is root's, whoever
-# unpacked the archive, and readable by every account with nothing set-id:
-# the account reads the bundle to check its pin, and an archive unpacked
-# with private modes would leave it a Tor it cannot read.
+# unpacked the archive, with no access control list (ditto keeps the
+# archive's, and a directory made here can inherit one), and readable by
+# every account with nothing set-id: the account reads the bundle to check
+# its pin, and an archive unpacked with private modes would leave it a Tor
+# it cannot read.
 install -d -o root -g wheel -m 0755 /usr/local/libexec
 install -d -o root -g wheel -m 0755 "$LIBEXEC"
 staged=1
@@ -400,6 +417,7 @@ if [ -d "$archive/tor-licenses" ]; then
 	ditto "$archive/tor-licenses" "$stage/tor-licenses"
 fi
 chown -R root:wheel "$stage"
+chmod -R -N "$stage"
 chmod -R u=rwX,go=rX "$stage"
 
 rendered="$(mktemp)"
@@ -432,11 +450,13 @@ while launchctl print "system/$label" >/dev/null 2>&1; do
 	waited=$((waited + 1))
 done
 rm -rf "$home.old"
+swapping=1
 if [ -e "$home" ]; then
 	mv "$home" "$home.old"
 fi
 mv "$stage" "$home"
 staged=""
+swapping=""
 rm -rf "$home.old"
 install -m 0644 -o root -g wheel "$rendered" "$plist"
 launchctl enable "system/$label"

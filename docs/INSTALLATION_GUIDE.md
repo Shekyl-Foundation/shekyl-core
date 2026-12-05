@@ -328,7 +328,8 @@ second run stops with a message while the first is still going.
 
 Each network gets its own copy of `shekyld`, its Tor bundle and the
 supervisor, in `/usr/local/libexec/shekyl/<network>`. Every file in the
-copy belongs to root and every account can read it. Every directory on
+copy belongs to root, carries no access control list, and every account
+can read it. Every directory on
 that path must belong to root, and no other account may be able to write
 to it, either through its mode or through an access control list.
 Otherwise another account could replace the program launchd runs, so the
