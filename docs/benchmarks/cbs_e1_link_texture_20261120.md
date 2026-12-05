@@ -487,5 +487,4 @@ sampler's files were listed, not opened.*
    None is left on any of them. The guard reading needs nothing from them:
    items 1 to 5 read the sampler's files and the send records only. Those
    stay on their hosts, which the run's peer addresses never left, until
-   the guard reading is recorded here. A load host holds no capture; one
-   of them was still unreachable on the day.
+   the guard reading is recorded here. A load host holds no capture.
