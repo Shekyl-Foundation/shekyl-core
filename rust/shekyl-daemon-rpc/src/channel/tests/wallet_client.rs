@@ -235,3 +235,82 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
     served.stop.send_replace(true);
     served.serving.await.unwrap().unwrap();
 }
+
+/// **Connecting again moves every clone of a wallet's channel, and takes up
+/// what the operator changed.** A program hands one channel to all its
+/// readers by clone, so a revocation stops the pool for every one of them.
+/// Once the operator enrolls the key again with a raised ceiling, a reopen
+/// on one clone moves the others: a clone made before it is admitted again
+/// and holds the raised grant. Red edit: make `reopen` keep the old pool.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
+    use shekyl_rpc_grants::Preset;
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let target = client::ChannelTarget::new(
+        super::network_id(),
+        served.bundle(),
+        key,
+        client::Leg::ip(served.addr, None),
+    );
+    let mine_stop = br#"{"jsonrpc":"2.0","id":1,"method":"mine_stop","params":{}}"#;
+    let route = shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
+    let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
+
+    let wallet = client::WalletChannel::new(target, Duration::from_secs(5));
+    let engine = wallet.clone();
+    let reply = engine.post(route, version.to_vec()).await.unwrap();
+    assert_eq!(
+        code(&serde_json::from_slice(&reply).unwrap()),
+        Some("daemon.unready"),
+        "the subject: the clone is admitted"
+    );
+    assert_eq!(
+        wallet.granted().map(|(_, g)| g),
+        Some(Preset::Wallet.grants())
+    );
+
+    served.channel.client_remove(HOST, fingerprint).unwrap();
+    let revoked = client::ChannelFault::Revoked { fingerprint };
+    assert_eq!(
+        engine.post(route, version.to_vec()).await.unwrap_err(),
+        revoked
+    );
+    assert_eq!(
+        wallet.post(route, version.to_vec()).await.unwrap_err(),
+        revoked,
+        "one pool: the revocation stopped it for every clone"
+    );
+
+    served
+        .channel
+        .client_add(
+            HOST,
+            super::Enroller::Host,
+            fingerprint,
+            &[CeilingWord::Admin],
+        )
+        .expect("enrolled again");
+    assert_eq!(
+        engine.post(route, version.to_vec()).await.unwrap_err(),
+        revoked,
+        "a stopped pool dials no more on its own"
+    );
+
+    wallet.reopen();
+    let reply = engine.post(route, mine_stop.to_vec()).await.unwrap();
+    assert_eq!(
+        code(&serde_json::from_slice(&reply).unwrap()),
+        Some("daemon.unready"),
+        "the clone made before the reopen is admitted with the raised grant"
+    );
+    assert_eq!(
+        engine.granted().map(|(_, g)| g),
+        Some(Preset::Admin.grants())
+    );
+
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}

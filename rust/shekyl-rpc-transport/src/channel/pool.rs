@@ -183,6 +183,13 @@ impl Pool {
         })
     }
 
+    /// A new pool to this pool's target, asking for its grant: no session,
+    /// no stop, no grant known. Nothing is dialed until it is used.
+    #[must_use]
+    pub fn renewed(&self) -> Arc<Self> {
+        Self::new(self.target.clone(), self.request)
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, PoolState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
