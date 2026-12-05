@@ -489,8 +489,11 @@ async fn a_retired_pool_keeps_no_session_beside_its_successor() {
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::View]);
     let pool = pool_to(&served, key, GrantSet::ALL);
-    let idle = pool.lend().await.expect("a session");
-    let lent = pool.lend().await.expect("a second session");
+    // The node counts a session once its first record opens: each confirms.
+    let mut idle = pool.lend().await.expect("a session");
+    idle.session().confirm().await.expect("admitted");
+    let mut lent = pool.lend().await.expect("a second session");
+    lent.session().confirm().await.expect("admitted");
     pool.give_back(idle);
     assert_eq!(served.channel.sessions.open(&fingerprint), 2);
     served
