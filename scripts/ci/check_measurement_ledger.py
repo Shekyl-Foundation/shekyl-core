@@ -1522,14 +1522,14 @@ def audit_constant(
                 "Land a newer capture, add a cleared note on its path set, or mark it stale"
             )
         if constant.compiler_built:
-            for oid, move in moves.items():
-                if oid != base and is_ancestor(root, base, oid):
-                    fails.append(
-                        f"{constant.name}: is compiler-built and says current, but was "
-                        f"captured at {base[:OID_SHOWN]}, before {describe(root, oid)} "
-                        f"moved the channel {move.shown()}. Mark it stale at "
-                        f"{oid[:OID_SHOWN]}, or land a capture built by the new compiler"
-                    )
+            for oid in moves_after(root, base, moves):
+                fails.append(
+                    f"{constant.name}: is compiler-built and says current, but its "
+                    f"capture at {base[:OID_SHOWN]} does not contain "
+                    f"{describe(root, oid)}, which moved the channel "
+                    f"{moves[oid].shown()}. Mark it stale at {oid[:OID_SHOWN]}, or "
+                    "land a capture built by the new compiler"
+                )
         return fails, base
     if not constant.stale_since:
         return fails, None
@@ -1540,27 +1540,36 @@ def audit_constant(
         fails.append(f"{constant.name}: stale_since is not a commit in this repository")
         return fails, None
     newer = newer_commits(root, [base], path_set.spec)
-    by_toolchain = since in moves and since != base and is_ancestor(root, base, since)
-    if by_toolchain and not constant.compiler_built:
-        fails.append(
-            f"{constant.name}: stale_since {since[:OID_SHOWN]} is a toolchain change, "
-            "and the row says compiler_built = false: a channel move does not stale it"
-        )
-        return fails, None
-    if not by_toolchain:
-        if not newer:
+    # A compiler-independent row is staled by its paths alone; a channel move
+    # is a cause only for a compiler-built row.
+    after = moves_after(root, base, moves) if constant.compiler_built else []
+    by_path = since in newer
+    by_move = since in after
+    if not by_path and not by_move:
+        if since in moves and not constant.compiler_built:
+            fails.append(
+                f"{constant.name}: stale_since {since[:OID_SHOWN]} is a toolchain change "
+                "that touches none of its paths, and the row says compiler_built = "
+                "false: a channel move does not stale it"
+            )
+        elif not newer and not after:
             fails.append(
                 f"{constant.name}: says stale, but nothing touching its paths is newer "
                 "than its capture, and no channel move after it; mark it current"
             )
-            return fails, None
-        if since not in newer:
-            fails.append(
+        else:
+            said = (
                 f"{constant.name}: stale_since {since[:OID_SHOWN]} is not among the "
-                f"{len(newer)} commit(s) touching its paths after its capture, nor a "
-                "channel move after it"
+                f"{len(newer)} commit(s) touching its paths after its capture"
             )
-            return fails, None
+            if after:
+                said += (
+                    ", nor the channel move(s) its capture does not contain ("
+                    + "; ".join(describe(root, oid) for oid in after)
+                    + "); set stale_since to the commit that staled it"
+                )
+            fails.append(said)
+        return fails, None
     unheard = newer_commits(root, [base, *stale_through], path_set.spec)
     if unheard:
         fails.append(
@@ -1571,15 +1580,27 @@ def audit_constant(
     return fails, None
 
 
+def moves_after(root: Path, base: str, moves: dict[str, "ChannelMove"]) -> list[str]:
+    """The channel moves a capture at `base` was not built under.
+
+    A move counts when it is in HEAD's history and not in the capture's:
+    the capture predates it, or the two landed through parallel branches.
+    """
+    return [
+        oid for oid in moves
+        if not is_ancestor(root, oid, base) and is_ancestor(root, oid, "HEAD")
+    ]
+
+
 @dataclass(frozen=True)
 class ChannelMove:
     """The pinned channel before and after one acknowledged commit."""
 
     before: str | None
-    after: str
+    after: str | None
 
     def shown(self) -> str:
-        return f"{self.before or 'unpinned'} -> {self.after}"
+        return f"{self.before or 'unpinned'} -> {self.after or 'unpinned'}"
 
 
 def channel_at(root: Path, rev: str, toolchain_file: str) -> str | None:
@@ -1615,7 +1636,9 @@ def channel_moves(root: Path, data: dict) -> dict[str, ChannelMove]:
 
     The note is not read: the channel at the commit is compared with the
     channel at its first parent. A file created by the commit moves it from
-    unpinned. Entries `check_toolchain` refuses are skipped here.
+    unpinned, and a file deleted by it moves it to unpinned. A root commit
+    has no channel before it; a commit whose parent history is missing is
+    exit 2. Entries `check_toolchain` refuses are skipped here.
     """
     toolchain_file = data.get("toolchain_file", "")
     raw = data.get("toolchain", [])
@@ -1632,10 +1655,17 @@ def channel_moves(root: Path, data: dict) -> dict[str, ChannelMove]:
         if touched.code != 0 or touched.out != oid:
             continue
         after = channel_at(root, oid, toolchain_file)
-        if after is None:
-            continue
-        has_parent = git(root, "rev-parse", "--verify", "-q", f"{oid}^1").code == 0
-        before = channel_at(root, f"{oid}^1", toolchain_file) if has_parent else None
+        if oid in shallow_boundary(root):
+            # Its parent is cut away, so the channel before it is unknown,
+            # not unpinned.
+            raise GateError(SHALLOW_MSG)
+        parents = git(root, "rev-list", "--parents", "-n", "1", oid).out.split()[1:]
+        if parents and git(root, "cat-file", "-e", f"{parents[0]}^{{commit}}").code != 0:
+            raise GateError(
+                f"the first parent of toolchain commit {oid[:OID_SHOWN]} is not in "
+                "this repository, so whether it moved the channel cannot be asked"
+            )
+        before = channel_at(root, parents[0], toolchain_file) if parents else None
         if before != after:
             moves[oid] = ChannelMove(before, after)
     return moves

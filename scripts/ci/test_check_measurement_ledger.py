@@ -943,8 +943,8 @@ def scenario_compiler_built(results: Results) -> None:
             root, document(path_set(), constant(
                 "cpu", "stale", pin, body=stale_body(comment)
             ), acks), 1,
-            "a comment-only toolchain commit is not a stale cause",
-            "no channel move after it",
+            "a comment-only toolchain commit is not a stale cause; the finding names the move",
+            "nor the channel move(s) its capture does not contain (",
         )
         results.expect(
             root, document(path_set(), constant("tor", "current", pin, built=NOT_BUILT), acks),
@@ -996,6 +996,95 @@ def scenario_compiler_built(results: Results) -> None:
         results.expect(
             root, document(path_set(), constant("cpu", "current", bump), acks + broken_ack),
             2, "a toolchain file that names no channel is exit 2 (rule 47)", "names no channel",
+        )
+
+
+def scenario_channel_move_edges(results: Results) -> None:
+    """Review of #1635: parallel branches, a move that also edits the paths,
+    a deleted pin, and a history cut at the toolchain commit."""
+    def ack(oid: str) -> str:
+        return f'[[toolchain]]\ncommit = "{oid}"\nnote = "{SENTENCE}"\n\n'
+
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        sh(root, "init", "-q", "-b", "main")
+        write(root, "src/consts.txt", "LIMIT = 4\n")
+        write(root, "src/hot/a.rs", "fn a() {}\n")
+        write(root, "docs/design/TRACKED.md", TRACKED)
+        write(root, "toolchain.toml", '[toolchain]\nchannel = "1.0"\n')
+        pin = commit(root, "pin: 1.0")
+        write(root, "docs/benchmarks/cap.txt", f"# git_rev={pin}\nvalue=1\n")
+        commit(root, "capture at the pin")
+
+        # A capture on 1.0 and the bump to 2.0 land through parallel branches:
+        # neither is the other's ancestor, and the capture is not built by 2.0.
+        sh(root, "checkout", "-q", "-b", "side")
+        write(root, "src/hot/a.rs", "fn a() { let _ = 1; }\n")
+        side = commit(root, "side: the hot path changes")
+        write(root, "docs/benchmarks/cap.txt", f"# git_rev={side}\nvalue=1\n")
+        commit(root, "side: capture on 1.0")
+        sh(root, "checkout", "-q", "main")
+        write(root, "toolchain.toml", '[toolchain]\nchannel = "2.0"\n')
+        bump = commit(root, "main: bump to 2.0")
+        sh(root, "merge", "-q", "--no-ff", "-m", "merge the side branch", "side")
+        acks = ack(pin) + ack(bump)
+        results.expect(
+            root, document(path_set(), constant("cpu", "current", side), acks), 1,
+            "a capture that landed beside a channel move, not after it, is refused as current",
+            "does not contain",
+        )
+        results.expect(
+            root, document(path_set(), constant(
+                "cpu", "stale", side, body=stale_body(bump)
+            ), acks), 0,
+            "the same capture is stale at the parallel move",
+        )
+
+        # One commit moves the channel and edits the paths: a
+        # compiler-independent row is staled by the edit.
+        write(root, "toolchain.toml", '[toolchain]\nchannel = "3.0"\n')
+        write(root, "src/hot/a.rs", "fn a() { let _ = 2; }\n")
+        both = commit(root, "bump to 3.0 and edit the hot path")
+        acks += ack(both)
+        results.expect(
+            root, document(path_set(body=heard(both)), constant(
+                "tor", "stale", side, built=NOT_BUILT, body=stale_body(both)
+            ), acks), 0,
+            "a compiler-independent row is stale at a move that also edits its paths",
+        )
+
+        # Deleting the toolchain file moves the channel to unpinned.
+        write(root, "docs/benchmarks/cap.txt", f"# git_rev={both}\nvalue=1\n")
+        commit(root, "capture on 3.0")
+        (root / "toolchain.toml").unlink()
+        gone = commit(root, "the toolchain file is deleted")
+        results.expect(
+            root, document(path_set(), constant("cpu", "current", both), acks + ack(gone)), 1,
+            "deleting the toolchain file moves the channel to unpinned",
+            "3.0 -> unpinned",
+        )
+
+    # A history cut at the toolchain commit: the channel before it is
+    # unknown, not unpinned.
+    with tempfile.TemporaryDirectory() as raw:
+        full = Path(raw) / "full"
+        cut = Path(raw) / "cut"
+        full.mkdir()
+        sh(full, "init", "-q", "-b", "main")
+        write(full, "src/consts.txt", "LIMIT = 4\n")
+        write(full, "src/hot/a.rs", "fn a() {}\n")
+        write(full, "docs/design/TRACKED.md", TRACKED)
+        write(full, "toolchain.toml", '[toolchain]\nchannel = "1.0"\n')
+        commit(full, "the pin exists")
+        write(full, "toolchain.toml", '# the policy\n[toolchain]\nchannel = "1.0"\n')
+        comment = commit(full, "a comment on the pin")
+        write(full, "docs/benchmarks/cap.txt", f"# git_rev={comment}\nvalue=1\n")
+        commit(full, "capture")
+        sh(Path(raw), "clone", "-q", "--depth", "2", f"file://{full}", str(cut))
+        results.expect(
+            cut, document(path_set(), constant("cpu", "current", comment), ack(comment)), 2,
+            "a toolchain commit whose parent is cut from the history is exit 2, not a move",
+            "shallow",
         )
 
 
@@ -1652,6 +1741,7 @@ def selftest() -> int:
     scenario_subject_and_shallow(results)
     scenario_toolchain(results)
     scenario_compiler_built(results)
+    scenario_channel_move_edges(results)
     if results.failures:
         print("SELFTEST FAIL:")
         for failure in results.failures:
