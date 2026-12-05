@@ -320,11 +320,27 @@ instructions (318 at 1.94.0) with the same 9 conditional jumps; the
 ciphertext comparison is a `cmp 440h` / `jne` loop with each byte's
 `sete` passed through `black_box::<u8>`; `conditional_assign` is
 `pand`/`pandn`/`por` masking, and its one `jo` is the overflow check
-`overflow-checks = true` adds on a `neg`. The excerpt counts 307
-instructions where "The comparison" above counted 314 at 1.97.1 for the
-same function. The two counts come from different scripts over different
-builds of the same source, and this record does not attribute the
-difference. Neither is a line.
+`overflow-checks = true` adds on a `neg`.
+
+**The instruction counts, reconciled.** The excerpt counts
+`ml_kem_decaps_internal` at 307 instructions, and "The comparison" above
+counted 314 (318 at 1.94.0). Neither figure measures the function alone.
+Read from the two `dumpbin` listings (the 2026-11-21 run's and this one),
+up to the next label:
+- **At 1.97.1:** 306 real instructions (3 `nop`s and 4 `ud2`s among them),
+  then 8 bytes of `int3` padding. The excerpt's script counts `dumpbin`
+  lines, and `dumpbin` prints that padding as one line, so 306 + 1 = 307.
+  The comparison's 314 is 306 + 8, one per padding byte.
+- **At 1.94.0:** 302 real instructions, then 16 bytes of `int3` padding.
+  The comparison's 318 is 302 + 16. An unlabelled 13-instruction `Debug`
+  tuple formatter follows the padding. The 2026-11-21 table's script gave
+  it to the label before it, so that table's 318 is a different sum: 302,
+  plus 3 padding lines, plus the formatter's 13. The two 318s agree by
+  coincidence.
+
+Like for like, the function went from 302 to 306 instructions, and its
+conditional jumps from 9 to 9: padding and the formatter have none.
+Neither count is a line.
 
 **Conditions**, none of them a line, recorded at both ends:
 - mains power, the battery at 100 %;
