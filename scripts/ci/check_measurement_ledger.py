@@ -37,6 +37,16 @@
 # that hardened. An estimate may be withdrawn to unmeasured; it may not
 # vanish.
 #
+# Every constant says whether it is `compiler_built`: whether rustc built
+# the code its number measures. A row whose value does not come from this
+# tree's compiled code (the device's own library, network latency, a
+# scheduler weight) says false and gives its `compiler_independent_reason`
+# (ruled 2026-12-05, #1628). A `[[toolchain]]` entry whose commit moves the
+# pinned channel moves every compiler-built figure: a compiler-built
+# constant captured before that commit may not stay current, and the
+# commit is a valid `stale_since` for it even though it touches none of its
+# paths. A row that says false is refused as stale at such a commit.
+#
 # Every constant that is not current carries a `disposition`: what will
 # make it current, or why nothing will (ruled 2026-11-13, Brief D's sweep).
 #   ci      a gated row re-captures it on the CI runner (`ci_row`, a
@@ -141,7 +151,14 @@ COST_CRATES = (
     "shekyl-bulletproofs",
     "shekyl-ct-balance",
 )
-CONSTANT_KEYS = {"name", "defined_in", "needle", "measured_by", "status", "path_set"}
+CONSTANT_KEYS = {
+    "name", "defined_in", "needle", "measured_by", "status", "path_set", "compiler_built",
+}
+# Said only when `compiler_built` is false: why the value does not move with rustc.
+COMPILER_REASON_KEY = "compiler_independent_reason"
+# Where a toolchain file names its channel: rustup's `[toolchain] channel`,
+# or a bare top-level `channel`.
+CHANNEL_KEY = "channel"
 MEASURED_KEYS = {"capture", "capture_rev", "rev_source"}
 STALE_KEYS = {"stale_since", "carrier"}
 UNMEASURED_KEYS = {"carrier"}
@@ -364,6 +381,9 @@ class Constant:
     # The value of the key the disposition names (`ci_row`, `forge_event`,
     # `replaced_by`); None for a floor row.
     disposed_to: str | None = None
+    # Whether rustc built the code the number measures. A parse failure
+    # leaves the default; the finding is already recorded.
+    compiler_built: bool = True
 
 
 @dataclass(frozen=True)
@@ -756,7 +776,7 @@ def parse_constant(table: object, index: int) -> tuple[Constant | None, list[str
             + ", ".join(item.value for item in Status)
         )
         return None, fails
-    allowed = set(CONSTANT_KEYS)
+    allowed = set(CONSTANT_KEYS) | {COMPILER_REASON_KEY}
     if status is not Status.CURRENT:
         allowed |= DISPOSITION_KEYS
     if status is Status.UNMEASURED:
@@ -775,6 +795,24 @@ def parse_constant(table: object, index: int) -> tuple[Constant | None, list[str
     for key in sorted(CONSTANT_KEYS - set(table)):
         fails.append(f"{name}: missing {key!r}")
     defined_in = _require_str(table, "defined_in", fails, name)
+    compiler_built = True
+    if "compiler_built" in table:
+        raw_built = table["compiler_built"]
+        if not isinstance(raw_built, bool):
+            fails.append(f"{name}: compiler_built must be true or false, not {raw_built!r}")
+        else:
+            compiler_built = raw_built
+            reason = table.get(COMPILER_REASON_KEY)
+            if raw_built and reason is not None:
+                fails.append(
+                    f"{name}: {COMPILER_REASON_KEY} belongs only to a row whose "
+                    "compiler_built is false"
+                )
+            elif not raw_built and _sentence(reason if reason is not None else "") is None:
+                fails.append(
+                    f"{name}: compiler_built is false, so the row says why in "
+                    f"{COMPILER_REASON_KEY}"
+                )
     needle = table.get("needle", "")
     if not isinstance(needle, str) or not needle:
         fails.append(f"{name}: missing 'needle'")
@@ -876,6 +914,7 @@ def parse_constant(table: object, index: int) -> tuple[Constant | None, list[str
         name, defined_in, needle, measured_t, status, path_set,
         capture, capture_rev, rev_source, stale_since, carrier,
         estimate, basis, basis_captures, disposition, disposed_to,
+        compiler_built,
     ), fails
 
 
@@ -924,14 +963,9 @@ def link(
             fails.append(f"path set {path_set.id}: no constant or gated row references it")
             continue
         current = any(item.status is Status.CURRENT for item in group)
-        stale = any(item.status is Status.STALE for item in group)
         if path_set.cleared is not None and not current:
             fails.append(
                 f"path set {path_set.id}: cleared is read only by a current constant"
-            )
-        if stale and not path_set.stale_through:
-            fails.append(
-                f"path set {path_set.id}: a stale constant needs stale_through"
             )
     for constant in constants:
         if constant.path_set and constant.path_set not in path_sets:
@@ -1448,12 +1482,16 @@ def audit_constant(
     cleared: tuple[str, ...],
     stale_through: tuple[str, ...],
     notes: list[str],
+    history: "ChannelHistory | None" = None,
 ) -> tuple[list[str], str | None]:
     """Findings for one constant, and its capture base when the constant is current.
 
     The base is the toolchain question's input. `cleared` and `stale_through`
     are already resolved on the path set; a stale constant does not read `cleared`.
+    `history` answers which acknowledged channel moves a capture lacks; it
+    reads the toolchain history only when a row asks.
     """
+    history = history or ChannelHistory.empty()
     fails = _needle(root, constant)
     if constant.status is Status.ESTIMATED:
         for capture in constant.basis_captures:
@@ -1483,6 +1521,15 @@ def audit_constant(
                 f"its paths are newer than its review point: {name_commits(root, newer)}. "
                 "Land a newer capture, add a cleared note on its path set, or mark it stale"
             )
+        if constant.compiler_built:
+            for oid in history.after(base):
+                fails.append(
+                    f"{constant.name}: is compiler-built and says current, but its "
+                    f"capture at {base[:OID_SHOWN]} does not contain "
+                    f"{describe(root, oid)}, which moved the channel "
+                    f"{history.moves[oid].shown()}. Mark it stale at {oid[:OID_SHOWN]}, or "
+                    "land a capture built by the new compiler"
+                )
         return fails, base
     if not constant.stale_since:
         return fails, None
@@ -1493,19 +1540,37 @@ def audit_constant(
         fails.append(f"{constant.name}: stale_since is not a commit in this repository")
         return fails, None
     newer = newer_commits(root, [base], path_set.spec)
-    if not newer:
-        fails.append(
-            f"{constant.name}: says stale, but nothing touching its paths is newer "
-            "than its capture; mark it current"
-        )
-        return fails, None
-    if since not in newer:
-        fails.append(
-            f"{constant.name}: stale_since {since[:OID_SHOWN]} is not among the "
-            f"{len(newer)} commit(s) touching its paths after its capture"
-        )
-        return fails, None
-    if not path_set.stale_through:
+    # A compiler-independent row is staled by its paths alone; a channel move
+    # is a cause only for a compiler-built row.
+    by_path = since in newer
+    after = history.after(base) if constant.compiler_built and not by_path else []
+    by_move = since in after
+    if not by_path and not by_move:
+        # Only a move the capture lacks can be the row's stale cause; an
+        # older toolchain commit is judged like any other commit.
+        if not constant.compiler_built and since in history.after(base):
+            fails.append(
+                f"{constant.name}: stale_since {since[:OID_SHOWN]} is a toolchain change "
+                "that touches none of its paths, and the row says compiler_built = "
+                "false: a channel move does not stale it"
+            )
+        elif not newer and not after:
+            fails.append(
+                f"{constant.name}: says stale, but nothing touching its paths is newer "
+                "than its capture, and no channel move after it; mark it current"
+            )
+        else:
+            said = (
+                f"{constant.name}: stale_since {since[:OID_SHOWN]} is not among the "
+                f"{len(newer)} commit(s) touching its paths after its capture"
+            )
+            if after:
+                said += (
+                    ", nor the channel move(s) its capture does not contain ("
+                    + "; ".join(describe(root, oid) for oid in after)
+                    + "); set stale_since to the commit that staled it"
+                )
+            fails.append(said)
         return fails, None
     unheard = newer_commits(root, [base, *stale_through], path_set.spec)
     if unheard:
@@ -1515,6 +1580,137 @@ def audit_constant(
             "stale_through entry on its path set saying what the change does to the cost"
         )
     return fails, None
+
+
+@dataclass(frozen=True)
+class ChannelMove:
+    """The pinned channel before and after one acknowledged commit."""
+
+    before: str | None
+    after: str | None
+
+    def shown(self) -> str:
+        return f"{self.before or 'unpinned'} -> {self.after or 'unpinned'}"
+
+
+class ChannelHistory:
+    """The acknowledged channel moves, read from git only when a row asks.
+
+    `after(base)` is the set of moves a capture at `base` was not built
+    under: a move in HEAD's history and not in the capture's (the capture
+    predates it, or the two landed through parallel branches). It is
+    remembered per base, since many rows share a capture commit.
+    """
+
+    def __init__(self, root: Path, data: dict) -> None:
+        self._root = root
+        self._data = data
+        self._moves: dict[str, ChannelMove] | None = None
+        self._after: dict[str, list[str]] = {}
+
+    @classmethod
+    def empty(cls) -> "ChannelHistory":
+        history = cls(Path("."), {})
+        history._moves = {}
+        return history
+
+    @property
+    def moves(self) -> dict[str, ChannelMove]:
+        if self._moves is None:
+            self._moves = channel_moves(self._root, self._data)
+        return self._moves
+
+    def after(self, base: str) -> list[str]:
+        if base not in self._after:
+            self._after[base] = [
+                oid for oid in self.moves
+                if not is_ancestor(self._root, oid, base)
+                and is_ancestor(self._root, oid, "HEAD")
+            ]
+        return self._after[base]
+
+
+def channel_at(root: Path, rev: str, toolchain_file: str) -> str | None:
+    """The channel the toolchain file pins at `rev`; None when the file is absent.
+
+    A file that is present and names no channel, or does not parse, means
+    the question could not be asked (exit 2).
+    """
+    exists = git(root, "cat-file", "-e", f"{rev}^{{commit}}")
+    if exists.code != 0:
+        raise GateError(f"cannot read commit {rev[:OID_SHOWN]}: {exists.err}")
+    listed = git(root, "ls-tree", rev, "--", toolchain_file)
+    if listed.code != 0:
+        raise GateError(
+            f"cannot list {toolchain_file} at {rev[:OID_SHOWN]}: {listed.err}"
+        )
+    if not listed.out.strip():
+        return None
+    kind = listed.out.split()[1]
+    if kind != "blob":
+        raise GateError(
+            f"{toolchain_file} at {rev[:OID_SHOWN]} is a {kind}, not a file, so "
+            "the channel it pins cannot be read"
+        )
+    shown = git(root, "show", f"{rev}:{toolchain_file}")
+    if shown.code != 0:
+        raise GateError(
+            f"cannot read {toolchain_file} at {rev[:OID_SHOWN]}: {shown.err}"
+        )
+    try:
+        parsed = tomllib.loads(shown.out)
+    except tomllib.TOMLDecodeError as exc:
+        raise GateError(
+            f"{toolchain_file} at {rev[:OID_SHOWN]} does not parse: {exc}"
+        ) from exc
+    table = parsed.get("toolchain")
+    channel = table.get(CHANNEL_KEY) if isinstance(table, dict) else parsed.get(CHANNEL_KEY)
+    if not isinstance(channel, str) or not channel.strip():
+        raise GateError(
+            f"{toolchain_file} at {rev[:OID_SHOWN]} names no channel, so whether "
+            "the compiler moved cannot be asked (rule 47)"
+        )
+    return channel.strip()
+
+
+def channel_moves(root: Path, data: dict) -> dict[str, ChannelMove]:
+    """The `[[toolchain]]` commits that move the pinned channel, from git.
+
+    The note is not read: the channel at the commit is compared with the
+    channel at its first parent. A file created by the commit moves it from
+    unpinned, and a file deleted by it moves it to unpinned. A root commit
+    has no channel before it; a commit whose parent history is missing is
+    exit 2. Entries `check_toolchain` refuses are skipped here.
+    """
+    toolchain_file = data.get("toolchain_file", "")
+    raw = data.get("toolchain", [])
+    if not isinstance(toolchain_file, str) or not toolchain_file or not isinstance(raw, list):
+        return {}
+    moves: dict[str, ChannelMove] = {}
+    for table in raw:
+        if not isinstance(table, dict) or not isinstance(table.get("commit"), str):
+            continue
+        oid = resolve(root, table["commit"])
+        if oid is None:
+            continue
+        touched = git(root, "log", "-1", "--format=%H", oid, "--", toolchain_file)
+        if touched.code != 0 or touched.out != oid:
+            continue
+        after = channel_at(root, oid, toolchain_file)
+        if oid in shallow_boundary(root):
+            # Its parent is cut away, so the channel before it is unknown,
+            # not unpinned.
+            raise GateError(SHALLOW_MSG)
+        parents = git(root, "rev-list", "--parents", "-n", "1", oid).out.split()[1:]
+        if parents and git(root, "cat-file", "-e", f"{parents[0]}^{{commit}}").code != 0:
+            raise GateError(
+                f"the first parent of toolchain commit {oid[:OID_SHOWN]} is not in "
+                "this repository, so whether it moved the channel cannot be asked"
+            )
+        before = channel_at(root, parents[0], toolchain_file) if parents else None
+        if before != after:
+            moves[oid] = ChannelMove(before, after)
+    return moves
 
 
 def check_toolchain(
@@ -1858,13 +2054,14 @@ def run(root: Path) -> int:
                 )
                 fails.extend(problems)
                 stale_of[path_set.id] = oids
+        history = ChannelHistory(root, data)
         for constant in constants:
             path_set = path_sets.get(constant.path_set)
             found, base = audit_constant(
                 root, constant, path_set, spec_ok.get(constant.path_set, False),
                 cleared_of.get(constant.path_set, ()),
                 stale_of.get(constant.path_set, ()),
-                notes,
+                notes, history,
             )
             fails.extend(found)
             if base is not None:
