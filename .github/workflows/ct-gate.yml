@@ -14,7 +14,8 @@ name: ct-gate
 #
 # Linux x86_64 only, and only when the change reaches the subjects
 # (scripts/ci/ct_gate_scope.py: the reverse-dependency closure of the subject
-# crates, the lockfile, the toolchain, the profiles, Cargo config, the matrix).
+# crates and their own local dependencies, the lockfile, the toolchain, the
+# profiles, Cargo config, the matrix).
 # It replaces the nightly fips204-branch-count job.
 
 on:
