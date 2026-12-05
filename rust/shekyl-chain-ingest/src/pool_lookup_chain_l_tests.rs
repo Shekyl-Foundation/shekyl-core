@@ -30,7 +30,7 @@ use std::io::BufReader;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use shekyl_chain_rules::{AdmissionPolicy, CenRow, HeaderView, Tip};
+use shekyl_chain_rules::{AdmissionPolicy, Candidate, CenRow, HeaderView, Tip};
 use shekyl_chain_store::apply_policy::ApplyPolicy;
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_hash_budget::Budget;
@@ -210,18 +210,32 @@ fn cause(judged: &Judged) -> String {
     }
 }
 
-/// The candidate's block and bodies as a peer's arrival.
-fn arrival(tag: u64, block: &shekyl_wire::block::Block, listed: &[Transaction]) -> Arrival {
+/// `candidate` as a peer's arrival: the block, its listed bodies, and the
+/// bundle section carried beside it (CEN-J29's operand) with the bodies it
+/// names, as the live daemon receives them.
+fn arrival(tag: u64, candidate: &Candidate) -> Arrival {
     Arrival {
         tag: ArrivalTag(tag),
         origin: Origin::Peer {
             session: SESSION,
             solicited: true,
         },
-        block: block.serialize(),
-        bodies: listed.iter().map(Transaction::serialize).collect(),
-        bundle_references: Vec::new(),
-        bundle_bodies: Vec::new(),
+        block: candidate.block.serialize(),
+        bodies: candidate
+            .transactions
+            .iter()
+            .map(Transaction::serialize)
+            .collect(),
+        bundle_references: candidate
+            .bundle_references
+            .as_ref()
+            .map(|references| references.as_slice().to_vec())
+            .unwrap_or_default(),
+        bundle_bodies: candidate
+            .bundle_bodies
+            .iter()
+            .map(|body| body.as_bytes().to_vec())
+            .collect(),
     }
 }
 
@@ -273,7 +287,7 @@ async fn over_chain_l_a_reconcile_by_lookup_leaves_the_pool_the_door_does() {
                 tag += 1;
                 let parent = candidate.block.header.previous;
                 let answer = door
-                    .offer(arrival(tag, &candidate.block, &candidate.transactions))
+                    .offer(arrival(tag, &candidate))
                     .expect("room for one arrival")
                     .reply()
                     .await;
@@ -306,7 +320,7 @@ async fn over_chain_l_a_reconcile_by_lookup_leaves_the_pool_the_door_does() {
                 }
                 tag += 1;
                 let answer = door
-                    .offer(arrival(tag, &candidate.block, &candidate.transactions))
+                    .offer(arrival(tag, &candidate))
                     .expect("room for one arrival")
                     .reply()
                     .await;
