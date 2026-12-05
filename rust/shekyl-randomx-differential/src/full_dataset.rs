@@ -66,6 +66,7 @@ impl FullDatasetVm {
     ///
     /// An allocation failed, or the library reported an empty dataset.
     /// The dataset needs about 2 080 MiB.
+    #[allow(unsafe_code)]
     pub fn build(seed: &[u8; 32]) -> Result<Self, BuildError> {
         let flags = miner_flags();
         let cache = OwnedCache::alloc(flags)?;
@@ -89,6 +90,7 @@ impl FullDatasetVm {
     ///
     /// One caller at a time: the VM's working state is not shared.
     #[must_use]
+    #[allow(unsafe_code)]
     pub fn hash(&self, blob: &[u8]) -> [u8; 32] {
         let mut out = [0u8; 32];
         // SAFETY: `self.vm` is a live VM. `blob` and `out` are valid for
@@ -106,6 +108,7 @@ impl FullDatasetVm {
 }
 
 impl Drop for FullDatasetVm {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         if !self.vm.is_null() {
             // SAFETY: `build` stored a live VM. The dataset is released
@@ -125,6 +128,7 @@ impl Drop for FullDatasetVm {
 /// its argument to JIT and large pages, so the v2 and full-mem bits do not
 /// change the cache. `randomx_alloc_dataset` honors large pages only, and
 /// this set does not request them.
+#[allow(unsafe_code)]
 fn miner_flags() -> RandomxFlags {
     // SAFETY: no arguments; the call reads CPU features.
     let recommended = unsafe { randomx_get_flags() };
@@ -135,6 +139,7 @@ fn miner_flags() -> RandomxFlags {
 struct OwnedCache(*mut RandomxCache);
 
 impl OwnedCache {
+    #[allow(unsafe_code)]
     fn alloc(flags: RandomxFlags) -> Result<Self, BuildError> {
         // SAFETY: a null return is [`BuildError::CacheAlloc`].
         let ptr = unsafe { randomx_alloc_cache(flags) };
@@ -151,6 +156,7 @@ impl OwnedCache {
 }
 
 impl Drop for OwnedCache {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         if self.0.is_null() {
             return;
@@ -165,6 +171,7 @@ impl Drop for OwnedCache {
 struct OwnedDataset(*mut RandomxDataset);
 
 impl OwnedDataset {
+    #[allow(unsafe_code)]
     fn alloc(flags: RandomxFlags) -> Result<Self, BuildError> {
         // SAFETY: a null return is [`BuildError::DatasetAlloc`].
         let ptr = unsafe { randomx_alloc_dataset(flags) };
@@ -180,6 +187,7 @@ impl OwnedDataset {
     }
 
     /// Release the dataset now. A later [`Drop`] sees a null pointer.
+    #[allow(unsafe_code)]
     fn release(&mut self) {
         if self.0.is_null() {
             return;
@@ -208,10 +216,12 @@ struct FillShare {
 
 // SAFETY: each thread writes a disjoint item range of one dataset. The
 // cache is only read. [`fill`] joins every thread before either guard drops.
+#[allow(unsafe_code)]
 unsafe impl Send for FillShare {}
 
 /// Fill every item. Each thread's range is non-empty and the ranges cover
 /// the dataset without overlap ([`item_ranges`]).
+#[allow(unsafe_code)]
 fn fill(dataset: *mut RandomxDataset, cache: *mut RandomxCache) -> Result<(), BuildError> {
     // SAFETY: no arguments. The count is the library's dataset size.
     let items = u64_from_c_ulong(unsafe { randomx_dataset_item_count() });

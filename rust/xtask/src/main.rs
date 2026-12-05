@@ -24,6 +24,8 @@
 //! variable comes from `rust/xtask/matrix.toml`. The arguments a plan appends
 //! are [`plan::PlanFlag`].
 
+#![deny(unsafe_code)]
+
 mod matrix;
 mod plan;
 mod spawn;

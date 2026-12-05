@@ -682,6 +682,7 @@ mod size_rolling_tests {
 
     #[cfg(unix)]
     #[test]
+    #[allow(unsafe_code)]
     fn rotated_file_is_0600() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -693,6 +694,7 @@ mod size_rolling_tests {
         let saved_umask = unsafe { libc::umask(0) };
         struct UmaskRestore(libc::mode_t);
         impl Drop for UmaskRestore {
+            #[allow(unsafe_code)]
             fn drop(&mut self) {
                 unsafe { libc::umask(self.0) };
             }
