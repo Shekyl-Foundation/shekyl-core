@@ -302,9 +302,13 @@ impl Owner {
         match message {
             OutsideMsg::Offer(offer) => self.lane.offer(offer.source, *offer),
             OutsideMsg::SourceClosed(source) => self.drop_waiting(source),
-            // The door's latch is released once the answer is sent, as the
-            // arm ends.
-            OutsideMsg::Read { ask, latch: _latch } => self.answer_read(ask),
+            OutsideMsg::Read { latch, ask } => {
+                let read = self.read(ask.scope);
+                // The owner is done with the read: the door may read again
+                // by the time its answer arrives.
+                drop(latch);
+                ask.answered(read);
+            }
             OutsideMsg::Flush { ids, reply } => {
                 let _gone = reply.send(self.flush(ids));
             }
