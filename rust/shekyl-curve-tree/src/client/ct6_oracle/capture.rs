@@ -2183,3 +2183,61 @@ fn an_output_offered_after_its_release_is_held_again() {
     assert_eq!(client.store.capture_rows_for_test(), folded);
     assert_eq!(client.store.held_rows_for_test(), folded);
 }
+
+/// A rollback inside the margin after a release leaves every unreleased
+/// output's path intact: the re-drain captures again what the rollback
+/// un-finalized for a registered output, the released output's chunk does
+/// not come back, and the output the release kept a chunk for assembles the
+/// whole tree's path.
+#[test]
+fn a_rollback_after_a_release_keeps_every_unreleased_path() {
+    let (mut client, tip) = drained_chunks(&[OWNED_POSITION, SHARES_NODE, FOREIGN_CHUNK_END]);
+    let end_of_chunk_0 = SELENE_CHUNK_WIDTH as u64 - 1;
+    client
+        .release_owned(&[pair(SHARES_NODE)])
+        .expect("a live client releases");
+    assert!(!held_keys(&client).contains(&(end_of_chunk_0, 0)));
+
+    // Un-finalize the last leaf chunk, which only `FOREIGN_CHUNK_END` owns,
+    // then drain forward again.
+    let cutoff = tip - BlockCount::ONE;
+    let drained = crate::recon::drained_sorted(&client.entries, cutoff);
+    let maturity =
+        drained[usize::try_from(FOREIGN_CHUNK_END).expect("position fits usize")].maturity;
+    client
+        .rollback_to_fork(maturity)
+        .expect("the fork rolls back");
+    assert!(!held_keys(&client).contains(&(FOREIGN_CHUNK_END, 0)));
+    let end = tip
+        .checked_add(BlockCount::ONE)
+        .expect("tip has a successor");
+    for height in (maturity + BlockCount::ONE).ordinals_until(end) {
+        let txs: Vec<TxLeafInputs<'_>> = Vec::new();
+        client
+            .ingest_block(BlockLeaves { height, txs: &txs })
+            .expect("a re-drain ingests");
+    }
+    assert_eq!(
+        held_keys(&client),
+        vec![
+            (OWNED_POSITION, 0),
+            (OWNED_POSITION, 1),
+            (FOREIGN_CHUNK_END, 0),
+        ],
+        "the registered output's chunk is captured again; the released one's is not"
+    );
+    assert_eq!(
+        client.store.held_rows_for_test(),
+        client.store.capture_rows_for_test()
+    );
+
+    let (twin, _) = drained_chunks(&[]);
+    let reference = reference_at(&twin, tip);
+    let input = input_at(&twin, tip, OWNED_POSITION);
+    let full = rebuilt_batch(&twin, OWNED_POSITION, &input, &reference);
+    keep_only(&mut client, input.gindex);
+    let path = client
+        .assemble_paths(std::slice::from_ref(&input), &reference)
+        .expect("an unreleased output assembles after the release and the rollback");
+    assert_eq!(path, full);
+}
