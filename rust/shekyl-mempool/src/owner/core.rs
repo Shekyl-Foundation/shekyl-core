@@ -294,6 +294,7 @@ impl Owner {
         match message {
             NodeMsg::Behind(behind) => self.behind = behind,
             NodeMsg::Shown(txid) => self.note_shown(&txid),
+            NodeMsg::Committed(change) => self.pool.note_committed(change),
             NodeMsg::TipMoved(reply) => self.tip_moved(reply),
             NodeMsg::ProofDone(done) => self.proof_done(done),
             NodeMsg::Read(ask) => self.answer_read(ask),

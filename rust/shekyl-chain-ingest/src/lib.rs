@@ -201,6 +201,10 @@ mod pool_block_tests;
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_door_tests;
 /// The pool owner's floor figures (A6, A7), run on the floor device.
+/// The reconcile by lookup over real spends: the connector tells the
+/// owner what it committed, and the lookup judges as the door does.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_lookup_tests;
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_owner_floor_tests;
 /// A pool's owner over a test's store, as the node starts one.

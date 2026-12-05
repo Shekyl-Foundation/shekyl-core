@@ -59,6 +59,12 @@ impl Judged<'_, '_> {
     pub(super) fn exercised(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.valid.coverage().iter().map(CenRow::as_str)
     }
+
+    /// What the pool's owner is told of this block once its write commits
+    /// ([`shekyl_mempool::TipChange`]).
+    pub(super) fn committed(&self) -> shekyl_mempool::CommittedBlock {
+        shekyl_mempool::CommittedBlock::of(self.height, self.valid.block())
+    }
 }
 
 /// Hold `claimed` to the height this batch connects at, and judge `formed`.

@@ -32,6 +32,7 @@ use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::Input;
 use shekyl_wire::Transaction;
 
+use crate::committed::{Committed, Extension, TipChange};
 use crate::door::{AtTip, DoorFault, Judged};
 use crate::policy::Limits;
 use crate::policy::{AdmissionRank, FeeRate};
@@ -245,6 +246,9 @@ pub struct Pool {
     /// ordered it. `None` when they were not judged at one tip.
     /// [`Pool::judged_at`] is the tip a template compares to its parent.
     judged_at: Option<JudgedTip>,
+    /// The blocks committed since the last reconcile, as the connector told
+    /// them: what lets the next one look its spends up ([`Committed`]).
+    committed: Committed,
     /// The one network this pool judges under for its lifetime (NI-Q4).
     /// Taken at [`Pool::empty`]; admission, reconcile, and a template
     /// selection over this pool read it here rather than taking it again
@@ -296,6 +300,7 @@ impl Pool {
             limits,
             prepared: HashMap::new(),
             judged_at: None,
+            committed: Committed::default(),
             network,
         }
     }
@@ -479,6 +484,7 @@ impl Pool {
     /// chains are not ordered. A lighter tip leaves the marker, so a stale
     /// snapshot cannot blank a heavier one or restore the old identity.
     fn note_admitted<'id, V: HeaderView<'id>>(&mut self, chain: &V, tip: Tip) {
+        self.committed.admitted(tip);
         self.judged_at = match tip_with_work(chain, tip) {
             Some(admitted) => judged_tip_after(self.judged_at, admitted),
             None => None,
@@ -489,7 +495,23 @@ impl Pool {
     /// including when it is lighter than the one an earlier admission saw:
     /// the entries now agree with it. No readable work means they do not.
     pub(crate) fn note_reconciled<'id, V: HeaderView<'id>>(&mut self, chain: &V, tip: Option<Tip>) {
+        self.committed.reconciled(tip);
         self.judged_at = tip.and_then(|tip| tip_with_work(chain, tip));
+    }
+
+    /// What a write the connector committed did to the tip
+    /// (`POOL_OWNER_ROUND.md` §5i, `RV-Q3`): the next reconcile looks its
+    /// spends up in the blocks told since this one's, when the chain only
+    /// grew ([`crate::committed`]).
+    pub fn note_committed(&mut self, change: TipChange) {
+        self.committed.note(change);
+    }
+
+    /// The blocks from the last reconcile's tip to `tip`, for a reconcile
+    /// at `tip` to look its spends up in; `None` when the chain did not
+    /// only grow, or the pool was not told every block on the way.
+    pub(crate) fn extension_to(&self, tip: Option<Tip>) -> Option<Extension> {
+        self.committed.extension_to(tip)
     }
 
     /// The tip the entries were last judged against. `None` before any

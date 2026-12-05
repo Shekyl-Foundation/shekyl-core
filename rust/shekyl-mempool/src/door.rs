@@ -299,7 +299,7 @@ pub fn judge<'id, V: ChainView<'id>>(
         Ok(against) => against,
         Err(refused) => return Ok(Judged::Chain(refused)),
     };
-    Ok(match policy_form(tx, policy, at.floors()) {
+    Ok(match policy_at(tx, at, policy) {
         Err(refused) => Judged::Policy(refused),
         Ok(policy) => Judged::Admitted {
             pass: Box::new(pass),
@@ -307,6 +307,20 @@ pub fn judge<'id, V: ChainView<'id>>(
             policy,
         },
     })
+}
+
+/// Step 3 alone, over `at`'s relay floors: [`judge`]'s, and a reconcile's
+/// for a spend whose steps 1 and 2 stand by lookup ([`crate::committed`]).
+///
+/// # Errors
+///
+/// The policy's refusal.
+pub(crate) fn policy_at(
+    tx: &Transaction,
+    at: &AtTip,
+    policy: &AdmissionPolicy,
+) -> Result<PolicyCoverage, PolicyRefused> {
+    policy_form(tx, policy, at.floors())
 }
 
 #[cfg(test)]
