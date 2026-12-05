@@ -1712,16 +1712,13 @@ crypto_exempt = { class = "shared-types", reason = "The RPC hash budget: RandomX
 [[constant]]
 name = "hash_cpu_nanos"
 defined_in = "rust/shekyl-daemon-rpc/src/hash_budget.rs"
-needle = "pub const HASH_CPU_NANOS: u64 = 1_337_826_433;"
+needle = "pub const HASH_CPU_NANOS: u64 = 1_334_831_554;"
 measured_by = ["BA-T40"]
-status = "stale"
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T40 (RT-W10's hash series). Compiler-built: one RandomX hash is Rust this tree compiles, captured at rustc 1.94.0, and the pin to 1.97.1 (LLVM 22) can move it. Stale at the pin by Rick's ruling of 2026-12-04, which re-measures it in the pin's RT-P4 floor session; the pin's own edit to this path set is comments only."
-capture = "docs/benchmarks/rt_w10_hash_series_20261129.md"
-capture_rev = "4c495163aa4061da0c79f52e07b8d39e9f671dc3"
+status = "current"
+capture = "docs/benchmarks/rt_w10_hash_series_20261205.md"
+capture_rev = "c4f05e4be09d72de0afa69d96f346c34dd36c609"
 rev_source = "capture header"
 path_set = "rpc-hash-budget"
-disposition = "floor"
 
 # --- gated rows: the daemon's block path ------------------------------
 #

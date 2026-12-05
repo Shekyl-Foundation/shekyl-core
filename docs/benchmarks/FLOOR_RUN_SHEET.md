@@ -215,9 +215,6 @@ change to the owner's path set.
 and `max` series, 5 warmup calls then 100 samples each, the thread-CPU
 99th percentile, pinned to core 3 at `nice -n 10` and `ionice -c3`.
 
-**Preconditions.** Run inside the rustc 1.97.1 pin's RT-P4 floor session
-(Rick, 2026-12-04), at the head that session registers.
-
-| Constant | What the session reads |
-| --- | --- |
-| `hash_cpu_nanos` | one RandomX hash's thread CPU at the 99th percentile, at rustc 1.97.1 |
+No constant waits on this section: `hash_cpu_nanos` is current from the
+session of 2026-12-05 at rustc 1.97.1 (`rt_w10_hash_series_20261205.md`).
+The instrument stays for the next change to the hash budget's path set.
