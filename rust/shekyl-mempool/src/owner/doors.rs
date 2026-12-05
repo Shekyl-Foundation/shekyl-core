@@ -101,6 +101,19 @@ pub(super) fn send_offer(
         reply.answered(Answer::Ignored, None);
         return;
     };
+    send_charged(inbox, source, charge, tx, carriage, reply);
+}
+
+/// Send `tx` under a `charge` already taken, or answer a stopped owner's
+/// fault here.
+fn send_charged(
+    inbox: &Inbox,
+    source: Source,
+    charge: Charge,
+    tx: Transaction,
+    carriage: Carriage,
+    reply: Box<dyn OfferReply>,
+) {
     let offer = Offer {
         tx,
         source,
@@ -123,6 +136,31 @@ pub(super) fn read(inbox: &Inbox, scope: ReadScope) -> Option<Receiver<PoolRead>
         })
         .ok()?;
     Some(wait)
+}
+
+/// A share of an outside source's bound, taken for a blob before it is
+/// parsed (F-A, `POOL_OWNER_ROUND.md` §5h). A blob past the bound is never
+/// parsed, so a flood costs a source its reads, not the parsing, once its
+/// bound is full; while the node is behind its offers wait holding their
+/// charges, so the bound fills with its first message's worth.
+///
+/// Offer the parsed transaction with it, or drop it, the parse having
+/// refused the blob, to release the bytes. It is the blob's length that is
+/// charged: the caller offers only the transaction whose canonical bytes
+/// are the blob.
+#[must_use = "dropping it releases the bytes without an offer"]
+pub struct Reserved {
+    charge: Charge,
+    source: Source,
+    inbox: Inbox,
+}
+
+impl Reserved {
+    /// Offer `tx`, the blob this was reserved for, parsed. Its verdict goes
+    /// to its reply: at once, on this thread, when the owner has stopped.
+    pub fn offer(self, tx: Transaction, carriage: Carriage, reply: Box<dyn OfferReply>) {
+        send_charged(&self.inbox, self.source, self.charge, tx, carriage, reply);
+    }
 }
 
 /// A door for one source from outside this node: a peer's session or a
@@ -152,6 +190,18 @@ impl OutsideDoor {
             reading: Arc::new(AtomicBool::new(false)),
             inbox,
         }
+    }
+
+    /// Charge a blob of `len` bytes to this source before it is parsed
+    /// ([`Reserved`]). `None` when it would take the source past its bound:
+    /// the blob is ignored, unread.
+    #[must_use]
+    pub fn reserve(&self, len: usize) -> Option<Reserved> {
+        Some(Reserved {
+            charge: self.bound.charge(len)?,
+            source: self.source,
+            inbox: self.inbox.clone(),
+        })
     }
 
     /// Offer a transaction. Its verdict goes to its reply: at once, on this
