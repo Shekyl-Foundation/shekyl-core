@@ -147,6 +147,10 @@ note = "Pins rustc at 1.97.1 (LLVM 22.1.6), for the by-value copy miscompile rus
 commit = "c1c753db28a70909f7437bf4fb6eebd3355a7437"
 note = "Comment only: the bump policy gains the miscompile audit re-run and the profile premises gate. The channel does not move."
 
+[[toolchain]]
+commit = "58e1e68b5f1c218365124e1dfdf3e9f8579a53d6"
+note = "Comment only: the pin's header names one canary, the closure. The channel stays 1.97.1; no figure moves."
+
 # One ceiling for every path set whose measured cost does not run the crypto
 # its closure still links. The check computes the reach. A path set cites
 # this class and says what its own measurement does instead.
@@ -277,6 +281,7 @@ stale_through = [
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "rustc 1.97.1 pin (#1628): comments only in this path set (the MSRV named in cache.rs and vm.rs). The compiler change itself can move every compiler-built figure here; the rows stay stale and their floor session re-reads them at 1.97.1." },
   { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
   { through = "a615d5d476227effa6fc61848f7d0ea6fa380e6e", note = "Doc only in shekyl-pow-randomx: the rounding oracle's residual_sign (fpu_rounding/oracle.rs, cfg(test)) says it runs under round-to-nearest. No code changes; the cost is unchanged." },
+  { through = "fef02a37d454720077b331c328f6c32992eaf7f5", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes a normal's unbiased exponent as Option and calls two_sum for the addend's error. No shipped code changes; the cost is unchanged. The rows stay stale." },
 ]
 
 [[constant]]
@@ -1512,6 +1517,7 @@ stale_through = [
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "rustc 1.97.1 pin (#1628): comments only in this path set (the MSRV named in cache.rs and vm.rs). The compiler change itself can move every compiler-built figure here; the rows stay stale and their floor session re-reads them at 1.97.1." },
   { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
   { through = "a615d5d476227effa6fc61848f7d0ea6fa380e6e", note = "Doc only in shekyl-pow-randomx: the rounding oracle's residual_sign (fpu_rounding/oracle.rs, cfg(test)) says it runs under round-to-nearest. No code changes; the cost is unchanged." },
+  { through = "fef02a37d454720077b331c328f6c32992eaf7f5", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes a normal's unbiased exponent as Option and calls two_sum for the addend's error. Cache derivation runs no floating-point instruction and is unchanged. The row stays stale." },
 ]
 
 [[constant]]
@@ -1709,6 +1715,7 @@ stale_through = [
 ]
 cleared = [
   { through = "80990036563bb09cc787c9d4323a345e79ae02be", reason = "The commit that sets HASH_CPU_NANOS from this capture: hash_budget.rs takes the measured figure and its interval test the new 5,340 ms. No hashing code changes, so the capture prices this tree." },
+  { through = "fef02a37d454720077b331c328f6c32992eaf7f5", reason = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes a normal's unbiased exponent as Option and calls two_sum for the addend's error. No shipped code changes, so the capture still prices this tree." },
 ]
 crypto_exempt = { class = "shared-types", reason = "The RPC hash budget: RandomX hashing; the measured path proves and verifies nothing." }
 
