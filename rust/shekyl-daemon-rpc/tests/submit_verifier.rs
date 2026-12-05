@@ -225,7 +225,7 @@ fn door(chain: &MockChain, tx: &Transaction) -> Judged {
             &KeyImages::default(),
             &NETWORK,
             &AdmissionPolicy::GENESIS,
-            None,
+            shekyl_mempool::Kept::default(),
         )
         .unwrap_or_else(|fault| panic!("the harness view never faults: {fault:?}"))
     })

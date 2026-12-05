@@ -9,17 +9,21 @@
 //! Three calls, in order:
 //!
 //! 1. [`judge_lone_stateless`] — the function `form` runs at every slot,
-//!    at [`TxSlot::Lone`]: `tx_form` (CEN-M2: the full NIC set), the
+//!    at `TxSlot::Lone`: `tx_form` (CEN-M2: the full NIC set), the
 //!    signatures, the proofs against the claim read off this chain
 //!    ([`ReferenceClaims::for_transaction`]), and the range proof as a
 //!    batch of one. Its answer is a [`StatelessPass`], and a pass the pool
 //!    already holds for the transaction is the answer again while its rule
 //!    set and its claim hold (CEN-M8; the review of #1102, S1): nothing is
 //!    verified twice.
-//! 2. [`tx_against`] at `Lone` over [`PoolView`] — the view-bound half
-//!    `validate` runs per slot, with the pool's key images added (CEN-M6,
-//!    CEN-M7); it compares the chain's `(height, root)` at the reference
-//!    with the claim step 1 verified.
+//! 2. [`judge_lone_against`] over [`PoolView`] — `tx_against` at `Lone`,
+//!    the view-bound half `validate` runs per slot, with the pool's key
+//!    images added (CEN-M6, CEN-M7); it compares the chain's `(height,
+//!    root)` at the reference with the claim step 1 verified. An emission
+//!    claim's backing proof and auths (CEN-J25) are verified there, and a
+//!    fact the pool kept from the claim's last judgement is the answer
+//!    again while its key holds (`RV-Q4`): the claim's chain reads run
+//!    every time, its proofs once.
 //! 3. [`policy_form`] — CEN-M3, M4 and M5 over the relay floor window at
 //!    the connecting height.
 //!
@@ -49,9 +53,9 @@
 //! policy sees are floors the chain recorded.
 
 use shekyl_chain_rules::{
-    judge_lone_stateless, policy_form, relay_floor_window, tx_against, AdmissionPolicy, AtHeight,
-    ChainView, Fault, FormAttempt, InvalidBlock, PolicyCoverage, PolicyRefused, ReferenceClaims,
-    RuleCoverage, RuleSet, StatelessPass, Tip, TxSlot, ViewRead,
+    judge_lone_against, judge_lone_stateless, policy_form, relay_floor_window, AdmissionPolicy,
+    AgainstPass, AtHeight, ChainView, EmissionProofs, Fault, InvalidBlock, PolicyCoverage,
+    PolicyRefused, ReferenceClaims, RuleSet, StatelessPass, Tip, ViewRead,
 };
 use std::sync::Arc;
 
@@ -70,8 +74,9 @@ pub enum Judged {
         /// anchor) and the consensus rows it recorded. Boxed: every enum
         /// that carries a judgement would otherwise carry its size.
         pass: Box<StatelessPass>,
-        /// The consensus rows step 2 recorded.
-        against: RuleCoverage,
+        /// Step 2's pass: the consensus rows it recorded, and how CEN-J25
+        /// stood on an emission claim's two proofs. Boxed, as step 1's is.
+        against: Box<AgainstPass>,
         /// The policy rows step 3 recorded.
         policy: PolicyCoverage,
     },
@@ -82,6 +87,34 @@ pub enum Judged {
     /// Admitted by the consensus rows and refused by the admission policy
     /// (step 3).
     Policy(PolicyRefused),
+}
+
+/// What a held entry keeps from the door's last admission of it, handed
+/// back at its next judgement: step 1's pass (CEN-M8's cache) and an
+/// emission claim's CEN-J25 proofs (`RV-Q4`). Each is the answer again only
+/// while its key holds, which the validator decides
+/// ([`StatelessPass::standing_under`], [`judge_lone_against`]); the door
+/// reads what is kept and never takes it on trust. Both are minted by the
+/// validator alone, so nothing kept is a verdict the pool made up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// Step 1's pass; `None` judges step 1 afresh.
+    pub pass: Option<StatelessPass>,
+    /// An emission claim's two proofs; `None` off the class, or before
+    /// the claim's first admission.
+    pub proofs: Option<EmissionProofs>,
+}
+
+impl Kept {
+    /// What an admission leaves to keep: its step-1 pass, and the proofs
+    /// step 2 verified or kept.
+    #[must_use]
+    pub fn admitted(pass: &StatelessPass, against: &AgainstPass) -> Self {
+        Self {
+            pass: Some(*pass),
+            proofs: against.claim_proofs().map(|claim| claim.proofs()),
+        }
+    }
 }
 
 /// Why the door could not judge. Never a judgement about the transaction.
@@ -275,9 +308,10 @@ pub fn stateless<'id, V: ChainView<'id>>(
 
 /// Judge `tx` for the pool holding `pool`, against `chain` at `at` under
 /// `policy`: the three calls of the module docs, at the
-/// height a block carrying it would connect at. `prior` is a pass the
-/// caller already holds for `tx` — the pool's, at a reconcile, or one a
-/// proof worker computed off the owner's thread; `None` judges afresh.
+/// height a block carrying it would connect at. `kept` is what the caller
+/// already holds for `tx`: the pool's, at a reconcile, or a step-1 pass a
+/// proof worker computed off the owner's thread. [`Kept::default`] judges
+/// afresh.
 ///
 /// # Errors
 ///
@@ -293,23 +327,22 @@ pub fn judge<'id, V: ChainView<'id>>(
     pool: &KeyImages,
     network: &NetworkId,
     policy: &AdmissionPolicy,
-    prior: Option<&StatelessPass>,
+    kept: Kept,
 ) -> Result<Judged, DoorFault<V::Fault>> {
     at.holds_on(chain)?;
     let rule_set = at.rule_set();
-    let pass = match judge_lone_stateless(tx, rule_set, network, at.claims(), prior) {
+    let pass = match judge_lone_stateless(tx, rule_set, network, at.claims(), kept.pass.as_ref()) {
         Ok(pass) => pass,
         Err(refused) => return Ok(Judged::Stateless(refused)),
     };
     let view = PoolView::new(chain, pool);
-    let against = match tx_against(
+    let against = match judge_lone_against(
         tx,
-        TxSlot::Lone,
         &view,
         rule_set,
         network,
         pass.proven(),
-        FormAttempt::FIRST,
+        kept.proofs.as_ref(),
     )
     .map_err(DoorFault::Chain)?
     {
@@ -320,7 +353,7 @@ pub fn judge<'id, V: ChainView<'id>>(
         Err(refused) => Judged::Policy(refused),
         Ok(policy) => Judged::Admitted {
             pass: Box::new(pass),
-            against,
+            against: Box::new(against),
             policy,
         },
     })

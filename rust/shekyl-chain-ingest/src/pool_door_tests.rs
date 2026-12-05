@@ -79,7 +79,7 @@ async fn door(scenario: &mut Scenario<FreeHash>, tx: &Transaction) -> (Verdict, 
                 &KeyImages::default(),
                 &shekyl_network::HARNESS_NETWORK_ID,
                 &AdmissionPolicy::GENESIS,
-                None,
+                shekyl_mempool::Kept::default(),
             )
             .unwrap_or_else(|fault| panic!("the door faulted: {fault:?}"))
         })

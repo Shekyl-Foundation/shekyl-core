@@ -239,8 +239,8 @@ pub use rules::tx_against::{
 };
 pub use rules::tx_bond::{bond_post_vin, release_last_served};
 pub use rules::tx_emission_against::{
-    emission_epoch_facts, EmissionEpochFacts, EmissionEpochSnapshot, EmissionEpochStanding,
-    EpochCloseBondFacts,
+    emission_epoch_facts, ClaimProofs, EmissionEpochFacts, EmissionEpochSnapshot,
+    EmissionEpochStanding, EmissionProofs, EpochCloseBondFacts,
 };
 pub use rules::{recorded, recorded_header};
 pub use shekyl_archival_retention::{CarriedBodies, DrawableEpoch, DrawableEpochError};
@@ -254,8 +254,8 @@ pub use trust::Trust;
 #[cfg(any(test, feature = "harness"))]
 pub use trust::HARNESS_NETWORK_ID;
 pub use validate::{
-    form, form_judged, judge_lone_stateless, judge_slot_stateless, tx_against, tx_form, validate,
-    validate_with_memo, FormClaims, StatelessPass,
+    form, form_judged, judge_lone_against, judge_lone_stateless, judge_slot_stateless, tx_against,
+    tx_form, validate, validate_with_memo, AgainstPass, FormClaims, StatelessPass,
 };
 pub use verdict::{refused, ChainValid, InvalidBlock, Locus, TxSlot, Verdict};
 pub use view::{

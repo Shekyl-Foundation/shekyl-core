@@ -29,7 +29,7 @@ fn judged(tx: &shekyl_wire::Transaction) -> Judged {
             &KeyImages::default(),
             &shekyl_chain_rules::HARNESS_NETWORK_ID,
             &AdmissionPolicy::GENESIS,
-            None,
+            crate::Kept::default(),
         ) {
             Ok(judged) => judged,
             Err(fault) => panic!("the harness view never faults: {fault:?}"),

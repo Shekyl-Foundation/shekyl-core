@@ -640,7 +640,7 @@ async fn the_door_verifies_exactly_what_the_shared_function_verifies() {
                 &KeyImages::default(),
                 &shekyl_network::HARNESS_NETWORK_ID,
                 &AdmissionPolicy::GENESIS,
-                None,
+                shekyl_mempool::Kept::default(),
             )
             .expect("no fault");
             assert!(

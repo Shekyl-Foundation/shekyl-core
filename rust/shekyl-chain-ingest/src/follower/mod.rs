@@ -541,6 +541,7 @@ where
     match ask(wait).await {
         Some(Ok(reconciled)) => tracing::debug!(
             recheck = ?reconciled.recheck,
+            claims_kept = reconciled.claims_kept,
             kept = reconciled.admitted.len(),
             removed = reconciled.removed.len(),
             "the pool reconciled to the tip"

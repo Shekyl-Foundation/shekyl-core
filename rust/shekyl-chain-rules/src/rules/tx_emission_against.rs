@@ -77,7 +77,7 @@ use shekyl_archival_retention::{
     ClaimantBondRecord, EmissionEpochSource, EmissionVerifyContext, EpochCloseInputs,
 };
 use shekyl_network::NetworkId;
-use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
+use shekyl_types::{BlockHeight, CurveTreeRoot, PCanonicalId, SettlementEpoch, ShardId, TxHash};
 
 use crate::archival::{gather_epoch_snapshot, gather_universe, EpochSnapshot, ServedAt};
 use crate::census::CenRow;
@@ -434,6 +434,52 @@ pub fn emission_epoch_facts<'id, V: ChainView<'id>>(
 /// step refuses.
 pub(crate) struct J25;
 
+/// J25's two verifications of one emission claim, its membership-only
+/// backing proof and its two hybrid auths, kept as a fact (`RV-Q4`,
+/// `POOL_OWNER_ROUND.md` §5i). Minted by J25 alone, once both have
+/// verified; a judgement handed one equal to the fact it would mint
+/// verifies neither again ([`ClaimProofs::Kept`]).
+///
+/// The key is everything the two read. The backing proof reads the
+/// transaction's bytes, the reference's anchor and depth, and the network
+/// its signable hash is framed under; the auths read the bytes, the reward
+/// commitments the bytes carry, and the network. The hash commits to every
+/// byte, the anchor is the chain's root at the reference (CEN-I12's
+/// record), and the depth is the declared one CEN-I13 admitted against
+/// it, so no block that leaves the reference standing changes the fact. A
+/// rule set is in the key as it is in [`crate::StatelessPass`]'s: a
+/// schedule step voids it. What the claim reads from the chain (CEN-J23,
+/// the record and J25's claim check) is not in it and is read again every
+/// judgement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmissionProofs {
+    txid: TxHash,
+    rule_set: RuleSet,
+    network: NetworkId,
+    anchor: CurveTreeRoot,
+    tree_depth: u8,
+}
+
+/// How one judgement of an emission claim stood on J25's two proofs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimProofs {
+    /// Verified at this judgement: no fact was kept, or the kept one was
+    /// for another key.
+    Verified(EmissionProofs),
+    /// The kept fact is this judgement's: neither was verified again.
+    Kept(EmissionProofs),
+}
+
+impl ClaimProofs {
+    /// The fact, to keep beside the claim.
+    #[must_use]
+    pub const fn proofs(&self) -> EmissionProofs {
+        match self {
+            Self::Verified(proofs) | Self::Kept(proofs) => *proofs,
+        }
+    }
+}
+
 impl Rule for J25 {
     const ROW: CenRow = CenRow::J25;
 }
@@ -470,9 +516,13 @@ impl J25 {
     /// The verify over the gathered epochs. `Ok(Err)` is this row's
     /// refusal, or J24's where the commit set is not well-defined; `Err`
     /// is the view's fault from the record read.
+    ///
+    /// The backing proof and the auths run unless `kept` is the
+    /// [`EmissionProofs`] this judgement would mint; the claim check runs
+    /// either way, first, so a refusal names the row it did before.
     #[allow(
         clippy::too_many_arguments,
-        reason = "the claim, its context, and the connecting height the window was checked at"
+        reason = "the claim, its context, the connecting height the window was checked at, and the kept proofs"
     )]
     fn verify<'id, V: ChainView<'id>>(
         cx: &TxContext<'_, NetworkId>,
@@ -483,7 +533,8 @@ impl J25 {
         reference: &ReferenceContext,
         gathered: &[GatheredEpoch<'_>],
         connecting: BlockHeight,
-    ) -> Result<Verdict<()>, ViewRead<V::Fault>> {
+        kept: Option<&EmissionProofs>,
+    ) -> Result<Verdict<ClaimProofs>, ViewRead<V::Fault>> {
         let refuse = || Err(InvalidBlock::new(Self::ROW, cx.locus()));
         let schedule = rule_set.settlement_schedule();
         let sources: Vec<EmissionEpochSource<'_>> = gathered
@@ -552,6 +603,16 @@ impl J25 {
         let Ok(claims) = emission_vin_verify_claims_under(schedule, vin, &ctx, &sources) else {
             return Ok(refuse());
         };
+        let proofs = EmissionProofs {
+            txid: cx.tx.txid_parts().hash,
+            rule_set: *rule_set,
+            network: *cx.network(),
+            anchor: reference.anchor,
+            tree_depth: reference.tree_depth,
+        };
+        if kept == Some(&proofs) {
+            return Ok(Ok(ClaimProofs::Kept(proofs)));
+        }
         let Ok(backing) = emission_vin_verify_backing(vin, &reference.anchor, layers, &signable)
         else {
             return Ok(refuse());
@@ -563,7 +624,7 @@ impl J25 {
         // `total_reward`) has no consumer on this path — see the module
         // doc.
         let _verified = emission_vin_verify(claims, backing, auth);
-        Ok(Ok(()))
+        Ok(Ok(ClaimProofs::Verified(proofs)))
     }
 }
 
@@ -605,6 +666,9 @@ const CLAIM_ROWS: [CenRow; 2] = [CenRow::J23, CenRow::J25];
 /// asked alone, the parse fails here — is refused under J23, the first row
 /// that would have read it (the I5/H10 arrangement).
 ///
+/// Yields how J25 stood on the claim's two proofs, given `kept` from a
+/// prior judgement ([`EmissionProofs`]); `None` off the class.
+///
 /// # Errors
 ///
 /// The view's fault, from the budget, denominator, record and gather
@@ -615,8 +679,9 @@ pub(crate) fn judge_emission_claim<'id, V: ChainView<'id>>(
     view: &V,
     rule_set: &RuleSet,
     reference: Option<&ReferenceContext>,
+    kept: Option<&EmissionProofs>,
     coverage: &mut RuleCoverage,
-) -> Result<Verdict<()>, ViewRead<V::Fault>> {
+) -> Result<Verdict<Option<ClaimProofs>>, ViewRead<V::Fault>> {
     if let Some((_, bytes)) = the_emission(cx) {
         let Some(vin) = J19::parse(bytes) else {
             return Ok(Err(InvalidBlock::new(J23::ROW, cx.locus())));
@@ -636,19 +701,19 @@ pub(crate) fn judge_emission_claim<'id, V: ChainView<'id>>(
         let Some(reference) = reference else {
             return Ok(Err(InvalidBlock::new(J25::ROW, cx.locus())));
         };
-        match J25::verify(
-            cx, view, rule_set, &vin, &persona, reference, &gathered, connecting,
+        let proofs = match J25::verify(
+            cx, view, rule_set, &vin, &persona, reference, &gathered, connecting, kept,
         )? {
-            Ok(()) => {}
+            Ok(proofs) => proofs,
             Err(refused) => return Ok(Err(refused)),
-        }
+        };
         coverage.insert(J25::ROW);
-        return Ok(Ok(()));
+        return Ok(Ok(Some(proofs)));
     }
     for row in CLAIM_ROWS {
         coverage.insert(row);
     }
-    Ok(Ok(()))
+    Ok(Ok(None))
 }
 
 #[cfg(test)]

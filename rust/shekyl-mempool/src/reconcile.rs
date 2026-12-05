@@ -31,14 +31,20 @@
 //! the new tip, could change only through a key image spent on the way. An
 //! entry the lookup cannot keep goes to the door, so every refusal is still
 //! the door's.
+//!
+//! An emission claim goes to the door every time, and its chain reads are
+//! read again (CEN-J23, the claimant's record, J25's claim check); its
+//! backing proof and auths are not verified again while the fact the door
+//! kept for them holds (`RV-Q4`, [`Kept`]). [`Reconciled::claims_kept`]
+//! counts the claims judged so.
 
 use std::collections::BTreeMap;
 
-use shekyl_chain_rules::{AdmissionPolicy, ChainView, StatelessPass};
+use shekyl_chain_rules::{AdmissionPolicy, ChainView, ClaimProofs, StatelessPass};
 use shekyl_types::TxHash;
 
 use crate::committed::Extension;
-use crate::door::{self, AtTip, Judged};
+use crate::door::{self, AtTip, Judged, Kept};
 use crate::pool::{Held, Pool, PoolFault};
 use crate::view::KeyImages;
 
@@ -76,6 +82,9 @@ pub struct Reconciled {
     pub removed: Vec<(TxHash, Removed)>,
     /// How the entries were re-checked.
     pub recheck: Recheck,
+    /// The emission claims the door admitted on the CEN-J25 proofs kept
+    /// from their last judgement, verifying neither again.
+    pub claims_kept: usize,
 }
 
 impl Pool {
@@ -110,7 +119,7 @@ impl Pool {
         let mut reconciled = Reconciled::default();
         let mut stood = 0;
         // Every entry's outcome, for the index.
-        let mut judged_all: BTreeMap<TxHash, Option<StatelessPass>> = BTreeMap::new();
+        let mut judged_all: BTreeMap<TxHash, Option<Kept>> = BTreeMap::new();
         let mut key_images = KeyImages::default();
         for (txid, held) in order {
             let images = held.key_images();
@@ -118,7 +127,7 @@ impl Pool {
             // reconcile), else the pass from the entry's last judgement
             // (S1, CEN-M8).
             let staged = planted.remove(txid);
-            let standing = match (&extension, &staged, &held.pass) {
+            let standing = match (&extension, &staged, &held.kept.pass) {
                 (Some(extension), None, Some(pass)) => {
                     standing_on(extension, held, &images, pass, at, self.network())
                 }
@@ -127,7 +136,10 @@ impl Pool {
             let judged = if let Some(pass) = standing {
                 stood += 1;
                 match door::policy_at(&held.tx, at, policy) {
-                    Ok(_) => Ok(*pass),
+                    Ok(_) => Ok(Kept {
+                        pass: Some(*pass),
+                        ..held.kept
+                    }),
                     Err(refused) => Err(Removed::Refused(Judged::Policy(refused))),
                 }
             } else if chain
@@ -142,9 +154,9 @@ impl Pool {
                 let judged = if let Some(Err(refused)) = staged {
                     Judged::Stateless(refused)
                 } else {
-                    let prior = match staged {
+                    let pass = match staged {
                         Some(Ok(pass)) => Some(pass),
-                        _ => held.pass,
+                        _ => held.kept.pass,
                     };
                     door::judge(
                         &held.tx,
@@ -153,18 +165,23 @@ impl Pool {
                         &key_images,
                         self.network(),
                         policy,
-                        prior.as_ref(),
+                        Kept { pass, ..held.kept },
                     )
                     .map_err(PoolFault::door)?
                 };
                 match judged {
-                    Judged::Admitted { pass, .. } => Ok(*pass),
+                    Judged::Admitted { pass, against, .. } => {
+                        if matches!(against.claim_proofs(), Some(ClaimProofs::Kept(_))) {
+                            reconciled.claims_kept += 1;
+                        }
+                        Ok(Kept::admitted(&pass, &against))
+                    }
                     refused => Err(Removed::Refused(refused)),
                 }
             };
             match judged {
-                Ok(pass) => {
-                    judged_all.insert(*txid, Some(pass));
+                Ok(kept) => {
+                    judged_all.insert(*txid, Some(kept));
                     key_images.insert(*txid, images);
                     reconciled.admitted.push(*txid);
                 }

@@ -13,7 +13,8 @@
 //! admission function. A transaction is admitted by the validator's own
 //! judgement — `shekyl_chain_rules::judge_slot_stateless` at
 //! `TxSlot::Lone`, the function `form` runs per slot, then
-//! `shekyl_chain_rules::tx_against` over [`PoolView`], then
+//! `shekyl_chain_rules::judge_lone_against` (`tx_against` at `Lone`) over
+//! [`PoolView`], then
 //! `shekyl_chain_rules::policy_form` — and by nothing written here. No
 //! proof, signature or range proof is verified in this crate, and no
 //! consensus or policy predicate is restated in it. If a change here needs
@@ -73,7 +74,7 @@ pub use block::Offers;
 #[cfg(feature = "pool")]
 pub use committed::{CommittedBlock, TipChange};
 #[cfg(feature = "pool")]
-pub use door::{judge, stateless, AtTip, DoorFault, Judged};
+pub use door::{judge, stateless, AtTip, DoorFault, Judged, Kept};
 #[cfg(feature = "pool")]
 pub use evict::Evicted;
 pub use policy::Limits;

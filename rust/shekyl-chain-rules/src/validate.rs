@@ -77,7 +77,7 @@ use crate::rules::tx::{H1, H10, H11, H14, H15, H16, H17, H18, H19, H21, H22, H3,
 use crate::rules::tx_against::{judge_reference, judge_signatures, I7, L1};
 use crate::rules::tx_bond::judge_bond_post;
 use crate::rules::tx_emission::{J19, J20, J22, J24};
-use crate::rules::tx_emission_against::judge_emission_claim;
+use crate::rules::tx_emission_against::{judge_emission_claim, ClaimProofs, EmissionProofs};
 use crate::rules::tx_extra::{I19, I20};
 use crate::rules::tx_inputs::{I1, I14, I16, I4, I5, I6, I8, I9, J11, J12, J28};
 use crate::rules::{self, FormContext};
@@ -977,6 +977,84 @@ pub fn tx_against<'id, V: ChainView<'id>>(
     verified: Option<VerifiedReference>,
     attempt: FormAttempt,
 ) -> Result<Verdict<RuleCoverage>, Fault<V::Fault>> {
+    Ok(
+        judge_against(tx, slot, view, rule_set, network, verified, attempt, None)?
+            .map(|pass| pass.coverage),
+    )
+}
+
+/// What [`judge_lone_against`] established for a transaction at
+/// [`TxSlot::Lone`]: the rows it recorded, and for an emission claim how
+/// CEN-J25 stood on its two proofs, whose fact the pool keeps beside the
+/// claim (`RV-Q4`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgainstPass {
+    coverage: RuleCoverage,
+    claim_proofs: Option<ClaimProofs>,
+}
+
+impl AgainstPass {
+    /// The rows the judgement recorded.
+    #[must_use]
+    pub const fn coverage(&self) -> RuleCoverage {
+        self.coverage
+    }
+
+    /// How J25 stood on an emission claim's two proofs; `None` off the
+    /// class.
+    #[must_use]
+    pub const fn claim_proofs(&self) -> Option<ClaimProofs> {
+        self.claim_proofs
+    }
+}
+
+/// [`tx_against`] at [`TxSlot::Lone`] for a transaction the pool holds,
+/// handed what it kept from its last judgement: an emission claim's
+/// [`EmissionProofs`] (`RV-Q4`). J25 verifies the claim's backing proof and
+/// auths again only when `kept` is not the fact this judgement would mint;
+/// every row that reads the chain reads it, and a refusal is the row
+/// [`tx_against`] names. `validate` never passes a kept fact: a block's
+/// claims are verified in its own judgement.
+///
+/// # Errors
+///
+/// As [`tx_against`].
+pub fn judge_lone_against<'id, V: ChainView<'id>>(
+    tx: &Transaction,
+    view: &V,
+    rule_set: &RuleSet,
+    network: &NetworkId,
+    verified: Option<VerifiedReference>,
+    kept: Option<&EmissionProofs>,
+) -> Result<Verdict<AgainstPass>, Fault<V::Fault>> {
+    judge_against(
+        tx,
+        TxSlot::Lone,
+        view,
+        rule_set,
+        network,
+        verified,
+        FormAttempt::FIRST,
+        kept,
+    )
+}
+
+/// [`tx_against`]'s body, with the kept proofs [`judge_lone_against`]
+/// hands J25.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "tx_against's seven and the kept proofs"
+)]
+fn judge_against<'id, V: ChainView<'id>>(
+    tx: &Transaction,
+    slot: TxSlot,
+    view: &V,
+    rule_set: &RuleSet,
+    network: &NetworkId,
+    verified: Option<VerifiedReference>,
+    attempt: FormAttempt,
+    kept: Option<&EmissionProofs>,
+) -> Result<Verdict<AgainstPass>, Fault<V::Fault>> {
     // The rule set reaches the archival rows here: J15's reorg cap and
     // settlement schedule, J16's current epoch at the connecting height
     // (`judge_bond_post`), J23's close heights and J25's schedule
@@ -1034,16 +1112,20 @@ pub fn tx_against<'id, V: ChainView<'id>>(
     // context and the statics' operands (J25), then the fee inputs' FCMP++
     // proof as I15's over the `ToKey` subset (J26). Before the signatures,
     // as the C++ verifies the claim before `verify_transaction_pqc_auth`.
-    match judge_emission_claim(&cx, view, rule_set, reference.as_ref(), &mut coverage)? {
-        Ok(()) => {}
-        Err(refused) => return Ok(Err(refused)),
-    }
+    let claim_proofs =
+        match judge_emission_claim(&cx, view, rule_set, reference.as_ref(), kept, &mut coverage)? {
+            Ok(claim_proofs) => claim_proofs,
+            Err(refused) => return Ok(Err(refused)),
+        };
     // The signature sequence (CEN-I17/I18) and the proofs (I15, J26, J27's
     // verify) ran in `form` — nothing they read is the chain's
     // (2026-10-16). What this stage holds for them is above: the context
     // the chain yields, compared with the claim the proof was verified
     // under.
-    Ok(Ok(coverage))
+    Ok(Ok(AgainstPass {
+        coverage,
+        claim_proofs,
+    }))
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ use shekyl_wire::transaction::Input;
 use shekyl_wire::Transaction;
 
 use crate::committed::{Committed, Extension, TipChange};
-use crate::door::{AtTip, DoorFault, Judged};
+use crate::door::{AtTip, DoorFault, Judged, Kept};
 use crate::policy::Limits;
 use crate::policy::{AdmissionRank, FeeRate};
 use crate::record::{PoolRecord, ReceivedHour};
@@ -168,34 +168,31 @@ impl<F> PoolFault<F> {
 }
 
 /// One held transaction: the parsed body, its record, the weight and fee,
-/// which the bytes say, and the door's stateless pass (CEN-M8's cache and
-/// more: the review of #1102, S1).
+/// which the bytes say, and what the door's last admission of it left to
+/// keep (CEN-M8's cache and more: the review of #1102, S1; `RV-Q4`).
 #[derive(Clone, Debug)]
 pub(crate) struct Held {
     pub(crate) tx: Arc<Transaction>,
     pub(crate) record: PoolRecord,
     pub(crate) weight: u64,
     pub(crate) fee: AtomicUnits,
-    /// The door's step 1 when it last admitted this transaction, which
-    /// holds while its rule set and its claim do; `None` for an entry held
-    /// without the door (a test's plant).
-    pub(crate) pass: Option<StatelessPass>,
+    /// The door's step-1 pass and, for an emission claim, its CEN-J25
+    /// proofs, when it last admitted this transaction; each holds while its
+    /// key does. Nothing for an entry held without the door (a test's
+    /// plant).
+    pub(crate) kept: Kept,
 }
 
 impl Held {
     /// `tx` under `record`, its weight and fee read off its bytes.
-    pub(crate) fn of(
-        tx: impl Into<Arc<Transaction>>,
-        record: PoolRecord,
-        pass: Option<StatelessPass>,
-    ) -> Self {
+    pub(crate) fn of(tx: impl Into<Arc<Transaction>>, record: PoolRecord, kept: Kept) -> Self {
         let tx: Arc<Transaction> = tx.into();
         Self {
             weight: u64::try_from(tx.weight()).unwrap_or(u64::MAX),
             fee: AtomicUnits::from_raw(fee_paid(&tx)),
             tx,
             record,
-            pass,
+            kept,
         }
     }
 
@@ -419,14 +416,14 @@ impl Pool {
         if let Some(duplicate) = self.duplicate(&txid, scope, chain)? {
             return Ok(Admission::Duplicate(duplicate));
         }
-        let (pass, evicted, work) = match self.walk_fresh(&tx, scope, step1, chain, at, policy)? {
+        let (kept, evicted, work) = match self.walk_fresh(&tx, scope, step1, chain, at, policy)? {
             fresh::Walked::PoolFull => return Ok(Admission::PoolFull),
             fresh::Walked::Refused(judged) => return Ok(Admission::Refused(judged)),
             fresh::Walked::Room {
-                pass,
+                kept,
                 evicted,
                 work,
-            } => (pass, evicted, work),
+            } => (kept, evicted, work),
         };
         // F41's one final check: judged against what the caller may know,
         // an offer that is, or conflicts with, an entry held unshown is
@@ -441,7 +438,7 @@ impl Pool {
         for gone in &evicted {
             self.drop_held(gone);
         }
-        self.hold(txid, Held::of(tx, record, Some(pass)));
+        self.hold(txid, Held::of(tx, record, *kept));
         if let Some(tip) = at.tip() {
             self.note_admitted(chain, tip);
         }
@@ -553,7 +550,7 @@ impl Pool {
         self.held
             .iter()
             .filter(|(_, held)| {
-                !held.pass.as_ref().is_some_and(|pass| {
+                !held.kept.pass.as_ref().is_some_and(|pass| {
                     pass.standing_under(&held.tx, at.rule_set(), self.network(), at.claims())
                         .is_some()
                 })
@@ -585,12 +582,12 @@ impl Pool {
     }
 
     /// Put a reconcile's outcome in the index: each entry's judgement
-    /// (`None` drops it, `Some` is the door's pass), and the key-image map
+    /// (`None` drops it, `Some` is what the door's admission keeps), and the key-image map
     /// the reconcile built beside the live one. The shown map is built
     /// again from what stays.
     pub(crate) fn install(
         &mut self,
-        judged: &BTreeMap<TxHash, Option<StatelessPass>>,
+        judged: &BTreeMap<TxHash, Option<Kept>>,
         key_images: KeyImages,
     ) {
         for (txid, outcome) in judged {
@@ -598,9 +595,9 @@ impl Pool {
                 None => {
                     self.held.remove(txid);
                 }
-                Some(pass) => {
+                Some(kept) => {
                     if let Some(held) = self.held.get_mut(txid) {
-                        held.pass = Some(*pass);
+                        held.kept = *kept;
                     }
                 }
             }
@@ -680,7 +677,7 @@ impl Pool {
     /// owner's failure paths), never of what it admits. Test builds only.
     pub fn plant(&mut self, tx: Transaction, record: PoolRecord) -> TxHash {
         let txid = tx.txid_parts().hash;
-        self.hold(txid, Held::of(tx, record, None));
+        self.hold(txid, Held::of(tx, record, Kept::default()));
         txid
     }
 }
