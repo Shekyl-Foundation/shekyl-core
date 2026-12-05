@@ -1,6 +1,6 @@
 # Wire size system: rulings
 
-**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-11-28 (`WSZ-4` amended).** Nothing here is built. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), a draft for adversarial review.
+**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-05 (`WSZ-8` amended: K is derived from the protocol).** Nothing here is built. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), a draft for adversarial review.
 
 **Identifier family:** `WSZ-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `WSZ-0`–`WSZ-8` are the rulings below. `CBS-` identifiers are [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md)'s.
 
@@ -82,7 +82,7 @@ A protocol constant K, per connection and direction, the same for every node. "I
 
 Rejected: a node-wide total divided by the connection count. A peer cannot know it, and probing it would reveal the connection count. The node-wide bound is in bytes (WSZ-4).
 
-K's value comes from the texture run.
+K's value comes from the texture run. **Amended 2026-12-05 (`WSZ-8`):** K is derived from the protocol.
 
 ### WSZ-7. The send-side schedule — RULED 2026-11-21 (Rick)
 One schedule that cannot see content.
@@ -109,6 +109,8 @@ Design now, build beside the texture run, figures provisional. "yes, a and this 
 5. The CPU and platform tests run on the built layer. They set F, the pools and the session share, and clear WSZ-1's provisional mark.
 6. The texture run is repeated on the new wire: the "after" reading against the pass mark (`CBS-E5`), which also decides filler (`CBS-E3`).
 7. The Noise flip's rehearsal and flag day follow, on the final wire.
+
+**Amended 2026-12-05 (Rick): "yes."** K is derived from the protocol, not from the texture run. The `CBS-E1` captures see encrypted bytes per connection, never messages, so no capture can count messages in flight; step 4 listing K among the texture run's figures was the design agent's error. K is the most messages one session legitimately has unfinished at once in one direction, from the protocol's own concurrency (chain sync's outstanding requests, the relay's messages). The "after" run (step 6) checks it. `CBS-E1`'s tables ([`cbs_e1_link_texture_20261120.md`](../benchmarks/cbs_e1_link_texture_20261120.md), results 2026-12-05) give the piece size and the floor rate, and the speed-up curve up to 185 transactions an hour, a quarter of the design load; the rest of the curve comes from the "after" run with the load generator fixed. Steps 4 and 6 read with this amendment.
 
 Effect on cover by shape: `CBS-E6` and `CBS-E7` are answered by cells, interleaving and K. `CBS-E2` stands (a relay validates a whole transaction before forwarding). `CBS-E3` and `CBS-E5` wait for step 6.
 
