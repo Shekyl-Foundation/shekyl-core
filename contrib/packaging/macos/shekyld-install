@@ -404,12 +404,15 @@ cleanup()
 		# Loading the plist starts the service (RunAtLoad), so it is
 		# loaded again only if the service was running; a stopped one
 		# stays stopped, and its plist starts it at the next boot as
-		# before.
+		# before. launchd refuses to load a disabled label, and a
+		# running service can have one (a disable acts at the next
+		# load), so the label is enabled first.
 		if [ -n "$running" ] && [ -n "$put_back" ]; then
-			{ [ -n "$previous" ] && launchctl bootstrap system "$plist"; } || put_back=""
+			{ [ -n "$previous" ] && launchctl enable "system/$label" && launchctl bootstrap system "$plist"; } || put_back=""
 		fi
-		# The run enabled the label; one that was disabled is disabled
-		# again, or the next boot would start it.
+		# The run enabled the label, or the restart above did; one that
+		# was disabled is disabled again, or the next boot would start
+		# it.
 		if [ -n "$disabled" ]; then
 			launchctl disable "system/$label" || put_back=""
 		fi
@@ -520,10 +523,17 @@ job="$(launchctl print "system/$label" 2>/dev/null)" || job=""
 if printf '%s\n' "$job" | awk '$1 == "pid" && $2 == "=" { found = 1 } END { exit !found }'; then
 	running=1
 fi
+# launchctl prints a disabled label as "disabled" (macOS 27) or "true"
+# (older releases), an enabled one as "enabled" or "false", and leaves
+# out a label never enabled or disabled. Anything else is refused, not
+# taken for enabled.
 overrides="$(launchctl print-disabled system)" || die "launchctl could not say whether $label is disabled: $overrides"
-if printf '%s\n' "$overrides" | awk -v k="\"$label\"" '$1 == k && $3 == "disabled" { found = 1 } END { exit !found }'; then
-	disabled=1
-fi
+state="$(printf '%s\n' "$overrides" | awk -v k="\"$label\"" '$1 == k && $2 == "=>" { print $3 }')"
+case "$state" in
+disabled | true) disabled=1 ;;
+enabled | false | "") ;;
+*) die "launchctl print-disabled system gives $label as \"$state\", which this run cannot read; nothing of the service changed" ;;
+esac
 if [ -e "$plist" ]; then
 	previous="$(mktemp)"
 	cp "$plist" "$previous"

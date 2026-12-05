@@ -92,7 +92,8 @@ Five checks over an enumerated set of files:
    home's network directory and the log file is under
    `/var/log/shekyl/@NETWORK@`. The supervisor runs the `shekyld` beside
    it with `--config-verify` before every start (the unit's
-   `ExecStartPre`), its `restart_seconds` is the shipped unit's
+   `ExecStartPre`), waits for it and starts the daemon only when it exits
+   0, and runs `shekyld` nowhere else; its `restart_seconds` is the shipped unit's
    `RestartSec`, and its clean set is the FreeBSD script's. The installer
    runs one at a time (`shlock`), removes what a stopped run made (an EXIT
    trap), never reads a `dscl` query through a pipe, and refuses a path to
@@ -119,8 +120,12 @@ Five checks over an enumerated set of files:
    `/etc/shekyl` (root:shekyl 0750, as `shekyl.tmpfiles` makes it on
    Linux), each through make_dir, which refuses a link and clears the
    directory's own access control list straight after install -d, parent
-   before child. A rollback also disables again a label that was disabled,
-   and a stale backup is removed before the stop.
+   before child. It reads a disabled label in both spellings
+   `launchctl print-disabled` uses (`disabled`, or `true` on older
+   releases) and refuses any value it cannot read. A rollback enables the
+   label before it starts the service again (launchd refuses to load a
+   disabled label) and disables again a label that was disabled, and a
+   stale backup is removed before the stop.
    A record it created is reported removed only when the directory says
    it is gone (`eDSRecordNotFound`).
 
@@ -570,10 +575,22 @@ def check_macos(
 
     if not re.search(r'^\s*shekyld="\$\(dirname "\$0"\)/shekyld"$', supervise_text, flags=re.M):
         errors.append(f"{supervise_rel}: does not run the shekyld beside it (shekyld=\"$(dirname \"$0\")/shekyld\")")
-    if not re.search(r'^\s*"\$shekyld" "\$@" --config-verify &$', supervise_text, flags=re.M):
-        errors.append(f"{supervise_rel}: does not check the configuration (\"$shekyld\" \"$@\" --config-verify) before a start")
-    if not re.search(r'^\s*"\$shekyld" "\$@" &$', supervise_text, flags=re.M):
-        errors.append(f"{supervise_rel}: does not run \"$shekyld\"")
+    # Each start is the check, its wait, and the daemon only when the check
+    # exited 0; the check and the daemon are the only two runs of shekyld.
+    verify_then_start = (
+        r'^([ \t]*)"\$shekyld" "\$@" --config-verify &\n\1child=\$!\n\1wait "\$child"\n\1status=\$\?\n\1child=0\n'
+        r'\1if \[ "\$status" -eq 0 \]; then\n\1\t"\$shekyld" "\$@" &\n'
+    )
+    if not re.search(verify_then_start, supervise_text, flags=re.M):
+        errors.append(
+            f"{supervise_rel}: does not check the configuration before a start (\"$shekyld\" \"$@\" --config-verify, "
+            "its wait, then \"$shekyld\" \"$@\" only if the check exited 0)"
+        )
+    runs = re.findall(r'^[ \t]*"\$shekyld"', supervise_text, flags=re.M)
+    if len(runs) != 2:
+        errors.append(
+            f"{supervise_rel}: runs \"$shekyld\" {len(runs)} times, not twice (the check and the daemon it allows)"
+        )
     if not re.search(r"^\s*trap on_stop HUP INT TERM$", supervise_text, flags=re.M):
         errors.append(
             f"{supervise_rel}: does not stop the daemon and exit 0 on SIGHUP, SIGINT and SIGTERM (trap on_stop HUP INT TERM); "
@@ -667,12 +684,25 @@ def check_macos(
             f"{installer_rel}: does not remove a stale $home.old before the stop; a removal that fails after it "
             "leaves the service stopped with nothing to put back"
         )
-    if '\t\tif [ -n "$disabled" ]; then\n\t\t\tlaunchctl disable "system/$label"' not in cleanup_body or (
-        "launchctl print-disabled system" not in installer_text
-    ):
+    disabled_read = (
+        "launchctl print-disabled system" in installer_text
+        and re.search(r'^disabled \| true\) disabled=1 ;;\nenabled \| false \| ""\) ;;\n\*\) die ', installer_text, flags=re.M)
+    )
+    if not disabled_read:
+        errors.append(
+            f"{installer_rel}: does not read a disabled label in either spelling launchctl print-disabled uses "
+            '("disabled" or "true"; "enabled", "false" or absent is enabled) and refuse any other; a disabled '
+            "label read as enabled stays enabled after a rollback"
+        )
+    if '\t\tif [ -n "$disabled" ]; then\n\t\t\tlaunchctl disable "system/$label"' not in cleanup_body:
         errors.append(
             f"{installer_rel}: a rollback does not disable again a label that was disabled (launchctl print-disabled "
             "before the run; launchctl disable in cleanup()); the run enabled it, and the next boot would start it"
+        )
+    if 'launchctl enable "system/$label" && launchctl bootstrap system "$plist"' not in cleanup_body:
+        errors.append(
+            f"{installer_rel}: a rollback does not enable the label before it starts the service again; launchd "
+            "refuses to load a disabled label, and a running service can have one"
         )
     restart_gate = '\tif [ -n "$running" ] && [ -n "$put_back" ]; then'
     pid_probe = 'if printf \'%s\\n\' "$job" | awk \'$1 == "pid" && $2 == "=" { found = 1 } END { exit !found }\'; then\n\trunning=1\n'
@@ -1322,7 +1352,11 @@ def selftest() -> int:
             ("a plist that runs the daemon directly is named", 0, "<string>/bin/sh</string>\n\t\t<string>/usr/local/libexec/shekyl/@NETWORK@/shekyld-supervise</string>", "<string>/usr/local/libexec/shekyl/@NETWORK@/shekyld</string>", ["does not run /bin/sh /usr/local/libexec/shekyl/@NETWORK@/shekyld-supervise"]),
             ("a plist that runs a supervisor shared by every network is named", 0, "<string>/usr/local/libexec/shekyl/@NETWORK@/shekyld-supervise</string>", "<string>/usr/local/libexec/shekyl/shekyld-supervise</string>", ["does not run /bin/sh /usr/local/libexec/shekyl/@NETWORK@/shekyld-supervise"]),
             ("a plist that does not parse is named", 0, "</dict>\n</plist>", "</plist>", ["does not parse as a property list"]),
-            ("a supervisor with no check before a start is named", 1, '"$shekyld" "$@" --config-verify &', "true &", ["does not check the configuration"]),
+            ("a supervisor with no check before a start is named", 1, '"$shekyld" "$@" --config-verify &', "true &", ["does not check the configuration before a start", 'runs "$shekyld" 1 times']),
+            ("a supervisor that starts the daemon before the check is named", 1, '"$shekyld" "$@" --config-verify &\n\t\tchild=$!\n\t\twait "$child"\n\t\tstatus=$?\n\t\tchild=0\n\t\tif [ "$status" -eq 0 ]; then\n\t\t\t"$shekyld" "$@" &', '"$shekyld" "$@" &\n\t\tchild=$!\n\t\twait "$child"\n\t\tstatus=$?\n\t\tchild=0\n\t\tif [ "$status" -eq 0 ]; then\n\t\t\t"$shekyld" "$@" --config-verify &', ["does not check the configuration before a start"]),
+            ("a supervisor that starts the daemon whatever the check says is named", 1, 'if [ "$status" -eq 0 ]; then', "if :; then", ["does not check the configuration before a start"]),
+            ("a supervisor that does not wait for the check is named", 1, '&\n\t\tchild=$!\n\t\twait "$child"\n', '&\n\t\tchild=$!\n', ["does not check the configuration before a start"]),
+            ("a supervisor that starts the daemon outside the check is named", 1, "\twhile :; do", '\t"$shekyld" "$@" &\n\twhile :; do', ['runs "$shekyld" 3 times']),
             ("a supervisor that runs a shekyld not beside it is named", 1, 'shekyld="$(dirname "$0")/shekyld"', 'shekyld=/usr/local/libexec/shekyl/shekyld', ["does not run the shekyld beside it"]),
             ("a supervisor restart delay off the shipped unit is named", 1, "restart_seconds=30", "restart_seconds=10", ["restart_seconds is 10, not the shipped unit's RestartSec=30"]),
             ("a supervisor that restarts exit 130 is named", 1, "0 | 129 | 130 | 141 | 143)", "0 | 129 | 141 | 143)", ["retries a clean exit"]),
@@ -1342,6 +1376,9 @@ def selftest() -> int:
             ("an installer that makes the network's log directory before its parent is named", 2, 'make_dir root shekyl 0750 /var/log/shekyl\nmake_dir shekyl shekyl 0750 "/var/log/shekyl/$network"', 'make_dir shekyl shekyl 0750 "/var/log/shekyl/$network"\nmake_dir root shekyl 0750 /var/log/shekyl', ["does not make /var/log/shekyl before"]),
             ("an installer that removes a stale backup after the stop is named", 2, 'trap \'\' HUP INT TERM\nrm -rf "$home.old"\n', "trap '' HUP INT TERM\n", ["does not remove a stale $home.old before the stop"]),
             ("an installer whose rollback leaves a disabled label enabled is named", 2, '\t\t\tlaunchctl disable "system/$label"', '\t\t\t:', ["does not disable again a label that was disabled"]),
+            ("an installer whose rollback restarts a disabled label without enabling it is named", 2, 'launchctl enable "system/$label" && launchctl bootstrap system "$plist"', 'launchctl bootstrap system "$plist"', ["does not enable the label before it starts the service again"]),
+            ("an installer that reads only one spelling of a disabled label is named", 2, "disabled | true) disabled=1 ;;", "disabled) disabled=1 ;;", ["does not read a disabled label in either spelling"]),
+            ("an installer that takes an unread label state for enabled is named", 2, '*) die "launchctl print-disabled system gives', '*) : "launchctl print-disabled system gives', ["does not read a disabled label in either spelling"]),
             ("an installer that takes a failed read for a removed record is named", 2, "*eDSRecordNotFound*) continue ;;", "*) continue ;;", ["confirms a removed record"]),
             ("an installer that keeps the archive's ACLs on the copy is named", 2, 'chmod -R -N "$stage"\n', "", ["with no access control list"]),
             ("an installer that drops a swap stopped between its moves is named", 2, "swapping=1\n", "", ["does not put back the copy"]),

@@ -343,7 +343,8 @@ it accepts, the installer stops the service, puts the new copy in place,
 writes `/Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist` and
 starts it. If anything fails after the stop, the installer puts back the
 copy and the plist it found, starts the service again if it was
-running, and leaves a service you disabled disabled. launchd starts it again at every boot. The settings file is
+running, and leaves a service you disabled disabled. launchd starts it
+again at every boot. The settings file is
 `/etc/shekyl/shekyld-<network>.toml` when you make one (root:shekyl 0640).
 Running the installer again, from this archive or a newer one, reinstalls
 that network's copy and restarts its service; another network on the same
@@ -351,8 +352,9 @@ computer keeps running on its own copy, so two networks can run different
 releases.
 
 The daemon runs as `shekyl` with `--service`. Before every start the
-supervisor checks the configuration with the same arguments, and it
-restarts the daemon 30 seconds after a failed exit. A clean stop stays
+supervisor checks the configuration with the same arguments, and starts
+the daemon only if the check passes; it restarts the daemon 30 seconds
+after a failed exit or a refused check. A clean stop stays
 stopped. If the supervisor itself is killed, launchd starts it again. A
 refused start is in `/var/log/shekyl/<network>/launchd.log`.
 `sudo launchctl bootout system/org.shekyl.shekyld.testnet` stops the
