@@ -23,6 +23,16 @@
 #                         constant budgets. Several constants name one path
 #                         set when they share one cost, and that cost is
 #                         acknowledged once.
+#   compiler_built        whether rustc built the code the number measures.
+#                         A row that says false gives its
+#                         `compiler_independent_reason` (the device's own
+#                         library, network latency, a scheduler weight).
+#
+# A `[[toolchain]]` entry whose commit moves the pinned channel stales every
+# compiler-built constant captured before it: such a row may not stay
+# current, and that commit is a valid `stale_since` for it although it
+# touches none of its paths (Rick, 2026-12-05). The gate reads the channel
+# from git, at the commit and at its first parent.
 #
 # A path set is heard once. `stale_through` lists the commits to its spec
 # a stale constant has heard, each with a note on what the change does to
@@ -285,6 +295,7 @@ defined_in = "config/consensus_constants.json"
 needle = '"block_weight_short_term_surge_factor": 2'
 measured_by = ["BA-T2", "BA-T10"]
 status = "stale"
+compiler_built = true
 stale_since = "fcc63aef32b3bd7703c6a18d9e393477d84401a1"
 carrier = "BA-T10 (BA-G4, BA-Q10). The collision with #1575 is resolved as option (b) (Rick, 2026-11-29): this row is stale at #1575's commit, and those commits are not cost-neutral. #1575's RandomX rounding fix moved RandomX +5.6 % on the floor device, and RandomX enters surge_max. S stays 2, held by ruling until the surge bound is derived dynamically (Rick, 2026-11-28 and 2026-11-29); no re-measurement and no re-sweep. For information, the 2026-11-29 zone re-check (docs/benchmarks/gap7_zone_recheck_pi4_rust_20261129T061205Z.txt, on a merge of #1543 and #1575) recomposes the lone bracket at depth 14 to 2.012 from 2026-11-28's slot cells with its own RandomX and lone Bp+, or 2.002 if the cells carry its +0.52 % fill drift; the lone bracket was not re-measured on the combined tree. The zone row is unchanged and stays with EUP-5 G. What re-signs S is the pre-genesis follow-up 'One surge factor at every tree depth' (docs/FOLLOWUPS.md, EUP-5 G)."
 capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20261128T062911Z.txt"
@@ -300,6 +311,7 @@ defined_in = "config/consensus_constants.json"
 needle = '"block_weight_full_reward_zone_bytes": 300000'
 measured_by = ["BA-T10"]
 status = "stale"
+compiler_built = true
 stale_since = "20738bf714be3e7b31cca47fe3d614d7d7f55021"
 carrier = "BA-T10 (BA-G4, BA-Q10). PL-D3 changed the FCMP++ proof nine days after the capture. The re-check ran on 2026-11-29 (docs/benchmarks/gap7_zone_recheck_pi4_rust_20261129T061205Z.txt) on a merge of #1543 and #1575 that no branch holds, so it cannot be this row's capture: the row turns current at a capture on a commit that holds both."
 capture = "docs/benchmarks/gap7_block_verify_pi4_rust_20260905T181144Z.txt"
@@ -339,6 +351,7 @@ defined_in = "rust/shekyl-wire/src/transaction.rs"
 needle = "pub const MAX_FCMP_INPUTS: usize = weight::derive_input_cap();"
 measured_by = ["BA-T10"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T10. The cap is weight::derive_input_cap() (ICD-R1). The 2026-09-24 input-count runs are quoted in CHAIN_RULES_SLICE_6.md section 5.4 and have no capture in the tree; the verify cost across the derived cap is unmeasured."
 path_set = "fcmp-inputs"
 disposition = "floor"
@@ -363,6 +376,7 @@ defined_in = "rust/shekyl-curve-generators/src/lib.rs"
 needle = "pub const MAX_TREE_DEPTH: u8 = 14;"
 measured_by = ["BA-T10"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T10. The constant is the derived maximum, 14 (ICD-R9). Nothing is measured past depth 7. The surge factor was signed on a depth-24 composition (BA-G4); that depth is no longer a tree the protocol admits, and the verify cost through depth 14 is unmeasured."
 path_set = "fcmp-tree-depth"
 disposition = "floor"
@@ -401,6 +415,7 @@ defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_MASKS_AND_PROOF_D2_MS: [f64; 22] = ["
 measured_by = ["BA-T1", "BA-T10"]
 status = "stale"
+compiler_built = true
 stale_since = "e296b623c1c29167df6fc4f44f1d1004d17f14b3"
 carrier = "BA-T10. CA-2 (#1599) passes the field's nine carry and borrow masks through shekyl-ct-barrier, measured at +0.0% to +2.2% per field operation on the floor device, so the masks-and-proof term is at most 2.2% above its 4354a1cf1d capture. The cell's next floor session reads it."
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
@@ -416,6 +431,7 @@ defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 1.0121;"
 measured_by = ["BA-T10"]
 status = "current"
+compiler_built = true
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
 capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
 rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, in the CEN-I4 floor session (ICD-R5, 2026-11-27) with the cells it composes into."
@@ -428,6 +444,7 @@ defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0145;"
 measured_by = ["BA-T10"]
 status = "current"
+compiler_built = true
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
 capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
 rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
@@ -440,6 +457,7 @@ defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.911;"
 measured_by = ["BA-T10"]
 status = "current"
+compiler_built = true
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
 capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
 rev_source = "capture header. bp_lone at the 1-input 2-output shape on the constant-time opening, in the CEN-I4 floor session with the cells it composes into."
@@ -452,6 +470,7 @@ defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.919;"
 measured_by = ["BA-T10"]
 status = "current"
+compiler_built = true
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
 capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
 rev_source = "capture header. bp_lone at the tail shape, which at the derived cap is 22 inputs: the row's name is the 8-input cap's. Same session as the cells; the cells take the larger of this reading and the 1-input one."
@@ -472,6 +491,8 @@ defined_in = "rust/shekyl-relay-privacy/src/verify_cost.rs"
 needle = "const PI4_AES_BYTES_PER_SEC: f64 = 138_998_050.0;"
 measured_by = ["BA-T10"]
 status = "current"
+compiler_built = false
+compiler_independent_reason = "The floor device's OpenSSL AES throughput: a library on the device, not code this tree builds."
 capture = "docs/benchmarks/ba_t10_aes_pi4_20261129T222517Z.txt"
 capture_rev = "a05eb9d211140ec7a1d1348019bea6217e1b2d55"
 rev_source = "the commit that set the literal from the capture. openssl speed on the floor device's distribution OpenSSL, not built from this tree: AES-128-CTR at the 8 KB block, median of three rounds, one core, the node stopped (BA-T10, 2026-11-29). The 2026-08-21 reading is within 0.003 %."
@@ -492,6 +513,7 @@ defined_in = "rust/shekyl-relay-privacy/src/verify_cost.rs"
 needle = "pub const ANON_ZONE_TRANSIT_ASSUMPTION_MS: f64 = 1_625.0;"
 measured_by = ["BA-T9"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T9 (BA-G8). An assumption, declared as such; one Tor stem has been timed (FOLLOWUPS, the anonymity hop on the floor)."
 path_set = "relay-anon-transit"
 disposition = "floor"
@@ -511,6 +533,7 @@ defined_in = "rust/shekyl-relay-privacy/src/verify_cost.rs"
 needle = "pub const ADOPTED_TRANSIT_ASSUMPTION_MS: f64 = 50.0;"
 measured_by = ["BA-T9"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T9 (BA-G8). An assumption, declared as such in place."
 path_set = "relay-adopted-transit"
 disposition = "floor"
@@ -526,6 +549,7 @@ defined_in = "rust/shekyl-relay-privacy/src/params.rs"
 needle = "pub const FLUFF_RETURN: DerivationMs = DerivationMs::model(3_250);"
 measured_by = ["BA-T9"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T9 (BA-G8). A simulated figure from an earlier graph; its own comment says it has not been re-measured."
 path_set = "relay-fluff"
 disposition = "floor"
@@ -655,6 +679,7 @@ defined_in = "config/consensus_constants.json"
 needle = '"archival_shard_length_bytes": 3000000'
 measured_by = ["BA-T7"]
 status = "stale"
+compiler_built = true
 stale_since = "2ebb1da6074825e7678f658bccc6e9c51693d348"
 carrier = "chain forge F4 (CF-4, Chain L at first-compact-join: a persona joined on closed shards, which the instrument serves and fetches; the run itself is then a floor and Tor session). BA-T7 (BA-G3, BA-Q5). PR #954 made the serve path read each shard twice and digest it per response."
 capture = "docs/benchmarks/w2_ladder_interleaved_pow_on_20261001.tsv"
@@ -671,6 +696,7 @@ defined_in = "config/consensus_constants.json"
 needle = '"archival_attestation_anchor_lag_blocks": 4'
 measured_by = ["BA-T7"]
 status = "stale"
+compiler_built = true
 stale_since = "2ebb1da6074825e7678f658bccc6e9c51693d348"
 carrier = "chain forge F4 (CF-4, Chain L at first-compact-join: a persona joined on closed shards, which the instrument serves and fetches; the run itself is then a floor and Tor session). BA-T7 (BA-G3, BA-Q5). PR #954 made the serve path read each shard twice and digest it per response."
 capture = "docs/benchmarks/w2_ladder_soak_pow_off_20260930.tsv"
@@ -687,6 +713,7 @@ defined_in = "docs/completed/ARCHIVAL_SHARD_T_DERIVATION.md"
 needle = "on that table: 2 retries."
 measured_by = ["BA-T7"]
 status = "stale"
+compiler_built = true
 stale_since = "2ebb1da6074825e7678f658bccc6e9c51693d348"
 carrier = "chain forge F4 (CF-4, Chain L at first-compact-join: a persona joined on closed shards, which the instrument serves and fetches; the run itself is then a floor and Tor session). BA-T7 (BA-G3, BA-Q5). PR #954 made the serve path read each shard twice and digest it per response."
 capture = "docs/benchmarks/w2_ladder_soak_pow_off_20260930.tsv"
@@ -703,6 +730,7 @@ defined_in = "rust/shekyl-economics-sim/src/mn_feasibility.rs"
 needle = "p_attempt: 0.30,"
 measured_by = ["BA-T7"]
 status = "stale"
+compiler_built = true
 stale_since = "2ebb1da6074825e7678f658bccc6e9c51693d348"
 carrier = "chain forge F4 (CF-4, Chain L at first-compact-join: a persona joined on closed shards, which the instrument serves and fetches; the run itself is then a floor and Tor session). BA-T7 (BA-G3, BA-Q5). PR #954 made the serve path read each shard twice and digest it per response."
 capture = "docs/benchmarks/w2_ladder_interleaved_pow_on_20261001.tsv"
@@ -719,6 +747,7 @@ defined_in = "docs/completed/ARCHIVAL_SHARD_T_DERIVATION.md"
 needle = "18,229 pairs"
 measured_by = ["BA-T5"]
 status = "stale"
+compiler_built = true
 stale_since = "2ebb1da6074825e7678f658bccc6e9c51693d348"
 carrier = "chain forge F4 (CF-4, Chain L at first-compact-join: a persona joined on closed shards, which the instrument serves and fetches; the run itself is then a floor and Tor session). BA-T5 (BA-G1). Measured with one read in flight, before PR #954. The 2026-10-05 serve-cost record prices the v3 serve path over loopback and does not re-run this reading."
 capture = "docs/benchmarks/u1b_floor_device_20261002.tsv"
@@ -750,6 +779,8 @@ defined_in = "rust/shekyl-thread-priority/src/lib.rs"
 needle = "pub const SERVING_NICE: i32 = 19;"
 measured_by = ["BA-T5"]
 status = "current"
+compiler_built = false
+compiler_independent_reason = "The daemon's sync rate with serving over without: both arms are one build, and the ratio is set by the scheduler's nice weight, not by codegen."
 capture = "docs/benchmarks/ba_t5_serve_floor_device_20261012_t1_obs.tsv"
 capture_rev = "004ed6c6dfcfd4c0ba8306a869300d14b234957d"
 rev_source = "capture header, the tree line. BA-T5 session 3, topology T1 (daemon and serving probe in one cgroup): the daemon kept 0.93 of its no-serve sync rate at N = 8 and 0.91 at N = 64 with the shipped mechanism, inside the 0.90 to 1.00 estimated from session 2's external-nice arm (docs/benchmarks/ba_t5_serve_floor_device_20261012.md). In a split-cgroup topology the share was 0.65; that is the cgroup weights, not this constant, and carries its own FOLLOWUPS row."
@@ -761,6 +792,7 @@ defined_in = "rust/shekyl-p-host/src/runtime.rs"
 needle = "pub const SERVING_WORKERS: usize = 2;"
 measured_by = ["BA-T5"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T5 (ARCHIVAL_CHALLENGE_MECHANISM.md 9.8). A structural floor: two workers because the executor work per response is small and the path is CPU-bound on the blocking side. Unmeasured until the confirming floor block, which is the first measurement of this budget."
 path_set = "serving-runtime"
 disposition = "floor"
@@ -772,6 +804,7 @@ defined_in = "rust/shekyl-p-host/src/runtime.rs"
 needle = "pub const SERVING_BLOCKING: usize = MAX_INFLIGHT;"
 measured_by = ["BA-T5"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T5 (ARCHIVAL_CHALLENGE_MECHANISM.md 9.8). One blocking thread per permitted connection, because each connection has at most one hop in flight. The cap is MAX_INFLIGHT, recorded separately as p_serve_max_inflight. Unmeasured until the confirming floor block."
 path_set = "serving-runtime"
 disposition = "floor"
@@ -787,6 +820,7 @@ defined_in = "contrib/packaging/linux/shekyl.slice"
 needle = "CPUWeight=400"
 measured_by = ["BA-T5"]
 status = "estimated"
+compiler_built = true
 estimate = { low = 0.75, high = 0.90, unit = "share of the CPU the daemon keeps under contention with a serving wallet in user.slice" }
 basis = "Reasoned, not measured (ruled 2026-10-12). A top-level slice at CPUWeight=400 against user.slice's default 100 is weighed 4:1 by the kernel's fair-group scheduler, so under full contention the daemon's group is entitled to four fifths of the CPU. BA-T5 session 3 measured the other half of the picture: with the daemon and a serving wallet in different cpu cgroups at equal weight, the daemon kept 65 % of its no-serve sync rate against a wallet serving at nice 19 (the T2' topology, docs/benchmarks/ba_t5_serve_floor_device_20261012.md), which is the fair share at 1:1; 4:1 moves that toward 80 %, less whatever the wallet's own group takes when the daemon is not saturating its share."
 basis_captures = ["docs/benchmarks/ba_t5_serve_floor_device_20261012_t2p_obs.tsv"]
@@ -809,6 +843,7 @@ defined_in = "rust/shekyl-p-serve/src/serve.rs"
 needle = "pub const MAX_INFLIGHT: usize = 64;"
 measured_by = ["BA-T5"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T5 (BA-G1, BA-Q4). A placeholder by its own comment. Session 2 of BA-T5 (docs/benchmarks/ba_t5_serve_floor_device_20261009.md, 2026-10-09, a discovery run by ruling) swept N in {8, 16, 32, 64} on the floor device with the daemon idle and syncing: throughput is flat from N = 16 in every state, p99 wake lateness rises steeply with N (more than doubling across each of the first two doublings, by a third to a half across the last), and at N = 64 = MAX_INFLIGHT a requester that reconnects as its last stream closes was refused once in 6,144, because the permit is dropped after the stream. The run sets nothing; the constant stays unmeasured until BA-Q4 is ruled on that evidence."
 path_set = "p-serve"
 disposition = "floor"
@@ -828,6 +863,7 @@ defined_in = "rust/shekyl-p-fetch/src/client.rs"
 needle = "pub const MAX_INFLIGHT: usize = 8;"
 measured_by = ["BA-T6"]
 status = "unmeasured"
+compiler_built = true
 carrier = "chain forge F4 (CF-4, Chain L at first-compact-join: a persona joined on closed shards, which the instrument serves and fetches; the run itself is then a floor and Tor session). BA-T6 (BA-G2). The 2026-09-16 width run is a table in ARCHIVAL_SHARD_FETCH.md with no capture in the tree, and client verify cost has never been measured."
 path_set = "p-fetch"
 disposition = "forge"
@@ -982,6 +1018,7 @@ defined_in = "rust/shekyl-transport-layer/src/spans.rs"
 needle = "pub const CLEARNET_DIAL_WITHIN_NANOS: u64 = 1_415_000_000;"
 measured_by = ["BA-T8"]
 status = "stale"
+compiler_built = true
 stale_since = "d25731a18a69e5a052f799af4c115157e876f682"
 carrier = "BA-T8 (BA-G7). The connector and transport have changed since the capture; no change has been reviewed for cost."
 capture = "docs/benchmarks/p2p_clearnet_nyc_floor_initiator_20260930.tsv"
@@ -997,6 +1034,7 @@ defined_in = "rust/shekyl-transport-layer/src/spans.rs"
 needle = "pub const CLEARNET_HANDSHAKE_WITHIN_NANOS: u64 = 1_426_000_000;"
 measured_by = ["BA-T8"]
 status = "stale"
+compiler_built = true
 stale_since = "d25731a18a69e5a052f799af4c115157e876f682"
 carrier = "BA-T8 (BA-G7). The connector and transport have changed since the capture; no change has been reviewed for cost."
 capture = "docs/benchmarks/p2p_clearnet_wan_floor_initiator_20260930.tsv"
@@ -1012,6 +1050,7 @@ defined_in = "rust/shekyl-transport-layer/src/spans.rs"
 needle = "pub const CLEARNET_GAP_WITHIN_NANOS: u64 = 1_430_000_000;"
 measured_by = ["BA-T8"]
 status = "stale"
+compiler_built = true
 stale_since = "d25731a18a69e5a052f799af4c115157e876f682"
 carrier = "BA-T8 (BA-G7). The connector and transport have changed since the capture; no change has been reviewed for cost."
 capture = "docs/benchmarks/p2p_clearnet_nyc_floor_initiator_20260930.tsv"
@@ -1136,6 +1175,8 @@ defined_in = "rust/shekyl-transport-layer/src/spans.rs"
 needle = "pub const TOR_DIAL_WITHIN_NANOS: u64 = 120_000_000_000;"
 measured_by = ["BA-T8"]
 status = "current"
+compiler_built = false
+compiler_independent_reason = "Round trips over Tor and onion circuits: network latency at the 99th percentile, not this tree's CPU."
 capture = "docs/benchmarks/p2p_tor_gap_cold_20261014.md"
 capture_rev = "19863b0442c6711f2536d6b9b61591b1d02c92a1"
 rev_source = "the record's rerun section names the build: PR-3 at 19863b044, measurement builds, both rerun TSVs pooled (Rick's close-out ruling, 2026-10-14; RustPath; bounded by Tor's own SOCKS timeout; censored there, 4 of 200 dials past it). Reopen at 500 pooled Rust-path samples."
@@ -1147,6 +1188,8 @@ defined_in = "rust/shekyl-transport-layer/src/spans.rs"
 needle = "pub const TOR_GAP_WITHIN_NANOS: u64 = 37_400_000_000;"
 measured_by = ["BA-T8"]
 status = "current"
+compiler_built = false
+compiler_independent_reason = "Round trips over Tor and onion circuits: network latency at the 99th percentile, not this tree's CPU."
 capture = "docs/benchmarks/p2p_tor_gap_cold_20261014.md"
 capture_rev = "19863b0442c6711f2536d6b9b61591b1d02c92a1"
 rev_source = "the record's rerun section names the build: PR-3 at 19863b044, measurement builds, both rerun TSVs pooled (Rick's close-out ruling, 2026-10-14; RustPath; 2 x 18.69 s, the pooled outbound gap's p99, rank 188 of 189 per D9, rounded up to 37.4 s (Rick, 2026-10-14; the 31 s first ruled is struck as a miscount of rank 187)). Reopen at 500 pooled Rust-path samples."
@@ -1158,6 +1201,8 @@ defined_in = "rust/shekyl-transport-layer/src/spans.rs"
 needle = "pub const SHUTDOWN_TIMEOUT_NANOS: u64 = TOR_DIAL_WITHIN_NANOS;"
 measured_by = ["BA-T8"]
 status = "current"
+compiler_built = false
+compiler_independent_reason = "Round trips over Tor and onion circuits: network latency at the 99th percentile, not this tree's CPU."
 capture = "docs/benchmarks/p2p_tor_gap_cold_20261014.md"
 capture_rev = "19863b0442c6711f2536d6b9b61591b1d02c92a1"
 rev_source = "the record's rerun section names the build: PR-3 at 19863b044, measurement builds, both rerun TSVs pooled (Rick's close-out ruling, 2026-10-14; RustPath; takes the Tor dial figure). Reopen at 500 pooled Rust-path samples."
@@ -1177,6 +1222,7 @@ defined_in = "rust/shekyl-transport-layer/src/spans.rs"
 needle = "pub const WORKERS: usize = 2;"
 measured_by = ["BA-T11"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T11 (BA-G10). A structural floor by its own comment; the thread-budget legs are owed (FOLLOWUPS, D5)."
 path_set = "transport-budget"
 disposition = "floor"
@@ -1188,6 +1234,7 @@ defined_in = "rust/shekyl-transport-layer/src/spans.rs"
 needle = "pub const BLOCKING: usize = 1;"
 measured_by = ["BA-T11"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T11 (BA-G10). A structural floor by its own comment; the thread-budget legs are owed (FOLLOWUPS, D5)."
 path_set = "transport-budget"
 disposition = "floor"
@@ -1249,6 +1296,7 @@ defined_in = "rust/shekyl-crypto-pq/examples/fa6_decap_prefilter_gate.rs"
 needle = "const T_CEIL_A_SECS: f64 = 45.0;"
 measured_by = ["BA-T16"]
 status = "stale"
+compiler_built = true
 stale_since = "a1801d4cad6748f4a0e8bafe72a5c3feed48dc9f"
 carrier = "BA-T16 (BA-G15). The decapsulation path has changed since June, PL-D3 included, and the capture used non-shipping RUSTFLAGS."
 capture = "docs/benchmarks/fa6_decap_prefilter_pi4_fa6_b_20260608T220614Z.txt"
@@ -1264,6 +1312,7 @@ defined_in = "rust/shekyl-crypto-pq/examples/fa6_decap_prefilter_gate.rs"
 needle = "const T_CEIL_B_SECS: f64 = 20.0 * 60.0;"
 measured_by = ["BA-T16"]
 status = "stale"
+compiler_built = true
 stale_since = "a1801d4cad6748f4a0e8bafe72a5c3feed48dc9f"
 carrier = "BA-T16 (BA-G15). The decapsulation path has changed since June, PL-D3 included, and the capture used non-shipping RUSTFLAGS."
 capture = "docs/benchmarks/fa6_decap_prefilter_pi4_fa6_b_20260608T220614Z.txt"
@@ -1279,6 +1328,7 @@ defined_in = "rust/shekyl-crypto-pq/examples/fa6_decap_prefilter_gate.rs"
 needle = "const M_MARGIN: f64 = 0.20;"
 measured_by = ["BA-T16"]
 status = "stale"
+compiler_built = true
 stale_since = "a1801d4cad6748f4a0e8bafe72a5c3feed48dc9f"
 carrier = "BA-T16 (BA-G15). The decapsulation path has changed since June, PL-D3 included, and the capture used non-shipping RUSTFLAGS."
 capture = "docs/benchmarks/fa6_decap_prefilter_pi4_fa6_b_20260608T220614Z.txt"
@@ -1302,6 +1352,7 @@ defined_in = "rust/shekyl-crypto-pq/src/wallet_envelope.rs"
 needle = "pub const DEFAULT_KDF_M_LOG2: u8 = 0x10;"
 measured_by = ["BA-T17"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T17 (BA-G12). Sized for a commodity desktop; never timed on the floor."
 path_set = "wallet-kdf"
 disposition = "floor"
@@ -1313,6 +1364,7 @@ defined_in = "rust/shekyl-crypto-pq/src/wallet_envelope.rs"
 needle = "pub const DEFAULT_KDF_T: u8 = 0x03;"
 measured_by = ["BA-T17"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T17 (BA-G12). Sized for a commodity desktop; never timed on the floor."
 path_set = "wallet-kdf"
 disposition = "floor"
@@ -1415,6 +1467,7 @@ defined_in = "rust/shekyl-wss-q1b-bench/src/report.rs"
 needle = "pub const SPEND_DELTA_FLOOR_S: f64 = 2.0;"
 measured_by = ["BA-T19"]
 status = "stale"
+compiler_built = true
 stale_since = "af1f60b1a5143f7b5a3cfed82b4fe9ad59a074f5"
 carrier = "BA-T19 (FOLLOWUPS, WSS-Q1(b) row 2). The curve tree and the prover have changed since the capture; the row is ungraded."
 capture = "docs/benchmarks/wss-q1b/spend_edge_20260927T195848Z.json"
@@ -1430,6 +1483,7 @@ defined_in = "rust/shekyl-wss-q1b-bench/src/report.rs"
 needle = "pub const SPEND_DELTA_RELATIVE: f64 = 0.15;"
 measured_by = ["BA-T19"]
 status = "stale"
+compiler_built = true
 stale_since = "af1f60b1a5143f7b5a3cfed82b4fe9ad59a074f5"
 carrier = "BA-T19 (FOLLOWUPS, WSS-Q1(b) row 2). The curve tree and the prover have changed since the capture; the row is ungraded."
 capture = "docs/benchmarks/wss-q1b/spend_edge_20260927T195848Z.json"
@@ -1450,6 +1504,7 @@ defined_in = "docs/design/WALLET_SIDE_STORE.md"
 needle = "**RULED 2026-09-19: `≤ 5 s` absolute, local-daemon posture.**"
 measured_by = ["BA-T19"]
 status = "unmeasured"
+compiler_built = true
 carrier = "chain forge CF-6 (Chain P, the design-load chain the open-edge bench reads; CHAIN_FORGE.md §12.2). BA-T19 (FOLLOWUPS, WSS-Q1(b) row 3). The open-edge row has not run on the floor; no record of it is in the tree."
 path_set = "wss-open"
 disposition = "forge"
@@ -1473,6 +1528,7 @@ defined_in = "rust/shekyl-shard-visual/examples/budget_matrix.rs"
 needle = "const FLOOR_TARGETS: [(u32, u128); 4] = [(128, 350), (256, 800), (512, 4_000), (1024, 25_000)];"
 measured_by = ["BA-T18"]
 status = "current"
+compiler_built = true
 capture = "docs/benchmarks/shard_visual_budget_matrix_pi4_20260906T090000Z.txt"
 capture_rev = "655d31cb224af1e127910a92de7eb2eeb9f3fa12"
 rev_source = "capture header"
@@ -1510,6 +1566,7 @@ defined_in = "docs/design/RANDOMX_V2_RUST.md"
 needle = "Cache derivation must be at most 200 ms."
 measured_by = ["BA-T14"]
 status = "stale"
+compiler_built = true
 stale_since = "bd7cea464ecd827489d5d7eac8e88eb0a192578d"
 carrier = "BA-T14 (BA-G9, BA-Q19). The ledger's capture predates the real dispatch core: 341 ms on x86. The floor of record has since measured 2.09 s (2026-11-10) and 2.16 s (2026-11-29, docs/benchmarks/cache_derive_pi4_20261129.txt), each about eleven times the 200 ms target; a 1.5 GHz test device read 2.30 s (cache_derive_pi4_20261128.txt). The target is withdrawn (RANDOMX_V2_RUST.md section 8, 2026-11-29; RANDOMX_ROUNDING_DECISION.md section 7) and restating it is Rick's ruling (docs/FOLLOWUPS.md); until then, a floor capture would mark current a target that no longer stands."
 capture = "rust/shekyl-pow-randomx/BENCH_RESULTS.md"
@@ -1522,14 +1579,14 @@ disposition = "floor"
 [[path_set]]
 id = "randomx-vm"
 spec = ["rust/shekyl-pow-randomx/src/vm.rs"]
-cleared = [
-  { through = "bb7f72df916f43282e96b5dcc660be285c17fa40", reason = "Two commits touch vm.rs after the capture. d27da3ad8 rewrites two `% n == 0` tests as `is_multiple_of`, in a const assertion and a decode predicate, neither on the allocation path. bb7f72df9 changes one comment in this file." },
-  { through = "d56e34bda4ac3b05c0018cbd8c4c607698aa2bab", reason = "In this path set, vm.rs's test module gains the_verifier_reproduces_the_canonical_known_answer (2f8386e9ae), which hashes one blob under the existing canonical test cache, its doc comment is reworded (df9ec749d1), and the test's seed check casts with try_from (d56e34bda4). Test code and a comment only: no code the verifier, the cache derivation or the VM runs is changed. VM allocation is unchanged." },
-  { through = "c42ef64a2d2d26391d73686c2a8cd026a8887c15", reason = "C++ removal (#1299): comments only in shekyl-pow-randomx vm.rs; no code path changed, and nothing the capture priced has moved." },
-  { through = "12bd06df77dadaad90ee68e61d503e1197dd67a4", reason = "Rustdoc only: the workspace rustdoc gate's link fixes (#1445, this commit and its parent a5e9d05d66) change doc and plain comment lines and no code; nothing the measurement ran is added, removed or reordered." },
-  { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", reason = "The RandomX rounding fix (option (b), RANDOMX_ROUNDING_DECISION.md): VmState gains one field, fp: FpEnv, a Copy struct of the caller's control word and a bool, held inline; no heap allocation is added, removed or resized, so the per-call Vm allocation the capture timed is unchanged. The rest is the instruction loop and tests." },
-  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", reason = "Test harness only: the instruction loop's cfg(test) watch, FDIV_M counted once per execute_program, and the hash-level tests moved beside vm.rs. record_census exists only under cfg(test), so a production VmState gains no field and no heap allocation. The per-call Vm allocation the capture timed is unchanged." },
-  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", reason = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; VmState and the per-call Vm allocation are unchanged." },
+stale_through = [
+  { through = "bb7f72df916f43282e96b5dcc660be285c17fa40", note = "Two commits touch vm.rs after the capture. d27da3ad8 rewrites two `% n == 0` tests as `is_multiple_of`, in a const assertion and a decode predicate, neither on the allocation path. bb7f72df9 changes one comment in this file." },
+  { through = "d56e34bda4ac3b05c0018cbd8c4c607698aa2bab", note = "In this path set, vm.rs's test module gains the_verifier_reproduces_the_canonical_known_answer (2f8386e9ae), which hashes one blob under the existing canonical test cache, its doc comment is reworded (df9ec749d1), and the test's seed check casts with try_from (d56e34bda4). Test code and a comment only: no code the verifier, the cache derivation or the VM runs is changed. VM allocation is unchanged." },
+  { through = "c42ef64a2d2d26391d73686c2a8cd026a8887c15", note = "C++ removal (#1299): comments only in shekyl-pow-randomx vm.rs; no code path changed, and nothing the capture priced has moved." },
+  { through = "12bd06df77dadaad90ee68e61d503e1197dd67a4", note = "Rustdoc only: the workspace rustdoc gate's link fixes (#1445, this commit and its parent a5e9d05d66) change doc and plain comment lines and no code; nothing the measurement ran is added, removed or reordered." },
+  { through = "8a6cd32c9657495f6ba24a02954f5f78a69f2ea9", note = "The RandomX rounding fix (option (b), RANDOMX_ROUNDING_DECISION.md): VmState gains one field, fp: FpEnv, a Copy struct of the caller's control word and a bool, held inline; no heap allocation is added, removed or resized, so the per-call Vm allocation the capture timed is unchanged. The rest is the instruction loop and tests." },
+  { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "Test harness only: the instruction loop's cfg(test) watch, FDIV_M counted once per execute_program, and the hash-level tests moved beside vm.rs. record_census exists only under cfg(test), so a production VmState gains no field and no heap allocation. The per-call Vm allocation the capture timed is unchanged." },
+  { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; VmState and the per-call Vm allocation are unchanged." },
 ]
 
 [[constant]]
@@ -1537,7 +1594,11 @@ name = "randomx_vm_allocation_target_us"
 defined_in = "docs/design/RANDOMX_V2_RUST.md"
 needle = "Per-call `Vm` allocation must be at most 100 us."
 measured_by = ["BA-T14"]
-status = "current"
+status = "stale"
+compiler_built = true
+stale_since = "a4e092392188f2bb940a2e0ac6eddfa53d722e13"
+carrier = "BA-T14 (shekyl-pow-randomx's per_call_alloc bench). Compiler-built: the per-call Vm allocation is Rust this tree compiles. Its record names rustc 1.85, the MSRV of its day, and it was captured before the toolchain was pinned at 1.94.0; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
+disposition = "floor"
 capture = "rust/shekyl-pow-randomx/BENCH_RESULTS.md"
 capture_rev = "321b89edbe9867263d8cdf72d28c444b19b7efc7"
 rev_source = "not recorded in the record; the last commit touching the crate on the re-measurement date, 2026-05-24"
@@ -1554,6 +1615,7 @@ defined_in = "scripts/bench/drs_artifact.py"
 needle = "IBD_FLOOR_RATIO = 1.25"
 measured_by = ["BA-T13"]
 status = "unmeasured"
+compiler_built = true
 carrier = "BA-T13 (BA-G6). The ratio is pre-registered; only the LMDB arm has run, and the redb arm waits on a build target (FOLLOWUPS, DRS-BENCH redb arm)."
 path_set = "chain-store-ibd"
 disposition = "retire"
@@ -1575,6 +1637,7 @@ defined_in = "config/consensus_constants.json"
 needle = '"archival_shard_length_bytes": 3000000'
 measured_by = ["BA-T5"]
 status = "stale"
+compiler_built = true
 stale_since = "8ed51316e498c426c6b60b3ad8a49f0f7ddb7c28"
 carrier = "BA-T5. The 2026-10-07 capture prices a serve whose body was the frozen segment. Streaming shard_frame from the sealed body store (8ed51316e) opens one AEAD chunk per read that the capture does not price."
 capture = "docs/benchmarks/ba_t5_serve_floor_device_20261007_obs.tsv"
@@ -1590,6 +1653,7 @@ defined_in = "docs/design/BENCHMARK_ALIGNMENT.md"
 needle = "| Work before the first byte | under 1 ms | 0.19 ms p50 time to first byte at one in flight, daemon idle, a bound from above on the whole pre-head step (`BA-T5` session 2, 2026-10-09); 1.85 ms p50 beside a syncing daemon | **held** |"
 measured_by = ["BA-T3", "BA-T5"]
 status = "stale"
+compiler_built = true
 stale_since = "24f769906399cee6ad5ab5882bc46ed57280aec2"
 carrier = "BA-T5 (BA-T3). The 2026-10-09 capture prices time to first byte on the framed serve. Streaming the body unframed (24f769906) drops the RF-D4 frame header before the first byte, so that reading no longer prices this tree."
 capture = "docs/benchmarks/ba_t5_serve_floor_device_20261009_obs.tsv"
@@ -1642,6 +1706,7 @@ defined_in = "rust/shekyl-rpc-channel/src/budget.rs"
 needle = "pub const HANDSHAKE_DAEMON_CPU_NANOS: u64 = 2_163_800;"
 measured_by = ["BA-T36"]
 status = "current"
+compiler_built = true
 capture = "docs/benchmarks/rt_p6_mac1_stranger_20261020_captures/summary_registered.md"
 capture_rev = "5db6eeda8f7e38d79628fb167d0aee24865f46d8"
 rev_source = "the record's results name the build: 5db6eeda8f on the floor device, checked by its hash before building, the registered cell of 2026-10-20 (docs/benchmarks/rt_p6_mac1_stranger_20261020.md, Conditions). The constant is the daemon's per-handshake CPU at the 99th percentile with mac1, 2,163.8 us, the cost the handshake budget charges each admission. It replaces RT-P6's 2,136.1 us by that record's registered rule: the p99 rose."
@@ -1653,6 +1718,8 @@ defined_in = "rust/shekyl-rpc-channel/src/deadline.rs"
 needle = "pub const MESSAGE1_DEADLINE: Duration = Duration::from_secs(4);"
 measured_by = ["BA-T37"]
 status = "current"
+compiler_built = false
+compiler_independent_reason = "Round trips over Tor and onion circuits: network latency at the 99th percentile, not this tree's CPU."
 capture = "docs/benchmarks/rt_p9_handshake_round_trips_20261020_captures/attempt2/summary.md"
 capture_rev = "666bbded3c9098a52ab8f309a6b8073e089cf799"
 rev_source = "the record's results name the build: 666bbded3c on the floor device, checked by its hash before building, and on the workstation, attempt 2 of 2026-10-20 (docs/benchmarks/rt_p9_handshake_round_trips_20261020.md). Twice the onion leg's 99th percentile from accept to message 1 received, 1,803.4 ms, rounded up to a whole second."
@@ -1664,6 +1731,8 @@ defined_in = "rust/shekyl-rpc-channel/src/deadline.rs"
 needle = "pub const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(11);"
 measured_by = ["BA-T37"]
 status = "current"
+compiler_built = false
+compiler_independent_reason = "Round trips over Tor and onion circuits: network latency at the 99th percentile, not this tree's CPU."
 capture = "docs/benchmarks/rt_p9_handshake_round_trips_20261020_captures/attempt2/summary.md"
 capture_rev = "666bbded3c9098a52ab8f309a6b8073e089cf799"
 rev_source = "the record's results name the build: 666bbded3c on the floor device, checked by its hash before building, and on the workstation, attempt 2 of 2026-10-20 (docs/benchmarks/rt_p9_handshake_round_trips_20261020.md). Twice the onion leg's 99th percentile from accept to the client's first record opened, 5,231.9 ms, rounded up to a whole second."
@@ -1725,6 +1794,7 @@ defined_in = "rust/shekyl-daemon-rpc/src/hash_budget.rs"
 needle = "pub const HASH_CPU_NANOS: u64 = 1_337_826_433;"
 measured_by = ["BA-T40"]
 status = "current"
+compiler_built = true
 capture = "docs/benchmarks/rt_w10_hash_series_20261129.md"
 capture_rev = "4c495163aa4061da0c79f52e07b8d39e9f671dc3"
 rev_source = "capture header"
@@ -2082,6 +2152,7 @@ defined_in = "rust/shekyl-mempool/src/owner/lanes.rs"
 needle = "pub const PROOF_WORKERS: usize = 3;"
 measured_by = ["BA-T48"]
 status = "current"
+compiler_built = true
 capture = "docs/benchmarks/pool_owner_floor_pi4_20261204.txt"
 capture_rev = "40c715de3d7cb88b3870d9d65dfc4e41850b1f6f"
 rev_source = "capture header. The design load's 28 spends wait at most 2.67 s in the relayed lane at three workers with the block pipeline idle, 2.70 s busy (5.37 s at two, 1.92 s at four)."
@@ -2100,6 +2171,7 @@ defined_in = "rust/shekyl-mempool/src/owner/core.rs"
 needle = "pub const OFFERS_PER_SERVE: usize = 8;"
 measured_by = ["BA-T48"]
 status = "current"
+compiler_built = true
 capture = "docs/benchmarks/pool_owner_floor_pi4_20261204.txt"
 capture_rev = "40c715de3d7cb88b3870d9d65dfc4e41850b1f6f"
 rev_source = "capture header. One proof step 185 ms; the worst form check 22.5 ms (a spend at the output cap; 17.8 ms at the input cap); eight checks per proof, rounded down as the registration fixed."

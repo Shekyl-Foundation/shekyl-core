@@ -161,11 +161,12 @@ def constant(
     needle: str = "LIMIT = 4",
     defined: str = "src/consts.txt",
     measured: str = '["BA-T1"]',
+    built: str | None = "compiler_built = true\n",
 ) -> str:
     text = (
         f'[[constant]]\nname = "{name}"\ndefined_in = "{defined}"\n'
         f'needle = "{needle}"\nmeasured_by = {measured}\nstatus = "{status}"\n'
-        f'path_set = "{set_id}"\n'
+        f'path_set = "{set_id}"\n' + (built or "")
     )
     if status != "unmeasured":
         text += (
@@ -187,7 +188,8 @@ def estimated(
     return (
         f'[[constant]]\nname = "{name}"\ndefined_in = "src/consts.txt"\n'
         f'needle = "LIMIT = 4"\nmeasured_by = ["BA-T1"]\nstatus = "estimated"\n'
-        f'path_set = "{set_id}"\nestimate = {estimate}\nbasis = "{basis}"\n'
+        f'path_set = "{set_id}"\ncompiler_built = true\n'
+        f'estimate = {estimate}\nbasis = "{basis}"\n'
         f"basis_captures = {captures}\n{CARRIER}" + body + "\n"
     )
 
@@ -841,7 +843,9 @@ def scenario_toolchain(results: Results) -> None:
         c1 = commit(root, "c1: the measured tree")
         write(root, "docs/benchmarks/cap.txt", f"# git_rev={c1}\nvalue=1\n")
         commit(root, "capture lands")
-        fresh = constant("control", "current", c1)
+        # Compiler-independent: the acknowledgment is the question here. A
+        # compiler-built row across a channel move is scenario_compiler_built's.
+        fresh = constant("control", "current", c1, built=NOT_BUILT)
         write(root, "toolchain.toml", 'channel = "2.0"\n')
         bump = commit(root, "bump: the pinned toolchain moves")
         results.expect(
@@ -883,6 +887,115 @@ def scenario_toolchain(results: Results) -> None:
         results.expect(
             root, document(path_set(spec='[":(exclude)src/hot"]'), fresh), 1,
             "a spec with no included pathspec is refused", "included pathspec",
+        )
+
+
+NOT_BUILT = (
+    "compiler_built = false\n"
+    'compiler_independent_reason = "network latency over Tor, not this tree\'s CPU"\n'
+)
+
+
+def scenario_compiler_built(results: Results) -> None:
+    """A channel move stales every compiler-built row captured before it."""
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        sh(root, "init", "-q", "-b", "main")
+        write(root, "src/consts.txt", "LIMIT = 4\n")
+        write(root, "src/hot/a.rs", "fn a() {}\n")
+        write(root, "docs/design/TRACKED.md", TRACKED)
+        unpinned = commit(root, "c0: no toolchain file yet")
+        write(root, "docs/benchmarks/cap.txt", f"# git_rev={unpinned}\nvalue=1\n")
+        commit(root, "capture lands, unpinned")
+        write(root, "toolchain.toml", '[toolchain]\nchannel = "1.0"\n')
+        pin = commit(root, "pin: the toolchain file is created")
+        pin_ack = f'[[toolchain]]\ncommit = "{pin}"\nnote = "{SENTENCE}"\n\n'
+        results.expect(
+            root, document(path_set(), constant("cpu", "current", unpinned), pin_ack), 1,
+            "creating the toolchain file moves the channel from unpinned",
+            "unpinned -> 1.0",
+        )
+        write(root, "toolchain.toml", '# the bump policy\n[toolchain]\nchannel = "1.0"\n')
+        comment = commit(root, "comment: the channel does not move")
+        write(root, "docs/benchmarks/cap.txt", f"# git_rev={pin}\nvalue=1\n")
+        commit(root, "capture at the pin")
+        comment_ack = f'[[toolchain]]\ncommit = "{comment}"\nnote = "{SENTENCE}"\n\n'
+        results.expect(
+            root, document(path_set(), constant("cpu", "current", pin), pin_ack + comment_ack),
+            0, "a comment-only change to the toolchain file stales nothing",
+        )
+        write(root, "toolchain.toml", '[toolchain]\nchannel = "2.0"\n')
+        bump = commit(root, "bump: the channel moves")
+        bump_ack = f'[[toolchain]]\ncommit = "{bump}"\nnote = "{SENTENCE}"\n\n'
+        acks = pin_ack + comment_ack + bump_ack
+        results.expect(
+            root, document(path_set(), constant("cpu", "current", pin), acks), 1,
+            "a compiler-built row current across a channel move is refused",
+            "moved the channel 1.0 -> 2.0",
+        )
+        results.expect(
+            root, document(path_set(), constant(
+                "cpu", "stale", pin, body=stale_body(bump)
+            ), acks), 0,
+            "a compiler-built row is stale at the channel move, which touches none of its paths",
+        )
+        results.expect(
+            root, document(path_set(), constant(
+                "cpu", "stale", pin, body=stale_body(comment)
+            ), acks), 1,
+            "a comment-only toolchain commit is not a stale cause",
+            "no channel move after it",
+        )
+        results.expect(
+            root, document(path_set(), constant("tor", "current", pin, built=NOT_BUILT), acks),
+            0, "a compiler-independent row stays current across a channel move",
+        )
+        results.expect(
+            root, document(path_set(), constant(
+                "tor", "stale", pin, built=NOT_BUILT,
+                body=stale_body(bump),
+            ), acks), 1,
+            "a compiler-independent row is refused as stale at a channel move",
+            "compiler_built = false",
+        )
+        results.expect(
+            root, document(path_set(), constant("cpu", "current", pin, built=None), acks), 1,
+            "a constant that does not say compiler_built is refused",
+            "missing 'compiler_built'",
+        )
+        results.expect(
+            root, document(path_set(), constant(
+                "tor", "current", pin, built="compiler_built = false\n"
+            ), acks), 1,
+            "compiler_built = false without a reason is refused",
+            "compiler_independent_reason",
+        )
+        results.expect(
+            root, document(path_set(), constant(
+                "cpu", "current", pin,
+                built='compiler_built = true\ncompiler_independent_reason = "not needed here"\n',
+            ), acks), 1,
+            "a reason on a compiler-built row is refused",
+            "belongs only to a row whose compiler_built is false",
+        )
+        results.expect(
+            root, document(path_set(), constant(
+                "cpu", "current", pin, built='compiler_built = "yes"\n'
+            ), acks), 1,
+            "compiler_built that is not a bool is refused", "must be true or false",
+        )
+        write(root, "docs/benchmarks/cap.txt", f"# git_rev={bump}\nvalue=1\n")
+        commit(root, "capture on the new compiler")
+        results.expect(
+            root, document(path_set(), constant("cpu", "current", bump), acks), 0,
+            "a capture at the channel move is built by the new compiler",
+        )
+        write(root, "toolchain.toml", "# no channel here\n")
+        broken = commit(root, "broken: the file names no channel")
+        broken_ack = f'[[toolchain]]\ncommit = "{broken}"\nnote = "{SENTENCE}"\n\n'
+        results.expect(
+            root, document(path_set(), constant("cpu", "current", bump), acks + broken_ack),
+            2, "a toolchain file that names no channel is exit 2 (rule 47)", "names no channel",
         )
 
 
@@ -1362,7 +1475,7 @@ def scenario_full_ids(results: Results) -> None:
         c1 = commit(root, "c1: the measured tree")
         write(root, "docs/benchmarks/cap.txt", f"# git_rev={c1}\nvalue=1\n")
         commit(root, "capture lands")
-        fresh = constant("control", "current", c1)
+        fresh = constant("control", "current", c1, built=NOT_BUILT)
         write(root, "toolchain.toml", 'channel = "2.0"\n')
         bump = commit(root, "bump: the pinned toolchain moves")
         ack = (
@@ -1538,6 +1651,7 @@ def selftest() -> int:
     scenario_no_parent(results)
     scenario_subject_and_shallow(results)
     scenario_toolchain(results)
+    scenario_compiler_built(results)
     if results.failures:
         print("SELFTEST FAIL:")
         for failure in results.failures:
