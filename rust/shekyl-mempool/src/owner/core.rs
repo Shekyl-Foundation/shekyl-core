@@ -7,28 +7,39 @@
 //!
 //! One thread holds the [`Pool`] and never runs a proof (RV-3: it is the
 //! one thread every door waits on). Workers run step 1 and hand the result
-//! back as a message. The chain's lane is served first. While the node is
-//! behind, relayed offers wait (A4).
+//! back as a message. The chain's lane is served first, and the node's own
+//! inbox is read before the outside one, so the chain's messages are not
+//! queued behind offers either (RV-4). While the node is behind, relayed
+//! offers wait (A4).
+//!
+//! The owner ends when its handle stops it, through the node's inbox, after
+//! the node's messages sent before. It returns, and what it holds drops: an
+//! offer still owed an answer is answered as a fault as it drops, the ones
+//! left in the outside inbox too ([`super::doors`]).
 //!
 //! A panic anywhere here, in a proof, a reply or the event sink, ends the
 //! process: the daemon is built with `panic = "abort"`, so nothing here
 //! tries to catch one.
 
 use std::collections::{HashMap, VecDeque};
+#[cfg(feature = "owner-test-seams")]
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Sender};
 #[cfg(feature = "owner-test-seams")]
 use std::sync::PoisonError;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
+use crossbeam_channel::{never, select_biased, Receiver, RecvError, TryRecvError};
 use shekyl_chain_rules::{AdmissionPolicy, Tip};
 use shekyl_chain_store::store::ChainStore;
 use shekyl_types::{BlockHash, TxHash};
 use shekyl_wire::Transaction;
 
 use super::batch::{Holder, ProofBatch};
-use super::doors::{DoorMaker, Msg, NodeDoor, Offer, OperatorDoor, OutsideDoor};
+use super::doors::{
+    DoorMaker, NodeDoor, NodeMsg, Offer, OperatorDoor, OutsideDoor, OutsideMsg, ReadAsk,
+};
 use super::lanes::{Capacity, RelayedLane, Source, SourceBound, WorkClass};
 use super::proof::{Job, Judge, ProofDone};
 use super::reading::{
@@ -58,13 +69,90 @@ const MESSAGES_PER_SERVE: usize = 64;
 /// 22.45 ms (a spend at the output cap), so seven.
 pub const OFFERS_PER_SERVE: usize = 7;
 
-/// What handling a batch of messages left the owner to do.
+/// The owner's two inboxes ([`super::doors`]). The node's own is read
+/// before the outside one, message by message: a message from the node
+/// waits behind at most the one outside message being handled when it
+/// arrived, never behind the outside messages queued ahead of it.
+pub(super) struct Inboxes {
+    /// The node's door and the proof workers.
+    node: Receiver<NodeMsg>,
+    /// Every outside door and the operator's. Once no outside sender is
+    /// left it is replaced by a receiver that never yields, and only the
+    /// node's is read.
+    outside: Receiver<OutsideMsg>,
+}
+
+/// One message, from the inbox it came through.
+// CLIPPY: `large_enum_variant` is a false positive here. An `Inbound` is
+// one message on its way from an inbox to its handler, never stored or
+// queued; the channels' slots are sized by `NodeMsg` and `OutsideMsg`
+// themselves. Boxing it would allocate for every message to save nothing.
+#[allow(clippy::large_enum_variant)]
+pub(super) enum Inbound {
+    Node(NodeMsg),
+    Outside(OutsideMsg),
+}
+
+/// The node's inbox can no longer be sent to: no node door, no proof
+/// worker and no handle is left, so nothing can stop the owner or give it
+/// chain work again.
+pub(super) struct Closed;
+
+impl Inboxes {
+    pub(super) fn new(node: Receiver<NodeMsg>, outside: Receiver<OutsideMsg>) -> Self {
+        Self { node, outside }
+    }
+
+    /// The next message without waiting, the node's first; `None` when
+    /// both are empty.
+    pub(super) fn poll(&mut self) -> Result<Option<Inbound>, Closed> {
+        match self.node.try_recv() {
+            Ok(message) => return Ok(Some(Inbound::Node(message))),
+            Err(TryRecvError::Disconnected) => return Err(Closed),
+            Err(TryRecvError::Empty) => {}
+        }
+        match self.outside.try_recv() {
+            Ok(message) => Ok(Some(Inbound::Outside(message))),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => {
+                self.outside_closed();
+                Ok(None)
+            }
+        }
+    }
+
+    /// Wait for the next message, the node's first when both have one.
+    pub(super) fn wait(&mut self) -> Result<Inbound, Closed> {
+        loop {
+            select_biased! {
+                recv(self.node) -> message => {
+                    return message.map(Inbound::Node).map_err(|RecvError| Closed);
+                }
+                recv(self.outside) -> message => {
+                    if let Ok(message) = message {
+                        return Ok(Inbound::Outside(message));
+                    }
+                }
+            }
+            // Only a closed outside side gets here: read the node's alone.
+            self.outside_closed();
+        }
+    }
+
+    /// No outside sender is left: the outside side is read no more, and the
+    /// owner goes on serving the node.
+    fn outside_closed(&mut self) {
+        self.outside = never();
+    }
+}
+
+/// What handling a message left the owner to do.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Arrived {
     /// Serve the workers and wait for more.
     Handled,
-    /// The owner was told to stop and has drained.
-    Stop,
+    /// The owner ends: told to stop, or its node's inbox closed.
+    End,
 }
 
 /// What a relayed pass left the owner to do. This is the only signal `run`
@@ -136,22 +224,19 @@ impl Owner {
     /// Handle what has arrived, at most [`MESSAGES_PER_SERVE`] at a time,
     /// then hand out proof work. A pass that returns [`Served::Capped`]
     /// does not wait: the owner reads what has arrived and serves again.
-    fn run(mut self, inbox: &Receiver<Msg>) {
+    /// It returns when told to stop, or when the node's inbox is closed.
+    fn run(mut self, mut inboxes: Inboxes) {
         let mut served = Served::Wait;
         loop {
             let arrived = match served {
-                Served::Wait => match inbox.recv() {
-                    Ok(message) => Some(message),
-                    Err(_) => return,
-                },
-                Served::Capped => match inbox.try_recv() {
-                    Ok(message) => Some(message),
-                    Err(TryRecvError::Empty) => None,
-                    Err(TryRecvError::Disconnected) => return,
-                },
+                Served::Wait => inboxes.wait().map(Some),
+                Served::Capped => inboxes.poll(),
+            };
+            let Ok(arrived) = arrived else {
+                return;
             };
             if let Some(first) = arrived {
-                if self.handle_arrived(first, inbox) == Arrived::Stop {
+                if self.handle_arrived(first, &mut inboxes) == Arrived::End {
                     return;
                 }
             }
@@ -159,47 +244,46 @@ impl Owner {
         }
     }
 
-    /// Handle `first`, then what else has arrived, at most
-    /// [`MESSAGES_PER_SERVE`] in all.
-    fn handle_arrived(&mut self, first: Msg, inbox: &Receiver<Msg>) -> Arrived {
+    /// Handle `first`, then what else has arrived, the node's first each
+    /// time, at most [`MESSAGES_PER_SERVE`] in all. [`Arrived::End`] as soon
+    /// as the owner is told to stop or finds its node's inbox closed: no
+    /// pass is served after either.
+    fn handle_arrived(&mut self, first: Inbound, inboxes: &mut Inboxes) -> Arrived {
         let mut next = Some(first);
         let mut handled = 0;
         while let Some(message) = next.take() {
-            if matches!(message, Msg::Stop) {
-                self.drain_on_stop();
-                return Arrived::Stop;
+            let arrived = match message {
+                Inbound::Node(message) => self.handle_node(message),
+                Inbound::Outside(message) => {
+                    self.handle_outside(message);
+                    Arrived::Handled
+                }
+            };
+            if arrived == Arrived::End {
+                return Arrived::End;
             }
-            self.handle(message);
             handled += 1;
             if handled < MESSAGES_PER_SERVE {
-                next = inbox.try_recv().ok();
+                match inboxes.poll() {
+                    Ok(more) => next = more,
+                    Err(Closed) => return Arrived::End,
+                }
             }
         }
         Arrived::Handled
     }
 
-    fn handle(&mut self, message: Msg) {
+    fn handle_node(&mut self, message: NodeMsg) -> Arrived {
         match message {
-            Msg::Offer(offer) => self.lane.offer(offer.source, offer),
-            Msg::Behind(behind) => self.behind = behind,
-            Msg::SourceClosed(source) => self.drop_waiting(source),
-            Msg::Shown(txid) => self.note_shown(&txid),
-            Msg::TipMoved(reply) => self.tip_moved(reply),
-            Msg::ProofDone(done) => self.proof_done(done),
-            Msg::Read {
-                scope,
-                reply,
-                pending,
-            } => {
-                let _gone = reply.send(self.read(scope));
-                if let Some(pending) = pending {
-                    pending.store(false, Ordering::Release);
-                }
-            }
-            Msg::TakeShown { parent, reply } => {
+            NodeMsg::Behind(behind) => self.behind = behind,
+            NodeMsg::Shown(txid) => self.note_shown(&txid),
+            NodeMsg::TipMoved(reply) => self.tip_moved(reply),
+            NodeMsg::ProofDone(done) => self.proof_done(done),
+            NodeMsg::Read(ask) => self.answer_read(ask),
+            NodeMsg::TakeShown { parent, reply } => {
                 let _gone = reply.send(self.take_shown(parent));
             }
-            Msg::EvictSelected {
+            NodeMsg::EvictSelected {
                 parent,
                 refused,
                 listed,
@@ -207,18 +291,38 @@ impl Owner {
             } => {
                 let _gone = reply.send(self.evict_selected(parent, &refused, &listed));
             }
-            Msg::Carried { bodies, reply } => self.start_carried(bodies, reply),
-            Msg::Flush { ids, reply } => {
-                let _gone = reply.send(self.flush(ids));
-            }
+            NodeMsg::Carried { bodies, reply } => self.start_carried(bodies, reply),
             #[cfg(feature = "owner-test-seams")]
-            Msg::Plant { tx, record, reply } => {
+            NodeMsg::Plant { tx, record, reply } => {
                 let id = self.pool.plant(tx, record);
                 self.touched();
                 let _gone = reply.send(id);
             }
-            Msg::Stop => {}
+            NodeMsg::Stop => return Arrived::End,
         }
+        Arrived::Handled
+    }
+
+    fn handle_outside(&mut self, message: OutsideMsg) {
+        match message {
+            OutsideMsg::Offer(offer) => self.lane.offer(offer.source, *offer),
+            OutsideMsg::SourceClosed(source) => self.drop_waiting(source),
+            OutsideMsg::Read { latch, ask } => {
+                let read = self.read(ask.scope);
+                // The owner is done with the read: the door may read again
+                // by the time its answer arrives.
+                drop(latch);
+                ask.answered(read);
+            }
+            OutsideMsg::Flush { ids, reply } => {
+                let _gone = reply.send(self.flush(ids));
+            }
+        }
+    }
+
+    fn answer_read(&mut self, ask: ReadAsk) {
+        let read = self.read(ask.scope);
+        ask.answered(read);
     }
 
     fn drop_waiting(&mut self, source: Source) {
@@ -387,21 +491,6 @@ impl Owner {
             }
         }
     }
-
-    /// Stopping: everything still waiting is told so.
-    fn drain_on_stop(&mut self) {
-        while let Some((_, offer)) = self.lane.take_next() {
-            offer.reply.answered(Answer::Fault, None);
-        }
-        for held in self.rerun.drain(..) {
-            held.reply.answered(Answer::Fault, None);
-        }
-        for (_, holder) in self.holders.drain() {
-            if let Holder::Relayed(held) = holder {
-                held.reply.answered(Answer::Fault, None);
-            }
-        }
-    }
 }
 
 /// The running owner. Only the node's wiring holds it.
@@ -441,7 +530,7 @@ impl OwnerThread {
     }
 
     fn join(&mut self) {
-        let _stopped = self.doors.inbox.send(Msg::Stop);
+        let _stopped = self.doors.node.send(NodeMsg::Stop);
         if let Some(thread) = self.thread.take() {
             let _ended = thread.join();
         }
@@ -560,7 +649,8 @@ pub fn spawn_counting(parts: OwnerParts) -> std::io::Result<(OwnerThread, ProofP
 }
 
 pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<OwnerThread> {
-    let (inbox, receive) = mpsc::channel();
+    let (node, node_inbox) = crossbeam_channel::unbounded();
+    let (outside, outside_inbox) = crossbeam_channel::unbounded();
     let (jobs, job_queue) = mpsc::channel::<Job>();
     let job_queue = Arc::new(Mutex::new(job_queue));
     let network = *parts.pool.network();
@@ -568,7 +658,7 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
     let mut workers = Vec::with_capacity(worker_count);
     for index in 0..worker_count {
         let queue = Arc::clone(&job_queue);
-        let done = inbox.clone();
+        let done = node.clone();
         let store = Arc::clone(&parts.store);
         let rules = Arc::clone(&parts.rules);
         let judge = Arc::clone(judge);
@@ -608,14 +698,15 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
     let thread = thread::Builder::new()
         .name("pool-owner".to_string())
         .spawn(move || {
-            owner.run(&receive);
+            owner.run(Inboxes::new(node_inbox, outside_inbox));
             for worker in workers {
                 let _ended = worker.join();
             }
         })?;
     Ok(OwnerThread {
         doors: DoorMaker {
-            inbox,
+            node,
+            outside,
             source_budget: parts.source_budget,
             operator: SourceBound::new(parts.source_budget),
         },

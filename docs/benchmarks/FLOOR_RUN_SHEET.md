@@ -205,3 +205,9 @@ from the session of 2026-12-03 (`pool_owner_floor_pi4_20261204.md`) and
 `pool_owner_offers_per_serve` from the form-step rounds of 2026-12-05
 (`pool_owner_form_step_pi4_20261205.md`). The instruments stay for the
 next change to the owner's path set.
+
+**F-A's proof, run 2026-12-05** (`POOL_OWNER_ROUND.md` §5h;
+[`pool_owner_floor_pi4_20261205.md`](pool_owner_floor_pi4_20261205.md)).
+The behind phase that failed on 2026-12-03 now passes on the floor device:
+every handshake and timed sync answered while behind, the slowest
+handshake 239 ms.

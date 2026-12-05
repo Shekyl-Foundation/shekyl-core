@@ -1,0 +1,12 @@
+# BA-T48 floor session, pi4 (the floor device), 2026-12-05: F-A's proof (and F-C's first reconcile)
+# git revision e1e22760f9 (#1634, on #1633's F-C): shekyld, the shekyl-chain-ingest test binary (release, pipeline) and the shekyl-engine-core test binary (release), cross-built aarch64-unknown-linux-gnu on a build VM, checksums below
+start 2026-12-05T03-36-45Z kernel 7.0.0-1024-raspi governor ondemand temp 50.1C load 0.64 0.43 0.67
+binaries a7b85218d526 shekyld d797e012b184 shekyl_chain_ingest-f5f95e49096f79d3 4a432668493d shekyl_engine_core-bdecf613b135cc20 
+a_fee_refused_flood rc=0 2026-12-05T03-40-10Z temp 52.1C freqs 1800000 1800000 1800000 1800000 
+live_flood rc=0 2026-12-05T03-43-46Z temp 51.1C freqs 1800000 1800000 1800000 1800000 
+pool-owner-floor fee-flood peers=20 offered=560 refused_for_fee=560 samples=17 proofs=0 slowest_reconcile=18.732357ms slowest_read=254.498034ms reconciles=[18.732357ms, 8.784236ms, 8.74981ms, 8.815698ms, 8.885995ms, 8.753495ms, 8.698402ms, 8.687551ms, 8.704514ms, 8.704069ms, 8.833717ms, 8.787587ms, 8.774662ms, 8.751458ms, 8.777809ms, 8.715421ms, 317.24µs] reads=[254.498034ms, 36.311402ms, 36.316606ms, 36.231125ms, 36.281272ms, 36.269199ms, 36.247754ms, 36.29218ms, 36.244606ms, 36.248809ms, 36.251957ms, 36.265513ms, 36.27418ms, 36.29405ms, 36.250717ms, 36.270624ms, 74.315µs]
+flood peers=20 spends_per_batch=188 batch_bytes=996826 phase_secs=30
+flood phase=behind handshakes=10 unanswered=0 mid_ms=171 max_ms=239 timed_syncs=29 unanswered=0 mid_ms=34 max_ms=132 behind=29/29 batches=3386 daemon_cpu_pct=196 rig_cpu_pct=114
+flood phase=synchronised handshakes=10 unanswered=0 mid_ms=3 max_ms=86 timed_syncs=29 unanswered=0 mid_ms=0 max_ms=844 behind=0/29 batches=42 daemon_cpu_pct=121 rig_cpu_pct=1
+flood phase=idle handshakes=10 unanswered=0 mid_ms=5 max_ms=6 timed_syncs=30 unanswered=0 mid_ms=0 max_ms=56 behind=0/30 batches=0 daemon_cpu_pct=55 rig_cpu_pct=0
+end 2026-12-05T03-43-56Z temp 54.5C

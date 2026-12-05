@@ -1,0 +1,5 @@
+segment	hours	load_hosts	generator_planned_tx_per_hour	generator_achieved_tx_per_hour	submitted	failed	skipped_no_funds	transactors_accepted_tx_per_hour	network_achieved_tx_per_hour
+idle	18.0	3	0	0.222222	4	0	0	23.9444	24.1667
+low	18.0	3	24	10.0556	181	174	0	23.8889	33.9444
+typical	18.0	3	120	44.6667	804	867	0	23.7222	68.3889
+high	18.0	3	716	160.833	2895	6048	0	23.9444	184.778
