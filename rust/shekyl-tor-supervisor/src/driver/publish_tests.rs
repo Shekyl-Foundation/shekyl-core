@@ -198,6 +198,36 @@ fn bring_up(drive: &mut TestDrive, served: &mut Served, at: u64) {
     );
 }
 
+/// A descriptor's upload round from 0, every directory taking it, ended at
+/// 5 s: its first upload starts the descriptor's lifetime.
+fn upload_round(drive: &mut TestDrive, served: &mut Served) {
+    let descriptor = DescriptorKey::new(0);
+    fold(drive, Input::UploadRoundStarted { descriptor }, 0, served);
+    fold(
+        drive,
+        Input::FirstUploaded {
+            descriptor,
+            draw: 0,
+        },
+        0,
+        served,
+    );
+    fold(
+        drive,
+        Input::UploadRoundEnded {
+            descriptor,
+            tally: RoundTally {
+                uploaded: 16,
+                refused: 0,
+                begun: 16,
+            },
+            draw: 0,
+        },
+        secs(5),
+        served,
+    );
+}
+
 async fn dropped(drive: TestDrive, network: Engine) {
     // The engine joins its thread, which is not done on an async thread.
     tokio::task::spawn_blocking(move || drop((drive, network)))
@@ -226,36 +256,7 @@ fn a_republish_while_reachable_tells_the_onion_again() {
 
         // A round, its upload, and the probe it schedules: Reachable.
         fold(&mut drive, Input::StateFileAppeared, 0, &mut served);
-        let descriptor = DescriptorKey::new(0);
-        fold(
-            &mut drive,
-            Input::UploadRoundStarted { descriptor },
-            0,
-            &mut served,
-        );
-        fold(
-            &mut drive,
-            Input::FirstUploaded {
-                descriptor,
-                draw: 0,
-            },
-            0,
-            &mut served,
-        );
-        fold(
-            &mut drive,
-            Input::UploadRoundEnded {
-                descriptor,
-                tally: RoundTally {
-                    uploaded: 16,
-                    refused: 0,
-                    begun: 16,
-                },
-                draw: 0,
-            },
-            secs(5),
-            &mut served,
-        );
+        upload_round(&mut drive, &mut served);
         run_to(&mut drive, &mut served, secs(120));
         assert!(
             matches!(drive.core.status().inbound, Inbound::Reachable { .. }),
@@ -304,8 +305,10 @@ fn a_respawn_tells_nothing_before_the_new_tors_add_onion_is_answered() {
         answer_add(&mut drive, &mut served, 0);
         assert_eq!(published(&log), [Heard::Published(first, onion.clone())]);
 
-        // A republish's add in flight when the Tor dies.
+        // A republish's add in flight when the Tor dies: the descriptor's
+        // lifetime counts from its round's first upload.
         fold(&mut drive, Input::StateFileAppeared, 0, &mut served);
+        upload_round(&mut drive, &mut served);
         let at = run_to(&mut drive, &mut served, secs(4 * 60 * 60));
         let stale = served.add_onion.take().expect("an ADD_ONION in flight");
         fold(
