@@ -17,7 +17,8 @@ eaa103d90b1d4c0e1c32bf554eef63b50f8ad34edcf2352c8695220f4ffe63e9  .cursor/rules/
 08dbe97feb8b27e4fad650f550d21727d369b8117110a6c007c6231c7beb0786  .cursor/rules/37-internal-information-boundary.mdc
 cf98642828a12c116f247af4d06e2243cc81c8d5fe482bdd40f013860e6f51af  .cursor/rules/38-shared-estate-coordination.mdc
 f1f0783831cc6e2e5aa3c3a20ee99d065b9c9dec98ed3e969796010e101e39f5  .cursor/rules/43-absence-is-not-a-value.mdc
-aa296f71c1f6f41b74b43a83ac3d4f7d1e56a380ff86b6a626746c3d4bedc25a  .cursor/rules/45-rust-lint-checks.mdc
+ec8ce87369249610f2a864b3c751b0f9f7fdd1b03567b993e0e6dc95b2803e4d  .cursor/rules/44-decoding-untrusted-bytes.mdc
+737c8c0c9f6dffbf10168736a69b3211388f32af15cbabfd04da50eb621f985d  .cursor/rules/45-rust-lint-checks.mdc
 c177c7b40aee223b339c1affcd47d0667dcc939810d78bc52b2d2e1599c96ac7  .cursor/rules/46-shell-gate-exits.mdc
 7c6e037f151b1603cb523867984b6088a5569f4e92bff06cb188c6c5babbfa37  .cursor/rules/47-gate-subject-assertion.mdc
 b7bf33248e59b9b9740b58e3bcbc855262e46ec5e711486dd50e418e9eacf105  .cursor/rules/50-testing.mdc

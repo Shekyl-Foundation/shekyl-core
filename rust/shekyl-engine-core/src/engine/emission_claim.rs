@@ -236,7 +236,7 @@ pub enum EmissionClaimError {
     /// disagrees with the pair-indexed accumulation; a reward sum
     /// overflowing `u64`; a window epoch whose close height does not
     /// exist) — malformed input from an untrusted daemon, refused loudly
-    /// (`125-rust-architecture.mdc`, §"Decoding untrusted bytes"), never
+    /// (`44-decoding-untrusted-bytes.mdc`), never
     /// skipped-and-continued: a
     /// daemon that mis-serializes one epoch cannot be trusted for the
     /// window.
