@@ -380,17 +380,29 @@ mod tests {
     }
 
     /// The padding leaf flattens to the four zero scalars the circuit pads a
-    /// leaf layer with, so a full-width chunk hashes as its narrow one.
+    /// leaf layer with, so a full-width chunk hashes as its narrow one. Its
+    /// point is outside the prime-order subgroup, so it is admitted only on a
+    /// padding slot, and the real-leaf reading refuses it: no output can be it.
     #[test]
     fn the_padding_leaf_is_four_zero_scalars() {
-        let leaf = crate::tree::leaf_from_chunk_entry(
-            &PADDING_LEAF.output_key,
-            &PADDING_LEAF.key_image_gen,
-            &PADDING_LEAF.commitment,
-            &PADDING_LEAF.cm_x,
-        )
-        .expect("the padding point converts");
+        let leaf = crate::tree::leaf_from_chunk_slot(&PADDING_LEAF, Choice::from(1))
+            .expect("a padding slot admits the padding point");
         assert_eq!(leaf, [0u8; 128]);
+        assert_eq!(
+            crate::tree::leaf_from_chunk_slot(&PADDING_LEAF, Choice::from(0)),
+            None,
+            "a real slot refuses a point outside the prime-order subgroup"
+        );
+        assert_eq!(
+            crate::tree::leaf_from_chunk_entry(
+                &PADDING_LEAF.output_key,
+                &PADDING_LEAF.key_image_gen,
+                &PADDING_LEAF.commitment,
+                &PADDING_LEAF.cm_x,
+            ),
+            None,
+            "the real-leaf reading refuses the padding point"
+        );
     }
 
     /// A branch chunk zero-fills to its width and refuses more children.

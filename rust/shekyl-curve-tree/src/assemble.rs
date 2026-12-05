@@ -54,7 +54,7 @@ use crate::types::{AssembleInput, CommitmentBytes, OneTimePubkey, ReferenceBlock
 use shekyl_fcmp::fixed_width::select_word;
 use shekyl_fcmp::tree::{
     hash_grow_helios, hash_grow_selene, helios_hash_init, helios_point_to_selene_scalar,
-    layer_is_selene, leaf_from_chunk_entry, selene_hash_init, selene_point_to_helios_scalar,
+    layer_is_selene, leaf_from_chunk_slot, selene_hash_init, selene_point_to_helios_scalar,
     SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
 };
 use shekyl_fcmp::wide_path::{WideBranch, WidePath};
@@ -333,17 +333,15 @@ pub(crate) fn verify_path_against_its_branches(
 
     // Layer 0: the leaf chunk hashes to a Selene point. Every slot is
     // hashed: a padding slot's scalars are zeros, which the hash absorbs as
-    // the narrow chunk's.
+    // the narrow chunk's. A padding slot's point is outside the prime-order
+    // subgroup, so each slot is read with whether it is padding, as the
+    // prover reads it.
     let path = &path.path;
     let mut leaf_scalars: Vec<[u8; 32]> = Vec::with_capacity(SELENE_CHUNK_WIDTH * SCALARS_PER_LEAF);
-    for leaf in path.leaf.slots() {
-        let scalars = leaf_from_chunk_entry(
-            &leaf.output_key,
-            &leaf.key_image_gen,
-            &leaf.commitment,
-            &leaf.cm_x,
-        )
-        .ok_or(PathRootFault::LeafRejected)?;
+    let count = path.leaf.count();
+    for (j, leaf) in path.leaf.slots().iter().enumerate() {
+        let scalars =
+            leaf_from_chunk_slot(leaf, !count.is_real(j)).ok_or(PathRootFault::LeafRejected)?;
         leaf_scalars.extend(scalars.chunks_exact(32).map(|word| {
             let mut scalar = [0u8; 32];
             scalar.copy_from_slice(word);

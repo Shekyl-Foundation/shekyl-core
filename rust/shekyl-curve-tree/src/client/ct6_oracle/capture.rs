@@ -1142,11 +1142,22 @@ fn the_held_captures_equal_the_table_after_every_write() {
             .expect("a live client registers"),
         OwnedRegistration::AfterDrain,
     );
-    let before = client.store.capture_rows_for_test().len();
+    // A row holds every layer captured at its key, so count chunks: the
+    // backfill's layer-0 chunk lands in a row the fold already wrote at its
+    // layer-1 key (`OWNED_POSITION` closes both).
+    let chunks = |client: &CurveTreeClient| -> usize {
+        client
+            .store
+            .capture_rows_for_test()
+            .iter()
+            .map(|(_, layers)| layers.len())
+            .sum()
+    };
+    let before = chunks(&client);
     client.reconcile_captures().expect("reconciliation runs");
     assert!(
-        client.store.capture_rows_for_test().len() > before,
-        "the backfill must have written a row"
+        chunks(&client) > before,
+        "the backfill must have written a chunk"
     );
     agree(&client, "the backfill");
 
@@ -1740,6 +1751,15 @@ fn an_owned_leaf_in_the_open_leaf_chunk_assembles_from_the_tail() {
         .assemble_paths(std::slice::from_ref(&input), &reference)
         .expect("the open chunk assembles from the tail and the snapshot");
     assert_eq!(sparse, full, "the open-tail path is the rebuilt path");
+    // Its 33 padding slots hold a point outside the prime-order subgroup:
+    // the fold that names a failing layer reads each slot with whether it is
+    // padding, as the prover does, so a path that reaches its root folds.
+    assert_eq!(
+        crate::assemble::verify_path_against_its_branches(only_path(&sparse), &sparse.tree()),
+        Ok(()),
+        "an open-chunk path folds onto its root"
+    );
+    assert!(sparse.diagnose().is_ok(), "diagnose agrees with the fold");
 }
 
 /// A reference height the ring no longer holds is refused by name.
