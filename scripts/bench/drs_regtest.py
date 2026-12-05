@@ -51,9 +51,10 @@ def run_tool(argv):
                 f"{(proc.stderr or proc.stdout).strip()[-2000:]}")
     return proc.stdout
 # The crash and power-loss harnesses each run a seed, a fork and a subject:
-# a P2P port each, and the seed's view port, which the replay tool fetches
-# from over plaintext HTTP (reads only).
-PORTS = 4
+# a P2P port each, and a view port for the seed and for the fork, each of
+# which the replay tool fetches its chain from over plaintext HTTP (reads
+# only).
+PORTS = 5
 _GEN_TIMEOUT_S = 86400
 
 
@@ -89,7 +90,7 @@ class Session:
         self.work = B.owner_dir(args.work_dir)
         self.daemon = B.daemon_executable(args.daemon)
         self.replay = os.path.abspath(args.replay_bin)
-        (self.sp2p, self.fp2p, self.bp2p, sview), held = B._reserve_ports(PORTS)
+        (self.sp2p, self.fp2p, self.bp2p, sview, fview), held = B._reserve_ports(PORTS)
         for sk in held:
             sk.close()
         # Each role's owner socket, one directory for the session: a respawn
@@ -98,8 +99,10 @@ class Session:
         self.srpc = owner_socket.directory("seed")
         self.frpc = owner_socket.directory("fork")
         self.brpc = owner_socket.directory("subject")
-        # The view port each role serves, for the replay tool's fetch.
-        self.views = {self.srpc: sview}
+        # The view port each chain's role serves, for the replay tool's
+        # fetch (`digest_chain`). The subject serves none: nothing fetches
+        # from it.
+        self.views = {self.srpc: sview, self.frpc: fview}
         # chain key -> {tip index: digest hex}, filled by one baseline walk.
         self.digests = {}
         self.hashes = {"main": {}, "fork": {}}
