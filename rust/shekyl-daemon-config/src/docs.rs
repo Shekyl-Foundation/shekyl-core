@@ -83,7 +83,11 @@ pub fn example_toml(table: &Table, network: Network) -> String {
             out.push_str(&format!("# {line}\n"));
         }
         match &row.default {
-            Default::Derived(d) => out.push_str(&format!("# Default: {d}.\n")),
+            Default::Derived(d) => {
+                for line in wrap(&format!("Default: {d}."), 72) {
+                    out.push_str(&format!("# {line}\n"));
+                }
+            }
             Default::Unset | Default::Value(_) => {}
         }
         out.push_str(&format!(
@@ -491,9 +495,9 @@ mod tests {
                 "{name} clearnet-listen"
             );
             assert_eq!(
-                assignment(&text, "rpc-admin-listen"),
-                format!("[\"127.0.0.1:{}\"]", ports.rpc),
-                "{name} rpc-admin-listen"
+                assignment(&text, "rpc-listen"),
+                format!("[\"127.0.0.1:{}\"]", ports.channel),
+                "{name} rpc-listen"
             );
             assert_eq!(
                 assignment(&text, "clearnet-advertise"),
@@ -514,8 +518,8 @@ mod tests {
             }
             for other in Network::ALL {
                 let theirs = other.ports();
-                for port in [theirs.p2p, theirs.rpc, theirs.view] {
-                    if [ports.p2p, ports.rpc, ports.view].contains(&port) {
+                for port in [theirs.p2p, theirs.channel, theirs.view] {
+                    if [ports.p2p, ports.channel, ports.view].contains(&port) {
                         continue;
                     }
                     assert!(

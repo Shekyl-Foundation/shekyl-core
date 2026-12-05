@@ -28,7 +28,6 @@ use std::num::NonZeroU32;
 use std::sync::{Mutex, OnceLock};
 
 use shekyl_rpc_client::DaemonFault;
-use shekyl_rpc_transport::HttpRpc;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 
@@ -55,14 +54,10 @@ const TEST_PASSWORD: &[u8] = b"snapshot-merge-driver tests";
 /// driver test. Built once on first access and intentionally
 /// leaked to live for the duration of the test binary.
 ///
-/// Why a shared, never-dropped runtime: hyper's connection pool
-/// (used by `HttpRpc`) spawns background tasks onto the
-/// runtime that constructed it. Building the RPC on a one-shot
-/// runtime that gets dropped at the end of `dummy_daemon` leaves
-/// the pool's tasks orphaned; subsequent requests hang waiting
-/// for executors that no longer exist. Sharing one runtime across
-/// every test in the module is both simpler and faster than
-/// keeping per-test runtimes alive.
+/// Why a shared, never-dropped runtime: a task a test spawns onto it
+/// outlives the test's own frame, and one runtime across every test in
+/// the module is simpler and faster than keeping per-test runtimes
+/// alive.
 fn shared_runtime() -> &'static Runtime {
     static RT: OnceLock<Runtime> = OnceLock::new();
     RT.get_or_init(|| {
@@ -81,11 +76,10 @@ fn shared_runtime() -> &'static Runtime {
 /// (`production_refresh_*`). Tests that never touch the daemon
 /// (the `refresh_with`-driven cases) just hold the handle alive.
 fn dummy_daemon() -> DaemonClient {
-    let rt = shared_runtime();
-    let rpc = rt
-        .block_on(HttpRpc::new("http://127.0.0.1:1".to_string()))
-        .expect("construct HttpRpc against unreachable URL (no connect attempt yet)");
-    DaemonClient::new(rpc)
+    DaemonClient::new(
+        shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+            .transport(),
+    )
 }
 
 /// Owns a [`TempDir`] for the wallet base path. The tempdir is

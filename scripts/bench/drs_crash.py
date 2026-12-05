@@ -123,9 +123,9 @@ def gate_refusals(artifact):
     return reasons
 
 
-def pool_hashes(port):
+def pool_hashes(socket_dir):
     """The daemon's pool, as txids (`txpool_list`'s ids)."""
-    body = B._rpc(port, "txpool_list")
+    body = B._rpc(socket_dir, "txpool_list")
     result = body.get("result")
     if not isinstance(result, list):
         B._fail(f"the reopened pool did not read: {json.dumps(body)[:300]}")
@@ -142,7 +142,7 @@ class Harness:
         self.tx = args.tx_source_bin and os.path.abspath(args.tx_source_bin)
         if self.tx:
             # Creating the wallet reads its daemon, and no chain exists yet:
-            # an empty daemon serves the subject's port for the creation.
+            # an empty daemon serves the subject's socket for the creation.
             empty = os.path.join(self.session.work, "wallet-init")
             shutil.rmtree(empty, ignore_errors=True)
             B.owner_dir(empty)

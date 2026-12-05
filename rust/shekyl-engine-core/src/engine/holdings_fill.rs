@@ -105,9 +105,6 @@ impl FilledHoldings {
 /// store write).
 #[derive(Debug, thiserror::Error)]
 pub enum FillFailure {
-    /// The fill's plaintext daemon address is not this computer.
-    #[error("{}", shekyl_rpc_transport::PLAINTEXT_NOT_THIS_COMPUTER)]
-    LocalNodeRequired,
     /// The node could not be read. `fault` is the remedy; `detail` is the
     /// log line. A channel fault, a peer check, and a service at this
     /// computer keep their own sentences ([`shekyl_rpc_client::DaemonFault::has_own_remedy`]).
@@ -339,20 +336,15 @@ where
         self_arc: Arc<RwLock<Self>>,
         daemon: &DaemonTarget,
     ) -> Result<FillContext, FillFailure> {
-        let rpc =
-            open_chain_reader(daemon, FILL_RPC_TIMEOUT)
-                .await
-                .map_err(|error| match error {
-                    ChainOpen::PlaintextNotLocal => FillFailure::LocalNodeRequired,
-                    ChainOpen::Channel { fault, detail } => {
-                        tracing::warn!(%detail, "the fill could not open the channel");
-                        FillFailure::Daemon {
-                            fault: shekyl_rpc_client::DaemonFault::Channel(fault),
-                            detail,
-                        }
-                    }
-                    ChainOpen::Unusable(error) => read_of_rpc(&error),
-                })?;
+        let rpc = open_chain_reader(daemon, FILL_RPC_TIMEOUT).await.map_err(
+            |ChainOpen { fault, detail }| {
+                tracing::warn!(%detail, "the fill could not open the channel");
+                FillFailure::Daemon {
+                    fault: shekyl_rpc_client::DaemonFault::Channel(fault),
+                    detail,
+                }
+            },
+        )?;
         let bodies = {
             let g = self_arc.read().await;
             g.stake_handle()

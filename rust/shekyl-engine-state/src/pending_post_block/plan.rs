@@ -64,9 +64,6 @@ pub enum PlanWait {
     /// Limited: the fee at the live rate is above what the funding holds
     /// beyond the bond's floor.
     FeeAboveFunding,
-    /// Limited: the wallet's daemon is not this computer's node, and the
-    /// shards the bond owes are read only from the wallet's own node.
-    NodeNotLocal,
     /// Limited: the node's reply did not match the chain the persona scan
     /// verified.
     NodeMismatch,
@@ -85,7 +82,6 @@ impl PlanWait {
         match self {
             Self::NodeUnreachable | Self::NodeSyncing | Self::WalletBehind => false,
             Self::FeeAboveFunding
-            | Self::NodeNotLocal
             | Self::NodeMismatch
             | Self::StoreFailed
             | Self::AssemblyFailed => true,

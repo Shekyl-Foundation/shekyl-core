@@ -37,9 +37,9 @@ fn options(args: &[&str]) -> Options {
 /// is defaulting to the plaintext port again.
 #[test]
 fn the_default_daemon_is_this_computer_on_the_network() {
-    let this_computer = |args: &[&str]| match Endpoints::of(&options(args)).daemon().target {
-        DaemonTarget::ThisComputer { network, .. } => network,
-        ref other => panic!("{other:?}"),
+    let this_computer = |args: &[&str]| match Endpoints::of(&options(args)).daemon() {
+        DaemonTarget::ThisComputer { network, .. } => *network,
+        other => panic!("{other:?}"),
     };
     assert_eq!(this_computer(&[]), Network::Mainnet);
     assert_eq!(this_computer(&["--network", "testnet"]), Network::Testnet);
@@ -65,7 +65,7 @@ fn the_default_daemon_is_this_computer_on_the_network() {
         },
     ]);
     assert!(matches!(
-        &Endpoints::of(&named).daemon().target,
+        Endpoints::of(&named).daemon(),
         DaemonTarget::Channel { node, .. } if node.leg.to_string() == "192.0.2.7:11029"
     ));
 }
@@ -92,7 +92,7 @@ fn an_external_server_is_not_self_hosted() {
         matches!(&endpoints, Endpoints::External { url, .. } if url == "http://127.0.0.1:29500")
     );
     assert!(matches!(
-        &endpoints.daemon().target,
+        endpoints.daemon(),
         DaemonTarget::Channel { node, .. } if node.leg.to_string() == "127.0.0.1:11029"
     ));
 }
@@ -143,7 +143,7 @@ fn a_session_start_makes_the_root_and_not_the_wallet_dir() {
     let rpc = host_session(
         wallets.clone(),
         Network::Regtest,
-        DaemonTarget::fixture_address("http://127.0.0.1:1"),
+        shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Regtest).daemon(),
         shekyl_wallet_rpc::server::TorFile::discover(),
         false,
         Some(&root),
@@ -157,33 +157,63 @@ fn a_session_start_makes_the_root_and_not_the_wallet_dir() {
     assert_eq!(rpc.shutdown(), rpc_client::WalletClose::NotOpen);
 }
 
+/// An enrolled channel's target at `leg`; its bundle is never read here.
+fn channel_at(leg: shekyl_rpc_transport::channel::Leg) -> DaemonTarget {
+    DaemonTarget::Channel {
+        network: Network::Testnet,
+        node: shekyl_rpc_transport::channel::RemoteNode {
+            leg,
+            bundle_file: "absent.bundle".into(),
+        },
+        key_file: None,
+    }
+}
+
+/// A channel straight to `address`.
+fn direct(address: &str) -> DaemonTarget {
+    channel_at(shekyl_rpc_transport::channel::Leg::ip(
+        address.parse().expect("an address"),
+        None,
+    ))
+}
+
 /// The daemon-down hint (F1) fires for this machine only, this computer
-/// or a loopback address, and names the network-matched `shekyld`
-/// invocation, plus the port for an address; a remote daemon gets no
-/// "start it" copy.
+/// or a channel whose leg is loopback, and names the network-matched
+/// `shekyld` invocation, plus the leg for a channel; a remote daemon gets
+/// no "start it" copy.
 #[test]
 fn the_daemon_down_hint_is_loopback_only_and_names_the_network() {
     let testnet = Network::Testnet;
-    let hint = daemon_down_hint(testnet, &DaemonTarget::fixture_address("127.0.0.1:12029"))
-        .expect("loopback gets a hint");
+    let hint = daemon_down_hint(testnet, &direct("127.0.0.1:12029")).expect("loopback gets a hint");
     assert!(hint.contains("shekyld --network testnet"), "got {hint}");
     assert!(hint.contains("12029"), "got {hint}");
-    assert!(daemon_down_hint(
-        testnet,
-        &DaemonTarget::fixture_address("node.example.com:12029")
-    )
-    .is_none());
+    assert!(daemon_down_hint(testnet, &direct("203.0.113.7:12029")).is_none());
     assert!(
         daemon_down_hint(
             testnet,
-            &DaemonTarget::fixture_address("http://127.0.0.1.evil.com:12029")
+            &channel_at(shekyl_rpc_transport::channel::Leg::onion(
+                format!("{}.onion", "a".repeat(56)),
+                12029,
+                "127.0.0.1:9050".parse().expect("an address"),
+            )),
         )
         .is_none(),
-        "a spoofed 127.0.0.1 prefix is not loopback"
+        "an onion is not this machine, though its proxy is"
     );
-    assert!(daemon_down_hint(testnet, &DaemonTarget::fixture_address("[::1]:12029")).is_some());
     assert!(
-        daemon_down_hint(testnet, &DaemonTarget::fixture_address("127.0.0.2:12029")).is_some(),
+        daemon_down_hint(
+            testnet,
+            &channel_at(shekyl_rpc_transport::channel::Leg::ip(
+                "127.0.0.1:12029".parse().expect("an address"),
+                Some("127.0.0.1:9050".parse().expect("an address")),
+            )),
+        )
+        .is_none(),
+        "a loopback address reached through a proxy is not this machine"
+    );
+    assert!(daemon_down_hint(testnet, &direct("[::1]:12029")).is_some());
+    assert!(
+        daemon_down_hint(testnet, &direct("127.0.0.2:12029")).is_some(),
         "127.0.0.0/8 is loopback"
     );
 
@@ -197,11 +227,8 @@ fn the_daemon_down_hint_is_loopback_only_and_names_the_network() {
     .expect("this computer gets a hint");
     assert!(here.contains("shekyld --network testnet"), "got {here}");
 
-    let mainnet_hint = daemon_down_hint(
-        Network::Mainnet,
-        &DaemonTarget::fixture_address("127.0.0.1:11029"),
-    )
-    .expect("hint");
+    let mainnet_hint =
+        daemon_down_hint(Network::Mainnet, &direct("127.0.0.1:11029")).expect("hint");
     assert!(mainnet_hint.contains("shekyld"), "got {mainnet_hint}");
     assert!(
         !mainnet_hint.contains("--"),

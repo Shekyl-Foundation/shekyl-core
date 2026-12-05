@@ -39,6 +39,24 @@ pub fn enrollment_command(fingerprint: &[u8; 32]) -> String {
     )
 }
 
+/// The operator command that sets `fingerprint`'s ceiling to `ceiling` on
+/// its node: `shekyl-cli rpc client set <fingerprint> --ceiling <grant>...`,
+/// one word per grant in the grant table's order.
+///
+/// `rpc client set` replaces the ceiling, so a client asking for a grant it
+/// lacks passes the ceiling the node reported plus that grant; the command
+/// keeps the operator's other grants. One spelling, as
+/// [`enrollment_command`].
+#[must_use]
+pub fn ceiling_command(fingerprint: &[u8; 32], ceiling: shekyl_rpc_grants::GrantSet) -> String {
+    let mut command = format!("shekyl-cli rpc client set {}", hex::encode(fingerprint));
+    for grant in ceiling.iter() {
+        command.push_str(" --ceiling ");
+        command.push_str(grant.name());
+    }
+    command
+}
+
 /// What the operator is told when a call exceeds the bound it was opened under.
 ///
 /// Distinct from a handshake timeout and from a connection the node closed.

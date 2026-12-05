@@ -20,7 +20,6 @@ WT="${WT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/wss-q1b}"
 mkdir -p "$SCRATCH"
 BIN="${SHEKYLD_BIN:-$WT/build/bin/shekyld}"
-PORT="${PORT:-28591}"
 # Under the account's home: the daemon refuses a data directory under a
 # directory another account can write, /tmp included.
 DATA="${DATA:-$HOME/.shekyl-test/$$-oe-run}"
@@ -47,24 +46,37 @@ rm -rf "$DATA"; mkdir -p -m 0700 "$DATA"
 # --dev-rpc: dev_block_generate is an armed test lever, served only with this
 # switch set (RPC_CHANNEL.md section 6.1). The daemon announces it at
 # start, checked below once RPC is up.
-# --rpc-socket-dir: a harness names a private directory for the owner's
-# socket, so the daemon needs no session directory and never meets another
-# at the default rendezvous (RPC_CHANNEL.md section 7.1).
-mkdir -m 0700 "$DATA/sock"
+# --rpc-socket-dir: this account's session directory, the default
+# rendezvous, named so the launcher gate sees it. open_edge reaches the node
+# as a wallet on this computer does, on the owner's leg at the default
+# rendezvous (RT-W12 D1), so the node is this computer's: the bench refuses
+# to start beside another node of this account there, which would also
+# leave the template wait two sockets to choose from. The lever and the
+# template wait go there too: the owner's socket serves them, and no
+# plaintext listener does (RT-W12).
+RUN="/run/user/$(id -u)"
+if [ ! -d "$RUN" ]; then
+  echo "no session directory $RUN: open_edge reaches this computer's node there"; exit 11
+fi
+for held in "$RUN"/shekyl-*.sock; do
+  if [ -e "$held" ]; then
+    echo "a node of this account already serves $held; stop it before the bench"; exit 11
+  fi
+done
 # `--config-file none`: the default file is the machine's (/etc/shekyl),
 # where a host's own regtest node keeps its settings.
 "$BIN" --network regtest --config-file none --clearnet off --tor off --dev-difficulty 1 --dev-rpc \
   --mine-address "$ADDR" \
-  --rpc-admin-listen "127.0.0.1:$PORT" --rpc-socket-dir "$DATA/sock" \
+  --rpc-socket-dir "$RUN" \
   --data-dir "$DATA" --log-file "$DATA/shekyld.log" --log-level info < /dev/null > "$DATA/daemon.out" 2>&1 &
 DPID=$!
-echo "daemon pid $DPID, port $PORT"
+echo "daemon pid $DPID"
 
 # Wait for the first posted template, rather than sleeping a guessed
 # interval or taking an answer to another method as ready: a
 # dev_block_generate sent before it is refused `no_view`. The helper's exit
 # status is the verdict; nothing is piped (46-shell-gate-exits).
-if ! python3 "$WT/scripts/posted_template.py" "http://127.0.0.1:$PORT/json_rpc" 120; then
+if ! python3 "$WT/scripts/posted_template.py" "$RUN" 120; then
   echo "the daemon posted no template; tail of its log:"; tail -20 "$DATA/daemon.out"
   kill -9 "$DPID" 2>/dev/null; exit 9
 fi
@@ -79,7 +91,13 @@ if ! python3 "$WT/scripts/armed_lever.py" --check-log "$DATA/daemon.out"; then
   kill -9 "$DPID" 2>/dev/null; exit 10
 fi
 
-curl -s -m 60 -X POST "http://127.0.0.1:$PORT/json_rpc" -H 'Content-Type: application/json' \
+# The one socket the daemon bound in its directory (`shekyl-<name>.sock`);
+# the template wait above saw it answer.
+SOCK=$(echo "$RUN"/shekyl-*.sock)
+if [ ! -S "$SOCK" ]; then
+  echo "no owner socket in $RUN"; kill -9 "$DPID" 2>/dev/null; exit 9
+fi
+curl -s -m 60 --unix-socket "$SOCK" -X POST "http://localhost/json_rpc" -H 'Content-Type: application/json' \
   -d "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"dev_block_generate\",\"params\":{\"count\":$BLOCKS}}" \
   > "$SCRATCH/generate.json" 2>&1
 python3 - "$SCRATCH/generate.json" <<'PY'
@@ -91,7 +109,7 @@ PY
 GEN=$?
 if [ "$GEN" -ne 0 ]; then kill -9 "$DPID" 2>/dev/null; exit 8; fi
 
-"${OPEN_EDGE:-$WT/rust/target/release/open_edge}" --daemon "http://127.0.0.1:$PORT" \
+"${OPEN_EDGE:-$WT/rust/target/release/open_edge}" --network regtest \
   --blocks "$SAMPLE" --from-height 1 --floor-samples 50 \
   --json "$SCRATCH/openedge.json"
 RC=$?

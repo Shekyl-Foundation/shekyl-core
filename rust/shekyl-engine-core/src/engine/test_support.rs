@@ -969,12 +969,12 @@ pub(crate) fn make_synthetic_block(height: u64, parent_hash: BlockHash) -> Scann
 }
 
 /// The node a test's scan task is started with when the test never lets the
-/// dispatch driver sign a stake at its due block: nothing answers on it, so
-/// a due plan's fill waits as `NodeUnreachable` (a temporary reason). A test
-/// that signs a stake drives `Engine::sign_bond_at_due` itself, with the real
-/// node.
+/// dispatch driver sign a stake at its due block: "this computer" with no
+/// node running, so a due plan's fill waits as `NodeUnreachable` (a
+/// temporary reason). A test that signs a stake drives
+/// `Engine::sign_bond_at_due` itself, with the real node.
 pub(crate) fn node_never_reached() -> shekyl_rpc_transport::DaemonTarget {
-    shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1")
+    shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest).daemon()
 }
 
 /// Canonical [`PFundingOutputRecord`] test fixture — delegates to the
@@ -1104,19 +1104,16 @@ use tempfile::TempDir;
 /// wallet's daemon target (`first_stake`'s fill): paths under test refuse
 /// before anything reads it.
 pub(crate) fn dummy_node() -> shekyl_rpc_transport::DaemonTarget {
-    shekyl_rpc_transport::DaemonTarget::fixture_address("http://127.0.0.1:1")
+    shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest).daemon()
 }
 
 /// A `DaemonClient` that never connects: paths under test short-circuit
 /// before any network I/O, and constructing the client attempts none.
 pub(crate) fn dummy_daemon() -> DaemonClient {
-    let rpc = tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(shekyl_rpc_transport::HttpRpc::new(
-            "http://127.0.0.1:1".to_string(),
-        ))
-    })
-    .expect("construct HttpRpc (no actual connection attempted)");
-    DaemonClient::new(rpc)
+    DaemonClient::new(
+        shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+            .transport(),
+    )
 }
 
 /// Deterministic wallet seed; `multiplier` keeps distinct suites on
