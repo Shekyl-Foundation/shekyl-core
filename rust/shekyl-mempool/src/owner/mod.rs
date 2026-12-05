@@ -26,7 +26,7 @@ mod relayed;
 pub use core::{spawn, OwnerParts, OwnerThread, OFFERS_PER_SERVE};
 #[cfg(feature = "owner-test-seams")]
 pub use core::{spawn_counting, ProofProbe};
-pub use doors::{DoorMaker, NodeDoor, OperatorDoor, OutsideDoor};
+pub use doors::{DoorMaker, NodeDoor, OperatorDoor, OutsideDoor, Reserved};
 pub use lanes::{
     Capacity, Charge, Outside, RelayedLane, Source, SourceBound, WorkClass,
     PARSED_HELD_PER_CHARGED_BYTE, PROOF_WORKERS,
