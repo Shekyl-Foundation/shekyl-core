@@ -1665,15 +1665,20 @@ that never reconciled.
 or detection stays in the offer while it is unspent, and after its spend until
 the spend is `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` deep, judged from the
 ledger's flag and height or the result's observed key images; a reorg inside
-that margin makes it spendable again. Past the margin the refresh names it in
-`OwnedSet::spent`, and the client releases it
-(`CurveTreeClient::release_owned`): it leaves the registry, and every chunk
-over its position that no remaining output is due is deleted, from the table
-and the held set. The persona's funding records leave the seal when its scan
-sees their spend, which it reads only at the archival reorg depth, and the
-client releases what a whole offer stops naming
-(`CurveTreeClient::release_unoffered`). A spent output's chunks are then no
-longer rows every spend reads for nothing. The set is offered every refresh.
+that margin makes it spendable again. Past the margin the refresh stops naming
+it. Every whole offer, the first after open included, ends in the client's
+sweep (`CurveTreeClient::sweep_captures`): a registration the offer neither
+names nor expects leaves the registry, and every captured chunk that no
+remaining registration is due is deleted, from the table and the held set,
+in one transaction. The candidates come from the held set, so the sweep reads
+no table to find them. The persona's funding records leave the seal when its
+scan sees their spend, which it reads only at the archival reorg depth (the
+constant the margin is defined as), so their chunks go at the next sweep, and
+a prune the wallet closed or crashed before sweeping goes at the first sweep
+after open. A spent output's chunks are then no longer rows every spend reads
+for nothing. A chunk swept wrongly costs a rebuild: the next offer that names
+the output registers it after the drain, and the backfill writes the same
+bytes again. The set is offered every refresh.
 
 **What the instrument times now.** `shekyl-wss-q1b-bench`'s `assemble_once`
 timed the rebuild through #931; it now registers the rig's inputs outside the

@@ -773,6 +773,21 @@ impl LeafStore {
         Ok(held.select(layer, targets))
     }
 
+    /// Every captured `(end_leaf, layer)`, from the held set: no table read
+    /// ([`crate::CurveTreeClient::sweep_captures`]'s candidates).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::HeldCapturesPoisoned`] when the held set may no longer
+    /// equal the table.
+    pub(crate) fn held_capture_keys(&self) -> Result<Vec<(u64, u8)>, StoreError> {
+        let held = self
+            .held
+            .read()
+            .map_err(|_| StoreError::HeldCapturesPoisoned)?;
+        Ok(held.keys())
+    }
+
     /// The held captures as table rows, for the mirror tests.
     #[cfg(test)]
     pub(crate) fn held_rows_for_test(&self) -> Vec<(u64, Vec<CapturedChunk>)> {
@@ -2424,10 +2439,9 @@ impl LeafStore {
     /// transaction, and the row itself once it holds no layer; returns how
     /// many bodies were deleted.
     ///
-    /// The release of a spent output's captures
-    /// ([`crate::CurveTreeClient::release_owned`]): the caller has already
-    /// left out every `(end_leaf, layer)` a remaining owned output is due,
-    /// so this deletes what it is told. A layer the row does not hold, or a
+    /// The sweep's delete ([`crate::CurveTreeClient::sweep_captures`]): the
+    /// caller has already left out every `(end_leaf, layer)` a remaining
+    /// owned output is due, so this deletes what it is told. A layer the row does not hold, or a
     /// row that is not there, is nothing to delete and not an error, so a
     /// release offered twice deletes once. The held set drops the same
     /// bodies after the commit.

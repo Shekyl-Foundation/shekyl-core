@@ -1447,13 +1447,17 @@ and the sealed store defend there. The capture table is plaintext on disk until 
 - **The held tail.** The open leaf chunk's leaves, the ones a path at the newest edge reads, are
   held in the curve-tree client's memory; a slot past the chunk's last leaf is a fixed padding
   slot, never a re-read row.
-- **The release.** The refresh's offer holds a spent output's registration until its spend is
-  `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` deep, then names it for release. The curve tree then deletes
-  every chunk over the output's position that no remaining owned output is due, in one
-  transaction, and drops the same bodies from the held set. The staking persona's funding outputs
-  leave the wallet's records when the persona's scan sees their spend at that depth; the tree
-  releases what a whole offer stops naming. A refresh with a persona seal unreadable releases
-  nothing.
+- **The sweep.** The refresh's offer holds a spent output's registration until its spend is
+  `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` deep, then stops naming it. After every whole offer, the
+  first after open included, the curve tree keeps exactly the chunks the offered and expected
+  outputs are due and deletes the rest, in one transaction, and drops the same bodies from the held
+  set. That takes a spent output's chunks; a staking persona funding output's, once the persona's
+  scan prunes its record (the scan reads only blocks `ARCHIVAL_REORG_DEPTH_BLOCKS` behind the tip,
+  the constant the margin is defined as, and a compile-time assertion holds the depth at or above
+  the margin); and whatever an earlier session left, including a persona prune the wallet closed or
+  crashed before sweeping. Nothing new is persisted. A refresh with a persona seal unreadable sweeps
+  nothing. A chunk swept wrongly is rebuilt from the stored leaves, the same bytes, when the output
+  is next offered.
 - **Not yet done.** The spend path still registers its inputs before assembling them, and so can
   rebuild a missing capture there, reading leaf rows. Taking that off the spend path is the next
   part of #1625, and the registered timing sessions on both hosts follow it.

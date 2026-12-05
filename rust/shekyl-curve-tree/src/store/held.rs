@@ -207,6 +207,17 @@ impl HeldCaptures {
         out
     }
 
+    /// Every `(end_leaf, layer)` held, without its body: what the sweep
+    /// compares with what the wallet's outputs are due.
+    pub(crate) fn keys(&self) -> Vec<(u64, u8)> {
+        let mut keys = Vec::new();
+        for (layer, held) in self.layers.iter().enumerate() {
+            let layer = u8::try_from(layer).expect("a layer fits u8");
+            keys.extend(held.end_leafs.iter().map(|end_leaf| (*end_leaf, layer)));
+        }
+        keys
+    }
+
     /// The held set as table rows, `(end_leaf, chunks)` in key order with
     /// each row's chunks in layer order, as the table holds them: the
     /// mirror tests compare the two.

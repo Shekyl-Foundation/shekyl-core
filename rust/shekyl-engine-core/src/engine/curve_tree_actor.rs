@@ -682,8 +682,8 @@ impl Message<SyncOwned> for CurveTreeActor {
 }
 
 /// Replace the outputs the wallet expects, register the pairs it holds, and
-/// release the ones it has finished with, in that order, inside one handler
-/// invocation.
+/// sweep the captures nothing it holds needs, in that order, inside one
+/// handler invocation.
 ///
 /// The refresh offers all three between its rollback and its first fold. Two
 /// asks would let an ingest run after the expectations were set and before
@@ -691,10 +691,9 @@ impl Message<SyncOwned> for CurveTreeActor {
 /// same one [`AssembleTx`] uses for a spend's inputs. Expectations are set
 /// even when `outputs` is empty: clearing the set is itself the offer.
 ///
-/// The release runs after the registration, so the registry holds everything
-/// the wallet still owns when the release's shared-row check reads it
-/// ([`CurveTreeClient::release_unoffered`]), and only when the offer is
-/// whole.
+/// The sweep runs after the registration, so the registry holds everything
+/// the wallet still owns when the sweep's shared-chunk check reads it
+/// ([`CurveTreeClient::sweep_captures`]), and only when the offer is whole.
 pub(crate) struct OfferOwned {
     /// `(tx_hash, vout, O)` per output the wallet built and has not yet seen
     /// mined. Replaces the previous set
@@ -703,11 +702,8 @@ pub(crate) struct OfferOwned {
     /// `(gindex, O)` per output held. Registered after the expectations
     /// ([`CurveTreeClient::sync_owned`]).
     pub(crate) outputs: Vec<(shekyl_curve_tree::Gindex, shekyl_curve_tree::OneTimePubkey)>,
-    /// `(gindex, O)` per output spent deeper than the tree's rollback
-    /// margin, released after the registration.
-    pub(crate) spent: Vec<(shekyl_curve_tree::Gindex, shekyl_curve_tree::OneTimePubkey)>,
-    /// Whether `outputs` is everything the wallet holds. A short offer
-    /// releases nothing.
+    /// Whether `outputs` and `expected` are everything the wallet holds. A
+    /// short offer sweeps nothing.
     pub(crate) whole: bool,
 }
 
@@ -716,8 +712,8 @@ pub(crate) struct OfferOwned {
 pub(crate) struct OfferReply {
     /// The registration's verdicts.
     pub(crate) sync: shekyl_curve_tree::OwnershipSync,
-    /// The release, `None` when the offer was short and nothing was released.
-    pub(crate) release: Option<shekyl_curve_tree::OwnedRelease>,
+    /// The sweep, `None` when the offer was short and nothing was swept.
+    pub(crate) sweep: Option<shekyl_curve_tree::CaptureSweep>,
 }
 
 impl Message<OfferOwned> for CurveTreeActor {
@@ -730,12 +726,12 @@ impl Message<OfferOwned> for CurveTreeActor {
     ) -> Self::Reply {
         self.client().set_expected_outputs(&msg.expected)?;
         let sync = self.client().sync_owned(&msg.outputs)?;
-        let release = if msg.whole {
-            Some(self.client().release_unoffered(&msg.outputs, &msg.spent)?)
+        let sweep = if msg.whole {
+            Some(self.client().sweep_captures(&msg.outputs, &msg.expected)?)
         } else {
             None
         };
-        Ok(OfferReply { sync, release })
+        Ok(OfferReply { sync, sweep })
     }
 }
 
@@ -1081,8 +1077,9 @@ impl CurveTreeHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Replace the expected outputs, register the held pairs and release
-    /// the finished ones, in that order, in one round-trip ([`OfferOwned`]).
+    /// Replace the expected outputs, register the held pairs and sweep the
+    /// captures nothing held needs, in that order, in one round-trip
+    /// ([`OfferOwned`]).
     pub(crate) async fn offer_owned(
         &self,
         offer: OfferOwned,

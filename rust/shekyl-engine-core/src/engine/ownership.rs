@@ -86,11 +86,6 @@ pub(crate) struct OwnedSet {
     /// as it assigns their gindexes ([`Self::expected`]'s derivation is
     /// [`Engine::persona_expected_outputs`]).
     pub(crate) expected: Vec<ExpectedOutput>,
-    /// Every ledger output whose spend is deeper than the tree's rollback
-    /// margin ([`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]),
-    /// for the tree to release ([`shekyl_curve_tree::CurveTreeClient::release_owned`]).
-    /// Never in [`Self::outputs`].
-    pub(crate) spent: Vec<OwnedOutput>,
     /// One of the persona's seals could not be read, so its funding outputs
     /// are not in [`Self::outputs`] or its pending transactions not in
     /// [`Self::expected`]. Carried rather than only logged where it is
@@ -98,6 +93,24 @@ pub(crate) struct OwnedSet {
     /// ([`OwnedSet::report`]).
     pub(crate) persona_seal_unreadable: bool,
 }
+
+// The persona's scan depth covers the tree's rollback margin (Rick,
+// 2026-12-05). The scan prunes a funding record when it sees the spend and
+// reads only blocks its depth behind the tip, so a persona output leaves the
+// offer, and the sweep takes its captures, once the spend is that deep. The
+// depth is `effective_archival_reorg_depth_blocks()`, which is
+// `ARCHIVAL_REORG_DEPTH_BLOCKS` (720) on every network, and the margin
+// (`SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`) is defined as that same constant, so
+// the two are equal. A regtest process armed with
+// `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS` scans at a smaller depth (the lever
+// takes 1..=720); there a persona output's captures can go before the
+// margin, and a reorg deeper than the lever costs that output a rebuild when
+// it is offered again, nothing more.
+const _: () = assert!(
+    shekyl_archival_retention::ARCHIVAL_REORG_DEPTH_BLOCKS
+        >= shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS,
+    "the persona's scan depth must cover the curve tree's rollback margin"
+);
 
 impl OwnedSet {
     /// Raise [`RefreshDiagnostic::PersonaSealUnreadable`] if the set is
@@ -213,17 +226,19 @@ pub(crate) async fn curve_tree_offer(
         .offer_owned(OfferOwned {
             expected: set.expected.clone(),
             outputs: set.outputs.clone(),
-            spent: set.spent.clone(),
             whole: !set.persona_seal_unreadable,
         })
         .await
         .map_err(|e| map_curve_tree_handle_error(&e))?;
     note_ownership_sync(&reply.sync);
-    if let Some(release) = reply.release.filter(|r| r.pairs_released > 0) {
+    if let Some(sweep) = reply
+        .sweep
+        .filter(|s| s.registrations_dropped > 0 || s.bodies_deleted > 0)
+    {
         tracing::info!(
-            pairs_released = release.pairs_released,
-            bodies_deleted = release.bodies_deleted,
-            "curve tree: captures of spent outputs released"
+            registrations_dropped = sweep.registrations_dropped,
+            bodies_deleted = sweep.bodies_deleted,
+            "curve tree: captures no held output needs were swept"
         );
     }
     Ok(reply.sync)
@@ -307,7 +322,7 @@ impl<
     /// spend is [`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]
     /// deep at the result's end, because a reorg inside that margin makes it
     /// spendable again and its captures are what it would spend with. Past
-    /// the margin it moves to [`OwnedSet::spent`] and the tree deletes its
+    /// the margin it leaves the offer, and the tree's sweep deletes its
     /// captures (Rick, 2026-12-04: spent rows dropped at confirmed depth).
     /// A spend in flight has no height and is held. "Spent" is read against
     /// this result too: a ledger row the merge has not yet flagged, or a
@@ -318,19 +333,21 @@ impl<
     /// collected once, and the result's list is walked once against them —
     /// linear in the result, never the product.
     ///
-    /// `P`'s funding outputs need no such list: the persona's scan prunes a
-    /// record when it sees the spend, and it reads only blocks the archival
-    /// reorg depth behind the tip, so a record leaves the offer when its
-    /// spend is final, and the tree releases what a whole offer stops naming
-    /// ([`shekyl_curve_tree::CurveTreeClient::release_unoffered`]).
+    /// `P`'s funding outputs need no such test: the persona's scan prunes a
+    /// record when it sees the spend, and it reads only blocks its reorg
+    /// depth behind the tip, so a record leaves the offer once its spend is
+    /// that deep, which covers the margin (the assertion above [`OwnedSet`]'s
+    /// impl).
     ///
     /// Sent whole on every refresh. The registry does not persist, so the
     /// first refresh after open is a mass late registration; a re-offer of a
     /// held pair is `AlreadyHeld` and costs a map lookup, and sending it
     /// every time is what keeps the tree's view of ownership from drifting.
-    /// The spent list is sent whole too: it is how captures left by an
-    /// earlier session are released, and the tree remembers what it has
-    /// released, so a name it has seen costs a set lookup.
+    /// A whole offer is also the tree's sweep: it keeps exactly the captures
+    /// the offered and expected outputs need and deletes the rest
+    /// ([`shekyl_curve_tree::CurveTreeClient::sweep_captures`]), which is
+    /// how a spent output's captures go, and whatever an earlier session
+    /// left (Rick, 2026-12-05).
     ///
     /// The ledger is read under a brief guard that is released before the
     /// seal is opened: the lock is not re-entrant, and nothing here needs
@@ -374,16 +391,13 @@ impl<
             .collect();
         let finished_here = |ki: &KeyImage| spent_here.get(ki).copied().is_some_and(final_at);
 
-        let mut outputs: Vec<OwnedOutput> = Vec::new();
-        let mut spent: Vec<OwnedOutput> = Vec::new();
-        for (pair, ki, flagged) in ledger {
-            let finished = flagged == Some(true) || ki.as_ref().is_some_and(finished_here);
-            if finished {
-                spent.push(pair);
-            } else {
-                outputs.push(pair);
-            }
-        }
+        let mut outputs: Vec<OwnedOutput> = ledger
+            .into_iter()
+            .filter(|(_, ki, flagged)| {
+                flagged != &Some(true) && !ki.as_ref().is_some_and(finished_here)
+            })
+            .map(|(pair, _, _)| pair)
+            .collect();
         // The pending seal before the scan seal, in the order the persona
         // writes them (`PendingPostBlock`'s removal-ordering contract): a
         // record retired between the two reads has its outputs in the scan
@@ -392,17 +406,16 @@ impl<
         let persona = self.p_funding_outputs();
         let persona_seal_unreadable = expected.is_none() || persona.is_none();
         outputs.extend(persona.unwrap_or_default());
-        for detected in &result.new_transfers {
-            if finished_here(detected.output.key_image()) {
-                spent.push(detected_output(detected));
-            } else {
-                outputs.push(detected_output(detected));
-            }
-        }
+        outputs.extend(
+            result
+                .new_transfers
+                .iter()
+                .filter(|detected| !finished_here(detected.output.key_image()))
+                .map(detected_output),
+        );
         OwnedSet {
             outputs,
             expected: expected.unwrap_or_default(),
-            spent,
             persona_seal_unreadable,
         }
     }
@@ -893,8 +906,8 @@ mod tests {
 
     /// A detection the same result saw spent is held while the spend is
     /// inside the tree's rollback margin, because a reorg there makes it
-    /// spendable again; once the spend is that deep it is named for release
-    /// instead, and offered no more.
+    /// spendable again; once the spend is that deep it is offered no more,
+    /// and the tree's sweep deletes its captures.
     ///
     /// The shallow half is ingested: the ingest registers the pair, so the
     /// probe finds it held. The control is the test above, without the spend.
@@ -911,7 +924,6 @@ mod tests {
         });
         let set = engine.owned_outputs(&result);
         assert_eq!(set.outputs, vec![pair], "a shallow spend is held");
-        assert!(set.spent.is_empty());
 
         let mut deep = scan_result(CHAIN, &[5]).await;
         deep.spent_key_images = result.spent_key_images.clone();
@@ -920,7 +932,6 @@ mod tests {
         );
         let set = engine.owned_outputs(&deep);
         assert!(set.outputs.is_empty(), "a final spend is not offered");
-        assert_eq!(set.spent, vec![pair], "and is named for release");
 
         engine
             .ingest_scan_result_into_curve_tree(&mut result)
@@ -986,16 +997,14 @@ mod tests {
             vec![pair],
             "a row whose spend this result observed is held while the spend is shallow"
         );
-        assert!(set.spent.is_empty());
         let final_at =
             BlockHeight::from_raw(2 + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS);
         spending.processed_height_range.end = final_at;
         let set = engine.owned_outputs(&spending);
         assert!(set.outputs.is_empty(), "and not once it is final");
-        assert_eq!(set.spent, vec![pair]);
 
         // The same, from the merge's own flag: held while the spend is in
-        // flight (no height) or shallow, named for release once it is final.
+        // flight (no height) or shallow, offered no more once it is final.
         let flag = |height: Option<u64>| {
             let mut state = engine.ledger.write();
             let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
@@ -1015,9 +1024,7 @@ mod tests {
         );
         flag(Some(2));
         assert_eq!(at(BlockHeight::from_raw(2)).outputs, vec![pair]);
-        let set = at(final_at);
-        assert!(set.outputs.is_empty());
-        assert_eq!(set.spent, vec![pair]);
+        assert!(at(final_at).outputs.is_empty());
     }
 
     /// A reorg rebinds gindexes, so the registration is made after the

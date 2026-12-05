@@ -67,8 +67,8 @@ pub mod types;
 pub use assemble::PathRootFault;
 pub use assemble::{AssembledPath, AssembledPaths};
 pub use client::{
-    BlockLeaves, CaptureReconciliation, ClientError, CurveTreeClient, ExpectedOutput,
-    OwnedRegistration, OwnedRelease, OwnershipSync, RawOutput, TxLeafInputs,
+    BlockLeaves, CaptureReconciliation, CaptureSweep, ClientError, CurveTreeClient, ExpectedOutput,
+    OwnedRegistration, OwnershipSync, RawOutput, TxLeafInputs,
 };
 pub use reference::{
     blocks_until_in_tree, drained_through, in_tree_at_reference, proof_expired, proof_submittable,

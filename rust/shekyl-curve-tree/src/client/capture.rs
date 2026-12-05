@@ -17,8 +17,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    BlockLeaves, CaptureReconciliation, ClientError, CurveTreeClient, ExpectedOutput,
-    OwnedRegistration, OwnedRelease, OwnershipSync,
+    BlockLeaves, CaptureReconciliation, CaptureSweep, ClientError, CurveTreeClient, ExpectedOutput,
+    OwnedRegistration, OwnershipSync,
 };
 use crate::frontier::{FoldedChunk, Frontier};
 use crate::recon::drained_sorted;
@@ -396,8 +396,6 @@ impl CurveTreeClient {
                     continue;
                 }
             }
-            // Offered again, so held again: a later release of it is work.
-            self.released_pairs.remove(&(*gindex, *output_key));
             match self.register_checked(*gindex, *output_key, &resolved) {
                 OwnedRegistration::BeforeDrain => sync.before_drain += 1,
                 OwnedRegistration::AfterDrain => sync.after_drain += 1,
@@ -530,100 +528,84 @@ impl CurveTreeClient {
         })
     }
 
-    /// Stop holding these outputs: drop each from the registry and delete
-    /// its captures, except where an output that stays is due them.
+    /// Keep exactly what the wallet's outputs need: after a complete offer,
+    /// drop every registration the offer does not name and delete every
+    /// captured chunk no remaining registration is due.
     ///
-    /// The wallet names an output here once it is finished with it: spent,
-    /// with the spend deeper than the tree's rollback margin
-    /// ([`crate::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]), so no reorg the tree
-    /// follows can make it spendable again. The captures are kept until
-    /// then because a reorg inside the margin can.
+    /// The refresh calls this after [`Self::sync_owned`] with the same
+    /// offer, so every output the wallet holds is registered, and resolved
+    /// if it has drained, when the keep set is read. `offered` is everything
+    /// the wallet holds, whole: the caller does not sweep when part of the
+    /// set could not be read, because an output missing from a short offer
+    /// is not one the wallet has finished with.
     ///
-    /// Each pair is checked against the tree: one the tree does not hold
-    /// under that key (a reorg rebound the gindex, or the leaf has not been
-    /// ingested) is left alone. A pair not in the registry is released all
-    /// the same, which is how captures left by an earlier session go: the
-    /// registry does not persist, so after a restart the wallet's spent
-    /// outputs are named here without having been registered. Its position
-    /// is then read from the drain order, once per call.
+    /// **What stays.** A registration stays when the offer names its pair,
+    /// or when its key is one of the offer's `expected` outputs. An output
+    /// of a transaction the wallet built is registered when its block is
+    /// ingested ([`Self::set_expected_outputs`]) and named by the wallet's
+    /// records only later (a persona output when the persona's scan reaches
+    /// it, the archival reorg depth behind the tip), and its chunks close in
+    /// between. Every chunk over a remaining registration's position that
+    /// has closed, at any layer, is kept. That is the shared-chunk check: a
+    /// chunk covers many leaves, so a chunk over a departing output can be
+    /// one a remaining output's path reads.
     ///
-    /// **The shared-row check.** A chunk covers many leaves, so a released
-    /// output's chunk can be one a remaining output's path reads. Every
-    /// `(end_leaf, layer)` a remaining registered output is due is kept;
-    /// the rest of the released outputs' due chunks are deleted, in one
-    /// transaction ([`crate::store::LeafStore::release_captured_layers`]).
-    /// "Due" is every chunk over the position that has closed, at any
-    /// layer, so nothing a remaining output's path can read is deleted.
+    /// **What goes.** Every other captured chunk the store holds, whichever
+    /// session captured it: a spent output's, once the wallet stops offering
+    /// it (it offers a spent output until the spend is deeper than
+    /// [`crate::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`], since a reorg inside
+    /// that margin makes it spendable again); a persona funding output's,
+    /// once the persona's scan prunes its record; and whatever an earlier
+    /// session left, since the registry does not persist and the first
+    /// sweep after open reads the whole held set. The candidates come from
+    /// the held set, so finding them reads no table. The deletes are one
+    /// transaction ([`crate::store::LeafStore::release_captured_layers`]),
+    /// and the registry follows only after it commits.
     ///
-    /// Ordinary deletes. A released pair is remembered for the session, so
-    /// the wallet may name it on every refresh and only the first costs
-    /// anything; offering it again ([`Self::sync_owned`]) forgets that.
+    /// **A chunk swept wrongly is rebuilt.** An offer that leaves out an
+    /// output the wallet still holds costs that output its registration and
+    /// its captures. The next offer that names it registers it after the
+    /// drain, and [`Self::reconcile_captures`] rebuilds every chunk it is
+    /// due from the stored leaves, the same bytes. The rebuild's work is the
+    /// whole cost.
     ///
-    /// Call after the refresh's [`Self::sync_owned`], so the registry holds
-    /// everything the wallet still owns when the shared-row check reads it.
+    /// Cheap when nothing changed: the keep set is the registry's positions,
+    /// the candidates are in memory, and an empty difference writes nothing.
     ///
     /// # Errors
     ///
-    /// [`ClientError::Poisoned`]; [`ClientError::Store`] when the delete
-    /// fails, and then nothing is released, in the store or here.
-    pub fn release_owned(
+    /// [`ClientError::Poisoned`]; [`ClientError::Store`] when the held set
+    /// cannot be read or the delete fails, and then nothing is swept, in the
+    /// store or here.
+    pub fn sweep_captures(
         &mut self,
-        pairs: &[(Gindex, OneTimePubkey)],
-    ) -> Result<OwnedRelease, ClientError> {
+        offered: &[(Gindex, OneTimePubkey)],
+        expected: &[ExpectedOutput],
+    ) -> Result<CaptureSweep, ClientError> {
         self.ensure_live()?;
-        let todo: BTreeMap<Gindex, OneTimePubkey> = pairs
+        let offered: BTreeSet<(Gindex, OneTimePubkey)> = offered.iter().copied().collect();
+        let expected: BTreeSet<OneTimePubkey> =
+            expected.iter().map(|output| output.output_key).collect();
+        let dropped: BTreeSet<Gindex> = self
+            .owned_outputs
             .iter()
-            .filter(|pair| !self.released_pairs.contains(pair))
-            .filter(|(gindex, key)| Self::held_output(&self.entries, *gindex) == Some(*key))
-            .copied()
+            .filter(|(gindex, key)| {
+                !offered.contains(&(**gindex, **key)) && !expected.contains(key)
+            })
+            .map(|(gindex, _)| *gindex)
             .collect();
-        if todo.is_empty() {
-            return Ok(OwnedRelease::default());
-        }
-
-        // Each released output's position: the registry's when it was
-        // resolved, else the drain order's.
-        let mut released_at: BTreeMap<u64, Gindex> = self
-            .owned_positions
-            .iter()
-            .filter(|(_, gindex)| todo.contains_key(gindex))
-            .map(|(position, gindex)| (*position, *gindex))
-            .collect();
-        if let Some(tip) = self.ingested_tip_height {
-            if released_at.len() < todo.len() {
-                let found: BTreeSet<Gindex> = released_at.values().copied().collect();
-                let cutoff = crate::reference::drained_through(tip);
-                for (position, entry) in drained_sorted(&self.entries, cutoff).iter().enumerate() {
-                    if !found.contains(&entry.gindex)
-                        && todo.get(&entry.gindex) == Some(&entry.identity.output_key)
-                    {
-                        released_at.insert(
-                            u64::try_from(position).expect("a drain position fits u64"),
-                            entry.gindex,
-                        );
-                    }
-                }
-            }
-        }
 
         let drained_count = self.frontier.leaf_count();
         let mut keep: BTreeSet<(u64, u8)> = BTreeSet::new();
-        for position in self.owned_positions.keys() {
-            if !released_at.contains_key(position) {
-                for span in closed_spans(*position, drained_count) {
-                    keep.insert(span);
-                }
+        for (position, gindex) in &self.owned_positions {
+            if !dropped.contains(gindex) {
+                keep.extend(closed_spans(*position, drained_count));
             }
         }
         let mut delete: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
-        for position in released_at.keys() {
-            for (end_leaf, layer) in closed_spans(*position, drained_count) {
-                if !keep.contains(&(end_leaf, layer)) {
-                    let layers = delete.entry(end_leaf).or_default();
-                    if !layers.contains(&layer) {
-                        layers.push(layer);
-                    }
-                }
+        for (end_leaf, layer) in self.store.held_capture_keys()? {
+            if !keep.contains(&(end_leaf, layer)) {
+                delete.entry(end_leaf).or_default().push(layer);
             }
         }
         let rows: Vec<(TreePosition, Vec<u8>)> = delete
@@ -633,56 +615,14 @@ impl CurveTreeClient {
         let bodies_deleted = self.store.release_captured_layers(&rows)?;
 
         // Committed: now the registry follows.
+        self.owned_outputs
+            .retain(|gindex, _| !dropped.contains(gindex));
         self.owned_positions
-            .retain(|position, _| !released_at.contains_key(position));
-        for (gindex, key) in &todo {
-            if self.owned_outputs.get(gindex) == Some(key) {
-                self.owned_outputs.remove(gindex);
-            }
-            self.released_pairs.insert((*gindex, *key));
-        }
-        Ok(OwnedRelease {
-            pairs_released: todo.len(),
+            .retain(|_, gindex| !dropped.contains(gindex));
+        Ok(CaptureSweep {
+            registrations_dropped: dropped.len(),
             bodies_deleted,
         })
-    }
-
-    /// Release `spent`, and every pair the last complete offer named that
-    /// `offered` does not, then remember `offered` as the last complete
-    /// offer ([`Self::release_owned`]).
-    ///
-    /// The refresh's release. `offered` is everything the wallet holds,
-    /// whole: the caller does not call this when part of the set could not
-    /// be read, because an output missing from a short offer is not one the
-    /// wallet has finished with. A pair this client registered on its own,
-    /// from an expected output ([`Self::set_expected_outputs`]), is not
-    /// released for being absent until an offer has named it, because an
-    /// output is named by the wallet's records only once its transaction is
-    /// confirmed.
-    ///
-    /// The absence rule is what releases an output the wallet forgets when
-    /// it is spent rather than marking it spent: the staking persona's
-    /// funding records are pruned when its scan sees their spend, and that
-    /// scan reads only blocks the archival reorg depth behind the tip.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::release_owned`]. On an error the last complete offer is
-    /// not replaced, so the next call releases the same absences.
-    pub fn release_unoffered(
-        &mut self,
-        offered: &[(Gindex, OneTimePubkey)],
-        spent: &[(Gindex, OneTimePubkey)],
-    ) -> Result<OwnedRelease, ClientError> {
-        self.ensure_live()?;
-        let offered: BTreeSet<(Gindex, OneTimePubkey)> = offered.iter().copied().collect();
-        let mut released: Vec<(Gindex, OneTimePubkey)> = spent.to_vec();
-        if let Some(last) = &self.last_complete_offer {
-            released.extend(last.difference(&offered).copied());
-        }
-        let report = self.release_owned(&released)?;
-        self.last_complete_offer = Some(offered);
-        Ok(report)
     }
 
     /// Advance `frontier` over `drained` and return the capture rows the

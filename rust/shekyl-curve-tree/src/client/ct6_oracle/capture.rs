@@ -1996,7 +1996,7 @@ fn a_captured_child_that_is_not_a_point_is_refused_not_a_panic() {
 }
 
 // ---------------------------------------------------------------------------
-// Release: a spent output's captures go, a shared one stays (CA-7)
+// The sweep: a whole offer keeps exactly what its outputs need (CA-7)
 // ---------------------------------------------------------------------------
 
 /// The owned output in leaf chunk 0, which shares layer-1 node 0 with
@@ -2017,12 +2017,37 @@ fn pair(gindex: u64) -> (Gindex, OneTimePubkey) {
     (Gindex::from_raw(gindex), owned_key(gindex))
 }
 
-/// Releasing one output deletes the chunks only it was due and keeps the
-/// one a remaining output's path reads; the remaining output still
-/// assembles the path the whole tree gives; the held set follows the
-/// table; and a second release of the same pair does nothing.
+/// A whole offer, as the refresh makes it: register, then sweep.
+fn offer(
+    client: &mut CurveTreeClient,
+    offered: &[(Gindex, OneTimePubkey)],
+    expected: &[crate::ExpectedOutput],
+) -> crate::CaptureSweep {
+    client.sync_owned(offered).expect("a live client syncs");
+    client
+        .sweep_captures(offered, expected)
+        .expect("a live client sweeps")
+}
+
+/// The path the whole tree gives the output at `position`, from a twin
+/// client that captured nothing.
+fn whole_tree_path(
+    tip: BlockHeight,
+    position: u64,
+) -> (AssembleInput, ReferenceBlock, AssembledPaths) {
+    let (twin, _) = drained_chunks(&[]);
+    let reference = reference_at(&twin, tip);
+    let input = input_at(&twin, tip, position);
+    let full = rebuilt_batch(&twin, position, &input, &reference);
+    (input, reference, full)
+}
+
+/// An offer that stops naming an output sweeps the chunks only it was due
+/// and keeps the one a remaining output's path reads; the remaining output
+/// still assembles the path the whole tree gives; the held set follows the
+/// table; and the same offer again sweeps nothing.
 #[test]
-fn a_release_keeps_the_chunk_a_remaining_output_shares() {
+fn a_sweep_keeps_the_chunk_a_remaining_output_shares() {
     let (mut client, tip) = drained_chunks(&[OWNED_POSITION, SHARES_NODE, FOREIGN_CHUNK_END]);
     let end_of_chunk_0 = SELENE_CHUNK_WIDTH as u64 - 1;
     assert_eq!(
@@ -2036,13 +2061,11 @@ fn a_release_keeps_the_chunk_a_remaining_output_shares() {
         "the fold captured each owned output's closed chunks"
     );
 
-    let report = client
-        .release_owned(&[pair(OWNED_POSITION)])
-        .expect("a live client releases");
+    let offered = [pair(SHARES_NODE), pair(FOREIGN_CHUNK_END)];
     assert_eq!(
-        report,
-        crate::OwnedRelease {
-            pairs_released: 1,
+        offer(&mut client, &offered, &[]),
+        crate::CaptureSweep {
+            registrations_dropped: 1,
             bodies_deleted: 1,
         }
     );
@@ -2053,149 +2076,137 @@ fn a_release_keeps_the_chunk_a_remaining_output_shares() {
             (OWNED_POSITION, 1),
             (FOREIGN_CHUNK_END, 0),
         ],
-        "the released output's leaf chunk goes; layer-1 node 0 stays for {SHARES_NODE}"
+        "the departed output's leaf chunk goes; layer-1 node 0 stays for {SHARES_NODE}"
     );
     assert_eq!(
         client.store.held_rows_for_test(),
         client.store.capture_rows_for_test(),
-        "the held set follows the release"
+        "the held set follows the sweep"
     );
     assert!(!client
         .owned_outputs
         .contains_key(&Gindex::from_raw(OWNED_POSITION)));
     assert!(!client.owned_positions.contains_key(&OWNED_POSITION));
 
-    // The output that shared the node still assembles, from captures alone,
-    // the path the whole tree gives.
-    let (twin, _) = drained_chunks(&[]);
-    let reference = reference_at(&twin, tip);
-    let input = input_at(&twin, tip, SHARES_NODE);
-    let full = rebuilt_batch(&twin, SHARES_NODE, &input, &reference);
+    let swept = client.store.capture_rows_for_test();
+    assert_eq!(
+        offer(&mut client, &offered, &[]),
+        crate::CaptureSweep::default(),
+        "the same offer again sweeps nothing"
+    );
+    assert_eq!(client.store.capture_rows_for_test(), swept);
+
+    let (input, reference, full) = whole_tree_path(tip, SHARES_NODE);
     keep_only(&mut client, input.gindex);
     let path = client
         .assemble_paths(std::slice::from_ref(&input), &reference)
-        .expect("the remaining output assembles after the release");
-    assert_eq!(path, full, "the release kept every chunk its path reads");
-
-    assert_eq!(
-        client
-            .release_owned(&[pair(OWNED_POSITION)])
-            .expect("a live client releases"),
-        crate::OwnedRelease::default(),
-        "a pair released this session costs nothing the second time"
-    );
+        .expect("the remaining output assembles after the sweep");
+    assert_eq!(path, full, "the sweep kept every chunk its path reads");
 }
 
-/// After a restart the registry is empty, and the wallet names its spent
-/// outputs without registering them: their captures still go, with every
-/// layer, since nothing remains to share them.
+/// The first whole offer after a restart sweeps what an earlier session
+/// left: the registry does not persist, so a spent output's captures, or a
+/// persona output's whose record was pruned before the wallet closed, are
+/// named by nothing and go, every layer, since nothing remains to share
+/// them.
 #[test]
-fn a_release_after_a_restart_takes_an_unregistered_outputs_captures() {
-    let (mut client, _) = drained_chunks(&[OWNED_POSITION]);
+fn the_first_sweep_after_open_takes_what_an_earlier_session_left() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION, FOREIGN_CHUNK_END]);
+    // A restart loses the registry.
     client.owned_outputs.clear();
     client.owned_positions.clear();
-    let report = client
-        .release_owned(&[pair(OWNED_POSITION)])
-        .expect("a live client releases");
-    assert_eq!(report.pairs_released, 1);
+    let report = offer(&mut client, &[pair(FOREIGN_CHUNK_END)], &[]);
+    assert_eq!(report.registrations_dropped, 0, "nothing was registered");
     assert_eq!(
         report.bodies_deleted, 2,
-        "its leaf chunk and layer-1 node 0"
+        "the unnamed output's leaf chunk and layer-1 node 0"
     );
-    assert!(held_keys(&client).is_empty());
-    assert!(client.store.held_rows_for_test().is_empty());
-}
-
-/// A pair the tree holds under another key, or does not hold, is not the
-/// wallet's to release: nothing is deleted and nothing is remembered.
-#[test]
-fn a_release_naming_another_key_deletes_nothing() {
-    let (mut client, _) = drained_chunks(&[OWNED_POSITION]);
-    let before = held_keys(&client);
-    let report = client
-        .release_owned(&[
-            (
-                Gindex::from_raw(OWNED_POSITION),
-                owned_key(OWNED_POSITION + 1),
-            ),
-            (Gindex::from_raw(u64::MAX), owned_key(u64::MAX)),
-        ])
-        .expect("a live client releases");
-    assert_eq!(report, crate::OwnedRelease::default());
-    assert_eq!(held_keys(&client), before);
-    assert!(client.released_pairs.is_empty());
-    assert!(client
-        .owned_outputs
-        .contains_key(&Gindex::from_raw(OWNED_POSITION)));
-}
-
-/// What a whole offer stops naming is released, and what no offer has named
-/// yet is not: an output registered from an expectation is held although
-/// the wallet's records do not name it yet.
-#[test]
-fn a_whole_offer_releases_what_it_stops_naming() {
-    let (mut client, _) = drained_chunks(&[OWNED_POSITION, SHARES_NODE, FOREIGN_CHUNK_END]);
-    let offered = [pair(OWNED_POSITION), pair(SHARES_NODE)];
-    client.sync_owned(&offered).expect("a live client syncs");
+    assert_eq!(held_keys(&client), vec![(FOREIGN_CHUNK_END, 0)]);
     assert_eq!(
-        client
-            .release_unoffered(&offered, &[])
-            .expect("a live client releases"),
-        crate::OwnedRelease::default(),
-        "the session's first whole offer has nothing to compare with"
+        client.store.held_rows_for_test(),
+        client.store.capture_rows_for_test()
     );
+}
 
-    // `OWNED_POSITION` leaves the offer. `FOREIGN_CHUNK_END` was registered
-    // but never offered, as an expectation's registration is.
-    let offered = [pair(SHARES_NODE)];
-    let report = client
-        .release_unoffered(&offered, &[])
-        .expect("a live client releases");
-    assert_eq!(report.pairs_released, 1);
-    assert!(!client
-        .owned_outputs
-        .contains_key(&Gindex::from_raw(OWNED_POSITION)));
+/// An output registered from an expectation stays while the offer still
+/// expects it, though the wallet's records do not name it yet: its chunks
+/// close before the persona's scan reaches it. Once the offer neither
+/// names nor expects it, it goes.
+#[test]
+fn a_sweep_keeps_an_expected_outputs_registration_and_captures() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION, FOREIGN_CHUNK_END]);
+    let expected = [crate::ExpectedOutput {
+        tx_hash: shekyl_types::TxHash::from_bytes([0x5a; 32]),
+        vout: 0,
+        output_key: owned_key(FOREIGN_CHUNK_END),
+    }];
+    let report = offer(&mut client, &[pair(OWNED_POSITION)], &expected);
+    assert_eq!(report, crate::CaptureSweep::default());
     assert!(client
         .owned_outputs
         .contains_key(&Gindex::from_raw(FOREIGN_CHUNK_END)));
     assert!(held_keys(&client).contains(&(FOREIGN_CHUNK_END, 0)));
-    assert!(held_keys(&client).contains(&(OWNED_POSITION, 1)));
-    assert!(!held_keys(&client).contains(&(OWNED_POSITION, 0)));
+
+    let report = offer(&mut client, &[pair(OWNED_POSITION)], &[]);
+    assert_eq!(
+        report,
+        crate::CaptureSweep {
+            registrations_dropped: 1,
+            bodies_deleted: 1,
+        }
+    );
+    assert!(!held_keys(&client).contains(&(FOREIGN_CHUNK_END, 0)));
 }
 
-/// An output offered again after its release is held again: it leaves the
-/// released set, registers late, and the backfill rebuilds what the release
-/// deleted, equal to what the fold first wrote.
+/// A chunk swept wrongly is recoverable: an offer that leaves out an output
+/// the wallet still holds costs it its captures, and the next offer that
+/// names it registers it after the drain, so the backfill rebuilds every
+/// chunk it is due, the same bytes the fold first wrote, and its path
+/// assembles as the whole tree gives it.
 #[test]
-fn an_output_offered_after_its_release_is_held_again() {
-    let (mut client, _) = drained_chunks(&[OWNED_POSITION]);
+fn a_wrongly_swept_output_is_rebuilt_when_offered_again() {
+    let (mut client, tip) = drained_chunks(&[OWNED_POSITION, SHARES_NODE]);
     let folded = client.store.capture_rows_for_test();
-    client
-        .release_owned(&[pair(OWNED_POSITION)])
-        .expect("a live client releases");
-    assert!(held_keys(&client).is_empty());
 
-    let sync = client
-        .sync_owned(&[pair(OWNED_POSITION)])
+    // `OWNED_POSITION` left out by mistake: its leaf chunk goes, and layer-1
+    // node 0 stays only because `SHARES_NODE` is due it.
+    offer(&mut client, &[pair(SHARES_NODE)], &[]);
+    assert!(!held_keys(&client).contains(&(OWNED_POSITION, 0)));
+
+    client
+        .sync_owned(&[pair(OWNED_POSITION), pair(SHARES_NODE)])
+        .map(|sync| {
+            assert_eq!(sync.after_drain, 1, "it registers after the drain");
+            let report = sync.reconciliation.expect("owed, so reconciled");
+            assert_eq!(report.chunks_written, 1, "its leaf chunk, rebuilt");
+            assert!(report.leaves_rebuilt > 0);
+        })
         .expect("a live client syncs");
-    assert_eq!(sync.after_drain, 1, "a released output registers late");
-    assert!(!client.released_pairs.contains(&pair(OWNED_POSITION)));
     assert_eq!(client.store.capture_rows_for_test(), folded);
     assert_eq!(client.store.held_rows_for_test(), folded);
+
+    let (input, reference, full) = whole_tree_path(tip, OWNED_POSITION);
+    keep_only(&mut client, input.gindex);
+    let path = client
+        .assemble_paths(std::slice::from_ref(&input), &reference)
+        .expect("the rebuilt output assembles");
+    assert_eq!(path, full);
 }
 
-/// A rollback inside the margin after a release leaves every unreleased
+/// A rollback inside the margin after a sweep leaves every remaining
 /// output's path intact: the re-drain captures again what the rollback
-/// un-finalized for a registered output, the released output's chunk does
-/// not come back, and the output the release kept a chunk for assembles the
+/// un-finalized for a registered output, the departed output's chunk does
+/// not come back, and the output the sweep kept a chunk for assembles the
 /// whole tree's path.
 #[test]
-fn a_rollback_after_a_release_keeps_every_unreleased_path() {
+fn a_rollback_after_a_sweep_keeps_every_remaining_path() {
     let (mut client, tip) = drained_chunks(&[OWNED_POSITION, SHARES_NODE, FOREIGN_CHUNK_END]);
     let end_of_chunk_0 = SELENE_CHUNK_WIDTH as u64 - 1;
-    client
-        .release_owned(&[pair(SHARES_NODE)])
-        .expect("a live client releases");
+    offer(
+        &mut client,
+        &[pair(OWNED_POSITION), pair(FOREIGN_CHUNK_END)],
+        &[],
+    );
     assert!(!held_keys(&client).contains(&(end_of_chunk_0, 0)));
 
     // Un-finalize the last leaf chunk, which only `FOREIGN_CHUNK_END` owns,
@@ -2224,21 +2235,18 @@ fn a_rollback_after_a_release_keeps_every_unreleased_path() {
             (OWNED_POSITION, 1),
             (FOREIGN_CHUNK_END, 0),
         ],
-        "the registered output's chunk is captured again; the released one's is not"
+        "the registered output's chunk is captured again; the departed one's is not"
     );
     assert_eq!(
         client.store.held_rows_for_test(),
         client.store.capture_rows_for_test()
     );
 
-    let (twin, _) = drained_chunks(&[]);
-    let reference = reference_at(&twin, tip);
-    let input = input_at(&twin, tip, OWNED_POSITION);
-    let full = rebuilt_batch(&twin, OWNED_POSITION, &input, &reference);
+    let (input, reference, full) = whole_tree_path(tip, OWNED_POSITION);
     keep_only(&mut client, input.gindex);
     let path = client
         .assemble_paths(std::slice::from_ref(&input), &reference)
-        .expect("an unreleased output assembles after the release and the rollback");
+        .expect("a remaining output assembles after the sweep and the rollback");
     assert_eq!(path, full);
 }
 
