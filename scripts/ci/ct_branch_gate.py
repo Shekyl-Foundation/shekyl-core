@@ -93,8 +93,8 @@ class Subject:
 SUBJECTS = {
     # HelioseleneField's arithmetic (red256/red512/red1, Sub, invert, pow, sqrt) and its wrappers.
     "helioselene-field": Subject(re.compile(r"helioselene/src/field/"), Role.ENFORCE),
-    # Field25519 (shekyl-ed25519's FieldElement over fiat-crypto's curve25519_64), Selene's base field
-    # and Helios's scalar field, and the rest of that crate's wrappers; fiat-crypto's own code, inlined.
+    # Field25519 (shekyl-ed25519's FieldElement over fiat-crypto's curve25519_64), Helios's base field
+    # and Selene's scalar field, and the rest of that crate's wrappers; fiat-crypto's own code, inlined.
     "field25519": Subject(re.compile(r"/shekyl-ed25519/src/|fiat-crypto-[0-9.]+/src/"), Role.ENFORCE),
     # ML-KEM (fips203): decapsulation's K-PKE decrypt/encrypt, NTT, compress/decompress, the compare.
     "fips203": Subject(re.compile(r"fips203[^ ]*/src/"), Role.ENFORCE),
