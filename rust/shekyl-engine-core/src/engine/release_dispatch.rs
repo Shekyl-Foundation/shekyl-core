@@ -627,12 +627,7 @@ where
             .records
             .into_iter()
             .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
-            .map(|(record, path)| FundingInputContext {
-                record,
-                leaf_chunk: path.leaf_chunk,
-                c1_layers: path.c1_layers,
-                c2_layers: path.c2_layers,
-            })
+            .map(|(record, path)| FundingInputContext { record, path })
             .collect();
 
         // Assemble inside the actor — the reply comes back unbroadcast; the

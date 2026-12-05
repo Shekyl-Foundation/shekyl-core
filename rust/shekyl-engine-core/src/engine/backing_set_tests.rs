@@ -789,10 +789,13 @@ fn with_paths_pairs_by_the_mints_order_and_refuses_a_count_mismatch() {
         )
         .expect("fee sweep succeeds")
     };
-    let path = |marker: u8| MembershipPath {
-        leaf_chunk: vec![],
-        c1_layers: vec![vec![[marker; 32]]],
-        c2_layers: vec![],
+    let path = |marker: u8| {
+        shekyl_curve_tree::WidePath::from_narrow(
+            &[shekyl_curve_tree::PADDING_LEAF],
+            &[vec![[marker; 32]]],
+            &[],
+        )
+        .expect("one leaf and one sibling fit")
     };
 
     // Count mismatch (backing + 2 fees = 3 expected) refuses loudly.
@@ -819,11 +822,11 @@ fn with_paths_pairs_by_the_mints_order_and_refuses_a_count_mismatch() {
         .expect("matched paths zip")
         .into_parts();
     assert_eq!(parts.backing.record().gindex.to_raw(), 1);
-    assert_eq!(parts.backing_path.c1_layers, vec![vec![[0u8; 32]]]);
+    assert_eq!(parts.backing_path.c1[0].children()[0], [0u8; 32]);
     let paired: Vec<(u64, u8)> = parts
         .fee_funding
         .iter()
-        .map(|f| (f.record.gindex.to_raw(), f.c1_layers[0][0][0]))
+        .map(|f| (f.record.gindex.to_raw(), f.path.c1[0].children()[0][0]))
         .collect();
     assert_eq!(
         paired,

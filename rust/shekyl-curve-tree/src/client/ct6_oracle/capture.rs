@@ -21,11 +21,10 @@ use super::super::{
 use super::{lock_count, only_path, reference_at};
 use crate::store::CapturedChunk;
 use crate::types::{
-    AssembleInput, BlockHeight, ChunkLeaf, CommitmentBytes, Gindex, OneTimePubkey, ReferenceBlock,
-    TargetKind,
+    AssembleInput, BlockHeight, CommitmentBytes, Gindex, OneTimePubkey, ReferenceBlock, TargetKind,
 };
 use crate::TreePosition;
-use crate::{AssembledPaths, CurveTreeClient, PathParts};
+use crate::{AssembledPaths, CurveTreeClient, LeafSlot, WideLeafChunk, WidePath};
 use shekyl_fcmp::tree::{
     key_image_generator, selene_point_to_helios_scalar, HELIOS_CHUNK_WIDTH, SELENE_CHUNK_WIDTH,
 };
@@ -266,13 +265,13 @@ fn creation_block_of(position: u64) -> u64 {
 /// encoder's inverse would agree with it by construction. The offsets are
 /// the layout's names. A closed chunk is exactly one Selene width; a short
 /// body is not a chunk this oracle accepts.
-fn decode_identities(bytes: &[u8]) -> Vec<ChunkLeaf> {
+fn decode_identities(bytes: &[u8]) -> WideLeafChunk {
     assert_eq!(
         bytes.len(),
         SELENE_CHUNK_WIDTH * CAPTURED_IDENTITY_BYTES,
         "a closed layer-0 chunk is one full width"
     );
-    bytes
+    let leaves: Vec<LeafSlot> = bytes
         .chunks_exact(CAPTURED_IDENTITY_BYTES)
         .map(|row| {
             let mut o = [0u8; CURVE_ELEMENT_BYTES];
@@ -283,14 +282,15 @@ fn decode_identities(bytes: &[u8]) -> Vec<ChunkLeaf> {
             );
             c.copy_from_slice(&row[CAPTURED_IDENTITY_COMMITMENT_AT..CAPTURED_IDENTITY_CM_X_AT]);
             cm_x.copy_from_slice(&row[CAPTURED_IDENTITY_CM_X_AT..CAPTURED_IDENTITY_BYTES]);
-            ChunkLeaf {
-                output_key: OneTimePubkey::from_bytes(o),
+            LeafSlot {
+                output_key: o,
                 key_image_gen: key_image_generator(&o),
-                commitment: CommitmentBytes::from_bytes(c),
+                commitment: c,
                 cm_x,
             }
         })
-        .collect()
+        .collect();
+    WideLeafChunk::from_prefix(&leaves).expect("a closed chunk is one width")
 }
 
 fn held_at(client: &CurveTreeClient, end_leaf: u64) -> Vec<CapturedChunk> {
@@ -340,7 +340,7 @@ fn a_captured_chunk_equals_what_assembly_builds() {
     // Layer 0: the siblings as a path carries them.
     assert_eq!(
         decode_identities(&body_at(&held, 0)),
-        path.leaf_chunk.as_slice(),
+        path.leaf,
         "the captured leaf chunk must be the leaf chunk assembly builds"
     );
 
@@ -358,11 +358,12 @@ fn a_captured_chunk_equals_what_assembly_builds() {
         })
         .collect();
     assert_eq!(
-        captured, path.c2_layers[0],
+        captured,
+        path.c2[0].children().to_vec(),
         "the captured layer-1 chunk must be the branch assembly walks"
     );
     assert_eq!(
-        path.c1_layers.len(),
+        path.c1.len(),
         1,
         "the layer-2 branch is the root's child set, which never closes — it \
          comes from the ring snapshot, not from a capture"
@@ -1355,7 +1356,7 @@ fn a_reorg_past_creation_retires_the_registration_and_rebinds_it() {
         - 1;
     assert_eq!(
         decode_identities(&body_at(&held_at(&client, end_leaf), 0)),
-        path.leaf_chunk.as_slice(),
+        path.leaf,
         "the capture at the new position must be the leaf chunk assembly builds \
          from the post-reorg tree"
     );
@@ -1466,7 +1467,7 @@ fn rebuilt_path(
     client: &CurveTreeClient,
     position: u64,
     reference: &ReferenceBlock,
-) -> (PathParts, u8) {
+) -> (WidePath, u8) {
     use shekyl_fcmp::tree::{
         build_layers, chunk_width, helios_point_to_selene_scalar, layer_is_selene,
         selene_point_to_helios_scalar,
@@ -1480,15 +1481,16 @@ fn rebuilt_path(
 
     let leaf_start = pos / SELENE_CHUNK_WIDTH * SELENE_CHUNK_WIDTH;
     let leaf_end = (leaf_start + SELENE_CHUNK_WIDTH).min(drained.len());
-    let leaf_chunk: Vec<ChunkLeaf> = drained[leaf_start..leaf_end]
+    let leaf_chunk: Vec<LeafSlot> = drained[leaf_start..leaf_end]
         .iter()
-        .map(|e| ChunkLeaf {
-            output_key: e.identity.output_key,
+        .map(|e| LeafSlot {
+            output_key: *e.identity.output_key.as_bytes(),
             key_image_gen: key_image_generator(e.identity.output_key.as_bytes()),
-            commitment: e
+            commitment: *e
                 .identity
                 .commitment
-                .expect("a drained leaf carries a commitment"),
+                .expect("a drained leaf carries a commitment")
+                .as_bytes(),
             cm_x: e.cm_x(),
         })
         .collect();
@@ -1520,11 +1522,8 @@ fn rebuilt_path(
         node = parent;
     }
     (
-        PathParts {
-            leaf_chunk,
-            c1_layers,
-            c2_layers,
-        },
+        WidePath::from_narrow(&leaf_chunk, &c1_layers, &c2_layers)
+            .expect("the tree's own chunks fit their widths"),
         depth,
     )
 }
@@ -1614,7 +1613,7 @@ fn a_path_from_captures_equals_the_rebuilt_one_with_every_foreign_leaf_gone() {
         "the test-side rebuild must fold to the reference root, or it is no oracle"
     );
     assert!(
-        only_path(&full).leaf_chunk().len() > 1,
+        only_path(&full).wide().leaf.count().get() > 1,
         "the owned leaf's real chunk holds its siblings; a one-leaf chunk here would \
          mean the fixture, not the mechanism, is doing the work"
     );
@@ -1721,7 +1720,7 @@ fn an_owned_leaf_in_the_open_leaf_chunk_assembles_from_the_tail() {
     let input = input_at(&twin, tip, position);
     let full = rebuilt_batch(&twin, position, &input, &reference);
     assert_eq!(
-        only_path(&full).leaf_chunk().len(),
+        only_path(&full).wide().leaf.count().get(),
         into_tail,
         "the open chunk is the tail"
     );

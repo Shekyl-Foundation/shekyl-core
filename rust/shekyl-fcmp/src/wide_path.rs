@@ -209,19 +209,28 @@ impl WideLeafChunk {
 }
 
 /// The slots are printed; the count is not.
+/// Opaque: the slots past the count are the padding leaf, so printing them
+/// would print the count, which follows the spent output's position at the
+/// tree's newest edge (`CA-7`).
 impl core::fmt::Debug for WideLeafChunk {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("WideLeafChunk")
-            .field("slots", &self.slots)
-            .finish_non_exhaustive()
+        f.write_str("WideLeafChunk(..)")
     }
 }
 
 /// A branch chunk at its layer's width `W`: the children's x-coordinates,
 /// zero past the real ones.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WideBranch<const W: usize> {
     children: [[u8; 32]; W],
+}
+
+/// Opaque, as [`WideLeafChunk`]'s: the zero children past the real ones
+/// would print how many are real.
+impl<const W: usize> core::fmt::Debug for WideBranch<W> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("WideBranch(..)")
+    }
 }
 
 /// A Selene (C1) layer's chunk.
@@ -272,6 +281,34 @@ pub struct WidePath {
     pub c1: Vec<C1Branch>,
     /// Helios (C2) branch chunks, bottom to top.
     pub c2: Vec<C2Branch>,
+}
+
+impl WidePath {
+    /// The path of a narrow leaf chunk and narrow branch chunks, as the tree
+    /// stores them. For decoding and tests; the production path is built
+    /// wide by the assembler.
+    ///
+    /// # Errors
+    ///
+    /// [`WidthError`] for an empty leaf chunk or any chunk wider than its
+    /// layer.
+    pub fn from_narrow(
+        leaves: &[LeafSlot],
+        c1: &[Vec<[u8; 32]>],
+        c2: &[Vec<[u8; 32]>],
+    ) -> Result<Self, WidthError> {
+        Ok(Self {
+            leaf: WideLeafChunk::from_prefix(leaves)?,
+            c1: c1
+                .iter()
+                .map(|chunk| C1Branch::from_prefix(chunk))
+                .collect::<Result<_, _>>()?,
+            c2: c2
+                .iter()
+                .map(|chunk| C2Branch::from_prefix(chunk))
+                .collect::<Result<_, _>>()?,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -336,9 +373,24 @@ mod tests {
     #[test]
     fn debug_does_not_print_the_count() {
         let chunk = WideLeafChunk::from_prefix(&[leaf(7)]).expect("fits");
-        let text = format!("{chunk:?}");
-        assert!(!text.contains("count"), "{text}");
+        assert_eq!(format!("{chunk:?}"), "WideLeafChunk(..)");
         assert_eq!(format!("{:?}", chunk.count()), "LeafCount(..)");
+        let branch = C2Branch::from_prefix(&[[1u8; 32]]).expect("fits");
+        assert_eq!(format!("{branch:?}"), "WideBranch(..)");
+    }
+
+    /// The padding leaf flattens to the four zero scalars the circuit pads a
+    /// leaf layer with, so a full-width chunk hashes as its narrow one.
+    #[test]
+    fn the_padding_leaf_is_four_zero_scalars() {
+        let leaf = crate::tree::leaf_from_chunk_entry(
+            &PADDING_LEAF.output_key,
+            &PADDING_LEAF.key_image_gen,
+            &PADDING_LEAF.commitment,
+            &PADDING_LEAF.cm_x,
+        )
+        .expect("the padding point converts");
+        assert_eq!(leaf, [0u8; 128]);
     }
 
     /// A branch chunk zero-fills to its width and refuses more children.

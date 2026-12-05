@@ -515,12 +515,7 @@ where
             .records
             .into_iter()
             .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
-            .map(|(record, path)| FundingInputContext {
-                record,
-                leaf_chunk: path.leaf_chunk,
-                c1_layers: path.c1_layers,
-                c2_layers: path.c2_layers,
-            })
+            .map(|(record, path)| FundingInputContext { record, path })
             .collect();
         stake
             .assemble_bond(handle, ticket, holdings, funding, tree_ctx, post)

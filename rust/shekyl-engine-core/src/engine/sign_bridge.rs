@@ -16,12 +16,13 @@ use shekyl_crypto_pq::derivation::derive_pqc_public_key;
 use shekyl_crypto_pq::handle::derive_output_handle;
 use shekyl_crypto_pq::label::sentinel_plaintext;
 use shekyl_crypto_pq::TxKey;
+use shekyl_curve_tree::WidePath;
 use shekyl_network::NetworkId;
 use shekyl_tx_builder::outputs::{BuildSpendError, BuiltSpend, Payee, Recipient, RecipientKeys};
 use shekyl_tx_builder::{
     phase1_payload_hashes, sign_pqc_auths, sign_transaction as tx_sign_proofs,
-    tx_prefix_hash_from_parts, InternalSignFault, LeafEntry, OutputInfo, PqcAuth, SignFault,
-    SignedProofs, SpendInput, TxBuilderError, WireEncodeInput,
+    tx_prefix_hash_from_parts, InternalSignFault, OutputInfo, PqcAuth, SignFault, SignedProofs,
+    SpendInput, TxBuilderError, WireEncodeInput,
 };
 use shekyl_units::AtomicUnits;
 
@@ -245,9 +246,7 @@ impl PaymentKeys<'_> {
 fn spend_input_from_context(
     ctx: &TxInputSigningContext,
     bundle: &super::traits::key::SourceSecretsBundle,
-    leaf_chunk: Vec<LeafEntry>,
-    c1_layers: Vec<Vec<[u8; 32]>>,
-    c2_layers: Vec<Vec<[u8; 32]>>,
+    path: WidePath,
 ) -> SpendInput {
     SpendInput {
         output_key: ctx.output_key,
@@ -258,9 +257,7 @@ fn spend_input_from_context(
         commitment_mask: *bundle.commitment_mask,
         combined_ss: bundle.combined_ss.to_vec(),
         output_index: ctx.internal_output_index,
-        leaf_chunk,
-        c1_layers,
-        c2_layers,
+        path,
     }
 }
 
@@ -474,13 +471,7 @@ pub(crate) fn sign_tx(local: &LocalKeys, tx: &TxToSign) -> Result<TxSignatures, 
         // signing context — not re-derived or padded here. The pre-CT-5c
         // synthetic re-run (`enrich_input_tree`) is gone; clobbering the real
         // branches with placeholders was the second of the two synthetic sites.
-        spend_inputs.push(spend_input_from_context(
-            input,
-            bundle,
-            input.leaf_chunk.clone(),
-            input.c1_layers.clone(),
-            input.c2_layers.clone(),
-        ));
+        spend_inputs.push(spend_input_from_context(input, bundle, input.path.clone()));
         key_images.push(*input.key_image.as_bytes());
         pqc_pubkeys.push(pk);
     }

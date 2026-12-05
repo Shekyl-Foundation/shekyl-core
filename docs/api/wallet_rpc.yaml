@@ -654,7 +654,12 @@ info:
   # (ARCHIVAL_BOND_POST_DELAY.md §3.7). Zero is no longer a valid amount.
   # This supersedes WI-RPC-5 F-2's "stake_in mints no new codes".
   # api_version stays 1.
-  version: 0.30.0
+  # 0.31.0: -29119 SIGNER_FAILED's data.fault loses empty-leaf-chunk and
+  # leaf-chunk-too-large (CA-7). The spend's membership path reaches the
+  # signer at the circuit's width, its leaf chunk counting at least one leaf
+  # and at most the width, so neither state can be built and nothing emits
+  # either keyword. Both are retired, not freed. api_version stays 1.
+  version: 0.31.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1295,9 +1300,7 @@ components:
                                           input-amount-overflow,
                                           output-amount-overflow,
                                           insufficient-funds,
-                                          empty-leaf-chunk,
                                           pqc-leaf-derivation,
-                                          leaf-chunk-too-large,
                                           zero-tree-depth, tree-too-shallow,
                                           tree-depth-too-large,
                                           branch-layer-mismatch,

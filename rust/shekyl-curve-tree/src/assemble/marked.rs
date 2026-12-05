@@ -21,9 +21,10 @@ use super::{
 };
 use crate::assemble_width::{owned_position, select_layer_source};
 use crate::store::HeldBody;
-use crate::types::{AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock};
+use crate::types::{AssembleInput, ReferenceBlock};
 use shekyl_fcmp::fixed_width::select_word;
 use shekyl_fcmp::tree::{key_image_generator, SELENE_CHUNK_WIDTH};
+use shekyl_fcmp::wide_path::{LeafCount, LeafSlot, WideLeafChunk, WidePath, PADDING_LEAF};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
 
 /// The steps, in the order they run. A tree of depth 3 has two branch
@@ -121,20 +122,24 @@ impl CurveTreeClient {
         );
         marks[5] = Instant::now();
 
-        let mut leaves = Vec::with_capacity(width);
-        for [output_key, commitment, cm_x] in chosen_slots {
-            leaves.push(ChunkLeaf {
-                output_key: OneTimePubkey::from_bytes(output_key),
+        let mut slots = [PADDING_LEAF; SELENE_CHUNK_WIDTH];
+        for (slot, [output_key, commitment, cm_x]) in slots.iter_mut().zip(chosen_slots) {
+            *slot = LeafSlot {
+                output_key,
                 key_image_gen: key_image_generator(&output_key),
-                commitment: CommitmentBytes::from_bytes(commitment),
+                commitment,
                 cm_x,
-            });
+            };
         }
-        leaves.truncate(usize::try_from(count).expect("a chunk's width fits usize"));
+        let count = LeafCount::new(usize::try_from(count).expect("a chunk's width fits usize"))
+            .expect("the diagnostic's chunk holds its input");
+        let mut path = WidePath {
+            leaf: WideLeafChunk::new(slots, count),
+            c1: Vec::new(),
+            c2: Vec::new(),
+        };
         marks[6] = Instant::now();
 
-        let mut c1_layers: Vec<Vec<[u8; 32]>> = Vec::new();
-        let mut c2_layers: Vec<Vec<[u8; 32]>> = Vec::new();
         for layer in 1..depth {
             let base = 7 + 3 * usize::from(layer - 1);
             let span = ChunkSpan::covering(position, layer);
@@ -165,10 +170,10 @@ impl CurveTreeClient {
             );
             marks[base + 1] = Instant::now();
 
-            push_branch(layer, &selected, count, &mut c1_layers, &mut c2_layers)?;
+            push_branch(layer, &selected, count, &mut path)?;
             marks[base + 2] = Instant::now();
         }
 
-        Ok(seal_path(leaves, c1_layers, c2_layers, &tree))
+        Ok(seal_path(path, &tree))
     }
 }

@@ -65,7 +65,7 @@ pub mod store;
 pub mod types;
 
 pub use assemble::PathRootFault;
-pub use assemble::{AssembledPath, AssembledPaths, PathParts};
+pub use assemble::{AssembledPath, AssembledPaths};
 pub use client::{
     BlockLeaves, CaptureReconciliation, ClientError, CurveTreeClient, ExpectedOutput,
     OwnedRegistration, OwnershipSync, RawOutput, TxLeafInputs,
@@ -81,13 +81,17 @@ pub use segment::{
     FINALITY_DEPTH_BLOCKS, LEAF_BYTES, REORG_HASH_WINDOW_BLOCKS,
     SEGMENT_FREEZE_REORG_MARGIN_BLOCKS, SEGMENT_LAYER_J, SPENDABLE_AGE_BLOCKS,
 };
+/// The membership path at the circuit's width (`CA-7`), as [`AssembledPath`] holds it.
+pub use shekyl_fcmp::wide_path::{
+    C1Branch, C2Branch, LeafCount, LeafSlot, WideBranch, WideLeafChunk, WidePath, WidthError,
+    PADDING_LEAF,
+};
 pub use store::{
     mixed_composition_root, recompute_segment_r_k, CapturedChunk, FrozenSegmentBody,
     FrozenSegmentRecord, LeafStore, MixedRootError, PostureDeclaration, SegmentPin, StoreError,
     StoreOpenFault,
 };
 pub use types::{
-    AssembleInput, BlockHash, BlockHeight, ChunkLeaf, CommitmentBytes, CurveTreeRoot, Gindex,
-    LeafEntry, OneTimePubkey, OutputIdentity, ReferenceBlock, TargetKind, TreeContext,
-    TreePosition,
+    AssembleInput, BlockHash, BlockHeight, CommitmentBytes, CurveTreeRoot, Gindex, LeafEntry,
+    OneTimePubkey, OutputIdentity, ReferenceBlock, TargetKind, TreeContext, TreePosition,
 };

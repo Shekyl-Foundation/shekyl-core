@@ -29,9 +29,10 @@
 use shekyl_archival_bond_builder::bond_post_input;
 use shekyl_archival_retention::bond_wire::ArchivalBondPostVin;
 use shekyl_archival_retention::BondKind;
+use shekyl_curve_tree::WidePath;
 use shekyl_engine_state::pending_post_block::PendingBondPost;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_tx_builder::{encode_final_tx, LeafEntry, WireEncodeInput};
+use shekyl_tx_builder::{encode_final_tx, WireEncodeInput};
 use shekyl_types::PCanonicalId;
 use shekyl_wire::Input;
 
@@ -347,12 +348,8 @@ pub(crate) fn bond_funding_limit(
 pub(crate) struct FundingInputContext {
     /// The persisted public-identity funding record.
     pub record: PFundingOutputRecord,
-    /// All outputs in the same Selene leaf chunk as this input.
-    pub leaf_chunk: Vec<LeafEntry>,
-    /// Selene (C1) branch layers, bottom-to-top.
-    pub c1_layers: Vec<Vec<[u8; 32]>>,
-    /// Helios (C2) branch layers, bottom-to-top.
-    pub c2_layers: Vec<Vec<[u8; 32]>>,
+    /// The input's membership path at the circuit's width (`CA-7`).
+    pub path: WidePath,
 }
 
 /// Wallet producer policy over [`bond_post_input`]

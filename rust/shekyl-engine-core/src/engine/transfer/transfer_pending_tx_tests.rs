@@ -2827,7 +2827,7 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_crypto_pq::output::construct_output;
     use shekyl_tx_builder::types::OutputInfo;
-    use shekyl_tx_builder::{sign_transaction_with_terms, LeafEntry, SpendInput, TreeContext};
+    use shekyl_tx_builder::{sign_transaction_with_terms, SpendInput, TreeContext};
 
     // ── Bond persona `P` + holdings → bond floor ─────────────────────
     let p_keys = derive_archival_p_keys(&[0x33u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
@@ -2923,21 +2923,10 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         "the two-leaf consistent fixture yields a real depth-2 tree"
     );
     assert!(
-        !path.c1_layers().is_empty() || !path.c2_layers().is_empty(),
+        !path.wide().c1.is_empty() || !path.wide().c2.is_empty(),
         "a real depth-2 path carries genuine branch layers, not a synthetic leaf chunk"
     );
 
-    // Map curve-tree path → tx-builder signing inputs (mirror types).
-    let leaf_chunk: Vec<LeafEntry> = path
-        .leaf_chunk()
-        .iter()
-        .map(|cl| LeafEntry {
-            output_key: cl.output_key.to_bytes(),
-            key_image_gen: cl.key_image_gen,
-            commitment: cl.commitment.to_bytes(),
-            cm_x: cl.cm_x,
-        })
-        .collect();
     let tree_ctx = TreeContext {
         reference_block: tree.reference_block,
         tree_root: tree.tree_root,
@@ -2953,9 +2942,7 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         commitment_mask: *bundle.commitment_mask,
         combined_ss: bundle.combined_ss.to_vec(),
         output_index,
-        leaf_chunk,
-        c1_layers: path.c1_layers().to_vec(),
-        c2_layers: path.c2_layers().to_vec(),
+        path: path.wide().clone(),
     }];
 
     // ── Build the bond vin + the two change outputs ──────────────────
@@ -3909,8 +3896,8 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
     use crate::engine::signing_assembly::assemble_tx_to_sign;
     use crate::engine::tx_fee_model::build_fee_directive;
     use shekyl_curve_tree::{
-        AssembleInput, AssembledPaths, BlockHash, BlockHeight, CurveTreeRoot, Gindex, PathParts,
-        ReferenceBlock,
+        AssembleInput, AssembledPaths, BlockHash, BlockHeight, CurveTreeRoot, Gindex,
+        ReferenceBlock, WidePath, PADDING_LEAF,
     };
     use shekyl_rpc_client::FeeRate;
 
@@ -3950,11 +3937,7 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
         1,
         vec![(
             asked,
-            PathParts {
-                leaf_chunk: Vec::new(),
-                c1_layers: Vec::new(),
-                c2_layers: Vec::new(),
-            },
+            WidePath::from_narrow(&[PADDING_LEAF], &[], &[]).expect("one leaf fits a chunk"),
         )],
     );
     let err = ledger.with_ledger_block(|block| {

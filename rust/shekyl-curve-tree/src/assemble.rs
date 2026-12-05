@@ -31,11 +31,11 @@
 //!
 //! - The leaf chunk hashes to a **C1 (Selene)** point; its x-coordinates feed
 //!   a **C2 (Helios)** node; that feeds C1; alternating upward. So the odd
-//!   tree layers (1, 3, …) are Helios → [`AssembledPath::c2_layers`], and the
-//!   even internal layers (2, 4, …) are Selene → [`AssembledPath::c1_layers`].
+//!   tree layers (1, 3, …) are Helios → the path's [`WidePath::c2`], and the
+//!   even internal layers (2, 4, …) are Selene → its [`WidePath::c1`].
 //! - Each branch is the **full child chunk** of the path node (siblings are
-//!   not excluded); the prover pads each chunk to the layer width, so only the
-//!   real children are emitted here.
+//!   not excluded), held at the layer width with zero past the real children
+//!   ([`WideBranch`]), as the leaf chunk is held at its width (`CA-7`).
 //! - The topmost branch is the root node's children; the root *point* itself
 //!   is excluded (it is supplied separately as the batch's
 //!   [`TreeContext::tree_root`], the prover's `TreeRoot`). The C3 invariant
@@ -53,14 +53,15 @@ use crate::client::{
 };
 use crate::frontier::Frontier;
 use crate::store::{HeldBody, StoreError};
-use crate::types::{
-    AssembleInput, ChunkLeaf, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreeContext,
-};
+use crate::types::{AssembleInput, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreeContext};
 use shekyl_fcmp::fixed_width::select_word;
 use shekyl_fcmp::tree::{
     hash_grow_helios, hash_grow_selene, helios_hash_init, helios_point_to_selene_scalar,
-    key_image_generator, layer_is_selene, selene_hash_init, selene_point_to_helios_scalar,
-    SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
+    key_image_generator, layer_is_selene, leaf_from_chunk_entry, selene_hash_init,
+    selene_point_to_helios_scalar, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
+};
+use shekyl_fcmp::wide_path::{
+    LeafCount, LeafSlot, WideBranch, WideLeafChunk, WidePath, PADDING_LEAF,
 };
 use subtle::{ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
 
@@ -96,7 +97,7 @@ pub(crate) mod marked;
 ///
 /// ```
 /// fn branches(path: &shekyl_curve_tree::AssembledPath) -> usize {
-///     path.c1_layers().len() + path.c2_layers().len()
+///     path.wide().c1.len() + path.wide().c2.len()
 /// }
 /// ```
 ///
@@ -105,32 +106,13 @@ pub(crate) mod marked;
 /// ```compile_fail,E0451
 /// use shekyl_curve_tree::AssembledPath;
 ///
-/// let made_up = AssembledPath {
-///     leaf_chunk: Vec::new(),
-///     c1_layers: Vec::new(),
-///     c2_layers: Vec::new(),
-/// };
+/// let made_up = AssembledPath { path: todo!() };
 /// ```
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AssembledPath {
-    /// The path leaf node's outputs (including the target), in chunk order.
-    leaf_chunk: Vec<ChunkLeaf>,
-    /// Selene-node chunks as x-coordinate scalars, bottom-to-top.
-    c1_layers: Vec<Vec<[u8; 32]>>,
-    /// Helios-node chunks as x-coordinate scalars, bottom-to-top.
-    c2_layers: Vec<Vec<[u8; 32]>>,
-}
-
-/// An [`AssembledPath`] taken apart by [`AssembledPath::into_parts`]: plain
-/// data, which no public function turns back into a path.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct PathParts {
-    /// The path leaf node's outputs (including the target), in chunk order.
-    pub leaf_chunk: Vec<ChunkLeaf>,
-    /// Selene-node chunks as x-coordinate scalars, bottom-to-top.
-    pub c1_layers: Vec<Vec<[u8; 32]>>,
-    /// Helios-node chunks as x-coordinate scalars, bottom-to-top.
-    pub c2_layers: Vec<Vec<[u8; 32]>>,
+    /// The path at the circuit's width (`CA-7`): the leaf chunk holding the
+    /// spent output and both branch sets, bottom to top.
+    path: WidePath,
 }
 
 /// Every membership path of one transaction, as the assembler made them
@@ -243,23 +225,14 @@ impl AssembledPaths {
     pub fn from_parts_unchecked(
         reference: ReferenceBlock,
         tree_depth: u8,
-        paths: Vec<(AssembleInput, PathParts)>,
+        paths: Vec<(AssembleInput, WidePath)>,
     ) -> Self {
         Self {
             reference,
             tree_depth,
             paths: paths
                 .into_iter()
-                .map(|(input, parts)| {
-                    (
-                        input,
-                        AssembledPath {
-                            leaf_chunk: parts.leaf_chunk,
-                            c1_layers: parts.c1_layers,
-                            c2_layers: parts.c2_layers,
-                        },
-                    )
-                })
+                .map(|(input, path)| (input, AssembledPath { path }))
                 .collect(),
         }
     }
@@ -275,33 +248,20 @@ fn tree_at(reference: &ReferenceBlock, depth: u8) -> TreeContext {
 }
 
 impl AssembledPath {
-    /// The path leaf node's outputs (including the target), in chunk order.
+    /// The path at the circuit's width. A reader walks every slot of its
+    /// leaf chunk with whether it is real; no reader gets the real leaves
+    /// as a shorter slice (`CA-7`).
     #[must_use]
-    pub fn leaf_chunk(&self) -> &[ChunkLeaf] {
-        &self.leaf_chunk
+    pub fn wide(&self) -> &WidePath {
+        &self.path
     }
 
-    /// Selene-node chunks as x-coordinate scalars, bottom-to-top.
+    /// The path, for a reader that consumes it (a signer moving it into its
+    /// spend input). Plain data: no public function turns it back into an
+    /// [`AssembledPath`].
     #[must_use]
-    pub fn c1_layers(&self) -> &[Vec<[u8; 32]>] {
-        &self.c1_layers
-    }
-
-    /// Helios-node chunks as x-coordinate scalars, bottom-to-top.
-    #[must_use]
-    pub fn c2_layers(&self) -> &[Vec<[u8; 32]>] {
-        &self.c2_layers
-    }
-
-    /// The path's parts, for a reader that consumes them (a signer moving
-    /// the branches into its spend input).
-    #[must_use]
-    pub fn into_parts(self) -> PathParts {
-        PathParts {
-            leaf_chunk: self.leaf_chunk,
-            c1_layers: self.c1_layers,
-            c2_layers: self.c2_layers,
-        }
+    pub fn into_parts(self) -> WidePath {
+        self.path
     }
 }
 
@@ -375,20 +335,32 @@ pub(crate) fn verify_path_against_its_branches(
 ) -> Result<(), PathRootFault> {
     const ZERO: [u8; 32] = [0u8; 32];
 
-    // Layer 0: the leaf chunk hashes to a Selene point.
-    let mut leaf_scalars: Vec<[u8; 32]> =
-        Vec::with_capacity(path.leaf_chunk.len() * SCALARS_PER_LEAF);
-    for leaf in &path.leaf_chunk {
-        let scalars = leaf.scalars().ok_or(PathRootFault::LeafRejected)?;
-        leaf_scalars.extend_from_slice(&scalars);
+    // Layer 0: the leaf chunk hashes to a Selene point. Every slot is
+    // hashed: a padding slot's scalars are zeros, which the hash absorbs as
+    // the narrow chunk's.
+    let path = &path.path;
+    let mut leaf_scalars: Vec<[u8; 32]> = Vec::with_capacity(SELENE_CHUNK_WIDTH * SCALARS_PER_LEAF);
+    for leaf in path.leaf.slots() {
+        let scalars = leaf_from_chunk_entry(
+            &leaf.output_key,
+            &leaf.key_image_gen,
+            &leaf.commitment,
+            &leaf.cm_x,
+        )
+        .ok_or(PathRootFault::LeafRejected)?;
+        leaf_scalars.extend(scalars.chunks_exact(32).map(|word| {
+            let mut scalar = [0u8; 32];
+            scalar.copy_from_slice(word);
+            scalar
+        }));
     }
     let mut point = hash_grow_selene(&selene_hash_init(), 0, &ZERO, &leaf_scalars)
         .ok_or(PathRootFault::LeafChunkRejected)?;
 
     // Layers 1..depth: the child must be in its parent's branch, and the
     // branch hashes to the parent.
-    let mut c1 = path.c1_layers.iter();
-    let mut c2 = path.c2_layers.iter();
+    let mut c1 = path.c1.iter().map(|chunk| &chunk.children()[..]);
+    let mut c2 = path.c2.iter().map(|chunk| &chunk.children()[..]);
     for layer in 1..tree.tree_depth {
         let selene = layer_is_selene(layer);
         let branch = if selene { c1.next() } else { c2.next() }.ok_or(PathRootFault::ShortPath)?;
@@ -448,9 +420,11 @@ fn curve_element_at(row: &[u8], at: usize) -> [u8; CURVE_ELEMENT_BYTES] {
 /// as a corrupt store, where an `expect` would have taken the wallet down
 /// with it.
 ///
-/// Every slot of `children` is converted, then the branch keeps the first
-/// `count` (`CA-7`): the caller pads past the real children with slot 0, so
-/// the conversions do not follow the layer's fill.
+/// Every slot of `children` is converted (the caller pads past the real
+/// children with slot 0, so the conversions do not follow the layer's fill),
+/// then every slot at or past `count` is set to zero by a constant-time
+/// select, the tree's own padding (`CA-7`). The branch stays at the layer's
+/// width; nothing is truncated.
 ///
 /// # Errors
 ///
@@ -460,31 +434,41 @@ fn push_branch(
     layer: u8,
     children: &[[u8; 32]],
     count: usize,
-    c1_layers: &mut Vec<Vec<[u8; 32]>>,
-    c2_layers: &mut Vec<Vec<[u8; 32]>>,
+    path: &mut WidePath,
 ) -> Result<(), StoreError> {
+    fn widen<const W: usize>(
+        children: &[[u8; 32]],
+        count: usize,
+        convert: impl Fn(&[u8; 32]) -> Option<[u8; 32]>,
+        not_a_point: &'static str,
+    ) -> Result<WideBranch<W>, StoreError> {
+        if children.len() != W {
+            return Err(StoreError::CorruptMeta(
+                "a branch layer's children are not its width",
+            ));
+        }
+        let count = count as u64;
+        let mut wide = [[0u8; 32]; W];
+        for (j, (slot, child)) in wide.iter_mut().zip(children).enumerate() {
+            let scalar = convert(child).ok_or(StoreError::CorruptMeta(not_a_point))?;
+            *slot = select_word(&[0u8; 32], &scalar, (j as u64).ct_lt(&count));
+        }
+        Ok(WideBranch::new(wide))
+    }
     if layer_is_selene(layer) {
-        let mut scalars = children
-            .iter()
-            .map(|p| {
-                helios_point_to_selene_scalar(p).ok_or(StoreError::CorruptMeta(
-                    "captured child is not a Helios point",
-                ))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        scalars.truncate(count);
-        c1_layers.push(scalars);
+        path.c1.push(widen(
+            children,
+            count,
+            helios_point_to_selene_scalar,
+            "captured child is not a Helios point",
+        )?);
     } else {
-        let mut scalars = children
-            .iter()
-            .map(|p| {
-                selene_point_to_helios_scalar(p).ok_or(StoreError::CorruptMeta(
-                    "captured child is not a Selene point",
-                ))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        scalars.truncate(count);
-        c2_layers.push(scalars);
+        path.c2.push(widen(
+            children,
+            count,
+            selene_point_to_helios_scalar,
+            "captured child is not a Selene point",
+        )?);
     }
     Ok(())
 }
@@ -514,24 +498,15 @@ fn refuse_identity_mismatch(
 /// with the daemon's own verifier (the signer's membership self-verify). The
 /// fold runs only after that self-verify fails, to name the layer
 /// ([`AssembledPaths::diagnose`]).
-fn seal_path(
-    leaf_chunk: Vec<ChunkLeaf>,
-    c1_layers: Vec<Vec<[u8; 32]>>,
-    c2_layers: Vec<Vec<[u8; 32]>>,
-    tree: &TreeContext,
-) -> AssembledPath {
+fn seal_path(path: WidePath, tree: &TreeContext) -> AssembledPath {
     // C3: the leaf layer is the `+1`; the root point is excluded. Holds by
     // construction of the walk `1..depth`. A violation is a logic bug.
     debug_assert_eq!(
-        c1_layers.len() + c2_layers.len() + 1,
+        path.c1.len() + path.c2.len() + 1,
         usize::from(tree.tree_depth),
         "assembled path depth must match the tree depth"
     );
-    AssembledPath {
-        leaf_chunk,
-        c1_layers,
-        c2_layers,
-    }
+    AssembledPath { path }
 }
 
 impl CurveTreeClient {
@@ -771,7 +746,7 @@ impl CurveTreeClient {
         let mut paths = Vec::with_capacity(inputs.len());
         for (i, (input, position)) in inputs.iter().zip(positions).enumerate() {
             let leaf_span = ChunkSpan::covering(position, 0);
-            let (leaf_chunk, output_key, commitment) = leaf_chunk_at(
+            let (leaf, output_key, commitment) = leaf_chunk_at(
                 leaf_span,
                 drained_count,
                 position - leaf_span.start(),
@@ -780,8 +755,11 @@ impl CurveTreeClient {
             )?;
             refuse_identity_mismatch(input, output_key, commitment)?;
 
-            let mut c1_layers: Vec<Vec<[u8; 32]>> = Vec::new();
-            let mut c2_layers: Vec<Vec<[u8; 32]>> = Vec::new();
+            let mut path = WidePath {
+                leaf,
+                c1: Vec::new(),
+                c2: Vec::new(),
+            };
             for layer in 1..depth {
                 // Both sources, every layer (Rick, 2026-11-30, `CA-7`): whether
                 // the chunk over the position has closed follows the spent
@@ -820,10 +798,10 @@ impl CurveTreeClient {
                         source: crate::frontier::FrontierError::EmptyWithLeaves,
                     });
                 }
-                push_branch(layer, &selected, count, &mut c1_layers, &mut c2_layers)?;
+                push_branch(layer, &selected, count, &mut path)?;
             }
 
-            paths.push(seal_path(leaf_chunk, c1_layers, c2_layers, tree));
+            paths.push(seal_path(path, tree));
         }
         Ok(paths)
     }
@@ -850,14 +828,14 @@ fn leaf_chunk_at(
     offset: u64,
     held: &HeldBody,
     open: &OpenChunk,
-) -> Result<(Vec<ChunkLeaf>, OneTimePubkey, CommitmentBytes), ClientError> {
+) -> Result<(WideLeafChunk, OneTimePubkey, CommitmentBytes), ClientError> {
     let width = SELENE_CHUNK_WIDTH;
     let closed = span.end_leaf().ct_lt(&drained_count);
     let count = u64::conditional_select(&open.count, &(width as u64), closed);
 
-    let mut leaves = Vec::with_capacity(width);
+    let mut slots = [PADDING_LEAF; SELENE_CHUNK_WIDTH];
     let mut at_offset = [[0u8; 32]; 2];
-    for (j, open_slot) in open.slots.iter().enumerate() {
+    for (j, (open_slot, slot)) in open.slots.iter().zip(slots.iter_mut()).enumerate() {
         let at = j * CAPTURED_IDENTITY_BYTES;
         let from_capture = [
             curve_element_at(&held.body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
@@ -874,12 +852,12 @@ fn leaf_chunk_at(
         let here = (j as u64).ct_eq(&offset);
         at_offset[0] = select_word(&at_offset[0], &output_key, here);
         at_offset[1] = select_word(&at_offset[1], &commitment, here);
-        leaves.push(ChunkLeaf {
-            output_key: OneTimePubkey::from_bytes(output_key),
+        *slot = LeafSlot {
+            output_key,
             key_image_gen: key_image_generator(&output_key),
-            commitment: CommitmentBytes::from_bytes(commitment),
+            commitment,
             cm_x,
-        });
+        };
     }
     // The one refusal, on the selected source only: a closed chunk with no
     // held body.
@@ -889,10 +867,15 @@ fn leaf_chunk_at(
             layer: 0,
         });
     }
-    leaves.truncate(usize::try_from(count).expect("a chunk's width fits usize"));
+    // The chunk's one constructor writes the padding leaf over every slot
+    // past the count, by a constant-time select over all of them. A count of
+    // zero is a chunk with no leaf, which a spent output's chunk is not.
+    let count = LeafCount::new(usize::try_from(count).expect("a chunk's width fits usize")).ok_or(
+        StoreError::CorruptMeta("the spent output's leaf chunk has no leaf"),
+    )?;
     let [output_key, commitment] = at_offset;
     Ok((
-        leaves,
+        WideLeafChunk::new(slots, count),
         OneTimePubkey::from_bytes(output_key),
         CommitmentBytes::from_bytes(commitment),
     ))
