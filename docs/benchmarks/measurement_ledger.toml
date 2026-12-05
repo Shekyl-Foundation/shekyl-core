@@ -143,6 +143,10 @@ note = "Comment only (structural PR 3): the file's header stops naming the delet
 commit = "71b51abfaaac90578712ebccbaab1362ecad412c"
 note = "Pins rustc at 1.97.1 (LLVM 22.1.6), for the by-value copy miscompile rust#155241 (Rick, 2026-12-04). Carried, compiler-independent: pi4_aes_bytes_per_sec (the device's OpenSSL, not built from this tree); tor_dial_within_ns, tor_gap_within_ns, tor_shutdown_timeout_ns, handshake_message1_deadline_s and handshake_whole_deadline_s (round trips over Tor and onion circuits, network latency at the 99th percentile, not this tree's CPU); serving_priority_nice (the daemon's sync rate with serving over without, both arms one build, set by the scheduler's nice weight). Compiler-built, stale at this commit with disposition floor: pi4_hybrid_sig_1in_ms, pi4_hybrid_sig_22in_ms, randomx_vm_allocation_target_us, and hash_cpu_nanos (re-measured in this pin's RT-P4 floor session). Compiler-built and still current: pi4_range_proof_lone_1in_2out_ms, pi4_range_proof_lone_8in_2out_ms, shard_render_floor_targets, handshake_daemon_cpu_ns, pool_owner_proof_workers and pool_owner_offers_per_serve. This commit touches none of their paths, and the ledger marks a row stale only at a commit that does; they are not re-measured at 1.97.1."
 
+[[toolchain]]
+commit = "c1c753db28a70909f7437bf4fb6eebd3355a7437"
+note = "Comment only: the bump policy gains the miscompile audit re-run and the profile premises gate. The channel does not move."
+
 # One ceiling for every path set whose measured cost does not run the crypto
 # its closure still links. The check computes the reach. A path set cites
 # this class and says what its own measurement does instead.
@@ -271,6 +275,7 @@ stale_through = [
   { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "The census and the panic probe are test-only and run only while a test arms them; FDIV_M is counted once per program in that test build, and the five rounding operations are one macro. Production compute_hash is the same plain-or-block bodies, and record_census exists only under cfg(test). Not re-measured; the block-weight rows stay stale from PL-D3." },
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "rustc 1.97.1 pin (#1628): comments only in this path set (the MSRV named in cache.rs and vm.rs). The compiler change itself can move every compiler-built figure here; the rows stay stale and their floor session re-reads them at 1.97.1." },
+  { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
 ]
 
 [[constant]]
@@ -1504,6 +1509,7 @@ stale_through = [
   { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "The census and the panic probe are test-only and run only while a test arms them. Cache derivation runs no floating-point instruction and is unchanged. The row stays stale." },
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute and a doc comment; cache derivation is unchanged. The row stays stale." },
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "rustc 1.97.1 pin (#1628): comments only in this path set (the MSRV named in cache.rs and vm.rs). The compiler change itself can move every compiler-built figure here; the rows stay stale and their floor session re-reads them at 1.97.1." },
+  { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
 ]
 
 [[constant]]
@@ -1696,6 +1702,7 @@ spec = [
 ]
 stale_through = [
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "Seeded at the rustc 1.97.1 pin (#1628), where hash_cpu_nanos turns stale by Rick's ruling of 2026-12-04: the pin's edits to this path set are comments only (the MSRV in cache.rs and vm.rs), and the compiler change itself can move one hash; the pin's RT-P4 floor session re-measures it." },
+  { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
 ]
 crypto_exempt = { class = "shared-types", reason = "The RPC hash budget: RandomX hashing; the measured path proves and verifies nothing." }
 
