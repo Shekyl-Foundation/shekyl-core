@@ -18,8 +18,24 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: the chain-rules lane, as its own round — [`CONSENSUS_RULE_CENSUS.md`](design/CONSENSUS_RULE_CENSUS.md) (CEN-I11; recorded by the Step 0 review, `docs/design/POOL_OWNER_ROUND.md` §5b)
   - Target: pre-genesis
 
-  - Owner: the 1.97 toolchain PR, against the release-archive contract — [`TOR_BUNDLE_DISTRIBUTION.md`](design/TOR_BUNDLE_DISTRIBUTION.md) (TB-6)
-  - Target: pre-genesis (gate: two Windows gitian builds of one commit proven byte-identical, the `RELEASE_PROMOTION.md` §4 pre-flight)
+- **The GUI builds core's crates on its own toolchain and profile, which the rustc 1.97.1 pin has not reached.** `shekyl-gui-wallet` still pins rustc 1.94.0 and sets no build profile, so its release build of core's crates runs with overflow checks off, unlike core's. The dependency-shape scan of the 1.97.1 miscompile review covered core's release graph, not the GUI's own. The three move together: the GUI's pin to 1.97.1, a profile that matches core's, and the scan over the GUI's graph (Rick, 2026-12-05: a core PR does not wait on the GUI).
+  - Owner: the GUI sync lane, in `shekyl-gui-wallet` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (`CA-2`: a toolchain move re-checks every shipped build of the crypto crates)
+  - Target: pre-genesis
+- **`unsafe_code = "deny"` is set at each crate root by hand, and no integration-test root carries it.** Rule 45 requires the lint at every crate root, and each integration test is one; a `[workspace.lints.rust]` entry, with the two crates rule 145 allows `unsafe_code` overriding it, would hold every root by construction. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
+  - Owner: the structural lane, after the 1.97.1 pin — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain and lint enforcement)
+  - Target: pre-genesis (trigger: the 1.97.1 pin merges)
+- **The wording of estate rules 44 and 45 is revisited once the pin lands.** Rule 44 (decoding untrusted bytes) and rule 45 (the lint checks) are copied verbatim into the GUI and prism, so any change moves all three copies and the estate manifest together. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
+  - Owner: the structural lane, after the 1.97.1 pin — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain and lint enforcement)
+  - Target: pre-genesis (trigger: the 1.97.1 pin merges)
+- **`ViewMaterial::try_from_keys` is public, and only tests and a doc example call it.** `shekyl-engine-core`'s `engine/view_material.rs` exposes it beside the production constructors; it becomes test-only so the engine's public surface carries no constructor that production does not use. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
+  - Owner: the structural lane, after the 1.97.1 pin — [`ENGINE_COMPOSITION_DECOMPOSITION.md`](design/ENGINE_COMPOSITION_DECOMPOSITION.md) §3 (the engine's API surface)
+  - Target: pre-genesis (trigger: the 1.97.1 pin merges)
+- **RandomX's 1,024 canonical hashes are re-checked only beside the C reference.** `shekyl-randomx-differential`'s `canonical_pins_full.rs` walks the committed pins, and that crate needs the C library, so the workspace test lane excludes it. A replay test over the same 1,024 pinned pairs in `shekyl-pow-randomx`, needing no C reference, would run on every target the release builds (Rick, 2026-12-05).
+  - Owner: the hashing lane — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §3 (the spec and its vectors are the source of truth)
+  - Target: pre-genesis
+- **The rustc 1.97.1 pin is revisited when upstream fixes the two miscompiles the review checked for.** The pin's miscompile review found neither rust#165204 (a stack probe away from function entry) nor rust#166733 (an `f64` vector phi fed by a scalar load) in a shipped binary. The pin moves to a stable release whose point release fixes both, or sooner if an upstream report matches code Shekyl ships.
+  - Owner: the structural lane — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain pin)
+  - Target: pre-genesis (trigger: a stable point release fixes rust#165204 and rust#166733, or an upstream report matches shipped code)
 - **The two body-fill walks run in full every night as a stopgap, until forged-chain walks replace them.** `e2e_complete_tree_bond_fills_serves_pulls_and_reconciles` and `e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves` (`shekyl-engine-core` `regtest_e2e_body_fill.rs`) mine their own chain (the CompleteTree leg 117 minutes of a hosted runner on 2026-11-22; the market leg not yet measured to its end); each is its own leg of `nightly-live-daemon-slow.yml`'s `body-fill` job (lanes `ARMED_BODY_FILL_COMPLETE_TREE`, `ARMED_BODY_FILL_MARKET` in `run_live_daemon_gates.sh`). When the walks start from a forged chain, they leave the nightly's full-length legs.
   - Owner: the CI lane, with the chain forge lane — [`CHAIN_FORGE.md`](design/CHAIN_FORGE.md); `scripts/ci/run_live_daemon_gates.sh`
   - Target: pre-genesis (trigger: the forged-chain body-fill walks land)
