@@ -1,7 +1,8 @@
 # ct_branch_gate.py: reviewed lines of the FCMP++ prover's own code (shekyl-gbp, shekyl-gbp-circuit,
 # shekyl-ec-gadgets, shekyl-fcmp-membership), CA-5's review of 2026-11-30 (CRYPTO_AUDIT.md §5). Its
 # keys are path and line: a change to a listed line is re-reviewed here. The first-party round re-keyed
-# every row to the line of the same text; the five lines upstream's 676a83a port rewrote were re-read.
+# every row to the line of the same text; the five lines upstream's 676a83a port rewrote were re-read,
+# and the allocation tests its five boxed arrays (`GenericArray::default_boxed`) inline were reviewed.
 # Abort-only checks carry Rick's ruling of 2026-11-30 in their reason. CA-7's position lines were
 # held out until its fix (#1609): the lines that fix leaves are reviewed here, keyed as it leaves them.
 # The cross-target read of 2026-12-04 (CRYPTO_AUDIT.md §5) added the lines only aarch64, the
@@ -17,9 +18,13 @@ shekyl-gbp-circuit/src/lib.rs:207	a21fd34024d8	`if let Some(b)` on the constrain
 shekyl-gbp-circuit/src/lib.rs:216	73055bf70949	Vec::push capacity check on constraints, whose length is the public constraint count
 shekyl-ec-gadgets/src/dlog.rs:0	6b9506f7782d	bound to `<Circuit<C,R> as EcDlogGadgets<C>>::discrete_log_challenge`; no source line; the ja sits between the :489 and :491 jumps in discrete_log_challenge, so it is the index/overflow check of `inversions[3 + i*ScalarBits + j]` over public generator counts; discrete_log_challenge touches only transcript challenges, the curve and generator tables
 shekyl-ec-gadgets/src/dlog.rs:112	f2f70a7178e1	`z3.invert().unwrap()` while doubling a public generator into its GeneratorTable; never taken
+shekyl-ec-gadgets/src/dlog.rs:119	5168fc6a42ad	`GenericArray::default_boxed()` (upstream 676a83a's boxing): generic-array's `generate`, inlined, tests the allocation for null before `handle_alloc_error`; the array's length is a typenum constant, so the size is public; never taken
 shekyl-ec-gadgets/src/dlog.rs:121	c8fe9fdd0516	loop exit of `for i in 1..ScalarBits` (typenum constant) building a public generator table
+shekyl-ec-gadgets/src/dlog.rs:192	5bb69aa9f718	`GenericArray::default_boxed()` (upstream 676a83a's boxing): generic-array's `generate`, inlined, tests the allocation for null before `handle_alloc_error`; the array's length is a typenum constant, so the size is public; never taken
 shekyl-ec-gadgets/src/dlog.rs:194	f5009fcb1c2d	loop exit over the constant XCoefficients length computing powers of a public challenge x
+shekyl-ec-gadgets/src/dlog.rs:201	de66f71a1d06	`GenericArray::default_boxed()` (upstream 676a83a's boxing): generic-array's `generate`, inlined, tests the allocation for null before `handle_alloc_error`; the array's length is a typenum constant, so the size is public; never taken
 shekyl-ec-gadgets/src/dlog.rs:204	21d71f0f6fc3	loop exit over the constant YxCoefficients length on public challenge values
+shekyl-ec-gadgets/src/dlog.rs:216	e832e28d4729	`GenericArray::default_boxed()` (upstream 676a83a's boxing): generic-array's `generate`, inlined, tests the allocation for null before `handle_alloc_error`; the array's length is a typenum constant, so the size is public; never taken
 shekyl-ec-gadgets/src/dlog.rs:218	4a499a52ce66	loop exit over the constant YxCoefficients length on public challenge values
 shekyl-ec-gadgets/src/dlog.rs:252	5b2fc6d513db	loop exit over divisor.yx, a GenericArray of constant length holding Variable indices (no values)
 shekyl-ec-gadgets/src/dlog.rs:269	eb75307b0fba	loop over the constant-length divisor.yx Variables, LinComb::term's match on the Variable kind and Vec push capacity checks, bounds checks at constant indices; all structural
@@ -48,6 +53,7 @@ shekyl-ec-gadgets/src/dlog.rs:503	3a72bc5dad79	assert that a challenge/generator
 shekyl-ec-gadgets/src/dlog.rs:507	5499b72a2390	scratch vec! allocation and zero-fill over the public inversion count
 shekyl-ec-gadgets/src/dlog.rs:520	63b39600b6dd	with_capacity over the public generator count
 shekyl-ec-gadgets/src/dlog.rs:521	8e4bdef891a8	loop exit of `for _ in 0..generators.len()` (public)
+shekyl-ec-gadgets/src/dlog.rs:522	6f946fe311d8	`GenericArray::default_boxed()` (upstream 676a83a's boxing): generic-array's `generate`, inlined, tests the allocation for null before `handle_alloc_error`; the array's length is a typenum constant, so the size is public; never taken
 shekyl-ec-gadgets/src/dlog.rs:523	1de88e33df1c	loop exit of `for i in 0..ScalarBits` (typenum constant)
 shekyl-ec-gadgets/src/dlog.rs:524	3b962c19fb38	`inversions.next().unwrap()` over an iterator of the public precomputed length; never taken
 shekyl-ec-gadgets/src/dlog.rs:526	c831bf5f5e10	Vec::push capacity check over the public generator count
