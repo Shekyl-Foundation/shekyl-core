@@ -28,6 +28,12 @@ outside the two packages weakens the lint again: no `allow`, `warn` or
 overrides the deny, and a platform's `cfg_attr` does so where a Linux clippy
 run never looks.
 
+The attributes are read as token trees, not matched as text: string and
+char literals are read past, so a parenthesis or bracket in a
+`reason = "..."` is no delimiter, a lint is named by a bare identifier
+argument only, and a `cfg_attr` nested in another is read at any depth. An
+attribute that does not close is a failure, not a skip.
+
 Tests, benches, examples and build scripts are out of scope: none ships, and
 none carries the deny anywhere in the workspace.
 
@@ -46,7 +52,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -59,18 +64,18 @@ ROOT_ALLOWED = ("randomx-v2-sys", "shekyl-randomx-differential")
 # The target kinds whose root is a crate that can ship or be depended on.
 ROOT_KINDS = frozenset({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro", "bin"})
 
-_LINT = re.compile(r"^#!\[\s*(deny|forbid|allow|warn|expect)\s*\((.*)\)\s*\]$", re.S)
-# A lint level anywhere in an attribute, as `cfg_attr` carries it after its predicate.
-_ANY_LEVEL = re.compile(r"\b(deny|forbid|allow|warn|expect)\s*\(([^()]*)\)")
+LEVELS = frozenset({"deny", "forbid", "allow", "warn", "expect"})
 WEAKER = frozenset({"allow", "warn", "expect"})
+_CLOSE = {"(": ")", "[": "]", "{": "}"}
 
 
-def inner_attributes(text: str) -> list[str]:
-    """The inner attributes (`#![...]`) that open a source file, whitespace collapsed. Comments
-    (`//`, `//!`, `/* */`) and blank lines between them are skipped; the first other token ends
-    the list."""
-    attrs = []
-    i, n = 0, len(text)
+class Unreadable(ValueError):
+    """An attribute the reader cannot take apart (an unclosed delimiter or literal)."""
+
+
+def _skip_trivia(text: str, i: int) -> int:
+    """The index past whitespace and comments (`//`, nested `/* */`) from `i`."""
+    n = len(text)
     while i < n:
         if text[i].isspace():
             i += 1
@@ -78,41 +83,149 @@ def inner_attributes(text: str) -> list[str]:
             nl = text.find("\n", i)
             i = n if nl < 0 else nl + 1
         elif text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            if end < 0:
-                break
-            i = end + 2
-        elif text.startswith("#![", i):
-            depth, j = 0, i + 2
-            while j < n:
-                if text[j] == "[":
-                    depth += 1
-                elif text[j] == "]":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                j += 1
-            attrs.append(" ".join(text[i : j + 1].split()))
-            i = j + 1
+            depth, i = 1, i + 2
+            while depth:
+                if i >= n:
+                    raise Unreadable("an unclosed block comment")
+                if text.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
         else:
-            break
-    return attrs
+            return i
+    return i
 
 
-def lint_levels(attrs: list[str]) -> tuple[set[str], set[str]]:
+def _string_end(text: str, i: int, raw: bool) -> int:
+    """The index past the string literal whose opening `"` (or, raw, its first `#`) is at `i`."""
+    n = len(text)
+    if raw:
+        hashes = 0
+        while i < n and text[i] == "#":
+            hashes, i = hashes + 1, i + 1
+        if i >= n or text[i] != '"':
+            raise Unreadable("a raw string without its quote")
+        end = text.find('"' + "#" * hashes, i + 1)
+        if end < 0:
+            raise Unreadable("an unclosed raw string")
+        return end + 1 + hashes
+    i += 1
+    while i < n:
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == '"':
+            return i + 1
+        else:
+            i += 1
+    raise Unreadable("an unclosed string")
+
+
+def _tree(text: str, i: int, close: str) -> tuple[list, int]:
+    """The token trees from `i` up to the delimiter `close`, and the index past it. A token is
+    `("ident", name)`, `("punct", char)`, `("lit", "")` (a string or char literal, whose contents
+    are never read) or `("group", open, tokens)`."""
+    out: list = []
+    n = len(text)
+    while True:
+        i = _skip_trivia(text, i)
+        if i >= n:
+            raise Unreadable(f"no closing {close!r}")
+        c = text[i]
+        if c == close:
+            return out, i + 1
+        if c in _CLOSE:
+            inner, i = _tree(text, i + 1, _CLOSE[c])
+            out.append(("group", c, inner))
+        elif c in ")]}":
+            raise Unreadable(f"a stray {c!r}")
+        elif c == '"':
+            i = _string_end(text, i, raw=False)
+            out.append(("lit", ""))
+        elif c == "'":
+            # A char literal ('x', '\n', '\u{..}'); otherwise a lifetime's tick.
+            if text.startswith("\\", i + 1):
+                end = text.find("'", i + 3)
+                if end < 0:
+                    raise Unreadable("an unclosed char literal")
+                i = end + 1
+                out.append(("lit", ""))
+            elif i + 2 < n and text[i + 2] == "'":
+                i += 3
+                out.append(("lit", ""))
+            else:
+                i += 1
+                out.append(("punct", "'"))
+        elif c.isalnum() or c == "_":
+            j = i
+            while j < n and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            word = text[i:j]
+            if word in ("r", "br", "cr") and j < n and text[j] in '#"':
+                i = _string_end(text, j, raw=True)
+                out.append(("lit", ""))
+            elif word in ("b", "c") and j < n and text[j] == '"':
+                i = _string_end(text, j, raw=False)
+                out.append(("lit", ""))
+            else:
+                i = j
+                out.append(("ident", word))
+        else:
+            i += 1
+            out.append(("punct", c))
+
+
+def inner_attributes(text: str) -> list[list]:
+    """The inner attributes (`#![...]`) that open a source file, each as the token trees inside its
+    brackets. Comments and whitespace between them are skipped; the first other token ends the
+    list. String and char literals are read past, so a bracket or parenthesis inside one is not a
+    delimiter."""
+    attrs = []
+    i = 0
+    while True:
+        i = _skip_trivia(text, i)
+        if not text.startswith("#!", i):
+            return attrs
+        j = _skip_trivia(text, i + 2)
+        if not text.startswith("[", j):
+            return attrs
+        tokens, i = _tree(text, j + 1, "]")
+        attrs.append(tokens)
+
+
+def _split_commas(tokens: list) -> list[list]:
+    parts: list[list] = [[]]
+    for t in tokens:
+        if t == ("punct", ","):
+            parts.append([])
+        else:
+            parts[-1].append(t)
+    return [p for p in parts if p]
+
+
+def _levels_in(meta: list, conditional: bool, always: set[str], some: set[str]) -> None:
+    """Record the levels a meta item (`deny(...)`, `cfg_attr(pred, ...)`) sets for `unsafe_code`."""
+    if len(meta) < 2 or meta[0][0] != "ident" or meta[1][:2] != ("group", "("):
+        return
+    name, args = meta[0][1], _split_commas(meta[1][2])
+    if name in LEVELS:
+        if [("ident", "unsafe_code")] in args:
+            (some if conditional else always).add(name)
+    elif name == "cfg_attr":
+        for attr in args[1:]:
+            _levels_in(attr, True, always, some)
+
+
+def lint_levels(attrs: list[list]) -> tuple[set[str], set[str]]:
     """The levels the attributes set for `unsafe_code`: those set on every build (a bare
-    `#![deny(...)]`), and those set on some builds only (inside a `#![cfg_attr(...)]`)."""
-    always, conditional = set(), set()
+    `#![deny(...)]`), and those set on some builds only (inside a `#![cfg_attr(...)]`, at any
+    depth). A lint is named by a bare identifier argument; a `reason = "..."` string is not read."""
+    always: set[str] = set()
+    some: set[str] = set()
     for a in attrs:
-        m = _LINT.match(a)
-        if m:
-            if "unsafe_code" in {name.strip() for name in m.group(2).split(",")}:
-                always.add(m.group(1))
-        elif a.startswith("#![cfg_attr"):
-            for level, names in _ANY_LEVEL.findall(a):
-                if "unsafe_code" in {name.strip() for name in names.split(",")}:
-                    conditional.add(level)
-    return always, conditional
+        _levels_in(a, False, always, some)
+    return always, some
 
 
 def check(metadata: dict) -> tuple[list[str], int]:
@@ -131,10 +244,14 @@ def check(metadata: dict) -> tuple[list[str], int]:
             if not ROOT_KINDS.intersection(t["kind"]):
                 continue
             path = t["src_path"]
-            with open(path, encoding="utf-8") as fh:
-                always, conditional = lint_levels(inner_attributes(fh.read()))
             read += 1
             where = os.path.relpath(path, ROOT)
+            with open(path, encoding="utf-8") as fh:
+                try:
+                    always, conditional = lint_levels(inner_attributes(fh.read()))
+                except Unreadable as err:
+                    failures.append(f"{where}: its inner attributes do not read ({err})")
+                    continue
             if p["name"] in ROOT_ALLOWED:
                 if not always & {"deny", "forbid", "allow"}:
                     failures.append(f"{where}: neither denies nor (rule 145) allows `unsafe_code` at its root")
@@ -247,6 +364,19 @@ def selftest() -> int:
         expect("a cfg_attr allow before the deny, in a list with a nested predicate, is reported",
                len(violations({"a.rs": ("a", "bin", "#![cfg_attr(all(windows, feature = \"x\"), "
                                                      "allow(dead_code, unsafe_code))]\n#![deny(unsafe_code)]\n")})) == 1)
+        expect("a cfg_attr allow whose reason holds parentheses is reported",
+               len(violations({"a.rs": ("a", "lib", "#![deny(unsafe_code)]\n#![cfg_attr(windows, allow("
+                                        "unsafe_code, reason = \"Windows FFI (reviewed)\"))]\n")})) == 1)
+        expect("a cfg_attr allow under a nested cfg_attr, with a raw-string reason, is reported",
+               len(violations({"a.rs": ("a", "lib", "#![deny(unsafe_code)]\n#![cfg_attr(unix, cfg_attr("
+                                        "feature = \"x\", allow(unsafe_code, reason = r#\"a \"(b)\" ]\"#)))]\n")})) == 1)
+        expect("a deny whose reason holds a bracket and parentheses passes",
+               violations({"a.rs": ("a", "lib", "#![deny(unsafe_code, reason = \"no FFI (see ] rule 125)\")]\n"
+                                    "#![deny(missing_docs)]\n")}) == [])
+        expect("unsafe_code named only inside a reason string is not the lint",
+               len(violations({"a.rs": ("a", "lib", "#![deny(missing_docs, reason = \"unsafe_code\")]\n")})) == 1)
+        expect("an attribute that does not close is reported, not skipped",
+               len(violations({"a.rs": ("a", "lib", "#![deny(unsafe_code, reason = \"open)]\n")})) == 1)
         expect("a cfg_attr allowing another lint beside the deny passes",
                violations({"a.rs": ("a", "lib",
                                     "#![deny(unsafe_code)]\n#![cfg_attr(not(windows), allow(unused))]\n")}) == [])
