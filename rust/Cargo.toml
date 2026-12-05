@@ -591,8 +591,11 @@ resolver = "2"
 version = "3.1.0"
 edition = "2021"
 # The declared floor is the pinned toolchain, patch release included:
-# `rust/rust-toolchain.toml` names the same release, and so does
-# `shekyl-gui-wallet/src-tauri/rust-toolchain.toml`. 1.97.1 is the floor
+# `rust/rust-toolchain.toml` names the same release.
+# `shekyl-gui-wallet/src-tauri/rust-toolchain.toml` still names 1.94.0,
+# so the GUI's build of these crates stops at this floor until its pin
+# moves (`docs/FOLLOWUPS.md`: the GUI builds core's crates on its own
+# toolchain and profile). 1.97.1 is the floor
 # because rustc before 1.97.0 miscompiles a by-value `Copy` argument
 # (rust-lang/rust issue 155241; the canary in
 # `shekyl-pow-randomx/tests/toolchain_canary.rs`), and 1.97.1 fixes an
