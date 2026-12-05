@@ -1337,6 +1337,7 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "d7b06b607cfd91f9cd450e8419784f2078b709b8", note = "CA-7: the capture release becomes a sweep after every whole offer (Rick 2026-12-05); refresh path only, the spend path's assembly is unchanged. Stale until the PR's registered timing sessions." },
   { through = "2b15fb7b3b6006e61b2096a10ff30c11eec521a1", note = "CA-7 step 7: the store's read transactions go through one named method (the name is recorded only in tests) and a test counts a spend's reads. A release build opens the same reads as before. Nothing priced moves; the rows stay stale." },
   { through = "f6503d467ebf5d579f8d834f7486ec3703fefe53", note = "CA-7 step 6: a doc comment in shekyl-curve-tree's assemble.rs and design docs only, no code. Nothing priced moves; the rows stay stale." },
   { through = "15b1b971a2dafa8c420ba4bd453676862c6376de", note = "CA-7 step 4's rollback test: a test only, no production code. Nothing priced moves; the rows stay stale." },
