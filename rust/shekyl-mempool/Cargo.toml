@@ -35,6 +35,11 @@ shekyl-types = { path = "../shekyl-types" }
 shekyl-units = { path = "../shekyl-units", optional = true }
 # Transaction parsing and hashing.
 shekyl-wire = { path = "../shekyl-wire", optional = true }
+# The owner's two inboxes, read with `select_biased!` so the node's own is
+# always read first (POOL_OWNER_ROUND.md RV-4, at the inbox). std's mpsc is
+# this crate's channel since Rust 1.67, without the select; the version is
+# the one already in Cargo.lock.
+crossbeam-channel = { version = "0.5.17", optional = true }
 
 [features]
 # The pool itself: the door, the relay bit, the reconcile and template
@@ -43,6 +48,7 @@ shekyl-wire = { path = "../shekyl-wire", optional = true }
 # a store.
 default = ["pool"]
 pool = [
+    "dep:crossbeam-channel",
     "dep:shekyl-network",
     "dep:shekyl-difficulty",
     "dep:shekyl-chain-store",

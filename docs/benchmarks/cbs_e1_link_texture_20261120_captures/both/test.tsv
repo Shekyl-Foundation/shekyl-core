@@ -1,0 +1,97 @@
+connector	scope	window_s	segment	send_windows	other_windows	share_above_other_p99	auc
+clearnet	sum	0.1	all	130	2644593	0.976923	0.995361
+clearnet	sum	0.1	resync	0	139856		
+clearnet	sum	0.1	idle	9	625780	1	0.999138
+clearnet	sum	0.1	low	17	626285	1	0.998863
+clearnet	sum	0.1	typical	33	626487	1	0.996116
+clearnet	sum	0.1	high	71	626185	0.352113	0.987489
+clearnet	sum	0.1	median_busy	109	1288065	0.275229	0.991245
+clearnet	sum	0.1	median_quiet	20	1254994	1	0.999381
+clearnet	links	0.1	all	484	15857303	1	0.999119
+clearnet	links	0.1	resync	0	828881		
+clearnet	links	0.1	idle	42	3754680	1	0.999834
+clearnet	links	0.1	low	57	3757710	1	0.999755
+clearnet	links	0.1	typical	129	3758922	1	0.999315
+clearnet	links	0.1	high	256	3757110	1	0.997545
+clearnet	links	0.1	median_busy	398	7728222	1	0.998371
+clearnet	links	0.1	median_quiet	81	7519877	1	0.999852
+clearnet	sum	1	all	130	263682	0.153846	0.974839
+clearnet	sum	1	resync	0	13986		
+clearnet	sum	1	idle	9	62380	0.888889	0.995782
+clearnet	sum	1	low	17	62435	0.529412	0.991265
+clearnet	sum	1	typical	33	62457	0.151515	0.976852
+clearnet	sum	1	high	71	62424	0.028169	0.932784
+clearnet	sum	1	median_busy	109	128415	0.0733945	0.952724
+clearnet	sum	1	median_quiet	20	125134	0.9	0.995926
+clearnet	links	1	all	484	1581053	0.539256	0.993401
+clearnet	links	1	resync	0	82877		
+clearnet	links	1	idle	42	374280	1	0.998392
+clearnet	links	1	low	57	374610	1	0.997756
+clearnet	links	1	typical	129	374742	0.581395	0.994018
+clearnet	links	1	high	256	374544	0.234375	0.98318
+clearnet	links	1	median_busy	398	770460	0.30402	0.988171
+clearnet	links	1	median_quiet	81	749795	1	0.998518
+clearnet	sum	10	all	130	25591	0.0538462	0.92578
+clearnet	sum	10	resync	0	1398		
+clearnet	sum	10	idle	9	6041	0.111111	0.974701
+clearnet	sum	10	low	17	6050	0.176471	0.965668
+clearnet	sum	10	typical	33	6054	0.151515	0.930942
+clearnet	sum	10	high	71	6048	0.028169	0.819276
+clearnet	sum	10	median_busy	109	12450	0.0275229	0.86889
+clearnet	sum	10	median_quiet	20	12148	0.35	0.978939
+clearnet	links	10	all	484	153426	0.0785124	0.947513
+clearnet	links	10	resync	0	8268		
+clearnet	links	10	idle	42	36246	0.261905	0.985253
+clearnet	links	10	low	57	36300	0.280702	0.977512
+clearnet	links	10	typical	129	36324	0.0775194	0.947756
+clearnet	links	10	high	256	36288	0.046875	0.875117
+clearnet	links	10	median_busy	398	74682	0.0527638	0.90739
+clearnet	links	10	median_quiet	81	72786	0.432099	0.9869
+tor	sum	0.1	all	863	2644593	0.032445	0.980117
+tor	sum	0.1	resync	0	139856		
+tor	sum	0.1	idle	220	625780	0.931818	0.993471
+tor	sum	0.1	low	215	626285	0.930233	0.991201
+tor	sum	0.1	typical	213	626487	0.028169	0.980355
+tor	sum	0.1	high	215	626185	0.027907	0.954245
+tor	sum	0.1	median_busy	435	1287964	0.0321839	0.967258
+tor	sum	0.1	median_quiet	405	1255095	0.930864	0.992989
+tor	links	0.1	all	3003	71204615	1	0.999374
+tor	links	0.1	resync	0	3463933		
+tor	links	0.1	idle	409	16955851	1	0.999914
+tor	links	0.1	low	455	16913856	1	0.999793
+tor	links	0.1	typical	771	16904023	1	0.99942
+tor	links	0.1	high	1368	16966952	1	0.998431
+tor	links	0.1	median_busy	2228	34845401	1	0.998881
+tor	links	0.1	median_quiet	738	33945923	1	0.999901
+tor	sum	1	all	863	263682	0.0127462	0.900691
+tor	sum	1	resync	0	13986		
+tor	sum	1	idle	220	62380	0.0181818	0.968349
+tor	sum	1	low	215	62435	0.0232558	0.95347
+tor	sum	1	typical	213	62457	0.00938967	0.895231
+tor	sum	1	high	215	62424	0.00930233	0.787158
+tor	sum	1	median_busy	435	128404	0.00689655	0.839223
+tor	sum	1	median_quiet	405	125145	0.0222222	0.965162
+tor	links	1	all	3003	7098583	0.674992	0.993794
+tor	links	1	resync	0	346251		
+tor	links	1	idle	409	1690026	1	0.999096
+tor	links	1	low	455	1686018	1	0.997959
+tor	links	1	typical	771	1685019	0.695201	0.994201
+tor	links	1	high	1368	1691269	0.227339	0.98449
+tor	links	1	median_busy	2228	3473558	0.307899	0.988939
+tor	links	1	median_quiet	738	3384327	1	0.998954
+tor	sum	10	all	863	25591	0.0115875	0.756752
+tor	sum	10	resync	1	1398	0	0.886266
+tor	sum	10	idle	219	6041	0.00456621	0.869742
+tor	sum	10	low	215	6050	0.00930233	0.832948
+tor	sum	10	typical	213	6054	0.00938967	0.727245
+tor	sum	10	high	215	6048	0.0232558	0.602879
+tor	sum	10	median_busy	435	12448	0.0137931	0.660592
+tor	sum	10	median_quiet	405	12150	0.00493827	0.865265
+tor	links	10	all	3003	688478	0.0689311	0.942686
+tor	links	10	resync	1	34479	0	0.987413
+tor	links	10	idle	408	163608	0.306373	0.987405
+tor	links	10	low	455	163322	0.131868	0.976726
+tor	links	10	typical	771	163266	0.077821	0.943498
+tor	links	10	high	1368	163803	0.0475146	0.868028
+tor	links	10	median_busy	2228	336541	0.0489228	0.902209
+tor	links	10	median_quiet	738	328446	0.326558	0.986259
