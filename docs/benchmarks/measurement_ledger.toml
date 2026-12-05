@@ -1337,6 +1337,7 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "15b1b971a2dafa8c420ba4bd453676862c6376de", note = "CA-7 step 4's rollback test: a test only, no production code. Nothing priced moves; the rows stay stale." },
   { through = "9da6e7463c1f1ced7807ae5ec07820549b6d27e8", note = "CA-7 step 4: the refresh deletes a spent output's captures once its spend is deeper than the tree's rollback margin, keeping any chunk a remaining output needs, so the held set a spend reads in full is the wallet's live outputs and no longer every output it ever held. The spend's own work per held body is unchanged. Not measured; the rows stay stale." },
   { through = "ee668f2a01aa82070f4c8f9b9f9dec159ed3535e", note = "CA-7 step 5: the spend's path is held at the circuit's width from the assembler on (38 leaf slots and each branch at its layer's width), so the wallet's copies of it on the way to the prover are fixed size, a few kilobytes per input, where they followed the chunk's fill. Not measured; the rows stay stale." },
   { through = "9e000d2a44e59154e9ab98af21291d21fd4865f4", note = "CA-7 step 5: shekyl-fcmp gains wide_path, the type the spend's path will move in at the circuit's width; no spend step uses it yet, and the padding leaf's point moves into it from proof.rs, the same constant. Not measured; the rows stay stale." },
