@@ -199,7 +199,11 @@ rig's peers share the device's cores).
 `SHEKYLD_BIN` and the engine's test binary, cross-built at the head the
 session registers. Nothing else: the other fixtures are in the tree.
 
-No constant waits on this section: `pool_owner_proof_workers` and
-`pool_owner_offers_per_serve` are current from the session of 2026-12-03
-(`pool_owner_floor_pi4_20261204.md`). The instruments stay for the next
-change to the owner's path set.
+| Constant | What the session reads |
+| --- | --- |
+| `pool_owner_offers_per_serve` | `the_form_step_at_its_worst`'s proof step over the worst form check, after #1632's field rewrite: one round on 2026-12-05 read 174.44 / 22.45 = 7.77, so seven, where the 2026-12-03 capture read eight |
+
+`pool_owner_proof_workers` is current from the session of 2026-12-03
+(`pool_owner_floor_pi4_20261204.md`); #1632 shortens the relayed lane's
+wait at three workers. The instruments stay for the next change to the
+owner's path set.
