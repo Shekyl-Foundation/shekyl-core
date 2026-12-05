@@ -1,8 +1,9 @@
 # TSR-W2 Round 0: the Tor supervisor's driver in a shared crate
 
 **Status:** RULED 2026-11-28, Round 0 (rule 126). Rick ruled the five open
-questions on 2026-11-28, and how the node layer's announcements reach the
-cap on 2026-11-29 (§0.3). It settles the eight items and the five
+questions on 2026-11-28, how the node layer's announcements reach the
+cap on 2026-11-29, and how the instance's reports reach its host and what
+it starts with on 2026-12-04 (§0.3). It settles the eight items and the five
 wargames that the `TSR-W2` brief (Rick, 2026-11-28) sets, under the rulings
 listed in §0.2 and §0.3. The lift lands as two PRs, L1 and L2 (§9.1), and
 implements what is ruled here for the daemon as the only host. `TSR-W3` then
@@ -66,7 +67,9 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
    only the daemon can fill means the trait is wrong. The reversion: if
    `TSR-W3` is dropped, or re-scoped so that no persona host implements the
    trait, one PR folds the trait back into the daemon's concrete host and
-   changes nothing else.
+   changes nothing else. **`Beside` lands under the same condition** (Rick,
+   2026-12-04; §11 item 2): if `TSR-W3` is dropped or so re-scoped, the same
+   PR folds `Beside` back into the node layer's reports and drops `Alone`.
 9. **There is no principal Tor.** A wallet's own traffic goes through its
    daemon, and there is one persona per wallet process. The topology is the
    daemon and one or more persona processes on one host (§1).
@@ -132,6 +135,62 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
 
    Where the cap should live in the end is §11's open item.
 
+7. **Reports reach the host through `Beside`, a second trait** (Rick,
+   2026-12-04; §11 item 2). The shape L2's first commit put in its PR body is
+   approved as it stands, and the move builds on that signature. `Beside`
+   joins ruling 8's reversion clause.
+
+8. **The values `Start` adds, and where the root is claimed** (Rick,
+   2026-12-04):
+   - **`fixes` moves into the node layer, and the core drops
+     `clearnet_on`.** The fixes are the daemon's settings advice, which
+     only the node layer holds (§3.3); the wire is unchanged. L1's trace
+     cannot prove it, since none of its worlds reaches an install cause, so
+     a table test does: for each install cause, with clearnet on and off,
+     the wire's fixes equal what the core computed before. The trace
+     digests pass without being re-pinned.
+   - **`socks_timeout: SocksTimeout` is a `Start` value.** The daemon fills
+     it from `TOR_SOCKS_TIMEOUT`, the constant its dialer reads as its
+     window, so the two stay one computation. A persona with no dial
+     deadline passes `TorDefault`.
+   - **The root is claimed inside the instance, before a spawn.** `Start`
+     takes the unclaimed root; only the driver claims it, beside the space
+     check, and nothing is written in it until then. `Held` and `Exposed`
+     end the instance (`SupervisorEnd`); `Exposed`, a directory another
+     account can write, is its own refusal. `Unusable` keeps §5.2's row:
+     `DirectoryUnusable`, Tor held and retried at the cap, the node running
+     on. The lift keeps its one visible change.
+   - **Lines said in spawned tasks reach `say` through the inbox.** A task
+     that already posts a result carries its line in that message, so its
+     order is exact; the others may land one pass later. A full inbox never
+     blocks a task.
+   - **`loop_tests.rs` splits** (§9.1): the tests that reach the driver
+     move with it and change only their host; the tests that run through
+     the node layer and a real network stay in the daemon.
+
+9. **The onion-address line and `note_own_onion` go through
+   `Beside::published`** (Rick, 2026-12-05; §3.1). `Beside` gains
+   `fn published(&mut self, mark: RouteMark, onion: &ServiceId)`, and
+   `Alone`'s body is empty. The driver calls it at every successful
+   `ADD_ONION`, before the core folds `Input::OnionPublished`: today's
+   order, and within `Beside`'s ordering promise. The node layer's body runs
+   `note_own_onion` and writes the line. It is what `Beside` is for: a fact
+   only the node keeps, which a persona fills with nothing. The core's
+   reports and actions are unchanged, so L1's trace is not re-pinned. The
+   ruling's four conditions:
+   - the address is never a `Said` field (§3.5 item 1, `WSS-20`);
+   - the host is told the `ServiceId` on every successful publish, not only
+     when the verdict changes;
+   - `note_own_onion` stays on that same path, as it is today;
+   - a loop test with a recording `Beside` shows a republish while
+     `Reachable` still writes the line and calls `note_own_onion`, and a
+     respawn tells nothing before the new Tor's `ADD_ONION` is answered.
+
+   The options it was chosen over are in L2's PR body: a `Said` with no
+   address in it, a seventh `InstanceHost` method, the `inbound` trigger
+   §3.1 first named, and `inbound` widened with the publish as a second
+   cause.
+
 The rule numbers in this document are the renumbered ones (#1563): 125, 126,
 142, 176 and 194 for what the brief cites as 25, 26, 42, 76 and 94.
 
@@ -152,7 +211,7 @@ persona holds one Tor instance:
 
 Today the only production Tor launches are:
 
-- the daemon's, through `shekyl-tor-control-daemon/src/ephemeral/spawn.rs:227`;
+- the daemon's, through `shekyl-tor-supervisor/src/ephemeral/spawn.rs:213` (`shekyl-tor-control-daemon` until the fold);
 - the persona host's, through `shekyl-p-host/src/host.rs:422–481`, which calls
   `WalletTorControl::spawn` (`shekyl-tor-control-wallet/src/service.rs:487`).
 
@@ -200,11 +259,12 @@ disposition:
 | `Network::publish_managed_running(socks)` | `mod.rs:1398` (`network.rs:704–722`) | **H** `route_up` |
 | `Network::publish_tor_down(id, cause)` | `mod.rs:1408` (`network.rs:762–767`) | **H** `route_down` |
 | `Network::publish_tor_inbound(id, facet)` | `probe.rs:171–181` (`network.rs:755–760`) | **H** `inbound` |
-| `Network::note_own_onion(id, port)` | `requests.rs:783–790`, beside the onion-address log line. The brief's list omits it (`network.rs:769`) | **H** `inbound`, in the daemon's body (§3.1) |
+| `Network::note_own_onion(id, port)` | `requests.rs:783–790`, beside the onion-address log line. The brief's list omits it (`network.rs:769`) | **N**, through `Beside::published` (§3.1, §0.3 item 9) |
 | `Network::publish_onion_path(reading, at)` | `mod.rs:1207–1214`, the `Action::PathReading` arm (`network.rs:691–694`) | **N** |
 | `SupervisorFeeds`: tally, verdict, sessions, path, probes, `reading_wait` | `inbox/mod.rs:128–154` makes them; `shekyl-p2p/src/tor.rs:47–67` declares them | Probes: **M**, behind a crate-owned arrival type (§3.4). Tally, verdict, sessions and path: **N** |
 | The inbox's `Changed` cells: tally, verdict, sessions, forward | `inbox/mod.rs:97–107` | Forward: **M**. The other three: **N** |
 | `Arrival::Probe(ProbeArrival)`, `Arrival::Path(PathFact)` | `inbox/mod.rs:60–93` | Probe: **M**, with the crate's own `ProbeArrival`. Path: **N** |
+| `shekyl_node::free_bytes(path)` | The pre-spawn space check (`space_short`). The audit missed it; found at L2 | **S**: the host's own free-space probe, `Start::free_space`. Each host already owns one (the daemon's is this, the wallet's is `shekyl-engine-core`'s serving-store probe), so the instance keeps no copy |
 | `shekyl_daemon_config::sections::Tor` | `mod.rs:513–533`: picks `Supervises` | **Out**. The daemon reads its settings and starts either an instance or the node layer alone (§3.2) |
 | `shekyl_daemon_rpc::tor_facts` (`TorFacts`, `TorFuture`, `TorHandle`, `FactsFault`) | The status and `hiding` asks | **Out**. The daemon's node layer answers them (§3.2, §3.3) |
 | `shekyl_tor_control_daemon`: the control wrapper, spawn, data directories, the probe dial, `TorDeath`, `IsolationPair` | Throughout `requests.rs` and `probe.rs` | **M**: the whole crate folds into the shared one (§8) |
@@ -233,6 +293,9 @@ trait. Those are the node layer's (§3.3).
 ```rust
 /// One instance's domain: where its route, verdict and words go.
 pub trait InstanceHost: Send + 'static {
+    /// The host's hold on a probe's nonce, dropped when the probe ends,
+    /// before its dial is aborted (§4.4).
+    type Held: Send + 'static;
     /// The instance's Tor is running with SOCKS at `socks`.
     /// Returns the mark the host's later calls name.
     fn route_up(&mut self, socks: SocketAddr) -> RouteMark;
@@ -241,8 +304,8 @@ pub trait InstanceHost: Send + 'static {
     /// The SOCKS route the probe dials, isolated by `pair`.
     /// `None` while there is none.
     fn probe_route(&self, pair: &IsolationPair) -> Option<Proxy>;
-    /// A probe: the bytes to write, and the nonce, held until the probe ends.
-    fn mint_probe(&mut self) -> Option<ProbeTicket>;
+    /// A probe: the bytes to write, and the host's hold on the nonce.
+    fn mint_probe(&mut self) -> Option<ProbeTicket<Self::Held>>;
     /// The onion's reachability verdict, on route `mark`.
     fn inbound(&mut self, mark: RouteMark, onion: &ServiceId, verdict: Inbound);
     /// Something the instance says.
@@ -258,7 +321,7 @@ Each body, daemon beside persona:
 | `route_down` | `Network::publish_tor_down` (`network.rs:762–767`) | Publishes `Restarting`/`Degraded` on the same watch | Today's code: the same `TorPosture` |
 | `probe_route` | `Network::managed_route` (`network.rs:746–753`) | `Proxy::authenticated_shared(socks, pair)` over the recorded `socks` (`shekyl-socks`, as `tor.rs:109–118` builds it) | Today's code |
 | `mint_probe` | `Network::mint_probe` (`network.rs:695–700`): the 1001 frame, with the nonce in `HandshakeNonceSet` (`shekyl-p2p-session/src/nonce.rs:136–146`) | Mints into the serving endpoint's probe table (§4) and returns the HTTP request bytes | **`TSR-W3`-new**: the table in `shekyl-p-serve` |
-| `inbound` | `Network::publish_tor_inbound` (`network.rs:755–760`). On the route's first `Publishing`, it also runs `note_own_onion` and the onion-address line (`requests.rs:783–790`), moved here word for word | Writes the onion row on the wallet's alarm board (§7). `onion` is its own derived id; it is never written anywhere | **`TSR-W3`-new**: the alarm variant and its producer (§7). The board is today's |
+| `inbound` | `Network::publish_tor_inbound` (`network.rs:755–760`) | Writes the onion row on the wallet's alarm board (§7). `onion` is its own derived id; it is never written anywhere | **`TSR-W3`-new**: the alarm variant and its producer (§7). The board is today's |
 | `say` | Renders each `Said` to today's target, level and text (§3.5) | Renders the allowed subset to the wallet's log under the `WSS-20` gate. The onion address is never a `Said` field | **`TSR-W3`-new**: the persona's rendering table |
 
 The trait has three `TSR-W3`-new persona bodies (`mint_probe`, `inbound`,
@@ -267,12 +330,38 @@ that only the daemon has. `TSR-W3` implements the trait without editing any
 signature the lift lands (rule 126 A1). The A1 reopening criterion stays as
 rule 126 states it.
 
-**The `inbound` timing.** Today `note_own_onion` and the address line run
-when `ADD_ONION` is answered (`requests.rs:780–790`). The core then folds
-`Input::OnionPublished` and asks for `PublishInbound(Publishing)` in the same
-pass. Moving the two into the daemon's `inbound` body keeps their order
-relative to every other host call: nothing reaches the host between them. The
-lift's loop tests pin that order (§9.1).
+**The nonce's hold is the host's own type.** The daemon's `Held` is the
+session layer's in-flight nonce. The persona's is its serving endpoint's
+table slot (§4). The driver's `Flight` keeps the hold while the probe is in
+flight and drops it before it aborts the dial (§4.4), whatever the type.
+
+**Reports are not a seventh method.** They go through `Beside` (§11 item 2),
+which the daemon's node layer fills and a persona fills with `Alone`. So does
+each successful publish's onion (`published`, §0.3 item 9).
+
+**The onion-address line is not `inbound`'s** (§0.3 item 9). Today
+`note_own_onion` and the line run on every successful `ADD_ONION`
+(`requests.rs` `added`). `inbound` cannot carry them, because it is called only
+when the verdict changes:
+
+- the core moves to `Publishing` from `NotOffered` alone
+  (`shekyl-tor-control-client/src/supervisor/core/mod.rs:1451`), so a
+  republish while `Reachable` or `Unreachable` calls no `inbound`;
+- a respawn sets `Publishing` when the new Tor is running, before its
+  `ADD_ONION` is sent (`core/running.rs:41–42`), so the line would come before
+  the publish, which may still fail.
+
+The driver calls `Beside::published(mark, onion)` where `added` runs today,
+before the core folds `Input::OnionPublished`. That keeps today's order,
+inside `Beside`'s promise that its calls reach the node layer in the core's
+order. The node layer's body runs `note_own_onion` and writes the line, and
+`Alone`'s does nothing. A loop test with a recording `Beside` pins it (§9.1):
+a republish while `Reachable` is told the onion again, and across a respawn
+nothing is told before the new Tor's `ADD_ONION` is answered. The verdict
+reads `Publishing` from the new route's install, which is right: it means
+offered and not yet proven on this Tor (`TOR_SUPERVISOR.md` §4.1,
+`shekyl-transport-layer/src/link.rs:253`). Only the address line waits for
+the answer.
 
 ### 3.2 Values at start
 
@@ -287,6 +376,7 @@ lift's loop tests pin that order (§9.1).
 | `dirs: DataDirs` (§6) | `PerBoot` | `Durable` |
 | `engine: Handle<MonotonicClock>` | `network.engine()` | The wallet process's one `EngineService` (§8) |
 | `draws: Box<dyn RelayRng + Send>` (§5.3) | `SecureRelayRng` | `SecureRelayRng`, its own instance |
+| `free_space: FreeSpace` (§2's audit, found at L2) | `shekyl_node::free_bytes` | `shekyl-engine-core`'s serving-store probe |
 | `policy: Policy` | `Policy::provisional()` (`mod.rs:78–80`) | The same |
 
 The forward listener stays a cell. The daemon's zone host binds after the
@@ -413,14 +503,22 @@ to the node layer. The lift proves this:
   literal;
 - the daemon's existing `crate::logged` assertions pass unchanged.
 
+As built in L2, `Said` has 47 variants, which the table test indexes by an
+exhaustive match: 45 logged lines, and the posture and progress lines the
+node layer renders. The two lines that name the onion are the daemon's host
+bodies, not variants (§3.1, §0.3 item 9). The tests that moved with the
+driver assert on the `Said` the recording host was handed, not on the
+daemon's log: the guard test reads the pin round's time from
+`Said::PinAnswered`, whose words the table test pins.
+
 The shared crate joins `WSS-20`'s `P_PATH_CRATES_WITHOUT_LOGGING`
 (`shekyl-logging/tests/p_correlated_ids_absent_from_logs.rs:190–195`) in the
 lift. Nothing in it can log, and that check can fail.
 
 Four lines in today's driver need care:
 
-1. **The onion-address line** becomes the daemon's `inbound` body (§3.1).
-   `Said` has no variant carrying a `ServiceId`.
+1. **The onion-address line** becomes the node layer's `Beside::published`
+   body (§3.1, §0.3 item 9). `Said` has no variant carrying a `ServiceId`.
 2. **Tor's own log lines** (`say_tor_log`, `mod.rs:554–561`) become
    `Said::TorLog(LogEvent)`. The daemon relays them as now. Under `TSR-W3`,
    the persona host does not relay them to the wallet's log. They stay in
@@ -521,7 +619,7 @@ counter's meaning, the operator's capacity signal, is kept.
 There is one nonce per probe. It is in the table before the request bytes are
 written. It leaves the table on arrival (the take erases it) or when the
 instance's `Flight` drops at the bound. The drop erases first, then aborts the
-dial, on the driver's task (`shekyl-daemon/src/tor/probe.rs:31–48`). This is
+dial, on the driver's task (`shekyl-tor-supervisor/src/driver/probe.rs:37–47`). This is
 the same order as `InFlightNonce` (`nonce.rs:192–212`). A replay finds an empty
 slot and falls through. A nonce taken at or after the bound is not evidence:
 the core judges the take against the bound
@@ -577,7 +675,9 @@ Two instances in one process **share nothing** when two things hold:
 
 - **No crate-level `static`.** The shared crate declares no `static`, no
   `thread_local!` and no `OnceLock`/`LazyLock` outside `const`. This is a
-  source gate in the crate's tests. It fails on the first one added.
+  source gate in the crate's tests
+  (`shekyl-tor-supervisor/src/share_nothing.rs`). It fails on the
+  first one added.
 - **Drive one, the other stays the same.** Instance A is driven through a full
   cycle: launch, publish, a probe arrival, a miss, a republish, a death, a
   respawn. Its host's call log equals the log of an A that ran alone on the
@@ -598,11 +698,12 @@ Process-wide state outside the crate, each with a disposition:
 | `LEDGER` and `NEXT_ID` | `shekyl-thread-ledger/src/lib.rs:418–419` | The process's dedicated threads | **Allowed.** The rows are per process, and one instance per process makes them single-domain |
 | kameo's `ACTOR_COUNTER` | `kameo-0.20.0/src/actor/id.rs:13` | A process-sequential `ActorId`, carried in kameo's own lines (`actor/spawn.rs:183, 424, 427`, target `kameo::actor::spawn`) | **Named.** It shows how many actors a process spawned, not which domain. `TSR-W3` shows that the wallet process's log filter excludes `kameo::*` at the levels it keeps, or that those lines carry no domain identifier (`TSR-F21`) |
 | kameo's `ACTOR_REGISTRY` | `kameo-0.20.0/src/registry.rs:18` | Name-registered actors | **Unused.** No Tor crate registers an actor by name. The source gate refuses `.register(` in the shared crate |
+| `SPAWN` | `shekyl-spawn/src/spawn_lock.rs:44` | The process's spawn lock: one launch at a time, so on Windows no child inherits another launch's end of its pair | **Allowed.** It holds no instance's state. It orders launches across instances, and every launch in the process has to take it (`scripts/ci/check_spawn_sites_take_the_lock.py`) |
 
 ### 5.2 Roots, across processes
 
 `sweep_stale_data_dirs(parent, spare)` removes every entry under `parent`
-whose name starts with `ephemeral-tor-` (`shekyl-tor-control-daemon/src/data_dir.rs:31–104`).
+whose name starts with `ephemeral-tor-` (`shekyl-tor-control-daemon/src/data_dir.rs`, lines 31 to 104 at `a77fbb4af8`, before the fold).
 Two instances under one parent would delete each other's live directories.
 There is also a contrived case today: a wallet file named `ephemeral-tor-…`
 placed in the daemon's data directory would have its `.tor` directory, its
@@ -692,7 +793,7 @@ lines cannot reach another process's file through this code.
 | --- | --- | --- | --- |
 | **Data directory** | A new directory per boot. One kept for a respawn inside the boot (`TSR-Q1`). The directory cache as a sibling (`TSR-Q8`), guard state as a sibling (`TSR-Q15`, `TSR-Q2` as amended). Retired by tombstone (`data_dir.rs:1–25`) | One durable directory, reused across incarnations and sessions (`service.rs:394–400`, DQ-T0.7) | `DataDirs::PerBoot` or `DataDirs::Durable`, a value at start. Both live in the shared crate under the root (§5.2). The persona's cache is its own directory, never shared (§11.1) |
 | **Bootstrap** | The core's bootstrap judgment and its progress window | A 300 s kill (`service.rs:279, 305, 770`) | The 300 s kill goes at `TSR-W3`. The persona takes the core's judgment |
-| **The binary's source** | `Action::CheckPin` before the first launch and before every respawn (`core/mod.rs:759–762`, `shekyl-daemon/src/tor/mod.rs:489–503`) | A re-check on every spawn (`service.rs:17–23`) | One mechanism already: the core's `CheckPin`. `TSR-W3` deletes the wallet's re-check |
+| **The binary's source** | `Action::CheckPin` before the first launch and before every respawn (`core/mod.rs:759–762`, `shekyl-tor-supervisor/src/driver/mod.rs:597`) | A re-check on every spawn (`service.rs:17–23`) | One mechanism already: the core's `CheckPin`. `TSR-W3` deletes the wallet's re-check |
 | **SOCKS** | `SocksPort auto`, discovered (`ephemeral/spawn.rs:227`, `parse_socks_listeners`) | The same (`service.rs:35–42`) | The same shape. The address goes to `route_up` |
 | **Key and guards** | Per boot or persistent. Guards managed only when persistent | Always persistent (seed-derived), so guards always managed | The value at start (§3.2) |
 | **Stream cap and PoW** | `MaxStreams = 8`, PoW on | The spec's value with close-circuit on, PoW on | The value at start |
@@ -933,9 +1034,12 @@ The lift has two validation surfaces, so it is **two PRs** (rule 119; Rick,
   - The daemon's root moves to `<data-dir>/tor/` (§5.2). The PR body names
     its one visible change: a running node refetches the directory cache
     once, and a persistent onion draws its guards again once.
-  - The proof is the moved tests passing unchanged: `loop_tests.rs`,
-    `inbox/tests.rs`, and the unit tests of `guards.rs`, `probe.rs` and
-    `requests.rs`.
+  - The proof is the moved tests passing with their assertions unchanged:
+    the `loop_tests.rs` tests that reach the driver (on a recording host in
+    place of the daemon's network), `inbox/tests.rs`, and the unit tests of
+    `guards.rs`, `probe.rs` and `requests.rs`. The `loop_tests.rs` tests
+    that run through the node layer and a real network stay in the daemon,
+    unchanged (§0.3 item 8).
   - The `Said` table test, the source gates (§5.1) and the two-instance test
     (§5.1) are new tests.
 
@@ -953,9 +1057,10 @@ The lift has two validation surfaces, so it is **two PRs** (rule 119; Rick,
   - `FOLLOWUPS`: the `TSR-W2` part removed;
   - a `changelog.d` fragment.
 
-  `shekyl-tor-control-daemon/src/lib.rs:38–41` ("no vanguard `SETCONF` …
-  vanguards stay the wallet's") went stale at `TSR-W1`. That text moves with
-  the fold and is corrected there.
+  The crate doc's "no vanguard `SETCONF` … vanguards stay the wallet's"
+  (`shekyl-tor-control-daemon/src/lib.rs`, lines 41 to 43 at `a77fbb4af8`)
+  went stale at `TSR-W1`. The fold moves it and corrects it
+  (`shekyl-tor-supervisor/src/lib.rs:38–41`).
 
 ---
 
@@ -996,7 +1101,7 @@ Route, by trigger:
 - **Host boot: a `TSR-W3` mechanism** (`TSR-F27`, ruled by Rick, §0.3 item 5).
   It is the one trigger that creates a new onion. The daemon's per-boot onion
   is minted once per start and kept across its respawns
-  (`shekyl-daemon/src/tor/mod.rs:768–790`). So on a boot, a new daemon onion
+  (`shekyl-tor-supervisor/src/driver/mod.rs:179–193`). So on a boot, a new daemon onion
   publishes in the same window as the persona's long-lived one. Anyone who
   sees both publish together links them, and every boot repeats it, so every
   daemon onion links to the same persona and therefore to each other. That
@@ -1037,7 +1142,8 @@ None that blocks L1 or L2. Rick ruled the five that this round asked (§0.3,
 2026-11-28) and how announcements reach the cap (2026-11-29). `TSR-F27`'s
 shape is `TSR-W3`'s open design point (§10), not a question for this round.
 
-Two open items, to be decided on purpose rather than left by accident:
+Two open items, to be decided on purpose rather than left by accident, and
+one that L2 answered:
 
 1. **Where the posture line's cap lives** (Rick, 2026-11-29). The daemon's
    log line arguably belongs to whoever composes `daemon_status`, which
@@ -1045,8 +1151,85 @@ Two open items, to be decided on purpose rather than left by accident:
    speaks through its alarm board, not through announcements. If that holds
    up, the cap moves to the node layer in a later PR. Not in L1, whose
    trace keeps the cap where it was.
-2. **How the instance's reports reach its host once the driver is lifted**
-   (L2). §3.1's six methods carry no report, and L1 adds them (§3.3). L2
-   names their way through `InstanceHost` before it lands the trait, so
-   `TSR-W3` implements it without editing a signature the lift lands (rule
-   126 A1).
+2. **How the instance's reports reach its host once the driver is lifted:
+   answered** (L2's first commit; Rick, 2026-12-04, §0.3 item 7). Through a
+   second trait, not a seventh `InstanceHost` method:
+
+   ```rust
+   pub trait Beside: Send + 'static {
+       fn report(&mut self, report: Report);
+       fn published(&mut self, mark: RouteMark, onion: &ServiceId);
+   }
+   pub struct Alone;                  // its bodies are empty
+   ```
+
+   - **Why not a seventh method.** L1's reports (`Checked`, `Alive`,
+     `Running`, `Woke`, `Standing`, `Unreachable`, §3.3) gate the
+     onion-path reading and the quiet line, facts only a node keeps. A
+     persona's body for that method could only be empty, and a method only
+     the daemon can fill makes the trait wrong (ruling 8).
+   - **Who fills it.** The daemon's node layer implements `Beside`. A
+     persona starts its instance with `Alone`. Whether anything keeps facts
+     beside the instance is chosen by type in `Start<H, B>`, never by an
+     `Option` in the driver.
+   - **One sequence.** The driver calls both traits from its one loop, in
+     the order the core produced them. The daemon's `report` body and its
+     `say` bodies for the posture and progress lines post to the node
+     layer's one inbox, so the node layer hears reports and lines in L1's
+     order: `Report::Running` before the `route_up` that follows it. The
+     moved loop tests and L1's action trace hold this unchanged.
+   - **`TSR-W3`** implements `InstanceHost` and passes `Alone`, editing no
+     signature L2 lands (rule 126 A1). `Beside` reverts with the host trait
+     (ruling 8).
+   - **`published`** (§0.3 item 9) is the onion-address line's and
+     `note_own_onion`'s path, on every successful publish.
+3. **A wake leaves the verdict and its windows on awake time** (found
+   building L2, 2026-12-04). Not in L2, whose trace is pinned: one small
+   core PR after L2, pending Rick's ruling. The core restarts its windows
+   and reports `Woke` (`core/resume.rs`), but leaves the published
+   `Inbound` alone, and the engine clock leaves the sleep out. A pre-sleep
+   `Reachable { evidence_at }` therefore reads as fresh after the wake,
+   until the next probe. Under `Alone` a persona never hears `Woke`, and
+   the daemon's RPC answer is stale in the same way. The PR's shape, as
+   proposed (Rick, 2026-12-05):
+   - **Evidence age counts sleep:** a boot-time clock on each OS. Timers
+     stay on the engine clock.
+   - **A wake pulls the next check forward** to the wake plus
+     `Policy::probe_after_min`. `probe_resumed` (`core/probe.rs:398–399`)
+     only ever moves a scheduled probe later.
+   - **The descriptor's lifetime stands for the directories' wall-clock
+     expiry.** The overdue check (§4.5 of `TOR_SUPERVISOR.md`, "Overdue")
+     fires when no round has begun within `Policy::descriptor_lifetime`
+     (3 h, Tor's `HS_DESC_DEFAULT_LIFETIME`) of the last round's first
+     upload: the moment the directories start to drop that upload, on their
+     own clocks, which run through the sleep. The count is on awake time,
+     and `probe_resumed` restarts it from the wake (`core/probe.rs:413`). A
+     sleep therefore moves the check later by the sleep and by the awake
+     time already counted before it. After a 3 h sleep the directories may
+     already have dropped the descriptor, and if Tor starts no round, the
+     republish waits another 3 h. Tor's own upload schedule is on the wall
+     clock (`hs_service.c:3321`), so it usually starts a round soon after a
+     wake, which moves the anchor itself. The overdue check is the backstop
+     for when it does not. The awake-time count follows the windows rule
+     (§5 of `TOR_SUPERVISOR.md`, "Resumed from suspend"), which is right
+     for a wait of the supervisor's own and not for a lifetime the
+     directories keep. **Ruled (Rick, 2026-12-05):** the lifetime counts on
+     the boot-time clock, a wake leaves its anchor where it is, and a floor
+     after the wake lets Tor's own post-wake upload go first.
+   - **The floor is measured on the floor device** (rule 176): the time
+     from a wake to Tor's first upload round, after a short sleep and
+     after one longer than 3 h (a stale consensus, new introduction
+     points). The floor is twice the worst measured time, recorded in the
+     measurement ledger. A floor that is too short costs only a duplicate
+     round, which the tracker's drop of the first-seen descriptor already
+     handles. One that is too long matters only when Tor uploads nothing.
+   - **Every timestamp `probe_resumed` resets is checked by what it stands
+     for** (`core/probe.rs:405–420`), in the same PR. A round's
+     `started_at` is the round's own wait, so restarting it at a wake is
+     right. A round's `first_at` is when the directories received an
+     upload: if the lifetime or the descriptor drop counts from it, it
+     must not move at a wake either. As of L2 it is read only for
+     `Policy::round_wait` (`core/probe.rs` `round_due` and
+     `on_round_deadline`). The lifetime has its own anchor, and the drop
+     goes by order of first sight, not by time. The PR records its
+     reading of each reset.

@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use shekyl_p2p::{LinkTally, OriginVerdict, PathFact, PerConnector, SupervisorFeeds};
 use shekyl_timing_engine::{Clock, ManualClock, Tick};
+use shekyl_tor_supervisor::{instance_inbox as inbox, HostInput, InstanceInbox, InstanceOwner};
 
 use super::super::super::feeds;
-use super::super::super::inbox::inbox;
 use super::{node_inbox, NodeArrival, NodeCells, NodeInbox, NodeOwner, NodeWoken};
 
 /// The node layer's inbox and the feeds the network publishes into: the
@@ -164,8 +164,8 @@ fn actor_beside_an_instance(
     dir: &std::path::Path,
 ) -> (
     super::NodeActor,
-    super::super::super::inbox::Inbox,
-    (NodeOwner, super::super::super::inbox::Owner),
+    InstanceInbox,
+    (NodeOwner, InstanceOwner),
     shekyl_node::Network,
 ) {
     actor_in(dir, true)
@@ -179,8 +179,8 @@ fn actor_in(
     beside: bool,
 ) -> (
     super::NodeActor,
-    super::super::super::inbox::Inbox,
-    (NodeOwner, super::super::super::inbox::Owner),
+    InstanceInbox,
+    (NodeOwner, InstanceOwner),
     shekyl_node::Network,
 ) {
     let (node_owner, node_inbox_end) = node_inbox();
@@ -215,28 +215,21 @@ fn actor_in(
 fn the_node_actor_asks_the_instance_and_publishes_its_reading() {
     use shekyl_tor_control_client::supervisor::{Input, OnionPath, PathReading};
 
-    use super::super::super::inbox::{Arrival, Woken};
     use super::super::NodeEffect;
 
     super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
         let (actor, mut instance, owners, network) = actor_beside_an_instance(dir.path());
         let log = crate::logged(|| {
             actor.perform(vec![
-                NodeEffect::Instance(Input::CheckAnswered { at: 3 }),
+                NodeEffect::Instance(HostInput::CheckAnswered { at: 3 }),
                 NodeEffect::Reading(PathReading {
                     path: OnionPath::Working,
                     at: 4,
                 }),
             ]);
         });
-        let asked = instance.wait().await;
-        assert!(
-            matches!(
-                asked,
-                Woken::Arrived(Arrival::Host(Input::CheckAnswered { at: 3 }))
-            ),
-            "{asked:?}"
-        );
+        let asked = instance.next_asked().await;
+        assert_eq!(asked, Some(Input::CheckAnswered { at: 3 }));
         assert!(log.contains("the onion-path reading"), "{log}");
         // The network owns a runtime, which is not dropped on an async thread.
         tokio::task::spawn_blocking(move || drop((actor, owners, network)))
@@ -260,7 +253,7 @@ fn the_node_actor_speaks_beside_its_own_part_at_the_postures_level() {
 
     super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
         let (mut actor, _instance, owners, network) = actor_beside_an_instance(dir.path());
-        let tor = Core::start(Policy::provisional(), true, 0).0.view(0);
+        let tor = Core::start(Policy::provisional(), 0).0.view(0);
         let held = crate::logged(|| actor.speak(Line::Posture, tor.clone(), 1));
         assert!(held.contains("WARN"), "{held}");
         assert!(held.contains("holding its own transactions"), "{held}");
@@ -295,9 +288,7 @@ fn the_node_actor_speaks_beside_its_own_part_at_the_postures_level() {
 #[test]
 fn a_wake_the_node_layer_sees_is_folded_before_the_dial_result_it_finds() {
     use shekyl_p2p::LinkCensus;
-    use shekyl_tor_control_client::supervisor::{
-        Input, OnionPath, PathReading, Report, RunState, SayAsk,
-    };
+    use shekyl_tor_control_client::supervisor::{OnionPath, PathReading, Report, RunState, SayAsk};
 
     use super::super::NodeEffect;
 
@@ -341,7 +332,10 @@ fn a_wake_the_node_layer_sees_is_folded_before_the_dial_result_it_finds() {
             let asks = effects
                 .iter()
                 .filter(|effect| {
-                    matches!(effect, NodeEffect::Instance(Input::Say(SayAsk::Progress)))
+                    matches!(
+                        effect,
+                        NodeEffect::Instance(HostInput::Say(SayAsk::Progress))
+                    )
                 })
                 .count();
             said.push((name, asks, actor.node.tor_quiet().is_some()));
@@ -367,9 +361,7 @@ fn a_wake_the_node_layer_sees_is_folded_before_the_dial_result_it_finds() {
 #[test]
 fn a_new_tor_is_folded_before_the_dial_result_the_pass_finds() {
     use shekyl_p2p::LinkCensus;
-    use shekyl_tor_control_client::supervisor::{
-        Input, OnionPath, PathReading, Report, RunState, SayAsk,
-    };
+    use shekyl_tor_control_client::supervisor::{OnionPath, PathReading, Report, RunState, SayAsk};
 
     use super::super::NodeEffect;
 
@@ -408,7 +400,12 @@ fn a_new_tor_is_folded_before_the_dial_result_the_pass_finds() {
         let effects = actor.led(None, &woken, wake);
         let asks = effects
             .iter()
-            .filter(|effect| matches!(effect, NodeEffect::Instance(Input::Say(SayAsk::Progress))))
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    NodeEffect::Instance(HostInput::Say(SayAsk::Progress))
+                )
+            })
             .count();
         assert_eq!(asks, 0, "{effects:?}");
         assert!(actor.node.tor_quiet().is_none());

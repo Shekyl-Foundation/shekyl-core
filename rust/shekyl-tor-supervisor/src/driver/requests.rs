@@ -19,7 +19,7 @@
 //! one before it has finished ([`Drive::hold_later`]), so a late launch's
 //! directory is not swept by the next, and the stop waits for the last of
 //! them. A launch waits for Tor's first reply with no clock of its own: the
-//! core's bound decides, and when the core gives up on it, or the daemon
+//! core's bound decides, and when the core gives up on it, or the host
 //! stops, the driver abandons it ([`Drive::abandon_launch`]).
 //!
 //! What a request needs from the loop is read when it is sent: the control,
@@ -31,12 +31,16 @@
 //! [`Core::in_flight`]: shekyl_tor_control_client::supervisor::Core::in_flight
 
 use std::future::Future;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::watch;
 
+use crate::{
+    Beside, ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError,
+    DaemonTorStartError, InstanceEnd, InstanceHost, KeptDataDir, OnionPow, RouteMark, Said,
+    SpawnError,
+};
 use shekyl_tor_control_client::control::{
     parse_bootstrap_progress, parse_consensus_valid_after, parse_network_view,
     parse_service_descriptor, parse_socks_listeners, parse_traffic_read, Command, ControlReply,
@@ -48,21 +52,31 @@ use shekyl_tor_control_client::supervisor::{
 use shekyl_tor_control_client::vanguard_rotation::{
     VanguardManager, VanguardsAbort, VanguardsActive,
 };
-use shekyl_tor_control_daemon::{
-    ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, DaemonTorStartError,
-    KeptDataDir, OnionPow, SpawnError,
-};
 
 use super::inbox::Arrival;
 use super::{
-    consensus_sample, incarnation, input_of_ask, sample_keys, say_kept, say_retirement,
-    space_short, sweep_stale_data_dirs, Drive, CONSENSUS_VALID_AFTER, MAX_STREAMS, SOCKS_TIMEOUT,
+    consensus_sample, incarnation, input_of_ask, sample_keys, space_short, sweep_stale_data_dirs,
+    Drive, CONSENSUS_VALID_AFTER,
 };
+
+/// Where a task's lines go: the loop's inbox, said when the loop takes
+/// them, in the order they were posted (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3
+/// item 8). Posting never waits, and what the loop has not taken at the
+/// stop is said there.
+#[derive(Clone)]
+pub(super) struct Lines(super::inbox::Poster);
+
+impl Lines {
+    pub(super) fn say(&self, said: Said) {
+        self.0.post(Arrival::Said(said));
+    }
+}
 
 /// A request's answer, posted back to the loop.
 pub(super) enum Answer {
-    /// Inputs ready to fold.
-    Inputs(Vec<Input>),
+    /// Inputs ready to fold, after the lines the task said: the lines travel
+    /// in the answer, so they are said in order with what it answers.
+    Inputs { inputs: Vec<Input>, said: Vec<Said> },
     /// The reap: the ended incarnation's directory, kept for the next launch.
     Reaped(KeptDataDir),
     /// The launch: the incarnation, or why not, with the directory to keep.
@@ -81,9 +95,9 @@ pub(super) enum Answer {
         sample: Result<ControlReply, DaemonTorStartError>,
         consensus: Option<(Result<ControlReply, DaemonTorStartError>, Option<u64>)>,
     },
-    /// `ADD_ONION`'s outcome, for the forward listener it named.
+    /// `ADD_ONION`'s outcome, on the route it was sent on.
     Added {
-        forward: SocketAddr,
+        mark: RouteMark,
         outcome: Result<ServiceId, DaemonTorPublishError>,
     },
     /// A guard pin's outcome, and the manager it took, coming home. A
@@ -99,7 +113,7 @@ pub(super) enum Answer {
 impl std::fmt::Debug for Answer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Inputs(_) => "Inputs",
+            Self::Inputs { .. } => "Inputs",
             Self::Reaped(_) => "Reaped",
             Self::Held { .. } => "Held",
             Self::Launched(Ok(_)) => "Launched",
@@ -122,36 +136,44 @@ impl Answer {
         )
     }
 
+    /// Inputs ready to fold, with nothing said.
+    pub(super) fn inputs(inputs: Vec<Input>) -> Self {
+        Self::Inputs {
+            inputs,
+            said: Vec::new(),
+        }
+    }
+
     /// End what this answer holds: a Tor is stopped, a directory retired.
     /// For an answer the core no longer waits on, one that cannot be
-    /// delivered, and a launch abandoned before it answered.
-    pub(super) async fn discard(self) {
+    /// delivered, and a launch abandoned before it answered. Returns what is
+    /// said, in order: the lines the answer carried, then the ending's.
+    pub(super) async fn discard(self) -> Vec<Said> {
         match self {
+            Self::Inputs { said, .. } => said,
             Self::Launched(Ok(control)) => {
-                tracing::info!(
-                    target: "tor",
-                    "a Tor launched for a request the supervisor gave up on is stopped"
-                );
+                let mut said = vec![Said::LaunchDiscarded];
                 if let Some(retirement) = control.shutdown().await.retirement {
-                    say_retirement(&retirement);
+                    said.push(Said::Retirement(retirement));
                 }
+                said
             }
             Self::Reaped(kept)
             | Self::Held {
                 kept: Some(kept), ..
             }
-            | Self::Launched(Err((_, Some(kept)))) => say_retirement(&kept.retire().await),
-            _ => {}
+            | Self::Launched(Err((_, Some(kept)))) => vec![Said::Retirement(kept.retire().await)],
+            _ => Vec::new(),
         }
     }
 }
 
-impl Drive {
+impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// Send the request `action` names: the core has just put it in flight.
     /// Returns what the loop answers at once, `Replied` last; empty when a
     /// task answers. `Err` when the action needs a managed Tor and this
     /// supervisor runs none; that return changes nothing.
-    pub(super) fn send(&mut self, action: Action) -> Result<Vec<Input>, super::SupervisorEnd> {
+    pub(super) fn send(&mut self, action: Action) -> Result<Vec<Input>, InstanceEnd> {
         // A fault folded between the core sending this request and the loop
         // reaching it has cleared it: there is nothing to send.
         let Some(number) = self.core.in_flight() else {
@@ -159,7 +181,7 @@ impl Drive {
         };
         let answered = match action {
             Action::Reap => self.send_reap(number),
-            Action::Spawn(launch) => self.send_launch(number, launch),
+            Action::Spawn(launch) => self.send_launch(number, launch)?,
             Action::SubscribeEvents => self.send_subscribe(number),
             Action::Sample => self.send_sample(number),
             Action::SetConfAvoidDiskWrites => self.send_defer(number),
@@ -199,15 +221,21 @@ impl Drive {
 
     /// Run `work`, which holds a Tor or a directory, once the last such
     /// work has finished, and post its answer for `number`. An answer that
-    /// cannot be posted (the loop has gone) is discarded here.
+    /// cannot be posted (the loop has gone) is discarded here; with the
+    /// loop gone, nothing hears its lines.
     fn hold_later(&mut self, number: u64, work: impl Future<Output = Answer> + Send + 'static) {
         let poster = self.poster.clone();
         self.hold(async move {
             let answer = Box::new(work.await);
             if let Err(answer) = poster.deliver(number, answer) {
-                answer.discard().await;
+                drop(answer.discard().await);
             }
         });
+    }
+
+    /// Where this driver's tasks post their lines.
+    pub(super) fn lines(&self) -> Lines {
+        Lines(self.poster.clone())
     }
 
     /// Run `work` once the last work that holds a Tor or a directory has
@@ -215,10 +243,11 @@ impl Drive {
     /// it, and so does the stop.
     pub(super) fn hold(&mut self, work: impl Future<Output = ()> + Send + 'static) {
         let before = self.held.take();
+        let lines = self.lines();
         self.held = Some(tokio::spawn(async move {
             if let Some(before) = before {
                 if let Err(error) = before.await {
-                    tracing::warn!(target: "tor", "Tor's previous process work ended abnormally: {error}");
+                    lines.say(Said::EarlierWorkEnded(error));
                 }
             }
             work.await;
@@ -259,9 +288,10 @@ impl Drive {
         };
         // The stop's own death is not a second fault.
         self.generation = self.generation.wrapping_add(1);
+        let lines = self.lines();
         self.hold_later(number, async move {
             let stopped = control.stop_for_respawn().await;
-            say_kept(&stopped.saved);
+            lines.say(Said::Kept(stopped.saved));
             Answer::Reaped(stopped.directory)
         });
         None
@@ -275,7 +305,18 @@ impl Drive {
     /// driver abandons the launch, and the task then stops that Tor and
     /// retires its directory itself, so the next launch, which waits for
     /// this task, finds nothing of it.
-    fn send_launch(&mut self, number: u64, launch: Launch) -> Option<Vec<Input>> {
+    ///
+    /// The root is claimed first, before anything is written in it. A
+    /// claim that cannot make the directory answers at once as an unusable
+    /// directory; a refused one is the supervisor's end.
+    fn send_launch(
+        &mut self,
+        number: u64,
+        launch: Launch,
+    ) -> Result<Option<Vec<Input>>, InstanceEnd> {
+        let Some(root) = self.claimed_root()? else {
+            return Ok(Some(vec![Input::DirectoryUnusable { space: None }]));
+        };
         let Launch { binary, directory } = launch;
         // The guards are this boot's, read before anything a launch changes.
         let guard_state = self.managed.guard_state.clone();
@@ -284,10 +325,11 @@ impl Drive {
         // stopped first, in the same order.
         if let Some(stray) = self.control.take() {
             self.generation = self.generation.wrapping_add(1);
+            let lines = self.lines();
             self.hold(async move {
                 let stopped = stray.stop_for_respawn().await;
-                say_kept(&stopped.saved);
-                say_retirement(&stopped.directory.retire().await);
+                lines.say(Said::Kept(stopped.saved));
+                lines.say(Said::Retirement(stopped.directory.retire().await));
             });
         }
         // The policy read against the directory actually held. A fresh
@@ -295,13 +337,15 @@ impl Drive {
         // with nothing held creates one.
         let plan = directory.plan(self.kept.take());
         let events = self.events.clone();
-        let data_dir = self.data_dir.clone();
+        let socks_timeout = self.socks_timeout;
+        let free_space = self.free_space;
         let (abandon, abandoned) = watch::channel(false);
         self.launch = Some((number, abandon));
+        let lines = self.lines();
         self.hold_later(number, async move {
             let (retired, reuse) = match plan {
                 DirectoryPlan::Retire(previous) => {
-                    say_retirement(&previous.replace().await);
+                    lines.say(Said::Retirement(previous.replace().await));
                     (true, None)
                 }
                 DirectoryPlan::New => (false, None),
@@ -311,9 +355,11 @@ impl Drive {
             // retirement just swept them. A reused directory is left as it is.
             let new_directory = reuse.is_none();
             if new_directory && !retired {
-                sweep_stale_data_dirs(&data_dir, None);
+                sweep_stale_data_dirs(&root, None);
             }
-            if let Some(input) = space_short(&data_dir, new_directory) {
+            if let Some(input) =
+                space_short(&root, new_directory, free_space, |said| lines.say(said))
+            {
                 return Answer::Held { input, kept: reuse };
             }
             let mut waiting = abandoned.clone();
@@ -329,7 +375,7 @@ impl Drive {
                     binary,
                     events,
                     REPLY_BOUND,
-                    SOCKS_TIMEOUT,
+                    socks_timeout,
                     guard_state,
                     until,
                 )
@@ -338,10 +384,10 @@ impl Drive {
                 None => match DaemonTorControl::spawn_keeping(
                     DaemonTorConfig {
                         tor_binary: binary,
-                        data_dir_parent: data_dir,
+                        root,
                         events,
                         reply_deadline: REPLY_BOUND,
-                        socks_timeout: SOCKS_TIMEOUT,
+                        socks_timeout,
                         guard_state,
                     },
                     until,
@@ -359,12 +405,14 @@ impl Drive {
             };
             let answer = Answer::Launched(launched);
             if *abandoned.borrow() || abandoned.has_changed().is_err() {
-                answer.discard().await;
-                return Answer::Inputs(Vec::new());
+                for said in answer.discard().await {
+                    lines.say(said);
+                }
+                return Answer::inputs(Vec::new());
             }
             answer
         });
-        None
+        Ok(None)
     }
 
     fn send_subscribe(&self, number: u64) -> Option<Vec<Input>> {
@@ -372,10 +420,14 @@ impl Drive {
             return Some(vec![Input::ControlEnded]);
         };
         self.answer_later(number, async move {
-            if let Err(error) = asker.ask(Command::supervisor_events()).await {
-                tracing::warn!(target: "global", "Tor events were not subscribed ({error})");
+            let said = match asker.ask(Command::supervisor_events()).await {
+                Ok(_) => Vec::new(),
+                Err(error) => vec![Said::EventsNotSubscribed(error)],
+            };
+            Answer::Inputs {
+                inputs: Vec::new(),
+                said,
             }
-            Answer::Inputs(Vec::new())
         });
         None
     }
@@ -418,10 +470,14 @@ impl Drive {
             return Some(Vec::new());
         };
         self.answer_later(number, async move {
-            if let Err(error) = asker.defer_disk_writes().await {
-                tracing::warn!(target: "global", "leaving Tor writing its state ({error})");
+            let said = match asker.defer_disk_writes().await {
+                Ok(()) => Vec::new(),
+                Err(error) => vec![Said::DiskWritesKept(error)],
+            };
+            Answer::Inputs {
+                inputs: Vec::new(),
+                said,
             }
-            Answer::Inputs(Vec::new())
         });
         None
     }
@@ -436,15 +492,15 @@ impl Drive {
         if self.forward.is_none() {
             return Some(vec![Input::ForwardAbsent]);
         }
-        tracing::info!(target: "tor", "publishing this node's onion again");
+        self.say(Said::Republishing);
         self.answer_later(number, async move {
-            Answer::Inputs(match asker.delete_onion(&onion).await {
-                Ok(()) => Vec::new(),
-                Err(error) => {
-                    tracing::warn!(target: "global", "the onion was not published ({error})");
-                    vec![Input::OnionRejected]
-                }
-            })
+            match asker.delete_onion(&onion).await {
+                Ok(()) => Answer::inputs(Vec::new()),
+                Err(error) => Answer::Inputs {
+                    inputs: vec![Input::OnionRejected],
+                    said: vec![Said::NotPublished(error)],
+                },
+            }
         });
         None
     }
@@ -455,18 +511,15 @@ impl Drive {
     /// before the reply does. A publish starts the rounds afresh, since a
     /// round left open by the deleted service is not this one's. A refused
     /// add publishes nothing, so no event reaches the new tracker.
-    pub(super) fn send_add(
-        &mut self,
-        number: u64,
-    ) -> Result<Option<Vec<Input>>, super::SupervisorEnd> {
+    pub(super) fn send_add(&mut self, number: u64) -> Result<Option<Vec<Input>>, InstanceEnd> {
         let boot = &self.managed;
         let onion = Arc::clone(&boot.onion);
         // An onion that keeps its guards is published only through the pin
         // confirmed on this Tor (`TSR-W1`); a per-boot onion's Tor keeps its
         // own, and publishes on its control.
-        let asker = if boot.guards.is_some() {
+        let asker = if boot.guard_state.is_some() {
             let Some(witness) = &self.witness else {
-                return Err(super::SupervisorEnd::UnpinnedPublish);
+                return Err(InstanceEnd::UnpinnedPublish);
             };
             self.control.as_ref().map(|_| ControlAsker::pinned(witness))
         } else {
@@ -478,24 +531,30 @@ impl Drive {
         let Some(forward) = self.forward else {
             return Ok(Some(vec![Input::ForwardAbsent]));
         };
+        // The core asks for the route before the onion, and the route is up
+        // as soon as it is asked for; a publish with none is a broken
+        // promise between the core and this driver.
+        let Some(mark) = self.route else {
+            return Err(InstanceEnd::UnroutedPublish);
+        };
         let service = onion.service_id().clone();
         self.rounds = Some(match &self.rounds {
             Some(previous) => previous.next_publication(service.clone()),
             None => UploadRounds::new(service.clone()),
         });
         self.service = Some(service);
-        let virtual_port = self.virtual_port;
+        let ports = self.ports;
         self.answer_later(number, async move {
             let outcome = asker
                 .add_onion(
                     &onion,
-                    virtual_port,
+                    ports.virtual_port,
                     forward,
-                    MAX_STREAMS,
+                    ports.max_streams,
                     OnionPow::Enabled,
                 )
                 .await;
-            Answer::Added { forward, outcome }
+            Answer::Added { mark, outcome }
         });
         Ok(None)
     }
@@ -503,28 +562,23 @@ impl Drive {
     /// `HSFETCH` this node's own onion after a first probe miss: Tor refreshes
     /// its client view of that one address (`TSR-Q14`). Whatever Tor answers,
     /// the second probe follows, a fresh delay later.
-    fn send_refetch(&self, number: u64) -> Option<Vec<Input>> {
-        let draw = self.network.probe_delay_draw();
+    fn send_refetch(&mut self, number: u64) -> Option<Vec<Input>> {
+        let draw = self.draw();
         let (Some(asker), Some(service)) = (self.asker(), self.service.clone()) else {
             return Some(vec![Input::DescriptorRefetched { draw }]);
         };
         self.answer_later(number, async move {
-            match asker.ask(Command::HsFetch(service)).await {
-                Ok(reply) if reply.status() == 250 => tracing::info!(
-                    target: "tor",
-                    "the onion probe missed; Tor refetches this node's descriptor"
-                ),
-                Ok(reply) => tracing::info!(
-                    target: "tor",
-                    status = reply.status(),
-                    "the onion probe missed; Tor did not take the refetch"
-                ),
-                Err(error) => tracing::info!(
-                    target: "tor",
-                    "the onion probe missed; the refetch was not asked ({error})"
-                ),
+            let said = match asker.ask(Command::HsFetch(service)).await {
+                Ok(reply) if reply.status() == 250 => Said::RefetchTaken,
+                Ok(reply) => Said::RefetchRefused {
+                    status: reply.status(),
+                },
+                Err(error) => Said::RefetchNotAsked(error),
+            };
+            Answer::Inputs {
+                inputs: vec![Input::DescriptorRefetched { draw }],
+                said: vec![said],
             }
-            Answer::Inputs(vec![Input::DescriptorRefetched { draw }])
         });
         None
     }
@@ -534,7 +588,7 @@ impl Drive {
     /// this service's current descriptor, asked off the loop (§4.5). No
     /// control, or no service yet, is no descriptor; an ask that fails is a
     /// process fault.
-    fn send_check(&self, number: u64) -> Option<Vec<Input>> {
+    fn send_check(&mut self, number: u64) -> Option<Vec<Input>> {
         // The list and the open-upload reading are one moment: which rounds
         // are young chooses what the list holds, and the check keeps this
         // reading rather than the live rounds, which may end while the
@@ -549,7 +603,7 @@ impl Drive {
                     .into_iter()
                     .map(|upload| DirectoryFetch {
                         upload,
-                        draw: self.network.probe_delay_draw(),
+                        draw: self.draws.next_u64(),
                     })
                     .collect()
             })
@@ -563,33 +617,32 @@ impl Drive {
         };
         self.answer_later(number, async move {
             let key = format!("hs/service/desc/id/{}", service.as_str());
-            Answer::Inputs(match asker.ask(Command::GetInfo(vec![key])).await {
+            match asker.ask(Command::GetInfo(vec![key])).await {
                 Ok(reply) => {
                     let ours = parse_service_descriptor(&reply);
-                    match &ours {
-                        Some(ours) => tracing::debug!(
-                            target: "tor",
-                            descriptor_id = %ours.descriptor_id,
-                            revision_counter = ours.revision_counter,
-                            "this onion's current descriptor, for the directory check"
-                        ),
-                        None => tracing::debug!(
-                            target: "tor",
-                            status = reply.status(),
-                            "Tor gave no descriptor for this onion; the check counts nothing and the probe alone decides"
-                        ),
+                    let said = match &ours {
+                        Some(ours) => Said::CheckDescriptor {
+                            descriptor_id: ours.descriptor_id.clone(),
+                            revision_counter: ours.revision_counter,
+                        },
+                        None => Said::CheckNoDescriptor {
+                            status: reply.status(),
+                        },
+                    };
+                    Answer::Inputs {
+                        inputs: vec![Input::DirectoriesDrawn {
+                            fetches,
+                            ours,
+                            open_uploads,
+                        }],
+                        said: vec![said],
                     }
-                    vec![Input::DirectoriesDrawn {
-                        fetches,
-                        ours,
-                        open_uploads,
-                    }]
                 }
-                Err(error) => {
-                    tracing::debug!(target: "tor", "this onion's descriptor was not asked ({error})");
-                    vec![input_of_ask(&error)]
-                }
-            })
+                Err(error) => Answer::Inputs {
+                    inputs: vec![input_of_ask(&error)],
+                    said: vec![Said::CheckNotAsked(error)],
+                },
+            }
         });
         None
     }
@@ -608,30 +661,29 @@ impl Drive {
             return Some(vec![unusable]);
         };
         self.answer_later(number, async move {
-            Answer::Inputs(vec![
-                match asker
-                    .ask(Command::HsFetchFrom {
-                        service,
-                        server: hsdir,
-                    })
-                    .await
-                {
-                    Ok(reply) if reply.status() == 250 => Input::DirectoryFetchAccepted { hsdir },
-                    Ok(reply) => {
-                        tracing::debug!(
-                            target: "tor",
-                            status = reply.status(),
-                            ?hsdir,
-                            "Tor did not take the directory fetch"
-                        );
-                        unusable
-                    }
-                    Err(error) => {
-                        tracing::debug!(target: "tor", ?hsdir, "the directory fetch was not asked ({error})");
-                        unusable
-                    }
-                },
-            ])
+            let (input, said) = match asker
+                .ask(Command::HsFetchFrom {
+                    service,
+                    server: hsdir,
+                })
+                .await
+            {
+                Ok(reply) if reply.status() == 250 => {
+                    (Input::DirectoryFetchAccepted { hsdir }, Vec::new())
+                }
+                Ok(reply) => (
+                    unusable,
+                    vec![Said::FetchRefused {
+                        status: reply.status(),
+                        hsdir,
+                    }],
+                ),
+                Err(error) => (unusable, vec![Said::FetchNotAsked { hsdir, error }]),
+            };
+            Answer::Inputs {
+                inputs: vec![input],
+                said,
+            }
         });
         None
     }
@@ -655,15 +707,31 @@ impl Drive {
             // A request the core gave up on: whatever it holds is ended off
             // the loop, before the next launch's directory work, so no Tor
             // and no directory outlives it.
+            // Its lines are said all the same: the task said them whether or
+            // not the core still waited.
             if answer.holds() {
-                self.hold(answer.discard());
+                let lines = self.lines();
+                self.hold(async move {
+                    for said in answer.discard().await {
+                        lines.say(said);
+                    }
+                });
+            } else if let Answer::Inputs { said, .. } = answer {
+                for said in said {
+                    self.say(said);
+                }
             }
             return Vec::new();
         }
         // Before the fold. The answer's decisions then lead the tail.
         self.core.begin_reply_fold();
         let mut inputs = match answer {
-            Answer::Inputs(inputs) => inputs,
+            Answer::Inputs { inputs, said } => {
+                for said in said {
+                    self.say(said);
+                }
+                inputs
+            }
             Answer::Reaped(kept) => {
                 self.kept = Some(kept);
                 Vec::new()
@@ -678,7 +746,7 @@ impl Drive {
                 sample,
                 consensus,
             } => self.sampled(reads_network, sample, consensus),
-            Answer::Added { forward, outcome } => vec![self.added(forward, outcome)],
+            Answer::Added { mark, outcome } => vec![self.added(mark, outcome)],
             // Answered above.
             Answer::Guards { .. } => Vec::new(),
         };
@@ -741,12 +809,7 @@ impl Drive {
             // Tor's view is what the next blocked-link run records (`TSR-Q14`):
             // said when it changes, not with every sample.
             if view != self.network_view {
-                tracing::info!(
-                    target: "tor",
-                    network_liveness = ?view.liveness,
-                    circuit_established = ?view.circuits,
-                    "Tor's view of its network"
-                );
+                self.say(Said::NetworkView(view));
                 self.network_view = view;
             }
             inputs.push(Input::NetworkView(view));
@@ -767,25 +830,21 @@ impl Drive {
         inputs
     }
 
+    /// A live `ADD_ONION` answer. Whoever keeps facts beside the instance
+    /// hears every successful publish, before the core folds it (§0.3
+    /// item 9); a stale answer never reaches here.
     fn added(
         &mut self,
-        forward: SocketAddr,
+        mark: RouteMark,
         outcome: Result<ServiceId, DaemonTorPublishError>,
     ) -> Input {
         match outcome {
             Ok(service) => {
-                self.network
-                    .note_own_onion(service.as_str(), self.virtual_port);
-                tracing::info!(
-                    target: "global",
-                    "Tor is up: overlay inbound is published at {}.onion:{}, forwarded from {forward}",
-                    service.as_str(),
-                    self.virtual_port,
-                );
+                self.beside.published(mark, &service);
                 Input::OnionPublished
             }
             Err(error) => {
-                tracing::warn!(target: "global", "the onion was not published ({error})");
+                self.say(Said::NotPublished(error));
                 Input::OnionRejected
             }
         }

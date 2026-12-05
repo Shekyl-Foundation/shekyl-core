@@ -1,0 +1,91 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-tor-supervisor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "One managed Tor instance's driver, shared as code by every host that runs one (TSR-W2)"
+publish = false
+
+[features]
+# The crate's test surface: `PinSource::unchecked` (a launch of a
+# binary a test names, not checked against the pin), the stand-in Tor
+# (`stand_in`), the instance inbox's reader (`InstanceInbox::next_asked`) and
+# a root held as another process would hold it (`InstanceRoot::held_elsewhere`).
+# Only dev-dependency edges enable it
+# (scripts/ci/check_test_only_features.py); it enables the client's arm.
+unpinned-tor-for-tests = ["shekyl-tor-control-client/unpinned-tor-for-tests", "dep:rustix"]
+
+[dependencies]
+# The core the driver folds, its reports, the onion's verdict and its id;
+# the Tor control protocol, the SP-T0c binary pin gate, the managed launch
+# path and the v3 onion identity. The neutral crate every Tor host names
+# (PWD-E9: sharing code is not crossover; sharing state is). This crate
+# never depends on shekyl-tor-control-wallet.
+shekyl-tor-control-client = { path = "../shekyl-tor-control-client" }
+# The instance's part of the status, in the wire's shape, as the posture and
+# progress lines carry it to the host that renders them. Data only: the
+# words are the host's.
+shekyl-tor-status = { path = "../shekyl-tor-status" }
+# The engine clock a probe's mint is dated on.
+shekyl-timing-engine = { path = "../shekyl-timing-engine" }
+# The instance's own draw source for its probe delays, handed in at start
+# (TOR_SUPERVISOR_LIFT_ROUND.md §5.3): the trait only.
+shekyl-draw-rng = { path = "../shekyl-draw-rng" }
+# The probe's SOCKS route and its isolation username; the probe of the
+# instance's own onion dials through its Tor's SOCKS port with that pair
+# (`TOR_SUPERVISOR.md` §4.5).
+shekyl-socks = { path = "../shekyl-socks" }
+# A per-boot onion (`OnionKeypair::ephemeral`). The client encodes it; this
+# crate mints it, so the keypair crate is a direct edge.
+shekyl-onion-key = { path = "../shekyl-onion-key" }
+# The start sequence: tokio for the bootstrap-gate timers and teardown
+# bounds; kameo for the control actor handle it drives. Both are the
+# workspace's established actor stack. It runs on the host's runtime. These
+# features are the actor's: timers, process, and the I/O the control client
+# uses.
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros", "process", "fs"] }
+kameo = { workspace = true }
+# The root's exclusive lock (`TOR_SUPERVISOR_LIFT_ROUND.md` §5.2): flock(2)
+# on POSIX, LockFileEx on Windows, behind a safe API. Already a workspace
+# dependency (shekyl-engine-file's keys-file lock).
+fd-lock = "4"
+# OS CSPRNG for the probe's per-boot isolation pair and the data directory's
+# name. The onion key's seed is drawn inside `shekyl-onion-key`.
+getrandom = "0.2"
+# Wipe-on-drop for the isolation username's draw (35-secure-memory).
+zeroize = { version = "1", default-features = false }
+
+# The stand-in Tor's liveness check (`stand_in::alive`, signal 0). Optional:
+# only `unpinned-tor-for-tests` enables it.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"], optional = true }
+
+[dev-dependencies]
+# The driver's tests run on the loop's runtime (two workers) and on tokio's
+# paused clock.
+tokio = { version = "1", features = ["rt-multi-thread", "test-util", "macros"] }
+# The SP-T0c gate's bypass for the live lifecycle tests that inject an
+# arbitrary (unpinned) tor via `VerifiedTorBinary::unchecked_for_test`. A
+# **dev**-dependency edge deliberately: `resolver = "2"` keeps dev-dep
+# features out of normal builds, and `scripts/ci/check_test_only_features.py`
+# asserts no non-dev edge in the workspace enables it.
+shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = ["unpinned-tor-for-tests"] }
+# Per-test tor DataDirectory trees, reaped with the test.
+tempfile = "3"
+# The driver's tests draw their probe delays from a seeded generator
+# (TEST_ONLY: a dev edge alone enables it).
+shekyl-draw-rng = { path = "../shekyl-draw-rng", features = ["splitmix"] }
+
+# The stand-in's liveness check, in this crate's own tests.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[lints]
+workspace = true

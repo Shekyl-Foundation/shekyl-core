@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use shekyl_timing_engine::{Clock, ManualClock, Tick};
 
-use super::super::posture::{Cause, ManagedTorFix, Shown, Status};
+use super::super::posture::{Cause, Shown, Status};
 use super::{
     duration_ns, Action, Core, DirectoryPlan, Input, LaunchDirectory, Policy, Produced, Report,
     RunState, SayAsk, Step,
@@ -66,6 +66,8 @@ fn policy() -> Policy {
 struct NodeSide {
     origination: shekyl_tor_status::Origination,
     sync: Vec<shekyl_tor_status::Connector>,
+    /// Whether clearnet is on beside this Tor: the node's own setting.
+    clearnet_on: bool,
 }
 
 impl NodeSide {
@@ -75,6 +77,7 @@ impl NodeSide {
         Self {
             origination: shekyl_tor_status::Origination::Connecting,
             sync: Vec::new(),
+            clearnet_on: true,
         }
     }
 
@@ -84,6 +87,15 @@ impl NodeSide {
         Self {
             origination: shekyl_tor_status::Origination::AddressHiding,
             sync: Vec::new(),
+            clearnet_on: true,
+        }
+    }
+
+    /// The same node, with clearnet off.
+    fn without_clearnet(self) -> Self {
+        Self {
+            clearnet_on: false,
+            ..self
         }
     }
 }
@@ -127,7 +139,7 @@ fn said_as(core: &Core, node: NodeSide) -> String {
 /// The status in words, asked at `now`, beside `node`.
 fn said_at(core: &Core, now: u64, node: NodeSide) -> String {
     shekyl_tor_status::render(
-        &composed(core.view(now), core.clearnet_on(), node),
+        &composed(core.view(now), node.clearnet_on, node),
         Some("/data"),
     )
 }
@@ -251,7 +263,7 @@ fn a_launch_carries_the_binary_its_pin_accepted() {
     };
     let first = VerifiedTorBinary::unchecked_for_test(std::path::PathBuf::from("/opt/a/tor"));
     let second = VerifiedTorBinary::unchecked_for_test(std::path::PathBuf::from("/opt/b/tor"));
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     let step = core.on(
         Input::PinAccepted {
             binary: first.clone(),
@@ -344,7 +356,7 @@ fn reach_usable(core: &mut Core) {
 #[test]
 fn a_respawn_backs_off_and_announces_once_per_cap() {
     let clock = clock();
-    let (mut core, step) = Core::start(policy(), true, ns(&clock));
+    let (mut core, step) = Core::start(policy(), ns(&clock));
     assert!(matches!(step.actions().get(0), Some(Action::CheckPin)));
     let mut step = core.on(Input::accepted(), ns(&clock));
     assert_eq!(launch_directory(&step), LaunchDirectory::Kept);
@@ -404,7 +416,7 @@ fn a_respawn_backs_off_and_announces_once_per_cap() {
 /// does not withdraw a route that was never installed.
 #[test]
 fn a_sample_keeps_what_the_reply_omits_and_a_late_reply_restarts() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch, then its subscription. The sample is what the directory
@@ -451,9 +463,8 @@ fn a_sample_keeps_what_the_reply_omits_and_a_late_reply_restarts() {
         publishes(&running),
         "the listener survived the samples that omitted it"
     );
-    assert_eq!(core.status().fixes, Vec::<ManagedTorFix>::new());
 
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch is in flight and Tor never answers: one bound later.
@@ -461,14 +472,13 @@ fn a_sample_keeps_what_the_reply_omits_and_a_late_reply_restarts() {
     assert!(!takes_down(&step), "no route was installed");
     assert_eq!(core.status().shown, Shown::Restarting);
     assert_eq!(core.status().cause, Cause::ReplyLate);
-    assert!(core.status().fixes.is_empty());
 }
 
 /// The open-file limit is a facet, not a death. The process and the route
 /// stay, the pin is not retried, and the line repeats at the cap.
 #[test]
 fn an_open_file_limit_degrades_without_a_respawn() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     // The route is in and the directory is settled, so the deadlines left
     // are the liveness sample and the facet's own announcement.
@@ -516,7 +526,7 @@ fn an_open_file_limit_degrades_without_a_respawn() {
 /// when the route is still in and the cause is not a degraded facet.
 #[test]
 fn a_clock_jump_is_one_sample_and_the_reply_restores_the_line() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     let jumped = core.on(Input::ClockJumped, 5_000);
     assert!(jumped
@@ -539,10 +549,10 @@ fn a_clock_jump_is_one_sample_and_the_reply_restores_the_line() {
 }
 
 /// A refused pin is not executed. The hold waits out the cap, then checks
-/// the pin again. The fixes are the install row.
+/// the pin again.
 #[test]
 fn a_pin_failure_does_not_spawn_and_retries_at_the_cap() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     let step = core.on(Input::ProcessEnded { exit_code: Some(9) }, 5_000_000_000);
     assert!(takes_down(&step));
@@ -595,24 +605,16 @@ fn a_pin_failure_does_not_spawn_and_retries_at_the_cap() {
     assert!(text.contains("failed its check"), "{text}");
     assert!(text.contains("holding its own transactions"), "{text}");
     assert!(!text.contains("clearnet-only"), "{text}");
-    assert_eq!(
-        status.fixes,
-        vec![
-            ManagedTorFix::RestoreManaged,
-            ManagedTorFix::Operator,
-            ManagedTorFix::ClearnetOnly,
-        ]
-    );
 }
 
 /// Unavailable is fixed. It is said once per cap and it never checks a pin.
 #[test]
 fn an_unavailable_platform_is_fixed_and_announced_once_per_cap() {
-    let (mut core, _) = Core::start(policy(), false, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     let step = core.on(Input::Unavailable, 0);
     assert!(!spawns(&step));
     assert_eq!(announces(&step), 1);
-    let text = said(&core);
+    let text = said_as(&core, NodeSide::none().without_clearnet());
     assert!(
         text.contains("This release has no Tor for this platform yet"),
         "{text}"
@@ -639,13 +641,12 @@ fn an_unavailable_platform_is_fixed_and_announced_once_per_cap() {
     }
     assert_eq!(said, 4, "the first announcement plus one per cap");
     assert_eq!(now, 3 * duration_ns(policy().cap));
-    assert!(core.status().fixes.contains(&ManagedTorFix::ClearnetOn));
 }
 
 /// A directory the spawn could not use is held, and it offers no install fix.
 #[test]
 fn a_missing_directory_is_held_without_an_install_fix() {
-    let (mut core, _) = Core::start(policy(), false, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     let step = core.on(Input::DirectoryUnusable { space: None }, 0);
     assert!(!spawns(&step));
     assert_eq!(core.status().shown, Shown::RestartingHeld);
@@ -653,7 +654,6 @@ fn a_missing_directory_is_held_without_an_install_fix() {
         core.status().cause,
         Cause::DirectoryUnusable { space: None }
     );
-    assert!(core.status().fixes.is_empty());
 }
 
 /// The route is owed until the driver reports it. A host that is absent
@@ -662,12 +662,8 @@ fn a_missing_directory_is_held_without_an_install_fix() {
 /// fault after it does.
 #[test]
 fn a_route_waits_for_its_host_and_a_fault_withdraws_only_an_installed_one() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
-    assert!(
-        core.status().fixes.is_empty(),
-        "bootstrapping offers no fix"
-    );
     // The onion's delete is still in flight. Answer it, and the add, before
     // the endpoint asks for the route: a publish waits behind that request.
     replied(&mut core, 1);
@@ -693,19 +689,18 @@ fn a_route_waits_for_its_host_and_a_fault_withdraws_only_an_installed_one() {
     let fault = core.on(Input::ProcessEnded { exit_code: Some(9) }, 5);
     assert!(takes_down(&fault));
 
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
     core.on(Input::HostAbsent, 1);
     let fault = core.on(Input::ProcessEnded { exit_code: None }, 2);
     assert!(!takes_down(&fault));
     assert_eq!(core.status().shown, Shown::Restarting);
-    assert!(core.status().fixes.is_empty());
 }
 
 /// The second death names the exit code. One death does not.
 #[test]
 fn a_repeated_death_names_the_last_exit_code() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     core.on(Input::ProcessEnded { exit_code: Some(9) }, 1);
     let first = said(&core);
@@ -738,7 +733,7 @@ fn a_repeated_death_names_the_last_exit_code() {
     assert!(text.contains("The last exit code was 9"), "{text}");
     assert!(text.contains("stopped 2 times"), "{text}");
 
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::ProcessEnded { exit_code: None }, 0);
     core.on(Input::ProcessEnded { exit_code: None }, 1);
     let text = said(&core);
@@ -749,7 +744,7 @@ fn a_repeated_death_names_the_last_exit_code() {
 /// A rejected onion retries on the sample, not in a loop.
 #[test]
 fn an_onion_retries_on_the_sample() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
     core.on(Input::RouteInstalled, 0);
     // The publish's `DEL_ONION` is answered; its `ADD_ONION` is refused.
@@ -775,7 +770,7 @@ fn an_onion_retries_on_the_sample() {
 /// are in, the core stops sampling.
 #[test]
 fn a_state_file_defers_writes_and_ends_the_sample() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
     core.on(Input::RouteInstalled, 0);
     // The publish's `DEL_ONION`, then its `ADD_ONION`.
@@ -801,7 +796,7 @@ fn a_state_file_defers_writes_and_ends_the_sample() {
 /// it waits out the sample interval instead of asking again immediately.
 #[test]
 fn a_ready_gate_without_a_listener_waits_for_the_sample() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch, the subscription, and the first sample are answered
@@ -869,7 +864,7 @@ fn the_host_hears_each_fold_where_it_happens() {
         cause_named: false,
         unreachable: false,
     };
-    let (mut core, start) = Core::start(policy(), true, 0);
+    let (mut core, start) = Core::start(policy(), 0);
     assert!(reports(&start).is_empty(), "{start:?}");
     let pinned = core.on(Input::accepted(), 0);
     assert!(
@@ -877,7 +872,7 @@ fn the_host_hears_each_fold_where_it_happens() {
         "the pin does not move the gate state: {pinned:?}"
     );
 
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     let running_now = bring_up(&mut core);
     assert_eq!(
         reports(&running_now),
@@ -918,14 +913,14 @@ fn the_host_hears_each_fold_where_it_happens() {
 /// stopped, not reaped. With no route installed, only the stop is asked.
 #[test]
 fn a_shutdown_stops_an_installed_route_and_says_nothing() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     let step = core.on(Input::Shutdown, 1_000);
     assert_eq!(acts(&step), [&Action::StopRoute, &Action::StopChild]);
     assert!(step.deadline.is_none());
     assert_eq!(announces(&step), 0);
 
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
     let step = core.on(Input::Shutdown, 1_000);
     assert_eq!(acts(&step), [&Action::StopChild]);
@@ -941,7 +936,7 @@ mod live;
 /// stood for a minute after Tor died. Dropping the `changed` key fails this.
 #[test]
 fn a_death_right_after_a_recovery_is_said_at_once() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     let step = core.on(Input::ProcessEnded { exit_code: None }, 1);
     assert_eq!(announces(&step), 1, "the death is said inside the cap");
@@ -951,7 +946,7 @@ fn a_death_right_after_a_recovery_is_said_at_once() {
 /// is said at once (case E: a refused binary waited two minutes).
 #[test]
 fn a_new_cause_is_said_at_once_and_a_repeat_waits_for_the_cap() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     assert_eq!(announces(&core.on(Input::PinRefused, 0)), 1);
     let second = duration_ns(Duration::from_secs(1));
     assert_eq!(
@@ -973,7 +968,7 @@ fn a_new_cause_is_said_at_once_and_a_repeat_waits_for_the_cap() {
 /// detail. Keying on the payload fails this.
 #[test]
 fn a_new_detail_of_the_same_cause_is_a_repeat() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     let unusable = Input::DirectoryUnusable { space: None };
     assert_eq!(announces(&core.on(unusable, 0)), 1);
     let short = Input::DirectoryUnusable {
@@ -1003,7 +998,7 @@ fn a_new_detail_of_the_same_cause_is_a_repeat() {
 /// the bootstrap (case C2's stale line).
 #[test]
 fn a_held_repeat_yields_to_its_pin_check_and_ends_with_the_spawn() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     let unusable = Input::DirectoryUnusable { space: None };
     assert_eq!(announces(&core.on(unusable, 0)), 1);
     let cap = duration_ns(policy().cap);
@@ -1026,7 +1021,7 @@ fn a_held_repeat_yields_to_its_pin_check_and_ends_with_the_spawn() {
 /// Spawning first must not let that repeat be said into the bootstrap.
 #[test]
 fn a_repeat_armed_before_spawn_is_not_said_into_the_bootstrap() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     for _ in 0..3 {
         core.on(Input::accepted(), 0);
         core.on(Input::SpawnFailed, 0);
@@ -1046,7 +1041,7 @@ fn a_repeat_armed_before_spawn_is_not_said_into_the_bootstrap() {
 /// `death_at`: the retry wait the death arms (the pin check, not the next
 /// deadline, which may be an announcement).
 fn wait_after_death(usable_at: u64, degraded_at: Option<u64>, death_at: u64) -> u64 {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     for _ in 0..3 {
         core.on(Input::accepted(), 0);
         core.on(Input::SpawnFailed, 0);
@@ -1158,7 +1153,7 @@ fn every_age_on_the_wire_grows_with_the_asking_clock() {
 }
 
 fn held_status() -> Status {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::PinRefused, 0);
     core.status()
 }

@@ -3,7 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Per-boot tor `DataDirectory` for the daemon overlay (PWD-E7).
+//! Per-boot tor `DataDirectory` for an instance (PWD-E7), inside its root
+//! ([`ClaimedRoot`]).
 //!
 //! The wallet supervisor keeps a durable data directory — vanguards and a
 //! stable onion need one. The daemon posture is ephemeral for identity by
@@ -12,10 +13,12 @@
 //! is the exception (`TSR-Q8`): it lives in [`CACHE_DIR_NAME`], a sibling this
 //! sweep does not touch. So is a persistent onion's guard state
 //! (`TSR-Q15`): `tor-guard-state-<service id>`, also a sibling the sweep
-//! leaves, and its key is the operator's file, never in this directory. The per-boot directory is a unique 0700 subdirectory, never reused.
+//! leaves, and its key is the operator's file, never in this directory. The
+//! per-boot directory is a unique 0700 subdirectory of the root, never
+//! reused.
 //!
 //! A directory ends by being retired (`TOR_SUPERVISOR.md` §4.7, §4.10): Tor's
-//! log moves out to `ephemeral-tor-<id>.log` beside it, then the directory is
+//! log moves out to `ephemeral-tor-<id>.log` in the root, then the directory is
 //! renamed to `ephemeral-tor-<id>.tomb`. Both names carry the sweep's prefix,
 //! so the next start's sweep removes them. Deleting the tombstone is the
 //! caller's, off the stop path and under a bound
@@ -24,22 +27,23 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use shekyl_tor_control_client::control::LOG_FILE_NAME;
 use shekyl_tor_control_client::directory_cache::DirectoryCache;
 
+use crate::ClaimedRoot;
+
 /// Name prefix of every per-boot directory, kept log and tombstone. The
 /// sweep removes whatever carries it.
 const DIR_PREFIX: &str = "ephemeral-tor-";
-/// Exact name used by an earlier durable-path revision of this crate.
-const LEGACY_DIR_NAME: &str = "ephemeral-tor";
 /// Appended to a retired directory's name: the tombstone.
 const TOMBSTONE_SUFFIX: &str = ".tomb";
 /// Appended to a retired directory's name: Tor's log, kept beside it.
 const KEPT_LOG_SUFFIX: &str = ".log";
 
 /// The public directory cache. Not a sweep target: it does not start with
-/// [`DIR_PREFIX`] and it is not [`LEGACY_DIR_NAME`].
+/// [`DIR_PREFIX`].
 pub(crate) const CACHE_DIR_NAME: &str = "tor-directory-cache";
 
 /// Space Tor writes into a running `DataDirectory` beyond the cache it was
@@ -49,32 +53,33 @@ pub(crate) const CACHE_DIR_NAME: &str = "tor-directory-cache";
 /// are small beside it.
 pub const TOR_WRITE_HEADROOM: u64 = 32 * 1024 * 1024;
 
-/// Bytes a spawn needs free under `parent`, the daemon's data directory
-/// (`TOR_SUPERVISOR.md` §5, "Data directory unusable"). A new
+/// Bytes a spawn needs free in `root` (`TOR_SUPERVISOR.md` §5, "Data
+/// directory unusable"). A new
 /// `DataDirectory` is seeded from the public directory cache, so it also
 /// needs the bytes [`DirectoryCache::copy_bytes`] would write; a reused one
 /// (a respawn into a kept directory) already holds that copy.
 #[must_use]
-pub fn space_needed(parent: &Path, new_directory: bool) -> u64 {
+pub fn space_needed(root: &ClaimedRoot, new_directory: bool) -> u64 {
     let cache = if new_directory {
-        DirectoryCache::at(parent.join(CACHE_DIR_NAME)).copy_bytes()
+        DirectoryCache::at(root.cache_dir()).copy_bytes()
     } else {
         0
     };
     TOR_WRITE_HEADROOM.saturating_add(cache)
 }
 
-/// Remove what earlier incarnations left under `parent`: their directories,
+/// Remove what earlier incarnations left in `root`: their directories,
 /// tombstones and kept logs, every entry named under the sweep's prefix
 /// (`TSR-F14`). `spare` is a directory still held for a respawn; it wears the
 /// same prefix and is not removed.
 ///
-/// The directory cache is not a target. A symlink under the prefix is removed
+/// The directory cache and the root's lock file are not targets. A symlink
+/// under the prefix is removed
 /// as a link; what it points to is not followed (`TOR_SUPERVISOR.md` §8). A
 /// fresh spawn sweeps before it measures free space: otherwise a crashed
 /// boot's directories hold the disk and every retry refuses.
-pub fn sweep_stale_data_dirs(parent: &Path, spare: Option<&Path>) {
-    let Ok(entries) = fs::read_dir(parent) else {
+pub fn sweep_stale_data_dirs(root: &ClaimedRoot, spare: Option<&Path>) {
+    let Ok(entries) = fs::read_dir(root.path()) else {
         return;
     };
     for entry in entries.flatten() {
@@ -100,7 +105,7 @@ pub fn sweep_stale_data_dirs(parent: &Path, spare: Option<&Path>) {
 }
 
 fn is_sweep_target(name: &str) -> bool {
-    name == LEGACY_DIR_NAME || name.starts_with(DIR_PREFIX)
+    name.starts_with(DIR_PREFIX)
 }
 
 /// Where a retired directory's Tor log went.
@@ -118,37 +123,47 @@ pub enum KeptLog {
 /// it too.
 pub(crate) struct EphemeralDataDir {
     path: PathBuf,
+    /// The root it lives in, held while it does: its lock outlasts every
+    /// write and removal inside it.
+    root: Arc<ClaimedRoot>,
 }
 
 impl EphemeralDataDir {
-    /// Create a unique 0700 subdirectory of `parent`. Leftovers of earlier
+    /// Create a unique 0700 subdirectory of `root`. Leftovers of earlier
     /// incarnations are the caller's sweep ([`sweep_stale_data_dirs`]): a
     /// sweep here would remove the log a retired directory just kept.
-    pub(crate) fn create_under(parent: &Path) -> io::Result<Self> {
-        fs::create_dir_all(parent)?;
-        let path = unique_child(parent);
+    pub(crate) fn create_in(root: &Arc<ClaimedRoot>) -> io::Result<Self> {
+        let path = unique_child(root.path());
         fs::create_dir(&path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
         }
-        Ok(Self { path })
+        Ok(Self {
+            path,
+            root: Arc::clone(root),
+        })
     }
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Move Tor's log out beside the directory, then rename the directory to
-    /// its tombstone. Both are metadata operations in the same parent; the
+    /// The root this directory lives in.
+    pub(crate) fn root(&self) -> &Arc<ClaimedRoot> {
+        &self.root
+    }
+
+    /// Move Tor's log out into the root, then rename the directory to its
+    /// tombstone there. Both are metadata operations in the root; the
     /// caller is past the reap, so on Windows no Tor handle holds a file
     /// inside. A log that does not move goes with the directory, and the
     /// rename is still tried. A failed rename leaves the directory under its
     /// live name, which the next start's sweep removes.
     pub(crate) fn retire(mut self) -> (KeptLog, io::Result<PathBuf>) {
         let path = std::mem::take(&mut self.path);
-        retire_at(&path)
+        retire_at(self.root.path(), &path)
     }
 }
 
@@ -159,7 +174,7 @@ impl Drop for EphemeralDataDir {
     fn drop(&mut self) {
         if !self.path.as_os_str().is_empty() {
             let path = std::mem::take(&mut self.path);
-            drop(retire_at(&path));
+            drop(retire_at(self.root.path(), &path));
         }
     }
 }
@@ -169,24 +184,23 @@ impl Drop for EphemeralDataDir {
     clippy::disallowed_methods,
     reason = "moves a data directory's log aside and renames the directory to its tombstone; neither is a file replace"
 )]
-fn retire_at(path: &Path) -> (KeptLog, io::Result<PathBuf>) {
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
-    else {
+fn retire_at(root: &Path, path: &Path) -> (KeptLog, io::Result<PathBuf>) {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         let unnamed = io::Error::new(io::ErrorKind::InvalidInput, "no directory name");
         return (KeptLog::Absent, Err(unnamed));
     };
-    let kept = parent.join(format!("{name}{KEPT_LOG_SUFFIX}"));
+    let kept = root.join(format!("{name}{KEPT_LOG_SUFFIX}"));
     let log = match fs::rename(path.join(LOG_FILE_NAME), &kept) {
         Ok(()) => KeptLog::Kept(kept),
         Err(error) if error.kind() == io::ErrorKind::NotFound => KeptLog::Absent,
         Err(error) => KeptLog::NotMoved(error),
     };
-    let tombstone = parent.join(format!("{name}{TOMBSTONE_SUFFIX}"));
+    let tombstone = root.join(format!("{name}{TOMBSTONE_SUFFIX}"));
     let renamed = fs::rename(path, &tombstone).map(|()| tombstone);
     (log, renamed)
 }
 
-fn unique_child(parent: &Path) -> PathBuf {
+fn unique_child(root: &Path) -> PathBuf {
     let mut suffix = [0u8; 8];
     let name = if getrandom::getrandom(&mut suffix).is_ok() {
         const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -207,12 +221,18 @@ fn unique_child(parent: &Path) -> PathBuf {
                 .unwrap_or(0)
         )
     };
-    parent.join(name)
+    root.join(name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{InstanceRoot, LOCK_FILE_NAME};
+
+    /// `parent`, claimed as an instance's root.
+    fn claimed(parent: &tempfile::TempDir) -> Arc<ClaimedRoot> {
+        Arc::new(InstanceRoot::at(parent.path()).claim().unwrap())
+    }
 
     /// The names under `parent`, sorted.
     fn names(parent: &Path) -> Vec<String> {
@@ -231,7 +251,8 @@ mod tests {
     #[test]
     fn retire_keeps_the_log_and_leaves_a_tombstone() {
         let parent = tempfile::tempdir().unwrap();
-        let dir = EphemeralDataDir::create_under(parent.path()).unwrap();
+        let root = claimed(&parent);
+        let dir = EphemeralDataDir::create_in(&root).unwrap();
         let live = dir.path().to_path_buf();
         let name = live.file_name().unwrap().to_str().unwrap().to_owned();
         fs::write(live.join(LOG_FILE_NAME), b"Tor's last words").unwrap();
@@ -253,17 +274,22 @@ mod tests {
             names(parent.path()),
             vec![
                 format!("{name}{KEPT_LOG_SUFFIX}"),
-                format!("{name}{TOMBSTONE_SUFFIX}")
+                format!("{name}{TOMBSTONE_SUFFIX}"),
+                LOCK_FILE_NAME.to_owned(),
             ]
         );
-        assert!(names(parent.path()).iter().all(|n| is_sweep_target(n)));
+        assert!(names(parent.path())
+            .iter()
+            .filter(|n| *n != LOCK_FILE_NAME)
+            .all(|n| is_sweep_target(n)));
     }
 
     /// A directory whose Tor never opened a log still retires.
     #[test]
     fn retire_without_a_log_reports_it_absent() {
         let parent = tempfile::tempdir().unwrap();
-        let dir = EphemeralDataDir::create_under(parent.path()).unwrap();
+        let root = claimed(&parent);
+        let dir = EphemeralDataDir::create_in(&root).unwrap();
         let (log, tombstone) = dir.retire();
         assert!(matches!(log, KeptLog::Absent), "{log:?}");
         assert!(tombstone.unwrap().is_dir());
@@ -275,7 +301,8 @@ mod tests {
     #[test]
     fn a_log_that_does_not_move_still_lets_the_directory_retire() {
         let parent = tempfile::tempdir().unwrap();
-        let dir = EphemeralDataDir::create_under(parent.path()).unwrap();
+        let root = claimed(&parent);
+        let dir = EphemeralDataDir::create_in(&root).unwrap();
         let live = dir.path().to_path_buf();
         let name = live.file_name().unwrap().to_str().unwrap().to_owned();
         fs::write(live.join(LOG_FILE_NAME), b"log").unwrap();
@@ -301,8 +328,9 @@ mod tests {
     #[test]
     fn a_drop_retires_the_directory() {
         let parent = tempfile::tempdir().unwrap();
+        let root = claimed(&parent);
         let (live, name) = {
-            let dir = EphemeralDataDir::create_under(parent.path()).unwrap();
+            let dir = EphemeralDataDir::create_in(&root).unwrap();
             fs::write(dir.path().join(LOG_FILE_NAME), b"log").unwrap();
             let live = dir.path().to_path_buf();
             let name = live.file_name().unwrap().to_str().unwrap().to_owned();
@@ -313,21 +341,20 @@ mod tests {
             names(parent.path()),
             vec![
                 format!("{name}{KEPT_LOG_SUFFIX}"),
-                format!("{name}{TOMBSTONE_SUFFIX}")
+                format!("{name}{TOMBSTONE_SUFFIX}"),
+                LOCK_FILE_NAME.to_owned(),
             ]
         );
     }
 
     /// The sweep removes every entry under its prefix, files included: a
-    /// crashed boot's directory, a tombstone, a kept log, the legacy path
-    /// (`TSR-F14`). Red edit: remove directories only, and the kept log and
-    /// the stray file stay.
+    /// crashed boot's directory, a tombstone, a kept log (`TSR-F14`). The
+    /// root's lock file stays. Red edit: remove directories only, and the
+    /// kept log and the stray file stay.
     #[test]
     fn the_sweep_removes_directories_tombstones_and_kept_logs() {
         let parent = tempfile::tempdir().unwrap();
-        let legacy = parent.path().join(LEGACY_DIR_NAME);
-        fs::create_dir(&legacy).unwrap();
-        fs::write(legacy.join("state"), b"guards").unwrap();
+        let root = claimed(&parent);
         let stale = parent.path().join(format!("{DIR_PREFIX}deadbeef"));
         fs::create_dir(&stale).unwrap();
         fs::write(stale.join("state"), b"guards").unwrap();
@@ -345,8 +372,11 @@ mod tests {
         let unrelated = parent.path().join("lmdb");
         fs::create_dir(&unrelated).unwrap();
 
-        sweep_stale_data_dirs(parent.path(), None);
-        assert_eq!(names(parent.path()), vec!["lmdb".to_owned()]);
+        sweep_stale_data_dirs(&root, None);
+        assert_eq!(
+            names(parent.path()),
+            vec![LOCK_FILE_NAME.to_owned(), "lmdb".to_owned()]
+        );
     }
 
     /// A directory held for a respawn wears the prefix and is spared. Red
@@ -355,11 +385,12 @@ mod tests {
     #[test]
     fn the_sweep_spares_the_directory_held_for_a_respawn() {
         let parent = tempfile::tempdir().unwrap();
-        let held = EphemeralDataDir::create_under(parent.path()).unwrap();
+        let root = claimed(&parent);
+        let held = EphemeralDataDir::create_in(&root).unwrap();
         fs::write(held.path().join("state"), b"guards").unwrap();
         let stale = parent.path().join(format!("{DIR_PREFIX}deadbeef"));
         fs::create_dir(&stale).unwrap();
-        sweep_stale_data_dirs(parent.path(), Some(held.path()));
+        sweep_stale_data_dirs(&root, Some(held.path()));
         assert!(held.path().join("state").is_file());
         assert!(!stale.exists());
     }
@@ -372,11 +403,12 @@ mod tests {
     #[test]
     fn a_planted_symlink_is_removed_and_its_target_survives() {
         let parent = tempfile::tempdir().unwrap();
+        let root = claimed(&parent);
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("precious"), b"keep").unwrap();
         let plant = parent.path().join(format!("{DIR_PREFIX}plant"));
         std::os::unix::fs::symlink(outside.path(), &plant).unwrap();
-        sweep_stale_data_dirs(parent.path(), None);
+        sweep_stale_data_dirs(&root, None);
         assert!(fs::symlink_metadata(&plant).is_err(), "the link is removed");
         assert_eq!(fs::read(outside.path().join("precious")).unwrap(), b"keep");
     }
@@ -390,42 +422,45 @@ mod tests {
             "{CACHE_DIR_NAME} must not match the ephemeral-tor sweep"
         );
         let parent = tempfile::tempdir().unwrap();
+        let root = claimed(&parent);
         let cache = parent.path().join(CACHE_DIR_NAME);
         fs::create_dir(&cache).unwrap();
         fs::write(cache.join("cached-certs"), b"certs").unwrap();
         let stale = parent.path().join(format!("{DIR_PREFIX}deadbeef"));
         fs::create_dir(&stale).unwrap();
-        sweep_stale_data_dirs(parent.path(), None);
+        sweep_stale_data_dirs(&root, None);
         assert!(cache.join("cached-certs").is_file());
         assert!(!stale.exists());
     }
 
     /// **The sweep leaves a persistent onion's guards** (`TSR-Q15`): its
-    /// `state` lives beside the per-boot directories, and the next boot
+    /// `state` lives in the root beside the per-boot directories, and the next boot
     /// copies it in. Fails if the guard-state prefix ever matches the sweep.
     #[test]
     fn sweep_leaves_a_persistent_onions_guard_state() {
-        use shekyl_tor_control_client::directory_cache::{GuardState, GUARD_STATE_PREFIX};
+        use shekyl_tor_control_client::directory_cache::GUARD_STATE_PREFIX;
         assert!(!is_sweep_target(&format!("{GUARD_STATE_PREFIX}abc")));
         let parent = tempfile::tempdir().unwrap();
-        let guards = GuardState::for_onion(parent.path(), "abc");
+        let root = claimed(&parent);
+        let guards = root.guard_state("abc");
         fs::create_dir(guards.path()).unwrap();
         fs::write(guards.path().join("state"), b"Guard in=default\n").unwrap();
-        sweep_stale_data_dirs(parent.path(), None);
+        sweep_stale_data_dirs(&root, None);
         assert!(guards.path().join("state").is_file());
     }
 
     /// Creating a directory sweeps nothing: the sweep is the caller's, so a
     /// log kept a moment ago survives the spawn that follows. Red edit: sweep
-    /// in `create_under`, and the kept log is gone.
+    /// in `create_in`, and the kept log is gone.
     #[test]
     fn creating_a_directory_leaves_a_kept_log() {
         let parent = tempfile::tempdir().unwrap();
+        let root = claimed(&parent);
         let kept = parent
             .path()
             .join(format!("{DIR_PREFIX}feedface{KEPT_LOG_SUFFIX}"));
         fs::write(&kept, b"log").unwrap();
-        let dir = EphemeralDataDir::create_under(parent.path()).unwrap();
+        let dir = EphemeralDataDir::create_in(&root).unwrap();
         assert!(kept.is_file());
         assert!(dir.path().is_dir());
     }
@@ -436,7 +471,8 @@ mod tests {
     #[test]
     fn space_needed_counts_the_cache_only_for_a_fresh_directory() {
         let parent = tempfile::tempdir().unwrap();
-        assert_eq!(space_needed(parent.path(), true), TOR_WRITE_HEADROOM);
+        let root = claimed(&parent);
+        assert_eq!(space_needed(&root, true), TOR_WRITE_HEADROOM);
         let cache = parent.path().join(CACHE_DIR_NAME);
         fs::create_dir(&cache).unwrap();
         fs::write(cache.join("cached-certs"), vec![0u8; 1000]).unwrap();
@@ -444,8 +480,8 @@ mod tests {
         fs::create_dir(cache.join("not-a-file")).unwrap();
         fs::write(cache.join(".cached-certs.partial"), vec![0u8; 9000]).unwrap();
         fs::write(cache.join("notes"), vec![0u8; 800]).unwrap();
-        assert_eq!(space_needed(parent.path(), true), TOR_WRITE_HEADROOM + 3500);
-        assert_eq!(space_needed(parent.path(), false), TOR_WRITE_HEADROOM);
+        assert_eq!(space_needed(&root, true), TOR_WRITE_HEADROOM + 3500);
+        assert_eq!(space_needed(&root, false), TOR_WRITE_HEADROOM);
     }
 
     #[cfg(unix)]
@@ -453,7 +489,8 @@ mod tests {
     fn directory_is_owner_only() {
         use std::os::unix::fs::PermissionsExt;
         let parent = tempfile::tempdir().unwrap();
-        let dir = EphemeralDataDir::create_under(parent.path()).unwrap();
+        let root = claimed(&parent);
+        let dir = EphemeralDataDir::create_in(&root).unwrap();
         let mode = fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
     }

@@ -1,0 +1,235 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The driver's own loop tests, on the recording host
+//! (`TOR_SUPERVISOR_LIFT_ROUND.md` §9.1). The tests that run through a
+//! host's composition stay with that host: the daemon's run through its
+//! node layer and a real network.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use shekyl_timing_engine::{EngineService, MonotonicClock};
+use shekyl_tor_control_client::control::{ReplyFramer, SocksTimeout};
+use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
+use shekyl_tor_status::TorState;
+
+use super::test_host::{on_the_loops_runtime, test_drive, Recorded, TestDrive};
+use crate::stand_in::{frozen_tor, nothing_outlives, stand_in_if_requested};
+use crate::{DaemonTorConfig, DaemonTorControl, OnionSource, PinSource, Said};
+
+/// The engine a test's driver waits on, kept for the test.
+pub(super) type Engine = EngineService<MonotonicClock>;
+
+/// A driver for `pin` and `onion`, its root `dir/data/tor`, on the
+/// recording host.
+pub(super) fn start_drive(
+    dir: &Path,
+    pin: PinSource,
+    onion: OnionSource,
+) -> (TestDrive, Recorded, Engine) {
+    test_drive(dir, pin, onion)
+}
+
+/// A driver for a persistent onion: its guard manager is loaded from the
+/// onion's own guard directory under `dir` when the root is claimed.
+pub(super) fn persistent(dir: &Path) -> (TestDrive, Recorded, Engine) {
+    start_drive(
+        dir,
+        PinSource::Discover(None),
+        OnionSource::Persistent(DaemonTorControl::mint_identity().expect("an onion identity")),
+    )
+}
+
+/// The driver and its engine, dropped off the async thread: the engine
+/// joins its worker.
+async fn dropped(drive: TestDrive, engine: Engine) {
+    tokio::task::spawn_blocking(move || drop((drive, engine)))
+        .await
+        .expect("the driver drops");
+}
+
+/// One `650` event line, framed as Tor sends it.
+fn event(line: &str) -> shekyl_tor_control_client::control::ControlReply {
+    let mut framer = ReplyFramer::default();
+    framer.push_bytes(format!("650 {line}\r\n").as_bytes());
+    framer
+        .next_reply()
+        .expect("frames")
+        .expect("one complete reply")
+}
+
+/// **The onion's events are read from the `ADD_ONION` send.** Tor uploads
+/// as soon as it takes the service, and its `HS_DESC` events reach the
+/// inbox on their own path, ahead of the reply if the reply's task is slow.
+/// Here the reply never comes: an `UPLOAD` for this onion, folded while the
+/// add is in flight, starts its upload round. Fails if the service and its
+/// rounds are set only when the reply is folded: the event is dropped, and
+/// the first upload's probe never comes.
+#[test]
+fn an_upload_before_the_add_onion_reply_is_read() {
+    stand_in_if_requested();
+    on_the_loops_runtime(|dir| async move {
+        let tor = frozen_tor(
+            dir.path(),
+            concat!(
+                module_path!(),
+                "::an_upload_before_the_add_onion_reply_is_read"
+            ),
+        );
+        let (mut drive, _recorded, engine) = start_drive(
+            dir.path(),
+            PinSource::unchecked(tor.clone()),
+            OnionSource::PerBoot,
+        );
+        let events = drive.events.clone();
+        // A Tor that answered its launch, and answers nothing after it.
+        let up = DaemonTorControl::spawn_keeping(
+            DaemonTorConfig {
+                tor_binary: tor,
+                root: drive
+                    .claimed_root()
+                    .expect("the Tor root")
+                    .expect("claimed"),
+                events,
+                reply_deadline: Duration::from_secs(5),
+                socks_timeout: SocksTimeout::TorDefault,
+                guard_state: None,
+            },
+            tokio::time::sleep(Duration::from_secs(5)),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the launch"));
+        drive.control = Some(up);
+        drive.forward = Some(std::net::SocketAddr::from(([127, 0, 0, 1], 18_022)));
+        // The route is up before the onion is asked for.
+        drive.route = Some(crate::RouteMark::new(1));
+        assert_eq!(drive.send_add(1), Ok(None), "the add is sent off the loop");
+        let onion = drive.managed.onion.service_id().as_str().to_owned();
+        let upload = event(&format!(
+            "HS_DESC UPLOAD {onion} UNKNOWN $9E67E885D46AE284534EBA3B71A2DFE13A0E4783~Torr4Tor GOkbpjFN0/2R6w08BkOWd3Zj62ZDCvu7bVmkseOLvcY"
+        ));
+        let inputs = drive.event_inputs(&upload);
+        assert!(
+            inputs
+                .iter()
+                .any(|input| matches!(input, Input::UploadRoundStarted { .. })),
+            "the upload was not read: {inputs:?}"
+        );
+        if let Some(control) = drive.control.take() {
+            drop(control.shutdown().await);
+        }
+        dropped(drive, engine).await;
+        nothing_outlives(dir.path(), "the shutdown");
+    });
+}
+
+/// **A managed instance holds its secrets from its start.** The onion key
+/// and the probe's isolation are minted when the driver starts, so a failed
+/// mint is the instance's end before anything is launched. That a host's
+/// setting with no managed Tor mints none of it is the host's to show (the
+/// daemon's `an_unmanaged_setting_mints_no_secret`). Red edit: mint the
+/// onion only at the first publish.
+#[test]
+fn a_managed_instance_holds_its_secrets_from_its_start() {
+    on_the_loops_runtime(|dir| async move {
+        let (drive, _recorded, engine) = start_drive(
+            &dir.path().join("managed"),
+            PinSource::Discover(None),
+            OnionSource::PerBoot,
+        );
+        assert!(
+            !drive.managed.onion.service_id().as_str().is_empty(),
+            "a managed Tor's secrets"
+        );
+        dropped(drive, engine).await;
+    });
+}
+
+/// **The driver reports to whoever keeps facts beside it, and asks its host
+/// for its lines** (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3, §3.5). A report in
+/// the step reaches `Beside` as it was; the posture and the progress line
+/// are said, each with the instance's own part of the status as the driver
+/// read it. The daemon's bodies, which carry both to the node layer, are
+/// the daemon's test. Red edits: drop a report while performing the step,
+/// or say a line without the instance's part.
+#[test]
+fn the_driver_reports_beside_it_and_says_its_lines() {
+    on_the_loops_runtime(|dir| async move {
+        let (mut drive, recorded, engine) =
+            start_drive(dir.path(), PinSource::Discover(None), OnionSource::PerBoot);
+        let running = Report::Running { at: 5 };
+        // This step is the report alone. Performing the pin check that the
+        // start left queued would move the phase before the line is asked.
+        drive.step.items = vec![Produced::Report(running)];
+        let _performed = drive.perform();
+        assert_eq!(recorded.reports(), [running]);
+        drop(recorded.said());
+        for (action, posture) in [(Action::Announce, true), (Action::SayProgress, false)] {
+            let asked = format!("{action:?}");
+            assert!(drive.act(action).is_ok());
+            let said = recorded.said();
+            let tor = match said.as_slice() {
+                [Said::Posture(tor)] if posture => tor,
+                [Said::Progress(tor)] if !posture => tor,
+                other => panic!("the line for {asked}: {other:?}"),
+            };
+            assert_eq!(tor.state, TorState::Restarting, "the driver's own part");
+        }
+        dropped(drive, engine).await;
+    });
+}
+
+/// **Nothing is written in the root until the driver claims it, and it is
+/// claimed once**, for a per-boot onion and for a persistent one, whose
+/// guards live in the root. A started driver has not made its root; the
+/// first claim makes it, private, with its lock, and loads a persistent
+/// onion's guard manager; a second hands back the same claim. Red edits:
+/// claim at the start, or read the guards at the start (either makes the
+/// root before the first launch), or claim on every launch (a second claim
+/// of a held root is refused).
+#[test]
+fn the_root_is_claimed_at_the_first_launch_and_once() {
+    on_the_loops_runtime(|dir| async move {
+        for (name, keeps_guards) in [("per-boot", false), ("persistent", true)] {
+            let dir = dir.path().join(name);
+            let (mut drive, _recorded, engine) = if keeps_guards {
+                persistent(&dir)
+            } else {
+                start_drive(&dir, PinSource::Discover(None), OnionSource::PerBoot)
+            };
+            let root = dir.join("data").join("tor");
+            assert!(!root.exists(), "{name}: a started driver wrote its root");
+            assert!(
+                drive.managed.guards.is_none(),
+                "{name}: guards read before the claim"
+            );
+            let first = drive.claimed_root().expect("not refused").expect("claimed");
+            assert_eq!(first.path(), root, "{name}");
+            let mode = std::fs::metadata(&root)
+                .expect("the root")
+                .permissions()
+                .mode();
+            assert_eq!(
+                mode & 0o777,
+                0o700,
+                "{name}: the claim made the root private"
+            );
+            assert_eq!(
+                drive.managed.guards.is_some(),
+                keeps_guards,
+                "{name}: the guard manager is loaded at the claim"
+            );
+            let second = drive.claimed_root().expect("not refused").expect("claimed");
+            assert!(
+                Arc::ptr_eq(&first, &second),
+                "{name}: the root is claimed once"
+            );
+            dropped(drive, engine).await;
+        }
+    });
+}

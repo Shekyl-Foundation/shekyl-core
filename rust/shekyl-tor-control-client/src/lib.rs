@@ -19,7 +19,7 @@
 //! |---|---|---|---|
 //! | **client** (this crate) | `shekyl-tor-control-client` | [`TorControlClient`](control::TorControlClient) | none — data directory, control port and service key are parameters |
 //! | **wallet** | `shekyl-tor-control-wallet` | `WalletTorControl` | durable archival-P onion, vanguards, SP-T0 supervisor |
-//! | **daemon** | `shekyl-tor-control-daemon` (PWD-E7 piece 2) | `DaemonTorControl` | ephemeral per-boot onion, no vanguard state |
+//! | **daemon** | `shekyl-tor-supervisor` (PWD-E7 piece 2; `TSR-W2`) | `DaemonTorControl` | a per-boot onion, or a persistent one whose guards are pinned (`TSR-W1`) |
 //!
 //! `DaemonTorControl` is named so the sibling is grepable. It is **not**
 //! stubbed here: an empty daemon crate would be speculative scaffolding

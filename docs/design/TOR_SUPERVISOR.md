@@ -40,7 +40,7 @@ This round amends, and restates none of (each amended at ratification,
 "Restart" and "tor control unavailable" (`:605-606`);
 [`TOR_BUNDLE_DISTRIBUTION.md`](TOR_BUNDLE_DISTRIBUTION.md) `TB-3`; PWD-E7's
 *Tor is the onion key's only holder* (`DiscardPK` custody), which `TSR-Q1`
-reverses for the life of a boot; and the no-respawn disposition in `rust/shekyl-tor-control-daemon/src/lib.rs:40-46`.
+reverses for the life of a boot; and the no-respawn disposition in `rust/shekyl-tor-control-daemon/src/lib.rs`, lines 40 to 46 at `c3482bcf73`.
 
 ---
 
@@ -177,16 +177,16 @@ says which and why.
 
 | Fact | Anchor |
 | --- | --- |
-| The supervisor starts with the daemon and step 8 does not wait for Tor. A process fault respawns into the kept data directory; the onion key is held for the boot: a new one, or the operator's (`TSR-Q15`). There is no bootstrap deadline | `rust/shekyl-daemon/src/run.rs` `supervise` (its `tor::begin`); `rust/shekyl-daemon/src/tor/mod.rs` `Drive::spawn` (the kept directory) and `drive` (the seed, minted once); `rust/shekyl-tor-control-client/src/supervisor/core/mod.rs` `Policy` (no bootstrap deadline among its fields) |
-| A managed Tor's death takes that incarnation's route down and the supervisor respawns. A shutdown takes an installed route down and does not announce. An operator's Tor is not watched here | `rust/shekyl-ffi/src/zone_ffi.rs` `publish_tor_down`; `rust/shekyl-daemon/src/tor/mod.rs` |
+| The supervisor starts with the daemon and step 8 does not wait for Tor. A process fault respawns into the kept data directory; the onion key is held for the boot: a new one, or the operator's (`TSR-Q15`). There is no bootstrap deadline | `rust/shekyl-daemon/src/run.rs` `supervise` (its `tor::begin`); `rust/shekyl-tor-supervisor/src/driver/requests.rs` `Drive::send_launch` (the kept directory); `rust/shekyl-tor-supervisor/src/driver/mod.rs` `ManagedBoot::mint` (the seed, minted once); `rust/shekyl-tor-control-client/src/supervisor/core/mod.rs` `Policy` (no bootstrap deadline among its fields) |
+| A managed Tor's death takes that incarnation's route down and the supervisor respawns. A shutdown takes an installed route down and does not announce. An operator's Tor is not watched here | `rust/shekyl-tor-supervisor/src/driver/mod.rs` (the death and the stop reach `InstanceHost::route_down`); `rust/shekyl-daemon/src/tor/host.rs` `NodeHost::route_down` (`Network::publish_tor_down`) |
 | The supervisor sends one `SETEVENTS` and reads the parsed events. Bootstrap readiness is still the actor's `GETINFO` poll | `rust/shekyl-tor-control-client/src/control/events.rs` `Command::supervisor_events`; `rust/shekyl-tor-control-client/src/control/actor.rs` `bootstrap_poll_loop` |
 | The event sink holds `EVENT_QUEUE_EVENTS` (256); an event past it is dropped and counted, and the read loop never waits (`TSR-F2`) | `rust/shekyl-tor-control-client/src/control/actor.rs` `EVENT_QUEUE_EVENTS`, `EventSink` |
 | Death has two signals: a watcher waits on the child beside the control connection's end, and either stops the actor (`TSR-F16`) | `rust/shekyl-tor-control-client/src/control/actor.rs` `watch_child` and the `ChildExited` handler |
-| Teardown closes the owning connection, waits 5 s, kills and reaps; then the tombstone (§4.7). `DEL_ONION` goes only to an attached Tor, and no signal is sent. A read-side fault still closes the write half before the wait | `rust/shekyl-tor-control-client/src/control/actor.rs` `ProcessOwnership::teardown_lines`, `end_owning_connection`, `SHUTDOWN_GRACE`, `shut_down`, `kill_and_reap`; `rust/shekyl-tor-control-daemon/src/ephemeral/mod.rs` `shutdown` |
+| Teardown closes the owning connection, waits 5 s, kills and reaps; then the tombstone (§4.7). `DEL_ONION` goes only to an attached Tor, and no signal is sent. A read-side fault still closes the write half before the wait | `rust/shekyl-tor-control-client/src/control/actor.rs` `ProcessOwnership::teardown_lines`, `end_owning_connection`, `SHUTDOWN_GRACE`, `shut_down`, `kill_and_reap`; `rust/shekyl-tor-supervisor/src/ephemeral/mod.rs` `shutdown` |
 | The managed tor inherits its owning control connection (`__OwningControllerFD`); it opens no control port and writes no cookie. The launch surface is a closed, tested option list | `rust/shekyl-tor-control-client/src/control/launch.rs` `managed_tor_command`, `tor_end`, and its test `launch_option_names` |
 | `SocksPort` is `auto ExtendedErrors`, so onion failures come back as `0xF0`–`0xF7` | `rust/shekyl-tor-control-client/src/control/actor.rs` `SocksPort` (`Auto` renders `auto ExtendedErrors`) |
-| The pin is checked before every spawn, including a respawn, and each launch carries the witness its own check accepted (`TSR-F6`): the driver holds no binary, so it cannot be asked to launch without one. `LaunchDirectory` is the policy; `DirectoryPlan` is that policy read against the directory actually held (Rick, 2026-11-12) | `rust/shekyl-daemon/src/tor/mod.rs` `pin`; `rust/shekyl-tor-control-client/src/supervisor/core/mod.rs` `Input::PinAccepted`, `Launch`, `LaunchDirectory`, `DirectoryPlan`, `Action::Spawn` |
-| A persistent onion's second-layer guards are pinned on each Tor before its onion is published, by the guard manager the wallet's Tor also uses; the manager goes with the pin request and comes home with its answer, and a publish goes only through the pin confirmed on that Tor (`TSR-W1`) | `rust/shekyl-tor-control-client/src/vanguard_rotation.rs` `VanguardManager`; `rust/shekyl-tor-control-client/src/supervisor/core/guards.rs` `guards_allow_publish`; `rust/shekyl-daemon/src/tor/guards.rs` `send_pin`, `guards_answered`; `rust/shekyl-tor-control-daemon/src/ephemeral/asker.rs` `ControlAsker::pinned` |
+| The pin is checked before every spawn, including a respawn, and each launch carries the witness its own check accepted (`TSR-F6`): the driver holds no binary, so it cannot be asked to launch without one. `LaunchDirectory` is the policy; `DirectoryPlan` is that policy read against the directory actually held (Rick, 2026-11-12) | `rust/shekyl-tor-supervisor/src/driver/mod.rs` `Drive::pin`; `rust/shekyl-tor-control-client/src/supervisor/core/mod.rs` `Input::PinAccepted`, `Launch`, `LaunchDirectory`, `DirectoryPlan`, `Action::Spawn` |
+| A persistent onion's second-layer guards are pinned on each Tor before its onion is published, by the guard manager the wallet's Tor also uses; the manager goes with the pin request and comes home with its answer, and a publish goes only through the pin confirmed on that Tor (`TSR-W1`) | `rust/shekyl-tor-control-client/src/vanguard_rotation.rs` `VanguardManager`; `rust/shekyl-tor-control-client/src/supervisor/core/guards.rs` `guards_allow_publish`; `rust/shekyl-tor-supervisor/src/driver/guards.rs` `send_pin`, `guards_answered`; `rust/shekyl-tor-supervisor/src/ephemeral/asker.rs` `ControlAsker::pinned` |
 | The wallet's supervisor re-verifies the pin at every spawn, never gives up, and publishes the SOCKS route as data on a watch, read at use time | `rust/shekyl-tor-control-wallet/src/service.rs` module documentation, `WalletTorControl::posture` and `current_socks` |
 | The dialer checks the connector's readiness before it draws (`TSR-F1`); a failed dial is the judge's to decide, and leaves the lists only on proof of misbehaviour (`Verdict::Drop`), otherwise it is counted or excused | `rust/shekyl-dialer/src/owner/mod.rs` `Dialer::choose` (`readiness` first); `rust/shekyl-peerlist/src/peerlist.rs` `Peerlist::apply` (`DialOutcome::DialFailed`) |
 | The Tor owner loop wakes every 0.5–1.5 s | `rust/shekyl-transport-layer/src/profile.rs` `WAKE`, drawn by `rust/shekyl-dialer/src/pace.rs` `next_wake_nanos` |
@@ -1409,7 +1409,8 @@ writes it, and what a kill loses, is `TSR-M6`.
 
 The public directory cache (`TSR-Q8`) is the one thing that outlives a boot,
 and, with a persistent onion, that onion's guards (`TSR-Q15`).
-The daemon owns a cache directory (mode 0700) beside the per-boot ones. At
+The instance keeps a cache directory (mode 0700) in its root, beside the
+per-boot ones. At
 launch into a **fresh** directory, the launch copies in
 `cached-microdesc-consensus`, `cached-microdescs`, `cached-microdescs.new` and
 `cached-certs`, and nothing else, refusing any that is not a regular file,
@@ -1435,6 +1436,22 @@ the fresh directory is not synced: Tor reads the files at startup, and a
 failed launch wipes the directory. The sync is the save's, before its rename. On Windows the
 cache directory is created with an owner-only access list.
 
+**The instance's root** (`TOR_SUPERVISOR_LIFT_ROUND.md` §5.2; Rick,
+2026-11-28). Everything an instance writes or removes is inside its root:
+the per-boot directories, the kept logs, the directory cache and a
+persistent onion's guard state. The daemon's root is `<data-dir>/tor/`; a
+persona's is `<wallet>.tor`. The host names the root (`InstanceRoot::at`),
+and only the driver claims it, once, at its first launch, beside the space
+check. The claim creates the root private (0700), or refuses one that
+exists and another account can write, and takes an exclusive lock on its
+`instance.lock`, held while the instance runs. Nothing is written in the
+root before the claim: a persistent onion's guard state is read at the
+claim, not at the start. The sweep and every directory take the claimed
+root, so no instance's sweep reaches another's directories. A root another
+process holds, or one another account can write, ends the instance (§5).
+One that cannot be made holds Tor as an unusable directory, and the next
+launch claims again.
+
 ### 4.8 Identity across a respawn
 
 The onion does not change across a respawn (`TSR-Q1`): the daemon republishes
@@ -1454,10 +1471,11 @@ Tor to the operator's onion. With `tor = off` there is no supervisor.
 
 ### 4.10 Log stream
 
-`SETEVENTS` adds `NOTICE WARN ERR` beside the status and descriptor events;
-they enter the daemon's log under `tor` through the bounded sink (`TSR-F2`),
-at Tor's own severity (`NOTICE` at `info`), prefixed `Tor:`, with any control
-character replaced. The daemon's log is where Tor's account of a respawn
+`SETEVENTS` adds `NOTICE WARN ERR` beside the status and descriptor events.
+They reach the instance through the bounded sink (`TSR-F2`), and it hands
+each to its host as a `Said::TorLog`; the daemon writes them to its log
+under `tor`, at Tor's own severity (`NOTICE` at `info`), prefixed `Tor:`,
+with any control character replaced. The daemon's log is where Tor's account of a respawn
 survives a restart.
 The previous incarnation's file log is kept until the next start sweep (ruled):
 it moves out of the `DataDirectory` to `ephemeral-tor-<id>.log` in the parent,
@@ -1474,30 +1492,35 @@ operators paste the daemon's log into bug reports.
 
 ### 4.11 Runtime and timers
 
-The daemon has one scheduler (Rick, 2026-10-13). Backoff, probe and evidence
-bounds are timing-engine deadlines on one owner. The control actor
-runs on a runtime built where every runtime is built; the daemon's Tor crate
-builds none of its own. The policy core is written
+A host has one scheduler (Rick, 2026-10-13). Backoff, probe and evidence
+bounds are timing-engine deadlines on one owner, which the instance
+registers on its host's engine (`Start::engine`). The control actor runs on
+a runtime built where every runtime is built; the instance's crate,
+`shekyl-tor-supervisor`, builds none of its own. The policy core is written
 sans-IO (events in, actions and the next deadline out), so it is testable on
-`ManualClock` and the wallet could adopt it later. The wallet's supervisor is
-not changed in this round. Where both need the same arithmetic (backoff, the
-failure classes), that code lives in `shekyl-tor-control-client`, which both
-already name; PWD-E9 forbids sharing an instance, not a library.
+`ManualClock`. The wallet's own supervisor is replaced by the shared driver
+at `TSR-W3` (§11.1). Where the two need the same arithmetic until then
+(backoff, the failure classes), that code lives in
+`shekyl-tor-control-client`, which both already name; PWD-E9 forbids sharing
+an instance, not a library.
 
-The driver waits on one queue and one doorbell (Rick, 2026-11-05;
-`rust/shekyl-daemon/src/tor/inbox/`). Discrete inputs go to the
-supervisor's own queue, in the order they happened: Tor's events, a
-process's death and its bootstrap transitions (one producer per process,
-tagged with its generation), a probe's arrival, the deadline, and the stop.
-State goes to latest-value cells, each of which rings the doorbell: the
-dial tally, the relay's verdict, the sessions each connector holds, and the
-forward listener. Producers never wait. The network publishes into the
-cells and the queue through the `SupervisorFeeds` the daemon hands it at
-start (`NetworkParts::supervisor`), so the inbox is made before the network
-and holds the first value of each. A producer that ends stops posting and
-ringing, and nothing in the loop waits on its end, so a closed source
-cannot spin the loop (`TSR-M15`'s fault). Only the supervisor's handle
-keeps the queue open; the queue closing is the stop, said once, and a
+The instance's driver waits on one queue and one doorbell (Rick,
+2026-11-05; `rust/shekyl-tor-supervisor/src/driver/inbox/`). Discrete inputs
+go to its queue, in the order they happened: Tor's events, a process's
+death and its bootstrap transitions (one producer per process, tagged with
+its generation), a probe's arrival, what the host asks of it
+(`HostInput`: a want for a check, a fact that answered one, a cadence for
+the posture line), the deadline, and the stop. State goes to a latest-value
+cell, which rings the doorbell: the forward listener. The node's own facts
+(the dial tally, the relay's verdict, the sessions each connector holds)
+are the daemon's node layer's, in its own inbox (§4.5a). Producers never
+wait. A host makes the instance's inbox and its ends before anything that
+posts exists (`instance_inbox`): the daemon's network takes the probe sink
+through the `SupervisorFeeds` the daemon hands it at start
+(`NetworkParts::supervisor`), so the inbox is made before the network. A
+producer that ends stops posting and ringing, and nothing in the loop waits
+on its end, so a closed source cannot spin the loop (`TSR-M15`'s fault).
+Only the host's owner (`InstanceOwner`) keeps the queue open; the queue closing is the stop, said once, and a
 closed queue is not read again. The deadline has a producer too: it keeps
 the engine armed for the deadline the loop wants and posts it, tagged with
 the generation the loop gave it, when the clock reaches it. A deadline the
@@ -1677,7 +1700,9 @@ that detail, not variants of `ManagedTorFix`.
 | Tor exited or wedged | exit, EOF, reply bound | Restarting | none unless repeated; then the count and the last exit, and where the previous log is | none | respawn |
 | Tor install defect | the pin gate at spawn | Restarting (held) | the file that failed the pin. The binary is not executed | `RestoreManaged`, plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
 | No Tor installed | discovery finding nothing | Restarting (held) | none was found. `tor-file` may name a bundle that passes the pin | `RestoreManaged`, plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
-| Data directory unusable | the pre-spawn check | Restarting (held) | the path is not writable, or out of space: the path, the free space and what Tor needs (its write headroom, 32 MiB from §10's microdescriptor set, plus the bytes the directory-cache copy would write when the spawn takes a fresh directory) | none | retry at the cap |
+| Data directory unusable | the root's claim at a launch (the directory cannot be made or opened), or the pre-spawn check | Restarting (held) | the path is not writable, or out of space: the path, the free space and what Tor needs (its write headroom, 32 MiB from §10's microdescriptor set, plus the bytes the directory-cache copy would write when the spawn takes a fresh directory) | none | retry at the cap |
+| Tor's directory in use | the root's claim at the first launch: another process holds its `instance.lock` | the node stops (`SupervisorEnd::TorRoot`) | Tor's directory, named, is in use by another process | none | stop that process, or pick another directory |
+| Tor's directory open to other accounts | the root's claim at the first launch: the directory exists, and its group or world can write it | the node stops (`SupervisorEnd::TorRoot`) | Tor's directory, named, can be written by other accounts on this machine, with its mode | none | remove group and world write from that directory, or pick another directory |
 | Open-file limit reached | `TOO_MANY_CONNECTIONS` | Degraded | the limit and the count; raise it, in the platform's terms | none | wait; retry at the cap |
 | Tor version flagged | `DANGEROUS_VERSION` | announcement | upgrade Shekyl when a release re-pins Tor (TB-10), never Tor itself | none | none |
 
@@ -2121,11 +2146,11 @@ over 10 s, from the pin's `took_ms` line (`TSR-M16`; Rick, 2026-11-28). PR-3's h
 
 | Deleted | Where | Replaced by |
 | --- | --- | --- |
-| The no-respawn disposition | `rust/shekyl-tor-control-daemon/src/lib.rs:40-46` | §4.4 |
+| The no-respawn disposition | **Deleted.** `rust/shekyl-tor-control-daemon/src/lib.rs` lines 40 to 46 (at `c3482bcf73`) | §4.4 |
 | `DEL_ONION` on stop of an owned Tor (the attached posture keeps it) | **Deleted** (Rick, 2026-11-08): `on_stop` writes it only for `ProcessOwnership::Attached` | §4.7 |
 | `SIGTERM` in the managed shutdown | **Deleted** (Rick, 2026-11-08): `request_graceful_stop` is gone; closing the owning connection is the one graceful route | §4.7 |
-| The per-publish seed, minted and dropped inside `publish` so that Tor is the key's only holder | `rust/shekyl-tor-control-daemon/src/ephemeral/mod.rs:298-304` | the boot's seed in secure memory, republished on each respawn (`TSR-Q1`) |
-| The synchronous wipe in teardown and on drop | `rust/shekyl-tor-control-daemon/src/ephemeral/mod.rs:431-439`; `data_dir.rs` `wipe`, `Drop` | the tombstone (§4.7) |
+| The per-publish seed, minted and dropped inside `publish` so that Tor is the key's only holder | **Deleted.** `rust/shekyl-tor-control-daemon/src/ephemeral.rs` lines 298 to 304 (at `c3482bcf73`) | the boot's seed in secure memory, republished on each respawn (`TSR-Q1`) |
+| The synchronous wipe in teardown and on drop | **Deleted.** `rust/shekyl-tor-control-daemon/src/ephemeral.rs` lines 395 to 415, and `data_dir.rs` `wipe` and `Drop` (at `c3482bcf73`) | the tombstone (§4.7) |
 | `EventSink::unsubscribed()` on the daemon's path | `rust/shekyl-daemon/src/tor/mod.rs:282` | §4.2 |
 | The zone host's Tor route and the managed Tor's death edge | `zone_ffi::start_tor`, `zone_ffi::dial_through_tor`, `zone_ffi::watch_managed_tor` (`TSR-F1`) | the supervisor publishes the link (§4.1) |
 | The control port, its port file, cookie authentication and `TAKEOWNERSHIP` on the daemon's managed launch (the wallet's attached posture keeps its authentication) | gone from the managed launch (`rust/shekyl-tor-control-client/src/control/launch.rs:203-204`); the attached handshake stays (`rust/shekyl-tor-control-client/src/control/actor.rs:1068-1076`) | the inherited owning socket (`TSR-Q7`, §4.7) |
@@ -2247,11 +2272,10 @@ included: p50 3.89 s, max 4.08 s. The cold seed for that run bootstrapped in
 
 ### 11.1 The wallet's Tor on the shared driver (Rick, 2026-10-24; owner and order 2026-11-26)
 
-The managed Tor supervisor's owner moves the wallet's Tor onto the daemon's
-supervisor, and the wallet lane reviews (Rick, 2026-11-26). The move was
-planned for the week of 2026-10-26 and that week passed without it. The
-persona host still runs `shekyl-tor-control-wallet`'s own supervisor. It
-watches a running Tor only for its death, the stop and guard rotation; it
+The wallet's Tor moves onto the shared driver. The managed Tor
+supervisor's owner moves it, and the wallet lane reviews (Rick,
+2026-11-26). Until `TSR-W3`, the persona host runs
+`shekyl-tor-control-wallet`'s own supervisor. It watches a running Tor only for its death, the stop and guard rotation; it
 never probes its own onion, watches uploads, republishes or asks the
 directories; it kills a bootstrap at 300 s; and it reports only
 `Connecting { progress }`, ready, degraded or restarting. A persona whose
@@ -2278,14 +2302,32 @@ in this order, all done before any outside staker runs a persona:
   L1 split the node's facts into the daemon's node layer, and a managed Tor
   from an unmanaged setting by type: under `off` or an operator's Tor the
   node layer runs alone, and no core exists to ask for a Tor action (Rick,
-  2026-11-27). L2 moves the driver into the shared crate.
+  2026-11-27). L2 moved the driver into the shared crate,
+  `shekyl-tor-supervisor`. One instance's driver runs behind two traits:
+  `InstanceHost`, the instance's domain (its route, its onion's facet, its
+  probe's route and bytes, its lines), and `Beside`, whoever keeps facts
+  beside it (its reports, and each publish's onion). A host starts an
+  instance from `Start` and its inbox, and the instance ends with
+  `InstanceEnd`, which carries no words. The daemon is the first host:
+  `rust/shekyl-daemon/src/tor/` keeps the node layer, the host and `Beside`
+  bodies, the words of every line, and the supervisor that starts the
+  instance and maps its end.
 - **`TSR-W3`:** the persona host runs its Tor on the shared driver, and the
   wallet's old supervisor is deleted in the same PR.
 
-The core will serve several Tor
-instances, the daemon's, the principal's and each persona's, so it is the
-place where identity domains could leak into each other. These constraints
-are fixed before the work starts:
+**The topology** (`TOR_SUPERVISOR_LIFT_ROUND.md` §1; Rick, 2026-11-28).
+There is no principal Tor: a wallet's own traffic goes through its daemon.
+On one host there is one `shekyld`, holding at most one instance (the
+managed Tor, or none under `off` or an operator's Tor), and zero or more
+wallet processes, each serving at most one persona, and each persona
+holding one instance. So no process holds two instances. The crate still
+keeps two instances in one process apart (the round's §5.1: a source gate
+refuses any process-wide state in it), so that this stays a choice of
+topology and never a constraint of the code.
+
+The driver serves several Tor instances, the daemon's and each persona's,
+so it is the place where identity domains could leak into each other.
+These constraints are fixed before the work starts:
 
 - **One instance per identity domain, and no state shared between
   instances.** Each instance has its own Tor process, data directory,
@@ -2298,10 +2340,12 @@ are fixed before the work starts:
   "offline since" signal would match. The file times on disk would also tie
   their activity together. Each domain keeps one cache of its own.
 - **Status and logs never join domains.** A posture line or a Status read
-  that names a persona's onion beside the principal's, or reports both Tors
-  in one record, links them for anyone who reads the log or the RPC. Each
+  that names a persona's onion beside the daemon's, or reports both Tors in
+  one record, links them for anyone who reads the log or the RPC. Each
   domain reports on its own. A persona's onion never appears in the
-  daemon's or the principal's log stream.
+  daemon's log stream. The instance renders no words: it hands its host a
+  `Said`, which carries no onion address, and the host's renderer writes
+  the line.
 - **Backoff and respawn timing stay per instance.** An observer could tie
   two domains together by timing if one domain's Tor dying triggered
   another's respawn, or if they shared a backoff schedule.
