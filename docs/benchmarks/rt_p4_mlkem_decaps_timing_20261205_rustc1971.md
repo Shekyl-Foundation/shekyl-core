@@ -1,8 +1,8 @@
 # `RT-P4` at rustc 1.97.1, registered 2026-12-05
 
-**State of this record: registered; no run has been made.** Results are
-added below "Registered before the run", and that section is not edited
-afterwards.
+**State of this record: the floor device's run is in, and PASSES; the
+laptop's is not yet made.** Results are added below "Registered before the
+run", and that section is not edited afterwards.
 
 ## Why this run
 
@@ -166,4 +166,87 @@ maintainer before one is chosen.
 
 ## Results
 
-None yet.
+### The floor device — PASS
+
+One attempt, 2026-12-05 04:04:10Z to 05:11:48Z, on the floor device under a
+quiet claim in the estate's usage ledger, its testnet daemon stopped through
+its service at 04:03:10Z and started again at 05:16:51Z, after the session.
+Its identity, recorded in the capture before the run: Raspberry Pi 4 Model
+B Rev 1.4, board revision `d03114`, Ubuntu 26.04.1 LTS, kernel
+`7.0.0-1024-raspi`, governor `ondemand`, clock synchronised. Its exit code
+was 0. The output, with the conditions at each end, is
+`rt_p4_mlkem_decaps_timing_20261205_rustc1971_captures/floor_registered_attempt1.txt`.
+
+```text
+RT-P4 ML-KEM-768 decapsulation timing (fips203), inputs prepared before the loop
+arch=aarch64 os=linux samples_per_comparison=1000000 calibration=10000 crops=100 inputs=registered
+pass: |t| < 4.5 on the message-only comparison (ruled 2026-10-25); null comparisons: |t| < 4.5; control: |t| > 10; the four other comparisons are information
+selfcheck=reference-kpke cases=256 mismatches=0
+pass-line=invalid-message-fixed-vs-invalid-message-random max_abs_t=1.72 median_ns=268832 n0=499801 n1=500199 verdict=no-evidence
+information=fixed-vs-valid max_abs_t=1.84 median_ns=268777 n0=501276 n1=498724 verdict=information
+information=fixed-vs-invalid max_abs_t=1.95 median_ns=268869 n0=499396 n1=500604 verdict=information
+information=fixed-vs-bitflip max_abs_t=1.81 median_ns=268832 n0=500353 n1=499647 verdict=information
+information=valid-vs-invalid max_abs_t=2.07 median_ns=268888 n0=500235 n1=499765 verdict=information
+null=invalid-vs-invalid max_abs_t=1.76 median_ns=268870 n0=500220 n1=499780 verdict=no-evidence
+null=valid-vs-valid max_abs_t=1.28 median_ns=268870 n0=499773 n1=500227 verdict=no-evidence
+control=planted-leak fraction=0.005 planted_ns=1344 max_abs_t=1323.82 verdict=detected
+check=message-classes entries=2020000 decrypt_mismatch=0 not_rejected=0 verdict=as-intended
+result=PASS pass_line_abs_t=1.72 worst_null_abs_t=1.76 control_abs_t=1323.82
+```
+
+(The per-quantile and per-cut-off lines are in the capture.)
+
+**Read against the lines, in order.**
+
+| Line | Registered | Observed | |
+| --- | --- | --- | --- |
+| 1 | a check fails: void | self-check 0 mismatches of 256; 2,020,000 entries (the pass line's and the control's), every one decrypting to its message and rejected | holds |
+| 2 | control `\|t\|` ≤ 10: void | 1323.82 (planted 1,344 ns, 0.5 %, on the pass line's classes) | detected |
+| 3 | a null ≥ 4.5: void | 1.76, 1.28 | clean |
+| 4–6 | the pass line | 1.72 | **pass** |
+
+The run is not void, and the pass line is below 4.5: **PASS**. A pass
+excludes a dependence on the decrypted message of 0.5 % of a
+decapsulation or more, and nothing smaller.
+
+**Information.** All four comparisons are below 4.5 (`valid-vs-invalid`
+2.07), as on the 2026-11-21 floor run. A decapsulation takes about 269 µs
+here; the 2026-11-21 run's 327 µs was on another Raspberry Pi 4 at 1.5 GHz,
+so the two figures are not comparable, and neither is a line.
+
+**The build.** Cross-compiled on an x86_64 build host from a fresh clone of
+`c4f05e4be0` (clean): `cargo build --release --locked --target
+aarch64-unknown-linux-gnu -p shekyl-rpc-channel --example
+rt_p4_decaps_timing`, rustc 1.97.1 (`8bab26f4f`, LLVM 22.1.6), no
+rustflags (the harness's rustc line, `floor_example_rustc_line.txt`,
+carries no `target-feature` or `target-cpu`); the only environment the
+build was given names the aarch64 linker and C compiler. The binary is
+600,784 bytes, SHA-256
+`acf4b188eb9a1fc640dbdc5281f4b3f41f8d6e54ba12d007965bd24fc052c771`,
+checked again on the device before the run, and needs GLIBC 2.34 against
+the device's 2.43. It was not executed before the run. It is byte for byte
+the 1.97.1 binary of "The comparison" (built there from `b398384b44`): the
+commits between change no code it compiles, so the code this run timed is
+the code that comparison read.
+
+**Conditions**, none of them a line: at the start 1.8 GHz, 46.7 °C, load
+0.15; at the end 1.6 GHz, 55.0 °C, load 1.00; over the run, 405,588 of
+405,850 `time_in_state` ticks (99.94 %) at 1.8 GHz, the rest spread over
+1.2 to 1.7 GHz; `total_trans` 2,615,691 → 2,616,706; the under-voltage
+alarm 0 at both ends; nothing else over 0.5 % CPU at either end. `vcgencmd
+get_throttled` needs root and was recorded as unreadable. One SSH login
+reached the device at about 04:05:16Z, a minute into the run, to read the
+session log, and left at once; no other login was made until the run had
+ended.
+
+**Captures**, in `rt_p4_mlkem_decaps_timing_20261205_rustc1971_captures/`,
+with `SHA256SUMS`: `floor_registered_attempt1.txt` (the device's SHA-256 of
+the original, `25679546…66bb898beaf`, is kept with the original in the
+estate's private captures), committed with the login in its one process
+line written `<login>`, the only change; `floor_example_rustc_line.txt`
+with the clone's directory written `<clone>` and the toolchain homes
+`<cargo home>` and `<rustup home>`; `floor_rustc_vV.txt`.
+
+### The laptop
+
+Not yet made.

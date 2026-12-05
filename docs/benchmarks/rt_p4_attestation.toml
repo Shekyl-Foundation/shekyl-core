@@ -23,12 +23,15 @@
 #                code differs needs a timing run.
 #
 # Both entries are timing runs under the 2026-10-25 pass line
-# (invalid-vs-invalid differing only in the decrypted message), registered
-# 2026-11-21 and run on the commit that carries the registration,
-# 7297b5cfbc (rt_p4_mlkem_decaps_timing_20261121_message.md): the floor
-# device a second Raspberry Pi 4 (its binary cross-built for aarch64 with the
-# same toolchain and no rustflags), the laptop with +crt-static from
-# rust/.cargo/config.toml. Both passed. The valid-against-invalid difference
+# (invalid-vs-invalid differing only in the decrypted message), each run on
+# the commit that carries its registration. The floor device: rustc 1.97.1,
+# registered 2026-12-05 and run at c4f05e4be0
+# (rt_p4_mlkem_decaps_timing_20261205_rustc1971.md), its binary cross-built
+# for aarch64 with no rustflags; it passed. The laptop: rustc 1.94.0,
+# registered 2026-11-21 and run at 7297b5cfbc
+# (rt_p4_mlkem_decaps_timing_20261121_message.md), with +crt-static from
+# rust/.cargo/config.toml; it passed, and its 1.97.1 run is registered in
+# the 2026-12-05 record. The valid-against-invalid difference
 # the laptop shows is information under those lines, accepted by the
 # maintainer at the figures that record states (2026-11-21).
 #
@@ -133,10 +136,10 @@ reason = "the other MSVC triple carries the same +crt-static rustflags, and RT-P
 [[run]]
 device = "the floor device (Raspberry Pi 4, Cortex-A72)"
 basis = "timing"
-record = "docs/benchmarks/rt_p4_mlkem_decaps_timing_20261121_message.md"
-commit = "7297b5cfbc"
+record = "docs/benchmarks/rt_p4_mlkem_decaps_timing_20261205_rustc1971.md"
+commit = "c4f05e4be0"
 target = "aarch64-unknown-linux-gnu"
-toolchain = "1.94.0"
+toolchain = "1.97.1"
 rustflags = []
 
 [run.profile_release]
