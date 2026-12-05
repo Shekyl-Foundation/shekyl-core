@@ -85,6 +85,21 @@ pub mod probes {
 /// step rows.
 const PROOF_ROWS: [CenRow; 3] = [I15::ROW, J26::ROW, J27::ROW];
 
+/// The row `class`'s proof is verified under in [`judge_proofs`] — CEN-I15
+/// on a spend, J26 on an emission's fee inputs, J27's verify half on a bond
+/// post's funding — and `None` for the coinbase, which carries no proof.
+/// The one home of the mapping: [`judge_proofs`] records the other rows of
+/// [`PROOF_ROWS`] vacuous by it, and a pass read without its claim
+/// ([`crate::StatelessPass::standing_under`]) drops this row by it.
+pub(crate) const fn proof_row(class: &TxClass) -> Option<CenRow> {
+    match class {
+        TxClass::Spend { .. } => Some(I15::ROW),
+        TxClass::Emission { .. } => Some(J26::ROW),
+        TxClass::BondPost { .. } => Some(J27::ROW),
+        TxClass::Coinbase => None,
+    }
+}
+
 /// The verify rows, run in `form` over the caller's claims (2026-10-16,
 /// `CHAIN_RULES_CRATE.md` §4.6 — the third claim): CEN-I15 on a spend,
 /// CEN-J26 on an emission's fee inputs, CEN-J27's verify half on a bond
@@ -110,20 +125,15 @@ pub(crate) fn judge_proofs(
     claims: &ReferenceClaims,
     coverage: &mut RuleCoverage,
 ) -> Verdict<Option<VerifiedReference>> {
-    let (row, verifies) = match cx.class {
-        TxClass::Spend { .. } => (I15::ROW, true),
-        TxClass::Emission { .. } => (J26::ROW, true),
-        TxClass::BondPost { .. } => (J27::ROW, true),
-        TxClass::Coinbase => (I15::ROW, false),
-    };
+    let verify_row = proof_row(&cx.class);
     for vacuous in PROOF_ROWS {
-        if !verifies || vacuous != row {
+        if verify_row != Some(vacuous) {
             coverage.insert(vacuous);
         }
     }
-    if !verifies {
+    let Some(row) = verify_row else {
         return Ok(None);
-    }
+    };
     let Some(reference) = proof_reference(cx.tx) else {
         // A `Null` CT on a proof-bearing class: CEN-H15 in `tx_form`, and
         // I10's refusal in `validate`. Nothing to verify.

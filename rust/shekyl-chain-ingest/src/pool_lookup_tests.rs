@@ -9,13 +9,15 @@
 //! was told of — judging exactly as the door does, which a pool never told
 //! of a block judges every entry at. A block the owner was not told of, or a
 //! pop, sends every entry to the door. A spend the floor has risen past is
-//! refused by the lookup's policy, as by the door's.
+//! refused by the lookup's policy, as by the door's. A spend whose reference
+//! aged out reaches the door's refusal with its step 1 not run again: its
+//! pass stands without the claim, as step 1 would record it.
 
 use std::sync::Arc;
 
 use shekyl_chain_rules::{
-    admissible_references, newest_admissible_reference, AdmissionPolicy, CenRow, HeaderView,
-    PolicyRefused, PolicyRow, RuleSet, Tip,
+    admissible_references, judge_lone_stateless, newest_admissible_reference, AdmissionPolicy,
+    CenRow, HeaderView, PolicyRefused, PolicyRow, RuleSet, StatelessPass, Tip,
 };
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_harness_spender::Spender;
@@ -28,7 +30,7 @@ use shekyl_types::{BlockHeight, TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
 use crate::pool_door_tests::{matured, AT};
-use crate::pool_owner_support::{held, offer, pool_owner, WAIT};
+use crate::pool_owner_support::{held, offer, pool_owner_counted, Under, WAIT};
 use crate::priced::{fee_at, SIZING_FEE};
 use crate::scenario::RULES;
 use crate::test_support::{h, FIRST_SPEND_HEIGHT};
@@ -52,6 +54,21 @@ fn at_tip<R>(store: &ChainStore, f: impl FnOnce(&SnapshotView<'_>, &RuleSet) -> 
     let view = SnapshotView::new(&snapshot);
     let connecting = Tip::connecting_height(view.tip().expect("the tip").as_ref());
     f(&view, &RULES.in_force(connecting))
+}
+
+/// `tx`'s step 1 at `store`'s tip, judged afresh.
+fn step1(store: &ChainStore, tx: &Transaction) -> StatelessPass {
+    at_tip(store, |view, rule_set| {
+        let at = AtTip::read(view, *rule_set).expect("the tip's facts");
+        judge_lone_stateless(
+            tx,
+            rule_set,
+            &shekyl_network::HARNESS_NETWORK_ID,
+            at.claims(),
+            None,
+        )
+        .expect("step 1 admits it")
+    })
 }
 
 /// A pool the test drives itself, told of a block only when the test tells
@@ -164,10 +181,13 @@ async fn a_reconcile_by_lookup_judges_as_the_door_does() {
     assert_ne!(conflicted.txid_parts().hash, rival.txid_parts().hash);
 
     let store: Arc<ChainStore> = x.store();
-    let owner = pool_owner(&store, WALL);
+    let (owner, probe) = pool_owner_counted(&store, WALL, &Under::harness());
     let node = owner.node();
     let operator = owner.operator();
     x.wire_pool(Some(owner.node())).await;
+    // The aging spend's step 1 where it is admitted, its reference claimed.
+    let aging_pass = step1(&store, &aging);
+    assert!(aging_pass.proven().is_some(), "admitted on its reference");
 
     // No reconcile has finished: nothing to look up from.
     assert_eq!(reconcile(&node).recheck, Recheck::Door);
@@ -181,10 +201,27 @@ async fn a_reconcile_by_lookup_judges_as_the_door_does() {
     }
     let mut door = Direct::holding(&store, &spends);
 
+    // Every offer's step 1 has run: an answer comes after its proofs.
+    let runs = probe.runs();
     x.mine_listing(vec![mined_one.clone(), rival])
         .await
         .unwrap_or_else(|outcome| panic!("the block connects: {outcome}"));
+    // The aging spend's reference has no claim at the new tip. Its kept
+    // pass stands as step 1 judges it afresh there, so the owner runs no
+    // step 1 for it before the door refuses it at CEN-I11.
+    at_tip(&store, |view, rule_set| {
+        let at = AtTip::read(view, *rule_set).expect("the tip's facts");
+        let network = shekyl_network::HARNESS_NETWORK_ID;
+        let afresh = judge_lone_stateless(&aging, rule_set, &network, at.claims(), None)
+            .expect("step 1 admits it without a claim");
+        assert_eq!(afresh.proven(), None, "the reference has no claim");
+        assert_eq!(
+            aging_pass.standing_under(&aging, rule_set, &network, at.claims()),
+            Some(afresh)
+        );
+    });
     let looked = reconcile(&node);
+    assert_eq!(probe.runs(), runs, "no step 1 ran for the aged-out spend");
     let judged = door.reconcile(&store);
 
     assert_eq!(looked.recheck, Recheck::Lookup { stood: 1 });

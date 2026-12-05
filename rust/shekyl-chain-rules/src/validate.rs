@@ -409,15 +409,66 @@ impl StatelessPass {
         network: &NetworkId,
         claims: &ReferenceClaims,
     ) -> bool {
-        let now = crate::rules::tx_against::proof_reference(tx).and_then(|reference| {
-            claims
-                .get(&reference)
-                .map(|claim| VerifiedReference { reference, claim })
-        });
-        self.rule_set == *rule_set
-            && self.network == *network
-            && self.proven == now
-            && self.txid == tx.txid_parts().hash
+        self.proven == claimed(tx, claims) && self.judged(tx, rule_set, network)
+    }
+
+    /// The pass step 1 would yield for `tx` under `rule_set` on `network`
+    /// against `claims`, read off this one with nothing verified again:
+    /// this pass while it [holds](Self::holds_under); this pass without its
+    /// verified reference when that reference has no claim now; `None` when
+    /// step 1 must run.
+    ///
+    /// The second case is a reference that left CEN-I11's window or the
+    /// chain. Step 1 verifies a proof only against a claim
+    /// ([`judge_proofs`]); every other row it ran read the transaction
+    /// alone, which the same hash, rule set and network leave as they were.
+    /// So with no claim step 1's verdict is this one's, with no reference
+    /// and without the proof's row. The view-bound half then refuses the
+    /// transaction, CEN-I7 if a key image is spent and else I10 or I11, as
+    /// it would after step 1, and the signatures and range proof were not
+    /// verified again on the way to that refusal (`POOL_OWNER_ROUND.md`
+    /// §5i, *Aged out*).
+    #[must_use]
+    pub fn standing_under(
+        &self,
+        tx: &Transaction,
+        rule_set: &RuleSet,
+        network: &NetworkId,
+        claims: &ReferenceClaims,
+    ) -> Option<Self> {
+        let now = claimed(tx, claims);
+        let standing = if self.proven == now {
+            *self
+        } else if self.proven.is_some() && now.is_none() {
+            self.unproven(tx)?
+        } else {
+            return None;
+        };
+        self.judged(tx, rule_set, network).then_some(standing)
+    }
+
+    /// Whether this pass judged `tx` under `rule_set` on `network`: the
+    /// same rule set, network and hash.
+    fn judged(&self, tx: &Transaction, rule_set: &RuleSet, network: &NetworkId) -> bool {
+        self.rule_set == *rule_set && self.network == *network && self.txid == tx.txid_parts().hash
+    }
+
+    /// This pass as step 1 records it with no claim for its reference: no
+    /// verified reference, and the class's proof row
+    /// ([`proof_row`](rules::proofs::proof_row)) dropped, since
+    /// [`judge_proofs`] records it only on a verify. `None` for a
+    /// transaction with no class, which no pass judged.
+    fn unproven(&self, tx: &Transaction) -> Option<Self> {
+        let verify_row = rules::proofs::proof_row(&lone_class(tx)?);
+        let mut coverage = RuleCoverage::EMPTY;
+        for row in self.coverage.iter().filter(|row| Some(*row) != verify_row) {
+            coverage.insert(row);
+        }
+        Some(Self {
+            proven: None,
+            coverage,
+            ..*self
+        })
     }
 
     /// Whether `tx`, admitted at a tip with this pass, is admitted by the
@@ -443,23 +494,39 @@ impl StatelessPass {
         network: &NetworkId,
         claims: &ReferenceClaims,
     ) -> bool {
-        // The class's own rows are recorded by the judgement; this reads
-        // only the class.
-        let mut unrecorded = RuleCoverage::EMPTY;
-        let class = rules::tx::TxClass::derive(
-            tx,
-            TxSlot::Lone,
-            rules::TxKind::of(TxSlot::Lone),
-            &mut unrecorded,
-        );
         self.proven.is_some()
-            && matches!(class, Ok(rules::tx::TxClass::Spend { .. }))
+            && matches!(lone_class(tx), Some(rules::tx::TxClass::Spend { .. }))
             && self.holds_under(tx, rule_set, network, claims)
     }
 }
 
+/// What `tx`'s reference is claimed as in `claims`, as a [`StatelessPass`]
+/// records it: `None` when it names no reference or the reference has no
+/// claim.
+fn claimed(tx: &Transaction, claims: &ReferenceClaims) -> Option<VerifiedReference> {
+    rules::tx_against::proof_reference(tx).and_then(|reference| {
+        claims
+            .get(&reference)
+            .map(|claim| VerifiedReference { reference, claim })
+    })
+}
+
+/// `tx`'s class at [`TxSlot::Lone`], or `None` when it has none. The
+/// class's own rows are recorded by the judgement; this reads only the
+/// class.
+fn lone_class(tx: &Transaction) -> Option<rules::tx::TxClass> {
+    let mut unrecorded = RuleCoverage::EMPTY;
+    rules::tx::TxClass::derive(
+        tx,
+        TxSlot::Lone,
+        rules::TxKind::of(TxSlot::Lone),
+        &mut unrecorded,
+    )
+    .ok()
+}
+
 /// [`judge_slot_stateless`] at [`TxSlot::Lone`], as a [`StatelessPass`] —
-/// or `prior` itself when it [still holds](StatelessPass::holds_under), and
+/// or what `prior` [still stands as](StatelessPass::standing_under), and
 /// nothing is verified again: no signature, no range proof, no FCMP++
 /// proof. `form` never passes a prior: a block's proofs are verified in
 /// its own judgement (`E5-Q8`).
@@ -474,8 +541,8 @@ pub fn judge_lone_stateless(
     claims: &ReferenceClaims,
     prior: Option<&StatelessPass>,
 ) -> Verdict<StatelessPass> {
-    if let Some(pass) = prior.filter(|pass| pass.holds_under(tx, rule_set, network, claims)) {
-        return Ok(*pass);
+    if let Some(pass) = prior.and_then(|pass| pass.standing_under(tx, rule_set, network, claims)) {
+        return Ok(pass);
     }
     let mut coverage = RuleCoverage::EMPTY;
     let proven = judge_slot_stateless(tx, TxSlot::Lone, rule_set, network, claims, &mut coverage)?;

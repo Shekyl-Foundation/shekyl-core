@@ -764,3 +764,84 @@ fn only_a_spend_with_its_reference_in_the_window_stands_on_an_extension() {
         assert!(!stands(&tx, &pass, &one_on));
     }
 }
+
+/// A pass whose reference has no claim now stands as step 1 would record it
+/// with no claim: no reference, and its class's proof row dropped (step 1
+/// records it only on a verify). One whose claim holds stands as it is; one
+/// under another rule set, or whose reference is claimed differently now,
+/// does not, and step 1 runs again.
+#[test]
+fn a_pass_whose_reference_left_the_claims_stands_without_it() {
+    use crate::harness::fixture::{anchored_on, chain_of, listed_on};
+    use crate::rules::tx::{bond_post, emission, spend, with_inputs};
+    let network = shekyl_network::HARNESS_NETWORK_ID;
+    let base = spendable_chain();
+    let one_on = chain_of(crate::REFERENCE_BLOCK_MIN_AGE.to_raw() + 1);
+    let aged = chain_of(crate::REFERENCE_BLOCK_MAX_AGE.to_raw() + 2);
+    let standing = |tx: &Transaction, pass: &StatelessPass, at: &MockChain| {
+        pass.standing_under(tx, &RuleSet::GENESIS, &network, &in_window_of(at))
+    };
+    // Each proof-bearing class, its pass recording every proof row as
+    // step 1 does on a verify.
+    let classes = [
+        (listed_on(&base, [0x52; 32]), CenRow::I15),
+        (
+            anchored_on(&base, with_inputs(vec![bond_post(), spend(1)])),
+            CenRow::J27,
+        ),
+        (
+            anchored_on(&base, with_inputs(vec![emission(), spend(1)])),
+            CenRow::J26,
+        ),
+    ];
+    for (tx, verify_row) in &classes {
+        let mut pass = pass_on(&base, tx);
+        for row in [CenRow::I15, CenRow::J26, CenRow::J27, CenRow::H19] {
+            pass.coverage.insert(row);
+        }
+        assert!(pass.proven().is_some(), "{verify_row}: a proven fixture");
+        // Its claim holds one block on: the pass itself.
+        assert_eq!(standing(tx, &pass, &one_on), Some(pass));
+        // Its reference aged out: the pass without its reference or its
+        // class's proof row, every other row kept.
+        let without = standing(tx, &pass, &aged).expect("it stands without its reference");
+        assert_eq!(without.proven(), None);
+        assert!(!without.coverage().contains(*verify_row), "{verify_row}");
+        for row in pass.coverage().iter().filter(|row| row != verify_row) {
+            assert!(without.coverage().contains(row), "{verify_row}: {row} kept");
+        }
+        // Read again at the aged tip, it holds as it is.
+        assert_eq!(standing(tx, &without, &aged), Some(without));
+        // Another rule set: not the judgement there, claim or no claim.
+        let levered = RuleSet::GENESIS.with_levers(
+            core::num::NonZeroU128::new(7),
+            crate::CappedEpoch::PRODUCTION,
+        );
+        for at in [&one_on, &aged] {
+            assert_eq!(
+                pass.standing_under(tx, &levered, &network, &in_window_of(at)),
+                None
+            );
+        }
+    }
+
+    // A reference claimed differently now than when the proof verified:
+    // step 1 must verify it against the new claim.
+    let (spent, _) = &classes[0];
+    let pass = pass_on(&base, spent);
+    let verified = pass.proven().expect("a proven fixture");
+    let moved = StatelessPass {
+        proven: Some(VerifiedReference {
+            claim: crate::block::ReferenceClaim {
+                root: shekyl_types::CurveTreeRoot::from_bytes([0xee; 32]),
+                ..verified.claim
+            },
+            ..verified
+        }),
+        ..pass
+    };
+    assert_eq!(standing(spent, &moved, &one_on), None);
+    // A pass for another transaction is not this one's.
+    let (other, _) = &classes[1];
+    assert_eq!(standing(other, &pass, &aged), None);
+}

@@ -539,18 +539,23 @@ impl Pool {
     }
 
     /// Entries whose step 1 must run before the next reconcile: none yet
-    /// (a planted entry), or a pass whose claim no longer holds at `at` (a
-    /// reorg moved its reference, it aged out of the window, or the rule set
-    /// changed). The caller runs step 1 off the owner's thread and stages
-    /// it ([`Pool::stage_step1`]), so [`Pool::reconcile`] verifies nothing
-    /// on it. Reads nothing; verifies nothing.
+    /// (a planted entry), or a pass that no longer stands at `at` (a reorg
+    /// moved its reference's claim, or the rule set changed). A pass whose
+    /// reference has no claim at `at` (it aged out of the window, or left
+    /// the chain) still stands, without its reference
+    /// ([`StatelessPass::standing_under`]): its step 1 is not run again,
+    /// and the door refuses it on the view-bound half. The caller runs step
+    /// 1 off the owner's thread and stages it ([`Pool::stage_step1`]), so
+    /// [`Pool::reconcile`] verifies nothing on it. Reads nothing; verifies
+    /// nothing.
     #[must_use]
     pub fn needing_step1(&self, at: &AtTip) -> Vec<(TxHash, Arc<Transaction>)> {
         self.held
             .iter()
             .filter(|(_, held)| {
                 !held.pass.as_ref().is_some_and(|pass| {
-                    pass.holds_under(&held.tx, at.rule_set(), self.network(), at.claims())
+                    pass.standing_under(&held.tx, at.rule_set(), self.network(), at.claims())
+                        .is_some()
                 })
             })
             .map(|(txid, held)| (*txid, Arc::clone(&held.tx)))
