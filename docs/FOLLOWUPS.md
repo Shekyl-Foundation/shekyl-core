@@ -21,6 +21,11 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **The GUI builds core's crates on its own toolchain and profile, which the rustc 1.97.1 pin has not reached.** `shekyl-gui-wallet` still pins rustc 1.94.0 and sets no build profile, so its release build of core's crates runs with overflow checks off, unlike core's. The dependency-shape scan of the 1.97.1 miscompile review covered core's release graph, not the GUI's own. The three move together: the GUI's pin to 1.97.1, a profile that matches core's, and the scan over the GUI's graph (Rick, 2026-12-05: a core PR does not wait on the GUI).
   - Owner: the GUI sync lane, in `shekyl-gui-wallet` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (`CA-2`: a toolchain move re-checks every shipped build of the crypto crates)
   - Target: pre-genesis
+
+- **The release gate's Memcheck step has never reached valgrind in CI, so it must before the next release cut.** `depends.yml`'s step "ct-gate: the Memcheck probe over the divisor path", in a `workflow_dispatch` run with `ct_gate`, runs in the `ubuntu:22.04` container on Python 3.10. Its first line, `check_crypto_closure.py --lock docs/formal/checkct/ctprobe/Cargo.lock`, imports `tomllib` (3.11) and stops the step (dispatch run 47561505077). That line duplicates `ct-gate.yml:104`, which checks the same lock on every PR. The 1.97.1 pin's Memcheck evidence is the Crypto Audit lane's own runs (Rick, 2026-12-05). Falsify by: a `ct_gate` dispatch whose Memcheck step runs the divisor path under valgrind and passes.
+  - Owner: the CI lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (the probe's release and toolchain-bump run)
+  - Target: pre-genesis (due: before the next release cut; the step is part of the release gate)
+
 - **`unsafe_code = "deny"` is set at each crate root by hand, and no integration-test root carries it.** Rule 45 requires the lint at every crate root, and each integration test is one; a `[workspace.lints.rust]` entry, with the two crates rule 145 allows `unsafe_code` overriding it, would hold every root by construction. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
   - Owner: the structural lane, after the 1.97.1 pin — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain and lint enforcement)
   - Target: pre-genesis (trigger: the 1.97.1 pin merges)
