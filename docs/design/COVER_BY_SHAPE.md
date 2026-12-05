@@ -57,6 +57,8 @@ Rick: "If a transaction (or part of one) is indistinguishable from the rest of t
 
 ### `CBS-E1` — measure the texture first — RULED 2026-11-20 (Rick): from outside the daemon
 
+**Results, 2026-12-05:** [`cbs_e1_link_texture_20261120.md`](../benchmarks/cbs_e1_link_texture_20261120.md), with the reduced tables beside it.
+
 - **Problem.** "Ordinary size" and "ordinary pace" are not known numbers.
 - **Ruling.** The texture is read the way the watcher reads it: bytes on each connection over time, captured on the host, with no daemon change. Nothing for this is built in `shekyl-core`, and nothing lands in alpha.12's tree.
 - **Universality.** The capture reads each connector's wire, so the texture is measured per connector. The rule derived from it is still one rule in the relay (`CBS-R3`), set by the connector where a transaction stands out most.
