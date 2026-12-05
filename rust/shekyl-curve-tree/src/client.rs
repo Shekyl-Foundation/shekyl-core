@@ -232,7 +232,10 @@ pub enum ClientError {
     /// (it also covers registrations the fold never saw). A held position
     /// the recomputation does not produce means the two orders have
     /// diverged, and every capture keyed on the fold's coordinate is then
-    /// keyed on the wrong leaf.
+    /// keyed on the wrong leaf. [`CurveTreeClient::spend_ready`] reports a
+    /// held position whose output is no longer registered the same way: the
+    /// recomputation, which keeps only registered outputs, would not produce
+    /// it either.
     ///
     /// Reported rather than repaired: reconciliation would otherwise
     /// silently overwrite one order's coordinates with the other's, and

@@ -48,7 +48,9 @@ impl SpendReadiness {
     /// # Errors
     ///
     /// [`ClientError::Poisoned`]: the registry may not match the store;
-    /// [`ClientError::Store`] when the ring cannot be read.
+    /// [`ClientError::OwnedPositionDrift`]: a resolved position names an
+    /// output no longer registered; [`ClientError::Store`] when the ring
+    /// cannot be read.
     pub(crate) fn read(client: &CurveTreeClient) -> Result<Self, ClientError> {
         Ok(Self {
             anchors: client.snapshot_span()?,

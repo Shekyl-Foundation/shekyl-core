@@ -293,17 +293,25 @@ impl CurveTreeClient {
     /// # Errors
     ///
     /// [`ClientError::Poisoned`]: the registry may not match the store.
+    /// [`ClientError::OwnedPositionDrift`]: a resolved position names an
+    /// output the registry no longer holds. Every change that drops a
+    /// registration drops its position too (the sweep drops both; a rollback
+    /// drops a removed output's registration, and its position lies past the
+    /// surviving leaves), so this is the client's own two views
+    /// disagreeing. It is reported, never read as fewer ready outputs.
     pub fn spend_ready(&self) -> Result<BTreeSet<(Gindex, OneTimePubkey)>, ClientError> {
         self.ensure_live()?;
-        Ok(self
-            .owned_positions
-            .values()
-            .filter_map(|gindex| {
+        self.owned_positions
+            .iter()
+            .map(|(position, gindex)| {
                 self.owned_outputs
                     .get(gindex)
                     .map(|output_key| (*gindex, *output_key))
+                    .ok_or(ClientError::OwnedPositionDrift {
+                        position: *position,
+                    })
             })
-            .collect())
+            .collect()
     }
 
     /// How many expected outputs this client has seen arrive under a

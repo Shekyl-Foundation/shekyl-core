@@ -420,3 +420,23 @@ fn the_spend_ready_set_holds_only_registered_and_resolved_outputs() {
         Err(crate::ClientError::Poisoned)
     ));
 }
+
+/// A resolved position whose output is no longer registered is the client's
+/// two views disagreeing, and the spend-ready set refuses to answer rather
+/// than leave the output out: a silent omission would show money as still
+/// syncing for a reason no refresh clears.
+#[test]
+fn a_resolved_position_without_its_registration_is_reported_not_dropped() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION, SHARES_NODE]);
+    let (gindex, _) = pair(OWNED_POSITION);
+    let position = client
+        .owned_positions
+        .iter()
+        .find_map(|(position, held)| (*held == gindex).then_some(*position))
+        .expect("the drained output's position is resolved");
+    client.owned_outputs.remove(&gindex);
+    assert!(matches!(
+        client.spend_ready(),
+        Err(crate::ClientError::OwnedPositionDrift { position: reported }) if reported == position
+    ));
+}
