@@ -133,7 +133,8 @@ fn priced_floors<F>(
 /// (module docs): the tip, the height a block carrying a transaction would
 /// connect at, the rule set in force there, the claim of every header in
 /// CEN-I11's window, and the relay floors the window recorded. Built only
-/// by [`AtTip::read`], from one view, so its parts agree with each other.
+/// by [`AtTip::read`], from one view, so its parts agree with each other;
+/// a test build may replace the floors (`with_floors`).
 #[derive(Clone, Debug)]
 pub struct AtTip {
     tip: Option<Tip>,
@@ -225,6 +226,22 @@ impl AtTip {
             asked: self.connecting,
             now: Tip::connecting_height(now.as_ref()),
         })
+    }
+}
+
+#[cfg(any(test, feature = "owner-test-seams"))]
+impl AtTip {
+    /// These facts with the relay floors `floors` in place of the ones the
+    /// window recorded: for the tests of a reconcile whose floors rose
+    /// since an entry was admitted. No regtest chain raises its floor: its
+    /// volume stays under the release multiplier's lower clamp, so only the
+    /// falling base reward moves it. Test builds only.
+    #[must_use]
+    pub fn with_floors(self, floors: Vec<u64>) -> Self {
+        Self {
+            floors: floors.into(),
+            ..self
+        }
     }
 }
 

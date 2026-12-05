@@ -520,10 +520,12 @@ Rick ruled all three as recommended on 2026-12-05.
 
 **The proof, as built so far.** `pool_lookup_tests` runs over real spends with the production wiring: the connector tells the owner, and the owner reconciles. One block mines a spend and a rival of another, and pushes a third's reference out of the window. The owner's lookup and a pool never told of the block, judged at the door, decide the same entries for the same reasons (Mined, I7, I11, and one kept by lookup) and hold the same entries and key images. An untold block and a pop each send every entry to the door. A told block after a door reconcile is looked up again. `committed_tests` pins the ledger's conditions one by one. Each condition, the spent-image check, and the connector's send have a red edit that fails.
 
+**A fee refusal after the floor rises.** No regtest chain raises its relay floor, so neither the scenario nor Chain L can produce this cause. A probe mining 400 empty blocks moved the floor once, from 23,210 to 23,209. Listing eight spends in one block left it at 23,210 for the next twelve. The reason is in the floor's correction `C = (1−σ)·M_r/(1−b)`: the release multiplier `M_r` is clamped below at `release_min` until the volume window averages 0.8 of the 50-a-block baseline, and Chain L's 836 transactions over 5,179 blocks are a small fraction of that. So the floor only falls, with the base reward. The lookup's policy arm is bitten through a test seam instead (`owner-test-seams`: `AtTip::with_floors`, `CommittedBlock::empty`). Two real spends are held, one paying the floor and one paying twice it. One empty block is told, and both pools reconcile at twice the recorded floors. The lookup judges both (`Lookup { stood: 2 }`) and its policy refuses the first at CEN-M3, as the door does. The red edit, the lookup without `policy_at`, keeps the refused spend and fails.
+
 **Still to land in this PR.**
 
 - RV-Q4, J25's two proofs kept by the anchor: a chain-rules commit with its own red edit.
-- The Chain L replay above, two pools block by block, with every cause it names, including a fee refusal after a floor rises, which the short scenario cannot produce.
+- The Chain L replay above, two pools block by block, with every cause it names that a regtest chain produces: mined, spent by a block, aged out, and the full path's triggers. The fee refusal after a floor rises is not among them (above). The replay's figures are compared only at `Lookup` reconciles against a pool that reported `Door`, and none is compared against a reference-height index, which the build does not have.
 - The floor device's reconcile at the design load.
 
 ## 6. Wargame

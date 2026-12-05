@@ -8,18 +8,22 @@
 //! did, and the owner's next reconcile looks its spends up in the blocks it
 //! was told of — judging exactly as the door does, which a pool never told
 //! of a block judges every entry at. A block the owner was not told of, or a
-//! pop, sends every entry to the door.
+//! pop, sends every entry to the door. A spend the floor has risen past is
+//! refused by the lookup's policy, as by the door's.
 
 use std::sync::Arc;
 
 use shekyl_chain_rules::{
     admissible_references, newest_admissible_reference, AdmissionPolicy, CenRow, HeaderView,
-    RuleSet, Tip,
+    PolicyRefused, PolicyRow, RuleSet, Tip,
 };
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_harness_spender::Spender;
 use shekyl_mempool::owner::{Answer, NodeDoor};
-use shekyl_mempool::{Admission, AtTip, Judged, Pool, ReadScope, Recheck, Reconciled, Removed};
+use shekyl_mempool::{
+    Admission, AtTip, CommittedBlock, Judged, Pool, ReadScope, Recheck, Reconciled, Removed,
+    TipChange,
+};
 use shekyl_types::{BlockHeight, TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
@@ -50,10 +54,11 @@ fn at_tip<R>(store: &ChainStore, f: impl FnOnce(&SnapshotView<'_>, &RuleSet) -> 
     f(&view, &RULES.in_force(connecting))
 }
 
-/// A pool never told of a block: its every reconcile is the door's.
-struct AtTheDoor(Pool);
+/// A pool the test drives itself, told of a block only when the test tells
+/// it: never told, its every reconcile is the door's.
+struct Direct(Pool);
 
-impl AtTheDoor {
+impl Direct {
     fn holding(store: &ChainStore, spends: &[&Transaction]) -> Self {
         at_tip(store, |view, rule_set| {
             let mut pool =
@@ -80,8 +85,17 @@ impl AtTheDoor {
     }
 
     fn reconcile(&mut self, store: &ChainStore) -> Reconciled {
+        self.reconcile_with(store, |at| at)
+    }
+
+    /// Reconcile at the facts `facts` makes of the tip's.
+    fn reconcile_with(
+        &mut self,
+        store: &ChainStore,
+        facts: impl FnOnce(AtTip) -> AtTip,
+    ) -> Reconciled {
         at_tip(store, |view, rule_set| {
-            let at = AtTip::read(view, *rule_set).expect("the tip's facts");
+            let at = facts(AtTip::read(view, *rule_set).expect("the tip's facts"));
             self.0
                 .reconcile(view, &at, &AdmissionPolicy::GENESIS)
                 .expect("it reconciles")
@@ -165,7 +179,7 @@ async fn a_reconcile_by_lookup_judges_as_the_door_does() {
             "{answer:?}"
         );
     }
-    let mut door = AtTheDoor::holding(&store, &spends);
+    let mut door = Direct::holding(&store, &spends);
 
     x.mine_listing(vec![mined_one.clone(), rival])
         .await
@@ -241,3 +255,74 @@ async fn a_reconcile_by_lookup_judges_as_the_door_does() {
 /// the next connecting height is the first that holds its output.
 const REFERENCE_SPAN: u64 =
     shekyl_chain_rules::REFERENCE_BLOCK_MAX_AGE.to_raw() - (AT - FIRST_SPEND_HEIGHT);
+
+/// How far the floors rise under the held spends: by this factor.
+const FLOOR_RISE: u64 = 2;
+
+/// Two spends held at the floor and one block on, the floors risen by
+/// [`FLOOR_RISE`]: the one that paid the old floor is refused at CEN-M3,
+/// and the one that paid the risen floor stands, by the lookup as at the
+/// door. No regtest chain raises its floor (`AtTip::with_floors`), so both
+/// reconciles read the risen floors through that seam; the chain, the
+/// spends and their passes are real.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_floor_risen_past_a_held_spend_refuses_it_on_the_lookup_as_at_the_door() {
+    let (mut x, mined) = matured("pool-lookup-floor").await;
+    let floor = x.connecting_relay_floor().await;
+    let spender = Spender::on(x.network_id(), &mined);
+    let wallet = x.wallet();
+    let paying_at = |coinbase: u64, rate: u64| {
+        let sized = spender.spend_coinbase(wallet, h(coinbase), h(AT), SIZING_FEE);
+        spender.spend_coinbase(wallet, h(coinbase), h(AT), fee_at(&sized, rate))
+    };
+    let priced_out = paying_at(0, floor);
+    let paying = paying_at(1, floor * FLOOR_RISE);
+
+    let store: Arc<ChainStore> = x.store();
+    let spends = [&priced_out, &paying];
+    let mut looked = Direct::holding(&store, &spends);
+    let mut door = Direct::holding(&store, &spends);
+    // The looked-up pool's base: a finished reconcile at the tip it admitted
+    // at.
+    assert_eq!(looked.reconcile(&store).recheck, Recheck::Door);
+
+    let parent = mined.last().expect("the matured prefix").hash;
+    let block = x.mine(1).await.remove(0);
+    looked
+        .0
+        .note_committed(TipChange::Extended(vec![CommittedBlock::empty(
+            Tip {
+                height: block.height,
+                hash: block.hash,
+            },
+            parent,
+        )]));
+    let risen = |at: AtTip| {
+        let floors = at.floors().iter().map(|floor| floor * FLOOR_RISE).collect();
+        at.with_floors(floors)
+    };
+    let looked_up = looked.reconcile_with(&store, risen);
+    let judged = door.reconcile_with(&store, risen);
+
+    // Both are judged by lookup, and its policy refuses one: the refusal
+    // is the lookup's own, not the door's.
+    assert_eq!(looked_up.recheck, Recheck::Lookup { stood: 2 });
+    assert_eq!(judged.recheck, Recheck::Door);
+    assert_eq!(looked_up.admitted, judged.admitted, "the same entries stay");
+    assert_eq!(
+        looked_up.removed, judged.removed,
+        "and leave, for the same reasons"
+    );
+    let id = |tx: &Transaction| tx.txid_parts().hash;
+    assert_eq!(looked_up.admitted, vec![id(&paying)]);
+    assert_eq!(
+        looked_up.removed,
+        vec![(
+            id(&priced_out),
+            Removed::Refused(Judged::Policy(PolicyRefused {
+                rule: PolicyRow::M3
+            }))
+        )]
+    );
+    x.close().await;
+}
