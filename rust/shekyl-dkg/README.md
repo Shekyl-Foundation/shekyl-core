@@ -23,7 +23,7 @@ Before being smashed, this crate was [audited by Cypher Stack in March 2023](
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-dkg` as the workspace crate `shekyl-dkg`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg` to this crate from `104c0d4492`: every later commit on serai's `next` that touches it is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg` to this crate. Every commit on serai's `next` from `104c0d4492` to `f483295da9` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit

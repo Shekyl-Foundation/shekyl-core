@@ -43,7 +43,7 @@ This library is usable under no_std.
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-transcript` as the workspace crate `shekyl-transcript`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/transcript` to this crate from `900a6612d7`: every later commit on serai's `next` that touches it is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/transcript` to this crate. Every commit on serai's `next` from `900a6612d7` to `f483295da9` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -93,3 +93,33 @@ In serai, from the audited commit to `900a6612d7`, newest first (24 commits touc
 | `4ed819fc` | 2023-03-16 | Document crypto crates with audit notices |
 | `caf37527` | 2023-03-16 | Merge branch 'develop' into crypto-tweaks |
 | `375887bb` | 2023-01-11 | Update licenses |
+
+### Upstream commits read
+
+The upstream watch maps serai's `crypto/transcript` to this crate from `900a661`; these are the commits on serai's `next` up to `f483295` that touch that path, each ported here or recorded with its reason.
+The watch reads `next`'s first-parent line, so the commits a merge brought onto it are read too, each listed just before its merge.
+
+| Upstream commit | What it changes | Taken? |
+|---|---|---|
+| `8013c56` | Sets the crate's MSRV to 1.73. | No: upstream's MSRV. This crate takes the workspace's `rust-version`. |
+| `677a2e5` | Drops the unused `subtle` dependency. | No: upstream's manifest. |
+| `8c36610` | The merge of serai's `develop` into `next`. | Nothing of its own: the commits it brought are read on their own. Its tree at this path is `develop`'s, so the state of `8013c56` gave way to `900a661`'s, which Shekyl holds. |
+| `e3e4132` | Updates the licence years. | No: this crate keeps the `LICENSE` its sources were published under. |
+| `12cfa6b` | Drops `std-shims` and its prelude import, raising the MSRV to 1.73. | No: upstream's MSRV and manifest. |
+| `90bc364` | Moves to digest and blake2 0.11 release candidates, whose `core_api` is `block_api`. | No: dependency versions. Shekyl's transcript is on digest and blake2 0.10. |
+| `a141dea` | Removes `SecureDigest`, the bound that a transcript's hash outputs at least 256 bits, and moves to newer release candidates. | No: Shekyl keeps the bound; shekyl-ciphersuite's `Ciphersuite::H` requires it. |
+| `87ee879` | `doc_auto_cfg` becomes `doc_cfg`. | No: it applies only under `--cfg docsrs`, which Shekyl's builds and CI do not set. |
+| `4d16741` | `as_u8` takes `self` by value, and a semicolon, under Rust 1.92's clippy. | No: upstream's lint policy. This crate is under the workspace lints. |
+| `50a705e` | Updates the licence years. | No: as `e3e4132`. |
+| `ae625e0` | `cargo update`: the blake2 and sha2 requirements. | No: blake2 and sha2 0.11, which this crate does not use. |
+| `7de494d` | Names the copyright holders "Serai Contributors" in `LICENSE`. | No: as `e3e4132`. |
+| `2a1937b` | `cargo update`: the sha2 dev-dependency requirement. | No: as `ae625e0`. |
+| `da2a51f` | A type annotation in the `Zeroize` implementation's `mark_read`. | No: the same code, for a newer compiler. |
+| `846fbb2` | Replaces `Zeroize`, which absorbs two blocks of `0xFF` into the hash, with `ZeroizeOnDrop`. `RecommendedTranscript` becomes a Blake2b-512 of serai's own whose state and buffer are cleared on drop, so the copy that `challenge` finalizes is cleared too. Its output is Blake2b-512's. | No: it is built on digest and blake2 0.11 (blake2's `zeroize` feature and digest's `buffer_ct_variable!`); this crate is on 0.10, whose Blake2b clears nothing on drop. |
+| `c0e8f0d` | The merge of serai's `next-polkadot-sdk` into `next`. | Nothing of its own: the commits it brought are read on their own. The two merges of `next` into that branch it carries (`3541197`, `6561375`) have none either. |
+| `3a5d4f2` | Names the optional dependencies as features with `dep:`. | No: upstream's manifest. |
+| `47e0042` | The README calls the draft an IRTF draft and its transcript `IrtfTranscript`. | No: README wording. |
+| `e509c4f` | Denies `missing_docs` and documents `Transcript::Challenge`. | No: documentation, under upstream's lints. |
+| `daa2513` | Two `assert!(a != b)` in the tests become `assert_ne!`. | No: the same tests. |
+| `bc1bf4f` (#1255) | Edition 2024, and digest and blake2 requirements of 0.11. | No: upstream's packaging. This crate takes the workspace's edition. |
+| `f736595` | Removes the `Send` bound from `Transcript` and `DigestTranscript`'s hash, and `Send + Sync` from `Transcript::Challenge`. | No: upstream's API direction. |

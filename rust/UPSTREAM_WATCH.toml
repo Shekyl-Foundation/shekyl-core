@@ -159,9 +159,9 @@ name = "serai"
 repository = "https://github.com/serai-dex/serai"
 branch = "next"
 stamp = "from serai's"
-# Read on 2026-12-04: the audit folder at this commit. Each crate's path starts at
-# the commit on `next` holding the sources it was published from (its README,
-# "Provenance"); everything after that is unread.
+# Read to this commit on 2026-12-05: the audit folder, and every commit on `next`
+# from each crate's source commit (its README, "Provenance") to here, ported or
+# recorded in the crate's README, "Upstream commits read".
 reviewed = "f483295da99c35267372d2d8b1c965b4e2dc81c1"
 
 # Cypher Stack's March 2023 audit of `/crypto`, and any crypto audit serai adds.
@@ -178,26 +178,22 @@ crates = ["rust/shekyl-dkg", "rust/shekyl-dkg-dealer", "rust/shekyl-dkg-recovery
 [[upstream.path]]
 upstream = "crypto/schnorr"
 crates = ["rust/shekyl-schnorr"]
-reviewed = "8a1b56a9282efda6e8f1ca92d4b92da7af0e27ef"
 
 # dkg 0.6.1's packaging record names 8424516cbf, a pull request's commit; `next`
 # holds the same tree at this commit.
 [[upstream.path]]
 upstream = "crypto/dkg"
 crates = ["rust/shekyl-dkg"]
-reviewed = "104c0d44921fcedc84e504708035fc69522582dd"
 
 # dkg-dealer and dkg-recovery 0.6.0 name a42c461e07, a pull request's commit;
 # `next` holds the same trees at this commit.
 [[upstream.path]]
 upstream = "crypto/dkg/dealer"
 crates = ["rust/shekyl-dkg-dealer"]
-reviewed = "cc662cb5910b4eaa503d02a748118c9b02822fb3"
 
 [[upstream.path]]
 upstream = "crypto/dkg/recovery"
 crates = ["rust/shekyl-dkg-recovery"]
-reviewed = "cc662cb5910b4eaa503d02a748118c9b02822fb3"
 
 [[upstream.path]]
 upstream = "crypto/dkg/evrf"
@@ -212,12 +208,10 @@ skipped = "dkg-musig, a DKG crate of its own; Shekyl does not take it"
 [[upstream.path]]
 upstream = "crypto/multiexp"
 crates = ["rust/shekyl-multiexp"]
-reviewed = "b26ac40677667369ab93978d9961d6053f7e52eb"
 
 [[upstream.path]]
 upstream = "crypto/ciphersuite"
 crates = ["rust/shekyl-ciphersuite"]
-reviewed = "900a6612d79ae6e884b1b2a13926ff3ce3484d9a"
 
 [[upstream.path]]
 upstream = "crypto/ciphersuite/kp256"
@@ -227,7 +221,6 @@ skipped = "serai's secp256k1 and P-256 ciphersuites, split into a crate of their
 [[upstream.path]]
 upstream = "crypto/transcript"
 crates = ["rust/shekyl-transcript"]
-reviewed = "900a6612d79ae6e884b1b2a13926ff3ce3484d9a"
 
 # No commit in serai's public history holds the sources these two were published
 # from (each README, "Provenance"), so they are watched through their crates.io
