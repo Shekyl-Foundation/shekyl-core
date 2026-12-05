@@ -15,7 +15,7 @@ use crate::zip_exact;
 /// A scalar vector struct with the functionality necessary for Bulletproofs.
 ///
 /// Every elementwise operation between two vectors requires equal lengths, in every build
-/// ([`zip_exact`]); a mismatch panics rather than computing over a truncated vector.
+/// ([`zip_exact()`]); a mismatch panics rather than computing over a truncated vector.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct ScalarVector<F: PrimeField>(pub(crate) Vec<F>);
 
