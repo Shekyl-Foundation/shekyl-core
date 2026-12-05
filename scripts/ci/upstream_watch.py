@@ -181,16 +181,22 @@ def unread(watch: Watch, scratch: str, tip: str) -> list[Unread]:
 
 
 def run(watch: Watch) -> int:
+    """The verdict. Nothing is unread without reading only when every mapping's reviewed commit,
+    its own or the upstream's, is the tip: a path with its own older reviewed commit is read even
+    when the upstream's reviewed commit is the tip, and `unread` refuses one that is off the
+    branch."""
+    starts = {watch.start(m) for m in watch.mappings}
     with tempfile.TemporaryDirectory(prefix="upstream-watch-") as scratch:
         tip = resolve_tip(watch, scratch)
-        if tip == watch.reviewed:
+        if starts == {tip}:
             print(f"upstream watch: {watch.branch} is at the reviewed commit {tip[:10]}; nothing unread")
             return 0
         commits = unread(watch, scratch, tip)
     if not commits:
         print(
-            f"upstream watch: {watch.branch} moved {watch.reviewed[:10]}..{tip[:10]} and no commit "
-            "touches a mapped path; advance `reviewed` when convenient"
+            f"upstream watch: no commit up to {watch.branch}'s tip {tip[:10]} touches a mapped path "
+            f"its reviewed commit has not covered; set `reviewed` in {WATCH_FILE} to the tip and drop "
+            "each path's own `reviewed` when convenient"
         )
         return 0
     print(f"upstream watch: {len(commits)} upstream commit(s) are unread (tip {tip}):")
@@ -262,7 +268,8 @@ def stamps(watch: Watch, root: str) -> int:
 def selftest() -> int:
     """The rules on a local upstream: nothing unread, unread commits named with their crates,
     an unmapped commit ignored, the longest mapping winning, a path with its own older reviewed
-    commit listing what only it has not read, a rewritten history refused, a watch file naming a
+    commit listing what only it has not read, and read even when the upstream's reviewed commit is
+    the tip, a rewritten history refused (for a path's own reviewed commit too), a watch file naming a
     crate that is not here refused; and the stamp check finding an unmapped stamped crate and
     refusing a tree with no stamp at all."""
     failures = 0
@@ -304,8 +311,7 @@ def selftest() -> int:
                 w = watch(reviewed, extra)
                 return unread(w, scratch, resolve_tip(w, scratch))
 
-        with tempfile.TemporaryDirectory() as scratch:
-            check("the reviewed commit at the tip reads nothing", resolve_tip(watch(base), scratch) == base)
+        check("the reviewed commit at the tip reads nothing", run(watch(base)) == 0)
         commit("README.md", "unmapped")
         check("a commit touching no mapped path is not listed", listed(base) == [])
         sub = commit("crypto/a/sub/x.rs", "into the sub-crate")
@@ -333,8 +339,14 @@ def selftest() -> int:
             [(c.sha, c.crates) for c in found]
             == [(old_c, ("rust/b", "rust/c")), (again, ("rust/a", "rust/b", "rust/c"))],
         )
+        check(
+            "a path with its own older reviewed commit is read when the upstream's is the tip",
+            run(watch(again, late)) == 1,
+        )
+        at_tip = (Mapping("app/c", ("rust/c",), again),)
+        check("every reviewed commit at the tip reads nothing", run(watch(again, at_tip)) == 0)
         git("checkout", "-q", "--orphan", "rewritten", cwd=up)
-        commit("crypto/a/src/lib.rs", "rewritten history")
+        rewritten = commit("crypto/a/src/lib.rs", "rewritten history")
         git("branch", "-q", "-D", "main", cwd=up)
         git("branch", "-q", "-m", "main", cwd=up)
         try:
@@ -342,6 +354,11 @@ def selftest() -> int:
             check("a reviewed commit off the branch is refused", False)
         except Refusal:
             check("a reviewed commit off the branch is refused", True)
+        try:
+            run(watch(rewritten, (Mapping("app/c", ("rust/c",), both),)))
+            check("a path's reviewed commit off the branch is refused when the upstream's is the tip", False)
+        except Refusal:
+            check("a path's reviewed commit off the branch is refused when the upstream's is the tip", True)
 
         bad = os.path.join(tmp, "watch.toml")
         with open(bad, "w") as fh:
