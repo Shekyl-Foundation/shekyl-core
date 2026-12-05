@@ -84,7 +84,7 @@ impl Rpc for ClaimSourceDaemon {
         };
         let reply = serde_json::to_vec(&serde_json::json!({ "result": result }))
             .expect("fixture result encodes");
-        let ok = route == "json_rpc";
+        let ok = route == shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
         async move {
             if ok {
                 Ok(reply)
@@ -632,7 +632,7 @@ impl Rpc for ScheduledDaemon {
         };
         let reply = serde_json::to_vec(&serde_json::json!({ "result": result }))
             .expect("fixture result encodes");
-        let ok = route == "json_rpc";
+        let ok = route == shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
         async move {
             if ok {
                 Ok(reply)

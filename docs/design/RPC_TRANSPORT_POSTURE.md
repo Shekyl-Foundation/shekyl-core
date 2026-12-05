@@ -95,9 +95,10 @@ authenticated listener is the channel's, not a plaintext one.
 `ListenAddr` ([`server.rs`](../../rust/shekyl-wallet-rpc/src/server.rs))
 and `AuthConfig` ([`auth.rs`](../../rust/shekyl-wallet-rpc/src/auth.rs))
 are L1's current surface (symbols, not line anchors — the lines moved
-within this round). L2/L3's is the daemon's RPC section, `rpc-admin-listen`
-and `rpc-view-listen`, loopback only
-([`DAEMON_CONFIG_CUTOVER.md`](DAEMON_CONFIG_CUTOVER.md) §2.3; RT-14).
+within this round). L2/L3's is the daemon's RPC section: the owner's socket,
+the `rpc-listen` channel, and `rpc-view-listen` at the `view` preset,
+loopback only ([`DAEMON_CONFIG_CUTOVER.md`](DAEMON_CONFIG_CUTOVER.md) §2.3;
+RT-14; RT-W12).
 
 ### 2.1 Explicitly out of scope
 

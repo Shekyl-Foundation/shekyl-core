@@ -30,4 +30,4 @@ pub use kind::{
     is_global_unicast, Bearing, Dimension, EndpointRule, Kind, MapKeys, NameRule, PeerEndpoint,
     PeerRule, Secret, Value,
 };
-pub use table::{lexical, Default, DevGate, Grant, Row, Surface, Table, Visibility};
+pub use table::{lexical, Default, DevGate, Grant, Row, Surface, Table, Takes, Visibility};

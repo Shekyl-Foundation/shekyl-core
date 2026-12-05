@@ -292,10 +292,6 @@
                                 "ty": "UnitVariant"
                               },
                               {
-                                "name": "NodeNotLocal",
-                                "ty": "UnitVariant"
-                              },
-                              {
                                 "name": "NodeMismatch",
                                 "ty": "UnitVariant"
                               },
@@ -985,10 +981,6 @@
                               },
                               {
                                 "name": "FeeAboveFunding",
-                                "ty": "UnitVariant"
-                              },
-                              {
-                                "name": "NodeNotLocal",
                                 "ty": "UnitVariant"
                               },
                               {

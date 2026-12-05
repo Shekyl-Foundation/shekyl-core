@@ -128,8 +128,12 @@ pub use plan::{
 /// **v16** puts the same wait reason on a post never sent
 /// ([`PendingBondPost::wait`]), so a blocked re-sign shows it. A file
 /// sealed at v15 has no such field and is refused.
+/// **v17** removes `PlanWait::NodeNotLocal`: a wallet's node is this
+/// computer or an enrolled channel, never a plaintext address that could be
+/// another host (`RPC_CHANNEL.md` RT-W12 D1), so no fill waits on it. The
+/// reasons after it move up one index, and a v16 file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 16;
+pub const PENDING_POST_VERSION: u32 = 17;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the

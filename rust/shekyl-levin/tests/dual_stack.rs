@@ -33,6 +33,9 @@ use shekyl_levin::{
     COMMAND_TIMED_SYNC, DEFAULT_MAX_PACKET_SIZE,
 };
 
+#[path = "support/owner_rpc.rs"]
+mod owner_rpc;
+
 #[path = "support/owner_socket_dir.rs"]
 mod owner_socket_dir;
 
@@ -51,10 +54,11 @@ fn regtest_network_id() -> shekyl_p2p_transport::NetworkId {
 struct Daemon {
     child: Child,
     data_dir: PathBuf,
-    /// Not under `data_dir`: that path is too long for `sun_path` on macOS.
+    /// The owner's socket directory, where the test calls the daemon's
+    /// RPC. Not under `data_dir`: that path is too long for `sun_path` on
+    /// macOS.
     socket_dir: PathBuf,
     p2p_port: u16,
-    rpc_port: u16,
 }
 
 impl Daemon {
@@ -67,7 +71,7 @@ impl Daemon {
                  --test dual_stack -- --ignored"
             ),
         };
-        let [rpc_port, p2p_port] = distinct_ports();
+        let p2p_port = free_port();
         let data_dir = shekyl_os_account::test_fixture::path(&format!("lv2b-dual-{p2p_port}"))
             .expect("a fixture path");
         drop(std::fs::remove_dir_all(&data_dir));
@@ -91,8 +95,6 @@ impl Daemon {
                 "1",
                 "--clearnet-listen",
                 &format!("127.0.0.1:{p2p_port}"),
-                "--rpc-admin-listen",
-                &format!("127.0.0.1:{rpc_port}"),
                 "--data-dir",
                 data_dir.to_str().expect("utf8 data dir"),
                 "--log-file",
@@ -113,7 +115,6 @@ impl Daemon {
             data_dir,
             socket_dir,
             p2p_port,
-            rpc_port,
         };
         daemon.await_ready();
         daemon
@@ -133,7 +134,7 @@ impl Daemon {
                     log_tail(&self.log_path())
                 );
             }
-            match daemon_status(self.rpc_port) {
+            match daemon_status(&self.socket_dir) {
                 Ok(_) => {
                     wait_tcp(self.p2p_port, deadline);
                     return;
@@ -143,8 +144,8 @@ impl Daemon {
             std::thread::sleep(Duration::from_millis(250));
         }
         panic!(
-            "daemon RPC never became ready (rpc {}, p2p {}) after {} s: {last_err}; log tail:\n{}",
-            self.rpc_port,
+            "daemon RPC never became ready (socket {}, p2p {}) after {} s: {last_err}; log tail:\n{}",
+            self.socket_dir.display(),
             self.p2p_port,
             shekyl_os_account::test_fixture::DAEMON_START.as_secs(),
             log_tail(&self.log_path())
@@ -161,34 +162,9 @@ impl Drop for Daemon {
     }
 }
 
-/// Probes of port 0 before the test gives up. Same bound as `live_daemon`.
-const PORT_PROBES: usize = 64;
-
 fn free_port() -> u16 {
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
     l.local_addr().expect("local_addr").port()
-}
-
-/// A free port that is none of `taken`. Two probes of port 0 can be one
-/// port, and the daemon then cannot bind both listeners.
-fn free_port_excluding(taken: &[u16]) -> u16 {
-    for _ in 0..PORT_PROBES {
-        let port = free_port();
-        if !taken.contains(&port) {
-            return port;
-        }
-    }
-    panic!("could not obtain a port distinct from {taken:?}");
-}
-
-/// `N` ports, each different.
-fn distinct_ports<const N: usize>() -> [u16; N] {
-    let mut ports = [0u16; N];
-    for i in 0..N {
-        let port = free_port_excluding(&ports[..i]);
-        ports[i] = port;
-    }
-    ports
 }
 
 fn wait_tcp(p2p_port: u16, deadline: Instant) {
@@ -220,23 +196,10 @@ struct ChainTip {
 }
 
 /// The chain from `daemon_status`, whose `height` is the tip's ordinal.
-fn daemon_status(rpc_port: u16) -> Result<ChainTip, String> {
-    let mut stream = TcpStream::connect(("127.0.0.1", rpc_port)).map_err(|e| e.to_string())?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .map_err(|e| e.to_string())?;
-    let body = r#"{"jsonrpc":"2.0","id":0,"method":"daemon_status"}"#;
-    let req = format!(
-        "POST /json_rpc HTTP/1.1\r\nHost: 127.0.0.1:{rpc_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&buf);
-    let json = text.split("\r\n\r\n").nth(1).unwrap_or(&text);
+fn daemon_status(socket_dir: &Path) -> Result<ChainTip, String> {
+    let body = owner_rpc::json_rpc_body(socket_dir, "daemon_status")
+        .ok_or_else(|| "the owner's socket did not answer daemon_status".to_owned())?;
+    let json = body.as_str();
     let tip = json_u64(json, "height").ok_or_else(|| format!("no height in {json}"))?;
     let top_id = json_hex32(json, "hash").ok_or_else(|| format!("no hash in {json}"))?;
     Ok(ChainTip {
@@ -384,7 +347,7 @@ const CLIENT_NONCE: [u8; 32] = [0x42; 32];
 #[test]
 fn rust_client_handshakes_with_shekyld() {
     let daemon = Daemon::start();
-    let tip = daemon_status(daemon.rpc_port).expect("daemon_status after ready");
+    let tip = daemon_status(&daemon.socket_dir).expect("daemon_status after ready");
 
     let mut session = Session::connect(daemon.p2p_port, daemon.log_path());
     // The handshake carries no address on any connector (ruled 2026-10-09):

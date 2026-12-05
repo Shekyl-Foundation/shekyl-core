@@ -30,7 +30,8 @@ shekyl-shard-visual = { path = "../shekyl-shard-visual" }
 # `wallet-rpc-endpoint` validation shares with it; already in this binary's graph
 # through shekyl-wallet-rpc.
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport" }
-# `SyncDaemon`'s error. The shell reads a connection failure from it.
+# The daemon methods' typed calls (`wire`, `RpcMethod`) and the ceiling
+# copy the grammar prints.
 shekyl-rpc-client = { path = "../shekyl-rpc-client" }
 # The console renderers read the block target from the economics
 # parameters, the peer-list caps, and the daemon's option table.

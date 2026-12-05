@@ -79,8 +79,6 @@ fn daemon(dir: &Path) -> i32 {
         "regtest",
         "--clearnet",
         "off",
-        "--rpc-admin-listen",
-        "none",
         "--data-dir",
         data_dir.to_str().expect("a UTF-8 path"),
         "--log-file",

@@ -349,8 +349,6 @@ impl SpawnedDaemon {
                 "off",
                 "--tor",
                 "off",
-                "--rpc-admin-listen",
-                "none",
                 "--rpc-socket-dir",
                 data_dir.to_str().expect("utf8"),
                 "--rpc-listen",

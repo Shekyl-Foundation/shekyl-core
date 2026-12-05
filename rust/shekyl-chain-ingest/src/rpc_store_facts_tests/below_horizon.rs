@@ -45,6 +45,7 @@ use super::{facts_over, open_store_under, ApplyPolicy, ChainStore, Mined};
 use crate::forged_fill;
 use crate::scenario_shard::{levered_epoch, mine_to, EPOCH_BLOCKS};
 use crate::schedule::ChainRules;
+use shekyl_rpc_transport::fake_owner::FakeOwner;
 
 /// The store at `path`, opened under the levered rules, and the
 /// store-backed facts over it.
@@ -62,13 +63,9 @@ fn facts_at(
     (store, facts)
 }
 
-/// The wallet's daemon client over a serving stand-in at `url`.
-async fn wallet_at(url: String) -> shekyl_engine_core::engine::DaemonClient {
-    shekyl_engine_core::engine::DaemonClient::new(
-        shekyl_rpc_transport::HttpRpc::new(url)
-            .await
-            .expect("a client"),
-    )
+/// The wallet's daemon client over a serving stand-in `node`.
+fn wallet_at(node: &FakeOwner) -> shekyl_engine_core::engine::DaemonClient {
+    shekyl_engine_core::engine::DaemonClient::new(node.transport())
 }
 
 /// `tx_list` for `ids` in the form `prune` names, straight through the
@@ -202,8 +199,8 @@ async fn the_wallet_and_the_rpc_read_a_spend_whose_shard_the_store_discarded() {
     }
 
     // (i) Refresh: the wallet's block fetch binds every body of the block.
-    let url = serve_the_block_fetch(Arc::clone(&facts)).await;
-    let wallet = wallet_at(url).await;
+    let node = serve_the_block_fetch(Arc::clone(&facts));
+    let wallet = wallet_at(&node);
     let height = usize::try_from(fill.height.to_raw()).expect("fits");
     let fetched = wallet
         .fetch_scannable_block(height)
@@ -246,8 +243,8 @@ async fn the_wallet_and_the_rpc_read_a_spend_whose_shard_the_store_discarded() {
     // (ii), at the wire: one operand of one served skeleton changed, and
     // the wallet refuses the block rather than binding it.
     for (name, edit) in lies(spend_id) {
-        let url = serve_the_block_fetch_editing(Arc::clone(&facts), edit).await;
-        let lying = wallet_at(url).await;
+        let lying_node = serve_the_block_fetch_editing(Arc::clone(&facts), edit);
+        let lying = wallet_at(&lying_node);
         let err = lying.fetch_scannable_block(height).await.expect_err(name);
         let shown = err.to_string();
         assert!(
