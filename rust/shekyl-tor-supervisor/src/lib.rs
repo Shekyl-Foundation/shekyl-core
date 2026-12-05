@@ -86,4 +86,6 @@ pub use shekyl_tor_control_client::binary::TorBinaryError;
 #[cfg(test)]
 mod probe_live_tests;
 #[cfg(test)]
+mod share_nothing;
+#[cfg(test)]
 mod test_support;

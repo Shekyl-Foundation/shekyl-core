@@ -667,7 +667,9 @@ Two instances in one process **share nothing** when two things hold:
 
 - **No crate-level `static`.** The shared crate declares no `static`, no
   `thread_local!` and no `OnceLock`/`LazyLock` outside `const`. This is a
-  source gate in the crate's tests. It fails on the first one added.
+  source gate in the crate's tests
+  (`shekyl-tor-supervisor/src/share_nothing.rs`). It fails on the
+  first one added.
 - **Drive one, the other stays the same.** Instance A is driven through a full
   cycle: launch, publish, a probe arrival, a miss, a republish, a death, a
   respawn. Its host's call log equals the log of an A that ran alone on the
@@ -688,6 +690,7 @@ Process-wide state outside the crate, each with a disposition:
 | `LEDGER` and `NEXT_ID` | `shekyl-thread-ledger/src/lib.rs:418–419` | The process's dedicated threads | **Allowed.** The rows are per process, and one instance per process makes them single-domain |
 | kameo's `ACTOR_COUNTER` | `kameo-0.20.0/src/actor/id.rs:13` | A process-sequential `ActorId`, carried in kameo's own lines (`actor/spawn.rs:183, 424, 427`, target `kameo::actor::spawn`) | **Named.** It shows how many actors a process spawned, not which domain. `TSR-W3` shows that the wallet process's log filter excludes `kameo::*` at the levels it keeps, or that those lines carry no domain identifier (`TSR-F21`) |
 | kameo's `ACTOR_REGISTRY` | `kameo-0.20.0/src/registry.rs:18` | Name-registered actors | **Unused.** No Tor crate registers an actor by name. The source gate refuses `.register(` in the shared crate |
+| `SPAWN` | `shekyl-spawn/src/spawn_lock.rs:44` | The process's spawn lock: one launch at a time, so on Windows no child inherits another launch's end of its pair | **Allowed.** It holds no instance's state. It orders launches across instances, and every launch in the process has to take it (`scripts/ci/check_spawn_sites_take_the_lock.py`) |
 
 ### 5.2 Roots, across processes
 
