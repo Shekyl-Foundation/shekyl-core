@@ -608,13 +608,18 @@ where
             .assemble_tx(reference, assemble_inputs)
             .await
             .map_err(|e| match e {
-                // The one retryable path-assembly refusal, kept typed across
+                // The two retryable path-assembly refusals, kept typed across
                 // the boundary (same as the bond path).
                 CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
                     BondAssemblyError::OutputNotYetDrained {
                         gindex: gindex.to_raw(),
                     }
                 }
+                CurveTreeHandleError::Client(ClientError::OutputNotRegistered {
+                    gindex, ..
+                }) => BondAssemblyError::OutputNotYetRegistered {
+                    gindex: gindex.to_raw(),
+                },
                 other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
             })
             .map_err(StakeEngineError::from)?;

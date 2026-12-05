@@ -457,18 +457,30 @@ pub(super) async fn curve_tree_ingest_scan_result_with_recovery<D: super::traits
     producer_leaves: &BTreeMap<BlockHeight, Arc<Vec<OwnedTxLeaves>>>,
     owned: &OwnedSet,
 ) -> Result<OwnershipSync, RefreshError> {
-    match curve_tree_ingest_scan_result(curve_tree, daemon, result, producer_leaves, owned).await {
-        Err(RefreshError::CurveTreeIngest { fault }) if fault.recoverable_by_rebuild() => {
-            // Sent after the failed `ask` returned (clause 2); the rebuild
-            // itself runs inside the actor, over the store it owns.
-            curve_tree
-                .recover()
-                .await
-                .map_err(|_| CurveTreeIngestFault::RebuildFailed)?;
-            curve_tree_ingest_scan_result(curve_tree, daemon, result, producer_leaves, owned).await
-        }
-        other => other,
-    }
+    let sync =
+        match curve_tree_ingest_scan_result(curve_tree, daemon, result, producer_leaves, owned)
+            .await
+        {
+            Err(RefreshError::CurveTreeIngest { fault }) if fault.recoverable_by_rebuild() => {
+                // Sent after the failed `ask` returned (clause 2); the rebuild
+                // itself runs inside the actor, over the store it owns.
+                curve_tree
+                    .recover()
+                    .await
+                    .map_err(|_| CurveTreeIngestFault::RebuildFailed)?;
+                curve_tree_ingest_scan_result(curve_tree, daemon, result, producer_leaves, owned)
+                    .await
+            }
+            other => other,
+        }?;
+    // The ingest, the registration and the sweep are done, and nothing
+    // changes what is ready to spend until the next refresh: the balance
+    // reads this set without asking the actor (`CA-7`).
+    curve_tree
+        .remember_spend_ready()
+        .await
+        .map_err(|e| map_curve_tree_handle_error(&e))?;
+    Ok(sync)
 }
 
 /// Index the producer's per-block leaf sets by height, rejecting a repeated

@@ -679,10 +679,11 @@ impl CurveTreeClient {
                 Some(position) => positions.push(position),
                 // No resolved position. Two different states, told apart by
                 // the registry: a pair that IS held has simply not drained
-                // (the fold resolves a position at the drain, and a batch's
-                // sync reconciles anything held-and-drained before this is
-                // called), which is the §4.3 lookup miss; a pair that is not
-                // held was never registered, or the sync reported it stale.
+                // (the fold resolves a position at the drain, and the
+                // refresh's sync reconciles anything held-and-drained), which
+                // is the §4.3 lookup miss; a pair that is not held has not
+                // been registered by a refresh yet, or the sync reported it
+                // stale. A spend never registers (`CA-7`).
                 None if self.owned_outputs.get(&input.gindex) == Some(&input.output_key) => {
                     return Err(ClientError::OutputNotDrained {
                         gindex: input.gindex,

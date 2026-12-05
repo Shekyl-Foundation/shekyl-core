@@ -2288,3 +2288,46 @@ fn assembly_reads_only_the_ring_row() {
         );
     }
 }
+
+/// The spend-ready set is exactly the registered outputs whose position is
+/// resolved: an output registered before its leaf drains is not in it, nor
+/// one never registered, nor one a sweep dropped until a refresh offers it
+/// again. A poisoned client refuses to answer.
+#[test]
+fn the_spend_ready_set_holds_only_registered_and_resolved_outputs() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION, SHARES_NODE]);
+    let undrained = u64::try_from(CHUNKS * SELENE_CHUNK_WIDTH).expect("fits u64") + 5;
+    assert_eq!(
+        client
+            .register_owned(Gindex::from_raw(undrained), owned_key(undrained))
+            .expect("a live client registers"),
+        OwnedRegistration::BeforeDrain,
+    );
+    let ready = client.spend_ready().expect("a live client answers");
+    assert_eq!(
+        ready,
+        [pair(SHARES_NODE), pair(OWNED_POSITION)]
+            .into_iter()
+            .collect(),
+        "registered and drained; the undrained and the unregistered are left out"
+    );
+    assert!(!ready.contains(&pair(FOREIGN_CHUNK_END)));
+
+    offer(&mut client, &[pair(SHARES_NODE)], &[]);
+    let swept = client.spend_ready().expect("a live client answers");
+    assert_eq!(swept, [pair(SHARES_NODE)].into_iter().collect());
+
+    client
+        .sync_owned(&[pair(OWNED_POSITION), pair(SHARES_NODE)])
+        .expect("a live client syncs");
+    assert!(client
+        .spend_ready()
+        .expect("a live client answers")
+        .contains(&pair(OWNED_POSITION)));
+
+    client.poisoned = true;
+    assert!(matches!(
+        client.spend_ready(),
+        Err(crate::ClientError::Poisoned)
+    ));
+}

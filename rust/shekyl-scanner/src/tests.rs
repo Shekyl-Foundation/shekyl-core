@@ -48,7 +48,7 @@ pub(crate) mod ledger_ops {
     /// `WalletLedgerExt::balance` needs a `WalletLedger`, which these
     /// ingestion tests deliberately do not build.
     fn balance_of(ledger: &LedgerBlock, current_height: u64) -> BalanceSummary {
-        BalanceSummary::compute(
+        BalanceSummary::compute_all_served(
             ledger.transfers(),
             shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
                 current_height,
@@ -645,7 +645,7 @@ mod sync_bookkeeping {
     /// `WalletLedgerExt::balance` needs a `WalletLedger`, which these
     /// ingestion tests deliberately do not build.
     fn balance_of(ledger: &LedgerBlock, current_height: u64) -> BalanceSummary {
-        BalanceSummary::compute(
+        BalanceSummary::compute_all_served(
             ledger.transfers(),
             shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
                 current_height,

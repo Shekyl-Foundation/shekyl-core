@@ -13,7 +13,7 @@ use shekyl_curve_tree::{
 use shekyl_engine_state::TransferDetails;
 use shekyl_tx_builder::SignFault;
 
-use super::super::curve_tree_actor::CurveTreeHandleError;
+use super::super::curve_tree_actor::{CurveTreeHandleError, SpendReadySet};
 use super::super::diagnostics::{
     emit_pending_tx_diagnostic, BuildErrorKind, DiagnosticSink, PendingTxDiagnostic,
 };
@@ -51,7 +51,7 @@ pub(super) fn with_pending_tx_state_mut<R>(
     f(&mut state)
 }
 
-/// Spend-time gate on curve-tree membership coverage (CT-5 §3.2.1 D1/D3).
+/// Spend-time gate on curve-tree membership coverage (CT-5 §3.2.1 D1/D3, `CA-7`).
 ///
 /// The spendable set is capped at `min(synced_height, tree_cursor)` so a wallet
 /// whose ledger tip has outrun the curve tree — an adopting wallet, or any
@@ -60,27 +60,48 @@ pub(super) fn with_pending_tx_state_mut<R>(
 /// keyed on the output's `eligible_height` (the height at which it enters the
 /// tree and `is_spendable` already admits it), so this gate is exactly the
 /// curve-tree projection of `min(synced_height, tree_cursor)`.
-#[derive(Clone, Copy)]
+///
+/// It is also per output: an output the tree has not registered and resolved
+/// ([`shekyl_curve_tree::CurveTreeClient::spend_ready`]) is not selected
+/// either. The refresh registers what the wallet holds and the spend path
+/// never registers or rebuilds (`CA-7`, Rick 2026-12-04), so such an output
+/// waits, still syncing, with the rebuild's money
+/// ([`SendError::SpendUnavailableRebuilding`]).
+#[derive(Clone)]
 pub(super) enum TreeSpendGate {
     /// No curve tree wired into this builder (direct-construction unit tests).
     /// The gate is inert; every matured output is selectable (pre-4b behavior).
     Unenforced,
-    /// Curve tree present, with the last-ingested height it reported. An output
-    /// is tree-covered iff its `eligible_height <= covered_through`;
-    /// `covered_through == None` means the tree is fresh/empty and covers
-    /// nothing (the adopting-wallet pre-backfill state).
+    /// Curve tree present, with the last-ingested height it reported and the
+    /// outputs it can serve. An output is tree-covered iff its
+    /// `eligible_height <= covered_through`; `covered_through == None` means
+    /// the tree is fresh/empty and covers nothing (the adopting-wallet
+    /// pre-backfill state).
     Enforced {
         covered_through: Option<shekyl_types::BlockHeight>,
+        /// Every `(gindex, O)` the tree can assemble a path for now.
+        ready: std::sync::Arc<SpendReadySet>,
     },
 }
 
 impl TreeSpendGate {
     /// Whether an output maturing at `eligible_height` is covered by the tree.
-    pub(super) fn covers(self, eligible_height: shekyl_types::BlockHeight) -> bool {
+    pub(super) fn covers(&self, eligible_height: shekyl_types::BlockHeight) -> bool {
         match self {
             TreeSpendGate::Unenforced => true,
-            TreeSpendGate::Enforced { covered_through } => {
-                covered_through.is_some_and(|cap| eligible_height <= cap)
+            TreeSpendGate::Enforced {
+                covered_through, ..
+            } => covered_through.is_some_and(|cap| eligible_height <= cap),
+        }
+    }
+
+    /// Whether the tree can assemble `td`'s path now: registered under its
+    /// key and resolved.
+    pub(super) fn serves(&self, td: &shekyl_engine_state::TransferDetails) -> bool {
+        match self {
+            TreeSpendGate::Unenforced => true,
+            TreeSpendGate::Enforced { ready, .. } => {
+                ready.contains(&crate::engine::ownership::owned_output(td))
             }
         }
     }
@@ -98,6 +119,19 @@ pub(super) fn map_curve_tree_handle_error_for_send(err: &CurveTreeHandleError) -
     // actionable. The error carries no secret material.
     SendError::CurveTreeUnavailable {
         detail: format!("{err:?}"),
+    }
+}
+
+/// The input the curve tree declined because it cannot serve its path yet:
+/// not registered under its key, or registered and not resolved to a drained
+/// position (`CA-7`). `None` for every other failure.
+pub(super) fn declined_input(err: &CurveTreeHandleError) -> Option<shekyl_curve_tree::Gindex> {
+    match err {
+        CurveTreeHandleError::Client(
+            ClientError::OutputNotRegistered { gindex, .. }
+            | ClientError::OutputNotDrained { gindex, .. },
+        ) => Some(*gindex),
+        _ => None,
     }
 }
 

@@ -1458,9 +1458,19 @@ and the sealed store defend there. The capture table is plaintext on disk until 
   crashed before sweeping. Nothing new is persisted. A refresh with a persona seal unreadable sweeps
   nothing. A chunk swept wrongly is rebuilt from the stored leaves, the same bytes, when the output
   is next offered.
-- **Not yet done.** The spend path still registers its inputs before assembling them, and so can
-  rebuild a missing capture there, reading leaf rows. Taking that off the spend path is the next
-  part of #1625, and the registered timing sessions on both hosts follow it.
+- **The spend never registers.** Only the refresh registers the wallet's outputs; the curve-tree
+  actor's assembly takes inputs a refresh registered and resolved and refuses any other
+  (`OutputNotRegistered`), so a registration's backfill, which reads leaf rows by the output's
+  position, never runs on the spend path. After each refresh the wallet keeps the tree's set of
+  outputs ready to spend. Candidate selection leaves any other output out and, when the send
+  needs it, refuses `-29111 SPEND_UNAVAILABLE_REBUILDING`; the actor's refusal is the backstop,
+  read the same way. The balance shows those funds in their own `syncing` leg ("not spendable yet,
+  still syncing"), so the spendable balance never drops without the amount showing elsewhere (rule
+  82). The staking persona's bond, release and drain paths read the refusal as "still syncing,
+  retry" (a typed `OutputNotYetRegistered`, and `-29111` for a drain); the claim tick counts it as
+  a fault and retries at the next chain advance, so a refusal that persists still raises its
+  alarm.
+- **Not yet done.** The registered timing sessions on both hosts.
 
  `CA-8` — whether an output is ours, while the wallet syncs
 

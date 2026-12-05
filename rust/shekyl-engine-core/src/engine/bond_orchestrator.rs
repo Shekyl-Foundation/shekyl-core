@@ -120,6 +120,11 @@ fn funding_refusal_detail(e: &BondAssemblyError) -> String {
              wait for the tree to catch up and retry"
                 .to_owned()
         }
+        BondAssemblyError::OutputNotYetRegistered { .. } => {
+            "a persona funding output is not ready to spend yet, the wallet is still \
+             syncing; retry after the next refresh"
+                .to_owned()
+        }
         other => other.to_string(),
     }
 }
@@ -183,7 +188,8 @@ fn preflight_error(e: &BondAssemblyError) -> FirstStakeError {
         | BondAssemblyError::OutputsUnfillable { .. }
         | BondAssemblyError::NoSpendableFunding
         | BondAssemblyError::ReferenceResyncing { .. }
-        | BondAssemblyError::OutputNotYetDrained { .. } => {
+        | BondAssemblyError::OutputNotYetDrained { .. }
+        | BondAssemblyError::OutputNotYetRegistered { .. } => {
             FirstStakeError::Funding(funding_refusal_detail(e))
         }
         // Its own arm, because BOTH standing buckets misdiagnose it

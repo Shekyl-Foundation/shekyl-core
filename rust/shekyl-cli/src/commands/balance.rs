@@ -51,8 +51,8 @@ pub(crate) fn show_balance(val: &Value) {
             .map(|v| format!("{} SKL", format_amount_str(v)))
             .unwrap_or_else(|| "unavailable (staking state could not be read)".to_owned())
     };
-    // The balance and each leg once (A17): balance = spendable + incoming.
-    // Outgoing and unspendable are beside it, never in it.
+    // The balance and each leg once (A17): balance = spendable + syncing +
+    // incoming. Outgoing and unspendable are beside it, never in it.
     let wait = val
         .get("incoming_wait")
         .and_then(Value::as_u64)
@@ -63,6 +63,18 @@ pub(crate) fn show_balance(val: &Value) {
         .unwrap_or_default();
     crate::out_line!("Balance:              {} SKL", field("balance"));
     crate::out_line!("  Spendable:          {} SKL", field("spendable"));
+    // Money a send cannot use until the wallet's membership data catches
+    // up (`CA-7`): said, so the spendable line never drops unexplained.
+    if val
+        .get("syncing")
+        .and_then(Value::as_str)
+        .is_some_and(|syncing| syncing != "0")
+    {
+        crate::out_line!(
+            "  Syncing:            {} SKL  (not spendable yet, still syncing)",
+            field("syncing")
+        );
+    }
     crate::out_line!("  Incoming:           {} SKL{wait}", field("incoming"));
     crate::out_line!(
         "Outgoing:             {} SKL  (sends in flight, not in the balance)",

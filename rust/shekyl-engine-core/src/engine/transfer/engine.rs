@@ -214,6 +214,44 @@ pub(super) struct BuildSelected {
     /// The fee directive sized against the real tree depth.
     pub(super) fee_directive: super::super::traits::key::FeeDirective,
     pub(super) meta: BuiltPendingMeta,
+    /// The selection's figures, for the refusal if the tree then declines an
+    /// input ([`SelectionFunds::not_ready`]).
+    pub(super) funds: SelectionFunds,
+}
+
+/// What the selection counted, kept for the one refusal that can follow it:
+/// the curve tree declining a selected input that the refresh has not yet
+/// registered and resolved (`CA-7`). The selection read the tree's ready set
+/// first, so this is a race with a refresh, and the actor's refusal is the
+/// backstop.
+pub(super) struct SelectionFunds {
+    /// Payments, fee and the change floor the selection covered.
+    pub(super) needed: u64,
+    /// The candidates' total.
+    pub(super) spendable_now: u64,
+    /// The rebuild's money at selection.
+    pub(super) pending_rebuild: u64,
+    /// Each selected input's amount, by its gindex.
+    pub(super) selected: Vec<(shekyl_curve_tree::Gindex, u64)>,
+}
+
+impl SelectionFunds {
+    /// [`SendError::SpendUnavailableRebuilding`] with the declined input
+    /// moved from spendable to waiting: not ready to spend yet, still
+    /// syncing. The other inputs may be in the same state; the next build
+    /// reads the tree again.
+    pub(super) fn not_ready(&self, declined: shekyl_curve_tree::Gindex) -> SendError {
+        let amount = self
+            .selected
+            .iter()
+            .find(|(gindex, _)| *gindex == declined)
+            .map_or(0, |(_, amount)| *amount);
+        SendError::SpendUnavailableRebuilding {
+            needed: self.needed,
+            spendable_now: self.spendable_now.saturating_sub(amount),
+            pending_rebuild: self.pending_rebuild.saturating_add(amount),
+        }
+    }
 }
 
 #[allow(private_bounds)]
@@ -281,7 +319,7 @@ where
         &self,
         request: &TxRequest,
         fee_snapshot: super::super::fee_policy::ValidatedFeeEstimates,
-        tree_gate: TreeSpendGate,
+        tree_gate: &TreeSpendGate,
         horizon: SpendHorizon,
         reference: Option<ReferenceBlock>,
         layers: Option<shekyl_tx_weight::SpendLayers>,
@@ -529,17 +567,26 @@ where
         // the fold re-reads the transfers by index after the assemble await and
         // guards against an index shift by checking each transfer's `gindex`
         // against the matching `AssembleInput`.
-        let assemble_inputs = self.ledger.with_ledger_block(|ledger| {
+        let (assemble_inputs, selected_amounts) = self.ledger.with_ledger_block(|ledger| {
             let transfers = ledger.transfers();
             let mut assemble_inputs = Vec::with_capacity(selected.indices.len());
+            let mut amounts = Vec::with_capacity(selected.indices.len());
             for &index in &selected.indices {
                 let td = transfers.get(index).ok_or(SendError::BuildInvariant {
                     reason: "selected transfer index out of range",
                 })?;
-                assemble_inputs.push(assemble_input(td));
+                let input = assemble_input(td);
+                amounts.push((input.gindex, td.amount().to_raw()));
+                assemble_inputs.push(input);
             }
-            Ok::<_, SendError>(assemble_inputs)
+            Ok::<_, SendError>((assemble_inputs, amounts))
         })?;
+        let funds = SelectionFunds {
+            needed: selection_target(total_amount, fee)?.to_raw(),
+            spendable_now: partition.spendable_now,
+            pending_rebuild: partition.pending_rebuild,
+            selected: selected_amounts,
+        };
 
         let reservation_id = ReservationId::new(state.next_id);
         state.next_id = state
@@ -562,6 +609,7 @@ where
                 tip_hash,
                 reservation_id,
             },
+            funds,
         })
     }
 

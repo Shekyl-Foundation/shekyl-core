@@ -31,7 +31,7 @@ use super::super::transaction_submitter::TransactionSubmitter;
 use super::engine::{BuildSelected, LocalPendingTx};
 use super::reservation_cleanup::BuildReservationCleanup;
 use super::support::{
-    build_error_kind, emit_build_failed, fail_build_after_attempted,
+    build_error_kind, declined_input, emit_build_failed, fail_build_after_attempted,
     map_curve_tree_handle_error_for_send, map_fee_estimator_error, map_signer_error, sign_fault_of,
     TreeSpendGate,
 };
@@ -270,16 +270,25 @@ where
         // with the cursor snapshot in hand. A failed read is the hard-failure
         // path (`CurveTreeUnavailable`), distinct from the benign "tree behind"
         // lag the gate itself surfaces (`SpendUnavailableRebuilding`).
+        // The same read takes the outputs the tree can serve (`CA-7`): the
+        // spend path neither registers nor rebuilds, so an output the refresh
+        // has not registered and resolved is left out of the selection and
+        // counted with the rebuild's money.
         let tree_gate = match &self.curve_tree {
             None => TreeSpendGate::Unenforced,
             Some(handle) => {
-                let covered_through = handle.ingested_tip_height().await.map_err(|err| {
+                let fail = |err: &CurveTreeHandleError| {
                     fail_build_after_attempted(
                         self.sink.as_ref(),
-                        map_curve_tree_handle_error_for_send(&err),
+                        map_curve_tree_handle_error_for_send(err),
                     )
-                })?;
-                TreeSpendGate::Enforced { covered_through }
+                };
+                let covered_through = handle.ingested_tip_height().await.map_err(|e| fail(&e))?;
+                let ready = handle.spend_ready().await.map_err(|e| fail(&e))?;
+                TreeSpendGate::Enforced {
+                    covered_through,
+                    ready: std::sync::Arc::new(ready),
+                }
             }
         };
         // CT-5b §3.2 / CT-5c: bind the reference block the proof anchors to and
@@ -305,7 +314,7 @@ where
                 Some(rh)
                     if matches!(
                         tree_gate,
-                        TreeSpendGate::Enforced { covered_through: Some(c) } if c >= rh
+                        TreeSpendGate::Enforced { covered_through: Some(c), .. } if c >= rh
                     ) =>
                 {
                     let (curve_tree_root, depth) =
@@ -343,10 +352,11 @@ where
             assemble_inputs,
             fee_directive,
             meta,
+            funds,
         } = self.build_select_sync(
             &request,
             fee_snapshot,
-            tree_gate,
+            &tree_gate,
             horizon,
             reference,
             layers,
@@ -377,14 +387,18 @@ where
                 },
             )
         })?;
+        // The tree declining an input it cannot serve is the backstop to the
+        // selection's ready set (`CA-7`): not ready to spend yet, still
+        // syncing, never a tree fault.
         let paths = handle
             .assemble_tx(reference, assemble_inputs.clone())
             .await
             .map_err(|err| {
-                fail_build_after_attempted(
-                    self.sink.as_ref(),
-                    map_curve_tree_handle_error_for_send(&err),
-                )
+                let mapped = match declined_input(&err) {
+                    Some(gindex) => funds.not_ready(gindex),
+                    None => map_curve_tree_handle_error_for_send(&err),
+                };
+                fail_build_after_attempted(self.sink.as_ref(), mapped)
             })?;
         // Q1: the assembled depth must equal the depth the fee was sized against.
         // Both are read at the one reference height, so a divergence means the

@@ -181,10 +181,10 @@ impl CurveTreeClient {
     /// # Who calls this
     ///
     /// The batch form [`Self::sync_owned`], from the refresh (everything the
-    /// wallet holds, every pass) and from the curve-tree actor (a spend's
-    /// inputs, before it assembles them). An input reaches
-    /// [`Self::assemble_paths`] registered or not at all; there is no
-    /// unregistered route.
+    /// wallet holds, every pass). A spend never registers (`CA-7`: the
+    /// backfill below reads the store by the output's position). An input
+    /// reaches [`Self::assemble_paths`] registered or is refused; there is
+    /// no unregistered route.
     ///
     /// # Errors
     ///
@@ -280,6 +280,32 @@ impl CurveTreeClient {
         Ok(())
     }
 
+    /// Every output a spend can assemble a path for now: registered under
+    /// its key and resolved to a drained position, so every chunk over it
+    /// that has closed is captured.
+    ///
+    /// An output the wallet holds and this set lacks is not ready to spend
+    /// yet: the refresh registers it, or resolves it at its drain, and the
+    /// spend path never registers or rebuilds (`CA-7`, Rick 2026-12-04). The
+    /// wallet reads this after each refresh, so its balance can show such an
+    /// output as still syncing and its selection can leave it out.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Poisoned`]: the registry may not match the store.
+    pub fn spend_ready(&self) -> Result<BTreeSet<(Gindex, OneTimePubkey)>, ClientError> {
+        self.ensure_live()?;
+        Ok(self
+            .owned_positions
+            .values()
+            .filter_map(|gindex| {
+                self.owned_outputs
+                    .get(gindex)
+                    .map(|output_key| (*gindex, *output_key))
+            })
+            .collect())
+    }
+
     /// How many expected outputs this client has seen arrive under a
     /// different key than the wallet named (none of them registered), since
     /// it was opened.
@@ -366,9 +392,11 @@ impl CurveTreeClient {
     /// them is owed captures.
     ///
     /// This is the call the wallet makes on every refresh with everything it
-    /// holds, and the one the curve-tree actor makes with a spend's inputs
-    /// before assembling them — so the capture path is total: an input
-    /// reaches [`Self::assemble_paths`] registered, or not at all. Idempotent
+    /// holds. A spend never makes it (`CA-7`): a registration's backfill reads
+    /// the store by the output's position, so [`Self::assemble_paths`] takes
+    /// only inputs a refresh already registered and refuses any other
+    /// ([`ClientError::OutputNotRegistered`]), and the wallet's candidate
+    /// selection leaves such an output out as still syncing. Idempotent
     /// and cheap when nothing changed: a re-offer of a held, served pair is
     /// [`OwnedRegistration::AlreadyHeld`] and triggers nothing.
     ///

@@ -77,6 +77,7 @@
 //!
 //! [`docs/design/CT5_ENGINE_WIRING.md`]: ../../../../../docs/design/CT5_ENGINE_WIRING.md
 
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
@@ -85,8 +86,8 @@ use kameo::error::{ActorStopReason, Infallible, PanicError, SendError};
 use kameo::message::{Context, Message};
 
 use shekyl_curve_tree::{
-    AssembleInput, AssembledPaths, BlockHeight, BlockLeaves, ClientError, CurveTreeClient,
-    PostureDeclaration, ReferenceBlock, SegmentPin, TxLeafInputs,
+    AssembleInput, AssembledPaths, BlockHeight, BlockLeaves, ClientError, CurveTreeClient, Gindex,
+    OneTimePubkey, PostureDeclaration, ReferenceBlock, SegmentPin, TxLeafInputs,
 };
 
 use crate::scan::OwnedTxLeaves;
@@ -381,9 +382,14 @@ pub(crate) struct RootAndDepthAt {
 /// single handler invocation (CT-5c T3 / Q2).
 ///
 /// The handler makes one [`CurveTreeClient::assemble_paths`] call over `inputs`
-/// against the one shared `reference`, which reconstructs the drained leaves
-/// and their layers **once for the batch** instead of once per input
-/// (`CT-6` increment 3, closeout row (a)). Because the actor processes messages serially,
+/// against the one shared `reference`, which reads the held captures and the
+/// frontier snapshot **once for the batch** instead of once per input
+/// (`CT-6` increment 3, closeout row (a); `CA-7`). The handler registers
+/// nothing: every input must already be registered and resolved by a refresh's
+/// offer ([`OfferOwned`]), or the batch is refused
+/// ([`ClientError::OutputNotRegistered`](shekyl_curve_tree::ClientError::OutputNotRegistered)),
+/// because a registration's backfill reads the store by the output's
+/// position and must never run on the spend path. Because the actor processes messages serially,
 /// no [`IngestBlock`] / [`RollbackToFork`] interleaves mid-assembly — the
 /// read-path snapshot atomicity (E1) is the handler invocation itself, not a
 /// discipline the caller must uphold. One `reference` for the whole batch makes
@@ -398,6 +404,25 @@ pub(crate) struct AssembleTx {
     /// The owned outputs to assemble paths for, in transaction input order; the
     /// reply preserves that order.
     pub inputs: Vec<AssembleInput>,
+}
+
+/// Actor message reading [`CurveTreeClient::spend_ready`]: every registered
+/// output a spend can assemble a path for now.
+pub(crate) struct SpendReady;
+
+/// What [`SpendReady`] answers: `(gindex, O)` per output ready to spend.
+pub(crate) type SpendReadySet = BTreeSet<(Gindex, OneTimePubkey)>;
+
+impl Message<SpendReady> for CurveTreeActor {
+    type Reply = Result<SpendReadySet, ClientError>;
+
+    async fn handle(
+        &mut self,
+        _msg: SpendReady,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.client().spend_ready()
+    }
 }
 
 impl Message<IngestBlock> for CurveTreeActor {
@@ -623,30 +648,16 @@ impl Message<AssembleTx> for CurveTreeActor {
                 max: shekyl_tx_builder::MAX_INPUTS,
             });
         }
-        // The capture path is total, and this is where that is made so: the
-        // batch's inputs are registered in the SAME handler invocation that
-        // assembles them, so no ingest or rollback interleaves (E1) and no
-        // input reaches `assemble_paths` unregistered — whether the wallet's
-        // refresh registered it earlier or not, and whichever orchestrator is
-        // asking (spend, claim, bond, release). A re-offer of a held pair is
-        // `AlreadyHeld` and costs a map lookup; an input owed captures is
-        // reconciled here, once. A stale pair — the client holds a different
-        // output at that gindex — is left unregistered and the assembly then
-        // refuses it by name, which is the caller's stale view surfacing as
-        // `OutputNotRegistered` rather than as a wrong-leaf proof.
-        let pairs: Vec<(shekyl_curve_tree::Gindex, shekyl_curve_tree::OneTimePubkey)> = msg
-            .inputs
-            .iter()
-            .map(|input| (input.gindex, input.output_key))
-            .collect();
-        let sync = self.client().sync_owned(&pairs)?;
-        if !sync.stale.is_empty() {
-            tracing::warn!(
-                stale = sync.stale.len(),
-                "assemble: inputs whose key disagrees with the tree; the caller's \
-                 view is behind the chain and the assembly will refuse them"
-            );
-        }
+        // No registration here (`CA-7`, Rick 2026-12-04): the spend path
+        // reads the held captures and nothing else, so it neither registers
+        // an input nor rebuilds a missing capture from the leaf rows. The
+        // refresh registers everything the wallet holds, and the build
+        // selects only what the tree can serve
+        // ([`CurveTreeClient::spend_ready`]). An input that is not registered
+        // and resolved is refused by name (`OutputNotRegistered`,
+        // `OutputNotDrained`): the backstop for a race between that selection
+        // and this message, which the send path reports as not ready to
+        // spend yet.
         // One handler invocation = one snapshot: every path is assembled
         // against the same `reference` with no ingest/rollback interleave (E1).
         // `assemble_paths` reads each input's captures and the snapshot at
@@ -791,6 +802,12 @@ fn collapse_send_error<M>(err: SendError<M, ClientError>) -> CurveTreeHandleErro
 pub(crate) struct CurveTreeHandle {
     /// The actor's mailbox.
     actor: ActorRef<CurveTreeActor>,
+    /// The spend-ready set the last refresh read ([`Self::remember_spend_ready`]),
+    /// `None` until the session's first. Shared by every clone, and held
+    /// here rather than in the actor, whose only field is the client.
+    /// The balance reads it without a round-trip: the tree changes only
+    /// inside a refresh, which ends by reading it again.
+    ready: Arc<std::sync::RwLock<Option<Arc<SpendReadySet>>>>,
 }
 
 impl CurveTreeHandle {
@@ -811,6 +828,7 @@ impl CurveTreeHandle {
     pub(crate) fn spawn(client: CurveTreeClient) -> Self {
         Self {
             actor: Self::spawn_actor(client),
+            ready: Arc::new(std::sync::RwLock::new(None)),
         }
     }
 
@@ -837,6 +855,46 @@ impl CurveTreeHandle {
     /// The actor's mailbox, for one `ask`.
     fn actor_ref(&self) -> &ActorRef<CurveTreeActor> {
         &self.actor
+    }
+
+    /// Every output a spend can assemble a path for now, read from the
+    /// actor ([`SpendReady`]). The send path's selection reads it fresh.
+    ///
+    /// # Errors
+    ///
+    /// [`CurveTreeHandleError::Client`] on a poisoned client;
+    /// [`CurveTreeHandleError::Unavailable`] on a stopped actor.
+    pub(crate) async fn spend_ready(&self) -> Result<SpendReadySet, CurveTreeHandleError> {
+        self.actor_ref()
+            .ask(SpendReady)
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// [`Self::spend_ready`], kept for [`Self::spend_ready_remembered`]. The
+    /// refresh calls this once its ingest, registration and sweep are done,
+    /// and nothing else changes the set between refreshes: the spend path
+    /// neither registers nor rebuilds.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::spend_ready`]; the remembered set is left as it was.
+    pub(crate) async fn remember_spend_ready(&self) -> Result<(), CurveTreeHandleError> {
+        let ready = Arc::new(self.spend_ready().await?);
+        *self
+            .ready
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ready);
+        Ok(())
+    }
+
+    /// The set the last refresh read, or `None` before the session's first:
+    /// then nothing is registered yet, and nothing is ready to spend.
+    pub(crate) fn spend_ready_remembered(&self) -> Option<Arc<SpendReadySet>> {
+        self.ready
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Rebuild a poisoned client in place, inside the actor ([`Recover`]).

@@ -268,12 +268,15 @@ pub enum ClientError {
     /// The requested output has no resolved owned position, so there is no
     /// captured path to read.
     ///
-    /// Assembly reads captures and never rebuilds; an input reaches it
-    /// registered or not at all. The curve-tree actor registers a batch's
-    /// inputs ([`CurveTreeClient::sync_owned`]) before assembling, so this
-    /// fires for a direct caller that skipped that, or for an input the sync
-    /// reported stale — the client holds a different output at that gindex,
-    /// and the caller's view of the chain is behind.
+    /// Assembly reads captures and never rebuilds, and never registers
+    /// (`CA-7`: a registration's backfill reads the store by the output's
+    /// position). The wallet registers everything it holds at each refresh
+    /// ([`CurveTreeClient::sync_owned`]) and its candidate selection leaves
+    /// out any output not yet ready, so this fires as the backstop: an input
+    /// the refresh has not registered yet (the window before the first
+    /// refresh after the wallet opens), or one the sync reported stale — the
+    /// client holds a different output at that gindex, and the caller's view
+    /// of the chain is behind. The wallet reads it as "still syncing".
     OutputNotRegistered {
         /// The input's global output index.
         gindex: Gindex,

@@ -790,7 +790,7 @@ The wallet lane's PR 2 (Rick, 2026-11-12; the balance legs and the fee tiers, 20
 
 The refusals added are `-29123 TOO_MANY_INPUTS` and `-29124 TOO_MANY_OUTPUTS` (`data`: `count`, `limit`), and `-29125 INPUT_NOT_IN_TREE` and `-29126 INPUT_UNSPENDABLE` (`data`: `input`, a position). `-29127` is retired and never reused (the user freeze is removed; Rick, 2026-11-15). `-29119 SIGNER_FAILED` gains `data.fault`, one keyword of a closed set: `no-inputs`, `no-outputs`, `too-few-outputs`, `zero-input-amount`, `zero-output-amount`, `input-amount-overflow`, `output-amount-overflow`, `insufficient-funds`, `pqc-leaf-derivation`, `zero-tree-depth`, `tree-too-shallow`, `tree-depth-too-large`, `branch-layer-mismatch`, `invalid-combined-ss-length`, `bulletproof`, `fcmp-prove`, `pqc-sign`, `wire`, `balance-self-check`, `membership-self-check` (the builder's invariants), and `primitive`, `handle-mismatch`, `missing-key-image`, `source-decapsulation`, `rid-not-encodable`, `proof`, `bulletproof-parse`, `randomness` (the wallet state signing reads and its random source). A fee variant the build should have made unreachable is the builder's `insufficient-funds`, not a second keyword. `empty-leaf-chunk` and `leaf-chunk-too-large` are retired and never reused: the spend's path reaches the signer at the circuit's width, so neither state can be built (`CA-7`, wallet RPC 0.31.0).
 
-The balance's terms (§19 rows): `spendable`, `incoming` and `outgoing` are new. The wallet has no user-set hold on outputs (Rick, 2026-11-15), so the balance has no third leg and no name for the part a send cannot use now: that part is `incoming`. `held` keeps its one meaning, the shards a wallet holds (`shard list held`). The method registry rejects `freeze`, `thaw` and `frozen`, and so does the CLI's table (§12.3).
+The balance's terms (§19 rows): `spendable`, `incoming` and `outgoing` are new. The wallet has no user-set hold on outputs (Rick, 2026-11-15), so the balance has no leg for a user's hold. The part a send cannot use now is `incoming`, and, from §16.4, `syncing`. `held` keeps its one meaning, the shards a wallet holds (`shard list held`). The method registry rejects `freeze`, `thaw` and `frozen`, and so does the CLI's table (§12.3).
 
 ### 16.3 The wallet RPC's names added for the persona body-store fill
 
@@ -801,6 +801,16 @@ The body-store fill (`WALLET_SIDE_STORE.md` `WSS-Q4`, `WSS-Q17`; Rick, 2026-11-1
 | `shard_alarm` | `shard alarm` (§12.3) | — | `{last_check, alarms}`: `last_check` is `{height, shards}`, absent until a check completes; `alarms` a list (IG-Q53) of `{shard, alarm, refill}` | a view, in `tx_alarm`'s shape: re-derived each open, nothing stored; `last_check` is the last pass that read every owed shard (the chain height it ran at, how many shards), so an empty `alarms` before the first check is not read as a clean store (WSS-Q17, 2026-11-20); `shard` is the shard's id (integer), `alarm` one keyword (IG-Q86): `missing`, `corrupt`; `refill` one keyword: `pending`, `refilled`, `discarded`, `failed` |
 
 `stake` gains seven refusals, each W1-clean: `-29538 STAKE_SCAN_BEHIND` (`data`: `scanned`, `needed`, heights), `-29539 STAKE_SHARD_DISCARDED` (`data`: `shard`), `-29540 STAKE_DAEMON_MISMATCH` (`data`: `shard`, `detail`), `-29541 STAKE_LOCAL_NODE_REQUIRED` (`data`: `detail`), `-29542 STAKE_BODY_STORE_FAILED` (`data`: `shard`, `detail`), `-29543 STAKE_DAEMON_SYNCING`, and `-29544 STAKE_DAEMON_UNREACHABLE` (`data`: `detail`). Value keywords added: `missing`, `corrupt` (shard alarm); `pending`, `refilled`, `discarded`, `failed` (refill). `refill` joins the glossary under `shard`.
+
+### 16.4 The wallet RPC's names added for CA-7
+
+The spend path neither registers nor rebuilds a membership path (`CRYPTO_AUDIT.md` `CA-7`; Rick, 2026-12-04), so money spendable by the rule whose path the wallet's curve tree cannot serve yet is left out of a send. Rick, 2026-12-05: the balance shows it, so the spendable leg never shrinks silently (rule 82). Wallet RPC 0.31.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `get_balance` | `syncing` | new | an amount in the balance: spendable by the rule and not yet, while the wallet syncs the output's membership data; always present; `balance` is `spendable + syncing + incoming` |
+
+A send that needs that money is refused `-29111 SPEND_UNAVAILABLE_REBUILDING`, as when the tree is behind the reference. `syncing` joins the glossary under `balance`.
 
 ## 17. The method census
 
@@ -988,6 +998,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | id | tx, connection, shard, epoch, txpool | an identifier: a transaction's id (a hash), a connection's, a shard's | |
 | spendable | balance | what a send could use at the wallet's synced tip, an amount | |
 | incoming | balance | money received and not yet spendable, plus in-flight sends' change, an amount; with `wait`, the blocks until the soonest on-chain part is spendable | |
+| syncing | balance | money spendable by the rule and not yet, while the wallet syncs its membership data, an amount (§16.4) | |
 | outgoing | balance | the recipients and fee of this wallet's in-flight sends, beside the balance, an amount | |
 | key | spent, console, rpc, onion | a key: under `spent`, only in `key image`; under `console`, the console key (IG-Q88); under `rpc`, this client's channel key (IG-Q109); under `onion`, the managed Tor's persistent onion key, a file (`tor-onion-key-file`, IG-Q113) | |
 | image | key | a key image (a hash) | |
