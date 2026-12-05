@@ -31,8 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{never, select_biased, Receiver, RecvError, TryRecvError};
-use shekyl_chain_rules::{AdmissionPolicy, Tip};
-use shekyl_chain_store::store::ChainStore;
+use shekyl_chain_rules::{AdmissionPolicy, RuleSet, Tip};
+use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
 use shekyl_types::{BlockHash, TxHash};
 use shekyl_wire::Transaction;
 
@@ -47,7 +47,7 @@ use super::reading::{
     ShownAnswer, TipDone, Wall,
 };
 use super::relayed::InFlight;
-use crate::door::stateless;
+use crate::door::{stateless, AtTip, DoorFault};
 use crate::pool::{Pool, ReadScope};
 use crate::relay::shown;
 
@@ -206,8 +206,9 @@ pub(super) struct Owner {
     pub(super) rerun: VecDeque<InFlight>,
     pub(super) reconcile: Option<ProofBatch<Vec<Sender<TipDone>>>>,
     pub(super) tip_waiting: Vec<Sender<TipDone>>,
-    /// The relay floors, read once per tip.
-    pub(super) floors: Option<(Option<Tip>, Arc<[u64]>)>,
+    /// What the door reads that depends on the tip alone, read once per
+    /// tip (`RV-Q2`): every judgement at that tip is handed it.
+    pub(super) at_tip: Option<Arc<AtTip>>,
     /// Proof results of refused broadcasts (RV-8, A3).
     pub(super) kept: HashMap<TxHash, shekyl_chain_rules::StatelessPass>,
     pub(super) carried: HashMap<u64, ProofBatch<Sender<CarriedAnswer>>>,
@@ -221,6 +222,27 @@ pub(super) struct Owner {
 }
 
 impl Owner {
+    /// The tip's facts for a judgement on `view`, whose tip is `tip` under
+    /// `rule_set`: the ones already read when the tip has not moved, else
+    /// read now and kept until it does.
+    ///
+    /// # Errors
+    ///
+    /// The door's: the view's fault, or a relay-floor window above the tip.
+    pub(super) fn at_tip(
+        &mut self,
+        view: &SnapshotView<'_>,
+        tip: Option<Tip>,
+        rule_set: &RuleSet,
+    ) -> Result<Arc<AtTip>, DoorFault<StoreError>> {
+        if let Some(at) = self.at_tip.as_ref().filter(|at| at.tip() == tip) {
+            return Ok(Arc::clone(at));
+        }
+        let at = Arc::new(AtTip::read(view, *rule_set)?);
+        self.at_tip = Some(Arc::clone(&at));
+        Ok(at)
+    }
+
     /// Handle what has arrived, at most [`MESSAGES_PER_SERVE`] at a time,
     /// then hand out proof work. A pass that returns [`Served::Capped`]
     /// does not wait: the owner reads what has arrived and serves again.
@@ -681,7 +703,7 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
         rerun: VecDeque::new(),
         reconcile: None,
         tip_waiting: Vec::new(),
-        floors: None,
+        at_tip: None,
         kept: HashMap::new(),
         carried: HashMap::new(),
         next_round: 0,

@@ -75,8 +75,8 @@ async fn door(scenario: &mut Scenario<FreeHash>, tx: &Transaction) -> (Verdict, 
             judge(
                 tx,
                 view,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                 &KeyImages::default(),
-                rule_set,
                 &shekyl_network::HARNESS_NETWORK_ID,
                 &AdmissionPolicy::GENESIS,
                 None,
@@ -280,7 +280,7 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
                     scope,
                     UnixSeconds::from_raw(1),
                     view,
-                    rule_set,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                     &policy,
                 )
                 .expect("no fault")
@@ -359,7 +359,13 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
     let mined_dup = scenario
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
-            let reconciled = pool.reconcile(view, rule_set, &policy).expect("reconciled");
+            let reconciled = pool
+                .reconcile(
+                    view,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                    &policy,
+                )
+                .expect("reconciled");
             assert_eq!(
                 reconciled.removed.len(),
                 1,
@@ -370,7 +376,7 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
                 ReadScope::Shown,
                 UnixSeconds::from_raw(2),
                 view,
-                rule_set,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                 &policy,
             )
             .expect("no fault")
@@ -401,7 +407,7 @@ async fn an_unfluffed_transaction_is_shown_nowhere_until_the_relay_fluffs_it() {
                     ReadScope::Shown,
                     UnixSeconds::from_raw(1),
                     view,
-                    rule_set,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                     &policy,
                 )
                 .expect("no fault");

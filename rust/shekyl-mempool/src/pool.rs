@@ -24,8 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use shekyl_chain_rules::{
-    AdmissionPolicy, AtHeight, ChainView, Fault, HeaderView, InvalidBlock, RuleSet, StatelessPass,
-    Tip,
+    AdmissionPolicy, AtHeight, ChainView, Fault, HeaderView, InvalidBlock, StatelessPass, Tip,
 };
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_types::{BlockHeight, KeyImage, TxHash, UnixSeconds};
@@ -33,7 +32,7 @@ use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::Input;
 use shekyl_wire::Transaction;
 
-use crate::door::{DoorFault, Judged};
+use crate::door::{AtTip, DoorFault, Judged};
 use crate::policy::Limits;
 use crate::policy::{AdmissionRank, FeeRate};
 use crate::record::{PoolRecord, ReceivedHour};
@@ -308,8 +307,8 @@ impl Pool {
     }
 
     /// Admit `tx`, relayed — from a peer or this node's own submit — at
-    /// `now`, from a caller who knows `scope`, against `chain` under
-    /// `rule_set` and `policy`, on this pool's network: the one way into
+    /// `now`, from a caller who knows `scope`, against `chain` at `at`
+    /// under `policy`, on this pool's network: the one way into
     /// the pool from outside it. Not public until the relay's fluff event
     /// says so.
     ///
@@ -331,7 +330,7 @@ impl Pool {
         scope: ReadScope,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Result<Admission, PoolFault<V::Fault>> {
         self.admit_from(
@@ -341,7 +340,7 @@ impl Pool {
             scope,
             now,
             chain,
-            rule_set,
+            at,
             policy,
         )
     }
@@ -403,7 +402,7 @@ impl Pool {
         scope: ReadScope,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Result<Admission, PoolFault<V::Fault>> {
         // Shared, never copied: the owner hands over the body it holds.
@@ -415,16 +414,15 @@ impl Pool {
         if let Some(duplicate) = self.duplicate(&txid, scope, chain)? {
             return Ok(Admission::Duplicate(duplicate));
         }
-        let (pass, evicted, work) =
-            match self.walk_fresh(&tx, scope, step1, chain, rule_set, policy)? {
-                fresh::Walked::PoolFull => return Ok(Admission::PoolFull),
-                fresh::Walked::Refused(judged) => return Ok(Admission::Refused(judged)),
-                fresh::Walked::Room {
-                    pass,
-                    evicted,
-                    work,
-                } => (pass, evicted, work),
-            };
+        let (pass, evicted, work) = match self.walk_fresh(&tx, scope, step1, chain, at, policy)? {
+            fresh::Walked::PoolFull => return Ok(Admission::PoolFull),
+            fresh::Walked::Refused(judged) => return Ok(Admission::Refused(judged)),
+            fresh::Walked::Room {
+                pass,
+                evicted,
+                work,
+            } => (pass, evicted, work),
+        };
         // F41's one final check: judged against what the caller may know,
         // an offer that is, or conflicts with, an entry held unshown is
         // answered as the walk found it, and nothing is held.
@@ -439,7 +437,7 @@ impl Pool {
             self.drop_held(gone);
         }
         self.hold(txid, Held::of(tx, record, Some(pass)));
-        if let Ok(Some(tip)) = chain.tip() {
+        if let Some(tip) = at.tip() {
             self.note_admitted(chain, tip);
         }
         Ok(Admission::Admitted { evicted })
@@ -519,37 +517,22 @@ impl Pool {
     }
 
     /// Entries whose step 1 must run before the next reconcile: none yet
-    /// (a file entry), or a pass whose claim no longer holds against
-    /// `chain` under `rule_set` (a reorg moved its reference, or the rule
-    /// set changed). The caller runs step 1 outside the pool lock and
-    /// stages it ([`Pool::stage_step1`]), so [`Pool::reconcile`] verifies
-    /// nothing while it holds the pool. Reads the chain; verifies nothing.
-    ///
-    /// # Errors
-    ///
-    /// The chain view's.
-    pub fn needing_step1<'id, V: ChainView<'id>>(
-        &self,
-        chain: &V,
-        rule_set: &RuleSet,
-    ) -> Result<Vec<(TxHash, Arc<Transaction>)>, V::Fault> {
-        let connecting = shekyl_chain_rules::Tip::connecting_height(chain.tip()?.as_ref());
-        let mut needing = Vec::new();
-        for (txid, held) in &self.held {
-            let holds = match &held.pass {
-                None => false,
-                Some(pass) => {
-                    let claims = shekyl_chain_rules::ReferenceClaims::for_transaction(
-                        chain, connecting, &held.tx,
-                    )?;
-                    pass.holds_under(&held.tx, rule_set, self.network(), &claims)
-                }
-            };
-            if !holds {
-                needing.push((*txid, Arc::clone(&held.tx)));
-            }
-        }
-        Ok(needing)
+    /// (a planted entry), or a pass whose claim no longer holds at `at` (a
+    /// reorg moved its reference, it aged out of the window, or the rule set
+    /// changed). The caller runs step 1 off the owner's thread and stages
+    /// it ([`Pool::stage_step1`]), so [`Pool::reconcile`] verifies nothing
+    /// on it. Reads nothing; verifies nothing.
+    #[must_use]
+    pub fn needing_step1(&self, at: &AtTip) -> Vec<(TxHash, Arc<Transaction>)> {
+        self.held
+            .iter()
+            .filter(|(_, held)| {
+                !held.pass.as_ref().is_some_and(|pass| {
+                    pass.holds_under(&held.tx, at.rule_set(), self.network(), at.claims())
+                })
+            })
+            .map(|(txid, held)| (*txid, Arc::clone(&held.tx)))
+            .collect()
     }
 
     /// Remember step 1 for `txid` until the next reconcile consumes it.

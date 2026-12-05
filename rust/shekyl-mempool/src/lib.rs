@@ -69,7 +69,7 @@ mod view;
 #[cfg(feature = "pool")]
 pub use block::Offers;
 #[cfg(feature = "pool")]
-pub use door::{judge, stateless, DoorFault, Judged};
+pub use door::{judge, stateless, AtTip, DoorFault, Judged};
 #[cfg(feature = "pool")]
 pub use evict::Evicted;
 pub use policy::Limits;

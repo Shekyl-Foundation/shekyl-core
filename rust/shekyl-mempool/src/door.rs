@@ -33,18 +33,28 @@
 //! The submit engine reads the step to classify its reply (a chain-bound
 //! refusal may be a race with a block or a held spend, `rust_pool_shim`).
 //!
-//! Steps 2 and 3 read the view step 1's claim was read off. A
-//! [`Stale`](shekyl_chain_rules::Stale) from that comparison is the
-//! validator's, and comes back inside [`DoorFault::Chain`]. A relay-floor
-//! window the tip has dropped under is [`DoorFault::TipMoved`]: the
-//! transaction is unjudged. The floors the policy sees are floors the
-//! chain recorded.
+//! What depends on the tip alone is read once per tip, not once per
+//! transaction ([`AtTip`]; `POOL_OWNER_ROUND.md` §5i, `RV-Q2`): the
+//! connecting height, the claims of every header in CEN-I11's window and
+//! the relay floors. A caller judging many transactions at one tip — a
+//! reconcile, a batch of carried bodies, the relayed lane between tip
+//! moves — reads it once and hands it to each judgement.
+//!
+//! Steps 2 and 3 read the view step 1's claim was read off: [`judge`]
+//! refuses an [`AtTip`] read at another tip than its view's, as
+//! [`DoorFault::TipMoved`]. A [`Stale`](shekyl_chain_rules::Stale) from the
+//! comparison is the validator's, and comes back inside
+//! [`DoorFault::Chain`]. A relay-floor window the tip has dropped under is
+//! [`DoorFault::TipMoved`] too: the transaction is unjudged. The floors the
+//! policy sees are floors the chain recorded.
 
 use shekyl_chain_rules::{
     judge_lone_stateless, policy_form, relay_floor_window, tx_against, AdmissionPolicy, AtHeight,
     ChainView, Fault, FormAttempt, InvalidBlock, PolicyCoverage, PolicyRefused, ReferenceClaims,
     RuleCoverage, RuleSet, StatelessPass, Tip, TxSlot, ViewRead,
 };
+use std::sync::Arc;
+
 use shekyl_network::NetworkId;
 use shekyl_types::BlockHeight;
 use shekyl_wire::Transaction;
@@ -119,9 +129,117 @@ fn priced_floors<F>(
     }
 }
 
+/// What the door reads that depends on the tip alone, read once per tip
+/// (module docs): the tip, the height a block carrying a transaction would
+/// connect at, the rule set in force there, the claim of every header in
+/// CEN-I11's window, and the relay floors the window recorded. Built only
+/// by [`AtTip::read`], from one view, so its parts agree with each other.
+#[derive(Clone, Debug)]
+pub struct AtTip {
+    tip: Option<Tip>,
+    connecting: BlockHeight,
+    rule_set: RuleSet,
+    claims: ReferenceClaims,
+    floors: Arc<[u64]>,
+}
+
+impl AtTip {
+    /// Read the tip's facts off `chain`, whose connecting height is under
+    /// `rule_set`.
+    ///
+    /// # Errors
+    ///
+    /// [`DoorFault::Chain`] for the view's fault; [`DoorFault::TipMoved`]
+    /// when the relay-floor window's height is above the tip.
+    pub fn read<'id, V: ChainView<'id>>(
+        chain: &V,
+        rule_set: RuleSet,
+    ) -> Result<Self, DoorFault<V::Fault>> {
+        let tip = tip_of(chain)?;
+        let connecting = Tip::connecting_height(tip.as_ref());
+        let claims = ReferenceClaims::in_window(chain, connecting)
+            .map_err(|fault| DoorFault::Chain(Fault::View(fault)))?;
+        // The window ends at `connecting`. A view that holds still records
+        // it. One whose tip dropped answers [`AtHeight::AboveTip`]; the
+        // height read again is what the caller retries against. The policy
+        // never sees an empty window manufactured for that answer.
+        let window = relay_floor_window(chain, connecting);
+        let now = if matches!(window, Ok(AtHeight::AboveTip)) {
+            Tip::connecting_height(tip_of(chain)?.as_ref())
+        } else {
+            connecting
+        };
+        let floors = priced_floors(window, connecting, now)?;
+        Ok(Self {
+            tip,
+            connecting,
+            rule_set,
+            claims,
+            floors: floors.into(),
+        })
+    }
+
+    /// The tip these facts were read at.
+    #[must_use]
+    pub const fn tip(&self) -> Option<Tip> {
+        self.tip
+    }
+
+    /// The height a block carrying a transaction would connect at.
+    #[must_use]
+    pub const fn connecting(&self) -> BlockHeight {
+        self.connecting
+    }
+
+    /// The rule set in force at [`Self::connecting`].
+    #[must_use]
+    pub const fn rule_set(&self) -> &RuleSet {
+        &self.rule_set
+    }
+
+    /// The claim of every header in CEN-I11's window at
+    /// [`Self::connecting`].
+    #[must_use]
+    pub const fn claims(&self) -> &ReferenceClaims {
+        &self.claims
+    }
+
+    /// The relay floors the window recorded at [`Self::connecting`].
+    #[must_use]
+    pub fn floors(&self) -> &[u64] {
+        &self.floors
+    }
+
+    /// Whether `chain` stands at the tip these facts were read at.
+    ///
+    /// # Errors
+    ///
+    /// [`DoorFault::Chain`] for the view's fault; [`DoorFault::TipMoved`]
+    /// when it stands elsewhere, with the height it would connect at.
+    pub fn holds_on<'id, V: ChainView<'id>>(&self, chain: &V) -> Result<(), DoorFault<V::Fault>> {
+        let now = tip_of(chain)?;
+        if now == self.tip {
+            return Ok(());
+        }
+        Err(DoorFault::TipMoved {
+            asked: self.connecting,
+            now: Tip::connecting_height(now.as_ref()),
+        })
+    }
+}
+
+/// `chain`'s tip, a view fault as the door's.
+fn tip_of<'id, V: ChainView<'id>>(chain: &V) -> Result<Option<Tip>, DoorFault<V::Fault>> {
+    chain
+        .tip()
+        .map_err(|fault| DoorFault::Chain(Fault::View(fault)))
+}
+
 /// Step 1 for `tx` against `chain` under `rule_set`, at the height a block
 /// carrying it would connect at: `prior` when it still holds, else the
-/// judgement itself (module docs).
+/// judgement itself (module docs). It reads only the transaction's own
+/// claim: the shape for a proof worker, which judges one transaction per
+/// read. A caller judging many at one tip hands [`judge`] an [`AtTip`].
 ///
 /// # Errors
 ///
@@ -138,38 +256,34 @@ pub fn stateless<'id, V: ChainView<'id>>(
     Ok(judge_lone_stateless(tx, rule_set, network, &claims, prior))
 }
 
-/// Judge `tx` for the pool holding `pool`, against `chain` under
-/// `rule_set` and `policy`: the three calls of the module docs, at the
+/// Judge `tx` for the pool holding `pool`, against `chain` at `at` under
+/// `policy`: the three calls of the module docs, at the
 /// height a block carrying it would connect at. `prior` is a pass the
 /// caller already holds for `tx` — the pool's, at a reconcile, or one a
-/// submit computed before taking the pool's lock; `None` judges afresh.
+/// proof worker computed off the owner's thread; `None` judges afresh.
 ///
 /// # Errors
 ///
 /// [`DoorFault::Chain`] for the view's fault, a store invariant observed
 /// broken ([`Fault::Corrupt`]), or a [`Fault::Stale`] — the claim's read
 /// and the comparison's read answered from different chains.
-/// [`DoorFault::TipMoved`] when the relay-floor window's height is above
-/// the tip. None of these is a judgement about the transaction.
+/// [`DoorFault::TipMoved`] when `chain` does not stand at `at`'s tip. None
+/// of these is a judgement about the transaction.
 pub fn judge<'id, V: ChainView<'id>>(
     tx: &Transaction,
     chain: &V,
+    at: &AtTip,
     pool: &KeyImages,
-    rule_set: &RuleSet,
     network: &NetworkId,
     policy: &AdmissionPolicy,
     prior: Option<&StatelessPass>,
 ) -> Result<Judged, DoorFault<V::Fault>> {
-    let pass = match stateless(tx, chain, rule_set, network, prior).map_err(DoorFault::Chain)? {
+    at.holds_on(chain)?;
+    let rule_set = at.rule_set();
+    let pass = match judge_lone_stateless(tx, rule_set, network, at.claims(), prior) {
         Ok(pass) => pass,
         Err(refused) => return Ok(Judged::Stateless(refused)),
     };
-    let connecting = Tip::connecting_height(
-        chain
-            .tip()
-            .map_err(|fault| DoorFault::Chain(Fault::View(fault)))?
-            .as_ref(),
-    );
     let view = PoolView::new(chain, pool);
     let against = match tx_against(
         tx,
@@ -185,24 +299,7 @@ pub fn judge<'id, V: ChainView<'id>>(
         Ok(against) => against,
         Err(refused) => return Ok(Judged::Chain(refused)),
     };
-
-    // The window ends at `connecting`. A view that holds still records it.
-    // One whose tip dropped answers [`AtHeight::AboveTip`]; the height read
-    // again is what the caller retries against. The policy never sees an
-    // empty window manufactured for that answer.
-    let window = relay_floor_window(chain, connecting);
-    let now = if matches!(window, Ok(AtHeight::AboveTip)) {
-        Tip::connecting_height(
-            chain
-                .tip()
-                .map_err(|fault| DoorFault::Chain(Fault::View(fault)))?
-                .as_ref(),
-        )
-    } else {
-        connecting
-    };
-    let floors = priced_floors(window, connecting, now)?;
-    Ok(match policy_form(tx, policy, &floors) {
+    Ok(match policy_form(tx, policy, at.floors()) {
         Err(refused) => Judged::Policy(refused),
         Ok(policy) => Judged::Admitted {
             pass: Box::new(pass),

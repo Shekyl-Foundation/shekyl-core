@@ -24,10 +24,10 @@
 
 use std::collections::BTreeMap;
 
-use shekyl_chain_rules::{AdmissionPolicy, ChainView, Fault, RuleSet, StatelessPass};
+use shekyl_chain_rules::{AdmissionPolicy, ChainView, StatelessPass};
 use shekyl_types::TxHash;
 
-use crate::door::{self, Judged};
+use crate::door::{self, AtTip, Judged};
 use crate::pool::{Held, Pool, PoolFault};
 use crate::view::KeyImages;
 
@@ -50,8 +50,8 @@ pub struct Reconciled {
 }
 
 impl Pool {
-    /// Offer every held transaction to the door again against `chain`, in
-    /// the order the pool first held them (module docs), and drop what it
+    /// Offer every held transaction to the door again against `chain` at
+    /// `at`, in the order the pool first held them (module docs), and drop what it
     /// refuses. The public bit and the receive hour are the entry's own and
     /// survive; CEN-M8's anchor is the door's latest.
     ///
@@ -61,18 +61,16 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// The chain view's, or a tip that moved under the relay-floor window.
+    /// The chain view's, or a chain that does not stand at `at`'s tip.
     /// Either way the index did not change, and the next reconcile makes the
     /// same judgements.
     pub fn reconcile<'id, V: ChainView<'id>>(
         &mut self,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Result<Reconciled, PoolFault<V::Fault>> {
-        let tip = chain
-            .tip()
-            .map_err(|fault| PoolFault::Chain(Fault::View(fault)))?;
+        at.holds_on(chain).map_err(PoolFault::door)?;
         // Taken before the held borrow: step 1 was planted outside this lock.
         let mut planted = self.take_planted();
         let mut order: Vec<(&TxHash, &Held)> = self.held().iter().collect();
@@ -85,7 +83,7 @@ impl Pool {
         for (txid, held) in order {
             if chain
                 .has_transaction(txid)
-                .map_err(|fault| PoolFault::Chain(Fault::View(fault)))?
+                .map_err(|fault| PoolFault::Chain(shekyl_chain_rules::Fault::View(fault)))?
             {
                 judged_all.insert(*txid, None);
                 reconciled.removed.push((*txid, Removed::Mined));
@@ -107,8 +105,8 @@ impl Pool {
                 door::judge(
                     &held.tx,
                     chain,
+                    at,
                     &key_images,
-                    rule_set,
                     self.network(),
                     policy,
                     prior.as_ref(),
@@ -125,7 +123,7 @@ impl Pool {
             reconciled.admitted.push(*txid);
         }
         self.install(&judged_all, key_images);
-        self.note_reconciled(chain, tip);
+        self.note_reconciled(chain, at.tip());
         Ok(reconciled)
     }
 }

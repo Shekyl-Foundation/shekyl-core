@@ -39,11 +39,12 @@ fn two_planted() -> (Pool, [TxHash; 2]) {
 fn a_chain_fault_mid_reconcile_leaves_the_pool_as_it_was() {
     let (mut pool, held) = two_planted();
     let images = pool.key_images().len();
-    let fault = pool.reconcile(
-        &FaultingView::default(),
-        &RuleSet::GENESIS,
-        &AdmissionPolicy::GENESIS,
-    );
+    // The tip's facts are read off a chain that answers; the reconcile's
+    // own view then faults.
+    let at = spendable_chain().with_view(|view| {
+        crate::door::AtTip::read(&view, RuleSet::GENESIS).expect("the tip's facts")
+    });
+    let fault = pool.reconcile(&FaultingView::default(), &at, &AdmissionPolicy::GENESIS);
     assert!(matches!(fault, Err(PoolFault::Chain(_))), "{fault:?}");
     assert_eq!(pool.len(), 2, "the index still holds both entries");
     assert_eq!(pool.key_images().len(), images, "and their key images");
@@ -56,7 +57,8 @@ fn a_chain_fault_mid_reconcile_leaves_the_pool_as_it_was() {
     // The retry makes the judgements the faulted one would have.
     let chain = spendable_chain();
     let reconciled = chain.with_view(|view| {
-        pool.reconcile(&view, &RuleSet::GENESIS, &AdmissionPolicy::GENESIS)
+        let at = crate::door::AtTip::read(&view, RuleSet::GENESIS).expect("the tip's facts");
+        pool.reconcile(&view, &at, &AdmissionPolicy::GENESIS)
             .unwrap()
     });
     assert_eq!(reconciled.removed.len(), 2);
