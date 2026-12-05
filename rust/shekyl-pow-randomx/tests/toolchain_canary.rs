@@ -32,6 +32,8 @@
 //! pointer is; inlined, there is no argument to pass and no fault to
 //! show.
 
+#![deny(unsafe_code)]
+
 use std::hint::black_box;
 
 /// Larger than two registers, so it is passed by a hidden pointer.

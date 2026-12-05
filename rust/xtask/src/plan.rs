@@ -245,8 +245,7 @@ fn resolve(key: &str, fill: &Fill, path_var: Option<&std::ffi::OsStr>) -> Result
         "macos_minimum" => macos()?.value.clone(),
         "macos_minimum_depends" => macos()?.depends_spelling.clone(),
         "dlltool" => {
-            let wrapper = std::path::Path::new(DLLTOOL_WRAPPER);
-            if !wrapper.is_file() {
+            if !Path::new(DLLTOOL_WRAPPER).is_file() {
                 return Err(format!("{{dlltool}}: {DLLTOOL_WRAPPER} is not a file"));
             }
             DLLTOOL_WRAPPER.to_owned()
@@ -456,6 +455,25 @@ mod tests {
             .outputs
             .iter()
             .all(|o| o.extension().is_some_and(|e| e == "exe")));
+    }
+
+    #[test]
+    fn the_windows_build_runs_dlltool_through_the_stable_names_wrapper() {
+        let m = matrix();
+        let (host, dist) = m.dist_host("x86_64-w64-mingw32").expect("host");
+        let path = tool_path();
+        let p = plan(&m, host, &dist.invocation, &fill(), false, Some(&path)).expect("plan");
+        let rustflags = &p
+            .env
+            .iter()
+            .find(|(n, _)| n == "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS")
+            .expect("windows-gnu RUSTFLAGS")
+            .1;
+        assert!(
+            rustflags.ends_with(&format!("-C dlltool={DLLTOOL_WRAPPER}")),
+            "{rustflags}"
+        );
+        assert!(Path::new(DLLTOOL_WRAPPER).is_file());
     }
 
     #[test]

@@ -11,44 +11,58 @@
 # with the library's absolute path as `-l`. dlltool names the library's
 # `_head_<lib>` and `<lib>_iname` symbols after that path, so the random
 # folder name lands in the executable's symbol table and two builds of one
-# commit differ (docs/FOLLOWUPS.md, the Windows reproducibility row).
+# commit differ.
 #
 # This runs the same dlltool, from the library's folder, on a name that does
-# not depend on the folder: the library's file name and a hash of its .def
-# file and that name. The hash keeps two import libraries for one DLL apart
+# not depend on the folder: the library's file name and a hash of that name
+# and its .def file. The hash keeps two import libraries for one DLL apart
 # (a link can carry one from each rustc invocation that has raw-dylib
 # imports). The library is then moved to the path rustc asked for. A call
 # that names no `-l` or no `-d` is refused, never passed through: a rustc
 # that calls dlltool another way must be read before the build trusts it.
+#
+# scripts/ci/check_import_library_names.py runs this against a stand-in
+# dlltool in its self-test, and checks the staged Windows binaries.
 set -euo pipefail
 
-real=x86_64-w64-mingw32-dlltool
-args=("$@")
-out=
-def=
-lib_at=
-for ((i = 0; i < ${#args[@]}; i++)); do
-  case "${args[i]}" in
+# The dlltool rustc would have run, found on PATH.
+readonly real_dlltool=x86_64-w64-mingw32-dlltool
+# Hex digits of the SHA-256 kept in each library's name. The gate reads
+# this line, so the two agree by construction.
+readonly name_hash_hex_digits=16
+
+dlltool_args=("$@")
+requested_lib=
+def_file=
+lib_arg_index=
+def_arg_index=
+for ((i = 0; i < ${#dlltool_args[@]}; i++)); do
+  case "${dlltool_args[i]}" in
     -l | --output-lib)
-      out=${args[i + 1]:-}
-      lib_at=$((i + 1))
+      requested_lib=${dlltool_args[i + 1]:-}
+      lib_arg_index=$((i + 1))
       ;;
     -d | --input-def)
-      def=${args[i + 1]:-}
+      def_file=${dlltool_args[i + 1]:-}
+      def_arg_index=$((i + 1))
       ;;
   esac
 done
-if [ -z "$out" ] || [ -z "$def" ]; then
+if [ -z "$requested_lib" ] || [ -z "$def_file" ]; then
   echo "dlltool-stable-names: refused: the call names no -l <library> or no -d <def>: $*" >&2
   exit 2
 fi
 
-dir=$(dirname -- "$out")
-base=$(basename -- "$out" .lib)
-hash=$({ printf '%s\n' "$base"; cat -- "$def"; } | sha256sum | cut -c1-16)
-local_name="${base}_${hash}.lib"
-args[lib_at]=$local_name
+# dlltool runs from the library's folder, so both paths are made absolute.
+def_file=$(realpath -- "$def_file")
+requested_lib=$(realpath -m -- "$requested_lib")
+dlltool_args[def_arg_index]=$def_file
+lib_dir=$(dirname -- "$requested_lib")
+lib_stem=$(basename -- "$requested_lib" .lib)
+name_hash=$({ printf '%s\n' "$lib_stem"; cat -- "$def_file"; } | sha256sum | cut -c1-"$name_hash_hex_digits")
+stable_lib="${lib_stem}_${name_hash}.lib"
+dlltool_args[lib_arg_index]=$stable_lib
 
-cd -- "$dir"
-"$real" "${args[@]}"
-mv -f -- "$local_name" "$out"
+cd -- "$lib_dir"
+"$real_dlltool" "${dlltool_args[@]}"
+mv -f -- "$stable_lib" "$requested_lib"
