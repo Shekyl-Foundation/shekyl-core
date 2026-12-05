@@ -80,15 +80,16 @@ class _UnixConnection(http.client.HTTPConnection):
         self.sock.connect(self._path)
 
 
-def json_rpc(directory, method, params=None, timeout=60):
-    """One JSON-RPC 2.0 call to the daemon serving its owner's socket in
+def exchange(directory, method, params=None, timeout=60):
+    """One JSON-RPC 2.0 request to the daemon serving its owner's socket in
     `directory` (its `--rpc-socket-dir`), on `/json_rpc`, `Connection:
-    close`. `params` is the method's named object; None leaves it out. The
-    raw reply: a `result`, or an `error`. The owner's socket is the host's
-    administrator, so it serves the armed levers (`dev_block_generate`,
-    `dev_chain_pop`), submission and mining work. A status other than 200
-    raises OSError, as does a reply that is not HTTP; a missing socket
-    raises FileNotFoundError."""
+    close`, and the daemon's answer as it came: `(status, body bytes)`,
+    whatever the status and whether or not the body is JSON. `params` is the
+    method's named object; None leaves it out. The owner's socket is the
+    host's administrator, so it serves the armed levers
+    (`dev_block_generate`, `dev_chain_pop`), submission and mining work. A
+    reply that is not HTTP raises OSError; a missing socket raises
+    FileNotFoundError."""
     envelope = {"jsonrpc": "2.0", "id": 0, "method": method}
     if params is not None:
         envelope["params"] = params
@@ -98,10 +99,7 @@ def json_rpc(directory, method, params=None, timeout=60):
         connection.request("POST", "/json_rpc", body=body, headers={
             "Content-Type": "application/json", "Connection": "close"})
         reply = connection.getresponse()
-        data = reply.read()
-        if reply.status != 200:
-            raise OSError(f"the daemon answered HTTP {reply.status}: {data[:200]!r}")
-        return json.loads(data)
+        return reply.status, reply.read()
     except http.client.HTTPException as fault:
         # A malformed or cut-short reply (a daemon still starting or
         # stopping) is a transport fault, so callers' retry loops, which
@@ -109,3 +107,14 @@ def json_rpc(directory, method, params=None, timeout=60):
         raise OSError(f"the daemon's reply was not HTTP: {fault!r}") from fault
     finally:
         connection.close()
+
+
+def json_rpc(directory, method, params=None, timeout=60):
+    """`exchange`, read as a JSON-RPC reply: a `result`, or an `error`. A
+    status other than 200 raises OSError, as does a reply that is not HTTP;
+    a body that is not JSON raises ValueError; a missing socket raises
+    FileNotFoundError."""
+    status, data = exchange(directory, method, params, timeout)
+    if status != 200:
+        raise OSError(f"the daemon answered HTTP {status}: {data[:200]!r}")
+    return json.loads(data)

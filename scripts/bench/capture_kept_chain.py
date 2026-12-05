@@ -24,7 +24,6 @@ import os
 import subprocess
 import sys
 import time
-import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -55,7 +54,7 @@ def _wait_ready(proc, socket_dir, console_log):
                 f"the daemon exited {exited} before daemon_status; see {console_log}")
         try:
             info = C.json_rpc(socket_dir, "daemon_status", timeout=PROBE_TIMEOUT_S)
-        except (OSError, urllib.error.URLError, TimeoutError):
+        except OSError:
             time.sleep(READY_POLL_S)
             continue
         result = info.get("result") if isinstance(info, dict) else None
