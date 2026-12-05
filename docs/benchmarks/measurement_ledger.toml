@@ -154,7 +154,7 @@ note = "Comment only (structural PR 3): the file's header stops naming the delet
 # this class and says what its own measurement does instead.
 
 [crypto_exempt_class.shared-types]
-why = "Reached through shekyl-curve-generators or shekyl-wire (the curve tree links shekyl-fcmp), or through the FCMP++ stack's own dependencies (shekyl-multiexp, shekyl-ed25519). The measured path does not run these crates."
+why = "Reached through shekyl-curve-generators or shekyl-wire (the curve tree links shekyl-fcmp), or through the FCMP++ stack's own dependencies (shekyl-multiexp, shekyl-ed25519, shekyl-ciphersuite, shekyl-transcript). The measured path does not run these crates."
 crates = [
   "shekyl-helioselene",
   "shekyl-ct-barrier",
@@ -169,6 +169,8 @@ crates = [
   "shekyl-ct-balance",
   "shekyl-multiexp",
   "shekyl-ed25519",
+  "shekyl-ciphersuite",
+  "shekyl-transcript",
 ]
 
 # --- consensus: block weight ------------------------------------------
@@ -192,6 +194,8 @@ spec = [
   "rust/shekyl-ec-divisors/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 stale_through = [
   { through = "60d3764b98844e906fa7893bdfacd13b30612cda", note = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. The rows stay stale." },
@@ -368,6 +372,8 @@ spec = [
   "rust/shekyl-bulletproofs/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[constant]]
@@ -397,6 +403,8 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[constant]]
@@ -430,6 +438,8 @@ spec = [
   "rust/shekyl-bulletproofs/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 stale_through = [
   { through = "60d3764b98844e906fa7893bdfacd13b30612cda", note = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. The rows stay stale." },
@@ -1425,6 +1435,8 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 stale_through = [
   { through = "60d3764b98844e906fa7893bdfacd13b30612cda", note = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. The rows stay stale." },
@@ -1905,6 +1917,8 @@ spec = [
   "rust/shekyl-gbp",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[gated_row]]
@@ -2126,6 +2140,8 @@ spec = [
   "rust/shekyl-ct-balance/src",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[gated_row]]
@@ -2202,6 +2218,8 @@ spec = [
   "rust/shekyl-gbp",
   "rust/shekyl-multiexp/src",
   "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 cleared = [
   { through = "60d3764b98844e906fa7893bdfacd13b30612cda", reason = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. Nothing these rows price moves." },

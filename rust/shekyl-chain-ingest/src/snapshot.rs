@@ -69,6 +69,7 @@ pub const CONSENSUS_TREES: &[&str] = &[
     "rust/shekyl-chain-ingest/src",
     "rust/shekyl-chain-rules/src",
     "rust/shekyl-chain-store/src",
+    "rust/shekyl-ciphersuite/src",
     "rust/shekyl-crypto-pq/src/signature.rs",
     "rust/shekyl-ct-balance/src",
     "rust/shekyl-ct-barrier/src",
@@ -85,6 +86,7 @@ pub const CONSENSUS_TREES: &[&str] = &[
     "rust/shekyl-helioselene/src",
     "rust/shekyl-multiexp/src",
     "rust/shekyl-store-codec/src",
+    "rust/shekyl-transcript/src",
     "rust/shekyl-wire/src",
 ];
 
