@@ -2174,9 +2174,9 @@ needle = "pub const PROOF_WORKERS: usize = 3;"
 measured_by = ["BA-T48"]
 status = "current"
 compiler_built = true
-capture = "docs/benchmarks/pool_owner_floor_pi4_20261204.txt"
-capture_rev = "40c715de3d7cb88b3870d9d65dfc4e41850b1f6f"
-rev_source = "capture header. The design load's 28 spends wait at most 2.67 s in the relayed lane at three workers with the block pipeline idle, 2.70 s busy (5.37 s at two, 1.92 s at four)."
+capture = "docs/benchmarks/pool_owner_floor_pi4_20261205_fb.txt"
+capture_rev = "0c6edb39e957ef3a93cb5f9def34e50696a718a4"
+rev_source = "capture header. The design load's 28 spends wait at most 2.49 s in the relayed lane at three workers with the block pipeline idle, 2.50 s busy (5.17 s at two, 1.74 s at four); 2.67 s and 2.70 s on 2026-12-03, before F-B."
 path_set = "pool-owner"
 
 # How many relayed offers the owner takes in one pass before it reads its
