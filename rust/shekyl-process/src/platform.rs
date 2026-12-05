@@ -47,7 +47,9 @@ const LINUX_SERVICE_PARENT: &str = "/var/lib";
 /// the data home under it, at mode 0700.
 const FREEBSD_SERVICE_PARENT: &str = "/var/db";
 
-/// macOS; the installer creates the data home under it.
+/// macOS (`contrib/packaging/macos/shekyld-install`). The launch-recipe
+/// gate reads this constant and requires the installer to create the data
+/// home under it, at mode 0700.
 const MACOS_SERVICE_PARENT: &str = "/var/db";
 
 /// The fixed parent of a service's data home for `os`
