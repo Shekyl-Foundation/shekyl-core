@@ -472,7 +472,9 @@ found only validity exits and overflow checks that are never taken. The probe's
 release and toolchain-bump run reads each such report against the reviewed lines
 in `docs/formal/checkct/ctprobe/memcheck-reviewed.tsv`, keyed and hash-bound as
 the branch gate keys a line: a report on any other line, or on an edited one,
-fails. The field's operations must report none. Every
+fails. The field's operations must report none. Only jumps are reviewed: every
+error context Memcheck counts is read, and any other kind (a tainted value used
+as an address, an invalid read) fails every operation. Every
 value is the one the verified code computes. A 1,000,000-iteration
 equivalence against the field before the change is bit-identical, and the
 change to `src/field/verified/` is logged in the crate's README.
@@ -1228,7 +1230,8 @@ binutils 2.38 also prints some line-0 frames with no file, so their code is attr
 line (`Self::input(` in `Fcmp::prove` and `verify`); 2.42 and 2.44 give the same addresses as the
 reviewed line-0 key bound to that line. Every new key is public. The 1.94.0 entries stay, because the
 GUI wallet still builds at 1.94.0. The divisor path under Memcheck reports the same 25 jumps per curve
-at 1.97.1 as at 1.94.0, every one on a reviewed line (§2.2).
+at 1.97.1 as at 1.94.0, every one on a reviewed line, and no other error: Memcheck counts 25 error
+contexts per curve (§2.2).
 
 **Status.** All three subjects enforce, with #1609 (CA-7's fix in the prover) merged in: the
 allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and
