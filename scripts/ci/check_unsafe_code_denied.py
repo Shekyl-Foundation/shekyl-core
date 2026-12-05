@@ -23,7 +23,10 @@ For every workspace package, every library and binary target's root file
 (`cargo metadata` says which files those are) carries `#![deny(unsafe_code)]`
 or `#![forbid(unsafe_code)]` among the inner attributes that open it. A
 `cfg_attr` deny does not count: it denies on some platforms only. No root
-outside the two packages carries `#![allow(unsafe_code)]`.
+outside the two packages weakens the lint again: no `allow`, `warn` or
+`expect` of `unsafe_code`, bare or under a `cfg_attr`. A later level
+overrides the deny, and a platform's `cfg_attr` does so where a Linux clippy
+run never looks.
 
 Tests, benches, examples and build scripts are out of scope: none ships, and
 none carries the deny anywhere in the workspace.
@@ -57,6 +60,9 @@ ROOT_ALLOWED = ("randomx-v2-sys", "shekyl-randomx-differential")
 ROOT_KINDS = frozenset({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro", "bin"})
 
 _LINT = re.compile(r"^#!\[\s*(deny|forbid|allow|warn|expect)\s*\((.*)\)\s*\]$", re.S)
+# A lint level anywhere in an attribute, as `cfg_attr` carries it after its predicate.
+_ANY_LEVEL = re.compile(r"\b(deny|forbid|allow|warn|expect)\s*\(([^()]*)\)")
+WEAKER = frozenset({"allow", "warn", "expect"})
 
 
 def inner_attributes(text: str) -> list[str]:
@@ -93,14 +99,20 @@ def inner_attributes(text: str) -> list[str]:
     return attrs
 
 
-def lint_levels(attrs: list[str]) -> set[str]:
-    """The levels (`deny`, `forbid`, `allow`, ...) the attributes set for `unsafe_code`."""
-    levels = set()
+def lint_levels(attrs: list[str]) -> tuple[set[str], set[str]]:
+    """The levels the attributes set for `unsafe_code`: those set on every build (a bare
+    `#![deny(...)]`), and those set on some builds only (inside a `#![cfg_attr(...)]`)."""
+    always, conditional = set(), set()
     for a in attrs:
         m = _LINT.match(a)
-        if m and "unsafe_code" in {name.strip() for name in m.group(2).split(",")}:
-            levels.add(m.group(1))
-    return levels
+        if m:
+            if "unsafe_code" in {name.strip() for name in m.group(2).split(",")}:
+                always.add(m.group(1))
+        elif a.startswith("#![cfg_attr"):
+            for level, names in _ANY_LEVEL.findall(a):
+                if "unsafe_code" in {name.strip() for name in names.split(",")}:
+                    conditional.add(level)
+    return always, conditional
 
 
 def check(metadata: dict) -> tuple[list[str], int]:
@@ -120,19 +132,24 @@ def check(metadata: dict) -> tuple[list[str], int]:
                 continue
             path = t["src_path"]
             with open(path, encoding="utf-8") as fh:
-                levels = lint_levels(inner_attributes(fh.read()))
+                always, conditional = lint_levels(inner_attributes(fh.read()))
             read += 1
             where = os.path.relpath(path, ROOT)
             if p["name"] in ROOT_ALLOWED:
-                if not levels & {"deny", "forbid", "allow"}:
+                if not always & {"deny", "forbid", "allow"}:
                     failures.append(f"{where}: neither denies nor (rule 145) allows `unsafe_code` at its root")
                 continue
-            if "allow" in levels:
+            # A later or conditional level overrides the deny (on some builds only, for a
+            # `cfg_attr`, which a Linux clippy run never sees), so any weaker level is refused.
+            weakened = sorted((always | conditional) & WEAKER)
+            if weakened:
                 failures.append(
-                    f"{where}: `#![allow(unsafe_code)]` at a crate root; only {', '.join(ROOT_ALLOWED)} "
-                    "may (rule 145). Scope the allow to the item or module that needs it"
+                    f"{where}: `{'`, `'.join(weakened)}(unsafe_code)` at a crate root"
+                    f"{' under a cfg_attr' if conditional & WEAKER else ''}; only "
+                    f"{', '.join(ROOT_ALLOWED)} may lift the deny there (rule 145). Scope the allow to "
+                    "the item or module that needs it"
                 )
-            elif not levels & {"deny", "forbid"}:
+            elif not always & {"deny", "forbid"}:
                 failures.append(f"{where}: no `#![deny(unsafe_code)]` at the crate root (rule 125)")
     return failures, read
 
@@ -220,6 +237,19 @@ def selftest() -> int:
                len(violations({"a.rs": ("a", "lib", "#![deny(unsafe_code_extra)]\n")})) == 1)
         expect("a root allow outside rule 145 is reported",
                len(violations({"a.rs": ("a", "lib", "#![allow(unsafe_code)]\n")})) == 1)
+        expect("a deny followed by an expect is reported",
+               len(violations({"a.rs": ("a", "lib", "#![deny(unsafe_code)]\n#![expect(unsafe_code)]\n")})) == 1)
+        expect("a deny followed by a warn is reported",
+               len(violations({"a.rs": ("a", "lib", "#![deny(unsafe_code)]\n#![warn(unsafe_code)]\n")})) == 1)
+        expect("a deny followed by a platform's cfg_attr allow is reported",
+               len(violations({"a.rs": ("a", "lib",
+                                        "#![deny(unsafe_code)]\n#![cfg_attr(windows, allow(unsafe_code))]\n")})) == 1)
+        expect("a cfg_attr allow before the deny, in a list with a nested predicate, is reported",
+               len(violations({"a.rs": ("a", "bin", "#![cfg_attr(all(windows, feature = \"x\"), "
+                                                     "allow(dead_code, unsafe_code))]\n#![deny(unsafe_code)]\n")})) == 1)
+        expect("a cfg_attr allowing another lint beside the deny passes",
+               violations({"a.rs": ("a", "lib",
+                                    "#![deny(unsafe_code)]\n#![cfg_attr(not(windows), allow(unused))]\n")}) == [])
         expect("a test, bench, example or build script is out of scope",
                violations({f"{k}.rs": ("a", k, "fn main() {}\n")
                            for k in ("test", "bench", "example", "custom-build")}) == [])
