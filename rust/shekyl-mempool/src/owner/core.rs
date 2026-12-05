@@ -7,8 +7,10 @@
 //!
 //! One thread holds the [`Pool`] and never runs a proof (RV-3: it is the
 //! one thread every door waits on). Workers run step 1 and hand the result
-//! back as a message. The chain's lane is served first. While the node is
-//! behind, relayed offers wait (A4).
+//! back as a message. The chain's lane is served first, and the node's own
+//! inbox is read before the outside one, so the chain's messages are not
+//! queued behind offers either (RV-4). While the node is behind, relayed
+//! offers wait (A4).
 //!
 //! A panic anywhere here, in a proof, a reply or the event sink, ends the
 //! process: the daemon is built with `panic = "abort"`, so nothing here
@@ -16,12 +18,13 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Sender};
 #[cfg(feature = "owner-test-seams")]
 use std::sync::PoisonError;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
+use crossbeam_channel::{select_biased, Receiver, TryRecvError};
 use shekyl_chain_rules::{AdmissionPolicy, Tip};
 use shekyl_chain_store::store::ChainStore;
 use shekyl_types::{BlockHash, TxHash};
@@ -57,6 +60,60 @@ const MESSAGES_PER_SERVE: usize = 64;
 /// takes. One proof step took 185 ms there and the worst form check 22.5 ms
 /// (a spend at the output cap), so eight.
 pub const OFFERS_PER_SERVE: usize = 8;
+
+/// The owner's two inboxes ([`super::doors`]). The node's own is read
+/// before the outside one, message by message: a message from the node
+/// waits behind at most the one outside message being handled when it
+/// arrived, never behind the outside messages queued ahead of it.
+pub(super) struct Inboxes {
+    /// The node's door and the proof workers.
+    pub(super) node: Receiver<Msg>,
+    /// Every outside door and the operator's.
+    pub(super) outside: Receiver<Msg>,
+}
+
+/// A side of the inboxes can no longer be sent to: the owner's handle is
+/// gone.
+pub(super) struct Closed;
+
+impl Inboxes {
+    /// The next message without waiting, the node's first; `None` when
+    /// both are empty.
+    pub(super) fn poll(&self) -> Result<Option<Msg>, Closed> {
+        match self.node.try_recv() {
+            Ok(message) => return Ok(Some(message)),
+            Err(TryRecvError::Disconnected) => return Err(Closed),
+            Err(TryRecvError::Empty) => {}
+        }
+        match self.outside.try_recv() {
+            Ok(message) => Ok(Some(message)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(Closed),
+        }
+    }
+
+    /// Wait for the next message, the node's first when both have one.
+    /// `None` once a side can no longer be sent to.
+    fn wait(&self) -> Option<Msg> {
+        select_biased! {
+            recv(self.node) -> message => message.ok(),
+            recv(self.outside) -> message => message.ok(),
+        }
+    }
+
+    /// Stopping: answer every offer still in the outside inbox as a fault,
+    /// as the lane's are ([`Owner::drain_on_stop`]). The node's door sent
+    /// the stop, after its own messages, so only outside ones can be left
+    /// unread; anything else they hold is dropped, and its caller sees the
+    /// owner gone.
+    pub(super) fn drain_outside_on_stop(&self) {
+        while let Ok(message) = self.outside.try_recv() {
+            if let Msg::Offer(offer) = message {
+                offer.reply.answered(Answer::Fault, None);
+            }
+        }
+    }
+}
 
 /// What handling a batch of messages left the owner to do.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -136,22 +193,21 @@ impl Owner {
     /// Handle what has arrived, at most [`MESSAGES_PER_SERVE`] at a time,
     /// then hand out proof work. A pass that returns [`Served::Capped`]
     /// does not wait: the owner reads what has arrived and serves again.
-    fn run(mut self, inbox: &Receiver<Msg>) {
+    fn run(mut self, inboxes: &Inboxes) {
         let mut served = Served::Wait;
         loop {
             let arrived = match served {
-                Served::Wait => match inbox.recv() {
-                    Ok(message) => Some(message),
-                    Err(_) => return,
+                Served::Wait => match inboxes.wait() {
+                    Some(message) => Some(message),
+                    None => return,
                 },
-                Served::Capped => match inbox.try_recv() {
-                    Ok(message) => Some(message),
-                    Err(TryRecvError::Empty) => None,
-                    Err(TryRecvError::Disconnected) => return,
+                Served::Capped => match inboxes.poll() {
+                    Ok(message) => message,
+                    Err(Closed) => return,
                 },
             };
             if let Some(first) = arrived {
-                if self.handle_arrived(first, inbox) == Arrived::Stop {
+                if self.handle_arrived(first, inboxes) == Arrived::Stop {
                     return;
                 }
             }
@@ -159,20 +215,21 @@ impl Owner {
         }
     }
 
-    /// Handle `first`, then what else has arrived, at most
-    /// [`MESSAGES_PER_SERVE`] in all.
-    fn handle_arrived(&mut self, first: Msg, inbox: &Receiver<Msg>) -> Arrived {
+    /// Handle `first`, then what else has arrived, the node's first each
+    /// time, at most [`MESSAGES_PER_SERVE`] in all.
+    fn handle_arrived(&mut self, first: Msg, inboxes: &Inboxes) -> Arrived {
         let mut next = Some(first);
         let mut handled = 0;
         while let Some(message) = next.take() {
             if matches!(message, Msg::Stop) {
+                inboxes.drain_outside_on_stop();
                 self.drain_on_stop();
                 return Arrived::Stop;
             }
             self.handle(message);
             handled += 1;
             if handled < MESSAGES_PER_SERVE {
-                next = inbox.try_recv().ok();
+                next = inboxes.poll().ok().flatten();
             }
         }
         Arrived::Handled
@@ -441,7 +498,7 @@ impl OwnerThread {
     }
 
     fn join(&mut self) {
-        let _stopped = self.doors.inbox.send(Msg::Stop);
+        let _stopped = self.doors.node.send(Msg::Stop);
         if let Some(thread) = self.thread.take() {
             let _ended = thread.join();
         }
@@ -560,7 +617,8 @@ pub fn spawn_counting(parts: OwnerParts) -> std::io::Result<(OwnerThread, ProofP
 }
 
 pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<OwnerThread> {
-    let (inbox, receive) = mpsc::channel();
+    let (node, node_inbox) = crossbeam_channel::unbounded();
+    let (outside, outside_inbox) = crossbeam_channel::unbounded();
     let (jobs, job_queue) = mpsc::channel::<Job>();
     let job_queue = Arc::new(Mutex::new(job_queue));
     let network = *parts.pool.network();
@@ -568,7 +626,7 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
     let mut workers = Vec::with_capacity(worker_count);
     for index in 0..worker_count {
         let queue = Arc::clone(&job_queue);
-        let done = inbox.clone();
+        let done = node.clone();
         let store = Arc::clone(&parts.store);
         let rules = Arc::clone(&parts.rules);
         let judge = Arc::clone(judge);
@@ -608,14 +666,18 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
     let thread = thread::Builder::new()
         .name("pool-owner".to_string())
         .spawn(move || {
-            owner.run(&receive);
+            owner.run(&Inboxes {
+                node: node_inbox,
+                outside: outside_inbox,
+            });
             for worker in workers {
                 let _ended = worker.join();
             }
         })?;
     Ok(OwnerThread {
         doors: DoorMaker {
-            inbox,
+            node,
+            outside,
             source_budget: parts.source_budget,
             operator: SourceBound::new(parts.source_budget),
         },

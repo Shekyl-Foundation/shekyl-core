@@ -9,7 +9,6 @@
 //! result to the owner. It never admits, and a chain it cannot read is
 //! [`ViewFault`]: tried again, never a verdict about the transaction.
 
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_chain_rules::{InvalidBlock, RuleSet, StatelessPass};
@@ -61,7 +60,7 @@ pub(super) struct ProofDone {
 /// reports a refusal.
 pub(super) fn work(
     queue: &Mutex<std::sync::mpsc::Receiver<Job>>,
-    done: &Sender<super::doors::Msg>,
+    done: &super::doors::Inbox,
     store: &ChainStore,
     rules: &RulesAt,
     network: &NetworkId,

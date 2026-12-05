@@ -16,7 +16,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::record::{PoolRecord, ReceivedHour};
@@ -30,10 +30,10 @@ use shekyl_wire::Transaction;
 use super::super::doors::{Msg, OutsideDoor};
 use super::super::proof::Judge;
 use super::super::reading::{
-    Answer, Carriage, CarriedAnswer, Facts, FirstReading, NotRead, NotReconciled, OfferReply,
-    PoolRead,
+    Answer, Carriage, CarriedAnswer, EventSink, Facts, FirstReading, NotRead, NotReconciled,
+    OfferReply, PoolEvent, PoolRead,
 };
-use super::{spawn_judged, OwnerParts, OwnerThread};
+use super::{spawn_judged, Inboxes, OwnerParts, OwnerThread, MESSAGES_PER_SERVE};
 use crate::owner::lanes::{Capacity, Outside, Source, PROOF_WORKERS};
 use crate::pool::Pool;
 use crate::pool::ReadScope;
@@ -74,8 +74,8 @@ impl OfferReply for Told {
 }
 
 /// A door over a bare inbox, for `source` with a bound of `budget`.
-fn door(source: Source, budget: usize) -> (OutsideDoor, mpsc::Receiver<Msg>) {
-    let (inbox, received) = mpsc::channel();
+fn door(source: Source, budget: usize) -> (OutsideDoor, crossbeam_channel::Receiver<Msg>) {
+    let (inbox, received) = crossbeam_channel::unbounded();
     (OutsideDoor::on_inbox(source, budget, inbox), received)
 }
 
@@ -107,6 +107,16 @@ fn rig(name: &str, planted: Vec<Transaction>, judge: &Judge) -> Rig {
 }
 
 fn rig_planting(name: &str, planted: Vec<(Transaction, PoolRecord)>, judge: &Judge) -> Rig {
+    rig_told(name, planted, judge, Arc::new(|_| {}))
+}
+
+/// [`rig_planting`], with the owner's events told to `events`.
+fn rig_told(
+    name: &str,
+    planted: Vec<(Transaction, PoolRecord)>,
+    judge: &Judge,
+    events: EventSink,
+) -> Rig {
     let chain_path = tmp(&format!("{name}-chain"));
     let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
     let store = ChainStore::create(&chain_path, epoch).expect("an empty chain");
@@ -126,7 +136,7 @@ fn rig_planting(name: &str, planted: Vec<(Transaction, PoolRecord)>, judge: &Jud
             rules: Arc::new(|_| RuleSet::GENESIS),
             policy: AdmissionPolicy::GENESIS,
             wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
-            events: Arc::new(|_| {}),
+            events,
             source_budget: 1 << 20,
             workers: Capacity::new(PROOF_WORKERS).expect("PROOF_WORKERS is at least two"),
         },
@@ -357,4 +367,101 @@ fn relayed_offers_wait_while_the_node_is_behind() {
             .recv_timeout(WAIT)
             .expect("served once synchronised");
     }
+}
+
+/// RV-4 at the inbox: the owner reads the node's inbox before the outside
+/// one, message by message. The owner is held inside its event sink while
+/// it handles an operator's flush; meanwhile twice a serve's worth of
+/// outside messages (more flushes) queue, then the node says it showed an
+/// entry. The node's message is handled next: when its event is told, not
+/// one of the outside flushes queued ahead of it has been answered.
+/// Red edit: poll the outside inbox before the node's (or send every door
+/// to one inbox): the node's message is handled after all of them.
+#[test]
+fn a_node_message_is_read_before_outside_messages_queued_ahead_of_it() {
+    let chain = spendable_chain();
+    let stall = listed_on(&chain, [0x73; 32]);
+    let stall_id = stall.txid_parts().hash;
+    let unshown = listed_on(&chain, [0x74; 32]);
+    let unshown_id = unshown.txid_parts().hash;
+    let absent = listed_on(&chain, [0x75; 32]).txid_parts().hash;
+    let (entered, stalled) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let queued: Arc<Mutex<Vec<mpsc::Receiver<Vec<TxHash>>>>> = Arc::default();
+    let (told_order, order) = mpsc::channel();
+    let seen = Arc::clone(&queued);
+    let events: EventSink = Arc::new(move |event| match event {
+        PoolEvent::Departed(_) => {
+            let _gone = entered.send(());
+            let _released = released
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv();
+        }
+        PoolEvent::ShownChanged => {
+            let answered = seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|reply| reply.try_recv().is_ok())
+                .count();
+            let _gone = told_order.send(answered);
+        }
+        PoolEvent::Admitted { .. } => {}
+    });
+    let rig = rig_told(
+        "node-first",
+        vec![(stall, ADMITTED), (unshown, UNPUBLISHED)],
+        &judge(Vec::new()),
+        events,
+    );
+    let operator = rig.owner.operator();
+    let first = operator.flush(Some(vec![stall_id])).expect("running");
+    stalled
+        .recv_timeout(WAIT)
+        .expect("the owner is held in its sink");
+    let ahead = 2 * MESSAGES_PER_SERVE;
+    for _ in 0..ahead {
+        let reply = operator.flush(Some(vec![absent])).expect("running");
+        queued
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(reply);
+    }
+    rig.owner.node().shown(unshown_id);
+    release.send(()).expect("the sink waits");
+    assert_eq!(
+        first.recv_timeout(WAIT),
+        Ok(vec![stall_id]),
+        "the held flush"
+    );
+    assert_eq!(
+        order.recv_timeout(WAIT),
+        Ok(0),
+        "outside flushes answered before the node's message, of {ahead} queued ahead of it"
+    );
+}
+
+/// Stopping answers every offer still in the outside inbox as a fault, as
+/// the lane's are: the stop comes through the node's inbox, which is read
+/// first, so outside offers can be left unread when it arrives.
+/// Red edit: drop what is left in the outside inbox without answering it.
+#[test]
+fn an_offer_left_in_the_outside_inbox_at_a_stop_is_answered_as_a_fault() {
+    let chain = spendable_chain();
+    let (outside, received) = door(Source::Operator, 1 << 20);
+    let (told, answers) = mpsc::channel();
+    outside.offer(
+        listed_on(&chain, [0x76; 32]),
+        Carriage::Stem,
+        Box::new(Told(told)),
+    );
+    let (_node, node_inbox) = crossbeam_channel::unbounded();
+    Inboxes {
+        node: node_inbox,
+        outside: received,
+    }
+    .drain_outside_on_stop();
+    assert_eq!(answers.recv_timeout(WAIT), Ok("fault"));
 }

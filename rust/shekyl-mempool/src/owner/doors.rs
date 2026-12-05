@@ -11,9 +11,16 @@
 //! and the source's waiting offers go with it (A5). The operator's doors
 //! share one bound. The node's door is the chain's: ingest, the template,
 //! and the sync state.
+//!
+//! The owner has two inboxes. The node's door and the proof workers send to
+//! the node's; the outside doors and the operator's send to the outside
+//! one. The owner reads the node's first, message by message, so a flood of
+//! offers never stands between the chain and the pool (RV-4, at the inbox).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+
+use crossbeam_channel::SendError;
 use std::sync::Arc;
 
 use shekyl_types::{BlockHash, TxHash};
@@ -26,6 +33,9 @@ use super::reading::{
     TipDone,
 };
 use crate::pool::ReadScope;
+
+/// Where a door's messages go: one of the owner's two inboxes.
+pub(super) type Inbox = crossbeam_channel::Sender<Msg>;
 
 /// One transaction offered to the pool, as a door sends it.
 pub(super) struct Offer {
@@ -80,7 +90,7 @@ pub(super) enum Msg {
 /// Charge `tx` to `bound` and send it, or answer it here: past the bound it
 /// is ignored without reaching the owner, and a stopped owner is a fault.
 pub(super) fn send_offer(
-    inbox: &Sender<Msg>,
+    inbox: &Inbox,
     bound: &Arc<SourceBound>,
     source: Source,
     tx: Transaction,
@@ -98,12 +108,12 @@ pub(super) fn send_offer(
         charge,
         reply,
     };
-    if let Err(mpsc::SendError(Msg::Offer(offer))) = inbox.send(Msg::Offer(offer)) {
+    if let Err(SendError(Msg::Offer(offer))) = inbox.send(Msg::Offer(offer)) {
         offer.reply.answered(Answer::Fault, None);
     }
 }
 
-pub(super) fn read(inbox: &Sender<Msg>, scope: ReadScope) -> Option<Receiver<PoolRead>> {
+pub(super) fn read(inbox: &Inbox, scope: ReadScope) -> Option<Receiver<PoolRead>> {
     let (reply, wait) = mpsc::channel();
     inbox
         .send(Msg::Read {
@@ -122,7 +132,7 @@ pub struct OutsideDoor {
     source: Source,
     bound: Arc<SourceBound>,
     reading: Arc<AtomicBool>,
-    inbox: Sender<Msg>,
+    inbox: Inbox,
 }
 
 impl OutsideDoor {
@@ -135,7 +145,7 @@ impl OutsideDoor {
     /// A door on a bare `inbox`, for a test of what the door sends before
     /// an owner runs. `budget` is the source's bound, in bytes.
     #[cfg(test)]
-    pub(super) fn on_inbox(source: Source, budget: usize, inbox: Sender<Msg>) -> Self {
+    pub(super) fn on_inbox(source: Source, budget: usize, inbox: Inbox) -> Self {
         Self {
             source,
             bound: SourceBound::new(budget),
@@ -185,7 +195,7 @@ impl Drop for OutsideDoor {
 #[derive(Clone)]
 pub struct OperatorDoor {
     bound: Arc<SourceBound>,
-    inbox: Sender<Msg>,
+    inbox: Inbox,
 }
 
 impl OperatorDoor {
@@ -225,10 +235,11 @@ impl OperatorDoor {
 }
 
 /// The node's own door: block ingest, the template, the relay and the sync
-/// state. Every answer it asks for is given.
+/// state. Every answer it asks for is given. It sends to the node's inbox,
+/// which the owner reads before the outside one.
 #[derive(Clone)]
 pub struct NodeDoor {
-    inbox: Sender<Msg>,
+    inbox: Inbox,
 }
 
 impl NodeDoor {
@@ -316,7 +327,10 @@ impl NodeDoor {
 /// Only the node's wiring hands it out.
 #[derive(Clone)]
 pub struct DoorMaker {
-    pub(super) inbox: Sender<Msg>,
+    /// The node's inbox: the node's door sends here.
+    pub(super) node: Inbox,
+    /// The outside inbox: every outside door and the operator's.
+    pub(super) outside: Inbox,
     pub(super) source_budget: usize,
     pub(super) operator: Arc<SourceBound>,
 }
@@ -331,7 +345,7 @@ impl DoorMaker {
             source: who.into(),
             bound: SourceBound::new(self.source_budget),
             reading: Arc::new(AtomicBool::new(false)),
-            inbox: self.inbox.clone(),
+            inbox: self.outside.clone(),
         }
     }
 
@@ -340,7 +354,7 @@ impl DoorMaker {
     pub fn operator(&self) -> OperatorDoor {
         OperatorDoor {
             bound: Arc::clone(&self.operator),
-            inbox: self.inbox.clone(),
+            inbox: self.outside.clone(),
         }
     }
 
@@ -348,7 +362,7 @@ impl DoorMaker {
     #[must_use]
     pub fn node(&self) -> NodeDoor {
         NodeDoor {
-            inbox: self.inbox.clone(),
+            inbox: self.node.clone(),
         }
     }
 }

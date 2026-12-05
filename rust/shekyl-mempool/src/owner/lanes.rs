@@ -17,9 +17,9 @@
 //! **where the offer is made**, before anything is sent to the owner
 //! ([`SourceBound`]). A source past it has its newest offer ignored on its
 //! own side, so nothing between a door and the owner is charged to no one,
-//! and the owner's inbox holds at most the sum of the sources' bounds. **No
-//! shared figure refuses anyone**, so no source's offer is lost because of
-//! what another source sent. Sources take turns, one transaction each, so an
+//! and the owner's outside inbox holds at most the sum of the sources'
+//! bounds. **No shared figure refuses anyone**, so no source's offer is lost
+//! because of what another source sent. Sources take turns, one transaction each, so an
 //! attacker's share of the proof work is its share of the sources.
 //!
 //! An offer stays charged to its source until the owner is done with it, its
