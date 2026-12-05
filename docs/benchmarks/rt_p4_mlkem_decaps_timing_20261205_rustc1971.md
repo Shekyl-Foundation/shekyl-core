@@ -1,7 +1,6 @@
 # `RT-P4` at rustc 1.97.1, registered 2026-12-05
 
-**State of this record: the floor device's run is in, and PASSES; the
-laptop's is not yet made.** Results are added below "Registered before the
+**State of this record: both runs are in, and both PASS.** Results are added below "Registered before the
 run", and that section is not edited afterwards.
 
 ## Why this run
@@ -247,6 +246,109 @@ line written `<login>`, the only change; `floor_example_rustc_line.txt`
 with the clone's directory written `<clone>` and the toolchain homes
 `<cargo home>` and `<rustup home>`; `floor_rustc_vV.txt`.
 
-### The laptop
+### The laptop — PASS
 
-Not yet made.
+One attempt, 2026-12-05 12:01:45Z to 12:17:03Z (918 s), on the maintainer's
+Windows laptop, started on the maintainer's go. Before the start, the head of
+the branch was still `94cca924d0`, and this record, the attestation and
+`rust/shekyl-rpc-channel` were unchanged. Its processor, enumerated before
+anything ran: Intel Core i9-11950H, Family 6 Model 141 Stepping 1, 8 cores
+and 16 logical. Launched with `start /affinity 10`; the affinity read back
+from the running process was `0x10`, priority Normal. Its exit code was 0
+and its stderr empty. The output is
+`rt_p4_mlkem_decaps_timing_20261205_rustc1971_captures/laptop_registered_attempt1.txt`.
+
+```text
+RT-P4 ML-KEM-768 decapsulation timing (fips203), inputs prepared before the loop
+arch=x86_64 os=windows samples_per_comparison=1000000 calibration=10000 crops=100 inputs=registered
+pass: |t| < 4.5 on the message-only comparison (ruled 2026-10-25); null comparisons: |t| < 4.5; control: |t| > 10; the four other comparisons are information
+selfcheck=reference-kpke cases=256 mismatches=0
+pass-line=invalid-message-fixed-vs-invalid-message-random max_abs_t=1.46 median_ns=62100 n0=499801 n1=500199 verdict=no-evidence
+information=fixed-vs-valid max_abs_t=1.90 median_ns=61900 n0=501276 n1=498724 verdict=information
+information=fixed-vs-invalid max_abs_t=2.45 median_ns=63200 n0=499396 n1=500604 verdict=information
+information=fixed-vs-bitflip max_abs_t=1.94 median_ns=62200 n0=500353 n1=499647 verdict=information
+information=valid-vs-invalid max_abs_t=2.08 median_ns=62500 n0=500235 n1=499765 verdict=information
+null=invalid-vs-invalid max_abs_t=1.17 median_ns=62200 n0=500220 n1=499780 verdict=no-evidence
+null=valid-vs-valid max_abs_t=1.41 median_ns=62000 n0=499773 n1=500227 verdict=no-evidence
+control=planted-leak fraction=0.005 planted_ns=310 max_abs_t=112.78 verdict=detected
+check=message-classes entries=2020000 decrypt_mismatch=0 not_rejected=0 verdict=as-intended
+result=PASS pass_line_abs_t=1.46 worst_null_abs_t=1.41 control_abs_t=112.78
+```
+
+(The per-quantile and per-cut-off lines are in the capture.)
+
+**Read against the lines, in order.**
+
+| Line | Registered | Observed | |
+| --- | --- | --- | --- |
+| 1 | a check fails: void | self-check 0 mismatches of 256; 2,020,000 entries (the pass line's and the control's), every one decrypting to its message and rejected | holds |
+| 2 | control `\|t\|` ≤ 10: void | 112.78 (planted 310 ns, 0.5 %, on the pass line's classes) | detected |
+| 3 | a null ≥ 4.5: void | 1.17, 1.41 | clean |
+| 4–6 | the pass line | 1.46 | **pass** |
+
+The run is not void, and the pass line is below 4.5: **PASS**. A pass
+excludes a dependence on the decrypted message of 0.5 % of a
+decapsulation or more, and nothing smaller.
+
+**Information.** All four comparisons are below 4.5 (`valid-vs-invalid`
+2.08, the largest `fixed-vs-invalid` 2.45). A decapsulation takes about
+62 µs here.
+
+**The build.** On the laptop, unelevated, from a fresh recursive clone of
+`94cca924d0` in a new directory on a local drive with no synced folder:
+`cargo build --release --locked -p shekyl-rpc-channel --example
+rt_p4_decaps_timing -v`, rustc 1.97.1 (`8bab26f4f`, LLVM 22.1.6) from
+`rust/rust-toolchain.toml`, with `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`,
+`CARGO_BUILD_RUSTFLAGS`, `RUSTC_WRAPPER`, `CARGO_TARGET_DIR` and
+`RUSTUP_TOOLCHAIN` empty. Every one of the build's 137 rustc invocations
+carries `target-feature=+crt-static`, the harness's included
+(`laptop_example_rustc_line.txt`), and the binary's dependencies are
+`api-ms-win-core-synch-l1-2-0.dll`, `KERNEL32.dll` and `ntdll.dll`, with no
+`VCRUNTIME140.dll` (`laptop_dumpbin_dependents.txt`). The binary is
+364,544 bytes, SHA-256
+`c7d3522c572f13d34f25df083246bbbcf873487a61300190e764b726e63d01ce`,
+checked against the build's before the launch; it was not executed before
+the run. The clone's status showed `?? external/randomx/` before and after
+the build: the old submodule's working tree, left by the recursive clone of
+the default branch. `94cca924d0` has only `external/randomx-v2`, and the
+harness uses neither.
+
+**The disassembly** of the decapsulation path, in the earlier records'
+sections, is `laptop_x86_disasm_excerpts_crt_static.txt`, its counts beside
+the 2026-11-21 message run's table. `ml_kem_decaps_internal` is 307
+instructions (318 at 1.94.0) with the same 9 conditional jumps; the
+ciphertext comparison is a `cmp 440h` / `jne` loop with each byte's
+`sete` passed through `black_box::<u8>`; `conditional_assign` is
+`pand`/`pandn`/`por` masking, and its one `jo` is the overflow check
+`overflow-checks = true` adds on a `neg`. The excerpt counts 307
+instructions where "The comparison" above counted 314 at 1.97.1 for the
+same function. The two counts come from different scripts over different
+builds of the same source, and this record does not attribute the
+difference. Neither is a line.
+
+**Conditions**, none of them a line, recorded at both ends:
+- mains power, the battery at 100 %;
+- the Balanced plan with the AC overlay `ded574b5…` (Best performance);
+- `QueryPerformanceFrequency` 10,000,000;
+- Defender on, with tamper protection, its last quick scan finished before the run;
+- an unelevated session, no browser running.
+
+A quiet wait of four 30 s samples from 11:59:41Z: Defender at most 0.7 % of one logical processor, the total at
+most 1.0 %. Through the run, sampled every minute:
+- logical 4 at 100 %, at 175–183 % processor performance;
+- its sibling, logical 5, between 0 and 0.58 %;
+- the total at 6.5–7.3 %, and 9.8 % and 14.7 % in the last two samples.
+
+Over the run the mouse vendor's agent used 140 s of CPU on other logical processors. Nothing else used more
+than 12 s.
+
+**Captures**, in `rt_p4_mlkem_decaps_timing_20261205_rustc1971_captures/`,
+with `SHA256SUMS`, line endings normalised to LF:
+- `laptop_registered_attempt1.txt`, the harness's output unchanged;
+- `laptop_rustc_vV.txt`;
+- `laptop_example_rustc_line.txt` and `laptop_dumpbin_dependents.txt`, with the clone's directory written
+  `<clone>` and the toolchain home `<rustup home>`;
+- `laptop_x86_disasm_excerpts_crt_static.txt`.
+
+The conditions, the per-minute samples, the process lists and the build log carry local paths and the
+process list. They are kept in the estate's private captures.

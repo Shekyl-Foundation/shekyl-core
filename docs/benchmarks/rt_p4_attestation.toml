@@ -24,16 +24,15 @@
 #
 # Both entries are timing runs under the 2026-10-25 pass line
 # (invalid-vs-invalid differing only in the decrypted message), each run on
-# the commit that carries its registration. The floor device: rustc 1.97.1,
-# registered 2026-12-05 and run at c4f05e4be0
-# (rt_p4_mlkem_decaps_timing_20261205_rustc1971.md), its binary cross-built
-# for aarch64 with no rustflags; it passed. The laptop: rustc 1.94.0,
-# registered 2026-11-21 and run at 7297b5cfbc
-# (rt_p4_mlkem_decaps_timing_20261121_message.md), with +crt-static from
-# rust/.cargo/config.toml; it passed, and its 1.97.1 run is registered in
-# the 2026-12-05 record. The valid-against-invalid difference
-# the laptop shows is information under those lines, accepted by the
-# maintainer at the figures that record states (2026-11-21).
+# the commit that carries its registration. Both are rustc 1.97.1,
+# registered 2026-12-05 (rt_p4_mlkem_decaps_timing_20261205_rustc1971.md),
+# and both passed. The floor device ran at c4f05e4be0, its binary
+# cross-built for aarch64 with no rustflags. The laptop ran at 94cca924d0,
+# built on the laptop with +crt-static from rust/.cargo/config.toml. At
+# 1.94.0 the laptop's valid-against-invalid comparison showed a difference
+# that the maintainer accepted as information under those lines
+# (rt_p4_mlkem_decaps_timing_20261121_message.md, 2026-11-21); at 1.97.1
+# it is 2.08, below 4.5, and still information.
 #
 # What `rustflags` leaves out, and why:
 #   - cmake/BuildRust.cmake gives a cross build `CARGO_TARGET_<T>_RUSTFLAGS`
@@ -149,10 +148,10 @@ overflow-checks = true
 [[run]]
 device = "the maintainer's Windows laptop (Intel Core i9-11950H, Tiger Lake)"
 basis = "timing"
-record = "docs/benchmarks/rt_p4_mlkem_decaps_timing_20261121_message.md"
-commit = "7297b5cfbc"
+record = "docs/benchmarks/rt_p4_mlkem_decaps_timing_20261205_rustc1971.md"
+commit = "94cca924d0"
 target = "x86_64-pc-windows-msvc"
-toolchain = "1.94.0"
+toolchain = "1.97.1"
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [run.profile_release]
