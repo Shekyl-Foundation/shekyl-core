@@ -83,8 +83,10 @@ Five checks over an enumerated set of files:
    (Rick, 2026-12-04). The plist template runs the network's own
    `shekyld-supervise` (in `/usr/local/libexec/shekyl/@NETWORK@`) with
    `/bin/sh` as the account `shekyl`, with `RunAtLoad` and `KeepAlive`
-   false: launchd's KeepAlive counts only exit 0 clean, so the restart is
-   the script's. The words after the script are shekyld's arguments: each
+   restarting only an unsuccessful exit (`SuccessfulExit` false):
+   launchd's KeepAlive counts only exit 0 clean, so the daemon's restart is
+   the script's, which exits 0 at every clean end and stops the daemon on
+   SIGHUP, SIGINT and SIGTERM; launchd restarts a killed script. The words after the script are shekyld's arguments: each
    is a command-line row, `--service` and `--network @NETWORK@` are
    present, `--rpc-socket-dir` is absent, a `--data-dir` names the data
    home's network directory and the log file is under
@@ -92,19 +94,25 @@ Five checks over an enumerated set of files:
    it with `--config-verify` before every start (the unit's
    `ExecStartPre`), its `restart_seconds` is the shipped unit's
    `RestartSec`, and its clean set is the FreeBSD script's. The installer
-   checks the account before it creates it and again once it exists, each
-   time for a login, admin or wheel membership, a sudo rule, a uid or gid
+   runs one at a time (`shlock`), removes what a stopped run made (an EXIT
+   trap), never reads a `dscl` query through a pipe, and refuses a path to
+   the copy with a directory another account could change before it
+   changes anything. It checks the account before it creates it and again
+   once it exists, each time for a login, admin or wheel membership (and a
+   membership `dseditgroup` cannot answer), a sudo rule, a uid or gid
    another record has, another primary group and another member of the
    group (by name, by identity or nested); creates it with no login and
    hidden; stages the network's copy (the daemon and the supervisor beside
-   it, all root's), checks it as the service's account and group before it
+   it, all root's and readable by every account), checks it as the service's account and group before it
    stops the service and writes the plist, and moves it where the plist
    runs it; renders the plist into `/Library/LaunchDaemons`; and makes the
    data home (`SERVICE_DATA_HOME`
    under `MACOS_SERVICE_PARENT`, mode 0700), the rendezvous directory
    (`MACOS_SERVICE_RENDEZVOUS`, at the shipped unit's
-   `RuntimeDirectoryMode`), the log directories (0750) and `/etc/shekyl`
-   (root:shekyl 0750, as `shekyl.tmpfiles` makes it on Linux).
+   `RuntimeDirectoryMode`), the log directories (0750; the parent root's,
+   so the account cannot swap the network's directory for a link) and
+   `/etc/shekyl` (root:shekyl 0750, as `shekyl.tmpfiles` makes it on
+   Linux).
 
 Exit 0 when every check holds; 1 naming each failure; 2 on a subject that
 could not be read (rule 47: a gate asserts its own subject).
@@ -524,10 +532,11 @@ def check_macos(
             errors.append(f"{plist_rel}: {key} is {plist.get(key)!r}; the daemon runs as {SERVICE_ACCOUNT}")
     if plist.get("RunAtLoad") is not True:
         errors.append(f"{plist_rel}: RunAtLoad is not true; the service would not start at boot")
-    if plist.get("KeepAlive") is not False:
+    if plist.get("KeepAlive") != {"SuccessfulExit": False}:
         errors.append(
-            f"{plist_rel}: KeepAlive is not false; launchd would restart a second stop's exit "
-            f"{SECOND_STOP_STATUS}, and the supervisor is the on-failure policy"
+            f"{plist_rel}: KeepAlive is not {{SuccessfulExit: false}}; launchd must restart a killed supervisor "
+            f"and nothing else (true would restart a second stop's exit {SECOND_STOP_STATUS}; false leaves a killed "
+            "supervisor's service down)"
         )
     argv = plist.get("ProgramArguments")
     if not isinstance(argv, list) or argv[:2] != ["/bin/sh", supervise_at]:
@@ -552,6 +561,11 @@ def check_macos(
         errors.append(f"{supervise_rel}: does not check the configuration (\"$shekyld\" \"$@\" --config-verify) before a start")
     if not re.search(r'^\s*"\$shekyld" "\$@" &$', supervise_text, flags=re.M):
         errors.append(f"{supervise_rel}: does not run \"$shekyld\"")
+    if not re.search(r"^\s*trap on_stop HUP INT TERM$", supervise_text, flags=re.M):
+        errors.append(
+            f"{supervise_rel}: does not stop the daemon and exit 0 on SIGHUP, SIGINT and SIGTERM (trap on_stop HUP INT TERM); "
+            "launchd restarts a supervisor killed by a signal"
+        )
     restart = re.search(r"^\s*restart_seconds=(\d+)\s*$", supervise_text, flags=re.M)
     unit_delay = shipped.get("RestartSec")
     if shipped.get("Restart") != "on-failure" or not unit_delay or not second_stop_is_clean(shipped):
@@ -580,12 +594,15 @@ def check_macos(
     )
     if not staged:
         errors.append(f"{installer_rel}: does not move the staged copy to $LIBEXEC/$network, the directory the plist names")
-    if not re.search(r'^install -m 0555 -o root -g wheel "\$here/shekyld-supervise" "\$stage/shekyld-supervise"$', installer_text, flags=re.M):
+    if not re.search(r'^install -m 0755 -o root -g wheel "\$here/shekyld-supervise" "\$stage/shekyld-supervise"$', installer_text, flags=re.M):
         errors.append(f"{installer_rel}: does not put the supervisor in the network's copy, where the plist runs it ({supervise_at})")
     if not re.search(r'^install -m 0755 -o root -g wheel "\$archive/shekyld" "\$stage/shekyld"$', installer_text, flags=re.M):
         errors.append(f"{installer_rel}: does not put shekyld beside the supervisor, where the supervisor runs it")
-    if not re.search(r'^chown -R root:wheel "\$stage"$', installer_text, flags=re.M):
-        errors.append(f"{installer_rel}: does not make the whole staged copy root's; the archive's files are whoever unpacked it")
+    if not re.search(r'^chown -R root:wheel "\$stage"\nchmod -R u=rwX,go=rX "\$stage"$', installer_text, flags=re.M):
+        errors.append(
+            f"{installer_rel}: does not make the whole staged copy root's and readable by every account with nothing set-id "
+            "(chown -R root:wheel, then chmod -R u=rwX,go=rX); the archive's files are whoever unpacked it, at the modes they chose"
+        )
     verified = re.search(r'sudo -u "\$ACCOUNT" -g "\$ACCOUNT" "\$stage/shekyld" .*\n.*--config-verify\); then$', installer_text, flags=re.M)
     stopped = re.search(r'^launchctl bootout ', installer_text, flags=re.M)
     written = re.search(r'^install -m 0644 -o root -g wheel "\$rendered" "\$plist"$', installer_text, flags=re.M)
@@ -610,6 +627,35 @@ def check_macos(
     checked = re.search(r"^check_account$", installer_text, flags=re.M)
     created = re.search(r"^create_account$", installer_text, flags=re.M)
     rechecked = re.search(r"^if ! \(check_account\); then$", installer_text, flags=re.M)
+    first = checked.start() if checked else 0
+    locked = re.search(r"^shlock -f /var/run/shekyld-install\.pid -p \$\$ \|\|$", installer_text, flags=re.M)
+    if locked is None or checked is None or locked.start() > first:
+        errors.append(
+            f"{installer_rel}: does not take /var/run/shekyld-install.pid (shlock) before it checks the account; "
+            "two runs would share the account's creation, the staged copy and the swap"
+        )
+    trapped = re.search(r"^trap cleanup EXIT$", installer_text, flags=re.M)
+    if trapped is None or checked is None or trapped.start() > first or not re.search(r"^accepted=1$", installer_text, flags=re.M):
+        errors.append(
+            f"{installer_rel}: does not arm its cleanup (trap cleanup EXIT) before it checks the account, or never accepts "
+            "the account; a run that stops would leave the records it created or its staged copy"
+        )
+    guarded = re.search(r'^protected "\$home"$', installer_text, flags=re.M)
+    if guarded is None or checked is None or guarded.start() > first:
+        errors.append(
+            f"{installer_rel}: does not refuse a path to the network's copy with a directory another account could change "
+            '(protected "$home") before it changes anything'
+        )
+    piped = (
+        line
+        for line in installer_text.splitlines()
+        if not line.lstrip().startswith("#") and re.search(r"\bdscl\b.*(?<!\|)\|(?!\|)", line)
+    )
+    if next(piped, None) is not None:
+        errors.append(
+            f"{installer_rel}: reads a dscl query through a pipe; the pipe's status is the reader's, so a failed query "
+            "reads as an empty answer, which passes the account's checks"
+        )
     if checked is None or created is None or checked.start() > created.start():
         errors.append(f"{installer_rel}: does not refuse an account {SERVICE_ACCOUNT} that is a login before it creates the account")
     if created is None or rechecked is None or rechecked.start() < created.start():
@@ -621,11 +667,12 @@ def check_macos(
     for needle, what in (
         ("UserShell", "a login shell"),
         ("for group in admin wheel", "an administrator or a member of wheel"),
+        ("67) ;;", "a membership dseditgroup could not answer"),
         ("sudo -n -l -U", "a sudo rule"),
         ("others_with Users UniqueID", "a uid another account has"),
         ("others_with Groups PrimaryGroupID", "a gid another group has"),
         ("attribute Groups GroupMembers)", "a member by identity"),
-        ("attribute Groups NestedGroups", "a nested group"),
+        ("attribute Groups NestedGroups)", "a nested group"),
         ('[ "$primary" = "$gid" ]', "a primary group other than the group shekyl"),
     ):
         if needle not in check_body:
@@ -642,10 +689,15 @@ def check_macos(
         errors.append(
             f"{installer_rel}: a --service daemon needs the service's rendezvous directory: {rendezvous} made at mode {runtime_mode}"
         )
-    for log_parent in ("/var/log/shekyl", "/var/log/shekyl/$network"):
-        if made.get(log_parent) != LOG_DIRECTORY_MODE:
-            errors.append(f"{installer_rel}: the log directory {log_parent} is not made at mode {LOG_DIRECTORY_MODE}")
-    if made_dirs(installer_text, account="root", group=SERVICE_ACCOUNT).get("/etc/shekyl") != "0750":
+    if made.get("/var/log/shekyl/$network") != LOG_DIRECTORY_MODE:
+        errors.append(f"{installer_rel}: the log directory /var/log/shekyl/$network is not made at mode {LOG_DIRECTORY_MODE}")
+    root_made = made_dirs(installer_text, account="root", group=SERVICE_ACCOUNT)
+    if root_made.get("/var/log/shekyl") != LOG_DIRECTORY_MODE or "/var/log/shekyl" in made:
+        errors.append(
+            f"{installer_rel}: /var/log/shekyl is not made root:{SERVICE_ACCOUNT} {LOG_DIRECTORY_MODE}; an account that "
+            "owns it could swap the network's log directory for a link the next run follows as root"
+        )
+    if root_made.get("/etc/shekyl") != "0750":
         errors.append(f"{installer_rel}: /etc/shekyl is not made root:{SERVICE_ACCOUNT} 0750")
     return errors
 
@@ -1154,7 +1206,10 @@ def selftest() -> int:
         mac_rels = tuple(f"u/mac{i}" for i in range(3))
         mac_cases = [
             ("the shipped launchd files pass", -1, "", "", []),
-            ("a plist KeepAlive true is named", 0, "<key>KeepAlive</key>\n\t<false/>", "<key>KeepAlive</key>\n\t<true/>", ["KeepAlive is not false"]),
+            ("a plist KeepAlive true is named", 0, "<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>", "<key>KeepAlive</key>\n\t<true/>", ["KeepAlive is not {SuccessfulExit: false}"]),
+            ("a plist KeepAlive false is named", 0, "<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>", "<key>KeepAlive</key>\n\t<false/>", ["KeepAlive is not {SuccessfulExit: false}"]),
+            ("a plist that restarts a clean exit is named", 0, "<key>SuccessfulExit</key>\n\t\t<false/>", "<key>SuccessfulExit</key>\n\t\t<true/>", ["KeepAlive is not {SuccessfulExit: false}"]),
+            ("a supervisor a SIGHUP kills is named", 1, "trap on_stop HUP INT TERM", "trap on_stop TERM", ["does not stop the daemon and exit 0 on SIGHUP, SIGINT and SIGTERM"]),
             ("a plist not run at load is named", 0, "<key>RunAtLoad</key>\n\t<true/>", "<key>RunAtLoad</key>\n\t<false/>", ["RunAtLoad is not true"]),
             ("a plist run as root is named", 0, "<key>UserName</key>\n\t<string>shekyl</string>", "<key>UserName</key>\n\t<string>root</string>", ["UserName is 'root'"]),
             ("a dead flag in the plist is named", 0, "<string>--service</string>", "<string>--service</string>\n\t\t<string>--detach</string>", ["`--detach`, which is not a row"]),
@@ -1171,15 +1226,24 @@ def selftest() -> int:
             ("a supervisor that restarts exit 130 is named", 1, "0 | 129 | 130 | 141 | 143)", "0 | 129 | 141 | 143)", ["retries a clean exit"]),
             ("an installer data home not 0700 is named", 2, "-m 0700 /var/db/shekyl", "-m 0755 /var/db/shekyl", ["/var/db/shekyl is not made at mode 0700"]),
             ("an installer without the rendezvous directory is named", 2, '-m 0755 "/Library/Application Support/Shekyl"', '-m 0700 "/Library/Application Support/Shekyl"', ["/Library/Application Support/Shekyl made at mode 0755"]),
+            ("an installer log parent the account owns is named", 2, "-o root -g shekyl -m 0750 /var/log/shekyl\n", "-o shekyl -g shekyl -m 0750 /var/log/shekyl\n", ["/var/log/shekyl is not made root:shekyl 0750"]),
+            ("an installer run without the lock is named", 2, "shlock -f /var/run/shekyld-install.pid -p $$ ||", ": ||", ["does not take /var/run/shekyld-install.pid"]),
+            ("an installer that takes the lock after the account check is named", 2, "shlock -f /var/run/shekyld-install.pid -p $$ ||", "check_account\nshlock -f /var/run/shekyld-install.pid -p $$ ||", ["does not take /var/run/shekyld-install.pid", "does not refuse a path to the network's copy"]),
+            ("an installer without its cleanup is named", 2, "trap cleanup EXIT", "trap - EXIT", ["does not arm its cleanup"]),
+            ("an installer that never accepts the account is named", 2, "accepted=1", "accepted=", ["does not arm its cleanup"]),
+            ("an installer that does not guard the copy's path is named", 2, 'protected "$home"', ': "$home"', ["does not refuse a path to the network's copy"]),
+            ("an installer that reads dscl through a pipe is named", 2, '	users="$(listing Users UniqueID)" || exit 1', '	users="$(dscl . -list /Users UniqueID | sort)"', ["reads a dscl query through a pipe"]),
+            ("an installer that takes a failed membership query for no is named", 2, "67) ;;", "*) ;;", ["a membership dseditgroup could not answer"]),
+            ("an installer that leaves the archive's modes on the copy is named", 2, 'chmod -R u=rwX,go=rX "$stage"', 'chmod -R u=rwX "$stage"', ["readable by every account with nothing set-id"]),
             ("an installer without the network's log directory is named", 2, '-m 0750 "/var/log/shekyl/$network"', '-m 0750 "/var/log/other/$network"', ["/var/log/shekyl/$network is not made at mode 0750"]),
             ("an installer /etc/shekyl other than root:shekyl 0750 is named", 2, "-o root -g shekyl -m 0750 /etc/shekyl", "-o root -g shekyl -m 0755 /etc/shekyl", ["/etc/shekyl is not made root:shekyl 0750"]),
             ("an installer that creates the account before checking it is named", 2, "check_account\ncreate_account", "create_account\ncheck_account", ["before it creates the account"]),
             ("an installer that does not refuse an administrator is named", 2, "for group in admin wheel", "for group in staff", ["does not refuse an administrator or a member of wheel"]),
             ("an installer that does not check the account once it exists is named", 2, "if ! (check_account); then", "if false; then", ["does not check the account again once it exists"]),
-            ("an installer that accepts a uid another account has is named", 2, 'holder="$(others_with Users UniqueID "$uid")"', 'holder=""', ["a uid another account has"]),
+            ("an installer that accepts a uid another account has is named", 2, 'holder="$(others_with Users UniqueID "$uid")" || exit 1\n\t\t[ -z "$holder" ] || refuse "the account', 'holder=""\n\t\t[ -z "$holder" ] || refuse "the account', ["a uid another account has"]),
             ("an installer that accepts a gid another group has is named", 2, 'holder="$(others_with Groups PrimaryGroupID "$gid")"', 'holder=""', ["a gid another group has"]),
             ("an installer that accepts a member by identity is named", 2, 'identities="$(attribute Groups GroupMembers)"', 'identities=""', ["a member by identity"]),
-            ("an installer that accepts a nested group is named", 2, 'if [ -n "$(attribute Groups NestedGroups)" ]; then', "if false; then", ["a nested group"]),
+            ("an installer that accepts a nested group is named", 2, 'nested="$(attribute Groups NestedGroups)"', 'nested=""', ["a nested group"]),
             ("an installer that accepts another primary group is named", 2, '[ -n "$gid" ] && [ "$primary" = "$gid" ] ||', "true ||", ["a primary group other than the group shekyl"]),
             ("an installer that writes the plist before the check is named", 2, "# The check the supervisor makes before every start", 'install -m 0644 -o root -g wheel "$rendered" "$plist"\n# The check the supervisor makes before every start', ["before it stops the service and writes the plist"]),
             ("an installer that stops the service before the check is named", 2, "# The check the supervisor makes before every start", 'launchctl bootout "system/$label" 2>/dev/null || :\n# The check the supervisor makes before every start', ["before it stops the service and writes the plist"]),

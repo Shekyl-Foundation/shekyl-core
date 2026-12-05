@@ -16,19 +16,23 @@
 # as the account that starts it, then starts. A refused check is retried,
 # as a refused ExecStartPre is under Restart=on-failure.
 #
-# launchd restarts a job only on a policy it can state, and its KeepAlive
-# counts exit 0 alone as clean. The Linux unit is Restart=on-failure with
-# SuccessExitStatus=130, so the plist sets KeepAlive false and the restart
+# launchd's KeepAlive counts exit 0 alone as clean, and the Linux unit is
+# Restart=on-failure with SuccessExitStatus=130, so the daemon's restart
 # lives here, as in the FreeBSD script. A failure is retried after
 # restart_seconds (the unit's RestartSec), and a clean exit ends the
-# supervisor. Clean is what the unit counts as clean: exit 0, exit 130 (a
-# second stop: the operator forced it; Rick, 2026-11-21), or death by
-# SIGHUP, SIGINT, SIGTERM or SIGPIPE. The shell reports exit 130 and death
-# by SIGINT alike.
+# supervisor with exit 0. Clean is what the unit counts as clean: exit 0,
+# exit 130 (a second stop: the operator forced it; Rick, 2026-11-21), or
+# death by SIGHUP, SIGINT, SIGTERM or SIGPIPE. The shell reports exit 130
+# and death by SIGINT alike.
 #
-# `launchctl bootout` and a shutdown send SIGTERM to this script, which
-# passes it to the daemon and waits; launchd kills what is left after the
-# plist's ExitTimeOut.
+# The plist restarts this script only when it does not exit 0 (KeepAlive's
+# SuccessfulExit false): when it is killed, which leaves nothing here to
+# restart the daemon. Every clean end exits 0, so a stopped service stays
+# stopped.
+#
+# `launchctl bootout`, a shutdown and a SIGHUP, SIGINT or SIGTERM sent to
+# this script stop the daemon: the signal passes to it, the script waits
+# and exits 0. launchd kills what is left after the plist's ExitTimeOut.
 
 shekyld_supervise()
 {
@@ -44,7 +48,7 @@ shekyld_supervise()
 		fi
 		exit 0
 	}
-	trap on_stop TERM
+	trap on_stop HUP INT TERM
 	while :; do
 		"$shekyld" "$@" --config-verify &
 		child=$!

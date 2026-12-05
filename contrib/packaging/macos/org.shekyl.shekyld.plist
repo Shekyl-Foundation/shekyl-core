@@ -12,12 +12,14 @@
   replaced, and starts it. launchd loads every plist there at boot.
 
   launchd runs the network's shekyld-supervise as the account shekyl. The
-  words after the script's path are shekyld's arguments. The script checks the configuration
-  with them plus `config-verify` and then starts the daemon. It is also the
-  restart policy: launchd's KeepAlive counts only exit 0 as clean, and the
-  Linux unit counts exit 130 clean too (Rick, 2026-11-21), so launchd does
-  not restart the job. The launch-recipe gate holds this file, the script
-  and the installer to the Linux unit (scripts/ci/check_launch_recipes.py).
+  words after the script's path are shekyld's arguments. The script checks
+  the configuration with them plus `config-verify` and then starts the
+  daemon. It is the daemon's restart policy: launchd's KeepAlive counts
+  only exit 0 as clean, and the Linux unit counts exit 130 clean too (Rick,
+  2026-11-21). The script exits 0 at every clean end, so launchd restarts
+  it only when it was killed. The launch-recipe gate holds this file, the
+  script and the installer to the Linux unit
+  (scripts/ci/check_launch_recipes.py).
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -42,8 +44,14 @@
 	<string>/</string>
 	<key>RunAtLoad</key>
 	<true/>
+	<!-- Restart the supervisor only when it does not exit 0, which is when
+	     it was killed: it exits 0 at every clean end, and restarts a
+	     failed daemon itself. -->
 	<key>KeepAlive</key>
-	<false/>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
 	<!-- The time a stop is given before SIGKILL: systemd's default, as the
 	     Linux unit takes it. -->
 	<key>ExitTimeOut</key>

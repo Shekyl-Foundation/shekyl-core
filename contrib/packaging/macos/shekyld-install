@@ -28,7 +28,15 @@
 # takes no lock). A refused check removes the staged copy and changes
 # nothing that runs. Only a copy that passes replaces the installed one, and
 # only then is the service stopped, its plist written and the service
-# started again.
+# started again. One run at a time: a second run, for any network, stops
+# while the first holds /var/run/shekyld-install.pid. A run that stops for
+# any reason removes what it staged, and the account and group if it
+# created them and they were not yet accepted.
+#
+# launchd runs the copy as the account, so every directory above it must
+# be root's and writable by root alone: an account that could rename one
+# could put its own program where the plist points. The installer refuses
+# a directory on that path that is not, before it changes anything.
 #
 # The daemon runs as the account shekyl, a hidden system account with no
 # login, no home and no administrator rights (Rick, 2026-11-30). An existing
@@ -53,6 +61,9 @@
 #                                     the service's rendezvous directory:
 #                                     the account's, readable by every user,
 #                                     writable by no one else
+#   /var/log/shekyl                   root:shekyl 0750, so the account
+#                                     cannot replace the directory below
+#                                     with a link this script would follow
 #   /var/log/shekyl/<network>         the daemon's log, and launchd.log,
 #                                     what the supervisor and a refused
 #                                     start print
@@ -101,26 +112,79 @@ system_id()
 	[ "$1" -lt 500 ]
 }
 
-# record KIND: $ACCOUNT has a record in /KIND (Users or Groups).
+# A directory query that fails stops the run: an answer read from a failed
+# query would be empty, and an empty answer passes every check below. The
+# helpers return nonzero after die() has said why, and every caller ends
+# with `|| exit 1`, because the check run after create_account() is a
+# negated subshell, where set -e does not apply.
+
+# record KIND: $ACCOUNT has a record in /KIND (Users or Groups). dscl's
+# status is nonzero both for a record that does not exist and for a query
+# that failed; only the first is an answer.
 record()
 {
-	dscl . -read "/$1/$ACCOUNT" RecordName >/dev/null 2>&1
+	if out="$(dscl . -read "/$1/$ACCOUNT" RecordName 2>&1)"; then
+		return 0
+	fi
+	case "$out" in
+	*eDSRecordNotFound*) return 1 ;;
+	esac
+	die "dscl could not read /$1/$ACCOUNT: $out"
 }
 
 # attribute KIND ATTRIBUTE: the values of ATTRIBUTE in $ACCOUNT's record in
-# /KIND, or nothing when it has none. dscl exits 0 for an attribute a record
-# lacks (it prints "No such key"), so its output is read, not its status.
+# /KIND, which exists, or nothing when it has none. dscl exits 0 for an
+# attribute a record lacks (it prints "No such key"), so its output is read.
 attribute()
 {
-	dscl . -read "/$1/$ACCOUNT" "$2" 2>/dev/null |
+	out="$(dscl . -read "/$1/$ACCOUNT" "$2" 2>&1)" || die "dscl could not read $2 of /$1/$ACCOUNT: $out"
+	printf '%s\n' "$out" |
 		awk -v k="$2:" '$1 == k { sub(/^[^:]*:[ ]*/, ""); if (length) print; next } /^ / { sub(/^ +/, ""); print }'
 }
 
-# others_with KIND ATTRIBUTE VALUE: the first record of /KIND (Users or
-# Groups), other than $ACCOUNT, whose ATTRIBUTE is VALUE.
+# listing KIND ATTRIBUTE: every record of /KIND (Users or Groups) with its
+# ATTRIBUTE, one per line.
+listing()
+{
+	out="$(dscl . -list "/$1" "$2" 2>&1)" || die "dscl could not list $2 of /$1: $out"
+	printf '%s\n' "$out"
+}
+
+# others_with KIND ATTRIBUTE VALUE: the first record of /KIND, other than
+# $ACCOUNT, whose ATTRIBUTE is VALUE.
 others_with()
 {
-	dscl . -list "/$1" "$2" | awk -v v="$3" -v a="$ACCOUNT" '$1 != a && $2 == v { print $1; exit }'
+	all="$(listing "$1" "$2")" || exit 1
+	printf '%s\n' "$all" | awk -v v="$3" -v a="$ACCOUNT" '$1 != a && $2 == v { print $1; exit }'
+}
+
+# protected DIR: DIR, and every directory above it, is a directory (not a
+# link), root's, writable by neither its group nor others, and granted
+# nothing that writes by an access control list. A directory not yet made
+# is skipped: the installer makes it root's.
+protected()
+{
+	dir="$1"
+	while :; do
+		if [ -L "$dir" ]; then
+			die "$dir is a link; launchd runs the daemon from $1, so every directory on that path must be root's alone. Nothing is installed"
+		fi
+		if [ -e "$dir" ]; then
+			[ -d "$dir" ] || die "$dir is not a directory; the daemon is installed in $1. Nothing is installed"
+			owner="$(stat -f '%u' "$dir")" || exit 1
+			mode="$(stat -f '%Lp' "$dir")" || exit 1
+			acl="$(ls -lde "$dir")" || exit 1
+			grants="$(printf '%s\n' "$acl" | awk 'NR > 1 && / allow / && /add_file|add_subdirectory|delete|write|append|chown/')"
+			case "$owner:$mode" in
+			0:*[2367]? | 0:*[2367]) die "$dir is writable by its group or by every account (mode $mode); launchd runs the daemon from $1, so every directory on that path must be writable by root alone. Nothing is installed" ;;
+			0:*) ;;
+			*) die "$dir belongs to the uid $owner, not root; launchd runs the daemon from $1, so every directory on that path must be root's. Nothing is installed" ;;
+			esac
+			[ -z "$grants" ] || die "$dir's access control list lets another account change it ($grants); launchd runs the daemon from $1. Nothing is installed"
+		fi
+		[ "$dir" != / ] || return 0
+		dir="$(dirname "$dir")"
+	done
 }
 
 # The account the daemon runs as is exactly what create_account() makes,
@@ -142,41 +206,50 @@ check_account()
 {
 	gid=""
 	if record Groups; then
-		gid="$(attribute Groups PrimaryGroupID)"
+		gid="$(attribute Groups PrimaryGroupID)" || exit 1
 		system_id "$gid" || refuse "the group $ACCOUNT has the gid ${gid:-none}, which is not a system gid (below 500)"
-		holder="$(others_with Groups PrimaryGroupID "$gid")"
+		holder="$(others_with Groups PrimaryGroupID "$gid")" || exit 1
 		[ -z "$holder" ] || refuse "the group $ACCOUNT has the gid $gid, which is also the group $holder's"
-		members="$(attribute Groups GroupMembership)"
+		members="$(attribute Groups GroupMembership)" || exit 1
 		for member in $members; do
 			[ "$member" = "$ACCOUNT" ] || refuse "the group $ACCOUNT has the member $member"
 		done
-		own="$(attribute Users GeneratedUID)"
-		identities="$(attribute Groups GroupMembers)"
+		own=""
+		if record Users; then
+			own="$(attribute Users GeneratedUID)" || exit 1
+		fi
+		identities="$(attribute Groups GroupMembers)" || exit 1
 		for identity in $identities; do
 			[ "$identity" = "$own" ] || refuse "the group $ACCOUNT has the member $identity (GroupMembers)"
 		done
-		if [ -n "$(attribute Groups NestedGroups)" ]; then
+		nested="$(attribute Groups NestedGroups)" || exit 1
+		if [ -n "$nested" ]; then
 			refuse "the group $ACCOUNT nests another group (NestedGroups), whose members are its members"
 		fi
-		holder="$(others_with Users PrimaryGroupID "$gid")"
+		holder="$(others_with Users PrimaryGroupID "$gid")" || exit 1
 		[ -z "$holder" ] || refuse "the group $ACCOUNT is the primary group of $holder"
 	fi
 	if record Users; then
-		uid="$(attribute Users UniqueID)"
+		uid="$(attribute Users UniqueID)" || exit 1
 		system_id "$uid" || refuse "the account $ACCOUNT has the uid ${uid:-none}, which is not a system uid (below 500)"
-		holder="$(others_with Users UniqueID "$uid")"
+		holder="$(others_with Users UniqueID "$uid")" || exit 1
 		[ -z "$holder" ] || refuse "the account $ACCOUNT has the uid $uid, which is also the account $holder's"
-		primary="$(attribute Users PrimaryGroupID)"
+		primary="$(attribute Users PrimaryGroupID)" || exit 1
 		[ -n "$gid" ] && [ "$primary" = "$gid" ] || refuse "the account $ACCOUNT has the primary group ${primary:-none}, not the group $ACCOUNT"
-		shell="$(attribute Users UserShell)"
+		shell="$(attribute Users UserShell)" || exit 1
 		case "$shell" in
 		/usr/bin/false | /usr/sbin/nologin | /sbin/nologin) ;;
 		*) refuse "the account $ACCOUNT is a login (shell ${shell:-none})" ;;
 		esac
+		# dseditgroup exits 0 for a member and 67 for a non-member;
+		# anything else is a question it could not answer.
 		for group in admin wheel; do
-			if dseditgroup -o checkmember -m "$ACCOUNT" "$group" >/dev/null 2>&1; then
-				refuse "the account $ACCOUNT is a member of $group"
-			fi
+			answer="$(dseditgroup -o checkmember -m "$ACCOUNT" "$group" 2>&1)" && status=0 || status=$?
+			case "$status" in
+			0) refuse "the account $ACCOUNT is a member of $group" ;;
+			67) ;;
+			*) refuse "dseditgroup could not say whether the account $ACCOUNT is a member of $group: $answer" ;;
+			esac
 		done
 		rules="$(LC_ALL=C sudo -n -l -U "$ACCOUNT" 2>&1)" || :
 		case "$rules" in
@@ -195,7 +268,9 @@ check_account()
 # com.apple.access_* groups.
 free_id()
 {
-	used="$( { dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } | awk '{ print $2 }')"
+	users="$(listing Users UniqueID)" || exit 1
+	groups="$(listing Groups PrimaryGroupID)" || exit 1
+	used="$(printf '%s\n%s\n' "$users" "$groups" | awk '{ print $2 }')"
 	n=499
 	while [ "$n" -gt 400 ]; do
 		if ! printf '%s\n' "$used" | grep -qx "$n"; then
@@ -207,26 +282,23 @@ free_id()
 	die "no id from 401 to 499 is free for the account $ACCOUNT"
 }
 
-# The records this run creates, newest first, so a refusal after creation
-# removes them again.
-created=""
-
 create_account()
 {
 	if ! record Groups; then
-		gid="$(free_id)"
+		gid="$(free_id)" || exit 1
 		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"
 		created="/Groups/$ACCOUNT"
 		dscl . -create "/Groups/$ACCOUNT" RealName "Shekyl daemon"
 		dscl . -create "/Groups/$ACCOUNT" Password "*"
 	fi
-	gid="$(attribute Groups PrimaryGroupID)"
+	gid="$(attribute Groups PrimaryGroupID)" || exit 1
 	if ! record Users; then
 		# The group's gid, which check_account() held to a system id no
 		# other group has, unless an account already has it as its uid.
 		uid="$gid"
-		if [ -n "$(others_with Users UniqueID "$uid")" ]; then
-			uid="$(free_id)"
+		holder="$(others_with Users UniqueID "$uid")" || exit 1
+		if [ -n "$holder" ]; then
+			uid="$(free_id)" || exit 1
 		fi
 		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"
 		created="/Users/$ACCOUNT $created"
@@ -254,42 +326,81 @@ for f in "$archive/shekyld" "$archive/tor/tor" "$here/shekyld-supervise" "$here/
 	[ -e "$f" ] || die "$f is missing; run this from the unpacked release archive"
 done
 
-check_account
-create_account
-if ! (check_account); then
-	for record in $created; do
-		dscl . -delete "$record"
-	done
-	[ -z "$created" ] || echo "shekyld-install: the account and group this run created are removed again." >&2
-	exit 1
-fi
-
 label="org.shekyl.shekyld.$network"
 plist="/Library/LaunchDaemons/$label.plist"
 home="$LIBEXEC/$network"
 stage="$home.new"
 
+# What a run that stops removes: the records it created until the account
+# is accepted (newest first), the staged copy until it is moved, and the
+# rendered plist until it is installed. Set by the steps below; the lock is
+# set once it is held.
+created=""
+accepted=""
+staged=""
+rendered=""
+lock=""
+cleanup()
+{
+	status=$?
+	[ -z "$staged" ] || rm -rf "$stage"
+	[ -z "$rendered" ] || rm -f "$rendered"
+	if [ -z "$accepted" ] && [ -n "$created" ]; then
+		removed=1
+		for record in $created; do
+			if ! dscl . -delete "$record"; then
+				echo "shekyld-install: $record, which this run created, could not be removed: dscl . -delete $record" >&2
+				removed=""
+			fi
+		done
+		[ -z "$removed" ] || echo "shekyld-install: the account and group this run created are removed again." >&2
+	fi
+	[ -z "$lock" ] || rm -f "$lock"
+	exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# shlock takes the lock only if no live process holds it, so a run that was
+# killed does not block the next.
+shlock -f /var/run/shekyld-install.pid -p $$ ||
+	die "another shekyld-install is running (its pid is in /var/run/shekyld-install.pid); run this again when it has finished"
+lock=/var/run/shekyld-install.pid
+
+protected "$home"
+
+check_account
+create_account
+if ! (check_account); then
+	exit 1
+fi
+accepted=1
+
 install -d -o shekyl -g shekyl -m 0700 /var/db/shekyl
 install -d -o shekyl -g shekyl -m 0755 "/Library/Application Support/Shekyl"
-install -d -o shekyl -g shekyl -m 0750 /var/log/shekyl
+install -d -o root -g shekyl -m 0750 /var/log/shekyl
 install -d -o shekyl -g shekyl -m 0750 "/var/log/shekyl/$network"
 install -d -o root -g shekyl -m 0750 /etc/shekyl
 
 # The new copy, staged beside the installed one. The daemon checks that
 # tor/ holds exactly the pinned files, so the bundle is copied whole; ditto
 # keeps the files' code signatures. Everything in it is root's, whoever
-# unpacked the archive.
+# unpacked the archive, and readable by every account with nothing set-id:
+# the account reads the bundle to check its pin, and an archive unpacked
+# with private modes would leave it a Tor it cannot read.
 install -d -o root -g wheel -m 0755 /usr/local/libexec
 install -d -o root -g wheel -m 0755 "$LIBEXEC"
+staged=1
 rm -rf "$stage"
 install -d -o root -g wheel -m 0755 "$stage"
 install -m 0755 -o root -g wheel "$archive/shekyld" "$stage/shekyld"
-install -m 0555 -o root -g wheel "$here/shekyld-supervise" "$stage/shekyld-supervise"
+install -m 0755 -o root -g wheel "$here/shekyld-supervise" "$stage/shekyld-supervise"
 ditto "$archive/tor" "$stage/tor"
 if [ -d "$archive/tor-licenses" ]; then
 	ditto "$archive/tor-licenses" "$stage/tor-licenses"
 fi
 chown -R root:wheel "$stage"
+chmod -R u=rwX,go=rX "$stage"
 
 rendered="$(mktemp)"
 sed "s/@NETWORK@/$network/g" "$here/org.shekyl.shekyld.plist" >"$rendered"
@@ -300,20 +411,21 @@ plutil -lint "$rendered" >/dev/null || die "the rendered plist does not parse: $
 # changes nothing.
 if ! (cd / && sudo -u "$ACCOUNT" -g "$ACCOUNT" "$stage/shekyld" --service --network "$network" \
 	--log-file "/var/log/shekyl/$network/shekyld.log" --config-verify); then
-	rm -rf "$stage"
-	rm -f "$rendered"
 	die "the daemon refused the configuration above; nothing of the service changed. Fix it and run this again"
 fi
 
+# From the stop to the start the run ignores HUP, INT and TERM: stopped
+# there, it would leave the service stopped and its copy half swapped. The
+# wait below gives up by itself.
+#
 # bootout returns before launchd has removed the job, and a bootstrap of the
 # label before then fails (5: Input/output error), so the copy is swapped
 # only once the job is gone: within the plist's ExitTimeOut, and a margin.
+trap '' HUP INT TERM
 launchctl bootout "system/$label" 2>/dev/null || :
 waited=0
 while launchctl print "system/$label" >/dev/null 2>&1; do
 	if [ "$waited" -ge 120 ]; then
-		rm -rf "$stage"
-		rm -f "$rendered"
 		die "launchd still holds $label 120 seconds after the stop; the installed copy is unchanged. Run this again"
 	fi
 	sleep 1
@@ -324,9 +436,9 @@ if [ -e "$home" ]; then
 	mv "$home" "$home.old"
 fi
 mv "$stage" "$home"
+staged=""
 rm -rf "$home.old"
 install -m 0644 -o root -g wheel "$rendered" "$plist"
-rm -f "$rendered"
 launchctl enable "system/$label"
 launchctl bootstrap system "$plist" || die "launchd did not start $label (above); its plist is $plist. Run this again"
 echo "shekyld-install: $label started; its log is /var/log/shekyl/$network/shekyld.log"
