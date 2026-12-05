@@ -2156,6 +2156,7 @@ cleared = [
   { through = "97a07e27fbe464669b37bba31f07bf14387fcc96", reason = "The merge of F-C's doc fixes under F-A, then F-A's wording (ignored unparsed) and its tests' helper; no production code changes." },
   { through = "6dcf3833b4d5df59e6632933ace9b55fcb22c8e3", reason = "The owner ends at once on a closed node inbox found mid-batch instead of after one more pass. No running owner reaches it (its workers hold node senders), so neither the lane's wait nor a pass's form checks move." },
   { through = "2d652e8615e89e40449a9be44f032332a10a62fc", reason = "The merge of F-C's end-on-close fix under F-A, and a bounded wait in shekyl-node's pool-door tests; no production code changes beyond F-C's, whose row says why it moves nothing." },
+  { through = "d5a0546b8ab05089d5c3ff6c08914c5b6cad52b8", reason = "A reservation borrows its door instead of holding a clone of its inbox, so a door cannot close while one is held; one unread accessor is deleted. Reservations are made and offered on the session's thread before the owner sees anything; the owner's offer path, passes and proofs are unchanged, so neither the lane's wait nor a pass's form checks move." },
 ]
 
 [[constant]]
