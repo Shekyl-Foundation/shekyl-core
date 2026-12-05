@@ -63,6 +63,9 @@ CRYPTO_CRATES = (
     "shekyl-ct-balance",  # commitment-mask balancing
     "shekyl-curve-primitives",
     "shekyl-onion-key",  # v3 onion seed expansion and its public key
+    "shekyl-fcmp-membership",  # the membership prover: blinds the output it spends, builds the witness
+    "shekyl-gbp",  # the Generalized Bulletproofs prover: commits to the secret witness under its blinds
+    "shekyl-ec-divisors",  # decomposes a secret scalar and builds the divisor of its multiple
 )
 TEST_DIRS = {"tests", "benches", "fuzz", "examples"}
 SKIP_DIRS = {"target", ".git", "node_modules"}
