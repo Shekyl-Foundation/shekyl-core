@@ -81,6 +81,7 @@ compile_error!(
 
 mod assemble;
 mod error;
+mod leaf_chunk;
 pub mod outputs;
 mod sign;
 pub mod types;
@@ -94,6 +95,7 @@ mod tests;
 pub use assemble::open_spend_seeded;
 pub use assemble::{open_spend, AuthSlots, OpenSpend, SpendLayout};
 pub use error::{InternalSignFault, SignFault, TxBuilderError};
+pub use leaf_chunk::{chunk_holds, chunk_holds_output};
 pub use sign::{
     prove_backing_membership, sign_pqc_auths, sign_transaction, sign_transaction_with_terms,
     tx_signable_for, MembershipOnlyProof,
@@ -124,8 +126,8 @@ pub use wire::{
 /// carries one vin that is not a spend (the bond post's bond vin, the exit's
 /// `Release` vin, the claim's emission vin). A `MAX_INPUTS`-spend bond post
 /// is a `MAX_INPUTS + 1`-vin transaction the chain refuses. That headroom is
-/// the archival builder's to reserve (`bond_assembly::
-/// MAX_RETENTION_FUNDING_INPUTS = MAX_INPUTS - 1`), and a transfer-shaped
+/// the archival builder's to reserve (each class's funding limit at its depth,
+/// `shekyl_wire::transaction::weight::max_spends_beside`), and a transfer-shaped
 /// spend, with no extra vin, is the only shape for which this bound and
 /// admissibility coincide. The limit at a given tree depth can be lower:
 /// [`shekyl_wire::transaction::weight::max_inputs_at`].

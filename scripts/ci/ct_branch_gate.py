@@ -27,6 +27,13 @@ Usage:
   ct_branch_gate.py --selftest
 ARCH: x86_64 | aarch64 | x86_64-pe (windows-gnu) | x86_64-msvc | x86_64-macho | aarch64-macho
 
+Omitting --subject selects the release set. Each subject carries a role — enforce,
+report, or caller — and that run enforces the first and reports the second. A
+caller-judged subject is absent from the set: the frame that inlined it is judged.
+--report-only requires --subject; passing it alone is an error, so one flag cannot
+narrow a release run. A caller that names --subject owns its set (the tunnel gates
+fips203 only).
+
 x86_64-msvc reads a PE linked by MSVC's toolchain, whose line tables are in the PDB beside it (the
 path the PE records). LLVM's `llvm-symbolizer` reads it with LLVM's native PDB reader, which needs no
 Windows component. The image has no symbol table, so functions are the ranges of its exception
@@ -36,34 +43,77 @@ names as panics.
 
 import argparse
 import collections
+import contextlib
+import dataclasses
+import enum
 import hashlib
+import io
 import os
 import re
 import subprocess
 import sys
 import tempfile
 
-# Secret-handling source regions, by the path addr2line reports.
+
+class Role(enum.Enum):
+    """How a run that names no --subject treats a subject.
+
+    ENFORCE fails the run on an unclassified branch, and when the subject matches
+    no branch. REPORT is printed and does not fail the run. CALLER is not a
+    release subject: the frame that inlined it is judged.
+    """
+
+    ENFORCE = "enforce"
+    REPORT = "report"
+    CALLER = "caller"
+
+
+@dataclasses.dataclass(frozen=True)
+class Subject:
+    """A secret-handling source region and the role the release run gives it.
+
+    `pattern` is the compiled regex addr2line paths are matched against.
+    `role` is a Role. A string cannot stand in for one: constructing a subject
+    is where a new region chooses how the release run treats it.
+    """
+
+    pattern: re.Pattern
+    role: Role
+
+    def __post_init__(self):
+        if not isinstance(self.pattern, re.Pattern):
+            raise TypeError(f"a subject's pattern is a compiled regex, not {type(self.pattern).__name__}")
+        if not isinstance(self.role, Role):
+            raise TypeError(f"a subject's role is a Role, not {type(self.role).__name__}")
+
+
+# Secret-handling source regions, by the path addr2line reports. The role is the
+# release run's treatment of that subject (CRYPTO_AUDIT.md §2.2). Order within a
+# role is the order of the release set; roles are not interleaved in that set.
 SUBJECTS = {
     # HelioseleneField's arithmetic (red256/red512/red1, Sub, invert, pow, sqrt) and its wrappers.
-    "helioselene-field": re.compile(r"helioselene/src/field/"),
+    "helioselene-field": Subject(re.compile(r"helioselene/src/field/"), Role.ENFORCE),
     # ML-KEM (fips203): decapsulation's K-PKE decrypt/encrypt, NTT, compress/decompress, the compare.
-    "fips203": re.compile(r"fips203[^ ]*/src/"),
+    "fips203": Subject(re.compile(r"fips203[^ ]*/src/"), Role.ENFORCE),
     # ML-DSA (fips204): the coefficient helpers its fork made branch-free.
     # A git dependency (the Shekyl fork) sits at `fips204-<hash>/<rev>/src/`, a registry one at
     # `fips204-<version>/src/`.
-    "fips204-helpers": re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"),
+    "fips204-helpers": Subject(re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"), Role.ENFORCE),
     # ec-divisors (FCMP++'s divisor code: `Divisor::merge`, the polynomial arithmetic). Its own
     # selects go through `subtle`; this subject counts the branches its source lines carry.
-    "divisors": re.compile(r"crypto/divisors/src/"),
+    "divisors": Subject(re.compile(r"crypto/divisors/src/"), Role.ENFORCE),
     # ff's batch inversion (inlined copies of the field arithmetic).
-    "ff-batch": re.compile(r"/ff-0\.13[^/]*/src/batch\.rs"),
+    "ff-batch": Subject(re.compile(r"/ff-0\.13[^/]*/src/batch\.rs"), Role.ENFORCE),
     # The prover: generalized-bulletproofs and its circuit abstraction and EC gadgets, and FCMP++.
-    "prover": re.compile(r"crypto/(?:generalized-bulletproofs[^/]*|fcmps)/"),
+    "prover": Subject(re.compile(r"crypto/(?:generalized-bulletproofs[^/]*|fcmps)/"), Role.ENFORCE),
     # ML-DSA signing (fips204), all of it (the `fips204-helpers` subject is its old, narrower form).
-    "fips204": re.compile(r"fips204[^ ]*/src/"),
+    "fips204": Subject(re.compile(r"fips204[^ ]*/src/"), Role.ENFORCE),
+    # multiexp (serai's multi-scalar multiplication): the prover's constant-time multiexps over secret
+    # openings run its `multiexp`/straus/pippenger; its `*_vartime` forms run on public data, or on the
+    # inner-product argument's masked vectors (CA-5, CRYPTO_AUDIT.md §5).
+    "multiexp": Subject(re.compile(r"multiexp-[0-9.]+/src/"), Role.ENFORCE),
     # subtle, when inlined under a subject (ct_ne, conditional_assign): judged by its caller's frame.
-    "subtle": re.compile(r"subtle-[0-9.]+/src/"),
+    "subtle": Subject(re.compile(r"subtle-[0-9.]+/src/"), Role.CALLER),
 }
 TOOLS = {
     "aarch64": ("aarch64-linux-gnu-objdump", "aarch64-linux-gnu-addr2line"),
@@ -281,9 +331,9 @@ def load_allowlist(paths):
 def load_one(path):
     """KEY<TAB>LINEHASH<TAB>REASON. LINEHASH binds the entry to the reviewed source text.
 
-    A key may repeat with different hashes: a line-0 key (`<file>:0@<function>`) is bound to the
-    line that inlined it, and one function is inlined from several lines. Returns
-    {key: {linehash: reason}}."""
+    A key may repeat with different hashes: a line-0 key (`<file>:0`) is bound to the line that
+    inlined it, and one function is inlined from several lines; with nothing inlining it, to its
+    function's name (`function_hash`). Returns {key: {linehash: reason}}."""
     allowed = {}
     for line in open(path):
         line = line.rstrip("\n")
@@ -319,6 +369,48 @@ def source_line(path_line):
     return lines[n - 1] if lines and 0 < n <= len(lines) else None
 
 
+LEGACY_ESCAPES = {"SP": "@", "BP": "*", "RF": "&", "LT": "<", "GT": ">", "LP": "(", "RP": ")", "C": ","}
+
+
+def legacy_decoded(name):
+    """Rust's legacy symbol escapes decoded: `Fcmp$LT$C$GT$` is `Fcmp<C>`, `..` is `::`, `$u20$` a
+    space. GNU's demangler decodes them; the LLVM tools the Mach-O mode reads with do not."""
+    name = re.sub(r"(^|::|\.\.)_\$", r"\1$", name)
+    name = re.sub(r"\$u([0-9a-f]{2})\$", lambda m: chr(int(m.group(1), 16)), name)
+    name = re.sub(r"\$([A-Z]{1,2})\$", lambda m: LEGACY_ESCAPES.get(m.group(1), m.group(0)), name)
+    return name.replace("..", "::")
+
+
+def function_hash(name):
+    """A line-0 frame's binding when nothing inlined it: its function's name, with Rust's legacy
+    escapes decoded, generic arguments, a trailing `::h<hash>` and MSVC's `impl$N` numbering
+    removed, hashed as a line is.
+
+    Only generic arguments go. A qualified receiver (`<S as Trait>::go`) and an impl path
+    (`<impl Trait for S>::go`) are angle-bracketed too, but they say which implementation the
+    function is, so they stay: two implementations in one file never share a binding."""
+    name = re.sub(r"::h[0-9a-f]{16}$", "", legacy_decoded(name.strip()))
+    kept = []
+
+    def generic_or_kept(group):
+        inner = group.group(0)[1:-1]
+        if inner.startswith("impl ") or " as " in inner:
+            kept.append(group.group(0))
+            return f"\x00{len(kept) - 1}\x00"
+        return ""
+
+    while True:
+        stripped = re.sub(r"<[^<>]*>", generic_or_kept, name)
+        if stripped == name:
+            break
+        name = stripped
+    while "\x00" in name:
+        name = re.sub(r"\x00(\d+)\x00", lambda k: kept[int(k.group(1))], name)
+    name = re.sub(r"(?:::){2,}", "::", name).removesuffix("::")
+    name = re.sub(r"impl\$\d+", "impl", name)
+    return line_hash("fn " + name)
+
+
 def line_matches(path_line, expected):
     """Does the text at path_line hash to one of `expected` (a hash, or a collection of hashes)?"""
     text = source_line(path_line)
@@ -341,10 +433,12 @@ def short(path_line):
     return path_line
 
 
-def classify(branches, where, subjects, allowed, want_list=False, report_only=()):
+def classify(branches, where, subjects, allowed, want_list=False, report_only=(), symbol_names=True):
     """Classify each branch by the first subject frame inlined at it.
 
-    `branches`: (addr, function name, is back-edge, reaches panic, mnemonic);
+    `branches`: (addr, function name, is back-edge, reaches panic, mnemonic). `symbol_names`: the
+    function name is the image's symbol for it. It is not on MSVC, whose image has no symbol table:
+    there a function is a `.pdata` range, named by its address;
     `where`: addr -> [(function, "path:line"), ...] innermost first (addr2line -i order).
     Returns (tally, unclassified, examples, listing)."""
     tally = {s: collections.Counter() for s in subjects}
@@ -353,7 +447,7 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
     listing = []
     for addr, name, back, panic, mnemonic in branches:
         fs = where.get(addr, [])
-        hit = [(s, f) for f in fs for s in subjects if SUBJECTS[s].search(f[1])]
+        hit = [(s, f) for f in fs for s in subjects if SUBJECTS[s].pattern.search(f[1])]
         if not hit:
             continue
         # The innermost frame of an ENFORCING subject takes the branch, wherever it sits in the
@@ -366,15 +460,24 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
         # bounds checks); llvm-addr2line prints it as `:0`, GNU addr2line as `:?`. It has no text to
         # hash, so it is reviewed as `<file>:0`, bound to the text of the line that inlined it (the
         # next frame out). The tools name such a frame's function differently, so the key carries
-        # none. With no outer frame it cannot match, and stays UNCLASSIFIED.
+        # none. With no outer frame (the line-0 code is the function's own, not inlined), it is
+        # bound to its function instead: the hash of the function's name with generics stripped
+        # (`function_hash`), which needs the function's qualified name. With no outer frame, the
+        # frame's function is the branch's own. On ELF, Mach-O and PE the name comes from the
+        # symbol table, because a PE frame names only `verify<…>`. MSVC has no symbol table; its
+        # frame name comes from the PDB, which is qualified.
+        bind = None
         if re.search(r":(?:0|\?)(?:\D|$)", frame[1]):
             key = re.sub(r":\?$", ":0", key.split(" ")[0])
             outer = fs[fs.index(frame) + 1][1] if fs.index(frame) + 1 < len(fs) else None
-            frame = (frame[0], outer if outer else frame[1])
+            if outer:
+                frame = (frame[0], outer)
+            else:
+                bind = function_hash(name if symbol_names else frame[0])
         # A back-edge is a loop only on a reviewed line: a secret-dependent jump laid out backwards
         # is a back-edge too (53 of CA-2's carry jumps at red.rs were). A never-taken panic passes
         # only on a reviewed line too: the six-instruction panic test is a heuristic.
-        ok = key in allowed and line_matches(frame[1], allowed[key])
+        ok = key in allowed and (line_matches(frame[1], allowed[key]) if bind is None else bind in allowed[key])
         if back and ok:
             cls = "loop"
         elif panic and ok:
@@ -389,7 +492,8 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
         tally[subject][cls] += 1
         if want_list and cls not in ("loop", "panic", "allowed"):
             text = source_line(frame[1])
-            listing.append((subject, cls, hex(addr), mnemonic, key, line_hash(text) if text is not None else "no-source", name[:90]))
+            h = bind if bind is not None else (line_hash(text) if text is not None else "no-source")
+            listing.append((subject, cls, hex(addr), mnemonic, key, h, name[:90]))
     return tally, unclassified, examples, listing
 
 
@@ -418,9 +522,176 @@ def verdict(tally, unclassified, examples, listing, subjects, report_only, out=p
     return 0
 
 
+class SubjectSelectionError(Exception):
+    """The flags do not name a usable subject set."""
+
+
+def release_subjects():
+    """Return (names, report_only) for a run that names no --subject.
+
+    `names` is every ENFORCE subject, then every REPORT subject, each group in
+    SUBJECTS order. CALLER subjects are absent. `report_only` is the REPORT names.
+    """
+    enforcing = [name for name, subject in SUBJECTS.items() if subject.role is Role.ENFORCE]
+    report = [name for name, subject in SUBJECTS.items() if subject.role is Role.REPORT]
+    return enforcing + report, set(report)
+
+
+def select_subjects(named, report_only):
+    """Return (subjects, report_only) for a run.
+
+    `named` is the --subject list, or None when the caller passed none.
+    `report_only` is the --report-only list.
+
+    None selects the release set. --report-only with no --subject is an error:
+    that flag names the caller's own set. A list is used as given, and each
+    --report-only name is added to it. An empty result, or a name that is not a
+    subject, is an error.
+    """
+    report_only = list(report_only or [])
+    if named is None:
+        if report_only:
+            raise SubjectSelectionError(
+                "--report-only names a caller's own set; pass --subject, "
+                "or omit both for the release set"
+            )
+        subjects, report = release_subjects()
+    else:
+        named = list(named)
+        subjects = named + [name for name in report_only if name not in named]
+        report = set(report_only)
+    if not subjects:
+        raise SubjectSelectionError("the subject set is empty")
+    unknown = [name for name in subjects if name not in SUBJECTS]
+    if unknown:
+        raise SubjectSelectionError(f"unknown subject(s): {', '.join(unknown)}")
+    return subjects, report
+
+
+def parser():
+    """The command line. Omitting --subject selects the release set."""
+    names, report = release_subjects()
+    enforcing = ", ".join(name for name in names if name not in report)
+    reporting = ", ".join(name for name in names if name in report)
+    command = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    command.add_argument("binary", nargs="?")
+    command.add_argument("arch", nargs="?", choices=sorted(TOOLS))
+    command.add_argument(
+        "--subject",
+        action="append",
+        choices=sorted(SUBJECTS),
+        help=(
+            "subject to gate; may repeat. Omit this and --report-only for the release set "
+            f"(enforce {enforcing}; report {reporting})"
+        ),
+    )
+    command.add_argument(
+        "--report-only",
+        action="append",
+        default=[],
+        choices=sorted(SUBJECTS),
+        help="with --subject, a subject that is printed and does not fail the run. Requires --subject",
+    )
+    command.add_argument("--allow", action="append", default=[], help="allowlist file; may repeat")
+    command.add_argument("--list", action="store_true", help="print every unclassified branch with its frames")
+    command.add_argument("--selftest", action="store_true")
+    return command
+
+
 def selftest():
     """Plant source files and synthetic branches; require each rule to hold."""
     ok = True
+    # Independent of SUBJECTS. A role change or a dropped name fails here until
+    # this list is edited on purpose.
+    release_names = (
+        "helioselene-field",
+        "fips203",
+        "fips204-helpers",
+        "divisors",
+        "ff-batch",
+        "prover",
+        "fips204",
+        "multiexp",
+    )
+    # CA-5 (Rick, 2026-11-30): the prover, the rest of fips204 and multiexp enforce once reviewed.
+    release_report = frozenset()
+    caller_judged = frozenset({"subtle"})
+    enforcing = tuple(name for name in release_names if name not in release_report)
+    by_role = {role: [] for role in Role}
+    roles_are_roles = True
+    for name, subject in SUBJECTS.items():
+        if subject.role not in by_role:
+            roles_are_roles = False
+            continue
+        by_role[subject.role].append(name)
+    got_names, got_report = select_subjects(None, [])
+    named_subjects, named_report = select_subjects(["fips203"], [])
+    added_subjects, added_report = select_subjects(["helioselene-field"], ["prover"])
+    empty_text = None
+    try:
+        select_subjects([], [])
+    except SubjectSelectionError as err:
+        empty_text = str(err)
+    unknown_text = None
+    try:
+        select_subjects(["not-a-subject"], [])
+    except SubjectSelectionError as err:
+        unknown_text = str(err)
+    bad_role = False
+    try:
+        Subject(re.compile("x"), "enforce")
+    except TypeError:
+        bad_role = True
+    omitted = parser().parse_args(["bin", "x86_64"])
+    # The action's help, not the wrapped --help rendering: textwrap splits on
+    # the hyphens in flag names, so the rendered text is not the sentence.
+    option_help = {
+        action.option_strings[0]: action.help or ""
+        for action in parser()._actions if action.option_strings
+    }
+    report_only_status = None
+    report_only_err = io.StringIO()
+    with contextlib.redirect_stderr(report_only_err):
+        try:
+            report_only_status = main(["missing-bin", "x86_64", "--report-only", "prover"])
+        except SystemExit as err:
+            report_only_status = err.code
+        except Exception:
+            # Selection did not refuse, and the run went on to read a binary.
+            report_only_status = None
+    release_cases = [
+        ("no --subject selects the pinned release set",
+         got_names == list(release_names) and got_report == set(release_report)),
+        ("roles partition the subjects into that set",
+         roles_are_roles
+         and tuple(by_role[Role.ENFORCE]) == enforcing
+         and frozenset(by_role[Role.REPORT]) == release_report
+         and frozenset(by_role[Role.CALLER]) == caller_judged
+         and set(SUBJECTS) == set(release_names) | set(caller_judged)),
+        ("a subject role is a Role", bad_role),
+        ("omitting --subject leaves the flag unset",
+         omitted.subject is None and omitted.report_only == []),
+        ("the --subject help states the release default",
+         "Omit this and --report-only for the release set" in option_help["--subject"]
+         and all(name in option_help["--subject"] for name in release_names)
+         and "subtle" not in option_help["--subject"]
+         and option_help["--report-only"].endswith("Requires --subject")),
+        ("a named subject owns the set",
+         named_subjects == ["fips203"] and named_report == set()),
+        ("--report-only adds to a named set and does not enforce it",
+         added_subjects == ["helioselene-field", "prover"] and added_report == {"prover"}),
+        ("--report-only without --subject fails before the binary is read",
+         report_only_status == 2 and "pass --subject" in report_only_err.getvalue()),
+        ("an empty subject list is an error", empty_text == "the subject set is empty"),
+        ("an unknown subject is an error",
+         unknown_text is not None and unknown_text.startswith("unknown subject(s):")),
+    ]
+    for name, passed in release_cases:
+        print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
+        ok &= passed
     with tempfile.TemporaryDirectory() as t:
         src = os.path.join(t, "shekyl-helioselene", "src", "field", "verified")
         os.makedirs(src)
@@ -434,8 +705,9 @@ def selftest():
         fr = lambda n: [("red512", f"{redp}:{n}")]
         subj = ["helioselene-field"]
 
-        def run(branches, where, allow=allowed, report_only=(), subjects=subj):
-            res = classify(branches, where, subjects, allow, report_only=set(report_only))
+        def run(branches, where, allow=allowed, report_only=(), subjects=subj, symbol_names=True):
+            res = classify(branches, where, subjects, allow, report_only=set(report_only),
+                           symbol_names=symbol_names)
             return verdict(*res, subjects, set(report_only), out=lambda *_: None)
 
         cases = [
@@ -456,6 +728,32 @@ def selftest():
              run([(1, "f", False, False, "jb")], {1: [("inner", f"{redp}:0"), ("outer", f"{redp}:3")]},
                  {key(0): {line_hash(lines[2]): "bounds check inlined at line 3"}}) == 0),
         ]
+        fh = function_hash("crate::m::S<C>::verify")
+        own = {key(0): {fh: "the function's own line-0 code"}}
+        cases.append(("a line-0 frame with no outer frame binds to its function",
+                      run([(1, "crate::m::S<C>::verify", False, False, "jb")],
+                          {1: [("crate::m::S<C>::verify", f"{redp}:0")]}, own) == 0
+                      and run([(1, "crate::m::S<C>::prove", False, False, "jb")],
+                              {1: [("crate::m::S<C>::prove", f"{redp}:0")]}, own) == 1
+                      and function_hash("crate::m::S<other::T<U>>::verify::h0123456789abcdef") == fh
+                      and function_hash("crate::m::S$LT$other..T$LT$U$GT$$GT$::verify::h0123456789abcdef") == fh))
+        trait_fh = function_hash("<crate::m::S<C,R> as crate::t::Tr>::go")
+        cases.append(("a line-0 function binding reads the symbol table, not the frame's bare PE name",
+                      run([(1, "crate::m::S<C>::verify", False, False, "je")],
+                          {1: [("verify<other::T>", f"{redp}:0")]}, own) == 0))
+        cases.append(("an MSVC line-0 function binding reads the PDB frame, not the .pdata label",
+                      run([(1, "fn@0x140001000", False, False, "je")],
+                          {1: [("crate::m::S<other::T>::verify", f"{redp}:0")]}, own,
+                          symbol_names=False) == 0))
+        cases.append(("two implementations of one method keep distinct bindings",
+                      function_hash("<crate::Public as crate::Trait>::go") != function_hash("<crate::Secret as crate::OtherTrait>::go")
+                      and function_hash("<crate::Public as crate::Trait>::go") != function_hash("<crate::Public as crate::OtherTrait>::go")
+                      and function_hash("m::<impl crate::Tr for m::A<u8>>::go") != function_hash("m::<impl crate::Tr for m::B<u8>>::go")
+                      and function_hash("m::<impl crate::Tr for m::A<u8>>::go") == function_hash("m::<impl crate::Tr for m::A<u16>>::go")
+                      and function_hash("<crate::S<C> as crate::Tr<X>>::go") == function_hash("<crate::S<D> as crate::Tr<Y>>::go")
+                      and function_hash("crate::f::<u32>") == function_hash("crate::f")))
+        cases.append(("a Mach-O name's legacy escapes decode to the GNU demangling",
+                      function_hash("_$LT$crate..m..S$LT$C$C$R$GT$$u20$as$u20$crate..t..Tr$GT$::go::h0123456789abcdef") == trait_fh))
         cases.append(("an enforcing frame outside a report-only innermost frame is enforced",
                       run([(1, "f", False, False, "jb")],
                           {1: [("p", "/x/crypto/fcmps/src/lib.rs:9"), ("red512", f"{redp}:2")]},
@@ -482,23 +780,16 @@ def selftest():
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("binary", nargs="?")
-    p.add_argument("arch", nargs="?", choices=sorted(TOOLS))
-    p.add_argument("--subject", action="append", choices=sorted(SUBJECTS))
-    p.add_argument("--report-only", action="append", default=[], choices=sorted(SUBJECTS),
-                   help="a subject that is printed but never fails (under review)")
-    p.add_argument("--allow", action="append", default=[], help="allowlist file; may repeat")
-    p.add_argument("--list", action="store_true", help="print every unclassified branch with its frames")
-    p.add_argument("--selftest", action="store_true")
-    a = p.parse_args(argv)
+    command = parser()
+    a = command.parse_args(argv)
     if a.selftest:
         return selftest()
     if not a.binary or not a.arch:
-        p.error("BINARY and ARCH are required")
-    subjects = (a.subject or []) + [s for s in a.report_only if s not in (a.subject or [])]
-    if not subjects:
-        p.error("name at least one --subject")
+        command.error("BINARY and ARCH are required")
+    try:
+        subjects, report_only = select_subjects(a.subject, a.report_only)
+    except SubjectSelectionError as err:
+        command.error(str(err))
     allowed = load_allowlist(a.allow)
     functions = disassemble(a.binary, a.arch)
     if a.arch == "x86_64-msvc":
@@ -523,7 +814,9 @@ def main(argv=None):
         print("FAIL: the binary has no line tables")
         return 1
     print(f"{a.arch} {os.path.basename(a.binary)}")
-    return verdict(*classify(branches, where, subjects, allowed, a.list, set(a.report_only)), subjects, set(a.report_only))
+    res = classify(branches, where, subjects, allowed, a.list, report_only,
+                   symbol_names=a.arch != "x86_64-msvc")
+    return verdict(*res, subjects, report_only)
 
 
 if __name__ == "__main__":

@@ -45,8 +45,8 @@ use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
 use shekyl_units::AtomicUnits;
 
 use crate::engine::bond_assembly::{
-    sweep_funding_outputs, BondAssemblyError, FundingInputContext, FundingSelection,
-    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
+    eligible_funding_count, sweep_funding_outputs, BondAssemblyError, FundingInputContext,
+    FundingSelection, SpentRecordsDurablyPruned,
 };
 use crate::engine::emission_source::EmissionClaimSource;
 
@@ -287,6 +287,45 @@ impl DesignatedBacking {
         &self.record
     }
 
+    /// How many fee spends [`Self::fee_sweep`] will take.
+    ///
+    /// The sweep takes every eligible record beside this backing, or refuses
+    /// when they do not fit the limit. The count does not depend on the fee.
+    /// The caller prices that count and sweeps once at the price. An empty
+    /// set is the structural no-fee-input refusal, which names no amount:
+    /// the fee does not exist until the count does, and the refusal does not
+    /// depend on it.
+    pub(crate) fn fee_spend_count<'a, I>(
+        &self,
+        pruning_landed: &SpentRecordsDurablyPruned,
+        records: I,
+        p_slot: PSlot,
+        reserved: &BTreeSet<GlobalOutputIndex>,
+        funding_limit: super::bond_assembly::FundingSpendLimit,
+    ) -> Result<usize, ClaimFundingError>
+    where
+        I: IntoIterator<Item = &'a PFundingOutputRecord>,
+    {
+        let excluded = self.fee_exclusion(reserved);
+        eligible_funding_count(
+            pruning_landed,
+            records,
+            p_slot,
+            &excluded,
+            self.reference_height,
+            funding_limit,
+        )
+        .map_err(sweep_refusal)
+    }
+
+    /// The backing's gindex, unioned into `reserved`, so a fee selection
+    /// cannot spend the output it proves as backing.
+    fn fee_exclusion(&self, reserved: &BTreeSet<GlobalOutputIndex>) -> BTreeSet<GlobalOutputIndex> {
+        let mut excluded = reserved.clone();
+        excluded.insert(self.record.gindex);
+        excluded
+    }
+
     /// The claim path's fee-input selection **and the designation-event
     /// seal's mint site** (module docs): [`sweep_funding_outputs`] with the
     /// designated backing structurally excluded (Q11) and the spendability
@@ -332,15 +371,15 @@ impl DesignatedBacking {
     {
         if source.chain_height.tip() != Some(self.reference_height) {
             return Err(ClaimFundingError::StaleClaimAnchor {
-                anchor: self.reference_height.to_raw(),
-                tip: source.chain_height.tip().map_or(0, BlockHeight::to_raw),
+                anchor: self.reference_height,
+                tip: source.chain_height.tip(),
             });
         }
 
-        let mut excluded = reserved.clone();
-        excluded.insert(self.record.gindex);
-        // RefuseTooMany: consume-everything semantics. `funding_limit` is how
-        // many fee spends fit beside the emission vin at this depth.
+        let excluded = self.fee_exclusion(reserved);
+        // Consume-everything semantics: a pool past the limit refuses.
+        // `funding_limit` is how many fee spends fit beside the emission vin
+        // at this depth.
         let selection = sweep_funding_outputs(
             pruning_landed,
             records,
@@ -348,23 +387,9 @@ impl DesignatedBacking {
             &excluded,
             ask.fee,
             self.reference_height,
-            SweepLimit {
-                overflow: SweepOverflowPolicy::RefuseTooMany,
-                funding_limit: ask.funding_limit,
-            },
+            ask.funding_limit,
         )
-        .map_err(|err| match err {
-            // The sweep's typed empty-eligible-set refusal IS the structural
-            // no-fee-input state. Deliberately NOT keyed on
-            // `InsufficientFunding { available: 0 }`: zero available also
-            // occurs when eligible records exist but all carry amount 0 (a
-            // representable CT state) — that is a genuine shortfall whose
-            // remedy is funding, and it keeps the shortfall taxonomy below.
-            BondAssemblyError::NoSpendableFunding => ClaimFundingError::ClaimFeeInputsRequired {
-                fee: ask.fee.to_raw(),
-            },
-            other => ClaimFundingError::Assembly(other),
-        })?;
+        .map_err(sweep_refusal)?;
 
         Ok(SweptFeeInputs {
             source,
@@ -372,6 +397,19 @@ impl DesignatedBacking {
             selection,
             fee: ask.fee,
         })
+    }
+}
+
+/// The sweep's refusal, as the claim's funding error.
+///
+/// An empty eligible set is the structural no-fee-input state. It names no
+/// amount: the count probe runs before a fee exists, and at the sweep the
+/// refusal does not depend on the fee. A shortfall, including records that
+/// all carry amount 0, stays [`BondAssemblyError::InsufficientFunding`].
+fn sweep_refusal(err: BondAssemblyError) -> ClaimFundingError {
+    match err {
+        BondAssemblyError::NoSpendableFunding => ClaimFundingError::ClaimFeeInputsRequired,
+        other => ClaimFundingError::Assembly(other),
     }
 }
 
@@ -535,28 +573,36 @@ pub(crate) enum ClaimFundingError {
     /// against a stale anchor would let backing eligibility and claim-window
     /// finalization diverge across two tips; the caller refetches the claim
     /// source and re-designates the backing at one tip, then retries.
+    ///
+    /// `tip` is `None` when the source's chain holds no block yet.
     #[error(
-        "stale claim anchor: the backing was designated at height {anchor} but the \
-         claim source was gathered at tip {tip}; refetch both at one tip and retry"
+        "stale claim anchor: the backing was designated at height {} but the \
+         claim source was gathered at {}; refetch both at one tip and retry",
+        anchor.to_raw(),
+        tip.map_or_else(|| "a chain with no blocks".to_owned(), |t| format!("tip {}", t.to_raw()))
     )]
-    StaleClaimAnchor { anchor: u64, tip: u64 },
+    StaleClaimAnchor {
+        anchor: BlockHeight,
+        tip: Option<BlockHeight>,
+    },
 
-    /// The fee sweep selected **zero** fee-funding inputs. At least one
-    /// spendable `ToKey` input is structurally required regardless of the
-    /// fee amount — the loud reward vout consumes the entire mint, so the
-    /// fee side must supply the tx's pseudoOuts and its FCMP++ fee-side
-    /// proof anchor. Deliberately **not** `InsufficientFunding` (rule 82):
-    /// with `fee == 0` that would read "insufficient funding: available 0,
-    /// required 0" — a shortfall error with no shortfall, misdirecting the
-    /// remedy. The remedy is to have ANY spendable funding output: fund the
-    /// persona or wait for one to mature, then retry.
+    /// The fee sweep has **zero** fee-funding inputs to select. At least
+    /// one spendable `ToKey` input is structurally required regardless of
+    /// the fee amount — the loud reward vout consumes the entire mint, so
+    /// the fee side must supply the tx's pseudoOuts and its FCMP++ fee-side
+    /// proof anchor. It names no amount: the count probe refuses before a
+    /// fee exists, and the refusal does not depend on one (rule 43).
+    /// Deliberately **not** `InsufficientFunding` (rule 82): with a zero fee
+    /// that would read "insufficient funding: available 0, required 0" — a
+    /// shortfall error with no shortfall, misdirecting the remedy. The
+    /// remedy is to have ANY spendable funding output: fund the persona or
+    /// wait for one to mature, then retry.
     #[error(
-        "emission claim needs at least one fee input regardless of the fee amount ({fee}): \
-         the reward vout consumes the whole mint, so pseudoOuts and the FCMP++ fee-side \
-         anchor must come from a separate spendable output — fund the persona or wait \
-         for maturity"
+        "emission claim needs at least one fee input whatever the fee: the reward vout \
+         consumes the whole mint, so pseudoOuts and the FCMP++ fee-side anchor must come \
+         from a separate spendable output — fund the persona or wait for maturity"
     )]
-    ClaimFeeInputsRequired { fee: u64 },
+    ClaimFeeInputsRequired,
 
     /// The assembled membership paths did not pair one path per witness
     /// record — an internal plumbing defect surfaced loudly rather than

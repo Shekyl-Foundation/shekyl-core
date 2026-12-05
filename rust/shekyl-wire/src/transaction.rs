@@ -481,6 +481,17 @@ impl Input {
         matches!(self, Input::ToKey { .. })
     }
 
+    /// The input's length as [`Self::write`] emits it, tag included: the
+    /// `vin_len` of a [`weight::BesideSpend`], which prices a bond post, an
+    /// exit or a claim before it is built. `None` for an input
+    /// `write` refuses (a `BondPostKind::Other` carrying the JoinMarket tag).
+    #[must_use]
+    pub fn serialized_len(&self) -> Option<usize> {
+        let mut counter = CountingWriter::default();
+        self.write(&mut counter).ok()?;
+        Some(counter.bytes)
+    }
+
     /// Write the input.
     pub fn write<W: Write>(&self, w: &mut W) -> io::Result<()> {
         match self {
@@ -594,7 +605,12 @@ impl Holdings {
                         "shekyl-wire: holdings shard count {count} exceeds {MAX_HOLDINGS_SHARDS}"
                     )));
                 }
-                let mut shard_ids = Vec::new();
+                // Exactly `count`, which the cap above bounds (at most
+                // `MAX_HOLDINGS_SHARDS` ids): a list grown by pushes could
+                // hold twice what it carries, and a parsed transaction's
+                // memory is bounded against its bytes on the wire (the pool
+                // owner's per-source bound, `POOL_OWNER_ROUND.md` §5g).
+                let mut shard_ids = Vec::with_capacity(count);
                 for _ in 0..count {
                     shard_ids.push(read_varint(r)?);
                 }

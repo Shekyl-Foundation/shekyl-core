@@ -437,11 +437,13 @@ flowchart TD
     Offer --> First
     subgraph Owner["the pool's owner: one thread, and its proof workers"]
         First["first reading: keyed lookups only"] --> Identity["in chain? in the pool, and the caller may know?"]
-        Identity -->|"no"| Policy["policy step: CEN-M3, M4, M5"]
+        Identity -->|"no"| Form["the transaction's form: tx_form"]
+        Form -->|"passes"| Policy["policy step: CEN-M3, M4, M5"]
         Policy -->|"passes"| Worker["a proof worker runs step 1"]
         Worker --> Apply["second reading; claim re-checked;\nstep 2, policy again, admit"]
     end
     Identity -->|"yes: answered"| Classify
+    Form -->|"refused: answered"| Classify
     Policy -->|"refused: answered"| Classify
     Apply -->|"answered"| Classify["classify: the answer, both readings, the caller's tier"]
     Classify -->|"verdict, or an internal fault"| Caller
@@ -494,8 +496,8 @@ connection (`mod.rs:138-149`). Both doors carry the offer as a stem
 (`engine.rs:251-262`): an admitted submission is this node's origin.
 
 **The owner's order, for every offer from every source**
-(`shekyl-mempool/src/owner/core.rs`, `take_offer` and `apply`;
-[`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5b, rulings A to D):
+(`shekyl-mempool/src/owner/relayed.rs`, `take_offer` and `apply`;
+[`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5b, rulings A to D, and §5g):
 
 1. The first reading: keyed lookups only (§3.2).
 2. In chain: answered `Duplicate(OnChain)`.
@@ -504,11 +506,17 @@ connection (`mod.rs:138-149`). Both doors carry the offer as a stem
    unpublished is no duplicate to a caller who may not know it
    (`Pool::duplicate` under `ReadScope::Shown`): the offer falls through,
    and the chain's read is made as for bytes the pool does not hold.
-4. The policy step (CEN-M3, M4, M5) over the relay floors, read once per
+4. The transaction's form (`tx_form` at `TxSlot::Lone`: bytes only, no
+   signatures or proofs; Rick, 2026-12-01). A refusal is answered here as
+   step 1's would be (`Judged::Stateless`), so a peer's other waiting
+   offers go with it (A5), and a transaction both malformed and underpaying
+   is malformed: a peer cannot keep its session open by underpaying.
+5. The policy step (CEN-M3, M4, M5) over the relay floors, read once per
    tip. A refusal is answered here.
-5. A proof worker runs the door's step 1: form, signatures, and the proofs
-   against the claim read off the chain.
-6. The owner reads again, re-checks step 1's claim (a claim that moved goes
+6. A proof worker runs the door's step 1: form again (no rule moves: it is
+   the first thing the proof step runs), signatures, and the proofs against
+   the claim read off the chain.
+7. The owner reads again, re-checks step 1's claim (a claim that moved goes
    back to a worker), and admits through `Pool::admit_from`: the duplicate
    check, the pool's room (CEN-M10), step 2 (the chain-bound rows and the
    key images of what the caller may know) and step 3 (the policy again),
@@ -520,8 +528,9 @@ connection (`mod.rs:138-149`). Both doors carry the offer as a stem
    The answer carries the second reading.
 
 Before the proofs nothing runs whose answer or cost depends on what this
-node holds unpublished. A fee refusal costs no proof (§5b points 3 and 5).
-The policy step at 6 catches a floor that rose while the proofs ran (F34).
+node holds unpublished. A form or fee refusal costs no proof (§5b points 3
+and 5). The policy step at 7 catches a floor that rose while the proofs ran
+(F34).
 
 **Who pays for the proofs** (ruling C, §5b). A duplicate skips them only
 when the answer is one the caller may already know: in chain, shown, or the
@@ -689,7 +698,8 @@ second reading does not know is `ReferenceUnknown`.
 
 **The second reading** comes with the answer (`Facts`,
 `shekyl-mempool/src/owner/reading.rs:207`). An
-answer given before the proofs (an identity answer, a policy refusal)
+answer given before the proofs (an identity answer, a form or policy
+refusal)
 carries keyed lookups again, as far as the caller may know (`Facts::Keyed`):
 an answer that costs nothing does not read what the proofs pay for. An
 answer after the proofs carries the same keyed chain (`KeyedChain`, so a
@@ -848,9 +858,16 @@ embargo and the periodic relay loop are the guarantee (§5.2).
 ### 4.4 What bounds the work (F39)
 
 Verification is bounded by the owner's proof workers
-(`shekyl-mempool/src/owner/lanes.rs:39`, `PROOF_WORKERS = 2`, provisional
-until measured on the floor device). The owner's thread never runs a proof
-(RV-3). Two lanes share the workers: the chain's, served first and holding
+(`shekyl-mempool/src/owner/lanes.rs:48`, `PROOF_WORKERS = 3`; Rick,
+2026-12-01, from the floor session `BA-T48`: a constant, never scaled by
+the cores, because the embargo is derived from the relayed lane's wait on
+the floor device). The owner's thread never runs a proof (RV-3). It does
+run each relayed offer's form check (§3, step 4), and an offer answered
+before the proofs holds no worker, so the workers alone would not end a
+pass: the owner takes at most `OFFERS_PER_SERVE` relayed offers before it
+reads its inbox again, the chain's messages first
+(`shekyl-mempool/src/owner/core.rs`; eight, sized on the floor device so a
+pass of such answers costs no more than one relayed proof). Two lanes share the workers: the chain's, served first and holding
 one worker nothing else takes, and the relayed lane, where every peer
 session, RPC connection and the operator is one source and sources take
 turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own

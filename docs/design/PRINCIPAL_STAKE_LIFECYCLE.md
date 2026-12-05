@@ -206,13 +206,15 @@ and "implement." Status per method is the §4a row's.
   and funds each admission as **one** structured output —
   `stake_in_request_is_a_single_output_to_the_active_persona` (`principal_stake.rs` L276)
   asserts the shape, citing GF-4b. The sweep half is `sweep_funding_outputs`
-  ([`bond_assembly.rs`](../../rust/shekyl-engine-core/src/engine/bond_assembly.rs) L474):
+  ([`bond_funding_selection.rs`](../../rust/shekyl-engine-core/src/engine/bond_funding_selection.rs) L211):
   it takes `P`'s **whole** funding-record set as an iterator and filters only by slot,
   reservation and spendability (`SpentRecordsDurablyPruned`-witness-gated) — there is
   no subset parameter, so the non-sweep state is a function that was never written;
-  the consume-everything callers (bond post, claim fee sweep) refuse rather than leave
-  a subset alive (`SweepOverflowPolicy::RefuseTooMany`), and only the terminal exit,
-  which owes no consume-everything invariant, caps. The change is constructor-minted
+  the consume-everything callers (bond post, claim fee sweep) refuse a pool past their
+  funding limit rather than leave a subset alive. Only the terminal exit, which owes no
+  consume-everything invariant, takes a subset, through its own selection
+  (`select_exit_funding`): the longest largest-first prefix that funds itself at its own
+  price. The change is constructor-minted
   (`JoinMarketVin` pattern,
   [`archival-bond-builder/lib.rs`](../../rust/shekyl-archival-bond-builder/src/lib.rs) L69–77).
   It lands beside the funding↔bond-post decorrelation reasoning at

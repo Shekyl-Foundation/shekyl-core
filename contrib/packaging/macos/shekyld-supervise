@@ -1,0 +1,76 @@
+#!/bin/sh
+#
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# The Shekyl daemon's supervisor on macOS: the program launchd runs for
+# org.shekyl.shekyld.<network> (org.shekyl.shekyld.plist), as the account
+# shekyl. Its arguments are shekyld's. shekyld-install puts it beside the
+# network's own shekyld, in /usr/local/libexec/shekyl/<network>, and it runs
+# that shekyld.
+#
+# Each start is the Linux unit's ExecStartPre and ExecStart: the daemon
+# checks the configuration with the same arguments plus --config-verify,
+# as the account that starts it, then starts. A refused check is retried,
+# as a refused ExecStartPre is under Restart=on-failure.
+#
+# launchd's KeepAlive counts exit 0 alone as clean, and the Linux unit is
+# Restart=on-failure with SuccessExitStatus=130, so the daemon's restart
+# lives here, as in the FreeBSD script. A failure is retried after
+# restart_seconds (the unit's RestartSec), and a clean exit ends the
+# supervisor with exit 0. Clean is what the unit counts as clean: exit 0,
+# exit 130 (a second stop: the operator forced it; Rick, 2026-11-21), or
+# death by SIGHUP, SIGINT, SIGTERM or SIGPIPE. The shell reports exit 130
+# and death by SIGINT alike.
+#
+# The plist restarts this script only when it does not exit 0 (KeepAlive's
+# SuccessfulExit false): when it is killed, which leaves nothing here to
+# restart the daemon. Every clean end exits 0, so a stopped service stays
+# stopped.
+#
+# `launchctl bootout`, a shutdown and a SIGHUP, SIGINT or SIGTERM sent to
+# this script stop the daemon: the signal passes to it, the script waits
+# and exits 0. launchd kills what is left after the plist's ExitTimeOut.
+
+shekyld_supervise()
+{
+	# The packaged unit's RestartSec. The launch-recipe gate holds the
+	# two equal.
+	restart_seconds=30
+	shekyld="$(dirname "$0")/shekyld"
+	child=0
+	on_stop() {
+		if [ "$child" -ne 0 ]; then
+			kill -TERM "$child" 2>/dev/null
+			wait "$child" 2>/dev/null
+		fi
+		exit 0
+	}
+	trap on_stop HUP INT TERM
+	while :; do
+		"$shekyld" "$@" --config-verify &
+		child=$!
+		wait "$child"
+		status=$?
+		child=0
+		if [ "$status" -eq 0 ]; then
+			"$shekyld" "$@" &
+			child=$!
+			wait "$child"
+			status=$?
+			child=0
+			# The shell reports a death by signal N as 128+N.
+			case "$status" in
+			0 | 129 | 130 | 141 | 143) exit 0 ;;
+			esac
+		fi
+		sleep "$restart_seconds" &
+		child=$!
+		wait "$child"
+		child=0
+	done
+}
+
+shekyld_supervise "$@"

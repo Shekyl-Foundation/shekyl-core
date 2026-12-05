@@ -22,18 +22,18 @@ use shekyl_curve_tree::{
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture, SealAdmission};
 use shekyl_rpc_transport::DaemonTarget;
-use shekyl_standoff::P_LANE_WEIGHT_CEILING;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
-    bond_funding_limit, sweep_funding_outputs, BondAssemblyError, FundingSelection,
-    SpentRecordsDurablyPruned, SweepLimit, SweepOverflowPolicy,
+    bond_funding_limit, eligible_funding_count, sweep_funding_outputs, BondAssemblyError,
+    SpentRecordsDurablyPruned,
 };
 use super::curve_tree_actor::CurveTreeHandle;
-use super::fee_policy::{CeilingViolation, FeeEstimatorError, ValidatedFeeEstimates};
+use super::fee_policy::{CeilingViolation, FeeEstimatorError};
 use super::fee_snapshot::map_daemon_engine_fee_error;
+use super::p_lane_fee::{p_lane_estimates, BondFunding, PLaneLeg, PLaneShape};
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::dispatch::PendingPostStore;
@@ -41,26 +41,24 @@ use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
 use super::pscan::start::{
     load_pscan_state_for_engine, pending_post_store_for_engine, WalletFilePendingSealStore,
 };
+use super::tx_fee_model::InputCount;
 use shekyl_engine_state::PendingPostBlock;
 
-/// Bond fee for the first-stake post, from one daemon fee snapshot.
+/// The first-stake's fee snapshot, checked before anything is swept: the
+/// bond post pays the `P`-lane floor rate on its own weight
+/// ([`PLaneLeg::BondPost`]), and the sweep prices it once it knows the
+/// funding count, so the snapshot is refused here, under the stake's own
+/// remedy, before the sweep meets it.
 ///
-/// Named and separated from `first_stake`'s body so the gate is
-/// visible and testable: the P-lane's one fee decision (now the shared
-/// [`p_lane_floor_fee`] below, which the drain façade also quotes), and
-/// until 2026-08-17 it was the one production `get_fee_estimates`
-/// consumer that did **not** go through [`ValidatedFeeEstimates`] —
-/// reading `economy` straight off the raw snapshot with no ceiling.
-/// The bond fee is charged to persona working capital and carries no
-/// user-facing control by design (the P-lane pin), so an inflated
-/// economy rate would be paid with nobody positioned to see it. That
-/// makes this the lane that most needs the ceiling, not the one that
-/// can do without it.
-///
-/// The whole snapshot is validated, not just `economy`: a
-/// non-monotonic band is a defect or a lie whichever tier you read,
-/// and a bond path more permissive than the send path would be the
-/// incoherence.
+/// Until 2026-08-17 the bond fee was the one production
+/// `get_fee_estimates` consumer that did **not** go through
+/// [`ValidatedFeeEstimates`](super::fee_policy::ValidatedFeeEstimates). The bond fee is charged to persona working
+/// capital and carries no user-facing control by design (the P-lane pin),
+/// so an inflated economy rate would be paid with nobody positioned to see
+/// it. That makes this the lane that most needs the ceiling, not the one
+/// that can do without it. The whole snapshot is validated, not just
+/// `economy`: a non-monotonic band is a defect or a lie whichever tier is
+/// read.
 ///
 /// # Errors
 ///
@@ -68,36 +66,13 @@ use shekyl_engine_state::PendingPostBlock;
 /// the ceiling refused it; [`FirstStakeError::FeeEstimate`] when the
 /// reply was malformed. The split is by remedy (rule 82), mirroring
 /// `-29109` vs `-29102` on the send path.
-fn bond_fee_from_estimates(
+fn bond_fee_estimates(
     estimates: super::traits::FeeEstimates,
-) -> Result<AtomicUnits, FirstStakeError> {
-    p_lane_floor_fee(estimates).map_err(|e| match e {
+) -> Result<super::fee_policy::ValidatedFeeEstimates, FirstStakeError> {
+    p_lane_estimates(estimates).map_err(|e| match e {
         FeeEstimatorError::DaemonFeeUnreasonable(v) => FirstStakeError::FeeUnreasonable(v),
         other => FirstStakeError::FeeEstimate(other),
     })
-}
-
-/// The canonical `P`-lane floor fee from one daemon fee snapshot: validated
-/// economy tier over [`P_LANE_WEIGHT_CEILING`], the weight limit. **The single fee decision for every `P`-lane spend** — the bond
-/// post (via [`bond_fee_from_estimates`]) and the WI-RPC-5 drain façade
-/// ([`drain_to_principal`](super::drain_facade)) both quote this function, so
-/// the P-lane fee-uniformity CONTRACT PIN is one body, not two derivations
-/// that can drift. Callers map [`FeeEstimatorError`] onto their own error
-/// surface, preserving the `-29109` (refused answer) vs `-29102` (failed
-/// query) remedy split.
-pub(crate) fn p_lane_floor_fee(
-    estimates: super::traits::FeeEstimates,
-) -> Result<AtomicUnits, FeeEstimatorError> {
-    let estimates = ValidatedFeeEstimates::try_new(estimates)?;
-    // `tx_fee::fee_from_weight`, not `FeeRate::calculate_fee_from_weight`:
-    // the latter multiplies unchecked and documents that it may panic. The
-    // validated cap makes overflow unreachable here, but a wallet path
-    // should not be one edit away from aborting the process on a
-    // daemon-supplied number.
-    Ok(AtomicUnits::from_raw(super::tx_fee_model::fee_from_weight(
-        &estimates.economy(),
-        P_LANE_WEIGHT_CEILING,
-    )))
 }
 
 /// What a completed first-stake reports back to the stake entry (public
@@ -333,9 +308,8 @@ pub enum FirstStakeError {
     #[error("first-stake funding not ready: {0}")]
     Funding(String),
     /// The persona's spendable funding is fragmented across more than the
-    /// per-transaction vin headroom
-    /// ([`MAX_RETENTION_FUNDING_INPUTS`](super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS))
-    /// — W1-clean, and NEITHER standing remedy applies: the funding is
+    /// bond post's funding limit (its legal shape at the reference depth,
+    /// `max_spends_beside`) — W1-clean, and NEITHER standing remedy applies: the funding is
     /// intact (not [`Self::State`]) and funding more makes it worse (not
     /// [`Self::Funding`]). The bond sweep must consume everything (GF-4b),
     /// so it refuses rather than silently bonding a subset; no
@@ -569,13 +543,13 @@ where
     /// The SP-R0 witness precondition is **discharged** (arm #1, 2026-07-18):
     /// [`SpentRecordsDurablyPruned::arm1_watch_pruning_live`] is the sole
     /// production mint. Tests pass `SpentRecordsDurablyPruned::for_test`.
-    #[allow(clippy::too_many_arguments)] // the request's whole input: handle, ticket, posture, fee, witness
+    #[allow(clippy::too_many_arguments)] // the request's whole input: handle, ticket, posture, fee snapshot, witness
     pub(crate) async fn seal_bond_plan(
         self_arc: Arc<RwLock<Self>>,
         handle: PersonaHandle,
         ticket: PersistedBondTicket,
         posture: PlannedPosture,
-        fee: AtomicUnits,
+        estimates: super::fee_policy::ValidatedFeeEstimates,
         pruning_landed: &SpentRecordsDurablyPruned,
     ) -> Result<PlannedStake, StakeEngineError> {
         let p_slot = handle.p_slot();
@@ -630,7 +604,11 @@ where
         // sweep's maturity bar; the post is proved against a fresh one at due.
         let holdings = planned_holdings(&posture)
             .map_err(|e| BondAssemblyError::build("planned holdings", format!("{e:?}")))?;
-        let (selection, _reference, snapshot_generation) = Self::sweep_bond_funding(
+        let BondFunding {
+            selection,
+            snapshot_generation,
+            ..
+        } = Self::sweep_bond_funding(
             self_arc.clone(),
             &store,
             &curve_tree,
@@ -638,7 +616,7 @@ where
             tip_hash_at,
             p_slot,
             &holdings,
-            fee,
+            estimates,
             pruning_landed,
             &[],
         )
@@ -721,10 +699,10 @@ where
         tip_hash_at: impl FnOnce(BlockHeight) -> Option<BlockHash>,
         p_slot: PSlot,
         holdings: &HoldingsDescriptor,
-        fee: AtomicUnits,
+        estimates: super::fee_policy::ValidatedFeeEstimates,
         pruning_landed: &SpentRecordsDurablyPruned,
         own: &[GlobalOutputIndex],
-    ) -> Result<(FundingSelection, ReferenceBlock, u64), BondAssemblyError> {
+    ) -> Result<BondFunding, BondAssemblyError> {
         let (reference, tree_depth) = match at {
             // Anchored ReferenceBlock via the ordinary procedure (WI-2 F-6).
             SweepReference::FromWalletTip(chain_tip) => {
@@ -772,13 +750,10 @@ where
         if floor == AtomicUnits::ZERO {
             return Err(BondAssemblyError::BondFloorZero);
         }
-        let required = floor
-            .checked_add(fee)
-            .ok_or(BondAssemblyError::AmountOverflow)?;
-
-        // RefuseTooMany: the bond post's consume-everything semantics
-        // (GF-4b structural emptiness) forbid a silent subset. The limit is
-        // how many funding spends fit beside this post's vin at this depth.
+        // The bond post's consume-everything semantics (GF-4b structural
+        // emptiness) forbid a silent subset, so the sweep refuses a pool past
+        // the limit. The limit is how many funding spends fit beside this
+        // post's vin at this depth.
         let funding_limit = bond_funding_limit(
             tree_depth,
             shekyl_wire::transaction::BondInputKind::JoinMarket,
@@ -790,6 +765,36 @@ where
                 "the reference tree has nothing to spend",
             )
         })?;
+        let layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
+            BondAssemblyError::build(
+                "reference tree depth",
+                "the reference tree has nothing to spend",
+            )
+        })?;
+        // The post pays the floor rate on its own weight (P-lane fee ruling,
+        // 2026-11-23). It spends every eligible output, so the count is known
+        // before the fee: count the eligible set, price that count at this
+        // reference's depth, and sweep once for the floor and fee.
+        let n_funding = eligible_funding_count(
+            pruning_landed,
+            &funding_records,
+            p_slot,
+            &reserved,
+            reference_height,
+            funding_limit,
+        )?;
+        let post = PLaneShape::new(
+            PLaneLeg::bond_post(holdings)?,
+            InputCount::clamped(n_funding),
+            layers.as_proof(),
+        )
+        .price(estimates)
+        // The caller minted a validated snapshot before the sweep, so a fee
+        // error here is the product not fitting in `u64`.
+        .map_err(|_| BondAssemblyError::AmountOverflow)?;
+        let required = floor
+            .checked_add(post.fee())
+            .ok_or(BondAssemblyError::AmountOverflow)?;
         let selection = sweep_funding_outputs(
             pruning_landed,
             &funding_records,
@@ -797,12 +802,14 @@ where
             &reserved,
             required,
             reference_height,
-            SweepLimit {
-                overflow: SweepOverflowPolicy::RefuseTooMany,
-                funding_limit,
-            },
+            funding_limit,
         )?;
-        Ok((selection, reference, snapshot_generation))
+        Ok(BondFunding {
+            selection,
+            reference,
+            snapshot_generation,
+            post,
+        })
     }
 }
 
@@ -983,12 +990,10 @@ where
         let planned = posture.planned()?;
         let holdings = planned_holdings(&planned)
             .map_err(|e| FirstStakeError::State(format!("planned holdings: {e:?}")))?;
-        // The bond fee is derived from the daemon's live estimate over the
-        // bond size ceiling (the seam the WI-2 addendum reserved for this
-        // entry — overpaying is a miner transfer, never a conservation
-        // term), gated by the same ceiling the send path applies —
-        // see [`bond_fee_from_estimates`].
-        let fee = bond_fee_from_estimates(
+        // The daemon's live fee snapshot, refused by name when unusable (see
+        // [`bond_fee_estimates`]); the sweep prices the post on its own
+        // weight from it.
+        let estimates = bond_fee_estimates(
             daemon
                 .get_fee_estimates()
                 .await
@@ -1009,7 +1014,7 @@ where
             tip_hash_at,
             slot,
             &holdings,
-            fee,
+            estimates,
             &witness,
             &[],
         )
@@ -1042,10 +1047,16 @@ where
         // Post-durable failures render through the amount-free sanitizer:
         // the plan re-runs the funding sweep, and its refusals must not leak
         // the persona figures the preflight arm withholds.
-        let planned =
-            Self::seal_bond_plan(self_arc.clone(), handle, ticket, planned, fee, &witness)
-                .await
-                .map_err(post_assembly_failure)?;
+        let planned = Self::seal_bond_plan(
+            self_arc.clone(),
+            handle,
+            ticket,
+            planned,
+            estimates,
+            &witness,
+        )
+        .await
+        .map_err(post_assembly_failure)?;
 
         Ok(FirstStakeOutcome {
             p_slot: slot.to_raw(),

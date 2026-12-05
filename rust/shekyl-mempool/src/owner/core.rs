@@ -16,7 +16,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 #[cfg(feature = "owner-test-seams")]
 use std::sync::PoisonError;
 use std::sync::{Arc, Mutex};
@@ -44,6 +44,41 @@ use crate::relay::shown;
 /// again. **Provisional:** a bound so a busy inbox cannot keep the workers
 /// idle, not a measured figure (build brief §10).
 const MESSAGES_PER_SERVE: usize = 64;
+
+/// How many relayed offers the owner takes in one pass before it reads its
+/// inbox again. An offer answered before the proofs (a duplicate the caller
+/// may know, a form or a fee refusal) holds no worker, so the workers alone
+/// would not end the pass, and the chain's messages would wait behind every
+/// offer the lane holds, each one's form check run on this thread (§5g).
+///
+/// Sized on the floor device (`BA-T48`, 2026-12-03,
+/// `docs/benchmarks/pool_owner_floor_pi4_20261204.md`): a pass of such
+/// answers costs no more than one relayed proof, the wait the chain already
+/// takes. One proof step took 185 ms there and the worst form check 22.5 ms
+/// (a spend at the output cap), so eight.
+pub const OFFERS_PER_SERVE: usize = 8;
+
+/// What handling a batch of messages left the owner to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arrived {
+    /// Serve the workers and wait for more.
+    Handled,
+    /// The owner was told to stop and has drained.
+    Stop,
+}
+
+/// What a relayed pass left the owner to do. This is the only signal `run`
+/// uses to choose a blocking read or a poll: the pass that stopped is the
+/// one that knows why.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Served {
+    /// Wait for a message. The lane is idle, the node is behind, or every
+    /// relayed slot is busy.
+    Wait,
+    /// The pass stopped at [`OFFERS_PER_SERVE`] and a worker can still take
+    /// relayed work. Read the inbox, then serve again.
+    Capped,
+}
 
 /// What the owner needs to start.
 pub struct OwnerParts {
@@ -99,28 +134,48 @@ pub(super) struct Owner {
 
 impl Owner {
     /// Handle what has arrived, at most [`MESSAGES_PER_SERVE`] at a time,
-    /// then hand out proof work.
+    /// then hand out proof work. A pass that returns [`Served::Capped`]
+    /// does not wait: the owner reads what has arrived and serves again.
     fn run(mut self, inbox: &Receiver<Msg>) {
-        while let Ok(first) = inbox.recv() {
-            let mut message = first;
-            let mut handled = 0;
-            loop {
-                if matches!(message, Msg::Stop) {
-                    self.drain_on_stop();
+        let mut served = Served::Wait;
+        loop {
+            let arrived = match served {
+                Served::Wait => match inbox.recv() {
+                    Ok(message) => Some(message),
+                    Err(_) => return,
+                },
+                Served::Capped => match inbox.try_recv() {
+                    Ok(message) => Some(message),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => return,
+                },
+            };
+            if let Some(first) = arrived {
+                if self.handle_arrived(first, inbox) == Arrived::Stop {
                     return;
                 }
-                self.handle(message);
-                handled += 1;
-                if handled == MESSAGES_PER_SERVE {
-                    break;
-                }
-                match inbox.try_recv() {
-                    Ok(next) => message = next,
-                    Err(_) => break,
-                }
             }
-            self.serve();
+            served = self.serve();
         }
+    }
+
+    /// Handle `first`, then what else has arrived, at most
+    /// [`MESSAGES_PER_SERVE`] in all.
+    fn handle_arrived(&mut self, first: Msg, inbox: &Receiver<Msg>) -> Arrived {
+        let mut next = Some(first);
+        let mut handled = 0;
+        while let Some(message) = next.take() {
+            if matches!(message, Msg::Stop) {
+                self.drain_on_stop();
+                return Arrived::Stop;
+            }
+            self.handle(message);
+            handled += 1;
+            if handled < MESSAGES_PER_SERVE {
+                next = inbox.try_recv().ok();
+            }
+        }
+        Arrived::Handled
     }
 
     fn handle(&mut self, message: Msg) {
@@ -263,8 +318,13 @@ impl Owner {
         gone
     }
 
-    /// Give free workers their next job: the chain's first.
-    fn serve(&mut self) {
+    /// Give free workers their next job: the chain's first, then at most
+    /// [`OFFERS_PER_SERVE`] relayed offers.
+    ///
+    /// A rerun takes a worker and does not count toward that cap. It is a
+    /// dispatch; the cap bounds the form checks an early answer runs on
+    /// this thread, which hold no worker.
+    fn serve(&mut self) -> Served {
         while self.capacity.can_take(WorkClass::Chain) {
             let Some((holder, tx)) = self.chain_queue.pop_front() else {
                 break;
@@ -273,9 +333,10 @@ impl Owner {
             self.dispatch(holder, tx);
         }
         if self.behind {
-            return;
+            return Served::Wait;
         }
-        while self.capacity.can_take(WorkClass::Relayed) {
+        let mut taken = 0;
+        while taken < OFFERS_PER_SERVE && self.capacity.can_take(WorkClass::Relayed) {
             if let Some(again) = self.rerun.pop_front() {
                 self.capacity.take(WorkClass::Relayed);
                 let tx = Arc::clone(&again.tx);
@@ -286,6 +347,16 @@ impl Owner {
                 break;
             };
             self.take_offer(offer.source, offer);
+            taken += 1;
+        }
+        // The cap ended the pass, and a worker can still take what is left.
+        if taken == OFFERS_PER_SERVE
+            && self.capacity.can_take(WorkClass::Relayed)
+            && (self.lane.has_waiting() || !self.rerun.is_empty())
+        {
+            Served::Capped
+        } else {
+            Served::Wait
         }
     }
 
@@ -405,7 +476,22 @@ pub fn spawn(parts: OwnerParts) -> std::io::Result<OwnerThread> {
 #[derive(Clone)]
 pub struct ProofProbe {
     runs: Arc<std::sync::atomic::AtomicU64>,
-    held: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    held: Arc<(Mutex<Hold>, std::sync::Condvar)>,
+}
+
+/// Which step-1 runs wait: every run, or the runs of named transactions.
+#[cfg(feature = "owner-test-seams")]
+#[derive(Default)]
+struct Hold {
+    every: bool,
+    named: std::collections::HashSet<TxHash>,
+}
+
+#[cfg(feature = "owner-test-seams")]
+impl Hold {
+    fn holds(&self, tx: &Transaction) -> bool {
+        self.every || self.named.contains(&tx.txid_parts().hash)
+    }
 }
 
 #[cfg(feature = "owner-test-seams")]
@@ -418,12 +504,28 @@ impl ProofProbe {
 
     /// From now on a worker that starts a step 1 waits until [`Self::release`].
     pub fn hold(&self) {
-        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.held
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .every = true;
+    }
+
+    /// From now on a worker that starts a step 1 for one of `txids` waits
+    /// until [`Self::release`]; every other run goes on. A test that holds
+    /// one lane's work this way sees the other lane's run.
+    pub fn hold_only(&self, txids: impl IntoIterator<Item = TxHash>) {
+        self.held
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .named
+            .extend(txids);
     }
 
     /// Let every held worker run on.
     pub fn release(&self) {
-        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        *self.held.0.lock().unwrap_or_else(PoisonError::into_inner) = Hold::default();
         self.held.1.notify_all();
     }
 }
@@ -437,14 +539,14 @@ impl ProofProbe {
 pub fn spawn_counting(parts: OwnerParts) -> std::io::Result<(OwnerThread, ProofProbe)> {
     let probe = ProofProbe {
         runs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        held: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+        held: Arc::new((Mutex::new(Hold::default()), std::sync::Condvar::new())),
     };
     let inner = door_judge();
     let seen = probe.clone();
     let judge: Judge = Arc::new(move |tx, view, rule_set, network| {
         seen.runs.fetch_add(1, Ordering::SeqCst);
         let mut held = seen.held.0.lock().unwrap_or_else(PoisonError::into_inner);
-        while *held {
+        while held.holds(tx) {
             held = seen
                 .held
                 .1

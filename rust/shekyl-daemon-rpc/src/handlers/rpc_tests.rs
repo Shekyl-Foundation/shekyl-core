@@ -101,7 +101,7 @@ impl InstalledPool {
             wall: Arc::new(|| shekyl_types::UnixSeconds::from_raw(7_200)),
             events: Arc::new(|_| {}),
             source_budget: 1 << 20,
-            workers: Capacity::new(PROOF_WORKERS).expect("two"),
+            workers: Capacity::new(PROOF_WORKERS).expect("PROOF_WORKERS is at least two"),
         })
         .expect("the owner starts");
         crate::submit::install_production(

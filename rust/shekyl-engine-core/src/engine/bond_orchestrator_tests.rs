@@ -44,14 +44,30 @@ fn funding_refusal_detail_is_amount_free() {
     );
     assert!(d.contains("bond assembly failed"));
 
-    // The vin-headroom refusal: the wallet's record COUNT is P-activity
-    // volume (the redacted class); the public headroom constant survives.
+    // The funding-limit refusal: the wallet's record COUNT is P-activity
+    // volume (the redacted class); the public limit survives.
     let d = super::funding_refusal_detail(&super::BondAssemblyError::TooManyFundingInputs {
         count: 424_242,
-        max: super::super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS,
+        max: a_post_funding_limit(),
     });
     assert!(!d.contains("424"), "no record count: {d}");
     assert!(d.contains("fragmented"));
+}
+
+/// A bond post's funding limit, as production derives it: the cheapest
+/// bond's post at the shallowest legal depth. The refusals only carry the
+/// limit, so the tests read it rather than pin a value the wire model owns.
+fn a_post_funding_limit() -> usize {
+    super::bond_funding_limit(
+        shekyl_tx_weight::SpendLayers::SHALLOWEST.get(),
+        shekyl_wire::transaction::BondInputKind::JoinMarket,
+        &shekyl_archival_retention::HoldingsDescriptor {
+            kind: shekyl_archival_retention::HoldingsKind::CompleteTree,
+            shard_ids: shekyl_archival_retention::ShardSet::empty(),
+        },
+    )
+    .expect("the shallowest depth is a spend depth")
+    .get()
 }
 
 /// The vin-headroom refusal takes its OWN first-stake arm — both standing
@@ -61,7 +77,7 @@ fn funding_refusal_detail_is_amount_free() {
 /// red.
 #[test]
 fn a_fragmented_pool_is_its_own_first_stake_refusal() {
-    let max = super::super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS;
+    let max = a_post_funding_limit();
     let mapped = super::preflight_error(&super::BondAssemblyError::TooManyFundingInputs {
         count: max + 5,
         max,
@@ -818,7 +834,7 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
 /// is `fee_policy::tests`).
 #[test]
 fn bond_fee_refuses_what_the_send_path_refuses() {
-    use super::{bond_fee_from_estimates, FirstStakeError};
+    use super::{bond_fee_estimates, FirstStakeError};
     use crate::engine::fee_policy::{CeilingViolation, ValidatedFeeEstimates};
     use crate::engine::traits::FeeEstimates;
     use shekyl_rpc_client::FeeRate;
@@ -829,17 +845,12 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
         high: FeeRate::new(p).expect("high"),
     };
 
-    // Honest served-ladder KAT row: accepted, and the fee is the shared
-    // formula over the bond ceiling — not a number this path invents.
+    // Honest served-ladder KAT row: accepted, and handed on as the validated
+    // snapshot the sweep prices the post's own weight from.
     let honest = snapshot(333, 1_332, 66_666);
-    let fee = bond_fee_from_estimates(honest).expect("an honest snapshot funds a bond");
     assert_eq!(
-        fee.to_raw(),
-        shekyl_rpc_client::tx_fee::fee_from_weight(
-            &FeeRate::new(333).expect("rate"),
-            shekyl_standoff::P_LANE_WEIGHT_CEILING
-        ),
-        "the bond fee is economy over the P-lane ceiling, via the shared formula"
+        bond_fee_estimates(honest).expect("an honest snapshot funds a bond"),
+        ValidatedFeeEstimates::try_new(honest).expect("an honest band"),
     );
 
     // Economy itself over the absolute cap: refused as a REFUSAL, not
@@ -849,7 +860,7 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
     // must gouge relative to the real bound, not a era-local one).
     let cap = crate::engine::fee_policy::absolute_fee_rate_cap();
     let gouging = snapshot(cap + 1, cap + 1, cap + 1);
-    match bond_fee_from_estimates(gouging) {
+    match bond_fee_estimates(gouging) {
         Err(FirstStakeError::FeeUnreasonable(CeilingViolation::AboveAbsoluteCap { rate })) => {
             assert_eq!(rate, cap + 1);
         }
@@ -858,7 +869,7 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
 
     // An inverted band is refused here for the same reason it is on the
     // send path, even though only `economy` is read.
-    match bond_fee_from_estimates(snapshot(50, 20, 100)) {
+    match bond_fee_estimates(snapshot(50, 20, 100)) {
         Err(FirstStakeError::FeeUnreasonable(CeilingViolation::NonMonotonic { .. })) => {}
         other => panic!("bond must not be more permissive than send: {other:?}"),
     }
@@ -876,29 +887,8 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
         let raw = snapshot(e, s, p);
         assert_eq!(
             ValidatedFeeEstimates::try_new(raw).is_ok(),
-            bond_fee_from_estimates(raw).is_ok(),
+            bond_fee_estimates(raw).is_ok(),
             "send and bond disagree on ({e}, {s}, {p})"
         );
     }
-}
-
-/// The reserve pays one `Release` at the headroom rate: the fee the lane
-/// actually quotes at that rate, through the wallet's fee path, is what the
-/// computed reserve holds back. Bites against the reserve and the quoted fee
-/// being priced over different weights or rounded differently.
-#[test]
-fn the_reserve_pays_the_quoted_release_fee_at_the_headroom_rate() {
-    use super::p_lane_floor_fee;
-    use crate::engine::traits::FeeEstimates;
-    use shekyl_rpc_client::FeeRate;
-    use shekyl_standoff::{EXIT_FEE_HEADROOM_RATE, EXIT_FEE_RESERVE_ATOMIC};
-
-    let rate = FeeRate::new(EXIT_FEE_HEADROOM_RATE).expect("rate");
-    let quoted = p_lane_floor_fee(FeeEstimates {
-        economy: rate,
-        standard: rate,
-        high: rate,
-    })
-    .expect("the headroom rate is a valid estimate");
-    assert_eq!(quoted.to_raw(), EXIT_FEE_RESERVE_ATOMIC);
 }

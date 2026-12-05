@@ -96,7 +96,9 @@ again for `divisors` at `100473a1667e`:
   commitments' openings (`VectorCommitmentTape::openings`, a branch's opening
   without its zero padding), committed once through `Openings::commit`, in place
   of `VectorCommitmentTape::commit`; the circuit wrapper and its gadgets are
-  generic over the circuit's role.
+  generic over the circuit's role. PL-D3's own `Path::opening_matches_chunk`
+  compares every leaf in constant time and folds the results (`CA-7`,
+  `CRYPTO_AUDIT.md` §7).
 
 ## Upstream commits the fork rejects
 

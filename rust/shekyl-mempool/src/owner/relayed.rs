@@ -12,7 +12,8 @@
 use std::sync::Arc;
 
 use shekyl_chain_rules::{
-    policy_form, relay_floor_window, AtHeight, ReferenceClaims, RuleSet, StatelessPass, Tip,
+    policy_form, relay_floor_window, tx_form, AtHeight, ReferenceClaims, RuleSet, StatelessPass,
+    Tip, TxSlot,
 };
 use shekyl_chain_store::store::{ReadSnapshot, SnapshotView};
 use shekyl_types::TxHash;
@@ -98,6 +99,18 @@ impl Owner {
                     Answer::Settled(Admission::Duplicate(duplicate)),
                     Some(Facts::Keyed(&reading)),
                 );
+                return;
+            }
+            // The transaction's form before its fee (Rick, 2026-12-01): one
+            // both malformed and underpaying is malformed, so a peer cannot
+            // keep its session open by underpaying a malformed transaction.
+            // Bytes only, no signatures or proofs, and the first thing the
+            // proof step runs, so no rule moves; a worker runs it again there.
+            if let Err(refused) = tx_form(&tx, TxSlot::Lone, rule_set) {
+                let admission = Admission::Refused(Judged::Stateless(refused));
+                self.note_admission(&admission, txid, source, carriage, None);
+                let reading = self.keyed(snap, view, rule_set, scope);
+                reply.answered(Answer::Settled(admission), Some(Facts::Keyed(&reading)));
                 return;
             }
             let Some(floors) = self.floors_at(view, tip) else {
