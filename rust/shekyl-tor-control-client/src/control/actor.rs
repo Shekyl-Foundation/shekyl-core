@@ -2700,6 +2700,7 @@ mod live_tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY"]
+    #[allow(unsafe_code)]
     async fn the_managed_tor_inherits_its_control_end_and_nothing_else() {
         use std::os::unix::ffi::OsStrExt;
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2984,6 +2985,7 @@ mod live_tests {
     }
 
     /// Kill tor by pid, as a crash would: no signal it can catch.
+    #[allow(unsafe_code)]
     fn kill_by_pid(pid: u32) {
         #[cfg(unix)]
         {

@@ -1803,8 +1803,7 @@ fn snapshot_owning_crates(regions: &BTreeMap<String, String>) -> BTreeSet<String
 /// source cargo resolves from — so a new edge is found without anyone
 /// listing it. Dev- and build-dependencies are excluded: they cannot change
 /// a byte the production binary writes. Members are directories relative to
-/// `rust/`, not crate names, so the vendored `shekyl-oxide/crypto/*` crates
-/// the closure reaches are held to the same coverage.
+/// `rust/`, not crate names.
 fn encoding_path_dirs(seeds: &BTreeSet<String>) -> BTreeSet<String> {
     let rust = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -1821,9 +1820,8 @@ fn encoding_path_dirs(seeds: &BTreeSet<String>) -> BTreeSet<String> {
         let text = fs::read_to_string(&manifest)
             .unwrap_or_else(|e| panic!("read {}: {e}", manifest.display()));
         for target in normal_path_dependencies(&text) {
-            // A path dependency is relative to *its* manifest — a vendored
-            // crate under shekyl-oxide/crypto/ names its siblings as `../x`
-            // too — so resolve from there and re-express under rust/.
+            // A path dependency is relative to *its* manifest, so resolve
+            // from there and re-express under rust/.
             let resolved = crate_dir.join(&target).canonicalize().unwrap_or_else(|e| {
                 panic!("{}: path dependency {target:?}: {e}", manifest.display())
             });

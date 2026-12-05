@@ -1,9 +1,10 @@
-// Provenance: forked from monero-oxide (Shekyl-Foundation/monero-oxide, fcmp++
-// lineage), originally `shekyl-oxide/rpc/simple-request`, last vendored at 2753111c50.
-// Relocated to a first-party shekyl-* crate in the shekyl-oxide un-vendor (slice 2); no
-// longer upstream-tracked. Implements shekyl-rpc-client's `Rpc` trait over a small
-// hyper client (`http_client`, re-absorbed from the external simple-request so it can
-// carry an optional SOCKS5h proxy). See docs/design/SHEKYL_OXIDE_UNVENDOR.md.
+// Provenance: forked from monero-oxide (Shekyl-Foundation/monero-oxide, fcmp++ lineage),
+// originally `shekyl-oxide/rpc/simple-request`, last vendored at 2753111c50. Relocated to
+// a first-party shekyl-* crate in the shekyl-oxide un-vendor (slice 2); upstream changes
+// are read through the upstream watch (rust/UPSTREAM_WATCH.toml). Implements
+// shekyl-rpc-client's `Rpc` trait over a small hyper client (`http_client`, re-absorbed
+// from the external simple-request so it can carry an optional SOCKS5h proxy). See
+// docs/completed/SHEKYL_OXIDE_UNVENDOR.md.
 
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![doc = include_str!("../README.md")]
@@ -860,6 +861,31 @@ impl<T: std::fmt::Display> std::fmt::Display for JsonRpcError<T> {
 
 #[cfg(test)]
 mod tests {
+    /// The password never reaches a `{:?}` of the transport. Both credentials are
+    /// `Zeroizing`, whose `Debug` prints no contents; this pins that, so a change to their
+    /// type or to zeroize's `Debug` cannot start printing it (upstream monero-oxide wrote
+    /// its `Debug` by hand for this, `055accb`, at a zeroize whose `Debug` printed contents).
+    #[test]
+    fn the_debug_form_of_an_authenticated_transport_holds_no_password() {
+        let auth = Authentication::Authenticated {
+            username: Zeroizing::new("alice".to_owned()),
+            password: Zeroizing::new("correct horse battery staple".to_owned()),
+            connection: Arc::new(Mutex::new((
+                None,
+                HttpClient::new(None, TransportTls::Off).expect("a plain client builds"),
+            ))),
+        };
+        let printed = format!("{auth:?}");
+        assert!(
+            printed.starts_with("Authenticated"),
+            "the variant prints: {printed}"
+        );
+        assert!(
+            !printed.contains("correct horse"),
+            "the password must not print: {printed}"
+        );
+    }
+
     use super::*;
 
     /// The credential grammar is authority-scoped end to end: an '@' after

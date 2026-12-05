@@ -471,7 +471,7 @@ class Workspace:
     declared. `+stable` keeps rustup from installing the pinned toolchain on
     a runner that lacks it; the metadata does not depend on the version.
 
-    A path crate outside the workspace (the vendored crypto) is not in that
+    A path crate outside the workspace is not in that
     metadata. Each such manifest is read once, into `path_crates`, and
     `linked_closure` walks that table. A dependency that says
     `workspace = true` and names no path is refused: this walker does not
@@ -492,7 +492,7 @@ class Workspace:
         self.deps = {}        # package name -> the member names it declares
         self.links = {}       # the same, without the dev-dependency edges
         self.outside = {}     # package name -> the directories of path crates outside the
-                              # workspace it links (the vendored crypto), not dev edges
+                              # workspace it links, not dev edges
         by_id = {p["id"]: p for p in metadata["packages"] if p["id"] in members}
         manifests = {p["manifest_path"]: p["name"] for p in by_id.values()}
         root = metadata["workspace_root"]
@@ -698,8 +698,8 @@ class Workspace:
         """{directory: package name} for the crates at `crate_dirs` and every
         crate their compiled code links, transitively over normal and build
         edges (optional ones included: a feature can turn them on): members
-        over `links`, and path crates outside the workspace (the vendored
-        crypto) from `path_crates`. A path crate no member links is read
+        over `links`, and path crates outside the workspace from
+        `path_crates`. A path crate no member links is read
         once on the way past it. Registry crates are not walked."""
         member_at = {d: n for n, d in self.dir_of.items()}
         out, todo = {}, list(crate_dirs)
@@ -721,21 +721,21 @@ class Workspace:
         return out
 
 
-# What `shekyl-curve-generators` links into the measured field: the member
-# crates and the vendored FCMP++ stack. `full-chain-membership-proofs`
-# names `shekyl-helioselene` only as a dev-dependency, so its own closure
-# must not hear it.
+# What `shekyl-curve-generators` links into the measured field: the field,
+# its barrier and the FCMP++ stack. `shekyl-fcmp-membership` names
+# `shekyl-helioselene` only as a dev-dependency, so its own closure must not
+# hear it.
 _CURVE_GENERATORS = "shekyl-curve-generators"
-_FCMPS = "full-chain-membership-proofs"
+_FCMPS = "shekyl-fcmp-membership"
 _HELIOS = "shekyl-helioselene"
 _CURVE_CLOSURE = (
     "shekyl-helioselene",
     "shekyl-ct-barrier",
-    "ec-divisors",
-    "generalized-bulletproofs",
-    "full-chain-membership-proofs",
-    "generalized-bulletproofs-ec-gadgets",
-    "generalized-bulletproofs-circuit-abstraction",
+    "shekyl-ec-divisors",
+    "shekyl-gbp",
+    "shekyl-fcmp-membership",
+    "shekyl-ec-gadgets",
+    "shekyl-gbp-circuit",
 )
 
 
@@ -749,23 +749,19 @@ def path_crate_selftest(workspace):
 
 
 def _path_crate_live(workspace):
+    """The live closures. The crypto left the vendored set (2026-12-04), so no
+    path crate outside the workspace remains to walk live; the fixture below
+    holds the walker over one."""
     bad = 0
-    if _FCMPS in workspace.dir_of:
-        print(f"WRONG: {_FCMPS} is a workspace member; the path-crate walk has no subject")
-        bad += 1
-    else:
-        found = [d for d, (name, _) in workspace.path_crates.items() if name == _FCMPS]
-        if len(found) != 1:
-            print(f"WRONG: {_FCMPS} path crates are {found}")
-            bad += 1
-        elif _HELIOS in workspace.linked_closure(found).values():
-            print(f"WRONG: {_FCMPS} closure includes {_HELIOS}, which is a dev-dependency")
-            bad += 1
     try:
+        fcmps = workspace.dir_of[_FCMPS]
         seed = workspace.dir_of[_CURVE_GENERATORS]
-    except KeyError:
-        print(f"WRONG: {_CURVE_GENERATORS} is not a workspace member")
+    except KeyError as missing:
+        print(f"WRONG: {missing} is not a workspace member")
         return bad + 1
+    if _HELIOS in workspace.linked_closure([fcmps]).values():
+        print(f"WRONG: {_FCMPS} closure includes {_HELIOS}, which is a dev-dependency")
+        bad += 1
     missing = [n for n in _CURVE_CLOSURE if n not in workspace.linked_closure([seed]).values()]
     if missing:
         print(f"WRONG: {_CURVE_GENERATORS} closure is missing {missing}")

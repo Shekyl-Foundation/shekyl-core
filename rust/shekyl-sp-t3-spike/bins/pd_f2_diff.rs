@@ -19,6 +19,8 @@
 //! treatment comparison. Reads the files through the same row format the
 //! measurement writes; a row it cannot parse stops the diff.
 
+#![deny(unsafe_code)]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 

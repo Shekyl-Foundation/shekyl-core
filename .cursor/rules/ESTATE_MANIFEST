@@ -11,14 +11,14 @@ d0ff6962afc29e5f7068d7699ef3d2b8368b38ca399f6d7ed88e33d512fb9f90  .cursor/rules/
 cb752f06edc4608f2943dd63e5db45fbd7c01f29a02eb997f39f52de284e1050  .cursor/rules/21-reversion-clause-discipline.mdc
 c28fc2dc9ffe03751b68b0ca737fc0c75b69d15d3e9205b6d8035350a68877b8  .cursor/rules/22-no-lazy-deferral.mdc
 c21186c19f7330a64b8fde8abaf1a3a60747717cfb0e100a33a6a4f131b1016f  .cursor/rules/23-disposition-visibility.mdc
-88865527fc0000c5310887a113748b1d1d9f62dcb3a103f7f4de2c3d739a9af1  .cursor/rules/30-cryptography.mdc
+51e7e676aaaf4dfec042fdeb52680a669862a5a712deade97f7a704bfe5ed6fb  .cursor/rules/30-cryptography.mdc
 eaa103d90b1d4c0e1c32bf554eef63b50f8ad34edcf2352c8695220f4ffe63e9  .cursor/rules/35-secure-memory.mdc
 6222c2552d73c4c4de9d6977b7fb20ed09442929b420fd778aab506e536aadee  .cursor/rules/36-secret-locality.mdc
 08dbe97feb8b27e4fad650f550d21727d369b8117110a6c007c6231c7beb0786  .cursor/rules/37-internal-information-boundary.mdc
 cf98642828a12c116f247af4d06e2243cc81c8d5fe482bdd40f013860e6f51af  .cursor/rules/38-shared-estate-coordination.mdc
 f1f0783831cc6e2e5aa3c3a20ee99d065b9c9dec98ed3e969796010e101e39f5  .cursor/rules/43-absence-is-not-a-value.mdc
 ec8ce87369249610f2a864b3c751b0f9f7fdd1b03567b993e0e6dc95b2803e4d  .cursor/rules/44-decoding-untrusted-bytes.mdc
-7f35c6721c86ab71e5f49427177d7bf1ac3245bde40c93f59bdb2126b685550e  .cursor/rules/45-rust-lint-checks.mdc
+737c8c0c9f6dffbf10168736a69b3211388f32af15cbabfd04da50eb621f985d  .cursor/rules/45-rust-lint-checks.mdc
 c177c7b40aee223b339c1affcd47d0667dcc939810d78bc52b2d2e1599c96ac7  .cursor/rules/46-shell-gate-exits.mdc
 7c6e037f151b1603cb523867984b6088a5569f4e92bff06cb188c6c5babbfa37  .cursor/rules/47-gate-subject-assertion.mdc
 b7bf33248e59b9b9740b58e3bcbc855262e46ec5e711486dd50e418e9eacf105  .cursor/rules/50-testing.mdc
@@ -31,7 +31,7 @@ f17626cee7f6f6925668250a1df43633fc813bfbbd5998760e72dce52d9180ba  .cursor/rules/
 4a1806fb74ed69b364d2e9133744372045e8190eb675cb6f394565fa4a08cb32  .cursor/rules/90-commits.mdc
 7cb10bab623c625643353e833372948bf8d9b3a8808b57b07629fdd4edb8a84f  .cursor/rules/91-documentation-after-plans.mdc
 ad31eab97c6ff4330513f1dcd9cb2f441261a776e2558ca8c16472b5656872a0  .cursor/rules/92-copyright-header.mdc
-7a9841e43a027cb2598fb6a87570554b4c1d08a440e56141be75e4452468c72e  .cursor/rules/93-legacy-symbol-migration.mdc
+c2e35fd942e19ab49aa3ab16d380449671620eebb86df5f66df929477b201d60  .cursor/rules/93-legacy-symbol-migration.mdc
 ae70246e3a49f4cc224e0c46342cd15d69de957c6c7b032144fc166183dd89e6  .cursor/rules/95-documentation-lifecycle.mdc
 52e32367e35dad7e9fa945c0929e3b7205f02621ffd51bf435fff5b5d088e362  .cursor/rules/vacated-numbers.tsv
 cbfa53525913bc16ab14a7c56b7ff8d51527d3500474cd75877e9c28e847ff47  scripts/ci/check_estate_manifest.py

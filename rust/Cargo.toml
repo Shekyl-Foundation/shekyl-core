@@ -140,6 +140,24 @@ members = [
     # its README.
     "shekyl-helioselene",
 
+    # Generalized Bulletproofs, the proof system FCMP++'s membership proof runs
+    # on. First-party since the first-party round (2026-12-04); audited by
+    # Cypher Stack and zkSecurity, see its README.
+    "shekyl-gbp",
+    # Its circuit abstraction (from fcmps/circuit-abstraction), audited by
+    # Veridise with fcmps; see its README.
+    "shekyl-gbp-circuit",
+    # The embedded-curve gadgets FCMP++'s circuit runs (from fcmps/ec-gadgets),
+    # audited by Veridise with fcmps; see its README.
+    "shekyl-ec-gadgets",
+    # The divisor calculator the FCMP++ prover's witness comes from (from
+    # divisors, published as ec-divisors). Never audited; see its README.
+    "shekyl-ec-divisors",
+    # FCMP++'s full-chain membership proof (from fcmps, published as
+    # full-chain-membership-proofs), Shekyl's PL-D3 fork of it. Audited by
+    # Veridise; Shekyl's additions are not. See its README.
+    "shekyl-fcmp-membership",
+
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
     # copy (COPY_MANIFEST). See rust/shekyl-ct-barrier/AUDIT.md.
@@ -293,9 +311,9 @@ members = [
     # First-party crates relocated out of the vendored shekyl-oxide tree in the
     # un-vendor slice-2 Track B (docs/design/SHEKYL_OXIDE_UNVENDOR.md §6 B2): the
     # FCMP++ application/support layer is ours, no longer upstream-tracked. Renamed
-    # to role-honest names; provenance stamped per file. The pristine FCMP++ crypto
-    # research crates remain workspace-excluded (see the `exclude` list below) and
-    # vendored — those are the only "vendored" crates left.
+    # to role-honest names; provenance stamped per file. The FCMP++ crypto crates
+    # followed in the first-party round (shekyl-helioselene, shekyl-gbp and the rest,
+    # above); nothing is vendored.
     "shekyl-curve-io",
     "shekyl-curve-generators",
     "shekyl-curve-primitives",
@@ -570,20 +588,6 @@ exclude = [
     "shekyl-engine-state/fuzz",
     "shekyl-p2p-transport/fuzz",
     "shekyl-noise/fuzz",
-    # FCMP++ research crypto, vendored from the monero-oxide fork (pinned by
-    # UPSTREAM_MONERO_OXIDE_COMMIT). The clean upstream-formatted mirror lives on
-    # the fork — the EC-membership review artifact; this vendored copy is
-    # reformatted to the workspace rustfmt style (the fork uses nightly-only
-    # rustfmt options Shekyl's stable toolchain can't replicate). Excluded from
-    # the workspace so upstream code is not subjected to Shekyl's clippy `-D`
-    # gate (it builds as a path-dep of consumers; `cargo fmt --all` still formats
-    # it to workspace style). The A1 content gate (CRYPTO_CONTENT_MANIFEST.sha256)
-    # verifies its integrity. See docs/design/SHEKYL_OXIDE_UNVENDOR.md §6 (A0/A1).
-    "shekyl-oxide/crypto/divisors",
-    "shekyl-oxide/crypto/generalized-bulletproofs",
-    "shekyl-oxide/crypto/fcmps/circuit-abstraction",
-    "shekyl-oxide/crypto/fcmps/ec-gadgets",
-    "shekyl-oxide/crypto/fcmps",
 ]
 resolver = "2"
 
@@ -622,8 +626,9 @@ serde = { version = "1", features = ["derive"] }
 # Single source of truth for the secret-wiping crate, replacing the
 # per-crate pins that had drifted across two version floors (`1` / `^1.5`)
 # and two derive-feature spellings (`derive` / `zeroize_derive`). First-party
-# crates reference this as `{ workspace = true }`; the vendored `shekyl-oxide/crypto/*`
-# crates keep their own `default-features = false` pins (rule 110).
+# crates reference this as `{ workspace = true }`; the FCMP++ crates from monero-oxide
+# keep their own `default-features = false` pins, as upstream writes them, so a port
+# from upstream reads against the same manifest.
 zeroize = { version = "1.5", features = ["derive"] }
 
 # Multi-scalar multiplication for the FCMP++ prover, tree roots and batch
@@ -631,7 +636,7 @@ zeroize = { version = "1.5", features = ["derive"] }
 # Straus tables and Pippenger buckets by secret scalar bits, and the prover
 # calls it on secrets; 0.5 selects every entry with `conditional_assign`.
 # `alloc` is load-bearing: without it 0.5's `multiexp` is a naive sum. The
-# vendored `shekyl-oxide/crypto/*` crates keep their own pins (rule 110).
+# FCMP++ crates from monero-oxide keep their own pins, as upstream writes them.
 multiexp = { version = "0.5.2", default-features = false, features = ["alloc"] }
 
 # RandomX v2 verifier primitives (Phase 2b). Both verified at source
@@ -831,11 +836,11 @@ crypto-bigint = { opt-level = 3 }
 dalek-ff-group = { opt-level = 3 }
 shekyl-helioselene = { opt-level = 3 }
 multiexp = { opt-level = 3 }
-ec-divisors = { opt-level = 3 }
-generalized-bulletproofs = { opt-level = 3 }
-generalized-bulletproofs-circuit-abstraction = { opt-level = 3 }
-generalized-bulletproofs-ec-gadgets = { opt-level = 3 }
-full-chain-membership-proofs = { opt-level = 3 }
+shekyl-ec-divisors = { opt-level = 3 }
+shekyl-gbp = { opt-level = 3 }
+shekyl-gbp-circuit = { opt-level = 3 }
+shekyl-ec-gadgets = { opt-level = 3 }
+shekyl-fcmp-membership = { opt-level = 3 }
 shekyl-curve-io = { opt-level = 3 }
 shekyl-curve-generators = { opt-level = 3 }
 shekyl-curve-primitives = { opt-level = 3 }

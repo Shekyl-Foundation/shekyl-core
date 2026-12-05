@@ -8,8 +8,8 @@ use ciphersuite::{
     Ciphersuite,
 };
 use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
-use ec_divisors::{DivisorCurve, ScalarDecomposition};
 use multiexp::multiexp_vartime;
+use shekyl_ec_divisors::{DivisorCurve, ScalarDecomposition};
 use shekyl_helioselene::{Helios, Selene};
 
 use shekyl_curve_generators::{
@@ -159,8 +159,8 @@ fn test() {
     let fcmp_plus_plus = FcmpPlusPlus::new(vec![(input, spend_auth_and_linkability)], fcmp);
 
     let mut ed_verifier = multiexp::BatchVerifier::new(1);
-    let mut c1_verifier = generalized_bulletproofs::Generators::batch_verifier();
-    let mut c2_verifier = generalized_bulletproofs::Generators::batch_verifier();
+    let mut c1_verifier = shekyl_gbp::Generators::batch_verifier();
+    let mut c2_verifier = shekyl_gbp::Generators::batch_verifier();
 
     fcmp_plus_plus
         .verify(

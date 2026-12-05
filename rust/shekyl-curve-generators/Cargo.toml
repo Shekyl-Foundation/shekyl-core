@@ -35,8 +35,8 @@ crypto-bigint = { version = "0.5", default-features = false, features = ["alloc"
 dalek-ff-group = { version = "0.5", default-features = false }
 shekyl-helioselene = { path = "../shekyl-helioselene", version = "0.1", default-features = false }
 
-generalized-bulletproofs = { path = "../shekyl-oxide/crypto/generalized-bulletproofs", default-features = false }
-full-chain-membership-proofs = { path = "../shekyl-oxide/crypto/fcmps", default-features = false }
+shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
+shekyl-fcmp-membership = { path = "../shekyl-fcmp-membership", default-features = false }
 
 shekyl-curve-io = { path = "../shekyl-curve-io", version = "0.1", default-features = false }
 
@@ -56,7 +56,7 @@ std = [
   "dalek-ff-group/std",
   "shekyl-helioselene/std",
 
-  "generalized-bulletproofs/std",
+  "shekyl-gbp/std",
 
   "shekyl-curve-io/std"
 ]

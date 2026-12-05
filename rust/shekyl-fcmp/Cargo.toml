@@ -31,11 +31,11 @@ shekyl-curve-generators = { path = "../shekyl-curve-generators" }
 shekyl-helioselene = { path = "../shekyl-helioselene" }
 # Vendored FCMP++ research crypto, kept pristine and tracked in
 # Shekyl-Foundation/monero-oxide (workspace-excluded; A1 content gate).
-generalized-bulletproofs = { path = "../shekyl-oxide/crypto/generalized-bulletproofs" }
+shekyl-gbp = { path = "../shekyl-gbp" }
 dalek-ff-group = "0.5"
 ciphersuite = "0.4"
 multiexp = { workspace = true, features = ["std"] }
-ec-divisors = { path = "../shekyl-oxide/crypto/divisors", features = ["ed25519"] }
+shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize"] }
 # Constant-time selection and comparison for the leaf chunk at full width
 # (`CA-7`). Already in the graph through the FCMP++ crates.

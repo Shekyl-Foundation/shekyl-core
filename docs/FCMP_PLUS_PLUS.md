@@ -671,7 +671,7 @@ Every FCMP++ component is Rust, and there is no FFI. Where each part lives:
 | Concern | Crate (module) |
 |---|---|
 | Transaction wire format, `tx_extra` tags (`0x06`, `0x07`, `0x0D`), signing preimage, txid | `shekyl-wire` (`transaction.rs`, `tx_extra/`, `transaction/signing_preimage.rs`, `transaction/txid.rs`) |
-| Prove, verify, the SAL, leaf scalars, tree hashing | `shekyl-fcmp` (`proof.rs`, `leaf.rs`, `tree.rs`), over `shekyl-fcmp-proofs` and the vendored `shekyl-oxide/crypto/fcmps` |
+| Prove, verify, the SAL, leaf scalars, tree hashing | `shekyl-fcmp` (`proof.rs`, `leaf.rs`, `tree.rs`), over `shekyl-fcmp-proofs` and `shekyl-fcmp-membership` |
 | Multisig SAL (FROST) | `shekyl-fcmp` (`frost_sal.rs`) |
 | Output construction and scan, KEM, derivation, leaf commitment, hybrid signatures | `shekyl-crypto-pq` (`output.rs`, `kem.rs`, `derivation.rs`, `leaf_commitment.rs`, `signature.rs`) |
 | Consensus: reference block, header root (CEN-B5), proofs, signatures, range proofs, the drain | `shekyl-chain-rules` (`rules/tx_against.rs`, `rules/header.rs`, `rules/proofs.rs`, `rules/range_proof.rs`, `drain.rs`) |
@@ -1228,30 +1228,32 @@ cd rust/shekyl-crypto-pq && cargo bench --bench pqc_rederivation
 
 The FCMP++ Rust crypto stack descends from the
 [Shekyl Foundation monero-oxide fork](https://github.com/Shekyl-Foundation/monero-oxide)
-(`fcmp++` branch). After the un-vendor (slice 2, `SHEKYL_OXIDE_UNVENDOR.md`), the
-proof/generator/support crates are **first-party** `shekyl-*` crates (relocated out
-of the vendored tree, no longer upstream-tracked); only the research crypto remains
-vendored under `rust/shekyl-oxide/crypto/`. `rust/shekyl-fcmp/Cargo.toml` consumes
+(`fcmp++` branch). Every crate of it is first-party now. The proof/generator/support
+crates were forked out in the un-vendor (slice 2, `SHEKYL_OXIDE_UNVENDOR.md`); the
+research crypto left the vendored set in the first-party round (2026-11-29 and
+2026-12-04). Upstream changes to the code either came from are listed by the
+upstream watch (`SHEKYL_OXIDE_VENDORING.md`). `rust/shekyl-fcmp/Cargo.toml` consumes
 them by path:
 
-- `shekyl-fcmp-proofs` (first-party — the FCMP++ SAL/membership proofs; was `shekyl-fcmp-plus-plus`)
-- `shekyl-curve-generators` (first-party; was `shekyl-generators`)
-- `shekyl-helioselene` (first-party since 2026-11-29; was the vendored `helioselene`)
-- `ec-divisors` (vendored crypto)
+- `shekyl-fcmp-proofs` (the FCMP++ SAL/membership proofs; was `shekyl-fcmp-plus-plus`)
+- `shekyl-curve-generators` (was `shekyl-generators`)
+- `shekyl-helioselene` (was the vendored `helioselene`)
+- `shekyl-gbp` (was the vendored `generalized-bulletproofs`)
+- `shekyl-ec-divisors` (was the vendored `ec-divisors`)
 
-### Current Pin
+`shekyl-fcmp-proofs` reaches the membership proof, `shekyl-fcmp-membership` (was the
+vendored `full-chain-membership-proofs`), and its `shekyl-gbp-circuit` and
+`shekyl-ec-gadgets`.
 
-The vendored snapshot source of truth is:
+### The upstream watch
 
-- `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT`
-
-This metadata records the upstream repo/branch/commit used for the current
-vendored crate copy.
+`rust/UPSTREAM_WATCH.toml` records upstream's repository and branch, the last upstream
+commit reviewed, and which upstream directory each crate came from.
 
 ### Circuit Integration Status
 
-The `full-chain-membership-proofs` circuit in the monero-oxide fork has been
-modified to support Shekyl's 4-scalar leaf format. The `FcmpCurves` trait now
+The membership circuit (`shekyl-fcmp-membership`) has been modified to support
+Shekyl's 4-scalar leaf format. The `FcmpCurves` trait now
 includes `const EXTRA_LEAF_SCALARS: usize = 1`, and `Curves` in the
 `shekyl-fcmp-proofs` wrapper sets this to `1`. `FcmpPlusPlus::verify` takes
 each input's key point `K` (`InputVerification::pqc_key_point`); the
@@ -1346,16 +1348,11 @@ The 3 RPC items only matter if Shekyl adopts `monero-rpc`/`monero-wallet` for
 wallet functionality. The on-curve constraint and DKG coupling are the items
 most likely to affect proof correctness.
 
-### Upstream Sync Workflow
+### Upstream changes
 
-Use the required workflow in `docs/SHEKYL_OXIDE_VENDORING.md`:
-
-1. Upstream fix lands
-2. Cherry-pick/merge into `Shekyl-Foundation/monero-oxide`
-3. Test fork in isolation
-4. Sync subtree into `rust/shekyl-oxide/`
-5. Run full `shekyl-core` test/build gates
-6. Commit with upstream reference
+The upstream watch lists each upstream commit to read; it is ported into its crate or
+recorded as rejected in the crate's README (`docs/SHEKYL_OXIDE_VENDORING.md`, "Closing a
+red run").
 
 ---
 

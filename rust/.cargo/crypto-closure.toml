@@ -209,7 +209,7 @@ reason = "Runtime AES-NI / ARMv8 crypto detection inside aes 0.9 (RandomX). 0.3.
 [[package]]
 name = "crypto-bigint"
 version = "0.5.5"
-reason = "Field and wide arithmetic of helioselene, ec-divisors and the curve generators; CA-1 holds its timing (RUSTSEC-2026-0387)."
+reason = "Field and wide arithmetic of helioselene, shekyl-ec-divisors and the curve generators; CA-1 holds its timing (RUSTSEC-2026-0387)."
 
 [[package]]
 name = "crypto-common"
@@ -239,7 +239,7 @@ reason = "Ed25519 as a ff/group field under ciphersuite 0.4 (FROST's Ed25519 sui
 [[package]]
 name = "dalek-ff-group"
 version = "0.5.0"
-reason = "Ed25519 field under helioselene, ec-divisors and the curve generators; Field25519 carries the prover's secret witness."
+reason = "Ed25519 field under helioselene, shekyl-ec-divisors and the curve generators; Field25519 carries the prover's secret witness."
 
 [[package]]
 name = "der"
@@ -360,7 +360,7 @@ reason = "Fixed-size arrays of the RustCrypto 0.10 family: digest outputs, keys,
 [[package]]
 name = "generic-array"
 version = "1.4.5"
-reason = "Fixed-size arrays sizing FCMP++ layers and the EC gadgets (full-chain-membership-proofs, shekyl-fcmp-proofs; feature alloc only). 1.4.5 admitted after reading the 1.4.0-1.4.5 CHANGELOG and diffing src/internal.rs, iter.rs, lib.rs and sequence.rs: new API (fallible generation, each_ref/each_mut, optional subtle/bitvec/bytemuck impls, none enabled here) and soundness fixes (chunks_from_slice_mut, const_transmute leaking on panic, the by-value iterator forming no reference over moved-out slots); the lock gains no package."
+reason = "Fixed-size arrays sizing FCMP++ layers and the EC gadgets (shekyl-fcmp-membership, shekyl-fcmp-proofs; feature alloc only). 1.4.5 admitted after reading the 1.4.0-1.4.5 CHANGELOG and diffing src/internal.rs, iter.rs, lib.rs and sequence.rs: new API (fallible generation, each_ref/each_mut, optional subtle/bitvec/bytemuck impls, none enabled here) and soundness fixes (chunks_from_slice_mut, const_transmute leaking on panic, the by-value iterator forming no reference over moved-out slots); the lock gains no package."
 
 [[package]]
 name = "getrandom"
@@ -445,7 +445,7 @@ reason = "Multisig FROST signing (shekyl-fcmp, shekyl-fcmp-proofs). 0.11.1 admit
 [[package]]
 name = "multiexp"
 version = "0.5.2"
-reason = "Multi-scalar multiplication and batch verification in the FCMP++ prover and verifier (fcmps, generalized-bulletproofs, shekyl-fcmp, shekyl-fcmp-proofs, shekyl-engine-core, shekyl-verify-cost; one workspace declaration with alloc) and under modular-frost 0.11.1 (multisig FROST). Every non-vartime multiexp in the prover takes secret scalars: generalized-bulletproofs lib.rs:323 (Pedersen commit) and :353 (PedersenVectorCommitment::commit), arithmetic_circuit_proof.rs:377 (AI), :390 (AO), :412 (S, the blinds) and :585/:591 (the t/tau transcript points), point_vector.rs:122, and fcmps tape.rs (the witness tape's commitments); the verifiers use verify_vartime. Admitted after diffing src against 0.4.2, which indexed its Straus tables and Pippenger buckets by secret scalar bits: 0.5's non-vartime Straus and Pippenger select table entries and buckets with subtle's conditional_assign over every index (the reason the group gains a ConditionallySelectable bound), BatchVerifier's constant-time verify moves to that bound's impl block with an unchanged body, std-shims gives way to alloc, and the vartime paths are unchanged. The full scan costs the prover 1.3-2.2x on the Pi 4 floor (rule 176; verification unaffected). Without its alloc feature multiexp is a naive sum, so the workspace declaration and modular-frost both enable it. Owner: the DRS lane (Rick, 2026-11-21)."
+reason = "Multi-scalar multiplication and batch verification in the FCMP++ prover and verifier (shekyl-fcmp-membership, shekyl-gbp, shekyl-fcmp, shekyl-fcmp-proofs, shekyl-engine-core, shekyl-verify-cost; one workspace declaration with alloc) and under modular-frost 0.11.1 (multisig FROST). Every non-vartime multiexp in the prover takes secret scalars: generalized-bulletproofs lib.rs:323 (Pedersen commit) and :353 (PedersenVectorCommitment::commit), arithmetic_circuit_proof.rs:377 (AI), :390 (AO), :412 (S, the blinds) and :585/:591 (the t/tau transcript points), point_vector.rs:122, and fcmps tape.rs (the witness tape's commitments); the verifiers use verify_vartime. Admitted after diffing src against 0.4.2, which indexed its Straus tables and Pippenger buckets by secret scalar bits: 0.5's non-vartime Straus and Pippenger select table entries and buckets with subtle's conditional_assign over every index (the reason the group gains a ConditionallySelectable bound), BatchVerifier's constant-time verify moves to that bound's impl block with an unchanged body, std-shims gives way to alloc, and the vartime paths are unchanged. The full scan costs the prover 1.3-2.2x on the Pi 4 floor (rule 176; verification unaffected). Without its alloc feature multiexp is a naive sum, so the workspace declaration and modular-frost both enable it. Owner: the DRS lane (Rick, 2026-11-21)."
 
 [[package]]
 name = "once_cell"

@@ -1,8 +1,9 @@
-// Provenance: forked from monero-oxide (Shekyl-Foundation/monero-oxide, fcmp++
-// lineage), originally `shekyl-oxide/generators`, last vendored at 2753111c50.
-// Relocated to a first-party shekyl-* crate in the shekyl-oxide un-vendor (slice 2);
-// no longer upstream-tracked. See docs/design/SHEKYL_OXIDE_UNVENDOR.md. The `b"Monero
-// …"` separators below are consensus-frozen — see docs/FROZEN_DOMAIN_SEPARATORS.md.
+// Provenance: forked from monero-oxide (Shekyl-Foundation/monero-oxide, fcmp++ lineage),
+// originally `shekyl-oxide/generators`, last vendored at 2753111c50. Relocated to a
+// first-party shekyl-* crate in the shekyl-oxide un-vendor (slice 2); upstream changes
+// are read through the upstream watch (rust/UPSTREAM_WATCH.toml). See
+// docs/completed/SHEKYL_OXIDE_UNVENDOR.md. The `b"Monero …"` separators below are
+// consensus-frozen — see docs/FROZEN_DOMAIN_SEPARATORS.md.
 
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![doc = include_str!("../README.md")]
@@ -297,7 +298,7 @@ pub const fn fcmp_fits_generators(inputs: usize, layers: ProofLayers) -> bool {
         return false;
     }
     let (selene, helios) =
-        full_chain_membership_proofs::Fcmp::<()>::ipa_rows(inputs, layers.get() as usize);
+        shekyl_fcmp_membership::Fcmp::<()>::ipa_rows(inputs, layers.get() as usize);
     selene <= FCMP_SELENE_GENERATORS && helios <= FCMP_HELIOS_GENERATORS
 }
 
@@ -383,7 +384,7 @@ pub static SELENE_HASH_INIT: LazyLock<SelenePoint> = LazyLock::new(|| {
 /// Container struct for FCMP generators.
 pub struct FcmpGenerators<C: ciphersuite::Ciphersuite> {
     /// The underlying generators.
-    pub generators: generalized_bulletproofs::Generators<C>,
+    pub generators: shekyl_gbp::Generators<C>,
 }
 impl<C: ciphersuite::Ciphersuite> FcmpGenerators<C>
 where
@@ -420,7 +421,7 @@ where
             h_bold.push(h_bold_i);
         }
         Self {
-            generators: generalized_bulletproofs::Generators::new(g, h, g_bold, h_bold)
+            generators: shekyl_gbp::Generators::new(g, h, g_bold, h_bold)
                 .expect("uniformly sampled points couldn't instantiate generators"),
         }
     }
@@ -486,7 +487,7 @@ where
         });
 
         Some(Self {
-            generators: generalized_bulletproofs::Generators::new(g, h, g_bold, h_bold)
+            generators: shekyl_gbp::Generators::new(g, h, g_bold, h_bold)
                 .expect("uniformly sampled points couldn't instantiate generators"),
         })
     }

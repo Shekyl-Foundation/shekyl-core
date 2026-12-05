@@ -87,6 +87,7 @@
 //! (`shekyl-randomx-differential`'s `c_oracle.rs` per §5.1.8) are
 //! responsible for the safe wrappers.
 
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 #[cfg(feature = "full-dataset")]

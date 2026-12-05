@@ -99,13 +99,16 @@ SUBJECTS = {
     # A git dependency (the Shekyl fork) sits at `fips204-<hash>/<rev>/src/`, a registry one at
     # `fips204-<version>/src/`.
     "fips204-helpers": Subject(re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"), Role.ENFORCE),
-    # ec-divisors (FCMP++'s divisor code: `Divisor::merge`, the polynomial arithmetic). Its own
+    # shekyl-ec-divisors (FCMP++'s divisor code: `Divisor::merge`, the polynomial arithmetic). Its own
     # selects go through `subtle`; this subject counts the branches its source lines carry.
-    "divisors": Subject(re.compile(r"crypto/divisors/src/"), Role.ENFORCE),
+    "divisors": Subject(re.compile(r"/shekyl-ec-divisors/src/"), Role.ENFORCE),
     # ff's batch inversion (inlined copies of the field arithmetic).
     "ff-batch": Subject(re.compile(r"/ff-0\.13[^/]*/src/batch\.rs"), Role.ENFORCE),
-    # The prover: generalized-bulletproofs and its circuit abstraction and EC gadgets, and FCMP++.
-    "prover": Subject(re.compile(r"crypto/(?:generalized-bulletproofs[^/]*|fcmps)/"), Role.ENFORCE),
+    # The prover: the proof system (shekyl-gbp) and its circuit abstraction and EC gadgets, and the
+    # FCMP++ membership proof.
+    "prover": Subject(
+        re.compile(r"/shekyl-(?:gbp|gbp-circuit|ec-gadgets|fcmp-membership)/src/"), Role.ENFORCE
+    ),
     # ML-DSA signing (fips204), all of it (the `fips204-helpers` subject is its old, narrower form).
     "fips204": Subject(re.compile(r"fips204[^ ]*/src/"), Role.ENFORCE),
     # multiexp (serai's multi-scalar multiplication): the prover's constant-time multiexps over secret
@@ -719,10 +722,10 @@ def selftest():
             ("an enforcing subject with no branch fails", run([], {}) == 1),
             ("a report-only subject's unclassified branch does not fail",
              run([(1, "f", True, False, "jne")], {1: fr(3)}) == 0
-             and run([(2, "g", False, False, "jb")], {2: [("p", "/x/crypto/fcmps/src/lib.rs:9")]},
+             and run([(2, "g", False, False, "jb")], {2: [("p", "/x/shekyl-fcmp-membership/src/lib.rs:9")]},
                      report_only=("prover",), subjects=["helioselene-field", "prover"]) == 1
              and run([(1, "f", True, False, "jne"), (2, "g", False, False, "jb")],
-                     {1: fr(3), 2: [("p", "/x/crypto/fcmps/src/lib.rs:9")]},
+                     {1: fr(3), 2: [("p", "/x/shekyl-fcmp-membership/src/lib.rs:9")]},
                      report_only=("prover",), subjects=["helioselene-field", "prover"]) == 0),
             ("a line-0 frame binds to the line that inlined it",
              run([(1, "f", False, False, "jb")], {1: [("inner", f"{redp}:0"), ("outer", f"{redp}:3")]},
@@ -756,10 +759,10 @@ def selftest():
                       function_hash("_$LT$crate..m..S$LT$C$C$R$GT$$u20$as$u20$crate..t..Tr$GT$::go::h0123456789abcdef") == trait_fh))
         cases.append(("an enforcing frame outside a report-only innermost frame is enforced",
                       run([(1, "f", False, False, "jb")],
-                          {1: [("p", "/x/crypto/fcmps/src/lib.rs:9"), ("red512", f"{redp}:2")]},
+                          {1: [("p", "/x/shekyl-fcmp-membership/src/lib.rs:9"), ("red512", f"{redp}:2")]},
                           report_only=("prover",), subjects=["helioselene-field", "prover"]) == 1
                       and run([(1, "f", True, False, "jne")],
-                              {1: [("p", "/x/crypto/fcmps/src/lib.rs:9"), ("red512", f"{redp}:3")]},
+                              {1: [("p", "/x/shekyl-fcmp-membership/src/lib.rs:9"), ("red512", f"{redp}:3")]},
                               report_only=("prover",), subjects=["helioselene-field", "prover"]) == 0))
         # MSVC: a drive-letter path keys and reads like a POSIX one; .pdata ranges split the
         # disassembly, and a row outside every range is a function of its own.
