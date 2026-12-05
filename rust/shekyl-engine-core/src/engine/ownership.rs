@@ -58,7 +58,7 @@
 //! restart between a transaction's mining and the scan's confirmation.
 
 use crate::engine::{
-    curve_tree_actor::CurveTreeHandle,
+    curve_tree_actor::{CurveTreeHandle, OfferOwned},
     diagnostics::{DiagnosticSink, RefreshDiagnostic},
     local_ledger::LocalLedger,
     merge::map_curve_tree_handle_error,
@@ -68,7 +68,7 @@ use crate::engine::{
 use crate::scan::{DetectedTransfer, ScanResult};
 use shekyl_curve_tree::ExpectedOutput;
 use shekyl_types::KeyImage;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One owned output as the curve tree registers it: `(gindex, O)`.
 ///
@@ -86,6 +86,11 @@ pub(crate) struct OwnedSet {
     /// as it assigns their gindexes ([`Self::expected`]'s derivation is
     /// [`Engine::persona_expected_outputs`]).
     pub(crate) expected: Vec<ExpectedOutput>,
+    /// Every ledger output whose spend is deeper than the tree's rollback
+    /// margin ([`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]),
+    /// for the tree to release ([`shekyl_curve_tree::CurveTreeClient::release_owned`]).
+    /// Never in [`Self::outputs`].
+    pub(crate) spent: Vec<OwnedOutput>,
     /// One of the persona's seals could not be read, so its funding outputs
     /// are not in [`Self::outputs`] or its pending transactions not in
     /// [`Self::expected`]. Carried rather than only logged where it is
@@ -196,16 +201,32 @@ pub(crate) fn detected_output(detected: &DetectedTransfer) -> OwnedOutput {
 
 /// Offer the whole set in one actor round-trip ([`CurveTreeHandle::offer_owned`]),
 /// between the ingest's rollback and its first fold.
+///
+/// The release rides the same round-trip and runs only when the set is whole:
+/// with a persona seal unreadable, the persona's outputs are missing from the
+/// offer and would read as finished with.
 pub(crate) async fn curve_tree_offer(
     curve_tree: &CurveTreeHandle,
     set: &OwnedSet,
 ) -> Result<shekyl_curve_tree::OwnershipSync, RefreshError> {
-    let sync = curve_tree
-        .offer_owned(set.expected.clone(), set.outputs.clone())
+    let reply = curve_tree
+        .offer_owned(OfferOwned {
+            expected: set.expected.clone(),
+            outputs: set.outputs.clone(),
+            spent: set.spent.clone(),
+            whole: !set.persona_seal_unreadable,
+        })
         .await
         .map_err(|e| map_curve_tree_handle_error(&e))?;
-    note_ownership_sync(&sync);
-    Ok(sync)
+    note_ownership_sync(&reply.sync);
+    if let Some(release) = reply.release.filter(|r| r.pairs_released > 0) {
+        tracing::info!(
+            pairs_released = release.pairs_released,
+            bodies_deleted = release.bodies_deleted,
+            "curve tree: captures of spent outputs released"
+        );
+    }
+    Ok(reply.sync)
 }
 
 /// Log a stale registration and a reconciliation, when the sync reports one.
@@ -266,35 +287,50 @@ impl<
     > Engine<S, D, LocalLedger, E, R, P>
 {
     /// Every output the wallet will hold once `result` has merged, as
-    /// registration pairs, for the ingest of that same result.
+    /// registration pairs, for the ingest of that same result; and every
+    /// ledger output it has finished with, for the tree to release.
     ///
     /// Three sources, in this order:
     ///
-    /// 1. **The ledger's unspent transfers below the result's range.** A row
-    ///    at or above the range start is one this result re-derives — the
-    ///    range starts at the fork on a reorg, and one past the ledger's
-    ///    height otherwise — so offering it would register a pair the merge
-    ///    is about to rewind.
+    /// 1. **The ledger's transfers below the result's range.** A row at or
+    ///    above the range start is one this result re-derives — the range
+    ///    starts at the fork on a reorg, and one past the ledger's height
+    ///    otherwise — so offering it would register a pair the merge is
+    ///    about to rewind.
     /// 2. **`P`'s held funding outputs** ([`Self::p_funding_outputs`]).
     /// 3. **What `result` detected.** These are not in the ledger yet — the
     ///    merge follows the ingest — and they are the outputs the fold is
     ///    about to reach.
     ///
-    /// Unspent only, throughout, and "unspent" is read against this result
-    /// too: a ledger row the merge has not yet flagged, or a detection, whose
-    /// key image the result saw spent is left out — capture serves spending,
-    /// and a spent output's chunks are rows for nothing. The result's key
-    /// images are every input in its range, unfiltered, so the test is made
-    /// the other way round: the wallet's own key images (ledger rows and
-    /// detections, a small set) are collected once, and the result's list is
-    /// walked once against them — linear in the result, never the product.
-    /// An output a reorg makes unspent again is offered by the next refresh,
-    /// when its flag has flipped.
+    /// **Held until the spend is final.** A ledger output or detection stays
+    /// in the offer while it is unspent, and after it is spent until the
+    /// spend is [`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]
+    /// deep at the result's end, because a reorg inside that margin makes it
+    /// spendable again and its captures are what it would spend with. Past
+    /// the margin it moves to [`OwnedSet::spent`] and the tree deletes its
+    /// captures (Rick, 2026-12-04: spent rows dropped at confirmed depth).
+    /// A spend in flight has no height and is held. "Spent" is read against
+    /// this result too: a ledger row the merge has not yet flagged, or a
+    /// detection, whose key image the result saw spent, is judged by the
+    /// height the result saw it at. The result's key images are every input
+    /// in its range, unfiltered, so the test is made the other way round: the
+    /// wallet's own key images (ledger rows and detections, a small set) are
+    /// collected once, and the result's list is walked once against them —
+    /// linear in the result, never the product.
+    ///
+    /// `P`'s funding outputs need no such list: the persona's scan prunes a
+    /// record when it sees the spend, and it reads only blocks the archival
+    /// reorg depth behind the tip, so a record leaves the offer when its
+    /// spend is final, and the tree releases what a whole offer stops naming
+    /// ([`shekyl_curve_tree::CurveTreeClient::release_unoffered`]).
     ///
     /// Sent whole on every refresh. The registry does not persist, so the
     /// first refresh after open is a mass late registration; a re-offer of a
     /// held pair is `AlreadyHeld` and costs a map lookup, and sending it
     /// every time is what keeps the tree's view of ownership from drifting.
+    /// The spent list is sent whole too: it is how captures left by an
+    /// earlier session are released, and the tree remembers what it has
+    /// released, so a name it has seen costs a set lookup.
     ///
     /// The ledger is read under a brief guard that is released before the
     /// seal is opened: the lock is not re-entrant, and nothing here needs
@@ -302,34 +338,52 @@ impl<
     /// offered by the next refresh.
     pub(crate) fn owned_outputs(&self, result: &ScanResult) -> OwnedSet {
         let range_start = result.processed_height_range.start;
-        let (mut outputs, ledger_key_images): (Vec<OwnedOutput>, Vec<Option<KeyImage>>) = {
+        let synced = result.processed_height_range.end;
+        let final_at = |spent_at: shekyl_types::BlockHeight| {
+            synced.to_raw().saturating_sub(spent_at.to_raw())
+                >= shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS
+        };
+        let ledger: Vec<(OwnedOutput, Option<KeyImage>, Option<bool>)> = {
             let guard = self.ledger.read();
             guard
                 .ledger
                 .ledger
                 .transfers()
                 .iter()
-                .filter(|td| !td.spent && td.block_height < range_start)
-                .map(|td| (owned_output(td), td.key_image))
-                .unzip()
+                .filter(|td| td.block_height < range_start)
+                .map(|td| {
+                    // `Some(final)` once spent; a spend in flight has no
+                    // height and is not final.
+                    let spent = td.spent.then(|| td.spent_height.is_some_and(final_at));
+                    (owned_output(td), td.key_image, spent)
+                })
+                .collect()
         };
-        // The spends this result observed of what is being offered.
-        let own: BTreeSet<KeyImage> = ledger_key_images
+        // The spends this result observed of what is being offered, with the
+        // height each was seen at.
+        let own: BTreeSet<KeyImage> = ledger
             .iter()
-            .flatten()
-            .chain(result.new_transfers.iter().map(|d| d.output.key_image()))
-            .copied()
+            .filter_map(|(_, ki, _)| *ki)
+            .chain(result.new_transfers.iter().map(|d| *d.output.key_image()))
             .collect();
-        let spent_here: BTreeSet<KeyImage> = result
+        let spent_here: BTreeMap<KeyImage, shekyl_types::BlockHeight> = result
             .spent_key_images
             .iter()
-            .map(|observed| observed.key_image)
-            .filter(|ki| own.contains(ki))
+            .filter(|observed| own.contains(&observed.key_image))
+            .map(|observed| (observed.key_image, observed.block_height))
             .collect();
-        let mut kept = ledger_key_images
-            .iter()
-            .map(|ki| !ki.is_some_and(|ki| spent_here.contains(&ki)));
-        outputs.retain(|_| kept.next().expect("one flag per row"));
+        let finished_here = |ki: &KeyImage| spent_here.get(ki).copied().is_some_and(final_at);
+
+        let mut outputs: Vec<OwnedOutput> = Vec::new();
+        let mut spent: Vec<OwnedOutput> = Vec::new();
+        for (pair, ki, flagged) in ledger {
+            let finished = flagged == Some(true) || ki.as_ref().is_some_and(finished_here);
+            if finished {
+                spent.push(pair);
+            } else {
+                outputs.push(pair);
+            }
+        }
         // The pending seal before the scan seal, in the order the persona
         // writes them (`PendingPostBlock`'s removal-ordering contract): a
         // record retired between the two reads has its outputs in the scan
@@ -338,16 +392,17 @@ impl<
         let persona = self.p_funding_outputs();
         let persona_seal_unreadable = expected.is_none() || persona.is_none();
         outputs.extend(persona.unwrap_or_default());
-        outputs.extend(
-            result
-                .new_transfers
-                .iter()
-                .filter(|detected| !spent_here.contains(detected.output.key_image()))
-                .map(detected_output),
-        );
+        for detected in &result.new_transfers {
+            if finished_here(detected.output.key_image()) {
+                spent.push(detected_output(detected));
+            } else {
+                outputs.push(detected_output(detected));
+            }
+        }
         OwnedSet {
             outputs,
             expected: expected.unwrap_or_default(),
+            spent,
             persona_seal_unreadable,
         }
     }
@@ -836,29 +891,43 @@ mod tests {
         assert_eq!(after.reconciliation, None);
     }
 
-    /// A detection the same result saw spent is not offered: its chunks
-    /// would be rows for an output that can never be spent again.
+    /// A detection the same result saw spent is held while the spend is
+    /// inside the tree's rollback margin, because a reorg there makes it
+    /// spendable again; once the spend is that deep it is named for release
+    /// instead, and offered no more.
     ///
-    /// The control is the test above — the same result without the spend
-    /// leaves the pair held.
+    /// The shallow half is ingested: the ingest registers the pair, so the
+    /// probe finds it held. The control is the test above, without the spend.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_detection_spent_within_the_same_result_is_not_registered() {
+    async fn a_detection_spent_within_the_same_result_is_held_until_the_spend_is_final() {
         let (_tmp, engine) = engine_at_genesis(SEED_MULT.wrapping_add(3)).await;
         let mut result = scan_result(CHAIN, &[5]).await;
         let pair = detected_output(&result.new_transfers[0]);
+        let spent_at = BlockHeight::from_raw(3);
         result.spent_key_images.push(crate::scan::KeyImageObserved {
-            block_height: BlockHeight::from_raw(3),
+            block_height: spent_at,
             key_image: *result.new_transfers[0].output.key_image(),
             containing_tx_hash: shekyl_types::TxHash::from_bytes([0x33; 32]),
         });
-        assert!(engine.owned_outputs(&result).outputs.is_empty());
+        let set = engine.owned_outputs(&result);
+        assert_eq!(set.outputs, vec![pair], "a shallow spend is held");
+        assert!(set.spent.is_empty());
+
+        let mut deep = scan_result(CHAIN, &[5]).await;
+        deep.spent_key_images = result.spent_key_images.clone();
+        deep.processed_height_range.end = BlockHeight::from_raw(
+            spent_at.to_raw() + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS,
+        );
+        let set = engine.owned_outputs(&deep);
+        assert!(set.outputs.is_empty(), "a final spend is not offered");
+        assert_eq!(set.spent, vec![pair], "and is named for release");
 
         engine
             .ingest_scan_result_into_curve_tree(&mut result)
             .await
             .expect("the scan result ingests");
         let after = probe(&engine, pair).await;
-        assert_eq!(after.after_drain, 1, "the probe is its first registration");
+        assert_eq!(after.already_held, 1, "the ingest registered it");
     }
 
     /// A ledger row at or above the result's range is one the result
@@ -911,10 +980,44 @@ mod tests {
                 key_image,
                 containing_tx_hash: shekyl_types::TxHash::from_bytes([0x44; 32]),
             });
-        assert!(
-            engine.owned_outputs(&spending).outputs.is_empty(),
-            "a row whose spend this result observed is rows for nothing"
+        let set = engine.owned_outputs(&spending);
+        assert_eq!(
+            set.outputs,
+            vec![pair],
+            "a row whose spend this result observed is held while the spend is shallow"
         );
+        assert!(set.spent.is_empty());
+        let final_at =
+            BlockHeight::from_raw(2 + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS);
+        spending.processed_height_range.end = final_at;
+        let set = engine.owned_outputs(&spending);
+        assert!(set.outputs.is_empty(), "and not once it is final");
+        assert_eq!(set.spent, vec![pair]);
+
+        // The same, from the merge's own flag: held while the spend is in
+        // flight (no height) or shallow, named for release once it is final.
+        let flag = |height: Option<u64>| {
+            let mut state = engine.ledger.write();
+            let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
+            td.spent = true;
+            td.spent_height = height.map(BlockHeight::from_raw);
+        };
+        let at = |end: BlockHeight| {
+            let mut result = ScanResult::empty_at(BlockHeight::from_raw(2), None);
+            result.processed_height_range.end = end;
+            engine.owned_outputs(&result)
+        };
+        flag(None);
+        assert_eq!(
+            at(final_at).outputs,
+            vec![pair],
+            "a spend in flight is held"
+        );
+        flag(Some(2));
+        assert_eq!(at(BlockHeight::from_raw(2)).outputs, vec![pair]);
+        let set = at(final_at);
+        assert!(set.outputs.is_empty());
+        assert_eq!(set.spent, vec![pair]);
     }
 
     /// A reorg rebinds gindexes, so the registration is made after the

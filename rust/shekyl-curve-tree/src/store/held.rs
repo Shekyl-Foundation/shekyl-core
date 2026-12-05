@@ -128,18 +128,29 @@ impl HeldCaptures {
         }
     }
 
-    /// Drop every layer's body at `end_leaf`, as the test writers that
-    /// delete or replace a whole row just did.
-    #[cfg(test)]
-    pub(crate) fn remove_row(&mut self, end_leaf: u64) {
-        for layer in 0..self.layers.len() {
-            let width = captured_body_width(u8::try_from(layer).expect("a layer fits u8"));
-            let held = &mut self.layers[layer];
+    /// Drop the bodies at `end_leaf` in each of `layers`, as the table's
+    /// release just did. A layer that holds nothing there is left alone.
+    pub(crate) fn remove_layers(&mut self, end_leaf: u64, layers: &[u8]) {
+        for layer in layers {
+            let width = captured_body_width(*layer);
+            let Some(held) = self.layers.get_mut(usize::from(*layer)) else {
+                continue;
+            };
             if let Ok(at) = held.end_leafs.binary_search(&end_leaf) {
                 held.end_leafs.remove(at);
                 held.bodies.drain(at * width..(at + 1) * width);
             }
         }
+    }
+
+    /// Drop every layer's body at `end_leaf`, as the test writers that
+    /// delete or replace a whole row just did.
+    #[cfg(test)]
+    pub(crate) fn remove_row(&mut self, end_leaf: u64) {
+        let layers: Vec<u8> = (0..self.layers.len())
+            .map(|layer| u8::try_from(layer).expect("a layer fits u8"))
+            .collect();
+        self.remove_layers(end_leaf, &layers);
     }
 
     /// Drop every body whose `end_leaf` is at or above `pos`, as the

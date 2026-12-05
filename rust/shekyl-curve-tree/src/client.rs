@@ -53,7 +53,7 @@
 //! See `docs/design/CURVE_TREE_CLIENT.md` §3 and
 //! `docs/design/CT2_DRAIN_ORDER.md` §7 (data flow).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -634,6 +634,16 @@ pub struct CurveTreeClient {
     /// place, which is how a transaction mined again on the other fork is
     /// matched again.
     pub(crate) expected_outputs: BTreeMap<TxHash, Vec<(u64, OneTimePubkey)>>,
+    /// Pairs whose captures this session has released
+    /// ([`Self::release_owned`]), so the wallet's every-refresh list of its
+    /// spent outputs costs a set lookup once each has gone. A pair offered
+    /// again ([`Self::sync_owned`]) leaves the set and is held again.
+    pub(crate) released_pairs: BTreeSet<(Gindex, OneTimePubkey)>,
+    /// Every pair the last complete offer named
+    /// ([`Self::release_unoffered`]): a pair that one named and the next
+    /// does not is an output the wallet has finished with. `None` until the
+    /// session's first complete offer.
+    pub(crate) last_complete_offer: Option<BTreeSet<(Gindex, OneTimePubkey)>>,
     /// Expected outputs whose transaction arrived carrying a different key
     /// at that `vout`, since this client was opened. Not registered — the
     /// transaction hashes are the block feed's and only the key is the
@@ -718,6 +728,16 @@ pub struct OwnershipSync {
     pub reconciliation: Option<CaptureReconciliation>,
 }
 
+/// What one [`CurveTreeClient::release_owned`] call did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct OwnedRelease {
+    /// Pairs released: no longer registered, and their captures gone except
+    /// where a remaining owned output is due them.
+    pub pairs_released: usize,
+    /// Capture bodies deleted, one per `(end_leaf, layer)`.
+    pub bodies_deleted: usize,
+}
+
 /// What one [`CurveTreeClient::reconcile_captures`] call did.
 ///
 /// Reported rather than returned as a bare count because the three numbers
@@ -778,6 +798,8 @@ impl CurveTreeClient {
             owned_outputs: BTreeMap::new(),
             owned_positions: BTreeMap::new(),
             expected_outputs: BTreeMap::new(),
+            released_pairs: BTreeSet::new(),
+            last_complete_offer: None,
             expected_output_mismatches: 0,
         })
     }
@@ -1034,6 +1056,8 @@ impl CurveTreeClient {
             owned_outputs: BTreeMap::new(),
             owned_positions: BTreeMap::new(),
             expected_outputs: BTreeMap::new(),
+            released_pairs: BTreeSet::new(),
+            last_complete_offer: None,
             expected_output_mismatches: 0,
         })
     }

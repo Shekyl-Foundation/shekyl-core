@@ -1994,3 +1994,192 @@ fn a_captured_child_that_is_not_a_point_is_refused_not_a_panic() {
         "still refusing, still live: the client was not poisoned by the refusal"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Release: a spent output's captures go, a shared one stays (CA-7)
+// ---------------------------------------------------------------------------
+
+/// The owned output in leaf chunk 0, which shares layer-1 node 0 with
+/// [`OWNED_POSITION`] (that node covers leaves `0..=683`).
+const SHARES_NODE: u64 = 0;
+
+/// The `(end_leaf, layer)` keys the table holds, in key order.
+fn held_keys(client: &CurveTreeClient) -> Vec<(u64, u8)> {
+    client
+        .store
+        .capture_rows_for_test()
+        .into_iter()
+        .flat_map(|(end_leaf, chunks)| chunks.into_iter().map(move |c| (end_leaf, c.layer)))
+        .collect()
+}
+
+fn pair(gindex: u64) -> (Gindex, OneTimePubkey) {
+    (Gindex::from_raw(gindex), owned_key(gindex))
+}
+
+/// Releasing one output deletes the chunks only it was due and keeps the
+/// one a remaining output's path reads; the remaining output still
+/// assembles the path the whole tree gives; the held set follows the
+/// table; and a second release of the same pair does nothing.
+#[test]
+fn a_release_keeps_the_chunk_a_remaining_output_shares() {
+    let (mut client, tip) = drained_chunks(&[OWNED_POSITION, SHARES_NODE, FOREIGN_CHUNK_END]);
+    let end_of_chunk_0 = SELENE_CHUNK_WIDTH as u64 - 1;
+    assert_eq!(
+        held_keys(&client),
+        vec![
+            (end_of_chunk_0, 0),
+            (OWNED_POSITION, 0),
+            (OWNED_POSITION, 1),
+            (FOREIGN_CHUNK_END, 0),
+        ],
+        "the fold captured each owned output's closed chunks"
+    );
+
+    let report = client
+        .release_owned(&[pair(OWNED_POSITION)])
+        .expect("a live client releases");
+    assert_eq!(
+        report,
+        crate::OwnedRelease {
+            pairs_released: 1,
+            bodies_deleted: 1,
+        }
+    );
+    assert_eq!(
+        held_keys(&client),
+        vec![
+            (end_of_chunk_0, 0),
+            (OWNED_POSITION, 1),
+            (FOREIGN_CHUNK_END, 0),
+        ],
+        "the released output's leaf chunk goes; layer-1 node 0 stays for {SHARES_NODE}"
+    );
+    assert_eq!(
+        client.store.held_rows_for_test(),
+        client.store.capture_rows_for_test(),
+        "the held set follows the release"
+    );
+    assert!(!client
+        .owned_outputs
+        .contains_key(&Gindex::from_raw(OWNED_POSITION)));
+    assert!(!client.owned_positions.contains_key(&OWNED_POSITION));
+
+    // The output that shared the node still assembles, from captures alone,
+    // the path the whole tree gives.
+    let (twin, _) = drained_chunks(&[]);
+    let reference = reference_at(&twin, tip);
+    let input = input_at(&twin, tip, SHARES_NODE);
+    let full = rebuilt_batch(&twin, SHARES_NODE, &input, &reference);
+    keep_only(&mut client, input.gindex);
+    let path = client
+        .assemble_paths(std::slice::from_ref(&input), &reference)
+        .expect("the remaining output assembles after the release");
+    assert_eq!(path, full, "the release kept every chunk its path reads");
+
+    assert_eq!(
+        client
+            .release_owned(&[pair(OWNED_POSITION)])
+            .expect("a live client releases"),
+        crate::OwnedRelease::default(),
+        "a pair released this session costs nothing the second time"
+    );
+}
+
+/// After a restart the registry is empty, and the wallet names its spent
+/// outputs without registering them: their captures still go, with every
+/// layer, since nothing remains to share them.
+#[test]
+fn a_release_after_a_restart_takes_an_unregistered_outputs_captures() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION]);
+    client.owned_outputs.clear();
+    client.owned_positions.clear();
+    let report = client
+        .release_owned(&[pair(OWNED_POSITION)])
+        .expect("a live client releases");
+    assert_eq!(report.pairs_released, 1);
+    assert_eq!(
+        report.bodies_deleted, 2,
+        "its leaf chunk and layer-1 node 0"
+    );
+    assert!(held_keys(&client).is_empty());
+    assert!(client.store.held_rows_for_test().is_empty());
+}
+
+/// A pair the tree holds under another key, or does not hold, is not the
+/// wallet's to release: nothing is deleted and nothing is remembered.
+#[test]
+fn a_release_naming_another_key_deletes_nothing() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION]);
+    let before = held_keys(&client);
+    let report = client
+        .release_owned(&[
+            (
+                Gindex::from_raw(OWNED_POSITION),
+                owned_key(OWNED_POSITION + 1),
+            ),
+            (Gindex::from_raw(u64::MAX), owned_key(u64::MAX)),
+        ])
+        .expect("a live client releases");
+    assert_eq!(report, crate::OwnedRelease::default());
+    assert_eq!(held_keys(&client), before);
+    assert!(client.released_pairs.is_empty());
+    assert!(client
+        .owned_outputs
+        .contains_key(&Gindex::from_raw(OWNED_POSITION)));
+}
+
+/// What a whole offer stops naming is released, and what no offer has named
+/// yet is not: an output registered from an expectation is held although
+/// the wallet's records do not name it yet.
+#[test]
+fn a_whole_offer_releases_what_it_stops_naming() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION, SHARES_NODE, FOREIGN_CHUNK_END]);
+    let offered = [pair(OWNED_POSITION), pair(SHARES_NODE)];
+    client.sync_owned(&offered).expect("a live client syncs");
+    assert_eq!(
+        client
+            .release_unoffered(&offered, &[])
+            .expect("a live client releases"),
+        crate::OwnedRelease::default(),
+        "the session's first whole offer has nothing to compare with"
+    );
+
+    // `OWNED_POSITION` leaves the offer. `FOREIGN_CHUNK_END` was registered
+    // but never offered, as an expectation's registration is.
+    let offered = [pair(SHARES_NODE)];
+    let report = client
+        .release_unoffered(&offered, &[])
+        .expect("a live client releases");
+    assert_eq!(report.pairs_released, 1);
+    assert!(!client
+        .owned_outputs
+        .contains_key(&Gindex::from_raw(OWNED_POSITION)));
+    assert!(client
+        .owned_outputs
+        .contains_key(&Gindex::from_raw(FOREIGN_CHUNK_END)));
+    assert!(held_keys(&client).contains(&(FOREIGN_CHUNK_END, 0)));
+    assert!(held_keys(&client).contains(&(OWNED_POSITION, 1)));
+    assert!(!held_keys(&client).contains(&(OWNED_POSITION, 0)));
+}
+
+/// An output offered again after its release is held again: it leaves the
+/// released set, registers late, and the backfill rebuilds what the release
+/// deleted, equal to what the fold first wrote.
+#[test]
+fn an_output_offered_after_its_release_is_held_again() {
+    let (mut client, _) = drained_chunks(&[OWNED_POSITION]);
+    let folded = client.store.capture_rows_for_test();
+    client
+        .release_owned(&[pair(OWNED_POSITION)])
+        .expect("a live client releases");
+    assert!(held_keys(&client).is_empty());
+
+    let sync = client
+        .sync_owned(&[pair(OWNED_POSITION)])
+        .expect("a live client syncs");
+    assert_eq!(sync.after_drain, 1, "a released output registers late");
+    assert!(!client.released_pairs.contains(&pair(OWNED_POSITION)));
+    assert_eq!(client.store.capture_rows_for_test(), folded);
+    assert_eq!(client.store.held_rows_for_test(), folded);
+}

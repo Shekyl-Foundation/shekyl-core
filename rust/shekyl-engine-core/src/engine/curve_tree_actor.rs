@@ -681,26 +681,47 @@ impl Message<SyncOwned> for CurveTreeActor {
     }
 }
 
-/// Replace the outputs the wallet expects and register the pairs it already
-/// holds, in that order, inside one handler invocation.
+/// Replace the outputs the wallet expects, register the pairs it holds, and
+/// release the ones it has finished with, in that order, inside one handler
+/// invocation.
 ///
-/// The refresh offers both between its rollback and its first fold. Two asks
-/// would let an ingest run after the expectations were set and before the
-/// pairs were registered. One invocation is the actor's atomicity, the same
-/// one [`AssembleTx`] uses for a spend's inputs. Expectations are set even
-/// when `outputs` is empty: clearing the set is itself the offer.
+/// The refresh offers all three between its rollback and its first fold. Two
+/// asks would let an ingest run after the expectations were set and before
+/// the pairs were registered. One invocation is the actor's atomicity, the
+/// same one [`AssembleTx`] uses for a spend's inputs. Expectations are set
+/// even when `outputs` is empty: clearing the set is itself the offer.
+///
+/// The release runs after the registration, so the registry holds everything
+/// the wallet still owns when the release's shared-row check reads it
+/// ([`CurveTreeClient::release_unoffered`]), and only when the offer is
+/// whole.
 pub(crate) struct OfferOwned {
     /// `(tx_hash, vout, O)` per output the wallet built and has not yet seen
     /// mined. Replaces the previous set
     /// ([`CurveTreeClient::set_expected_outputs`]).
     pub(crate) expected: Vec<shekyl_curve_tree::ExpectedOutput>,
-    /// `(gindex, O)` per output already held. Registered after the
-    /// expectations ([`CurveTreeClient::sync_owned`]).
+    /// `(gindex, O)` per output held. Registered after the expectations
+    /// ([`CurveTreeClient::sync_owned`]).
     pub(crate) outputs: Vec<(shekyl_curve_tree::Gindex, shekyl_curve_tree::OneTimePubkey)>,
+    /// `(gindex, O)` per output spent deeper than the tree's rollback
+    /// margin, released after the registration.
+    pub(crate) spent: Vec<(shekyl_curve_tree::Gindex, shekyl_curve_tree::OneTimePubkey)>,
+    /// Whether `outputs` is everything the wallet holds. A short offer
+    /// releases nothing.
+    pub(crate) whole: bool,
+}
+
+/// What one [`OfferOwned`] did.
+#[derive(Debug)]
+pub(crate) struct OfferReply {
+    /// The registration's verdicts.
+    pub(crate) sync: shekyl_curve_tree::OwnershipSync,
+    /// The release, `None` when the offer was short and nothing was released.
+    pub(crate) release: Option<shekyl_curve_tree::OwnedRelease>,
 }
 
 impl Message<OfferOwned> for CurveTreeActor {
-    type Reply = Result<shekyl_curve_tree::OwnershipSync, ClientError>;
+    type Reply = Result<OfferReply, ClientError>;
 
     async fn handle(
         &mut self,
@@ -708,7 +729,13 @@ impl Message<OfferOwned> for CurveTreeActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.client().set_expected_outputs(&msg.expected)?;
-        self.client().sync_owned(&msg.outputs)
+        let sync = self.client().sync_owned(&msg.outputs)?;
+        let release = if msg.whole {
+            Some(self.client().release_unoffered(&msg.outputs, &msg.spent)?)
+        } else {
+            None
+        };
+        Ok(OfferReply { sync, release })
     }
 }
 
@@ -1054,15 +1081,14 @@ impl CurveTreeHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Replace the expected outputs and register the held pairs, in that
-    /// order, in one round-trip ([`OfferOwned`]).
+    /// Replace the expected outputs, register the held pairs and release
+    /// the finished ones, in that order, in one round-trip ([`OfferOwned`]).
     pub(crate) async fn offer_owned(
         &self,
-        expected: Vec<shekyl_curve_tree::ExpectedOutput>,
-        outputs: Vec<(shekyl_curve_tree::Gindex, shekyl_curve_tree::OneTimePubkey)>,
-    ) -> Result<shekyl_curve_tree::OwnershipSync, CurveTreeHandleError> {
+        offer: OfferOwned,
+    ) -> Result<OfferReply, CurveTreeHandleError> {
         self.actor_ref()
-            .ask(OfferOwned { expected, outputs })
+            .ask(offer)
             .await
             .map_err(collapse_send_error)
     }

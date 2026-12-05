@@ -2389,6 +2389,65 @@ impl LeafStore {
         self.hold_merged(&[(end_leaf, chunks.to_vec())])
     }
 
+    /// Delete the named layers' bodies at each `end_leaf`, in **one**
+    /// transaction, and the row itself once it holds no layer; returns how
+    /// many bodies were deleted.
+    ///
+    /// The release of a spent output's captures
+    /// ([`crate::CurveTreeClient::release_owned`]): the caller has already
+    /// left out every `(end_leaf, layer)` a remaining owned output is due,
+    /// so this deletes what it is told. A layer the row does not hold, or a
+    /// row that is not there, is nothing to delete and not an error, so a
+    /// release offered twice deletes once. The held set drops the same
+    /// bodies after the commit.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::CorruptMeta`] if a row does not decode;
+    /// [`StoreError::HeldCapturesPoisoned`] if the held set cannot follow
+    /// the commit; [`StoreError`] on a read or write failure, which
+    /// abandons the whole release.
+    pub fn release_captured_layers(
+        &self,
+        rows: &[(TreePosition, Vec<u8>)],
+    ) -> Result<usize, StoreError> {
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut deleted = 0usize;
+        let txn = self.db.begin_write()?;
+        {
+            let mut table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
+            for (end_leaf, layers) in rows {
+                let key = TreePositionKey::from(*end_leaf);
+                let Some(held) = table
+                    .get(key)?
+                    .map(|v| decode_captured_chunks(v.value()))
+                    .transpose()?
+                else {
+                    continue;
+                };
+                let before = held.len();
+                let kept: Vec<CapturedChunk> = held
+                    .into_iter()
+                    .filter(|chunk| !layers.contains(&chunk.layer))
+                    .collect();
+                deleted += before - kept.len();
+                if kept.is_empty() {
+                    drop(table.remove(key)?);
+                } else if kept.len() != before {
+                    table.insert(key, encode_captured_chunks(&kept).as_slice())?;
+                }
+            }
+        }
+        txn.commit()?;
+        let mut held = self.held_mut()?;
+        for (end_leaf, layers) in rows {
+            held.remove_layers(end_leaf.to_raw(), layers);
+        }
+        Ok(deleted)
+    }
+
     /// Drained entries at positions `start..=end`, in position order.
     ///
     /// The ranged counterpart to [`Self::read_drained_entries`], which walks
@@ -4375,6 +4434,55 @@ mod tests {
         let reopened = LeafStore::open(&path).unwrap();
         assert_eq!(reopened.held_rows_for_test(), rows);
         assert_eq!(reopened.capture_rows_for_test(), rows);
+    }
+
+    /// A release deletes exactly the named layers, drops a row once it is
+    /// empty, ignores what is not there, and the held set and a reopened
+    /// store agree with the table after it (`CA-7`).
+    #[test]
+    fn a_release_deletes_the_named_layers_and_an_emptied_row() {
+        let width = |layer| super::super::held::captured_body_width(layer);
+        let chunk = |layer, fill| CapturedChunk {
+            layer,
+            bytes: vec![fill; width(layer)],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.redb");
+        {
+            let store = LeafStore::open(&path).unwrap();
+            store
+                .merge_captured_chunk_rows(&[
+                    (TreePosition::from_raw(37), vec![chunk(0, 1)]),
+                    (TreePosition::from_raw(683), vec![chunk(0, 2), chunk(1, 3)]),
+                ])
+                .unwrap();
+            let deleted = store
+                .release_captured_layers(&[
+                    // Layer 0 of a two-layer row: the row stays.
+                    (TreePosition::from_raw(683), vec![0]),
+                    // The only layer: the row goes.
+                    (TreePosition::from_raw(37), vec![0]),
+                    // Nothing held here, at either key.
+                    (TreePosition::from_raw(721), vec![0]),
+                    (TreePosition::from_raw(683), vec![2]),
+                ])
+                .unwrap();
+            assert_eq!(deleted, 2, "two bodies were held under the named layers");
+            let left = vec![(683, vec![chunk(1, 3)])];
+            assert_eq!(store.capture_rows_for_test(), left);
+            assert_eq!(store.held_rows_for_test(), left);
+            assert_eq!(
+                store
+                    .release_captured_layers(&[(TreePosition::from_raw(683), vec![0])])
+                    .unwrap(),
+                0,
+                "a release offered twice deletes once"
+            );
+        }
+        let reopened = LeafStore::open(&path).unwrap();
+        let left = vec![(683, vec![chunk(1, 3)])];
+        assert_eq!(reopened.capture_rows_for_test(), left);
+        assert_eq!(reopened.held_rows_for_test(), left);
     }
 
     /// The cursor is persisted state, not session state: it survives a

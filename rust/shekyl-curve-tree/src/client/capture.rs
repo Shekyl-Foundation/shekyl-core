@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     BlockLeaves, CaptureReconciliation, ClientError, CurveTreeClient, ExpectedOutput,
-    OwnedRegistration, OwnershipSync,
+    OwnedRegistration, OwnedRelease, OwnershipSync,
 };
 use crate::frontier::{FoldedChunk, Frontier};
 use crate::recon::drained_sorted;
@@ -396,6 +396,8 @@ impl CurveTreeClient {
                     continue;
                 }
             }
+            // Offered again, so held again: a later release of it is work.
+            self.released_pairs.remove(&(*gindex, *output_key));
             match self.register_checked(*gindex, *output_key, &resolved) {
                 OwnedRegistration::BeforeDrain => sync.before_drain += 1,
                 OwnedRegistration::AfterDrain => sync.after_drain += 1,
@@ -526,6 +528,161 @@ impl CurveTreeClient {
             chunks_written,
             leaves_rebuilt,
         })
+    }
+
+    /// Stop holding these outputs: drop each from the registry and delete
+    /// its captures, except where an output that stays is due them.
+    ///
+    /// The wallet names an output here once it is finished with it: spent,
+    /// with the spend deeper than the tree's rollback margin
+    /// ([`crate::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]), so no reorg the tree
+    /// follows can make it spendable again. The captures are kept until
+    /// then because a reorg inside the margin can.
+    ///
+    /// Each pair is checked against the tree: one the tree does not hold
+    /// under that key (a reorg rebound the gindex, or the leaf has not been
+    /// ingested) is left alone. A pair not in the registry is released all
+    /// the same, which is how captures left by an earlier session go: the
+    /// registry does not persist, so after a restart the wallet's spent
+    /// outputs are named here without having been registered. Its position
+    /// is then read from the drain order, once per call.
+    ///
+    /// **The shared-row check.** A chunk covers many leaves, so a released
+    /// output's chunk can be one a remaining output's path reads. Every
+    /// `(end_leaf, layer)` a remaining registered output is due is kept;
+    /// the rest of the released outputs' due chunks are deleted, in one
+    /// transaction ([`crate::store::LeafStore::release_captured_layers`]).
+    /// "Due" is every chunk over the position that has closed, at any
+    /// layer, so nothing a remaining output's path can read is deleted.
+    ///
+    /// Ordinary deletes. A released pair is remembered for the session, so
+    /// the wallet may name it on every refresh and only the first costs
+    /// anything; offering it again ([`Self::sync_owned`]) forgets that.
+    ///
+    /// Call after the refresh's [`Self::sync_owned`], so the registry holds
+    /// everything the wallet still owns when the shared-row check reads it.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Poisoned`]; [`ClientError::Store`] when the delete
+    /// fails, and then nothing is released, in the store or here.
+    pub fn release_owned(
+        &mut self,
+        pairs: &[(Gindex, OneTimePubkey)],
+    ) -> Result<OwnedRelease, ClientError> {
+        self.ensure_live()?;
+        let todo: BTreeMap<Gindex, OneTimePubkey> = pairs
+            .iter()
+            .filter(|pair| !self.released_pairs.contains(pair))
+            .filter(|(gindex, key)| Self::held_output(&self.entries, *gindex) == Some(*key))
+            .copied()
+            .collect();
+        if todo.is_empty() {
+            return Ok(OwnedRelease::default());
+        }
+
+        // Each released output's position: the registry's when it was
+        // resolved, else the drain order's.
+        let mut released_at: BTreeMap<u64, Gindex> = self
+            .owned_positions
+            .iter()
+            .filter(|(_, gindex)| todo.contains_key(gindex))
+            .map(|(position, gindex)| (*position, *gindex))
+            .collect();
+        if let Some(tip) = self.ingested_tip_height {
+            if released_at.len() < todo.len() {
+                let found: BTreeSet<Gindex> = released_at.values().copied().collect();
+                let cutoff = crate::reference::drained_through(tip);
+                for (position, entry) in drained_sorted(&self.entries, cutoff).iter().enumerate() {
+                    if !found.contains(&entry.gindex)
+                        && todo.get(&entry.gindex) == Some(&entry.identity.output_key)
+                    {
+                        released_at.insert(
+                            u64::try_from(position).expect("a drain position fits u64"),
+                            entry.gindex,
+                        );
+                    }
+                }
+            }
+        }
+
+        let drained_count = self.frontier.leaf_count();
+        let mut keep: BTreeSet<(u64, u8)> = BTreeSet::new();
+        for position in self.owned_positions.keys() {
+            if !released_at.contains_key(position) {
+                for span in closed_spans(*position, drained_count) {
+                    keep.insert(span);
+                }
+            }
+        }
+        let mut delete: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+        for position in released_at.keys() {
+            for (end_leaf, layer) in closed_spans(*position, drained_count) {
+                if !keep.contains(&(end_leaf, layer)) {
+                    let layers = delete.entry(end_leaf).or_default();
+                    if !layers.contains(&layer) {
+                        layers.push(layer);
+                    }
+                }
+            }
+        }
+        let rows: Vec<(TreePosition, Vec<u8>)> = delete
+            .into_iter()
+            .map(|(end_leaf, layers)| (TreePosition::from_raw(end_leaf), layers))
+            .collect();
+        let bodies_deleted = self.store.release_captured_layers(&rows)?;
+
+        // Committed: now the registry follows.
+        self.owned_positions
+            .retain(|position, _| !released_at.contains_key(position));
+        for (gindex, key) in &todo {
+            if self.owned_outputs.get(gindex) == Some(key) {
+                self.owned_outputs.remove(gindex);
+            }
+            self.released_pairs.insert((*gindex, *key));
+        }
+        Ok(OwnedRelease {
+            pairs_released: todo.len(),
+            bodies_deleted,
+        })
+    }
+
+    /// Release `spent`, and every pair the last complete offer named that
+    /// `offered` does not, then remember `offered` as the last complete
+    /// offer ([`Self::release_owned`]).
+    ///
+    /// The refresh's release. `offered` is everything the wallet holds,
+    /// whole: the caller does not call this when part of the set could not
+    /// be read, because an output missing from a short offer is not one the
+    /// wallet has finished with. A pair this client registered on its own,
+    /// from an expected output ([`Self::set_expected_outputs`]), is not
+    /// released for being absent until an offer has named it, because an
+    /// output is named by the wallet's records only once its transaction is
+    /// confirmed.
+    ///
+    /// The absence rule is what releases an output the wallet forgets when
+    /// it is spent rather than marking it spent: the staking persona's
+    /// funding records are pruned when its scan sees their spend, and that
+    /// scan reads only blocks the archival reorg depth behind the tip.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::release_owned`]. On an error the last complete offer is
+    /// not replaced, so the next call releases the same absences.
+    pub fn release_unoffered(
+        &mut self,
+        offered: &[(Gindex, OneTimePubkey)],
+        spent: &[(Gindex, OneTimePubkey)],
+    ) -> Result<OwnedRelease, ClientError> {
+        self.ensure_live()?;
+        let offered: BTreeSet<(Gindex, OneTimePubkey)> = offered.iter().copied().collect();
+        let mut released: Vec<(Gindex, OneTimePubkey)> = spent.to_vec();
+        if let Some(last) = &self.last_complete_offer {
+            released.extend(last.difference(&offered).copied());
+        }
+        let report = self.release_owned(&released)?;
+        self.last_complete_offer = Some(offered);
+        Ok(report)
     }
 
     /// Advance `frontier` over `drained` and return the capture rows the
@@ -713,4 +870,20 @@ fn chunk_holds_owned(
         .next()
         .is_some()
         || pending.iter().any(|(position, _)| span.holds(*position))
+}
+
+/// Every chunk over `position` that has closed under `drained_count`, as
+/// `(end_leaf, layer)`, from layer 0 up.
+///
+/// A chunk at one layer lies inside the chunk over the same position one
+/// layer up, so the first layer whose chunk is still open ends the list.
+fn closed_spans(position: u64, drained_count: u64) -> Vec<(u64, u8)> {
+    let mut spans = Vec::new();
+    for layer in 0..shekyl_fcmp::MAX_TREE_DEPTH {
+        match ChunkSpan::due(position, layer, drained_count) {
+            Some(span) => spans.push((span.end_leaf(), layer)),
+            None => break,
+        }
+    }
+    spans
 }
