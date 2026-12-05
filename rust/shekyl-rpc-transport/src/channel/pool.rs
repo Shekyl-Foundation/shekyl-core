@@ -196,12 +196,12 @@ impl Pool {
     /// its call ends.
     #[must_use]
     pub fn retire(&self) -> Arc<Self> {
-        let idle = {
+        {
             let mut state = self.state();
             state.retired = true;
-            (state.kept.take(), std::mem::take(&mut state.extras))
-        };
-        drop(idle);
+            state.kept = None;
+            state.extras.clear();
+        }
         Self::new(self.target.clone(), self.request)
     }
 

@@ -14,7 +14,8 @@ use shekyl_rpc_channel::handshake::StaticPublic;
 use shekyl_rpc_grants::GrantSet;
 
 use super::{
-    bundle_from_text, load_or_create_client_key, ChannelFault, ChannelTarget, KeyOrigin, Leg, Pool,
+    load_or_create_client_key, read_bundle_file, BundleFileFault, ChannelFault, ChannelTarget,
+    KeyOrigin, Leg, Pool,
 };
 
 /// The stem of the account key's file name. The network's name follows it,
@@ -54,12 +55,15 @@ impl RemoteNode {
     /// Read the pinned bundle without dialing or creating an identity.
     pub fn bundle(&self) -> Result<StaticPublic, ChannelFault> {
         let path = &self.bundle_file;
-        let text = std::fs::read_to_string(path).map_err(|e| {
-            ChannelFault::Local(format!("daemon-bundle-file {}: {e}", path.display()))
-        })?;
-        bundle_from_text(&text).ok_or_else(|| ChannelFault::Local(format!(
-            "daemon-bundle-file {} is not a public bundle exported by shekyl-cli rpc bundle show", path.display()
-        )))
+        read_bundle_file(path).map_err(|fault| match fault {
+            BundleFileFault::Unreadable(e) => {
+                ChannelFault::Local(format!("daemon-bundle-file {}: {e}", path.display()))
+            }
+            BundleFileFault::NotABundle => ChannelFault::Local(format!(
+                "daemon-bundle-file {} is not a public bundle exported by shekyl-cli rpc bundle show",
+                path.display()
+            )),
+        })
     }
 }
 
@@ -97,7 +101,9 @@ pub fn account_target(
 #[derive(Clone)]
 pub struct WalletChannel {
     /// The pool every clone uses now. Replaced whole by [`Self::reopen`]; a
-    /// call holds the pool it started on until it ends.
+    /// call holds the pool it started on until it ends. A `std` lock: it is
+    /// held only to clone the `Arc` or to swap it, never across an await,
+    /// so it never holds a runtime thread for longer than that.
     pool: Arc<RwLock<Arc<Pool>>>,
     within: Duration,
 }

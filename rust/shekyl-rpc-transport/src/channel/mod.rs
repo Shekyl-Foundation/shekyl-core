@@ -51,8 +51,9 @@ mod sync;
 pub use fault::ChannelFault;
 pub use handshake::{handshake_over, Attempt, ChannelTarget, Opened};
 pub use key::{
-    bundle_from_bytes, bundle_from_text, bundle_text, create_client_key, fingerprint_hex,
-    load_or_create_client_key, read_client_key, KeyOrigin,
+    bundle_bytes, bundle_from_bytes, bundle_from_text, bundle_text, create_client_key,
+    fingerprint_hex, load_or_create_client_key, read_bundle_file, read_client_key, BundleFileFault,
+    KeyOrigin, BUNDLE_FILE_MAX, BUNDLE_LEN, BUNDLE_TEXT_LEN,
 };
 pub use leg::{Leg, LegStream};
 pub use pool::{Lent, Pool, EXTRA_SESSION_IDLE};
