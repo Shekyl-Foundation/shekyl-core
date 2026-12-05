@@ -998,7 +998,6 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | id | tx, connection, shard, epoch, txpool | an identifier: a transaction's id (a hash), a connection's, a shard's | |
 | spendable | balance | what a send could use at the wallet's synced tip, an amount | |
 | incoming | balance | money received and not yet spendable, plus in-flight sends' change, an amount; with `wait`, the blocks until the soonest on-chain part is spendable | |
-| syncing | balance | money spendable by the rule and not yet, while the wallet syncs its membership data, an amount (§16.4) | |
 | outgoing | balance | the recipients and fee of this wallet's in-flight sends, beside the balance, an amount | |
 | key | spent, console, rpc, onion | a key: under `spent`, only in `key image`; under `console`, the console key (IG-Q88); under `rpc`, this client's channel key (IG-Q109); under `onion`, the managed Tor's persistent onion key, a file (`tor-onion-key-file`, IG-Q113) | |
 | image | key | a key image (a hash) | |
@@ -1028,7 +1027,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | spacing | block | the target time between blocks | |
 | target | sync, daemon | what the node is syncing to; `target height`, its height | |
 | synchronized | daemon | the node holds the target | |
-| syncing | daemon | the node is syncing | |
+| syncing | daemon, balance | under `daemon`, the node is syncing; under `balance`, money spendable by the rule and not yet, while the wallet syncs its membership data, an amount (§16.4) | |
 | degraded | daemon | following, degraded | |
 | peered | daemon | at least one handshaken session (`has_peers`) | |
 | protocol | daemon | the P2P protocol; with `version`, its version | |

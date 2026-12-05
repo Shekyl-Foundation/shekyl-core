@@ -387,7 +387,7 @@ pub(crate) struct RootAndDepthAt {
 /// (`CT-6` increment 3, closeout row (a); `CA-7`). The handler registers
 /// nothing: every input must already be registered and resolved by a refresh's
 /// offer ([`OfferOwned`]), or the batch is refused
-/// ([`ClientError::OutputNotRegistered`](shekyl_curve_tree::ClientError::OutputNotRegistered)),
+/// ([`ClientError::OutputNotRegistered`]),
 /// because a registration's backfill reads the store by the output's
 /// position and must never run on the spend path. Because the actor processes messages serially,
 /// no [`IngestBlock`] / [`RollbackToFork`] interleaves mid-assembly — the
