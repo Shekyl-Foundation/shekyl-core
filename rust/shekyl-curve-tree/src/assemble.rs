@@ -58,7 +58,9 @@ use shekyl_fcmp::tree::{
     SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
 };
 use shekyl_fcmp::wide_path::{WideBranch, WidePath};
-use subtle::ConstantTimeLess;
+use subtle::{Choice, ConstantTimeLess};
+
+use crate::BlockHeight;
 
 #[cfg(test)]
 pub(crate) mod marked;
@@ -467,6 +469,44 @@ fn push_branch(
     Ok(())
 }
 
+/// One layer above the leaves: the held body when `closed`, otherwise the
+/// frontier's open branch, then the two refusals on the selected source.
+///
+/// The refusals are this function's, so the spend and the sub-step diagnostic
+/// decide them the same way: `closed` and whether a body is held are combined
+/// as a [`Choice`] before one conversion, and an empty frontier is not a
+/// branch on `closed` by itself.
+fn take_layer(
+    closed: Choice,
+    body: &[u8],
+    captured: Choice,
+    frontier: &[[u8; 32]],
+    layer: u8,
+    end_leaf: u64,
+    height: BlockHeight,
+) -> Result<(Vec<[u8; 32]>, usize), ClientError> {
+    let children: Vec<[u8; 32]> = body
+        .chunks_exact(NODE_CHILD_BYTES)
+        .map(|node| curve_element_at(node, 0))
+        .collect();
+    let (selected, count) = select_layer_source(closed, &children, frontier, layer);
+    // Refusals, decided on the selected source only: a closed chunk with no
+    // held body, or an open chunk the frontier holds nothing for (a state
+    // the advance cannot produce).
+    let missing_capture = bool::from(closed & !captured);
+    let empty_open = !bool::from(closed) & frontier.is_empty();
+    if missing_capture {
+        return Err(ClientError::CaptureMissing { end_leaf, layer });
+    }
+    if empty_open {
+        return Err(ClientError::Frontier {
+            height,
+            source: crate::frontier::FrontierError::EmptyWithLeaves,
+        });
+    }
+    Ok((selected, count))
+}
+
 /// The X3 check applied after resolving a leaf: the chunk leaf the capture
 /// route decoded must carry the input's `(O, C)`.
 fn refuse_identity_mismatch(
@@ -767,32 +807,19 @@ impl CurveTreeClient {
                     body,
                     held: captured,
                 } = &held[usize::from(layer)][i];
-                let children: Vec<[u8; 32]> = body
-                    .chunks_exact(NODE_CHILD_BYTES)
-                    .map(|node| curve_element_at(node, 0))
-                    .collect();
                 let frontier = open
                     .get(usize::from(layer) - 1)
                     .cloned()
                     .unwrap_or_default();
-                let (selected, count) = select_layer_source(closed, &children, &frontier, layer);
-                // Refusals, decided on the selected source only: a closed
-                // chunk with no held body, or an open chunk the frontier
-                // holds nothing for (a state the advance cannot produce).
-                let missing_capture = bool::from(closed & !*captured);
-                let empty_open = !bool::from(closed) & frontier.is_empty();
-                if missing_capture {
-                    return Err(ClientError::CaptureMissing {
-                        end_leaf: span.end_leaf(),
-                        layer,
-                    });
-                }
-                if empty_open {
-                    return Err(ClientError::Frontier {
-                        height: reference.height,
-                        source: crate::frontier::FrontierError::EmptyWithLeaves,
-                    });
-                }
+                let (selected, count) = take_layer(
+                    closed,
+                    body,
+                    *captured,
+                    &frontier,
+                    layer,
+                    span.end_leaf(),
+                    reference.height,
+                )?;
                 push_branch(layer, &selected, count, &mut path)?;
             }
 

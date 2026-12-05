@@ -16,21 +16,18 @@ use tempfile::TempDir;
 // Test-only fixtures on the actor and its handle, kept beside the tests.
 
 /// Test-only message behind [`CurveTreeHandle::poison_for_test`].
-struct PoisonForTest {
-    /// Where `None` is published, as a rollback that poisons publishes it.
-    published: PublishedReadiness,
-}
+struct PoisonForTest;
 
 impl Message<PoisonForTest> for CurveTreeActor {
     type Reply = Result<(), ClientError>;
 
     async fn handle(
         &mut self,
-        msg: PoisonForTest,
+        _msg: PoisonForTest,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.client().test_tamper_poison();
-        match self.publish_readiness(&msg.published) {
+        match self.publish_readiness() {
             Err(ClientError::Poisoned) => Ok(()),
             other => panic!("a poisoned client reads no readiness, read {other:?}"),
         }
@@ -52,9 +49,7 @@ impl CurveTreeHandle {
     /// failure would, so [`Self::recover`] can be driven.
     pub(crate) async fn poison_for_test(&self) {
         self.actor_ref()
-            .ask(PoisonForTest {
-                published: self.published.clone(),
-            })
+            .ask(PoisonForTest)
             .await
             .map_err(collapse_send_error)
             .expect("the actor is running");
@@ -69,18 +64,24 @@ fn fresh_client() -> (TempDir, CurveTreeClient) {
     (dir, client)
 }
 
-/// **Lock-ordering clause 1 (§3.1 / E2), enforced mechanically.** The
-/// actor's only construction input is the [`CurveTreeClient`]: `on_start`
-/// receives exactly [`Actor::Args`] plus a [`WeakActorRef`] (no engine
-/// state), so pinning `Args = CurveTreeClient` makes "reach back for engine
-/// state" a compile error — a field that needed engine state would have to
-/// enter through `Args` and break this bound. A future "let the actor read
-/// engine config for X" change fails to compile here, on this rule, rather
-/// than passing tests until a deadlock interleaving in production.
+/// **Lock-ordering clause 1 (§3.1 / E2), enforced mechanically.**
+/// `on_start` receives [`CurveTreeActorArgs`] plus a [`WeakActorRef`]. The
+/// args are the client and the publication cell, and the destructure names
+/// both fields and no others: a new field fails to compile, and so does a
+/// change of either field's type. An engine lock would be that new field.
 #[test]
-fn actor_constructed_from_only_the_client() {
-    fn assert_actor_args_are_curve_tree_client<A: Actor<Args = CurveTreeClient>>() {}
-    assert_actor_args_are_curve_tree_client::<CurveTreeActor>();
+fn actor_is_built_from_the_client_and_the_publication_cell() {
+    fn assert_args<A: Actor<Args = CurveTreeActorArgs>>() {}
+    assert_args::<CurveTreeActor>();
+
+    fn only_these_fields(args: CurveTreeActorArgs) {
+        let CurveTreeActorArgs { client, published } = args;
+        fn client_is_the_client(_: CurveTreeClient) {}
+        fn cell_is_the_cell(_: PublishedReadiness) {}
+        client_is_the_client(client);
+        cell_is_the_cell(published);
+    }
+    let _ = only_these_fields;
 }
 
 /// kameo requires the actor and its messages to be `Send`. (The replies are

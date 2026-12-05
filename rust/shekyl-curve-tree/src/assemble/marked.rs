@@ -7,28 +7,27 @@
 //! input, step by step, with a timestamp after each step
 //! (`docs/design/CRYPTO_AUDIT.md` §7, the fourth registered session).
 //!
-//! The steps are the assembler's own, in its order, over the same store and
-//! snapshot, so each step meets the caches the steps before it left. The
-//! diagnostic asserts that the path it builds equals the assembler's, so a
-//! step that drifted from the production code fails before it is timed.
+//! Each stamp falls between calls the spend makes. The leaf select, the
+//! key-image walk, the missing-body refusal and each layer's source are
+//! [`select_leaf_identities`], [`wide_leaf_from_identities`],
+//! [`refuse_missing_leaf`] and [`super::take_layer`]. The diagnostic does
+//! not decide a slot or a refusal itself, so a step cannot drift from the
+//! code a spend runs. It asserts that the path it builds equals the
+//! assembler's, and that its inputs resolve to their own leaves.
 
 use std::time::Instant;
 
 use super::{
-    curve_element_at, push_branch, seal_path, tree_at, AssembledPath, ChunkSpan, ClientError,
-    CurveTreeClient, NODE_CHILD_BYTES,
+    push_branch, seal_path, take_layer, tree_at, AssembledPath, ChunkSpan, ClientError,
+    CurveTreeClient,
 };
-use crate::assemble_width::{owned_position, select_layer_source};
-use crate::client::{
-    CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT, CAPTURED_IDENTITY_COMMITMENT_AT,
-    CAPTURED_IDENTITY_OUTPUT_KEY_AT,
+use crate::assemble_width::{
+    owned_position, refuse_missing_leaf, select_leaf_identities, wide_leaf_from_identities,
 };
 use crate::store::HeldBody;
 use crate::types::{AssembleInput, ReferenceBlock};
-use shekyl_fcmp::fixed_width::select_word;
-use shekyl_fcmp::tree::{key_image_generator, SELENE_CHUNK_WIDTH};
-use shekyl_fcmp::wide_path::{LeafCount, LeafSlot, WideLeafChunk, WidePath, PADDING_LEAF};
-use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
+use shekyl_fcmp::wide_path::WidePath;
+use subtle::ConstantTimeLess;
 
 /// The steps, in the order they run. A tree of depth 3 has two branch
 /// layers; each contributes its pass over the held captures, its source
@@ -75,10 +74,7 @@ impl CurveTreeClient {
         let open = snapshot.open_branches().expect("the snapshot's branches");
         marks[2] = Instant::now();
 
-        // `leaf_chunk_at`, split at its steps.
         let span = ChunkSpan::covering(position, 0);
-        let width = SELENE_CHUNK_WIDTH;
-        let closed = span.end_leaf().ct_lt(&drained_count);
         let held = self
             .store
             .held_bodies(0, &[span.end_leaf()])?
@@ -92,52 +88,24 @@ impl CurveTreeClient {
             .expect("the tail holds the reference's open chunk");
         marks[4] = Instant::now();
 
-        let count = u64::conditional_select(&open_leaf.count, &(width as u64), closed);
-        let offset = position - span.start();
-        let mut chosen_slots = Vec::with_capacity(width);
-        let mut at_offset = [[0u8; 32]; 2];
-        for (j, open_slot) in open_leaf.slots.iter().enumerate() {
-            let at = j * CAPTURED_IDENTITY_BYTES;
-            let from_capture = [
-                curve_element_at(&held.body[at..], CAPTURED_IDENTITY_OUTPUT_KEY_AT),
-                curve_element_at(&held.body[at..], CAPTURED_IDENTITY_COMMITMENT_AT),
-                curve_element_at(&held.body[at..], CAPTURED_IDENTITY_CM_X_AT),
-            ];
-            let mut chosen = [[0u8; 32]; 3];
-            for (out, (open_word, capture_word)) in
-                chosen.iter_mut().zip(open_slot.iter().zip(&from_capture))
-            {
-                *out = select_word(open_word, capture_word, closed);
-            }
-            let here = (j as u64).ct_eq(&offset);
-            at_offset[0] = select_word(&at_offset[0], &chosen[0], here);
-            at_offset[1] = select_word(&at_offset[1], &chosen[1], here);
-            chosen_slots.push(chosen);
-        }
-        assert!(
-            !bool::from(closed & !held.held),
-            "a closed chunk has its held body"
+        let selected = select_leaf_identities(
+            span,
+            drained_count,
+            position - span.start(),
+            &held,
+            &open_leaf,
         );
+        refuse_missing_leaf(span, drained_count, &held)?;
         assert_eq!(
-            (at_offset[0], at_offset[1]),
+            (selected.at_offset[0], selected.at_offset[1]),
             (*input.output_key.as_bytes(), *input.commitment.as_bytes()),
             "the diagnostic's inputs resolve to their own leaves"
         );
         marks[5] = Instant::now();
 
-        let mut slots = [PADDING_LEAF; SELENE_CHUNK_WIDTH];
-        for (slot, [output_key, commitment, cm_x]) in slots.iter_mut().zip(chosen_slots) {
-            *slot = LeafSlot {
-                output_key,
-                key_image_gen: key_image_generator(&output_key),
-                commitment,
-                cm_x,
-            };
-        }
-        let count = LeafCount::new(usize::try_from(count).expect("a chunk's width fits usize"))
-            .expect("the diagnostic's chunk holds its input");
+        let (leaf, _, _) = wide_leaf_from_identities(&selected)?;
         let mut path = WidePath {
-            leaf: WideLeafChunk::new(slots, count),
+            leaf,
             c1: Vec::new(),
             c2: Vec::new(),
         };
@@ -146,7 +114,7 @@ impl CurveTreeClient {
         for layer in 1..depth {
             let base = 7 + 3 * usize::from(layer - 1);
             let span = ChunkSpan::covering(position, layer);
-            let closed: Choice = span.end_leaf().ct_lt(&drained_count);
+            let closed = span.end_leaf().ct_lt(&drained_count);
             let HeldBody {
                 body,
                 held: captured,
@@ -157,24 +125,19 @@ impl CurveTreeClient {
                 .expect("one body per target");
             marks[base] = Instant::now();
 
-            let children: Vec<[u8; 32]> = body
-                .chunks_exact(NODE_CHILD_BYTES)
-                .map(|node| curve_element_at(node, 0))
-                .collect();
             let frontier = open
                 .get(usize::from(layer) - 1)
                 .cloned()
                 .unwrap_or_default();
-            let (selected, count) = select_layer_source(closed, &children, &frontier, layer);
-            // The refusals as `assemble_paths` decides them, combined as a
-            // `Choice` before one conversion: a check that converts `closed`
-            // and `captured` separately compiles to branches on them, whose
-            // direction follows the spent output's position, inside this
-            // timed step (the 2026-12-05 x86 session's `l1_select` A-vs-P).
-            let missing_capture = bool::from(closed & !captured);
-            let empty_open = !bool::from(closed) & frontier.is_empty();
-            assert!(!missing_capture, "a closed chunk has its row");
-            assert!(!empty_open, "an open chunk has its frontier branch");
+            let (selected, count) = take_layer(
+                closed,
+                &body,
+                captured,
+                &frontier,
+                layer,
+                span.end_leaf(),
+                reference.height,
+            )?;
             marks[base + 1] = Instant::now();
 
             push_branch(layer, &selected, count, &mut path)?;

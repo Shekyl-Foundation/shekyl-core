@@ -18,8 +18,9 @@ use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeLess};
 
 use crate::assemble::curve_element_at;
 use crate::client::{
-    ChunkSpan, ClientError, OpenChunk, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT,
-    CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT,
+    ChunkSpan, ClientError, IdentitySlot, OpenChunk, CAPTURED_IDENTITY_BYTES,
+    CAPTURED_IDENTITY_CM_X_AT, CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT,
+    PADDING_SLOT,
 };
 use crate::store::{HeldBody, StoreError};
 use crate::types::{CommitmentBytes, Gindex, OneTimePubkey};
@@ -86,33 +87,45 @@ pub(crate) fn select_layer_source(
     )
 }
 
-/// The leaf chunk over `span` at a height with `drained_count` leaves, and
-/// the identity `(O, C)` at `offset` in it: the held capture body (`held`,
-/// from the batch's pass over every held body) when the span has closed, the
-/// reference's open leaf chunk (`open`, copied from the held tail by the
-/// reference's drained count) while it is still open.
+/// One full width of leaf identities `(O, C, CM.x)`, selected before any
+/// key-image generator is derived.
+///
+/// The select and the generators are two walks ([`select_leaf_identities`],
+/// [`wide_leaf_from_identities`]) so a caller that times them calls the same
+/// functions the spend does, in the same order. [`leaf_chunk_at`] is that
+/// order.
+pub(crate) struct SelectedLeaf {
+    /// Every slot, real and padding. A padding slot holds the open tail's
+    /// [`PADDING_SLOT`] until the closed source replaces it.
+    pub(crate) slots: [IdentitySlot; SELENE_CHUNK_WIDTH],
+    /// `(O, C)` at the spent output's offset in the chunk.
+    pub(crate) at_offset: [[u8; 32]; 2],
+    /// Live leaves: the open chunk's count, or the full width once closed.
+    pub(crate) count: u64,
+}
+
+/// The identities over `span` at a height with `drained_count` leaves, and
+/// `(O, C)` at `offset`: the held capture body when the span has closed, the
+/// reference's open leaf chunk while it is still open.
 ///
 /// Fixed work whatever the fill (Rick, 2026-11-30 and 2026-12-04, `CA-7`):
-/// whether the span has closed, how far its open tail reaches, and where the
-/// spent output sits in it follow the spent output's position. So both
-/// sources are one full width, each slot's three fields are selected in
-/// constant time, every slot derives its key-image generator (a slot past an
-/// open chunk's leaves holds the tail's fixed padding slot, and is dropped
-/// after), the count is selected the same way, and the
-/// identity at `offset` is taken by comparing every slot. Nothing here reads
-/// the store.
-pub(crate) fn leaf_chunk_at(
+/// whether the span has closed and where the spent output sits follow the
+/// spent output's position. Both sources are one full width, each slot's
+/// three fields are selected in constant time, the count is selected the
+/// same way, and the identity at `offset` is taken by comparing every slot.
+/// Nothing here reads the store or derives a key-image generator.
+pub(crate) fn select_leaf_identities(
     span: ChunkSpan,
     drained_count: u64,
     offset: u64,
     held: &HeldBody,
     open: &OpenChunk,
-) -> Result<(WideLeafChunk, OneTimePubkey, CommitmentBytes), ClientError> {
+) -> SelectedLeaf {
     let width = SELENE_CHUNK_WIDTH;
     let closed = span.end_leaf().ct_lt(&drained_count);
     let count = u64::conditional_select(&open.count, &(width as u64), closed);
 
-    let mut slots = [PADDING_LEAF; SELENE_CHUNK_WIDTH];
+    let mut slots = [PADDING_SLOT; SELENE_CHUNK_WIDTH];
     let mut at_offset = [[0u8; 32]; 2];
     for (j, (open_slot, slot)) in open.slots.iter().zip(slots.iter_mut()).enumerate() {
         let at = j * CAPTURED_IDENTITY_BYTES;
@@ -131,13 +144,25 @@ pub(crate) fn leaf_chunk_at(
         let here = (j as u64).ct_eq(&offset);
         at_offset[0] = select_word(&at_offset[0], &output_key, here);
         at_offset[1] = select_word(&at_offset[1], &commitment, here);
-        *slot = LeafSlot {
-            output_key,
-            key_image_gen: key_image_generator(&output_key),
-            commitment,
-            cm_x,
-        };
+        *slot = [output_key, commitment, cm_x];
     }
+    SelectedLeaf {
+        slots,
+        at_offset,
+        count,
+    }
+}
+
+/// Refuse a closed leaf chunk whose held body is absent.
+///
+/// The one leaf-layer refusal, after [`select_leaf_identities`] has done its
+/// fixed work. A spend that proceeds always falls through.
+pub(crate) fn refuse_missing_leaf(
+    span: ChunkSpan,
+    drained_count: u64,
+    held: &HeldBody,
+) -> Result<(), ClientError> {
+    let closed = span.end_leaf().ct_lt(&drained_count);
     // The one refusal, on the selected source only: a closed chunk with no
     // held body.
     if bool::from(closed & !held.held) {
@@ -146,18 +171,59 @@ pub(crate) fn leaf_chunk_at(
             layer: 0,
         });
     }
+    Ok(())
+}
+
+/// The wide leaf chunk of `selected`: a key-image generator for every slot,
+/// then the chunk's constructor, which writes [`PADDING_LEAF`] past the count.
+///
+/// # Errors
+///
+/// [`ClientError::Store`] ([`StoreError::CorruptMeta`]) when the selected
+/// count is zero. A spent output's chunk holds a leaf.
+pub(crate) fn wide_leaf_from_identities(
+    selected: &SelectedLeaf,
+) -> Result<(WideLeafChunk, OneTimePubkey, CommitmentBytes), ClientError> {
+    let mut slots = [PADDING_LEAF; SELENE_CHUNK_WIDTH];
+    for (slot, [output_key, commitment, cm_x]) in slots.iter_mut().zip(selected.slots) {
+        *slot = LeafSlot {
+            output_key,
+            key_image_gen: key_image_generator(&output_key),
+            commitment,
+            cm_x,
+        };
+    }
     // The chunk's one constructor writes the padding leaf over every slot
     // past the count, by a constant-time select over all of them. A count of
     // zero is a chunk with no leaf, which a spent output's chunk is not.
-    let count = LeafCount::new(usize::try_from(count).expect("a chunk's width fits usize")).ok_or(
-        StoreError::CorruptMeta("the spent output's leaf chunk has no leaf"),
-    )?;
-    let [output_key, commitment] = at_offset;
+    let count =
+        LeafCount::new(usize::try_from(selected.count).expect("a chunk's width fits usize"))
+            .ok_or(StoreError::CorruptMeta(
+                "the spent output's leaf chunk has no leaf",
+            ))?;
+    let [output_key, commitment] = selected.at_offset;
     Ok((
         WideLeafChunk::new(slots, count),
         OneTimePubkey::from_bytes(output_key),
         CommitmentBytes::from_bytes(commitment),
     ))
+}
+
+/// The leaf chunk over `span` at a height with `drained_count` leaves, and
+/// the identity `(O, C)` at `offset` in it.
+///
+/// [`select_leaf_identities`], then [`refuse_missing_leaf`], then
+/// [`wide_leaf_from_identities`]. The three are the leaf layer's whole work.
+pub(crate) fn leaf_chunk_at(
+    span: ChunkSpan,
+    drained_count: u64,
+    offset: u64,
+    held: &HeldBody,
+    open: &OpenChunk,
+) -> Result<(WideLeafChunk, OneTimePubkey, CommitmentBytes), ClientError> {
+    let selected = select_leaf_identities(span, drained_count, offset, held, open);
+    refuse_missing_leaf(span, drained_count, held)?;
+    wide_leaf_from_identities(&selected)
 }
 
 #[cfg(test)]

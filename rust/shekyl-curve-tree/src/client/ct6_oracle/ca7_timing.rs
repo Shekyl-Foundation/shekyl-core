@@ -305,8 +305,8 @@ fn ca7_assembly_timing() {
 
 /// CA-7's sub-step diagnostic (CRYPTO_AUDIT.md §7, after the fourth
 /// registered session): the same tree, classes and schedule, each call made
-/// through [`CurveTreeClient::assemble_marked`], which runs the assembler's
-/// steps in order and marks the end of each. Every step's duration gets the
+/// through [`CurveTreeClient::assemble_marked`], which calls the assembler's
+/// own steps and marks the end of each. Every step's duration gets the
 /// pass, information and null lines; the positive control's spin follows the
 /// last step, so it reads on the total only. Run with its predictions
 /// registered (shekyl-dev `claude/CA7_SUBSTEP_REGISTRATION_<date>.md`):

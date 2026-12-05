@@ -1465,10 +1465,10 @@ and the sealed store defend there. The capture table is plaintext on disk until 
   still holds the spend's reference block (assembly refuses any other) and the tree holds the
   output registered and resolved; candidate selection and the balance decide this by one predicate.
   Selection reads the tree's readiness for each build. The balance reads a published copy: the
-  refresh publishes it when its ingest is done, and every tree change that can take readiness away
-  publishes what it leaves inside the same actor handler, on success and on failure. A rollback, an
-  in-place rebuild and the sweep publish it whole; an ingested block, whose ring row evicts the
-  oldest, publishes the ring's span. A refresh that fails part-way, or runs the tree far past the
+  refresh publishes it when its ingest is done, and every handler that can change what a spend
+  can be served publishes the whole readiness it leaves, anchors and ready set together, on
+  success and on failure: an ingested block, a rollback, an in-place rebuild and the sweep.
+  A refresh that fails part-way, or runs the tree far past the
   ledger, leaves no readiness the tree no longer serves. Selection leaves any other
   output out and, when the send needs it, refuses `-29111 SPEND_UNAVAILABLE_REBUILDING`; the
   actor's refusal is the backstop, read the same way. The balance shows those funds in their own

@@ -73,8 +73,8 @@ use crate::types::{
 mod capture;
 mod open_tail;
 
-pub(crate) use open_tail::OpenChunk;
 use open_tail::OpenLeafTail;
+pub(crate) use open_tail::{IdentitySlot, OpenChunk, PADDING_SLOT};
 
 pub(crate) use capture::{
     ChunkSpan, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT, CAPTURED_IDENTITY_COMMITMENT_AT,

@@ -4621,11 +4621,12 @@ async fn a_rollback_the_refresh_does_not_finish_leaves_the_balance_agreeing_with
     );
 }
 
-/// An ingest publishes the ring's span (`CA-7`): during a long refresh the
-/// tree ingests far past the ledger before the merge, and its snapshot ring
-/// drops the ledger's reference block, which assembly then refuses
-/// (`ReferenceOutsideSnapshotRing`). The balance must say so with selection,
-/// though nothing but ingests ran since the last full publication.
+/// An ingest publishes the readiness it leaves, including the ring's span
+/// (`CA-7`): during a long refresh the tree ingests far past the ledger
+/// before the merge, and its snapshot ring drops the ledger's reference
+/// block, which assembly then refuses (`ReferenceOutsideSnapshotRing`). The
+/// balance must say so with selection, though nothing but ingests ran since
+/// the last publication.
 #[tokio::test]
 async fn a_reference_the_ring_has_evicted_leaves_the_balance_agreeing_with_selection() {
     let (ledger, _dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;

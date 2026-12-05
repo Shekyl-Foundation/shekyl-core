@@ -75,18 +75,14 @@ impl SpendReadiness {
 /// The [`SpendReadiness`] the balance reads, shared by every clone of the
 /// curve-tree handle.
 ///
-/// What is published never claims more than the tree serves. A tree change
-/// that can take readiness away publishes the readiness it leaves inside the
-/// same actor handler, on success and on failure alike: a rollback, an
-/// in-place rebuild and an offer's sweep publish it whole; an ingested block,
-/// which only adds outputs but moves the ring past its oldest height,
-/// publishes the ring's span with the outputs already published
-/// ([`Self::publish_after_ingest`]). A client that cannot read its
-/// readiness, such as one a failed rollback poisoned, publishes `None`. A
-/// registration only adds and leaves the copy as it was; the refresh
-/// publishes the whole readiness once its ingest is done. `None` before the
-/// first publication, and once the actor has stopped, means nothing is
-/// ready.
+/// What is published never claims more than the tree serves. Every handler
+/// that can change it publishes the whole readiness it leaves, on success
+/// and on failure alike: an ingested block, a rollback, an in-place rebuild
+/// and an offer's sweep. One read ([`SpendReadiness::read`]), so the anchor
+/// span and the ready set are one state. A client that cannot read its
+/// readiness, such as one a failed rollback poisoned, publishes `None`. The
+/// refresh publishes again once its ingest is done. `None` before the first
+/// publication, and once the actor has stopped, means nothing is ready.
 #[derive(Clone, Default)]
 pub(crate) struct PublishedReadiness(Arc<RwLock<Option<Arc<SpendReadiness>>>>);
 
@@ -94,29 +90,6 @@ impl PublishedReadiness {
     /// Replace the published readiness.
     pub(crate) fn publish(&self, readiness: Option<Arc<SpendReadiness>>) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = readiness;
-    }
-
-    /// Publish the ring's span after an ingested block, with the outputs
-    /// already published. A block only adds to the ready set, but its ring
-    /// row evicts the oldest in the same step, which can take a published
-    /// reference away. Nothing published stays nothing; a ring that cannot
-    /// be read publishes `None`.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::Store`] when the ring cannot be read.
-    pub(crate) fn publish_after_ingest(&self, client: &CurveTreeClient) -> Result<(), ClientError> {
-        let Some(before) = self.read() else {
-            return Ok(());
-        };
-        let after = client.snapshot_span().map(|anchors| {
-            Arc::new(SpendReadiness {
-                anchors,
-                ready: Arc::clone(&before.ready),
-            })
-        });
-        self.publish(after.as_ref().ok().cloned());
-        after.map(drop)
     }
 
     /// The readiness last published.
