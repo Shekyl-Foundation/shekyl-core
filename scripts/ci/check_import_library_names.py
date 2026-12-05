@@ -176,29 +176,53 @@ def selftest_wrapper(form: WrapperForm) -> list[str]:
         link_dir = scratch / "rustcAbC123"
         link_dir.mkdir()
         def_file = link_dir / "ncrypt.dll_imports.def"
-        def_file.write_text("LIBRARY ncrypt.dll\nEXPORTS\nNCryptFreeObject\n", encoding="utf-8")
         requested = link_dir / "ncrypt.dll_imports.lib"
+        # Two .def files for one DLL. The stem is the same; only the bytes
+        # differ, which is what the wrapper's hash is there to separate.
+        first_def = "LIBRARY ncrypt.dll\nEXPORTS\nNCryptFreeObject\n"
+        second_def = "LIBRARY ncrypt.dll\nEXPORTS\nNCryptFreeObject\nNCryptIsKeyHandle\n"
+        stable_name = re.compile(
+            rf"ncrypt\.dll_imports_[0-9a-f]{{{form.hash_hex_digits}}}\.lib"
+        )
 
         def run(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run([str(WRAPPER), *args], env=env, cwd=scratch,
                                   capture_output=True, text=True)
 
-        done = run("-d", str(def_file), "-D", "ncrypt.dll", "-l", str(requested),
-                   "-m", "i386:x86-64")
-        seen = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-        if done.returncode != 0:
-            wrong.append(f"the wrapper failed on rustc's call: {done.stderr.strip()}")
+        def stable_library(body: str) -> tuple[int, str, list[str], str]:
+            def_file.write_text(body, encoding="utf-8")
+            if log.exists():
+                log.unlink()
+            done = run("-d", str(def_file), "-D", "ncrypt.dll", "-l", str(requested),
+                       "-m", "i386:x86-64")
+            seen = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+            lib_arg = ""
+            if "-l" in seen:
+                lib_arg = seen[seen.index("-l") + 1]
+            return done.returncode, lib_arg, seen, done.stderr
+
+        code, lib_arg, seen, stderr = stable_library(first_def)
+        if code != 0:
+            wrong.append(f"the wrapper failed on rustc's call: {stderr.strip()}")
         elif not seen or seen[0] != str(link_dir):
             wrong.append(f"dlltool did not run from the library's folder: {seen[:1]}")
+        elif not stable_name.fullmatch(lib_arg):
+            wrong.append(f"dlltool was given {lib_arg!r}, not the stable relative name")
         else:
-            lib_arg = seen[seen.index("-l") + 1]
-            if not re.fullmatch(rf"ncrypt\.dll_imports_[0-9a-f]{{{form.hash_hex_digits}}}\.lib",
-                                lib_arg):
-                wrong.append(f"dlltool was given {lib_arg!r}, not the stable relative name")
             if not requested.is_file():
                 wrong.append("the library is not at the path rustc asked for")
             if (link_dir / lib_arg).exists():
                 wrong.append("the stable-named library was left beside it")
+        code2, lib_arg2, _seen2, stderr2 = stable_library(second_def)
+        if code2 != 0:
+            wrong.append(f"the wrapper failed on the second def: {stderr2.strip()}")
+        elif not stable_name.fullmatch(lib_arg2):
+            wrong.append(f"the second def was named {lib_arg2!r}, not the stable relative name")
+        elif lib_arg and lib_arg == lib_arg2:
+            wrong.append(
+                "two .def files for one DLL produced the same stable name "
+                f"({lib_arg}); the hash does not separate them"
+            )
         refused = run("-d", str(def_file), "-D", "ncrypt.dll")
         if refused.returncode != EXIT_UNASKED or "refused" not in refused.stderr:
             wrong.append("a call with no -l was not refused")
