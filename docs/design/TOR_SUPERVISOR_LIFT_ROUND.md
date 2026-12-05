@@ -188,7 +188,7 @@ persona holds one Tor instance:
 
 Today the only production Tor launches are:
 
-- the daemon's, through `shekyl-tor-control-daemon/src/ephemeral/spawn.rs:227`;
+- the daemon's, through `shekyl-tor-supervisor/src/ephemeral/spawn.rs:213` (`shekyl-tor-control-daemon` until the fold);
 - the persona host's, through `shekyl-p-host/src/host.rs:422–481`, which calls
   `WalletTorControl::spawn` (`shekyl-tor-control-wallet/src/service.rs:487`).
 
@@ -649,7 +649,7 @@ Process-wide state outside the crate, each with a disposition:
 ### 5.2 Roots, across processes
 
 `sweep_stale_data_dirs(parent, spare)` removes every entry under `parent`
-whose name starts with `ephemeral-tor-` (`shekyl-tor-control-daemon/src/data_dir.rs:31–104`).
+whose name starts with `ephemeral-tor-` (`shekyl-tor-control-daemon/src/data_dir.rs`, lines 31 to 104 at `a77fbb4af8`, before the fold).
 Two instances under one parent would delete each other's live directories.
 There is also a contrived case today: a wallet file named `ephemeral-tor-…`
 placed in the daemon's data directory would have its `.tor` directory, its
@@ -1003,9 +1003,10 @@ The lift has two validation surfaces, so it is **two PRs** (rule 119; Rick,
   - `FOLLOWUPS`: the `TSR-W2` part removed;
   - a `changelog.d` fragment.
 
-  `shekyl-tor-control-daemon/src/lib.rs:38–41` ("no vanguard `SETCONF` …
-  vanguards stay the wallet's") went stale at `TSR-W1`. That text moves with
-  the fold and is corrected there.
+  The crate doc's "no vanguard `SETCONF` … vanguards stay the wallet's"
+  (`shekyl-tor-control-daemon/src/lib.rs`, lines 41 to 43 at `a77fbb4af8`)
+  went stale at `TSR-W1`. The fold moves it and corrects it
+  (`shekyl-tor-supervisor/src/lib.rs:38–41`).
 
 ---
 
