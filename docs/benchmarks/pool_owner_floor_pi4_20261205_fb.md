@@ -11,9 +11,12 @@ the raw lines are
 about 0.37 ms for each held spend it looks up, against about 6.6 ms for
 each entry the door judged on 2026-12-03. With the design load's 28
 spends held, the paying flood's reconciles end at 10.6 ms, where they
-ended at 186 ms. At that rate a pool at its genesis limit (about 2,800
-design-load spends) costs about 1 s of the owner's thread a block, where
-it cost about 19 s. The relayed lane's last spend waits 2.49 s at three
+ended at 186 ms. Scaled from those 28 at the same rate, a pool at its
+genesis limit (about 2,800 design-load spends) would cost about 1 s of
+the owner's thread a block, where it would have cost about 19 s; that is
+an estimate, not a reading, though a lookup's work does not grow with
+the pool. A pop or a switch still sends every entry to the door, at
+2026-12-03's cost per entry. The relayed lane's last spend waits 2.49 s at three
 workers with the block pipeline idle and 2.50 s busy, against 2.67 s and
 2.70 s.
 
