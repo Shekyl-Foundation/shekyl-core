@@ -65,6 +65,24 @@ impl Leg {
         }
     }
 
+    /// Whether this leg is this computer: an IP address, reached directly,
+    /// that [`crate::listen::is_loopback_ip`] accepts.
+    ///
+    /// An onion, a local socket, a pipe, and any address reached through a
+    /// proxy are another machine. The proxy may itself sit on this computer;
+    /// the node it reaches does not. A new leg kind has to say which it is.
+    #[must_use]
+    pub fn on_this_computer(&self) -> bool {
+        match self {
+            Self::Ip { addr, proxy: None } => crate::listen::is_loopback_ip(addr.ip()),
+            Self::Ip { .. } | Self::Onion { .. } => false,
+            #[cfg(unix)]
+            Self::Socket(_) => false,
+            #[cfg(windows)]
+            Self::Pipe(_) => false,
+        }
+    }
+
     /// The network exposure warnings for a configured channel endpoint.
     #[must_use]
     pub fn disclosures(&self, label: &str) -> crate::network_posture::DaemonDisclosures {
@@ -213,5 +231,42 @@ impl Leg {
                 cause: format!("the SOCKS proxy {proxy}: {e}"),
             })?;
         Ok(LegStream::Tcp(tcp))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    use super::Leg;
+
+    fn v4(octets: [u8; 4], port: u16) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::from(octets)), port)
+    }
+
+    /// This computer is an unproxied loopback IP, including the mapped
+    /// spelling of the same address. A proxy, a public address, an onion,
+    /// and a local socket or pipe are another machine. Red edit: decide
+    /// this from [`Leg`]'s display, and a proxied loopback prints as
+    /// loopback.
+    #[test]
+    fn this_computer_is_an_unproxied_loopback_address() {
+        let loopback = v4([127, 0, 0, 1], 11_029);
+        let proxy = v4([127, 0, 0, 1], 9050);
+        assert!(Leg::ip(loopback, None).on_this_computer());
+        assert!(Leg::ip(v4([127, 0, 0, 2], 1), None).on_this_computer());
+        assert!(
+            Leg::ip(SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 1), None).on_this_computer()
+        );
+        let mapped: SocketAddr = "[::ffff:127.0.0.1]:1".parse().expect("a mapped address");
+        assert!(Leg::ip(mapped, None).on_this_computer());
+
+        assert!(!Leg::ip(loopback, Some(proxy)).on_this_computer());
+        assert!(!Leg::ip(v4([10, 0, 0, 5], 1), None).on_this_computer());
+        assert!(!Leg::onion(format!("{}.onion", "a".repeat(56)), 11_029, proxy).on_this_computer());
+        #[cfg(unix)]
+        assert!(!Leg::Socket(std::path::PathBuf::from("/tmp/shk.sock")).on_this_computer());
+        #[cfg(windows)]
+        assert!(!Leg::Pipe(r"\\.\pipe\shekyl".into()).on_this_computer());
     }
 }

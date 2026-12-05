@@ -334,10 +334,10 @@ and C++ calls it once per listener from a loop over admin and restricted
 instances (lines 175, 194 and 287 to 326 of `src/daemon/daemon.cpp` at `e8838b0095`).
 After the cutover it takes the core handle and nothing else. The Rust
 server builds its whole listener set from the RPC section: every
-`rpc-admin-listen` endpoint at the `admin` preset and every `rpc-view-listen`
-endpoint at the `view` preset (`RPC_CHANNEL.md` §6.1), each loopback only by RT-14
-([`RPC_CHANNEL.md`](RPC_CHANNEL.md), RT-14), the origin list, and the one
-connection cap. There is no per-listener C++ loop and no admin-or-restricted
+`rpc-view-listen` endpoint at the `view` preset (`RPC_CHANNEL.md` §6.1),
+loopback only by RT-14 ([`RPC_CHANNEL.md`](RPC_CHANNEL.md), RT-14), the
+origin list, and the one connection cap. No plaintext listener holds the
+full grant set: the owner's socket and the `rpc-listen` channel do (RT-W12). There is no per-listener C++ loop and no admin-or-restricted
 parameter; the C++ `rpcs` vector, the second `core_rpc_server` built for the
 restricted port, and `core_rpc_server::init`'s reading of options go.
 
@@ -802,7 +802,7 @@ a chain.
 | `daemon_down_hint` in [`rust/shekyl-cli/src/main.rs`](../../rust/shekyl-cli/src/main.rs) | its daemon-down message prints the daemon's network spelling | — |
 | `contrib/tor/shekyl-over-tor.sh` at `d26148535e` (deleted by commit (f1)) | passes `--detach`, retired in V3.1, so it is broken today (DC-F8); rewritten or deleted | — |
 | [`Dockerfile`](https://github.com/Shekyl-Foundation/shekyl-core/blob/842d36361c/Dockerfile) | spelling; drops `--non-interactive` | — |
-| the GUI sidecar (`shekyl-gui-wallet`, `daemon_manager.rs`) | passes `--rpc-admin-listen none --rpc-view-listen 127.0.0.1:<port>` (`INPUT_GRAMMAR.md` §5); a PR in that repository, merged with the cutover | Observed 2026-10-22 (DC-Q8): `shekyl-gui-wallet` dev `479fa1e`, built against this repository's dev `11f8fd1f0`, spawned its bundled `shekyld` with exactly `--rpc-admin-listen none --rpc-view-listen 127.0.0.1:<port> --data-dir <dir>` (`--data-dir` its own word, no `--non-interactive`), and `get_info` answered from the view listener 2.6 s after the spawn. The absent managed Tor is [TB-12](TOR_BUNDLE_DISTRIBUTION.md). The forced stop and the mainnet listener are the FOLLOWUPS rows this section owns |
+| the GUI sidecar (`shekyl-gui-wallet`, `daemon_manager.rs`) | passes `--rpc-view-listen 127.0.0.1:<port>` and no `rpc-admin-listen`, which is refused at start (`INPUT_GRAMMAR.md` §5, RT-W12); a PR in that repository, merged with the cutover | Observed 2026-10-22 (DC-Q8): `shekyl-gui-wallet` dev `479fa1e`, built against this repository's dev `11f8fd1f0`, spawned its bundled `shekyld` with exactly `--rpc-admin-listen none --rpc-view-listen 127.0.0.1:<port> --data-dir <dir>` (`--data-dir` its own word, no `--non-interactive`), and `get_info` answered from the view listener 2.6 s after the spawn. The absent managed Tor is [TB-12](TOR_BUNDLE_DISTRIBUTION.md). The forced stop and the mainnet listener are the FOLLOWUPS rows this section owns |
 | `shekyl-dev`: configuration examples, unit files, the stressnet playbook, the Foundation seed recipe (roles only, rule 37) | TOML files at the system path; an explicit `in-peers` goes; a change in that repository under its own authorisation | — |
 
 ### 5.2 Gates
@@ -930,8 +930,8 @@ exit status is 2.
 2. **Read a SOCKS credential** from the process list, a log, the
    effective-configuration line or a bug report. Route: file only, shown as
    set, held in Rust, zeroized (§2.5).
-3. **Drive the admin listener from a web page.** A wildcard origin lets any
-   page in the operator's browser read and call the plaintext admin
+3. **Drive a plaintext listener from a web page.** A wildcard origin lets any
+   page in the operator's browser read and call the plaintext view
    listener. Route: the origin kind accepts only explicit origins
    (`INPUT_GRAMMAR.md` §5). Today a `*` is worse than permissive: it aborts
    the daemon (DC-F10).
@@ -1019,8 +1019,8 @@ before the first production commit:
    a notify spawn through `tools::spawn`, then the managed Tor's exit, whose
    `child.wait()` does not return its status.
 
-Interactions: RT-W10 takes `rpc-listen` from reserved to live and makes
-`rpc-admin-listen` a REJECTED row; RT-16 adds the service run mode on top of
+Interactions: RT-W10 takes `rpc-listen` from reserved to live and RT-W12
+makes `rpc-admin-listen` an X row, refused at start; RT-16 adds the service run mode on top of
 the Rust `main()`, and RT-W14's SCM dispatcher hooks the entry of §2.2
 step 1; slice 4 deletes the C++ peer-list handler; the RD and
 chain-sync lanes do not touch the option surface.

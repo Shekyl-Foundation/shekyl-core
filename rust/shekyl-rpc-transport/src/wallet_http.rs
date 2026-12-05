@@ -5,7 +5,7 @@
 
 //! A synchronous client for an external wallet RPC listener.
 
-use crate::http_client::{HttpClient, TransportTls};
+use crate::http_client::HttpClient;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
 use zeroize::Zeroizing;
@@ -43,7 +43,7 @@ impl WalletHttp {
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
-        let client = HttpClient::new(proxy, TransportTls::Off).map_err(|e| e.to_string())?;
+        let client = HttpClient::new(proxy).map_err(|e| e.to_string())?;
         Ok(Self {
             client,
             uri,

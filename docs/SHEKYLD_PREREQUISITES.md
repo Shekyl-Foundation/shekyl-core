@@ -72,11 +72,12 @@ exists (`src/rpc/core_rpc_server.h`,
 `src/rpc/core_rpc_server.cpp:2234–2305`). It loops
 `getblocktemplate` → `find_nonce_for_given_block` (RandomX longhash) →
 `submitblock` for the requested count. It is an armed test lever
-(`RPC_CHANNEL.md` §6.1): served on the admin listener only, and only
+(`RPC_CHANNEL.md` §6.1): served on the owner's socket only, and only
 when the daemon starts with `--dev-rpc`, which it announces in its log.
 Without the switch the RPC layer refuses it on every network, so the
-integration harness starts the daemon with `--dev-rpc` and connects to
-the admin listener.
+integration harness starts the daemon with `--dev-rpc` and a private
+`--rpc-socket-dir`, and calls it on the socket there. No plaintext
+listener serves it: the full-access one is deleted (RT-W12).
 
 **Proof-of-life tests.** The Python functional tests that
 historically demonstrated `--regtest` + `generateblocks` invocation
@@ -100,9 +101,11 @@ shekyld \
   --clearnet off --tor off \
   --dev-difficulty 1 \
   --data-dir ~/shekyl-regtest \
-  --log-file ~/shekyl-regtest/shekyld.log \
-  --rpc-admin-listen 127.0.0.1:28081
+  --log-file ~/shekyl-regtest/shekyld.log
 ```
+
+Run as its owner, the daemon serves this account on the owner's socket in
+the session directory; `shekyl-cli --network regtest` reaches it there.
 
 The chain persists across daemon restarts in the data directory. It
 cannot sit under a directory another account can write, `/tmp` included:

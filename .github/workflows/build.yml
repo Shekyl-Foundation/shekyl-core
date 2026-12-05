@@ -793,8 +793,8 @@ jobs:
       - name: smoke-test daemon boot and stop
         shell: pwsh
         # The daemon's runtime gate on Windows: boot the built shekyld.exe
-        # offline on regtest with a fresh data directory and a free RPC port,
-        # wait until it answers daemon_status, ask it to stop over
+        # offline on regtest with a fresh data directory, wait until it
+        # answers daemon_status on its owner's pipe, ask it to stop over
         # daemon_stop, and assert it exits 0 within a timeout having
         # created its chain store
         # (scripts/ci/daemon_boot_stop_smoke.ps1, which asserts each of its

@@ -414,7 +414,6 @@ proposal**, `bond_due.rs` `DueBlock`, awaiting Rick):
 | At due | Class | Why |
 | --- | --- | --- |
 | the node has discarded the shard's bodies (`Discarded`) | ending 4, at once | the recovery fetch that would bring them back is not built, so nothing the wallet can do recovers them |
-| the wallet's daemon is not this computer's node (`LocalNodeRequired`) | limited | recovers when the owner switches back |
 | the node's reply does not match the scanned chain (`DaemonMismatch`) | limited | a reorg or a bad node; either can clear |
 | the body store could not write (`StoreFailed`) | limited | a full disk can be freed |
 | a market plan's named shard is not final (`NotFinal`) | limited | it can become final |

@@ -441,7 +441,7 @@ async fn fetch(
     batch: NonZeroUsize,
     out: &std::path::Path,
 ) -> Result<(), Failure> {
-    let rpc = HttpRpc::new(daemon).await?;
+    let rpc = HttpRpc::new(daemon)?;
     let mut writer = CorpusWriter::create(
         BufWriter::new(File::create(out)?),
         chain,

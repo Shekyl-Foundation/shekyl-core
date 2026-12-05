@@ -197,13 +197,6 @@ pub enum UnstakeError {
          chain disagree; resync and retry"
     )]
     NoBondRecord,
-    /// The exit's record fetch was given a plaintext daemon address that
-    /// is not this computer. An enrolled channel is not this refusal.
-    #[error("exit transport: {detail}")]
-    Transport {
-        /// The constructor's own reason.
-        detail: String,
-    },
     /// The exit's funding inputs are no longer current — retry against a
     /// fresh snapshot.
     #[error(
@@ -741,17 +734,9 @@ where
 
         let release_rpc = open_chain_reader(daemon, EXIT_FETCH_TIMEOUT)
             .await
-            .map_err(|error| match error {
-                ChainOpen::PlaintextNotLocal => UnstakeError::Transport {
-                    detail: shekyl_rpc_transport::PLAINTEXT_NOT_THIS_COMPUTER.to_owned(),
-                },
-                ChainOpen::Channel { fault, detail } => {
-                    tracing::warn!(%detail, "the exit could not open the channel");
-                    UnstakeError::DaemonTarget(shekyl_rpc_client::DaemonFault::Channel(fault))
-                }
-                ChainOpen::Unusable(error) => UnstakeError::DaemonUnreachable {
-                    detail: error.to_string(),
-                },
+            .map_err(|ChainOpen { fault, detail }| {
+                tracing::warn!(%detail, "the exit could not open the channel");
+                UnstakeError::DaemonTarget(shekyl_rpc_client::DaemonFault::Channel(fault))
             })?;
 
         let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();

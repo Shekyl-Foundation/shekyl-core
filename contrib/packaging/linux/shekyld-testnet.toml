@@ -72,7 +72,8 @@
 
 # The managed Tor binary; tor = managed only. It is verified against the
 # pin wherever it is.
-# Default: tor/tor beside the executable, else the version-exact bundle directory under /opt/shekyl/ on Unix.
+# Default: tor/tor beside the executable, else the version-exact bundle
+# directory under /opt/shekyl/ on Unix.
 # tor-file = "/path"
 
 # A SOCKS proxy for clearnet dials.
@@ -138,17 +139,14 @@
 # The authenticated channel's listeners: enrolled clients reach the node
 # here over the Noise channel, from this host or another. Any address, a
 # wildcard included; `none` is no channel listener.
-# rpc-listen = "none"
+# Default: for a service, 127.0.0.1 and the network's channel port; for a
+# node run as its owner, none.
+# rpc-listen = ["127.0.0.1:12029"]
 
 # The directory for the owner's socket, where the account has no session
 # directory (a test host). It must be local, owned by this account, with
 # mode 0700. Unset uses the session directory.
 # rpc-socket-dir = "/path"
-
-# The plaintext full-access listeners, loopback only; `none` is no admin
-# listener.
-# Default: 127.0.0.1 and the network's rpc port.
-# rpc-admin-listen = ["127.0.0.1:12029"]
 
 # The plaintext view listeners, loopback only; an address with no port
 # takes the network's view port.
