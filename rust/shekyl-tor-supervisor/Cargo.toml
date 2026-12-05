@@ -13,6 +13,12 @@ repository.workspace = true
 description = "One managed Tor instance's driver, shared as code by every host that runs one (TSR-W2)"
 publish = false
 
+[features]
+# The `PinSource::Unchecked` arm: a launch of a binary a test names, not
+# checked against the pin. Only dev-dependency edges enable it
+# (scripts/ci/check_test_only_features.py); it enables the client's arm.
+unpinned-tor-for-tests = ["shekyl-tor-control-client/unpinned-tor-for-tests"]
+
 [dependencies]
 # The core the driver folds, its reports, the onion's verdict and its id;
 # the Tor control protocol, the SP-T0c binary pin gate, the managed launch
@@ -26,6 +32,9 @@ shekyl-tor-control-client = { path = "../shekyl-tor-control-client" }
 shekyl-tor-status = { path = "../shekyl-tor-status" }
 # The engine clock a probe's mint is dated on.
 shekyl-timing-engine = { path = "../shekyl-timing-engine" }
+# The instance's own draw source for its probe delays, handed in at start
+# (TOR_SUPERVISOR_LIFT_ROUND.md §5.3): the trait only.
+shekyl-draw-rng = { path = "../shekyl-draw-rng" }
 # The probe's SOCKS route and its isolation username; the probe of the
 # instance's own onion dials through its Tor's SOCKS port with that pair
 # (`TOR_SUPERVISOR.md` §4.5).

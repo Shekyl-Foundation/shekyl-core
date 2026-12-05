@@ -34,7 +34,6 @@ use shekyl_daemon_rpc::tor_facts::{TorFacts, TorFuture, TorHandle};
 use shekyl_draw_rng::RelayRng;
 use shekyl_node::Network;
 use shekyl_p2p::{SupervisorFeeds, TOR_SOCKS_TIMEOUT};
-use shekyl_timing_engine::Handle;
 use shekyl_timing_engine::{Clock, EngineError, MonotonicClock, OwnerClass};
 use shekyl_tor_control_client::binary::{
     discover_and_verify, discover_and_verify_at, TorBinaryError,
@@ -46,15 +45,16 @@ use shekyl_tor_control_client::control::{
 use shekyl_tor_control_client::directory_cache::GuardState;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{
-    clock_evidence_of, directory_content_input_of, input_of, wire_cause, Action, Cause, Core,
-    Input, ManagedRunning, NetworkView, Policy, Produced, Space, Step, READING_WAIT,
+    clock_evidence_of, directory_content_input_of, input_of, wire_cause, Action, Core, Input,
+    ManagedRunning, NetworkView, Policy, Produced, Space, Step, READING_WAIT,
 };
 use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMode};
 use shekyl_tor_status::{held_at_start_sentence, install_sentence, TorStatus};
 use shekyl_tor_supervisor::{
-    space_needed, sweep_stale_data_dirs, Beside, ClaimedRoot, DaemonTorControl,
-    DaemonTorStartError, InstanceHost, InstanceRoot, IsolationPair, KeptDataDir, RootRefused,
-    RouteDown, RouteMark, Said, TorDeath,
+    classify_pin, space_needed, sweep_stale_data_dirs, Beside, ClaimedRoot, DaemonTorControl,
+    DaemonTorStartError, FreeSpace, InstanceEnd, InstanceHost, InstanceRoot, IsolationPair,
+    KeptDataDir, OnionPorts, OnionSource, PinSource, RootRefused, RouteDown, RouteMark, Said,
+    Start, TorDeath,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -337,6 +337,22 @@ impl std::fmt::Display for SupervisorEnd {
     }
 }
 
+impl From<InstanceEnd> for SupervisorEnd {
+    /// The instance's end, in the daemon's words: one variant each.
+    fn from(end: InstanceEnd) -> Self {
+        match end {
+            InstanceEnd::NoScheduler(error) => Self::NoScheduler(error),
+            InstanceEnd::TorRoot(refused) => Self::TorRoot(refused.into()),
+            InstanceEnd::NoOnionKey => Self::NoOnionKey,
+            InstanceEnd::NoProbeIsolation => Self::NoProbeIsolation,
+            InstanceEnd::NoGuardDraw => Self::NoGuardDraw,
+            InstanceEnd::UnpinnedPublish => Self::UnpinnedPublish,
+            InstanceEnd::UnroutedPublish => Self::UnroutedPublish,
+            InstanceEnd::NoGuardManager => Self::NoGuardManager,
+        }
+    }
+}
+
 /// A refused claim of the managed Tor's root, as it is said: the end is
 /// cloned and compared, and the refusal's I/O error is neither.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -464,41 +480,6 @@ pub fn pin_warning(binary: Option<&Path>, clearnet_on: bool) -> Option<String> {
         .map(|error| pin_warning_line(&error, clearnet_on))
 }
 
-/// What a refused pin means. The supervisor's core takes [`PinClass::input`];
-/// the posture names [`PinClass::cause`]. One match produces both, so the
-/// warning cannot speak a cause the core does not take.
-struct PinClass {
-    input: Input,
-    cause: Cause,
-}
-
-/// The pin's classification. A missing discovery and a platform with no
-/// managed Tor are their own inputs. Every other failure is a binary that
-/// was found and refused, and it was not executed.
-fn classify_pin(error: &TorBinaryError) -> PinClass {
-    match error {
-        TorBinaryError::NotFound { .. } => PinClass {
-            input: Input::BundleMissing,
-            cause: Cause::BundleMissing,
-        },
-        TorBinaryError::Unavailable { .. } => PinClass {
-            input: Input::Unavailable,
-            cause: Cause::Unavailable,
-        },
-        TorBinaryError::NotAFile(_)
-        | TorBinaryError::NotExecutable(_)
-        | TorBinaryError::NotTheExecutable(_)
-        | TorBinaryError::Io { .. }
-        | TorBinaryError::UnexpectedEntry { .. }
-        | TorBinaryError::UnsafeLoaderPath(_)
-        | TorBinaryError::MissingFile { .. }
-        | TorBinaryError::HashMismatch { .. } => PinClass {
-            input: Input::PinRefused,
-            cause: Cause::PinRefused,
-        },
-    }
-}
-
 /// A pin error in words: the class's install sentence, then the error,
 /// whose display is the detail. A refusal names the file and the reason; a
 /// `NotFound` lists `searched`. The status carries neither (Rick,
@@ -610,25 +591,6 @@ enum Supervises {
     Unmanaged(TorSetting),
 }
 
-/// Where the managed Tor's onion key comes from.
-enum OnionSource {
-    /// A new key at this boot (PWD-E7), held for the boot.
-    PerBoot,
-    /// The operator's key (`tor-onion-key-file`), loaded by the walk: the
-    /// same onion at every boot.
-    Persistent(OnionIdentity),
-}
-
-/// Where the binary a launch runs comes from.
-enum PinSource {
-    /// Discovered and checked against the pin: at the configured path, or
-    /// the bundle's.
-    Discover(Option<PathBuf>),
-    /// A binary a test names, not checked (`unpinned-tor-for-tests`).
-    #[cfg(all(test, unix))]
-    Unchecked(shekyl_tor_control_client::binary::VerifiedTorBinary),
-}
-
 impl Supervises {
     /// The Tor setting this is.
     fn setting(&self) -> TorSetting {
@@ -683,48 +645,31 @@ async fn drive(
     };
     let to_node = node.poster();
     let to_instance = instance.poster();
-    // Named, not claimed: the driver claims it before its first launch.
-    let start = ManagedStart {
-        pin,
-        onion,
-        policy,
-        virtual_port,
+    let start = Start {
+        host: NodeHost::new(network.clone(), to_node.clone()),
+        beside: NodeBeside::new(to_node, network.clone(), virtual_port, forward),
+        // Named, not claimed: the driver claims it before its first launch.
         root: InstanceRoot::at(&tor_root),
+        onion,
+        pin,
+        ports: OnionPorts {
+            virtual_port,
+            max_streams: MAX_STREAMS,
+        },
         socks_timeout: SOCKS_TIMEOUT,
+        engine: network.engine(),
+        draws: Box::new(NetworkDraws::new(network.clone())),
+        free_space: shekyl_node::free_bytes,
+        policy,
     };
-    let host = NodeHost::new(network.clone(), to_node.clone());
-    let beside = NodeBeside::new(to_node, network.clone(), virtual_port, forward);
-    let managed = Drive::start(
-        start,
-        instance,
-        host,
-        beside,
-        &network.engine(),
-        Box::new(NetworkDraws::new(network.clone())),
-    )?
-    .run();
+    let managed = Drive::start(start, instance)?.run();
+    let managed = async move { managed.await.map_err(SupervisorEnd::from) };
     let node = NodeActor::new(connectors, node, network, Some(to_instance), tor_root)?.run();
     tokio::pin!(managed, node);
     tokio::select! {
         ended = &mut managed => ended,
         () = &mut node => managed.await,
     }
-}
-
-/// What a managed Tor's driver starts with.
-struct ManagedStart {
-    /// Where the binary comes from.
-    pin: PinSource,
-    /// Where the onion's key comes from.
-    onion: OnionSource,
-    /// The supervisor's waits.
-    policy: Policy,
-    /// The onion's virtual port.
-    virtual_port: u16,
-    /// The managed Tor's root, unclaimed: the driver claims it.
-    root: InstanceRoot,
-    /// Tor's SOCKS timeout: the dialer's window, so one computation.
-    socks_timeout: SocksTimeout,
 }
 
 /// What a managed Tor holds for the boot: the binary's source, the onion
@@ -753,11 +698,7 @@ impl ManagedBoot {
     /// guards, or a new onion; and the probe's isolation pair, minted beside
     /// the onion and held with it for the boot (§4.5), so the probe's
     /// circuits are its own.
-    fn mint(
-        pin: PinSource,
-        onion: OnionSource,
-        root: &InstanceRoot,
-    ) -> Result<Self, SupervisorEnd> {
+    fn mint(pin: PinSource, onion: OnionSource, root: &InstanceRoot) -> Result<Self, InstanceEnd> {
         // A persistent onion keeps its guards beside the directory cache, in
         // a directory of its own (`TSR-Q2` as amended); a per-boot onion keeps
         // none. Both mints fail only when the random source refuses.
@@ -767,11 +708,11 @@ impl ManagedBoot {
                 (onion, Some(guards))
             }
             OnionSource::PerBoot => (
-                DaemonTorControl::mint_identity().map_err(|_| SupervisorEnd::NoOnionKey)?,
+                DaemonTorControl::mint_identity().map_err(|_| InstanceEnd::NoOnionKey)?,
                 None,
             ),
         };
-        let probe_pair = IsolationPair::mint().map_err(|_| SupervisorEnd::NoProbeIsolation)?;
+        let probe_pair = IsolationPair::mint().map_err(|_| InstanceEnd::NoProbeIsolation)?;
         // The guards are read from the root only once it is claimed.
         Ok(Self {
             pin,
@@ -785,29 +726,26 @@ impl ManagedBoot {
 
 impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// The managed Tor's driver, its core started and the forward listener
-    /// at start folded; the supervisor's end when a scheduler or the managed
-    /// Tor's secrets are not to be had. `host` is its domain, and `beside`
-    /// whoever keeps facts beside it. Its waits are owned on `engine`, and
-    /// its probe delays are `draws`' (§5.3).
-    fn start(
-        start: ManagedStart,
-        inbox: Inbox,
-        host: H,
-        beside: B,
-        engine: &Handle<MonotonicClock>,
-        draws: Box<dyn RelayRng + Send>,
-    ) -> Result<Self, SupervisorEnd> {
-        let ManagedStart {
-            pin,
-            onion,
-            policy,
-            virtual_port,
+    /// at start folded; the instance's end when a scheduler or the managed
+    /// Tor's secrets are not to be had. Its waits are owned on the start's
+    /// engine, and its probe delays are the start's draws (§5.3).
+    fn start(start: Start<H, B>, inbox: Inbox) -> Result<Self, InstanceEnd> {
+        let Start {
+            host,
+            beside,
             root,
+            onion,
+            pin,
+            ports,
             socks_timeout,
+            engine,
+            draws,
+            free_space,
+            policy,
         } = start;
         let owner = engine
             .register(OwnerClass::Housekeeping)
-            .map_err(SupervisorEnd::NoScheduler)?;
+            .map_err(InstanceEnd::NoScheduler)?;
         let managed = ManagedBoot::mint(pin, onion, &root)?;
         // An onion that keeps its guards pins them before each publish
         // (`TSR-W1`); a per-boot onion's Tor keeps its own.
@@ -841,7 +779,8 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             inbox,
             timer,
             forward: None,
-            virtual_port,
+            ports,
+            free_space,
             service: None,
             rounds: None,
             dropped_seen: 0,
@@ -870,7 +809,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// the directory cannot be made or opened: Tor is held, and the next
     /// launch tries again. A root held by another process, or writable by
     /// another account, ends the supervisor.
-    pub(super) fn claimed_root(&mut self) -> Result<Option<Arc<ClaimedRoot>>, SupervisorEnd> {
+    pub(super) fn claimed_root(&mut self) -> Result<Option<Arc<ClaimedRoot>>, InstanceEnd> {
         if let Some(root) = &self.claimed {
             return Ok(Some(Arc::clone(root)));
         }
@@ -894,7 +833,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                 self.say(Said::RootUnusable(refused));
                 Ok(None)
             }
-            Err(refused) => Err(SupervisorEnd::TorRoot(refused.into())),
+            Err(refused) => Err(InstanceEnd::TorRoot(refused)),
         }
     }
 }
@@ -935,7 +874,10 @@ struct Drive<H: InstanceHost, B: Beside> {
     timer: Timer,
     /// The zone host's forward listener, once bound.
     forward: Option<SocketAddr>,
-    virtual_port: u16,
+    /// The onion's ports.
+    ports: OnionPorts,
+    /// The host's free-space probe, for the pre-spawn space check.
+    free_space: FreeSpace,
     /// The onion as last sent to Tor (`ADD_ONION`).
     service: Option<ServiceId>,
     /// That onion's descriptor upload rounds (`TSR-Q5`).
@@ -970,7 +912,7 @@ struct Drive<H: InstanceHost, B: Beside> {
     witness: Option<VanguardsActive>,
     /// An end an answer named (the guards' draw refused, or a broken
     /// promise), taken at the next pass before anything else runs.
-    ending: Option<SupervisorEnd>,
+    ending: Option<InstanceEnd>,
 }
 
 /// The daemon's managed Tor driver: its host and the node layer beside it.
@@ -985,7 +927,7 @@ enum Performed {
     Stopping,
     /// Tear down as at a stop, then end with this. The action's inputs are
     /// not folded.
-    Ending(SupervisorEnd),
+    Ending(InstanceEnd),
 }
 
 /// What one action produced. A Tor ask with no managed Tor is the `Err` of
@@ -1007,7 +949,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// Run until the daemon stops the loop, or until a Tor action is asked
     /// with no managed Tor. Either way the work that holds a Tor or a
     /// directory ends first. `Err` is that ask.
-    async fn run(mut self) -> Result<(), SupervisorEnd> {
+    async fn run(mut self) -> Result<(), InstanceEnd> {
         let ending = loop {
             match self.perform() {
                 Performed::Waiting => {}
@@ -1161,7 +1103,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
 
     /// Run `action`. `Err` is an end the action named: a broken promise
     /// between the core and this driver.
-    fn act(&mut self, action: Action) -> Result<Acted, SupervisorEnd> {
+    fn act(&mut self, action: Action) -> Result<Acted, InstanceEnd> {
         if let Some(instead) = self.withheld(&action) {
             return Ok(Acted::fold(instead));
         }
@@ -1369,13 +1311,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
 
     /// Check the binary the managed Tor launches.
     fn pin(&mut self) -> Input {
-        let verified = match &self.managed.pin {
-            PinSource::Discover(Some(path)) => discover_and_verify_at(path),
-            PinSource::Discover(None) => discover_and_verify(),
-            #[cfg(all(test, unix))]
-            PinSource::Unchecked(binary) => Ok(binary.clone()),
-        };
-        let input = match verified {
+        let input = match self.managed.pin.verify() {
             Ok(binary) => Input::PinAccepted { binary },
             Err(error) => {
                 if let Some(said) = self.next_pin.refusal(&error) {
@@ -1525,9 +1461,14 @@ fn observed_death(death: TorDeath) -> Option<Input> {
 /// any replacement (§5, "Data directory unusable"). `new_directory` counts
 /// the cache a created directory is seeded from; a reused one already holds
 /// it. An unreadable figure starts Tor anyway.
-fn space_short(root: &ClaimedRoot, new_directory: bool, say: impl FnOnce(Said)) -> Option<Input> {
+fn space_short(
+    root: &ClaimedRoot,
+    new_directory: bool,
+    free_space: FreeSpace,
+    say: impl FnOnce(Said),
+) -> Option<Input> {
     let needed = space_needed(root, new_directory);
-    match shekyl_node::free_bytes(root.path()) {
+    match free_space(root.path()) {
         Ok(available) if available < needed => Some(Input::DirectoryUnusable {
             space: Some(Space { available, needed }),
         }),
@@ -1564,6 +1505,7 @@ fn consensus_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_tor_control_client::supervisor::Cause;
     use shekyl_tor_status::TorCause;
 
     /// A bootstrap sample does not ask Tor about its network. A Running

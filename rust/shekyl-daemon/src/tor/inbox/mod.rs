@@ -45,14 +45,14 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use shekyl_p2p::{ProbeArrival, ProbeSink};
+use shekyl_p2p::ProbeSink;
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 use shekyl_tor_control_client::control::{
     BootstrapState, ControlReply, EventSink, Fed, EVENT_QUEUE_EVENTS,
 };
 use shekyl_tor_control_client::supervisor::Input;
 use shekyl_tor_status::ManagedTor;
-use shekyl_tor_supervisor::{Said, TorDeath};
+use shekyl_tor_supervisor::{ProbeArrival, Said, TorDeath};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 /// One thing that happened, in the order it was posted.
@@ -236,9 +236,13 @@ impl Poster {
     }
 }
 
+/// The session layer's probe arrival, as the instance takes it (§3.4).
 impl ProbeSink for Poster {
-    fn probe_arrived(&self, arrival: ProbeArrival) {
-        self.post(Arrival::Probe(arrival));
+    fn probe_arrived(&self, arrival: shekyl_p2p::ProbeArrival) {
+        self.post(Arrival::Probe(ProbeArrival {
+            minted_at: arrival.minted_at,
+            arrived_at: arrival.arrived_at,
+        }));
     }
 }
 

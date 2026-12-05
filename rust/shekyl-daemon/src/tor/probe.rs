@@ -62,7 +62,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         };
         let minted_at = ticket.minted_at.get();
         let request = ticket.request;
-        let port = self.virtual_port;
+        let port = self.ports.virtual_port;
         let lines = self.lines();
         // The dial's end is the task's one message: its line.
         let task = tokio::spawn(async move {

@@ -24,13 +24,14 @@ use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{DescriptorKey, ServiceId};
 use shekyl_tor_control_client::supervisor::{Action, Core, Inbound, Input, Report, RoundTally};
 use shekyl_tor_supervisor::{
-    Beside, InstanceHost, InstanceRoot, IsolationPair, ProbeTicket, RouteDown, RouteMark, Said,
+    Beside, InstanceHost, InstanceRoot, IsolationPair, OnionPorts, OnionSource, PinSource,
+    ProbeTicket, RouteDown, RouteMark, Said, Start,
 };
 
 use super::host::NetworkDraws;
 use super::loop_tests::{network, on_the_loops_runtime};
 use super::requests::Answer;
-use super::{prepare, Acted, Drive, ManagedStart, OnionSource, PinSource, Prepared};
+use super::{prepare, Acted, Drive, Prepared};
 
 /// What the host and the `Beside` were told, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,24 +128,28 @@ fn recording_drive(dir: &Path) -> (Recording, Log, Network) {
     let network = network(dir, feeds);
     let log = Log::default();
     let drive = Drive::start(
-        ManagedStart {
-            pin: PinSource::Discover(None),
-            onion: OnionSource::PerBoot,
-            policy: super::policy(),
-            virtual_port: 18_021,
+        Start {
+            host: RecordingHost {
+                log: Arc::clone(&log),
+                routes: 0,
+            },
+            beside: RecordingBeside {
+                log: Arc::clone(&log),
+            },
             root: InstanceRoot::at(data_dir.join(super::TOR_ROOT_NAME)),
+            onion: OnionSource::PerBoot,
+            pin: PinSource::Discover(None),
+            ports: OnionPorts {
+                virtual_port: 18_021,
+                max_streams: super::MAX_STREAMS,
+            },
             socks_timeout: super::SOCKS_TIMEOUT,
+            engine: network.engine(),
+            draws: Box::new(NetworkDraws::new(network.clone())),
+            free_space: shekyl_node::free_bytes,
+            policy: super::policy(),
         },
         inbox,
-        RecordingHost {
-            log: Arc::clone(&log),
-            routes: 0,
-        },
-        RecordingBeside {
-            log: Arc::clone(&log),
-        },
-        &network.engine(),
-        Box::new(NetworkDraws::new(network.clone())),
     )
     .expect("the driver");
     (drive, log, network)

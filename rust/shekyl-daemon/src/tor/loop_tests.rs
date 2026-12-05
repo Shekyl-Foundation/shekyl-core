@@ -32,15 +32,16 @@ use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{ReplyFramer, SocksTimeout};
 use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
-use shekyl_tor_supervisor::{DaemonTorConfig, DaemonTorControl, InstanceRoot};
+use shekyl_tor_supervisor::{
+    DaemonTorConfig, DaemonTorControl, InstanceRoot, OnionPorts, OnionSource, PinSource, Start,
+};
 use tokio::sync::watch;
 
 use super::host::{ForwardNoted, NetworkDraws, NodeBeside, NodeHost};
 use super::node::actor::{Line, NodeArrival, NodeInbox, NodeOwner, NodeWoken};
 use super::node::TorSetting;
 use super::{
-    drive, prepare, Drive, Inboxes, ManagedStart, NodeDrive, OnionSource, PinSource, Prepared,
-    Supervises, Supervisor, SupervisorEnd,
+    drive, prepare, Drive, Inboxes, NodeDrive, Prepared, Supervises, Supervisor, SupervisorEnd,
 };
 
 struct NoSync;
@@ -421,24 +422,28 @@ fn start_drive_reporting(
     } = prepared;
     let network = network(dir, feeds);
     let drive = Drive::start(
-        ManagedStart {
-            pin,
-            onion,
-            policy: super::policy(),
-            virtual_port: 18_021,
+        Start {
+            host: NodeHost::new(network.clone(), node_inbox.poster()),
+            beside: NodeBeside::new(
+                node_inbox.poster(),
+                network.clone(),
+                18_021,
+                ForwardNoted::default(),
+            ),
             root: InstanceRoot::at(data_dir.join(super::TOR_ROOT_NAME)),
+            onion,
+            pin,
+            ports: OnionPorts {
+                virtual_port: 18_021,
+                max_streams: super::MAX_STREAMS,
+            },
             socks_timeout: super::SOCKS_TIMEOUT,
+            engine: network.engine(),
+            draws: Box::new(NetworkDraws::new(network)),
+            free_space: shekyl_node::free_bytes,
+            policy: super::policy(),
         },
         inbox,
-        NodeHost::new(network.clone(), node_inbox.poster()),
-        NodeBeside::new(
-            node_inbox.poster(),
-            network.clone(),
-            18_021,
-            ForwardNoted::default(),
-        ),
-        &network.engine(),
-        Box::new(NetworkDraws::new(network)),
     )
     .expect("the driver");
     (drive, node_inbox, node_owner)

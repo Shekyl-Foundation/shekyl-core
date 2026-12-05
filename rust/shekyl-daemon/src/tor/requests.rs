@@ -49,13 +49,14 @@ use shekyl_tor_control_client::vanguard_rotation::{
 };
 use shekyl_tor_supervisor::{
     Beside, ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError,
-    DaemonTorStartError, InstanceHost, KeptDataDir, OnionPow, RouteMark, Said, SpawnError,
+    DaemonTorStartError, InstanceEnd, InstanceHost, KeptDataDir, OnionPow, RouteMark, Said,
+    SpawnError,
 };
 
 use super::inbox::Arrival;
 use super::{
     consensus_sample, incarnation, input_of_ask, sample_keys, space_short, sweep_stale_data_dirs,
-    Drive, CONSENSUS_VALID_AFTER, MAX_STREAMS,
+    Drive, CONSENSUS_VALID_AFTER,
 };
 
 /// Where a task's lines go: the loop's inbox, said when the loop takes
@@ -172,7 +173,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// Returns what the loop answers at once, `Replied` last; empty when a
     /// task answers. `Err` when the action needs a managed Tor and this
     /// supervisor runs none; that return changes nothing.
-    pub(super) fn send(&mut self, action: Action) -> Result<Vec<Input>, super::SupervisorEnd> {
+    pub(super) fn send(&mut self, action: Action) -> Result<Vec<Input>, InstanceEnd> {
         // A fault folded between the core sending this request and the loop
         // reaching it has cleared it: there is nothing to send.
         let Some(number) = self.core.in_flight() else {
@@ -312,7 +313,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         &mut self,
         number: u64,
         launch: Launch,
-    ) -> Result<Option<Vec<Input>>, super::SupervisorEnd> {
+    ) -> Result<Option<Vec<Input>>, InstanceEnd> {
         let Some(root) = self.claimed_root()? else {
             return Ok(Some(vec![Input::DirectoryUnusable { space: None }]));
         };
@@ -337,6 +338,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         let plan = directory.plan(self.kept.take());
         let events = self.events.clone();
         let socks_timeout = self.socks_timeout;
+        let free_space = self.free_space;
         let (abandon, abandoned) = watch::channel(false);
         self.launch = Some((number, abandon));
         let lines = self.lines();
@@ -355,7 +357,9 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             if new_directory && !retired {
                 sweep_stale_data_dirs(&root, None);
             }
-            if let Some(input) = space_short(&root, new_directory, |said| lines.say(said)) {
+            if let Some(input) =
+                space_short(&root, new_directory, free_space, |said| lines.say(said))
+            {
                 return Answer::Held { input, kept: reuse };
             }
             let mut waiting = abandoned.clone();
@@ -507,10 +511,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// before the reply does. A publish starts the rounds afresh, since a
     /// round left open by the deleted service is not this one's. A refused
     /// add publishes nothing, so no event reaches the new tracker.
-    pub(super) fn send_add(
-        &mut self,
-        number: u64,
-    ) -> Result<Option<Vec<Input>>, super::SupervisorEnd> {
+    pub(super) fn send_add(&mut self, number: u64) -> Result<Option<Vec<Input>>, InstanceEnd> {
         let boot = &self.managed;
         let onion = Arc::clone(&boot.onion);
         // An onion that keeps its guards is published only through the pin
@@ -518,7 +519,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         // own, and publishes on its control.
         let asker = if boot.guard_state.is_some() {
             let Some(witness) = &self.witness else {
-                return Err(super::SupervisorEnd::UnpinnedPublish);
+                return Err(InstanceEnd::UnpinnedPublish);
             };
             self.control.as_ref().map(|_| ControlAsker::pinned(witness))
         } else {
@@ -534,7 +535,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         // as soon as it is asked for; a publish with none is a broken
         // promise between the core and this driver.
         let Some(mark) = self.route else {
-            return Err(super::SupervisorEnd::UnroutedPublish);
+            return Err(InstanceEnd::UnroutedPublish);
         };
         let service = onion.service_id().clone();
         self.rounds = Some(match &self.rounds {
@@ -542,14 +543,14 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             None => UploadRounds::new(service.clone()),
         });
         self.service = Some(service);
-        let virtual_port = self.virtual_port;
+        let ports = self.ports;
         self.answer_later(number, async move {
             let outcome = asker
                 .add_onion(
                     &onion,
-                    virtual_port,
+                    ports.virtual_port,
                     forward,
-                    MAX_STREAMS,
+                    ports.max_streams,
                     OnionPow::Enabled,
                 )
                 .await;

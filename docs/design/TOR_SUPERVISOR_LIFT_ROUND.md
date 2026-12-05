@@ -264,6 +264,7 @@ disposition:
 | `SupervisorFeeds`: tally, verdict, sessions, path, probes, `reading_wait` | `inbox/mod.rs:128–154` makes them; `shekyl-p2p/src/tor.rs:47–67` declares them | Probes: **M**, behind a crate-owned arrival type (§3.4). Tally, verdict, sessions and path: **N** |
 | The inbox's `Changed` cells: tally, verdict, sessions, forward | `inbox/mod.rs:97–107` | Forward: **M**. The other three: **N** |
 | `Arrival::Probe(ProbeArrival)`, `Arrival::Path(PathFact)` | `inbox/mod.rs:60–93` | Probe: **M**, with the crate's own `ProbeArrival`. Path: **N** |
+| `shekyl_node::free_bytes(path)` | The pre-spawn space check (`space_short`). The audit missed it; found at L2 | **S**: the host's own free-space probe, `Start::free_space`. Each host already owns one (the daemon's is this, the wallet's is `shekyl-engine-core`'s serving-store probe), so the instance keeps no copy |
 | `shekyl_daemon_config::sections::Tor` | `mod.rs:513–533`: picks `Supervises` | **Out**. The daemon reads its settings and starts either an instance or the node layer alone (§3.2) |
 | `shekyl_daemon_rpc::tor_facts` (`TorFacts`, `TorFuture`, `TorHandle`, `FactsFault`) | The status and `hiding` asks | **Out**. The daemon's node layer answers them (§3.2, §3.3) |
 | `shekyl_tor_control_daemon`: the control wrapper, spawn, data directories, the probe dial, `TorDeath`, `IsolationPair` | Throughout `requests.rs` and `probe.rs` | **M**: the whole crate folds into the shared one (§8) |
@@ -375,6 +376,7 @@ the answer.
 | `dirs: DataDirs` (§6) | `PerBoot` | `Durable` |
 | `engine: Handle<MonotonicClock>` | `network.engine()` | The wallet process's one `EngineService` (§8) |
 | `draws: Box<dyn RelayRng + Send>` (§5.3) | `SecureRelayRng` | `SecureRelayRng`, its own instance |
+| `free_space: FreeSpace` (§2's audit, found at L2) | `shekyl_node::free_bytes` | `shekyl-engine-core`'s serving-store probe |
 | `policy: Policy` | `Policy::provisional()` (`mod.rs:78–80`) | The same |
 
 The forward listener stays a cell. The daemon's zone host binds after the

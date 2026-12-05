@@ -5188,6 +5188,7 @@ dependencies = [
  "fd-lock",
  "getrandom 0.2.17",
  "kameo",
+ "shekyl-draw-rng",
  "shekyl-onion-key",
  "shekyl-socks",
  "shekyl-timing-engine",

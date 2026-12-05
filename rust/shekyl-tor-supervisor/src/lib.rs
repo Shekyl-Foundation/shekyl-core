@@ -53,6 +53,7 @@ mod isolation;
 pub mod probe;
 mod root;
 mod said;
+mod start;
 
 pub use data_dir::{space_needed, sweep_stale_data_dirs, KeptLog, TOR_WRITE_HEADROOM};
 pub use ephemeral::{
@@ -66,6 +67,10 @@ pub use probe::{probe_own_onion, ProbeDial};
 pub use root::{ClaimedRoot, InstanceRoot, RootRefused, LOCK_FILE_NAME};
 pub use said::Said;
 pub use shekyl_tor_control_client::control::OnionPow;
+pub use start::{
+    classify_pin, FreeSpace, InstanceEnd, OnionPorts, OnionSource, PinClass, PinSource,
+    ProbeArrival, Start,
+};
 // Re-exported so the daemon's start seam names one crate (this one) rather
 // than reaching around it to the client for the error type alone.
 pub use shekyl_tor_control_client::binary::TorBinaryError;

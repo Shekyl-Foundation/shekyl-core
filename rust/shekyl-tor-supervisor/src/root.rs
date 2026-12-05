@@ -108,6 +108,34 @@ impl std::fmt::Display for RootRefused {
     }
 }
 
+/// Two refusals are the same when they refuse the same directory for the
+/// same reason: an I/O error compares by its kind, the part a caller acts
+/// on.
+impl PartialEq for RootRefused {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Held(left), Self::Held(right)) => left == right,
+            (
+                Self::Exposed { path, mode },
+                Self::Exposed {
+                    path: other_path,
+                    mode: other_mode,
+                },
+            ) => path == other_path && mode == other_mode,
+            (
+                Self::Unusable { path, source },
+                Self::Unusable {
+                    path: other_path,
+                    source: other_source,
+                },
+            ) => path == other_path && source.kind() == other_source.kind(),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for RootRefused {}
+
 impl std::error::Error for RootRefused {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {

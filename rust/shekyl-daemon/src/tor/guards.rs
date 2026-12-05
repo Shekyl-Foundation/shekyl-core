@@ -42,7 +42,9 @@ use shekyl_tor_control_client::vanguard_rotation::{
 use shekyl_tor_supervisor::{Beside, InstanceHost, Said};
 
 use super::requests::Answer;
-use super::{Drive, SupervisorEnd};
+use shekyl_tor_supervisor::InstanceEnd;
+
+use super::Drive;
 
 /// The manager, and what the driver keeps about it between requests.
 pub(super) struct GuardSlot {
@@ -117,16 +119,16 @@ fn unix_seconds(at: SystemTime) -> u64 {
 }
 
 impl<H: InstanceHost, B: Beside> Drive<H, B> {
-    fn guard_slot(&mut self) -> Result<&mut GuardSlot, SupervisorEnd> {
+    fn guard_slot(&mut self) -> Result<&mut GuardSlot, InstanceEnd> {
         self.managed
             .guards
             .as_mut()
-            .ok_or(SupervisorEnd::NoGuardManager)
+            .ok_or(InstanceEnd::NoGuardManager)
     }
 
     /// Send the pin `number` names. The manager goes with it; one that is
     /// out with an earlier pin is waited for off the loop.
-    pub(super) fn send_pin(&mut self, number: u64) -> Result<Option<Vec<Input>>, SupervisorEnd> {
+    pub(super) fn send_pin(&mut self, number: u64) -> Result<Option<Vec<Input>>, InstanceEnd> {
         let asker = self.asker();
         let slot = self.guard_slot()?;
         let Some(mut manager) = slot.home.take() else {
@@ -246,7 +248,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             Err(VanguardsAbort::Failed(VanguardsError::Rotation(
                 RotationError::RngUnavailable,
             ))) => {
-                self.ending = Some(SupervisorEnd::NoGuardDraw);
+                self.ending = Some(InstanceEnd::NoGuardDraw);
                 Vec::new()
             }
         }
@@ -270,7 +272,7 @@ mod tests {
     };
 
     use super::super::loop_tests::{on_the_loops_runtime, persistent, start_drive};
-    use super::super::{OnionSource, PinSource, SupervisorEnd};
+    use shekyl_tor_supervisor::{InstanceEnd, OnionSource, PinSource};
 
     /// The guard manager, read when the root is claimed: claimed here first,
     /// as a launch would.
@@ -476,7 +478,7 @@ mod tests {
                     None
                 )
                 .is_empty());
-            assert_eq!(drive.ending.take(), Some(SupervisorEnd::NoGuardDraw));
+            assert_eq!(drive.ending.take(), Some(InstanceEnd::NoGuardDraw));
             tokio::task::spawn_blocking(move || drop(drive))
                 .await
                 .expect("the driver drops");
@@ -495,7 +497,7 @@ mod tests {
         on_the_loops_runtime(|dir| async move {
             let mut drive = persistent(dir.path());
             drive.forward = Some(std::net::SocketAddr::from(([127, 0, 0, 1], 18_022)));
-            assert_eq!(drive.send_add(1), Err(SupervisorEnd::UnpinnedPublish));
+            assert_eq!(drive.send_add(1), Err(InstanceEnd::UnpinnedPublish));
             tokio::task::spawn_blocking(move || drop(drive))
                 .await
                 .expect("the driver drops");
@@ -511,7 +513,7 @@ mod tests {
             );
             assert_eq!(
                 per_boot.send_pin(1),
-                Err(SupervisorEnd::NoGuardManager),
+                Err(InstanceEnd::NoGuardManager),
                 "a pin with no manager is its own end"
             );
             assert_eq!(
