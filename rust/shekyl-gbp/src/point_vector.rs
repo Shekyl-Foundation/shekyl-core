@@ -67,7 +67,7 @@ impl<C: Ciphersuite> Mul<C::F> for PointVector<C> {
 impl<C: Ciphersuite> PointVector<C> {
     /// Scales the points in this vector by the corresponding scalars within the scalar vector.
     ///
-    /// The vectors must be the same length, in every build ([`zip_exact`]).
+    /// The vectors must be the same length, in every build ([`zip_exact()`]).
     pub(crate) fn mul_vec(mut self, vector: &ScalarVector<C::F>) -> Self {
         zip_exact(&mut self.0, &vector.0, "scaling", |point, scalar| {
             *point *= *scalar
