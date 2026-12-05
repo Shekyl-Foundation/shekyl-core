@@ -367,7 +367,7 @@ where
         // output is classified at that horizon (A17): the balance and the
         // build decide spendability by one predicate at one tip. Without a
         // tree there is no FCMP reference, so C2 does not apply.
-        let c2_active = matches!(tree_gate, TreeSpendGate::Enforced { .. });
+        let c2_active = matches!(tree_gate, TreeSpendGate::Enforced(_));
         let reference_height = if c2_active { horizon.reference() } else { None };
         debug_assert!(
             reference

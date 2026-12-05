@@ -180,14 +180,14 @@ where
     P: PendingTxEngine,
 {
     // A spendable output the curve tree cannot serve yet is not spendable
-    // yet, still syncing (`CA-7`): the set is the one the last refresh read,
-    // and before the session's first refresh nothing is registered, so
-    // nothing is served.
-    let ready = engine.curve_tree.spend_ready_remembered();
-    let served = |td: &shekyl_engine_state::TransferDetails| {
-        ready
+    // yet, still syncing (`CA-7`), by the predicate the send's selection
+    // applies. The readiness is the one last published; before the first,
+    // nothing is registered, so nothing is served.
+    let readiness = engine.curve_tree.published_readiness();
+    let served = |horizon, td: &shekyl_engine_state::TransferDetails| {
+        readiness
             .as_deref()
-            .is_some_and(|ready| ready.contains(&super::ownership::owned_output(td)))
+            .is_some_and(|readiness| readiness.serves(horizon, td))
     };
     let ((summary, extra), read) = engine
         .staking_read_with_ledger(|wallet| (wallet.balance_served(served), under_guard(wallet)));

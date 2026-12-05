@@ -263,17 +263,16 @@ where
         let fee_snapshot = self.fee_snapshot_source.fetch().await.map_err(|err| {
             fail_build_after_attempted(self.sink.as_ref(), map_fee_estimator_error(&err))
         })?;
-        // CT-5 §3.2.1 D1/D3 (commit 4b): read the curve-tree resume cursor
-        // *before* the synchronous selection so the spendable set is gated on
-        // `min(synced_height, tree_cursor)`. This is the only `.await` the gate
-        // needs — `build_assemble_sync` then runs entirely under the state lock
-        // with the cursor snapshot in hand. A failed read is the hard-failure
-        // path (`CurveTreeUnavailable`), distinct from the benign "tree behind"
-        // lag the gate itself surfaces (`SpendUnavailableRebuilding`).
-        // The same read takes the outputs the tree can serve (`CA-7`): the
-        // spend path neither registers nor rebuilds, so an output the refresh
-        // has not registered and resolved is left out of the selection and
-        // counted with the rebuild's money.
+        // CT-5 §3.2.1 D1/D3, `CA-7`: read what the curve tree can serve,
+        // its ingested tip and the outputs it holds resolved, in one actor
+        // round-trip *before* the synchronous selection. This is the only
+        // `.await` the gate needs — `build_assemble_sync` then runs entirely
+        // under the state lock with the snapshot in hand. A failed read is the
+        // hard-failure path (`CurveTreeUnavailable`), distinct from the benign
+        // "tree behind" lag the gate itself surfaces
+        // (`SpendUnavailableRebuilding`). The spend path neither registers nor
+        // rebuilds, so an output the refresh has not registered and resolved
+        // is left out of the selection and counted with the rebuild's money.
         let tree_gate = match &self.curve_tree {
             None => TreeSpendGate::Unenforced,
             Some(handle) => {
@@ -283,12 +282,8 @@ where
                         map_curve_tree_handle_error_for_send(err),
                     )
                 };
-                let covered_through = handle.ingested_tip_height().await.map_err(|e| fail(&e))?;
-                let ready = handle.spend_ready().await.map_err(|e| fail(&e))?;
-                TreeSpendGate::Enforced {
-                    covered_through,
-                    ready: std::sync::Arc::new(ready),
-                }
+                let readiness = handle.spend_readiness().await.map_err(|e| fail(&e))?;
+                TreeSpendGate::Enforced(readiness)
             }
         };
         // CT-5b §3.2 / CT-5c: bind the reference block the proof anchors to and
@@ -311,12 +306,7 @@ where
         );
         let (reference, layers) = match &self.curve_tree {
             Some(handle) => match horizon.reference() {
-                Some(rh)
-                    if matches!(
-                        tree_gate,
-                        TreeSpendGate::Enforced { covered_through: Some(c), .. } if c >= rh
-                    ) =>
-                {
+                Some(rh) if tree_gate.covers(rh) => {
                     let (curve_tree_root, depth) =
                         handle.reference_root_and_depth(rh).await.map_err(|err| {
                             fail_build_after_attempted(

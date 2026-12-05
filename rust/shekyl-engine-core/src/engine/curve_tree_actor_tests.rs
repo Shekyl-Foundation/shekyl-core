@@ -13,6 +13,54 @@ use super::*;
 
 use tempfile::TempDir;
 
+// Test-only fixtures on the actor and its handle, kept beside the tests.
+
+/// Test-only message behind [`CurveTreeHandle::poison_for_test`].
+struct PoisonForTest {
+    /// Where `None` is published, as a rollback that poisons publishes it.
+    published: PublishedReadiness,
+}
+
+impl Message<PoisonForTest> for CurveTreeActor {
+    type Reply = Result<(), ClientError>;
+
+    async fn handle(
+        &mut self,
+        msg: PoisonForTest,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.client().test_tamper_poison();
+        match self.publish_readiness(&msg.published) {
+            Err(ClientError::Poisoned) => Ok(()),
+            other => panic!("a poisoned client reads no readiness, read {other:?}"),
+        }
+    }
+}
+
+impl CurveTreeHandle {
+    /// Test-only: stop the underlying actor and wait for its task to end,
+    /// simulating a fail-stop (the `on_panic → Break` path) without a real
+    /// panic. After this returns the actor is gone and every handle call
+    /// collapses to [`CurveTreeHandleError::Unavailable`], for good.
+    pub(crate) async fn kill_and_wait_for_test(&self) {
+        let actor = self.actor_ref();
+        actor.kill();
+        actor.wait_for_shutdown().await;
+    }
+
+    /// Test-only: poison the actor's client, as a post-commit rollback
+    /// failure would, so [`Self::recover`] can be driven.
+    pub(crate) async fn poison_for_test(&self) {
+        self.actor_ref()
+            .ask(PoisonForTest {
+                published: self.published.clone(),
+            })
+            .await
+            .map_err(collapse_send_error)
+            .expect("the actor is running");
+    }
+}
+
 /// Open a fresh, empty [`CurveTreeClient`] over a tempdir-backed store.
 fn fresh_client() -> (TempDir, CurveTreeClient) {
     let dir = TempDir::new().expect("tempdir");
@@ -275,13 +323,13 @@ async fn assemble_tx_registers_nothing_and_refuses_an_unregistered_input() {
 }
 
 /// The ready set is every registered output resolved to a drained position:
-/// a pair registered before its drain is not in it, and the set the handle
-/// remembers is the one its last read took, `None` before the first.
+/// a pair registered before its drain is not in it. A read publishes what
+/// it read; nothing is published before the first.
 #[tokio::test]
-async fn the_ready_set_holds_only_resolved_registrations_and_is_remembered() {
+async fn the_ready_set_holds_only_resolved_registrations_and_a_read_publishes_it() {
     let (_dir, client) = fresh_client();
     let handle = CurveTreeHandle::spawn(client);
-    assert!(handle.spend_ready_remembered().is_none(), "no read yet");
+    assert!(handle.published_readiness().is_none(), "nothing read yet");
     let pair = (
         shekyl_curve_tree::Gindex::from_raw(3),
         shekyl_curve_tree::OneTimePubkey::from_bytes([0x22u8; 32]),
@@ -290,16 +338,75 @@ async fn the_ready_set_holds_only_resolved_registrations_and_is_remembered() {
         .sync_owned(vec![pair])
         .await
         .expect("sync on a live actor");
-    handle
-        .remember_spend_ready()
+    let read = handle
+        .spend_readiness()
         .await
         .expect("a live actor answers");
-    let ready = handle
-        .spend_ready_remembered()
-        .expect("the read is remembered");
     assert!(
-        ready.is_empty(),
+        read.ready.is_empty(),
         "registered before its drain, so no path to serve yet"
+    );
+    assert_eq!(
+        read.covered_through, None,
+        "and a fresh tree covers nothing"
+    );
+    let published = handle.published_readiness().expect("the read is published");
+    assert!(
+        Arc::ptr_eq(&read, &published),
+        "the read is what was published"
+    );
+}
+
+/// Every change that can take readiness away publishes what it leaves, in
+/// its own handler: a rollback its lowered tip, a poisoned client nothing,
+/// an in-place rebuild its empty registry. A stopped actor serves nothing.
+#[tokio::test]
+async fn a_change_that_takes_readiness_away_publishes_what_it_leaves() {
+    let (_dir, client) = fresh_client();
+    let handle = CurveTreeHandle::spawn(client);
+    for height in 0..=4 {
+        handle
+            .ingest(BlockHeight::from_raw(height), Arc::new(Vec::new()))
+            .await
+            .expect("empty-leaf ingest advances the cursor");
+    }
+    handle
+        .spend_readiness()
+        .await
+        .expect("a live actor answers");
+    let covered = |handle: &CurveTreeHandle| {
+        handle
+            .published_readiness()
+            .map(|readiness| readiness.covered_through)
+    };
+    assert_eq!(covered(&handle), Some(Some(BlockHeight::from_raw(4))));
+
+    handle
+        .rollback_to_fork(BlockHeight::from_raw(2))
+        .await
+        .expect("the rollback lands");
+    assert_eq!(
+        covered(&handle),
+        Some(Some(BlockHeight::from_raw(2))),
+        "the rollback published its tip, with no read after it"
+    );
+
+    handle.poison_for_test().await;
+    assert_eq!(covered(&handle), None, "a poisoned client serves nothing");
+
+    handle.recover().await.expect("the store resumes in place");
+    let rebuilt = handle
+        .published_readiness()
+        .expect("the rebuild published what it left");
+    assert!(
+        rebuilt.ready.is_empty(),
+        "a rebuilt client holds no registrations"
+    );
+
+    handle.kill_and_wait_for_test().await;
+    assert!(
+        handle.published_readiness().is_none(),
+        "a stopped actor serves nothing"
     );
 }
 

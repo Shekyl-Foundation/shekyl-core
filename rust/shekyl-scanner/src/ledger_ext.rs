@@ -248,9 +248,12 @@ pub trait WalletLedgerExt {
     fn balance(&self) -> BalanceSummary;
 
     /// The balance at the wallet's synced tip, a spendable output the
-    /// wallet's curve tree cannot serve yet (`served` is false) counted as
-    /// [`BalanceSummary::syncing`].
-    fn balance_served(&self, served: impl Fn(&TransferDetails) -> bool) -> BalanceSummary;
+    /// wallet's curve tree cannot serve yet at that tip's horizon (`served`
+    /// is false) counted as [`BalanceSummary::syncing`].
+    fn balance_served(
+        &self,
+        served: impl Fn(shekyl_engine_state::SpendHorizon, &TransferDetails) -> bool,
+    ) -> BalanceSummary;
 
     /// The balance at an explicit horizon (tests / historical views).
     fn balance_at(&self, horizon: shekyl_engine_state::SpendHorizon) -> BalanceSummary;
@@ -263,7 +266,10 @@ impl WalletLedgerExt for shekyl_engine_state::WalletLedger {
         ))
     }
 
-    fn balance_served(&self, served: impl Fn(&TransferDetails) -> bool) -> BalanceSummary {
+    fn balance_served(
+        &self,
+        served: impl Fn(shekyl_engine_state::SpendHorizon, &TransferDetails) -> bool,
+    ) -> BalanceSummary {
         BalanceSummary::compute(
             self.ledger.transfers(),
             shekyl_engine_state::SpendHorizon::at_tip(self.ledger.height()),

@@ -1461,12 +1461,17 @@ and the sealed store defend there. The capture table is plaintext on disk until 
 - **The spend never registers.** Only the refresh registers the wallet's outputs; the curve-tree
   actor's assembly takes inputs a refresh registered and resolved and refuses any other
   (`OutputNotRegistered`), so a registration's backfill, which reads leaf rows by the output's
-  position, never runs on the spend path. After each refresh the wallet keeps the tree's set of
-  outputs ready to spend. Candidate selection leaves any other output out and, when the send
-  needs it, refuses `-29111 SPEND_UNAVAILABLE_REBUILDING`; the actor's refusal is the backstop,
-  read the same way. The balance shows those funds in their own `syncing` leg ("not spendable yet,
-  still syncing"), so the spendable balance never drops without the amount showing elsewhere (rule
-  82). The staking persona's bond, release and drain paths read the refusal as "still syncing,
+  position, never runs on the spend path. An output is ready to spend when the tree has ingested
+  through the spend's reference block and holds the output registered and resolved; candidate
+  selection and the balance decide this by one predicate. Selection reads the tree's readiness for
+  each build. The balance reads a published copy: the refresh publishes it when its ingest is done,
+  and every tree change that can take readiness away (a rollback, an in-place rebuild, the sweep)
+  publishes what it leaves inside the same actor handler, on success and on failure, so a refresh
+  that fails part-way leaves no readiness the tree no longer serves. Selection leaves any other
+  output out and, when the send needs it, refuses `-29111 SPEND_UNAVAILABLE_REBUILDING`; the
+  actor's refusal is the backstop, read the same way. The balance shows those funds in their own
+  `syncing` leg ("not spendable yet, still syncing"), so the spendable balance never drops without
+  the amount showing elsewhere (rule 82). The staking persona's bond, release and drain paths read the refusal as "still syncing,
   retry" (a typed `OutputNotYetRegistered`, and `-29111` for a drain); the claim tick counts it as
   a fault and retries at the next chain advance, so a refusal that persists still raises its
   alarm.

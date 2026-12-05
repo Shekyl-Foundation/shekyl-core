@@ -61,13 +61,10 @@ impl CandidatePartition {
             let raw = amount.to_raw();
             match td.state(horizon, &locks) {
                 OutputState::Spendable => {
-                    // Spendable means the horizon anchors a reference; the
-                    // gate asks whether the wallet's tree has reached it,
-                    // and whether it holds this output's path.
-                    let covered = horizon
-                        .reference()
-                        .is_some_and(|reference| tree_gate.covers(reference))
-                        && tree_gate.serves(td);
+                    // The gate asks whether the wallet's tree has reached
+                    // the horizon's reference, and whether it holds this
+                    // output's path: the balance's predicate.
+                    let covered = tree_gate.serves(horizon, td);
                     if covered {
                         partition.spendable_now = partition.spendable_now.saturating_add(raw);
                         partition.candidates.push(OutputCandidate { index, amount });

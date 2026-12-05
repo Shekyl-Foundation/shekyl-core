@@ -58,7 +58,7 @@
 //! restart between a transaction's mining and the scan's confirmation.
 
 use crate::engine::{
-    curve_tree_actor::{CurveTreeHandle, OfferOwned},
+    curve_tree_actor::CurveTreeHandle,
     diagnostics::{DiagnosticSink, RefreshDiagnostic},
     local_ledger::LocalLedger,
     merge::map_curve_tree_handle_error,
@@ -223,11 +223,11 @@ pub(crate) async fn curve_tree_offer(
     set: &OwnedSet,
 ) -> Result<shekyl_curve_tree::OwnershipSync, RefreshError> {
     let reply = curve_tree
-        .offer_owned(OfferOwned {
-            expected: set.expected.clone(),
-            outputs: set.outputs.clone(),
-            whole: !set.persona_seal_unreadable,
-        })
+        .offer_owned(
+            set.expected.clone(),
+            set.outputs.clone(),
+            !set.persona_seal_unreadable,
+        )
         .await
         .map_err(|e| map_curve_tree_handle_error(&e))?;
     note_ownership_sync(&reply.sync);

@@ -88,7 +88,7 @@ impl BalanceSummary {
         horizon: SpendHorizon,
         journal: &SendJournalBlock,
     ) -> Self {
-        Self::compute(transfers, horizon, journal, |_| true)
+        Self::compute(transfers, horizon, journal, |_, _| true)
     }
 
     /// The legs of `transfers` at `horizon`, with `journal`'s in-flight
@@ -101,12 +101,13 @@ impl BalanceSummary {
     #[must_use]
     ///
     /// `served` says whether the wallet's curve tree can serve an output's
-    /// membership path now; a spendable output it cannot is `syncing`.
+    /// membership path for a spend at `horizon`; a spendable output it
+    /// cannot is `syncing`.
     pub fn compute(
         transfers: &[TransferDetails],
         horizon: SpendHorizon,
         journal: &SendJournalBlock,
-        served: impl Fn(&TransferDetails) -> bool,
+        served: impl Fn(SpendHorizon, &TransferDetails) -> bool,
     ) -> Self {
         let locks = journal.spend_locks();
         // The in-flight sends' inputs (the lock set's keys) that a scan has
@@ -145,7 +146,7 @@ impl BalanceSummary {
                         first_incoming.map_or(td.eligible_height, |h| h.min(td.eligible_height)),
                     );
                 }
-                OutputState::Spendable if served(td) => {
+                OutputState::Spendable if served(horizon, td) => {
                     spendable = accumulate(spendable, amount);
                 }
                 OutputState::Spendable => syncing = accumulate(syncing, amount),

@@ -10,15 +10,16 @@ use std::sync::{Mutex, PoisonError};
 use shekyl_curve_tree::{
     AssembleInput, ClientError, CommitmentBytes, OneTimePubkey, StoreOpenFault,
 };
-use shekyl_engine_state::TransferDetails;
+use shekyl_engine_state::{SpendHorizon, TransferDetails};
 use shekyl_tx_builder::SignFault;
 
-use super::super::curve_tree_actor::{CurveTreeHandleError, SpendReadySet};
+use super::super::curve_tree_actor::CurveTreeHandleError;
 use super::super::diagnostics::{
     emit_pending_tx_diagnostic, BuildErrorKind, DiagnosticSink, PendingTxDiagnostic,
 };
 use super::super::error::{FeeEstimatorError, SendError, SignerError};
 use super::super::pending::ReservationId;
+use super::super::spend_readiness::SpendReadiness;
 
 use super::types::{PendingTxState, ReanchorError};
 
@@ -53,56 +54,40 @@ pub(super) fn with_pending_tx_state_mut<R>(
 
 /// Spend-time gate on curve-tree membership coverage (CT-5 §3.2.1 D1/D3, `CA-7`).
 ///
-/// The spendable set is capped at `min(synced_height, tree_cursor)` so a wallet
-/// whose ledger tip has outrun the curve tree — an adopting wallet, or any
-/// wallet whose `.curvetree` store was rebuilt — does not select outputs for
-/// which the local tree cannot yet assemble a membership path. Coverage is
-/// keyed on the output's `eligible_height` (the height at which it enters the
-/// tree and `is_spendable` already admits it), so this gate is exactly the
-/// curve-tree projection of `min(synced_height, tree_cursor)`.
-///
-/// It is also per output: an output the tree has not registered and resolved
-/// ([`shekyl_curve_tree::CurveTreeClient::spend_ready`]) is not selected
-/// either. The refresh registers what the wallet holds and the spend path
-/// never registers or rebuilds (`CA-7`, Rick 2026-12-04), so such an output
-/// waits, still syncing, with the rebuild's money
-/// ([`SendError::SpendUnavailableRebuilding`]).
+/// A wallet whose ledger tip has outrun its curve tree (an adopting wallet,
+/// or one whose `.curvetree` store was rebuilt) must not select outputs the
+/// local tree cannot yet assemble a membership path for. With a tree, an
+/// output is selected only when [`SpendReadiness::serves`] it: the tree has
+/// reached the spend's reference block and holds the output registered and
+/// resolved. The balance applies the same predicate. The refresh registers
+/// what the wallet holds and the spend path never registers or rebuilds
+/// (`CA-7`, Rick 2026-12-04), so an output not yet served waits, still
+/// syncing, with the rebuild's money ([`SendError::SpendUnavailableRebuilding`]).
 #[derive(Clone)]
 pub(super) enum TreeSpendGate {
     /// No curve tree wired into this builder (direct-construction unit tests).
     /// The gate is inert; every matured output is selectable (pre-4b behavior).
     Unenforced,
-    /// Curve tree present, with the last-ingested height it reported and the
-    /// outputs it can serve. An output is tree-covered iff its
-    /// `eligible_height <= covered_through`; `covered_through == None` means
-    /// the tree is fresh/empty and covers nothing (the adopting-wallet
-    /// pre-backfill state).
-    Enforced {
-        covered_through: Option<shekyl_types::BlockHeight>,
-        /// Every `(gindex, O)` the tree can assemble a path for now.
-        ready: std::sync::Arc<SpendReadySet>,
-    },
+    /// Curve tree present, with what it could serve when the build read it.
+    Enforced(std::sync::Arc<SpendReadiness>),
 }
 
 impl TreeSpendGate {
-    /// Whether an output maturing at `eligible_height` is covered by the tree.
-    pub(super) fn covers(&self, eligible_height: shekyl_types::BlockHeight) -> bool {
+    /// Whether the tree has ingested through `height`.
+    pub(super) fn covers(&self, height: shekyl_types::BlockHeight) -> bool {
         match self {
             TreeSpendGate::Unenforced => true,
-            TreeSpendGate::Enforced {
-                covered_through, ..
-            } => covered_through.is_some_and(|cap| eligible_height <= cap),
+            TreeSpendGate::Enforced(readiness) => readiness.covers(height),
         }
     }
 
-    /// Whether the tree can assemble `td`'s path now: registered under its
-    /// key and resolved.
-    pub(super) fn serves(&self, td: &shekyl_engine_state::TransferDetails) -> bool {
+    /// Whether a spend at `horizon` can be served `td`'s path
+    /// ([`SpendReadiness::serves`]). The inert gate asks only that the
+    /// horizon anchors a reference.
+    pub(super) fn serves(&self, horizon: SpendHorizon, td: &TransferDetails) -> bool {
         match self {
-            TreeSpendGate::Unenforced => true,
-            TreeSpendGate::Enforced { ready, .. } => {
-                ready.contains(&crate::engine::ownership::owned_output(td))
-            }
+            TreeSpendGate::Unenforced => horizon.reference().is_some(),
+            TreeSpendGate::Enforced(readiness) => readiness.serves(horizon, td),
         }
     }
 }

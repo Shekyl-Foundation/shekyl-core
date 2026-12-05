@@ -46,6 +46,7 @@ use crate::engine::pending::{
     TxDestination, TxRecipient, TxRequest,
 };
 use crate::engine::signer::LocalSigner;
+use crate::engine::spend_readiness::{SpendReadiness, SpendReadySet};
 use crate::engine::traits::FeeEstimates;
 use crate::engine::traits::PendingTxEngine;
 use crate::engine::transaction_submitter::{
@@ -975,20 +976,16 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
 
 /// `TreeSpendGate::covers` boundary: the inert (no-tree) gate covers
 /// everything; a fresh tree covers nothing; a cursor at `H` covers
-/// eligibility `<= H` and excludes `H + 1`.
+/// heights `<= H` and excludes `H + 1`.
 #[test]
 fn tree_spend_gate_covers_boundary() {
     assert!(TreeSpendGate::Unenforced.covers(shekyl_types::BlockHeight::from_raw(0)));
     assert!(TreeSpendGate::Unenforced.covers(shekyl_types::BlockHeight::from_raw(u64::MAX)));
-    assert!(!TreeSpendGate::Enforced {
-        covered_through: None,
-        ready: Arc::default(),
-    }
-    .covers(shekyl_types::BlockHeight::from_raw(0)));
-    let gate = TreeSpendGate::Enforced {
+    assert!(!TreeSpendGate::Enforced(Arc::default()).covers(shekyl_types::BlockHeight::ZERO));
+    let gate = TreeSpendGate::Enforced(Arc::new(SpendReadiness {
         covered_through: Some(shekyl_types::BlockHeight::from_raw(11)),
-        ready: Arc::default(),
-    };
+        ready: SpendReadySet::default(),
+    }));
     assert!(gate.covers(shekyl_types::BlockHeight::from_raw(0)));
     assert!(gate.covers(shekyl_types::BlockHeight::from_raw(11)));
     assert!(!gate.covers(shekyl_types::BlockHeight::from_raw(12)));
@@ -4531,4 +4528,88 @@ fn a_group_payment_the_wallet_cannot_make_is_refused_at_the_request() {
             reason: "a payment to a group cannot answer a payment request"
         })
     ));
+}
+
+/// What the balance shows and what a send would select, read off one
+/// ledger: the balance from the readiness `tree` last published, the
+/// selection from a fresh read, as a build reads it. The balance is read
+/// first, since the fresh read publishes too.
+async fn balance_and_selection(
+    ledger: &LocalLedger,
+    tree: &CurveTreeHandle,
+) -> (
+    shekyl_scanner::BalanceSummary,
+    super::candidates::CandidatePartition,
+    Arc<SpendReadiness>,
+) {
+    use shekyl_scanner::WalletLedgerExt;
+
+    let published = tree.published_readiness();
+    let balance = ledger.with_wallet_ledger(|wallet| {
+        wallet.balance_served(|horizon, td| {
+            published
+                .as_deref()
+                .is_some_and(|readiness| readiness.serves(horizon, td))
+        })
+    });
+    let fresh = tree.spend_readiness().await.expect("a live tree answers");
+    let gate = TreeSpendGate::Enforced(Arc::clone(&fresh));
+    let partition = ledger.with_wallet_ledger(|wallet| {
+        let horizon = shekyl_engine_state::SpendHorizon::at_tip(wallet.ledger.height());
+        super::candidates::CandidatePartition::of(wallet, horizon, &gate, &HashSet::new())
+    });
+    (balance, partition, fresh)
+}
+
+/// A rollback publishes the readiness it leaves (`CA-7`), so a refresh that
+/// rolls the tree back below the spend's reference block and then fails
+/// leaves no balance a send would refuse: the balance shows as still
+/// syncing exactly the money selection holds back as the rebuild's.
+///
+/// The outputs stay registered and resolved below the fork, so it is the
+/// tree's coverage, not its registry, that refuses them: a balance reading
+/// only the registry would still call them spendable.
+#[tokio::test]
+async fn a_rollback_the_refresh_does_not_finish_leaves_the_balance_agreeing_with_selection() {
+    let (ledger, _dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    tree.spend_readiness()
+        .await
+        .expect("the refresh publishes as it ends");
+    let (balance, partition, _) = balance_and_selection(&ledger, &tree).await;
+    assert_eq!(
+        (partition.spendable_now, partition.pending_rebuild),
+        (80_000, 0),
+        "the fixture's outputs are spendable before the rollback"
+    );
+    assert_eq!(balance.spendable.to_raw(), partition.spendable_now);
+
+    // Kept: the outputs' block has drained, and the reference block
+    // (20 - REF_ANCHOR_AGE) is above what survives.
+    let keep = BlockHeight::from_raw(12);
+    let reference = select_reference_height(BlockHeight::from_raw(20)).expect("old enough");
+    assert!(
+        keep < reference,
+        "the rollback takes the tree below the reference"
+    );
+    tree.rollback_to_fork(keep)
+        .await
+        .expect("the rollback lands; the refresh fails after it, publishing nothing");
+
+    let (balance, partition, fresh) = balance_and_selection(&ledger, &tree).await;
+    assert_eq!(
+        fresh.ready.len(),
+        2,
+        "both outputs are still registered and resolved below the fork"
+    );
+    assert_eq!(fresh.covered_through, Some(keep));
+    assert_eq!(
+        (partition.spendable_now, partition.pending_rebuild),
+        (0, 80_000),
+        "selection holds both back until the tree reaches the reference again"
+    );
+    assert_eq!(
+        (balance.spendable.to_raw(), balance.syncing.to_raw()),
+        (partition.spendable_now, partition.pending_rebuild),
+        "and the balance says so"
+    );
 }

@@ -77,7 +77,6 @@
 //!
 //! [`docs/design/CT5_ENGINE_WIRING.md`]: ../../../../../docs/design/CT5_ENGINE_WIRING.md
 
-use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
@@ -90,6 +89,7 @@ use shekyl_curve_tree::{
     OneTimePubkey, PostureDeclaration, ReferenceBlock, SegmentPin, TxLeafInputs,
 };
 
+use super::spend_readiness::{PublishedReadiness, SpendReadiness};
 use crate::scan::OwnedTxLeaves;
 use shekyl_types::CurveTreeRoot;
 
@@ -124,6 +124,18 @@ impl CurveTreeActor {
         self.client
             .as_mut()
             .expect("kameo runs no handler after on_stop, which alone takes the client")
+    }
+
+    /// Read the client's readiness and publish it to `published`; a client
+    /// that cannot read it publishes `None`. Every handler that can take
+    /// readiness away calls this before it replies ([`PublishedReadiness`]).
+    fn publish_readiness(
+        &mut self,
+        published: &PublishedReadiness,
+    ) -> Result<Arc<SpendReadiness>, ClientError> {
+        let read = SpendReadiness::read(self.client()).map(Arc::new);
+        published.publish(read.as_ref().ok().cloned());
+        read
     }
 }
 
@@ -193,6 +205,8 @@ pub(crate) struct IngestBlock {
 pub(crate) struct RollbackToFork {
     /// The last height that survives the reorg; leaves above it are dropped.
     pub fork_height: BlockHeight,
+    /// Where the readiness the rollback leaves is published.
+    pub published: PublishedReadiness,
 }
 
 /// Actor message reading [`CurveTreeClient::ingested_tip_height`]: the tree's
@@ -219,7 +233,10 @@ pub(crate) struct IngestedTipHeight;
 /// names; it never reopens the file and never mints a second writer. The
 /// rebuilt client holds no output registrations, so the engine's retry
 /// re-offers them, as after a fresh open.
-pub(crate) struct Recover;
+pub(crate) struct Recover {
+    /// Where the readiness the rebuild leaves is published.
+    pub published: PublishedReadiness,
+}
 
 /// Actor message for the persona serving host's pin (SH-2): pin every shard
 /// in `shard_ids`, release `release_ids`, and report the pin set after.
@@ -406,22 +423,21 @@ pub(crate) struct AssembleTx {
     pub inputs: Vec<AssembleInput>,
 }
 
-/// Actor message reading [`CurveTreeClient::spend_ready`]: every registered
-/// output a spend can assemble a path for now.
-pub(crate) struct SpendReady;
+/// Actor message reading the client's [`SpendReadiness`] and publishing it.
+pub(crate) struct ReadSpendReadiness {
+    /// Where the readiness read is published.
+    pub published: PublishedReadiness,
+}
 
-/// What [`SpendReady`] answers: `(gindex, O)` per output ready to spend.
-pub(crate) type SpendReadySet = BTreeSet<(Gindex, OneTimePubkey)>;
-
-impl Message<SpendReady> for CurveTreeActor {
-    type Reply = Result<SpendReadySet, ClientError>;
+impl Message<ReadSpendReadiness> for CurveTreeActor {
+    type Reply = Result<Arc<SpendReadiness>, ClientError>;
 
     async fn handle(
         &mut self,
-        _msg: SpendReady,
+        msg: ReadSpendReadiness,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.client().spend_ready()
+        self.publish_readiness(&msg.published)
     }
 }
 
@@ -538,7 +554,12 @@ impl Message<RollbackToFork> for CurveTreeActor {
         msg: RollbackToFork,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.client().rollback_to_fork(msg.fork_height)
+        // A rollback drops positions and registrations above the fork and
+        // lowers the tip, on success or part-way. The reply is the rollback's
+        // own error first; a client it poisoned publishes `None`.
+        let rolled_back = self.client().rollback_to_fork(msg.fork_height);
+        let published = self.publish_readiness(&msg.published);
+        rolled_back.and(published.map(drop))
     }
 }
 
@@ -555,33 +576,15 @@ impl Message<IngestedTipHeight> for CurveTreeActor {
     }
 }
 
-/// Test-only message behind [`CurveTreeHandle::poison_for_test`].
-#[cfg(test)]
-pub(crate) struct PoisonForTest;
-
-#[cfg(test)]
-impl Message<PoisonForTest> for CurveTreeActor {
-    type Reply = Result<(), ClientError>;
-
-    async fn handle(
-        &mut self,
-        _msg: PoisonForTest,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.client().test_tamper_poison();
-        Ok(())
-    }
-}
-
 impl Message<Recover> for CurveTreeActor {
     type Reply = Result<(), ClientError>;
 
-    async fn handle(
-        &mut self,
-        _msg: Recover,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.client().rebuild()
+    async fn handle(&mut self, msg: Recover, _ctx: &mut Context<Self, Self::Reply>) -> Self::Reply {
+        // The rebuilt client holds no registrations, so nothing is ready
+        // until the retry re-offers them.
+        let rebuilt = self.client().rebuild();
+        let published = self.publish_readiness(&msg.published);
+        rebuilt.and(published.map(drop))
     }
 }
 
@@ -716,6 +719,8 @@ pub(crate) struct OfferOwned {
     /// Whether `outputs` and `expected` are everything the wallet holds. A
     /// short offer sweeps nothing.
     pub(crate) whole: bool,
+    /// Where the readiness the sweep leaves is published.
+    pub(crate) published: PublishedReadiness,
 }
 
 /// What one [`OfferOwned`] did.
@@ -735,6 +740,17 @@ impl Message<OfferOwned> for CurveTreeActor {
         msg: OfferOwned,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        // The sweep drops registrations, on success or part-way; the reply
+        // is the offer's own error first.
+        let offered = self.offer(&msg);
+        let published = self.publish_readiness(&msg.published);
+        offered.and_then(|reply| published.map(|_| reply))
+    }
+}
+
+impl CurveTreeActor {
+    /// [`OfferOwned`]'s three steps, in order.
+    fn offer(&mut self, msg: &OfferOwned) -> Result<OfferReply, ClientError> {
         self.client().set_expected_outputs(&msg.expected)?;
         let sync = self.client().sync_owned(&msg.outputs)?;
         let sweep = if msg.whole {
@@ -802,12 +818,10 @@ fn collapse_send_error<M>(err: SendError<M, ClientError>) -> CurveTreeHandleErro
 pub(crate) struct CurveTreeHandle {
     /// The actor's mailbox.
     actor: ActorRef<CurveTreeActor>,
-    /// The spend-ready set the last refresh read ([`Self::remember_spend_ready`]),
-    /// `None` until the session's first. Shared by every clone, and held
-    /// here rather than in the actor, whose only field is the client.
-    /// The balance reads it without a round-trip: the tree changes only
-    /// inside a refresh, which ends by reading it again.
-    ready: Arc<std::sync::RwLock<Option<Arc<SpendReadySet>>>>,
+    /// The readiness the balance reads, shared by every clone. Held here,
+    /// not in the actor, whose only field is the client (clause 1): each
+    /// message that can take readiness away carries it to its handler.
+    published: PublishedReadiness,
 }
 
 impl CurveTreeHandle {
@@ -828,7 +842,7 @@ impl CurveTreeHandle {
     pub(crate) fn spawn(client: CurveTreeClient) -> Self {
         Self {
             actor: Self::spawn_actor(client),
-            ready: Arc::new(std::sync::RwLock::new(None)),
+            published: PublishedReadiness::default(),
         }
     }
 
@@ -857,44 +871,34 @@ impl CurveTreeHandle {
         &self.actor
     }
 
-    /// Every output a spend can assemble a path for now, read from the
-    /// actor ([`SpendReady`]). The send path's selection reads it fresh.
+    /// What a spend can be served now, read from the actor
+    /// ([`ReadSpendReadiness`]) and published. The send path's selection
+    /// reads it for each build; the refresh reads it once its ingest is done.
     ///
     /// # Errors
     ///
-    /// [`CurveTreeHandleError::Client`] on a poisoned client;
-    /// [`CurveTreeHandleError::Unavailable`] on a stopped actor.
-    pub(crate) async fn spend_ready(&self) -> Result<SpendReadySet, CurveTreeHandleError> {
+    /// [`CurveTreeHandleError::Client`] on a poisoned client (`None` is
+    /// published); [`CurveTreeHandleError::Unavailable`] on a stopped actor.
+    pub(crate) async fn spend_readiness(
+        &self,
+    ) -> Result<Arc<SpendReadiness>, CurveTreeHandleError> {
         self.actor_ref()
-            .ask(SpendReady)
+            .ask(ReadSpendReadiness {
+                published: self.published.clone(),
+            })
             .await
             .map_err(collapse_send_error)
     }
 
-    /// [`Self::spend_ready`], kept for [`Self::spend_ready_remembered`]. The
-    /// refresh calls this once its ingest, registration and sweep are done,
-    /// and nothing else changes the set between refreshes: the spend path
-    /// neither registers nor rebuilds.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::spend_ready`]; the remembered set is left as it was.
-    pub(crate) async fn remember_spend_ready(&self) -> Result<(), CurveTreeHandleError> {
-        let ready = Arc::new(self.spend_ready().await?);
-        *self
-            .ready
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ready);
-        Ok(())
-    }
-
-    /// The set the last refresh read, or `None` before the session's first:
-    /// then nothing is registered yet, and nothing is ready to spend.
-    pub(crate) fn spend_ready_remembered(&self) -> Option<Arc<SpendReadySet>> {
-        self.ready
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+    /// The readiness last published ([`PublishedReadiness`]), read without
+    /// a round-trip. `None` before the first, and once the actor has
+    /// stopped: nothing is ready to spend.
+    pub(crate) fn published_readiness(&self) -> Option<Arc<SpendReadiness>> {
+        if self.actor.is_alive() {
+            self.published.read()
+        } else {
+            None
+        }
     }
 
     /// Rebuild a poisoned client in place, inside the actor ([`Recover`]).
@@ -910,7 +914,9 @@ impl CurveTreeHandle {
     /// stopped actor.
     pub(crate) async fn recover(&self) -> Result<(), CurveTreeHandleError> {
         self.actor_ref()
-            .ask(Recover)
+            .ask(Recover {
+                published: self.published.clone(),
+            })
             .await
             .map_err(collapse_send_error)
     }
@@ -956,7 +962,10 @@ impl CurveTreeHandle {
         fork_height: BlockHeight,
     ) -> Result<(), CurveTreeHandleError> {
         self.actor_ref()
-            .ask(RollbackToFork { fork_height })
+            .ask(RollbackToFork {
+                fork_height,
+                published: self.published.clone(),
+            })
             .await
             .map_err(collapse_send_error)
     }
@@ -1075,28 +1084,6 @@ impl CurveTreeHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Test-only: stop the underlying actor and wait for its task to end,
-    /// simulating a fail-stop (the `on_panic → Break` path) without a real
-    /// panic. After this returns the actor is gone and every handle call
-    /// collapses to [`CurveTreeHandleError::Unavailable`], for good.
-    #[cfg(test)]
-    pub(crate) async fn kill_and_wait_for_test(&self) {
-        let actor = self.actor_ref();
-        actor.kill();
-        actor.wait_for_shutdown().await;
-    }
-
-    /// Test-only: poison the actor's client, as a post-commit rollback
-    /// failure would, so [`Self::recover`] can be driven.
-    #[cfg(test)]
-    pub(crate) async fn poison_for_test(&self) {
-        self.actor_ref()
-            .ask(PoisonForTest)
-            .await
-            .map_err(collapse_send_error)
-            .expect("the actor is running");
-    }
-
     /// Read the reconstructed root **and** depth at `height`
     /// ([`CurveTreeClient::root_and_depth_at`]) through the actor (CT-5c Q1).
     /// The send path binds the root into the
@@ -1135,15 +1122,22 @@ impl CurveTreeHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Replace the expected outputs, register the held pairs and sweep the
-    /// captures nothing held needs, in that order, in one round-trip
-    /// ([`OfferOwned`]).
+    /// Replace the expected outputs with `expected`, register the held
+    /// pairs `outputs` and, when `whole`, sweep the captures nothing held
+    /// needs, in that order, in one round-trip ([`OfferOwned`]).
     pub(crate) async fn offer_owned(
         &self,
-        offer: OfferOwned,
+        expected: Vec<shekyl_curve_tree::ExpectedOutput>,
+        outputs: Vec<(Gindex, OneTimePubkey)>,
+        whole: bool,
     ) -> Result<OfferReply, CurveTreeHandleError> {
         self.actor_ref()
-            .ask(offer)
+            .ask(OfferOwned {
+                expected,
+                outputs,
+                whole,
+                published: self.published.clone(),
+            })
             .await
             .map_err(collapse_send_error)
     }
