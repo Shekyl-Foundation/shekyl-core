@@ -331,7 +331,7 @@ statement disagrees with git in either direction:
 | Status | Means | Fails when |
 | --- | --- | --- |
 | `current` | Every commit touching the path set is in the history of the review point: the capture, or a `cleared` note on that path set | A commit to the path set is in neither; the failure names it |
-| `stale` | Something is newer; the constant names the commit and the carrier of the re-measurement, and its path set lists in `stale_through` every later commit to those paths it has heard | Nothing is newer; or the named commit did not touch the paths; or a commit to the paths is in none of the `stale_through` histories |
+| `stale` | Something is newer; the constant names the commit and the carrier of the re-measurement, and its path set lists in `stale_through` every later commit to those paths it has heard | Nothing is newer; or the named commit neither touched the paths nor, for a compiler-built row, moved the pinned channel after the capture; or a commit to the paths is in none of the `stale_through` histories |
 | `unmeasured` | No capture is in the tree; the constant names what will measure it | It claims a capture, or names no carrier |
 | `estimated` | A prediction for a path not yet built or not yet measured: a band with its unit (`estimate = { low, high, unit }`), the arithmetic (`basis`), and the capture files the arithmetic reads (`basis_captures`, each one exact tracked file) | The band is not two ordered numbers and a unit; a basis capture is not one tracked file; it claims a capture of its own; or it becomes current, stale or retired on a capture the parent tree already held |
 
@@ -344,6 +344,13 @@ will make it current or why nothing will:
 | `floor` | A floor-device session measures it | none; the constant is listed on [`FLOOR_RUN_SHEET.md`](FLOOR_RUN_SHEET.md), and the sheet lists no constant that is not a floor row |
 | `forge` | Its instrument needs chain state only the chain forge builds (a closed shard, a settled epoch, a claim, a slash, a discard, the design-load chain) | `forge_event`, an event in [`CHAIN_FORGE.md`](../design/CHAIN_FORGE.md)'s catalogue; the carrier says "chain forge" |
 | `retire` | It will not be measured | `replaced_by`, what took its place |
+
+Every constant also says `compiler_built`: whether rustc built the code
+its number measures. A row whose value does not move with the compiler
+(the device's own library, round trips over Tor, a scheduler weight) says
+`compiler_built = false` and gives its `compiler_independent_reason`; the
+check refuses the reason on a row that says true, and a missing reason on
+one that says false.
 
 A count from the CI runner is not a device time (rule 176), so a row whose
 figure is a floor time is a `floor` row, whatever bench measures it on CI.
@@ -392,6 +399,13 @@ whole ledger. It is owed while any constant is current across the change.
 The comparison base is the capture's review point. A compiler bump after
 the capture is owed on its own; clearing the path set's code commits
 leaves the toolchain question open.
+If your commit moves the channel (the gate reads it from git, at your
+commit and its first parent; creating the file moves it from unpinned),
+every compiler-built constant captured before it is stale at your commit
+(Rick, 2026-12-05): set `status = "stale"`, `stale_since` to your commit,
+its carrier and disposition, in the same PR. A compiler-built row left
+current fails, and so does a `compiler_built = false` row marked stale at
+a channel move. A comment-only change to the file moves nothing.
 A toolchain entry's `commit` is the commit that touched the pin. A
 path-set entry's `through` is a commit whose history the path set has
 heard.
