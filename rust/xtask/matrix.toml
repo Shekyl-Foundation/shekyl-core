@@ -235,6 +235,9 @@ files = [
     ["LICENSE", "LICENSE", "644"],
     ["docs/USER_GUIDE.md", "USER_GUIDE.md", "644"],
     ["docs/ANONYMITY_NETWORKS.md", "ANONYMITY_NETWORKS.md", "644"],
+    ["contrib/packaging/macos/shekyld-install", "launchd/shekyld-install", "555"],
+    ["contrib/packaging/macos/shekyld-supervise", "launchd/shekyld-supervise", "555"],
+    ["contrib/packaging/macos/org.shekyl.shekyld.plist", "launchd/org.shekyl.shekyld.plist", "644"],
 ]
 
 [host.native]
@@ -272,6 +275,9 @@ files = [
     ["LICENSE", "LICENSE", "644"],
     ["docs/USER_GUIDE.md", "USER_GUIDE.md", "644"],
     ["docs/ANONYMITY_NETWORKS.md", "ANONYMITY_NETWORKS.md", "644"],
+    ["contrib/packaging/macos/shekyld-install", "launchd/shekyld-install", "555"],
+    ["contrib/packaging/macos/shekyld-supervise", "launchd/shekyld-supervise", "555"],
+    ["contrib/packaging/macos/org.shekyl.shekyld.plist", "launchd/org.shekyl.shekyld.plist", "644"],
 ]
 
 [host.native]

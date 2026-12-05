@@ -60,7 +60,7 @@ pub(super) struct ProofDone {
 /// reports a refusal.
 pub(super) fn work(
     queue: &Mutex<std::sync::mpsc::Receiver<Job>>,
-    done: &super::doors::Inbox,
+    done: &super::doors::NodeInbox,
     store: &ChainStore,
     rules: &RulesAt,
     network: &NetworkId,
@@ -82,7 +82,10 @@ pub(super) fn work(
         };
         drop(tx);
         if done
-            .send(super::doors::Msg::ProofDone(ProofDone { job: id, step1 }))
+            .send(super::doors::NodeMsg::ProofDone(ProofDone {
+                job: id,
+                step1,
+            }))
             .is_err()
         {
             return;
