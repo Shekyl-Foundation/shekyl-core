@@ -178,6 +178,7 @@ spec = [
   "rust/shekyl-oxide/crypto/divisors/src",
 ]
 stale_through = [
+  { through = "ee668f2a01aa82070f4c8f9b9f9dec159ed3535e", note = "CA-7 step 5 (the circuit-width path): the spend's path reaches the prover as one fixed-size WidePath; the prover receives the same full-width chunks it padded itself to since #1609, the proof's bytes and the verifier are unchanged. Nothing this path set prices moved; the stale rows stay stale." },
   { through = "9e000d2a44e59154e9ab98af21291d21fd4865f4", note = "CA-7 step 5 (the circuit-width path): shekyl-fcmp gains wide_path, a type no prove or verify step uses yet, and the padding leaf's point moves into it from proof.rs, the same constant. Nothing this path set prices moved; the stale rows stay stale." },
   { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width, where it copied the live prefix and then decoded. The decodes were already one per slot. No verify code changed, so no block-weight cost moved." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", note = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. The verify path is unchanged, so no block-weight cost moved." },
@@ -269,6 +270,7 @@ stale_through = [
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
 ]
 cleared = [
+  { through = "ee668f2a01aa82070f4c8f9b9f9dec159ed3535e", reason = "CA-7 step 5 (the circuit-width path): the path's representation changes from the assembler to the prover; the hybrid signature, the proof's bytes and the block-verify work are unchanged. Nothing the block-verify or the door's captures price moved." },
   { through = "9e000d2a44e59154e9ab98af21291d21fd4865f4", reason = "CA-7 step 5 (the circuit-width path): shekyl-fcmp gains wide_path, a type no prove or verify step uses yet, and the padding leaf's point moves into it from proof.rs, the same constant. Nothing the block-verify or the door's captures price moved." },
   { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", reason = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width. The verify path and the hybrid signature verify, which the current constants here price, are unchanged." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", reason = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. The verify path and the hybrid signature verify, which the current constants here price, are unchanged." },
@@ -387,6 +389,7 @@ spec = [
   "rust/shekyl-bulletproofs/src",
 ]
 stale_through = [
+  { through = "ee668f2a01aa82070f4c8f9b9f9dec159ed3535e", note = "CA-7 step 5: the spend's path moves as a fixed-size WidePath on the prover's side only; the verifier is not touched and the proof's bytes are unchanged. The verify cost does not move; the row stays stale." },
   { through = "9e000d2a44e59154e9ab98af21291d21fd4865f4", note = "CA-7 step 5: shekyl-fcmp gains wide_path, a type the verifier does not use, and proof.rs imports the padding leaf's point from it, the same constant. The verify cost does not move; the row stays stale." },
   { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width. No verify code changed, so the masks-and-proof term is unchanged." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", note = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. No verify code changed, so the masks-and-proof term is unchanged." },
@@ -1334,6 +1337,7 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "ee668f2a01aa82070f4c8f9b9f9dec159ed3535e", note = "CA-7 step 5: the spend's path is held at the circuit's width from the assembler on (38 leaf slots and each branch at its layer's width), so the wallet's copies of it on the way to the prover are fixed size, a few kilobytes per input, where they followed the chunk's fill. Not measured; the rows stay stale." },
   { through = "9e000d2a44e59154e9ab98af21291d21fd4865f4", note = "CA-7 step 5: shekyl-fcmp gains wide_path, the type the spend's path will move in at the circuit's width; no spend step uses it yet, and the padding leaf's point moves into it from proof.rs, the same constant. Not measured; the rows stay stale." },
   { through = "36f8c7ecac648a71e45d5bcb9e8be6237c680fec", note = "CA-7 storage fix, step 3 (part): a batch reads and decodes the reference's ring row once, where the gate and the assembly each read and decoded it (2.22 ms of repeated read and decode per batch on the floor device, CA7_SUBSTEP_RESULTS_2026-12-04). The spend's cost moves down by that; not measured here." },
   { through = "9a0e6fb9bb72610452c784c147000e5b46d5e0b8", note = "CA-7 storage fix, step 2: the spend reads no leaf row. The open leaf chunk at the reference is copied once per batch from an in-memory tail of drained identities (96 bytes each, from the open chunk at the ring's floor to the tip), in place of 38 keyed leaf-row reads per input (0.085 ms on the floor device, CA7_SUBSTEP_RESULTS_2026-12-04); the spent output's identity is taken by comparing all 38 slots. Ingest appends to the tail and trims it; resume and rollback rebuild it from the drained rows already read. Not measured; the CA-7 registered sessions measure the spend on the floor device." },
@@ -2079,6 +2083,7 @@ spec = [
   "rust/shekyl-oxide/crypto/generalized-bulletproofs",
 ]
 cleared = [
+  { through = "ee668f2a01aa82070f4c8f9b9f9dec159ed3535e", reason = "CA-7 step 5: the prover receives the same full-width leaf chunk and branches it padded to itself since #1609, now padded where the path is built. The owner's proving work does not move." },
   { through = "9e000d2a44e59154e9ab98af21291d21fd4865f4", reason = "CA-7 step 5: shekyl-fcmp gains wide_path, a type no prove or verify step uses yet, and proof.rs imports the padding leaf's point from it, the same constant. The owner's proving work does not move." },
   { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", reason = "CA-7 (a2020babe7, 418e6403e5 and this commit), heard when #1609 took #1613's rows: the prover's membership scan in fcmps is a constant-time fold, and shekyl-fcmp pads a leaf chunk and each branch layer to full width before decoding (fixed_width.rs, the prove side of proof.rs). The owner's proof workers verify and its thread form-checks; neither runs a prover line, so the lane's wait and a pass's form checks do not move." },
   { through = "95062abdc6c067dc86035cc662c7af47bf6aca04", reason = "Sets OFFERS_PER_SERVE to eight from this capture's form-check figures. The pass bound counts offers the owner takes before it reads its inbox; the design-load lane's offers each reach a worker, which ends a pass before the bound does, so the relayed lane's wait at three workers does not move." },
