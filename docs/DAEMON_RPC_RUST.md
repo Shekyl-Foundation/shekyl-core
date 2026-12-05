@@ -226,7 +226,7 @@ is refused as `OutsideTheGrant` (`-32002`) before its handler runs.
 
 | Context | Story |
 |---------|--------|
-| Local | The owner's socket or pipe ("this computer": this account's node, the peer checked on every dial), the default for `shekyl-cli` and the wallet. The plaintext listeners (`rpc-admin-listen`, `rpc-view-listen`) bind loopback only: a wildcard or a network bind is refused at the Rust bind seam (RT-1/RT-2). shekyld does **not** register `--rpc-login` or `--rpc-ssl*`. |
+| Local | The owner's socket or pipe ("this computer": this account's node, the peer checked on every dial), the default for `shekyl-cli` and the wallet. The one plaintext listener, `rpc-view-listen`, holds the view grant alone (`chain`, `pool`, `health`) and binds loopback only: a wildcard or a network bind is refused at the Rust bind seam (RT-1/RT-2). There is no plaintext full-access listener: `rpc-admin-listen` is refused (RT-W12). shekyld does **not** register `--rpc-login` or `--rpc-ssl*`. |
 | Remote (your other machine) | The authenticated channel (`rpc-listen`): hybrid post-quantum Noise, enrolled keys only (`rpc client add`); `shekyl-rpc-tunnel` fronts it for a tool that speaks plain HTTP. Still operator-to-operator. |
 | Wallet-RPC | Separate Rust process. `rpc-username` and `rpc-password` (HTTP Basic, in its configuration file) on loopback; any non-loopback listen requires them and wildcard binds are refused; there is no `--rpc-ssl*` — the encrypted remote leg is pinned mutual TLS (`docs/design/RPC_TRANSPORT_POSTURE.md` RT-4). |
 | CLI outbound | Daemon commands are `shekyl-cli` words. `shekyld` takes options only; a bare word is refused before it loads. |

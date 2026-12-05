@@ -10,10 +10,9 @@
 //! and never an empty picture.
 //!
 //! Driven end to end: a real `DaemonClient` (identity handshake included)
-//! over a loopback socket against a daemon that answers `version` from the
+//! over this computer's owner leg against a daemon that answers `version` from the
 //! real reply type and `shard_fetch` as the case dictates.
 
-use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -22,6 +21,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
+use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
 use shekyl_rpc_types::kinds::{Count, Duration, Height, Integer, Size};
 use shekyl_rpc_types::method::RpcMethod;
 use shekyl_rpc_types::nullable::Nullable;
@@ -31,7 +31,7 @@ use shekyl_rpc_types::{
 };
 use shekyl_wallet_rpc::auth::AuthConfig;
 use shekyl_wallet_rpc::server::{build_router, AppState};
-use shekyl_wallet_rpc::tenant::{DaemonTarget, TenantState};
+use shekyl_wallet_rpc::tenant::TenantState;
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tower::ServiceExt;
@@ -51,57 +51,41 @@ fn version_reply() -> String {
     json!({"jsonrpc": "2.0", "id": "0", "result": reply}).to_string()
 }
 
-/// A daemon that passes the identity handshake and answers
-/// `shard_fetch` with `shard_reply` (a full JSON-RPC envelope).
-fn fake_daemon(shard_reply: String) -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let address = listener.local_addr().expect("local addr");
-    std::thread::spawn(move || {
-        let version = version_reply();
-        let other = json!({"jsonrpc": "2.0", "id": 0, "error": {
-            "code": -32601, "message": "not served by this fake"
-        }})
-        .to_string();
-        let asks = |name: &str| format!("\"method\":\"{name}\"");
-        let (version_call, shard_call) = (
-            asks(<wire::Version as RpcMethod>::NAME),
-            asks(<wire::ShardFetch as RpcMethod>::NAME),
-        );
-        while let Ok((mut stream, _)) = listener.accept() {
-            let mut buf = [0u8; 8192];
-            let Ok(n) = stream.read(&mut buf) else { return };
-            if n == 0 {
-                continue;
-            }
-            let request = String::from_utf8_lossy(&buf[..n]);
-            // Anything else the wallet asks in the background (an opened
-            // wallet's own reads) is refused, not served: this daemon is
-            // only here to answer the view.
-            let reply = if request.contains(&version_call) {
-                &version
-            } else if request.contains(&shard_call) {
-                &shard_reply
-            } else {
-                &other
-            };
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n",
-                reply.len()
-            );
-            drop(stream.write_all(head.as_bytes()));
-            drop(stream.write_all(reply.as_bytes()));
-        }
-    });
-    format!("http://{address}")
+/// A daemon on this computer that passes the identity handshake and
+/// answers `shard_fetch` with `shard_reply` (a full JSON-RPC envelope).
+fn fake_daemon(shard_reply: String) -> FakeOwner {
+    let version = version_reply();
+    let other = json!({"jsonrpc": "2.0", "id": 0, "error": {
+        "code": -32601, "message": "not served by this fake"
+    }})
+    .to_string();
+    let asks = |name: &str| format!("\"method\":\"{name}\"");
+    let (version_call, shard_call) = (
+        asks(<wire::Version as RpcMethod>::NAME),
+        asks(<wire::ShardFetch as RpcMethod>::NAME),
+    );
+    FakeOwner::serve(SERVED, move |request| {
+        let request = String::from_utf8_lossy(&request.body);
+        // Anything else the wallet asks in the background (an opened
+        // wallet's own reads) is refused, not served: this daemon is only
+        // here to answer the view.
+        let reply = if request.contains(&version_call) {
+            &version
+        } else if request.contains(&shard_call) {
+            &shard_reply
+        } else {
+            &other
+        };
+        fake_owner::ok_json(reply.as_bytes())
+    })
 }
 
-fn state(dir: &TempDir, daemon_address: String) -> Arc<AppState> {
+fn state(dir: &TempDir, node: &FakeOwner) -> Arc<AppState> {
     Arc::new(AppState {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             dir.path().to_path_buf(),
-            Network::Stagenet,
-            DaemonTarget::fixture_with_proxy(daemon_address, None),
+            SERVED,
+            node.daemon(),
             shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(AuthConfig::Disabled),
@@ -136,9 +120,9 @@ async fn rpc(state: Arc<AppState>, method: &str, params: Value) -> Value {
 }
 
 /// Create a wallet (no daemon contact), then ask for shard 7's view.
-async fn shard_view(daemon_address: String) -> Value {
+async fn shard_view(node: &FakeOwner) -> Value {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir, daemon_address);
+    let state = state(&dir, node);
     let created = rpc(
         state.clone(),
         "create_wallet",
@@ -176,7 +160,7 @@ async fn a_served_shard_is_the_daemons_aggregate_in_the_contracts_names() {
         duration: Duration(3_900),
         closing_height: Height(20_481),
     };
-    let reply = shard_view(fake_daemon(
+    let reply = shard_view(&fake_daemon(
         json!({"jsonrpc": "2.0", "id": 0, "result": daemon_answer}).to_string(),
     ))
     .await;
@@ -201,7 +185,7 @@ async fn a_served_shard_is_the_daemons_aggregate_in_the_contracts_names() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_open_shard_is_still_open_not_a_picture() {
-    let reply = shard_view(fake_daemon(refusal(
+    let reply = shard_view(&fake_daemon(refusal(
         shekyl_rpc_types::errors::ErrorClass::RefusedByMethod,
         "shard.open",
         "shard 7 is open",
@@ -219,7 +203,7 @@ async fn an_open_shard_is_still_open_not_a_picture() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_miss_is_could_not_be_retrieved() {
-    let reply = shard_view(fake_daemon(refusal(
+    let reply = shard_view(&fake_daemon(refusal(
         shekyl_rpc_types::errors::ErrorClass::RefusedByMethod,
         "shard.unavailable",
         "no holder served shard 7",
@@ -230,7 +214,7 @@ async fn a_miss_is_could_not_be_retrieved() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_outside_the_grant_and_a_skeletonless_store_are_each_not_offered() {
-    let restricted = shard_view(fake_daemon(refusal(
+    let restricted = shard_view(&fake_daemon(refusal(
         shekyl_rpc_types::errors::ErrorClass::OutsideTheGrant,
         "grant.outside",
         "outside this connection's grant",
@@ -242,7 +226,7 @@ async fn a_call_outside_the_grant_and_a_skeletonless_store_are_each_not_offered(
         "{restricted}"
     );
 
-    let tor_off = shard_view(fake_daemon(refusal(
+    let tor_off = shard_view(&fake_daemon(refusal(
         shekyl_rpc_types::errors::ErrorClass::RefusedByMethod,
         "shard.tor-off",
         "Tor is off",
@@ -255,7 +239,7 @@ async fn a_call_outside_the_grant_and_a_skeletonless_store_are_each_not_offered(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_params_are_exactly_a_shard_id() {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir, "http://127.0.0.1:1".to_owned());
+    let state = state(&dir, &FakeOwner::absent(SERVED));
     let missing = rpc(state.clone(), "get_shard_view", json!({})).await;
     assert_eq!(missing["error"]["code"], -32602, "{missing}");
     let extra = rpc(

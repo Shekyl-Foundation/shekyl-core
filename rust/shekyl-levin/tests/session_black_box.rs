@@ -16,7 +16,6 @@
 mod live_daemon;
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use live_daemon::sealed_stream::SealedStream;
@@ -251,18 +250,7 @@ fn new_transactions(txs: Vec<Vec<u8>>) -> Vec<u8> {
 /// reports it (`shekyl-node/src/facts.rs`); the relay owner reads the
 /// same state.
 fn synchronized(daemon: &Daemon) -> Option<bool> {
-    let mut s = TcpStream::connect(("127.0.0.1", daemon.rpc_port)).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-    let body = r#"{"jsonrpc":"2.0","id":0,"method":"daemon_status"}"#;
-    let req = format!(
-        "POST /json_rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        daemon.rpc_port,
-        body.len()
-    );
-    s.write_all(req.as_bytes()).ok()?;
-    let mut buf = Vec::new();
-    s.read_to_end(&mut buf).ok()?;
-    let text = String::from_utf8_lossy(&buf);
+    let text = rpc_body(&daemon.socket_dir, "daemon_status")?;
     if text.contains("\"synchronized\":true") {
         Some(true)
     } else if text.contains("\"synchronized\":false") {
@@ -572,7 +560,7 @@ fn a_flood_of_notifications_is_read_one_at_a_time_without_growing_memory() {
 /// includes a read the daemon has been granted and not yet finished (at
 /// most one chunk), so it is a progress reading, not the count.
 fn connection_download(daemon: &Daemon) -> Option<u64> {
-    let body = rpc_body(daemon.rpc_port, "peer_connections")?;
+    let body = rpc_body(&daemon.socket_dir, "peer_connections")?;
     if body.matches("\"download\":").count() != 1 {
         return None;
     }
@@ -581,7 +569,7 @@ fn connection_download(daemon: &Daemon) -> Option<u64> {
 
 /// The node's `download` and `upload` totals in `p2p_stats`.
 fn node_totals(daemon: &Daemon) -> Option<(u64, u64)> {
-    let body = rpc_body(daemon.rpc_port, "p2p_stats")?;
+    let body = rpc_body(&daemon.socket_dir, "p2p_stats")?;
     Some((
         number_after(&body, "\"download\":")?,
         number_after(&body, "\"upload\":")?,
