@@ -191,22 +191,39 @@ lock_ws() {
 # the manifest agree; anything else stops setup.
 lock_yanked() {
     local dir=/repo/docs/formal/checkct/.build/$1/checkct
-    local manifest pins
-    manifest=$(ls "$BUILD/$1/checkct"/*/Cargo.toml | grep -v '/driver/' || true)
-    pins=$(grep -hoE '^[a-z0-9_-]+ = \{ version = "=[0-9.]+"' $manifest | sed -E 's/^([a-z0-9_-]+) = \{ version = "=([0-9.]+)"/\1@\2/' | sort -u)
+    # A missing manifest list must not become grep's stdin: an unquoted
+    # empty expansion makes grep wait on this script's input. Quote the
+    # files, and keep grep's "no match" (exit 1) from aborting under
+    # pipefail before the no-pin message below can run.
+    local -a manifests=()
+    local manifest pins="" name ver
+    while IFS= read -r manifest; do
+        [ -n "$manifest" ] || continue
+        manifests+=("$manifest")
+    done < <(ls "$BUILD/$1/checkct"/*/Cargo.toml 2>/dev/null | grep -v '/driver/' || true)
+    if [ ${#manifests[@]} -gt 0 ]; then
+        pins=$(grep -hoE '^[a-z0-9_-]+ = \{ version = "=[0-9.]+"' "${manifests[@]}" \
+            | sed -E 's/^([a-z0-9_-]+) = \{ version = "=([0-9.]+)"/\1@\2/' \
+            | sort -u || true)
+    fi
     [ -n "$pins" ] || { echo "lock_ws $1: generate-lockfile failed and no exact pin to recover" >&2; return 1; }
     local f
-    for f in $manifest; do cp "$f" "$f.pinned"; done
-    local p
-    for p in $pins; do
-        local name=${p%@*} ver=${p#*@}
-        sed -i -E "s/^$name = \\{ version = \"=$ver\"/$name = { version = \"${ver%.*}\"/" $manifest
-    done
+    for f in "${manifests[@]}"; do cp "$f" "$f.pinned"; done
     local cmds="cd $dir && cargo generate-lockfile -q"
-    for p in $pins; do cmds+=" && cargo update -q -p ${p%@*} --precise ${p#*@} -Zunstable-options"; done
+    local p
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        name=${p%@*}
+        ver=${p#*@}
+        sed -i -E "s/^${name} = \\{ version = \"=${ver}\"/${name} = { version = \"${ver%.*}\"/" \
+            "${manifests[@]}"
+        cmds+=" && cargo update -q -p ${name} --precise ${ver} -Zunstable-options"
+    done <<EOF
+$pins
+EOF
     local rc=0
     inctr "$cmds" || rc=$?
-    for f in $manifest; do mv "$f.pinned" "$f"; done
+    for f in "${manifests[@]}"; do mv "$f.pinned" "$f"; done
     [ "$rc" -eq 0 ] || { echo "lock_ws $1: could not lock $pins" >&2; return 1; }
     inctr "cd $dir && cargo metadata --locked --format-version 1 >/dev/null" \
         || { echo "lock_ws $1: the lock does not match the exact pins $pins" >&2; return 1; }
