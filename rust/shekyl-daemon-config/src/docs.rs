@@ -142,8 +142,28 @@ fn public(table: &Table) -> impl Iterator<Item = &shekyl_options::Row> {
         .filter(|r| matches!(r.visibility, Visibility::Public))
 }
 
+/// A row's text as one Markdown table cell. The table's text is plain
+/// prose with code in backticks, and `--help` prints it as written; here
+/// it is Markdown, so what Markdown would read as markup is escaped. A `|`
+/// ends a cell even inside a code span (GFM unescapes `\|` there first), so
+/// it is escaped everywhere. Outside a code span, a `<` opens an HTML tag,
+/// which a renderer drops with its contents (`rpc-client-<network>.key`
+/// would show as `rpc-client-.key`), and a `&` opens an entity; both are
+/// escaped there. Inside a span they are literal already and an escape
+/// would show.
 fn cell(text: &str) -> String {
-    text.replace('|', "\\|").replace('\n', " ")
+    let mut out = String::with_capacity(text.len());
+    let mut in_code = false;
+    for c in text.chars() {
+        match c {
+            '`' => in_code = !in_code,
+            '|' => out.push('\\'),
+            '<' | '&' if !in_code => out.push('\\'),
+            _ => {}
+        }
+        out.push(if c == '\n' { ' ' } else { c });
+    }
+    out
 }
 
 fn kind_text(kind: &Kind) -> String {
@@ -359,6 +379,36 @@ mod tests {
             }
             other => other.clone(),
         }
+    }
+
+    /// A placeholder in a cell survives Markdown: `<` and `&` are escaped
+    /// in prose and left alone in a code span, where an escape would show;
+    /// `|` is escaped in both, since it ends a cell either way.
+    #[test]
+    fn a_cell_escapes_what_markdown_reads_as_markup() {
+        assert_eq!(
+            cell("root and rpc-client-<network>.key, R&D"),
+            "root and rpc-client-\\<network>.key, R\\&D"
+        );
+        assert_eq!(cell("`<a>|&b` or <c>|d\ne"), "`<a>\\|&b` or \\<c>\\|d e");
+    }
+
+    /// The daemon's table carries a placeholder in a public row's default,
+    /// and the rendering keeps it: the escape reaches the committed table.
+    #[test]
+    fn the_rendered_table_keeps_its_placeholders() {
+        let row = TABLE
+            .rows
+            .iter()
+            .find(|r| r.name == "config-file")
+            .expect("the config-file row");
+        assert!(
+            matches!(row.default, Default::Derived(d) if d.contains("shekyld-<network>.toml")),
+            "the subject: a public default with a placeholder"
+        );
+        let rendered = options_markdown(&TABLE);
+        assert!(rendered.contains("shekyld-\\<network>.toml"), "{rendered}");
+        assert!(!rendered.contains(" shekyld-<network>"), "{rendered}");
     }
 
     const TABLE_FILE: &str = "shekyld_options.md";
