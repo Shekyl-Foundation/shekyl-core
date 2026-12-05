@@ -32,8 +32,8 @@ no-file proof 5 (§5c: start to a template carrying the refill).
 
 On the floor device (Raspberry Pi 4 Model B, kernel `7.0.0-1024-raspi`,
 governor `ondemand`, all four cores at 1.8 GHz when read after the lane
-test, 47 to 57 °C through the session). Nothing
-else ran on the device during the session. Binaries cross-built for
+test, 47 to 57 °C through the session). No other
+node or test ran on the device during the session. Binaries cross-built for
 `aarch64-unknown-linux-gnu` on a build VM and checked by checksum on both
 sides: `shekyl-chain-ingest`'s test binary at `37f1e21b6a`, `shekyl-engine-core`'s
 test binary and `shekyld` at `9bb4afa24a` (the head that harness commit

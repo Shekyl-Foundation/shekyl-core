@@ -52,7 +52,7 @@ rulings change what the floor device must read:
    twenty flooding peers on the device itself, each phase's CPU recorded
    for the daemon and for the rig.
 
-Nothing else runs on the device during the session.
+No other node or test runs on the device during the session.
 
 ## What each figure decides
 

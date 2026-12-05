@@ -35,7 +35,7 @@ first reconcile is the figure that reads it.
    while the node is held behind, the flood once it is synchronised, no
    flood), twenty flooding peers on the device itself.
 
-Nothing else runs on the device during the session.
+No other node or test runs on the device during the session.
 
 ## What each figure decides
 
