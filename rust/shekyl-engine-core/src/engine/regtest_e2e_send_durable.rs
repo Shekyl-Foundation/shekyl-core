@@ -26,10 +26,11 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::mine_address_from_seed;
-// `build` (without its submit) serves only the unix stop-signal gate.
+// `build` (without its submit) and `tail` serve only the unix gates: the
+// stop signals and the refused save.
 #[cfg(unix)]
-use super::wallet_server::build;
-use super::wallet_server::{fund, open, refresh, send, tail, wallet_and_daemon, WalletServer};
+use super::wallet_server::{build, tail};
+use super::wallet_server::{fund, open, refresh, send, wallet_and_daemon, WalletServer};
 
 /// The wallet's name on the wire: the server opens `<wallet-dir>/<name>.wallet`.
 const NAME: &str = "a19";
