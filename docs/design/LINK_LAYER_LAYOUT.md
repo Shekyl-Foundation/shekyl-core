@@ -114,4 +114,4 @@ Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing
 
 ## 8. Not in this draft
 
-The send-side scheduler's speed-up curve, every measured figure (F, K, pools, share, deadlines, piece size), and the command table's request and reply pairing, which is mechanical.
+The send-side scheduler's speed-up curve, every measured figure (F, pools, share, deadlines, piece size), K's derivation from the protocol's own concurrency (`WSZ-8`, amended 2026-12-05), and the command table's request and reply pairing, which is mechanical.
