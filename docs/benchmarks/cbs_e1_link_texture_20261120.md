@@ -280,9 +280,9 @@ reported on its own line). The load hosts are A, B, C and D.
 | Node | Capture lines | Attributed share | Bytes on daemon ports matching no link | Classified sockets, middle hour | Daemon's peers, middle hour | Peers minus sockets: min / middle / max | Dropped by the kernel | Load, middle / max |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `clearnet` | 1,389,367 | 0.999978 | 31,660 | 6 (6 clearnet) | 6 | 0 / 0 / 0 | 0 of 1,368,526 | 0.18 / 0.84 |
-| `tor` | 10,047,725 | 0.99997 | 167,702 | 27 (12 out, 15 in) | 27 | −1 / 0 / 0 | 224 of 13,180,073 | 0.80 / 2.78 |
-| `both` | 11,263,626 | 0.99999 | 63,259 | 33 (6 clearnet, 12 out, 15 in) | 33 | −1 / 0 / 0 | 275 of 14,536,758 | 0.41 / 2.55 |
-| `floor` | 11,157,363 | 0.999984 | 99,130 | 30 (6 clearnet, 12 out, 12 in) | 30 | −1 / 0 / 0 | 43 of 14,034,077 | 0.77 / 2.89 |
+| `tor` | 10,047,725 | 0.99997 | 167,702 | 27 (12 out, 15 in) | 27 | -1 / 0 / 0 | 224 of 13,180,073 | 0.80 / 2.78 |
+| `both` | 11,263,626 | 0.99999 | 63,259 | 33 (6 clearnet, 12 out, 15 in) | 33 | -1 / 0 / 0 | 275 of 14,536,758 | 0.41 / 2.55 |
+| `floor` | 11,157,363 | 0.999984 | 99,130 | 30 (6 clearnet, 12 out, 12 in) | 30 | -1 / 0 / 0 | 43 of 14,034,077 | 0.77 / 2.89 |
 
 Every node is under the 1 % validity line. In every one of the 72 hourly
 notes on each node, the socket log classified every session the daemon
@@ -320,6 +320,11 @@ series they are the same. A send reached its size within 10 s on the Tor
 connector almost every time. On clearnet it did about one time in six.
 `both` kept 864 sends and `floor` 857; on `floor` the daemon returned no
 size for one accepted send.
+
+The send loop ran on `both` and `floor`, the two measured transactors.
+`clearnet` and `tor` sent nothing, so they have no send groups, candidate
+runs or watcher's test: their `send_groups.tsv`, `candidates.tsv` and
+`test.tsv` hold the header alone.
 
 ### Item 2: bytes per window
 
@@ -434,7 +439,7 @@ Each node's directory (`clearnet/`, `tor/`, `both/`, `floor/`) holds:
 | `bursts.tsv` | 3: burst sizes and gaps at 0.1 s and 1 s |
 | `send_groups.tsv`, `candidates.tsv` | 4: the send groups and candidate runs |
 | `test.tsv` | 6: the watcher's test, by window, segment and scope |
-| `links.tsv` | each link by its local index: connector, kind, span and bytes |
+| `links.tsv` | each link by its local index: connector, kind, span and bytes. The span's `open_s` and `close_s` are seconds from the capture's first packet; a link the socket log saw open before that packet has a negative `open_s`, and one still open at the end closes at the last packet |
 | `segments.tsv` | the segment boundaries the reducer read |
 
 The load tables are the same for every node, so they are kept once:
