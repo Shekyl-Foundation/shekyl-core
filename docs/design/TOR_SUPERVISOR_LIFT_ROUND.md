@@ -1200,7 +1200,23 @@ one that L2 answered:
      for when it does not. The awake-time count follows the windows rule
      (§5 of `TOR_SUPERVISOR.md`, "Resumed from suspend"), which is right
      for a wait of the supervisor's own and not for a lifetime the
-     directories keep. Proposed for the same PR: the lifetime counts on the
-     boot-time clock and a wake leaves its anchor where it is, with a floor
-     after the wake so Tor's own post-wake upload goes first. The floor's
-     value is Rick's to rule.
+     directories keep. **Ruled (Rick, 2026-12-05):** the lifetime counts on
+     the boot-time clock, a wake leaves its anchor where it is, and a floor
+     after the wake lets Tor's own post-wake upload go first.
+   - **The floor is measured on the floor device** (rule 176): the time
+     from a wake to Tor's first upload round, after a short sleep and
+     after one longer than 3 h (a stale consensus, new introduction
+     points). The floor is twice the worst measured time, recorded in the
+     measurement ledger. A floor that is too short costs only a duplicate
+     round, which the tracker's drop of the first-seen descriptor already
+     handles. One that is too long matters only when Tor uploads nothing.
+   - **Every timestamp `probe_resumed` resets is checked by what it stands
+     for** (`core/probe.rs:405–420`), in the same PR. A round's
+     `started_at` is the round's own wait, so restarting it at a wake is
+     right. A round's `first_at` is when the directories received an
+     upload: if the lifetime or the descriptor drop counts from it, it
+     must not move at a wake either. As of L2 it is read only for
+     `Policy::round_wait` (`core/probe.rs` `round_due` and
+     `on_round_deadline`). The lifetime has its own anchor, and the drop
+     goes by order of first sight, not by time. The PR records its
+     reading of each reset.
