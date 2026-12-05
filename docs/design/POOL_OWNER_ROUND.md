@@ -7,10 +7,9 @@ refill's wire (§5c, §5d); `RV-3`'s reason is amended there, and its rule
 stands. On 2026-11-29 he ruled `RV-Q1` (§5e) and F41: one rule for a
 duplicate and a conflict a caller may not know of (§5f). Built in #1581. On
 2026-12-01 he ruled the four points after the first floor session (§5g), and
-on 2026-12-05 the three floor findings F-A, F-B and F-C (§5h). **Open:** F-B's
-design round (§5i), whose questions `RV-Q2` to `RV-Q4` await his ruling;
-nothing of F-B is built until they are ruled. Every `path` below is cited at
-the commit its section was read at.
+on 2026-12-05 the three floor findings F-A, F-B and F-C (§5h), and the same
+day F-B's design round (§5i): `RV-Q2` to `RV-Q4` as recommended. Every `path`
+below is cited at the commit its section was read at.
 
 **Decision authority:** this document records rulings; Rick rules. The `RV-`
 row of [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) is the work item's
@@ -397,7 +396,7 @@ The floor session after the rulings above (`BA-T48`, `docs/benchmarks/pool_owner
 - **As built, F-C.** The owner has two inboxes (`shekyl-mempool/src/owner/core.rs`, `Inboxes`; `doors.rs`). The node's door and the proof workers send to the node's; the outside doors and the operator's to the outside one. Before every message it takes, the owner polls the node's first, and it waits on both with the node's preferred (`crossbeam-channel`'s `select_biased!`, the channel `std::sync::mpsc` has been built on since Rust 1.67). A message from the node waits behind at most the one outside message being handled when it arrived. Each inbox has its own message type (`NodeMsg`, `OutsideMsg`), so an offer can only arrive through the outside inbox and the stop only through the node's. The owner ends when it is stopped, or when nothing can send to the node's inbox; an outside inbox with no sender left is read no more and the node is still served. What a message owes is paid when it drops: an offer's reply and its charge are owed together (`OwedReply`), the charge given back as the verdict is given, never after, so a caller that offers again on its verdict finds its bound free, and an offer dropped unanswered, in the lane, at a worker or left in the outside inbox when the owner stops, gives its charge back and is answered as a fault, and an outside door's one read in flight (`ReadLatch`) is released once the owner has built the read, before the answer is sent, or when the read drops unread, so a door that reads again on its answer, or after a stop, is never told its last read is still waiting.
 - **As built, F-A.** A session's door charges a blob's length to the session's bound before it parses it (`shekyl-node/src/pool_door.rs`, `NodeSession::offer`; `OutsideDoor::reserve` and `Reserved` in `shekyl-mempool/src/owner/doors.rs`). A blob past the bound is ignored unread; a blob the parse refuses gives its charge back; a parsed one is offered under the charge already taken, which is its canonical length, since the parse requires its bytes to re-serialize to the blob. The RPC's submit still parses first: its caller waits for each verdict on the RPC's own threads, so it does not load the transport's. The proof is the live flood on the floor device (`FLOOR_RUN_SHEET.md` §10): on 2026-12-05 every handshake and timed sync was answered while behind, the slowest handshake 239 ms against 1.8 s and one in ten unanswered before (`docs/benchmarks/pool_owner_floor_pi4_20261205.md`). F-C's first reconcile after a fee-refused flood took 18.7 ms there, against 272 ms.
 
-## 5i. F-B: the re-check by lookup — design round (2026-12-05), for ruling
+## 5i. F-B: the re-check by lookup — design round, RULED 2026-12-05
 
 F-B (§5h) asks for this round before anything is built. Every `path:N` here is read at `9142e32ed2` (#1634's head, on dev `fe153f6243`). `c` is the connecting height, the tip's plus one; a block that extends the tip moves it to `c + 1`.
 
@@ -488,11 +487,13 @@ The test asserts its subject (rule 47): over the replay, each removal cause happ
 
 The floor device measures the reconcile after the change at the design load, as §5h measured it before.
 
-### Questions for Rick
+### Rulings
 
-- **RV-Q2. Read per tip once (design point 1), in this PR.** It is the larger part of the measured cost, it changes no verdict, and it fixes the second reading's departure from §5b. Recommendation: yes, in the F-B PR, as its first commit.
-- **RV-Q3. The connector tells the owner what it committed** (`tip_moved` carries `Extended { parent, blocks }`). The other way is a new chain read of a block's txids and key images, which the owner would make for every block. Recommendation: the message, since the connector holds the block already and the read would be one more surface on the store.
-- **RV-Q4. An emission's two proofs.** Keep J25's backing proof and auth signature re-verified every block, as §5h's "in full" does today; or keep their result with the entry while the reference's anchor stands, as step 1's pass is kept. Recommendation: keep the result, keyed by the anchor, in the F-B PR; the full path then re-reads the archival facts every block but verifies no proof again.
+Rick ruled all three as recommended on 2026-12-05.
+
+- **RV-Q2. Read per tip once (design point 1), in this PR — RULED: yes.** It is the larger part of the measured cost, it changes no verdict, and it fixes the second reading's departure from §5b. Ruled: in the F-B PR, as its first commit.
+- **RV-Q3. The connector tells the owner what it committed — RULED: the message.** `tip_moved` carries `Extended { parent, blocks }`. The other way is a new chain read of a block's txids and key images, which the owner would make for every block. Ruled: the message, since the connector holds the block already and the read would be one more surface on the store.
+- **RV-Q4. An emission's two proofs — RULED: keep the result.** Keep J25's backing proof and auth signature re-verified every block, as §5h's "in full" does today; or keep their result with the entry while the reference's anchor stands, as step 1's pass is kept. Ruled: keep the result, keyed by the anchor, in the F-B PR; the full path then re-reads the archival facts every block but verifies no proof again.
 
 ## 6. Wargame
 
