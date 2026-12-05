@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (c) 2026, The Shekyl Foundation
+
+  All rights reserved.
+  BSD-3-Clause
+
+  The Shekyl daemon as the machine's service instance on macOS, one
+  instance per network (INPUT_GRAMMAR.md IG-Q64; RPC_CHANNEL.md §7.1). This
+  is the template: `shekyld-install <network>` writes it to
+  /Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist with @NETWORK@
+  replaced, and starts it. launchd loads every plist there at boot.
+
+  launchd runs the network's shekyld-supervise as the account shekyl. The
+  words after the script's path are shekyld's arguments. The script checks
+  the configuration with them plus `config-verify` and then starts the
+  daemon. It is the daemon's restart policy: launchd's KeepAlive counts
+  only exit 0 as clean, and the Linux unit counts exit 130 clean too (Rick,
+  2026-11-21). The script exits 0 at every clean end, so launchd restarts
+  it only when it was killed. The launch-recipe gate holds this file, the
+  script and the installer to the Linux unit
+  (scripts/ci/check_launch_recipes.py).
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.shekyl.shekyld.@NETWORK@</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>/usr/local/libexec/shekyl/@NETWORK@/shekyld-supervise</string>
+		<string>--service</string>
+		<string>--network</string>
+		<string>@NETWORK@</string>
+		<string>--log-file</string>
+		<string>/var/log/shekyl/@NETWORK@/shekyld.log</string>
+	</array>
+	<key>UserName</key>
+	<string>shekyl</string>
+	<key>GroupName</key>
+	<string>shekyl</string>
+	<key>WorkingDirectory</key>
+	<string>/</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Restart the supervisor only when it does not exit 0, which is when
+	     it was killed: it exits 0 at every clean end, and restarts a
+	     failed daemon itself. -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<!-- The time a stop is given before SIGKILL: systemd's default, as the
+	     Linux unit takes it. -->
+	<key>ExitTimeOut</key>
+	<integer>90</integer>
+	<!-- What the script and the daemon print: a refused start's reason. -->
+	<key>StandardOutPath</key>
+	<string>/var/log/shekyl/@NETWORK@/launchd.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/shekyl/@NETWORK@/launchd.log</string>
+	<!-- The Linux unit's LimitNOFILE. -->
+	<key>SoftResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>65536</integer>
+	</dict>
+	<key>HardResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>65536</integer>
+	</dict>
+</dict>
+</plist>
