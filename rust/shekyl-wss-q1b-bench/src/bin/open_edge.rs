@@ -42,9 +42,10 @@ const ROUND_TRIPS_PER_BLOCK: u32 = 1;
     about = "WSS-Q1(b) open-edge measurement (WALLET_SIDE_STORE.md §6.3.4 row 3)"
 )]
 struct Args {
-    /// Local daemon base URL.
-    #[arg(long, default_value = "http://127.0.0.1:18081")]
-    daemon: String,
+    /// The network of the node on this computer, reached on its owner's
+    /// leg, as a wallet on this computer reaches it (RT-W12 D1).
+    #[arg(long, default_value = "regtest")]
+    network: shekyl_network::Network,
 
     /// Blocks to sample. The projection to the full buffer is built from this
     /// sample's per-block distribution.
@@ -133,26 +134,12 @@ async fn main() -> ExitCode {
     };
 
     // §6.3.4 row 3's budget is defined for the LOCAL posture, and the record
-    // hard-codes that string. Grading a remote daemon against a local budget
-    // is a category error, not a slow run: the verdict would be incomparable
-    // with every other graded run while claiming to be one of them.
-    if rig_verdict.grading && !rig::is_loopback_endpoint(&args.daemon) {
-        eprintln!(
-            "refusing to grade: {} is not a loopback daemon, and the 5 s budget grades the \
-             local posture only (§6.3.4 row 3). Measure without --grade instead.",
-            args.daemon
-        );
-        return ExitCode::from(2);
-    }
-
-    let inner = match shekyl_rpc_transport::HttpRpc::new(args.daemon.clone()).await {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("could not reach {}: {e}", args.daemon);
-            return ExitCode::from(4);
-        }
-    };
-    let client = DaemonClient::new(inner);
+    // hard-codes that string. The node is this computer's, on its owner's
+    // leg: no other posture can be named here, so no remote daemon is graded
+    // against the local budget.
+    let client = DaemonClient::new(shekyl_rpc_transport::local::LocalRpc::new(
+        shekyl_rpc_transport::local::LocalTarget::this_computer(args.network),
+    ));
 
     // ── The round-trip floor ────────────────────────────────────────────
     //

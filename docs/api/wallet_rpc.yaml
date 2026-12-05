@@ -654,7 +654,13 @@ info:
   # (ARCHIVAL_BOND_POST_DELAY.md §3.7). Zero is no longer a valid amount.
   # This supersedes WI-RPC-5 F-2's "stake_in mints no new codes".
   # api_version stays 1.
-  # 0.31.0: -29119 SIGNER_FAILED's data.fault loses empty-leaf-chunk and
+  # 0.31.0: -29528 UNSTAKE_LOCAL_NODE_REQUIRED, -29533
+  # SERVING_LOCAL_NODE_REQUIRED and -29541 STAKE_LOCAL_NODE_REQUIRED are
+  # retired, never reused (RT-W12 step 3). Each refused a plaintext daemon
+  # address on another computer, and the plaintext target is deleted: the
+  # wallet's node is this computer or an enrolled channel, whose failures
+  # keep their own codes. api_version stays 1.
+  # 0.32.0: -29119 SIGNER_FAILED's data.fault loses empty-leaf-chunk and
   # leaf-chunk-too-large (CA-7). The spend's membership path reaches the
   # signer at the circuit's width, its leaf chunk counting at least one leaf
   # and at most the width, so neither state can be built and nothing emits
@@ -662,8 +668,8 @@ info:
   # always present and in the balance (balance = spendable + syncing +
   # incoming): spendable money whose membership data the wallet is still
   # syncing, which a send leaves out (-29111 if it needs it). A client of
-  # 0.30.0 that sums the legs itself must add it. api_version stays 1.
-  version: 0.31.0
+  # 0.31.0 that sums the legs itself must add it. api_version stays 1.
+  version: 0.32.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1066,12 +1072,16 @@ components:
         - -29525   # COLLECT_DUST_REMAINDER
         - -29526   # COLLECT_PASS_IN_FLIGHT
         - -29527   # COLLECT_SYNCING
-        - -29528   # UNSTAKE_LOCAL_NODE_REQUIRED
+        # -29528 UNSTAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it refused a
+        # plaintext daemon address on another computer, and RT-W12 deleted
+        # the plaintext target. Recorded here so it is never reallocated.
         - -29529   # COLLECT_DAEMON_UNREACHABLE
         - -29530   # STAKE_STATE_UNREADABLE
         - -29531   # SERVING_TOR_UNUSABLE
         - -29532   # SERVING_IDENTITY_UNAVAILABLE
-        - -29533   # SERVING_LOCAL_NODE_REQUIRED
+        # -29533 SERVING_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it refused a
+        # plaintext daemon address on another computer, and RT-W12 deleted
+        # the plaintext target. Recorded here so it is never reallocated.
         - -29534   # SHARD_STILL_OPEN
         - -29535   # SHARD_UNAVAILABLE
         - -29536   # SHARD_VIEW_NOT_OFFERED
@@ -1079,7 +1089,9 @@ components:
         - -29538   # STAKE_SCAN_BEHIND
         - -29539   # STAKE_SHARD_DISCARDED
         - -29540   # STAKE_DAEMON_MISMATCH
-        - -29541   # STAKE_LOCAL_NODE_REQUIRED
+        # -29541 STAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it refused a
+        # plaintext daemon address on another computer, and RT-W12 deleted
+        # the plaintext target. Recorded here so it is never reallocated.
         - -29542   # STAKE_BODY_STORE_FAILED
         - -29543   # STAKE_DAEMON_SYNCING
         - -29544   # STAKE_DAEMON_UNREACHABLE
@@ -1923,24 +1935,11 @@ components:
                                           reference can be anchored yet —
                                           transient; sync and retry (the
                                           -29510 sibling for the sweep)
-          -29528 UNSTAKE_LOCAL_NODE_REQUIRED unstake: the exit's record
-                                          fetch rides the wallet's OWN node
-                                          over loopback only (the local
-                                          transport posture; remote-daemon
-                                          support for the exit arrives with
-                                          transport-posture selection,
-                                          DQ-T2.3) — this server's daemon
-                                          address is not loopback.
-                                          Operator-actionable configuration
-                                          (repoint the wallet server at a
-                                          local node), deliberately NOT
-                                          -32603: every other verb works
-                                          over a remote daemon, so an
-                                          internal-category answer on
-                                          exactly this one would be
-                                          undiagnosable from the client
-                                          side. data.detail carries the
-                                          transport constructor's refusal
+          -29528 (RETIRED — never reuse)  was UNSTAKE_LOCAL_NODE_REQUIRED. RT-W12
+                                          deleted the plaintext daemon
+                                          target, so the refusal is
+                                          unreachable; the number is
+                                          retired, not freed
           -29529 COLLECT_DAEMON_UNREACHABLE collect_unstaked: a daemon query
                                           needed to prepare the sweep (the
                                           dispatch-tip clock read) failed
@@ -1975,10 +1974,11 @@ components:
                                           serving host cannot start
           -29532 SERVING_IDENTITY_UNAVAILABLE open (staker): the persona's serving
                                           identity is unavailable
-          -29533 SERVING_LOCAL_NODE_REQUIRED open (staker): serving needs the
-                                          wallet's own node on loopback — point
-                                          the daemon address at a local node
-                                          (the -29528 posture, for serving)
+          -29533 (RETIRED — never reuse)  was SERVING_LOCAL_NODE_REQUIRED. RT-W12
+                                          deleted the plaintext daemon
+                                          target, so the refusal is
+                                          unreachable; the number is
+                                          retired, not freed
           -29534 SHARD_STILL_OPEN         get_shard_view: the shard has not
                                           closed, so it has no view yet (the
                                           daemon's shard.open). A viewer
@@ -2027,12 +2027,11 @@ components:
                                           Bonding against it would be
                                           slashed; nothing was written —
                                           check the node
-          -29541 STAKE_LOCAL_NODE_REQUIRED stake: the body store is filled
-                                          from the wallet's own node over
-                                          loopback, and this server's daemon
-                                          address is not loopback
-                                          (data.detail). Configuration, not
-                                          a fault
+          -29541 (RETIRED — never reuse)  was STAKE_LOCAL_NODE_REQUIRED. RT-W12
+                                          deleted the plaintext daemon
+                                          target, so the refusal is
+                                          unreachable; the number is
+                                          retired, not freed
           -29542 STAKE_BODY_STORE_FAILED  stake: the body store could not
                                           write a shard the bond owes
                                           (data.shard, data.detail). Nothing

@@ -1174,9 +1174,9 @@ holds that set (`WSS-Q15`). The deadlines are §6.5.9.
   (`shekyl-daemon-rpc/src/reads.rs:624`; `PDM-Q10` as amended by `SB-Q2`).
   Every other wallet read asks for `prune` and binds the skeleton
   (`block_fetch.rs`); the fill is the one full-form reader. As built it
-  rides the persona's loopback transport to the wallet's own node
-  (`LocalNodeRpc`); a daemon address that is not loopback refuses `-29541
-  STAKE_LOCAL_NODE_REQUIRED`. `SB-Q2` left this read to this round
+  rides the wallet's daemon transport: this computer's node on the owner's
+  leg, or an enrolled channel. No wallet's node is a plaintext address
+  (`RPC_CHANNEL.md` RT-W12 D1), so the read has no locality refusal. `SB-Q2` left this read to this round
   ([`DRS_SB_BELOW_HORIZON.md`](DRS_SB_BELOW_HORIZON.md), "Out of scope, by
   prior ruling").
 - **After the daemon has discarded the shard:** a full-form read answers

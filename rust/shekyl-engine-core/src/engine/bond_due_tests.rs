@@ -41,10 +41,6 @@ fn every_fill_failure_maps_to_its_class() {
             PlanAttempt::Unbondable,
         ),
         (
-            FillFailure::LocalNodeRequired.into(),
-            PlanAttempt::Wait(PlanWait::NodeNotLocal),
-        ),
-        (
             FillFailure::DaemonSyncing.into(),
             PlanAttempt::Wait(PlanWait::NodeSyncing),
         ),
@@ -88,8 +84,8 @@ fn every_fill_failure_maps_to_its_class() {
 }
 
 /// The classes the ruling asked for: only the discarded bodies end a plan at
-/// once; a node that is not local, disagrees with the scan, or a store that
-/// cannot write are limited; the rest never limit the wait.
+/// once; a node that disagrees with the scan, or a store that cannot write
+/// are limited; the rest never limit the wait.
 #[test]
 fn only_limited_reasons_count_toward_the_maximum() {
     for (wait, limited) in [
@@ -97,7 +93,6 @@ fn only_limited_reasons_count_toward_the_maximum() {
         (PlanWait::NodeSyncing, false),
         (PlanWait::WalletBehind, false),
         (PlanWait::FeeAboveFunding, true),
-        (PlanWait::NodeNotLocal, true),
         (PlanWait::NodeMismatch, true),
         (PlanWait::StoreFailed, true),
         (PlanWait::AssemblyFailed, true),

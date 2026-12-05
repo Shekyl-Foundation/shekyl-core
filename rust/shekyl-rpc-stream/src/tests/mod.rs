@@ -565,8 +565,10 @@ async fn every_tx_submit_upload_is_the_fixed_record_count() {
     for tx_len in [
         0,
         1,
+        // RT-P5's smallest captured submission.
         26_599,
-        97_585,
+        // One record's payload of transaction: its base64 body spans two.
+        MAX_PAYLOAD,
         shekyl_wire::transaction::TX_WEIGHT_LIMIT,
     ] {
         let (client, daemon) = pair(RECORD_DOES_NOT_FIT);

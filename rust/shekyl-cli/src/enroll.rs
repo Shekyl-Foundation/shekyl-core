@@ -73,7 +73,7 @@ impl EnrollOptions {
     fn key_file(&self) -> Result<PathBuf, String> {
         match &self.key_file {
             Some(path) => Ok(path.clone()),
-            None => default_key_file(),
+            None => default_key_file(self.network),
         }
     }
 }

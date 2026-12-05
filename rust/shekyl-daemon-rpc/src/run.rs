@@ -5,9 +5,9 @@
 
 //! The daemon RPC's start and stop (`DAEMON_CONFIG_CUTOVER.md` §2.3).
 //!
-//! [`start`] binds every `rpc-admin-listen` endpoint at the admin listener
-//! and every `rpc-view-listen` endpoint at the view listener, loopback
-//! only, with the origin list and the one connection cap, and serves them
+//! [`start`] binds every `rpc-view-listen` endpoint at the view listener,
+//! loopback only, every `rpc-listen` endpoint at the channel, and the
+//! owner's leg, with the origin list and the one connection cap, and serves them
 //! on a runtime the returned [`Running`] holds. Binding is synchronous, so
 //! a refusal or `EADDRINUSE` is the returned error and never a log inside
 //! a spawned task. Every route reads the node through the
@@ -253,7 +253,6 @@ pub fn start(
         }
         Ok(bound)
     };
-    let admin = bind(&section.admin_listen)?;
     let view = bind(&section.view_listen)?;
     // The channel's listeners bind any address (RT-14).
     let mut channel_listen = Vec::with_capacity(section.channel_listen.len());
@@ -357,7 +356,6 @@ pub fn start(
         if let Err(e) = serve_listeners(
             config,
             crate::server::Listeners {
-                admin,
                 view,
                 owner: owner_listener,
                 channel_listen,

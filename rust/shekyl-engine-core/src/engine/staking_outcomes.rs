@@ -175,11 +175,6 @@ fn plan_wait(wait: PlanWait) -> &'static str {
              sent when fees fall; if they stay high too long, it stops and its funds come \
              back to this wallet."
         }
-        PlanWait::NodeNotLocal => {
-            "Your stake is due, but it can only be sent through this computer's own node. \
-             Switch the wallet back to it; if that takes too long, the stake stops and its \
-             funds come back to this wallet."
-        }
         PlanWait::NodeMismatch => {
             "Your stake is due, but your node's answers do not match the chain this wallet \
              checked. It is retried; if this lasts too long, the stake stops and its funds \

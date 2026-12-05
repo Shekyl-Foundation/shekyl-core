@@ -26,14 +26,15 @@ use crate::resolve::Resolved;
 
 /// The default clearnet bind: every IPv4 interface.
 const CLEARNET_BIND: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
-/// The default admin bind: this host only.
-const ADMIN_BIND: Ipv4Addr = Ipv4Addr::LOCALHOST;
+/// The default channel bind of a service: this host only.
+const SERVICE_CHANNEL_BIND: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// When a listen default is written.
 #[derive(Clone, Copy)]
 enum When {
-    /// Whenever the operator left the row unset.
-    Always,
+    /// Whenever the operator left the row unset and the node runs as a
+    /// service. A node run as its owner has the owner's socket instead.
+    Service,
     /// Whenever the operator left the row unset and did not turn clearnet off.
     /// A missing or unreadable clearnet word still runs the on path, so the
     /// listen it would use is named here too.
@@ -68,10 +69,10 @@ const DERIVED: &[Derived] = &[
         at: paths::log_file_default,
     },
     Derived::Listen {
-        name: "rpc-admin-listen",
-        addr: ADMIN_BIND,
-        port: rpc_port,
-        when: When::Always,
+        name: "rpc-listen",
+        addr: SERVICE_CHANNEL_BIND,
+        port: channel_port,
+        when: When::Service,
     },
     Derived::Listen {
         name: "clearnet-listen",
@@ -84,7 +85,9 @@ const DERIVED: &[Derived] = &[
 /// The endpoint a derived listen row takes on `network` when the operator
 /// leaves it unset and the row's default applies. `clearnet-listen` is
 /// written only while clearnet is not off; clearnet's own default is on,
-/// so the example names the address [`fill`] writes then. `None` for any
+/// so the example names the address [`fill`] writes then. `rpc-listen` is
+/// written only for a service, the node a settings file configures, so the
+/// example names a service's. `None` for any
 /// other row. The documentation's example reads this, so the example and
 /// the start name the same default.
 pub(crate) fn listen_default(name: &str, network: Network) -> Option<SocketAddr> {
@@ -122,7 +125,7 @@ pub(super) fn fill(
                 port,
                 when,
             } => {
-                if applies(resolved, when) {
+                if applies(resolved, run_mode, when) {
                     fill_listen(resolved, name, addr, port(network));
                 }
             }
@@ -147,9 +150,9 @@ fn complete_ports(resolved: &mut Resolved, name: &'static str, port: u16) {
     }
 }
 
-fn applies(resolved: &Resolved, when: When) -> bool {
+fn applies(resolved: &Resolved, run_mode: RunMode, when: When) -> bool {
     match when {
-        When::Always => true,
+        When::Service => run_mode == RunMode::Service,
         When::ClearnetNotOff => !matches!(resolved.get("clearnet"), Some(Value::Word("off"))),
     }
 }
@@ -187,12 +190,12 @@ fn fill_listen(resolved: &mut Resolved, name: &'static str, addr: Ipv4Addr, port
     resolved.values.insert(name, (value, Source::Default));
 }
 
-/// The network's default RPC port: its row's.
-const fn rpc_port(network: Network) -> u16 {
-    network.ports().rpc
+/// The network's channel port: its row's.
+const fn channel_port(network: Network) -> u16 {
+    network.ports().channel
 }
 
-/// The network's view port: its row's, the RPC port plus one.
+/// The network's view port: its row's, the channel port plus one.
 const fn view_port(network: Network) -> u16 {
     network.ports().view
 }

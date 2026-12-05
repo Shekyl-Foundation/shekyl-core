@@ -41,6 +41,12 @@ shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"]
 # Bind a simulated peer to its own loopback address before connecting,
 # without unsafe code. Already in the workspace lockfile (through tokio).
 socket2 = "0.6"
+# The live gates call their daemon on its owner leg, the socket or pipe in
+# the directory each names (`tests/support/owner_rpc.rs`): the host's
+# posture, which no plaintext listener serves since RT-W12. Dev-only.
+shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
+shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
+shekyl-network = { path = "../shekyl-network" }
 
 [lints]
 workspace = true

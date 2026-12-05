@@ -214,7 +214,7 @@ pub(super) struct RegtestDaemon {
     config_dir: PathBuf,
     rpc_port: u16,
     channel_port: Option<u16>,
-    rpc: DaemonTransport,
+    rpc: ControlRpc,
     owner: LocalTarget,
     /// Base URL of the second, restricted listener, when one was
     /// asked for. `None` for the ordinary spawn, so no existing test grows a
@@ -827,6 +827,36 @@ fn config_base() -> Result<PathBuf, Vec<PathBuf>> {
     }
 }
 
+/// The harness's own control client of a spawned node: mining, status,
+/// stop. This build's node is reached on its owner's leg. The released
+/// mixed-version peer (alpha.11) predates the owner rendezvous and has only
+/// its plaintext admin listener, so the harness reaches that one binary
+/// over plain HTTP. No wallet uses this client: a wallet's transport is
+/// [`RegtestDaemon::wallet_rpc`] (RT-W12 D1).
+#[derive(Clone)]
+pub(super) enum ControlRpc {
+    /// This build's node, on its owner's leg.
+    Owner(DaemonTransport),
+    /// The released peer's admin listener.
+    Released(HttpRpc),
+}
+
+impl Rpc for ControlRpc {
+    fn post(
+        &self,
+        route: &str,
+        body: Vec<u8>,
+    ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, shekyl_rpc_client::RpcError>>
+    {
+        async move {
+            match self {
+                Self::Owner(rpc) => rpc.post(route, body).await,
+                Self::Released(rpc) => rpc.post(route, body).await,
+            }
+        }
+    }
+}
+
 impl RegtestDaemon {
     /// A fresh wallet client with the normal request deadline and its own refusal state.
     pub(super) fn wallet_rpc(&self) -> DaemonTransport {
@@ -883,7 +913,8 @@ impl RegtestDaemon {
         Self::start_with_regtest_schedule(None).await
     }
 
-    /// The measurement proxy and socket census explicitly observe TCP.
+    /// A view listener on the RPC port beside the owner's socket: the socket
+    /// census observes TCP.
     pub(super) async fn start_for_http_measurement(
         seed: Option<&[u8; shekyl_crypto_pq::account::SEED_BYTES]>,
     ) -> RegtestDaemon {
@@ -965,11 +996,10 @@ impl RegtestDaemon {
     /// Spawn the daemon with a second, restricted listener, so one daemon serves
     /// both postures and a test can put the same request to each.
     ///
-    /// The second listener comes from `--rpc-view-listen`, which binds an
-    /// additional server in the view posture (`RPC_CHANNEL.md` §6.1). The
-    /// admin listener keeps its own posture — and it has to stay admin
-    /// here, both because the harness drives mining through it and because
-    /// it is the blast-radius control.
+    /// The second listener comes from `--rpc-view-listen`, which binds a
+    /// server in the view posture (`RPC_CHANNEL.md` §6.1). The owner's
+    /// socket keeps its own posture: the harness drives mining through it,
+    /// and it is the blast-radius control.
     ///
     /// The restricted listener is opt-in rather than always-on: this harness is
     /// `#[ignore]`d, so CI would not catch a regression it introduced into the
@@ -1025,6 +1055,11 @@ impl RegtestDaemon {
             chain_store,
         } = spec;
         install_wallet_tracing();
+        // Each names one `--rpc-view-listen`; the row is given once.
+        assert!(
+            !(measure_http && restricted_listener),
+            "a measured daemon's view listener is its RPC port; a restricted one is its own"
+        );
 
         // A released binary named here (the mixed-version test's alpha.11)
         // predates `rpc-socket-dir`, and refuses a row it does not know.
@@ -1138,14 +1173,18 @@ impl RegtestDaemon {
             ]),
             None => cmd.args(["--tor", "off"]),
         };
-        let admin = if released || measure_http {
-            format!("127.0.0.1:{rpc_port}")
-        } else {
-            "none".to_owned()
-        };
+        if released {
+            // The mixed-version peer (alpha.11) predates the owner's
+            // rendezvous: its own plaintext admin listener is the only door
+            // it has. This build's daemon is never given one.
+            cmd.args(["--rpc-admin-listen", &format!("127.0.0.1:{rpc_port}")]);
+        } else if measure_http {
+            // The socket census and the latency reads observe TCP: a view
+            // listener on the RPC port, reads only. Levers, submissions and
+            // mining work stay on the owner's socket.
+            cmd.args(["--rpc-view-listen", &format!("127.0.0.1:{rpc_port}")]);
+        }
         cmd.args([
-            "--rpc-admin-listen",
-            &admin,
             "--data-dir",
             chain_dir.to_str().expect("utf8 data dir"),
             "--config-file",
@@ -1227,7 +1266,7 @@ impl RegtestDaemon {
         });
         if let Some(port) = restricted_port {
             // A second listener on the same daemon, in the view posture;
-            // the admin listener keeps its own. Same handlers behind both —
+            // the owner's socket keeps its own. Same handlers behind both —
             // only the posture differs, which is the whole point: one
             // process, two answers.
             cmd.args(["--rpc-view-listen", &format!("127.0.0.1:{port}")]);
@@ -1265,12 +1304,12 @@ impl RegtestDaemon {
         );
         let rpc = if released {
             // The mixed-version peer predates the owner rendezvous.
-            HttpRpc::with_custom_timeout(format!("http://127.0.0.1:{rpc_port}"), within)
-                .await
-                .expect("released daemon client")
-                .into()
+            ControlRpc::Released(
+                HttpRpc::with_custom_timeout(format!("http://127.0.0.1:{rpc_port}"), within)
+                    .expect("released daemon client"),
+            )
         } else {
-            LocalRpc::within(owner.clone(), within).into()
+            ControlRpc::Owner(LocalRpc::within(owner.clone(), within).into())
         };
 
         let mut daemon = RegtestDaemon {
@@ -3232,14 +3271,6 @@ fn mainnet_wallet(
     let (wallet, tmp) = create_wallet(rpc, &seed, b"track2");
     let address = wallet.primary_address().encode().expect("encode address");
     (wallet, tmp, address)
-}
-
-/// The measurement proxy and external benchmark driver supply a TCP port.
-async fn loopback_rpc(port: u16) -> DaemonTransport {
-    HttpRpc::new(format!("http://127.0.0.1:{port}"))
-        .await
-        .expect("measurement RPC")
-        .into()
 }
 
 /// The shared create step behind [`mainnet_wallet`] and [`staker_wallet`]:
@@ -8039,14 +8070,20 @@ async fn get_output_histogram_stays_unrouted() {
     const DELETED_METHOD: &str = "get_output_histogram";
 
     let daemon = RegtestDaemon::start_with_restricted_listener().await;
-    let restricted: DaemonTransport = HttpRpc::new(daemon.restricted_url().to_owned())
-        .await
-        .expect("restricted rpc client")
-        .into();
-    let admin = daemon.wallet_rpc();
+    let restricted =
+        HttpRpc::new(daemon.restricted_url().to_owned()).expect("restricted rpc client");
+    let owner = daemon.wallet_rpc();
 
-    for (name, listener) in [("restricted", &restricted), ("admin", &admin)] {
-        let gone = raw_call(listener, DELETED_METHOD, json!({ "amounts": [] })).await;
+    for (name, gone) in [
+        (
+            "restricted",
+            raw_call(&restricted, DELETED_METHOD, json!({ "amounts": [] })).await,
+        ),
+        (
+            "owner",
+            raw_call(&owner, DELETED_METHOD, json!({ "amounts": [] })).await,
+        ),
+    ] {
         assert!(
             shekyl_rpc_types::errors::is_method_not_found(&gone["error"]),
             "{DELETED_METHOD} was deleted (SOK-Q3) and must stay unrouted on the {name} \
@@ -8069,9 +8106,8 @@ async fn handlers_apply_their_own_request_caps() {
     const KI_CAP: usize = 5000;
 
     let daemon = RegtestDaemon::start_with_restricted_listener().await;
-    let restricted = HttpRpc::new(daemon.restricted_url().to_owned())
-        .await
-        .expect("restricted rpc client");
+    let restricted =
+        HttpRpc::new(daemon.restricted_url().to_owned()).expect("restricted rpc client");
     let unrestricted = daemon.wallet_rpc();
 
     // Ids that resolve to nothing: the cap is a request-shape refusal and
@@ -8130,7 +8166,6 @@ async fn handlers_apply_their_own_request_caps() {
         key_file: Some(key_file),
     }
     .connect(None)
-    .await
     .unwrap();
     let over = wallet
         .call_or_refusal::<wire::ChainSpent>(wire::chain::SpentQuery {
@@ -8246,6 +8281,8 @@ mod peer;
 #[path = "regtest_e2e_pool_owner.rs"]
 mod pool_owner;
 
+// The counting proxy fronts the owner's Unix socket.
+#[cfg(unix)]
 #[path = "regtest_e2e_rt_p5.rs"]
 mod rt_p5;
 

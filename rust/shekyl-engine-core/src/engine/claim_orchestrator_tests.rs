@@ -223,7 +223,7 @@ mod end_to_end {
                 (*self.0).clone()
             };
             let reply = serde_json::to_vec(&json!({ "result": result })).expect("fixture encodes");
-            let ok = route == "json_rpc";
+            let ok = route == shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
             async move {
                 if ok {
                     Ok(reply)
