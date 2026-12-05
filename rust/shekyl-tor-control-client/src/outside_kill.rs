@@ -37,6 +37,11 @@ use shekyl_spawn::spawn_lock;
 #[cfg(unix)]
 const NOTHING_MATCHED: i32 = 1;
 
+/// The signal `pkill` sends: `SIGKILL`, which a process cannot catch, as a
+/// crash leaves no chance to.
+#[cfg(unix)]
+const KILL_SIGNAL: i32 = 9;
+
 /// The Windows script's exit status when nothing was killed. PowerShell
 /// exits 1 on its own when a `-Command` script fails to parse or ends on an
 /// error, so "nothing" is a status PowerShell never gives by itself, and a
@@ -133,7 +138,10 @@ fn child_command(program: impl AsRef<OsStr>) -> Command {
 #[cfg(unix)]
 fn kill_command(needle: &str) -> Command {
     let mut command = child_command("pkill");
-    command.args(["-9", "-f"]).arg(tor_pattern(needle));
+    command
+        .arg(format!("-{KILL_SIGNAL}"))
+        .arg("-f")
+        .arg(tor_pattern(needle));
     command
 }
 
@@ -191,8 +199,6 @@ mod tests {
 
     use super::*;
 
-    /// The stand-in outlives the test unless it is killed.
-    const STAND_IN_LIFETIME: Duration = Duration::from_secs(60);
     /// After the kill tool has returned, a process it signalled is gone
     /// within this long. A survivor is still running at the end of it.
     const KILL_VISIBLE: Duration = Duration::from_millis(500);
@@ -219,9 +225,38 @@ mod tests {
         assert!(!kill_tor_named_by(&needle));
     }
 
-    /// A process that is not Tor, kept alive until it is dropped.
+    /// A process that is not Tor, kept alive until it is dropped. Its
+    /// standard input is the pipe [`Child`] holds; dropping the child closes
+    /// it, and the stand-in's read ends.
     struct StandIn {
         child: Child,
+    }
+
+    /// How a stand-in stands once the kill tool has returned.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Fate {
+        /// Still running at the end of [`KILL_VISIBLE`].
+        Running,
+        /// Ended with the kill tool's own mark: `SIGKILL` on Unix,
+        /// [`TERMINATED_BY_FORCE`] on Windows.
+        Killed,
+        /// Ended by itself, which a stand-in whose pipe is still open does
+        /// not do. Nothing can be read from it about the kill, so a test
+        /// that meets this fails rather than reading it as either answer.
+        EndedOnItsOwn(ExitStatus),
+    }
+
+    /// Whether `status` carries the kill tool's mark.
+    #[cfg(unix)]
+    fn by_the_kill(status: ExitStatus) -> bool {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal() == Some(KILL_SIGNAL)
+    }
+
+    /// Whether `status` carries the kill tool's mark.
+    #[cfg(windows)]
+    fn by_the_kill(status: ExitStatus) -> bool {
+        status.code() == Some(TERMINATED_BY_FORCE)
     }
 
     impl Drop for StandIn {
@@ -234,48 +269,44 @@ mod tests {
     }
 
     impl StandIn {
-        /// Still running for [`KILL_VISIBLE`] after the kill tool returned.
-        fn survived(mut self) -> bool {
+        /// Its [`Fate`], read over [`KILL_VISIBLE`] after the kill tool
+        /// returned.
+        fn fate(mut self) -> Fate {
             let deadline = Instant::now() + KILL_VISIBLE;
             while Instant::now() < deadline {
-                if self
-                    .child
-                    .try_wait()
-                    .expect("the stand-in's state")
-                    .is_some()
-                {
-                    return false;
+                if let Some(status) = self.child.try_wait().expect("the stand-in's state") {
+                    return if by_the_kill(status) {
+                        Fate::Killed
+                    } else {
+                        Fate::EndedOnItsOwn(status)
+                    };
                 }
                 std::thread::sleep(KILL_POLL);
             }
-            true
+            Fate::Running
         }
     }
 
-    /// A process that waits out [`STAND_IN_LIFETIME`], started as `program`
-    /// with `marker` on its command line.
+    /// A process started as `program` with `marker` on its command line. It
+    /// reads a line from its standard input, a pipe this test holds and
+    /// never writes, so it runs until the test closes the pipe or kills it.
+    /// It cannot end by itself while the test runs, however long the kill
+    /// tool takes. It is one process: the read is the shell's own builtin, so
+    /// no child of it outlives a kill or holds the test's output open.
     ///
-    /// Unix: `program -c 'sleep N; :' marker`. The `:` keeps the shell from
-    /// replacing itself with `sleep`, which would take the marker off the
-    /// command line. Windows: `program /c "ping … & rem marker"`, `cmd.exe`.
+    /// Unix: `program -c 'read -r line; :' marker`. Windows:
+    /// `program /c "set /p line= & rem marker"`, `cmd.exe`.
     fn stand_in(program: &Path, marker: &Path) -> StandIn {
         let mut command = child_command(program);
         #[cfg(unix)]
-        command
-            .arg("-c")
-            .arg(format!("sleep {}; :", STAND_IN_LIFETIME.as_secs()))
-            .arg(marker);
+        command.arg("-c").arg("read -r line; :").arg(marker);
         #[cfg(windows)]
         {
-            // `ping -n` counts the first echo, so one more than the lifetime
-            // in seconds is what lasts about that long.
-            let echoes = STAND_IN_LIFETIME.as_secs() + 1;
             let marker = marker.to_str().expect("a UTF-8 path names the stand-in");
-            let script = format!("ping -n {echoes} 127.0.0.1 >nul & rem {marker}");
-            command.args(["/c", &script]);
+            command.args(["/c", &format!("set /p line= & rem {marker}")]);
         }
         command
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         StandIn {
@@ -345,7 +376,7 @@ mod tests {
         let needle = dir.path().join("data");
         let bystander = stand_in(&shell(), &needle);
         assert!(!kill_tor_named_by(&needle), "nothing named tor carries it");
-        assert!(bystander.survived(), "the shell was not killed");
+        assert_eq!(bystander.fate(), Fate::Running, "the shell was not killed");
     }
 
     /// The needle is text, not a pattern. A Tor whose command line differs
@@ -369,12 +400,16 @@ mod tests {
             !kill_tor_named_by(&needle),
             "no tor carries the needle as text"
         );
-        assert!(near_miss.survived(), "the near miss was not killed");
+        assert_eq!(
+            near_miss.fate(),
+            Fate::Running,
+            "the near miss was not killed"
+        );
         let carrier = stand_in(&tor, &needle);
         assert!(
             kill_tor_named_by(&needle),
             "the tor carrying the needle is found"
         );
-        assert!(!carrier.survived(), "and killed");
+        assert_eq!(carrier.fate(), Fate::Killed, "and killed");
     }
 }

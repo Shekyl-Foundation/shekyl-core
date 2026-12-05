@@ -303,6 +303,64 @@ start, and restarts it 30 seconds after a failed exit. A clean stop
 stays stopped. A refused start is a failed exit, so it is retried, and
 the refusal is in syslog.
 
+On macOS the release archive carries the daemon binary, its Tor bundle
+(`tor/`) and, in `launchd/`, an installer, the supervisor and the
+LaunchDaemon template (in the tree at `contrib/packaging/macos/`). From the
+unpacked archive, install and start one network's instance:
+
+```bash
+sudo ./launchd/shekyld-install testnet
+```
+
+The installer creates `shekyl`, a hidden system account with no login, no
+home and no administrator rights. It refuses to continue if an account or
+group of that name already exists and could give the daemon more than its
+own files: a login, an administrator, a member of `wheel`, a sudo rule, a
+uid or gid outside the system range or shared with another account, or a
+group with other members. It checks again once the account exists. If
+the run stops at any point before the account is accepted, it removes the
+account and group it created. It creates
+`/var/db/shekyl` (the data home, 0700),
+`/Library/Application Support/Shekyl` (where a wallet on this computer
+finds the service), `/var/log/shekyl/<network>` and `/etc/shekyl`, and
+clears any access control list on each of them, so only their modes
+decide who can reach them.
+Only one run of the installer at a time is allowed, for any network. A
+second run stops with a message while the first is still going.
+
+Each network gets its own copy of `shekyld`, its Tor bundle and the
+supervisor, in `/usr/local/libexec/shekyl/<network>`. Every file in the
+copy belongs to root, carries no access control list, and every account
+can read it. Every directory on
+that path must belong to root, and no other account may be able to write
+to it, either through its mode or through an access control list.
+Otherwise another account could replace the program launchd runs, so the
+installer names the directory and installs nothing. The installer puts
+the new copy beside the installed one and checks the configuration with
+it, as `shekyl`, while the service keeps running. If the daemon refuses the
+configuration, the installer removes the new copy and changes nothing. If
+it accepts, the installer stops the service, puts the new copy in place,
+writes `/Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist` and
+starts it. If anything fails after the stop, the installer puts back the
+copy and the plist it found, starts the service again if it was
+running, and leaves a service you disabled disabled. launchd starts it
+again at every boot. The settings file is
+`/etc/shekyl/shekyld-<network>.toml` when you make one (root:shekyl 0640).
+Running the installer again, from this archive or a newer one, reinstalls
+that network's copy and restarts its service; another network on the same
+computer keeps running on its own copy, so two networks can run different
+releases.
+
+The daemon runs as `shekyl` with `--service`. Before every start the
+supervisor checks the configuration with the same arguments, and starts
+the daemon only if the check passes; it restarts the daemon 30 seconds
+after a failed exit or a refused check. A clean stop stays
+stopped. If the supervisor itself is killed, launchd starts it again. A
+refused start is in `/var/log/shekyl/<network>/launchd.log`.
+`sudo launchctl bootout system/org.shekyl.shekyld.testnet` stops the
+service until the next boot; remove its plist from `/Library/LaunchDaemons`
+to keep it stopped.
+
 `--detach`, `--pidfile`, and the Windows `--*-service` flags were
 removed in V3.1; the daemon now only runs in the foreground and is
 supervised externally. The GUI wallet embeds `shekyld` as a Tauri
