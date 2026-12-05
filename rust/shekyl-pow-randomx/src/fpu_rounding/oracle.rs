@@ -8,12 +8,20 @@
 //! Rust, then moved by at most one step, decided by the exact sign of
 //! the rounding error. Nothing here reaches a shipped binary.
 //!
-//! - [`Impl::C`]: the error from TwoSum for add and sub, and from an
-//!   FMA residual for mul, div and sqrt where the residual is exact
-//!   (operand exponents summing to at least
-//!   [`FMA_EXACT_MIN_EXP_SUM`]); an exact integer comparison elsewhere.
-//! - [`Impl::CInt`]: the integer comparison everywhere: the path a
-//!   CPU without FMA would take.
+//! - [`Impl::C`]: the error from TwoSum for add and sub, and for mul,
+//!   div and sqrt the exact sign of the residual `x * y + z` from an
+//!   error-free product in plain `f64` ([`residual_sign`]) where every
+//!   operand is normal (operand exponents summing to at least
+//!   [`RESIDUAL_MIN_EXP_SUM`]); an exact integer comparison elsewhere.
+//! - [`Impl::CInt`]: the integer comparison everywhere.
+//!
+//! The residual is not the platform's `fma`. `f64::mul_add` is a single
+//! rounding only where the CPU or its libm provides one: MinGW's runtime
+//! computes it in software and rounds some inputs wrongly (sqrt of
+//! `0x7feffffffffffffe` rounding down). An oracle must not depend on the
+//! library it is meant to check against, so the residual is built from
+//! a Veltkamp split and Dekker's product, which are exact under
+//! round-to-nearest on every IEEE 754 target.
 //!
 //! The tests run both against the blocks per operation and mode
 //! (`fpu_rounding::tests`). The edge cases and why each is right are
@@ -44,7 +52,8 @@ pub(crate) const OPS: [Op; 5] = [Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Sqrt];
 /// Which oracle computes the operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Impl {
-    /// FMA residual where exact, integer comparison elsewhere.
+    /// Error-free residual where every operand is normal, integer
+    /// comparison elsewhere.
     C,
     /// Integer comparison only.
     CInt,
@@ -183,17 +192,91 @@ fn c_add(a: f64, b: f64, mode: u32) -> f64 {
     finish(s, err.partial_cmp(&0.0).unwrap_or(Ordering::Equal), mode)
 }
 
-/// Does `imp` take the FMA residual where it is exact?
+/// Does `imp` take the error-free residual where every operand is normal?
 #[inline(always)]
-fn use_fma(imp: Impl) -> bool {
+fn use_residual(imp: Impl) -> bool {
     imp == Impl::C
 }
 
-/// `a * b + c` with one rounding: `f64::mul_add`, the CPU's FMA where
-/// it has one and libm's correctly rounded `fma` where not.
+/// Veltkamp's splitter for `f64`: `2^27 + 1`.
+const SPLITTER: f64 = 134_217_729.0;
+
+/// `(s, e)` with `s + e == a + b` exactly (Knuth's TwoSum).
 #[inline(always)]
-fn fma(a: f64, b: f64, c: f64) -> f64 {
-    a.mul_add(b, c)
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let bb = s - a;
+    (s, (a - (s - bb)) + (b - bb))
+}
+
+/// `(hi, lo)` with `hi + lo == a` exactly, each fitting in 26 bits
+/// (Veltkamp). `|a|` must be far from overflow.
+#[inline(always)]
+fn split(a: f64) -> (f64, f64) {
+    let c = SPLITTER * a;
+    let hi = c - (c - a);
+    (hi, a - hi)
+}
+
+/// `(p, e)` with `p + e == a * b` exactly and `|e| <= ulp(p) / 2`
+/// (Dekker's TwoProduct, no FMA). Exact when nothing overflows or
+/// underflows, which the caller's scaling ensures.
+#[inline(always)]
+fn two_product(a: f64, b: f64) -> (f64, f64) {
+    let p = a * b;
+    let (ah, al) = split(a);
+    let (bh, bl) = split(b);
+    let e = ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+    (p, e)
+}
+
+/// `x` with its exponent set to 0: `|x|`'s significand in `[1, 2)`,
+/// sign kept. Exact; `x` is normal.
+#[inline(always)]
+fn significand(x: f64) -> f64 {
+    const EXP_FIELD: u64 = 0x7FF << 52;
+    const EXP_ZERO: u64 = 1023 << 52;
+    f64::from_bits((x.to_bits() & !EXP_FIELD) | EXP_ZERO)
+}
+
+/// The exact sign of `x * y + z`, for finite normal nonzero `x`, `y`
+/// and `z`: what the sign of a correctly rounded `fma(x, y, z)` says.
+///
+/// Each operand is scaled to its significand, which is exact, so the
+/// product and sum below cannot overflow or underflow, and the sum is
+/// `2^ez * (xs * ys * 2^d + zs)` with `d = ex + ey - ez`. When `|d| >= 2`
+/// one term is at least twice the other and decides. Otherwise the
+/// product is an error-free pair, the sum is grown into it as a
+/// nonoverlapping expansion (Shewchuk's Grow-Expansion), and the
+/// expansion's sign is that of its largest nonzero component.
+fn residual_sign(x: f64, y: f64, z: f64) -> Ordering {
+    debug_assert!(x.is_normal() && y.is_normal() && z.is_normal());
+    let sign = |v: f64| v.partial_cmp(&0.0).unwrap_or(Ordering::Equal);
+    let d = exp_of(x) + exp_of(y) - exp_of(z);
+    let (xs, ys, zs) = (significand(x), significand(y), significand(z));
+    // |xs * ys| in [1, 4), |zs| in [1, 2).
+    if d >= 2 {
+        return sign(xs * ys); // |x * y| >= 4 * 2^ez > |z|
+    }
+    if d <= -2 {
+        return sign(zs); // |x * y| < 2^ez <= |z|
+    }
+    // d in {-1, 0, 1}: the power of two is exact on xs in [1, 2).
+    let scale = match d {
+        -1 => 0.5,
+        0 => 1.0,
+        _ => 2.0,
+    };
+    let (p, e) = two_product(xs * scale, ys);
+    // Grow the expansion [e, p] by zs: [h0, h1, q] is nonoverlapping,
+    // smallest first, and sums exactly to p + e + zs.
+    let (q, h0) = two_sum(zs, e);
+    let (q, h1) = two_sum(q, p);
+    [q, h1, h0]
+        .into_iter()
+        .map(sign)
+        .find(|o| *o != Ordering::Equal)
+        .unwrap_or(Ordering::Equal)
 }
 
 /// Unbiased exponent of a finite nonzero normal `x`; `i32::MIN` for
@@ -208,9 +291,11 @@ fn exp_of(x: f64) -> i32 {
     }
 }
 
-/// The FMA residual is exact when its granularity, `2^(e1-52+e2-52)`,
-/// is at least the smallest subnormal and the operands are normal.
-const FMA_EXACT_MIN_EXP_SUM: i32 = -970;
+/// The residual's operands are all normal when the two multiplied
+/// exponents sum to at least this: the product (and so the third
+/// operand, its rounding) is then at least `2^-970`, far above the
+/// smallest normal. Below it the integer comparison decides.
+const RESIDUAL_MIN_EXP_SUM: i32 = -970;
 
 #[inline(always)]
 fn c_mul(a: f64, b: f64, mode: u32, imp: Impl) -> f64 {
@@ -227,8 +312,8 @@ fn c_mul(a: f64, b: f64, mode: u32, imp: Impl) -> f64 {
     if a == 0.0 || b == 0.0 {
         return s; // exact; RN's sign is every mode's sign
     }
-    let ord = if use_fma(imp) && exp_of(a) + exp_of(b) >= FMA_EXACT_MIN_EXP_SUM {
-        fma(a, b, -s).partial_cmp(&0.0).unwrap_or(Ordering::Equal)
+    let ord = if use_residual(imp) && exp_of(a) + exp_of(b) >= RESIDUAL_MIN_EXP_SUM {
+        residual_sign(a, b, -s)
     } else {
         signed(cmp_product(a, b, s), s)
     };
@@ -251,12 +336,11 @@ fn c_div(a: f64, b: f64, mode: u32, imp: Impl) -> f64 {
         return s; // exact zero
     }
     // true = a / b; sign(true - s) = sign(a - s*b) * sign(b).
-    let ord = if use_fma(imp)
-        && exp_of(s) + exp_of(b) >= FMA_EXACT_MIN_EXP_SUM
-        && exp_of(a) >= FMA_EXACT_MIN_EXP_SUM
+    let ord = if use_residual(imp)
+        && exp_of(s) + exp_of(b) >= RESIDUAL_MIN_EXP_SUM
+        && exp_of(a) >= RESIDUAL_MIN_EXP_SUM
     {
-        let r = fma(-s, b, a);
-        let o = r.partial_cmp(&0.0).unwrap_or(Ordering::Equal);
+        let o = residual_sign(-s, b, a);
         if b.is_sign_negative() {
             o.reverse()
         } else {
@@ -280,8 +364,8 @@ fn c_sqrt(a: f64, mode: u32, imp: Impl) -> f64 {
     if mode == NEAREST || !s.is_finite() || s == 0.0 {
         return s; // NaN, +inf, and +-0 are exact
     }
-    let ord = if use_fma(imp) && 2 * exp_of(s) >= FMA_EXACT_MIN_EXP_SUM {
-        fma(-s, s, a).partial_cmp(&0.0).unwrap_or(Ordering::Equal)
+    let ord = if use_residual(imp) && 2 * exp_of(s) >= RESIDUAL_MIN_EXP_SUM {
+        residual_sign(-s, s, a)
     } else {
         // true vs s  <=>  a vs s*s
         cmp_product(s, s, a).reverse()
