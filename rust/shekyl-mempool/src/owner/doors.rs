@@ -35,7 +35,7 @@ use crossbeam_channel::SendError;
 use shekyl_types::{BlockHash, TxHash};
 use shekyl_wire::Transaction;
 
-use super::lanes::{Outside, Source, SourceBound};
+use super::lanes::{Charge, Outside, Source, SourceBound};
 use super::proof::ProofDone;
 use super::reading::{
     Answer, Carriage, CarriedAnswer, EvictAnswer, NotRead, OfferReply, OwedReply, PoolRead,
@@ -155,6 +155,19 @@ pub(super) fn send_offer(
         reply.answered(Answer::Ignored, None);
         return;
     };
+    send_charged(inbox, source, charge, tx, carriage, reply);
+}
+
+/// Send `tx` under a `charge` already taken, or answer a stopped owner's
+/// fault here.
+fn send_charged(
+    inbox: &OutsideInbox,
+    source: Source,
+    charge: Charge,
+    tx: Transaction,
+    carriage: Carriage,
+    reply: Box<dyn OfferReply>,
+) {
     let offer = Offer {
         tx,
         source,
@@ -184,6 +197,45 @@ fn outside_read(inbox: &OutsideInbox, scope: ReadScope) -> Option<Receiver<PoolR
     ask_read(inbox, scope, |ask| OutsideMsg::Read { latch: None, ask })
 }
 
+/// A share of an outside source's bound, taken for a blob before it is
+/// parsed (F-A, `POOL_OWNER_ROUND.md` §5h). A blob past the bound is never
+/// parsed, so a flood costs a source its reads, not the parsing, once its
+/// bound is full; while the node is behind its offers wait holding their
+/// charges, so the bound fills with its first message's worth.
+///
+/// Offer the parsed transaction with it, or drop it, the parse having
+/// refused the blob, to release the bytes. The charge carries the offered
+/// transaction when its canonical bytes are as long as the blob, as a
+/// canonical parse's are; any other is charged by its own length, as an
+/// offer made without a reservation is. So the bound holds what the owner
+/// is sent, whatever the caller offers.
+///
+/// It borrows its door, so the door cannot close while it is held: a
+/// door's drop tells the owner its source closed, and the owner drops the
+/// offers it then holds for it. An offer sent after that would be held for
+/// a session that no longer exists, so no reservation outlives the close.
+#[must_use = "dropping it releases the bytes without an offer"]
+pub struct Reserved<'door> {
+    charge: Charge,
+    door: &'door OutsideDoor,
+}
+
+impl Reserved<'_> {
+    /// Offer `tx`, the blob this was reserved for, parsed. Its verdict goes
+    /// to its reply: at once, on this thread, when it is not the blob's
+    /// length and its own would take the source past its bound, or when the
+    /// owner has stopped.
+    pub fn offer(self, tx: Transaction, carriage: Carriage, reply: Box<dyn OfferReply>) {
+        let Self { charge, door } = self;
+        if tx.serialized_len() == charge.amount() {
+            send_charged(&door.inbox, door.source, charge, tx, carriage, reply);
+            return;
+        }
+        drop(charge);
+        door.offer(tx, carriage, reply);
+    }
+}
+
 /// A door for one source from outside this node: a peer's session or a
 /// foreign caller's connection. Make one for each, and drop it when the
 /// session or the connection ends.
@@ -211,6 +263,17 @@ impl OutsideDoor {
             reading: Arc::new(AtomicBool::new(false)),
             inbox,
         }
+    }
+
+    /// Charge a blob of `len` bytes to this source before it is parsed
+    /// ([`Reserved`]). `None` when it would take the source past its bound:
+    /// the blob is ignored, unparsed.
+    #[must_use]
+    pub fn reserve(&self, len: usize) -> Option<Reserved<'_>> {
+        Some(Reserved {
+            charge: self.bound.charge(len)?,
+            door: self,
+        })
     }
 
     /// Offer a transaction. Its verdict goes to its reply: at once, on this

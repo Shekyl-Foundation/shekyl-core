@@ -8,10 +8,15 @@
 //!
 //! **Each session has its own door at the pool's owner**: what it sends is
 //! charged to that session alone, and the door's drop at its close takes
-//! the session's waiting offers with it. A received blob is parsed here and
-//! offered through the session's door, stemmed, broadcast or as a refill,
-//! as the relay received it; the owner answers later, on its own thread,
-//! and the answer goes back to the relay as its verdict.
+//! the session's waiting offers with it. A received blob is charged to the
+//! session's bound by its length first, and one past the bound is ignored
+//! unparsed (F-A, `POOL_OWNER_ROUND.md` §5h): the parse runs on the transport
+//! threads that also answer handshakes, and while the node is behind the
+//! relay hands the read permit straight back, so only the bound limits it.
+//! A charged blob is parsed here and offered through the session's door,
+//! stemmed, broadcast or as a refill, as the relay received it; the owner
+//! answers later, on its own thread, and the answer goes back to the relay
+//! as its verdict.
 //!
 //! A transaction the relay has shown moves to shown at the owner, which
 //! tells the tip follower (`DRS_X_STORE_FLIP.md` Q9) through its own event.
@@ -125,7 +130,12 @@ struct NodeSession {
 
 impl SessionPool for NodeSession {
     fn offer(&self, blob: Vec<u8>, arrival: Arrival, answered: Answered) {
+        let Some(reserved) = self.door.reserve(blob.len()) else {
+            answered(Admit::Ignored);
+            return;
+        };
         let Some(tx) = parse(&blob) else {
+            drop(reserved);
             answered(Admit::RefusedForm);
             return;
         };
@@ -135,8 +145,7 @@ impl SessionPool for NodeSession {
             Arrival::Fluff => Carriage::Broadcast,
             Arrival::Refill => Carriage::Refill,
         };
-        self.door
-            .offer(tx, carriage, Box::new(RelayReply { id, answered }));
+        reserved.offer(tx, carriage, Box::new(RelayReply { id, answered }));
     }
 }
 

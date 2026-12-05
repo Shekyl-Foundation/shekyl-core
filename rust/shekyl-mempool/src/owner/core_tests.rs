@@ -199,6 +199,39 @@ fn an_outside_door_charges_its_source_before_anything_reaches_the_owner() {
     );
 }
 
+/// F-A: a reservation's charge carries the offered transaction only when it
+/// is the blob's length. A transaction offered under a reservation of a few
+/// bytes is charged by its own length: once it is sent, the source holds
+/// its bytes, and another transaction's worth no longer fits.
+/// Red edit: send every offer under its reservation's charge.
+#[test]
+fn a_reservation_carries_only_a_transaction_of_its_blobs_length() {
+    const RESERVED: usize = 16;
+    let chain = spendable_chain();
+    let tx = listed_on(&chain, [0x79; 32]);
+    let len = tx.serialized_len();
+    assert!(
+        len > RESERVED,
+        "the transaction is longer than the reservation"
+    );
+    let (outside, _received) = door(Source::Peer(6), len + RESERVED);
+    let (told, answers) = mpsc::channel();
+    outside.reserve(RESERVED).expect("within the bound").offer(
+        tx,
+        Carriage::Broadcast,
+        Box::new(Told(told)),
+    );
+    assert_eq!(
+        answers.try_recv(),
+        Err(mpsc::TryRecvError::Empty),
+        "sent, charged by its own length"
+    );
+    assert!(
+        outside.reserve(len).is_none(),
+        "the source holds the transaction's bytes, not the reservation's"
+    );
+}
+
 /// What a caller does that offers again the moment its verdict arrives:
 /// tell the verdict, then offer `next` through `door`, its answer told too.
 struct OffersAgain {
