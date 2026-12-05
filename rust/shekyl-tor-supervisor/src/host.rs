@@ -13,8 +13,9 @@
 //!   Every host fills every method: the daemon at the lift, a persona at
 //!   `TSR-W3` (ruling 8).
 //! - [`Beside`]: whoever keeps facts beside the instance and gates them on
-//!   its folds. The daemon's node layer does. A persona keeps no such facts
-//!   and starts its instance with [`Alone`].
+//!   its folds, and is told the onion each time it is published. The
+//!   daemon's node layer does. A persona keeps no such facts and starts its
+//!   instance with [`Alone`].
 //!
 //! The driver calls both from its one loop, in the order the core produced
 //! them. A host that fills both therefore hears one sequence: a report
@@ -69,12 +70,12 @@ pub trait InstanceHost: Send + 'static {
 }
 
 /// Whoever keeps facts beside an instance and gates them on what happens at
-/// its folds (§3.3): the daemon's node layer, with its onion-path reading and
-/// its quiet line. Those gates are instants: a check's verdict, a new Tor, a
-/// wake, the live check. A status read later would miss them, so the
-/// instance reports them as they happen.
+/// its folds (§3.3): the daemon's node layer, with its onion-path reading,
+/// its quiet line and its own onion address. Those gates are instants: a
+/// check's verdict, a new Tor, a wake, the live check, a publish. A status
+/// read later would miss them, so the instance reports them as they happen.
 ///
-/// Reports are not a method of [`InstanceHost`]. A host with no facts beside
+/// Neither call is a method of [`InstanceHost`]. A host with no facts beside
 /// its instance has nothing to do with one, and a method that one host can
 /// only fill with nothing would make that trait the daemon's (ruling 8).
 /// Whether anything keeps facts beside the instance is chosen by type when
@@ -83,6 +84,13 @@ pub trait Beside: Send + 'static {
     /// What happened at a fold. It arrives in order with that fold's
     /// [`InstanceHost`] calls.
     fn report(&mut self, report: Report);
+
+    /// Tor answered an `ADD_ONION` for `onion` on the route `mark`: every
+    /// successful publish, a republish within one Tor included, and never
+    /// before the publish is answered (§0.3 item 9). It arrives before the
+    /// core folds the publish, so before any [`InstanceHost::inbound`] that
+    /// the publish produces.
+    fn published(&mut self, mark: RouteMark, onion: &ServiceId);
 }
 
 /// Nothing keeps facts beside the instance. Its reports go to nobody, and
@@ -93,6 +101,8 @@ pub struct Alone;
 
 impl Beside for Alone {
     fn report(&mut self, _report: Report) {}
+
+    fn published(&mut self, _mark: RouteMark, _onion: &ServiceId) {}
 }
 
 /// A route as the host named it at [`InstanceHost::route_up`]. The instance
