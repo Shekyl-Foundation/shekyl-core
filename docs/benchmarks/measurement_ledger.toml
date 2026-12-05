@@ -1340,6 +1340,7 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "2ac81f4e762b773acf5cb200b4ddaffd8efd72a8", note = "Test code only: an ignored cost program in store/held.rs's test module. No production code changes." },
   { through = "1301aa04c28d672df43661d40c58e9c2a57d908c", note = "Docs only: three intra-doc link targets after the ingest's move. No code changes." },
   { through = "4df5a3ca44ceee7fd458370f91cb54219c6444fb", note = "A move, no cost change: the curve tree's ingest leaves merge.rs for merge_tree_ingest.rs verbatim, only visibility changing. The spend path is not touched." },
   { through = "e4a8ee7c316128878347fbd8a978e632aee4b2df", note = "CA-7: diagnose's fold reads a padding slot as padding (shekyl-fcmp gains leaf_from_chunk_slot), and a test's count. diagnose runs only after a signing fault; the spend's assembly is unchanged. Stale until the PR's registered timing sessions." },
