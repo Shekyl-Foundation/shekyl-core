@@ -2079,6 +2079,7 @@ cleared = [
   { through = "ad8634ab84d99fd8e9f578818239f41510d29e42", reason = "An outside read's latch is released before its answer is sent, not after. One store moves ahead of one send on a read; offers, passes and proofs are untouched, so neither the lane's wait nor a pass's form checks move." },
   { through = "14f8f5e6aa8a5a2fd703edfcec55ac4b435f5505", reason = "An outside door can reserve a blob's length against its source's bound before the blob is parsed (F-A, POOL_OWNER_ROUND.md 5h). Only the session's door in shekyl-node uses it, before the owner sees anything; the owner's offer path, its passes and its proofs are unchanged." },
   { through = "30fd5dc757d026b2acb17231e4a5c7d785802c74", reason = "F-C's review fixes merged under F-A: a reserved blob is sent as an owed offer to the typed outside inbox, as every other offer is. The owner's offer path, its passes and its proofs are those of 2670bbb90b, so neither the lane's wait nor a pass's form checks move." },
+  { through = "b86d1f8669101e98b14995aa9127cf4ff2ab6a79", reason = "The merge of F-C's latch fix under F-A (3f54455c27), and Reserved::offer comparing a transaction's canonical length with its reservation before it is sent. The comparison runs on the session's thread, before the owner; the owner's offer path, passes and proofs are unchanged, so neither the lane's wait nor a pass's form checks move." },
 ]
 
 [[constant]]
