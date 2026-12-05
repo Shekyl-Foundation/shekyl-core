@@ -203,3 +203,9 @@ No constant waits on this section: `pool_owner_proof_workers` and
 `pool_owner_offers_per_serve` are current from the session of 2026-12-03
 (`pool_owner_floor_pi4_20261204.md`). The instruments stay for the next
 change to the owner's path set.
+
+**Owed: the live flood again, for F-A** (`POOL_OWNER_ROUND.md` §5h). Its
+behind phase failed on 2026-12-03 (one new session in ten unanswered in
+30 s); F-A charges a session's blob before parsing it, and its proof is
+that phase passing on the floor device: every handshake and timed sync
+answered while behind.
