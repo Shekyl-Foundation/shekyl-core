@@ -79,8 +79,7 @@ These show up often in CryptoNote-derived code and are real bugs, not
 style:
 
 - `clippy::indexing_slicing` on untrusted input → use `.get()` and propagate
-  `Option`/`Result` (shekyl-core's [`125-rust-architecture`](https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/.cursor/rules/125-rust-architecture.mdc),
-  §"Decoding untrusted bytes").
+  `Option`/`Result` (`44-decoding-untrusted-bytes.mdc`).
 - `clippy::arithmetic_side_effects` on amount math → use
   `checked_add`/`checked_mul`: an overflow on an amount is a financial bug.
 - `clippy::needless_collect`, `clippy::redundant_clone` → often a sign that

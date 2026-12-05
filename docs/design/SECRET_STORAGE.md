@@ -31,8 +31,8 @@ the questions the round answers; `SSR-Q3` is the one answered.
   The same PR lands the decoder gate: a source scan that refuses an
   allocation sized by a count read from untrusted bytes with no bound
   before it
-  ([`125-rust-architecture`](../../.cursor/rules/125-rust-architecture.mdc),
-  §"Decoding untrusted bytes"; ruled by Rick, 2026-11-08).
+  ([`44-decoding-untrusted-bytes`](../../.cursor/rules/44-decoding-untrusted-bytes.mdc);
+  ruled by Rick, 2026-11-08).
 
 ## 2. Inputs
 
