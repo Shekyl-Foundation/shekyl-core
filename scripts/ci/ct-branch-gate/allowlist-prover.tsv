@@ -649,6 +649,7 @@ shekyl-gbp/src/arithmetic_circuit_proof.rs:94	d10b36aa74a5	function-end drop/zer
 shekyl-gbp/src/arithmetic_circuit_proof.rs:244	42856de1e4a3	AcProveError's derived Debug: the variant match and the formatter's flags, run only to format an error after proving has already refused; no witness is live
 shekyl-gbp/src/arithmetic_circuit_proof.rs:589	606552e56308	poly_eval's zip bound inlined at its call: the public coefficient index against the public vector length (aarch64 attributes it to the call)
 shekyl-gbp/src/arithmetic_circuit_proof.rs:590	2f7a6ed44a54	poly_eval's zip bound inlined at its call: the public coefficient index against the public vector length (aarch64 attributes it to the call)
+shekyl-gbp/src/arithmetic_circuit_proof.rs:726	781ac7344fbf	verifier-only (ArithmeticCircuitStatement::verify), MSVC only: the reads of T_after_ni (lines 718-724) filed here: Vec::with_capacity's size-overflow test and allocation-failure path over the public t_poly_len - (ni + 1), the loop bound, `read_point`'s result on the proof's bytes (public), the push's capacity test, and the drop of its io::Error; everything in the verifier is public
 shekyl-gbp/src/inner_product.rs:0	c653dbc8a815	verifier-only (IpStatement::verify): line-0 compiler glue (drop/length glue with no source line) inside the verifier; everything in a verifier function is public
 shekyl-gbp/src/inner_product.rs:128	4ea9a646d249	compares the public generator count with the IPA witness length (public n)
 shekyl-gbp/src/inner_product.rs:132	c317fdde7666	`to_vec` copy of the public g_bold generators (allocation and copy over a public length)
@@ -763,6 +764,7 @@ shekyl-gbp/src/lib.rs:369	d10b36aa74a5	function-end drop glue (capacity test)
 shekyl-gbp/src/lib.rs:69	26a8ec882cf7	inlined clone frames of the derived Clone of Generators (g_bold Vec field) under FnOnce::call_once, copy over the public generator count
 shekyl-gbp/src/lib.rs:70	b9d124348494	inlined clone frames of the derived Clone of Generators (h_bold Vec field) under FnOnce::call_once, copy over the public generator count
 shekyl-gbp/src/lib.rs:71	f42fbb26de3b	inlined clone frames of the derived Clone of Generators (h_sum Vec field) under FnOnce::call_once, copy over the public generator count
+shekyl-gbp/src/lib.rs:346	fa7c8b99b09e	MSVC only: PedersenVectorOpening's derived ZeroizeOnDrop, filed under the derive: the loop over g_values zeroizing each element and the capacity test before the dealloc; the vector's length, never a value
 shekyl-gbp/src/lincomb.rs:106	c2bc127a3540	`max` of public highest-a-index Options (constraint construction, rebuilt by the verifier)
 shekyl-gbp/src/lincomb.rs:107	7ccbf7a2a60e	`max` of public highest-c-index Options (constraint construction)
 shekyl-gbp/src/lincomb.rs:108	245c5e900af8	`max` of public highest-v-index Options (constraint construction)
