@@ -594,7 +594,7 @@ edition = "2021"
 # `rust/rust-toolchain.toml` names the same release, and so does
 # `shekyl-gui-wallet/src-tauri/rust-toolchain.toml`. 1.97.1 is the floor
 # because rustc before 1.97.0 miscompiles a by-value `Copy` argument
-# (rust-lang/rust issue 155241; the canaries in
+# (rust-lang/rust issue 155241; the canary in
 # `shekyl-pow-randomx/tests/toolchain_canary.rs`), and 1.97.1 fixes an
 # LLVM miscompile 1.97.0 made likelier. A build with an older rustc
 # stops with cargo's version error, not a compile failure deep in the
@@ -856,7 +856,10 @@ shekyl-tx-weight = { opt-level = 3 }
 # cache and hashes in light mode, and an unoptimised verifier made the
 # miner's one default-lane test take 158 s of every debug `cargo test` run.
 # Optimisation does not change the hash: the crate is spec-vector tested
-# and release builds are what the daemon ships.
+# and release builds are what the daemon ships. The toolchain canary
+# (`tests/toolchain_canary.rs`) is compiled with this override. On a
+# compiler that has rust-lang/rust issue 155241 the closure fails here
+# and passes at opt-level 0, so at opt-level 0 the canary is blind.
 shekyl-pow-randomx = { opt-level = 3 }
 # Its three hashing dependencies: the cache's Argon2d fill and its BLAKE2b
 # compression, and the AES rounds of every program.

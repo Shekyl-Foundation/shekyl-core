@@ -9,7 +9,7 @@
 # included). We "develop on the floor": pinning to the MSRV means accidental use
 # of a newer-than-MSRV feature fails right here. The floor is set by
 # correctness, not only by dependencies: rustc before 1.97.0 miscompiles a
-# by-value `Copy` argument (rust-lang/rust issue 155241; the canaries in
+# by-value `Copy` argument (rust-lang/rust issue 155241; the canary in
 # shekyl-pow-randomx/tests/toolchain_canary.rs), so the pin moved to 1.97.1,
 # the release shekyl-prism pins. Raise it for a dependency that needs a newer
 # compiler or for a compiler fault that reaches this code, and for no other
