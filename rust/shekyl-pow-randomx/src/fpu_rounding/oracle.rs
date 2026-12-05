@@ -249,6 +249,11 @@ fn significand(x: f64) -> f64 {
 /// product is an error-free pair, the sum is grown into it as a
 /// nonoverlapping expansion (Shewchuk's Grow-Expansion), and the
 /// expansion's sign is that of its largest nonzero component.
+///
+/// It must run under round-to-nearest, the mode Rust's float semantics
+/// assume: `two_sum` and `two_product` are error-free only there, so a
+/// caller that has set a directed mode in the FPU control word must
+/// restore it first.
 fn residual_sign(x: f64, y: f64, z: f64) -> Ordering {
     debug_assert!(x.is_normal() && y.is_normal() && z.is_normal());
     let sign = |v: f64| v.partial_cmp(&0.0).unwrap_or(Ordering::Equal);
