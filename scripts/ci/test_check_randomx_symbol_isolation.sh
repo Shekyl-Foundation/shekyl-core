@@ -20,8 +20,9 @@ trap 'rm -rf "$WORKDIR"' EXIT
 # add the one symbol that should turn red. Demangled must be non-empty
 # (the gate refuses a vacant --demangle table).
 PLAIN_OK='0000000000695950 T shekyl_pow_randomx_v2_hash
-0000000000aaaaaa t _ZN3aes4some'
-DEMANGLED_OK='0000000000695950 T shekyl_pow_randomx_v2_hash'
+0000000000aaaaaa t _RNvNtCs1a2b3c4d5e6_3aes4soft4some'
+DEMANGLED_OK='0000000000695950 T shekyl_pow_randomx_v2_hash
+0000000000aaaaaa t aes::soft::some'
 
 install_nm() {
   local plain="$1"
@@ -85,8 +86,25 @@ install_nm "$PLAIN_OK" "$DEMANGLED_OK
 0000000000610e00 T cryptonote::set_pow_schema_override_for_tests()"
 expect "schema-seam re-minted" 1
 
-install_nm '0000000000aaaaaa t _ZN3aes4some' "$DEMANGLED_OK"
+install_nm '0000000000aaaaaa t _RNvNtCs1a2b3c4d5e6_3aes4soft4some' "$DEMANGLED_OK"
 expect "verifier substring absent" 1
+
+# Check 4 reads the demangled path, so legacy mangling passes as v0 does.
+install_nm '0000000000695950 T shekyl_pow_randomx_v2_hash
+0000000000aaaaaa t _ZN3aes4soft4some17h0123456789abcdefE' "$DEMANGLED_OK"
+expect "legacy-mangled aes symbols" 0
+
+install_nm "$PLAIN_OK" '0000000000695950 T shekyl_pow_randomx_v2_hash
+0000000000aaaaaa t <aes::Aes128 as cipher::BlockEncrypt>::encrypt_with_backend'
+expect "aes as a receiver" 0
+
+install_nm "$PLAIN_OK" '0000000000695950 T shekyl_pow_randomx_v2_hash'
+expect "aes symbols absent" 1
+
+# Another crate whose name ends in aes is not the aes crate.
+install_nm "$PLAIN_OK" '0000000000695950 T shekyl_pow_randomx_v2_hash
+0000000000aaaaaa t shekyl_aes::some'
+expect "a crate named *_aes is not aes" 1
 
 if [ "$failed" -ne 0 ]; then
   exit 1
