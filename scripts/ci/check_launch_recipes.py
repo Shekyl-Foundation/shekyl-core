@@ -106,8 +106,9 @@ Five checks over an enumerated set of files:
    the network's copy (the daemon and the supervisor beside it, all root's,
    with no ACL and readable by every account), checks it as the service's account and group before it
    stops the service and writes the plist, and moves it where the plist
-   runs it, putting the installed copy back if the swap stops between its
-   moves; renders the plist into `/Library/LaunchDaemons`; and makes the
+   runs it, putting back the copy and the plist it found, and the service
+   if it was running, when the run stops between the swap and the new
+   service's start; renders the plist into `/Library/LaunchDaemons`; and makes the
    data home (`SERVICE_DATA_HOME`
    under `MACOS_SERVICE_PARENT`, mode 0700), the rendezvous directory
    (`MACOS_SERVICE_RENDEZVOUS`, at the shipped unit's
@@ -625,17 +626,23 @@ def check_macos(
         )
     swapping = re.search(r"^swapping=1$", installer_text, flags=re.M)
     aside = re.search(r'^\s*mv "\$home" "\$home\.old"$', installer_text, flags=re.M)
+    started = re.search(r'^launchctl bootstrap system "\$plist" \|\|', installer_text, flags=re.M)
+    settled = re.search(r'^swapping=""$', installer_text[swapping.end():], flags=re.M) if swapping else None
     cleanup_body = function_body(installer_text, "cleanup") or ""
     if (
         swapping is None
         or aside is None
         or swapped is None
-        or not swapping.start() < aside.start() < swapped.start()
+        or started is None
+        or settled is None
+        or not swapping.start() < aside.start() < swapped.start() < started.start() < swapping.end() + settled.start()
         or 'mv "$home.old" "$home"' not in cleanup_body
+        or '"$previous" "$plist"' not in cleanup_body
     ):
         errors.append(
-            f"{installer_rel}: a swap stopped between its two moves does not put the installed copy back and start it "
-            "(swapping=1 before the moves, and cleanup() moving $home.old back); the plist would point at nothing"
+            f"{installer_rel}: a run that stops between the swap and the new service's start does not put back the copy "
+            "and the plist it found (swapping=1 before the moves and cleared only after the bootstrap; cleanup() moving "
+            "$home.old back and reinstalling $previous); the service would stay down"
         )
     if not re.search(rf'^sed "s/{MACOS_NETWORK}/\$network/g" "\$here/org\.shekyl\.shekyld\.plist" >"\$rendered"$', installer_text, flags=re.M):
         errors.append(f"{installer_rel}: does not render the plist template's {MACOS_NETWORK}")
@@ -1282,7 +1289,9 @@ def selftest() -> int:
             ("an installer that clears no service directory's ACL is named", 2, '\tchmod -N "$dir"\n', '\t:\n', ["does not clear the access control list of each service directory"]),
             ("an installer that takes a failed read for a removed record is named", 2, "*eDSRecordNotFound*) continue ;;", "*) continue ;;", ["confirms a removed record"]),
             ("an installer that keeps the archive's ACLs on the copy is named", 2, 'chmod -R -N "$stage"\n', "", ["with no access control list"]),
-            ("an installer that drops a swap stopped between its moves is named", 2, "swapping=1\n", "", ["does not put the installed copy back"]),
+            ("an installer that drops a swap stopped between its moves is named", 2, "swapping=1\n", "", ["does not put back the copy"]),
+            ("an installer that drops the rollback before the new service starts is named", 2, 'staged=""\ninstall -m 0644', 'staged=""\nswapping=""\ninstall -m 0644', ["does not put back the copy"]),
+            ("an installer that does not put the previous plist back is named", 2, 'install -m 0644 -o root -g wheel "$previous" "$plist"', ':', ["does not put back the copy"]),
             ("an installer that lists the group for removal only after creating it is named", 2, '		created="/Groups/$ACCOUNT"\n		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"\n', '		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"\n		created="/Groups/$ACCOUNT"\n', ["does not list /Groups/$ACCOUNT for removal"]),
             ("an installer that lists the account for removal only after creating it is named", 2, '		created="/Users/$ACCOUNT $created"\n		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"\n', '		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"\n		created="/Users/$ACCOUNT $created"\n', ["does not list /Users/$ACCOUNT for removal"]),
             ("an installer that accepts a gid outside the system range is named", 2, 'system_id "$gid" || refuse', 'system_id "$gid" || :', ["a gid outside the system range"]),

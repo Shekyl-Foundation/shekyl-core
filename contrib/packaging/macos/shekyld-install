@@ -335,28 +335,44 @@ stage="$home.new"
 
 # What a run that stops undoes: the records it created or began to create,
 # until the account is accepted (newest first); the staged copy until it is
-# moved; the rendered plist until it is installed; and a swap stopped
-# between its two moves, whose installed copy is put back and started
-# again. Set by the steps below; the lock is set once it is held.
+# moved; the rendered plist until it is installed; and, from the swap until
+# the new service has started, the swap itself: the copy and the plist the
+# run found are put back, and the service is started again if it was
+# running. Set by the steps below; the lock is set once it is held.
 created=""
 accepted=""
 staged=""
 rendered=""
 swapping=""
+had_copy=""
+previous=""
+loaded=""
 lock=""
 cleanup()
 {
 	status=$?
 	if [ -n "$swapping" ]; then
-		if [ ! -e "$home" ] && [ -e "$home.old" ]; then
-			mv "$home.old" "$home" || :
+		put_back=1
+		if [ -e "$home.old" ]; then
+			{ rm -rf "$home" && mv "$home.old" "$home"; } || put_back=""
+		elif [ -z "$had_copy" ]; then
+			rm -rf "$home" || put_back=""
 		fi
-		if [ -e "$home" ] && [ -e "$plist" ] && launchctl bootstrap system "$plist"; then
-			echo "shekyld-install: the copy that was installed is in $home again and its service started." >&2
+		if [ -n "$previous" ]; then
+			install -m 0644 -o root -g wheel "$previous" "$plist" || put_back=""
 		else
-			echo "shekyld-install: $label is stopped; the copy that was installed is $home.old or $home. Run this again." >&2
+			rm -f "$plist" || put_back=""
+		fi
+		if [ -n "$loaded" ] && [ -n "$put_back" ]; then
+			{ [ -n "$previous" ] && launchctl bootstrap system "$plist"; } || put_back=""
+		fi
+		if [ -n "$put_back" ]; then
+			echo "shekyld-install: $label is back as this run found it${loaded:+, and started again}." >&2
+		else
+			echo "shekyld-install: $label could not be put back as this run found it; it is stopped. Run this again." >&2
 		fi
 	fi
+	[ -z "$previous" ] || rm -f "$previous"
 	[ -z "$staged" ] || rm -rf "$stage"
 	[ -z "$rendered" ] || rm -f "$rendered"
 	if [ -z "$accepted" ] && [ -n "$created" ]; then
@@ -456,6 +472,16 @@ fi
 # label before then fails (5: Input/output error), so the copy is swapped
 # only once the job is gone: within the plist's ExitTimeOut, and a margin.
 trap '' HUP INT TERM
+if launchctl print "system/$label" >/dev/null 2>&1; then
+	loaded=1
+fi
+if [ -e "$plist" ]; then
+	previous="$(mktemp)"
+	cp "$plist" "$previous"
+fi
+if [ -e "$home" ]; then
+	had_copy=1
+fi
 launchctl bootout "system/$label" 2>/dev/null || :
 waited=0
 while launchctl print "system/$label" >/dev/null 2>&1; do
@@ -467,14 +493,14 @@ while launchctl print "system/$label" >/dev/null 2>&1; do
 done
 rm -rf "$home.old"
 swapping=1
-if [ -e "$home" ]; then
+if [ -n "$had_copy" ]; then
 	mv "$home" "$home.old"
 fi
 mv "$stage" "$home"
 staged=""
-swapping=""
-rm -rf "$home.old"
 install -m 0644 -o root -g wheel "$rendered" "$plist"
 launchctl enable "system/$label"
-launchctl bootstrap system "$plist" || die "launchd did not start $label (above); its plist is $plist. Run this again"
+launchctl bootstrap system "$plist" || die "launchd did not start $label on the new copy (above)"
+swapping=""
+rm -rf "$home.old"
 echo "shekyld-install: $label started; its log is /var/log/shekyl/$network/shekyld.log"
