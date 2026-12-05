@@ -18,13 +18,16 @@
 //! ([`SourceBound`]). A source past it has its newest offer ignored on its
 //! own side, so nothing between a door and the owner is charged to no one,
 //! and the owner's outside inbox holds at most the sum of the sources'
-//! bounds. **No shared figure refuses anyone**, so no source's offer is lost
-//! because of what another source sent. Sources take turns, one transaction each, so an
-//! attacker's share of the proof work is its share of the sources.
+//! bounds. **No shared figure refuses anyone**, so no source's offer is
+//! lost because of what another source sent. Sources take turns, one
+//! transaction each, so an attacker's share of the proof work is its share
+//! of the sources.
 //!
 //! An offer stays charged to its source until the owner is done with it, its
-//! proofs included: the [`Charge`] travels with the offer and is released
-//! when it is dropped, on whichever path the offer ends.
+//! proofs included: the [`Charge`] travels with the offer's reply and is
+//! released as the offer is answered, before the verdict is given, on
+//! whichever path the offer ends; an offer dropped unanswered releases it
+//! as it drops.
 //!
 //! This module decides and does nothing else: it holds no thread, reads no
 //! clock, and judges no transaction.
@@ -155,6 +158,18 @@ impl SourceBound {
 pub struct Charge {
     bound: Arc<SourceBound>,
     amount: usize,
+}
+
+impl Charge {
+    /// The bytes it holds of its source's bound.
+    pub(super) const fn amount(&self) -> usize {
+        self.amount
+    }
+
+    /// The bound it is charged to.
+    pub(super) const fn bound(&self) -> &Arc<SourceBound> {
+        &self.bound
+    }
 }
 
 impl Drop for Charge {
