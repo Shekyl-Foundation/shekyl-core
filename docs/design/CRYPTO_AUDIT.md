@@ -1213,8 +1213,10 @@ and LLVM 14 for Mach-O. Three things changed:
 - **Stack probes are line 0.** A large frame's entry probe (x86_64 inline, aarch64 a loop of
   page-sized stores down to the constant frame size) has no source line at 1.97.1. Each is bound to
   its function: `Fcmp::prove` and `verify`, ML-DSA `key_gen`, `sign_internal`, `sk_decode` and the
-  keys' `into_bytes`, `expand_a`, `inv_ntt`, SLH-DSA signing, and the prover's circuit, transcript
-  and tape functions. No input is live at a probe.
+  keys' `into_bytes`, `expand_a`, `inv_ntt`, SLH-DSA signing, FN-DSA signing and key generation,
+  two `LazyLock` initialisers of public tables, and the prover's circuit, transcript and tape
+  functions. On x86_64 macOS, LLVM 14 files the hybrid signer's probe under the private key's
+  inlined `validate`, so that one binds to the calling line. No input is live at a probe.
 - **Lines moved.** Loop exits over constant coefficient counts and the public seed in fips203 and
   fips204, ML-KEM's `?` on the stored public key, `chunks_exact`'s end test over the key's constant
   length, the barycentric weights' collect, the prover's map iteration over public commitment
@@ -1225,7 +1227,8 @@ and LLVM 14 for Mach-O. Three things changed:
 binutils 2.38 also prints some line-0 frames with no file, so their code is attributed to the calling
 line (`Self::input(` in `Fcmp::prove` and `verify`); 2.42 and 2.44 give the same addresses as the
 reviewed line-0 key bound to that line. Every new key is public. The 1.94.0 entries stay, because the
-GUI wallet still builds at 1.94.0.
+GUI wallet still builds at 1.94.0. The divisor path under Memcheck reports the same 25 jumps per curve
+at 1.97.1 as at 1.94.0, every one on a reviewed line (§2.2).
 
 **Status.** All three subjects enforce, with #1609 (CA-7's fix in the prover) merged in: the
 allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and
