@@ -3,6 +3,7 @@
 # SHA-256 of the stripped source line, so an edited or moved line fails until it is reviewed again.
 # Keys name the crate directory as addr2line reports it (a registry crate by name-version, a git
 # dependency by its revision). A key may repeat with different hashes (a line-0 key per inlining line).
+# CA-1's removal (#1632) added the helioselene limb module's lines, read on every release target.
 shekyl-helioselene/src/field/verified/invert.rs:192	61c9fc90afb9	loop exit of `for _ in 2..=U256::LIMBS` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:41	4382c1cefbe1	loop exit of `for _ in 0..8` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:47	55c2084d4d48	loop exit of `for _ in 0..16` (a constant count)
@@ -165,6 +166,7 @@ shekyl-helioselene/src/field/verified/pow.rs:29	cedbbb12027b	pow's loop over the
 shekyl-helioselene/src/field/verified/pow.rs:35	3cad9387bd65	pow: `(i + 1) % 4 == 0` on the public loop counter; seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:36	be09da580c23	pow: `i != 3` on the public loop counter; seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:37	37af1af9bd26	pow: `for _ in 0..4` (constant count); seen in the windows-gnu build
+shekyl-helioselene/src/field/verified/pow.rs:43	e5339d831729	pow: the loop exit of the walk over the constant 15-entry window table (the select is `conditional_select`'s masks; constant count)
 shekyl-helioselene/src/field/verified/pow.rs:54	d10b36aa74a5	pow: the end of its window loop over the bits (public counters) and a bounds check; seen in the windows-gnu build
 54b76cf/src/helpers.rs:25	813d47b4664d	is_in_range: never-taken overflow check negating the public bound `lo`; seen in the windows-gnu build
 54b76cf/src/high_low.rs:166	04e9647f6c9b	use_hint: called only from verify_internal (public signature and hints); seen in the windows-gnu build
@@ -173,3 +175,6 @@ shekyl-helioselene/src/field/verified/pow.rs:54	d10b36aa74a5	pow: the end of its
 54b76cf/src/high_low.rs:186	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
 fips203-0.5.0/src/byte_fns.rs:0	98c78336612f	byte_encode inlined at k_pke.rs:216 (line 0 in DWARF): cbz on the remaining output length, computed from public slice lengths, leaving the byte-store loop for the bounds-check panic. Public; never taken for valid lengths. aarch64-apple-darwin and aarch64-unknown-linux-gnu, 2026-11-29.
 fips203-0.5.0/src/k_pke.rs:20	c4902857c74a	k_pke_key_gen's prologue stack probe (sub sp, #0x1000; str xzr, [sp]; cmp sp, x9; b.ne): a loop over the constant frame size. Public. aarch64-apple-darwin, 2026-11-29.
+shekyl-helioselene/src/field/limbs.rs:214	119fe0b5b92f	`from_le_slice`'s `assert_eq!` of the slice's length with the integer's width: every caller passes a fixed-width slice (the halves of a 64-byte array, a `[u8; 32]`); a length, never taken
+shekyl-helioselene/src/field/limbs.rs:507	36fcc98dbd83	`Debug`: the writer's error checks and core's hex digit loop, inlined at this line. It runs only when a value is printed, which discloses the value outright; no production path prints a secret
+shekyl-helioselene/src/field/limbs.rs:509	57d3b15811e2	`Debug`: the writer's error checks and core's hex digit loop, inlined at this line. It runs only when a value is printed, which discloses the value outright; no production path prints a secret

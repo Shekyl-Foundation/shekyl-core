@@ -91,7 +91,7 @@ jobs:
       - name: the branch gate on each binary
         run: |
           set -u
-          allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv"
+          allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv --allow scripts/ci/ct-branch-gate/allowlist-field25519.tsv"
           status=0
           for bin in shekyld shekyl-cli shekyl-wallet-rpc; do
             # No --subject: the script's release set, one owner.

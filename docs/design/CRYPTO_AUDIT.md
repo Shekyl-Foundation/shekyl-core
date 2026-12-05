@@ -562,7 +562,11 @@ secret-dependent jump laid out backwards is a back-edge too.
   fips204 and multiexp.
 - **Enforcing since CA-1's removal (§1.1):** `Field25519`, the `field25519`
   subject: `shekyl-ed25519`'s source and fiat-crypto's, wherever it is
-  inlined.
+  inlined. Its reviewed lines are in
+  `scripts/ci/ct-branch-gate/allowlist-field25519.tsv`: fiat-crypto's
+  overflow checks, which `overflow-checks = true` puts in its limb
+  arithmetic and its proven bounds keep untaken, and the wrappers' loops
+  over constant counts, public lengths and printing.
 - **One owner.** Each subject in the script carries a role, `enforce`,
   `report`, or `caller`. A run that names no `--subject` enforces the first
   and reports the second (no subject is `report` since CA-5's review).
