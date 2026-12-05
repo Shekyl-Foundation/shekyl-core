@@ -15,7 +15,10 @@
 //!   crate causes is one the validator performs. A new edge fails here
 //!   first, and production code may name only `CumulativeDifficulty` from
 //!   the work crate: the adjustment, the hash check, fork choice and the
-//!   timestamp rule stay with the validator.
+//!   timestamp rule stay with the validator. `crossbeam-channel` carries
+//!   the owner's two inboxes, the node's and the outside one, so a node
+//!   message is read first (POOL_OWNER_ROUND.md §5h); it moves messages
+//!   and verifies nothing.
 //! - **Through the validator's side doors.** The validator exports things
 //!   that verify besides the door's three calls — the H19 batch over a
 //!   candidate (`ListedProofs`), the bundle verifier — so this crate's
@@ -49,6 +52,8 @@ fn normal_dependencies() -> BTreeSet<&'static str> {
 #[test]
 fn the_crate_depends_on_no_verifier() {
     let expected: BTreeSet<&str> = [
+        // The owner's two inboxes (F-C): a channel, no verifier.
+        "crossbeam-channel",
         "shekyl-chain-rules",
         "shekyl-chain-store",
         "shekyl-difficulty",
