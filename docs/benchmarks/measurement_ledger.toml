@@ -276,6 +276,7 @@ stale_through = [
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "rustc 1.97.1 pin (#1628): comments only in this path set (the MSRV named in cache.rs and vm.rs). The compiler change itself can move every compiler-built figure here; the rows stay stale and their floor session re-reads them at 1.97.1." },
   { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
+  { through = "a615d5d476227effa6fc61848f7d0ea6fa380e6e", note = "Doc only in shekyl-pow-randomx: the rounding oracle's residual_sign (fpu_rounding/oracle.rs, cfg(test)) says it runs under round-to-nearest. No code changes; the cost is unchanged." },
 ]
 
 [[constant]]
@@ -1510,6 +1511,7 @@ stale_through = [
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute and a doc comment; cache derivation is unchanged. The row stays stale." },
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "rustc 1.97.1 pin (#1628): comments only in this path set (the MSRV named in cache.rs and vm.rs). The compiler change itself can move every compiler-built figure here; the rows stay stale and their floor session re-reads them at 1.97.1." },
   { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
+  { through = "a615d5d476227effa6fc61848f7d0ea6fa380e6e", note = "Doc only in shekyl-pow-randomx: the rounding oracle's residual_sign (fpu_rounding/oracle.rs, cfg(test)) says it runs under round-to-nearest. No code changes; the cost is unchanged." },
 ]
 
 [[constant]]
@@ -1703,6 +1705,7 @@ spec = [
 stale_through = [
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "Seeded at the rustc 1.97.1 pin (#1628), where hash_cpu_nanos turns stale by Rick's ruling of 2026-12-04: the pin's edits to this path set are comments only (the MSRV in cache.rs and vm.rs), and the compiler change itself can move one hash; the pin's RT-P4 floor session re-measures it." },
   { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
+  { through = "a615d5d476227effa6fc61848f7d0ea6fa380e6e", note = "Doc only in shekyl-pow-randomx: the rounding oracle's residual_sign (fpu_rounding/oracle.rs, cfg(test)) says it runs under round-to-nearest. No code changes; the cost is unchanged." },
 ]
 crypto_exempt = { class = "shared-types", reason = "The RPC hash budget: RandomX hashing; the measured path proves and verifies nothing." }
 
