@@ -472,7 +472,10 @@ mod tests {
     /// daemon around it.
     async fn first_request_error(reply: String, expectation: DaemonExpectation) -> RpcError {
         let (_node, client) = client_for(reply, expectation);
-        match client.post("/get_height", Vec::new()).await {
+        match client
+            .post(shekyl_rpc_client::json_rpc_route(), Vec::new())
+            .await
+        {
             Ok(_) => panic!("the request must be refused before it reaches the daemon"),
             Err(e) => e,
         }

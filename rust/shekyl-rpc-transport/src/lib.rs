@@ -373,13 +373,13 @@ mod tests {
         let rpc =
             HttpRpc::new("http://127.0.0.1:1/".to_string()).expect("trailing slash constructs");
         assert_eq!(
-            rpc.request_target("json_rpc"),
+            rpc.request_target(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE),
             "http://127.0.0.1:1/json_rpc"
         );
         let rpc =
             HttpRpc::new("http://127.0.0.1:1/prefix/".to_string()).expect("path prefix constructs");
         assert_eq!(
-            rpc.request_target("json_rpc"),
+            rpc.request_target(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE),
             "http://127.0.0.1:1/prefix/json_rpc"
         );
     }

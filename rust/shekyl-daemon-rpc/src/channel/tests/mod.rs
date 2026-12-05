@@ -224,7 +224,11 @@ impl Session {
             "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
         }))
         .unwrap();
-        let reply = self.inner.post("json_rpc", body).await.ok()?;
+        let reply = self
+            .inner
+            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body)
+            .await
+            .ok()?;
         serde_json::from_slice(&reply).ok()
     }
 }
@@ -440,7 +444,7 @@ async fn the_pool_reuses_its_sessions_and_waits_at_its_cap() {
         let mut lent = pool.lend().await.expect("a session");
         lent.session()
             .post(
-                "json_rpc",
+                shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
                 br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#.to_vec(),
             )
             .await

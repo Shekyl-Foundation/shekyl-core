@@ -532,7 +532,7 @@ impl Regtest {
             .enable_all()
             .build()
             .expect("a runtime")
-            .block_on(view.post(shekyl_rpc_types::endpoint::JSON_RPC_PATH, body))
+            .block_on(view.post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body))
             .expect("the view listener answers");
         serde_json::from_slice(&reply).expect("a reply envelope")
     }

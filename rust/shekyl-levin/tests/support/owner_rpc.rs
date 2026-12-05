@@ -28,6 +28,12 @@ pub fn json_rpc_body(socket_dir: &Path, method: &str) -> Option<String> {
     let target =
         LocalTarget::test_override(Network::Regtest, &Instance::Default, Some(socket_dir), None);
     let body = format!(r#"{{"jsonrpc":"2.0","id":0,"method":"{method}"}}"#);
-    let reply = target.post("json_rpc", body.as_bytes(), CALL_WITHIN).ok()?;
+    let reply = target
+        .post(
+            shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
+            body.as_bytes(),
+            CALL_WITHIN,
+        )
+        .ok()?;
     String::from_utf8(reply.to_vec()).ok()
 }
