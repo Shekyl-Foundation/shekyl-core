@@ -27,9 +27,9 @@ name: nightly/live-daemon-slow-gates
 # in 7,214 s. On L their two legs took 19.0 and 21.3 minutes (2026-12-03, a
 # dispatch on dev), each paying its own container, apt set and build for
 # 818 s and 1,004 s of walk, so they rejoined the slow leg and the job
-# ended. Until main carries this file, its schedule still names the two
-# legs for dev; dev's script has no such lane and its copy of this file no
-# such leg, so each ends green with the probe's notice and builds nothing.
+# ended. The schedule runs main's copy of this file, which predates that
+# job, so it only ever ran in dispatches like that one; it would have run
+# every night once main carried dev's file.
 #
 # A leg runs a lane only where the CHECKED-OUT revision has it. The matrix
 # is this file's, but each leg checks out matrix.branch and runs that
