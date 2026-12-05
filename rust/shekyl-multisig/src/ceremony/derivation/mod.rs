@@ -79,12 +79,14 @@ use shekyl_fcmp::frost_sal::{FrostSalError, SalSigningParams, SpentOutput};
 use shekyl_fcmp::proof::{BranchLayer, ProveInputLeafChunk};
 use shekyl_fcmp::PqcLeafScalar;
 use shekyl_network::NetworkId;
+use shekyl_tx_builder::chunk_holds;
 use shekyl_tx_builder::outputs::{
     BuildSpendError, BuiltSpend, Payee, Recipient, RecipientKeys, SpendOutputs,
 };
 use shekyl_types::{KeyImage, TxSignableHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::{CtBase, Output};
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use super::spend_paths::SpendPaths;
@@ -494,11 +496,13 @@ fn spendable(
         return Err(DeriveError::InputCommitment { global_index });
     }
     // Consensus does not forbid two leaves with one `(O, C)` in a chunk;
-    // `CM.x` names the spent one.
-    if !path.leaf_chunk().iter().any(|leaf| {
-        leaf.output_key.to_bytes() == *record.output_key()
-            && leaf.commitment.to_bytes() == *record.commitment()
-            && leaf.cm_x == cm_x.0
+    // `CM.x` names the spent one. Every slot of the chunk width is compared,
+    // as the signer's own check does, so the time does not follow where the
+    // spent leaf sits (`CA-7`).
+    if !chunk_holds(path.leaf_chunk(), |leaf| {
+        leaf.output_key.to_bytes().ct_eq(record.output_key())
+            & leaf.commitment.to_bytes().ct_eq(record.commitment())
+            & leaf.cm_x.ct_eq(&cm_x.0)
     }) {
         return Err(DeriveError::Path { global_index });
     }

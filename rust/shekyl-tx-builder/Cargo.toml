@@ -56,6 +56,9 @@ curve25519-dalek = { version = "4", default-features = false, features = ["alloc
 ed25519-dalek = { version = "2.2.0", features = ["rand_core"] }
 fips204 = { workspace = true }
 rand_core = { version = "0.6", features = ["std"] }
+# Constant-time leaf-chunk membership (`CA-7`). Already in the graph
+# through `shekyl-fcmp`.
+subtle = { version = "2.4", default-features = false }
 # The seeded entry points' generator (`seeded-rng` only).
 rand_chacha = { version = "0.3", optional = true }
 zeroize = { workspace = true }

@@ -279,10 +279,12 @@ the Tier-2 `chunk_replace_*` / `undeepen_*` / `reorg_*` tests (§7.7) exercise t
 /// Sealed (R-25): the fields are private, read through `leaf_chunk()`,
 /// `c1_layers()`, `c2_layers()` and the consuming `into_parts()`. The one
 /// constructor is the assembler's sealing step, reached only inside a
-/// batch, so every path has passed both checks: its branches fold to the
-/// batch's root (`PathRootMismatch`), and that root is the reference
-/// block's header root as the wallet's own tree computes it
-/// (`RootMismatch`). A path holds no tree of its own.
+/// batch. The batch's root is the reference block's header root as the
+/// wallet's own tree computes it (`RootMismatch`). Sealing does not fold
+/// the path onto that root: the spend's membership self-verify proves it,
+/// and only when that or proving fails does `AssembledPaths::diagnose` fold
+/// the paths and name the layer (`PathRootMismatch`; `CA-7`, its time
+/// follows the path's position). A path holds no tree of its own.
 pub struct AssembledPath {
     leaf_chunk:  Vec<ChunkLeaf>,         // the path leaf node's outputs, incl. target
     c1_layers:   Vec<Vec<[u8; 32]>>,     // Selene-node chunks, x-coords, bottom→top

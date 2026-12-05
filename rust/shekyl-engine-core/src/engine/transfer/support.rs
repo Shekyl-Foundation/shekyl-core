@@ -280,6 +280,15 @@ pub(super) fn map_fee_estimator_error(err: &FeeEstimatorError) -> SendError {
     SendError::Fee(*err)
 }
 
+/// The signer's [`SignFault`], when the refusal is a sign rather than the
+/// signer being unavailable or failing inside itself.
+pub(super) fn sign_fault_of(err: &SignerError) -> Option<shekyl_tx_builder::SignFault> {
+    match err {
+        SignerError::Sign(fault) => Some(*fault),
+        _ => None,
+    }
+}
+
 pub(super) fn map_signer_error(err: &SignerError) -> SendError {
     match err {
         SignerError::Unavailable => SendError::SignerUnavailable,

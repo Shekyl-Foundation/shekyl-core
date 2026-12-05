@@ -156,10 +156,7 @@ pub(crate) fn derive_spend_parts(
     let bundle = derive_p_source_secrets_bundle(keys, &ciphertext, rec.index_in_transaction)
         .map_err(|e| BondAssemblyError::build("spend-bundle derivation", e))?;
 
-    if !leaf_chunk
-        .iter()
-        .any(|leaf| leaf.output_key == rec.output_key)
-    {
+    if !shekyl_tx_builder::chunk_holds_output(leaf_chunk, &rec.output_key) {
         return Err(BondAssemblyError::build(
             "leaf-chunk lookup",
             "funding output missing from its own leaf chunk",
