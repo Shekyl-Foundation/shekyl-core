@@ -4491,12 +4491,9 @@ struct ScanProgress {
 /// `tenths = span * RATE_TENTHS_PER_BLOCK * RATE_MILLIS_PER_SECOND / milliseconds`.
 /// A zero duration is zero: the span has not been observed over time yet.
 fn blocks_per_second_tenths(span: BlockCount, elapsed: Duration) -> u128 {
-    let millis = elapsed.as_millis();
-    if millis == 0 {
-        0
-    } else {
-        u128::from(span.to_raw()) * RATE_TENTHS_PER_BLOCK * RATE_MILLIS_PER_SECOND / millis
-    }
+    (u128::from(span.to_raw()) * RATE_TENTHS_PER_BLOCK * RATE_MILLIS_PER_SECOND)
+        .checked_div(elapsed.as_millis())
+        .unwrap_or(0)
 }
 
 fn format_blocks_per_second(span: BlockCount, elapsed: Duration) -> String {

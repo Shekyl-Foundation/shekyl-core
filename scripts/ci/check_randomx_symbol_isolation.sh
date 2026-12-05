@@ -32,11 +32,13 @@
 #      that actually embeds the verifier — on a shared-library build
 #      the verifier lives in a .so and every presence check here would
 #      fail loudly instead of passing vacuously).
-#   4. `aes`-crate symbols (`_ZN3aes`) are present — the expected
-#      disposition recorded when Phase 2b added aes-0.9.0: the crate's
-#      Rust-mangled internals are visible in a verifier-linked static
-#      daemon. Empirically verified against a Release build at the
-#      wiring PR (9 matches).
+#   4. `aes`-crate symbols are present — the expected disposition
+#      recorded when Phase 2b added aes-0.9.0: the crate's internals are
+#      visible in a verifier-linked static daemon (9 matches at the
+#      wiring PR). The check reads the demangled table for a path that
+#      starts at the crate (`aes::…`, or `<aes::…` as a receiver), not a
+#      mangled prefix: rustc 1.97 mangles Rust symbols as v0 (`_R…`), not
+#      legacy (`_ZN…`), and both demangle to the same path.
 #   5. `cn_slow_hash` and the unprefixed `slow_hash_{allocate,free}_state`
 #      C ABI are absent. Phase 4 deleted CryptoNight; a reappearance
 #      means slow-hash.c was re-linked. The daemon called the unprefixed
@@ -131,8 +133,8 @@ else
 fi
 
 # --- Check 4: aes-crate symbols present (expected disposition) ---
-if printf '%s\n' "$SYMS" | grep '_ZN3aes' >/dev/null; then
-  echo "OK: aes-crate symbols (_ZN3aes) present, per the recorded disposition"
+if printf '%s\n' "$SYMS_DEMANGLED" | grep -E '[[:space:]<]aes::' >/dev/null; then
+  echo "OK: aes-crate symbols (aes::) present, per the recorded disposition"
 else
   echo "FAIL: no aes-crate symbols found; the verifier's AES layer is" >&2
   echo "  expected to be visible in a static verifier-linked daemon." >&2

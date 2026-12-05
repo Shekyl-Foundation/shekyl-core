@@ -11,7 +11,7 @@ use std::io::Write;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use shekyl_logging::{flush, Config, Flushed, LineColour, __test_only_init_with_stderr};
+use shekyl_logging::{__test_only_init_with_stderr, flush, Config, Flushed, LineColour};
 use tracing::Level;
 
 /// Lines logged before the first flush.

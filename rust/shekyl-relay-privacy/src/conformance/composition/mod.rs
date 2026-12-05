@@ -372,7 +372,7 @@ pub fn build_two_class<R: RelayRng + ?Sized>(mix: Mix, rng: &mut R) -> TwoClassG
         hidden_out + 1
     );
     assert!(
-        hidden_out + clearnet_out <= nodes - 1,
+        hidden_out + clearnet_out < nodes,
         "outbound {} exceeds the {} other nodes",
         hidden_out + clearnet_out,
         nodes - 1

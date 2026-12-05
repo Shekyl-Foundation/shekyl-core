@@ -94,6 +94,7 @@
   - [ ] RPC consumer regression testing for larger transactions
 - [ ] CLI reproducible builds validated
 - [ ] Rust/PQC reproducible build inputs documented
+- [ ] **RandomX's vectors pass on FreeBSD x86_64 at the release commit** (owner: the release lane; Rick, 2026-12-05, on the rustc 1.97.1 pin, #1628). The pin's miscompile review ran `shekyl-pow-randomx`'s tests in the release profile, the long rounding tier included (`blocks_match_both_oracles_long`, `--ignored`), on Linux, MinGW, MSVC and macOS x86_64; the FreeBSD host was out of reach, so this row carries it. On the FreeBSD host, at the release commit and the pinned toolchain: `cargo test -p shekyl-pow-randomx --release`, then the same with `-- --ignored blocks_match_both_oracles_long`. A fail stops the release.
 - [ ] **The constant-time gate passes at the release commit** (`docs/design/CRYPTO_AUDIT.md` §2.2; ruled 2026-11-29 and 2026-11-30). A fail stops the release; it is never re-run for a better result.
   - [ ] Dispatch `depends.yml` on the release commit with `ct_gate` on. Every depends leg builds its line-table twin with the release recipe and gates each binary it ships; the x86_64 Linux leg also runs the divisor path under Memcheck.
   - [ ] Dispatch `ct-barrier.yml` on the release commit: the barrier's assembly check on the pinned toolchain, aarch64 standard library included.

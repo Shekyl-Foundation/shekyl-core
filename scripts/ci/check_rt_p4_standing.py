@@ -15,8 +15,11 @@ Sources:
 3. `rust/Cargo.toml`: `[profile.release]`, the recognised keys only.
 4. `rust/.cargo/config.toml`: each target's `rustflags`.
 5. `rust/xtask/matrix.toml`: every cargo invocation of a release build,
-   its arguments, its environment and every `-C` in it. `cargo xtask`
-   builds every binary, the daemon included, as one `cargo build
+   its arguments, its environment and every `-C` in it. A `-C` is
+   recognised when it is `link-arg=` (a linker argument) or `dlltool=`
+   (the program that builds Windows import libraries; it changes those
+   libraries' symbol names, not the object code this check measures).
+   `cargo xtask` builds every binary, the daemon included, as one `cargo build
    --locked` per host from this file. What the xtask appends is
    `PlanFlag::word` in `plan.rs` (`--target`, `-p`, `--features`), and
    every process it runs is in `spawn.rs`. A flag literal anywhere else,
@@ -89,7 +92,8 @@ KNOWN_RUSTFLAGS = frozenset({"target-feature=+crt-static"})
 # What the release matrix gives cargo, by name, with a host's triple
 # written `<T>`. Compilers and flags for the C compiled inside crates, the
 # cross linker, the macOS deployment floor and SDK, and (cross builds only)
-# a target's RUSTFLAGS, which the `-C` check holds to `link-arg=`. The bare
+# a target's RUSTFLAGS, which the `-C` check holds to `link-arg=` and
+# `dlltool=`. The bare
 # names are the ones every build empties.
 KNOWN_BUILD_ENV = frozenset({
     "AR", "AR_<T>", "CC", "CC_<T>", "CFLAGS", "CFLAGS_<T>", "CXX",
@@ -191,7 +195,7 @@ KNOWN_RUSTUP_INIT = frozenset({"-y", "--profile", "minimal", "--default-toolchai
 # toolchain selector would reach the compiler another way. `.cargo` is the
 # toolchain directory on PATH; make's `-C` changes directory. Neither is a
 # compiler invocation, so neither is a signal here. The matrix scan holds
-# every rustc `-C` to `link-arg=`.
+# every rustc `-C` to `link-arg=` or `dlltool=`.
 GITIAN_FORBIDDEN = re.compile(
     r"\b(?:RUSTFLAGS|RUSTDOCFLAGS|RUSTUP_[A-Z0-9_]+|CARGO_[A-Z0-9_]+|RUSTC[A-Z_]*)\b"
     r"|(?<!\.)\b(?:cargo|rustc)\b"
@@ -406,8 +410,19 @@ def _normalise_env(name: str, triple: str) -> str:
     return name.replace(lower.upper(), "<T>").replace(lower, "<T>")
 
 
+# rustc `-C` values that do not change the code a profile generates.
+# `link-arg=` is a linker argument. `dlltool=` names the program that
+# builds Windows import libraries; the libraries' symbol names change,
+# and the measured decapsulation code does not.
+_CODEGEN_FREE_C_PREFIXES = ("link-arg=", "dlltool=")
+
+
+def _codegen_free_c(argument: str) -> bool:
+    return argument.startswith(_CODEGEN_FREE_C_PREFIXES)
+
+
 def _rustflag_problems(value: str) -> list[str]:
-    """Every rustflag that is not `-C link-arg=…`."""
+    """Every rustflag that is not a codegen-free `-C` (`link-arg=` or `dlltool=`)."""
     problems = []
     tokens = value.split()
     index = 0
@@ -415,12 +430,12 @@ def _rustflag_problems(value: str) -> list[str]:
         tok = tokens[index]
         if tok == "-C":
             following = tokens[index + 1] if index + 1 < len(tokens) else ""
-            if not following.startswith("link-arg="):
+            if not _codegen_free_c(following):
                 problems.append(f"{MATRIX}: -C {following}")
             index += 2
             continue
         if tok.startswith("-C"):
-            if not tok[2:].startswith("link-arg="):
+            if not _codegen_free_c(tok[2:]):
                 problems.append(f"{MATRIX}: -C {tok[2:]}")
         elif tok.startswith("-Z"):
             problems.append(f"{MATRIX}: an unstable flag or a profile set by environment")
@@ -1190,6 +1205,7 @@ def selftest() -> int:
         ("unknown attestation key", (ATTESTATION, "[[unmeasured]]", "note = true\n[[unmeasured]]"), "invalid", "unknown key note"),
         ("unmeasured row removed", (ATTESTATION, '[[unmeasured]]\ntarget = "aarch64-pc-windows-msvc"\nreason = "no aarch64 Windows run"\n\n', ""), "invalid", "neither a run nor an unmeasured target"),
         ("unmeasured target is stale", (ATTESTATION, '"aarch64-pc-windows-msvc"', '"riscv64-unknown-linux-gnu"'), "invalid", "carries no rustflags"),
+        ("matrix dlltool is link-time", (MATRIX, "-C link-arg=-fPIC", "-C link-arg=-fPIC -C dlltool={dlltool}"), "clean", ""),
         ("matrix codegen -C", (MATRIX, "-C link-arg=-fPIC", "-C opt-level=3"), "unrecognised", "-C opt-level=3"),
         ("matrix joined -C", (MATRIX, "-C link-arg=-fPIC", "-Ctarget-cpu=native"), "unrecognised", "-C target-cpu=native"),
         ("matrix bare rustflag", (MATRIX, "-C link-arg=-fPIC", "--cfg x"), "unrecognised", "rustflag --cfg"),
