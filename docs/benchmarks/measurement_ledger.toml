@@ -1707,6 +1707,9 @@ stale_through = [
   { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
   { through = "a615d5d476227effa6fc61848f7d0ea6fa380e6e", note = "Doc only in shekyl-pow-randomx: the rounding oracle's residual_sign (fpu_rounding/oracle.rs, cfg(test)) says it runs under round-to-nearest. No code changes; the cost is unchanged." },
 ]
+cleared = [
+  { through = "80990036563bb09cc787c9d4323a345e79ae02be", reason = "The commit that sets HASH_CPU_NANOS from this capture: hash_budget.rs takes the measured figure and its interval test the new 5,340 ms. No hashing code changes, so the capture prices this tree." },
+]
 crypto_exempt = { class = "shared-types", reason = "The RPC hash budget: RandomX hashing; the measured path proves and verifies nothing." }
 
 [[constant]]
