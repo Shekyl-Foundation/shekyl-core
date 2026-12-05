@@ -92,9 +92,11 @@ struct PoolState {
     held: bool,
     /// Why the pool stopped; it does not dial again.
     stopped: Option<ChannelFault>,
-    /// Whether a successor has taken this pool's place
-    /// ([`Pool::retire`]): it parks no session from then on.
-    retired: bool,
+    /// Which renewal of the pool this is ([`Pool::renew`]). A session, and
+    /// an outcome of opening one, belong to the generation in which the
+    /// open began; one from an earlier generation is never parked, and
+    /// never sets the stop, the grant or `held`.
+    generation: u64,
     /// The grant the daemon gave, once known.
     granted: Option<(GrantSet, GrantSet)>,
 }
@@ -102,6 +104,7 @@ struct PoolState {
 /// A session lent by the pool; given back with [`Pool::give_back`].
 pub struct Lent {
     session: Session,
+    generation: u64,
     _slot: OwnedSemaphorePermit,
 }
 
@@ -133,10 +136,11 @@ fn take_idle(state: &mut PoolState) -> Option<Session> {
     state.kept.take().map(|(session, _)| session)
 }
 
-/// Put a live session back. The first idle session is the kept one; every
-/// later one is an extra. A retired pool parks nothing: the session closes.
-fn store_idle(state: &mut PoolState, session: Session) {
-    if session.is_closed() || state.retired {
+/// Put a live session of `generation` back. The first idle session is the
+/// kept one; every later one is an extra. A session of an earlier
+/// generation is not parked: it closes.
+fn store_idle(state: &mut PoolState, session: Session, generation: u64) {
+    if session.is_closed() || generation != state.generation {
         return;
     }
     let idle = (session, tokio::time::Instant::now());
@@ -186,23 +190,24 @@ impl Pool {
         })
     }
 
-    /// Retire this pool for its successor, which is returned: a new pool to
-    /// the same target asking for the same grant, with no session, no stop
-    /// and no grant known, which dials nothing until it is used.
+    /// Renew the pool in place: no stop, no grant known, and its idle
+    /// sessions closed now. The next lend asks the node anew, so an
+    /// enrollment or a grant added since is taken up. That a session was
+    /// held stays known, so a refusal after the renewal is still said as a
+    /// revocation.
     ///
-    /// This pool's idle sessions close now, and a session given back to it
-    /// later closes rather than parks. So beside its successor this pool
-    /// holds only the sessions of calls already on it, and each closes as
-    /// its call ends.
-    #[must_use]
-    pub fn retire(&self) -> Arc<Self> {
-        {
-            let mut state = self.state();
-            state.retired = true;
-            state.kept = None;
-            state.extras.clear();
-        }
-        Self::new(self.target.clone(), self.request)
+    /// The calls already on the pool end on the sessions they were lent,
+    /// which close when given back, never parked, and an outcome of an open
+    /// begun before the renewal does not stop the renewed pool. Those
+    /// sessions keep their permits until then, so the pool stays inside
+    /// [`SESSIONS_PER_CLIENT`] across the renewal: a lend past it waits.
+    pub fn renew(&self) {
+        let mut state = self.state();
+        state.generation += 1;
+        state.stopped = None;
+        state.granted = None;
+        state.kept = None;
+        state.extras.clear();
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, PoolState> {
@@ -266,16 +271,17 @@ impl Pool {
         if let Some(stopped) = self.stopped() {
             return Err(stopped);
         }
-        let idle = {
+        let (idle, generation) = {
             let mut state = self.state();
-            take_idle(&mut state)
+            (take_idle(&mut state), state.generation)
         };
         let session = match idle {
             Some(session) => session,
-            None => self.open_session().await?,
+            None => self.open_session(generation).await?,
         };
         Ok(Lent {
             session,
+            generation,
             _slot: slot,
         })
     }
@@ -319,29 +325,45 @@ impl Pool {
 
     /// Give a session back after its exchange. A closed one is dropped.
     pub fn give_back(&self, lent: Lent) {
-        let Lent { session, _slot } = lent;
-        store_idle(&mut self.state(), session);
+        let Lent {
+            session,
+            generation,
+            _slot,
+        } = lent;
+        store_idle(&mut self.state(), session, generation);
     }
 
     /// A closed exchange can be the first evidence of revocation. Recheck
     /// admission while holding this session's permit. The original call is
     /// never resent. A session the recheck opens is parked for the next call.
     pub(super) async fn closed_exchange(&self, lent: Lent) -> ChannelFault {
-        let Lent { session, _slot } = lent;
+        let Lent {
+            session,
+            generation,
+            _slot,
+        } = lent;
         drop(session);
         if let Some(stopped) = self.stopped() {
             return stopped;
         }
-        match recheck_end(self.open_session().await) {
+        match recheck_end(self.open_session(generation).await) {
             Ok(session) => {
-                self.give_back(Lent { session, _slot });
+                self.give_back(Lent {
+                    session,
+                    generation,
+                    _slot,
+                });
                 ChannelFault::Closed
             }
             Err(fault) => fault,
         }
     }
 
-    async fn open_session(&self) -> Result<Session, ChannelFault> {
+    /// Open a session for `generation`. Its outcome is the pool's (the
+    /// stop, the grant, `held`) only while the pool is still that
+    /// generation: an open begun before a renewal answers its own call and
+    /// nothing more.
+    async fn open_session(&self, generation: u64) -> Result<Session, ChannelFault> {
         let opened = self.target.open(self.request).await;
         let opened = match opened {
             Ok(opened) => opened,
@@ -352,21 +374,28 @@ impl Pool {
                 } else {
                     ChannelFault::NotEnrolled { fingerprint }
                 };
-                state.stopped = Some(fault.clone());
+                if state.generation == generation {
+                    state.stopped = Some(fault.clone());
+                }
                 return Err(fault);
             }
             Err(
                 fault @ (ChannelFault::NotTheDaemon { .. } | ChannelFault::NotRecognised { .. }),
             ) => {
-                self.state().stopped = Some(fault.clone());
+                let mut state = self.state();
+                if state.generation == generation {
+                    state.stopped = Some(fault.clone());
+                }
                 return Err(fault);
             }
             Err(fault) => return Err(fault),
         };
         let session = Session::start(opened, None).await?;
         let mut state = self.state();
-        state.held = true;
-        state.granted = Some((session.ceiling(), session.granted()));
+        if state.generation == generation {
+            state.held = true;
+            state.granted = Some((session.ceiling(), session.granted()));
+        }
         Ok(session)
     }
 

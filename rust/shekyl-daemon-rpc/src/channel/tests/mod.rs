@@ -475,32 +475,24 @@ async fn the_pool_reuses_its_sessions_and_waits_at_its_cap() {
         .expect("a session");
 }
 
-/// **A retired pool keeps no session beside its successor** (the wallet's
-/// "connect again", `WalletChannel::reopen`). With one session idle and
-/// one lent, retiring closes the idle one at once; the lent one closes when
-/// it is given back, not parked; and the successor opens its own, under
-/// the grant the node gives now. Red edit: in `Pool::retire`, leave the
-/// idle sessions and the `retired` mark alone (the node then still holds
-/// two sessions of the old pool).
+/// **A renewed pool keeps no session from before, and stays inside the
+/// node's sessions per key across the renewal** (the wallet's "connect
+/// again", `WalletChannel::reopen`). With one session idle and one lent,
+/// the operator raises the key's ceiling and the pool is renewed: the idle
+/// session closes at once. While the lent one is still out, the renewed
+/// pool lends three sessions under the new grant and a fourth lend waits
+/// rather than open a session past the cap; given back, the old session
+/// closes, not parked, and the waiting lend opens one under the new grant.
+/// Red edits: in `Pool::renew`, leave the idle sessions (the node holds
+/// two, not one), or leave the generation (the old session is parked: the
+/// waiting lend takes it, and its grant is the old one).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_retired_pool_keeps_no_session_beside_its_successor() {
+async fn a_renewed_pool_keeps_no_old_session_and_stays_inside_the_cap() {
     let served = Served::start(false).await;
     let key = StaticKeypair::generate().unwrap();
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::View]);
     let pool = pool_to(&served, key, GrantSet::ALL);
-    // The node counts a session once its first record opens: each confirms.
-    let mut idle = pool.lend().await.expect("a session");
-    idle.session().confirm().await.expect("admitted");
-    let mut lent = pool.lend().await.expect("a second session");
-    lent.session().confirm().await.expect("admitted");
-    pool.give_back(idle);
-    assert_eq!(served.channel.sessions.open(&fingerprint), 2);
-    served
-        .channel
-        .client_set(HOST, fingerprint, &[CeilingWord::Wallet])
-        .expect("raised");
-
     let open_comes_to = |want: usize| {
         let sessions = Arc::clone(&served.channel.sessions);
         async move {
@@ -515,14 +507,49 @@ async fn a_retired_pool_keeps_no_session_beside_its_successor() {
             }
         }
     };
-    let successor = pool.retire();
-    open_comes_to(1).await;
-    pool.give_back(lent);
-    open_comes_to(0).await;
+    // The node counts a session once its first record opens: each confirms.
+    let lend = || {
+        let pool = Arc::clone(&pool);
+        async move {
+            let mut lent = pool.lend().await.expect("a session");
+            lent.session().confirm().await.expect("admitted");
+            lent
+        }
+    };
+    let idle = lend().await;
+    let mut old = lend().await;
+    assert_eq!(old.session().granted(), Preset::View.grants());
+    pool.give_back(idle);
+    open_comes_to(2).await;
+    served
+        .channel
+        .client_set(HOST, fingerprint, &[CeilingWord::Wallet])
+        .expect("raised");
 
-    let (_, granted) = successor.open_kept().await.expect("the successor dials");
-    assert_eq!(granted, Preset::Wallet.grants());
+    pool.renew();
     open_comes_to(1).await;
+    let mut held = Vec::new();
+    for _ in 1..shekyl_rpc_channel::SESSIONS_PER_CLIENT {
+        let mut lent = lend().await;
+        assert_eq!(lent.session().granted(), Preset::Wallet.grants());
+        held.push(lent);
+    }
+    open_comes_to(shekyl_rpc_channel::SESSIONS_PER_CLIENT).await;
+    let waiting = tokio::spawn(lend());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "a lend past the cap waits");
+    pool.give_back(old);
+    let mut last = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the old session's permit is the waiting lend's")
+        .expect("joined");
+    assert_eq!(last.session().granted(), Preset::Wallet.grants());
+    open_comes_to(shekyl_rpc_channel::SESSIONS_PER_CLIENT).await;
+    assert_eq!(
+        pool.granted().map(|(_, granted)| granted),
+        Some(Preset::Wallet.grants())
+    );
+    drop(held);
 }
 
 /// **A revocation stops the pool, which does not dial again** (§4.5,

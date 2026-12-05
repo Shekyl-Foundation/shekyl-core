@@ -6,7 +6,7 @@
 //! The wallet's enrolled connection to its operator's node.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_network::Network;
@@ -96,15 +96,12 @@ pub fn account_target(
 /// Every clone shares one pool, which a program hands to all its readers
 /// (a wallet's engine, its scanner, its status reads), so they stay inside
 /// the node's sessions per key. The pool stops at a refusal of the key and
-/// dials no more; [`Self::reopen`], the person's "connect again", moves
-/// every clone to a new one.
+/// dials no more; [`Self::reopen`], the person's "connect again", renews it
+/// for every clone at once.
 #[derive(Clone)]
 pub struct WalletChannel {
-    /// The pool every clone uses now. Replaced whole by [`Self::reopen`]; a
-    /// call holds the pool it started on until it ends. A `std` lock: it is
-    /// held only to clone the `Arc` or to swap it, never across an await,
-    /// so it never holds a runtime thread for longer than that.
-    pool: Arc<RwLock<Arc<Pool>>>,
+    /// The pool every clone shares, renewed in place by [`Self::reopen`].
+    pool: Arc<Pool>,
     within: Duration,
 }
 
@@ -123,32 +120,24 @@ impl WalletChannel {
     /// as that read.
     pub fn new(target: ChannelTarget, within: Duration) -> Self {
         Self {
-            pool: Arc::new(RwLock::new(Pool::new(target, GrantSet::ALL))),
+            pool: Pool::new(target, GrantSet::ALL),
             within,
         }
     }
 
-    /// The pool every clone uses now. The lock is released at once: a call
-    /// keeps the pool it was handed, so a reopen under it never moves a
-    /// session lent by the old pool into the new one.
-    fn pool(&self) -> Arc<Pool> {
-        Arc::clone(&self.pool.read().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    /// Connect again: every clone of this channel moves to a new pool to the
-    /// same node, with the same key and request, which asks the node anew at
-    /// its first call. A refusal the old pool met (not enrolled, revoked) is
-    /// not carried, so an enrollment or a grant the operator has added since
-    /// is taken up, and the grant is read again. Nothing calls this on its
-    /// own: a refused key is retried only when the person asks.
+    /// Connect again: the pool every clone shares is renewed
+    /// ([`Pool::renew`]), so it asks the node anew at its next call. A
+    /// refusal it met (not enrolled, revoked) is not carried, so an
+    /// enrollment or a grant the operator has added since is taken up, and
+    /// the grant is read again. Nothing calls this on its own: a refused
+    /// key is retried only when the person asks.
     ///
-    /// The old pool is asked nothing more. Its idle sessions close now; a
-    /// call already on it ends there, and its session closes when the call
-    /// does ([`Pool::retire`]). So the key stays inside the node's sessions
-    /// per key, which the new pool's dials count against.
+    /// The pool's idle sessions close now. A call already on it ends on the
+    /// session it was lent, which closes with the call, so no session
+    /// opened under the old grant is lent again, and the pool stays inside
+    /// the node's sessions per key throughout.
     pub fn reopen(&self) {
-        let mut pool = self.pool.write().unwrap_or_else(PoisonError::into_inner);
-        *pool = pool.retire();
+        self.pool.renew();
     }
 
     /// Admit the key, then hold the pool. `within` bounds the admission and
@@ -162,7 +151,7 @@ impl WalletChannel {
     /// not recognised, or the leg did not answer.
     pub async fn admit(target: ChannelTarget, within: Duration) -> Result<Self, ChannelFault> {
         let channel = Self::new(target, within);
-        match tokio::time::timeout(within, channel.pool().open_kept()).await {
+        match tokio::time::timeout(within, channel.pool.open_kept()).await {
             Ok(Ok(_)) => Ok(channel),
             Ok(Err(fault)) => Err(fault),
             Err(_) => Err(ChannelFault::Budget),
@@ -175,7 +164,7 @@ impl WalletChannel {
     /// [`ChannelFault::Budget`]. A connection that ends under the call is
     /// rechecked for revocation, and the body is not sent again.
     pub async fn post(&self, route: &str, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
-        self.pool().post(route, body, self.within).await
+        self.pool.post(route, body, self.within).await
     }
 
     /// The key's ceiling and the grant the node gave, once a session has
@@ -184,7 +173,7 @@ impl WalletChannel {
     /// spells the operator's command from this ceiling plus it.
     #[must_use]
     pub fn granted(&self) -> Option<(GrantSet, GrantSet)> {
-        self.pool().granted()
+        self.pool.granted()
     }
 
     /// The bound this channel was opened under.
