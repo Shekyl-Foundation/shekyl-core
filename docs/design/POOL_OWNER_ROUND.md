@@ -5,8 +5,12 @@
 the same day. On 2026-11-28 he ruled that the pool has no file and ruled the
 refill's wire (§5c, §5d); `RV-3`'s reason is amended there, and its rule
 stands. On 2026-11-29 he ruled `RV-Q1` (§5e) and F41: one rule for a
-duplicate and a conflict a caller may not know of (§5f). Built in #1581. Every `path` below is cited at the commit its
-section was read at.
+duplicate and a conflict a caller may not know of (§5f). Built in #1581. On
+2026-12-01 he ruled the four points after the first floor session (§5g), and
+on 2026-12-05 the three floor findings F-A, F-B and F-C (§5h). **Open:** F-B's
+design round (§5i), whose questions `RV-Q2` to `RV-Q4` await his ruling;
+nothing of F-B is built until they are ruled. Every `path` below is cited at
+the commit its section was read at.
 
 **Decision authority:** this document records rulings; Rick rules. The `RV-`
 row of [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) is the work item's
@@ -392,6 +396,103 @@ The floor session after the rulings above (`BA-T48`, `docs/benchmarks/pool_owner
 
 - **As built, F-C.** The owner has two inboxes (`shekyl-mempool/src/owner/core.rs`, `Inboxes`; `doors.rs`). The node's door and the proof workers send to the node's; the outside doors and the operator's to the outside one. Before every message it takes, the owner polls the node's first, and it waits on both with the node's preferred (`crossbeam-channel`'s `select_biased!`, the channel `std::sync::mpsc` has been built on since Rust 1.67). A message from the node waits behind at most the one outside message being handled when it arrived. The stop comes through the node's inbox, so outside offers can be left unread when it arrives; they are answered as faults, as the lane's are.
 - **As built, F-A.** A session's door charges a blob's length to the session's bound before it parses it (`shekyl-node/src/pool_door.rs`, `NodeSession::offer`; `OutsideDoor::reserve` and `Reserved` in `shekyl-mempool/src/owner/doors.rs`). A blob past the bound is ignored unread; a blob the parse refuses gives its charge back; a parsed one is offered under the charge already taken, which is its canonical length, since the parse requires its bytes to re-serialize to the blob. The RPC's submit still parses first: its caller waits for each verdict on the RPC's own threads, so it does not load the transport's. The proof that the behind phase now holds is the live flood on the floor device (`FLOOR_RUN_SHEET.md` §10).
+
+## 5i. F-B: the re-check by lookup — design round (2026-12-05), for ruling
+
+F-B (§5h) asks for this round before anything is built. Every `path:N` here is read at `9142e32ed2` (#1634's head, on dev `fe153f6243`). `c` is the connecting height, the tip's plus one; a block that extends the tip moves it to `c + 1`.
+
+### What a reconcile reads today
+
+`Pool::reconcile` (`shekyl-mempool/src/reconcile.rs:66-131`) walks every held entry in the order the pool received it. An entry the chain holds leaves (`has_transaction`, :86). Every other entry goes through the whole door (`door::judge`, `door.rs:153-212`): step 1 with its prior pass, then `tx_against` at `TxSlot::Lone` over a `PoolView`, then `policy_form`. The `PoolView` answers one read differently from the chain: `has_key_image` answers the pool's map first (`view.rs:135-140`). That map is rebuilt during the walk, starting empty and gaining an entry's key images once the entry is admitted (`reconcile.rs:84`, :124). Before the reconcile, the owner asks every entry whether its step-1 pass still holds (`Pool::needing_step1`, `pool.rs:531-553`) and runs step 1 again for those whose pass does not.
+
+Per entry, each reconcile makes these reads, by transaction kind. The pool holds three kinds (`TxClass`, `shekyl-chain-rules/src/rules/tx.rs:68-95`); a coinbase cannot reach it (H5 at `TxSlot::Lone`).
+
+**Every kind.**
+
+| Read | Key | Moves when a block extends the tip | Where |
+| --- | --- | --- | --- |
+| `has_transaction` | txid | true if the block mined it | `reconcile.rs:86` |
+| the rule set, `rules(c)` | `c` | only at a schedule step; a change voids every step-1 pass (`holds_under`, `validate.rs:405-421`) | `owner/open.rs:37` |
+| step 1's claim: `header_at(h)` for each `h` in `[c − 100, c − 5]`, matched by hash in memory | `c` | the claim is gone once the reference leaves the window | `door.rs:137` → `block.rs:597-622`; again in the pre-pass, `pool.rs:542-545` |
+| the relay floors: `F(h)` for `h` in `[c − 5, c]`. `F(c)` reads `weights_window(c, 100,000)`, the tx volume (`block_at(c − 1)`, `block_at(c − 721)`), the parent's coins and `total_burned`; the other five read per-height records | `c` | `F(c + 1)` is new; the other five are the old window shifted by one | `door.rs:193` → `relay_floor.rs:52-100`, `rules/block_weight.rs:269-291` |
+
+**A spend.** I7, then `judge_reference` with the spend's rows (`validate.rs:897-936`).
+
+| Row | Read | Key | When a block extends the tip | On a reorg | Where |
+| --- | --- | --- | --- | --- | --- |
+| I7 | `has_key_image`: the pool's map, then the chain | each `ToKey` key image | true for the key images the block spends | either way | `rules/tx_against.rs:115-119` |
+| I10 | `height_of` | the reference's hash | unchanged: an extension removes no block | none if the reference is disconnected | `tx_against.rs:256-264` |
+| I11 | none; arithmetic on `(c, ref_height)` | — | "too old" once `c > ref_height + 100`, so the entry's last tip is fixed when it is admitted; "too recent" cannot newly fail, since the newest admissible reference only rises | a lower `c` can make it too recent | `tx_against.rs:319-342` |
+| I12 | `root_at` | `ref_height` | unchanged while the reference stands (CEN-B5) | with I10 | `tx_against.rs:389-400` |
+| I13 | `depth_at`, from `leaf_count_at` | `ref_height` | unchanged while the reference stands | with I10 | `tx_against.rs:440-451` |
+| the claim's comparison | none; the pass's proven reference against I12's root | — | — | a mismatch is `Fault::Stale`, which fails the whole reconcile, not the entry (`tx_against.rs:876-899`; the pre-pass is what keeps it from arising) | |
+| I14, I15, I16 | none in step 2: I14 and I16 run in `tx_form`, I15 in step 1 against the claim | — | — | — | `tx_inputs.rs:241`, :279; `proofs.rs` |
+| M3 | the floors above | `c` | when the window's minimum rises | either way | `policy.rs:91-99` |
+
+**A bond post.** I7 on its funding inputs, then `judge_bond_post` (`tx_bond.rs:270`), then J27, whose reads are a spend's I10-I13.
+
+| Row (arm) | Read | Key | When a block extends the tip | Where |
+| --- | --- | --- | --- | --- |
+| J14 (Join) | `bond_record` | the persona | a mined join for the persona | `tx_bond.rs:331-335` |
+| J15 (Join, compact set) | `last_settled_slash_epoch`, `final_close_height` (a `block_at` search), `r_market`, the age at the parent | the shard, the parent, the global watermark | the parent moves every block; the watermark at a slash pass | `tx_bond.rs:383-409` |
+| J13 (Release) | `bond_record` → its spend key | the persona | a change to the record | `tx_bond.rs:424-438` |
+| J16 (Release) | `bond_record`, `last_settled_slash_epoch`, `issued_draws` or `support_issued` over the cooldown's epochs, each read whole and filtered by persona | the persona, the epochs, the watermark | a draw, an epoch boundary, the watermark | `tx_bond.rs:519-622` |
+| J18 (Reinstate) | `bond_record` | the persona | a change to the record | `tx_bond.rs:463-465` |
+
+**An emission claim.** I7 on its fee inputs, then J21 (a spend's I10-I13), then `judge_emission_claim` (`tx_emission_against.rs:613-652`).
+
+| Row | Read | Key | When a block extends the tip | Where |
+| --- | --- | --- | --- | --- |
+| J25's window | none; the claimable floor at `c` | the cited epochs | at an epoch boundary | `tx_emission_against.rs:453-468` |
+| J23 | `bond_records` (the whole table), `budget`, `sigma_work`, `served_at` for every persona in the table, the closed shards and each one's close height | the cited epochs; nothing from the transaction for the table | when any record changes | `:141-241`; `close.rs:582-628` |
+| J25 | `bond_record` → its claimed epochs; the claim check at `c` | the persona, `c` | another claim by the persona; every block | `:507`, :547-552 |
+| J25 | the backing membership proof and the auth signature, **verified inside `tx_against`** | the reference's anchor, the bytes | not at all; they are re-verified on every reconcile, outside the step-1 pass | `:555-565` |
+
+A bond post's and an emission's reads are not all keyed by the transaction: the global watermark, the whole bond table, whole-epoch draw lists and the shard-close searches move without the transaction being named. A block-level slash pass can change a persona's record with no transaction naming it. This is why §5h keeps them in full every block, and the round keeps that.
+
+### Two findings before the design
+
+**The cost the floor device measured is mostly reads that depend only on the tip.** Each entry re-reads, per reconcile, the 96 headers of the reference window, twice (once in the pre-pass, once in the door), and the six relay floors. `F(c)`'s median reads up to 100,000 `block_info` rows (`weights_window`), the same rows for every entry. The 6.6 ms per entry (§5h) was measured on a short regtest chain, so on a chain past 100,000 blocks the per-entry cost is larger than §5h's projection, not smaller. The Step 0 rulings already say "the floors are read once per tip, not once per offer" (§5b); the relayed lane's first reading keeps that (`owner/relayed.rs:50-64`, `floors_at`), and `door::judge` does not, for the reconcile, the fresh walk (`pool/fresh.rs:112`) or an admission's second reading.
+
+**An emission re-verifies two proofs every block.** J25's backing proof and auth signature run inside `tx_against`, so the step-1 pass does not cover them, and §5h's "emissions in full every block" re-verifies them for every held claim at every block. Their operands are the reference's anchor and the transaction's bytes, which do not change while the reference stands.
+
+### The design
+
+**1. Read per tip once.** `door::judge` takes what depends on the tip alone from its caller instead of reading it: the connecting height, the floors, and the reference window's headers as a map from hash to height and root. The reconcile, the fresh walk and the admission read them once per tip, as the relayed lane does. Step 1's claim for an entry becomes a lookup of its reference's hash in that map (`ReferenceClaims` built from the window once, then selected per transaction); the pre-pass uses the same map. This changes no verdict: the same reads at the same tip, made once. It applies to the full re-check too, so a reorg and the bond posts and emissions get it.
+
+**2. The re-check by lookup, when a block extends the tip.** The follower knows what it committed. `NodeDoor::tip_moved` carries it: `Extended { parent, blocks }`, each block its txids and the key images its transactions spend, or `Other` for a pop or a switch. The connector has every one of these in hand at the commit; the owner reads nothing for them.
+
+The owner takes the lookup path when all of these hold, and the full re-check otherwise:
+- the message is `Extended`, and `parent` is the tip the pool was last judged at (`Pool::judged_at`, `pool.rs:504`);
+- the rule set at the new `c` is the rule set at the old one (`rules(c)`; a schedule step re-runs step 1 for every entry, so it goes in full);
+- every spend held has a step-1 pass (an entry planted without the door has none).
+
+The lookup path, for the spends:
+- **Mined.** Every txid in the blocks that the pool holds leaves, as `Removed::Mined`.
+- **Spent by the blocks.** Every key image the blocks spend is looked up in the pool's map (`KeyImages::spender`, `view.rs:39`); its spender leaves, as a refusal under I7. The map holds one spender per key image (`view.rs:28-31`), so removing entries never exposes a conflict between two held spends.
+- **Aged out.** A new index, by reference height, keyed at admission (the height I10 read). Every entry whose reference is below `c − 100` at the new `c` leaves, as a refusal under I11, without step 1 being run again. Today the pre-pass re-verifies the signatures and range proof of an aged-out entry before I11 refuses it (`pool.rs:542-545`, then step 1 without a claim).
+- **The fee.** The floors at the new `c` are read once. If the minimum moved, `policy_form` runs for every held spend: it reads nothing but the floors and the transaction, so it costs arithmetic per entry. If the minimum fell, nothing is refused, since M3 compares the fee with `quantize(weight × min(floors))` and that rises with the floor (`shekyl-economics/src/relay_policy.rs:128-136`); the run is kept for the equivalence, not skipped.
+- **Unchanged, and why.** I10, I12 and I13 read records at `ref_height`, which an extension cannot remove. I11 "too recent" cannot newly fail. Step 1's pass holds: its rule set is unchanged and its claim, the reference's hash, height and root, is unchanged while the reference stands in the window. M4 and M5 read only the transaction.
+
+Bond posts and emission claims go through the full re-check every block, as §5h rules, with design point 1's reads.
+
+The lookup keeps the order the full re-check has: entries leave, none is admitted, and the key-image map loses exactly the leavers' images.
+
+**3. Reorgs.** A pop or a switch sends `Other`, and the owner runs the full re-check, as now. The switch's returned spends are offered again as today.
+
+### The proof
+
+The PR proves, over Chain L (`CHAIN_FORGE.md` §4: 5,179 blocks, 836 transactions, five alternative branches, a join, a reinstate, a release and emission claims), that the lookup path and the full re-check leave the same pool at every block. One test replays L block by block into a store. Before each block it offers the pool the transactions of the next blocks and of the alternative branches, so that each block mines some held entries and conflicts with others. At every block it runs both re-checks on two copies of the pool and asserts the same held set, the same key-image map, the same reference-height index and the same removals with the same reasons.
+
+The test asserts its subject (rule 47): over the replay, each removal cause happens at least once (mined, spent by a block, aged out, refused for the fee after the floor rose), as do the full path's triggers (a switch, a schedule step if L has one, a bond post and an emission held across a block). A cause L does not produce is added by the test's own spender. For example, a respend of a held entry's key image mined by another transaction gives an unmined conflict. A red edit shows the test bites: the lookup path left without the aged-out sweep fails at the first reference that ages out.
+
+The floor device measures the reconcile after the change at the design load, as §5h measured it before.
+
+### Questions for Rick
+
+- **RV-Q2. Read per tip once (design point 1), in this PR.** It is the larger part of the measured cost, it changes no verdict, and it fixes the second reading's departure from §5b. Recommendation: yes, in the F-B PR, as its first commit.
+- **RV-Q3. The connector tells the owner what it committed** (`tip_moved` carries `Extended { parent, blocks }`). The other way is a new chain read of a block's txids and key images, which the owner would make for every block. Recommendation: the message, since the connector holds the block already and the read would be one more surface on the store.
+- **RV-Q4. An emission's two proofs.** Keep J25's backing proof and auth signature re-verified every block, as §5h's "in full" does today; or keep their result with the entry while the reference's anchor stands, as step 1's pass is kept. Recommendation: keep the result, keyed by the anchor, in the F-B PR; the full path then re-reads the archival facts every block but verifies no proof again.
 
 ## 6. Wargame
 
