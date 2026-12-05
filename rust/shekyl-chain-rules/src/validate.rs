@@ -419,6 +419,43 @@ impl StatelessPass {
             && self.proven == now
             && self.txid == tx.txid_parts().hash
     }
+
+    /// Whether `tx`, admitted at a tip with this pass, is admitted by the
+    /// view-bound half again at a descendant of that tip whose CEN-I11
+    /// window `claims` is, under `rule_set` on `network` — unless a block
+    /// between the two spent one of its key images (CEN-I7), which the
+    /// caller looks up in the blocks it was told of.
+    ///
+    /// True only for the ordinary spend whose pass [holds](Self::holds_under)
+    /// with a verified reference. Its [`tx_against`] reads the chain through
+    /// CEN-I7's key images and the reference rows alone: CEN-I10's lookup,
+    /// CEN-I12's anchor and CEN-I13's depth read the reference block, which
+    /// a descendant holds unchanged; CEN-I11's window is `claims`, and the
+    /// pass holds only while its reference is in it. A bond post reads its
+    /// record (CEN-J13 to J18) and an emission the close records and the
+    /// claimant's (CEN-J23, J25), which blocks on the way can change: those
+    /// are judged again (`POOL_OWNER_ROUND.md` §5i).
+    #[must_use]
+    pub fn stands_on_extension(
+        &self,
+        tx: &Transaction,
+        rule_set: &RuleSet,
+        network: &NetworkId,
+        claims: &ReferenceClaims,
+    ) -> bool {
+        // The class's own rows are recorded by the judgement; this reads
+        // only the class.
+        let mut unrecorded = RuleCoverage::EMPTY;
+        let class = rules::tx::TxClass::derive(
+            tx,
+            TxSlot::Lone,
+            rules::TxKind::of(TxSlot::Lone),
+            &mut unrecorded,
+        );
+        self.proven.is_some()
+            && matches!(class, Ok(rules::tx::TxClass::Spend { .. }))
+            && self.holds_under(tx, rule_set, network, claims)
+    }
 }
 
 /// [`judge_slot_stateless`] at [`TxSlot::Lone`], as a [`StatelessPass`] —
