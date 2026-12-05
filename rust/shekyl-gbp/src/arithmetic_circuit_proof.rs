@@ -12,11 +12,11 @@ use rand_core::{CryptoRng, RngCore};
 use subtle::ConditionallySelectable;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::ff::{Field as _, FromUniformBytes},
     Ciphersuite,
 };
-use multiexp::multiexp;
+use shekyl_multiexp::multiexp;
 
 pub use crate::lincomb::{Assignment, LinComb, Variable};
 use crate::{

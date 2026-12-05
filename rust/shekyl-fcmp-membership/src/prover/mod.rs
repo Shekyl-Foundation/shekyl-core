@@ -5,7 +5,7 @@
 
 use std_shims::{vec, vec::Vec};
 
-use ciphersuite::{group::ff::Field as _, Ciphersuite};
+use shekyl_ciphersuite::{group::ff::Field as _, Ciphersuite};
 use subtle::{Choice, ConstantTimeEq};
 
 use shekyl_ec_divisors::DivisorCurve;

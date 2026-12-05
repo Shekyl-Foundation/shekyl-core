@@ -501,29 +501,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ciphersuite"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ae44ce6224d75ced726e5597265b8f334b9bf4767b8b42e058f2304005d8475"
-dependencies = [
- "dalek-ff-group 0.4.6",
- "digest",
- "elliptic-curve",
- "ff",
- "flexible-transcript",
- "group",
- "k256",
- "minimal-ed448",
- "p256",
- "rand_core 0.6.4",
- "sha2",
- "sha3",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "clang-sys"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -822,43 +799,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dalek-ff-group"
-version = "0.4.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "231684731518402967286b76bedadedfd6b0867f814e2cd41d4a82bedea2902a"
-dependencies = [
- "crypto-bigint",
- "curve25519-dalek",
- "digest",
- "ff",
- "group",
- "rand_core 0.6.4",
- "rustversion",
- "sha2",
- "subtle",
- "zeroize",
-]
-
-[[package]]
-name = "dalek-ff-group"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26103554e8f7857b6015a4a9ef551c6ce0669f6caa040785d4394bf52041ccaf"
-dependencies = [
- "ciphersuite",
- "crypto-bigint",
- "curve25519-dalek",
- "digest",
- "ff",
- "group",
- "rand_core 0.6.4",
- "rustversion",
- "sha2",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -928,44 +868,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "dkg"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "881ac13c8de9ec314164a624980704110bbba50f7f5027b4dc839ad9e060f001"
-dependencies = [
- "borsh",
- "ciphersuite",
- "std-shims",
- "thiserror",
- "zeroize",
-]
-
-[[package]]
-name = "dkg-dealer"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baf1230af3c12aa00106bbb6483b036dc7793e920802bbf9b4e7af6cf5ec41c0"
-dependencies = [
- "ciphersuite",
- "dkg",
- "rand_core 0.6.4",
- "std-shims",
- "zeroize",
-]
-
-[[package]]
-name = "dkg-recovery"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19fd7ef12f5a35aa2fd29310211d51a72d41ee7fc529d66ef16c9262f65ccdf0"
-dependencies = [
- "ciphersuite",
- "dkg",
- "thiserror",
- "zeroize",
 ]
 
 [[package]]
@@ -1197,20 +1099,6 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
-]
-
-[[package]]
-name = "flexible-transcript"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "329fdf3a39d36921c94b665764caa152fdf08f0ed631085ba4ee7e51899d93b4"
-dependencies = [
- "blake2",
- "digest",
- "merlin",
- "std-shims",
- "subtle",
- "zeroize",
 ]
 
 [[package]]
@@ -2060,29 +1948,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "modular-frost"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24faa8d191d82ae1e418a7dc13de3690adf4bf8b23d556f84cb163176eeb5dfc"
-dependencies = [
- "ciphersuite",
- "dalek-ff-group 0.5.0",
- "digest",
- "dkg",
- "dkg-dealer",
- "dkg-recovery",
- "flexible-transcript",
- "hex",
- "multiexp",
- "rand_chacha",
- "rand_core 0.6.4",
- "schnorr-signatures",
- "subtle",
- "thiserror",
- "zeroize",
-]
-
-[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2090,20 +1955,6 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
-]
-
-[[package]]
-name = "multiexp"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04d18b701213424f6cc2800ee2ff6159c3bc9c79910a2bcd31e09895d06feada"
-dependencies = [
- "ff",
- "group",
- "rand_core 0.6.4",
- "subtle",
- "tap",
- "zeroize",
 ]
 
 [[package]]
@@ -2914,20 +2765,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "schnorr-signatures"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "037878e1cd9b8dcd0c9bcd1de2f8f4e14233b6a62cd08f34e6c9bade081f52e8"
-dependencies = [
- "ciphersuite",
- "flexible-transcript",
- "multiexp",
- "rand_core 0.6.4",
- "std-shims",
- "zeroize",
-]
-
-[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3451,6 +3288,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-ciphersuite"
+version = "0.4.2"
+dependencies = [
+ "digest",
+ "elliptic-curve",
+ "ff",
+ "ff-group-tests",
+ "group",
+ "hex",
+ "k256",
+ "minimal-ed448",
+ "p256",
+ "rand_core 0.6.4",
+ "sha2",
+ "sha3",
+ "shekyl-transcript",
+ "std-shims",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-clearnet"
 version = "3.1.0"
 dependencies = [
@@ -3545,7 +3404,6 @@ dependencies = [
  "blake2",
  "chacha20 0.9.1",
  "chacha20poly1305",
- "ciphersuite",
  "criterion",
  "curve25519-dalek",
  "ed25519-dalek",
@@ -3571,6 +3429,7 @@ dependencies = [
  "sha2",
  "sha3",
  "shekyl-address",
+ "shekyl-ciphersuite",
  "shekyl-crypto-hash",
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
@@ -3614,14 +3473,14 @@ name = "shekyl-curve-generators"
 version = "0.4.0"
 dependencies = [
  "blake2",
- "ciphersuite",
  "crypto-bigint",
  "curve25519-dalek",
- "dalek-ff-group 0.5.0",
  "group",
  "hex",
  "sha3",
+ "shekyl-ciphersuite",
  "shekyl-curve-io",
+ "shekyl-ed25519",
  "shekyl-fcmp-membership",
  "shekyl-gbp",
  "shekyl-helioselene",
@@ -3655,11 +3514,11 @@ dependencies = [
 name = "shekyl-curve-tree"
 version = "3.1.0"
 dependencies = [
- "ciphersuite",
  "rand_chacha",
  "redb",
  "serde_json",
  "shekyl-chain-rules",
+ "shekyl-ciphersuite",
  "shekyl-consensus",
  "shekyl-crypto-pq",
  "shekyl-fcmp",
@@ -3833,6 +3692,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-dkg"
+version = "0.6.1"
+dependencies = [
+ "borsh",
+ "shekyl-ciphersuite",
+ "std-shims",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-dkg-dealer"
+version = "0.6.0"
+dependencies = [
+ "rand_chacha",
+ "rand_core 0.6.4",
+ "shekyl-ciphersuite",
+ "shekyl-dkg",
+ "shekyl-ed25519",
+ "std-shims",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-dkg-recovery"
+version = "0.6.0"
+dependencies = [
+ "shekyl-ciphersuite",
+ "shekyl-dkg",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-draw-rng"
 version = "3.1.0"
 
@@ -3841,11 +3734,11 @@ name = "shekyl-ec-divisors"
 version = "0.1.0"
 dependencies = [
  "crypto-bigint",
- "dalek-ff-group 0.5.0",
  "ff",
  "group",
  "hex",
  "rand_core 0.6.4",
+ "shekyl-ed25519",
  "std-shims",
  "subtle",
  "zeroize",
@@ -3855,8 +3748,8 @@ dependencies = [
 name = "shekyl-ec-gadgets"
 version = "0.1.0"
 dependencies = [
- "ciphersuite",
  "generic-array 1.4.5",
+ "shekyl-ciphersuite",
  "shekyl-gbp-circuit",
  "std-shims",
 ]
@@ -3898,6 +3791,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-ed25519"
+version = "0.5.0"
+dependencies = [
+ "crypto-bigint",
+ "curve25519-dalek",
+ "digest",
+ "ff",
+ "ff-group-tests",
+ "group",
+ "hex",
+ "rand_core 0.6.4",
+ "rustversion",
+ "sha2",
+ "shekyl-ciphersuite",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-encoding"
 version = "3.1.0"
 dependencies = [
@@ -3910,15 +3822,12 @@ name = "shekyl-engine-core"
 version = "2.0.0"
 dependencies = [
  "blake2",
- "ciphersuite",
  "criterion",
  "curve25519-dalek",
- "dalek-ff-group 0.5.0",
  "gungraun",
  "hex",
  "hkdf",
  "kameo",
- "multiexp",
  "proptest",
  "rand_chacha",
  "rand_core 0.6.4",
@@ -3933,6 +3842,7 @@ dependencies = [
  "shekyl-bulletproofs",
  "shekyl-chain-ingest",
  "shekyl-chain-rules",
+ "shekyl-ciphersuite",
  "shekyl-corpus",
  "shekyl-crypto-hash",
  "shekyl-crypto-pq",
@@ -3943,6 +3853,7 @@ dependencies = [
  "shekyl-daemon-config",
  "shekyl-ec-divisors",
  "shekyl-economics",
+ "shekyl-ed25519",
  "shekyl-encoding",
  "shekyl-engine-core",
  "shekyl-engine-file",
@@ -3952,6 +3863,7 @@ dependencies = [
  "shekyl-harness-wallet",
  "shekyl-helioselene",
  "shekyl-levin",
+ "shekyl-multiexp",
  "shekyl-multisig",
  "shekyl-network",
  "shekyl-noise",
@@ -4043,25 +3955,25 @@ dependencies = [
 name = "shekyl-fcmp"
 version = "3.1.0"
 dependencies = [
- "ciphersuite",
  "curve25519-dalek",
- "dalek-ff-group 0.5.0",
- "dkg-dealer",
- "flexible-transcript",
- "modular-frost",
- "multiexp",
  "rand 0.8.8",
  "rand_chacha",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "shekyl-ciphersuite",
  "shekyl-crypto-hash",
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
+ "shekyl-dkg-dealer",
  "shekyl-ec-divisors",
+ "shekyl-ed25519",
  "shekyl-fcmp-proofs",
+ "shekyl-frost",
  "shekyl-gbp",
  "shekyl-helioselene",
+ "shekyl-multiexp",
+ "shekyl-transcript",
  "shekyl-types",
  "subtle",
  "thiserror",
@@ -4074,16 +3986,16 @@ name = "shekyl-fcmp-membership"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "ciphersuite",
- "dalek-ff-group 0.5.0",
  "generic-array 1.4.5",
- "multiexp",
  "rand_core 0.6.4",
+ "shekyl-ciphersuite",
  "shekyl-ec-divisors",
  "shekyl-ec-gadgets",
+ "shekyl-ed25519",
  "shekyl-gbp",
  "shekyl-gbp-circuit",
  "shekyl-helioselene",
+ "shekyl-multiexp",
  "std-shims",
  "subtle",
  "zeroize",
@@ -4094,22 +4006,45 @@ name = "shekyl-fcmp-proofs"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "ciphersuite",
- "dalek-ff-group 0.5.0",
- "flexible-transcript",
  "generic-array 1.4.5",
- "modular-frost",
- "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
+ "shekyl-ciphersuite",
  "shekyl-curve-generators",
  "shekyl-ec-divisors",
  "shekyl-ec-gadgets",
+ "shekyl-ed25519",
  "shekyl-fcmp-membership",
+ "shekyl-frost",
  "shekyl-gbp",
  "shekyl-helioselene",
+ "shekyl-multiexp",
+ "shekyl-transcript",
  "shekyl-types",
  "std-shims",
+ "zeroize",
+]
+
+[[package]]
+name = "shekyl-frost"
+version = "0.11.1"
+dependencies = [
+ "digest",
+ "hex",
+ "minimal-ed448",
+ "rand_chacha",
+ "rand_core 0.6.4",
+ "serde_json",
+ "shekyl-ciphersuite",
+ "shekyl-dkg",
+ "shekyl-dkg-dealer",
+ "shekyl-dkg-recovery",
+ "shekyl-ed25519",
+ "shekyl-multiexp",
+ "shekyl-schnorr",
+ "shekyl-transcript",
+ "subtle",
+ "thiserror",
  "zeroize",
 ]
 
@@ -4118,12 +4053,13 @@ name = "shekyl-gbp"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "ciphersuite",
  "ff",
- "flexible-transcript",
- "multiexp",
  "rand_core 0.6.4",
+ "shekyl-ciphersuite",
+ "shekyl-ed25519",
  "shekyl-gbp",
+ "shekyl-multiexp",
+ "shekyl-transcript",
  "std-shims",
  "subtle",
  "zeroize",
@@ -4133,7 +4069,7 @@ dependencies = [
 name = "shekyl-gbp-circuit"
 version = "0.1.0"
 dependencies = [
- "ciphersuite",
+ "shekyl-ciphersuite",
  "shekyl-gbp",
  "std-shims",
  "subtle",
@@ -4227,16 +4163,16 @@ name = "shekyl-helioselene"
 version = "0.1.0"
 dependencies = [
  "blake2",
- "ciphersuite",
  "crypto-bigint",
- "dalek-ff-group 0.5.0",
  "ff",
  "ff-group-tests",
  "group",
  "hex",
  "rand_core 0.6.4",
+ "shekyl-ciphersuite",
  "shekyl-ct-barrier",
  "shekyl-ec-divisors",
+ "shekyl-ed25519",
  "std-shims",
  "subtle",
  "zeroize",
@@ -4312,10 +4248,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-multiexp"
+version = "0.5.2"
+dependencies = [
+ "ff",
+ "group",
+ "k256",
+ "rand_core 0.6.4",
+ "shekyl-ed25519",
+ "subtle",
+ "tap",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-multisig"
 version = "3.1.0"
 dependencies = [
- "ciphersuite",
  "criterion",
  "curve25519-dalek",
  "rand 0.8.8",
@@ -4324,6 +4273,7 @@ dependencies = [
  "serde_json",
  "shekyl-address",
  "shekyl-bulletproofs",
+ "shekyl-ciphersuite",
  "shekyl-crypto-hash",
  "shekyl-crypto-pq",
  "shekyl-ct-balance",
@@ -4996,6 +4946,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-schnorr"
+version = "0.5.3"
+dependencies = [
+ "hex",
+ "rand_core 0.6.4",
+ "sha2",
+ "shekyl-ciphersuite",
+ "shekyl-ed25519",
+ "shekyl-multiexp",
+ "shekyl-transcript",
+ "std-shims",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-shard-source"
 version = "3.1.0"
 dependencies = [
@@ -5210,6 +5175,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-transcript"
+version = "0.3.4"
+dependencies = [
+ "blake2",
+ "digest",
+ "merlin",
+ "sha2",
+ "std-shims",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-transport-layer"
 version = "3.1.0"
 dependencies = [
@@ -5300,24 +5278,24 @@ dependencies = [
 name = "shekyl-verify-cost"
 version = "3.1.0"
 dependencies = [
- "ciphersuite",
  "criterion",
  "curve25519-dalek",
- "dalek-ff-group 0.5.0",
  "gungraun",
- "multiexp",
  "rand_chacha",
  "rand_core 0.6.4",
  "shekyl-bulletproofs",
+ "shekyl-ciphersuite",
  "shekyl-crypto-pq",
  "shekyl-ct-balance",
  "shekyl-curve-generators",
  "shekyl-curve-io",
  "shekyl-curve-primitives",
  "shekyl-ec-divisors",
+ "shekyl-ed25519",
  "shekyl-fcmp",
  "shekyl-fcmp-proofs",
  "shekyl-helioselene",
+ "shekyl-multiexp",
  "shekyl-pow-randomx",
  "shekyl-types",
  "shekyl-verify-cost",
@@ -5433,18 +5411,18 @@ dependencies = [
 name = "shekyl-wss-q1b-bench"
 version = "3.1.0"
 dependencies = [
- "ciphersuite",
  "clap",
- "dalek-ff-group 0.5.0",
  "hex",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "shekyl-ciphersuite",
  "shekyl-consensus",
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
  "shekyl-curve-tree",
  "shekyl-economics",
+ "shekyl-ed25519",
  "shekyl-engine-core",
  "shekyl-fcmp",
  "shekyl-rpc-client",

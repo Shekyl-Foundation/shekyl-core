@@ -10,7 +10,8 @@
 # touched, and the container runs as the invoking user.
 #
 # Workspaces (each a cargo-checkct workspace with its own lockfile):
-#   subject        crypto-bigint =0.5.5 (cb055) and dalek-ff-group =0.5.0 (dfg050)
+#   subject        crypto-bigint =0.5.5 (cb055) and dalek-ff-group 0.5.0 (dfg050), which is
+#                  rust/shekyl-ed25519, first-party since 2026-12-04, under its serai name
 #   subject-noslp  the same, x86_64 only, with SLP vectorisation off (see README)
 #   helio          helioselene (rust/shekyl-helioselene, first-party since 2026-11-29)
 #   fpprobe        CA-3's probe: can BINSEC model FN-DSA's SSE2 floating point?
@@ -180,7 +181,7 @@ lock_ws() {
 
 CB055='crypto-bigint = { version = "=0.5.5", default-features = false, features = ["zeroize"] }
 subtle = { version = "2", default-features = false }'
-DFG050='dalek-ff-group = { version = "=0.5.0", default-features = false }
+DFG050='dalek-ff-group = { package = "shekyl-ed25519", path = "/repo/rust/shekyl-ed25519", default-features = false }
 ff = { version = "0.13", default-features = false, features = ["bits"] }
 subtle = { version = "2", default-features = false }'
 HELIO='helioselene = { package = "shekyl-helioselene", path = "/repo/rust/shekyl-helioselene", default-features = false }

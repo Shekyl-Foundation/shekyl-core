@@ -53,8 +53,8 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-curve-generators = { path = "../shekyl-curve-generators" }
 # The curve types the prover's witness is expressed in. Same pins `shekyl-fcmp`
 # carries, so no new supply-chain surface (`17-dependency-discipline`).
-dalek-ff-group = "0.5"
-ciphersuite = { version = "0.4", default-features = false, features = ["std", "ed25519"] }
+shekyl-ed25519 = { path = "../shekyl-ed25519" }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite", default-features = false, features = ["std"] }
 rand_core = "0.6"
 serde = { workspace = true }
 serde_json = "1"

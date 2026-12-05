@@ -141,17 +141,17 @@ shekyl-operator-alarm = { path = "../shekyl-operator-alarm" }
 shekyl-fcmp-proofs = { path = "../shekyl-fcmp-proofs", default-features = false, features = ["std", "compile-time-generators"] }
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
 shekyl-helioselene = { path = "../shekyl-helioselene" }
-multiexp = { workspace = true, features = ["std"] }
+shekyl-multiexp = { workspace = true, features = ["std"] }
 # `std` is required for `rand_core::Error: std::error::Error` (the `#[source]` of
 # `StakeEngineError::RngSourceFailed`); declared explicitly rather than relying on
 # transitive feature unification from sibling crypto deps.
 rand_core = { version = "0.6", features = ["std"] }
-dalek-ff-group = "0.5"
-ciphersuite = "0.4"
+shekyl-ed25519 = { path = "../shekyl-ed25519" }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 # The multisig spend ceremony (Option E′) lives in its own crate,
 # `shekyl-multisig` (MS-1(a)): the dependency list *there* is the structural "no
 # transport" ban. This optional edge is all engine-core needs to wire the
-# ceremony to the ledger. The former inline optional deps (modular-frost,
+# ceremony to the ledger. The former inline optional deps (shekyl-frost,
 # chacha20poly1305, hkdf, sha2, serde) moved with the module and are no longer
 # engine-core's — the runtime graph shrinks by five crates under `--features
 # multisig` (hkdf/sha2/serde remain as dev-deps for the `#[cfg(test)]` substrate).
@@ -457,10 +457,10 @@ proptest = "1"
 #     `shekyl-curve-generators`, `shekyl-curve-io`, `shekyl-curve-primitives`,
 #     `shekyl-ec-divisors`, `shekyl-helioselene`. All are first-party Shekyl /
 #     Shekyl-vendored crates.
-#   - **Crates.io versions reused from the workspace lockfile:**
-#     `multiexp` (workspace), `ciphersuite = "0.4"`,
-#     `dalek-ff-group = "0.5"`, `rand_core = "0.6"`. Each is
-#     already present at the same pin in `shekyl-fcmp`,
+#   - **First-party serai crates, and a crates.io version reused from the
+#     workspace lockfile:** `shekyl-multiexp` (workspace),
+#     `shekyl-ciphersuite`, `shekyl-ed25519`, `rand_core = "0.6"`. Each is
+#     already present in `shekyl-fcmp`,
 #     `shekyl-tx-builder`, and/or `shekyl-crypto-pq`;
 #     no new third-party supply-chain surface enters here.
 #
@@ -485,11 +485,11 @@ shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
 # crates are non-optional production `[dependencies]` above (promoted when
 # the `SignBond` handler landed), so tests reach them through the single
 # production edge — no duplicate dev-dep entries here.
-multiexp = { workspace = true, features = ["std"] }
+shekyl-multiexp = { workspace = true, features = ["std"] }
 shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
-ciphersuite = "0.4"
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 shekyl-helioselene = { path = "../shekyl-helioselene" }
-dalek-ff-group = "0.5"
+shekyl-ed25519 = { path = "../shekyl-ed25519" }
 rand_core = "0.6"
 
 # `client_requests` builds `valgrind-requests`, whose build script refuses

@@ -691,7 +691,7 @@ mod ed25519 {
     };
     use subtle::{Choice, ConditionallySelectable as _};
 
-    use dalek_ff_group::{EdwardsPoint, FieldElement};
+    use shekyl_ed25519::{EdwardsPoint, FieldElement};
 
     use std_shims::sync::LazyLock;
 

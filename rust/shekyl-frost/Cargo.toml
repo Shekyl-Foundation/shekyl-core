@@ -1,0 +1,182 @@
+[package]
+edition = "2021"
+rust-version.workspace = true
+name = "shekyl-frost"
+version = "0.11.1"
+authors = [
+    "Luke Parker <lukeparker5132@gmail.com>",
+    "Shekyl Foundation <dev@shekyl.org>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Modular implementation of FROST over ff/group"
+readme = "README.md"
+keywords = [
+    "frost",
+    "multisig",
+    "threshold",
+]
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = [
+    "--cfg",
+    "docsrs",
+]
+
+[features]
+ed25519 = ["dep:dalek-ff-group"]
+ed448 = [
+    "dep:minimal-ed448",
+    "ciphersuite/ed448",
+]
+p256 = ["ciphersuite/p256"]
+ristretto = ["dep:dalek-ff-group"]
+secp256k1 = ["ciphersuite/secp256k1"]
+tests = [
+    "dep:hex",
+    "rand_core/getrandom",
+    "dep:dkg-dealer",
+    "dep:dkg-recovery",
+]
+
+[lib]
+name = "shekyl_frost"
+path = "src/lib.rs"
+
+[dependencies.ciphersuite]
+package = "shekyl-ciphersuite"
+path = "../shekyl-ciphersuite"
+features = ["std"]
+default-features = false
+
+[dependencies.dalek-ff-group]
+package = "shekyl-ed25519"
+path = "../shekyl-ed25519"
+features = ["std"]
+optional = true
+default-features = false
+
+[dependencies.digest]
+version = "0.10"
+features = ["std"]
+default-features = false
+
+[dependencies.dkg]
+package = "shekyl-dkg"
+path = "../shekyl-dkg"
+features = ["std"]
+default-features = false
+
+[dependencies.dkg-dealer]
+package = "shekyl-dkg-dealer"
+path = "../shekyl-dkg-dealer"
+features = ["std"]
+optional = true
+default-features = false
+
+[dependencies.dkg-recovery]
+package = "shekyl-dkg-recovery"
+path = "../shekyl-dkg-recovery"
+features = ["std"]
+optional = true
+default-features = false
+
+[dependencies.hex]
+version = "0.4"
+features = ["std"]
+optional = true
+default-features = false
+
+[dependencies.minimal-ed448]
+version = "0.4"
+features = ["std"]
+optional = true
+default-features = false
+
+[dependencies.multiexp]
+package = "shekyl-multiexp"
+path = "../shekyl-multiexp"
+features = [
+    "std",
+    "batch",
+]
+default-features = false
+
+[dependencies.rand_chacha]
+version = "0.3"
+features = ["std"]
+default-features = false
+
+[dependencies.rand_core]
+version = "0.6"
+features = ["std"]
+default-features = false
+
+[dependencies.schnorr]
+path = "../shekyl-schnorr"
+features = ["std"]
+default-features = false
+package = "shekyl-schnorr"
+
+[dependencies.subtle]
+version = "^2.4"
+features = ["std"]
+default-features = false
+
+[dependencies.thiserror]
+version = "2"
+features = ["std"]
+default-features = false
+
+[dependencies.transcript]
+path = "../shekyl-transcript"
+features = [
+    "std",
+    "recommended",
+]
+default-features = false
+package = "shekyl-transcript"
+
+[dependencies.zeroize]
+version = "^1.5"
+features = [
+    "std",
+    "zeroize_derive",
+]
+default-features = false
+
+[dev-dependencies.dkg]
+package = "shekyl-dkg"
+path = "../shekyl-dkg"
+features = ["std"]
+default-features = false
+
+[dev-dependencies.dkg-dealer]
+package = "shekyl-dkg-dealer"
+path = "../shekyl-dkg-dealer"
+features = ["std"]
+default-features = false
+
+[dev-dependencies.dkg-recovery]
+package = "shekyl-dkg-recovery"
+path = "../shekyl-dkg-recovery"
+features = ["std"]
+default-features = false
+
+[dev-dependencies.hex]
+version = "0.4"
+
+[dev-dependencies.serde_json]
+version = "1"
+features = ["std"]
+default-features = false
+
+[lints]
+workspace = true

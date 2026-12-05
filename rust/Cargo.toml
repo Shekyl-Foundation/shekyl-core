@@ -157,6 +157,41 @@ members = [
     # full-chain-membership-proofs), Shekyl's PL-D3 fork of it. Audited by
     # Veridise; Shekyl's additions are not. See its README.
     "shekyl-fcmp-membership",
+    # FROST threshold signing (serai's modular-frost), the multisig ceremony's
+    # signature scheme. First-party since the serai round (2026-12-04); see its
+    # README.
+    "shekyl-frost",
+    # Schnorr signatures over a ciphersuite (serai's schnorr-signatures), used by
+    # the FROST DKG's proofs of knowledge. First-party since the serai round
+    # (2026-12-04); see its README.
+    "shekyl-schnorr",
+    # Recovery of a group key from its threshold shares (serai's dkg-recovery).
+    # First-party since the serai round (2026-12-04); see its README.
+    "shekyl-dkg-recovery",
+    # A trusted dealer's key generation (serai's dkg-dealer), the dealer split
+    # of a new multisig group. First-party since the serai round (2026-12-04);
+    # see its README.
+    "shekyl-dkg-dealer",
+    # Distributed key generation's common types: threshold parameters, keys and
+    # interpolation (serai's dkg). First-party since the serai round (2026-12-04);
+    # see its README.
+    "shekyl-dkg",
+    # Multi-scalar multiplication, constant-time and variable-time, with batch
+    # verification (serai's multiexp). First-party since the serai round
+    # (2026-12-04); see its README.
+    "shekyl-multiexp",
+    # Ed25519's scalar field and group over curve25519-dalek, the 2^255-19 field,
+    # and the Ed25519 and Ristretto ciphersuites (serai's dalek-ff-group 0.5).
+    # First-party since the serai round (2026-12-04); see its README.
+    "shekyl-ed25519",
+    # The Ciphersuite trait over ff/group (serai's ciphersuite), which the FCMP++
+    # curves, FROST and the DKG are generic over. First-party since the serai round
+    # (2026-12-04); see its README.
+    "shekyl-ciphersuite",
+    # Fiat-Shamir transcripts (serai's flexible-transcript): the Blake2b-based
+    # recommended transcript and the Merlin adapter. First-party since the serai
+    # round (2026-12-04); see its README.
+    "shekyl-transcript",
 
     # The value barrier for constant-time code: an empty asm! register
     # identity. Canonical here; another repository carries a hash-checked
@@ -637,7 +672,7 @@ zeroize = { version = "1.5", features = ["derive"] }
 # calls it on secrets; 0.5 selects every entry with `conditional_assign`.
 # `alloc` is load-bearing: without it 0.5's `multiexp` is a naive sum. The
 # FCMP++ crates from monero-oxide keep their own pins, as upstream writes them.
-multiexp = { version = "0.5.2", default-features = false, features = ["alloc"] }
+shekyl-multiexp = { path = "shekyl-multiexp", default-features = false, features = ["alloc"] }
 
 # RandomX v2 verifier primitives (Phase 2b). Both verified at source
 # in `RANDOMX_V2_PHASE2B_PLAN.md` §4 and §5.6.
@@ -833,9 +868,9 @@ curve25519-dalek = { opt-level = 3 }
 ff = { opt-level = 3 }
 group = { opt-level = 3 }
 crypto-bigint = { opt-level = 3 }
-dalek-ff-group = { opt-level = 3 }
+shekyl-ed25519 = { opt-level = 3 }
 shekyl-helioselene = { opt-level = 3 }
-multiexp = { opt-level = 3 }
+shekyl-multiexp = { opt-level = 3 }
 shekyl-ec-divisors = { opt-level = 3 }
 shekyl-gbp = { opt-level = 3 }
 shekyl-gbp-circuit = { opt-level = 3 }

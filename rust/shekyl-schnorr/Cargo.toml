@@ -1,0 +1,99 @@
+[package]
+edition = "2021"
+rust-version.workspace = true
+name = "shekyl-schnorr"
+version = "0.5.3"
+authors = [
+    "Luke Parker <lukeparker5132@gmail.com>",
+    "Shekyl Foundation <dev@shekyl.org>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Minimal Schnorr signatures crate hosting common code"
+readme = "README.md"
+keywords = [
+    "schnorr",
+    "ff",
+    "group",
+]
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = [
+    "--cfg",
+    "docsrs",
+]
+
+[features]
+aggregate = ["transcript"]
+default = ["std"]
+std = [
+    "std-shims/std",
+    "rand_core/std",
+    "zeroize/std",
+    "transcript?/std",
+    "ciphersuite/std",
+    "multiexp/std",
+]
+
+[lib]
+name = "shekyl_schnorr"
+path = "src/lib.rs"
+
+[dependencies.ciphersuite]
+package = "shekyl-ciphersuite"
+path = "../shekyl-ciphersuite"
+features = ["alloc"]
+default-features = false
+
+[dependencies.multiexp]
+package = "shekyl-multiexp"
+path = "../shekyl-multiexp"
+features = ["batch"]
+default-features = false
+
+[dependencies.rand_core]
+version = "0.6"
+default-features = false
+
+[dependencies.std-shims]
+version = ">= 0.1.1, <= 0.3"
+default-features = false
+
+[dependencies.transcript]
+path = "../shekyl-transcript"
+optional = true
+default-features = false
+package = "shekyl-transcript"
+
+[dependencies.zeroize]
+version = "1.5"
+features = ["zeroize_derive"]
+default-features = false
+
+[dev-dependencies.ciphersuite]
+package = "shekyl-ciphersuite"
+path = "../shekyl-ciphersuite"
+
+[dev-dependencies.dalek-ff-group]
+package = "shekyl-ed25519"
+path = "../shekyl-ed25519"
+
+[dev-dependencies.hex]
+version = "0.4"
+
+[dev-dependencies.rand_core]
+version = "0.6"
+features = ["std"]
+
+[dev-dependencies.sha2]
+version = "0.10"
+
+[lints]
+workspace = true

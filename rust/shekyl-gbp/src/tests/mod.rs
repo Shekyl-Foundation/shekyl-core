@@ -5,7 +5,7 @@
 
 use rand_core::RngCore;
 
-use ciphersuite::{group::Group as _, Ciphersuite};
+use shekyl_ciphersuite::{group::Group as _, Ciphersuite};
 
 use crate::{Generators, GeneratorsError};
 

@@ -9,7 +9,8 @@
 
 use rand_core::{OsRng, RngCore as _};
 
-use ciphersuite::{group::ff::Field as _, Ciphersuite, Ristretto};
+use shekyl_ciphersuite::Ciphersuite;
+use shekyl_ed25519::Ristretto;
 
 use shekyl_gbp::{
     arithmetic_circuit_proof::{

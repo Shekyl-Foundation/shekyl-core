@@ -1,0 +1,82 @@
+[package]
+edition = "2021"
+rust-version.workspace = true
+name = "shekyl-transcript"
+version = "0.3.4"
+authors = [
+    "Luke Parker <lukeparker5132@gmail.com>",
+    "Shekyl Foundation <dev@shekyl.org>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "A simple transcript trait definition, along with viable options"
+readme = "README.md"
+keywords = ["transcript"]
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = [
+    "--cfg",
+    "docsrs",
+]
+
+[features]
+default = ["std"]
+recommended = ["blake2"]
+std = [
+    "std-shims/std",
+    "subtle/std",
+    "zeroize/std",
+    "digest/std",
+    "blake2?/std",
+    "merlin?/std",
+]
+tests = []
+
+[lib]
+name = "shekyl_transcript"
+path = "src/lib.rs"
+
+[dependencies.blake2]
+version = "0.10"
+optional = true
+default-features = false
+
+[dependencies.digest]
+version = "0.10"
+features = ["core-api"]
+default-features = false
+
+[dependencies.merlin]
+version = "3"
+optional = true
+default-features = false
+
+[dependencies.std-shims]
+version = "0.1.4"
+default-features = false
+
+[dependencies.subtle]
+version = "^2.4"
+default-features = false
+
+[dependencies.zeroize]
+version = "^1.5"
+default-features = false
+
+[dev-dependencies.blake2]
+version = "0.10"
+default-features = false
+
+[dev-dependencies.sha2]
+version = "0.10"
+default-features = false
+
+[lints]
+workspace = true

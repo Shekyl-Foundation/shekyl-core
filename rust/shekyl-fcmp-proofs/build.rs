@@ -6,7 +6,7 @@ use std::{
 };
 
 #[cfg(feature = "compile-time-generators")]
-trait NewGenerators: ciphersuite::Ciphersuite {
+trait NewGenerators: shekyl_ciphersuite::Ciphersuite {
     fn new_generators() -> shekyl_curve_generators::FcmpGenerators<Self>;
 }
 #[cfg(feature = "compile-time-generators")]
@@ -27,7 +27,7 @@ fn generator_set<C: NewGenerators>()
 where
     C::G: shekyl_ec_divisors::DivisorCurve,
 {
-    use ciphersuite::group::ff::PrimeField;
+    use shekyl_ciphersuite::group::ff::PrimeField;
     use shekyl_ec_divisors::DivisorCurve;
 
     fn read_point(point: &str, x_str: &str, y_str: &str) -> String {
@@ -37,12 +37,12 @@ where
           <
             <shekyl_helioselene::{point} as shekyl_ec_divisors::DivisorCurve>::FieldElement
               as
-            ciphersuite::group::ff::PrimeField
+            shekyl_ciphersuite::group::ff::PrimeField
           >::from_repr({x_str}).expect(\"build script x wasn't reduced\"),
           <
             <shekyl_helioselene::{point} as shekyl_ec_divisors::DivisorCurve>::FieldElement
               as
-            ciphersuite::group::ff::PrimeField
+            shekyl_ciphersuite::group::ff::PrimeField
           >::from_repr({y_str}).expect(\"build script y wasn't reduced\"),
         ).expect(\"generator from build script wasn't on-curve\")
       "

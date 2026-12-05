@@ -133,7 +133,11 @@ CRYPTO_EXEMPT_KEYS = {"class", "reason"}
 EXEMPT_CLASS_KEYS = {"why", "crates"}
 
 # The cost-bearing crypto and arithmetic crates (Rick, 2026-11-30): the field,
-# its barrier, the FCMP++ stack and the first-party proof crates.
+# its barrier, the FCMP++ stack and the first-party proof crates; since
+# 2026-12-04 also serai's multi-scalar multiplication and Ed25519 group (its
+# field is `Field25519`), first-party from that day, and since 2026-12-05 the
+# ciphersuite that decodes a proof's points and scalars and the transcript
+# that hashes its challenges, first-party since #1631.
 # Proving and verifying run on them. A path set whose dependency closure
 # reaches one covers that crate's source in `spec`, or cites an exempt
 # class whose ceiling includes it and says why this measurement does not
@@ -150,6 +154,10 @@ COST_CRATES = (
     "shekyl-fcmp-proofs",
     "shekyl-bulletproofs",
     "shekyl-ct-balance",
+    "shekyl-multiexp",
+    "shekyl-ed25519",
+    "shekyl-ciphersuite",
+    "shekyl-transcript",
 )
 CONSTANT_KEYS = {
     "name", "defined_in", "needle", "measured_by", "status", "path_set", "compiler_built",

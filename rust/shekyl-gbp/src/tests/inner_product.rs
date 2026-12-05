@@ -7,7 +7,8 @@
 
 use rand_core::OsRng;
 
-use ciphersuite::{group::ff::Field as _, Ciphersuite, Ristretto};
+use shekyl_ciphersuite::Ciphersuite;
+use shekyl_ed25519::Ristretto;
 
 use crate::{
     inner_product::{IpProveError, IpStatement, IpWitness},

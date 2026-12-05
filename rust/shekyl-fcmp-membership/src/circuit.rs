@@ -5,7 +5,7 @@
 
 use std_shims::{vec, vec::Vec};
 
-use ciphersuite::{group::ff::FromUniformBytes, Ciphersuite};
+use shekyl_ciphersuite::{group::ff::FromUniformBytes, Ciphersuite};
 
 pub(crate) use shekyl_gbp::arithmetic_circuit_proof::{LinComb, Variable};
 use shekyl_gbp::{

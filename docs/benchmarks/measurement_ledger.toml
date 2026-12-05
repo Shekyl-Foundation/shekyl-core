@@ -154,7 +154,7 @@ note = "Comment only (structural PR 3): the file's header stops naming the delet
 # this class and says what its own measurement does instead.
 
 [crypto_exempt_class.shared-types]
-why = "Reached through shekyl-curve-generators or shekyl-wire (the curve tree links shekyl-fcmp). The measured path does not run these crates."
+why = "Reached through shekyl-curve-generators or shekyl-wire (the curve tree links shekyl-fcmp), or through the FCMP++ stack's own dependencies (shekyl-multiexp, shekyl-ed25519, shekyl-ciphersuite, shekyl-transcript). The measured path does not run these crates."
 crates = [
   "shekyl-helioselene",
   "shekyl-ct-barrier",
@@ -167,6 +167,10 @@ crates = [
   "shekyl-fcmp-proofs",
   "shekyl-bulletproofs",
   "shekyl-ct-balance",
+  "shekyl-multiexp",
+  "shekyl-ed25519",
+  "shekyl-ciphersuite",
+  "shekyl-transcript",
 ]
 
 # --- consensus: block weight ------------------------------------------
@@ -188,9 +192,15 @@ spec = [
   "rust/shekyl-ct-barrier/src",
   "rust/shekyl-gbp",
   "rust/shekyl-ec-divisors/src",
+  "rust/shekyl-multiexp/src",
+  "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 stale_through = [
+  { through = "60d3764b98844e906fa7893bdfacd13b30612cda", note = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. The rows stay stale." },
   { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", note = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. The rows stay stale." },
+  { through = "83054a4e02b714643e7fa45d8f7060af4df689a8", note = "#1631, serai's crypto crates first-party (Rick's brief of 2026-12-04, Part B): modular-frost, schnorr-signatures, dkg, dkg-dealer, dkg-recovery, multiexp, dalek-ff-group 0.5.0, ciphersuite and flexible-transcript move from crates.io into the workspace as shekyl-* crates with their sources as published; their dependents' import paths are renamed; ciphersuite's dalek module goes, so dalek-ff-group 0.4.6 leaves the graph; workspace lints, provenance comments and metadata; 83054a4e02 adds the two new trees to the snapshot key. Release shekyld and shekyl-cli compared instruction by instruction, base a69f0f694b against f67820cd20 (capture infrastructure/captures/first-party-round/2026-12-05-serai-machine-code-1631 in shekyl-dev): every function of the nine crates is identical (55 and 71); the other differences are the compiler's inlining and argument choices in crates whose source did not change. The cost does not move; the rows stay stale." },
   { through = "3505f88b0e8d88bc6307a7fe438494f86747a13b", note = "Doc comments only: two intra-doc links in shekyl-gbp's scalar_vector.rs and point_vector.rs name zip_exact() the function, which rustdoc read as ambiguous with its module. No code changed. The rows stay stale." },
   { through = "998769d1b61e148020a634d8a803010b4044039e", note = "#1629, upstream monero-oxide 676a83a's port (33a0e88591): the dlog gadget's generator tables, challenge points and challenged generators, and the tape's divisor variables, move from stack GenericArrays to Box<GenericArray> (default_boxed, try_from_vec). The elements and every operation on them are unchanged; prover and verifier each make a few heap allocations of typenum-constant size per discrete-log claim where they wrote the stack. e4f9093cc9 rewrites provenance comments, 998769d1b6 renames a crate path in a test, and 5b8da3fb5f merges dev, whose commits are heard on dev's entries. Signing timed on the floor device against the round before the port (5114b9ff6c against 35b515429d, median of 5, rounds base, head, head, base; capture infrastructure/captures/first-party-round/2026-12-04-port-676a83a-pi4-ab in shekyl-dev): 1.001 to 1.014 of base over eight shapes, 8 inputs at depth 4 in 39.45 s against 38.90 s. Verify not re-measured; the rows stay stale." },
   { through = "523661c399492a06252f0da9f372fae688cf1f80", note = "The first-party round (2026-12-04): generalized-bulletproofs, its circuit abstraction, the EC gadgets, ec-divisors and fcmps leave the vendored set as shekyl-gbp, shekyl-gbp-circuit, shekyl-ec-gadgets, shekyl-ec-divisors and shekyl-fcmp-membership: moved (git mv), renamed (package, lib and import paths), provenance comments, workspace lints with two scoped allows, one doc comment, and in PL-D3 a type alias for a type it already used and two test calls; this path set's spec follows the new paths. No source the cost reads changed: Release shekyld and shekyl-cli built at dev b021af2f7f and at 81f0c5a594 (the round's code) have identical machine code in every function from the five crates (63 in shekyld, 129 in shekyl-cli; names, addresses, LLVM's per-crate anonymous symbols and alignment padding normalized; capture infrastructure/captures/first-party-round/2026-12-04-code-comparison in shekyl-dev), and the pinned proof digest is unchanged. Not re-measured." },
@@ -284,7 +294,9 @@ stale_through = [
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; no code a production hash runs changes. Not re-measured; the block-weight rows stay stale from PL-D3." },
 ]
 cleared = [
+  { through = "60d3764b98844e906fa7893bdfacd13b30612cda", reason = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. Nothing these rows price moves." },
   { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", reason = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. Nothing these rows price moves." },
+  { through = "83054a4e02b714643e7fa45d8f7060af4df689a8", reason = "#1631, serai's crypto crates first-party (Rick's brief of 2026-12-04, Part B): modular-frost, schnorr-signatures, dkg, dkg-dealer, dkg-recovery, multiexp, dalek-ff-group 0.5.0, ciphersuite and flexible-transcript move from crates.io into the workspace as shekyl-* crates with their sources as published; their dependents' import paths are renamed; ciphersuite's dalek module goes, so dalek-ff-group 0.4.6 leaves the graph; workspace lints, provenance comments and metadata; 83054a4e02 adds the two new trees to the snapshot key. Release shekyld and shekyl-cli compared instruction by instruction, base a69f0f694b against f67820cd20 (capture infrastructure/captures/first-party-round/2026-12-05-serai-machine-code-1631 in shekyl-dev): every function of the nine crates is identical (55 and 71); the other differences are the compiler's inlining and argument choices in crates whose source did not change. The Ed25519 + ML-DSA-65 verify that pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_22in_ms price runs none of it." },
   { through = "3505f88b0e8d88bc6307a7fe438494f86747a13b", reason = "Doc comments only: two intra-doc links in shekyl-gbp's scalar_vector.rs and point_vector.rs name zip_exact() the function, which rustdoc read as ambiguous with its module. No code changed." },
   { through = "998769d1b61e148020a634d8a803010b4044039e", reason = "#1629, upstream monero-oxide 676a83a's port (33a0e88591): the dlog gadget's generator tables, challenge points and challenged generators, and the tape's divisor variables, move from stack GenericArrays to Box<GenericArray> (default_boxed, try_from_vec). The elements and every operation on them are unchanged; prover and verifier each make a few heap allocations of typenum-constant size per discrete-log claim where they wrote the stack. e4f9093cc9 rewrites provenance comments, 998769d1b6 renames a crate path in a test, and 5b8da3fb5f merges dev, whose commits are heard on dev's entries. The Ed25519 + ML-DSA-65 verify that pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_22in_ms price runs none of it." },
   { through = "523661c399492a06252f0da9f372fae688cf1f80", reason = "The first-party round (2026-12-04): generalized-bulletproofs, its circuit abstraction, the EC gadgets, ec-divisors and fcmps leave the vendored set as shekyl-gbp, shekyl-gbp-circuit, shekyl-ec-gadgets, shekyl-ec-divisors and shekyl-fcmp-membership: moved (git mv), renamed (package, lib and import paths), provenance comments, workspace lints with two scoped allows, one doc comment, and in PL-D3 a type alias for a type it already used and two test calls; this path set's spec follows the new paths. Release shekyld and shekyl-cli built at dev b021af2f7f and at 81f0c5a594 (the round's code) have identical machine code in every function from the five crates (63 in shekyld, 129 in shekyl-cli; names, addresses, LLVM's per-crate anonymous symbols and alignment padding normalized; capture infrastructure/captures/first-party-round/2026-12-04-code-comparison in shekyl-dev), and the pinned proof digest is unchanged. So the hybrid signature and proof costs these rows price do not move." },
@@ -358,6 +370,10 @@ spec = [
   "rust/shekyl-gbp-circuit",
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-bulletproofs/src",
+  "rust/shekyl-multiexp/src",
+  "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[constant]]
@@ -385,6 +401,10 @@ spec = [
   "rust/shekyl-fcmp-membership",
   "rust/shekyl-gbp-circuit",
   "rust/shekyl-fcmp-proofs/src",
+  "rust/shekyl-multiexp/src",
+  "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[constant]]
@@ -416,9 +436,15 @@ spec = [
   "rust/shekyl-gbp-circuit",
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-bulletproofs/src",
+  "rust/shekyl-multiexp/src",
+  "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 stale_through = [
+  { through = "60d3764b98844e906fa7893bdfacd13b30612cda", note = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. The rows stay stale." },
   { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", note = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. The rows stay stale." },
+  { through = "83054a4e02b714643e7fa45d8f7060af4df689a8", note = "#1631, serai's crypto crates first-party (Rick's brief of 2026-12-04, Part B): modular-frost, schnorr-signatures, dkg, dkg-dealer, dkg-recovery, multiexp, dalek-ff-group 0.5.0, ciphersuite and flexible-transcript move from crates.io into the workspace as shekyl-* crates with their sources as published; their dependents' import paths are renamed; ciphersuite's dalek module goes, so dalek-ff-group 0.4.6 leaves the graph; workspace lints, provenance comments and metadata; 83054a4e02 adds the two new trees to the snapshot key. Release shekyld and shekyl-cli compared instruction by instruction, base a69f0f694b against f67820cd20 (capture infrastructure/captures/first-party-round/2026-12-05-serai-machine-code-1631 in shekyl-dev): every function of the nine crates is identical (55 and 71); the other differences are the compiler's inlining and argument choices in crates whose source did not change. The cell's verify cost does not move; it stays stale." },
   { through = "3505f88b0e8d88bc6307a7fe438494f86747a13b", note = "Doc comments only: two intra-doc links in shekyl-gbp's scalar_vector.rs and point_vector.rs name zip_exact() the function, which rustdoc read as ambiguous with its module. No code changed. The cell stays stale." },
   { through = "998769d1b61e148020a634d8a803010b4044039e", note = "#1629, upstream monero-oxide 676a83a's port (33a0e88591): the dlog gadget's generator tables, challenge points and challenged generators, and the tape's divisor variables, move from stack GenericArrays to Box<GenericArray> (default_boxed, try_from_vec). The elements and every operation on them are unchanged; prover and verifier each make a few heap allocations of typenum-constant size per discrete-log claim where they wrote the stack. e4f9093cc9 rewrites provenance comments, 998769d1b6 renames a crate path in a test, and 5b8da3fb5f merges dev, whose commits are heard on dev's entries. Signing timed on the floor device against the round before the port (5114b9ff6c against 35b515429d, median of 5, rounds base, head, head, base; capture infrastructure/captures/first-party-round/2026-12-04-port-676a83a-pi4-ab in shekyl-dev): 1.001 to 1.014 of base over eight shapes, 8 inputs at depth 4 in 39.45 s against 38.90 s. The cell's verify cost is not re-measured; it stays stale." },
   { through = "523661c399492a06252f0da9f372fae688cf1f80", note = "The first-party round (2026-12-04): generalized-bulletproofs, its circuit abstraction, the EC gadgets, ec-divisors and fcmps leave the vendored set as shekyl-gbp, shekyl-gbp-circuit, shekyl-ec-gadgets, shekyl-ec-divisors and shekyl-fcmp-membership: moved (git mv), renamed (package, lib and import paths), provenance comments, workspace lints with two scoped allows, one doc comment, and in PL-D3 a type alias for a type it already used and two test calls; this path set's spec follows the new paths. No source the cost reads changed: Release shekyld and shekyl-cli built at dev b021af2f7f and at 81f0c5a594 (the round's code) have identical machine code in every function from the five crates (63 in shekyld, 129 in shekyl-cli; names, addresses, LLVM's per-crate anonymous symbols and alignment padding normalized; capture infrastructure/captures/first-party-round/2026-12-04-code-comparison in shekyl-dev), and the pinned proof digest is unchanged. Not re-measured." },
@@ -1407,9 +1433,15 @@ spec = [
   "rust/shekyl-fcmp-membership",
   "rust/shekyl-gbp-circuit",
   "rust/shekyl-fcmp-proofs/src",
+  "rust/shekyl-multiexp/src",
+  "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 stale_through = [
+  { through = "60d3764b98844e906fa7893bdfacd13b30612cda", note = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. The rows stay stale." },
   { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", note = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. The rows stay stale." },
+  { through = "83054a4e02b714643e7fa45d8f7060af4df689a8", note = "#1631, serai's crypto crates first-party (Rick's brief of 2026-12-04, Part B): modular-frost, schnorr-signatures, dkg, dkg-dealer, dkg-recovery, multiexp, dalek-ff-group 0.5.0, ciphersuite and flexible-transcript move from crates.io into the workspace as shekyl-* crates with their sources as published; their dependents' import paths are renamed; ciphersuite's dalek module goes, so dalek-ff-group 0.4.6 leaves the graph; workspace lints, provenance comments and metadata; 83054a4e02 adds the two new trees to the snapshot key. Release shekyld and shekyl-cli compared instruction by instruction, base a69f0f694b against f67820cd20 (capture infrastructure/captures/first-party-round/2026-12-05-serai-machine-code-1631 in shekyl-dev): every function of the nine crates is identical (55 and 71); the other differences are the compiler's inlining and argument choices in crates whose source did not change. The spend delta does not move; the rows stay stale." },
   { through = "3505f88b0e8d88bc6307a7fe438494f86747a13b", note = "Doc comments only: two intra-doc links in shekyl-gbp's scalar_vector.rs and point_vector.rs name zip_exact() the function, which rustdoc read as ambiguous with its module. No code changed. The rows stay stale." },
   { through = "998769d1b61e148020a634d8a803010b4044039e", note = "#1629, upstream monero-oxide 676a83a's port (33a0e88591): the dlog gadget's generator tables, challenge points and challenged generators, and the tape's divisor variables, move from stack GenericArrays to Box<GenericArray> (default_boxed, try_from_vec). The elements and every operation on them are unchanged; prover and verifier each make a few heap allocations of typenum-constant size per discrete-log claim where they wrote the stack. e4f9093cc9 rewrites provenance comments, 998769d1b6 renames a crate path in a test, and 5b8da3fb5f merges dev, whose commits are heard on dev's entries. Signing timed on the floor device against the round before the port (5114b9ff6c against 35b515429d, median of 5, rounds base, head, head, base; capture infrastructure/captures/first-party-round/2026-12-04-port-676a83a-pi4-ab in shekyl-dev): 1.001 to 1.014 of base over eight shapes, 8 inputs at depth 4 in 39.45 s against 38.90 s. The spend delta is not re-measured; the rows stay stale." },
   { through = "523661c399492a06252f0da9f372fae688cf1f80", note = "The first-party round (2026-12-04): generalized-bulletproofs, its circuit abstraction, the EC gadgets, ec-divisors and fcmps leave the vendored set as shekyl-gbp, shekyl-gbp-circuit, shekyl-ec-gadgets, shekyl-ec-divisors and shekyl-fcmp-membership: moved (git mv), renamed (package, lib and import paths), provenance comments, workspace lints with two scoped allows, one doc comment, and in PL-D3 a type alias for a type it already used and two test calls; this path set's spec follows the new paths. No source the cost reads changed: Release shekyld and shekyl-cli built at dev b021af2f7f and at 81f0c5a594 (the round's code) have identical machine code in every function from the five crates (63 in shekyld, 129 in shekyl-cli; names, addresses, LLVM's per-crate anonymous symbols and alignment padding normalized; capture infrastructure/captures/first-party-round/2026-12-04-code-comparison in shekyl-dev), and the pinned proof digest is unchanged. Not re-measured." },
@@ -1883,6 +1915,10 @@ spec = [
   "rust/shekyl-ct-barrier/src",
   "rust/shekyl-ec-divisors/src",
   "rust/shekyl-gbp",
+  "rust/shekyl-multiexp/src",
+  "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[gated_row]]
@@ -2102,6 +2138,10 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-bulletproofs/src",
   "rust/shekyl-ct-balance/src",
+  "rust/shekyl-multiexp/src",
+  "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 
 [[gated_row]]
@@ -2176,9 +2216,15 @@ spec = [
   "rust/shekyl-gbp-circuit",
   "rust/shekyl-ec-divisors/src",
   "rust/shekyl-gbp",
+  "rust/shekyl-multiexp/src",
+  "rust/shekyl-ed25519/src",
+  "rust/shekyl-ciphersuite/src",
+  "rust/shekyl-transcript/src",
 ]
 cleared = [
+  { through = "60d3764b98844e906fa7893bdfacd13b30612cda", reason = "Attributes and READMEs only: the eight serai crates other than shekyl-dkg-dealer deny unsafe_code at their root (in shekyl-multiexp joined to the existing missing_docs deny), and each README's change list records it. None has unsafe, and a lint attribute changes no generated code. Nothing these rows price moves." },
   { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", reason = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. Nothing these rows price moves." },
+  { through = "83054a4e02b714643e7fa45d8f7060af4df689a8", reason = "#1631, serai's crypto crates first-party (Rick's brief of 2026-12-04, Part B): modular-frost, schnorr-signatures, dkg, dkg-dealer, dkg-recovery, multiexp, dalek-ff-group 0.5.0, ciphersuite and flexible-transcript move from crates.io into the workspace as shekyl-* crates with their sources as published; their dependents' import paths are renamed; ciphersuite's dalek module goes, so dalek-ff-group 0.4.6 leaves the graph; workspace lints, provenance comments and metadata; 83054a4e02 adds the two new trees to the snapshot key. Release shekyld and shekyl-cli compared instruction by instruction, base a69f0f694b against f67820cd20 (capture infrastructure/captures/first-party-round/2026-12-05-serai-machine-code-1631 in shekyl-dev): every function of the nine crates is identical (55 and 71); the other differences are the compiler's inlining and argument choices in crates whose source did not change. Measured on the floor device as well (shekyl-dev capture first-party-round/2026-12-05-pi4-1632-sign-and-owner, BA-T48's two instruments at 5114b9ff6c, the round's base, and 0523fe906e, #1629 with this PR on top): one proof step 184.6 then 183.1 ms, the worst form check 22.47 ms both, the relayed lane's wait at three workers 2.67 then 2.64 s idle and 2.69 then 2.66 s busy. Neither the workers nor the offers per serve move." },
   { through = "3505f88b0e8d88bc6307a7fe438494f86747a13b", reason = "Doc comments only: two intra-doc links in shekyl-gbp's scalar_vector.rs and point_vector.rs name zip_exact() the function, which rustdoc read as ambiguous with its module. No code changed." },
   { through = "998769d1b61e148020a634d8a803010b4044039e", reason = "#1629, upstream monero-oxide 676a83a's port (33a0e88591): the dlog gadget's generator tables, challenge points and challenged generators, and the tape's divisor variables, move from the stack to the heap; the tests and allowlists after it. Measured on the floor device (shekyl-dev capture first-party-round/2026-12-05-pi4-1632-sign-and-owner, BA-T48's two instruments at 5114b9ff6c, the round's base, and 0523fe906e, which is this PR with #1631's code-free move on top): one proof step 184.6 then 183.1 ms, the worst form check 22.47 ms both, the relayed lane's wait at three workers 2.67 then 2.64 s idle and 2.69 then 2.66 s busy. Neither the workers nor the offers per serve move." },
   { through = "523661c399492a06252f0da9f372fae688cf1f80", reason = "The first-party round (2026-12-04): generalized-bulletproofs, its circuit abstraction, the EC gadgets, ec-divisors and fcmps leave the vendored set as shekyl-gbp, shekyl-gbp-circuit, shekyl-ec-gadgets, shekyl-ec-divisors and shekyl-fcmp-membership: moved (git mv), renamed (package, lib and import paths), provenance comments, workspace lints with two scoped allows, one doc comment, and in PL-D3 a type alias for a type it already used and two test calls; this path set's spec follows the new paths. Release shekyld and shekyl-cli built at dev b021af2f7f and at 81f0c5a594 (the round's code) have identical machine code in every function from the five crates (63 in shekyld, 129 in shekyl-cli; names, addresses, LLVM's per-crate anonymous symbols and alignment padding normalized; capture infrastructure/captures/first-party-round/2026-12-04-code-comparison in shekyl-dev), and the pinned proof digest is unchanged. So the hybrid signature and proof costs these rows price do not move." },
