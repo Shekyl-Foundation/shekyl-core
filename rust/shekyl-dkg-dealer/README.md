@@ -35,6 +35,13 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-05, `key_gen` checks the group before drawing a secret:** it calls `ThresholdParams::new`
+  on the threshold and participant count before it draws any coefficient. Upstream checks only inside
+  the per-participant loop, which is empty when the participant count is 0, so `key_gen(rng, 1, 0)`
+  returned `Ok` with no keys; it now returns `DkgError::ZeroParameter`. It draws exactly `threshold`
+  coefficients; upstream's `threshold.max(1)` only mattered for a zero threshold, which is now refused
+  first. The crate's tests cover a zero participant count, a zero threshold, a threshold above the
+  participant count, and a 2-of-3 group. The crate root denies `unsafe_code`.
 - **2026-12-04, first-party:** the package is `shekyl-dkg-dealer`, and Shekyl's crates import it by that name. Each
   file gains its provenance comment, and the code is formatted with shekyl-core's rustfmt style rather
   than serai's (whitespace and import order only). The manifest names shekyl-core as its repository and

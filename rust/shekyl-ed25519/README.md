@@ -34,6 +34,8 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
+  changes.
 - **2026-12-04, crypto-bigint 0.5's removal (`CA-1`, the first-party round's Part C):** `FieldElement`'s
   arithmetic is fiat-crypto 0.2.9's `curve25519_64` (formally verified), not crypto-bigint 0.5's
   `Residue`. An element is five 51-bit limbs, `[u64; 5]`, 40 bytes where it was 32.

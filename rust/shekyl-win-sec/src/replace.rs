@@ -383,6 +383,7 @@ pub fn create_staged(path: &Path, descriptor: StagedDescriptor) -> io::Result<St
 /// # Errors
 ///
 /// Exactly [`create_staged`]'s.
+#[allow(unsafe_code)]
 pub fn create_staged_with(
     path: &Path,
     descriptor: StagedDescriptor,
@@ -531,6 +532,7 @@ impl Staged {
 }
 
 /// `FlushFileBuffers` on the handle: the file's data and metadata.
+#[allow(unsafe_code)]
 fn flush(file: &File) -> io::Result<()> {
     // SAFETY: the handle is open for `GENERIC_WRITE`, which the call needs.
     let flushed = unsafe { FlushFileBuffers(file.as_raw_handle()) };
@@ -556,6 +558,7 @@ fn delete(file: &File) -> io::Result<()> {
 }
 
 /// `SetFileInformationByHandle` with `info` as the class's structure.
+#[allow(unsafe_code)]
 fn set_info<T>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> io::Result<()> {
     let size = u32::try_from(size_of::<T>())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the structure is too large"))?;
@@ -577,6 +580,7 @@ fn set_info<T>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> io::R
 }
 
 /// The name of the file system of the volume `file` is on.
+#[allow(unsafe_code)]
 fn file_system_of(file: &File) -> io::Result<String> {
     let mut name = [0u16; MAX_PATH as usize + 1];
     let len = u32::try_from(name.len())
@@ -608,6 +612,7 @@ fn file_system_of(file: &File) -> io::Result<String> {
 
 /// Whether the volume `file` is on is a network drive: its device's
 /// characteristics carry `FILE_REMOTE_DEVICE`.
+#[allow(unsafe_code)]
 fn is_remote(file: &File) -> io::Result<bool> {
     let mut status = IO_STATUS_BLOCK::default();
     let mut device = FILE_FS_DEVICE_INFORMATION::default();
@@ -693,6 +698,7 @@ fn destination_fault(error: io::Error, destination: &Path, rename: Renamed) -> F
     }
 }
 
+#[allow(unsafe_code)]
 fn rename_with(file: &File, destination: &Path, rename: Rename) -> io::Result<()> {
     // The rename takes a full path when no root directory handle is
     // given.
@@ -810,6 +816,7 @@ mod tests {
     /// `FILE_WRITE_THROUGH`. Red edit: drop `FILE_FLAG_WRITE_THROUGH` from
     /// `create_staged`, and the bit is clear.
     #[test]
+    #[allow(unsafe_code)]
     fn the_staged_handle_is_write_through() {
         use windows_sys::Wdk::Storage::FileSystem::{
             FileModeInformation, NtQueryInformationFile, FILE_MODE_INFORMATION, FILE_WRITE_THROUGH,

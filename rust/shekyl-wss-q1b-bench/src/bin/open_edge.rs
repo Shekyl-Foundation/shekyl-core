@@ -15,6 +15,8 @@
 //! daemon over Tor refetches more slowly and is not graded by the 5 s
 //! threshold — a stated scope, not an omission.
 
+#![deny(unsafe_code)]
+
 use std::process::ExitCode;
 
 use clap::Parser;

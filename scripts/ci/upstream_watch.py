@@ -260,17 +260,22 @@ def unread(watch: Watch, scratch: str, tip: str) -> list[Unread]:
 
 
 def run_upstream(watch: Watch) -> int:
+    """One upstream's verdict. Nothing is unread without reading only when every mapping's reviewed
+    commit, its own or the upstream's, is the tip: a path with its own older reviewed commit is read
+    even when the upstream's reviewed commit is the tip, and `unread` refuses one that is off the
+    branch."""
+    starts = {watch.start(m) for m in watch.mappings}
     with tempfile.TemporaryDirectory(prefix="upstream-watch-") as scratch:
         tip = resolve_tip(watch, scratch)
-        reviewed = {watch.reviewed} | {m.reviewed for m in watch.mappings if m.reviewed}
-        if reviewed == {tip}:
+        if starts == {tip}:
             print(f"upstream watch: {watch.name}: {watch.branch} is at the reviewed commit {tip[:10]}; nothing unread")
             return 0
         commits = unread(watch, scratch, tip)
     if not commits:
         print(
-            f"upstream watch: {watch.name}: {watch.branch} moved to {tip[:10]} and no commit touches a "
-            "mapped path since its reviewed commit; advance `reviewed` when convenient"
+            f"upstream watch: {watch.name}: no commit up to {watch.branch}'s tip {tip[:10]} touches a "
+            f"mapped path its reviewed commit has not covered; set {watch.name}'s `reviewed` in {WATCH_FILE} "
+            "to the tip and drop each path's own `reviewed` when convenient"
         )
         return 0
     print(f"upstream watch: {watch.name}: {len(commits)} upstream commit(s) are unread (tip {tip}):")
@@ -425,8 +430,9 @@ def selftest() -> int:
     """The rules on a local upstream and a local index. Commits: nothing unread, unread commits
     named with their crates, an unmapped commit ignored, the longest mapping winning, a skipped
     path's commits not listed, a path with its own older reviewed commit listing what only it has
-    not read, a merge read as one change, a rewritten history refused. Releases: later versions listed in order, yanked ones
-    not, a reviewed version or package the index lacks refused. The watch file: a crate that is not
+    not read and read even when the upstream's reviewed commit is the tip, a merge read as one
+    change, a rewritten history refused (for a path's own reviewed commit too). Releases: later
+    versions listed in order, yanked ones not, a reviewed version or package the index lacks refused. The watch file: a crate that is not
     here, an abbreviated commit, a skipped path naming a crate and a release of an unknown upstream
     refused. Stamps, per upstream: an unmapped stamped crate found, a crate mapped by a release
     passing, another upstream's mapping not counting, a tree with no stamp at all seen as such."""
@@ -469,8 +475,7 @@ def selftest() -> int:
                 w = watch(reviewed, extra)
                 return unread(w, scratch, resolve_tip(w, scratch))
 
-        with tempfile.TemporaryDirectory() as scratch:
-            check("the reviewed commit at the tip reads nothing", resolve_tip(watch(base), scratch) == base)
+        check("the reviewed commit at the tip reads nothing", run_upstream(watch(base)) == 0)
         commit("README.md", "unmapped")
         check("a commit touching no mapped path is not listed", listed(base) == [])
         sub = commit("crypto/a/sub/x.rs", "into the sub-crate")
@@ -505,6 +510,12 @@ def selftest() -> int:
             [(c.sha, c.crates) for c in found]
             == [(old_c, ("rust/b", "rust/c")), (again, ("rust/a", "rust/b", "rust/c"))],
         )
+        check(
+            "a path with its own older reviewed commit is read when the upstream's is the tip",
+            run_upstream(watch(again, late)) == 1,
+        )
+        at_tip = (Mapping("app/c", ("rust/c",), again),)
+        check("every reviewed commit at the tip reads nothing", run_upstream(watch(again, at_tip)) == 0)
         # A side branch merged in: its commits are not listed one by one; the merge is, with what it
         # brings. A merge bringing nothing new to a mapped path is not listed.
         tip_before = git("rev-parse", "HEAD", cwd=up).strip()
@@ -521,7 +532,7 @@ def selftest() -> int:
         check("a merge is one change, listed with what it brings; a merge bringing nothing is not",
               [(c.sha, c.crates) for c in found] == [(merge, ("rust/b",))])
         git("checkout", "-q", "--orphan", "rewritten", cwd=up)
-        commit("crypto/a/src/lib.rs", "rewritten history")
+        rewritten = commit("crypto/a/src/lib.rs", "rewritten history")
         git("branch", "-q", "-D", "main", cwd=up)
         git("branch", "-q", "-m", "main", cwd=up)
         try:
@@ -529,6 +540,11 @@ def selftest() -> int:
             check("a reviewed commit off the branch is refused", False)
         except Refusal:
             check("a reviewed commit off the branch is refused", True)
+        try:
+            run_upstream(watch(rewritten, (Mapping("app/c", ("rust/c",), both),)))
+            check("a path's reviewed commit off the branch is refused when the upstream's is the tip", False)
+        except Refusal:
+            check("a path's reviewed commit off the branch is refused when the upstream's is the tip", True)
 
         bad = os.path.join(tmp, "watch.toml")
         head = f'[[upstream]]\nname = "up"\nstamp = "from up"\nrepository = "{up}"\nbranch = "main"\n'

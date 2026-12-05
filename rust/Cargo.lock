@@ -3573,9 +3573,11 @@ dependencies = [
 name = "shekyl-dkg-dealer"
 version = "0.6.0"
 dependencies = [
+ "rand_chacha",
  "rand_core 0.6.4",
  "shekyl-ciphersuite",
  "shekyl-dkg",
+ "shekyl-ed25519",
  "std-shims",
  "zeroize",
 ]

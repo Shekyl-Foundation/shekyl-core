@@ -2,6 +2,7 @@
 // as ciphersuite 0.4.2. First-party in shekyl-core since 2026-12-04; upstream changes are read and
 // ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
 
+#![deny(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![doc = include_str!("lib.md")]
 #![cfg_attr(not(feature = "std"), no_std)]

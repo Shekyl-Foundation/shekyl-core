@@ -17,6 +17,7 @@ impl<F: Zeroize + PrimeField> Mul<F> for Poly<F> {
     }
 }
 
+#[allow(unsafe_code)]
 fn prepend_zeroes<F: Zeroize + PrimeField>(slice: &mut Box<[F]>, zeroes: usize) {
     let mut prepended = Box::new_uninit_slice(zeroes + slice.len());
     {

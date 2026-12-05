@@ -57,6 +57,8 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
+  changes.
 - **2026-12-04, first-party:** the package is `shekyl-transcript`, and Shekyl's crates import it by that name. Each
   file gains its provenance comment, and the code is formatted with shekyl-core's rustfmt style rather
   than serai's (whitespace and import order only). The manifest names shekyl-core as its repository and

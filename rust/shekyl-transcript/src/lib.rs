@@ -2,6 +2,7 @@
 // as flexible-transcript 0.3.4. First-party in shekyl-core since 2026-12-04; upstream changes are
 // read and ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
 
+#![deny(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![doc = include_str!("../README.md")]
 #![no_std]

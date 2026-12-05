@@ -15,6 +15,7 @@ use std::path::PathBuf;
 /// daemon's signal owner at start; the notify runner changes no
 /// disposition (DC-F12).
 #[cfg(unix)]
+#[allow(unsafe_code)]
 pub fn ignore_sigpipe() {
     // SAFETY: `signal(2)` with a constant signal and the `SIG_IGN`
     // constant; it reads and writes no memory of ours.
@@ -46,7 +47,9 @@ const LINUX_SERVICE_PARENT: &str = "/var/lib";
 /// the data home under it, at mode 0700.
 const FREEBSD_SERVICE_PARENT: &str = "/var/db";
 
-/// macOS; the installer creates the data home under it.
+/// macOS (`contrib/packaging/macos/shekyld-install`). The launch-recipe
+/// gate reads this constant and requires the installer to create the data
+/// home under it, at mode 0700.
 const MACOS_SERVICE_PARENT: &str = "/var/db";
 
 /// The fixed parent of a service's data home for `os`

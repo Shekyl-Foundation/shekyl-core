@@ -40,6 +40,7 @@ impl std::error::Error for SystemDirectoryError {}
 ///
 /// # Errors
 /// The OS error, or an answered length that cannot hold a path.
+#[allow(unsafe_code)]
 pub fn system_windows_directory() -> Result<OsString, SystemDirectoryError> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;

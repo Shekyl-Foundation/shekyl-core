@@ -142,6 +142,7 @@ pub fn is_platform_principal(sid: &SidString) -> bool {
 struct Descriptor(PSECURITY_DESCRIPTOR);
 
 impl Drop for Descriptor {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: `GetNamedSecurityInfoW` allocates the descriptor with
         // `LocalAlloc`; it is freed exactly once, here.
@@ -174,6 +175,7 @@ fn grantees(path: &Path, mask: u32, include_owner: bool) -> Result<Vec<Grantee>,
 ///
 /// # Errors
 /// [`DaclError`] when the access list cannot be walked.
+#[allow(unsafe_code)]
 pub(crate) unsafe fn grantees_of(
     owner: *mut c_void,
     dacl: *mut ACL,
@@ -229,6 +231,7 @@ pub(crate) struct DescriptorView {
 
 /// Read the owner and the DACL of the object `name` (NUL-terminated wide
 /// string) of type `object`.
+#[allow(unsafe_code)]
 pub(crate) fn read_descriptor(
     name: &[u16],
     object: windows_sys::Win32::Security::Authorization::SE_OBJECT_TYPE,
@@ -265,6 +268,7 @@ pub(crate) fn read_descriptor(
 /// # Safety
 /// `owner` is null or a valid SID, and `dacl` is null or a valid ACL, both
 /// inside a descriptor that outlives this call.
+#[allow(unsafe_code)]
 unsafe fn view_of(owner: *mut c_void, dacl: *mut ACL) -> Result<DescriptorView, DaclError> {
     let owner = if owner.is_null() {
         None

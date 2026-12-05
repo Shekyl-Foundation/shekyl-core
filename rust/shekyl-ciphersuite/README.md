@@ -43,6 +43,8 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
+  changes.
 - **2026-12-04, Part C (CA-1):** the secp256k1, P-256 and Ed448 suites (`src/kp256.rs`, `src/ed448.rs`) go, with the `kp256`, `p256`, `secp256k1` and `ed448` features and the `elliptic-curve`, `k256`, `p256`, `minimal-ed448`, `sha2` and `sha3` dependencies, and the dev-dependencies only their tests used (`ff-group-tests`, `hex`, `rand_core`). What remains is the trait, unchanged.
 - **2026-12-04, first-party:** the package is `shekyl-ciphersuite`, and Shekyl's crates import it by that name. Each
   file gains its provenance comment, and the code is formatted with shekyl-core's rustfmt style rather
