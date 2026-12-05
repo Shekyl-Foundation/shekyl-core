@@ -136,12 +136,13 @@ impl WalletChannel {
     /// is taken up, and the grant is read again. Nothing calls this on its
     /// own: a refused key is retried only when the person asks.
     ///
-    /// The old pool is asked nothing more. A call already on it ends there
-    /// and gives its session back to it, and its sessions close once the
-    /// last such call is done.
+    /// The old pool is asked nothing more. Its idle sessions close now; a
+    /// call already on it ends there, and its session closes when the call
+    /// does ([`Pool::retire`]). So the key stays inside the node's sessions
+    /// per key, which the new pool's dials count against.
     pub fn reopen(&self) {
         let mut pool = self.pool.write().unwrap_or_else(PoisonError::into_inner);
-        *pool = pool.renewed();
+        *pool = pool.retire();
     }
 
     /// Admit the key, then hold the pool. `within` bounds the admission and

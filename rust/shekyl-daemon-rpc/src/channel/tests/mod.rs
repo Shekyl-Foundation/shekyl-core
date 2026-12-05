@@ -475,6 +475,53 @@ async fn the_pool_reuses_its_sessions_and_waits_at_its_cap() {
         .expect("a session");
 }
 
+/// **A retired pool keeps no session beside its successor** (the wallet's
+/// "connect again", `WalletChannel::reopen`). With one session idle and
+/// one lent, retiring closes the idle one at once; the lent one closes when
+/// it is given back, not parked; and the successor opens its own, under
+/// the grant the node gives now. Red edit: in `Pool::retire`, leave the
+/// idle sessions and the `retired` mark alone (the node then still holds
+/// two sessions of the old pool).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retired_pool_keeps_no_session_beside_its_successor() {
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::View]);
+    let pool = pool_to(&served, key, GrantSet::ALL);
+    let idle = pool.lend().await.expect("a session");
+    let lent = pool.lend().await.expect("a second session");
+    pool.give_back(idle);
+    assert_eq!(served.channel.sessions.open(&fingerprint), 2);
+    served
+        .channel
+        .client_set(HOST, fingerprint, &[CeilingWord::Wallet])
+        .expect("raised");
+
+    let open_comes_to = |want: usize| {
+        let sessions = Arc::clone(&served.channel.sessions);
+        async move {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while sessions.open(&fingerprint) != want {
+                assert!(
+                    Instant::now() < deadline,
+                    "the node holds {} sessions, not {want}",
+                    sessions.open(&fingerprint)
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    let successor = pool.retire();
+    open_comes_to(1).await;
+    pool.give_back(lent);
+    open_comes_to(0).await;
+
+    let (_, granted) = successor.open_kept().await.expect("the successor dials");
+    assert_eq!(granted, Preset::Wallet.grants());
+    open_comes_to(1).await;
+}
+
 /// **A revocation stops the pool, which does not dial again** (§4.5,
 /// RT-W11). Enroll, dial, call; remove the key; the next call is refused as
 /// revoked, and so is every one after, with no new handshake. Red edit:

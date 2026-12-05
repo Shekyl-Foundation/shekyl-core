@@ -92,6 +92,9 @@ struct PoolState {
     held: bool,
     /// Why the pool stopped; it does not dial again.
     stopped: Option<ChannelFault>,
+    /// Whether a successor has taken this pool's place
+    /// ([`Pool::retire`]): it parks no session from then on.
+    retired: bool,
     /// The grant the daemon gave, once known.
     granted: Option<(GrantSet, GrantSet)>,
 }
@@ -131,9 +134,9 @@ fn take_idle(state: &mut PoolState) -> Option<Session> {
 }
 
 /// Put a live session back. The first idle session is the kept one; every
-/// later one is an extra.
+/// later one is an extra. A retired pool parks nothing: the session closes.
 fn store_idle(state: &mut PoolState, session: Session) {
-    if session.is_closed() {
+    if session.is_closed() || state.retired {
         return;
     }
     let idle = (session, tokio::time::Instant::now());
@@ -183,10 +186,22 @@ impl Pool {
         })
     }
 
-    /// A new pool to this pool's target, asking for its grant: no session,
-    /// no stop, no grant known. Nothing is dialed until it is used.
+    /// Retire this pool for its successor, which is returned: a new pool to
+    /// the same target asking for the same grant, with no session, no stop
+    /// and no grant known, which dials nothing until it is used.
+    ///
+    /// This pool's idle sessions close now, and a session given back to it
+    /// later closes rather than parks. So beside its successor this pool
+    /// holds only the sessions of calls already on it, and each closes as
+    /// its call ends.
     #[must_use]
-    pub fn renewed(&self) -> Arc<Self> {
+    pub fn retire(&self) -> Arc<Self> {
+        let idle = {
+            let mut state = self.state();
+            state.retired = true;
+            (state.kept.take(), std::mem::take(&mut state.extras))
+        };
+        drop(idle);
         Self::new(self.target.clone(), self.request)
     }
 
