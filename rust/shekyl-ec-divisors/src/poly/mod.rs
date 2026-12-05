@@ -20,6 +20,35 @@ mod add_sub;
 mod div_rem;
 mod mul;
 
+/// Replace `coefficients` with `leading` zeroes, the coefficients, then
+/// `trailing` zeroes, and zeroize the old buffer.
+///
+/// The new buffer is allocated zero-filled at its final length before any
+/// coefficient is copied in, so nothing reallocates once it holds them: the
+/// coefficients exist in the new buffer and in the zeroized old one, and in
+/// no freed copy between. This runs in time solely variable to the lengths.
+fn pad_with_zeroes<F: Zeroize + PrimeField>(
+    coefficients: &mut Box<[F]>,
+    leading: usize,
+    trailing: usize,
+) {
+    let held = coefficients.len();
+    let mut padded = vec![F::ZERO; leading + held + trailing].into_boxed_slice();
+    padded[leading..leading + held].copy_from_slice(coefficients);
+    core::mem::swap(coefficients, &mut padded);
+    padded.zeroize();
+}
+
+/// `zeroes` zeroes before `coefficients` (see [`pad_with_zeroes`]).
+fn prepend_zeroes<F: Zeroize + PrimeField>(coefficients: &mut Box<[F]>, zeroes: usize) {
+    pad_with_zeroes(coefficients, zeroes, 0);
+}
+
+/// `zeroes` zeroes after `coefficients` (see [`pad_with_zeroes`]).
+fn append_zeroes<F: Zeroize + PrimeField>(coefficients: &mut Box<[F]>, zeroes: usize) {
+    pad_with_zeroes(coefficients, 0, zeroes);
+}
+
 /// A structure representing a Polynomial with `x^i`, `y^i`, and `y^i * x^j` terms.
 ///
 /// The implementation of `Zeroize` is solely intended with regard to _values_, not the structure
