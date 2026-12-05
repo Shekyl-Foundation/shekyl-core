@@ -155,7 +155,6 @@ impl CurveTreeClient {
                 .held_bodies(layer, &[span.end_leaf()])?
                 .pop()
                 .expect("one body per target");
-            let captured = bool::from(captured);
             marks[base] = Instant::now();
 
             let children: Vec<[u8; 32]> = body
@@ -167,10 +166,15 @@ impl CurveTreeClient {
                 .cloned()
                 .unwrap_or_default();
             let (selected, count) = select_layer_source(closed, &children, &frontier, layer);
-            assert!(
-                !(bool::from(closed) & !captured),
-                "a closed chunk has its row"
-            );
+            // The refusals as `assemble_paths` decides them, combined as a
+            // `Choice` before one conversion: a check that converts `closed`
+            // and `captured` separately compiles to branches on them, whose
+            // direction follows the spent output's position, inside this
+            // timed step (the 2026-12-05 x86 session's `l1_select` A-vs-P).
+            let missing_capture = bool::from(closed & !captured);
+            let empty_open = !bool::from(closed) & frontier.is_empty();
+            assert!(!missing_capture, "a closed chunk has its row");
+            assert!(!empty_open, "an open chunk has its frontier branch");
             marks[base + 1] = Instant::now();
 
             push_branch(layer, &selected, count, &mut path)?;
