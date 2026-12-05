@@ -14,6 +14,7 @@
 
 use crate::fixed_width::fill_prefix;
 use crate::leaf::PqcKeyScalar;
+use crate::wide_path::PADDING_LEAF_POINT;
 use crate::MAX_TREE_DEPTH;
 use shekyl_curve_generators::{fcmp_fits_generators, ProofLayers};
 use subtle::{Choice, ConstantTimeLess};
@@ -1310,20 +1311,6 @@ pub fn verify_membership_only(
 // ---------------------------------------------------------------------------
 // Deserialization helpers
 // ---------------------------------------------------------------------------
-
-/// The padding leaf's point, compressed: the Ed25519 point whose Wei25519 `x`
-/// is zero, with even Edwards `x`.
-///
-/// A leaf slot past a chunk's real leaves holds `(P, P, P)` with a zero `CM.x`
-/// (Shekyl `CA-7`), so it flattens to the four zero scalars the prover pads a
-/// leaf layer with, and the proof is the one the narrow chunk gave. `P` is
-/// outside the prime-order subgroup, so no output can be it
-/// ([`decompress_ed25519`] refuses a point with torsion), and a padding slot
-/// never matches the spent output.
-const PADDING_LEAF_POINT: [u8; 32] = [
-    0x52, 0x78, 0xd5, 0x45, 0xcf, 0x9c, 0x85, 0x9b, 0xb5, 0xce, 0x01, 0xdc, 0x6c, 0x8b, 0x8d, 0x4e,
-    0x3a, 0x02, 0x27, 0x1c, 0xa6, 0xd5, 0x29, 0xc8, 0x35, 0xe0, 0x5a, 0x64, 0x98, 0x1f, 0xcb, 0x0c,
-];
 
 /// Decompress one leaf-chunk point at the same cost whether the slot is real
 /// or padding: the decompression and the torsion test always run. A real

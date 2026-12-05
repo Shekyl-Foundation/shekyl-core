@@ -19,6 +19,7 @@ pub mod frost_sal;
 pub mod leaf;
 pub mod proof;
 pub mod tree;
+pub mod wide_path;
 
 pub use leaf::{PqcKeyScalar, PqcLeafScalar, ShekylLeaf};
 #[cfg(feature = "multisig")]
