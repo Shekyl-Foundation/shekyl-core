@@ -65,11 +65,11 @@ shekyl-engine-core = { path = "../shekyl-engine-core" }
 # The `Rpc` trait, for timing a single minimal round trip (the floor the
 # attribution needs).
 shekyl-rpc-client = { path = "../shekyl-rpc-client" }
-# Also the canonical endpoint classifier (`network_posture::host_of` /
-# `is_loopback_host`): the local-posture grading gate delegates to the wallet's
-# one answer rather than hand-parsing a URL, which is how the first version
-# came to accept the hostname `127.0.0.1.evil.com`.
+# The owner's leg to the node on this computer (`LocalTarget::this_computer`):
+# the local posture §6.3.4 row 3 grades, reached as a wallet reaches it.
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport" }
+# The network of that node, named on the command line.
+shekyl-network = { path = "../shekyl-network" }
 # The SHARED get_block request/response types -- the same ones `block_fetch.rs`
 # uses, for the reason its own comment gives: a hand-rolled params object plus a
 # walk over an untyped reply is a second definition of one shape, and the one

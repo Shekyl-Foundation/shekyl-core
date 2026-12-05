@@ -14,7 +14,7 @@ use shekyl_logging::subsystem::{names, Subsystem, NAMES};
 use shekyl_network::{Lever, Staging};
 use shekyl_options::{
     Default, DevGate, Dimension, EndpointRule, Grant, Kind, MapKeys, NameRule, PeerRule, Row,
-    Surface, Table, Visibility,
+    Surface, Table, Takes, Visibility,
 };
 
 /// The five log levels, as `log-level` and `log-category` spell them.
@@ -49,7 +49,6 @@ pub fn runtime_owner(name: &str) -> Option<RuntimeOwner> {
 /// The kind of `log-level`, which every binary's logging rows share.
 pub const LEVEL: Kind = Kind::OneOf(LEVELS);
 const ENDPOINT: Kind = Kind::Endpoint(EndpointRule::Any);
-const LOOPBACK: Kind = Kind::Endpoint(EndpointRule::Loopback);
 /// A loopback listener whose address may come without a port: the view
 /// listener takes the network's view port then (Rick, 2026-11-17).
 const LOOPBACK_LISTEN: Kind = Kind::Listen(EndpointRule::Loopback);
@@ -180,7 +179,7 @@ const fn dev(
     }
 }
 
-const fn rejected(name: &'static str, reason: &'static str) -> Row {
+const fn rejected(name: &'static str, takes: Takes, reason: &'static str) -> Row {
     Row {
         name,
         kind: Kind::Switch,
@@ -188,7 +187,7 @@ const fn rejected(name: &'static str, reason: &'static str) -> Row {
         surface: Surface::Both,
         runtime: false,
         grant: Grant::Config,
-        visibility: Visibility::Rejected { reason },
+        visibility: Visibility::Rejected { reason, takes },
         help: "",
     }
 }
@@ -289,69 +288,71 @@ const ROWS: &[Row] = &[
     },
     runtime("p2p-upload-max", RATE, "unlimited", "The upload rate limit, or `unlimited`."),
     runtime("p2p-download-max", RATE, "unlimited", "The download rate limit, or `unlimited`."),
-    rejected("upnp", "no UPnP: an attack surface the managed onion makes unnecessary for inbound (DAEMON_CONFIG_CUTOVER.md §8)"),
-    rejected("igd", "no UPnP: an attack surface the managed onion makes unnecessary for inbound (DAEMON_CONFIG_CUTOVER.md §8)"),
-    rejected("add-priority-node", "it bypasses the identity protections; removed by P2P PR-3"),
-    rejected("out-peers", "the outbound degree is a protocol constant"),
-    rejected("in-peers", "no operator inbound cap: the descriptor safety bound is the only inbound bound, and the rate rows bound what an operator pays (INPUT_GRAMMAR.md IG-Q40)"),
-    rejected("tos-flag", "a traffic-class marking is a label any on-path observer can classify Shekyl traffic by"),
+    rejected("upnp", Takes::Nothing, "no UPnP: an attack surface the managed onion makes unnecessary for inbound (DAEMON_CONFIG_CUTOVER.md §8)"),
+    rejected("igd", Takes::Value, "no UPnP: an attack surface the managed onion makes unnecessary for inbound (DAEMON_CONFIG_CUTOVER.md §8)"),
+    rejected("add-priority-node", Takes::Value, "it bypasses the identity protections; removed by P2P PR-3"),
+    rejected("out-peers", Takes::Value, "the outbound degree is a protocol constant"),
+    rejected("in-peers", Takes::Value, "no operator inbound cap: the descriptor safety bound is the only inbound bound, and the rate rows bound what an operator pays (INPUT_GRAMMAR.md IG-Q40)"),
+    rejected("tos-flag", Takes::Value, "a traffic-class marking is a label any on-path observer can classify Shekyl traffic by"),
     dev("dev-sync", Kind::OneOf(&["on", "off"]), Default::Value("on"), DevGate::Lever(Lever::Sync), "Chain synchronisation with peers."),
     dev("dev-relay-cover", Kind::Switch, Default::Unset, DevGate::Staging(Staging::RelayCover), "The relay's development cover carrier."),
     dev("dev-rpc", Kind::Switch, Default::Unset, DevGate::Lever(Lever::DevRpc), "Serve the armed test levers to the host's administrator."),
     // Core, pool, notify, mine
     dev("dev-difficulty", COUNT, Default::Unset, DevGate::Lever(Lever::Difficulty), "A fixed difficulty."),
-    rejected("span-limit", SYNC_PROTOCOL_BUDGETS),
-    rejected("block-sync-size", SYNC_PROTOCOL_BUDGETS),
-    rejected("block-download-max-size", SYNC_PROTOCOL_BUDGETS),
-    rejected("prep-blocks-threads", SYNC_HASHER_BUDGET),
-    rejected("txpool-weight-max", POOL_CAP_FROM_CHAIN),
+    rejected("span-limit", Takes::Value, SYNC_PROTOCOL_BUDGETS),
+    rejected("block-sync-size", Takes::Value, SYNC_PROTOCOL_BUDGETS),
+    rejected("block-download-max-size", Takes::Value, SYNC_PROTOCOL_BUDGETS),
+    rejected("prep-blocks-threads", Takes::Value, SYNC_HASHER_BUDGET),
+    rejected("txpool-weight-max", Takes::Value, POOL_CAP_FROM_CHAIN),
     public("notify-block", Kind::Command { placeholders: &["height", "hash"] }, Default::Unset, Surface::File, "A command to run on a new block, with {height} and {hash}."),
     public("notify-reorg", Kind::Command { placeholders: &["split-height", "height", "added", "removed"] }, Default::Unset, Surface::File, "A command to run on a reorganization, with {split-height}, {height}, {added} and {removed}."),
     public("notify-block-rate", Kind::Command { placeholders: &["window", "observed", "expected"] }, Default::Unset, Surface::File, "A command to run on a block-rate warning, with {window}, {observed} and {expected}."),
     public("mine", Kind::OneOf(&["on", "off"]), Default::Value("off"), Surface::Both, "Start the miner at start, to mine-address."),
     public("mine-address", Kind::Address, Default::Unset, Surface::Both, "The address the miner pays."),
     public("mine-threads", Kind::Integer { min: 1, keywords: &["auto"] }, Default::Value("auto"), Surface::Both, "The mining thread count, or `auto`."),
-    rejected("bg-mining-enable", NO_BG_MINING),
-    rejected("bg-mining-ignore-battery", NO_BG_MINING),
-    rejected("bg-mining-min-idle-interval", NO_BG_MINING),
-    rejected("bg-mining-idle-threshold", NO_BG_MINING),
-    rejected("bg-mining-miner-target", NO_BG_MINING),
+    rejected("bg-mining-enable", Takes::Nothing, NO_BG_MINING),
+    rejected("bg-mining-ignore-battery", Takes::Nothing, NO_BG_MINING),
+    rejected("bg-mining-min-idle-interval", Takes::Value, NO_BG_MINING),
+    rejected("bg-mining-idle-threshold", Takes::Value, NO_BG_MINING),
+    rejected("bg-mining-miner-target", Takes::Value, NO_BG_MINING),
     // RPC
     // The channel listener (RT-W10 step 4): any address, a wildcard
-    // included (RT-14); no channel port is ruled, so unset is no listener.
-    public("rpc-listen", Kind::List(&ENDPOINT), Default::Value("none"), Surface::Both, "The authenticated channel's listeners: enrolled clients reach the node here over the Noise channel, from this host or another. Any address, a wildcard included; `none` is no channel listener."),
+    // included (RT-14). A service listens on loopback at the network's
+    // channel port by default and its record names it; a run-as-me node's
+    // owner uses the socket, so it has none (RPC_CHANNEL.md RT-W12 D7).
+    public("rpc-listen", Kind::List(&ENDPOINT), Default::Derived("for a service, 127.0.0.1 and the network's channel port; for a node run as its owner, none"), Surface::Both, "The authenticated channel's listeners: enrolled clients reach the node here over the Noise channel, from this host or another. Any address, a wildcard included; `none` is no channel listener."),
     public("rpc-socket-dir", Kind::PATH, Default::Unset, Surface::Both, "The directory for the owner's socket, where the account has no session directory (a test host). It must be local, owned by this account, with mode 0700. Unset uses the session directory."),
-    public("rpc-admin-listen", Kind::List(&LOOPBACK), Default::Derived("127.0.0.1 and the network's rpc port"), Surface::Both, "The plaintext full-access listeners, loopback only; `none` is no admin listener."),
+    rejected("rpc-admin-listen", Takes::Value, "the plaintext full-access listener is deleted: an enrolled client reaches the node on rpc-listen (the channel), the owner on its socket, and a reader on rpc-view-listen (RT-W12)"),
     public("rpc-view-listen", Kind::List(&LOOPBACK_LISTEN), Default::Value("none"), Surface::Both, "The plaintext view listeners, loopback only; an address with no port takes the network's view port."),
     public("rpc-cors-origin", Kind::List(&ORIGIN), Default::Value("none"), Surface::Both, "Web origins allowed to call the RPC; `none` denies all. `*` is refused."),
     public("rpc-connections-max", COUNT, Default::Value("25"), Surface::Both, "The RPC connection cap."),
-    rejected("rpc-login", NO_TLS),
-    rejected("rpc-ssl", NO_TLS),
-    rejected("rpc-ssl-private-key", NO_TLS),
-    rejected("rpc-ssl-certificate", NO_TLS),
-    rejected("rpc-ssl-ca-certificates", NO_TLS),
-    rejected("rpc-ssl-allowed-fingerprints", NO_TLS),
-    rejected("rpc-ssl-allow-chained", NO_TLS),
-    rejected("rpc-ssl-allow-any-cert", NO_TLS),
-    rejected("bootstrap-daemon-address", NO_BOOTSTRAP),
-    rejected("bootstrap-daemon-login", NO_BOOTSTRAP),
-    rejected("bootstrap-daemon-proxy", NO_BOOTSTRAP),
-    rejected("public-node", "no public-node advertisement"),
-    rejected("prune-blockchain", NO_LOCAL_PRUNING),
-    rejected("sync-pruned-blocks", NO_PRUNED_SYNC_FLAG),
-    rejected("max-connections-per-ip", "no per-host inbound cap: a host is not an operator, and the measured inbound adversary opens one edge per victim (SHEKYL_P2P_PROTOCOL.md PWD-I7)"),
+    rejected("rpc-login", Takes::Value, NO_TLS),
+    rejected("rpc-ssl", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-private-key", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-certificate", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-ca-certificates", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-allowed-fingerprints", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-allow-chained", Takes::Nothing, NO_TLS),
+    rejected("rpc-ssl-allow-any-cert", Takes::Nothing, NO_TLS),
+    rejected("bootstrap-daemon-address", Takes::Value, NO_BOOTSTRAP),
+    rejected("bootstrap-daemon-login", Takes::Value, NO_BOOTSTRAP),
+    rejected("bootstrap-daemon-proxy", Takes::Value, NO_BOOTSTRAP),
+    rejected("public-node", Takes::Nothing, "no public-node advertisement"),
+    rejected("prune-blockchain", Takes::Nothing, NO_LOCAL_PRUNING),
+    rejected("sync-pruned-blocks", Takes::Nothing, NO_PRUNED_SYNC_FLAG),
+    rejected("max-connections-per-ip", Takes::Value, "no per-host inbound cap: a host is not an operator, and the measured inbound adversary opens one edge per victim (SHEKYL_P2P_PROTOCOL.md PWD-I7)"),
     // Development levers that were environment variables (IG-8)
     dev("dev-pow-seed-epoch-blocks", COUNT, Default::Unset, DevGate::Lever(Lever::PowSeedEpochBlocks), "The RandomX seed epoch length, in blocks."),
     dev("dev-pow-seed-epoch-lag", COUNT, Default::Unset, DevGate::Lever(Lever::PowSeedEpochLag), "The RandomX seed epoch lag, in blocks."),
     dev("dev-settlement-epoch-blocks", COUNT, Default::Unset, DevGate::Lever(Lever::SettlementEpochBlocks), "The settlement epoch length, in blocks."),
     dev("dev-archival-reorg-depth", COUNT, Default::Unset, DevGate::Lever(Lever::ArchivalReorgDepth), "The archival reorg depth, in blocks."),
-    rejected("detach", NO_DAEMONIZE),
-    rejected("pidfile", NO_DAEMONIZE),
-    rejected("install-service", NO_DAEMONIZE),
-    rejected("uninstall-service", NO_DAEMONIZE),
-    rejected("start-service", NO_DAEMONIZE),
-    rejected("stop-service", NO_DAEMONIZE),
-    rejected("run-as-service", NO_DAEMONIZE),
+    rejected("detach", Takes::Nothing, NO_DAEMONIZE),
+    rejected("pidfile", Takes::Value, NO_DAEMONIZE),
+    rejected("install-service", Takes::Nothing, NO_DAEMONIZE),
+    rejected("uninstall-service", Takes::Nothing, NO_DAEMONIZE),
+    rejected("start-service", Takes::Nothing, NO_DAEMONIZE),
+    rejected("stop-service", Takes::Nothing, NO_DAEMONIZE),
+    rejected("run-as-service", Takes::Nothing, NO_DAEMONIZE),
 ];
 
 /// The daemon's table.
@@ -461,13 +462,13 @@ mod tests {
         assert_eq!(TABLE.defects(), Vec::<String>::new());
     }
 
-    /// `INPUT_GRAMMAR.md` §5 counts 56 live names, the four environment
+    /// `INPUT_GRAMMAR.md` §5 counts 54 live names, the four environment
     /// levers among them. A row added or removed without the grammar fails
     /// here first.
     #[test]
     fn the_live_count_is_the_grammars() {
         let live = TABLE.rows.iter().filter(|r| r.is_live()).count();
-        assert_eq!(live, 55);
+        assert_eq!(live, 54);
         let levers = TABLE
             .rows
             .iter()

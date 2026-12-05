@@ -68,22 +68,28 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
     let body = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
     let connect = || client::WalletChannel::new(open().unwrap(), Duration::from_secs(5));
     assert_eq!(
-        connect().post("json_rpc", body.to_vec()).await.unwrap_err(),
+        connect()
+            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
+            .await
+            .unwrap_err(),
         first
     );
     assert_eq!(
         local_wallet()
-            .post("json_rpc", body.to_vec())
+            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
             .await
             .unwrap_err(),
         first
     );
     served.enroll(&key, &[CeilingWord::Wallet]);
     let wallet = connect();
-    let reply = wallet.post("json_rpc", body.to_vec()).await.unwrap();
+    let reply = wallet
+        .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
+        .await
+        .unwrap();
     assert_eq!(
         local_wallet()
-            .post("json_rpc", body.to_vec())
+            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
             .await
             .unwrap(),
         reply
@@ -94,7 +100,10 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
     assert_eq!(code(&version), Some("daemon.unready"), "{version}");
     served.channel.client_remove(HOST, fingerprint).unwrap();
     assert_eq!(
-        wallet.post("json_rpc", body.to_vec()).await.unwrap_err(),
+        wallet
+            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
+            .await
+            .unwrap_err(),
         client::ChannelFault::Revoked { fingerprint }
     );
     let other = StaticKeypair::generate().unwrap();
@@ -106,7 +115,9 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
     let wrong = connect();
     for _ in 0..2 {
         assert!(matches!(
-            wrong.post("json_rpc", body.to_vec()).await,
+            wrong
+                .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
+                .await,
             Err(client::ChannelFault::NotRecognised { .. })
         ));
     }
@@ -140,7 +151,9 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
     let wallet = client::WalletChannel::new(target, Duration::from_secs(5));
     for _ in 0..2 {
         assert!(matches!(
-            wallet.post("json_rpc", body.to_vec()).await,
+            wallet
+                .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
+                .await,
             Err(client::ChannelFault::NotTheDaemon { .. })
         ));
     }
@@ -176,7 +189,13 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
 
     let wallet = client::WalletChannel::new(target.clone(), Duration::from_secs(5));
     let mine_stop = br#"{"jsonrpc":"2.0","id":1,"method":"mine_stop","params":{}}"#;
-    let reply = wallet.post("json_rpc", mine_stop.to_vec()).await.unwrap();
+    let reply = wallet
+        .post(
+            shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
+            mine_stop.to_vec(),
+        )
+        .await
+        .unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
         Some("grant.outside")
@@ -187,7 +206,13 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
         .client_set(HOST, fingerprint, &[CeilingWord::Admin])
         .unwrap();
     assert_eq!(connect_console(), Preset::Admin.grants());
-    let reply = wallet.post("json_rpc", mine_stop.to_vec()).await.unwrap();
+    let reply = wallet
+        .post(
+            shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
+            mine_stop.to_vec(),
+        )
+        .await
+        .unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
         Some("grant.outside"),
@@ -195,7 +220,13 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
     );
 
     let wallet = client::WalletChannel::new(target, Duration::from_secs(5));
-    let reply = wallet.post("json_rpc", mine_stop.to_vec()).await.unwrap();
+    let reply = wallet
+        .post(
+            shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
+            mine_stop.to_vec(),
+        )
+        .await
+        .unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
         Some("daemon.unready")

@@ -150,8 +150,9 @@ Gates, all fail-closed before any daemon call:
    `daemon-endpoint` is this machine. A non-loopback endpoint is a
    valid configuration. `mine start` reminds the operator that mining
    will run on that machine's CPU, then continues. It does not refuse.
-   Classification uses the canonical
-   `network_posture::is_loopback_host` (not a substring check).
+   Classification is the leg's: an unproxied loopback IP is this
+   computer (`Leg::on_this_computer`, over `listen::is_loopback_ip`).
+   A proxied address, an onion, a socket, and a pipe are another machine.
 3. **Unrestricted RPC** — a restricted listener refuses admin RPCs;
    the CLI surfaces that as "restricted RPC" copy (§4), not a raw
    error string.

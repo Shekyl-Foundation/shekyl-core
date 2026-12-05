@@ -17,14 +17,12 @@ use serde_json::json;
 use shekyl_cli::rpc_client::{RpcError, RpcSession, WalletClose};
 use shekyl_wallet_rpc::Network;
 
-/// Never-connecting daemon: port 1 refuses immediately.
-const NO_DAEMON: &str = "http://127.0.0.1:1";
-
 fn host(dir: &std::path::Path) -> RpcSession {
     RpcSession::host_in_process(
         dir.to_path_buf(),
         Network::Stagenet,
-        shekyl_wallet_rpc::tenant::DaemonTarget::fixture_address(NO_DAEMON),
+        // A never-connecting daemon: this computer, with no node there.
+        shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
         shekyl_wallet_rpc::server::TorFile::discover(),
         false,
     )

@@ -39,6 +39,41 @@ pub fn create_client_key(path: &std::path::Path) -> Result<StaticKeypair, String
     })
 }
 
+/// Whether [`load_or_create_client_key`] read the key or made it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyOrigin {
+    /// The key was already at the path.
+    Read,
+    /// This call made it: the node has not enrolled it yet.
+    Created,
+}
+
+/// This client's key at `path`, made on first use, without dialing (RT-W12
+/// D2). Concurrent callers agree on one key: a creator that loses the race
+/// reads the winner's. The one load-or-create every wallet client uses.
+///
+/// # Errors
+///
+/// As [`read_client_key`], or the key could not be made or written.
+pub fn load_or_create_client_key(
+    path: &std::path::Path,
+) -> Result<(StaticKeypair, KeyOrigin), String> {
+    if let Some(key) = read_client_key(path)? {
+        return Ok((key, KeyOrigin::Read));
+    }
+    match publish_client_key(path)? {
+        Some(key) => Ok((key, KeyOrigin::Created)),
+        None => read_client_key(path)?
+            .map(|key| (key, KeyOrigin::Read))
+            .ok_or_else(|| {
+                format!(
+                    "rpc-key-file {} disappeared during creation",
+                    path.display()
+                )
+            }),
+    }
+}
+
 /// Publish complete owner-only bytes without replacing a concurrent creator.
 /// The private staging directory is on the same filesystem as the final key.
 pub(super) fn publish_client_key(path: &std::path::Path) -> Result<Option<StaticKeypair>, String> {

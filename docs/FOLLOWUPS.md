@@ -130,6 +130,9 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **Serve the wallet RPC over the authenticated channel.** RT-W12 D13 restricts its current listener to local connections. Native remote service needs a wallet responder key, enrollment and grants. Until then operators forward the local listener over their own encrypted transport.
   - Owner: `RT-W10` — [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md) §13; the names are [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) §12.4
   - Target: pre-genesis
+- **Every RPC transport still takes a `route`, though the wire has one.** RW-Q2 serves JSON-RPC at `POST /json_rpc` alone, yet `shekyl_rpc_client::Rpc::post`, the owner's leg, the channel and the view reader each take a route string, and `JSON_RPC_ROUTE` exists only to fill it. Delete the argument so every leg posts `JSON_RPC_PATH` (Rick, 2026-12-05). Blocked on the in-flight PRs that implement `Rpc` landing, so the change applies across the board.
+  - Owner: the RPC connection security lane, after #1624 — [`RPC_WIRE.md`](design/RPC_WIRE.md) (RW-Q2)
+  - Target: pre-genesis
 
 - **`a_never_settling_workload_is_reported_unconverged_not_looped_forever` fails under a loaded machine.** The test (`rust/shekyl-wss-q1b-bench/src/timing_tests.rs`) sleeps a workload that grows 6 % a step from 5 ms and asserts the harness reports it unconverged at the 5 % grading tolerance. Sleep overshoot is additive, so when the machine is busy it flattens the ratio between the two disjoint windows' medians below 5 %, and the run is honestly `converged`. On 2026-10-17 it failed 2 of 2 full-workspace runs on the dev host while passing 3 of 3 alone, and it passes in CI. The fix keeps the overshoot small against the step: a larger base, or a workload that does not sleep. Falsify by: ten consecutive full-workspace `cargo test` runs on a loaded host with the test green.
   - Owner: [`WSS_Q1B_BENCH_SPEC.md`](design/WSS_Q1B_BENCH_SPEC.md)

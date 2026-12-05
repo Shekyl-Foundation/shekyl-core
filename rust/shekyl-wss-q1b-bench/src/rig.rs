@@ -238,31 +238,6 @@ impl fmt::Display for StorageAttestation {
     }
 }
 
-/// Whether a daemon endpoint names this machine.
-///
-/// §6.3.4 row 3's 5 s budget is defined for the **local** posture, and the
-/// record hard-codes that claim — so grading a remote daemon against it is a
-/// category error rather than a slow run: the verdict would be incomparable
-/// with every other graded run while presenting as one of them.
-///
-/// **Delegated, not reimplemented.** The first version split the URL by hand
-/// and tested `host.starts_with("127.")`, which accepts the remote hostname
-/// `127.0.0.1.evil.com` — a prefix test on a *name* where an address was
-/// meant. `shekyl_rpc_transport::network_posture` already owns this question
-/// for the whole wallet: `host_of` handles userinfo and bracketed IPv6, and
-/// `is_loopback_host` parses an actual IP literal before classifying it, so
-/// `127.0.0.1.evil.com` is a name that does not parse and is refused. Its
-/// module doc also records *why* the check is syntactic rather than
-/// resolving — a resolver is a manipulable oracle, and consulting one would
-/// leak the endpoint before the proxy decision. A second copy here would be a
-/// second answer to drift.
-#[must_use]
-pub fn is_loopback_endpoint(url: &str) -> bool {
-    shekyl_rpc_transport::network_posture::is_loopback_host(
-        shekyl_rpc_transport::network_posture::host_of(url),
-    )
-}
-
 fn read_first_line(path: &str) -> Option<String> {
     std::fs::read_to_string(path)
         .ok()?

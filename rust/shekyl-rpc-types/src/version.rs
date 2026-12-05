@@ -122,7 +122,14 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// pool has no file (Rick, 2026-11-28), so nothing retires it. A 4.10
 /// reader that requires `txpool_retired` refuses a 4.11 reply after the
 /// version read reports the daemon newer.
-pub const CORE_RPC_VERSION_MINOR: u32 = 11;
+///
+/// 4.12: the plaintext view listener holds the `view` preset alone
+/// (RT-O33, RT-W12 step 3): `tx_submit`, `block_submit`, `block_template`
+/// and `pow` (`submit`, `mining-work`) are refused on it with
+/// `grant.outside`. A wallet submits over the channel or the owner's socket.
+/// A 4.11 client that submitted on the view port is refused there; the
+/// version read is unchanged.
+pub const CORE_RPC_VERSION_MINOR: u32 = 12;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -136,15 +143,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 11)` is `(4 << 16) | 11` = 262155. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 12)` is `(4 << 16) | 12` = 262156. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_155);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 11);
+        assert_eq!(CORE_RPC_VERSION, 262_156);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 12);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 11);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.11");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 12);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.12");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

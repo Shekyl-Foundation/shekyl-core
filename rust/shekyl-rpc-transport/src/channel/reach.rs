@@ -105,28 +105,6 @@ impl PeerRoute {
             Self::Onion { host, port, .. } => format!("http://{host}:{port}"),
         }
     }
-
-    /// `socks5h://` for this route's proxy.
-    #[must_use]
-    pub fn socks_url(&self) -> Option<String> {
-        self.socks_addr().map(socks5h_url)
-    }
-
-    /// The daemon target for this route: the HTTP base and the proxy URL.
-    #[must_use]
-    pub fn daemon_target(&self) -> crate::DaemonTarget {
-        crate::DaemonTarget::Address {
-            url: self.http_base(),
-            proxy: self.socks_url(),
-        }
-    }
-
-    fn socks_addr(&self) -> Option<SocketAddr> {
-        match self {
-            Self::Ip { socks, .. } => *socks,
-            Self::Onion { socks, .. } => Some(*socks),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -145,21 +123,10 @@ mod tests {
         let ip = PeerEndpoint::Ip("203.0.113.5:29501".parse().expect("an address"));
         let direct = PeerRoute::reach(&ip, None).expect("an IP needs no proxy");
         assert_eq!(direct.http_base(), "http://203.0.113.5:29501");
-        assert!(direct.socks_url().is_none());
         assert!(matches!(direct.leg(), Leg::Ip { proxy: None, .. }));
 
         let proxied = PeerRoute::reach(&ip, Some(socks())).expect("an IP keeps a proxy");
-        assert_eq!(
-            proxied.socks_url().as_deref(),
-            Some("socks5h://127.0.0.1:9050")
-        );
-        match proxied.daemon_target() {
-            crate::DaemonTarget::Address { url, proxy } => {
-                assert_eq!(url, "http://203.0.113.5:29501");
-                assert_eq!(proxy.as_deref(), Some("socks5h://127.0.0.1:9050"));
-            }
-            other => panic!("an IP route is an address, got {other:?}"),
-        }
+        assert!(matches!(proxied.leg(), Leg::Ip { proxy: Some(_), .. }));
 
         let onion = PeerEndpoint::Onion {
             host: "gj56z5xbxm7mi6iucpe3apa3raxkkiwub4vbc2who5sm6slpzikuqiyd.onion".to_owned(),

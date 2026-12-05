@@ -494,7 +494,6 @@ class Comparability(unittest.TestCase):
         c["durability"]["imposed_argv"] = ["--network", "regtest", "--dev-difficulty",
                                            "1", "--data-dir", "/other/path",
                                            "--clearnet-listen", "127.0.0.1:99",
-                                           "--rpc-admin-listen", "127.0.0.1:98",
                                            "--p2p-closed-peer", "127.0.0.1:97"]
         self.assertEqual(D.comparability_refusals(b, c), [])
 
@@ -504,7 +503,6 @@ class Comparability(unittest.TestCase):
         c["durability"]["imposed_argv"] = ["--network", "regtest", "--dev-difficulty",
                                            "1", "--data-dir=/other/path",
                                            "--clearnet-listen=127.0.0.1:99",
-                                           "--rpc-admin-listen=127.0.0.1:98",
                                            "--p2p-closed-peer=127.0.0.1:97"]
         self.assertEqual(D.comparability_refusals(b, c), [])
 

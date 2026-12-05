@@ -16,7 +16,9 @@
 #![cfg(test)]
 
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -36,10 +38,16 @@ pub(super) struct Captured {
     faults: Vec<String>,
 }
 
-/// A TCP proxy on loopback that forwards every byte unchanged and keeps a
-/// copy, one [`Captured`] per accepted connection.
+/// A proxy that forwards every byte unchanged and keeps a copy, one
+/// [`Captured`] per accepted connection. It listens as an owner's socket
+/// does, in a private directory of its own, so the wallet dials it on the
+/// owner's leg ([`Self::owner`]), the only door to a node on this computer
+/// since RT-W12 deleted the plaintext target.
 pub(super) struct CountingProxy {
-    pub(super) port: u16,
+    /// The owner rendezvous the wallet dials: this proxy's socket.
+    pub(super) owner: shekyl_rpc_transport::local::LocalTarget,
+    socket: std::path::PathBuf,
+    _dir: tempfile::TempDir,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
     conns: Arc<Mutex<Vec<Arc<Mutex<Captured>>>>>,
@@ -47,9 +55,29 @@ pub(super) struct CountingProxy {
 }
 
 impl CountingProxy {
-    pub(super) fn start(upstream: u16) -> Self {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind the proxy");
-        let port = listener.local_addr().expect("proxy address").port();
+    /// A proxy, on an owner's socket of `network`, in front of the
+    /// daemon's owner socket at `upstream`.
+    pub(super) fn start(upstream: &Path, network: shekyl_network::Network) -> Self {
+        let upstream = upstream.to_owned();
+        // Under /tmp: the socket path limit is 104 bytes on macOS.
+        let dir = tempfile::Builder::new()
+            .prefix("shk-p5-")
+            .tempdir_in("/tmp")
+            .expect("the proxy's private directory");
+        let owner = shekyl_rpc_transport::local::LocalTarget::test_override(
+            network,
+            &shekyl_rpc_rendezvous::Instance::Default,
+            Some(dir.path()),
+            None,
+        );
+        let socket = owner
+            .path()
+            .expect("a test target names its socket")
+            .to_owned();
+        let listener = shekyl_rpc_transport::listen::bind_owner_only_socket(&socket)
+            .expect("bind the proxy")
+            .into_std();
+        listener.set_nonblocking(false).expect("a blocking accept");
         let stop = Arc::new(AtomicBool::new(false));
         let conns: Arc<Mutex<Vec<Arc<Mutex<Captured>>>>> = Arc::default();
         let pumps: Arc<Mutex<Vec<JoinHandle<()>>>> = Arc::default();
@@ -63,8 +91,8 @@ impl CountingProxy {
                         break;
                     }
                     let Ok(wallet_side) = incoming else { continue };
-                    let daemon_side = TcpStream::connect(("127.0.0.1", upstream))
-                        .expect("the proxy reaches the daemon");
+                    let daemon_side =
+                        UnixStream::connect(&upstream).expect("the proxy reaches the daemon");
                     let captured = Arc::new(Mutex::new(Captured::default()));
                     conns.lock().expect("conns").push(captured.clone());
                     let up = (
@@ -82,7 +110,9 @@ impl CountingProxy {
             })
         };
         Self {
-            port,
+            owner,
+            socket,
+            _dir: dir,
             stop,
             accept: Some(accept),
             conns,
@@ -96,7 +126,7 @@ impl CountingProxy {
     pub(super) fn finish(mut self, wait: Duration) -> Vec<Captured> {
         self.stop.store(true, Ordering::SeqCst);
         // Wake the blocked accept; the flag above makes it exit.
-        drop(TcpStream::connect(("127.0.0.1", self.port)));
+        drop(UnixStream::connect(&self.socket));
         if let Some(accept) = self.accept.take() {
             accept.join().expect("the accept thread exits");
         }
@@ -140,7 +170,7 @@ impl CountingProxy {
 
 /// Copy `from` to `to` until `from` closes, recording each chunk before it
 /// is forwarded; then close `to`'s write half so the peer sees the end.
-fn pump(mut from: TcpStream, mut to: TcpStream, sink: &Mutex<Captured>, to_daemon: bool) {
+fn pump(mut from: UnixStream, mut to: UnixStream, sink: &Mutex<Captured>, to_daemon: bool) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         match from.read(&mut buf) {
