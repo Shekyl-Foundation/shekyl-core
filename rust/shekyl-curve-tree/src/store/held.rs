@@ -373,4 +373,144 @@ mod tests {
             Err(StoreError::CorruptMeta(_))
         ));
     }
+
+    /// CA-7's spend-read cost (`CA7_STORAGE_FIX_DESIGN_2026-12-04.md` §8):
+    /// the time of one spend's pass over a held set, one input against a
+    /// batch, at a wallet's size. Not a timing-leak session: [`select`] does
+    /// the same work for any targets, so the figure is a cost, run in the
+    /// registered sessions at the fix (shekyl-dev
+    /// `claude/CA7_TIMING_REGISTRATION_FIX_<date>.md`):
+    ///
+    /// ```text
+    /// CA7_LEAVES=L CA7_OWNED=N CA7_BATCH=K CA7_SPENDS=S CA7_SEED=X CA7_OUT=DIR \
+    ///   cargo test --release --locked -p shekyl-curve-tree --lib \
+    ///   ca7_spend_read_cost -- --ignored --nocapture --test-threads=1
+    /// ```
+    ///
+    /// `N` owned positions, uniform over `L` leaves from seed `X`, give the
+    /// held set: one full-width body per distinct closed chunk on their
+    /// paths, counting a shared chunk once, at the bytes the store holds
+    /// (the bytes are filler; [`select`]'s work does not follow them). Each
+    /// spend selects at every layer `0 .. layer_count_for_leaves(L)`, as
+    /// the assembler does, for one input and for `K` inputs, alternating,
+    /// `S` spends each.
+    ///
+    /// [`select`]: HeldCaptures::select
+    #[test]
+    #[ignore = "a CA-7 cost measurement only (shekyl-dev claude/CA7_TIMING_REGISTRATION_FIX_<date>.md)"]
+    fn ca7_spend_read_cost() {
+        use std::collections::BTreeMap;
+        use std::time::Instant;
+
+        use rand_chacha::{
+            rand_core::{RngCore, SeedableRng},
+            ChaCha20Rng,
+        };
+        use shekyl_fcmp::tree::{chunk_width, layer_count_for_leaves};
+
+        let var = |name: &str| -> u64 {
+            std::env::var(name)
+                .unwrap_or_else(|_| panic!("{name} is required"))
+                .parse()
+                .unwrap_or_else(|_| panic!("{name} is a number"))
+        };
+        let leaves = var("CA7_LEAVES");
+        let owned = var("CA7_OWNED");
+        let batch = usize::try_from(var("CA7_BATCH")).expect("a batch fits usize");
+        let spends = usize::try_from(var("CA7_SPENDS")).expect("a count fits usize");
+        let seed = var("CA7_SEED");
+        let out = std::path::PathBuf::from(std::env::var("CA7_OUT").expect("CA7_OUT is required"));
+        assert!(leaves > 0 && owned > 0 && batch > 0 && spends > 0);
+        std::fs::create_dir_all(&out).expect("the output directory");
+
+        let depth = layer_count_for_leaves(leaves);
+        let span = |layer: u8| -> u64 {
+            (0..=layer)
+                .map(|l| u64::try_from(chunk_width(l)).expect("a width fits u64"))
+                .product()
+        };
+        let end_leaf = |position: u64, layer: u8| {
+            let s = span(layer);
+            (position / s) * s + s - 1
+        };
+
+        let mut rng = ChaCha20Rng::seed_from_u64(seed);
+        let positions: Vec<u64> = (0..owned).map(|_| rng.next_u64() % leaves).collect();
+        // Rows in ascending end leaf, so each body lands at its layer's end.
+        let mut rows: BTreeMap<u64, Vec<CapturedChunk>> = BTreeMap::new();
+        for &position in &positions {
+            for layer in 0..depth {
+                let end = end_leaf(position, layer);
+                // A chunk past the drained leaves is open: never captured.
+                if end >= leaves {
+                    continue;
+                }
+                let row = rows.entry(end).or_default();
+                if row.iter().all(|c| c.layer != layer) {
+                    row.push(body(layer, end.to_le_bytes()[0] ^ layer));
+                }
+            }
+        }
+        let started = Instant::now();
+        let held = HeldCaptures::from_rows(rows).expect("full-width bodies");
+        let built = started.elapsed().as_secs_f64();
+        let records: Vec<usize> = held.layers.iter().map(|l| l.end_leafs.len()).collect();
+        let bytes: usize = held.layers.iter().map(|l| l.bodies.len()).sum();
+
+        let pick = |rng: &mut ChaCha20Rng, k: usize| -> Vec<Vec<u64>> {
+            let chosen: Vec<u64> = (0..k)
+                .map(|_| {
+                    let at = usize::try_from(rng.next_u64() % owned).expect("an index fits usize");
+                    positions[at]
+                })
+                .collect();
+            (0..depth)
+                .map(|layer| chosen.iter().map(|p| end_leaf(*p, layer)).collect())
+                .collect()
+        };
+        let mut one = Vec::with_capacity(spends);
+        let mut many = Vec::with_capacity(spends);
+        let mut csv = String::from("spend,inputs,seconds\n");
+        for s in 0..2 * spends {
+            let k = if s % 2 == 0 { 1 } else { batch };
+            let targets = pick(&mut rng, k);
+            let t0 = Instant::now();
+            for (layer, layer_targets) in (0..depth).zip(&targets) {
+                std::hint::black_box(held.select(layer, layer_targets));
+            }
+            let took = t0.elapsed().as_secs_f64();
+            csv.push_str(&format!("{},{k},{took:.9}\n", s / 2));
+            if s % 2 == 0 {
+                one.push(took);
+            } else {
+                many.push(took);
+            }
+        }
+        let quantile = |v: &mut Vec<f64>, q: usize| -> f64 {
+            v.sort_by(f64::total_cmp);
+            v[(v.len() - 1) * q / 100]
+        };
+        let line = |label: &str, v: &mut Vec<f64>| {
+            format!(
+                "{label:<10} spends={} median_ms={:.3} p10_ms={:.3} p90_ms={:.3}\n",
+                v.len(),
+                quantile(v, 50) * 1e3,
+                quantile(v, 10) * 1e3,
+                quantile(v, 90) * 1e3,
+            )
+        };
+        let mut report = format!(
+            "spend read: leaves {leaves}; layers selected 0..{depth}; owned {owned}; seed {seed}; \
+             held records per layer {records:?}; held bytes {bytes}; built in {built:.1} s\n"
+        );
+        report.push_str(&line("1 input", &mut one));
+        report.push_str(&line(&format!("{batch} inputs"), &mut many));
+        report.push_str(&format!(
+            "batch / one (medians): {:.2}\n",
+            quantile(&mut many, 50) / quantile(&mut one, 50)
+        ));
+        print!("{report}");
+        std::fs::write(out.join("spend_read_cost.txt"), report).expect("the report");
+        std::fs::write(out.join("spend_read_cost.csv"), csv).expect("the samples");
+    }
 }
