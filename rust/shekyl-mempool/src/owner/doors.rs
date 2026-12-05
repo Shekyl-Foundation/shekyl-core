@@ -113,8 +113,10 @@ pub(super) enum NodeMsg {
         record: crate::PoolRecord,
         reply: Sender<TxHash>,
     },
-    /// Sent last, by the owner's handle: the node's messages before it are
-    /// handled first.
+    /// Sent by the owner's handle when it stops. The node's messages queued
+    /// before it are handled first, and the owner ends on it; one a node
+    /// door or a worker sends after it is dropped with the inbox, unhandled,
+    /// and its reply, if it has one, disconnects.
     Stop,
 }
 
