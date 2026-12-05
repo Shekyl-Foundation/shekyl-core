@@ -209,31 +209,30 @@ fn outside_read(inbox: &OutsideInbox, scope: ReadScope) -> Option<Receiver<PoolR
 /// canonical parse's are; any other is charged by its own length, as an
 /// offer made without a reservation is. So the bound holds what the owner
 /// is sent, whatever the caller offers.
+///
+/// It borrows its door, so the door cannot close while it is held: a
+/// door's drop tells the owner its source closed, and the owner drops the
+/// offers it then holds for it. An offer sent after that would be held for
+/// a session that no longer exists, so no reservation outlives the close.
 #[must_use = "dropping it releases the bytes without an offer"]
-pub struct Reserved {
+pub struct Reserved<'door> {
     charge: Charge,
-    source: Source,
-    inbox: OutsideInbox,
+    door: &'door OutsideDoor,
 }
 
-impl Reserved {
+impl Reserved<'_> {
     /// Offer `tx`, the blob this was reserved for, parsed. Its verdict goes
     /// to its reply: at once, on this thread, when it is not the blob's
     /// length and its own would take the source past its bound, or when the
     /// owner has stopped.
     pub fn offer(self, tx: Transaction, carriage: Carriage, reply: Box<dyn OfferReply>) {
-        let Self {
-            charge,
-            source,
-            inbox,
-        } = self;
+        let Self { charge, door } = self;
         if tx.serialized_len() == charge.amount() {
-            send_charged(&inbox, source, charge, tx, carriage, reply);
+            send_charged(&door.inbox, door.source, charge, tx, carriage, reply);
             return;
         }
-        let bound = Arc::clone(charge.bound());
         drop(charge);
-        send_offer(&inbox, &bound, source, tx, carriage, reply);
+        door.offer(tx, carriage, reply);
     }
 }
 
@@ -270,11 +269,10 @@ impl OutsideDoor {
     /// ([`Reserved`]). `None` when it would take the source past its bound:
     /// the blob is ignored, unparsed.
     #[must_use]
-    pub fn reserve(&self, len: usize) -> Option<Reserved> {
+    pub fn reserve(&self, len: usize) -> Option<Reserved<'_>> {
         Some(Reserved {
             charge: self.bound.charge(len)?,
-            source: self.source,
-            inbox: self.inbox.clone(),
+            door: self,
         })
     }
 
