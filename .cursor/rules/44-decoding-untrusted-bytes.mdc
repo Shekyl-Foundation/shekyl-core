@@ -1,0 +1,36 @@
+---
+description: How a decoder treats untrusted bytes. Bound a count before it sizes an allocation, no wide allow of the cast lints, refuse and never panic. Apply when writing or reviewing any code that decodes bytes from outside the process.
+globs:
+  - rust/**
+  - src-tauri/**
+  - prism-*/**
+  - shekyl-prism/**
+scope: estate
+repos: [core, gui, prism]
+---
+
+# Decoding untrusted bytes
+
+Every decoder of bytes from outside the process (a peer, the network, an
+RPC caller, a file) follows these rules.
+
+- **Bound a count before it sizes an allocation.** A count read from the
+  input is bounded before `Vec::with_capacity`, `reserve` or `vec![_; n]`
+  uses it. The bound has two axes: the backing bound (a count the
+  remaining bytes cannot back is malformed) and, for cheap-per-element
+  counts, a protocol ceiling (a fully backed input can still buy
+  amplification at a few bytes per element; shekyl-core's
+  `MAX_TREE_DEPTH` on branch layers is the precedent). Apply whichever is
+  tighter; never cap at an arbitrary large constant.
+- **No crate- or module-wide allow of the cast lints covers a decoder.**
+  Allows are per site, each with a one-line rationale for why the value
+  is preserved.
+- **Refuse, never panic.** Malformed input decodes to `None` or a typed
+  error, and the caller returns its own failure shape. A panic on hostile
+  input is a crash the operator did not choose: a remote denial of service
+  on a daemon, a lost session in a wallet. `panic!`, `unwrap` and `expect`
+  are for programmer invariants the input cannot influence, and the
+  message names the invariant, not the input.
+
+Companion rules: `43-absence-is-not-a-value.mdc` (a refusal is not a
+result), `45-rust-lint-checks.mdc` (`indexing_slicing` on untrusted input).
