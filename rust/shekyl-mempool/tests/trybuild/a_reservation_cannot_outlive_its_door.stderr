@@ -1,0 +1,11 @@
+error[E0505]: cannot move out of `door` because it is borrowed
+  --> tests/trybuild/a_reservation_cannot_outlive_its_door.rs:14:10
+   |
+12 | fn close_first(door: OutsideDoor) {
+   |                ---- binding `door` declared here
+13 |     let reserved = door.reserve(1);
+   |                    ---- borrow of `door` occurs here
+14 |     drop(door);
+   |          ^^^^ move out of `door` occurs here
+15 |     drop(reserved);
+   |          -------- borrow later used here

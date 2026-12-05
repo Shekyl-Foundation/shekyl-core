@@ -4277,6 +4277,7 @@ dependencies = [
 name = "shekyl-mempool"
 version = "3.1.0"
 dependencies = [
+ "crossbeam-channel",
  "shekyl-chain-rules",
  "shekyl-chain-store",
  "shekyl-difficulty",
