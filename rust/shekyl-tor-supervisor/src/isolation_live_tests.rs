@@ -35,6 +35,7 @@ use tokio::sync::mpsc;
 use shekyl_transport_layer::ConnectorId;
 
 use crate::live_instance::{Heard, LiveInstance, Next};
+use crate::root::LOCK_FILE_NAME;
 use crate::{DataDirs, RouteDown};
 
 /// Set in a child: which part it plays.
@@ -58,6 +59,10 @@ const STEP_BOUND: Duration = Duration::from_secs(300);
 const EXIT_BOUND: Duration = Duration::from_secs(60);
 /// How many times the parent has A dial B before the refusal must be heard.
 const CROSS_DIALS: u32 = 5;
+
+/// A directory the test plants in B's root under the sweep's prefix: a
+/// sweep that reached B's root would remove it. Not B's live directory.
+const CANARY: &str = "ephemeral-tor-canary";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY (three instances in child processes, four bootstraps, network)"]
@@ -353,15 +358,22 @@ impl Drop for Part {
     }
 }
 
-/// Every entry under `root`, by path relative to it: a file's bytes, or a
-/// directory. `live` (a directory Tor is writing) is listed by name only.
-fn snapshot(root: &Path, live: Option<&Path>) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-    fn walk(
-        root: &Path,
-        dir: &Path,
-        live: Option<&Path>,
-        into: &mut Vec<(PathBuf, Option<Vec<u8>>)>,
-    ) {
+/// One entry of a [`snapshot`].
+#[derive(Debug, PartialEq, Eq)]
+enum Entry {
+    Directory,
+    /// A file and its bytes.
+    File(Vec<u8>),
+    /// The root's lock file, by name only: the claim holds it locked, and on
+    /// Windows that lock is mandatory, so another handle cannot read it
+    /// (`root.rs`, "Platform semantics").
+    Lock,
+}
+
+/// Every entry under `root`, by path relative to it. `live` (a directory
+/// Tor is writing) is listed by name only.
+fn snapshot(root: &Path, live: Option<&Path>) -> Vec<(PathBuf, Entry)> {
+    fn walk(root: &Path, dir: &Path, live: Option<&Path>, into: &mut Vec<(PathBuf, Entry)>) {
         let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
             .expect("a directory")
             .map(|entry| entry.expect("an entry").path())
@@ -373,12 +385,15 @@ fn snapshot(root: &Path, live: Option<&Path>) -> Vec<(PathBuf, Option<Vec<u8>>)>
                 .expect("under the root")
                 .to_path_buf();
             if path.is_dir() {
-                into.push((relative, None));
+                into.push((relative, Entry::Directory));
                 if Some(path.as_path()) != live {
                     walk(root, &path, live, into);
                 }
+            } else if dir == root && relative.as_os_str() == LOCK_FILE_NAME {
+                into.push((relative, Entry::Lock));
             } else {
-                into.push((relative, Some(std::fs::read(&path).expect("a file"))));
+                let bytes = std::fs::read(&path).expect("a file");
+                into.push((relative, Entry::File(bytes)));
             }
         }
     }
@@ -388,7 +403,7 @@ fn snapshot(root: &Path, live: Option<&Path>) -> Vec<(PathBuf, Option<Vec<u8>>)>
 }
 
 /// The live per-boot directory in `root`: the one `ephemeral-tor-` entry
-/// that is a directory and not a tombstone.
+/// that is a directory, not a tombstone and not the test's [`CANARY`].
 fn live_directory(root: &Path) -> PathBuf {
     let live: Vec<PathBuf> = std::fs::read_dir(root)
         .expect("the root")
@@ -399,7 +414,9 @@ fn live_directory(root: &Path) -> PathBuf {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| {
-                        name.starts_with("ephemeral-tor-") && !name.ends_with(".tomb")
+                        name.starts_with("ephemeral-tor-")
+                            && !name.ends_with(".tomb")
+                            && name != CANARY
                     })
         })
         .collect();
@@ -475,7 +492,7 @@ async fn parent_part() {
     .await;
 
     // 3. A's churn, and B through it.
-    let canary = root_b.join("ephemeral-tor-canary");
+    let canary = root_b.join(CANARY);
     std::fs::create_dir(&canary).expect("a canary in B's root, under the sweep's prefix");
     let live_b = live_directory(&root_b);
     let before = snapshot(&root_b, Some(&live_b));
