@@ -290,9 +290,10 @@ A component — provisionally the **curve-tree client** — that:
    `get_curve_tree_checkpoint` / `get_curve_tree_info` root for that reference
    block (integrity gate — a lying daemon cannot substitute a tree, only deny
    service);
-5. extracts the wallet's own output's path: the `leaf_chunk` (the output's
-   Selene chunk peers), `c1_layers` (Selene sibling hashes bottom-to-top),
-   `c2_layers` (Helios sibling hashes bottom-to-top), and the `TreeContext`
+5. extracts the wallet's own output's path: the `leaf` (the output's
+   Selene chunk peers), `c1` (Selene sibling hashes bottom-to-top),
+   `c2` (Helios sibling hashes bottom-to-top), together a `WidePath` at the
+   circuit's width (`CA-7`), and the `TreeContext`
    (`reference_block`, `tree_root`, `tree_depth`).
 
 Privacy invariant: **only bulk/contiguous fetches; never a per-output query.**
@@ -300,7 +301,7 @@ Privacy invariant: **only bulk/contiguous fetches; never a per-output query.**
 This is plausibly its **own phase** given the effort (local tree persistence,
 delta sync, reorg handling at the wallet tier, root verification, reference-block
 selection). 2A does **not** implement it. The interface 2A codes against is "give
-me a verified, locally-computed `{leaf_chunk, c1_layers, c2_layers, TreeContext}`
+me a verified, locally-computed `{WidePath, TreeContext}`
 for output X at reference block B" — satisfied by synthetic vectors in 2A tests
 and by the curve-tree client in production.
 
@@ -327,7 +328,7 @@ RPC contract. 2A consumes its §3.5 public contract.
 F2's detailed field pass runs **next**, now that source-shape and scope are
 fixed. F1 pins these constraints on it:
 
-- `SpendInput.leaf_chunk` / `c1_layers` / `c2_layers` carry **locally-assembled,
+- `SpendInput.path` (`leaf` / `c1` / `c2`) carries **locally-assembled,
   serialized sibling-hash data** — *not* a live handle into a daemon tree, and
   *not* freshly-fetched per-leaf blobs. The signing context therefore carries
   **owned `Vec<[u8; 32]>` layer data**, classified **public** (every sibling
@@ -343,7 +344,7 @@ fixed. F1 pins these constraints on it:
   → actor-internal `SpendInput` (public path **+** derived secrets). The
   `FcmpPlusPlusContext` / per-input `TxInputSigningContext` fields are the carrier
   for the public path data above — F2 enumerates them against `SpendInput`'s
-  `leaf_chunk` / `c1_layers` / `c2_layers` exactly.
+  `path` (`leaf` / `c1` / `c2`) exactly.
 
 ### 3.1 Async boundary
 
@@ -425,7 +426,7 @@ arithmetic and by the daemon's admission alike (FL-R27).
 - Selected `TransferDetails` indices / public tx metadata (tx hash, output keys,
   amounts, on-chain ciphertexts, output tree position).
 - The **locally-assembled, public** membership path for each selected input —
-  `leaf_chunk` + `c1_layers` + `c2_layers` (owned `Vec<[u8; 32]>` data from the
+  `path` (an owned, fixed-width `WidePath` from the
   curve-tree client per §3.0.4/§3.0.6), **not** daemon-fetched-per-leaf blobs and
   **not** a live tree handle.
 - Recipient `Address` + amounts.
@@ -462,7 +463,7 @@ One round-trip, the two-phase ordering absorbed inside the actor (§3.7.7):
    `TxInputSigningContext` (§3.7.2) + engine-derived `SourceSecretsBundle` +
    engine-recovered amount. **C3 precondition check** before proving: recompute
    the leaf (`construct_leaf`), hash the path to the claimed `tree_root`, and
-   assert `c1_layers.len() + c2_layers.len() + 1 == tree_depth` (§3.7.6).
+   assert `path.c1.len() + path.c2.len() + 1 == tree_depth` (§3.7.6).
 3. `sign_transaction(...)` → `SignedProofs` (aggregate `fcmp_proof`; per-input
    `pseudo_outs`; empty `pqc_auths`).
 4. Encoder **phase 1** (actor-reachable, §4): build the skeleton (proofs +
@@ -611,7 +612,7 @@ computation (step 2) once the parser/serializer lands.
 ### 3.7 F2 — signing-context vessel (type design)
 
 §3.0 (F1) pinned **where** the membership path comes from and in what shape
-(public, locally-assembled `leaf_chunk` / `c1_layers` / `c2_layers`; secrets in
+(public, locally-assembled `path`; secrets in
 the engine). F2 pins **the types that carry it** through
 `TransferSigningContext` → `TxToSign` → the actor's internal `SpendInput`. The
 field sets below are **source-verified** against `shekyl-tx-builder`
@@ -621,7 +622,7 @@ so they do not reshape later. C-tags below match the Round-0 F2 constraint set.
 
 #### 3.7.1 C1 — one tree snapshot per tx, made structurally unrepresentable
 
-The per-input `leaf_chunk` / `c1_layers` / `c2_layers` and the shared
+The per-input `path` and the shared
 `tree_root` **must** all derive from the same reference block. A block arriving
 mid-assembly that computed input A against height `H` and input B against `H+1`
 yields a mixed-snapshot witness — invalid at best, subtly wrong at worst.
@@ -652,11 +653,10 @@ than catching them. This is the anchor point for F5's validity-horizon (§3.6,
     carried was removed by `PL-D3`, 2026-09-14: the input's leaf opening is
     re-derived by the signer from `combined_ss` / `output_index` and checked
     against the chunk, never read from the tree.)
-  - `leaf_chunk: Vec<LeafEntry>` — the sibling leaf chunk `(O, I=key_image_gen,
-    C, CM.x)` (maps to `SpendInput.leaf_chunk`).
-  - `c1_layers: Vec<Vec<[u8; 32]>>`, `c2_layers: Vec<Vec<[u8; 32]>>` — the
-    locally-assembled Selene/Helios branch siblings (maps to
-    `SpendInput.c1_layers` / `c2_layers`).
+  - `path: WidePath` — the locally-assembled membership path at the circuit's
+    width (`CA-7`): the sibling leaf chunk of 38 `(O, I=key_image_gen, C, CM.x)`
+    slots with its count beside them, and the Selene/Helios branch siblings,
+    each at its layer's width (maps to `SpendInput.path`).
   - **`amount` is NOT here.** It is `OutputClaim.amount_atomic_units` (secret,
     wiped on drop) — it never rides the message; the actor recovers it
     engine-side via `handle` (C5). All fields above are public on-chain data.
@@ -806,7 +806,7 @@ actor cheaply:
 - recomputes the leaf via `construct_leaf(O, C, CM)` and hashes the path up to
   the claimed `tree_root` (`hash_grow_selene` / `hash_grow_helios`); and
 - checks the well-formedness precondition
-  **`c1_layers.len() + c2_layers.len() + 1 == tree_depth`** (layer 0 is the leaf,
+  **`path.c1.len() + path.c2.len() + 1 == tree_depth`** (layer 0 is the leaf,
   which has no branch entry).
 
 Feeding our modified FCMP++ circuit a malformed path is undefined-behaviour
@@ -884,7 +884,7 @@ cancelled).
   fee, and tx-prefix inputs.
 - `TxToSign` is the **projection** the actor needs: per-input public
   `{ handle, source_ciphertext, output_index, output_key, commitment,
-  leaf_chunk, c1_layers, c2_layers }` (`h_pqc` removed by `PL-D3`), per-output recipient context, and the
+  path }` (`h_pqc` removed by `PL-D3`; `path` is the fixed-width `WidePath`, `CA-7`), per-output recipient context, and the
   tx-level `FcmpPlusPlusContext { tree }`.
 - The actor-internal `SpendInput` = the projection's public path + engine-derived
   secrets + engine-recovered amount.
@@ -1083,7 +1083,7 @@ shape — the same shared-prerequisite relationship as the curve-tree client
 The single source-of-truth shapes the 2a-2 / 2a-3 implementation copies into
 `rust/shekyl-engine-core/src/engine/traits/key.rs`. Types marked **(verified)**
 are source-checked against `shekyl-tx-builder` / `shekyl-fcmp` /
-`shekyl-crypto-pq` (`TreeContext`, `LeafEntry`, `KeyImage`, `PqcAuth`,
+`shekyl-crypto-pq` (`TreeContext`, `WidePath`, `KeyImage`, `PqcAuth`,
 `SignedProofs`); types marked **(placeholder)** name a shape whose internals
 defer (the recipient destination + KEM context defers to 2c per §3.7.2). The
 design principle the shapes enforce — per the network/code-over-knobs rule:
@@ -1108,9 +1108,8 @@ pub struct TxInputSigningContext {
     pub output_key: [u8; 32],
     pub commitment: [u8; 32],
     // (`h_pqc` removed by PL-D3 — the signer re-derives the leaf opening)
-    pub leaf_chunk: Vec<LeafEntry>,           // (verified) sibling leaf chunk
-    pub c1_layers: Vec<Vec<[u8; 32]>>,        // locally-assembled Selene siblings (F1)
-    pub c2_layers: Vec<Vec<[u8; 32]>>,        // locally-assembled Helios siblings (F1)
+    pub path: WidePath,                       // (verified) leaf chunk + Selene/Helios siblings,
+                                              // locally assembled (F1), at the circuit's width (CA-7)
     // NOTE (refinement C): `output_index` is NOT a standalone field. The PQC
     // keypair is f(combined_ss, output_index); `combined_ss` is recovered in-actor
     // from `handle`, so `output_index` must be recovered from the SAME handle —
@@ -1715,7 +1714,7 @@ bisectable.
 
 **FCMP tree fixture:** `transfer_e2e` bench notes missing tree fixture
 (`docs/benchmarks/shekyl_rust_v0.manifest.md`). Per §3.0.5, 2a-3 tests use
-**synthetic** `{leaf_chunk, c1_layers, c2_layers, TreeContext}` vectors from
+**synthetic** `{WidePath, TreeContext}` vectors from
 existing `shekyl-tx-builder` tests / KATs — these stand in for the curve-tree
 client's output (§3.0.4), **not** mainnet chain sync. The seam 2A codes against
 is "verified, locally-computed path for output X at reference block B"; the
@@ -1798,7 +1797,7 @@ step 2), never read from a daemon field.
    `shekyl-tx-wire` crate, `shekyl-engine-core`, and `shekyl-io` ownership all
    rejected with named reopening criteria (§4).
 3. **`TransferDetails` FCMP fields (reframed by §3.0):** branch layers
-   (`c1_layers` / `c2_layers`) and `leaf_chunk` are **not** sourced from
+   (`WidePath::c1` / `c2`) and the leaf chunk (`WidePath::leaf`) are **not** sourced from
    `TransferDetails` — they are assembled locally by the curve-tree client
    (§3.0.4). `TransferDetails` supplies the output's **identity and tree
    position** (`global_output_index`, `output_key`, `commitment`
@@ -1913,7 +1912,7 @@ step 2), never read from a daemon field.
 - `docs/V3_WALLET_DECISION_LOG.md` — fee priority mapping, payment ID dropped
 - `rust/shekyl-tx-builder/src/lib.rs` — signing pipeline documentation
 - `rust/shekyl-tx-builder/src/sign.rs` — two-phase `sign_transaction` / `sign_pqc_auths` (C4 source)
-- `rust/shekyl-tx-builder/src/types.rs` — `SpendInput` / `LeafEntry` / `TreeContext` (the path vessel)
+- `rust/shekyl-tx-builder/src/types.rs` — `SpendInput` / `TreeContext` (the path vessel; the path is `shekyl_fcmp::WidePath`)
 - `rust/shekyl-fcmp/src/proof.rs` — `ShekylFcmpProof` (aggregate blob) / `ProveResult.pseudo_outs` / `verify` (C6 source); `KeyImage` re-export (C7)
 - `rust/shekyl-engine-core/src/engine/traits/key.rs` — `TxToSign` / `TxInputSigningContext` / `FcmpPlusPlusContext` / `TxSignatures` forward declarations (F2 vessel)
 - `rust/shekyl-crypto-pq/src/key_image.rs` — `KeyImage` newtype; non-normalizing `from_canonical_bytes` (C7)

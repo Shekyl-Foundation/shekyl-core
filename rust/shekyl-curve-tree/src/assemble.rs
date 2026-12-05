@@ -86,11 +86,12 @@ pub(crate) mod marked;
 /// the batch holds the one tree all its paths are to
 /// ([`AssembledPaths::tree`]).
 ///
-/// `c1_layers`/`c2_layers` are node x-coordinate scalars, each layer the
-/// **full chunk including the path node** (siblings are not excluded),
-/// ordered bottom-to-top, matching the FCMP++ prover's `Path`. The C3
-/// invariant `c1_layers.len() + c2_layers.len() + 1 == tree_depth` holds on
-/// a successful assembly (the leaf layer is the `+1`; the root layer is
+/// The branches ([`WidePath::c1`], [`WidePath::c2`]) are node x-coordinate
+/// scalars, each layer the **whole chunk including the path node**
+/// (siblings are not excluded) held at its layer's width, zero past the real
+/// children, ordered bottom-to-top, matching the FCMP++ prover's `Path`.
+/// The C3 invariant `c1.len() + c2.len() + 1 == tree_depth` holds on a
+/// successful assembly (the leaf layer is the `+1`; the root layer is
 /// excluded — it is the prover's `TreeRoot`).
 ///
 /// A path is read, never built, outside this crate:

@@ -1661,11 +1661,19 @@ chunks, and the re-offer is held *with the captures present* — asserted on the
 rows, not the verdict, because the verdict alone would also come from a rule
 that never reconciled.
 
-**Unspent only**, in all three sources: the ledger's flag, the seal's own
-pruning of spent funding records, and the result's observed key images.
-Capture serves spending, and a spent output's chunks are plaintext rows for
-nothing. The set is offered every refresh, so an output a reorg makes
-unspent again is picked up when its flag flips.
+**Held until the spend is final** (`CA-7`, Rick 2026-12-04). A ledger output
+or detection stays in the offer while it is unspent, and after its spend until
+the spend is `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` deep, judged from the
+ledger's flag and height or the result's observed key images; a reorg inside
+that margin makes it spendable again. Past the margin the refresh names it in
+`OwnedSet::spent`, and the client releases it
+(`CurveTreeClient::release_owned`): it leaves the registry, and every chunk
+over its position that no remaining output is due is deleted, from the table
+and the held set. The persona's funding records leave the seal when its scan
+sees their spend, which it reads only at the archival reorg depth, and the
+client releases what a whole offer stops naming
+(`CurveTreeClient::release_unoffered`). A spent output's chunks are then no
+longer rows every spend reads for nothing. The set is offered every refresh.
 
 **What the instrument times now.** `shekyl-wss-q1b-bench`'s `assemble_once`
 timed the rebuild through #931; it now registers the rig's inputs outside the
