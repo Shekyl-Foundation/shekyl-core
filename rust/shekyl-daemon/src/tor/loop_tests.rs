@@ -35,11 +35,12 @@ use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
 use shekyl_tor_supervisor::{DaemonTorConfig, DaemonTorControl, InstanceRoot};
 use tokio::sync::watch;
 
+use super::host::{ForwardNoted, NetworkDraws, NodeBeside, NodeHost};
 use super::node::actor::{Line, NodeArrival, NodeInbox, NodeOwner, NodeWoken};
 use super::node::TorSetting;
 use super::{
-    drive, prepare, Drive, Inboxes, ManagedStart, OnionSource, PinSource, Prepared, Supervises,
-    Supervisor, SupervisorEnd,
+    drive, prepare, Drive, Inboxes, ManagedStart, NodeDrive, OnionSource, PinSource, Prepared,
+    Supervises, Supervisor, SupervisorEnd,
 };
 
 struct NoSync;
@@ -357,6 +358,7 @@ fn supervise_fed(
         ..
     } = prepared;
     let network = network(dir, feeds);
+    let forward = ForwardNoted::default();
     let task = tokio::spawn(drive(
         supervises,
         policy,
@@ -366,6 +368,7 @@ fn supervise_fed(
         Inboxes {
             node: node_inbox,
             instance: inbox,
+            forward: forward.clone(),
         },
         network,
     ));
@@ -373,6 +376,7 @@ fn supervise_fed(
         Supervisor {
             node_owner,
             owner,
+            forward,
             task: Some(task),
             managed,
         },
@@ -395,7 +399,7 @@ fn supervise(dir: &Path, tor: VerifiedTorBinary, policy: super::Policy) -> Super
 
 /// A managed Tor's driver for `pin` and `onion`, its root `dir/data/tor`,
 /// beside a node layer's inbox nobody reads: what it reports goes nowhere.
-pub(super) fn start_drive(dir: &Path, pin: PinSource, onion: OnionSource) -> Drive {
+pub(super) fn start_drive(dir: &Path, pin: PinSource, onion: OnionSource) -> NodeDrive {
     start_drive_reporting(dir, pin, onion).0
 }
 
@@ -405,7 +409,7 @@ fn start_drive_reporting(
     dir: &Path,
     pin: PinSource,
     onion: OnionSource,
-) -> (Drive, NodeInbox, NodeOwner) {
+) -> (NodeDrive, NodeInbox, NodeOwner) {
     let data_dir = dir.join("data");
     std::fs::create_dir_all(&data_dir).expect("the data directory");
     let (prepared, feeds) = prepare(None);
@@ -426,8 +430,15 @@ fn start_drive_reporting(
             socks_timeout: super::SOCKS_TIMEOUT,
         },
         inbox,
-        node_inbox.poster(),
-        network,
+        NodeHost::new(network.clone(), node_inbox.poster()),
+        NodeBeside::new(
+            node_inbox.poster(),
+            network.clone(),
+            18_021,
+            ForwardNoted::default(),
+        ),
+        &network.engine(),
+        Box::new(NetworkDraws::new(network)),
     )
     .expect("the driver");
     (drive, node_inbox, node_owner)
@@ -839,7 +850,7 @@ fn the_networks_verdict_reaches_hiding_and_the_status_through_the_node_layer() {
 
 /// A driver for a persistent onion: its guard manager is loaded from the
 /// onion's own guard directory under `dir` when the root is claimed.
-pub(super) fn persistent(dir: &Path) -> Drive {
+pub(super) fn persistent(dir: &Path) -> NodeDrive {
     start_drive(
         dir,
         PinSource::Discover(None),

@@ -28,6 +28,8 @@ shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 # The one Node (DRS-X N1): the store, ingest, the pool, chain sync and the
 # network built from the plan.
 shekyl-node = { path = "../shekyl-node" }
+# The managed Tor's probe delays, drawn from the CSPRNG (TOR_SUPERVISOR_LIFT_ROUND.md §5.3).
+shekyl-draw-rng = { path = "../shekyl-draw-rng" }
 # The network's types and the Tor supervisor's verbs on it.
 shekyl-p2p = { path = "../shekyl-p2p" }
 # The platform probes, the process hardening and the panic hook.

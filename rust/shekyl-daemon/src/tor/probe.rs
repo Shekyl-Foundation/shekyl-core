@@ -16,56 +16,52 @@
 //! ([`Drive::round_stuck`]), and every open round when the sink dropped
 //! events ([`Drive::round_resync`]).
 
-use shekyl_p2p::ProbeHandshake;
-use shekyl_timing_engine::Tick;
 use shekyl_tor_control_client::control::{DescriptorKey, HsDescEvent, UploadRounds};
-use shekyl_tor_control_client::supervisor::{
-    directory_input_of, round_inputs, Inbound, InboundCause, Input,
-};
-use shekyl_tor_supervisor::{probe_own_onion, Said};
+use shekyl_tor_control_client::supervisor::{directory_input_of, round_inputs, Inbound, Input};
+use shekyl_tor_supervisor::{probe_own_onion, Beside, InstanceHost, Said};
 use tokio::task::JoinHandle;
 
 use super::Drive;
 
-/// The probe in flight: its nonce, and the dial carrying the request.
+/// The probe in flight: the host's hold on its nonce, and the dial carrying
+/// the request.
 ///
-/// Drop removes the nonce on this task, then aborts the dial. The dial
+/// Drop releases the hold on this task, then aborts the dial. The dial
 /// task holds only the request bytes, so aborting it cannot erase a nonce
 /// a later probe has minted.
-pub(super) struct Flight {
-    handshake: Option<ProbeHandshake>,
+pub(super) struct Flight<Held> {
+    held: Option<Held>,
     task: JoinHandle<()>,
 }
 
-impl Drop for Flight {
+impl<Held> Drop for Flight<Held> {
     fn drop(&mut self) {
         // The nonce leaves the set before the dial is aborted, and it
         // leaves on this task. A handshake that arrives after that is not
         // this probe. Fields drop after this body, so the nonce has to go
         // here, ahead of the abort.
-        self.handshake.take();
+        self.held.take();
         self.task.abort();
     }
 }
 
-impl Drive {
+impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// Dial this node's own onion with a fresh probe nonce (§4.5). The
     /// managed route and the onion are read now (`TSR-F10`). The nonce
     /// stays on this driver until [`Self::cancel_probe`].
     pub(super) fn probe(&mut self) -> Input {
-        let isolation = std::sync::Arc::clone(self.managed.probe_pair.shared());
         self.cancel_probe();
         let Some(service) = self.service.clone() else {
             return Input::ProbeNotDialed;
         };
-        let Some(proxy) = self.network.managed_route(&isolation) else {
+        let Some(proxy) = self.host.probe_route(&self.managed.probe_pair) else {
             return Input::ProbeNotDialed;
         };
-        let Some(mut handshake) = self.network.mint_probe() else {
+        let Some(ticket) = self.host.mint_probe() else {
             return Input::ProbeNotDialed;
         };
-        let minted_at = handshake.minted_at.get();
-        let request = std::mem::take(&mut handshake.request);
+        let minted_at = ticket.minted_at.get();
+        let request = ticket.request;
         let port = self.virtual_port;
         let lines = self.lines();
         // The dial's end is the task's one message: its line.
@@ -76,7 +72,7 @@ impl Drive {
             lines.say(Said::ProbeDialEnded { elapsed_ms, dial });
         });
         self.probe = Some(Flight {
-            handshake: Some(handshake),
+            held: Some(ticket.held),
             task,
         });
         self.say(Said::Probing);
@@ -103,7 +99,7 @@ impl Drive {
         }
         if let Some(rounds) = self.rounds.as_mut() {
             let marks = rounds.observe(event);
-            for input in round_inputs(&marks, || self.network.probe_delay_draw()) {
+            for input in round_inputs(&marks, || self.draws.next_u64()) {
                 if let Input::UploadRoundEnded { tally, .. } = &input {
                     self.say(Said::RoundEnded(*tally));
                 }
@@ -129,7 +125,7 @@ impl Drive {
         else {
             return Vec::new();
         };
-        round_inputs(&[mark], || self.network.probe_delay_draw())
+        round_inputs(&[mark], || self.draws.next_u64())
     }
 
     /// The sink dropped events since the last look: an open round's ends may
@@ -146,58 +142,31 @@ impl Drive {
             .as_mut()
             .map(UploadRounds::resync)
             .unwrap_or_default();
-        round_inputs(&marks, || self.network.probe_delay_draw())
+        round_inputs(&marks, || self.draws.next_u64())
     }
 
     /// Publish the inbound facet on the managed route's link. Before a route
     /// is installed there is nothing to name; [`Self::publish_route`]
     /// publishes the core's facet when one is.
-    pub(super) fn publish_inbound(&self, inbound: Inbound) {
-        let Some(incarnation) = self.incarnation else {
+    pub(super) fn publish_inbound(&mut self, inbound: Inbound) {
+        let Some(mark) = self.route else {
             return;
         };
-        let facet = link_inbound(inbound);
-        if self.network.publish_tor_inbound(incarnation, facet) {
-            tracing::info!(target: "tor", "this node's onion: {facet:?}");
-        }
+        // The boot's onion, whether or not it has been published yet: a
+        // facet before the first publish still names it.
+        let onion = self.managed.onion.service_id().clone();
+        self.host.inbound(mark, &onion, inbound);
     }
 }
 
-impl Drive {
+impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// Tor reported a clock jump while Running (§4.5, "Overdue"): draw the
     /// probe's delay from the CSPRNG, as a round's probe does. Tor's own
     /// `ClockJumped` is already said; the probe says itself when it runs,
     /// and does not while the clock is named. The draw is never said: its
     /// point is that no directory can predict the probe.
-    pub(super) fn jump_probe(&self) -> Input {
+    pub(super) fn jump_probe(&mut self) -> Input {
         self.say(Said::JumpProbeDrawn);
-        Input::JumpProbeDrawn {
-            draw: self.network.probe_delay_draw(),
-        }
-    }
-}
-
-/// The core's inbound facet as the link carries it. The core's clock is the
-/// process clock the link's ticks read.
-fn link_inbound(inbound: Inbound) -> shekyl_p2p::InboundFacet {
-    use shekyl_p2p::{InboundCause as LinkCause, InboundFacet};
-    match inbound {
-        Inbound::NotOffered => InboundFacet::NotOffered,
-        Inbound::Publishing { .. } => InboundFacet::Publishing,
-        Inbound::Reachable { evidence_at } => InboundFacet::Reachable {
-            evidence_at: Tick::new(evidence_at),
-        },
-        Inbound::Unreachable { cause, since } => InboundFacet::Unreachable {
-            cause: match cause {
-                InboundCause::ProbeTimedOut => LinkCause::ProbeTimedOut,
-                InboundCause::UploadsRefused => LinkCause::UploadsRefused,
-                InboundCause::ClockBehind { .. } => LinkCause::ClockBehind,
-                InboundCause::DescriptorNotFound => LinkCause::DescriptorNotFound,
-                InboundCause::PublishedElsewhere => LinkCause::PublishedElsewhere,
-                InboundCause::GuardsRefused => LinkCause::GuardsRefused,
-                InboundCause::GuardsUnfilled => LinkCause::GuardsUnfilled,
-            },
-            since: Tick::new(since),
-        },
+        Input::JumpProbeDrawn { draw: self.draw() }
     }
 }

@@ -3753,6 +3753,7 @@ dependencies = [
  "shekyl-daemon-config",
  "shekyl-daemon-rpc",
  "shekyl-difficulty",
+ "shekyl-draw-rng",
  "shekyl-logging",
  "shekyl-network",
  "shekyl-node",

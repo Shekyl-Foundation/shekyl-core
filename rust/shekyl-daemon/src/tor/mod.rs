@@ -31,8 +31,10 @@ use std::time::Duration;
 use shekyl_daemon_config::sections::Tor;
 use shekyl_daemon_rpc::chain_facts::FactsFault;
 use shekyl_daemon_rpc::tor_facts::{TorFacts, TorFuture, TorHandle};
+use shekyl_draw_rng::RelayRng;
 use shekyl_node::Network;
-use shekyl_p2p::{DownCause, SupervisorFeeds, TOR_SOCKS_TIMEOUT};
+use shekyl_p2p::{SupervisorFeeds, TOR_SOCKS_TIMEOUT};
+use shekyl_timing_engine::Handle;
 use shekyl_timing_engine::{Clock, EngineError, MonotonicClock, OwnerClass};
 use shekyl_tor_control_client::binary::{
     discover_and_verify, discover_and_verify_at, TorBinaryError,
@@ -50,24 +52,29 @@ use shekyl_tor_control_client::supervisor::{
 use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMode};
 use shekyl_tor_status::{held_at_start_sentence, install_sentence, TorStatus};
 use shekyl_tor_supervisor::{
-    space_needed, sweep_stale_data_dirs, ClaimedRoot, DaemonTorControl, DaemonTorStartError,
-    InstanceRoot, IsolationPair, KeptDataDir, RootRefused, Said, TorDeath,
+    space_needed, sweep_stale_data_dirs, Beside, ClaimedRoot, DaemonTorControl,
+    DaemonTorStartError, InstanceHost, InstanceRoot, IsolationPair, KeptDataDir, RootRefused,
+    RouteDown, RouteMark, Said, TorDeath,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 mod guards;
+mod host;
 mod inbox;
 #[cfg(all(test, unix))]
 mod loop_tests;
 mod node;
 pub(crate) mod onion_key;
 mod probe;
+#[cfg(all(test, unix))]
+mod publish_tests;
 mod requests;
 mod said;
 #[cfg(test)]
 mod trace_tests;
 
+use self::host::{ForwardNoted, NetworkDraws, NodeBeside, NodeHost};
 use self::inbox::{inbox, Arrival, Changed, Inbox, Left, Owner, Timer, Wanted, Woken};
 use self::node::actor::{
     node_inbox, Line, NodeActor, NodeArrival, NodeAsker, NodeInbox, NodeOwner, NodePoster,
@@ -215,6 +222,8 @@ fn feeds(node: &NodePoster, instance: inbox::Poster) -> SupervisorFeeds {
 pub struct Supervisor {
     node_owner: NodeOwner,
     owner: Owner,
+    /// The forward listener as noted, for the node layer's address line.
+    forward: ForwardNoted,
     /// The loop's task, until [`Self::ended`] has read its end.
     task: Option<JoinHandle<Result<(), SupervisorEnd>>>,
     /// Whether it runs this node's Tor (`tor = managed`).
@@ -251,6 +260,10 @@ pub enum SupervisorEnd {
     /// this Tor holds no confirmed pin: a broken promise between the core
     /// and this driver (`TSR-W1`). Nothing is published.
     UnpinnedPublish,
+    /// The core asked for a publish, and this driver holds no route: a
+    /// broken promise between the core and this driver, which asks for the
+    /// route before the onion (§0.3 item 9). Nothing is published.
+    UnroutedPublish,
     /// The core asked for a guard pin, and this driver holds no managed
     /// guard manager: a broken promise between the core and this driver
     /// (`TSR-W1`). A per-boot onion's Tor keeps its own guards, and the
@@ -280,6 +293,7 @@ impl SupervisorEnd {
             }
             Self::NoScheduler(_)
             | Self::UnpinnedPublish
+            | Self::UnroutedPublish
             | Self::NoGuardManager
             | Self::Returned
             | Self::Panicked(_)
@@ -309,6 +323,9 @@ impl std::fmt::Display for SupervisorEnd {
             ),
             Self::UnpinnedPublish => f.write_str(
                 "the Tor supervisor stopped: it was asked to publish this node's onion before its guards were pinned",
+            ),
+            Self::UnroutedPublish => f.write_str(
+                "the Tor supervisor stopped: it was asked to publish this node's onion before its route was up",
             ),
             Self::NoGuardManager => f.write_str(
                 "the Tor supervisor stopped: it was asked to pin this node's onion guards, and it holds no guard manager",
@@ -368,6 +385,9 @@ impl Supervisor {
 
     /// The zone host's forward listener, once step 8 has bound it.
     pub fn note_forward(&self, forward: SocketAddr) {
+        // The node layer's copy first: the instance's publish names this
+        // listener, and the address line reads the copy.
+        self.forward.note(forward);
         self.owner.forward(forward);
     }
 
@@ -401,6 +421,7 @@ impl Supervisor {
         Self {
             node_owner,
             owner,
+            forward: ForwardNoted::default(),
             task: Some(task),
             managed: false,
         }
@@ -553,6 +574,7 @@ pub fn begin(
         ..
     } = prepared;
     let data_dir = data_dir.to_path_buf();
+    let forward = ForwardNoted::default();
     let task = handle.spawn(drive(
         supervises,
         policy(),
@@ -562,12 +584,14 @@ pub fn begin(
         Inboxes {
             node: node_inbox,
             instance: inbox,
+            forward: forward.clone(),
         },
         network,
     ));
     Supervisor {
         node_owner,
         owner,
+        forward,
         task: Some(task),
         managed,
     }
@@ -615,10 +639,13 @@ impl Supervises {
     }
 }
 
-/// The supervisor's two inboxes: the node layer's, and the managed Tor's.
+/// What the daemon reaches the supervisor's two actors through: the node
+/// layer's inbox, the managed Tor's, and the forward listener as the daemon
+/// notes it, which the node layer's address line names.
 struct Inboxes {
     node: NodeInbox,
     instance: Inbox,
+    forward: ForwardNoted,
 }
 
 /// The supervisor: the node layer under every setting, and beside it, under
@@ -641,7 +668,11 @@ async fn drive(
         tor: supervises.setting(),
         clearnet_on,
     };
-    let Inboxes { node, instance } = inboxes;
+    let Inboxes {
+        node,
+        instance,
+        forward,
+    } = inboxes;
     // The render names Tor's directory: the root a managed Tor writes in.
     let tor_root = data_dir.join(TOR_ROOT_NAME);
     let Supervises::Managed { pin, onion } = supervises else {
@@ -661,7 +692,17 @@ async fn drive(
         root: InstanceRoot::at(&tor_root),
         socks_timeout: SOCKS_TIMEOUT,
     };
-    let managed = Drive::start(start, instance, to_node, network.clone())?.run();
+    let host = NodeHost::new(network.clone(), to_node.clone());
+    let beside = NodeBeside::new(to_node, network.clone(), virtual_port, forward);
+    let managed = Drive::start(
+        start,
+        instance,
+        host,
+        beside,
+        &network.engine(),
+        Box::new(NetworkDraws::new(network.clone())),
+    )?
+    .run();
     let node = NodeActor::new(connectors, node, network, Some(to_instance), tor_root)?.run();
     tokio::pin!(managed, node);
     tokio::select! {
@@ -742,16 +783,19 @@ impl ManagedBoot {
     }
 }
 
-impl Drive {
+impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// The managed Tor's driver, its core started and the forward listener
     /// at start folded; the supervisor's end when a scheduler or the managed
-    /// Tor's secrets are not to be had. `node` is where it reports to the
-    /// node layer.
+    /// Tor's secrets are not to be had. `host` is its domain, and `beside`
+    /// whoever keeps facts beside it. Its waits are owned on `engine`, and
+    /// its probe delays are `draws`' (§5.3).
     fn start(
         start: ManagedStart,
         inbox: Inbox,
-        node: NodePoster,
-        network: Network,
+        host: H,
+        beside: B,
+        engine: &Handle<MonotonicClock>,
+        draws: Box<dyn RelayRng + Send>,
     ) -> Result<Self, SupervisorEnd> {
         let ManagedStart {
             pin,
@@ -761,7 +805,6 @@ impl Drive {
             root,
             socks_timeout,
         } = start;
-        let engine = network.engine();
         let owner = engine
             .register(OwnerClass::Housekeeping)
             .map_err(SupervisorEnd::NoScheduler)?;
@@ -787,7 +830,9 @@ impl Drive {
             step,
             clock,
             managed,
-            node,
+            host,
+            beside,
+            draws,
             root,
             claimed: None,
             socks_timeout,
@@ -797,7 +842,6 @@ impl Drive {
             timer,
             forward: None,
             virtual_port,
-            network,
             service: None,
             rounds: None,
             dropped_seen: 0,
@@ -806,7 +850,7 @@ impl Drive {
             control: None,
             kept: None,
             next_pin: PinCheck::Start,
-            incarnation: None,
+            route: None,
             generation: 0,
             held: None,
             launch: None,
@@ -856,16 +900,21 @@ impl Drive {
 }
 
 /// The process, the directory, and the route. The phase lives in [`Core`].
-struct Drive {
+struct Drive<H: InstanceHost, B: Beside> {
     core: Core,
     step: Step,
     /// The process clock: the network's, which the dialer's stamps are on.
     clock: MonotonicClock,
     /// What the Tor this daemon launches holds for the boot.
     managed: ManagedBoot,
-    /// The node layer's inbox: where this loop reports, and asks for its
-    /// lines (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3).
-    node: NodePoster,
+    /// The instance's domain: its route, verdict and words go there, and its
+    /// probe's route and bytes come from there (§3.1).
+    host: H,
+    /// Whoever keeps facts beside the instance: its reports, and each
+    /// publish's onion (§0.3 items 7 and 9).
+    beside: B,
+    /// The probe delays' draw source, this instance's own (§5.3).
+    draws: Box<dyn RelayRng + Send>,
     /// The managed Tor's root as the daemon named it.
     root: InstanceRoot,
     /// The root, once this driver has claimed it: everything this Tor writes
@@ -887,9 +936,6 @@ struct Drive {
     /// The zone host's forward listener, once bound.
     forward: Option<SocketAddr>,
     virtual_port: u16,
-    /// The network the route, the onion and the inbound facet are
-    /// published on, and the probe is minted and dialed through.
-    network: Network,
     /// The onion as last sent to Tor (`ADD_ONION`).
     service: Option<ServiceId>,
     /// That onion's descriptor upload rounds (`TSR-Q5`).
@@ -898,14 +944,15 @@ struct Drive {
     dropped_seen: u64,
     /// The probe in flight. The nonce lives on this driver; aborting the
     /// dial does not erase it ([`probe::Flight`]).
-    probe: Option<probe::Flight>,
+    probe: Option<probe::Flight<H::Held>>,
     /// Tor's sampled view at the last Running sample, logged when it changes.
     network_view: NetworkView,
     control: Option<DaemonTorControl>,
     kept: Option<KeptDataDir>,
     /// Which check of the Tor binary the next pin is.
     next_pin: PinCheck,
-    incarnation: Option<u64>,
+    /// The route as the host named it, while one is up.
+    route: Option<RouteMark>,
     /// The incarnation a death or a bootstrap transition must name to be
     /// folded. It moves at each spawn and each reap, so the stop's own
     /// death is not a second fault.
@@ -925,6 +972,10 @@ struct Drive {
     /// promise), taken at the next pass before anything else runs.
     ending: Option<SupervisorEnd>,
 }
+
+/// The daemon's managed Tor driver: its host and the node layer beside it.
+#[cfg(test)]
+type NodeDrive = Drive<NodeHost, NodeBeside>;
 
 /// What [`Drive::perform`] decided for the loop.
 enum Performed {
@@ -952,7 +1003,7 @@ impl Acted {
     }
 }
 
-impl Drive {
+impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// Run until the daemon stops the loop, or until a Tor action is asked
     /// with no managed Tor. Either way the work that holds a Tor or a
     /// directory ends first. `Err` is that ask.
@@ -1011,7 +1062,10 @@ impl Drive {
         // Tor was down at the stop: the directory held for its respawn ends
         // here, the same way.
         if let Some(kept) = self.kept.take() {
-            self.say(Said::Retirement(kept.retire().await));
+            // Awaited before `say` borrows the driver: a borrow held across
+            // the wait would ask every host to be `Sync`.
+            let retirement = kept.retire().await;
+            self.say(Said::Retirement(retirement));
         }
         ending.map_or(Ok(()), Err)
     }
@@ -1048,7 +1102,7 @@ impl Drive {
         while let Some(item) = queue.pop_front() {
             let action = match item {
                 Produced::Report(report) => {
-                    self.node.post(NodeArrival::Report(report));
+                    self.beside.report(report);
                     continue;
                 }
                 Produced::Act(action) => action,
@@ -1174,11 +1228,11 @@ impl Drive {
                 Acted::fold(Vec::new())
             }
             Action::TakeDown => {
-                self.withdraw_route(DownCause::ProcessExited);
+                self.withdraw_route(RouteDown::Exited);
                 Acted::fold(Vec::new())
             }
             Action::StopRoute => {
-                self.withdraw_route(DownCause::ProcessStopped);
+                self.withdraw_route(RouteDown::Stopped);
                 Acted::fold(Vec::new())
             }
             Action::StopChild => Acted::Stop,
@@ -1345,17 +1399,16 @@ impl Drive {
     /// the supervisor, so the link is always there to take it; the core's
     /// `HostAbsent` input, for a zone host not yet bound, has no producer.
     fn publish_route(&mut self, route: ManagedRunning) -> Input {
-        let installed = self.network.publish_managed_running(route.socks());
-        self.incarnation = Some(installed);
+        self.route = Some(self.host.route_up(route.socks()));
         // A facet decided before the route was in has no incarnation to
         // name until now.
         self.publish_inbound(self.core.status().inbound);
         Input::RouteInstalled
     }
 
-    fn withdraw_route(&mut self, cause: DownCause) {
-        if let Some(id) = self.incarnation.take() {
-            let _fell = self.network.publish_tor_down(id, cause);
+    fn withdraw_route(&mut self, cause: RouteDown) {
+        if let Some(mark) = self.route.take() {
+            self.host.route_down(mark, cause);
         }
     }
 
@@ -1393,7 +1446,12 @@ impl Drive {
 
     /// Say `said` through the daemon's renderer (§3.5).
     pub(super) fn say(&self, said: Said) {
-        said::say(said, &self.node);
+        self.host.say(said);
+    }
+
+    /// The next probe delay draw, from this instance's own source (§5.3).
+    pub(super) fn draw(&mut self) -> u64 {
+        self.draws.next_u64()
     }
 
     fn now(&self) -> u64 {

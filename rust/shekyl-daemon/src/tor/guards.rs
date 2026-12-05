@@ -39,7 +39,7 @@ use shekyl_tor_control_client::vanguard_rotation::{
     RotationError, VanguardManager, VanguardsAbort, VanguardsActive, VanguardsError, VanguardsMode,
     VanguardsWarning,
 };
-use shekyl_tor_supervisor::Said;
+use shekyl_tor_supervisor::{Beside, InstanceHost, Said};
 
 use super::requests::Answer;
 use super::{Drive, SupervisorEnd};
@@ -116,7 +116,7 @@ fn unix_seconds(at: SystemTime) -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-impl Drive {
+impl<H: InstanceHost, B: Beside> Drive<H, B> {
     fn guard_slot(&mut self) -> Result<&mut GuardSlot, SupervisorEnd> {
         self.managed
             .guards
@@ -270,11 +270,11 @@ mod tests {
     };
 
     use super::super::loop_tests::{on_the_loops_runtime, persistent, start_drive};
-    use super::super::{Drive, OnionSource, PinSource, SupervisorEnd};
+    use super::super::{OnionSource, PinSource, SupervisorEnd};
 
     /// The guard manager, read when the root is claimed: claimed here first,
     /// as a launch would.
-    fn guard_slot(drive: &mut Drive) -> &mut super::GuardSlot {
+    fn guard_slot(drive: &mut super::super::NodeDrive) -> &mut super::GuardSlot {
         drive
             .claimed_root()
             .expect("the root is not refused")
@@ -294,7 +294,7 @@ mod tests {
 
     /// Bring the core to Running with its pin in flight. The driver has not
     /// sent it: the manager is still home.
-    fn pin_in_flight(drive: &mut Drive) -> u64 {
+    fn pin_in_flight(drive: &mut super::super::NodeDrive) -> u64 {
         let core = &mut drive.core;
         core.on(
             Input::PinAccepted {

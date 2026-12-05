@@ -31,7 +31,6 @@
 //! [`Core::in_flight`]: shekyl_tor_control_client::supervisor::Core::in_flight
 
 use std::future::Future;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,8 +48,8 @@ use shekyl_tor_control_client::vanguard_rotation::{
     VanguardManager, VanguardsAbort, VanguardsActive,
 };
 use shekyl_tor_supervisor::{
-    ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, DaemonTorStartError,
-    KeptDataDir, OnionPow, Said, SpawnError,
+    Beside, ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError,
+    DaemonTorStartError, InstanceHost, KeptDataDir, OnionPow, RouteMark, Said, SpawnError,
 };
 
 use super::inbox::Arrival;
@@ -95,9 +94,9 @@ pub(super) enum Answer {
         sample: Result<ControlReply, DaemonTorStartError>,
         consensus: Option<(Result<ControlReply, DaemonTorStartError>, Option<u64>)>,
     },
-    /// `ADD_ONION`'s outcome, for the forward listener it named.
+    /// `ADD_ONION`'s outcome, on the route it was sent on.
     Added {
-        forward: SocketAddr,
+        mark: RouteMark,
         outcome: Result<ServiceId, DaemonTorPublishError>,
     },
     /// A guard pin's outcome, and the manager it took, coming home. A
@@ -168,7 +167,7 @@ impl Answer {
     }
 }
 
-impl Drive {
+impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// Send the request `action` names: the core has just put it in flight.
     /// Returns what the loop answers at once, `Replied` last; empty when a
     /// task answers. `Err` when the action needs a managed Tor and this
@@ -531,6 +530,12 @@ impl Drive {
         let Some(forward) = self.forward else {
             return Ok(Some(vec![Input::ForwardAbsent]));
         };
+        // The core asks for the route before the onion, and the route is up
+        // as soon as it is asked for; a publish with none is a broken
+        // promise between the core and this driver.
+        let Some(mark) = self.route else {
+            return Err(super::SupervisorEnd::UnroutedPublish);
+        };
         let service = onion.service_id().clone();
         self.rounds = Some(match &self.rounds {
             Some(previous) => previous.next_publication(service.clone()),
@@ -548,7 +553,7 @@ impl Drive {
                     OnionPow::Enabled,
                 )
                 .await;
-            Answer::Added { forward, outcome }
+            Answer::Added { mark, outcome }
         });
         Ok(None)
     }
@@ -556,8 +561,8 @@ impl Drive {
     /// `HSFETCH` this node's own onion after a first probe miss: Tor refreshes
     /// its client view of that one address (`TSR-Q14`). Whatever Tor answers,
     /// the second probe follows, a fresh delay later.
-    fn send_refetch(&self, number: u64) -> Option<Vec<Input>> {
-        let draw = self.network.probe_delay_draw();
+    fn send_refetch(&mut self, number: u64) -> Option<Vec<Input>> {
+        let draw = self.draw();
         let (Some(asker), Some(service)) = (self.asker(), self.service.clone()) else {
             return Some(vec![Input::DescriptorRefetched { draw }]);
         };
@@ -582,7 +587,7 @@ impl Drive {
     /// this service's current descriptor, asked off the loop (§4.5). No
     /// control, or no service yet, is no descriptor; an ask that fails is a
     /// process fault.
-    fn send_check(&self, number: u64) -> Option<Vec<Input>> {
+    fn send_check(&mut self, number: u64) -> Option<Vec<Input>> {
         // The list and the open-upload reading are one moment: which rounds
         // are young chooses what the list holds, and the check keeps this
         // reading rather than the live rounds, which may end while the
@@ -597,7 +602,7 @@ impl Drive {
                     .into_iter()
                     .map(|upload| DirectoryFetch {
                         upload,
-                        draw: self.network.probe_delay_draw(),
+                        draw: self.draws.next_u64(),
                     })
                     .collect()
             })
@@ -740,7 +745,7 @@ impl Drive {
                 sample,
                 consensus,
             } => self.sampled(reads_network, sample, consensus),
-            Answer::Added { forward, outcome } => vec![self.added(forward, outcome)],
+            Answer::Added { mark, outcome } => vec![self.added(mark, outcome)],
             // Answered above.
             Answer::Guards { .. } => Vec::new(),
         };
@@ -824,21 +829,17 @@ impl Drive {
         inputs
     }
 
+    /// A live `ADD_ONION` answer. Whoever keeps facts beside the instance
+    /// hears every successful publish, before the core folds it (§0.3
+    /// item 9); a stale answer never reaches here.
     fn added(
         &mut self,
-        forward: SocketAddr,
+        mark: RouteMark,
         outcome: Result<ServiceId, DaemonTorPublishError>,
     ) -> Input {
         match outcome {
             Ok(service) => {
-                self.network
-                    .note_own_onion(service.as_str(), self.virtual_port);
-                tracing::info!(
-                    target: "global",
-                    "Tor is up: overlay inbound is published at {}.onion:{}, forwarded from {forward}",
-                    service.as_str(),
-                    self.virtual_port,
-                );
+                self.beside.published(mark, &service);
                 Input::OnionPublished
             }
             Err(error) => {
