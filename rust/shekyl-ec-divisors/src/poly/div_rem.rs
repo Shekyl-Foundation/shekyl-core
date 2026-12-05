@@ -45,6 +45,7 @@ fn pop_zero<F: Zeroize + PrimeField>(slice: &mut Box<[F]>) {
     }
 }
 
+#[allow(unsafe_code)]
 fn append_zeroes<F: Zeroize + PrimeField>(slice: &mut Box<[F]>, zeroes: usize) {
     let mut appended = Box::new_uninit_slice(slice.len() + zeroes);
     {

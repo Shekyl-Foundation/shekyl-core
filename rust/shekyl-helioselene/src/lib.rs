@@ -3,6 +3,7 @@
 // First-party in shekyl-core since 2026-11-29; upstream changes are read and ported by review.
 // Licence: MIT (LICENSE). See README.md, "Provenance".
 
+#![deny(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc = include_str!("../README.md")]
 #![no_std]
