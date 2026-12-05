@@ -52,8 +52,7 @@ rulings change what the floor device must read:
    twenty flooding peers on the device itself, each phase's CPU recorded
    for the daemon and for the rig.
 
-The packaged testnet daemon is stopped for the session and restarted after
-it.
+Nothing else runs on the device during the session.
 
 ## What each figure decides
 

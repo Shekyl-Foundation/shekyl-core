@@ -35,8 +35,7 @@ first reconcile is the figure that reads it.
    while the node is held behind, the flood once it is synchronised, no
    flood), twenty flooding peers on the device itself.
 
-The packaged testnet daemon is stopped for the session and restarted
-after it.
+Nothing else runs on the device during the session.
 
 ## What each figure decides
 
