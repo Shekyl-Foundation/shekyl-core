@@ -225,7 +225,12 @@ subtle = { version = "2", default-features = false }'
 ALL3="x86_64-unknown-linux-gnu riscv32imac-unknown-none-elf thumbv7em-none-eabihf"
 mkws subject       "$ALL3" "" abort "cb055:$CB055" "dfg050:$DFG050"
 mkws subject-noslp "x86_64-unknown-linux-gnu" ', "-C", "no-vectorize-slp"' abort "cb055:$CB055" "dfg050:$DFG050"
-mkws helio         "$ALL3" "" abort "helio:$HELIO"
+# helioselene reads its secrets through shekyl-ct-barrier, which has an
+# audited value barrier for x86_64 and aarch64 only and refuses to build for
+# any other target (since 2026-11-29). The 32-bit stand-ins therefore no
+# longer compile the shipped code, so helio is x86_64 alone; aarch64 is the
+# dynamic test's.
+mkws helio         "x86_64-unknown-linux-gnu" "" abort "helio:$HELIO"
 # CA-3 probe: SSE2 double-precision instructions on secret operands, x86_64
 # only (the instructions are x86's). No dependency beyond the template's.
 mkws fpprobe       "x86_64-unknown-linux-gnu" "" abort "fpprobe:"
