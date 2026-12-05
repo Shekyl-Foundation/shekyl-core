@@ -495,6 +495,37 @@ Rick ruled all three as recommended on 2026-12-05.
 - **RV-Q3. The connector tells the owner what it committed — RULED: the message.** `tip_moved` carries `Extended { parent, blocks }`. The other way is a new chain read of a block's txids and key images, which the owner would make for every block. Ruled: the message, since the connector holds the block already and the read would be one more surface on the store.
 - **RV-Q4. An emission's two proofs — RULED: keep the result.** Keep J25's backing proof and auth signature re-verified every block, as §5h's "in full" does today; or keep their result with the entry while the reference's anchor stands, as step 1's pass is kept. Ruled: keep the result, keyed by the anchor, in the F-B PR; the full path then re-reads the archival facts every block but verifies no proof again.
 
+### As built (F-B, #1636)
+
+**RV-Q2, design point 1.** `door::AtTip` is the tip's facts, read once per tip from one view: the tip, `c`, the rule set, the claim of every header in CEN-I11's window (`ReferenceClaims::in_window`) and the relay floors. `door::judge` takes it and refuses one read at another tip (`DoorFault::TipMoved`). The owner keeps one `AtTip` until the tip moves, and the reconcile, the fresh walk, the carried bodies and the relayed lane all judge against it. The pre-pass (`Pool::needing_step1`) reads the same claims and makes no chain read.
+
+**RV-Q3, design point 2.** It is built differently from the text above in four ways:
+
+- **The message is the connector's.** The follower does not know what was committed; the connector holds each block when its write commits. So `TipChange` is its own message, sent before the tip is published (`NodeDoor::committed`), not a field of `tip_moved`. `Extended` lists each block's tip, its parent and the key images its transactions spend; `Rewound` covers a pop or a switch. `Connector::tip_moved` takes the change, so each of its four call sites names which one it is.
+- **The pool keeps a ledger.** `committed.rs` holds the blocks told since the last *finished* reconcile, not `judged_at`, which admissions move. A reconcile looks up only when all of these hold:
+  - every block from that reconcile's tip to its own tip was told, parent to child;
+  - every admission since was at a tip on that path;
+  - no `Rewound` came;
+  - the ledger is within CEN-I11's span (95 blocks), past which no spend judged at its base still stands.
+
+  A block the pool was not told of, a pop, or an admission off the path sends every entry to the door until a reconcile finishes.
+- **The lookup is a filter in front of the door, in the one reconcile loop.** A held spend with nothing staged is kept, with only the policy run at the new floors, when:
+  - its pass stands on the extension, which the validator decides (`StatelessPass::stands_on_extension`: an ordinary spend whose pass holds under the new window's claims, with a verified reference);
+  - and no block on the way spent one of its key images.
+
+  Every other entry goes to the door as before, so every refusal is the door's own: a mined spend (its key images were spent), a double spend (I7), an aged-out spend (I11). There is no txid set; a block that mines a spend spends its key images. A schedule step needs no separate check, because no pass holds under another rule set. Bond posts and emission claims go to the door every time.
+- **No reference-height index.** An aged-out spend no longer stands, so it goes to the door. The pre-pass then runs its step 1 again on a worker, as before the change, and I11 refuses it. Today's cost stays for those entries: one step 1 each, on a worker, not on the owner's thread. The floor measurement below says whether it matters. If it does, the fix is the door's, not a second index.
+
+`Reconciled::recheck` says which path ran (`Recheck::Door`, or `Lookup` with the count that stood). The follower logs it.
+
+**The proof, as built so far.** `pool_lookup_tests` runs over real spends with the production wiring: the connector tells the owner, and the owner reconciles. One block mines a spend and a rival of another, and pushes a third's reference out of the window. The owner's lookup and a pool never told of the block, judged at the door, decide the same entries for the same reasons (Mined, I7, I11, and one kept by lookup) and hold the same entries and key images. An untold block and a pop each send every entry to the door. A told block after a door reconcile is looked up again. `committed_tests` pins the ledger's conditions one by one. Each condition, the spent-image check, and the connector's send have a red edit that fails.
+
+**Still to land in this PR.**
+
+- RV-Q4, J25's two proofs kept by the anchor: a chain-rules commit with its own red edit.
+- The Chain L replay above, two pools block by block, with every cause it names, including a fee refusal after a floor rises, which the short scenario cannot produce.
+- The floor device's reconcile at the design load.
+
 ## 6. Wargame
 
 | Risk | Answer |
