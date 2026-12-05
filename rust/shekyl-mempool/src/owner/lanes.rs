@@ -160,6 +160,13 @@ pub struct Charge {
     amount: usize,
 }
 
+impl Charge {
+    /// The bytes it holds of its source's bound.
+    pub(super) const fn amount(&self) -> usize {
+        self.amount
+    }
+}
+
 impl Drop for Charge {
     fn drop(&mut self) {
         self.bound.held.fetch_sub(self.amount, Ordering::AcqRel);
