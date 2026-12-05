@@ -9,6 +9,7 @@
 
 use std::mem::size_of;
 use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
@@ -340,6 +341,10 @@ fn every_shape_the_door_admits_holds_at_most_its_bound_per_charged_byte() {
     );
 }
 
+/// How long a test waits for the owner to answer its operator before it
+/// fails: a stalled owner fails the test, never hangs the suite.
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+
 /// A running owner over an empty chain store, held behind so a session's
 /// offers wait at it holding their charges, each session's bound `budget`
 /// bytes. Fields drop in order: the owner stops before its files go.
@@ -365,7 +370,7 @@ impl HeldBehind {
             .operator()
             .read_held()
             .expect("the owner runs")
-            .recv()
+            .recv_timeout(ANSWER_WAIT)
             .expect("the owner answers its operator");
         matches!(answer.try_recv(), Err(mpsc::TryRecvError::Empty))
     }
