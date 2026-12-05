@@ -68,5 +68,15 @@ default-features = false
 version = "^1.5"
 default-features = false
 
+[dev-dependencies.dalek-ff-group]
+package = "shekyl-ed25519"
+path = "../shekyl-ed25519"
+features = ["std"]
+
+[dev-dependencies.rand_chacha]
+version = "0.3"
+features = ["std"]
+default-features = false
+
 [lints]
 workspace = true
