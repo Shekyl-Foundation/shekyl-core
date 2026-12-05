@@ -70,6 +70,10 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
    changes nothing else. **`Beside` lands under the same condition** (Rick,
    2026-12-04; §11 item 2): if `TSR-W3` is dropped or so re-scoped, the same
    PR folds `Beside` back into the node layer's reports and drops `Alone`.
+   **So does `DataDirs::Durable`** (Rick, 2026-12-05; §6): it lands in `L2`,
+   tested on real Tor, STAGED under rule 23 with `TSR-W3` as its consumer.
+   If `TSR-W3` is dropped or so re-scoped, the same PR deletes the
+   variant.
 9. **There is no principal Tor.** A wallet's own traffic goes through its
    daemon, and there is one persona per wallet process. The topology is the
    daemon and one or more persona processes on one host (§1).
@@ -211,14 +215,14 @@ persona holds one Tor instance:
 
 Today the only production Tor launches are:
 
-- the daemon's, through `shekyl-tor-supervisor/src/ephemeral/spawn.rs:213` (`shekyl-tor-control-daemon` until the fold);
+- the daemon's, through `shekyl-tor-supervisor/src/ephemeral/spawn.rs:245` (`shekyl-tor-control-daemon` until the fold);
 - the persona host's, through `shekyl-p-host/src/host.rs:422–481`, which calls
   `WalletTorControl::spawn` (`shekyl-tor-control-wallet/src/service.rs:487`).
 
-So no process holds two instances. In-process isolation (§5.1) is a property
-the crate keeps so that this stays a choice of topology, never a constraint of
-the code. Cross-process isolation (§5.2–§5.4) is the one the topology actually
-exercises.
+So no process holds two instances. The crate's source gate (§5.1) keeps two
+instances in one process possible, so that this stays a choice of topology,
+never a constraint of the code. Isolation is tested across processes
+(§5.1–§5.4), because that is the topology that runs.
 
 The persona's serving chain, re-read at the pin, runs in this order:
 
@@ -669,27 +673,69 @@ nothing new (`TSR-F23`).
 
 ## 5. `TSR-Q20`: isolation, as tests
 
-### 5.1 In-process: "share nothing" defined so that a test can fail
+### 5.1 Isolation: two processes on real Tor
 
-Two instances in one process **share nothing** when two things hold:
+Production runs one instance per process (§1). So isolation is tested as it
+runs: two processes on one machine, each with its own real Tor and its own
+root. An in-process test of two instances against a stand-in Tor would check
+a configuration that never runs, against a Tor that answers as the test
+expects, so there is none (Rick, 2026-12-05).
 
-- **No crate-level `static`.** The shared crate declares no `static`, no
-  `thread_local!` and no `OnceLock`/`LazyLock` outside `const`. This is a
-  source gate in the crate's tests
-  (`shekyl-tor-supervisor/src/share_nothing.rs`). It fails on the
-  first one added.
-- **Drive one, the other stays the same.** Instance A is driven through a full
-  cycle: launch, publish, a probe arrival, a miss, a republish, a death, a
-  respawn. Its host's call log equals the log of an A that ran alone on the
-  same inputs, `ManualClock` and draws, while instance B runs its own different
-  cycle in the same process. The same holds with A and B swapped. A shared
-  queue, cell, counter, draw source or table would make the logs differ.
+**The isolation test.** It is
+`two_instances_in_two_processes_share_nothing`
+(`shekyl-tor-supervisor/src/isolation_live_tests.rs`), an ignored live test
+listed in the `tor-pin-verify` live job. The test starts each instance as a
+child process and drives it through its standard input and output. In `L2`
+the instances are daemon-style: a per-boot onion, per-boot directories, and
+a host that recognises its probe in the daemon's own nonce table on the Tor
+connector. `TSR-W3` runs the test again with the daemon and a persona.
 
-A test has no way to prove that two instances in one process are
-indistinguishable to a reader, because a test can only compare logs. So that
-claim is made per process: there is one instance per process (§1).
+- **Its subject (rule 47).** Both Tors bootstrap, both onions are published,
+  and each instance recognises its own probe and judges its onion
+  reachable. The test fails unless all of this happens.
+- **Recognition stays with its instance.** A writes a nonce it minted
+  through Tor to B's onion. B's listener reads it, and B's table refuses
+  it. A's table recognises the same bytes.
+- **A's churn leaves B alone.** A's Tor is killed and respawns. A is then
+  stopped and started again, and that start's sweep runs in A's root.
+  Throughout, B's root does not change: B's directory, its cache, and an
+  entry planted there under the sweep's prefix all stay. B's route never
+  falls, and B's onion still carries B's own nonce to B.
+- **One root, one claim.** A third process started on A's root while A runs
+  ends with `RootRefused::Held`, refused by the real lock. A does not
+  notice.
 
-Process-wide state outside the crate, each with a disposition:
+**The gate** (Rick, 2026-12-05). The test runs outside CI wherever CI
+cannot carry it: on the build VMs (Linux and Windows) and on the Windows
+host, each claimed first in shekyl-dev's usage ledger. Each run is recorded
+in shekyl-dev with the commit SHA and the logs. A PR body links the record
+and names no host (rule 37).
+
+- **Merge gate.** #1615 leaves draft only with a recorded run at its head.
+  The same holds for any later PR that touches the crate's root, its sweep,
+  its probe recognition or `DataDirs`: it merges only with a recorded run
+  at its head.
+- **Release gate.** Every alpha cut has a run. From `TSR-W3` on, the run is
+  with the daemon and a persona.
+
+The crate's README states the gate beside the code it guards.
+
+**The source gate.** The shared crate declares no `static`, no
+`thread_local!` and no `OnceLock`/`LazyLock` outside `const`, and registers
+no actor by name (`shekyl-tor-supervisor/src/share_nothing.rs`). The gate
+fails on the first one added. It keeps two instances in one process
+possible, so that the topology stays a choice and never a constraint of the
+code. It is no evidence about the topology that runs: only the isolation
+test is.
+
+**Stand-ins remain where a real Tor cannot be made to fail.** The loop
+tests' frozen and quiet stand-in Tors inject faults on command (a Tor that
+stops answering, a Tor that never bootstraps). A real Tor cannot be made to
+produce those faults. Those tests are about the driver's handling of the
+faults, not about isolation.
+
+Process-wide state outside the crate, which a second instance in the same
+process would meet, each with a disposition:
 
 | State | Where | What it holds | Disposition |
 | --- | --- | --- | --- |
@@ -765,8 +811,9 @@ the one-time refetch and guard draw in its body.
 
 Each instance owns the draw source its host hands it at start (§3.2). The
 probe's delay, the path check's delay and the clock-jump probe draw only from
-it. The two-instance test in §5.1 hands A and B distinct deterministic sources
-and checks that each instance's delays follow its own. Independent draws make
+it. The source is a value the instance holds (`Start::draws`), and the source
+gate (§5.1) refuses a process-wide one in the crate, so no two instances
+draw from one source. Independent draws make
 the delays independent. They do **not** make two co-located instances
 unlinkable (§10, `TSR-F20`).
 
@@ -791,10 +838,10 @@ lines cannot reach another process's file through this code.
 
 | Difference | Daemon | Persona | Disposition |
 | --- | --- | --- | --- |
-| **Data directory** | A new directory per boot. One kept for a respawn inside the boot (`TSR-Q1`). The directory cache as a sibling (`TSR-Q8`), guard state as a sibling (`TSR-Q15`, `TSR-Q2` as amended). Retired by tombstone (`data_dir.rs:1–25`) | One durable directory, reused across incarnations and sessions (`service.rs:394–400`, DQ-T0.7) | `DataDirs::PerBoot` or `DataDirs::Durable`, a value at start. Both live in the shared crate under the root (§5.2). The persona's cache is its own directory, never shared (§11.1) |
+| **Data directory** | A new directory per boot. One kept for a respawn inside the boot (`TSR-Q1`). The directory cache as a sibling (`TSR-Q8`), guard state as a sibling (`TSR-Q15`, `TSR-Q2` as amended). Retired by tombstone (`data_dir.rs:1–25`) | One durable directory, reused across incarnations and sessions (`service.rs:394–400`, DQ-T0.7) | `DataDirs::PerBoot` or `DataDirs::Durable`, a value at start (`Start::dirs`). Both live in the shared crate under the root (§5.2). The durable directory is `tor-data` in the root, outside the sweep's prefix. Every launch reuses it, including the one the core would give a fresh directory after a run of failed launches, because a fresh directory would redraw the guards Tor keeps in it. Nothing retires it. It takes the directory cache only when a launch makes it. The persona's cache is its own directory, never shared (§11.1). `Durable` is STAGED for `TSR-W3` (§0.2 item 8); its tests run on real Tor (`durable_live_tests.rs`) |
 | **Bootstrap** | The core's bootstrap judgment and its progress window | A 300 s kill (`service.rs:279, 305, 770`) | The 300 s kill goes at `TSR-W3`. The persona takes the core's judgment |
-| **The binary's source** | `Action::CheckPin` before the first launch and before every respawn (`core/mod.rs:759–762`, `shekyl-tor-supervisor/src/driver/mod.rs:597`) | A re-check on every spawn (`service.rs:17–23`) | One mechanism already: the core's `CheckPin`. `TSR-W3` deletes the wallet's re-check |
-| **SOCKS** | `SocksPort auto`, discovered (`ephemeral/spawn.rs:227`, `parse_socks_listeners`) | The same (`service.rs:35–42`) | The same shape. The address goes to `route_up` |
+| **The binary's source** | `Action::CheckPin` before the first launch and before every respawn (`core/mod.rs:759–762`, `shekyl-tor-supervisor/src/driver/mod.rs:602`) | A re-check on every spawn (`service.rs:17–23`) | One mechanism already: the core's `CheckPin`. `TSR-W3` deletes the wallet's re-check |
+| **SOCKS** | `SocksPort auto`, discovered (`ephemeral/spawn.rs:249`, `parse_socks_listeners`) | The same (`service.rs:35–42`) | The same shape. The address goes to `route_up` |
 | **Key and guards** | Per boot or persistent. Guards managed only when persistent | Always persistent (seed-derived), so guards always managed | The value at start (§3.2) |
 | **Stream cap and PoW** | `MaxStreams = 8`, PoW on | The spec's value with close-circuit on, PoW on | The value at start |
 | **Respawn timing** | The core's backoff, per instance | The wallet's own backoff (`service.rs:24–28`) | The core's backoff, per instance. `TSR-W3` deletes the wallet's |
@@ -1040,8 +1087,9 @@ The lift has two validation surfaces, so it is **two PRs** (rule 119; Rick,
     `guards.rs`, `probe.rs` and `requests.rs`. The `loop_tests.rs` tests
     that run through the node layer and a real network stay in the daemon,
     unchanged (§0.3 item 8).
-  - The `Said` table test, the source gates (§5.1) and the two-instance test
-    (§5.1) are new tests.
+  - The `Said` table test, the source gate (§5.1), the isolation test across
+    two processes (§5.1) and the durable directory's tests (§6) are new
+    tests.
 
 ### 9.2 Acceptance, as the brief sets it
 

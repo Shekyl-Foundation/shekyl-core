@@ -48,9 +48,15 @@
 
 mod data_dir;
 mod driver;
+#[cfg(test)]
+mod durable_live_tests;
 pub mod ephemeral;
 mod host;
 mod isolation;
+#[cfg(test)]
+mod isolation_live_tests;
+#[cfg(test)]
+mod live_instance;
 pub mod probe;
 mod root;
 mod said;
@@ -58,7 +64,7 @@ mod said;
 pub mod stand_in;
 mod start;
 
-pub use data_dir::{space_needed, sweep_stale_data_dirs, KeptLog, TOR_WRITE_HEADROOM};
+pub use data_dir::{space_needed, sweep_stale_data_dirs, DataDirs, KeptLog, TOR_WRITE_HEADROOM};
 pub use driver::inbox::{
     inbox as instance_inbox, DeadlinePost, HostInput, Inbox as InstanceInbox,
     Owner as InstanceOwner, Poster as InstancePoster, Timer, Wanted,

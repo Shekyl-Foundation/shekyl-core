@@ -21,8 +21,8 @@ use shekyl_tor_control_client::supervisor::{Inbound, Policy, Report};
 use super::inbox::inbox;
 use super::Drive;
 use crate::{
-    Beside, InstanceHost, InstanceRoot, IsolationPair, OnionPorts, OnionSource, PinSource,
-    ProbeTicket, RouteDown, RouteMark, Said, Start,
+    Beside, DataDirs, InstanceHost, InstanceRoot, IsolationPair, OnionPorts, OnionSource,
+    PinSource, ProbeTicket, RouteDown, RouteMark, Said, Start,
 };
 
 /// The onion's port in every driver test.
@@ -161,6 +161,7 @@ pub(super) fn test_drive(
                 recorded: recorded.clone(),
             },
             root: InstanceRoot::at(data_dir.join("tor")),
+            dirs: DataDirs::PerBoot,
             onion,
             pin,
             ports: OnionPorts {

@@ -162,7 +162,12 @@ impl Answer {
             | Self::Held {
                 kept: Some(kept), ..
             }
-            | Self::Launched(Err((_, Some(kept)))) => vec![Said::Retirement(kept.retire().await)],
+            | Self::Launched(Err((_, Some(kept)))) => kept
+                .retire()
+                .await
+                .map(Said::Retirement)
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -329,13 +334,17 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             self.hold(async move {
                 let stopped = stray.stop_for_respawn().await;
                 lines.say(Said::Kept(stopped.saved));
-                lines.say(Said::Retirement(stopped.directory.retire().await));
+                if let Some(retirement) = stopped.directory.retire().await {
+                    lines.say(Said::Retirement(retirement));
+                }
             });
         }
         // The policy read against the directory actually held. A fresh
-        // policy retires a held directory; a kept policy reuses one; either
-        // with nothing held creates one.
-        let plan = directory.plan(self.kept.take());
+        // policy retires a held per-boot directory; a kept policy reuses one;
+        // either with nothing held creates one. A durable directory is
+        // reused whatever the policy.
+        let dirs = self.dirs;
+        let plan = dirs.plan(directory, self.kept.take());
         let events = self.events.clone();
         let socks_timeout = self.socks_timeout;
         let free_space = self.free_space;
@@ -345,18 +354,24 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         self.hold_later(number, async move {
             let (retired, reuse) = match plan {
                 DirectoryPlan::Retire(previous) => {
-                    lines.say(Said::Retirement(previous.replace().await));
+                    if let Some(retirement) = previous.replace().await {
+                        lines.say(Said::Retirement(retirement));
+                    }
                     (true, None)
                 }
                 DirectoryPlan::New => (false, None),
                 DirectoryPlan::Reuse(directory) => (false, Some(directory)),
             };
-            // A new directory is swept of earlier incarnations, unless the
-            // retirement just swept them. A reused directory is left as it is.
-            let new_directory = reuse.is_none();
-            if new_directory && !retired {
+            // With no directory reused, the root is swept of earlier
+            // incarnations, unless the retirement just swept it. A reused
+            // directory is left as it is. The sweep never reaches a durable
+            // directory: its name is outside the sweep's prefix.
+            let held = reuse.is_some();
+            if !held && !retired {
                 sweep_stale_data_dirs(&root, None);
             }
+            // A directory this launch makes takes the cache's copy too.
+            let new_directory = !held && dirs.makes_one(&root);
             if let Some(input) =
                 space_short(&root, new_directory, free_space, |said| lines.say(said))
             {
@@ -385,6 +400,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                     DaemonTorConfig {
                         tor_binary: binary,
                         root,
+                        dirs,
                         events,
                         reply_deadline: REPLY_BOUND,
                         socks_timeout,

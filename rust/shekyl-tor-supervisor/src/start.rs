@@ -23,7 +23,7 @@ use shekyl_tor_control_client::control::SocksTimeout;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{Cause, Input, Policy};
 
-use crate::{InstanceRoot, RootRefused};
+use crate::{DataDirs, InstanceRoot, RootRefused};
 
 /// Where the instance's onion key comes from.
 pub enum OnionSource {
@@ -103,6 +103,9 @@ pub struct Start<H, B> {
     /// The instance's root, unclaimed: the driver claims it before its
     /// first launch (§0.3 item 8).
     pub root: InstanceRoot,
+    /// Whether each launch takes a new directory in the root or its one
+    /// durable directory (§6).
+    pub dirs: DataDirs,
     /// Where the onion's key comes from.
     pub onion: OnionSource,
     /// Where the binary comes from.

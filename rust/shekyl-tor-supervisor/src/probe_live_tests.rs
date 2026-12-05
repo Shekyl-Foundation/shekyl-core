@@ -129,6 +129,7 @@ fn subscribed_config(
 ) -> DaemonTorConfig {
     DaemonTorConfig {
         tor_binary: binary,
+        dirs: crate::DataDirs::PerBoot,
         root,
         events,
         reply_deadline: Duration::from_secs(30),

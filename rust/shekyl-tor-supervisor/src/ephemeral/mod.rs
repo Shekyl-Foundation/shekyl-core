@@ -36,7 +36,7 @@ use shekyl_tor_control_client::control::{
 use shekyl_tor_control_client::directory_cache;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 
-use crate::data_dir::{EphemeralDataDir, KeptLog};
+use crate::data_dir::{DataDirs, EphemeralDataDir, InstanceDir, KeptLog};
 use crate::ClaimedRoot;
 
 mod asker;
@@ -77,7 +77,8 @@ const DEL_ONION_UNKNOWN: u16 = 552;
 ///
 /// Every instance-identifying input is a parameter (PWD-E9): the binary
 /// witness and the DataDirectory *parent* arrive from the caller; this crate
-/// creates a unique subdirectory and retires it on teardown. The onion's ports
+/// creates the directory in it, per boot or durable as [`DataDirs`] says, and
+/// retires a per-boot one on teardown. The onion's ports
 /// are *not* here — they belong to [`DaemonTorControl::publish`], which runs
 /// after the caller has bound its inbound listener.
 pub struct DaemonTorConfig {
@@ -88,6 +89,8 @@ pub struct DaemonTorConfig {
     /// The instance's root: this boot's data directory, the directory cache
     /// and a persistent onion's guards all live in it.
     pub root: Arc<ClaimedRoot>,
+    /// Whether the launch takes a new directory or the root's durable one.
+    pub dirs: DataDirs,
     /// Events the supervisor reads. One sink lives for the boot; each
     /// incarnation gets a clone.
     pub events: EventSink,
@@ -262,9 +265,9 @@ pub struct DaemonTorControl {
     handshake: Option<oneshot::Sender<()>>,
     /// Where a persistent onion's guards are written back at a clean stop.
     guard_state: Option<directory_cache::GuardState>,
-    /// Declared last so a plain drop retires the directory after the actor
+    /// Declared last so a plain drop retires a per-boot directory after the actor
     /// (and therefore the child) has been dropped.
-    data_dir: Option<EphemeralDataDir>,
+    data_dir: Option<InstanceDir>,
 }
 
 impl DaemonTorControl {
@@ -278,7 +281,7 @@ impl DaemonTorControl {
     /// `None` after a stop has taken it.
     #[must_use]
     pub fn data_path(&self) -> Option<&Path> {
-        self.data_dir.as_ref().map(EphemeralDataDir::path)
+        self.data_dir.as_ref().map(InstanceDir::path)
     }
 
     /// Bootstrap reached the ready gate.
@@ -465,8 +468,9 @@ impl DaemonTorControl {
     /// Bounded teardown at the daemon's stop (`TOR_SUPERVISOR.md` §4.7): the
     /// actor's graceful stop, which closes the owning control connection and
     /// reaps the child within `SHUTDOWN_GRACE`, killing it past that; then the
-    /// cache and guard write-back; then the directory is retired and its
-    /// tombstone deleted under [`TOMBSTONE_DELETE_BOUND`]. On a wedged actor,
+    /// cache and guard write-back; then a per-boot directory is retired and
+    /// its tombstone deleted under [`TOMBSTONE_DELETE_BOUND`]. A durable
+    /// directory stays. On a wedged actor,
     /// kill and proceed — the child reap is backstopped by `kill_on_drop` and
     /// by the owning control connection, whose close exits tor.
     pub async fn shutdown(mut self) -> Teardown {
@@ -476,8 +480,8 @@ impl DaemonTorControl {
         // stay. A respawn stop is this same write-back.
         let saved = self.save_kept(&exit).await;
         let retirement = match self.data_dir.take() {
-            Some(dir) => Some(retire(dir).await),
-            None => None,
+            Some(InstanceDir::PerBoot(dir)) => Some(retire(dir).await),
+            Some(InstanceDir::Durable(_)) | None => None,
         };
         Teardown {
             exit,
@@ -560,7 +564,7 @@ pub struct Teardown {
     /// The directory cache and, for a persistent onion, its guards.
     pub saved: KeptSave,
     /// What became of the directory and Tor's log. `None` when the control
-    /// held no directory.
+    /// held no directory, or held the durable one, which is not retired.
     pub retirement: Option<Retirement>,
 }
 
@@ -741,6 +745,7 @@ pub(crate) mod tests {
     fn config_with(binary: VerifiedTorBinary, root: Arc<ClaimedRoot>) -> DaemonTorConfig {
         DaemonTorConfig {
             tor_binary: binary,
+            dirs: crate::DataDirs::PerBoot,
             root,
             events: EventSink::unsubscribed(),
             reply_deadline: Duration::from_secs(30),
@@ -803,7 +808,7 @@ pub(crate) mod tests {
         )
         .unwrap();
 
-        let retirement = old.replace().await;
+        let retirement = old.replace().await.expect("a per-boot directory retires");
         let KeptLog::Kept(kept) = retirement.log else {
             panic!(
                 "the replaced incarnation's log is kept: {:?}",

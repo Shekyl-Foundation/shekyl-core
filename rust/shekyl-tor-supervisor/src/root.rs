@@ -40,7 +40,8 @@ use shekyl_tor_control_client::directory_cache::GuardState;
 pub const LOCK_FILE_NAME: &str = "instance.lock";
 
 /// One instance's root as its host names it: a directory, not yet claimed.
-/// The instance claims it ([`Self::claim`]) before it writes anything there.
+/// The instance claims it, taking its lock, before its first launch writes
+/// anything there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanceRoot {
     dir: PathBuf,

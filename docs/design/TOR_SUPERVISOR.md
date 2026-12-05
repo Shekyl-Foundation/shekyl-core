@@ -2320,10 +2320,12 @@ There is no principal Tor: a wallet's own traffic goes through its daemon.
 On one host there is one `shekyld`, holding at most one instance (the
 managed Tor, or none under `off` or an operator's Tor), and zero or more
 wallet processes, each serving at most one persona, and each persona
-holding one instance. So no process holds two instances. The crate still
-keeps two instances in one process apart (the round's §5.1: a source gate
-refuses any process-wide state in it), so that this stays a choice of
-topology and never a constraint of the code.
+holding one instance. So no process holds two instances. The crate's
+source gate refuses any process-wide state in it, so that this stays a
+choice of topology and never a constraint of the code. Isolation is tested
+as the topology runs: two processes, each with its own real Tor and root
+(the round's §5.1, which also holds the gate a PR touching the crate's
+root, sweep, probe recognition or data directories must pass).
 
 The driver serves several Tor instances, the daemon's and each persona's,
 so it is the place where identity domains could leak into each other.

@@ -91,6 +91,7 @@ fn an_upload_before_the_add_onion_reply_is_read() {
         let up = DaemonTorControl::spawn_keeping(
             DaemonTorConfig {
                 tor_binary: tor,
+                dirs: crate::DataDirs::PerBoot,
                 root: drive
                     .claimed_root()
                     .expect("the Tor root")

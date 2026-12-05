@@ -3,26 +3,28 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Per-boot tor `DataDirectory` for an instance (PWD-E7), inside its root
-//! ([`ClaimedRoot`]).
+//! An instance's tor `DataDirectory`, inside its root ([`ClaimedRoot`]),
+//! as [`DataDirs`] says: one per boot, or one durable directory.
 //!
-//! The wallet supervisor keeps a durable data directory — vanguards and a
-//! stable onion need one. The daemon posture is ephemeral for identity by
-//! default: a new onion every boot, and nothing identity-bearing (guards,
-//! keys, the onion) joins this boot to the next. Tor's public directory cache
-//! is the exception (`TSR-Q8`): it lives in [`CACHE_DIR_NAME`], a sibling this
-//! sweep does not touch. So is a persistent onion's guard state
-//! (`TSR-Q15`): `tor-guard-state-<service id>`, also a sibling the sweep
-//! leaves, and its key is the operator's file, never in this directory. The
-//! per-boot directory is a unique 0700 subdirectory of the root, never
-//! reused.
-//!
-//! A directory ends by being retired (`TOR_SUPERVISOR.md` §4.7, §4.10): Tor's
-//! log moves out to `ephemeral-tor-<id>.log` in the root, then the directory is
-//! renamed to `ephemeral-tor-<id>.tomb`. Both names carry the sweep's prefix,
-//! so the next start's sweep removes them. Deleting the tombstone is the
-//! caller's, off the stop path and under a bound
+//! **Per boot** (the daemon): ephemeral for identity by default, a new onion
+//! every boot, and nothing identity-bearing (guards, keys, the onion) joins
+//! this boot to the next. Tor's public directory cache is the exception
+//! (`TSR-Q8`): it lives in [`CACHE_DIR_NAME`], a sibling the sweep does not
+//! touch. So is a persistent onion's guard state (`TSR-Q15`):
+//! `tor-guard-state-<service id>`, also a sibling the sweep leaves, and its
+//! key is the operator's file, never in this directory. The per-boot
+//! directory is a unique 0700 subdirectory of the root, never reused across
+//! boots. It ends by being retired (`TOR_SUPERVISOR.md` §4.7, §4.10): Tor's
+//! log moves out to `ephemeral-tor-<id>.log` in the root, then the directory
+//! is renamed to `ephemeral-tor-<id>.tomb`. Both names carry the sweep's
+//! prefix, so the next start's sweep removes them. Deleting the tombstone is
+//! the caller's, off the stop path and under a bound
 //! ([`crate::ephemeral::TOMBSTONE_DELETE_BOUND`]).
+//!
+//! **Durable** (a persona, `TSR-W3`): one directory, [`DURABLE_DIR_NAME`],
+//! reused by every incarnation and every start, so Tor keeps its guards and
+//! vanguards in its own `state` (`TOR_SUPERVISOR_LIFT_ROUND.md` §6). It is
+//! never retired, and its name is outside the sweep's prefix.
 
 use std::fs;
 use std::io;
@@ -31,6 +33,7 @@ use std::sync::Arc;
 
 use shekyl_tor_control_client::control::LOG_FILE_NAME;
 use shekyl_tor_control_client::directory_cache::DirectoryCache;
+use shekyl_tor_control_client::supervisor::{DirectoryPlan, LaunchDirectory};
 
 use crate::ClaimedRoot;
 
@@ -45,6 +48,53 @@ const KEPT_LOG_SUFFIX: &str = ".log";
 /// The public directory cache. Not a sweep target: it does not start with
 /// [`DIR_PREFIX`].
 pub(crate) const CACHE_DIR_NAME: &str = "tor-directory-cache";
+
+/// The durable `DataDirectory`. Not a sweep target: it does not start with
+/// [`DIR_PREFIX`].
+pub(crate) const DURABLE_DIR_NAME: &str = "tor-data";
+
+/// The `DataDirectory` an instance's launches take (`TOR_SUPERVISOR_LIFT_ROUND.md`
+/// §6), a value at start.
+///
+/// `Durable` is STAGED (rule 23): its consumer is the persona host
+/// (`TSR-W3`), and it lands under the reversion clause the host trait and
+/// [`crate::Beside`] carry (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.2 item 8): if
+/// `TSR-W3` is dropped, or re-scoped so that no persona host starts an
+/// instance, the PR that folds the trait back deletes this variant too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataDirs {
+    /// A new directory per boot, kept for a respawn inside the boot and
+    /// retired at its end. The daemon's.
+    PerBoot,
+    /// One directory, reused by every launch of every start and never
+    /// retired. A launch the core would give a fresh directory, after a run
+    /// of failed launches, reuses it too: a fresh one would redraw the
+    /// guards Tor keeps there. A persona's.
+    Durable,
+}
+
+impl DataDirs {
+    /// This choice, read with the core's `directory` policy against the
+    /// directory `held` from the last incarnation. A durable directory is
+    /// never retired.
+    pub(crate) fn plan<T>(self, directory: LaunchDirectory, held: Option<T>) -> DirectoryPlan<T> {
+        match (self, held) {
+            (Self::PerBoot, held) => directory.plan(held),
+            (Self::Durable, Some(directory)) => DirectoryPlan::Reuse(directory),
+            (Self::Durable, None) => DirectoryPlan::New,
+        }
+    }
+
+    /// Whether a launch with no directory held would make one in `root`,
+    /// and so copy the directory cache into it: always per boot, and for a
+    /// durable directory only the first time.
+    pub(crate) fn makes_one(self, root: &ClaimedRoot) -> bool {
+        match self {
+            Self::PerBoot => true,
+            Self::Durable => !root.path().join(DURABLE_DIR_NAME).is_dir(),
+        }
+    }
+}
 
 /// Space Tor writes into a running `DataDirectory` beyond the cache it was
 /// given. It rebuilds its microdescriptor store at startup and every 30
@@ -175,6 +225,76 @@ impl Drop for EphemeralDataDir {
         if !self.path.as_os_str().is_empty() {
             let path = std::mem::take(&mut self.path);
             drop(retire_at(self.root.path(), &path));
+        }
+    }
+}
+
+/// The durable `DataDirectory` ([`DataDirs::Durable`]). It has no
+/// retirement and no `Drop`: nothing ends it but an operator.
+pub(crate) struct DurableDataDir {
+    path: PathBuf,
+    /// The root it lives in, held while it is in use.
+    root: Arc<ClaimedRoot>,
+}
+
+impl DurableDataDir {
+    /// The durable directory in `root`, made 0700 when it is not there yet.
+    /// `true` with it when this call made it: a made directory takes the
+    /// directory cache, an existing one already holds Tor's own.
+    pub(crate) fn open_in(root: &Arc<ClaimedRoot>) -> io::Result<(Self, bool)> {
+        let path = root.path().join(DURABLE_DIR_NAME);
+        let made = match fs::create_dir(&path) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+            Err(error) => return Err(error),
+        };
+        // An entry of that name that is not a directory (a file, or a link
+        // to one) is not Tor's directory: refused, never replaced.
+        if !fs::symlink_metadata(&path)?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} is not a directory", path.display()),
+            ));
+        }
+        if made {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        Ok((
+            Self {
+                path,
+                root: Arc::clone(root),
+            },
+            made,
+        ))
+    }
+}
+
+/// The `DataDirectory` one incarnation runs in, by what ends it: a per-boot
+/// directory is retired, a durable one is left where it is.
+pub(crate) enum InstanceDir {
+    /// A per-boot directory ([`DataDirs::PerBoot`]).
+    PerBoot(EphemeralDataDir),
+    /// The durable directory ([`DataDirs::Durable`]).
+    Durable(DurableDataDir),
+}
+
+impl InstanceDir {
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            Self::PerBoot(dir) => dir.path(),
+            Self::Durable(dir) => &dir.path,
+        }
+    }
+
+    /// The root this directory lives in.
+    pub(crate) fn root(&self) -> &Arc<ClaimedRoot> {
+        match self {
+            Self::PerBoot(dir) => dir.root(),
+            Self::Durable(dir) => &dir.root,
         }
     }
 }
@@ -447,6 +567,99 @@ mod tests {
         fs::write(guards.path().join("state"), b"Guard in=default\n").unwrap();
         sweep_stale_data_dirs(&root, None);
         assert!(guards.path().join("state").is_file());
+    }
+
+    /// **The sweep never reaches the durable directory**: its name is
+    /// outside the prefix, so Tor's `state` and cache in it survive every
+    /// sweep. Red edit: name it under [`DIR_PREFIX`], and the sweep removes
+    /// it.
+    #[test]
+    fn the_sweep_never_reaches_the_durable_directory() {
+        assert!(
+            !is_sweep_target(DURABLE_DIR_NAME),
+            "{DURABLE_DIR_NAME} must not match the ephemeral-tor sweep"
+        );
+        let parent = tempfile::tempdir().unwrap();
+        let root = claimed(&parent);
+        let (durable, made) = DurableDataDir::open_in(&root).unwrap();
+        assert!(made);
+        fs::write(durable.path.join("state"), b"Guard in=default\n").unwrap();
+        let stale = parent.path().join(format!("{DIR_PREFIX}deadbeef"));
+        fs::create_dir(&stale).unwrap();
+        sweep_stale_data_dirs(&root, None);
+        assert!(!stale.exists(), "the sweep ran");
+        assert_eq!(
+            fs::read(durable.path.join("state")).unwrap(),
+            b"Guard in=default\n"
+        );
+    }
+
+    /// The durable directory is made once, owner-only, and every later open
+    /// is the same directory with what Tor left in it. Red edit: make a new
+    /// directory on each open, and the second open reports it made and the
+    /// `state` is gone.
+    #[test]
+    fn the_durable_directory_is_made_once_and_reopened() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = claimed(&parent);
+        let (first, made) = DurableDataDir::open_in(&root).unwrap();
+        assert!(made, "the first open makes it");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&first.path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+        fs::write(first.path.join("state"), b"guards").unwrap();
+        let path = first.path.clone();
+        drop(first);
+        assert!(path.is_dir(), "a drop leaves it");
+        let (second, made) = DurableDataDir::open_in(&root).unwrap();
+        assert!(!made, "the second open finds it");
+        assert_eq!(second.path, path);
+        assert_eq!(fs::read(second.path.join("state")).unwrap(), b"guards");
+        assert!(!DataDirs::Durable.makes_one(&root));
+        assert!(DataDirs::PerBoot.makes_one(&root));
+    }
+
+    /// An entry of the durable directory's name that is not a directory is
+    /// refused, and left as it is. Red edit: remove it and make the
+    /// directory, and an operator's file is deleted.
+    #[test]
+    fn a_file_in_the_durable_directorys_place_is_refused() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = claimed(&parent);
+        let file = parent.path().join(DURABLE_DIR_NAME);
+        fs::write(&file, b"not Tor's").unwrap();
+        assert!(DurableDataDir::open_in(&root).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"not Tor's");
+    }
+
+    /// A durable directory is reused whatever the core's directory policy,
+    /// and per boot the policy decides. Red edit: pass the policy through
+    /// for `Durable`, and a run of failed launches retires the durable
+    /// directory.
+    #[test]
+    fn a_durable_directory_is_reused_whatever_the_policy() {
+        use shekyl_tor_control_client::supervisor::{DirectoryPlan, LaunchDirectory};
+        for policy in [LaunchDirectory::Fresh, LaunchDirectory::Kept] {
+            assert_eq!(
+                DataDirs::Durable.plan(policy, Some(7)),
+                DirectoryPlan::Reuse(7)
+            );
+            assert_eq!(
+                DataDirs::Durable.plan(policy, None::<u8>),
+                DirectoryPlan::New
+            );
+        }
+        assert_eq!(
+            DataDirs::PerBoot.plan(LaunchDirectory::Fresh, Some(7)),
+            DirectoryPlan::Retire(7)
+        );
+        assert_eq!(
+            DataDirs::PerBoot.plan(LaunchDirectory::Kept, Some(7)),
+            DirectoryPlan::Reuse(7)
+        );
     }
 
     /// Creating a directory sweeps nothing: the sweep is the caller's, so a

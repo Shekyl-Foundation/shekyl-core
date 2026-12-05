@@ -54,9 +54,9 @@ use tokio::task::JoinHandle;
 
 use crate::{
     classify_pin, space_needed, sweep_stale_data_dirs, Beside, ClaimedRoot, DaemonTorControl,
-    DaemonTorStartError, FreeSpace, InstanceEnd, InstanceHost, InstanceRoot, IsolationPair,
-    KeptDataDir, OnionPorts, OnionSource, PinSource, RootRefused, RouteDown, RouteMark, Said,
-    Start, TorDeath,
+    DaemonTorStartError, DataDirs, FreeSpace, InstanceEnd, InstanceHost, InstanceRoot,
+    IsolationPair, KeptDataDir, OnionPorts, OnionSource, PinSource, RootRefused, RouteDown,
+    RouteMark, Said, Start, TorDeath,
 };
 
 mod guards;
@@ -212,6 +212,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             host,
             beside,
             root,
+            dirs,
             onion,
             pin,
             ports,
@@ -250,6 +251,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             beside,
             draws,
             root,
+            dirs,
             claimed: None,
             socks_timeout,
             events: poster.events(),
@@ -338,6 +340,8 @@ struct Drive<H: InstanceHost, B: Beside> {
     /// or removes is in it, and its lock is held while this driver is.
     /// `None` until the first launch claims it (§0.3 item 8).
     claimed: Option<Arc<ClaimedRoot>>,
+    /// Whether each launch takes a new directory or the root's durable one.
+    dirs: DataDirs,
     /// Tor's SOCKS timeout, handed to every launch.
     socks_timeout: SocksTimeout,
     /// The sink Tor's control connection routes its events into. Each
@@ -480,8 +484,9 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         if let Some(kept) = self.kept.take() {
             // Awaited before `say` borrows the driver: a borrow held across
             // the wait would ask every host to be `Sync`.
-            let retirement = kept.retire().await;
-            self.say(Said::Retirement(retirement));
+            if let Some(retirement) = kept.retire().await {
+                self.say(Said::Retirement(retirement));
+            }
         }
         ending.map_or(Ok(()), Err)
     }

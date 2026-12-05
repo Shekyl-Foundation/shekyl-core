@@ -6,11 +6,11 @@
 //! The daemon's Tor supervisor (`TOR_SUPERVISOR.md` §4, increment 3;
 //! `TOR_SUPERVISOR_LIFT_ROUND.md` §3.3).
 //!
-//! Two actors in one task. The node layer ([`node`]) keeps the node's own
+//! Two actors in one task. The node layer (`node`) keeps the node's own
 //! facts under every `tor` setting and answers the RPC's asks. Under a
 //! managed Tor, beside it, runs the instance: `shekyl-tor-supervisor`'s
-//! driver, over the daemon's host ([`host`]), which publishes its route and
-//! facet on the network and renders what it says ([`said`]). The two reach
+//! driver, over the daemon's host (`host`), which publishes its route and
+//! facet on the network and renders what it says (`said`). The two reach
 //! each other only by messages.
 
 use std::net::SocketAddr;
@@ -31,7 +31,7 @@ use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{wire_cause, Policy, READING_WAIT};
 use shekyl_tor_status::{held_at_start_sentence, install_sentence, TorStatus};
 use shekyl_tor_supervisor::{
-    classify_pin, instance_inbox, Instance, InstanceEnd, InstanceInbox, InstanceOwner,
+    classify_pin, instance_inbox, DataDirs, Instance, InstanceEnd, InstanceInbox, InstanceOwner,
     InstancePoster, InstanceRoot, OnionPorts, OnionSource, PinSource, ProbeArrival, RootRefused,
     Start,
 };
@@ -586,6 +586,9 @@ async fn drive(
         beside: NodeBeside::new(to_node, network.clone(), virtual_port, forward),
         // Named, not claimed: the driver claims it before its first launch.
         root: InstanceRoot::at(&tor_root),
+        // The daemon's onion is per boot unless the operator keeps one, and
+        // either way its Tor takes a new directory each boot (§6).
+        dirs: DataDirs::PerBoot,
         onion,
         pin,
         ports: OnionPorts {
