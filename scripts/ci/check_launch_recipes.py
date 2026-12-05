@@ -106,9 +106,11 @@ Five checks over an enumerated set of files:
    the network's copy (the daemon and the supervisor beside it, all root's,
    with no ACL and readable by every account), checks it as the service's account and group before it
    stops the service and writes the plist, and moves it where the plist
-   runs it, putting back the copy and the plist it found, and the service
-   if it was running, when the run stops between the swap and the new
-   service's start; renders the plist into `/Library/LaunchDaemons`; and makes the
+   runs it (stop_job waits for launchd to drop the job first), and, when
+   the run stops between the swap and the new service's start, stops what
+   launchd holds of the new service and puts back the copy and the plist it
+   found, starting the service again only if it was running (a pid, not a
+   loaded job); renders the plist into `/Library/LaunchDaemons`; and makes the
    data home (`SERVICE_DATA_HOME`
    under `MACOS_SERVICE_PARENT`, mode 0700), the rendezvous directory
    (`MACOS_SERVICE_RENDEZVOUS`, at the shipped unit's
@@ -610,19 +612,26 @@ def check_macos(
             "whoever unpacked it, at the modes and ACLs they chose"
         )
     verified = re.search(r'sudo -u "\$ACCOUNT" -g "\$ACCOUNT" "\$stage/shekyld" .*\n.*--config-verify\); then$', installer_text, flags=re.M)
-    stopped = re.search(r'^launchctl bootout ', installer_text, flags=re.M)
+    stopped = re.search(r"^stop_job \|\| die ", installer_text, flags=re.M)
     written = re.search(r'^install -m 0644 -o root -g wheel "\$rendered" "\$plist"$', installer_text, flags=re.M)
     if verified is None or stopped is None or written is None or not verified.start() < stopped.start() < written.start():
         errors.append(
             f"{installer_rel}: does not check the staged copy as the service's account and group before it stops the "
             "service and writes the plist; a refused configuration would stop a running service or start at boot"
         )
-    gone = re.search(r'^while launchctl print "system/\$label" >/dev/null 2>&1; do$', installer_text, flags=re.M)
+    stop_body = function_body(installer_text, "stop_job") or ""
     swapped = re.search(r'^mv "\$stage" "\$home"$', installer_text, flags=re.M)
-    if stopped is None or gone is None or swapped is None or not stopped.start() < gone.start() < swapped.start():
+    if (
+        'launchctl bootout "system/$label"' not in stop_body
+        or 'while launchctl print "system/$label" >/dev/null 2>&1; do' not in stop_body
+        or stopped is None
+        or swapped is None
+        or stopped.start() > swapped.start()
+    ):
         errors.append(
-            f"{installer_rel}: does not wait for launchd to remove the job after the stop; bootout returns first, "
-            "and a bootstrap of the label before the job is gone fails"
+            f"{installer_rel}: does not wait for launchd to remove the job after the stop (stop_job: bootout, then wait "
+            "while launchctl print holds the label) before the swap; bootout returns first, and a bootstrap of the "
+            "label before the job is gone fails"
         )
     swapping = re.search(r"^swapping=1$", installer_text, flags=re.M)
     aside = re.search(r'^\s*mv "\$home" "\$home\.old"$', installer_text, flags=re.M)
@@ -638,11 +647,20 @@ def check_macos(
         or not swapping.start() < aside.start() < swapped.start() < started.start() < swapping.end() + settled.start()
         or 'mv "$home.old" "$home"' not in cleanup_body
         or '"$previous" "$plist"' not in cleanup_body
+        or "if stop_job; then" not in cleanup_body
     ):
         errors.append(
             f"{installer_rel}: a run that stops between the swap and the new service's start does not put back the copy "
             "and the plist it found (swapping=1 before the moves and cleared only after the bootstrap; cleanup() moving "
-            "$home.old back and reinstalling $previous); the service would stay down"
+            "$home.old back and reinstalling $previous, after stop_job: a failed bootstrap can leave the label loaded); "
+            "the service would stay down"
+        )
+    restart_gate = '\tif [ -n "$running" ] && [ -n "$put_back" ]; then'
+    pid_probe = 'if printf \'%s\\n\' "$job" | awk \'$1 == "pid" && $2 == "=" { found = 1 } END { exit !found }\'; then\n\trunning=1\n'
+    if restart_gate not in cleanup_body or pid_probe not in installer_text:
+        errors.append(
+            f"{installer_rel}: a rollback does not start the service again only if it was running (a pid in launchctl "
+            "print); loading the plist starts it, and a service stopped before the run would start"
         )
     if not re.search(rf'^sed "s/{MACOS_NETWORK}/\$network/g" "\$here/org\.shekyl\.shekyld\.plist" >"\$rendered"$', installer_text, flags=re.M):
         errors.append(f"{installer_rel}: does not render the plist template's {MACOS_NETWORK}")
@@ -1291,6 +1309,9 @@ def selftest() -> int:
             ("an installer that keeps the archive's ACLs on the copy is named", 2, 'chmod -R -N "$stage"\n', "", ["with no access control list"]),
             ("an installer that drops a swap stopped between its moves is named", 2, "swapping=1\n", "", ["does not put back the copy"]),
             ("an installer that drops the rollback before the new service starts is named", 2, 'staged=""\ninstall -m 0644', 'staged=""\nswapping=""\ninstall -m 0644', ["does not put back the copy"]),
+            ("an installer whose rollback loads a stopped service is named", 2, '\tif [ -n "$running" ] && [ -n "$put_back" ]; then', '\tif [ -n "$put_back" ]; then', ["only if it was running"]),
+            ("an installer that takes a loaded job for a running one is named", 2, """awk '$1 == "pid" && $2 == "=" { found = 1 } END { exit !found }'""", """awk 'NF { found = 1 } END { exit !found }'""", ["only if it was running"]),
+            ("an installer whose rollback does not stop the new job first is named", 2, "\t\tif stop_job; then", "\t\tif :; then", ["does not put back the copy"]),
             ("an installer that does not put the previous plist back is named", 2, 'install -m 0644 -o root -g wheel "$previous" "$plist"', ':', ["does not put back the copy"]),
             ("an installer that lists the group for removal only after creating it is named", 2, '		created="/Groups/$ACCOUNT"\n		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"\n', '		dscl . -create "/Groups/$ACCOUNT" PrimaryGroupID "$gid"\n		created="/Groups/$ACCOUNT"\n', ["does not list /Groups/$ACCOUNT for removal"]),
             ("an installer that lists the account for removal only after creating it is named", 2, '		created="/Users/$ACCOUNT $created"\n		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"\n', '		dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"\n		created="/Users/$ACCOUNT $created"\n', ["does not list /Users/$ACCOUNT for removal"]),
@@ -1310,10 +1331,10 @@ def selftest() -> int:
             ("an installer that accepts a nested group is named", 2, 'nested="$(attribute Groups NestedGroups)"', 'nested=""', ["a nested group"]),
             ("an installer that accepts another primary group is named", 2, '[ -n "$gid" ] && [ "$primary" = "$gid" ] ||', "true ||", ["a primary group other than the group shekyl"]),
             ("an installer that writes the plist before the check is named", 2, "# The check the supervisor makes before every start", 'install -m 0644 -o root -g wheel "$rendered" "$plist"\n# The check the supervisor makes before every start', ["before it stops the service and writes the plist"]),
-            ("an installer that stops the service before the check is named", 2, "# The check the supervisor makes before every start", 'launchctl bootout "system/$label" 2>/dev/null || :\n# The check the supervisor makes before every start', ["before it stops the service and writes the plist"]),
+            ("an installer that stops the service before the check is named", 2, "# The check the supervisor makes before every start", 'stop_job || die "x"\n# The check the supervisor makes before every start', ["before it stops the service and writes the plist"]),
             ("an installer that shares one copy between networks is named", 2, 'home="$LIBEXEC/$network"', 'home="$LIBEXEC"', ["does not move the staged copy to $LIBEXEC/$network"]),
             ("an installer that leaves the archive's owner on the copy is named", 2, 'chown -R root:wheel "$stage"', 'chown -R root:wheel "$stage/tor"', ["does not make the whole staged copy root's"]),
-            ("an installer that does not wait for the job to go is named", 2, 'while launchctl print "system/$label" >/dev/null 2>&1; do', 'while false; do', ["does not wait for launchd to remove the job"]),
+            ("an installer that does not wait for the job to go is named", 2, '\twhile launchctl print "system/$label" >/dev/null 2>&1; do', '\twhile false; do', ["does not wait for launchd to remove the job"]),
             ("an installer that checks the configuration as root is named", 2, 'sudo -u "$ACCOUNT" -g "$ACCOUNT" "$stage/shekyld"', '"$stage/shekyld"', ["does not check the staged copy as the service's account and group"]),
             ("an installer account with a login shell is named", 2, "UserShell /usr/bin/false", "UserShell /bin/zsh", ["does not set UserShell /usr/bin/false"]),
             ("an installer that puts the supervisor elsewhere is named", 2, '"$stage/shekyld-supervise"', '"/usr/local/bin/shekyld-supervise"', ["does not put the supervisor in the network's copy"]),

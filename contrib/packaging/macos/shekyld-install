@@ -333,12 +333,29 @@ plist="/Library/LaunchDaemons/$label.plist"
 home="$LIBEXEC/$network"
 stage="$home.new"
 
+# stop_job: stop the service and wait until launchd no longer holds its
+# job. bootout returns before launchd has removed the job, and a bootstrap
+# of the label before then fails (5: Input/output error). Returns nonzero
+# if the job is still held 120 seconds after the stop: the plist's
+# ExitTimeOut, and a margin.
+stop_job()
+{
+	launchctl bootout "system/$label" 2>/dev/null || :
+	waited=0
+	while launchctl print "system/$label" >/dev/null 2>&1; do
+		[ "$waited" -lt 120 ] || return 1
+		sleep 1
+		waited=$((waited + 1))
+	done
+}
+
 # What a run that stops undoes: the records it created or began to create,
 # until the account is accepted (newest first); the staged copy until it is
 # moved; the rendered plist until it is installed; and, from the swap until
-# the new service has started, the swap itself: the copy and the plist the
-# run found are put back, and the service is started again if it was
-# running. Set by the steps below; the lock is set once it is held.
+# the new service has started, the swap itself: whatever launchd holds of
+# the new service is stopped, the copy and the plist the run found are put
+# back, and the service is started again only if it was running. Set by
+# the steps below; the lock is set once it is held.
 created=""
 accepted=""
 staged=""
@@ -346,28 +363,38 @@ rendered=""
 swapping=""
 had_copy=""
 previous=""
-loaded=""
+running=""
 lock=""
 cleanup()
 {
 	status=$?
 	if [ -n "$swapping" ]; then
-		put_back=1
-		if [ -e "$home.old" ]; then
-			{ rm -rf "$home" && mv "$home.old" "$home"; } || put_back=""
-		elif [ -z "$had_copy" ]; then
-			rm -rf "$home" || put_back=""
+		# A bootstrap that fails can still leave the label loaded, or
+		# running the new copy, so the job is stopped before the files
+		# under it change.
+		put_back=""
+		if stop_job; then
+			put_back=1
+			if [ -e "$home.old" ]; then
+				{ rm -rf "$home" && mv "$home.old" "$home"; } || put_back=""
+			elif [ -z "$had_copy" ]; then
+				rm -rf "$home" || put_back=""
+			fi
+			if [ -n "$previous" ]; then
+				install -m 0644 -o root -g wheel "$previous" "$plist" || put_back=""
+			else
+				rm -f "$plist" || put_back=""
+			fi
 		fi
-		if [ -n "$previous" ]; then
-			install -m 0644 -o root -g wheel "$previous" "$plist" || put_back=""
-		else
-			rm -f "$plist" || put_back=""
-		fi
-		if [ -n "$loaded" ] && [ -n "$put_back" ]; then
+		# Loading the plist starts the service (RunAtLoad), so it is
+		# loaded again only if the service was running; a stopped one
+		# stays stopped, and its plist starts it at the next boot as
+		# before.
+		if [ -n "$running" ] && [ -n "$put_back" ]; then
 			{ [ -n "$previous" ] && launchctl bootstrap system "$plist"; } || put_back=""
 		fi
 		if [ -n "$put_back" ]; then
-			echo "shekyld-install: $label is back as this run found it${loaded:+, and started again}." >&2
+			echo "shekyld-install: $label is back as this run found it${running:+, and started again}." >&2
 		else
 			echo "shekyld-install: $label could not be put back as this run found it; it is stopped. Run this again." >&2
 		fi
@@ -465,15 +492,16 @@ if ! (cd / && sudo -u "$ACCOUNT" -g "$ACCOUNT" "$stage/shekyld" --service --netw
 fi
 
 # From the stop to the start the run ignores HUP, INT and TERM: stopped
-# there, it would leave the service stopped and its copy half swapped. The
-# wait below gives up by itself.
+# there, it would leave the service stopped and its copy half swapped.
+# stop_job's wait gives up by itself.
 #
-# bootout returns before launchd has removed the job, and a bootstrap of the
-# label before then fails (5: Input/output error), so the copy is swapped
-# only once the job is gone: within the plist's ExitTimeOut, and a margin.
+# What the run found, for a failure after the stop to put back: whether
+# the service was running (launchd shows a pid; a job whose supervisor
+# exited cleanly stays loaded with none), the plist, and the copy.
 trap '' HUP INT TERM
-if launchctl print "system/$label" >/dev/null 2>&1; then
-	loaded=1
+job="$(launchctl print "system/$label" 2>/dev/null)" || job=""
+if printf '%s\n' "$job" | awk '$1 == "pid" && $2 == "=" { found = 1 } END { exit !found }'; then
+	running=1
 fi
 if [ -e "$plist" ]; then
 	previous="$(mktemp)"
@@ -482,15 +510,7 @@ fi
 if [ -e "$home" ]; then
 	had_copy=1
 fi
-launchctl bootout "system/$label" 2>/dev/null || :
-waited=0
-while launchctl print "system/$label" >/dev/null 2>&1; do
-	if [ "$waited" -ge 120 ]; then
-		die "launchd still holds $label 120 seconds after the stop; the installed copy is unchanged. Run this again"
-	fi
-	sleep 1
-	waited=$((waited + 1))
-done
+stop_job || die "launchd still holds $label 120 seconds after the stop; the installed copy is unchanged. Run this again"
 rm -rf "$home.old"
 swapping=1
 if [ -n "$had_copy" ]; then
