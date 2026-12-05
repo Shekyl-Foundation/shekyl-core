@@ -23,11 +23,12 @@
 //! an eviction, a restart's empty pool — costs a transaction its relay,
 //! never the chain its switch (the review of #1102, B1).
 
-use shekyl_chain_rules::{AdmissionPolicy, ChainView, InvalidBlock, RuleSet, StatelessPass};
+use shekyl_chain_rules::{AdmissionPolicy, ChainView, InvalidBlock, StatelessPass};
 use shekyl_chain_store::codec::AltBodies;
 use shekyl_types::{TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
+use crate::door::AtTip;
 use crate::pool::{Admission, Arrival, Pool, PoolFault, ReadScope, Step1};
 
 /// What [`Pool::returned`] and [`Pool::supplement`] did: an answer per
@@ -45,7 +46,7 @@ pub struct Offers<F> {
 impl Pool {
     /// The transactions a switch's popped blocks listed
     /// (`shekyl_chain_ingest::SwitchDone::returned`), offered to the door
-    /// in chain order against the chain the switch left: each is
+    /// in chain order against the chain the switch left, at `at`: each is
     /// admitted, refused (whatever step refused it: a returned transaction
     /// below the floor, or whose reference is not on this chain, is refused
     /// as a relayed one is), or already accounted for.
@@ -54,10 +55,10 @@ impl Pool {
         returned: Vec<Transaction>,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Offers<V::Fault> {
-        self.offer(returned, Arrival::Carried, now, chain, rule_set, policy)
+        self.offer(returned, Arrival::Carried, now, chain, at, policy)
     }
 
     /// An alternative block's listed bodies, as the store holds them
@@ -72,7 +73,7 @@ impl Pool {
         listed: &AltBodies,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Offers<V::Fault> {
         self.offer(
@@ -80,7 +81,7 @@ impl Pool {
             Arrival::Carried,
             now,
             chain,
-            rule_set,
+            at,
             policy,
         )
     }
@@ -93,7 +94,7 @@ impl Pool {
         arrival: Arrival,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Offers<V::Fault> {
         let mut offered = Offers {
@@ -111,7 +112,7 @@ impl Pool {
                 ReadScope::Held,
                 now,
                 chain,
-                rule_set,
+                at,
                 policy,
             ) {
                 Ok(admission) => offered.admissions.push((txid, admission)),
@@ -129,7 +130,7 @@ impl Pool {
         offers: Vec<(T, Result<StatelessPass, InvalidBlock>)>,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Offers<V::Fault> {
         let mut offered = Offers {
@@ -146,7 +147,7 @@ impl Pool {
                 ReadScope::Held,
                 now,
                 chain,
-                rule_set,
+                at,
                 policy,
             ) {
                 Ok(admission) => offered.admissions.push((txid, admission)),

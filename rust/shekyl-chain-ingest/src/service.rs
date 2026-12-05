@@ -1261,6 +1261,7 @@ where
             rules,
             bundle_queued: Some(Arc::clone(&pending_ready)),
             ranked: Some(Arc::clone(&ranked)),
+            pool: follow.pool.as_ref().map(|wiring| wiring.node.clone()),
         });
         let shared = Arc::new(Shared {
             store,

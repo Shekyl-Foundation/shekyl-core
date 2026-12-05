@@ -44,6 +44,8 @@
 #[cfg(feature = "pool")]
 mod block;
 #[cfg(feature = "pool")]
+mod committed;
+#[cfg(feature = "pool")]
 mod door;
 #[cfg(feature = "pool")]
 mod evict;
@@ -69,14 +71,16 @@ mod view;
 #[cfg(feature = "pool")]
 pub use block::Offers;
 #[cfg(feature = "pool")]
-pub use door::{judge, stateless, DoorFault, Judged};
+pub use committed::{CommittedBlock, TipChange};
+#[cfg(feature = "pool")]
+pub use door::{judge, stateless, AtTip, DoorFault, Judged};
 #[cfg(feature = "pool")]
 pub use evict::Evicted;
 pub use policy::Limits;
 #[cfg(feature = "pool")]
 pub use pool::{Admission, Duplicate, FreshWork, Pool, PoolFault, ReadScope};
 #[cfg(feature = "pool")]
-pub use reconcile::{Reconciled, Removed};
+pub use reconcile::{Recheck, Reconciled, Removed};
 pub use record::{PoolRecord, ReceivedHour};
 #[cfg(feature = "pool")]
 pub use relay::{shown, Entry, Listed, RelayView};

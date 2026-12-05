@@ -21,13 +21,24 @@
 //! pool after a switch and after a connect is the pool the door would build
 //! from the same transactions. A restart starts with an empty pool: there
 //! is no file to reconcile.
+//!
+//! When the chain only grew since the last reconcile, and the pool was told
+//! every block on the way ([`crate::committed`]), a spend whose pass stands
+//! on that extension is looked up instead: kept, under the policy at the new
+//! tip, if no block on the way spent one of its key images. The
+//! validator says which passes stand
+//! ([`StatelessPass::stands_on_extension`]): those whose door verdict, at
+//! the new tip, could change only through a key image spent on the way. An
+//! entry the lookup cannot keep goes to the door, so every refusal is still
+//! the door's.
 
 use std::collections::BTreeMap;
 
-use shekyl_chain_rules::{AdmissionPolicy, ChainView, Fault, RuleSet, StatelessPass};
+use shekyl_chain_rules::{AdmissionPolicy, ChainView, StatelessPass};
 use shekyl_types::TxHash;
 
-use crate::door::{self, Judged};
+use crate::committed::Extension;
+use crate::door::{self, AtTip, Judged};
 use crate::pool::{Held, Pool, PoolFault};
 use crate::view::KeyImages;
 
@@ -40,19 +51,38 @@ pub enum Removed {
     Refused(Judged),
 }
 
+/// How a reconcile re-checked the held entries (module docs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Recheck {
+    /// Every entry went to the door.
+    #[default]
+    Door,
+    /// The chain only grew since the last reconcile and every block on the
+    /// way was told: `stood` spends' passes stood on the extension and were
+    /// judged by lookup, the policy alone run on them; every other entry
+    /// went to the door.
+    Lookup {
+        /// The spends judged without the door.
+        stood: usize,
+    },
+}
+
 /// What a reconcile did, entry by entry.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reconciled {
-    /// Held and admitted by the door against the current chain.
+    /// Held and admitted against the current chain.
     pub admitted: Vec<TxHash>,
     /// Removed, with why.
     pub removed: Vec<(TxHash, Removed)>,
+    /// How the entries were re-checked.
+    pub recheck: Recheck,
 }
 
 impl Pool {
-    /// Offer every held transaction to the door again against `chain`, in
-    /// the order the pool first held them (module docs), and drop what it
-    /// refuses. The public bit and the receive hour are the entry's own and
+    /// Offer every held transaction to the door again against `chain` at
+    /// `at`, in the order the pool first held them, or look it up when its
+    /// pass stands on the blocks since (module docs), and drop what is
+    /// refused. The public bit and the receive hour are the entry's own and
     /// survive; CEN-M8's anchor is the door's latest.
     ///
     /// The judgements are made against a key-image map built beside the
@@ -61,73 +91,113 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// The chain view's, or a tip that moved under the relay-floor window.
+    /// The chain view's, or a chain that does not stand at `at`'s tip.
     /// Either way the index did not change, and the next reconcile makes the
     /// same judgements.
     pub fn reconcile<'id, V: ChainView<'id>>(
         &mut self,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Result<Reconciled, PoolFault<V::Fault>> {
-        let tip = chain
-            .tip()
-            .map_err(|fault| PoolFault::Chain(Fault::View(fault)))?;
+        at.holds_on(chain).map_err(PoolFault::door)?;
         // Taken before the held borrow: step 1 was planted outside this lock.
         let mut planted = self.take_planted();
         let mut order: Vec<(&TxHash, &Held)> = self.held().iter().collect();
         order.sort_by_key(|(txid, held)| (held.record.received, **txid));
 
+        let extension = self.extension_to(at.tip());
         let mut reconciled = Reconciled::default();
+        let mut stood = 0;
         // Every entry's outcome, for the index.
         let mut judged_all: BTreeMap<TxHash, Option<StatelessPass>> = BTreeMap::new();
         let mut key_images = KeyImages::default();
         for (txid, held) in order {
-            if chain
-                .has_transaction(txid)
-                .map_err(|fault| PoolFault::Chain(Fault::View(fault)))?
-            {
-                judged_all.insert(*txid, None);
-                reconciled.removed.push((*txid, Removed::Mined));
-                continue;
-            }
+            let images = held.key_images();
             // Step 1 planted outside this lock (a file entry's first
             // reconcile), else the pass from the entry's last judgement
-            // (S1, CEN-M8). While the claim holds, nothing is verified
-            // again — only the view-bound half and the policy run. A
-            // planted refusal is the answer and is not verified again.
+            // (S1, CEN-M8).
             let staged = planted.remove(txid);
-            let judged = if let Some(Err(refused)) = staged {
-                Judged::Stateless(refused)
+            let standing = match (&extension, &staged, &held.pass) {
+                (Some(extension), None, Some(pass)) => {
+                    standing_on(extension, held, &images, pass, at, self.network())
+                }
+                _ => None,
+            };
+            let judged = if let Some(pass) = standing {
+                stood += 1;
+                match door::policy_at(&held.tx, at, policy) {
+                    Ok(_) => Ok(*pass),
+                    Err(refused) => Err(Removed::Refused(Judged::Policy(refused))),
+                }
+            } else if chain
+                .has_transaction(txid)
+                .map_err(|fault| PoolFault::Chain(shekyl_chain_rules::Fault::View(fault)))?
+            {
+                Err(Removed::Mined)
             } else {
-                let prior = match staged {
-                    Some(Ok(pass)) => Some(pass),
-                    _ => held.pass,
+                // While the claim holds, nothing is verified again — only
+                // the view-bound half and the policy run. A planted refusal
+                // is the answer and is not verified again.
+                let judged = if let Some(Err(refused)) = staged {
+                    Judged::Stateless(refused)
+                } else {
+                    let prior = match staged {
+                        Some(Ok(pass)) => Some(pass),
+                        _ => held.pass,
+                    };
+                    door::judge(
+                        &held.tx,
+                        chain,
+                        at,
+                        &key_images,
+                        self.network(),
+                        policy,
+                        prior.as_ref(),
+                    )
+                    .map_err(PoolFault::door)?
                 };
-                door::judge(
-                    &held.tx,
-                    chain,
-                    &key_images,
-                    rule_set,
-                    self.network(),
-                    policy,
-                    prior.as_ref(),
-                )
-                .map_err(PoolFault::door)?
+                match judged {
+                    Judged::Admitted { pass, .. } => Ok(*pass),
+                    refused => Err(Removed::Refused(refused)),
+                }
             };
-            let Judged::Admitted { pass, .. } = judged else {
-                judged_all.insert(*txid, None);
-                reconciled.removed.push((*txid, Removed::Refused(judged)));
-                continue;
-            };
-            judged_all.insert(*txid, Some(*pass));
-            key_images.insert(*txid, held.key_images());
-            reconciled.admitted.push(*txid);
+            match judged {
+                Ok(pass) => {
+                    judged_all.insert(*txid, Some(pass));
+                    key_images.insert(*txid, images);
+                    reconciled.admitted.push(*txid);
+                }
+                Err(removed) => {
+                    judged_all.insert(*txid, None);
+                    reconciled.removed.push((*txid, removed));
+                }
+            }
+        }
+        if extension.is_some() {
+            reconciled.recheck = Recheck::Lookup { stood };
         }
         self.install(&judged_all, key_images);
-        self.note_reconciled(chain, tip);
+        self.note_reconciled(chain, at.tip());
         Ok(reconciled)
     }
+}
+
+/// The pass `held` keeps at `at` without the door, when the chain only
+/// grew by `extension` since it was judged: when no block on the way spent
+/// one of its `images` (one that mined it did), and the validator says its
+/// pass stands on an extension. `None` sends it to the door.
+fn standing_on<'h>(
+    extension: &Extension,
+    held: &Held,
+    images: &[shekyl_types::KeyImage],
+    pass: &'h StatelessPass,
+    at: &AtTip,
+    network: &shekyl_network::NetworkId,
+) -> Option<&'h StatelessPass> {
+    (!extension.spent_any(images)
+        && pass.stands_on_extension(&held.tx, at.rule_set(), network, at.claims()))
+    .then_some(pass)
 }
 
 #[cfg(test)]

@@ -801,7 +801,7 @@ impl TxRule for H22 {
 mod tx_tests;
 
 #[cfg(test)]
-pub(crate) use tx_tests::{emission, refused_listed, refused_lone, spend, with_inputs};
+pub(crate) use tx_tests::{bond_post, emission, refused_listed, refused_lone, spend, with_inputs};
 
 #[cfg(test)]
 #[path = "tx_domain_tests.rs"]

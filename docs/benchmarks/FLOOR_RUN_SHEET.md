@@ -159,6 +159,7 @@ bench against it.
 | Constant | What the session reads |
 | --- | --- |
 | `randomx_cache_derivation_target_ms` | one cache derivation on the floor |
+| `randomx_vm_allocation_target_us` | one per-call `Vm` allocation (`per_call_alloc` bench), at the pinned compiler |
 
 ## 10. The pool's owner (`BA-T48`)
 

@@ -41,6 +41,7 @@ use super::reading::{
     Answer, Carriage, CarriedAnswer, EvictAnswer, NotRead, OfferReply, OwedReply, PoolRead,
     ShownAnswer, TipDone,
 };
+use crate::committed::TipChange;
 use crate::pool::ReadScope;
 
 /// The node's inbox: where the node's door and the proof workers send.
@@ -90,6 +91,7 @@ impl Drop for ReadLatch {
 pub(super) enum NodeMsg {
     Behind(bool),
     Shown(TxHash),
+    Committed(TipChange),
     TipMoved(Sender<TipDone>),
     ProofDone(ProofDone),
     Read(ReadAsk),
@@ -419,6 +421,14 @@ impl NodeDoor {
         let (reply, wait) = mpsc::channel();
         self.inbox.send(NodeMsg::Carried { bodies, reply }).ok()?;
         Some(wait)
+    }
+
+    /// What a write the connector committed did to the tip
+    /// ([`crate::Pool::note_committed`]), sent after the write commits and
+    /// before the tip it left is published, so the reconcile that tip asks
+    /// for finds it. Not answered; an owner that has stopped is not told.
+    pub fn committed(&self, change: TipChange) {
+        let _stopped = self.inbox.send(NodeMsg::Committed(change));
     }
 
     /// The tip moved: reconcile, and answer when done. `None` if the owner

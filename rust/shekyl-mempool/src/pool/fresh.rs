@@ -21,12 +21,12 @@
 //! a concealed answer cannot exist unless the walk ran to the end. A fast
 //! path that answers sooner does not compile.
 
-use shekyl_chain_rules::{AdmissionPolicy, ChainView, RuleSet, StatelessPass};
+use shekyl_chain_rules::{AdmissionPolicy, ChainView, StatelessPass};
 use shekyl_types::TxHash;
 use shekyl_wire::Transaction;
 
 use super::{fee_paid, Pool, PoolFault, ReadScope, Step1};
-use crate::door::{self, Judged};
+use crate::door::{self, AtTip, Judged};
 use crate::policy::FeeRate;
 
 /// Proof that an offer's walk after its proofs found it room: step 2 and
@@ -68,8 +68,8 @@ pub(super) enum Walked {
 }
 
 impl Pool {
-    /// The path for `tx` after its proofs, against `chain` under `rule_set`
-    /// and `policy`, as a caller who knows `scope` sees the pool: step 2
+    /// The path for `tx` after its proofs, against `chain` at `at` under
+    /// `policy`, as a caller who knows `scope` sees the pool: step 2
     /// reads the key images of every entry under [`ReadScope::Held`], and
     /// of the shown entries only under [`ReadScope::Shown`]. Both maps
     /// answer in one lookup, so the walk costs the same whatever this node
@@ -84,7 +84,7 @@ impl Pool {
         scope: ReadScope,
         step1: Step1,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Result<Walked, PoolFault<V::Fault>> {
         // CEN-M10's rising minimum, before the door's crypto: a full pool
@@ -112,8 +112,8 @@ impl Pool {
         let judged = door::judge(
             tx,
             chain,
+            at,
             key_images,
-            rule_set,
             self.network(),
             policy,
             prior.as_ref(),

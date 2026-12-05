@@ -30,7 +30,7 @@ fn a_transaction_the_chain_holds_is_a_duplicate_and_is_not_judged() {
             ReadScope::Shown,
             UnixSeconds::from_raw(1),
             &view,
-            &RuleSet::GENESIS,
+            &crate::door::AtTip::read(&view, RuleSet::GENESIS).expect("the tip's facts"),
             &AdmissionPolicy::GENESIS,
         )
         .unwrap()
@@ -70,7 +70,7 @@ fn a_refused_transaction_leaves_no_trace() {
                 ReadScope::Held,
                 UnixSeconds::from_raw(1),
                 &view,
-                &RuleSet::GENESIS,
+                &crate::door::AtTip::read(&view, RuleSet::GENESIS).expect("the tip's facts"),
                 &AdmissionPolicy::GENESIS,
             )
             .unwrap();
@@ -220,7 +220,7 @@ fn a_refill_of_a_held_entry_leaves_it_unpublished_and_a_block_publishes_it() {
                 scope,
                 UnixSeconds::from_raw(1),
                 &view,
-                &RuleSet::GENESIS,
+                &crate::door::AtTip::read(&view, RuleSet::GENESIS).expect("the tip's facts"),
                 &AdmissionPolicy::GENESIS,
             )
             .unwrap()
@@ -262,7 +262,7 @@ fn an_unshown_entry_offered_by_a_caller_who_may_not_know_is_judged_fresh() {
                 scope,
                 UnixSeconds::from_raw(2),
                 &view,
-                &RuleSet::GENESIS,
+                &crate::door::AtTip::read(&view, RuleSet::GENESIS).expect("the tip's facts"),
                 &AdmissionPolicy::GENESIS,
             )
             .unwrap()

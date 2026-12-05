@@ -142,6 +142,9 @@ pub struct Scenario<P> {
     /// A commitment the next template carries instead, once: a test that
     /// holds the witness key and seed itself.
     next_commitment: Option<shekyl_types::archival::DrawCommitment>,
+    /// The pool owner's door the connector tells of each committed write
+    /// ([`ConnectorArgs::pool`]); `None` until [`Self::wire_pool`].
+    pool: Option<shekyl_mempool::owner::NodeDoor>,
     /// The directory this scenario's store lives in. Last, so it drops
     /// after the store this struct holds. [`Self::close`] joins the
     /// connector; dropping the task handle detaches that task.
@@ -272,6 +275,7 @@ impl<P: Pow> Scenario<P> {
             rules,
             bundle_queued: None,
             ranked: Some(Arc::clone(&ranked)),
+            pool: None,
         });
         Self {
             connector,
@@ -295,6 +299,7 @@ impl<P: Pow> Scenario<P> {
             store: Some(opened),
             witness: None,
             next_commitment: None,
+            pool: None,
             path,
         }
     }
@@ -975,15 +980,34 @@ impl<P: Pow> Scenario<P> {
     /// A fresh connector over the store at [`Self`]'s path, under the same rules.
     fn start_connector(&mut self) {
         let opened: Arc<ChainStore> = (self.opener)(self.path.path()).into();
+        self.connector_over(opened);
+    }
+
+    /// A connector over `store`, under the same rules, telling the wired
+    /// pool's owner of each committed write.
+    fn connector_over(&mut self, store: Arc<ChainStore>) {
         let (connector, task) = spawn_connector(ConnectorArgs {
-            store: Arc::clone(&opened),
+            store: Arc::clone(&store),
             rules: self.rules,
             bundle_queued: None,
             ranked: Some(Arc::clone(&self.ranked)),
+            pool: self.pool.clone(),
         });
         self.task = Some(task);
         self.connector = connector;
-        self.store = Some(opened);
+        self.store = Some(store);
+    }
+
+    /// Restart the connector over the same store, telling `pool` what each
+    /// committed write does to the tip, as the node's service wires it
+    /// ([`ConnectorArgs::pool`]): for a test that drives the pool's owner
+    /// itself. `None` unwires it. The store stays open across the restart,
+    /// as the owner over it holds it too.
+    pub async fn wire_pool(&mut self, pool: Option<shekyl_mempool::owner::NodeDoor>) {
+        let store = self.store();
+        self.stop_connector().await;
+        self.pool = pool;
+        self.connector_over(store);
     }
 
     /// Space the next blocks `seconds` apart instead of the DAA's target:
