@@ -106,8 +106,8 @@ the commit that carries this record:
 
 - **The floor device** (Raspberry Pi 4, Cortex-A72, rule 176), under a
   quiet claim in the estate's usage ledger. Target
-  `aarch64-unknown-linux-gnu`, no rustflags. The device has no Rust
-  toolchain: the binary is cross-built on an x86_64 build host with
+  `aarch64-unknown-linux-gnu`, no rustflags. As the attested floor run's
+  was, the binary is cross-built on an x86_64 build host with
   `cargo build --release --locked --target aarch64-unknown-linux-gnu -p
   shekyl-rpc-channel --example rt_p4_decaps_timing`, given only the
   aarch64 linker and C compiler, its SHA-256 checked again on the device,
@@ -118,7 +118,9 @@ the commit that carries this record:
   recorded them: the load, the governor, the clock, the SoC temperature,
   `vcgencmd get_throttled` (attempted), the under-voltage alarm,
   `cpufreq/stats/time_in_state` and `total_trans`, and what else is
-  running.
+  running. The device's standing testnet daemon (and the Tor it runs) is
+  stopped through its service before the run and started again after
+  the session.
 - **The maintainer's Windows laptop** (Intel Core i9-11950H, Tiger Lake),
   target `x86_64-pc-windows-msvc`, taking `+crt-static` from
   `rust/.cargo/config.toml`, no `RUSTFLAGS` in the environment, built on
@@ -142,9 +144,10 @@ of the decapsulation path, in the earlier records' sections.
 ended, under the same claim and at the same commit, the floor device
 re-measures `hash_cpu_nanos` as
 [`FLOOR_RUN_SHEET.md`](FLOOR_RUN_SHEET.md) §11 sets it out (the
-maintainer's ruling of 2026-12-04). Nothing else runs while RT-P4 runs,
-that measurement included; its figure goes to the measurement ledger, not
-to this record.
+maintainer's ruling of 2026-12-04), its instrument cross-built with
+RT-P4's from the same clone. Nothing else runs while RT-P4 runs, that
+measurement included; its figure goes to the measurement ledger, not to
+this record.
 
 **Attempts.** A fail or an inconclusive is not re-run. A void may be made
 again once, only after its cause is named and fixed. Every attempt is
