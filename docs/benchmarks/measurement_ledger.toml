@@ -2078,6 +2078,7 @@ cleared = [
   { through = "2670bbb90b5be2aebafc39359667b52cf17065ac", reason = "Review fixes for F-C. The inboxes carry a message type each, an offer boxed in the outside one; an offer's reply and an outside read's latch are paid when they drop, and the stop path's drains are deleted. A pass still takes at most OFFERS_PER_SERVE offers and dispatches the same work, and nothing new runs per offer but one allocation, so neither the lane's wait nor a pass's form checks move." },
   { through = "ad8634ab84d99fd8e9f578818239f41510d29e42", reason = "An outside read's latch is released before its answer is sent, not after. One store moves ahead of one send on a read; offers, passes and proofs are untouched, so neither the lane's wait nor a pass's form checks move." },
   { through = "9e512b312ecb9bb3695593b8d5050c09e7f077c8", reason = "An offer's charge moves into its owed reply and is released as the verdict is given instead of when the offer's last part drops. The same bytes are held for the same span of work, minus the instructions between an answer and the end of its function; a pass still takes at most OFFERS_PER_SERVE offers and dispatches the same work, so neither the lane's wait nor a pass's form checks move." },
+  { through = "c8ce5dc45d0ccd2900e44b73fce3a50447badad3", reason = "Two doc comments in the pool owner (on which thread an offer is answered, and what NodeMsg::Stop orders); no code changes." },
 ]
 
 [[constant]]
