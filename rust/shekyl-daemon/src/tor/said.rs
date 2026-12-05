@@ -9,7 +9,7 @@
 //! lines are the node layer's to render, beside its own part of the status
 //! (§3.3), so they are handed to it.
 //!
-//! The rows of [`tests`] pin every variant against the words the driver
+//! This module's test rows pin every variant against the words the driver
 //! logged before the lift.
 
 use std::time::Duration;
