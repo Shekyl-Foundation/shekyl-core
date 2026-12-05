@@ -378,8 +378,9 @@ impl<
     /// It drains `result.block_leaves` once into an `Arc`-shared, height-keyed
     /// map and delegates to `curve_tree_ingest_scan_result_with_recovery`. On
     /// a rebuild-eligible failure ([`RefreshError::CurveTreeIngest`] whose
-    /// fault is [`CurveTreeIngestFault::recoverable_by_rebuild`]) that helper asks the actor to
-    /// rebuild its client in place
+    /// fault is
+    /// [`CurveTreeIngestFault::recoverable_by_rebuild`](super::CurveTreeIngestFault::recoverable_by_rebuild))
+    /// that helper asks the actor to rebuild its client in place
     /// ([`CurveTreeHandle::recover`](super::curve_tree_actor::CurveTreeHandle::recover))
     /// and re-runs the cursor-driven ingest **once** against the *same* drained
     /// leaves (the `Arc` map is retained across the retry). The retry is

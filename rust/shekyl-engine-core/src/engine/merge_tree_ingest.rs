@@ -100,7 +100,8 @@ pub(in crate::engine) async fn curve_tree_ingest_scan_result_with_recovery<D: Da
 /// `block_leaves` is a transit-only field on an untrusted [`ScanResult`] (O5).
 /// A plain `BTreeMap`-via-`collect()` would silently overwrite a duplicate
 /// height and feed the curve tree an unintended leaf set — the same hazard the
-/// `block_hashes` duplicate-height check closes in [`apply_scan_result_to_state`].
+/// `block_hashes` duplicate-height check closes in
+/// [`apply_scan_result_to_state`](super::apply_scan_result_to_state).
 pub(in crate::engine) fn index_block_leaves(
     block_leaves: Vec<(BlockHeight, Vec<OwnedTxLeaves>)>,
 ) -> Result<BTreeMap<BlockHeight, Arc<Vec<OwnedTxLeaves>>>, RefreshError> {
@@ -201,7 +202,7 @@ async fn roots_agree(
 /// never emits 0 (`find_fork_point` bottoms out at `Ok(1)`). A 0 reaching here
 /// is a malformed/hostile [`ScanResult`] (O5): left unchecked it silently
 /// rewinds the *entire* tree (`keep = fork_height - 1` underflowing to genesis)
-/// or wipes the whole ledger ([`LedgerIndexes::handle_reorg`] drops state
+/// or wipes the whole ledger ([`LedgerIndexes::handle_reorg`](shekyl_engine_state::LedgerIndexes::handle_reorg) drops state
 /// at-and-above 0). Surface it loudly instead of absorbing it.
 pub(super) fn validate_reorg_fork_height(fork_height: BlockHeight) -> Result<(), RefreshError> {
     if fork_height.is_zero() {
