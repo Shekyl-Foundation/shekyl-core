@@ -12,8 +12,8 @@
 //! binary re-run on this one test with [`ROLE_ENV`] set, and drives them
 //! through their standard input and output. Run with [`ROLE_ENV`] set, it is
 //! one daemon-style instance ([`LiveInstance`]) in the root [`ROOT_ENV`]
-//! names: it says what its host hears on standard output, one line each
-//! under [`LINE`], and does what each line of its standard input asks. A
+//! names: it says what its host hears on standard output, one report each
+//! after [`LINE`], and does what each line of its standard input asks. A
 //! closed standard input is a stop, so a parent that dies stops its
 //! children and their Tors.
 //!
@@ -46,8 +46,11 @@ const ROLE_INSTANCE: &str = "instance";
 const ROOT_ENV: &str = "SHEKYL_ISOLATION_ROOT";
 /// This test's path in the test binary, which a child is re-run on.
 const THIS_TEST: &str = "isolation_live_tests::two_instances_in_two_processes_share_nothing";
-/// The prefix of a child's report lines. Anything else on its standard
-/// output is the test runner's own.
+/// The mark before a child's report on a line of its standard output; the
+/// report runs from it to the line's end. Anything else on its standard
+/// output is the test runner's own, and the runner writes `test <name> ... `
+/// without a line end before the test's first output, so the mark is
+/// looked for anywhere in a line, not only at its start.
 const LINE: &str = "@@ ";
 
 /// How long an instance has to bootstrap, publish and hear its own probe.
@@ -234,7 +237,7 @@ impl Part {
             for line in BufReader::new(out).lines() {
                 let Ok(line) = line else { return };
                 println!("{name}: {line}");
-                if let Some(report) = line.strip_prefix(LINE) {
+                if let Some((_, report)) = line.split_once(LINE) {
                     if tx.send(report.to_owned()).is_err() {
                         return;
                     }
