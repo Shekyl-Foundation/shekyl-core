@@ -2155,6 +2155,7 @@ cleared = [
   { through = "c1fd6bd15a23b0a2ae87a8d6539137820c92a08b", reason = "F-B RV-Q2 (POOL_OWNER_ROUND.md 5i): the tip's facts (the reference window's claims, the relay floors, the rule set) are read once per tip and handed to each judgement, where the door read them per transaction. The relayed lane's offers are judged by the same rows against the same facts, and its proofs are untouched, so the lane's wait can only fall; a pass's form checks do not move." },
   { through = "e11793f54924dbe1e73d16874f62c9ab47e7d692", reason = "F-B RV-Q3 (POOL_OWNER_ROUND.md 5i): the connector tells the owner what each committed write did, and a reconcile looks up a held spend whose pass stands on the blocks it was told of instead of judging it at the door. The relayed lane, its offers and its proofs are untouched, and a reconcile only spends less of the owner's thread, so the lane's wait can only fall; a pass's form checks do not move." },
   { through = "55b9ab95f2b03ab7d4f6d33ddbd73985767ece1f", reason = "F-B's policy-arm test: AtTip::with_floors and CommittedBlock::empty exist only in test builds (owner-test-seams), and the rest is a test and the round doc. No production path changes." },
+  { through = "8db560e89268ce43c3f3c5e1b32416aecc265f6a", reason = "F-B's Chain L replay under two pools: a test, its place in the nightly's ignored set, and the test seam CommittedBlock::empty become CommittedBlock::listing, which exists only in test builds (owner-test-seams). No production path changes." },
 ]
 
 [[constant]]
