@@ -175,7 +175,42 @@ EOF
 }
 
 lock_ws() {
-    inctr "cd /repo/docs/formal/checkct/.build/$1/checkct && cargo generate-lockfile >/dev/null 2>&1"
+    if inctr "cd /repo/docs/formal/checkct/.build/$1/checkct && cargo generate-lockfile >/dev/null 2>&1"; then
+        return 0
+    fi
+    lock_yanked "$1"
+}
+
+# A workspace that measures one exact release keeps measuring it after
+# crates.io yanks it: crypto-bigint 0.7.5 and 0.7.6, the ctl75/ctl76
+# controls, were yanked after the 2026-10-24 runs. The resolver refuses
+# a yanked version in a requirement but keeps one a lock file already
+# holds, so each exact pin is relaxed to its minor line, the lock is made,
+# moved to the pinned release with `update --precise` (a nightly option),
+# and the pin restored. `cargo metadata --locked` then proves the lock and
+# the manifest agree; anything else stops setup.
+lock_yanked() {
+    local dir=/repo/docs/formal/checkct/.build/$1/checkct
+    local manifest pins
+    manifest=$(ls "$BUILD/$1/checkct"/*/Cargo.toml | grep -v '/driver/' || true)
+    pins=$(grep -hoE '^[a-z0-9_-]+ = \{ version = "=[0-9.]+"' $manifest | sed -E 's/^([a-z0-9_-]+) = \{ version = "=([0-9.]+)"/\1@\2/' | sort -u)
+    [ -n "$pins" ] || { echo "lock_ws $1: generate-lockfile failed and no exact pin to recover" >&2; return 1; }
+    local f
+    for f in $manifest; do cp "$f" "$f.pinned"; done
+    local p
+    for p in $pins; do
+        local name=${p%@*} ver=${p#*@}
+        sed -i -E "s/^$name = \\{ version = \"=$ver\"/$name = { version = \"${ver%.*}\"/" $manifest
+    done
+    local cmds="cd $dir && cargo generate-lockfile -q"
+    for p in $pins; do cmds+=" && cargo update -q -p ${p%@*} --precise ${p#*@} -Zunstable-options"; done
+    local rc=0
+    inctr "$cmds" || rc=$?
+    for f in $manifest; do mv "$f.pinned" "$f"; done
+    [ "$rc" -eq 0 ] || { echo "lock_ws $1: could not lock $pins" >&2; return 1; }
+    inctr "cd $dir && cargo metadata --locked --format-version 1 >/dev/null" \
+        || { echo "lock_ws $1: the lock does not match the exact pins $pins" >&2; return 1; }
+    echo "lock_ws $1: locked the yanked exact pin(s) $pins" >&2
 }
 
 CB055='crypto-bigint = { version = "=0.5.5", default-features = false, features = ["zeroize"] }
