@@ -356,8 +356,11 @@ inside `Beside`'s promise that its calls reach the node layer in the core's
 order. The node layer's body runs `note_own_onion` and writes the line, and
 `Alone`'s does nothing. A loop test with a recording `Beside` pins it (§9.1):
 a republish while `Reachable` is told the onion again, and across a respawn
-nothing is told before the new Tor's `ADD_ONION` is answered. What the
-verdict itself claims at those two moments is §11 item 3.
+nothing is told before the new Tor's `ADD_ONION` is answered. The verdict
+reads `Publishing` from the new route's install, which is right: it means
+offered and not yet proven on this Tor (`TOR_SUPERVISOR.md` §4.1,
+`shekyl-transport-layer/src/link.rs:253`). Only the address line waits for
+the answer.
 
 ### 3.2 Values at start
 
@@ -1167,18 +1170,37 @@ one that L2 answered:
      (ruling 8).
    - **`published`** (§0.3 item 9) is the onion-address line's and
      `note_own_onion`'s path, on every successful publish.
-3. **The verdict claims more than the instance knows at three moments**
-   (found building L2, 2026-12-04 and 2026-12-05). Not in L2, whose trace is
-   pinned. All three belong in the core PR after L2, which waits on Rick's
-   ruling on the first, the wake.
-   - **After a wake.** The core restarts its windows and reports `Woke`
-     (`core/resume.rs`), but leaves the published `Inbound` alone, and the
-     engine clock leaves the sleep out. A pre-sleep
-     `Reachable { evidence_at }` therefore reads as fresh after the wake,
-     until the next probe. Under `Alone` a persona never hears `Woke`, and
-     the daemon's RPC answer is stale in the same way.
-   - **On a respawn.** `Publishing` is set when the new Tor is running,
-     before its `ADD_ONION` is sent (`core/running.rs:41–42`).
-   - **After a rejected publish.** `onion_rejected`
-     (`shekyl-tor-control-client/src/supervisor/core/mod.rs:1458`) leaves
-     `Publishing` in place.
+3. **A wake leaves the verdict and its windows on awake time** (found
+   building L2, 2026-12-04). Not in L2, whose trace is pinned: one small
+   core PR after L2, pending Rick's ruling. The core restarts its windows
+   and reports `Woke` (`core/resume.rs`), but leaves the published
+   `Inbound` alone, and the engine clock leaves the sleep out. A pre-sleep
+   `Reachable { evidence_at }` therefore reads as fresh after the wake,
+   until the next probe. Under `Alone` a persona never hears `Woke`, and
+   the daemon's RPC answer is stale in the same way. The PR's shape, as
+   proposed (Rick, 2026-12-05):
+   - **Evidence age counts sleep:** a boot-time clock on each OS. Timers
+     stay on the engine clock.
+   - **A wake pulls the next check forward** to the wake plus
+     `Policy::probe_after_min`. `probe_resumed` (`core/probe.rs:398–399`)
+     only ever moves a scheduled probe later.
+   - **The descriptor's lifetime stands for the directories' wall-clock
+     expiry.** The overdue check (§4.5 of `TOR_SUPERVISOR.md`, "Overdue")
+     fires when no round has begun within `Policy::descriptor_lifetime`
+     (3 h, Tor's `HS_DESC_DEFAULT_LIFETIME`) of the last round's first
+     upload: the moment the directories start to drop that upload, on their
+     own clocks, which run through the sleep. The count is on awake time,
+     and `probe_resumed` restarts it from the wake (`core/probe.rs:413`). A
+     sleep therefore moves the check later by the sleep and by the awake
+     time already counted before it. After a 3 h sleep the directories may
+     already have dropped the descriptor, and if Tor starts no round, the
+     republish waits another 3 h. Tor's own upload schedule is on the wall
+     clock (`hs_service.c:3321`), so it usually starts a round soon after a
+     wake, which moves the anchor itself. The overdue check is the backstop
+     for when it does not. The awake-time count follows the windows rule
+     (§5 of `TOR_SUPERVISOR.md`, "Resumed from suspend"), which is right
+     for a wait of the supervisor's own and not for a lifetime the
+     directories keep. Proposed for the same PR: the lifetime counts on the
+     boot-time clock and a wake leaves its anchor where it is, with a floor
+     after the wake so Tor's own post-wake upload goes first. The floor's
+     value is Rick's to rule.
