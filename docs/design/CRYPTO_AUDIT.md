@@ -1470,6 +1470,18 @@ and the sealed store defend there. The capture table is plaintext on disk until 
   retry" (a typed `OutputNotYetRegistered`, and `-29111` for a drain); the claim tick counts it as
   a fault and retries at the next chain advance, so a refusal that persists still raises its
   alarm.
+- **The branch gate reads it.** The shipped-binary branch gate (§2.2) gains the `ca7-spend`
+  subject: `store/held.rs` (the pass over every held body), `client/open_tail.rs` (the open chunk's
+  slice of the held tail) and `assemble_width.rs` (each layer's fixed-width selection, the leaf
+  layer's included, moved there so the subject reads whole files). It enforces on `shekyl-cli` and
+  `shekyl-wallet-rpc`, the binaries that assemble a spend's path; a subject now names the binaries
+  that link it, so `shekyld`'s release set leaves it out rather than failing on a subject it cannot
+  carry. Its reviewed lines are `scripts/ci/ct-branch-gate/allowlist-ca7.tsv`. Every spend-path
+  branch there is a loop or bounds check on a public count (the layer's width, the batch's size,
+  the held set's size, the reference's drained count), an overflow check that is never taken, or
+  the one refusal, `CaptureMissing`, decided on the selected source after the fixed work. The
+  files' refresh-side functions (the held set's load, merge, sweep and rollback updates; the tail's
+  build, append and trim) are listed with that reason: their timing is CA-8's subject.
 - **Not yet done.** The registered timing sessions on both hosts.
 
  `CA-8` — whether an output is ours, while the wallet syncs
