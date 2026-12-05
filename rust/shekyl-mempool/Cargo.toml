@@ -60,9 +60,9 @@ pool = [
 # pool holds), and `owner::spawn_counting` starts the production owner with
 # its step-1 runs counted on the workers and holdable there
 # (shekyl-chain-ingest's constant-work and held-worker tests), and
-# `AtTip::with_floors` and `CommittedBlock::empty` drive a reconcile by
-# lookup under floors no regtest chain raises (shekyl-chain-ingest's
-# `pool_lookup_tests`). Test builds only: both enable it from their dev edges, and
+# `AtTip::with_floors` and `CommittedBlock::listing` drive a reconcile by
+# lookup without the connector and under floors no regtest chain raises
+# (shekyl-chain-ingest's `pool_lookup_tests` and Chain L replay). Test builds only: both enable it from their dev edges, and
 # check_test_only_features.py holds that.
 owner-test-seams = ["pool"]
 

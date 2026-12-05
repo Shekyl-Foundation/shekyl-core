@@ -290,12 +290,13 @@ async fn a_floor_risen_past_a_held_spend_refuses_it_on_the_lookup_as_at_the_door
     let block = x.mine(1).await.remove(0);
     looked
         .0
-        .note_committed(TipChange::Extended(vec![CommittedBlock::empty(
+        .note_committed(TipChange::Extended(vec![CommittedBlock::listing(
             Tip {
                 height: block.height,
                 hash: block.hash,
             },
             parent,
+            &block.template.transactions,
         )]));
     let risen = |at: AtTip| {
         let floors = at.floors().iter().map(|floor| floor * FLOOR_RISE).collect();

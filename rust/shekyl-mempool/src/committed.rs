@@ -68,15 +68,16 @@ impl CommittedBlock {
 
 #[cfg(any(test, feature = "owner-test-seams"))]
 impl CommittedBlock {
-    /// The block at `at` on top of `parent`, listing no transaction: what
-    /// the connector tells of an empty block, for the tests that drive a
-    /// [`Pool`](crate::Pool) without one. Test builds only.
+    /// The block at `at` on top of `parent`, listing `listed`: what the
+    /// connector tells of it, for the tests that drive a
+    /// [`Pool`](crate::Pool) without one. Its key images are taken as
+    /// [`Self::of`] takes them. Test builds only.
     #[must_use]
-    pub fn empty(at: Tip, parent: BlockHash) -> Self {
+    pub fn listing(at: Tip, parent: BlockHash, listed: &[shekyl_wire::Transaction]) -> Self {
         Self {
             at,
             parent,
-            spent: Vec::new(),
+            spent: listed.iter().flat_map(key_images_of).collect(),
         }
     }
 }
