@@ -151,8 +151,8 @@ impl Inboxes {
 enum Arrived {
     /// Serve the workers and wait for more.
     Handled,
-    /// The owner was told to stop.
-    Stop,
+    /// The owner ends: told to stop, or its node's inbox closed.
+    End,
 }
 
 /// What a relayed pass left the owner to do. This is the only signal `run`
@@ -236,7 +236,7 @@ impl Owner {
                 return;
             };
             if let Some(first) = arrived {
-                if self.handle_arrived(first, &mut inboxes) == Arrived::Stop {
+                if self.handle_arrived(first, &mut inboxes) == Arrived::End {
                     return;
                 }
             }
@@ -245,7 +245,9 @@ impl Owner {
     }
 
     /// Handle `first`, then what else has arrived, the node's first each
-    /// time, at most [`MESSAGES_PER_SERVE`] in all.
+    /// time, at most [`MESSAGES_PER_SERVE`] in all. [`Arrived::End`] as soon
+    /// as the owner is told to stop or finds its node's inbox closed: no
+    /// pass is served after either.
     fn handle_arrived(&mut self, first: Inbound, inboxes: &mut Inboxes) -> Arrived {
         let mut next = Some(first);
         let mut handled = 0;
@@ -257,12 +259,15 @@ impl Owner {
                     Arrived::Handled
                 }
             };
-            if arrived == Arrived::Stop {
-                return Arrived::Stop;
+            if arrived == Arrived::End {
+                return Arrived::End;
             }
             handled += 1;
             if handled < MESSAGES_PER_SERVE {
-                next = inboxes.poll().ok().flatten();
+                match inboxes.poll() {
+                    Ok(more) => next = more,
+                    Err(Closed) => return Arrived::End,
+                }
             }
         }
         Arrived::Handled
@@ -293,7 +298,7 @@ impl Owner {
                 self.touched();
                 let _gone = reply.send(id);
             }
-            NodeMsg::Stop => return Arrived::Stop,
+            NodeMsg::Stop => return Arrived::End,
         }
         Arrived::Handled
     }

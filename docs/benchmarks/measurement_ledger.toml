@@ -2154,6 +2154,7 @@ cleared = [
   { through = "f3f1fedb65ae39fd7bb7ea1c766a494daf8fbd03", reason = "The merge of F-C's charge-with-verdict fix under F-A: a reserved blob's charge is owed with its reply, as every offer's now is. The owner's offer path, passes and proofs are those of #1633's head, so neither the lane's wait nor a pass's form checks move." },
   { through = "c8ce5dc45d0ccd2900e44b73fce3a50447badad3", reason = "Two doc comments in the pool owner (on which thread an offer is answered, and what NodeMsg::Stop orders); no code changes." },
   { through = "97a07e27fbe464669b37bba31f07bf14387fcc96", reason = "The merge of F-C's doc fixes under F-A, then F-A's wording (ignored unparsed) and its tests' helper; no production code changes." },
+  { through = "6dcf3833b4d5df59e6632933ace9b55fcb22c8e3", reason = "The owner ends at once on a closed node inbox found mid-batch instead of after one more pass. No running owner reaches it (its workers hold node senders), so neither the lane's wait nor a pass's form checks move." },
 ]
 
 [[constant]]
