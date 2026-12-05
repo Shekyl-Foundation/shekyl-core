@@ -44,7 +44,7 @@ retired in alpha.5. BINSEC decodes x86_64, 32-bit RISC-V and Thumb, so:
 | Shipped target | Static (BINSEC) | What stands in | Dynamic |
 | --- | --- | --- | --- |
 | x86_64 | **verdict**, both toolchains | — | *dynamic* on two hosts: `CA-2` (operand-dependent timing in `HelioseleneField`; mechanism named and fixed, `CRYPTO_AUDIT.md` §2.2) |
-| aarch64 | no decoder | `thumbv7em` (conditional execution, like `csel`): ISA proxy only, not the Cortex-A LLVM backend | *dynamic* row on the Pi floor device 2026-10-24 (`results/2026-10-24/dynamic-aarch64-floor-device.txt`): every field row flat at 20k and 200k, controls detected; bounds, does not clear, while the method check is open |
+| aarch64 | no decoder | `thumbv7em` (conditional execution, like `csel`): ISA proxy only, not the Cortex-A LLVM backend | *dynamic* row on the Pi floor device, 2026-10-24 at 1.94.0 (`results/2026-10-24/dynamic-aarch64-floor-device.txt`: every field row flat at 20k and 200k) and 2026-12-05 at 1.97.1 (`results/2026-12-05/dynamic-aarch64-floor-device.txt`: every row flat at 20k); controls detected each time. Evidence, not a verdict (see below) |
 | riscv64 (switched off 2026-10-24, #1184) | no decoder | `riscv32imac`: same ISA family, no conditional move; the `pow` select became a branch there under **both** toolchains, so riscv64 was the shipped target most likely to inherit it | no board; **not assessed**; no longer shipped until a user asks and it can be measured |
 
 The 32-bit targets are instruments, not products: `riscv32imac` and
@@ -214,6 +214,12 @@ options; `results/2026-12-05/`, table at the end. Against the
   x86_64 and aarch64 only and refuses to build anywhere else, so the
   32-bit stand-ins no longer compile the shipped code and `setup.sh` builds
   helio for x86_64 alone; aarch64 is the dynamic row's.
+- **aarch64, dynamic, on the floor device:** the `dynamic/` crate at
+  1.97.1, cross-built at `c4f05e4be0`, run on the Pi 4 with the daemon
+  stopped (`results/2026-12-05/dynamic-aarch64-floor-device.txt`). All 96
+  null, field, property, CA-2 and `ct_ne` rows flat at 20 000 samples per
+  class (largest |t| 3.43, cropped 3.80); both positive controls far over
+  the threshold. Unchanged from 1.94.0.
 
 crates.io has since yanked crypto-bigint 0.7.5 (the advisory's vulnerable
 range) and 0.7.6 (an unrelated breaking change, fixed in 0.7.9; the
@@ -489,3 +495,4 @@ regenerate it after any run.
 | `subject.nightly-2026-06-13.txt` | subject | nightly-2026-06-13 | `--timeout 900` | riscv32imac-unknown-none-elf | 25 / 1 / 0 | insecure: cb055_residue_pow_secret_exp |
 | `subject.nightly-2026-06-13.txt` | subject | nightly-2026-06-13 | `--timeout 900` | thumbv7em-none-eabihf | 26 / 0 / 0 | — |
 | `subject.nightly-2026-06-13.txt` | subject | nightly-2026-06-13 | `--timeout 900` | x86_64-unknown-linux-gnu | 25 / 0 / 1 | unknown: dfg_invert |
+| `dynamic-aarch64-floor-device.txt` | dynamic | see file | — | — | — | not a checkct record |
