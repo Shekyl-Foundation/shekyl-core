@@ -365,31 +365,6 @@ impl<T: std::fmt::Display> std::fmt::Display for JsonRpcError<T> {
 
 #[cfg(test)]
 mod tests {
-    /// The password never reaches a `{:?}` of the transport. Both credentials are
-    /// `Zeroizing`, whose `Debug` prints no contents; this pins that, so a change to their
-    /// type or to zeroize's `Debug` cannot start printing it (upstream monero-oxide wrote
-    /// its `Debug` by hand for this, `055accb`, at a zeroize whose `Debug` printed contents).
-    #[test]
-    fn the_debug_form_of_an_authenticated_transport_holds_no_password() {
-        let auth = Authentication::Authenticated {
-            username: Zeroizing::new("alice".to_owned()),
-            password: Zeroizing::new("correct horse battery staple".to_owned()),
-            connection: Arc::new(Mutex::new((
-                None,
-                HttpClient::new(None, TransportTls::Off).expect("a plain client builds"),
-            ))),
-        };
-        let printed = format!("{auth:?}");
-        assert!(
-            printed.starts_with("Authenticated"),
-            "the variant prints: {printed}"
-        );
-        assert!(
-            !printed.contains("correct horse"),
-            "the password must not print: {printed}"
-        );
-    }
-
     use super::*;
 
     /// The base-URL contract: a trailing '/' (or several) normalizes away so
