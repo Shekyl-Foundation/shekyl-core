@@ -204,9 +204,11 @@ fn outside_read(inbox: &OutsideInbox, scope: ReadScope) -> Option<Receiver<PoolR
 /// charges, so the bound fills with its first message's worth.
 ///
 /// Offer the parsed transaction with it, or drop it, the parse having
-/// refused the blob, to release the bytes. It is the blob's length that is
-/// charged: the caller offers only the transaction whose canonical bytes
-/// are the blob.
+/// refused the blob, to release the bytes. The charge carries the offered
+/// transaction when its canonical bytes are as long as the blob, as a
+/// canonical parse's are; any other is charged by its own length, as an
+/// offer made without a reservation is. So the bound holds what the owner
+/// is sent, whatever the caller offers.
 #[must_use = "dropping it releases the bytes without an offer"]
 pub struct Reserved {
     charge: Charge,
@@ -216,16 +218,22 @@ pub struct Reserved {
 
 impl Reserved {
     /// Offer `tx`, the blob this was reserved for, parsed. Its verdict goes
-    /// to its reply: at once, on this thread, when the owner has stopped.
+    /// to its reply: at once, on this thread, when it is not the blob's
+    /// length and its own would take the source past its bound, or when the
+    /// owner has stopped.
     pub fn offer(self, tx: Transaction, carriage: Carriage, reply: Box<dyn OfferReply>) {
-        send_charged(
-            &self.inbox,
-            self.source,
-            self.charge,
-            tx,
-            carriage,
-            OwedReply::new(reply),
-        );
+        let Self {
+            charge,
+            source,
+            inbox,
+        } = self;
+        if tx.serialized_len() == charge.amount() {
+            send_charged(&inbox, source, charge, tx, carriage, OwedReply::new(reply));
+            return;
+        }
+        let bound = Arc::clone(charge.bound());
+        drop(charge);
+        send_offer(&inbox, &bound, source, tx, carriage, reply);
     }
 }
 
