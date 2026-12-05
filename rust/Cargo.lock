@@ -3592,6 +3592,7 @@ version = "0.6.1"
 dependencies = [
  "borsh",
  "shekyl-ciphersuite",
+ "shekyl-ed25519",
  "std-shims",
  "thiserror",
  "zeroize",

@@ -77,7 +77,8 @@ features = [
 ]
 default-features = false
 
-[dev-dependencies]
+[dev-dependencies.shekyl-ed25519]
+path = "../shekyl-ed25519"
 
 [lints]
 workspace = true

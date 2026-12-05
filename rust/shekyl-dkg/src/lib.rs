@@ -226,6 +226,10 @@ pub enum Interpolation<F: Zeroize + PrimeField> {
 
 impl<F: Zeroize + PrimeField> Interpolation<F> {
     /// The interpolation factor for this participant, within this signing set.
+    ///
+    /// Defined only for an `i` the keys hold and an `included` set of at
+    /// least the threshold: `ThresholdKeys::new` refuses a `Constant` whose
+    /// factors are not one per participant, so `i` always indexes one.
     fn interpolation_factor(&self, i: Participant, included: &[Participant]) -> F {
         match self {
             Interpolation::Constant(c) => c[usize::from(u16::from(i) - 1)],
@@ -372,10 +376,15 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
         }
 
         match &interpolation {
-            Interpolation::Constant(_) => {
+            Interpolation::Constant(factors) => {
                 if params.t() != params.n() {
                     Err(DkgError::InapplicableInterpolation(
                         "constant interpolation for keys where t != n",
+                    ))?;
+                }
+                if factors.len() != usize::from(params.n()) {
+                    Err(DkgError::InapplicableInterpolation(
+                        "constant interpolation for a different amount of participants than present",
                     ))?;
                 }
             }
@@ -702,5 +711,55 @@ impl<C: Ciphersuite> ThresholdView<C> {
     /// This will panic if the participant was not included in the signing set.
     pub fn verification_share(&self, l: Participant) -> C::G {
         self.verification_shares[&l]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shekyl_ed25519::Ed25519;
+
+    use super::*;
+
+    /// Keys for two of two, held by participant 1, with one constant factor
+    /// per entry of `factors`.
+    fn constant_keys(factors: usize) -> Result<ThresholdKeys<Ed25519>, DkgError> {
+        const N: u16 = 2;
+        let first = Participant::new(1).expect("1 is a participant");
+        let params = ThresholdParams::new(N, N, first)?;
+        let verification_shares = (1..=N)
+            .map(|i| {
+                let participant = Participant::new(i).expect("non-zero");
+                (
+                    participant,
+                    Ed25519::generator() * <Ed25519 as Ciphersuite>::F::from(u64::from(i)),
+                )
+            })
+            .collect();
+        ThresholdKeys::new(
+            params,
+            Interpolation::Constant(vec![<Ed25519 as Ciphersuite>::F::ONE; factors]),
+            Zeroizing::new(<Ed25519 as Ciphersuite>::F::ONE),
+            verification_shares,
+        )
+    }
+
+    /// Upstream serai issue 685: a constant interpolation carries one factor
+    /// per participant. Fewer would index past the factors when the group
+    /// key is interpolated; more would be read by no one.
+    ///
+    /// Red edit: drop the factor-count check from `ThresholdKeys::new`: one
+    /// factor for two participants panics on the index.
+    #[test]
+    fn constant_interpolation_needs_one_factor_per_participant() {
+        assert!(constant_keys(2).is_ok());
+        for factors in [1, 3] {
+            assert!(
+                matches!(
+                    constant_keys(factors),
+                    Err(DkgError::InapplicableInterpolation(_))
+                ),
+                "{factors} factors for two participants"
+            );
+        }
     }
 }
