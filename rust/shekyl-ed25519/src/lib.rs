@@ -2,6 +2,7 @@
 // crates.io as dalek-ff-group 0.5.0. First-party in shekyl-core since 2026-12-04; upstream changes
 // are read and ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
 
+#![deny(unsafe_code)]
 #![allow(deprecated)]
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![no_std] // Prevents writing new code, in what should be a simple wrapper, which requires std

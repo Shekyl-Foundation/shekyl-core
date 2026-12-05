@@ -2,6 +2,7 @@
 // schnorr-signatures 0.5.3. First-party in shekyl-core since 2026-12-04; upstream changes are read
 // and ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
 
+#![deny(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![doc = include_str!("../README.md")]
 #![cfg_attr(not(feature = "std"), no_std)]
