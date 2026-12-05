@@ -865,7 +865,7 @@ the floor device). The owner's thread never runs a proof (RV-3). It does
 run each relayed offer's form check (§3, step 4), and an offer answered
 before the proofs holds no worker, so the workers alone would not end a
 pass: the owner takes at most `OFFERS_PER_SERVE` relayed offers before it
-reads its inbox again, the chain's messages first
+reads its inboxes again, the node's own before the outside one
 (`shekyl-mempool/src/owner/core.rs`; eight, sized on the floor device so a
 pass of such answers costs no more than one relayed proof). Two lanes share the workers: the chain's, served first and holding
 one worker nothing else takes, and the relayed lane, where every peer

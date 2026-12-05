@@ -23,7 +23,7 @@ use shekyl_types::{
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Transaction;
 
-use super::lanes::Source;
+use super::lanes::{Charge, Source};
 use crate::block::Offers;
 use crate::evict::Evicted;
 use crate::pool::{Admission, ReadScope};
@@ -227,7 +227,13 @@ pub enum Answer {
     Fault,
 }
 
-/// Where an offer's verdict goes. Both calls run on the owner's thread.
+/// Where an offer's verdict goes. The first reading runs on the owner's
+/// thread, and so does every verdict the owner gives, the
+/// [`Answer::Fault`] included that an offer it held, or left in its inbox,
+/// is given as the owner ends ([`OwedReply`]). Only the door's own answers
+/// run on the thread that offered: an offer past its source's bound
+/// ([`Answer::Ignored`]), and one sent after the owner stopped
+/// ([`Answer::Fault`]).
 pub trait OfferReply: Send {
     /// The first reading, when the owner takes the offer.
     fn first_reading(&mut self, _reading: &FirstReading<'_, '_>) {}
@@ -235,6 +241,48 @@ pub trait OfferReply: Send {
     /// The verdict, with what the owner read when it gave it. `None` when
     /// the chain or the pool could not be read.
     fn answered(self: Box<Self>, answer: Answer, facts: Option<Facts<'_, '_, '_>>);
+}
+
+/// What an offer owes, paid once and together: its verdict to its caller,
+/// and its bytes back to its source's bound. The charge is released as the
+/// verdict is given, never after, so a caller that offers again on its
+/// verdict finds its bound as the owner left it (an offer stays charged
+/// until the owner is done with it, and it is done once it answers). It is
+/// paid where the offer's way ends, and an offer dropped unanswered pays as
+/// a [`Answer::Fault`] as it drops: one left in the outside inbox when the
+/// owner stops, or sent to it after, or held by the owner as it ends. So no
+/// path that loses an offer can leave its caller waiting or its bound held.
+pub(super) struct OwedReply(Option<(Charge, Box<dyn OfferReply>)>);
+
+impl OwedReply {
+    pub(super) fn new(charge: Charge, reply: Box<dyn OfferReply>) -> Self {
+        Self(Some((charge, reply)))
+    }
+
+    /// The first reading, when the owner takes the offer.
+    pub(super) fn first_reading(&mut self, reading: &FirstReading<'_, '_>) {
+        if let Some((_, reply)) = &mut self.0 {
+            reply.first_reading(reading);
+        }
+    }
+
+    /// Pay: the bytes back, then the verdict.
+    pub(super) fn answered(mut self, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
+        self.pay(answer, facts);
+    }
+
+    fn pay(&mut self, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
+        if let Some((charge, reply)) = self.0.take() {
+            drop(charge);
+            reply.answered(answer, facts);
+        }
+    }
+}
+
+impl Drop for OwedReply {
+    fn drop(&mut self) {
+        self.pay(Answer::Fault, None);
+    }
 }
 
 /// What the owner tells the rest of the node. One sender for each fact, so

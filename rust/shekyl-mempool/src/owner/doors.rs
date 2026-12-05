@@ -11,45 +11,88 @@
 //! and the source's waiting offers go with it (A5). The operator's doors
 //! share one bound. The node's door is the chain's: ingest, the template,
 //! and the sync state.
+//!
+//! The owner has two inboxes, each with its own message type. The node's
+//! door and the proof workers send [`NodeMsg`] to the node's; the outside
+//! doors and the operator's send [`OutsideMsg`] to the outside one. The
+//! owner reads the node's first, message by message, so a flood of offers
+//! never stands between the chain and the pool (RV-4, at the inbox). An
+//! offer can only be sent to the outside inbox, and the stop only to the
+//! node's: the operator's offers wait their turn like any source's (A1),
+//! and nothing outside can stop the owner.
+//!
+//! What a message owes its sender is paid when it drops, wherever it is
+//! dropped: an unanswered offer gives its charge back and is answered as a
+//! fault ([`OwedReply`]), and an outside door's read in flight is released
+//! ([`ReadLatch`]). A stopped owner drops what is left
+//! in its inboxes, so stopping needs no path of its own.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 
+use crossbeam_channel::SendError;
 use shekyl_types::{BlockHash, TxHash};
 use shekyl_wire::Transaction;
 
-use super::lanes::{Charge, Outside, Source, SourceBound};
+use super::lanes::{Outside, Source, SourceBound};
 use super::proof::ProofDone;
 use super::reading::{
-    Answer, Carriage, CarriedAnswer, EvictAnswer, NotRead, OfferReply, PoolRead, ShownAnswer,
-    TipDone,
+    Answer, Carriage, CarriedAnswer, EvictAnswer, NotRead, OfferReply, OwedReply, PoolRead,
+    ShownAnswer, TipDone,
 };
 use crate::pool::ReadScope;
+
+/// The node's inbox: where the node's door and the proof workers send.
+pub(super) type NodeInbox = crossbeam_channel::Sender<NodeMsg>;
+
+/// The outside inbox: where every outside door and the operator's send.
+pub(super) type OutsideInbox = crossbeam_channel::Sender<OutsideMsg>;
 
 /// One transaction offered to the pool, as a door sends it.
 pub(super) struct Offer {
     pub(super) tx: Transaction,
     pub(super) source: Source,
     pub(super) carriage: Carriage,
-    /// Its share of the source's bound, released when the offer is dropped.
-    pub(super) charge: Charge,
-    pub(super) reply: Box<dyn OfferReply>,
+    /// Its verdict, and its share of the source's bound, given back as the
+    /// verdict is given.
+    pub(super) reply: OwedReply,
 }
 
-pub(super) enum Msg {
-    Offer(Offer),
+/// A read of the pool, and where its answer goes.
+pub(super) struct ReadAsk {
+    pub(super) scope: ReadScope,
+    pub(super) reply: Sender<PoolRead>,
+}
+
+impl ReadAsk {
+    /// Send `read` back. An asker that has gone is not waited for.
+    pub(super) fn answered(self, read: PoolRead) {
+        let _gone = self.reply.send(read);
+    }
+}
+
+/// An outside door's one read in flight. The door sets it when it sends the
+/// read; dropping this releases it, so the door may read again, wherever
+/// the read ends: answered, dropped unread when the owner stops, or refused
+/// at the send. The owner releases it once the read is built, before the
+/// answer is sent, so an asker that reads again on its answer is never told
+/// its last read is still waiting.
+pub(super) struct ReadLatch(Arc<AtomicBool>);
+
+impl Drop for ReadLatch {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// What the node's door and the proof workers send.
+pub(super) enum NodeMsg {
     Behind(bool),
-    SourceClosed(Source),
     Shown(TxHash),
     TipMoved(Sender<TipDone>),
     ProofDone(ProofDone),
-    Read {
-        scope: ReadScope,
-        reply: Sender<PoolRead>,
-        /// An outside door's one read in flight, cleared once answered.
-        pending: Option<Arc<AtomicBool>>,
-    },
+    Read(ReadAsk),
     TakeShown {
         parent: BlockHash,
         reply: Sender<ShownAnswer>,
@@ -64,23 +107,44 @@ pub(super) enum Msg {
         bodies: Vec<Transaction>,
         reply: Sender<CarriedAnswer>,
     },
-    Flush {
-        ids: Option<Vec<TxHash>>,
-        reply: Sender<Vec<TxHash>>,
-    },
     #[cfg(feature = "owner-test-seams")]
     Plant {
         tx: Transaction,
         record: crate::PoolRecord,
         reply: Sender<TxHash>,
     },
+    /// Sent by the owner's handle when it stops. The node's messages queued
+    /// before it are handled first, and the owner ends on it; one a node
+    /// door or a worker sends after it is dropped with the inbox, unhandled,
+    /// and its reply, if it has one, disconnects.
     Stop,
+}
+
+/// What an outside door and the operator's send.
+pub(super) enum OutsideMsg {
+    /// Boxed: a slot of the channel is the size of its largest message, and
+    /// the reads, flushes and closes queued beside the offers carry no
+    /// transaction.
+    Offer(Box<Offer>),
+    SourceClosed(Source),
+    Read {
+        /// An outside door's read in flight; the operator's reads have none.
+        /// Declared first, so a read dropped unread releases it before its
+        /// asker's reply is disconnected: an asker woken by that sees the
+        /// door free.
+        latch: Option<ReadLatch>,
+        ask: ReadAsk,
+    },
+    Flush {
+        ids: Option<Vec<TxHash>>,
+        reply: Sender<Vec<TxHash>>,
+    },
 }
 
 /// Charge `tx` to `bound` and send it, or answer it here: past the bound it
 /// is ignored without reaching the owner, and a stopped owner is a fault.
 pub(super) fn send_offer(
-    inbox: &Sender<Msg>,
+    inbox: &OutsideInbox,
     bound: &Arc<SourceBound>,
     source: Source,
     tx: Transaction,
@@ -95,24 +159,29 @@ pub(super) fn send_offer(
         tx,
         source,
         carriage,
-        charge,
-        reply,
+        reply: OwedReply::new(charge, reply),
     };
-    if let Err(mpsc::SendError(Msg::Offer(offer))) = inbox.send(Msg::Offer(offer)) {
+    if let Err(SendError(OutsideMsg::Offer(offer))) = inbox.send(OutsideMsg::Offer(Box::new(offer)))
+    {
         offer.reply.answered(Answer::Fault, None);
     }
 }
 
-pub(super) fn read(inbox: &Sender<Msg>, scope: ReadScope) -> Option<Receiver<PoolRead>> {
+/// Send a read of `scope`, made into a message by `msg`. `None` if the owner
+/// has stopped.
+fn ask_read<M>(
+    inbox: &crossbeam_channel::Sender<M>,
+    scope: ReadScope,
+    msg: impl FnOnce(ReadAsk) -> M,
+) -> Option<Receiver<PoolRead>> {
     let (reply, wait) = mpsc::channel();
-    inbox
-        .send(Msg::Read {
-            scope,
-            reply,
-            pending: None,
-        })
-        .ok()?;
+    inbox.send(msg(ReadAsk { scope, reply })).ok()?;
     Some(wait)
+}
+
+/// A read through the outside inbox, without a latch: the operator's.
+fn outside_read(inbox: &OutsideInbox, scope: ReadScope) -> Option<Receiver<PoolRead>> {
+    ask_read(inbox, scope, |ask| OutsideMsg::Read { latch: None, ask })
 }
 
 /// A door for one source from outside this node: a peer's session or a
@@ -122,7 +191,7 @@ pub struct OutsideDoor {
     source: Source,
     bound: Arc<SourceBound>,
     reading: Arc<AtomicBool>,
-    inbox: Sender<Msg>,
+    inbox: OutsideInbox,
 }
 
 impl OutsideDoor {
@@ -135,7 +204,7 @@ impl OutsideDoor {
     /// A door on a bare `inbox`, for a test of what the door sends before
     /// an owner runs. `budget` is the source's bound, in bytes.
     #[cfg(test)]
-    pub(super) fn on_inbox(source: Source, budget: usize, inbox: Sender<Msg>) -> Self {
+    pub(super) fn on_inbox(source: Source, budget: usize, inbox: OutsideInbox) -> Self {
         Self {
             source,
             bound: SourceBound::new(budget),
@@ -161,23 +230,19 @@ impl OutsideDoor {
         if self.reading.swap(true, Ordering::AcqRel) {
             return Err(NotRead::Waiting);
         }
-        let (reply, wait) = mpsc::channel();
-        let sent = self.inbox.send(Msg::Read {
-            scope: ReadScope::Shown,
-            reply,
-            pending: Some(Arc::clone(&self.reading)),
-        });
-        if sent.is_err() {
-            self.reading.store(false, Ordering::Release);
-            return Err(NotRead::Stopped);
-        }
-        Ok(wait)
+        let latch = ReadLatch(Arc::clone(&self.reading));
+        // Refused, the message drops here and its latch with it.
+        ask_read(&self.inbox, ReadScope::Shown, |ask| OutsideMsg::Read {
+            latch: Some(latch),
+            ask,
+        })
+        .ok_or(NotRead::Stopped)
     }
 }
 
 impl Drop for OutsideDoor {
     fn drop(&mut self) {
-        let _stopped = self.inbox.send(Msg::SourceClosed(self.source));
+        let _stopped = self.inbox.send(OutsideMsg::SourceClosed(self.source));
     }
 }
 
@@ -185,7 +250,7 @@ impl Drop for OutsideDoor {
 #[derive(Clone)]
 pub struct OperatorDoor {
     bound: Arc<SourceBound>,
-    inbox: Sender<Msg>,
+    inbox: OutsideInbox,
 }
 
 impl OperatorDoor {
@@ -206,60 +271,61 @@ impl OperatorDoor {
     /// has stopped.
     #[must_use]
     pub fn read_shown(&self) -> Option<Receiver<PoolRead>> {
-        read(&self.inbox, ReadScope::Shown)
+        outside_read(&self.inbox, ReadScope::Shown)
     }
 
     /// Everything the pool holds. `None` if the owner has stopped.
     #[must_use]
     pub fn read_held(&self) -> Option<Receiver<PoolRead>> {
-        read(&self.inbox, ReadScope::Held)
+        outside_read(&self.inbox, ReadScope::Held)
     }
 
     /// Remove `ids`, or everything for `None`. The answer is what left.
     #[must_use]
     pub fn flush(&self, ids: Option<Vec<TxHash>>) -> Option<Receiver<Vec<TxHash>>> {
         let (reply, wait) = mpsc::channel();
-        self.inbox.send(Msg::Flush { ids, reply }).ok()?;
+        self.inbox.send(OutsideMsg::Flush { ids, reply }).ok()?;
         Some(wait)
     }
 }
 
 /// The node's own door: block ingest, the template, the relay and the sync
-/// state. Every answer it asks for is given.
+/// state. Every answer it asks for is given. It sends to the node's inbox,
+/// which the owner reads before the outside one.
 #[derive(Clone)]
 pub struct NodeDoor {
-    inbox: Sender<Msg>,
+    inbox: NodeInbox,
 }
 
 impl NodeDoor {
     /// What the pool shows. `None` if the owner has stopped.
     #[must_use]
     pub fn read_shown(&self) -> Option<Receiver<PoolRead>> {
-        read(&self.inbox, ReadScope::Shown)
+        ask_read(&self.inbox, ReadScope::Shown, NodeMsg::Read)
     }
 
     /// The node is behind the chain it knows of, or is synchronised again
     /// (A4). While behind, relayed offers wait and are not judged.
     pub fn set_behind(&self, behind: bool) {
-        let _stopped = self.inbox.send(Msg::Behind(behind));
+        let _stopped = self.inbox.send(NodeMsg::Behind(behind));
     }
 
     /// The relay showed `txid`.
     pub fn shown(&self, txid: TxHash) {
-        let _stopped = self.inbox.send(Msg::Shown(txid));
+        let _stopped = self.inbox.send(NodeMsg::Shown(txid));
     }
 
     /// Everything the pool holds. `None` if the owner has stopped.
     #[must_use]
     pub fn read_held(&self) -> Option<Receiver<PoolRead>> {
-        read(&self.inbox, ReadScope::Held)
+        ask_read(&self.inbox, ReadScope::Held, NodeMsg::Read)
     }
 
     /// The shown bodies, if the pool was judged at `parent`.
     #[must_use]
     pub fn take_shown(&self, parent: BlockHash) -> Option<Receiver<ShownAnswer>> {
         let (reply, wait) = mpsc::channel();
-        self.inbox.send(Msg::TakeShown { parent, reply }).ok()?;
+        self.inbox.send(NodeMsg::TakeShown { parent, reply }).ok()?;
         Some(wait)
     }
 
@@ -274,7 +340,7 @@ impl NodeDoor {
     ) -> Option<Receiver<EvictAnswer>> {
         let (reply, wait) = mpsc::channel();
         self.inbox
-            .send(Msg::EvictSelected {
+            .send(NodeMsg::EvictSelected {
                 parent,
                 refused,
                 listed,
@@ -288,7 +354,7 @@ impl NodeDoor {
     #[must_use]
     pub fn carried(&self, bodies: Vec<Transaction>) -> Option<Receiver<CarriedAnswer>> {
         let (reply, wait) = mpsc::channel();
-        self.inbox.send(Msg::Carried { bodies, reply }).ok()?;
+        self.inbox.send(NodeMsg::Carried { bodies, reply }).ok()?;
         Some(wait)
     }
 
@@ -297,7 +363,7 @@ impl NodeDoor {
     #[must_use]
     pub fn tip_moved(&self) -> Option<Receiver<TipDone>> {
         let (done, wait) = mpsc::channel();
-        self.inbox.send(Msg::TipMoved(done)).ok()?;
+        self.inbox.send(NodeMsg::TipMoved(done)).ok()?;
         Some(wait)
     }
 
@@ -307,7 +373,7 @@ impl NodeDoor {
     #[must_use]
     pub fn plant(&self, tx: Transaction, record: crate::PoolRecord) -> Option<Receiver<TxHash>> {
         let (reply, wait) = mpsc::channel();
-        self.inbox.send(Msg::Plant { tx, record, reply }).ok()?;
+        self.inbox.send(NodeMsg::Plant { tx, record, reply }).ok()?;
         Some(wait)
     }
 }
@@ -316,7 +382,10 @@ impl NodeDoor {
 /// Only the node's wiring hands it out.
 #[derive(Clone)]
 pub struct DoorMaker {
-    pub(super) inbox: Sender<Msg>,
+    /// The node's inbox: the node's door sends here.
+    pub(super) node: NodeInbox,
+    /// The outside inbox: every outside door and the operator's.
+    pub(super) outside: OutsideInbox,
     pub(super) source_budget: usize,
     pub(super) operator: Arc<SourceBound>,
 }
@@ -331,7 +400,7 @@ impl DoorMaker {
             source: who.into(),
             bound: SourceBound::new(self.source_budget),
             reading: Arc::new(AtomicBool::new(false)),
-            inbox: self.inbox.clone(),
+            inbox: self.outside.clone(),
         }
     }
 
@@ -340,7 +409,7 @@ impl DoorMaker {
     pub fn operator(&self) -> OperatorDoor {
         OperatorDoor {
             bound: Arc::clone(&self.operator),
-            inbox: self.inbox.clone(),
+            inbox: self.outside.clone(),
         }
     }
 
@@ -348,7 +417,7 @@ impl DoorMaker {
     #[must_use]
     pub fn node(&self) -> NodeDoor {
         NodeDoor {
-            inbox: self.inbox.clone(),
+            inbox: self.node.clone(),
         }
     }
 }
