@@ -168,18 +168,18 @@ fn c_add(a: f64, b: f64, mode: u32) -> f64 {
         }
         return s;
     }
-    // TwoSum: err = (a + b) - s exactly.
-    let bb = s - a;
-    let mut err = (a - (s - bb)) + (b - bb);
-    if !err.is_finite() {
-        // Spurious intermediate overflow next to MAX: halve (exact for
-        // operands this large unless one is tiny, where the large one
-        // decides s alone) and take the error's sign from the halves.
-        let (ha, hb) = (a * 0.5, b * 0.5);
-        let hs = ha + hb;
-        let hbb = hs - ha;
-        err = (ha - (hs - hbb)) + (hb - hbb);
-    }
+    // TwoSum. `s` is the sum already; the error is what the mode reads.
+    // A spurious intermediate overflow next to MAX is not finite: halve
+    // (exact for operands this large unless one is tiny, where the large
+    // one decides `s` alone) and take the error's sign from the halves.
+    // The halved sum is dropped.
+    let (_, direct) = two_sum(a, b);
+    let err = if direct.is_finite() {
+        direct
+    } else {
+        let (_, halved) = two_sum(a * 0.5, b * 0.5);
+        halved
+    };
     if s == 0.0 {
         // Addition never underflows inexactly, so s == 0 is exact. Only
         // the sign is mode-dependent: x + (-x) and (+0) + (-0) are -0
@@ -230,13 +230,42 @@ fn two_product(a: f64, b: f64) -> (f64, f64) {
     (p, e)
 }
 
+/// Binary64 exponent field: eleven bits at shift 52. A normal's unbiased
+/// exponent is that field minus [`EXPONENT_BIAS`]. Zero is zero or
+/// subnormal; [`EXPONENT_NON_FINITE`] is infinity or NaN.
+const EXPONENT_SHIFT: u32 = 52;
+const EXPONENT_MASK: u64 = 0x7FF;
+const EXPONENT_BIAS: i32 = 1023;
+const EXPONENT_NON_FINITE: i32 = 0x7FF;
+
+/// The exponent field of `x`, in `0..=2047`.
+#[inline(always)]
+fn exponent_field(x: f64) -> i32 {
+    ((x.to_bits() >> EXPONENT_SHIFT) & EXPONENT_MASK) as i32
+}
+
+/// Unbiased exponent of a normal `x`. Zero, a subnormal, an infinity and
+/// a NaN have none: the caller takes the integer comparison. A normal's
+/// exponent is in `-1022..=1023`, so sums of two of them fit in `i32`
+/// with overflow checks on.
+#[inline(always)]
+fn normal_exp(x: f64) -> Option<i32> {
+    let field = exponent_field(x);
+    if field == 0 || field == EXPONENT_NON_FINITE {
+        None
+    } else {
+        Some(field - EXPONENT_BIAS)
+    }
+}
+
 /// `x` with its exponent set to 0: `|x|`'s significand in `[1, 2)`,
 /// sign kept. Exact; `x` is normal.
 #[inline(always)]
 fn significand(x: f64) -> f64 {
-    const EXP_FIELD: u64 = 0x7FF << 52;
-    const EXP_ZERO: u64 = 1023 << 52;
-    f64::from_bits((x.to_bits() & !EXP_FIELD) | EXP_ZERO)
+    let field_bits = EXPONENT_MASK << EXPONENT_SHIFT;
+    let bias = u16::try_from(EXPONENT_BIAS).expect("the exponent bias fits the field");
+    let bias_bits = u64::from(bias) << EXPONENT_SHIFT;
+    f64::from_bits((x.to_bits() & !field_bits) | bias_bits)
 }
 
 /// The exact sign of `x * y + z`, for finite normal nonzero `x`, `y`
@@ -257,7 +286,11 @@ fn significand(x: f64) -> f64 {
 fn residual_sign(x: f64, y: f64, z: f64) -> Ordering {
     debug_assert!(x.is_normal() && y.is_normal() && z.is_normal());
     let sign = |v: f64| v.partial_cmp(&0.0).unwrap_or(Ordering::Equal);
-    let d = exp_of(x) + exp_of(y) - exp_of(z);
+    let (Some(exp_x), Some(exp_y), Some(exp_z)) = (normal_exp(x), normal_exp(y), normal_exp(z))
+    else {
+        unreachable!("a residual operand is normal, so it has an unbiased exponent");
+    };
+    let d = exp_x + exp_y - exp_z;
     let (xs, ys, zs) = (significand(x), significand(y), significand(z));
     // |xs * ys| in [1, 4), |zs| in [1, 2).
     if d >= 2 {
@@ -284,18 +317,6 @@ fn residual_sign(x: f64, y: f64, z: f64) -> Ordering {
         .unwrap_or(Ordering::Equal)
 }
 
-/// Unbiased exponent of a finite nonzero normal `x`; `i32::MIN` for
-/// zero and subnormals (which send the caller to the integer path).
-#[inline(always)]
-fn exp_of(x: f64) -> i32 {
-    let field = ((x.to_bits() >> 52) & 0x7FF) as i32;
-    if field == 0 {
-        i32::MIN / 4
-    } else {
-        field - 1023
-    }
-}
-
 /// The residual's operands are all normal when the two multiplied
 /// exponents sum to at least this: the product (and so the third
 /// operand, its rounding) is then at least `2^-970`, far above the
@@ -317,10 +338,13 @@ fn c_mul(a: f64, b: f64, mode: u32, imp: Impl) -> f64 {
     if a == 0.0 || b == 0.0 {
         return s; // exact; RN's sign is every mode's sign
     }
-    let ord = if use_residual(imp) && exp_of(a) + exp_of(b) >= RESIDUAL_MIN_EXP_SUM {
-        residual_sign(a, b, -s)
-    } else {
-        signed(cmp_product(a, b, s), s)
+    // The product's two operands. An absent exponent is not normal, so
+    // the integer comparison decides. Their sum is the residual's gate.
+    let ord = match (use_residual(imp), normal_exp(a), normal_exp(b)) {
+        (true, Some(exp_a), Some(exp_b)) if exp_a + exp_b >= RESIDUAL_MIN_EXP_SUM => {
+            residual_sign(a, b, -s)
+        }
+        _ => signed(cmp_product(a, b, s), s),
     };
     finish(s, ord, mode)
 }
@@ -341,24 +365,27 @@ fn c_div(a: f64, b: f64, mode: u32, imp: Impl) -> f64 {
         return s; // exact zero
     }
     // true = a / b; sign(true - s) = sign(a - s*b) * sign(b).
-    let ord = if use_residual(imp)
-        && exp_of(s) + exp_of(b) >= RESIDUAL_MIN_EXP_SUM
-        && exp_of(a) >= RESIDUAL_MIN_EXP_SUM
-    {
-        let o = residual_sign(-s, b, a);
-        if b.is_sign_negative() {
-            o.reverse()
-        } else {
-            o
+    // The quotient and the divisor are one pair; the dividend is checked
+    // on its own. An absent exponent on any of the three is not normal.
+    let ord = match (
+        use_residual(imp),
+        normal_exp(s),
+        normal_exp(b),
+        normal_exp(a),
+    ) {
+        (true, Some(exp_s), Some(exp_b), Some(exp_a))
+            if exp_s + exp_b >= RESIDUAL_MIN_EXP_SUM && exp_a >= RESIDUAL_MIN_EXP_SUM =>
+        {
+            let difference = residual_sign(-s, b, a);
+            if b.is_sign_negative() {
+                difference.reverse()
+            } else {
+                difference
+            }
         }
-    } else {
         // |true| vs |s|  <=>  |a| vs |s * b|
-        if s == 0.0 {
-            // underflowed to zero from a nonzero quotient
-            signed(Ordering::Greater, s)
-        } else {
-            signed(cmp_product(s, b, a).reverse(), s)
-        }
+        _ if s == 0.0 => signed(Ordering::Greater, s), // underflowed to zero
+        _ => signed(cmp_product(s, b, a).reverse(), s),
     };
     finish(s, ord, mode)
 }
@@ -369,11 +396,12 @@ fn c_sqrt(a: f64, mode: u32, imp: Impl) -> f64 {
     if mode == NEAREST || !s.is_finite() || s == 0.0 {
         return s; // NaN, +inf, and +-0 are exact
     }
-    let ord = if use_residual(imp) && 2 * exp_of(s) >= RESIDUAL_MIN_EXP_SUM {
-        residual_sign(-s, s, a)
-    } else {
+    // The root is both factors of the square. An absent exponent is not
+    // normal. Twice a normal exponent still fits in `i32`.
+    let ord = match (use_residual(imp), normal_exp(s)) {
+        (true, Some(exp_s)) if 2 * exp_s >= RESIDUAL_MIN_EXP_SUM => residual_sign(-s, s, a),
         // true vs s  <=>  a vs s*s
-        cmp_product(s, s, a).reverse()
+        _ => cmp_product(s, s, a).reverse(),
     };
     finish(s, ord, mode)
 }
