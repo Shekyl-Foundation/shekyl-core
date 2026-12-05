@@ -1340,6 +1340,7 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "469a24ba05208b8544f788344b1a2980be4de2b2", note = "the CA-7 sub-step diagnostic's copy of the layer loop decides its refusals as assemble_paths does (test code only)" },
   { through = "2ac81f4e762b773acf5cb200b4ddaffd8efd72a8", note = "Test code only: an ignored cost program in store/held.rs's test module. No production code changes." },
   { through = "1301aa04c28d672df43661d40c58e9c2a57d908c", note = "Docs only: three intra-doc link targets after the ingest's move. No code changes." },
   { through = "4df5a3ca44ceee7fd458370f91cb54219c6444fb", note = "A move, no cost change: the curve tree's ingest leaves merge.rs for merge_tree_ingest.rs verbatim, only visibility changing. The spend path is not touched." },
