@@ -333,6 +333,20 @@ plist="/Library/LaunchDaemons/$label.plist"
 home="$LIBEXEC/$network"
 stage="$home.new"
 
+# make_dir OWNER GROUP MODE DIR: DIR made, or its owner and mode applied
+# again, with no access control list of its own. install -d keeps a
+# directory's list and a new directory inherits its parent's, so an allow
+# entry could open what MODE closes; the daemon checks only the modes. A
+# link is refused, because install -d would follow it as root. What is
+# inside DIR is not touched: those are the account's files, and a link
+# there would turn root's change onto another file.
+make_dir()
+{
+	[ ! -L "$4" ] || die "$4 is a link; the service's directories are made here, never linked. Remove the link and run this again"
+	install -d -o "$1" -g "$2" -m "$3" "$4"
+	chmod -N "$4"
+}
+
 # stop_job: stop the service and wait until launchd no longer holds its
 # job. bootout returns before launchd has removed the job, and a bootstrap
 # of the label before then fails (5: Input/output error). Returns nonzero
@@ -364,6 +378,7 @@ swapping=""
 had_copy=""
 previous=""
 running=""
+disabled=""
 lock=""
 cleanup()
 {
@@ -392,6 +407,11 @@ cleanup()
 		# before.
 		if [ -n "$running" ] && [ -n "$put_back" ]; then
 			{ [ -n "$previous" ] && launchctl bootstrap system "$plist"; } || put_back=""
+		fi
+		# The run enabled the label; one that was disabled is disabled
+		# again, or the next boot would start it.
+		if [ -n "$disabled" ]; then
+			launchctl disable "system/$label" || put_back=""
 		fi
 		if [ -n "$put_back" ]; then
 			echo "shekyld-install: $label is back as this run found it${running:+, and started again}." >&2
@@ -442,19 +462,13 @@ if ! (check_account); then
 fi
 accepted=1
 
-install -d -o shekyl -g shekyl -m 0700 /var/db/shekyl
-install -d -o shekyl -g shekyl -m 0755 "/Library/Application Support/Shekyl"
-install -d -o root -g shekyl -m 0750 /var/log/shekyl
-install -d -o shekyl -g shekyl -m 0750 "/var/log/shekyl/$network"
-install -d -o root -g shekyl -m 0750 /etc/shekyl
-# install -d keeps a directory's access control list, and a new directory
-# inherits its parent's, so an allow entry could open what the modes above
-# close (the daemon checks only the modes). Each directory's own list is
-# cleared. Not what is inside: those are the account's files, and a link
-# there would turn root's change onto another file.
-for dir in /var/db/shekyl "/Library/Application Support/Shekyl" /var/log/shekyl "/var/log/shekyl/$network" /etc/shekyl; do
-	chmod -N "$dir"
-done
+# Parent first: each directory is closed to the account before anything
+# below it is touched.
+make_dir shekyl shekyl 0700 /var/db/shekyl
+make_dir shekyl shekyl 0755 "/Library/Application Support/Shekyl"
+make_dir root shekyl 0750 /var/log/shekyl
+make_dir shekyl shekyl 0750 "/var/log/shekyl/$network"
+make_dir root shekyl 0750 /etc/shekyl
 
 # The new copy, staged beside the installed one. The daemon checks that
 # tor/ holds exactly the pinned files, so the bundle is copied whole; ditto
@@ -497,11 +511,18 @@ fi
 #
 # What the run found, for a failure after the stop to put back: whether
 # the service was running (launchd shows a pid; a job whose supervisor
-# exited cleanly stays loaded with none), the plist, and the copy.
+# exited cleanly stays loaded with none), whether its label was disabled,
+# the plist, and the copy. A backup a killed run left is removed before
+# the stop, so its failure leaves the service running.
 trap '' HUP INT TERM
+rm -rf "$home.old"
 job="$(launchctl print "system/$label" 2>/dev/null)" || job=""
 if printf '%s\n' "$job" | awk '$1 == "pid" && $2 == "=" { found = 1 } END { exit !found }'; then
 	running=1
+fi
+overrides="$(launchctl print-disabled system)" || die "launchctl could not say whether $label is disabled: $overrides"
+if printf '%s\n' "$overrides" | awk -v k="\"$label\"" '$1 == k && $3 == "disabled" { found = 1 } END { exit !found }'; then
+	disabled=1
 fi
 if [ -e "$plist" ]; then
 	previous="$(mktemp)"
@@ -511,7 +532,6 @@ if [ -e "$home" ]; then
 	had_copy=1
 fi
 stop_job || die "launchd still holds $label 120 seconds after the stop; the installed copy is unchanged. Run this again"
-rm -rf "$home.old"
 swapping=1
 if [ -n "$had_copy" ]; then
 	mv "$home" "$home.old"

@@ -342,8 +342,8 @@ configuration, the installer removes the new copy and changes nothing. If
 it accepts, the installer stops the service, puts the new copy in place,
 writes `/Library/LaunchDaemons/org.shekyl.shekyld.<network>.plist` and
 starts it. If anything fails after the stop, the installer puts back the
-copy and the plist it found, and starts the service again if it was
-running. launchd starts it again at every boot. The settings file is
+copy and the plist it found, starts the service again if it was
+running, and leaves a service you disabled disabled. launchd starts it again at every boot. The settings file is
 `/etc/shekyl/shekyld-<network>.toml` when you make one (root:shekyl 0640).
 Running the installer again, from this archive or a newer one, reinstalls
 that network's copy and restarts its service; another network on the same

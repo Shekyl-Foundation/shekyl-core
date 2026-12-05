@@ -117,7 +117,10 @@ Five checks over an enumerated set of files:
    `RuntimeDirectoryMode`), the log directories (0750; the parent root's,
    so the account cannot swap the network's directory for a link) and
    `/etc/shekyl` (root:shekyl 0750, as `shekyl.tmpfiles` makes it on
-   Linux), and clears each of those directories' own access control list.
+   Linux), each through make_dir, which refuses a link and clears the
+   directory's own access control list straight after install -d, parent
+   before child. A rollback also disables again a label that was disabled,
+   and a stale backup is removed before the stop.
    A record it created is reported removed only when the directory says
    it is gone (`eDSRecordNotFound`).
 
@@ -395,14 +398,17 @@ def function_body(text: str, name: str) -> str | None:
     return text[start : i - 1]
 
 
-def made_dirs(body: str, account: str = SERVICE_ACCOUNT, group: str | None = None) -> dict[str, str]:
+def made_dirs(body: str, account: str = SERVICE_ACCOUNT, group: str | None = None, helper: bool = False) -> dict[str, str]:
     """directory -> mode, for each `install -d -o ACCOUNT -g GROUP -m MODE DIR`
-    (GROUP is ACCOUNT unless named). DIR may be double-quoted, for a path with
-    a space in it."""
-    pattern = (
-        rf"^\s*install -d -o {re.escape(account)} -g {re.escape(group or account)} -m (\d{{4}}) "
-        r'(?:"(/[^"]+)"|(/\S+))'
-    )
+    (GROUP is ACCOUNT unless named), or with `helper` for each
+    `make_dir ACCOUNT GROUP MODE DIR` (the macOS installer's). DIR may be
+    double-quoted, for a path with a space in it."""
+    if helper:
+        command = rf"make_dir {re.escape(account)} {re.escape(group or account)} (\d{{4}}) "
+    else:
+        command = rf"install -d -o {re.escape(account)} -g {re.escape(group or account)} -m (\d{{4}}) "
+    pattern = rf"^\s*{command}" + r'(?:"(/[^"]+)"|(/\S+))'
+
     return dict((quoted or bare, mode) for mode, quoted, bare in re.findall(pattern, body, flags=re.M))
 
 
@@ -655,6 +661,19 @@ def check_macos(
             "$home.old back and reinstalling $previous, after stop_job: a failed bootstrap can leave the label loaded); "
             "the service would stay down"
         )
+    early = re.search(r'^rm -rf "\$home\.old"$', installer_text, flags=re.M)
+    if early is None or stopped is None or early.start() > stopped.start():
+        errors.append(
+            f"{installer_rel}: does not remove a stale $home.old before the stop; a removal that fails after it "
+            "leaves the service stopped with nothing to put back"
+        )
+    if '\t\tif [ -n "$disabled" ]; then\n\t\t\tlaunchctl disable "system/$label"' not in cleanup_body or (
+        "launchctl print-disabled system" not in installer_text
+    ):
+        errors.append(
+            f"{installer_rel}: a rollback does not disable again a label that was disabled (launchctl print-disabled "
+            "before the run; launchctl disable in cleanup()); the run enabled it, and the next boot would start it"
+        )
     restart_gate = '\tif [ -n "$running" ] && [ -n "$put_back" ]; then'
     pid_probe = 'if printf \'%s\\n\' "$job" | awk \'$1 == "pid" && $2 == "=" { found = 1 } END { exit !found }\'; then\n\trunning=1\n'
     if restart_gate not in cleanup_body or pid_probe not in installer_text:
@@ -742,7 +761,7 @@ def check_macos(
     for needle in ('UserShell /usr/bin/false', 'IsHidden 1', 'NFSHomeDirectory /var/empty'):
         if needle not in create_body:
             errors.append(f"{installer_rel}: create_account() does not set {needle}")
-    made = made_dirs(installer_text)
+    made = made_dirs(installer_text, helper=True)
     if made.get(data_home) != DATA_HOME_MODE:
         errors.append(f"{installer_rel}: the service's data home {data_home} is not made at mode {DATA_HOME_MODE}")
     runtime_mode = shipped.get("RuntimeDirectoryMode")
@@ -752,20 +771,34 @@ def check_macos(
         )
     if made.get("/var/log/shekyl/$network") != LOG_DIRECTORY_MODE:
         errors.append(f"{installer_rel}: the log directory /var/log/shekyl/$network is not made at mode {LOG_DIRECTORY_MODE}")
-    root_made = made_dirs(installer_text, account="root", group=SERVICE_ACCOUNT)
+    root_made = made_dirs(installer_text, account="root", group=SERVICE_ACCOUNT, helper=True)
     if root_made.get("/var/log/shekyl") != LOG_DIRECTORY_MODE or "/var/log/shekyl" in made:
         errors.append(
             f"{installer_rel}: /var/log/shekyl is not made root:{SERVICE_ACCOUNT} {LOG_DIRECTORY_MODE}; an account that "
             "owns it could swap the network's log directory for a link the next run follows as root"
         )
-    cleared = re.search(r'^for dir in (.*); do\n\tchmod -N "\$dir"\ndone$', installer_text, flags=re.M)
-    cleared_dirs = set(shlex.split(cleared.group(1))) if cleared else set()
-    service_dirs = (set(made) | set(root_made)) - {"/usr/local/libexec", "$LIBEXEC", "$stage"}
-    if not service_dirs or cleared_dirs != service_dirs:
+    make_body = function_body(installer_text, "make_dir") or ""
+    if (
+        '[ ! -L "$4" ] || die' not in make_body
+        or 'install -d -o "$1" -g "$2" -m "$3" "$4"\n\tchmod -N "$4"' not in make_body
+    ):
         errors.append(
-            f"{installer_rel}: does not clear the access control list of each service directory it makes "
-            f"(chmod -N on {sorted(service_dirs)}); an allow entry would open what its mode closes"
+            f"{installer_rel}: make_dir() does not refuse a link and clear the directory's own access control list "
+            "straight after install -d; install -d follows a link as root, and an allow entry would open what the "
+            "mode closes"
         )
+    parent = re.search(r"^make_dir root \S+ \d{4} /var/log/shekyl$", installer_text, flags=re.M)
+    child = re.search(r'^make_dir \S+ \S+ \d{4} "/var/log/shekyl/\$network"$', installer_text, flags=re.M)
+    if parent is None or child is None or parent.start() > child.start():
+        errors.append(
+            f"{installer_rel}: does not make /var/log/shekyl before /var/log/shekyl/$network; the parent must be "
+            "closed to the account before its child is touched"
+        )
+    raw = [d for d in ("/var/db/shekyl", "/var/log/shekyl", "/etc/shekyl", "Application Support/Shekyl") if re.search(
+        rf"^\s*install -d [^\n]*{re.escape(d)}", installer_text, flags=re.M
+    )]
+    if raw:
+        errors.append(f"{installer_rel}: makes {', '.join(raw)} with install -d, not make_dir; its link and ACL would stand")
     if root_made.get("/etc/shekyl") != "0750":
         errors.append(f"{installer_rel}: /etc/shekyl is not made root:{SERVICE_ACCOUNT} 0750")
     return errors
@@ -1293,9 +1326,9 @@ def selftest() -> int:
             ("a supervisor that runs a shekyld not beside it is named", 1, 'shekyld="$(dirname "$0")/shekyld"', 'shekyld=/usr/local/libexec/shekyl/shekyld', ["does not run the shekyld beside it"]),
             ("a supervisor restart delay off the shipped unit is named", 1, "restart_seconds=30", "restart_seconds=10", ["restart_seconds is 10, not the shipped unit's RestartSec=30"]),
             ("a supervisor that restarts exit 130 is named", 1, "0 | 129 | 130 | 141 | 143)", "0 | 129 | 141 | 143)", ["retries a clean exit"]),
-            ("an installer data home not 0700 is named", 2, "-m 0700 /var/db/shekyl", "-m 0755 /var/db/shekyl", ["/var/db/shekyl is not made at mode 0700"]),
-            ("an installer without the rendezvous directory is named", 2, '-m 0755 "/Library/Application Support/Shekyl"', '-m 0700 "/Library/Application Support/Shekyl"', ["/Library/Application Support/Shekyl made at mode 0755"]),
-            ("an installer log parent the account owns is named", 2, "-o root -g shekyl -m 0750 /var/log/shekyl\n", "-o shekyl -g shekyl -m 0750 /var/log/shekyl\n", ["/var/log/shekyl is not made root:shekyl 0750"]),
+            ("an installer data home not 0700 is named", 2, "shekyl 0700 /var/db/shekyl", "shekyl 0755 /var/db/shekyl", ["/var/db/shekyl is not made at mode 0700"]),
+            ("an installer without the rendezvous directory is named", 2, 'shekyl 0755 "/Library/Application Support/Shekyl"', 'shekyl 0700 "/Library/Application Support/Shekyl"', ["/Library/Application Support/Shekyl made at mode 0755"]),
+            ("an installer log parent the account owns is named", 2, "make_dir root shekyl 0750 /var/log/shekyl\n", "make_dir shekyl shekyl 0750 /var/log/shekyl\n", ["/var/log/shekyl is not made root:shekyl 0750", "does not make /var/log/shekyl before"]),
             ("an installer run without the lock is named", 2, "shlock -f /var/run/shekyld-install.pid -p $$ ||", ": ||", ["does not take /var/run/shekyld-install.pid"]),
             ("an installer that takes the lock after the account check is named", 2, "shlock -f /var/run/shekyld-install.pid -p $$ ||", "check_account\nshlock -f /var/run/shekyld-install.pid -p $$ ||", ["does not take /var/run/shekyld-install.pid", "does not refuse a path to the network's copy"]),
             ("an installer without its cleanup is named", 2, "trap cleanup EXIT", "trap - EXIT", ["does not arm its cleanup"]),
@@ -1303,8 +1336,12 @@ def selftest() -> int:
             ("an installer that does not guard the copy's path is named", 2, 'protected "$home"', ': "$home"', ["does not refuse a path to the network's copy"]),
             ("an installer that reads dscl through a pipe is named", 2, '	users="$(listing Users UniqueID)" || exit 1', '	users="$(dscl . -list /Users UniqueID | sort)"', ["reads a dscl query through a pipe"]),
             ("an installer that takes a failed membership query for no is named", 2, "67) ;;", "*) ;;", ["a membership dseditgroup could not answer"]),
-            ("an installer that keeps a service directory's ACL is named", 2, ' "/var/log/shekyl/$network" /etc/shekyl; do\n\tchmod -N', ' /etc/shekyl; do\n\tchmod -N', ["does not clear the access control list of each service directory"]),
-            ("an installer that clears no service directory's ACL is named", 2, '\tchmod -N "$dir"\n', '\t:\n', ["does not clear the access control list of each service directory"]),
+            ("an installer whose make_dir keeps the directory's ACL is named", 2, '\tchmod -N "$4"\n', '', ["make_dir() does not refuse a link and clear"]),
+            ("an installer whose make_dir follows a link is named", 2, '[ ! -L "$4" ] || die', ': || die', ["make_dir() does not refuse a link and clear"]),
+            ("an installer that makes a service directory with install -d is named", 2, "make_dir root shekyl 0750 /etc/shekyl", "install -d -o root -g shekyl -m 0750 /etc/shekyl", ["makes /etc/shekyl with install -d", "/etc/shekyl is not made root:shekyl 0750"]),
+            ("an installer that makes the network's log directory before its parent is named", 2, 'make_dir root shekyl 0750 /var/log/shekyl\nmake_dir shekyl shekyl 0750 "/var/log/shekyl/$network"', 'make_dir shekyl shekyl 0750 "/var/log/shekyl/$network"\nmake_dir root shekyl 0750 /var/log/shekyl', ["does not make /var/log/shekyl before"]),
+            ("an installer that removes a stale backup after the stop is named", 2, 'trap \'\' HUP INT TERM\nrm -rf "$home.old"\n', "trap '' HUP INT TERM\n", ["does not remove a stale $home.old before the stop"]),
+            ("an installer whose rollback leaves a disabled label enabled is named", 2, '\t\t\tlaunchctl disable "system/$label"', '\t\t\t:', ["does not disable again a label that was disabled"]),
             ("an installer that takes a failed read for a removed record is named", 2, "*eDSRecordNotFound*) continue ;;", "*) continue ;;", ["confirms a removed record"]),
             ("an installer that keeps the archive's ACLs on the copy is named", 2, 'chmod -R -N "$stage"\n', "", ["with no access control list"]),
             ("an installer that drops a swap stopped between its moves is named", 2, "swapping=1\n", "", ["does not put back the copy"]),
@@ -1320,8 +1357,8 @@ def selftest() -> int:
             ("an installer that accepts another member by name is named", 2, "for member in $members; do", "for member in; do", ["another member by name"]),
             ("an installer that accepts a group another account has as its primary group is named", 2, 'holder="$(others_with Users PrimaryGroupID "$gid")" || exit 1', 'holder=""', ["a group that is another account's primary group"]),
             ("an installer that leaves the archive's modes on the copy is named", 2, 'chmod -R u=rwX,go=rX "$stage"', 'chmod -R u=rwX "$stage"', ["readable by every account with nothing set-id"]),
-            ("an installer without the network's log directory is named", 2, '-m 0750 "/var/log/shekyl/$network"', '-m 0750 "/var/log/other/$network"', ["/var/log/shekyl/$network is not made at mode 0750", "does not clear the access control list of each service directory"]),
-            ("an installer /etc/shekyl other than root:shekyl 0750 is named", 2, "-o root -g shekyl -m 0750 /etc/shekyl", "-o root -g shekyl -m 0755 /etc/shekyl", ["/etc/shekyl is not made root:shekyl 0750"]),
+            ("an installer without the network's log directory is named", 2, 'shekyl 0750 "/var/log/shekyl/$network"', 'shekyl 0750 "/var/log/other/$network"', ["/var/log/shekyl/$network is not made at mode 0750", "does not make /var/log/shekyl before"]),
+            ("an installer /etc/shekyl other than root:shekyl 0750 is named", 2, "make_dir root shekyl 0750 /etc/shekyl", "make_dir root shekyl 0755 /etc/shekyl", ["/etc/shekyl is not made root:shekyl 0750"]),
             ("an installer that creates the account before checking it is named", 2, "check_account\ncreate_account", "create_account\ncheck_account", ["before it creates the account"]),
             ("an installer that does not refuse an administrator is named", 2, "for group in admin wheel", "for group in staff", ["does not refuse an administrator or a member of wheel"]),
             ("an installer that does not check the account once it exists is named", 2, "if ! (check_account); then", "if false; then", ["does not check the account again once it exists"]),
@@ -1331,7 +1368,7 @@ def selftest() -> int:
             ("an installer that accepts a nested group is named", 2, 'nested="$(attribute Groups NestedGroups)"', 'nested=""', ["a nested group"]),
             ("an installer that accepts another primary group is named", 2, '[ -n "$gid" ] && [ "$primary" = "$gid" ] ||', "true ||", ["a primary group other than the group shekyl"]),
             ("an installer that writes the plist before the check is named", 2, "# The check the supervisor makes before every start", 'install -m 0644 -o root -g wheel "$rendered" "$plist"\n# The check the supervisor makes before every start', ["before it stops the service and writes the plist"]),
-            ("an installer that stops the service before the check is named", 2, "# The check the supervisor makes before every start", 'stop_job || die "x"\n# The check the supervisor makes before every start', ["before it stops the service and writes the plist"]),
+            ("an installer that stops the service before the check is named", 2, "# The check the supervisor makes before every start", 'stop_job || die "x"\n# The check the supervisor makes before every start', ["before it stops the service and writes the plist", "does not remove a stale $home.old before the stop"]),
             ("an installer that shares one copy between networks is named", 2, 'home="$LIBEXEC/$network"', 'home="$LIBEXEC"', ["does not move the staged copy to $LIBEXEC/$network"]),
             ("an installer that leaves the archive's owner on the copy is named", 2, 'chown -R root:wheel "$stage"', 'chown -R root:wheel "$stage/tor"', ["does not make the whole staged copy root's"]),
             ("an installer that does not wait for the job to go is named", 2, '\twhile launchctl print "system/$label" >/dev/null 2>&1; do', '\twhile false; do', ["does not wait for launchd to remove the job"]),
