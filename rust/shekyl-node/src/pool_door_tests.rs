@@ -349,6 +349,27 @@ struct HeldBehind {
 }
 
 impl HeldBehind {
+    /// Whether `offer` is still unanswered once the owner has taken it: an
+    /// operator read sent after it, through the same inbox in order, has
+    /// been answered. The owner may judge what it took after that, partly
+    /// on its workers, so one call does not prove the offer is never
+    /// answered; a held-behind owner never answers a relayed offer, and a
+    /// test checks again at its end, after more round trips, where an
+    /// answer the owner gave in between would show.
+    fn still_waiting(&self, offer: &Offered) -> bool {
+        let Offered::Waiting(answer) = offer else {
+            return false;
+        };
+        let _read = self
+            .owner
+            .operator()
+            .read_held()
+            .expect("the owner runs")
+            .recv()
+            .expect("the owner answers its operator");
+        matches!(answer.try_recv(), Err(mpsc::TryRecvError::Empty))
+    }
+
     fn new(budget: usize) -> Self {
         let dir = tempfile::tempdir().expect("temp");
         let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
@@ -380,20 +401,42 @@ impl HeldBehind {
     }
 }
 
-/// Offer `blob` on `session`; the answer, if one is given on this thread.
-/// An answer at the door (a refused form, an ignored offer) is given before
-/// `offer` returns; an offer that reached the owner waits there while the
-/// node is behind.
-fn answered_at_the_door(session: &NodeSession, blob: Vec<u8>) -> Option<Admit> {
+/// An offer made on a session: answered at the door before `offer`
+/// returned (a refused form, an ignored offer), or waiting at the owner,
+/// which holds relayed offers while the node is behind, with the way its
+/// answer would come.
+enum Offered {
+    AtTheDoor(Admit),
+    Waiting(mpsc::Receiver<Admit>),
+}
+
+impl Offered {
+    /// The door's answer, if it gave one.
+    fn at_the_door(&self) -> Option<Admit> {
+        match self {
+            Self::AtTheDoor(admit) => Some(*admit),
+            Self::Waiting(_) => None,
+        }
+    }
+}
+
+/// Offer `blob` on `session`.
+fn offered(session: &NodeSession, blob: Vec<u8>) -> Offered {
     let (told, answer) = mpsc::channel();
     session.offer(
         blob,
         Arrival::Fluff,
         Box::new(move |admit| {
+            // The receiver lives in `Offered` until the test's last check;
+            // an answer after that has no one to tell.
             let _gone = told.send(admit);
         }),
     );
-    answer.try_recv().ok()
+    match answer.try_recv() {
+        Ok(admit) => Offered::AtTheDoor(admit),
+        Err(mpsc::TryRecvError::Empty) => Offered::Waiting(answer),
+        Err(mpsc::TryRecvError::Disconnected) => panic!("an offer is answered once"),
+    }
 }
 
 /// Bytes that are no transaction.
@@ -405,22 +448,25 @@ fn not_a_transaction() -> Vec<u8> {
 /// before it is parsed. The session's first offer, a message's worth,
 /// waits at the owner while the node is behind, holding its charge; the
 /// next blob, no transaction at all, is ignored, never refused for its
-/// form: it was not read.
+/// form: it was not parsed. That the second is ignored shows the first
+/// still held its charge, which is released only as its verdict is given;
+/// the first is checked again after it.
 /// Red edit: parse the blob before charging it.
 #[test]
-fn a_blob_past_its_sessions_bound_is_ignored_unread() {
+fn a_blob_past_its_sessions_bound_is_ignored_unparsed() {
     let spend = spend_shape(2, 2).serialize();
     let owner = HeldBehind::new(spend.len());
     let session = owner.session(1);
-    assert_eq!(
-        answered_at_the_door(&session, spend),
-        None,
+    let first = offered(&session, spend);
+    assert!(
+        owner.still_waiting(&first),
         "the first offer waits at the owner"
     );
     assert_eq!(
-        answered_at_the_door(&session, not_a_transaction()),
+        offered(&session, not_a_transaction()).at_the_door(),
         Some(Admit::Ignored)
     );
+    assert!(owner.still_waiting(&first), "holding its charge");
 }
 
 /// F-A: a blob the parse refuses gives its charge back. A session's bytes
@@ -434,12 +480,9 @@ fn a_blob_refused_for_its_form_gives_its_charge_back() {
     let owner = HeldBehind::new(spend.len());
     let session = owner.session(2);
     assert_eq!(
-        answered_at_the_door(&session, not_a_transaction()),
+        offered(&session, not_a_transaction()).at_the_door(),
         Some(Admit::RefusedForm)
     );
-    assert_eq!(
-        answered_at_the_door(&session, spend),
-        None,
-        "the offer reached the owner"
-    );
+    let next = offered(&session, spend);
+    assert!(owner.still_waiting(&next), "the offer reached the owner");
 }

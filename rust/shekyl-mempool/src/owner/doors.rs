@@ -268,7 +268,7 @@ impl OutsideDoor {
 
     /// Charge a blob of `len` bytes to this source before it is parsed
     /// ([`Reserved`]). `None` when it would take the source past its bound:
-    /// the blob is ignored, unread.
+    /// the blob is ignored, unparsed.
     #[must_use]
     pub fn reserve(&self, len: usize) -> Option<Reserved> {
         Some(Reserved {

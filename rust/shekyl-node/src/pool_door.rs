@@ -10,7 +10,7 @@
 //! charged to that session alone, and the door's drop at its close takes
 //! the session's waiting offers with it. A received blob is charged to the
 //! session's bound by its length first, and one past the bound is ignored
-//! unread (F-A, `POOL_OWNER_ROUND.md` §5h): the parse runs on the transport
+//! unparsed (F-A, `POOL_OWNER_ROUND.md` §5h): the parse runs on the transport
 //! threads that also answer handshakes, and while the node is behind the
 //! relay hands the read permit straight back, so only the bound limits it.
 //! A charged blob is parsed here and offered through the session's door,
