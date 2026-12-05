@@ -1481,7 +1481,10 @@ and the sealed store defend there. The capture table is plaintext on disk until 
   the held set's size, the reference's drained count), an overflow check that is never taken, or
   the one refusal, `CaptureMissing`, decided on the selected source after the fixed work. The
   files' refresh-side functions (the held set's load, merge, sweep and rollback updates; the tail's
-  build, append and trim) are listed with that reason: their timing is CA-8's subject.
+  build, append and trim) are listed with that reason: their timing is CA-8's subject. The lines
+  were read on both wallet binaries for x86_64 and aarch64 Linux and for x86_64 and aarch64 macOS;
+  the macOS builds keep one never-taken overflow check inside the identity's select that Linux
+  inlines elsewhere.
 - **Not yet done.** The registered timing sessions on both hosts.
 
  `CA-8` — whether an output is ours, while the wallet syncs
