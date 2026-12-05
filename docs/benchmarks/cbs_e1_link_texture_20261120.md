@@ -1,8 +1,12 @@
 # `CBS-E1` link texture: what does a node's link look like to a watcher, and does a transaction stand out on it? Registration, 2026-11-20
 
-**State of this record: REGISTERED 2026-11-20, not started. Nothing has
-been collected. The run is approved (Rick, 2026-11-20) and starts after
-`v3.1.0-alpha.12` is deployed to the fleet.**
+**State of this record: RESULTS 2026-12-05.** Registered 2026-11-20; the
+run's 72 hours were 2026-11-21T17:11:29Z to 2026-11-24T17:11:29Z on
+`v3.1.0-alpha.12`. The reduced tables are beside this record. The guard
+reading is not here: its dated amendment comes first. The raw captures stay
+on their hosts until Rick has read these tables and confirmed they give the
+figures the link layer needs (piece size, K, floor rate, the speed-up
+curve); then they are deleted on his acceptance (Rick, 2026-12-05).
 Everything under "Registered before the run" is fixed from the
 moment this record is pushed. A change after that is a dated amendment
 that says what had been read by then. Results are added below.
@@ -237,6 +241,204 @@ stay on the capture host, are never copied off and never committed, and
 are deleted once Rick accepts this record. The reduced tables name a
 connection by a local index only, and are added beside this record.
 
-## Results
+## Results (2026-12-05)
 
-None yet.
+The reduction ran on each host over the registered 72 hours only,
+2026-11-21T17:11:29Z (the first accepted logged send) to
+2026-11-24T17:11:29Z. Nothing after the end was read. The run was stopped
+late, on 2026-11-27, and the hours after the end are outside it. The
+reducer is `shekyl-dev` `scripts/texture/reduce.py`, and item 1 is
+`scripts/texture/notes_summary.py`. The nodes are named by their role in
+the registration: `clearnet`, `tor`, `both` (both connectors, a measured
+transactor) and `floor` (the floor device, a measured transactor,
+reported on its own line). The load hosts are A, B, C and D.
+
+### What did not go as registered
+
+- **The load fell far short of plan.** The wallets refuse a send that
+  needs more than 8 inputs. The generator draws a payment of up to an
+  eighth of the balance and a consolidation of nine tenths of it. As the
+  funded outputs were spent and came back smaller, most draws needed more
+  inputs than that, and failed (item 5). No send was skipped for want of
+  funds, so the registered daily top-up never triggered, and none was
+  made. `high` achieved 161 an hour from the generator against 716
+  planned.
+- **Load host D's record is not read.** D was silent for five hours on
+  2026-11-21 after a reboot outside this lane, then unreachable from
+  2026-11-23 to the end. Its generator record has not been read. The
+  rates below are A, B and C's, and D's sends in the hours it ran are
+  traffic the nodes saw but the load table does not count.
+- **A storage stall under the VM cluster on 2026-11-23** put the `tor`
+  node at up to 54 % IO pressure. Across the run each capture dropped 0
+  to 275 packets, out of 1.4 to 14.5 million (item 1). Nothing is
+  excluded.
+- **The relay on `both` stayed stopped**, as registered. None of the four
+  nodes ran a Tor relay.
+
+### Item 1: coverage, sessions, drops and load
+
+| Node | Capture lines | Attributed share | Bytes on daemon ports matching no link | Classified sockets, middle hour | Daemon's peers, middle hour | Peers minus sockets: min / middle / max | Dropped by the kernel | Load, middle / max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `clearnet` | 1,389,367 | 0.999978 | 31,660 | 6 (6 clearnet) | 6 | 0 / 0 / 0 | 0 of 1,368,526 | 0.18 / 0.84 |
+| `tor` | 10,047,725 | 0.99997 | 167,702 | 27 (12 out, 15 in) | 27 | −1 / 0 / 0 | 224 of 13,180,073 | 0.80 / 2.78 |
+| `both` | 11,263,626 | 0.99999 | 63,259 | 33 (6 clearnet, 12 out, 15 in) | 33 | −1 / 0 / 0 | 275 of 14,536,758 | 0.41 / 2.55 |
+| `floor` | 11,157,363 | 0.999984 | 99,130 | 30 (6 clearnet, 12 out, 12 in) | 30 | −1 / 0 / 0 | 43 of 14,034,077 | 0.77 / 2.89 |
+
+Every node is under the 1 % validity line. In every one of the 72 hourly
+notes on each node, the socket log classified every session the daemon
+counted, give or take one opening or closing between the two reads. No
+session went unseen.
+
+### Item 5: the load
+
+The same on every node.
+
+| Segment | Hours | Load hosts read | Generator, planned / achieved per hour | Submitted | Failed | Skipped for funds | Transactors' accepted sends per hour | Network, achieved per hour |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `idle` | 18 | 3 | 0 / 0.2 | 4 | 0 | 0 | 23.9 | 24.2 |
+| `low` | 18 | 3 | 24 / 10.1 | 181 | 174 | 0 | 23.9 | 33.9 |
+| `typical` | 18 | 3 | 120 / 44.7 | 804 | 867 | 0 | 23.7 | 68.4 |
+| `high` | 18 | 3 | 716 / 160.8 | 2,895 | 6,048 | 0 | 23.9 | 184.8 |
+
+So the four segments are four load points, at 24, 34, 68 and 185
+transactions an hour on the network. The highest is a quarter of the
+design load. The segment logs agree with the computed boundaries
+throughout (`log_check.tsv`); the three disagreements are the provisional
+epoch's lines before the reset, which were already recorded.
+
+### Item 4: the sends
+
+| Node | Connector | Matched | Not seen | Rejected | Matched with exactly one candidate run: `idle` / `high` | Candidate runs, 90th percentile: `idle` / `high` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `both` | Tor | 863 | 0 | 1 | 0.85 / 0.52 | 2 / 17 |
+| `both` | clearnet | 130 | 733 | 1 | 0.11 / 0.24 | 6 / 8 |
+| `floor` | Tor | 855 | 1 | 1 | 0.84 / 0.49 | 2 / 16 |
+| `floor` | clearnet | 152 | 704 | 1 | 0.25 / 0.12 | 6 / 9 |
+
+The counts are on the connector's summed series; on each link's own
+series they are the same. A send reached its size within 10 s on the Tor
+connector almost every time. On clearnet it did about one time in six.
+`both` kept 864 sends and `floor` 857; on `floor` the daemon returned no
+size for one accepted send.
+
+### Item 2: bytes per window
+
+The connector's sum, in `idle` and in `high`, per 10 s window, in kB
+(1,000 bytes):
+
+| Node | Connector | `idle`: empty share / middle / 90th / 99th | `high`: empty share / middle / 90th / 99th |
+| --- | --- | --- | --- |
+| `clearnet` | clearnet | 0.09 / 0.4 / 11.1 / 70.4 | 0.06 / 1.0 / 189.1 / 460.8 |
+| `tor` | Tor | 0.0003 / 2.4 / 54.2 / 336.4 | 0.001 / 42.7 / 854.6 / 2,116 |
+| `both` | clearnet | 0.10 / 0.5 / 10.1 / 79.9 | 0.06 / 0.9 / 181.7 / 480.4 |
+| `both` | Tor | 0 / 2.4 / 47.2 / 315.3 | 0 / 29.6 / 799.1 / 2,008 |
+| `floor` | clearnet | 0.10 / 0.5 / 10.0 / 78.5 | 0.06 / 0.9 / 192.1 / 487.1 |
+| `floor` | Tor | 0.0006 / 2.1 / 41.2 / 288.9 | 0.0003 / 29.0 / 793.3 / 1,869 |
+
+One link alone is mostly silent. Taking each link open for at least an
+hour, the middle link's figures over the whole run are:
+- **1 s windows:** about 95 % are empty.
+- **10 s windows:** 57 % to 62 % are empty. The 90th percentile is
+  1.2 kB to 7.0 kB, and the 99th 2.9 kB to 59 kB.
+
+The `windows.tsv` tables carry every link's own row, and the 0.1 s and
+1 s windows of every segment.
+
+### Item 3: bursts
+
+On one link, sent direction, at the 0.1 s gap threshold:
+
+| Node | Connector | Bursts | Size: middle / 90th / 99th / max | Gap: middle / 90th / 99th |
+| --- | --- | --- | --- | --- |
+| `clearnet` | clearnet | 101,574 | 221 / 14,480 / 52,266 / 341,286 | 10.9 / 39.3 / 57.4 s |
+| `tor` | Tor | 420,002 | 187 / 20,440 / 68,073 / 728,926 | 12.9 / 40.9 / 58.5 s |
+| `both` | clearnet | 98,517 | 221 / 14,480 / 49,120 / 298,225 | 11.8 / 41.1 / 58.6 s |
+| `both` | Tor | 413,040 | 187 / 20,440 / 63,905 / 639,626 | 13.4 / 42.1 / 59.0 s |
+| `floor` | clearnet | 100,131 | 488 / 14,480 / 46,778 / 392,049 | 11.4 / 40.5 / 58.4 s |
+| `floor` | Tor | 374,270 | 187 / 20,440 / 65,853 / 610,679 | 13.1 / 41.8 / 59.1 s |
+
+The 1 s threshold is in `bursts.tsv`. It merges 6 % to 17 % of the
+bursts and raises the 99th size by 2 kB to 14 kB.
+
+### Item 6: the watcher's test
+
+Pooled over the run's segments: the share of send windows above the other
+windows' 99th percentile, and the AUC. `idle` and `high` give the AUC
+alone. "Links" scores each send on the link its bytes rode; "sum" scores
+it on the connector's total.
+
+| Node | Connector | Scope | 0.1 s | 1 s | 10 s | 10 s AUC, `idle` / `high` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `both` | Tor | links | 1.00, 0.999 | 0.67, 0.994 | 0.07, 0.943 | 0.987 / 0.868 |
+| `both` | Tor | sum | 0.03, 0.980 | 0.01, 0.901 | 0.01, 0.757 | 0.870 / 0.603 |
+| `both` | clearnet | links | 1.00, 0.999 | 0.54, 0.993 | 0.08, 0.948 | 0.985 / 0.875 |
+| `both` | clearnet | sum | 0.98, 0.995 | 0.15, 0.975 | 0.05, 0.926 | 0.975 / 0.819 |
+| `floor` | Tor | links | 1.00, 1.000 | 1.00, 0.997 | 0.12, 0.971 | 0.994 / 0.933 |
+| `floor` | Tor | sum | 0.04, 0.981 | 0.01, 0.903 | 0.01, 0.764 | 0.868 / 0.604 |
+| `floor` | clearnet | links | 1.00, 1.000 | 1.00, 0.996 | 0.17, 0.972 | 0.993 / 0.933 |
+| `floor` | clearnet | sum | 0.96, 0.995 | 0.16, 0.973 | 0.06, 0.921 | 0.978 / 0.817 |
+
+- **On the link that carries it, a send stands out at every window, on
+  both connectors and at every load.** The AUC is at least 0.99 at 1 s
+  and below, and 0.87 to 0.99 at 10 s.
+- **The connector's sum hides it only on Tor, at 10 s, under load**
+  (AUC 0.60 in `high`). There the node's other links carry as much in a
+  window as the send does.
+- **The floor device reads as `both` does.** Its per-link figures are a
+  little higher.
+- **Beside TRC-1.** The guard connection there read AUC 0.93, 0.93 and
+  0.82 at the same three windows. On Tor, this record's links read
+  higher.
+
+This is the "before" reading for `CBS-E5`.
+
+### What the link layer can read here
+
+These are the registered tables, read for the figures `LINK_LAYER_LAYOUT.md`
+§8 leaves unset. The registration decides none of them (`CBS-E1`, "not in
+scope"). Whether they are enough is Rick's reading.
+
+- **Piece size.** The sizes a piece must sit among: a link's bursts are
+  187 to 488 bytes in the middle, 14.5 kB to 20.4 kB at the 90th
+  percentile and 47 kB to 68 kB at the 99th (item 3). A link's 10 s
+  windows hold 1.2 kB to 7.0 kB at the 90th percentile (item 2).
+- **Floor rate.** What a link already carries when nothing is sent. The
+  connector's sum in `idle` is 0.4 kB to 0.5 kB on clearnet and 2.1 kB to
+  2.4 kB on Tor per 10 s, in the middle window. A single link is empty in about 60 % of its 10 s
+  windows (item 2).
+- **The speed-up curve.** How a link's bytes rise with the network's
+  load, at four points: 24, 34, 68 and 185 transactions an hour (item 5).
+  On Tor, the connector's middle 10 s window rises from 2.1 kB to 2.4 kB
+  in `idle` to 29 kB to 43 kB in `high`, and its 90th percentile from
+  41 kB to 54 kB up to 793 kB to 855 kB. Every segment is in `windows.tsv`. The
+  curve stops at a quarter of the design load (item 5's shortfall).
+- **K, the messages a session keeps open at once.** Not here. The capture
+  sees bytes and connections, never messages, and the registered tables
+  hold nothing that counts messages in flight.
+
+### Not here
+
+- The guard reading. Its dated amendment (the 72-hour horizon, the
+  30-minute drop rule) is registered before any guard figure is read.
+- Load host D's generator record. The host is still unreachable.
+
+### The tables
+
+[`cbs_e1_link_texture_20261120_captures/`](cbs_e1_link_texture_20261120_captures/).
+Each node's directory (`clearnet/`, `tor/`, `both/`, `floor/`) holds:
+
+| File | Item |
+| --- | --- |
+| `coverage.tsv`, `notes.tsv` | 1: attribution, and the hourly notes: sessions, drops and load |
+| `windows.tsv` | 2: bytes per window, every link and the connector's sum, by segment |
+| `bursts.tsv` | 3: burst sizes and gaps at 0.1 s and 1 s |
+| `send_groups.tsv`, `candidates.tsv` | 4: the send groups and candidate runs |
+| `test.tsv` | 6: the watcher's test, by window, segment and scope |
+| `links.tsv` | each link by its local index: connector, kind, span and bytes |
+| `segments.tsv` | the segment boundaries the reducer read |
+
+The load tables are the same for every node, so they are kept once:
+`load_rates.tsv` (item 5) and `log_check.tsv` (each segment-log line
+against the computed boundaries, by load host). The tables name a
+connection by its local index only. They hold no host and no peer
+address.
