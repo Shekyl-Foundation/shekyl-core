@@ -182,15 +182,20 @@ where
     // A spendable output the curve tree cannot serve yet is not spendable
     // yet, still syncing (`CA-7`), by the predicate the send's selection
     // applies. The readiness is the one last published; before the first,
-    // nothing is registered, so nothing is served.
-    let readiness = engine.curve_tree.published_readiness();
-    let served = |horizon, td: &shekyl_engine_state::TransferDetails| {
-        readiness
-            .as_deref()
-            .is_some_and(|readiness| readiness.serves(horizon, td))
-    };
-    let ((summary, extra), read) = engine
-        .staking_read_with_ledger(|wallet| (wallet.balance_served(served), under_guard(wallet)));
+    // nothing is registered, so nothing is served. It is read under the
+    // ledger guard: the refresh ingests a block into the tree, which
+    // publishes, before it merges the block into the ledger, so the ledger
+    // read here is never newer than the readiness, which is the pair a
+    // send's selection would read at this moment.
+    let ((summary, extra), read) = engine.staking_read_with_ledger(|wallet| {
+        let readiness = engine.curve_tree.published_readiness();
+        let served = |horizon, td: &shekyl_engine_state::TransferDetails| {
+            readiness
+                .as_deref()
+                .is_some_and(|readiness| readiness.serves(horizon, td))
+        };
+        (wallet.balance_served(served), under_guard(wallet))
+    });
     let staking = degrade_or_loud(read)?;
     let view = project_balance(&summary, staking.as_ref().map(|v| &v.balance)).inspect_err(
         |e| tracing::warn!(error = %e, "balance projection refused a corrupt staking total"),
