@@ -185,7 +185,7 @@ pub(crate) fn wide_leaf_from_identities(
     selected: &SelectedLeaf,
 ) -> Result<(WideLeafChunk, OneTimePubkey, CommitmentBytes), ClientError> {
     let mut slots = [PADDING_LEAF; SELENE_CHUNK_WIDTH];
-    for (slot, [output_key, commitment, cm_x]) in slots.iter_mut().zip(selected.slots) {
+    for (slot, &[output_key, commitment, cm_x]) in slots.iter_mut().zip(&selected.slots) {
         *slot = LeafSlot {
             output_key,
             key_image_gen: key_image_generator(&output_key),
