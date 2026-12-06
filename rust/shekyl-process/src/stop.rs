@@ -496,9 +496,9 @@ mod tests {
     /// ignored `SIGHUP` alone says nothing, and an ignored trigger is not
     /// taken while `SIGTERM` always is. On Windows every start names the
     /// stops that always work, except where the operator's own console is
-    /// the program's. Red edits: say the Unix line when `SIGINT` is taken,
-    /// say a line for `nohup`, drop the program's name, or take an ignored
-    /// trigger.
+    /// the program's, and every trigger is taken. Red edits: say the Unix
+    /// line when `SIGINT` is taken, say a line for `nohup`, drop the
+    /// program's name, take an ignored trigger, or refuse a Windows one.
     #[test]
     fn the_start_names_the_program_and_the_stops_that_work() {
         assert_eq!(Inherited::none().observed_line("shekyld"), None);
@@ -540,6 +540,17 @@ mod tests {
                 ) && line.ends_with("which Windows does not let shekyl-rpc-tunnel read."),
                 "{line}"
             );
+            for start in [Inherited::none(), Inherited::at_start()] {
+                for trigger in [
+                    Trigger::CtrlC,
+                    Trigger::CtrlBreak,
+                    Trigger::WindowClose,
+                    Trigger::Logoff,
+                    Trigger::Shutdown,
+                ] {
+                    assert!(start.takes(trigger), "Windows takes {trigger}");
+                }
+            }
         }
     }
 
