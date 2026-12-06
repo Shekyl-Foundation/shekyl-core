@@ -33,6 +33,7 @@ struct UmaskGuard(libc::mode_t);
 
 #[cfg(unix)]
 impl UmaskGuard {
+    #[allow(unsafe_code)]
     fn new(mask: libc::mode_t) -> Self {
         // SAFETY: single integration-test process; no sibling threads
         // mutate the process umask. The guard's Drop impl restores the
@@ -46,6 +47,7 @@ impl UmaskGuard {
 
 #[cfg(unix)]
 impl Drop for UmaskGuard {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: see `UmaskGuard::new`.
         unsafe { libc::umask(self.0) };

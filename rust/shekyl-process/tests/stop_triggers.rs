@@ -96,6 +96,7 @@ struct StopChild {
 }
 
 impl StopChild {
+    #[allow(unsafe_code)]
     fn start(test: &str, mode: &str, ignored: &'static [libc::c_int]) -> Self {
         let mut command = Command::new(std::env::current_exe().expect("this test binary"));
         command
@@ -170,6 +171,7 @@ impl StopChild {
         &self.seen
     }
 
+    #[allow(unsafe_code)]
     fn signal(&self, signal: libc::c_int) {
         let pid = libc::pid_t::try_from(self.child.id()).expect("a pid");
         // SAFETY: `kill` reads no memory of ours; the pid is this test's

@@ -27,8 +27,12 @@
 //!   [`NotLowered::Unsupported`] and the caller's failure path applies:
 //!   serving continues at normal priority, counted and warned about.
 //!
-//! This crate holds the three `unsafe` calls so that `shekyl-runtime` can
-//! keep `deny(unsafe_code)`. Nothing here needs privilege.
+//! This crate holds the `unsafe` OS calls so that `shekyl-runtime` can
+//! keep `deny(unsafe_code)`. Each function that makes one allows it, with
+//! a `// SAFETY:` comment; the root denies it everywhere else (rule 45).
+//! Nothing here needs privilege.
+
+#![deny(unsafe_code)]
 
 use std::fmt;
 use std::io;
@@ -102,6 +106,7 @@ mod platform {
 
     pub(super) const LOWERS: bool = true;
 
+    #[allow(unsafe_code)]
     pub(super) fn lower() -> Result<(), NotLowered> {
         // SAFETY: `setpriority` takes three integers and touches no memory
         // of ours. `who = 0` names the calling thread on Linux.
@@ -119,6 +124,7 @@ mod platform {
 
     pub(super) const LOWERS: bool = true;
 
+    #[allow(unsafe_code)]
     pub(super) fn lower() -> Result<(), NotLowered> {
         // SAFETY: the call takes a class and a relative priority by value
         // and acts on the calling thread only. It returns 0 or an errno.
@@ -140,6 +146,7 @@ mod platform {
 
     pub(super) const LOWERS: bool = true;
 
+    #[allow(unsafe_code)]
     pub(super) fn lower() -> Result<(), NotLowered> {
         // SAFETY: `GetCurrentThread` returns a pseudo-handle that is never
         // closed, and `SetThreadPriority` takes it by value.
@@ -169,6 +176,7 @@ mod platform {
 /// "linux"`). `std::io::Error::last_os_error` already reads it; only the
 /// clear-before-`getpriority` has to name it.
 #[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
 fn errno_slot() -> *mut libc::c_int {
     // SAFETY: `__errno_location` returns the calling thread's errno slot,
     // valid for the thread's life.
@@ -185,6 +193,7 @@ fn errno_slot() -> *mut libc::c_int {
 ///
 /// The OS error if the kernel refused the read.
 #[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
 pub fn current_thread_nice() -> io::Result<i32> {
     // SAFETY: `errno_slot` is this thread's errno slot; `getpriority`
     // takes two integers and reads the calling thread when `who` is 0.

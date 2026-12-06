@@ -72,10 +72,14 @@ mod linux {
         tv_nsec: i64,
     }
 
+    // SAFETY: glibc's `clock_gettime`, declared with its C signature;
+    // `Timespec` is `struct timespec`'s layout on 64-bit Linux.
+    #[allow(unsafe_code)]
     unsafe extern "C" {
         fn clock_gettime(clock_id: i32, tp: *mut Timespec) -> i32;
     }
 
+    #[allow(unsafe_code)]
     fn cpu_now() -> u64 {
         let mut ts = Timespec {
             tv_sec: 0,

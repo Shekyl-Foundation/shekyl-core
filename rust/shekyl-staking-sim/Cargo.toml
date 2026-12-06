@@ -48,3 +48,8 @@ shekyl-standoff = { path = "../shekyl-standoff", features = ["gf7-hooks"] }
 # shared `certify_draw`; the sim binary itself does not grade.
 [dev-dependencies]
 shekyl-standoff = { path = "../shekyl-standoff", features = ["conformance"] }
+
+# Rule 45. This crate does not inherit the workspace's lints, so it carries the
+# workspace's `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).
+[lints.rust]
+unsafe_code = "deny"
