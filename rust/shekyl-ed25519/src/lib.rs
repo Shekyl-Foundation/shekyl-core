@@ -138,6 +138,13 @@ macro_rules! math_op_without_wrapping {
     };
 }
 
+/// Whether `point` has no torsion component: the test both tested constructors
+/// apply. It takes the point by value, as serai's macro passed it; taken by
+/// reference, `from_bytes` compiles differently.
+fn torsion_free(point: DEdwardsPoint) -> bool {
+    point.is_torsion_free()
+}
+
 /// An element of Ed25519's prime-order subgroup, over dalek's point.
 ///
 /// Every operation keeps a value in the subgroup. The field is private, so a
@@ -155,7 +162,7 @@ impl EdwardsPoint {
     /// decoded point, for a point computed in dalek.
     #[must_use]
     pub fn from_dalek(point: DEdwardsPoint) -> CtOption<Self> {
-        CtOption::new(Self(point), choice(point.is_torsion_free()))
+        CtOption::new(Self(point), choice(torsion_free(point)))
     }
 
     /// `point` taken as an element of the prime-order subgroup without the
@@ -296,7 +303,7 @@ impl GroupEncoding for EdwardsPoint {
         let point = decompressed.unwrap_or(DEdwardsPoint::identity());
         CtOption::new(
             Self(point),
-            choice(black_box(decompressed).is_some()) & choice(point.is_torsion_free()),
+            choice(black_box(decompressed).is_some()) & choice(torsion_free(point)),
         )
     }
 
