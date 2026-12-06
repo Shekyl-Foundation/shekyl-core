@@ -22,7 +22,7 @@ One PR, defined by its end state. Two parts.
 
 **A. The layout document brought up to the rulings.** `LINK_LAYER_LAYOUT.md` becomes draft 2:
 - §4: two states, Absent and Open. Discarding and the expired list are gone.
-- §5: rule 7 closes; rules 10, 13 and 17 go (a reply to an id not in the request table closes, as rule 11 does; a missed reply deadline closes); rule 16 moves the request to "closed on expiry"; renumber.
+- §5, in draft 1's numbering: transition 7 closes; transitions 10, 13 and 17 go (a reply to an id not in the request table closes, as transition 11 does; a missed reply deadline closes); transition 16 moves the request to "closed on expiry"; renumber.
 - §6: each item marked with its ruling and date.
 - §8: K's derivation and the census named as what the receive side waits on.
 - `WIRE_SIZE_SYSTEM.md`: the amendments to `WSZ-2`, `WSZ-4` and `WSZ-5`, dated.

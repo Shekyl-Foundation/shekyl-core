@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 //! The cell codec against the layout (`LINK_LAYER_LAYOUT.md` §2, §3, §5
-//! rule 1; `LINK_LAYER_SLICE_1_BRIEF.md` §3). The u16 and u8 fields are
+//! transition 1; `LINK_LAYER_SLICE_1_BRIEF.md` §3). The u16 and u8 fields are
 //! walked over their whole range; the u32 fields by property and at their
 //! bounds.
 
@@ -179,8 +179,8 @@ fn a_dummy_cell_is_never_parsed_whatever_its_other_flags() {
 }
 
 /// F: a cell without `LAST` is under the floor one byte below it and not at
-/// it; a final cell never is, and a dummy is judged like any cell (rule 1
-/// runs before rule 2). The codec reports and does not refuse. Red edit:
+/// it; a final cell never is, and a dummy is judged like any cell (transition 1
+/// runs before transition 2). The codec reports and does not refuse. Red edit:
 /// `<=` for `<` in `Cell::under_floor`, and the cell at F is reported.
 #[test]
 fn a_non_final_cell_is_under_the_floor_below_f_only() {

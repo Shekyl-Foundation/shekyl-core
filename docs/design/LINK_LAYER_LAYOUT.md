@@ -26,7 +26,7 @@ Every cell has the same 7-byte header.
 - **`REPLY`** says `id` names a request the receiver sent, from the receiver's counter. Without it, `id` is from the sender's counter.
 - **`DUMMY`** marks a cell whose body is discarded. Its body is never parsed, whatever its other flags: a `DUMMY` cell with `OPEN` carries no message header. The format allows it; whether one is ever sent is `CBS-E3`.
 - **Floor (`WSZ-7`):** a cell without `LAST` carries at least F body bytes. The body is everything after the cell header, so an `OPEN` cell's message header counts toward F. F is provisional (`NON_FINAL_BODY_FLOOR` in `rust/shekyl-link/src/cell.rs`, `docs/RELEASE_CHECKLIST.md`). The codec reports a short non-final cell; the rule that closes on it is the receive side's.
-- **What a cell refuses on its own** (§5, rule 1), each a typed error of the codec (`CellRefusal`): a `length` under 7, an undefined flag bit, and an `OPEN` cell without `DUMMY` whose body is under the 6-byte message header. The last is refused from the first 3 bytes, before the rest arrives. A cell over 65,535 bytes cannot be written in two bytes, so a reader never meets one; a sender is refused it when it builds the header (`CellBuildError`), and so is an `OPEN` cell without room for the message header.
+- **What a cell refuses on its own** (§5, transition 1), each a typed error of the codec (`CellRefusal`): a `length` under 7, an undefined flag bit, and an `OPEN` cell without `DUMMY` whose body is under the 6-byte message header. The last is refused from the first 3 bytes, before the rest arrives. A cell over 65,535 bytes cannot be written in two bytes, so a reader never meets one; a sender is refused it when it builds the header (`CellBuildError`), and so is an `OPEN` cell without room for the message header.
 
 ## 3. The message header
 
@@ -97,11 +97,11 @@ Draft 1 left eight points open for review. Rick walked them on 2026-12-06; the r
 
 1. **Refusal signal (`WSZ-4`).** Fell away with item 3: nothing is refused any more, so nothing is signalled (2026-12-06).
 2. **Id width.** **RULED 2026-12-06:** 4 bytes. Ids never wrap in practice, so no rule has to tell an old id from a new one; 2 bytes would save under 1 % of a link's bytes and let a late reply aim at a newer request.
-3. **One-cell messages and the share.** **RULED 2026-12-06:** the share is a protocol figure, the same on every node: the largest message a peer may start, plus room for its one-cell messages. A peer past its share is closed (rule 7), as K+1 closes it (rule 6); an honest peer never reaches it. Amends `WSZ-4`.
+3. **One-cell messages and the share.** **RULED 2026-12-06:** the share is a protocol figure, the same on every node: the largest message a peer may start, plus room for its one-cell messages. A peer past its share is closed (transition 7), as K+1 closes it (transition 6); an honest peer never reaches it. Amends `WSZ-4`.
 4. **What the charge counts.** **RULED 2026-12-06:** wire bytes, the message's `declared` length. Decoding's extra memory is a derived upper-bound multiple per command, with a test that decodes each command's largest legal message; the multiple sets node-wide memory, never the share.
 5. **Discarding and K.** Closed by item 3 (2026-12-06); items 6 and 7 then deleted Discarding.
-6. **A reply whose deadline passes mid-flight.** **RULED 2026-12-06:** the session closes (rule 14), as a missed deadline on a message the peer started does (rule 13). Amends `WSZ-5`.
-7. **The expired list.** **RULED 2026-12-06:** deleted, with Discarding. A reply to an id not in the request table closes (rule 10).
+6. **A reply whose deadline passes mid-flight.** **RULED 2026-12-06:** the session closes (transition 14), as a missed deadline on a message the peer started does (transition 13). Amends `WSZ-5`.
+7. **The expired list.** **RULED 2026-12-06:** deleted, with Discarding. A reply to an id not in the request table closes (transition 10).
 8. **A full pool marks this node's own sends (`WSZ-4`).** **RULED 2026-11-28:** "drop the shared pool". Each session's share is its own bound; nothing shared across sessions refuses anyone, and this node's own traffic has no priority over a peer's.
 
 ## 7. Types, not bare integers

@@ -23,7 +23,7 @@
 //!   [`Declared`] into. They are staged for slice 2, the receive side.
 //!
 //! Every refusal a cell shows on its own is one variant of [`CellRefusal`]
-//! (the layout's §5, rule 1). The refusals that need a table or a
+//! (the layout's §5, transition 1). The refusals that need a table or a
 //! session's state (an unknown command, a cap, `declared` against the bytes
 //! that arrive, K, the share, the deadlines) are slice 2's, in this crate,
 //! beside the codec. A short non-final cell is reported

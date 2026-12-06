@@ -124,9 +124,9 @@ The eight points [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6 left open, w
 
 ### Item 3. One-cell messages and a full share — RULED 2026-12-06 (Rick: "yes, the share becomes a protocol figure")
 - **The share is a protocol figure,** the same on every node, like K: the largest message a peer may start, plus room for its one-cell messages. The node-wide bound stays local: the share times this node's own session ceiling.
-- **A peer that exceeds its share is closed,** as K+1 closes it (the layout's rule 6). An honest peer never reaches it, so no honest request is left without an answer.
+- **A peer that exceeds its share is closed,** as K+1 closes it (the layout's transition 6). An honest peer never reaches it, so no honest request is left without an answer.
 - **Amends `WSZ-4`** ("refused" becomes "closed" for messages a peer starts). Item 1 (a refusal signal) falls away; item 5 reduces to replies, which K does not count.
-- Accepted: a node that is behind may hold a smaller chain-dependent cap than its peer and close an honest sender. The layout's rule 5 already has that exposure.
+- Accepted: a node that is behind may hold a smaller chain-dependent cap than its peer and close an honest sender. The layout's transition 5 already has that exposure.
 - **Rick, with the ruling:** the caps were "inherited from Monero with no basis in Shekyl at all". The share cannot be set until every cap a peer may start under is derived from Shekyl's own figures (the census below).
 
 ### The cap census and who derives — RULED 2026-12-06 (Rick: "Agree with all")
@@ -152,10 +152,10 @@ Read at dev `598700aa59`. Eight caps a message may be sent under have no Shekyl 
 - Decoding's extra memory is a derived upper-bound multiple per command, with a test that decodes each command's largest legal message and fails past it. The multiple sets the node-wide memory figure (share × multiple × this node's session ceiling), never the share.
 
 ### Item 5. Discarding and K — closed by item 3 (2026-12-06)
-- Discarding then held only replies (the layout's rules 10 and 17), which K does not count; replies are bounded by this node's own request table (`WSZ-2`). Nothing was left to rule, and items 6 and 7 then deleted Discarding.
+- Discarding then held only replies (draft 1 of the layout, transitions 10 and 17), which K does not count; replies are bounded by this node's own request table (`WSZ-2`). Nothing was left to rule, and items 6 and 7 then deleted Discarding.
 
 ### Items 6 and 7. A reply that misses its deadline — RULED 2026-12-06 (Rick: "agree, close it")
-- **A missed reply deadline closes the session,** whether the reply had started (the layout's rule 17) or had not (rule 10), as a missed deadline on a message the peer started already does (rule 15). One rule for every deadline.
+- **A missed reply deadline closes the session,** whether the reply had started (draft 1 of the layout, transition 17) or had not (transition 10), as a missed deadline on a message the peer started already does (transition 15). One rule for every deadline.
 - **Deleted:** the Discarding state, the expired-id list and its two bounds (item 7). A message is Absent or Open.
 - Reason: the deadline is set at the reply's size at the floor rate plus an allowance; a peer that misses it is below the network's floor, and reading the rest of its reply spends bandwidth, the scarce resource (item 4), on bytes that are thrown away.
 - **Amends `WSZ-5`:** "what happens to the session stays with the owner" becomes "the session closes". Supersedes `WSZ-2`'s unsettled lean (remember expired ids and drop late replies).

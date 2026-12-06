@@ -35,7 +35,7 @@ pub const MAX_CELL_LEN: usize = u16::MAX as usize;
 pub const MAX_CELL_BODY: usize = MAX_CELL_LEN - CELL_HEADER_LEN;
 
 /// F: the fewest body bytes a cell without `LAST` carries (`WSZ-7`, the
-/// layout's rule 1). The body is everything after the cell header, an
+/// layout's transition 1). The body is everything after the cell header, an
 /// opening cell's message header included.
 ///
 /// **PROVISIONAL.** No measurement sets it yet. The floor exists so a peer
@@ -250,7 +250,7 @@ impl CellHeader {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellBody<'a> {
     /// A `DUMMY` cell. Its body is discarded unparsed, whatever its other
-    /// flags (the layout's rule 2).
+    /// flags (the layout's transition 2).
     Dummy,
     /// A message's first cell: its header, then the start of its payload.
     Opening {
@@ -288,7 +288,7 @@ impl<'a> Cell<'a> {
 
     /// Whether the cell is under F: it lacks `LAST` and its body is shorter
     /// than [`NON_FINAL_BODY_FLOOR`]. Reported, never refused here; the
-    /// receive side closes on it (the layout's rule 1).
+    /// receive side closes on it (the layout's transition 1).
     #[must_use]
     pub const fn under_floor(&self) -> bool {
         !self.header.flags.contains(Flags::LAST)
@@ -311,7 +311,7 @@ pub enum Decoded<'a> {
     Incomplete,
 }
 
-/// A refusal a cell shows on its own (the layout's §5, rule 1). Each is a
+/// A refusal a cell shows on its own (the layout's §5, transition 1). Each is a
 /// reason to close the session; one cause, one variant (Rick, 2026-11-18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CellRefusal {

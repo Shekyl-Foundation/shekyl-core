@@ -41,7 +41,7 @@ impl Cap {
 /// length in wire bytes (`WSZ-3`; the §6 walk, item 4).
 ///
 /// Minted only by admission, in this crate (slice 2), and owned by the
-/// message it was charged for: dropping it is the release (§7, rule 15),
+/// message it was charged for: dropping it is the release (§5, transition 15),
 /// so a charge cannot be leaked or released twice. It is neither `Clone`
 /// nor `Copy`, and nothing outside this crate can make one.
 #[derive(Debug, PartialEq, Eq)]
