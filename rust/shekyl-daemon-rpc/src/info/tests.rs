@@ -585,14 +585,11 @@ fn the_grant_list_is_the_callers_grants() {
     let facts = synced_facts();
     let view = status(&facts, Authority::VIEW_LISTENER.disclosure(), 0).unwrap();
     assert!(view.grant.contains(&GrantName::Health));
-    assert!(view.grant.contains(&GrantName::Submit));
+    assert!(!view.grant.contains(&GrantName::Submit));
     assert!(!view.grant.contains(&GrantName::Status));
-    let full = status(&facts, Authority::admin_listener(false).disclosure(), 0).unwrap();
+    let full = status(&facts, Authority::owner(false).disclosure(), 0).unwrap();
     assert!(full.grant.contains(&GrantName::Node));
-    assert_eq!(
-        Authority::admin_listener(false).disclosure(),
-        Disclosure::FULL
-    );
+    assert_eq!(Authority::owner(false).disclosure(), Disclosure::FULL);
     let view = Authority::VIEW_LISTENER.disclosure();
     assert!(!view.status() && !view.peers() && !view.config() && !view.host());
 }

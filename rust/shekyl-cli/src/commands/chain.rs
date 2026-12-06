@@ -398,12 +398,7 @@ mod tests {
                 key(<wire::DaemonStatus as RpcMethod>::NAME),
                 shekyl_rpc_transport::json_rpc_result_body(&served),
             )]);
-            let daemon = crate::daemon::DaemonClient::new(
-                shekyl_rpc_transport::DaemonTarget::fixture_address(format!("http://{address}")),
-                None,
-                Network::Mainnet,
-            )
-            .expect("the route server parses");
+            let daemon = crate::daemon::DaemonClient::new(address.daemon(), None, Network::Mainnet);
             let reply = super::cmd_chain_health(Some(&daemon)).expect("daemon_status");
             let printed = serde_json::to_value(&reply).expect("the reply serializes");
             assert_eq!(printed, served, "{grant} grant");

@@ -21,7 +21,7 @@ This crate was originally part of (in some form) the `dkg` crate, which was
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-dkg-dealer` as the workspace crate `shekyl-dkg-dealer`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg/dealer` to this crate from `cc662cb591`: every later commit on serai's `next` that touches it is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg/dealer` to this crate. Every commit on serai's `next` from `cc662cb591` to `f483295da9` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -54,3 +54,32 @@ In serai, from the audited commit to `cc662cb591`, newest first (2 commits touch
 |---|---|---|
 | `cc662cb5` | 2025-08-18 | Version bumps, add necessary version specifications |
 | `b6edc94b` | 2025-08-18 | Add dealer key generation crate |
+
+### Upstream commits read
+
+The upstream watch maps serai's `crypto/dkg/dealer` to this crate from `cc662cb591`. These are the
+commits on serai's `next` up to `f483295da9` that touch it, each ported here or recorded with its
+reason. The watch reads `next`'s first-parent line, so the commits a merge brought onto it are read
+too, each listed just before its merge.
+
+| Upstream commit | What it changes | Taken? |
+|---|---|---|
+| `1b37dd2` | Brought by `8c36610`. Sets `rust-version` to 1.79. | No: the crate takes the workspace's `rust-version`. |
+| `1e02401` | Brought by `8c36610`. Sets `rust-version` to 1.74. | No: the crate takes the workspace's `rust-version`. |
+| `ddbc32d` | Brought by `8c36610`. Sets `rust-version` to 1.73. | No: the crate takes the workspace's `rust-version`. |
+| `900a661` | Brought by `8c36610`. Sets `rust-version` to 1.66. | No: the crate takes the workspace's `rust-version`. |
+| `8c36610` | The merge of serai's `develop` into `next`. | Nothing of its own: the commits it brought are read on their own. |
+| `12cfa6b` | Raises `rust-version` to 1.73. | No: the crate takes the workspace's `rust-version`. |
+| `90bc364` | Raises `rust-version` to 1.85. | No: the crate takes the workspace's `rust-version`. |
+| `a141dea` | `key_gen`'s `Ciphersuite` bound becomes `GroupIo + Id`. | No: Shekyl keeps its own `Ciphersuite` trait (`shekyl-ciphersuite`). |
+| `d6d96fe` | Enables `std-shims`'s `alloc` feature. | No: the locked `std-shims` 0.1.5 has no `alloc` feature and always builds with `alloc`. |
+| `87ee879` | `doc_auto_cfg` becomes `doc_cfg`. | No: the attribute applies only under `docsrs`, which nothing in Shekyl's builds sets. |
+| `a82ccad` | Brought by `c0e8f0d`. The same change as `d6d96fe`, on `next-polkadot-sdk`. | No: as `d6d96fe`. |
+| `4d16741` | Brought by `c0e8f0d`. The map capacities take `usize::from(participants)` in place of an `as` cast. | No: style; widening a `u16` cannot truncate either way. |
+| `6d844aa` | Brought by `c0e8f0d`. Trait imports become `as _`. | No: style, under upstream's lints. |
+| `50a705e` | Brought by `c0e8f0d`. Licence years to 2021-2026. | No: the crate keeps the `LICENSE` it was published with. |
+| `7de494d` | Brought by `c0e8f0d`. The licence's copyright holder becomes Serai Contributors. | No: as `50a705e`. |
+| `c0e8f0d` | The merge of serai's `next-polkadot-sdk` into `next`. | Nothing of its own: the commits it brought are read on their own. The two merges of `next` into that branch it carries (`3541197`, `6561375`) have none either. |
+| `e509c4f` | Denies `missing_docs`. | No: a lint attribute; the crate is under the workspace's lints. |
+| `8dc1e51` | Adds `share`, which deals an existing key as the polynomial's constant term, and builds `key_gen` on it (serai issue 217); drops the `Id` bound. | No: Shekyl's two callers, `shekyl_fcmp::frost_sal::dealer_split` and `shekyl-frost`'s test `key_gen`, each split a freshly sampled key through `key_gen`, and nothing deals an existing key. Shekyl's `key_gen` already refuses a zero threshold or zero participants before drawing a secret (see the change log above). |
+| `bc1bf4f` (#1255) | Edition 2024 and version requirements without `^`. | No: packaging; the crate keeps edition 2021. |

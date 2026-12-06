@@ -10,14 +10,14 @@ use subtle::ConditionallySelectable;
 use zeroize::Zeroize;
 
 use ff::{Field as _, PrimeFieldBits};
-use group::Group;
+use group::prime::PrimeGroup;
 
 use crate::BatchVerifier;
 
 // serai's `x % n == 0` in the test's sampling, kept as published.
 #[allow(clippy::manual_is_multiple_of)]
 pub(crate) fn test_batch<
-    G: Zeroize + ConditionallySelectable + Group<Scalar: Zeroize + PrimeFieldBits>,
+    G: Zeroize + ConditionallySelectable + PrimeGroup<Scalar: Zeroize + PrimeFieldBits>,
 >() {
     let valid = |batch: BatchVerifier<_, G>| {
         assert!(batch.verify());

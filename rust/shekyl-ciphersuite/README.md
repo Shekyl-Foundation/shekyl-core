@@ -29,7 +29,7 @@ no Shekyl crate used them, and they carried `crypto-bigint` 0.5 into the build
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-ciphersuite` as the workspace crate `shekyl-ciphersuite`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/ciphersuite` to this crate from `900a6612d7`: every later commit on serai's `next` that touches it is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/ciphersuite` to this crate. Every commit on serai's `next` from `900a6612d7` to `f483295da9` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -88,3 +88,34 @@ In serai, from the audited commit to `900a6612d7`, newest first (32 commits touc
 | `4ed819fc` | 2023-03-16 | Document crypto crates with audit notices |
 | `caf37527` | 2023-03-16 | Merge branch 'develop' into crypto-tweaks |
 | `375887bb` | 2023-01-11 | Update licenses |
+
+### Upstream commits read
+
+The upstream watch maps serai's `crypto/ciphersuite` (bar its `kp256` folder) to this crate from `900a661`; these are the commits on serai's `next` up to `f483295` that touch that path, each ported here or recorded with its reason.
+The watch reads `next`'s first-parent line, so the commits a merge brought onto it are read too, each listed just before its merge.
+
+| Upstream commit | What it changes | Taken? |
+|---|---|---|
+| `8013c56` | Raises the crate's MSRV to 1.80. | No: upstream's MSRV. This crate takes the workspace's `rust-version`. |
+| `2bc880e` | Adds `Ciphersuite::reduce_512` and its implementations, and documents when the provided `read_G` is safe. | Nothing to take: `900a661` holds the `read_G` comment, and upstream removed `reduce_512` (`ca85f9b`) before `900a661`. |
+| `b63ef32` | Moves the suites out of the crate: Ed25519 and Ristretto to dalek-ff-group, Ed448 to minimal-ed448, secp256k1 and P-256 to a new `ciphersuite-kp256`. | In part: Ed25519 and Ristretto live in shekyl-ed25519 (2026-12-04, above). Ed448, secp256k1 and P-256 stay here, behind features that only shekyl-frost's `ed448`, `p256` and `secp256k1` enable, and no Shekyl crate turns those on. |
+| `2bc2ca6` | Bumps the version to 0.4.2. | Nothing to take: the 0.4.2 package Shekyl took carries it. |
+| `8c36610` | The merge of serai's `develop` into `next`. | Nothing of its own: the commits it brought are read on their own. Its tree at this path is `develop`'s, so the state of `8013c56` and `2bc880e` gave way to `900a661`'s, which Shekyl holds. |
+| `e3e4132` | Updates the licence years. | No: this crate keeps the `LICENSE` its sources were published under. |
+| `da19075` | Makes `std` imply `alloc` and gates the readers on `alloc` alone. | No: the same builds. Shekyl's `cfg(any(feature = "alloc", feature = "std"))` already gives `read_F` and `read_G` under `std`. |
+| `12cfa6b` | Raises the MSRV to 1.73. | No: upstream's MSRV. |
+| `90bc364` | Replaces `hash_to_F(dst, msg)`, which each suite implemented and could do by prefixing the tag naively, with a provided `hash_to_F(data)`: the hash's whole output, reduced with `ff::FromUniformBytes`, with no tag. The suites' own functions move to modular-frost. Moves to digest 0.11. | No: upstream's API direction. Every Shekyl `hash_to_F` reduces a full-width hash (SHA-512 or Blake2b-512 into scalars of 253 to 255 bits, SHAKE256's 114 bytes into Ed448's, 48 bytes of IETF `hash_to_field` for secp256k1 and P-256), so none is biased. The tags Shekyl passes are FROST's `rho`, `nonce` and `chal` after the curve's context, as RFC 9591 defines H1, H3 and H2; none is a prefix of another, so the prefixing is not ambiguous. Upstream's modular-frost hashes the same bytes. |
+| `e2dc5db` | Adds `digest/alloc` to the `alloc` feature. | No: upstream's feature wiring. This crate uses no allocating digest API. |
+| `a141dea` | Splits `Ciphersuite` into `WrappedGroup`, `Id`, `WithPreferredHash`, `GroupCanonicalEncoding` and `GroupIo`, drops `random_nonzero_F` and `H`'s `SecureDigest` bound, and decodes points through `from_canonical_bytes`, which compares the re-encoding in constant time. | No: upstream's API direction. `from_canonical_bytes` accepts exactly the points Shekyl's `read_G` accepts, so it fixes nothing here. |
+| `95909d8` | Makes `std-shims` a required dependency and offers the readers without `alloc`. | No: upstream's feature layout for its split traits. |
+| `87ee879` | `doc_auto_cfg` becomes `doc_cfg`. | No: it applies only under `--cfg docsrs`, which Shekyl's builds and CI do not set. |
+| `55e845f` | The same patch as `95909d8`, on serai's `next-polkadot-sdk` branch. | No: as `95909d8`. |
+| `4d16741` | Makes the crate `no_std` unconditionally and moves lint allowances to `#[expect]`, under Rust 1.92's clippy. | No: upstream's lint policy. This crate is under the workspace lints. |
+| `50a705e` | Updates the licence years. | No: as `e3e4132`. |
+| `ae625e0` | `cargo update`: the digest requirement. | No: digest 0.11, which this crate does not use. |
+| `7de494d` | Names the copyright holders "Serai Contributors" in `LICENSE`. | No: as `e3e4132`. |
+| `d945b53` (#767) | Removes the dev-dependencies, the suites' tests having gone. | No: this crate still tests its Ed448, secp256k1 and P-256 suites. |
+| `c0e8f0d` | The merge of serai's `next-polkadot-sdk` into `next`. | Nothing of its own: the commits it brought are read on their own. The two merges of `next` into that branch it carries (`3541197`, `6561375`) have none either. |
+| `e509c4f` | Documentation, with `missing_docs` denied; drops `PartialEq`, `Eq` and `Zeroize` from `WrappedGroup`'s bounds; `hash_to_F` takes `impl AsRef<[u8]>` and the readers take `impl io::Read`. | No: upstream's API direction, and documentation of it. |
+| `bc1bf4f` (#1255) | Edition 2024, dependency requirements written without `^`, and an explicit `tap` 1.0.1 for the minimal-versions MSRV check. | No: upstream's packaging. This crate takes the workspace's edition and lockfile. |
+| `f736595` | Removes the `'static + Send + Sync + Copy + Debug` bounds from `WrappedGroup` and `Send` from `H`. | No: upstream's API direction. |

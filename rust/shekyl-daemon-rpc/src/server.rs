@@ -88,7 +88,7 @@ pub struct ServerConfig {
     /// The daemon's Tor supervisor. The default answers not ready.
     pub tor: crate::tor_facts::TorHandle,
     /// The node's armed-lever switch (`dev-rpc`, `RPC_CHANNEL.md` §6.1): the
-    /// admin listener serves the armed test levers only while it is on.
+    /// owner's leg serves the armed test levers only while it is on.
     pub armed: bool,
     /// The RPC channel's state, opened under the data directory's lock.
     pub channel: Option<Arc<crate::channel::Channel>>,
@@ -207,16 +207,16 @@ where
     }))
 }
 
-/// Serves the RPC section's two listener sets on one node: `admin` at the
-/// admin listener's authority (every grant, and the host's) and `view` at the
-/// view listener's (`crate::authority::Authority::VIEW_LISTENER`), with one
-/// submit engine and ONE connection
+/// Serves the RPC section's listeners on one node: `view` at the view
+/// listener's authority (`crate::authority::Authority::VIEW_LISTENER`), the
+/// owner's leg and the channel, with one submit engine and ONE connection
 /// tracker between them: the cap is per daemon, as the section says, and
 /// `daemon_status` must count every socket. A tracker per listener made a cap of
 /// N admit 2N — the same mistake `submit/gate.rs` records for the F39
 /// verification cap ("one cap per daemon, not per listener"), re-made here
-/// once already. An empty set serves nothing; both empty is a daemon with no
-/// RPC, which returns once the stop arrives.
+/// once already. An empty set serves nothing; every set empty is a daemon
+/// with no RPC, which returns once the stop arrives. The plaintext admin
+/// listener is deleted (RT-W12 step 3).
 ///
 /// `owner` is the owner's socket (`RPC_CHANNEL.md` RT-15, §7.1), served at
 /// the owner's authority ([`Authority::owner`]) through the same tracker.
@@ -226,7 +226,6 @@ pub async fn serve_listeners(
     shutdown: watch::Receiver<bool>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let Listeners {
-        admin,
         view,
         owner,
         channel_listen,
@@ -284,8 +283,7 @@ pub async fn serve_listeners(
 
     let owner = owner.map(|listener| {
         // Outside the authority stamp, so it runs first: the owner's leg
-        // carries [`OwnerLeg`], and the plaintext listeners, which stamp
-        // the same host authority, do not.
+        // carries [`OwnerLeg`], and no other listener does.
         let router = router_at(Authority::owner(config.armed)).layer(axum::middleware::from_fn(
             |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
                 request.extensions_mut().insert(crate::authority::OwnerLeg);
@@ -308,14 +306,7 @@ pub async fn serve_listeners(
         (_, false) => None,
     };
     serve_bound(
-        vec![
-            (
-                Listener::Admin,
-                router_at(Authority::admin_listener(config.armed)),
-                admin,
-            ),
-            (Listener::View, router_at(Authority::VIEW_LISTENER), view),
-        ],
+        (router_at(Authority::VIEW_LISTENER), view),
         owner,
         channel,
         conn_tracker,
@@ -326,8 +317,6 @@ pub async fn serve_listeners(
 
 /// Every listener a start bound, as [`serve_listeners`] takes them.
 pub struct Listeners {
-    /// The plaintext admin listener's sockets.
-    pub admin: Vec<BoundListener>,
     /// The plaintext view listener's sockets.
     pub view: Vec<BoundListener>,
     /// The owner's socket or pipe (RT-15).
@@ -348,27 +337,8 @@ pub(crate) struct ChannelServed {
     pub(crate) console: Option<crate::channel::console_leg::ConsoleListener>,
 }
 
-/// Which listener a bound socket is. An enrollment preset
-/// (`shekyl_rpc_grants::Preset`) is a different thing: the view listener
-/// also serves submit and mining work until RT-W12, which the enrollment
-/// preset `View` does not.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Listener {
-    Admin,
-    View,
-}
-
-impl Listener {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Admin => "admin",
-            Self::View => "view",
-        }
-    }
-}
-
 /// The lifecycle half of [`serve_listeners`], independent of the core so it
-/// can be tested as one: one plaintext HTTP/1 serve per bound socket, every
+/// can be tested as one: one HTTP/1 serve per bound socket, every
 /// accepted connection admitted through the shared tracker, and every acceptor
 /// stopped by the same level-triggered signal — including one that has not
 /// been polled when the signal arrives, which is the ordering that used to
@@ -378,7 +348,7 @@ impl Listener {
 /// returned once every acceptor has finished
 /// ([`first_error_stops_the_rest`]).
 pub(crate) async fn serve_bound(
-    sets: Vec<(Listener, Router, Vec<BoundListener>)>,
+    view: (Router, Vec<BoundListener>),
     owner: Option<(Router, crate::owner::ServedListener)>,
     channel: Option<ChannelServed>,
     conn_tracker: Arc<ConnTracker>,
@@ -440,20 +410,16 @@ pub(crate) async fn serve_bound(
             ));
         }
     }
-    for (role, app, bound) in sets.into_iter().flat_map(|(role, app, listeners)| {
-        listeners
-            .into_iter()
-            .map(move |bound| (role, app.clone(), bound))
-    }) {
+    let (view_app, view) = view;
+    for bound in view {
         // The operator's startup line, in the category the daemon shows at
         // default verbosity (`global=info`, where the C++ `MGINFO` this
         // replaced lived); this crate's own target is filtered to errors
         // there, and a bound socket must not need --log-level 1 to be seen.
         info!(
             target: "global",
-            "shekyl-daemon-rpc listening on {} ({} listener)",
-            bound.local_addr(),
-            role.name()
+            "shekyl-daemon-rpc listening on {} (view listener)",
+            bound.local_addr()
         );
         let (_, listener) = bound.into_parts();
         // Every accepted connection is admitted through (and accounted in)
@@ -461,7 +427,7 @@ pub(crate) async fn serve_bound(
         let listener = LimitedListener::new(listener, conn_tracker.clone());
         serves.spawn(crate::listener_http::serve_plaintext(
             listener,
-            app,
+            view_app.clone(),
             stop_on(shutdown.clone(), fail_rx.clone()),
         ));
     }
@@ -579,8 +545,8 @@ mod tests {
     #[tokio::test]
     async fn only_json_rpc_is_routed() {
         for authority in [
-            Authority::admin_listener(true),
-            Authority::admin_listener(false),
+            Authority::owner(true),
+            Authority::owner(false),
             Authority::VIEW_LISTENER,
         ] {
             assert_eq!(
@@ -605,7 +571,7 @@ mod tests {
     /// path the wallet RPC used to serve (`/`) among them.
     #[tokio::test]
     async fn an_unrouted_path_is_told_where_json_rpc_is() {
-        for authority in [Authority::admin_listener(false), Authority::VIEW_LISTENER] {
+        for authority in [Authority::owner(false), Authority::VIEW_LISTENER] {
             for (method, path) in [
                 ("POST", "/"),
                 ("GET", "/no_such_endpoint"),
@@ -677,7 +643,7 @@ mod tests {
 
 #[cfg(test)]
 mod lifecycle_tests {
-    use super::{first_error_stops_the_rest, serve_bound, Listener};
+    use super::{first_error_stops_the_rest, serve_bound};
     use crate::bind::bind_listener;
     use crate::conn_limit::{ConnLimits, ConnTracker};
     use std::time::Duration;
@@ -699,6 +665,7 @@ mod lifecycle_tests {
     }
 
     /// One request over a bound socket; the status line's code.
+    #[cfg(unix)]
     async fn status_of(addr: std::net::SocketAddr, path: &str) -> u16 {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
@@ -717,45 +684,11 @@ mod lifecycle_tests {
             .expect("a status line")
     }
 
-    /// Each listener set serves its own router and no other's: a path the
-    /// admin router carries answers on the admin socket and is absent on the
-    /// view socket, through one `serve_bound` over both sets (the shape the
-    /// one RPC start builds from its section, §2.3).
-    #[tokio::test]
-    async fn each_listener_serves_its_own_router_on_its_own_sockets() {
-        let admin_listener = bind_listener("127.0.0.1:0".parse().unwrap()).await.unwrap();
-        let view_listener = bind_listener("127.0.0.1:0".parse().unwrap()).await.unwrap();
-        let admin_addr = admin_listener.local_addr();
-        let view_addr = view_listener.local_addr();
-        let admin = axum::Router::new()
-            .route("/", axum::routing::get(|| async { "ok" }))
-            .route("/admin_only", axum::routing::get(|| async { "secret" }));
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        let serving = tokio::spawn(serve_bound(
-            vec![
-                (Listener::Admin, admin, vec![admin_listener]),
-                (Listener::View, router(), vec![view_listener]),
-            ],
-            None,
-            None,
-            ConnTracker::new(ConnLimits::default()),
-            rx,
-        ));
-        assert_eq!(status_of(admin_addr, "/admin_only").await, 200);
-        assert_eq!(status_of(view_addr, "/admin_only").await, 404);
-        assert_eq!(status_of(view_addr, "/").await, 200);
-        tx.send_replace(true);
-        tokio::time::timeout(Duration::from_secs(5), serving)
-            .await
-            .expect("stops")
-            .expect("joins")
-            .expect("a clean stop is Ok");
-    }
-
-    /// The owner's socket is served beside the TCP listeners, at the
-    /// authority it is given, through the one connection tracker, and stops
-    /// on the same signal. Red edit: drop the owner arm in `serve_bound` and
-    /// the dial finds nothing listening.
+    /// The owner's socket is served beside the view listener, at the
+    /// authority it is given and with its own router, through the one
+    /// connection tracker, and stops on the same signal: a path only the
+    /// owner's router carries is absent on the view socket. Red edit: drop
+    /// the owner arm in `serve_bound` and the dial finds nothing listening.
     #[cfg(unix)]
     #[tokio::test]
     async fn the_owners_socket_is_served_at_its_authority_through_the_one_tracker() {
@@ -773,20 +706,24 @@ mod lifecycle_tests {
         let listener = crate::owner::serve_ready(listener).unwrap();
         // The handler reports the authority the gate stamped.
         let owner_app = gate(
-            axum::Router::new().route(
-                "/",
-                axum::routing::get(
-                    |axum::Extension(a): axum::Extension<Authority>| async move {
-                        format!("host={} armed={}", a.host(), a.armed_switch())
-                    },
-                ),
-            ),
+            axum::Router::new()
+                .route(
+                    "/",
+                    axum::routing::get(
+                        |axum::Extension(a): axum::Extension<Authority>| async move {
+                            format!("host={} armed={}", a.host(), a.armed_switch())
+                        },
+                    ),
+                )
+                .route("/owner_only", axum::routing::get(|| async { "secret" })),
             Authority::owner(true),
         );
+        let view = two_loopback_listeners().await;
+        let view_addr = view[0].local_addr();
         let tracker = ConnTracker::new(ConnLimits::default());
         let (tx, rx) = tokio::sync::watch::channel(false);
         let serving = tokio::spawn(serve_bound(
-            vec![(Listener::Admin, router(), two_loopback_listeners().await)],
+            (router(), view),
             Some((owner_app, listener)),
             None,
             tracker.clone(),
@@ -808,6 +745,8 @@ mod lifecycle_tests {
             "the owner's connection is counted"
         );
         drop(stream);
+        assert_eq!(status_of(view_addr, "/").await, 200);
+        assert_eq!(status_of(view_addr, "/owner_only").await, 404);
         tx.send_replace(true);
         tokio::time::timeout(Duration::from_secs(5), serving)
             .await
@@ -834,7 +773,7 @@ mod lifecycle_tests {
         tokio::time::timeout(
             Duration::from_secs(5),
             serve_bound(
-                vec![(Listener::Admin, router(), listeners)],
+                (router(), listeners),
                 None,
                 None,
                 ConnTracker::new(ConnLimits::default()),
@@ -884,7 +823,7 @@ mod lifecycle_tests {
             let listeners = two_loopback_listeners().await;
             let (tx, rx) = tokio::sync::watch::channel(false);
             let serving = tokio::spawn(serve_bound(
-                vec![(Listener::Admin, router(), listeners)],
+                (router(), listeners),
                 None,
                 None,
                 ConnTracker::new(ConnLimits::default()),

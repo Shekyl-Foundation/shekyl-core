@@ -30,14 +30,10 @@ rustdoc-args = [
 default = ["std"]
 recommended = ["blake2"]
 std = [
-    "std-shims/std",
-    "subtle/std",
     "zeroize/std",
     "digest/std",
     "blake2?/std",
-    "merlin?/std",
 ]
-tests = []
 
 [lib]
 name = "shekyl_transcript"
@@ -51,19 +47,6 @@ default-features = false
 [dependencies.digest]
 version = "0.10"
 features = ["core-api"]
-default-features = false
-
-[dependencies.merlin]
-version = "3"
-optional = true
-default-features = false
-
-[dependencies.std-shims]
-version = "0.1.4"
-default-features = false
-
-[dependencies.subtle]
-version = "^2.4"
 default-features = false
 
 [dependencies.zeroize]

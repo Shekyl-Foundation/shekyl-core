@@ -320,12 +320,23 @@ jobs:
           python3 scripts/ci/check_crypto_closure.py --selftest
           python3 scripts/ci/check_crypto_closure.py
           python3 scripts/ci/check_crypto_closure.py --complete
+      - name: the snapshot key names the snapshot build's trees (CHAIN_FORGE.md §8)
+        # The committed SNAPSHOT_KEY_TREES is regenerated from `cargo
+        # metadata --locked` and the tracked files, and any difference
+        # fails, so a crate the snapshot build gains keys its snapshots
+        # before it lands. A resolve read and a file list, no compile
+        # (about a second, inside this job). The selftest first, so a walk
+        # that follows nothing cannot pass (rule 47); two calls, two
+        # verdicts (46-shell-gate-exits.mdc).
+        run: |
+          python3 scripts/ci/check_snapshot_key_trees.py --selftest
+          python3 scripts/ci/check_snapshot_key_trees.py
       - name: every crate root denies unsafe_code (rule 125)
         # Every library and binary root `cargo metadata --no-deps` names
-        # carries `#![deny(unsafe_code)]`; only rule 145's two RandomX
-        # C-reference packages may lift it at their root. A read of the
-        # manifests and the root files, no compile (about a second). The
-        # selftest first, so a scan that reads nothing cannot pass
+        # carries `#![deny(unsafe_code)]`, and no root lifts it again
+        # (rule 145): a site allows `unsafe_code` on its module or item.
+        # A read of the manifests and the root files, no compile (about a
+        # second). The selftest first, so a scan that reads nothing cannot pass
         # (rule 47); two calls, two verdicts (46-shell-gate-exits.mdc).
         run: |
           python3 scripts/ci/check_unsafe_code_denied.py --selftest

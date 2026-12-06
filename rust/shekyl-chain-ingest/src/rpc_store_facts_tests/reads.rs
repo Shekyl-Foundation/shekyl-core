@@ -6,6 +6,7 @@
 //! Alt-chain work, pool spends, and the Q1 reads.
 
 use super::*;
+use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
 
 /// Under the real difficulty schedule an alt block's work is its own
 /// chain's: the second block of a two-block branch is priced over a window
@@ -243,101 +244,53 @@ async fn a_spend_connected_between_the_reads_is_spent_in_the_chain() {
 /// the wire: nothing, or one edit a falsifier names.
 pub(super) type ReplyEdit = Arc<dyn Fn(&mut shekyl_rpc_types::wire::block::Block) + Send + Sync>;
 
-/// A local HTTP stand-in for the daemon that serves the wallet's reads
-/// from `facts`: `block_show` (the block fetch) and `tx_list` (the proof
-/// fetch), each by the store-backed handler, on `/json_rpc`, one request
-/// per connection.
-pub(super) async fn serve_the_block_fetch(facts: Arc<StoreFacts>) -> String {
-    serve_the_block_fetch_editing(facts, Arc::new(|_| {})).await
+/// A stand-in for the daemon on this computer's owner leg that serves the
+/// wallet's reads from `facts`: `block_show` (the block fetch) and
+/// `tx_list` (the proof fetch), each by the store-backed handler, on
+/// `/json_rpc`, one request per connection. The wallet reaches it through
+/// the door a wallet binary has (RT-W12 D9); keep the returned node while
+/// the wallet reads.
+pub(super) fn serve_the_block_fetch(facts: Arc<StoreFacts>) -> FakeOwner {
+    serve_the_block_fetch_editing(facts, Arc::new(|_| {}))
 }
 
 /// [`serve_the_block_fetch`], with `edit` applied to every `block_show`
 /// reply: the lying daemon of `SB-Q2`'s falsifiers, which change one
 /// operand of one served skeleton.
-pub(super) async fn serve_the_block_fetch_editing(
-    facts: Arc<StoreFacts>,
-    edit: ReplyEdit,
-) -> String {
+pub(super) fn serve_the_block_fetch_editing(facts: Arc<StoreFacts>, edit: ReplyEdit) -> FakeOwner {
     use shekyl_rpc_types::wire::Id;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a port");
-    let url = format!("http://{}", listener.local_addr().expect("an address"));
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            let facts = Arc::clone(&facts);
-            let edit = Arc::clone(&edit);
-            tokio::spawn(async move {
-                let mut request = Vec::new();
-                let mut chunk = [0u8; 4096];
-                let (head, body) = loop {
-                    let read = socket.read(&mut chunk).await.expect("read");
-                    assert!(read > 0, "the request ended early");
-                    request.extend_from_slice(&chunk[..read]);
-                    if let Some(at) = request.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let head = String::from_utf8_lossy(&request[..at]).to_string();
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                let (name, value) = line.split_once(':')?;
-                                name.eq_ignore_ascii_case("content-length")
-                                    .then(|| value.trim().parse::<usize>().ok())?
-                            })
-                            .unwrap_or(0);
-                        while request.len() < at + 4 + length {
-                            let read = socket.read(&mut chunk).await.expect("read");
-                            request.extend_from_slice(&chunk[..read]);
-                        }
-                        break (head, request[at + 4..at + 4 + length].to_vec());
-                    }
-                };
-                let path = head
-                    .split_whitespace()
-                    .nth(1)
-                    .expect("a request line")
-                    .to_owned();
-                assert_eq!(
-                    path,
-                    shekyl_rpc_types::endpoint::JSON_RPC_PATH,
-                    "every call is on one path"
-                );
-                let call: serde_json::Value =
-                    serde_json::from_slice(&body).expect("a JSON-RPC call");
-                let method = call["method"].as_str().expect("a method");
-                let params = call["params"].clone();
-                let result = match Id::of(method) {
-                    Some(Id::BlockShow) => {
-                        let request = serde_json::from_value(params).expect("params");
-                        let mut block =
-                            shekyl_daemon_rpc::reads::block_show(&*facts, &*facts, &request)
-                                .unwrap_or_else(|_| panic!("the block"));
-                        edit(&mut block);
-                        serde_json::to_value(block).expect("json")
-                    }
-                    Some(Id::TxList) => {
-                        let request = serde_json::from_value(params).expect("params");
-                        let listed = shekyl_daemon_rpc::reads::tx_list(&*facts, &request, false)
-                            .unwrap_or_else(|_| panic!("the bodies"));
-                        serde_json::to_value(listed).expect("json")
-                    }
-                    _ => panic!("the wallet asked for {method}"),
-                };
-                let reply = serde_json::to_vec(&serde_json::json!({
-                    "jsonrpc": "2.0", "id": 0, "result": result
-                }))
-                .expect("json");
-                let mut out = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.len()
-                )
-                .into_bytes();
-                out.extend(reply);
-                socket.write_all(&out).await.expect("write");
-            });
-        }
-    });
-    url
+    FakeOwner::serve(shekyl_network::Network::Regtest, move |request| {
+        assert_eq!(
+            request.path,
+            shekyl_rpc_types::endpoint::JSON_RPC_PATH,
+            "every call is on one path"
+        );
+        let call: serde_json::Value =
+            serde_json::from_slice(&request.body).expect("a JSON-RPC call");
+        let method = call["method"].as_str().expect("a method");
+        let params = call["params"].clone();
+        let result = match Id::of(method) {
+            Some(Id::BlockShow) => {
+                let request = serde_json::from_value(params).expect("params");
+                let mut block = shekyl_daemon_rpc::reads::block_show(&*facts, &*facts, &request)
+                    .unwrap_or_else(|_| panic!("the block"));
+                edit(&mut block);
+                serde_json::to_value(block).expect("json")
+            }
+            Some(Id::TxList) => {
+                let request = serde_json::from_value(params).expect("params");
+                let listed = shekyl_daemon_rpc::reads::tx_list(&*facts, &request, false)
+                    .unwrap_or_else(|_| panic!("the bodies"));
+                serde_json::to_value(listed).expect("json")
+            }
+            _ => panic!("the wallet asked for {method}"),
+        };
+        let reply = serde_json::to_vec(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 0, "result": result
+        }))
+        .expect("json");
+        fake_owner::ok_json(&reply)
+    })
 }
 
 /// The wallet's block fetch reads a block and its spend from the
@@ -364,12 +317,8 @@ async fn the_wallets_block_fetch_reads_a_spend_from_the_store_backed_handlers() 
         .await;
     let store = Arc::new(open_store(&copy));
     let facts = Arc::new(facts_with_pool_spends(store, &copy, Vec::new()));
-    let url = serve_the_block_fetch(facts).await;
-    let client = shekyl_engine_core::engine::DaemonClient::new(
-        shekyl_rpc_transport::HttpRpc::new(url)
-            .await
-            .expect("a client"),
-    );
+    let node = serve_the_block_fetch(facts);
+    let client = shekyl_engine_core::engine::DaemonClient::new(node.transport());
     let fetched = client
         .fetch_scannable_block(usize::try_from(landed.height.to_raw()).expect("fits"))
         .await;

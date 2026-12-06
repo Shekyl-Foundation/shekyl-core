@@ -70,6 +70,12 @@ when it lands.
 
 The library was never audited, so this log runs from Shekyl's first change to it. Newest first:
 
+- **2026-12-05, no `unsafe`:** `prepend_zeroes` (`poly/mul.rs`) and `append_zeroes` (`poly/div_rem.rs`)
+  built their padded buffer as uninitialised memory and asserted it initialised (`assume_init`). Both
+  now call one safe `pad_with_zeroes` (`poly/mod.rs`), which allocates the buffer zero-filled at its
+  final length before copying the coefficients in, so nothing reallocates once it holds them, and
+  still zeroizes the old buffer. The crate root denies `unsafe_code` with no allow left in the crate.
+  The results are the same; the machine code of these two paths changes.
 - **2026-12-04, crypto-bigint 0.5's removal (`CA-1`):** the `ed25519` feature no longer pulls
   crypto-bigint. Wei25519's `a` and `b` are built with `FieldElement::from_be_hex`, and the map's
   constants (`D`, `Y_TO_X_MAP_CONST`, `C_SQUARE`, `C`) are literals of the field in place of

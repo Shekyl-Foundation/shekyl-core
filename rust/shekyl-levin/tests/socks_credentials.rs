@@ -164,11 +164,10 @@ fn serve(mut stream: TcpStream, accept: bool, seen: &mut Seen) -> std::io::Resul
 struct Daemon {
     child: Child,
     data_dir: PathBuf,
-    rpc_port: u16,
 }
 
 impl Daemon {
-    fn start(test: &str, rpc_port: u16, args: &[String], toml: &str) -> Self {
+    fn start(test: &str, args: &[String], toml: &str) -> Self {
         let bin = PathBuf::from(std::env::var_os("SHEKYLD_BIN").unwrap_or_else(|| {
             panic!(
                 "SHEKYLD_BIN not set. Build the daemon and run e.g. \
@@ -176,8 +175,9 @@ impl Daemon {
                  --test socks_credentials -- --ignored --nocapture ({test})"
             )
         }));
-        let data_dir = shekyl_os_account::test_fixture::path(&format!("{test}-{rpc_port}"))
-            .expect("a fixture path");
+        let data_dir =
+            shekyl_os_account::test_fixture::path(&format!("{test}-{}", std::process::id()))
+                .expect("a fixture path");
         drop(std::fs::remove_dir_all(&data_dir));
         // Owner-only, as the daemon makes a data directory: the daemon refuses
         // a configuration file whose directory its group or others can write,
@@ -198,8 +198,6 @@ impl Daemon {
                 "regtest",
                 "--dev-difficulty",
                 "1",
-                "--rpc-admin-listen",
-                &format!("127.0.0.1:{rpc_port}"),
                 "--data-dir",
                 data_dir.to_str().expect("utf8 data dir"),
                 "--log-file",
@@ -211,6 +209,7 @@ impl Daemon {
                 // The owner's socket in the owner-only data directory: a
                 // harness names it, so the test needs no session directory
                 // and never meets another daemon's (`RPC_CHANNEL.md` §7.1).
+                // The test's readiness call goes there.
                 "--rpc-socket-dir",
                 data_dir.to_str().expect("utf8 data dir"),
             ])
@@ -220,11 +219,7 @@ impl Daemon {
             .stdin(Stdio::null())
             .spawn()
             .unwrap_or_else(|e| panic!("spawn {}: {e}", bin.display()));
-        let mut daemon = Self {
-            child,
-            data_dir,
-            rpc_port,
-        };
+        let mut daemon = Self { child, data_dir };
         daemon.await_rpc();
         daemon
     }
@@ -235,7 +230,7 @@ impl Daemon {
             if let Ok(Some(status)) = self.child.try_wait() {
                 panic!("daemon exited early ({status}):\n{}", self.output());
             }
-            if rpc_ok(self.rpc_port) {
+            if rpc_ok(&self.data_dir) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -291,13 +286,12 @@ fn clearnet_args(proxy: SocketAddr, listen: u16, peer: SocketAddr) -> Vec<String
 #[ignore = "live: requires SHEKYLD_BIN; spawns a daemon behind a SOCKS5 proxy"]
 fn the_clearnet_dial_presents_its_pair_and_tunnels_through_the_proxy() {
     let proxy = AuthProxy::start(true);
-    // The proxy already holds its port. These three are the daemon's admin
-    // listener, its clearnet listener, and the peer it dials.
-    let [rpc_port, listen, peer_port] = distinct_ports();
+    // The proxy already holds its port. These two are the daemon's
+    // clearnet listener and the peer it dials.
+    let [listen, peer_port] = distinct_ports();
     let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, peer_port));
     let _daemon = Daemon::start(
         "socks-clearnet",
-        rpc_port,
         &clearnet_args(proxy.at, listen, peer),
         &pair_toml("clearnet-socks"),
     );
@@ -318,11 +312,10 @@ fn the_clearnet_dial_presents_its_pair_and_tunnels_through_the_proxy() {
 fn a_refused_pair_names_its_rows_and_the_daemon_keeps_running() {
     const NAMED: &str = "refused this node's username and password";
     let proxy = AuthProxy::start(false);
-    let [rpc_port, listen, peer_port] = distinct_ports();
+    let [listen, peer_port] = distinct_ports();
     let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, peer_port));
     let mut daemon = Daemon::start(
         "socks-refused",
-        rpc_port,
         &clearnet_args(proxy.at, listen, peer),
         &pair_toml("clearnet-socks"),
     );
@@ -356,10 +349,8 @@ fn a_refused_pair_names_its_rows_and_the_daemon_keeps_running() {
 #[ignore = "live: requires SHEKYLD_BIN; spawns a daemon behind a SOCKS5 proxy"]
 fn the_operator_tor_dial_presents_its_pair() {
     let proxy = AuthProxy::start(true);
-    let [rpc_port] = distinct_ports();
     let _daemon = Daemon::start(
         "socks-tor",
-        rpc_port,
         &[
             "--clearnet".into(),
             "off".into(),

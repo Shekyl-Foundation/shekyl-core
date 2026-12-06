@@ -109,7 +109,7 @@ pub(crate) async fn create_wallet(
     // Move password into Zeroizing before any slow work so the serde
     // String is consumed (no residual plaintext copy beside the wipeable vec).
     let password = Zeroizing::new(p.password.into_bytes());
-    let created = create_wallet_engine(&base, network, &daemon, password, kdf).await;
+    let created = create_wallet_engine(&base, network, &daemon, &password, kdf);
     let (engine, backup) = match created {
         Ok(v) => v,
         Err(e) => {
@@ -142,15 +142,15 @@ pub(crate) async fn create_wallet(
 
 /// Slow half of create: daemon connect + seed gen + Argon2 `Engine::create`.
 /// Runs without holding the tenant mutex.
-async fn create_wallet_engine(
+fn create_wallet_engine(
     base: &Path,
     network: Network,
     daemon: &DaemonTarget,
-    password: Zeroizing<Vec<u8>>,
+    password: &[u8],
     kdf: KdfParams,
 ) -> Result<(Engine<SoloSigner>, SeedBackup), WalletRpcError> {
-    let daemon = make_daemon(daemon, network).await?;
-    let creds = Credentials::password_only(password.as_slice());
+    let daemon = make_daemon(daemon, network)?;
+    let creds = Credentials::password_only(password);
 
     let (seed, backup) = generate_seed_material()?;
 
@@ -236,12 +236,11 @@ pub(crate) async fn restore_wallet(
         &base,
         network,
         &daemon,
-        password,
+        &password,
         &mnemonic,
         restore_height,
         kdf,
-    )
-    .await;
+    );
     let engine = match restored {
         Ok(v) => v,
         Err(e) => {
@@ -267,17 +266,17 @@ pub(crate) async fn restore_wallet(
 
 /// Slow half of restore: daemon connect + mnemonic derivation + Argon2
 /// `Engine::create`. Runs without holding the tenant mutex.
-async fn restore_wallet_engine(
+fn restore_wallet_engine(
     base: &Path,
     network: Network,
     daemon: &DaemonTarget,
-    password: Zeroizing<Vec<u8>>,
+    password: &[u8],
     mnemonic: &str,
     restore_height: u32,
     kdf: KdfParams,
 ) -> Result<Engine<SoloSigner>, WalletRpcError> {
-    let daemon = make_daemon(daemon, network).await?;
-    let creds = Credentials::password_only(password.as_slice());
+    let daemon = make_daemon(daemon, network)?;
+    let creds = Credentials::password_only(password);
 
     // The words are the seed's spelling on every network. Validation lives
     // in the decoder; the message is stable and detail-free — the seed is
@@ -334,7 +333,7 @@ pub(crate) async fn open_wallet(
     // Same password hand-off as create: consume the serde String into
     // Zeroizing before daemon connect / Argon2.
     let password = Zeroizing::new(p.password.into_bytes());
-    let opened = open_wallet_engine(&base, network, &daemon, password).await;
+    let opened = open_wallet_engine(&base, network, &daemon, &password);
     let (engine, restore_hint) = match opened {
         Ok(v) => v,
         Err(e) => {
@@ -359,14 +358,14 @@ pub(crate) async fn open_wallet(
 }
 
 /// Slow half of open: daemon connect + Argon2 `Engine::open_full`.
-async fn open_wallet_engine(
+fn open_wallet_engine(
     base: &Path,
     network: Network,
     daemon: &DaemonTarget,
-    password: Zeroizing<Vec<u8>>,
+    password: &[u8],
 ) -> Result<(Engine<SoloSigner>, Option<i64>), WalletRpcError> {
-    let daemon = make_daemon(daemon, network).await?;
-    let creds = Credentials::password_only(password.as_slice());
+    let daemon = make_daemon(daemon, network)?;
+    let creds = Credentials::password_only(password);
 
     let opened = tokio::task::block_in_place(|| {
         Engine::<SoloSigner>::open_full(base, &creds, network, daemon, SafetyOverrides::none())
@@ -596,15 +595,15 @@ fn validate_wallet_name(name: &str) -> Result<(), WalletRpcError> {
 
 /// Build a [`DaemonClient`] for the tenant's daemon endpoint. Shared with
 /// the wallet-less proof-check handlers (`proofs.rs`), which dial the
-/// verifier's daemon without any open wallet — through the same endpoint
-/// (address + proxy), so a proof check never bypasses the proxy posture.
-pub(crate) async fn make_daemon(
+/// verifier's daemon without any open wallet — through the same target
+/// (this computer, or the enrolled channel and its proxy), so a proof check
+/// never bypasses the proxy posture.
+pub(crate) fn make_daemon(
     daemon: &DaemonTarget,
     network: Network,
 ) -> Result<DaemonClient, WalletRpcError> {
     let rpc = daemon
         .connect(None)
-        .await
         .map_err(|error| crate::error::from_daemon_rpc_error(&error))?;
     // Identity-verifying (VC-4): the daemon must prove it is this network,
     // running this build's rules and RPC contract, before the first request.
@@ -979,9 +978,6 @@ fn stake_fill_error(fill: shekyl_engine_core::CompleteTreeFillError) -> WalletRp
             scanned: scanned.to_raw(),
             needed: needed.to_raw(),
         },
-        C::Fill(F::LocalNodeRequired) => WalletRpcError::StakeLocalNodeRequired {
-            detail: shekyl_rpc_transport::PLAINTEXT_NOT_THIS_COMPUTER.to_owned(),
-        },
         // A plain miss is this verb's unreachable code. A fault that names
         // its own remedy uses the shared catalog, so enrollment is not
         // reported as "the node could not be read".
@@ -1085,7 +1081,7 @@ async fn reopen_with_first_stake_intent(
         other => WalletRpcError::InternalError(format!("stake: password verification: {other}")),
     })?;
     // Connect-then-close: a daemon refusal also lands pre-close.
-    let daemon = make_daemon(&endpoint, network).await?;
+    let daemon = make_daemon(&endpoint, network)?;
 
     // Close via the shared choreography (identical restore-on-failure
     // semantics as `close_wallet`), name-bound so a concurrently swapped
@@ -1121,8 +1117,8 @@ async fn reopen_with_first_stake_intent(
             // staker — the user should not be logged out by a fault in a
             // non-close RPC.
             let restored = async {
-                let pw = Zeroizing::new(password.as_slice().to_vec());
-                let (engine, _hint) = open_wallet_engine(&base, network, &endpoint, pw).await?;
+                let (engine, _hint) =
+                    open_wallet_engine(&base, network, &endpoint, password.as_slice())?;
                 wrap_and_start_tasks(engine, &endpoint, &tor_file).await
             }
             .await;
@@ -1279,7 +1275,7 @@ async fn restart_tasks(
 #[cfg(test)]
 mod tests {
     use super::{close_wallet, create_wallet, open_wallet, restore_wallet, stake};
-    use crate::tenant::{DaemonTarget, TenantState};
+    use crate::tenant::TenantState;
 
     use serde_json::json;
     use shekyl_crypto_pq::wallet_envelope::KdfParams;
@@ -1306,7 +1302,7 @@ mod tests {
             // engine tolerates an unreachable daemon; the P-scan task's first
             // tip fetch fails-and-retries inside the spawned loop), so the
             // lifecycle wiring is exercised without a live node.
-            DaemonTarget::fixture_with_proxy("http://127.0.0.1:1".to_string(), None),
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Testnet).daemon(),
             crate::server::TorFile::discover(),
         ))
     }
@@ -1647,7 +1643,7 @@ mod tests {
         Mutex::new(TenantState::new(
             dir.to_path_buf(),
             Network::Stagenet,
-            DaemonTarget::fixture_with_proxy("http://127.0.0.1:1".to_string(), None),
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
             crate::server::TorFile::discover(),
         ))
     }

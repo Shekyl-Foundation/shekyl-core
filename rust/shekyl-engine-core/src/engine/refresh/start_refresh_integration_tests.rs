@@ -48,7 +48,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use shekyl_crypto_pq::account::{account_from_seed, Network, SEED_BYTES};
-use shekyl_rpc_transport::HttpRpc;
 use tempfile::TempDir;
 use tokio::sync::{watch, RwLock};
 use tokio_util::sync::CancellationToken;
@@ -68,18 +67,11 @@ use crate::engine::{
 use crate::scan::ScanResult;
 use shekyl_types::{BlockHash, CurveTreeRoot};
 
-/// Build a `DaemonClient` whose underlying RPC points at an
-/// unreachable URL, on the *current* tokio runtime. Async
-/// because [`HttpRpc::new`] is async; safe to call
-/// from inside `#[tokio::test]` because we await it directly
-/// rather than driving a separate runtime via `block_on`.
-/// Hyper's connection-pool background tasks live on the test's
-/// runtime; the test awaits all work before returning so
-/// nothing is orphaned at runtime drop.
-async fn unreachable_daemon() -> DaemonClient {
-    let rpc = HttpRpc::new("http://127.0.0.1:1".to_string())
-        .await
-        .expect("construct HttpRpc against unreachable URL (no connect attempt yet)");
+/// Build a `DaemonClient` for a node that is not running: the owner's leg
+/// of an empty place, so a call fails as [`shekyl_rpc_client::DaemonFault::Unreachable`].
+fn unreachable_daemon() -> DaemonClient {
+    let rpc = shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+        .transport();
     DaemonClient::new(rpc)
 }
 
@@ -88,7 +80,7 @@ async fn unreachable_daemon() -> DaemonClient {
 /// `Engine::start_refresh`'s receiver. Returns the `TempDir`
 /// alongside so the caller keeps the wallet file alive for the
 /// test's scope.
-async fn make_engine_arc() -> (Arc<RwLock<Engine<SoloSigner>>>, TempDir) {
+fn make_engine_arc() -> (Arc<RwLock<Engine<SoloSigner>>>, TempDir) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let base_path = tmp.path().join("wallet");
     let creds = Credentials::password_only(b"start-refresh integration tests");
@@ -97,7 +89,7 @@ async fn make_engine_arc() -> (Arc<RwLock<Engine<SoloSigner>>>, TempDir) {
         *b = u8::try_from(i & 0xff).unwrap_or(0).wrapping_mul(13);
     }
     let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
-    let daemon = unreachable_daemon().await;
+    let daemon = unreachable_daemon();
     let wallet = Engine::<SoloSigner>::create(params, daemon)
         .expect("create FULL wallet for start_refresh integration tests");
     (Arc::new(RwLock::new(wallet)), tmp)
@@ -110,7 +102,7 @@ async fn make_engine_arc() -> (Arc<RwLock<Engine<SoloSigner>>>, TempDir) {
 /// The slot is released once the producer task exits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn start_refresh_propagates_daemon_io_error_via_join() {
-    let (arc, _tmp) = make_engine_arc().await;
+    let (arc, _tmp) = make_engine_arc();
 
     let handle = Engine::start_refresh(arc.clone(), RefreshOptions::default())
         .await
@@ -155,7 +147,7 @@ async fn start_refresh_propagates_daemon_io_error_via_join() {
 /// relying on RPC timing.
 #[tokio::test(flavor = "current_thread")]
 async fn concurrent_start_refresh_returns_already_running() {
-    let (arc, _tmp) = make_engine_arc().await;
+    let (arc, _tmp) = make_engine_arc();
 
     let h1 = Engine::start_refresh(arc.clone(), RefreshOptions::default())
         .await
@@ -194,7 +186,7 @@ async fn concurrent_start_refresh_returns_already_running() {
 /// reference".
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn drop_releases_slot_for_subsequent_start_refresh() {
-    let (arc, _tmp) = make_engine_arc().await;
+    let (arc, _tmp) = make_engine_arc();
 
     let h1 = Engine::start_refresh(arc.clone(), RefreshOptions::default())
         .await
@@ -277,7 +269,7 @@ fn hybrid_engine_view_material() -> ViewMaterial {
 /// Build an `Engine<SoloSigner, TestDaemon>` ready for hybrid
 /// `start_refresh` tests. Returns the `TempDir` alongside so the
 /// caller keeps the wallet file alive for the lifetime of the engine.
-async fn make_hybrid_engine_arc(
+fn make_hybrid_engine_arc(
     mock: TestDaemon,
 ) -> (Arc<RwLock<Engine<SoloSigner, TestDaemon>>>, TempDir) {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -286,9 +278,9 @@ async fn make_hybrid_engine_arc(
     let wallet_seed = HYBRID_WALLET_SEED;
     let params = EngineCreateParams::for_test_full(&base_path, &creds, &wallet_seed);
 
-    let dummy_rpc = HttpRpc::new("http://127.0.0.1:1".to_string())
-        .await
-        .expect("construct HttpRpc against unreachable URL (no connect attempt yet)");
+    let dummy_rpc =
+        shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+            .transport();
     let dummy_daemon = DaemonClient::new(dummy_rpc);
 
     let real = Engine::<SoloSigner>::create(params, dummy_daemon)
@@ -457,7 +449,7 @@ async fn hybrid_linear_scan_5_blocks_advances_synced_height() {
     // 6 blocks at heights 0..=5: chain[0] = genesis; chain[1..=5]
     // are the 5 post-genesis blocks the producer scans.
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     // Sanity-check the pre-refresh invariant: the wallet starts
     // at height 0; if it didn't, the post-refresh assertion
@@ -547,7 +539,7 @@ async fn hybrid_refresh_feeds_curve_tree_from_genesis() {
     // scans 1..=5 from synced_height 0, and the ingest pre-pass
     // backfills height 0 from the daemon.
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     // Pre-refresh: a fresh tree has no ingested tip.
     {
@@ -680,7 +672,7 @@ async fn hybrid_refresh_from_genesis_surfaces_not_rebuilding() {
 
     let daemon_seed = derive_seed(&MASTER_SEED, ROLE_DAEMON);
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     let handle = Engine::start_refresh(arc.clone(), RefreshOptions::default())
         .await
@@ -757,7 +749,7 @@ async fn ingest_pre_pass_reorg_rolls_back_and_resumes_from_cursor() {
     // chain[0] = genesis, backfilled by the pre-pass; chain[1..=5] are
     // the producer-range heights of the forward feed.
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     // Forward feed: range 1..6, empty leaves; genesis backfilled from
     // the daemon. Tree tip -> 5.
@@ -852,7 +844,7 @@ async fn ingest_pre_pass_rebuilds_a_poisoned_client_in_place() {
     // chain[0] = genesis (backfilled by the pre-pass); chain[1..=5] are the
     // first forward feed's producer-range heights.
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     // First forward feed: range 1..6, empty leaves; genesis backfilled.
     // Tree tip -> 5.
@@ -951,7 +943,7 @@ async fn ingest_rejects_inverted_processed_height_range() {
     // on a result the merge later rejects, leaving tree ahead of ledger.
     let daemon_seed = derive_seed(&[0x5b; 32], ROLE_DAEMON);
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     let mut bad = ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(5), None);
     // Built from bindings, not a `5..3` literal, to dodge
@@ -995,7 +987,7 @@ async fn ingest_rejects_header_root_mismatch() {
     // never advances past tree state the wallet cannot reproduce).
     let daemon_seed = derive_seed(&[0x3c; 32], ROLE_DAEMON);
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     // Genesis (height 0) backfills from the TestDaemon (honest sentinel
     // root, passes); height 1 carries empty leaves — which reconstruct to
@@ -1084,7 +1076,7 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
     // 6-block linear chain; producer scans heights 1..=5 starting
     // from a fresh `LocalLedger` at `synced_height = 0`.
     let mock_daemon = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock_daemon).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock_daemon);
 
     // Swap the producer slot for the stale-then-real wrapper. The
     // consume-and-rebuild `replace_refresh` needs an owned engine,
@@ -1256,7 +1248,7 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
     // to land the four-slot composition. The keys accessor is
     // `pub(crate)`, so the `ViewMaterial` construction happens at
     // the test site.
-    let (arc, _tmp) = make_hybrid_engine_arc(mock_daemon).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock_daemon);
     let arc = {
         // Pull the engine out of the `Arc<RwLock<…>>` to consume it
         // for `replace_refresh`, then re-wrap. `make_hybrid_engine_arc`
@@ -1515,7 +1507,7 @@ async fn engine_ingest_reconstructs_ct2_tier_a_root_at_every_height() {
     // leaves are materialized, so the daemon is never queried — a 1-block
     // stub satisfies `make_hybrid_engine_arc`.
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(1));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     let blocks = ct2_tier_a_chain("main");
     let mut forward = ct2_forward_scan_result(&blocks);
@@ -1580,7 +1572,7 @@ async fn engine_ingest_reorg_matches_ct2_tier_a_oracle_at_every_height() {
     ];
     let daemon_seed = derive_seed(&MASTER_SEED, ROLE_DAEMON);
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(1));
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     let main = ct2_tier_a_chain("main");
     let deep = ct2_tier_a_chain("reorg_deep");
@@ -1808,7 +1800,7 @@ async fn refresh_registers_a_found_output_before_the_fold_reaches_it() {
     let (chain, paid_gindex) = chain_paying_the_hybrid_wallet(30, 2, 1_000_000);
     let paid_key = chain[2].transactions[0].tx().prefix.outputs[0].key;
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, chain);
-    let (arc, _tmp) = make_hybrid_engine_arc(mock).await;
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     let handle = Engine::start_refresh(arc.clone(), RefreshOptions::default())
         .await

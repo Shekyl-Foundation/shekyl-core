@@ -411,10 +411,6 @@ where
 fn refill_outcome(e: &FillFailure) -> ShardRefill {
     let (refill, kind) = match e {
         FillFailure::Discarded { .. } => (ShardRefill::Discarded, "the node discarded it"),
-        FillFailure::LocalNodeRequired => (
-            ShardRefill::Failed,
-            "the plaintext daemon is not on this computer",
-        ),
         FillFailure::Daemon { fault, .. } if fault.has_own_remedy() => {
             (ShardRefill::Failed, "the channel to the node failed")
         }

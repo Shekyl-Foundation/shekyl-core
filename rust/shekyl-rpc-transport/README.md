@@ -37,7 +37,7 @@ Three things, because they must not disagree:
 
 | Upstream commit | What it changes | Taken? |
 |---|---|---|
-| `055accb` (#173) | `Authentication`'s `Debug` is written by hand so the password does not print. | Not needed: both credentials are `Zeroizing`, and the zeroize this workspace locks (1.9.2) prints a `Zeroizing` as `Zeroizing { .. }`; upstream's lock then had 1.8.2, which printed contents. `the_debug_form_of_an_authenticated_transport_holds_no_password` pins it. |
+| `055accb` (#173) | `Authentication`'s `Debug` is written by hand so the password does not print. | Not applicable: this transport carries no credentials. `HttpRpc` reads only a daemon's view listener, with no credentials and no TLS (RT-W12 D1, D8), so there is no `Authentication` to print. |
 | `d5b2ee7` (#190) | Moves to `simple-request`'s `TokioClient`. | Not applicable: this crate no longer uses `simple-request`. |
 | `5dd2013` (#189) | Readies the crates for publishing. | No: upstream's packaging. |
 | `0556a8a` | The merge of upstream's `main` into `fcmp++`. | Nothing of its own: the commits it brought are read on their own. |

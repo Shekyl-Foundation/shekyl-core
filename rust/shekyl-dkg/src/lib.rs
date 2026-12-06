@@ -25,7 +25,6 @@ use ciphersuite::{
 
 /// The ID of a participant, defined as a non-zero u16.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Zeroize)]
-#[cfg_attr(feature = "borsh", derive(borsh::BorshSerialize))]
 pub struct Participant(u16);
 impl Participant {
     /// Create a new Participant identifier from a u16.
@@ -119,18 +118,8 @@ pub enum DkgError {
     NotParticipating,
 }
 
-// Manually implements BorshDeserialize so we can enforce it's a valid index
-#[cfg(feature = "borsh")]
-impl borsh::BorshDeserialize for Participant {
-    fn deserialize_reader<R: io::Read>(reader: &mut R) -> io::Result<Self> {
-        Participant::new(u16::deserialize_reader(reader)?)
-            .ok_or_else(|| io::Error::other("invalid participant"))
-    }
-}
-
 /// Parameters for a multisig.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Zeroize)]
-#[cfg_attr(feature = "borsh", derive(borsh::BorshSerialize))]
 pub struct ThresholdParams {
     /// Participants needed to sign on behalf of the group.
     t: u16,
@@ -200,16 +189,6 @@ impl ThresholdParams {
     }
 }
 
-#[cfg(feature = "borsh")]
-impl borsh::BorshDeserialize for ThresholdParams {
-    fn deserialize_reader<R: io::Read>(reader: &mut R) -> io::Result<Self> {
-        let t = u16::deserialize_reader(reader)?;
-        let n = u16::deserialize_reader(reader)?;
-        let i = Participant::deserialize_reader(reader)?;
-        ThresholdParams::new(t, n, i).map_err(|e| io::Error::other(format!("{e:?}")))
-    }
-}
-
 /// A method of interpolation.
 #[derive(Clone, PartialEq, Eq, Debug, Zeroize)]
 pub enum Interpolation<F: Zeroize + PrimeField> {
@@ -226,6 +205,10 @@ pub enum Interpolation<F: Zeroize + PrimeField> {
 
 impl<F: Zeroize + PrimeField> Interpolation<F> {
     /// The interpolation factor for this participant, within this signing set.
+    ///
+    /// Defined only for an `i` the keys hold and an `included` set of at
+    /// least the threshold: `ThresholdKeys::new` refuses a `Constant` whose
+    /// factors are not one per participant, so `i` always indexes one.
     fn interpolation_factor(&self, i: Participant, included: &[Participant]) -> F {
         match self {
             Interpolation::Constant(c) => c[usize::from(u16::from(i) - 1)],
@@ -277,15 +260,25 @@ impl<C: Ciphersuite> fmt::Debug for ThresholdCore<C> {
     }
 }
 
+/// Every field is named, so a field added later must be wiped here or the
+/// crate does not build.
 impl<C: Ciphersuite> Zeroize for ThresholdCore<C> {
     fn zeroize(&mut self) {
-        self.params.zeroize();
-        self.group_key.zeroize();
-        for share in self.verification_shares.values_mut() {
+        let Self {
+            params,
+            group_key,
+            verification_shares,
+            interpolation,
+            secret_share,
+        } = self;
+
+        params.zeroize();
+        group_key.zeroize();
+        for share in verification_shares.values_mut() {
             share.zeroize();
         }
-        self.interpolation.zeroize();
-        self.secret_share.zeroize();
+        interpolation.zeroize();
+        secret_share.zeroize();
     }
 }
 
@@ -332,17 +325,31 @@ impl<C: Ciphersuite> fmt::Debug for ThresholdView<C> {
     }
 }
 
+/// Every field is named, so a field added later must be wiped here or the
+/// crate does not build.
 impl<C: Ciphersuite> Zeroize for ThresholdView<C> {
     fn zeroize(&mut self) {
-        self.scalar.zeroize();
-        self.offset.zeroize();
-        self.group_key.zeroize();
-        self.included.zeroize();
-        self.secret_share.zeroize();
-        for share in self.original_verification_shares.values_mut() {
+        let Self {
+            interpolation,
+            scalar,
+            offset,
+            group_key,
+            included,
+            secret_share,
+            original_verification_shares,
+            verification_shares,
+        } = self;
+
+        interpolation.zeroize();
+        scalar.zeroize();
+        offset.zeroize();
+        group_key.zeroize();
+        included.zeroize();
+        secret_share.zeroize();
+        for share in original_verification_shares.values_mut() {
             share.zeroize();
         }
-        for share in self.verification_shares.values_mut() {
+        for share in verification_shares.values_mut() {
             share.zeroize();
         }
     }
@@ -372,10 +379,15 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
         }
 
         match &interpolation {
-            Interpolation::Constant(_) => {
+            Interpolation::Constant(factors) => {
                 if params.t() != params.n() {
                     Err(DkgError::InapplicableInterpolation(
                         "constant interpolation for keys where t != n",
+                    ))?;
+                }
+                if factors.len() != usize::from(params.n()) {
+                    Err(DkgError::InapplicableInterpolation(
+                        "constant interpolation for a different amount of participants than present",
                     ))?;
                 }
             }
@@ -702,5 +714,55 @@ impl<C: Ciphersuite> ThresholdView<C> {
     /// This will panic if the participant was not included in the signing set.
     pub fn verification_share(&self, l: Participant) -> C::G {
         self.verification_shares[&l]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shekyl_ed25519::Ed25519;
+
+    use super::*;
+
+    /// Keys for two of two, held by participant 1, with one constant factor
+    /// per entry of `factors`.
+    fn constant_keys(factors: usize) -> Result<ThresholdKeys<Ed25519>, DkgError> {
+        const N: u16 = 2;
+        let first = Participant::new(1).expect("1 is a participant");
+        let params = ThresholdParams::new(N, N, first)?;
+        let verification_shares = (1..=N)
+            .map(|i| {
+                let participant = Participant::new(i).expect("non-zero");
+                (
+                    participant,
+                    Ed25519::generator() * <Ed25519 as Ciphersuite>::F::from(u64::from(i)),
+                )
+            })
+            .collect();
+        ThresholdKeys::new(
+            params,
+            Interpolation::Constant(vec![<Ed25519 as Ciphersuite>::F::ONE; factors]),
+            Zeroizing::new(<Ed25519 as Ciphersuite>::F::ONE),
+            verification_shares,
+        )
+    }
+
+    /// Upstream serai issue 685: a constant interpolation carries one factor
+    /// per participant. Fewer would index past the factors when the group
+    /// key is interpolated; more would be read by no one.
+    ///
+    /// Red edit: drop the factor-count check from `ThresholdKeys::new`: one
+    /// factor for two participants panics on the index.
+    #[test]
+    fn constant_interpolation_needs_one_factor_per_participant() {
+        assert!(constant_keys(2).is_ok());
+        for factors in [1, 3] {
+            assert!(
+                matches!(
+                    constant_keys(factors),
+                    Err(DkgError::InapplicableInterpolation(_))
+                ),
+                "{factors} factors for two participants"
+            );
+        }
     }
 }

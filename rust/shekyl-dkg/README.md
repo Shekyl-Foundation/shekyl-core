@@ -23,7 +23,7 @@ Before being smashed, this crate was [audited by Cypher Stack in March 2023](
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-dkg` as the workspace crate `shekyl-dkg`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg` to this crate from `104c0d4492`: every later commit on serai's `next` that touches it is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg` to this crate. Every commit on serai's `next` from `104c0d4492` to `f483295da9` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -37,6 +37,14 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-05, from upstream:** two fixes ported from serai's `next`, each in the table below.
+  `ThresholdKeys::new` refuses a constant interpolation whose factors are not one per participant
+  (`b8c7295`, serai issue 685), where a short list panicked on its index once the group key was
+  interpolated; the crate's first test holds it. The `Zeroize` impls of `ThresholdCore` and
+  `ThresholdView` name every field, and `ThresholdView`'s wipes its `interpolation` (`846fbb2`).
+- **2026-12-05:** the `borsh` feature is deleted: no Shekyl crate enabled it, and Shekyl writes
+  and reads keys through `ThresholdKeys::write` and `read`. `borsh`, `borsh-derive`, `bytes` and
+  `cfg_aliases` leave the crypto closure record, which held them for this encoding only.
 - **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
   changes.
 - **2026-12-04, first-party:** the package is `shekyl-dkg`, and Shekyl's crates import it by that name. Each
@@ -95,3 +103,47 @@ In serai, from the audited commit to `104c0d4492`, newest first (46 commits touc
 | `4ed819fc` | 2023-03-16 | Document crypto crates with audit notices |
 | `caf37527` | 2023-03-16 | Merge branch 'develop' into crypto-tweaks |
 | `375887bb` | 2023-01-11 | Update licenses |
+
+### Upstream commits read
+
+The upstream watch maps serai's `crypto/dkg` (bar `dealer`, `recovery`, `evrf` and `musig`) to this
+crate from `104c0d4492`. These are the commits on serai's `next` up to `f483295da9` that touch it,
+each ported here or recorded with its reason. The watch reads `next`'s first-parent line, so the
+commits a merge brought onto it are read too, each listed just before its merge.
+
+| Upstream commit | What it changes | Taken? |
+|---|---|---|
+| `e4e4245` (#589) | Adds the eVRF DKG under `src/evrf`, reworks the encryption, MuSig and PedPoP modules, and gives the key types an `Interpolation` (constant factors or Lagrange). | Already here for the key types: the reviewed tree holds `Interpolation`. The rest is in crates Shekyl does not take. |
+| `251a6e9` (#617) | Constant-time divisors in the eVRF proof; the eVRF feature drops `subtle`. | No: the eVRF DKG is not here. |
+| `8013c56` | Raises `rust-version` to 1.80. | No: the crate takes the workspace's `rust-version`. |
+| `1889797` | Moves to `thiserror` 2, so `DkgError` derives `Error` without `std`; raises `rust-version` to 1.81. | Already here: the crate uses `thiserror` 2 and derives `Error` unconditionally. |
+| `bcd3f14` | One line in the eVRF DKG. | No: the eVRF DKG is not here. |
+| `2bc880e` | eVRF proof changes, a pinned `pasta_curves` dev-dependency and a key-promotion test. | No: the eVRF DKG and key promotion are not here. |
+| `ca85f9b` | Brought by `8c36610`. Drops `reduce_512` from a key-promotion test. | No: key promotion is not here. |
+| `1b37dd2` | Brought by `8c36610`. Sets `rust-version` to 1.79. | No: the crate takes the workspace's `rust-version`. |
+| `1e02401` | Brought by `8c36610`. Sets `rust-version` to 1.74. | No: the crate takes the workspace's `rust-version`. |
+| `ddbc32d` | Brought by `8c36610`. Sets `rust-version` to 1.73 and imports the `std_shims` prelude. | No: the crate takes the workspace's `rust-version` and builds without the import. |
+| `900a661` | Brought by `8c36610`. Sets `rust-version` to 1.66. | No: the crate takes the workspace's `rust-version`. |
+| `b63ef32` | Brought by `8c36610`. Drops the crate's Ristretto dev-dependency; the PedPoP and key-promotion tests take Ristretto from dalek-ff-group. | No: the crate's tests use Shekyl's own Ed25519, and PedPoP and key promotion are not here. |
+| `8c36610` | The merge of serai's `develop` into `next`. | Nothing of its own: the commits it brought are read on their own. The rest of `develop`'s side is the crate split the reviewed tree already holds. |
+| `33faa53` | Removes the `dkg-promote` and `dkg-pedpop` crates under this path. | No: neither crate is here. |
+| `738babf` | Adds `Participant::iter`. | No: an addition nothing in Shekyl calls; the crate's own `1..=n` ranges are bounded by the `u16` count. |
+| `12cfa6b` | Raises `rust-version` to 1.73. | No: the crate takes the workspace's `rust-version`. |
+| `90bc364` | Raises `rust-version` to 1.85. | No: the crate takes the workspace's `rust-version`. |
+| `a141dea` | Splits the `Ciphersuite` bound into `GroupIo + Id`. | No: Shekyl keeps its own `Ciphersuite` trait (`shekyl-ciphersuite`). |
+| `d6d96fe` | Enables `std-shims`'s `alloc` feature. | No: the locked `std-shims` 0.1.5 has no `alloc` feature and always builds with `alloc`. |
+| `87ee879` | `doc_auto_cfg` becomes `doc_cfg`. | No: the attribute applies only under `docsrs`, which nothing in Shekyl's builds sets. |
+| `ca93c82` | Removes the optional `borsh` encoding of `Participant` and `ThresholdParams`. | No: nothing in Shekyl enables the `borsh` feature. |
+| `a82ccad` | Brought by `c0e8f0d`. The same change as `d6d96fe`, on `next-polkadot-sdk`. | No: as `d6d96fe`. |
+| `08f6af8` | Brought by `c0e8f0d`. The same change as `ca93c82`, on `next-polkadot-sdk`. | No: as `ca93c82`. |
+| `4d16741` | Brought by `c0e8f0d`. Rust 1.92 lints: `#![no_std]` unconditionally, one `std_shims` import, an `allow` dropped, and two semicolons. | No: upstream's lints; the crate is under the workspace's lints. |
+| `6d844aa` | Brought by `c0e8f0d`. Trait imports become `as _`. | No: style, under upstream's lints. |
+| `50a705e` | Brought by `c0e8f0d`. Licence years to 2021-2026. | No: the crate keeps the `LICENSE` it was published with. |
+| `7de494d` | Brought by `c0e8f0d`. The licence's copyright holder becomes Serai Contributors. | No: as `50a705e`. |
+| `846fbb2` | Brought by `c0e8f0d`. The `Zeroize` impls of `ThresholdCore` and `ThresholdView` destructure `Self`, so a new field must be named, and `ThresholdView`'s now wipes its `interpolation`, which it skipped. | Yes: ported. Both impls name every field, so a field added later must be wiped or the crate does not build (rule 35), and `ThresholdView` wipes its `interpolation`. |
+| `c0e8f0d` | The merge of serai's `next-polkadot-sdk` into `next`. | Nothing of its own: the commits it brought are read on their own. The two merges of `next` into that branch it carries (`3541197`, `6561375`) have none either. |
+| `281ded5` | The README names the `musig` and `pedpop` crates by their new names. | No: docs naming crates Shekyl does not take. |
+| `b8c7295` | `ThresholdKeys::new` refuses an `Interpolation::Constant` whose factor count is not the participant count (serai issue 685), and `interpolation_factor` documents its panics. | Yes: ported (the factor-count check); a `Constant` with the wrong count would index out of bounds in `interpolation_factor` and panic. |
+| `e509c4f` | Denies `missing_docs`, and `ThresholdKeys::read` takes `impl io::Read`. | No: a lint attribute, and the signature of `read` is upstream's API. |
+| `99a7210` | Drops the `Id` bound, and with it the ciphersuite ID that `write` prefixes and `read` checks; `read` documents that it checks syntax only. | No: Shekyl keeps its `Ciphersuite` trait and the ID prefix, which makes `read` refuse keys written for another curve. |
+| `bc1bf4f` (#1255) | Edition 2024, version requirements without `^`, and a reflowed `Participant::new`. | No: packaging and formatting; the crate keeps edition 2021 and shekyl-core's rustfmt style. |

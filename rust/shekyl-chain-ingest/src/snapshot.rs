@@ -12,7 +12,7 @@
 //!   snapshot, and the node has no door that takes one.
 //! - **Keyed on what decides its bytes** ([`SnapshotKey`]): the pinned
 //!   chain's digest, the event, the store's schema version, and a digest of
-//!   the consensus source trees ([`CONSENSUS_TREES`]).
+//!   the source trees the snapshot build compiles ([`SNAPSHOT_KEY_TREES`]).
 //! - **Refused on open if a byte moved.** [`open_copy`] checks the file's
 //!   SHA-256 against its seal before it copies, which a flip in a free page
 //!   cannot pass, then recomputes the tables digest over the copy and holds
@@ -57,38 +57,10 @@ pub const STORE_FILE: &str = "chain.redb";
 /// The seal beside it, written last: a directory without one is unfinished.
 pub const SEAL_FILE: &str = "seal.json";
 
-/// The source trees that decide what a replay leaves in the store, from the
-/// repository's root: the ledger's `block-path` set, without its benches,
-/// plus the economics configuration and the lock file. A fix to a fold moves
-/// derived rows under one schema version, so the schema alone is no key.
-pub const CONSENSUS_TREES: &[&str] = &[
-    "config",
-    "rust/Cargo.lock",
-    "rust/shekyl-archival-retention/src",
-    "rust/shekyl-bulletproofs/src",
-    "rust/shekyl-chain-ingest/src",
-    "rust/shekyl-chain-rules/src",
-    "rust/shekyl-chain-store/src",
-    "rust/shekyl-ciphersuite/src",
-    "rust/shekyl-crypto-pq/src/signature.rs",
-    "rust/shekyl-ct-balance/src",
-    "rust/shekyl-ct-barrier/src",
-    "rust/shekyl-difficulty/src",
-    "rust/shekyl-ec-divisors/src",
-    "rust/shekyl-ec-gadgets",
-    "rust/shekyl-economics/src",
-    "rust/shekyl-ed25519/src",
-    "rust/shekyl-fcmp-membership",
-    "rust/shekyl-fcmp-proofs/src",
-    "rust/shekyl-fcmp/src",
-    "rust/shekyl-gbp",
-    "rust/shekyl-gbp-circuit",
-    "rust/shekyl-helioselene/src",
-    "rust/shekyl-multiexp/src",
-    "rust/shekyl-store-codec/src",
-    "rust/shekyl-transcript/src",
-    "rust/shekyl-wire/src",
-];
+// `SNAPSHOT_KEY_TREES`: the snapshot build's inputs, generated from the
+// workspace's resolve by `scripts/ci/check_snapshot_key_trees.py`, which CI
+// holds to the resolve.
+include!("snapshot_key_trees.rs");
 
 /// Why a snapshot was not built or not opened.
 #[derive(Debug, thiserror::Error)]
@@ -154,23 +126,23 @@ pub struct SnapshotKey {
     pub event: String,
     /// The store's schema version.
     pub schema: u64,
-    /// [`consensus_code_digest`].
+    /// [`key_trees_digest`].
     pub code: String,
 }
 
 impl SnapshotKey {
     /// The key of `event` on the chain pinned at `chain`, at the schema and
-    /// consensus code of the tree at `root`.
+    /// the source trees of the checkout at `root`.
     ///
     /// # Errors
     ///
-    /// A consensus tree could not be read.
+    /// A key tree could not be read.
     pub fn at(chain: &str, event: &str, root: &Path) -> io::Result<Self> {
         Ok(Self {
             chain: chain.to_owned(),
             event: event.to_owned(),
             schema: SCHEMA_VERSION.get(),
-            code: consensus_code_digest(root)?,
+            code: key_trees_digest(root)?,
         })
     }
 
@@ -188,16 +160,16 @@ impl SnapshotKey {
     }
 }
 
-/// SHA-256 over every file of [`CONSENSUS_TREES`] under `root`, in sorted
+/// SHA-256 over every file of [`SNAPSHOT_KEY_TREES`] under `root`, in sorted
 /// path order, each framed by its path and length.
 ///
 /// # Errors
 ///
 /// A tree is missing or a file does not read: a key over a partial tree
 /// would name code it never hashed.
-pub fn consensus_code_digest(root: &Path) -> io::Result<String> {
+pub fn key_trees_digest(root: &Path) -> io::Result<String> {
     let mut files = Vec::new();
-    for tree in CONSENSUS_TREES {
+    for tree in SNAPSHOT_KEY_TREES {
         collect_files(&root.join(tree), &mut files)?;
     }
     files.sort();

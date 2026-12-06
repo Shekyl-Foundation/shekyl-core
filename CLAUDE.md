@@ -97,7 +97,7 @@ Rust
 - [`118-type-placement`](.cursor/rules/118-type-placement.mdc) — transform- vs state-shaped types; byte-layout discipline
 - [`142-serialization-policy`](.cursor/rules/142-serialization-policy.mdc) — persisted-block wire change ⇒ version-constant bump (CI-enforced)
 - [`45-rust-lint-checks`](.cursor/rules/45-rust-lint-checks.mdc) — `cargo fmt` + `cargo clippy --all-targets -- -D warnings` before any Rust commit
-  - core part: [`145-rust-lint-checks-core`](.cursor/rules/145-rust-lint-checks-core.mdc) — the two crates allowed `unsafe_code` at their root
+  - core part: [`145-rust-lint-checks-core`](.cursor/rules/145-rust-lint-checks-core.mdc) — no crate lifts the `unsafe_code` deny at its root; the gate, and the kinds of code that carry `unsafe`
 - [`46-shell-gate-exits`](.cursor/rules/46-shell-gate-exits.mdc) — gate verdicts never travel through a pipe; `PIPESTATUS`/unpiped exits; the pipefail SIGPIPE trap; `pgrep -f` matches the caller
 - [`47-gate-subject-assertion`](.cursor/rules/47-gate-subject-assertion.mdc) — a gate must assert its own subject exists; absence of signal is first evidence the subject is absent
 - [`43-absence-is-not-a-value`](.cursor/rules/43-absence-is-not-a-value.mdc) — zero is a value; "no result" is `None` / `null`, never an in-band sentinel

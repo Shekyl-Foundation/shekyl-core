@@ -14,8 +14,6 @@ use ciphersuite::{
 use dalek_ff_group::Ed25519;
 use multiexp::BatchVerifier;
 
-#[cfg(feature = "aggregate")]
-use crate::aggregate::{SchnorrAggregate, SchnorrAggregator};
 use crate::SchnorrSignature;
 
 mod rfc8032;
@@ -99,46 +97,9 @@ pub(crate) fn batch_verify<C: Ciphersuite>() {
     }
 }
 
-#[cfg(feature = "aggregate")]
-pub(crate) fn aggregate<C: Ciphersuite>() {
-    const DST: &[u8] = b"Schnorr Aggregator Test";
-
-    // Create 5 signatures
-    let mut keys = vec![];
-    let mut challenges = vec![];
-    let mut aggregator = SchnorrAggregator::<C>::new(DST);
-    for i in 0..5 {
-        keys.push(Zeroizing::new(C::random_nonzero_F(&mut OsRng)));
-        // In practice, this MUST be a secure challenge binding to the nonce, key, and any message
-        challenges.push(C::random_nonzero_F(&mut OsRng));
-        aggregator.aggregate(
-            challenges[i],
-            SchnorrSignature::<C>::sign(
-                &keys[i],
-                Zeroizing::new(C::random_nonzero_F(&mut OsRng)),
-                challenges[i],
-            ),
-        );
-    }
-
-    let aggregate = aggregator.complete().unwrap();
-    let aggregate =
-        SchnorrAggregate::<C>::read::<&[u8]>(&mut aggregate.serialize().as_ref()).unwrap();
-    assert!(aggregate.verify(
-        DST,
-        keys.iter()
-            .map(|key| C::generator() * key.deref())
-            .zip(challenges.iter().copied())
-            .collect::<Vec<_>>()
-            .as_ref(),
-    ));
-}
-
 #[test]
 fn test() {
     sign::<Ed25519>();
     verify::<Ed25519>();
     batch_verify::<Ed25519>();
-    #[cfg(feature = "aggregate")]
-    aggregate::<Ed25519>();
 }

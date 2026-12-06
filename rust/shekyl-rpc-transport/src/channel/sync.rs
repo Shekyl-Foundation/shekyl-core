@@ -17,7 +17,7 @@ use super::ChannelFault;
 /// A channel target a synchronous caller can hold.
 ///
 /// This is the same [`Pool`] the async wallet holds, on a current-thread
-/// runtime, as [`crate::SyncDaemon`] holds one for HTTP. `within` bounds
+/// runtime. `within` bounds
 /// every post. A deadline is [`ChannelFault::Budget`]. A connection that
 /// ends is rechecked by the pool, and the body is not sent again.
 pub struct ChannelDaemon {

@@ -40,7 +40,6 @@ roots = [
     "argon2",
     "bip39",
     "blake2",
-    "borsh",
     "chacha20",
     "chacha20poly1305",
     "cipher",
@@ -63,7 +62,6 @@ roots = [
     "hex",
     "hkdf",
     "hmac",
-    "merlin",
     "poly1305",
     "rand",
     "rand_chacha",
@@ -130,34 +128,9 @@ version = "0.10.4"
 reason = "Block buffering inside every RustCrypto digest (SHA-2, SHA-3, Blake2)."
 
 [[package]]
-name = "borsh"
-version = "1.8.1"
-reason = "Serialization of DKG and FROST messages (shekyl-dkg, shekyl-frost) on the multisig path. 1.8.1 admitted after diffing src: optional uuid impls (not enabled), import order, sort_by_key in the hash-map serializer (same order)."
-
-[[package]]
-name = "borsh-derive"
-version = "1.8.1"
-reason = "Derives borsh encodings of DKG and FROST messages. 1.8.1 admitted after diffing src: several #[borsh(...)] attributes on one item are merged instead of refused; a single attribute parses and expands as before."
-
-[[package]]
-name = "byteorder"
-version = "1.5.0"
-reason = "Little/big-endian reads inside merlin's transcript."
-
-[[package]]
-name = "bytes"
-version = "1.12.2"
-reason = "Byte buffers under borsh's DKG and FROST encodings. 1.12.2 admitted after reading the 1.12.0-1.12.2 CHANGELOG: fixes (sign extension in try_get_int, a panic in get_int with zero bytes, a panic-safe Box::new, a shared reference released on truncate to zero, chunk order in Chain::chunks_vectored), BufMut fast paths, extend_from_within and try_unsplit added."
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 reason = "Backend selection inside chacha20, curve25519-dalek, getrandom and sha2. 1.0.5 admitted after diffing src: a doc note pointing at core's cfg_select!."
-
-[[package]]
-name = "cfg_aliases"
-version = "0.2.2"
-reason = "borsh 1.6's build.rs: the `hash_collections` cfg alias its DKG and FROST message encodings compile with. 0.2.2 admitted after diffing src: trailing semicolons dropped from the macro's recursive calls and a doc example."
 
 [[package]]
 name = "chacha20"
@@ -363,17 +336,12 @@ reason = "In-place buffers under cipher 0.5 (aes 0.9, RandomX). 0.2.6 admitted a
 [[package]]
 name = "keccak"
 version = "0.1.6"
-reason = "Keccak-f permutation under sha3 and merlin: Shekyl's Keccak hashes, hash-to-point, transcripts."
+reason = "Keccak-f permutation under sha3: Shekyl's Keccak hashes and hash-to-point."
 
 [[package]]
 name = "libc"
 version = "0.2.191"
 reason = "The getrandom syscall and CPU-feature probes under getrandom, cpufeatures and rand. 0.2.191 admitted after reading the 0.2.185-0.2.191 CHANGELOG and checking the diff for every libc item getrandom 0.2.17 and cpufeatures use (getrandom, SYS_getrandom, GRND_*, getentropy, getauxval, AT_HWCAP and the HWCAP bits, sysctl/sysctlbyname, KERN_ARND, errno locations, open/read/poll/close, pthread mutexes, dlsym): none changes value or signature on Linux, Android, macOS, FreeBSD or NetBSD; the GRND_* constants move with DragonFly's split from freebsdlike (DragonFly's own values, not a Shekyl target)."
-
-[[package]]
-name = "merlin"
-version = "3.0.0"
-reason = "STROBE transcripts under shekyl-transcript."
 
 [[package]]
 name = "opaque-debug"
@@ -428,7 +396,7 @@ reason = "curve25519-dalek 4.1.3's build.rs: reads the compiler's channel and ve
 [[package]]
 name = "rustversion"
 version = "1.0.23"
-reason = "Compiler-version gates in shekyl-ed25519, generic-array, minimal-ed448, shekyl-multiexp and std-shims. 1.0.23 admitted after diffing src: version string and a lint allowance."
+reason = "Compiler-version gates in shekyl-ed25519, generic-array and std-shims. 1.0.23 admitted after diffing src: version string and a lint allowance."
 
 [[package]]
 name = "semver"

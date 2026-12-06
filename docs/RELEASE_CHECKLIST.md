@@ -121,6 +121,7 @@
   - [ ] Update auto-update DNS records on all 5 TLDs (see `shekyl-dev/docs/DNS_CONFIG.md`)
   - [ ] Update redirects on downloads box
   - [ ] Update seed nodes
+    - [ ] **The first release carrying RT-W12 step 3 (Rick, 2026-12-04):** before it reaches a Foundation node, delete `rpc-admin-listen` from that node's `shekyld.toml`, and any `--rpc-admin-listen` from its unit or launcher. The daemon refuses to start with it set, `none` included (`config.name.rejected`, `docs/design/INPUT_GRAMMAR.md` §5). A node run as a service then listens on the loopback channel by default. A reader moves to `rpc-view-listen` and an operator script to the owner's socket (`utils/fleet` already does).
 - [ ] GUI released (if applicable)
   - [ ] The GUI release pairs with a core commit whose `ct_branch_gate.py` has the `x86_64-msvc` mode and takes the release subject set when `--subject` is omitted (`--report-only` without `--subject` fails the run): the Windows job's branch gate runs it and stops the upload on a failure.
   - [ ] Project downloads page updated

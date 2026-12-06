@@ -486,9 +486,9 @@ fi
 # (FROST) and nonce.rs (nonce, commitments), three frozen rows (sign.rs's
 # FROST_rho, built through A::Transcript::new, is rowed but not counted here); shekyl-schnorr's
 # aggregate.rs (signatures, two sites, one excluded row: no Shekyl crate
-# aggregates); shekyl-transcript's src/tests.rs (d, d1, d2, test-only rows,
+# aggregated), until 2026-12-05 deleted it: 10 -> 8; shekyl-transcript's src/tests.rs (d, d1, d2, test-only rows,
 # under cfg(any(test, feature = "tests")) in a file this count reads).
-MECH3_TRANSCRIPT_EXPECTED=10
+MECH3_TRANSCRIPT_EXPECTED=8
 mech3_tx=$(count_pattern 'RecommendedTranscript::new\(|\.domain_separate\(')
 if [[ "$mech3_tx" != "$MECH3_TRANSCRIPT_EXPECTED" ]]; then
   echo "COUNT DRIFT mech 3 (FROST transcript labels): found $mech3_tx, pinned $MECH3_TRANSCRIPT_EXPECTED." >&2
