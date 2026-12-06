@@ -3,11 +3,9 @@
 // are read and ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
 
 #![deny(unsafe_code)]
-#![allow(deprecated)]
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![no_std] // Prevents writing new code, in what should be a simple wrapper, which requires std
 #![doc = include_str!("../README.md")]
-#![allow(clippy::redundant_closure_call)]
 
 use core::{
     borrow::Borrow,
@@ -58,81 +56,6 @@ fn choice(mut value: bool) -> Choice {
     Choice::from(u8_from_bool(&mut value))
 }
 
-macro_rules! deref_borrow {
-    ($Source: ident, $Target: ident) => {
-        impl Deref for $Source {
-            type Target = $Target;
-
-            fn deref(&self) -> &Self::Target {
-                &self.0
-            }
-        }
-
-        impl Borrow<$Target> for $Source {
-            fn borrow(&self) -> &$Target {
-                &self.0
-            }
-        }
-
-        impl Borrow<$Target> for &$Source {
-            fn borrow(&self) -> &$Target {
-                &self.0
-            }
-        }
-    };
-}
-
-macro_rules! constant_time {
-    ($Value: ident, $Inner: ident) => {
-        impl ConstantTimeEq for $Value {
-            fn ct_eq(&self, other: &Self) -> Choice {
-                self.0.ct_eq(&other.0)
-            }
-        }
-
-        impl ConditionallySelectable for $Value {
-            fn conditional_select(a: &Self, b: &Self, choice: Choice) -> Self {
-                $Value($Inner::conditional_select(&a.0, &b.0, choice))
-            }
-        }
-    };
-}
-
-macro_rules! math_op_without_wrapping {
-    (
-    $Value: ident,
-    $Other: ident,
-    $Op: ident,
-    $op_fn: ident,
-    $Assign: ident,
-    $assign_fn: ident,
-    $function: expr
-  ) => {
-        impl $Op<$Other> for $Value {
-            type Output = $Value;
-            fn $op_fn(self, other: $Other) -> Self::Output {
-                Self($function(self.0, other))
-            }
-        }
-        impl $Assign<$Other> for $Value {
-            fn $assign_fn(&mut self, other: $Other) {
-                self.0 = $function(self.0, other);
-            }
-        }
-        impl<'a> $Op<&'a $Other> for $Value {
-            type Output = $Value;
-            fn $op_fn(self, other: &'a $Other) -> Self::Output {
-                Self($function(self.0, other))
-            }
-        }
-        impl<'a> $Assign<&'a $Other> for $Value {
-            fn $assign_fn(&mut self, other: &'a $Other) {
-                self.0 = $function(self.0, other);
-            }
-        }
-    };
-}
-
 macro_rules! math_op {
     (
     $Value: ident,
@@ -178,164 +101,226 @@ macro_rules! math {
 }
 pub(crate) use math;
 
-macro_rules! math_neg {
-    ($Value: ident, $Factor: ident, $add: expr, $sub: expr, $mul: expr) => {
-        math_op!($Value, $Value, Add, add, AddAssign, add_assign, $add);
-        math_op!($Value, $Value, Sub, sub, SubAssign, sub_assign, $sub);
-        math_op_without_wrapping!($Value, $Factor, Mul, mul, MulAssign, mul_assign, $mul);
-
-        impl Neg for $Value {
-            type Output = Self;
-            fn neg(self) -> Self::Output {
-                Self(-self.0)
-            }
-        }
-    };
-}
-
-macro_rules! dalek_group {
+/// `$Op<$Other>` and `$Op<&$Other>`, with their assigning forms, for an operand
+/// that is not a wrapper: the scalar a point is multiplied by.
+macro_rules! math_op_without_wrapping {
     (
-    $Point: ident,
-    $DPoint: ident,
-    $torsion_free: expr,
-
-    $Table: ident,
-
-    $DCompressed: ident,
-
-    $BASEPOINT_POINT: ident,
-    $BASEPOINT_TABLE: ident
+    $Value: ident,
+    $Other: ident,
+    $Op: ident,
+    $op_fn: ident,
+    $Assign: ident,
+    $assign_fn: ident,
+    $function: expr
   ) => {
-        /// An element of the prime-order subgroup, over the dalek point type.
-        ///
-        /// Every operation keeps a value in the subgroup. The field is private, so a
-        /// value is made in one of three ways: decoded and tested
-        /// ([`GroupEncoding::from_bytes`]), from a dalek point and tested
-        /// ([`$Point::from_dalek`]), or from a dalek point with the test skipped
-        /// ([`$Point::from_dalek_unchecked`]), which every caller justifies where it
-        /// calls it. Reading the dalek point goes through [`Deref`].
-        #[derive(Clone, Copy, PartialEq, Eq, Debug, Zeroize)]
-        pub struct $Point($DPoint);
-        deref_borrow!($Point, $DPoint);
-
-        impl $Point {
-            /// `point` as an element of the prime-order subgroup, or none when it has a
-            /// torsion component: the test [`GroupEncoding::from_bytes`] applies to a
-            /// decoded point, for a point computed in dalek.
-            #[must_use]
-            pub fn from_dalek(point: $DPoint) -> CtOption<Self> {
-                CtOption::new(Self(point), choice($torsion_free(point)))
-            }
-
-            /// `point` taken as an element of the prime-order subgroup without the
-            /// torsion test. Every operation on the result assumes it is in the
-            /// subgroup. A caller states why it is (a cofactor-cleared hash, a
-            /// multiple of a prime-order generator), or why a point outside it is
-            /// meant (the FCMP++ padding leaf).
-            #[must_use]
-            pub const fn from_dalek_unchecked(point: $DPoint) -> Self {
-                Self(point)
+        impl $Op<$Other> for $Value {
+            type Output = $Value;
+            fn $op_fn(self, other: $Other) -> Self::Output {
+                Self($function(self.0, other))
             }
         }
-        constant_time!($Point, $DPoint);
-        math_neg!($Point, Scalar, $DPoint::add, $DPoint::sub, $DPoint::mul);
-
-        /// The basepoint for this curve.
-        pub const $BASEPOINT_POINT: $Point = $Point(constants::$BASEPOINT_POINT);
-
-        impl Sum<$Point> for $Point {
-            fn sum<I: Iterator<Item = $Point>>(iter: I) -> $Point {
-                Self($DPoint::sum(iter))
+        impl $Assign<$Other> for $Value {
+            fn $assign_fn(&mut self, other: $Other) {
+                self.0 = $function(self.0, other);
             }
         }
-        impl<'a> Sum<&'a $Point> for $Point {
-            fn sum<I: Iterator<Item = &'a $Point>>(iter: I) -> $Point {
-                Self($DPoint::sum(iter))
+        impl<'a> $Op<&'a $Other> for $Value {
+            type Output = $Value;
+            fn $op_fn(self, other: &'a $Other) -> Self::Output {
+                Self($function(self.0, other))
             }
         }
-
-        impl Group for $Point {
-            type Scalar = Scalar;
-            fn random(mut rng: impl RngCore) -> Self {
-                loop {
-                    let mut bytes = [0; 32];
-                    rng.fill_bytes(&mut bytes);
-                    let Some(point) = Option::<$Point>::from($Point::from_bytes(&bytes)) else {
-                        continue;
-                    };
-                    // Ban identity, per the trait specification
-                    if !bool::from(point.is_identity()) {
-                        return point;
-                    }
-                }
-            }
-            fn identity() -> Self {
-                Self($DPoint::identity())
-            }
-            fn generator() -> Self {
-                $BASEPOINT_POINT
-            }
-            fn is_identity(&self) -> Choice {
-                self.0.ct_eq(&$DPoint::identity())
-            }
-            fn double(&self) -> Self {
-                Self(self.0.double())
-            }
-        }
-
-        impl GroupEncoding for $Point {
-            type Repr = [u8; 32];
-
-            fn from_bytes(bytes: &Self::Repr) -> CtOption<Self> {
-                let decompressed = $DCompressed(*bytes).decompress();
-                // TODO: Same note on unwrap_or as above
-                let point = decompressed.unwrap_or($DPoint::identity());
-                CtOption::new(
-                    $Point(point),
-                    choice(black_box(decompressed).is_some()) & choice($torsion_free(point)),
-                )
-            }
-
-            fn from_bytes_unchecked(bytes: &Self::Repr) -> CtOption<Self> {
-                $Point::from_bytes(bytes)
-            }
-
-            fn to_bytes(&self) -> Self::Repr {
-                self.0.to_bytes()
-            }
-        }
-
-        impl PrimeGroup for $Point {}
-
-        // Support being used as a key in a table
-        // While it is expensive as a key, due to the field operations required, there's frequently
-        // use cases for public key -> value lookups
-        #[allow(unknown_lints, renamed_and_removed_lints)]
-        #[allow(clippy::derived_hash_with_manual_eq, clippy::derive_hash_xor_eq)]
-        impl Hash for $Point {
-            fn hash<H: Hasher>(&self, state: &mut H) {
-                self.to_bytes().hash(state);
+        impl<'a> $Assign<&'a $Other> for $Value {
+            fn $assign_fn(&mut self, other: &'a $Other) {
+                self.0 = $function(self.0, other);
             }
         }
     };
 }
 
-dalek_group!(
+/// An element of Ed25519's prime-order subgroup, over dalek's point.
+///
+/// Every operation keeps a value in the subgroup. The field is private, so a
+/// value is made in one of three ways: decoded and tested
+/// ([`GroupEncoding::from_bytes`]), from a dalek point and tested
+/// ([`EdwardsPoint::from_dalek`]), or from a dalek point with the test skipped
+/// ([`EdwardsPoint::from_dalek_unchecked`]), which every caller justifies where
+/// it calls it. Reading the dalek point goes through [`Deref`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Zeroize)]
+pub struct EdwardsPoint(DEdwardsPoint);
+
+impl EdwardsPoint {
+    /// `point` as an element of the prime-order subgroup, or none when it has a
+    /// torsion component: the test [`GroupEncoding::from_bytes`] applies to a
+    /// decoded point, for a point computed in dalek.
+    #[must_use]
+    pub fn from_dalek(point: DEdwardsPoint) -> CtOption<Self> {
+        CtOption::new(Self(point), choice(point.is_torsion_free()))
+    }
+
+    /// `point` taken as an element of the prime-order subgroup without the
+    /// torsion test. Every operation on the result assumes it is in the
+    /// subgroup. A caller states why it is (a cofactor-cleared hash, a
+    /// multiple of a prime-order generator), or why a point outside it is
+    /// meant (the FCMP++ padding leaf).
+    #[must_use]
+    pub const fn from_dalek_unchecked(point: DEdwardsPoint) -> Self {
+        Self(point)
+    }
+}
+
+impl Deref for EdwardsPoint {
+    type Target = DEdwardsPoint;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Borrow<DEdwardsPoint> for EdwardsPoint {
+    fn borrow(&self) -> &DEdwardsPoint {
+        &self.0
+    }
+}
+
+impl Borrow<DEdwardsPoint> for &EdwardsPoint {
+    fn borrow(&self) -> &DEdwardsPoint {
+        &self.0
+    }
+}
+
+impl ConstantTimeEq for EdwardsPoint {
+    fn ct_eq(&self, other: &Self) -> Choice {
+        self.0.ct_eq(&other.0)
+    }
+}
+
+impl ConditionallySelectable for EdwardsPoint {
+    fn conditional_select(a: &Self, b: &Self, choice: Choice) -> Self {
+        Self(DEdwardsPoint::conditional_select(&a.0, &b.0, choice))
+    }
+}
+
+math_op!(
     EdwardsPoint,
-    DEdwardsPoint,
-    |point: DEdwardsPoint| point.is_torsion_free(),
-    EdwardsBasepointTable,
-    CompressedEdwardsY,
-    ED25519_BASEPOINT_POINT,
-    ED25519_BASEPOINT_TABLE
+    EdwardsPoint,
+    Add,
+    add,
+    AddAssign,
+    add_assign,
+    DEdwardsPoint::add
+);
+math_op!(
+    EdwardsPoint,
+    EdwardsPoint,
+    Sub,
+    sub,
+    SubAssign,
+    sub_assign,
+    DEdwardsPoint::sub
+);
+math_op_without_wrapping!(
+    EdwardsPoint,
+    Scalar,
+    Mul,
+    mul,
+    MulAssign,
+    mul_assign,
+    DEdwardsPoint::mul
 );
 
-#[test]
-fn test_ed25519_group() {
-    ff_group_tests::group::test_prime_group_bits::<_, EdwardsPoint>(&mut rand_core::OsRng);
+impl Neg for EdwardsPoint {
+    type Output = Self;
+    fn neg(self) -> Self::Output {
+        Self(-self.0)
+    }
 }
 
-#[test]
-fn test_ristretto_group() {
-    ff_group_tests::group::test_prime_group_bits::<_, RistrettoPoint>(&mut rand_core::OsRng);
+/// The basepoint for this curve.
+pub const ED25519_BASEPOINT_POINT: EdwardsPoint = EdwardsPoint(constants::ED25519_BASEPOINT_POINT);
+
+impl Sum<EdwardsPoint> for EdwardsPoint {
+    fn sum<I: Iterator<Item = EdwardsPoint>>(iter: I) -> EdwardsPoint {
+        Self(DEdwardsPoint::sum(iter))
+    }
 }
+impl<'a> Sum<&'a EdwardsPoint> for EdwardsPoint {
+    fn sum<I: Iterator<Item = &'a EdwardsPoint>>(iter: I) -> EdwardsPoint {
+        Self(DEdwardsPoint::sum(iter))
+    }
+}
+
+impl Group for EdwardsPoint {
+    type Scalar = Scalar;
+    fn random(mut rng: impl RngCore) -> Self {
+        loop {
+            let mut bytes = [0; 32];
+            rng.fill_bytes(&mut bytes);
+            let Some(point) = Option::<EdwardsPoint>::from(EdwardsPoint::from_bytes(&bytes)) else {
+                continue;
+            };
+            // Ban identity, per the trait specification
+            if !bool::from(point.is_identity()) {
+                return point;
+            }
+        }
+    }
+    fn identity() -> Self {
+        Self(DEdwardsPoint::identity())
+    }
+    fn generator() -> Self {
+        ED25519_BASEPOINT_POINT
+    }
+    fn is_identity(&self) -> Choice {
+        self.0.ct_eq(&DEdwardsPoint::identity())
+    }
+    fn double(&self) -> Self {
+        Self(self.0.double())
+    }
+}
+
+impl GroupEncoding for EdwardsPoint {
+    type Repr = [u8; 32];
+
+    /// The point `bytes` encode, or none when they encode no point or a point
+    /// with a torsion component. Canonicity is not tested: of the forty
+    /// encodings with `y` not below `p` or a sign bit over `x = 0`, three
+    /// decode, each to the identity, and every other is refused as off the
+    /// curve or torsioned (`tests::a_non_canonical_encoding_decodes_to_the_identity_or_not_at_all`).
+    /// A caller reading untrusted bytes tests canonicity itself, as
+    /// [`Ciphersuite::read_G`](::ciphersuite::Ciphersuite::read_G) does by re-encoding.
+    fn from_bytes(bytes: &Self::Repr) -> CtOption<Self> {
+        let decompressed = CompressedEdwardsY(*bytes).decompress();
+        // A refused encoding stands in as the identity, so the torsion test
+        // has a point to read; the choice carries the refusal.
+        let point = decompressed.unwrap_or(DEdwardsPoint::identity());
+        CtOption::new(
+            Self(point),
+            choice(black_box(decompressed).is_some()) & choice(point.is_torsion_free()),
+        )
+    }
+
+    /// [`GroupEncoding::from_bytes`]: the subgroup test is kept, the decode
+    /// costs far more.
+    fn from_bytes_unchecked(bytes: &Self::Repr) -> CtOption<Self> {
+        EdwardsPoint::from_bytes(bytes)
+    }
+
+    fn to_bytes(&self) -> Self::Repr {
+        self.0.to_bytes()
+    }
+}
+
+impl PrimeGroup for EdwardsPoint {}
+
+// Support being used as a key in a table
+// While it is expensive as a key, due to the field operations required, there's frequently
+// use cases for public key -> value lookups
+impl Hash for EdwardsPoint {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.to_bytes().hash(state);
+    }
+}
+
+#[cfg(test)]
+mod tests;
