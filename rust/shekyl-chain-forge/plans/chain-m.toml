@@ -1,0 +1,69 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# Chain M, the max-bundle chain (CHAIN_FORGE.md CF-7, CF-E35, CF-R22,
+# CF-R24): the block PB-D1 times (DAEMON_REDB_STORE.md §1.3a.7, shape 8),
+# the costliest shape to verify filled to the design-load limit beside a
+# bundle section at its full budget, every draw served.
+#
+# The schedule is 200-block epochs with a reorg cap of 10: the shortest
+# epoch whose horizon (the floor, 200 blocks) is no longer than the epoch,
+# so the count rule runs as it does in production, and the first at which
+# a section can reach its budget. Its response window is 10 blocks.
+#
+# D is 324 personas holding 20 shards each: 6,480 drawable pairs, whose
+# section budget at 200 blocks an epoch is the mature network's at the
+# shipped epoch, 584 draws (the max-bundle step refuses another D). The
+# section is the held bundles of a window whose draws sum to the budget;
+# the plan's admission policy is the one the count rule reaches four such
+# sections with in one drawn epoch, checked when the plan is built
+# (forged_chain.rs, chain_m_plans_sections_the_count_rule_produces).
+#
+# Every block after the fan-out carries ballast, 1-in/16-out spends of the
+# miner's watched outputs, weighing the design load (30 two-in/two-out
+# spends at the chain's layers, priced at the daemon's rate) or the limit
+# in force while that is lower: the medians come to carry the design load,
+# so the limit in force at a measured block is the design-load limit. No
+# weight, limit or budget is written here; each is read when the block is
+# built.
+#
+# The measured blocks' spends are the shape the floor sweep found costliest
+# to verify per unit of weight at the chain's layers (its composition
+# table, the batched column): 19 inputs at 2 layers, 13 at 3 and 4. The
+# chain's layers are read when each measured block is built.
+#
+# The seed is SHA-256("shekyl/chain-forge/chain-m-plan-v1").
+
+chain = "chain-m"
+seed = "0fa4602b1f87a660fa931f81116513ab17e97b3fd9870edc59b981f94f5a9307"
+network = "regtest"
+fixed_difficulty = 1
+block_seconds = 1
+schedule = { settlement_epoch_blocks = 200, reorg_cap_blocks = 10 }
+
+[[step]]
+do = "fan-out"
+outputs = 16
+
+[[step]]
+do = "ballast"
+shards = 20
+
+[[step]]
+event = "personas-joined"
+do = "join-all"
+personas = 324
+shards = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+
+[[step]]
+do = "max-bundle"
+sections = 4
+admit_first = 17
+admit_after = 25
+measured = { source = "docs/benchmarks/gap7_block_verify_pi4_rust_20261128T062911Z.txt", outputs = 2, by_layers = [
+    { layers = 2, inputs = 19 },
+    { layers = 3, inputs = 13 },
+    { layers = 4, inputs = 13 },
+] }

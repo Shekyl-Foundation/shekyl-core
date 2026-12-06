@@ -64,6 +64,9 @@ shekyl-p-loopback = { path = "../shekyl-p-loopback" }
 # store's codec, so it can hold a field rather than a whole row.
 shekyl-chain-store = { path = "../shekyl-chain-store" }
 shekyl-economics = { path = "../shekyl-economics" }
+# Chain M's design load: the design-load spend's weight at the chain's
+# layers (`executor/max_bundle.rs`).
+shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 shekyl-fcmp = { path = "../shekyl-fcmp" }
 shekyl-harness-wallet = { path = "../shekyl-harness-wallet" }
 shekyl-store-codec = { path = "../shekyl-store-codec" }

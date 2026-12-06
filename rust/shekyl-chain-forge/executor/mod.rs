@@ -31,6 +31,7 @@
 mod built;
 mod checks;
 pub mod claim;
+pub mod max_bundle;
 pub mod produce;
 pub mod seeds;
 
@@ -367,6 +368,11 @@ pub struct Forge {
     stopped: Option<Difference>,
     built: Vec<Built>,
     producer: ProducerOptions,
+    /// Chain M's ballast, once a fan-out step has started it.
+    ballast: Option<max_bundle::Ballast>,
+    /// The measured block being built: the design-load limit it fills to,
+    /// and one spend's weight.
+    measured_limit: Option<(u64, u64)>,
 }
 
 impl Forge {
@@ -427,6 +433,8 @@ impl Forge {
             stopped: None,
             built: Vec::new(),
             producer: options.producer,
+            ballast: None,
+            measured_limit: None,
         };
         forge.write_new()?;
         Ok(forge)
@@ -660,6 +668,7 @@ impl Forge {
 
     async fn step(&mut self, action: &Action) -> Result<Vec<EventRecord>, ForgeFault> {
         let mut closes = Vec::new();
+        let mut measured = Vec::new();
         match action {
             Action::Mine { blocks } => {
                 let mined = self.scenario().mine(*blocks).await;
@@ -710,6 +719,19 @@ impl Forge {
             Action::Release { persona } => self.release(*persona).await?,
             Action::Collect { persona } => self.collect(*persona).await?,
             Action::SpendDiscarded { shard } => self.spend_discarded(*shard).await?,
+            Action::FanOut { outputs } => self.fan_out(*outputs).await?,
+            Action::Ballast { shards } => closes = self.ballast_to(*shards).await?,
+            Action::JoinAll { personas, shards } => self.join_all(*personas, shards).await?,
+            Action::MaxBundle {
+                sections,
+                admit_first,
+                admit_after,
+                measured: shape,
+            } => {
+                measured = self
+                    .max_bundle(*sections, *admit_first, *admit_after, shape)
+                    .await?;
+            }
             Action::Produce {
                 persona,
                 start_spread_ms,
@@ -722,7 +744,11 @@ impl Forge {
             }
         }
         let written = self.write_new()?;
-        Ok(close_events(&closes, &written, self.stopped.is_some()))
+        let mut events = close_events(&closes, &written, self.stopped.is_some());
+        if self.stopped.is_none() {
+            events.extend(self.measured_events(measured));
+        }
+        Ok(events)
     }
 
     /// The miner spends `inputs` kept coinbases in one transaction, paying

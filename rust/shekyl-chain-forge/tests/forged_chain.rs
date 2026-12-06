@@ -70,6 +70,72 @@ fn plan(file: &str) -> Plan {
     Plan::parse(&std::fs::read_to_string(path).expect("the plan reads")).expect("parses")
 }
 
+/// Chain M's plan (`CHAIN_FORGE.md` `CF-7`), before any forging: its `D`
+/// gives the mature network's section budget, the count rule reaches every
+/// section it asks for under its admission policy, each a section of two or
+/// more bundles at the full budget (the plan builder's check), the measured
+/// shape's source is in the repository, and its levers are regtest's alone
+/// (§6, lock 1).
+#[test]
+fn chain_m_plans_sections_the_count_rule_produces() {
+    use executor::max_bundle::{plan_section_budget, planned_sections};
+    use shekyl_chain_forge::Action;
+    let plan = plan("chain-m.toml");
+    let (rules, capped) = executor::rules_for(&plan).expect("regtest admits the schedule");
+    let seb = capped.settlement().blocks().get();
+    let pairs: u64 = plan
+        .steps
+        .iter()
+        .find_map(|step| match &step.action {
+            Action::JoinAll { personas, shards } => {
+                Some(u64::from(*personas) * shards.len() as u64)
+            }
+            _ => None,
+        })
+        .expect("chain M joins its personas");
+    let (sections, admit_first, admit_after, measured) = plan
+        .steps
+        .iter()
+        .find_map(|step| match &step.action {
+            Action::MaxBundle {
+                sections,
+                admit_first,
+                admit_after,
+                measured,
+            } => Some((*sections, *admit_first, *admit_after, measured.clone())),
+            _ => None,
+        })
+        .expect("chain M measures");
+    let budget = plan_section_budget(pairs, seb).expect("the mature network's budget");
+    let planned = planned_sections(pairs, seb, admit_first, admit_after).expect("the count runs");
+    assert!(
+        planned.len() >= usize::try_from(sections).expect("small"),
+        "the policy reaches {} sections; the plan asks for {sections}: {planned:?}",
+        planned.len()
+    );
+    for section in planned
+        .iter()
+        .take(usize::try_from(sections).expect("small"))
+    {
+        assert_eq!(section.charges.iter().sum::<u64>(), budget, "{section:?}");
+        assert!(section.charges.len() >= 2, "{section:?}");
+    }
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(&measured.source);
+    assert!(source.is_file(), "{} is in the repository", measured.source);
+    for other in OTHERS {
+        assert_eq!(
+            ChainRules::new(other, rules.fixed_difficulty(), rules.schedule()),
+            Err(LeverRefused {
+                network: other,
+                lever: Lever::Difficulty,
+            }),
+            "{other}"
+        );
+    }
+}
+
 /// `plan`, forged in this process and held open at its tip.
 async fn forged_open(plan: &Plan, out: &std::path::Path) -> Forge {
     let mut forge = Forge::open(
@@ -398,7 +464,8 @@ async fn identity_locks(forge: &mut Forge) {
             | BuiltKind::Paying { .. }
             | BuiltKind::Funding { .. }
             | BuiltKind::Post { .. }
-            | BuiltKind::Owned { .. } => continue,
+            | BuiltKind::Owned { .. }
+            | BuiltKind::OwnedMany { .. } => continue,
         };
         for other in OTHERS {
             let id = other.network_id();
