@@ -1332,7 +1332,7 @@ const PADDING_LEAF_POINT: [u8; 32] = [
 /// malformed point.
 fn decompress_leaf_point(bytes: &[u8; 32], padding: Choice) -> Option<EdwardsPoint> {
     let point = curve25519_dalek::edwards::CompressedEdwardsY(*bytes).decompress()?;
-    let torsion_free = EdwardsPoint::from_dalek(point).is_some();
+    let torsion_free = Choice::from(u8::from(point.is_torsion_free()));
     // Unchecked: a real slot passed the torsion test above, and a padding
     // slot is outside the subgroup on purpose (CA-7).
     bool::from(torsion_free | padding).then_some(EdwardsPoint::from_dalek_unchecked(point))
