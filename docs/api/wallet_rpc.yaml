@@ -660,7 +660,11 @@ info:
   # address on another computer, and the plaintext target is deleted: the
   # wallet's node is this computer or an enrolled channel, whose failures
   # keep their own codes. api_version stays 1.
-  version: 0.31.0
+  # 0.32.0: -29227 CHANNEL_RUNTIME_GONE (Rick, 2026-12-06): the runtime the
+  # wallet's channel pool was made in has shut down, so no call on it can
+  # be carried and connecting again does not help. Distinct from -29224
+  # CHANNEL_LOCAL, after which the channel is intact. api_version stays 1.
+  version: 0.32.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1028,6 +1032,7 @@ components:
         - -29224   # CHANNEL_LOCAL
         - -29225   # CHANNEL_BUDGET
         - -29226   # CHANNEL_REVOKED
+        - -29227   # CHANNEL_RUNTIME_GONE
         - -29300   # PROOF_MALFORMED
         - -29301   # PROOF_TX_SECRET_UNAVAILABLE
         - -29302   # PROOF_NO_PROVABLE_OUTPUTS
@@ -1604,6 +1609,7 @@ components:
           -29224 CHANNEL_LOCAL  The wallet could not open the channel. Check its key and daemon bundle files and the local log.
           -29225 CHANNEL_BUDGET  The call exceeded its time limit. The node may still be working. Check its status before repeating a submission.
           -29226 CHANNEL_REVOKED  The node revoked this client's enrollment. Enroll it again with: shekyl-cli rpc client add <fingerprint> wallet. data: {"fingerprint"}
+          -29227 CHANNEL_RUNTIME_GONE  This program's connection to the node has stopped working and cannot be opened again. Restart the program.
           -29214 DAEMON_IS_A_SERVICE      any daemon operation: this
                                           computer's node runs as a
                                           service. data: {"view": address

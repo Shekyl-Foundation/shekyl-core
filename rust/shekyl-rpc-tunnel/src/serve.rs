@@ -75,7 +75,7 @@ pub async fn run(
         key,
         config.leg.clone(),
     );
-    let pool = Pool::new(target, config.request);
+    let pool = Pool::new(tokio::runtime::Handle::current(), target, config.request);
     let (ceiling, granted) = pool.open_kept().await.map_err(|fault| fault.to_string())?;
     tracing::info!(
         target: "global",
@@ -90,7 +90,7 @@ pub async fn run(
         names(ceiling)
     ));
     let (ended_tx, ended_rx) = watch::channel(None::<ChannelFault>);
-    let keeper = tokio::spawn(Arc::clone(&pool).keep(ended_tx.clone()));
+    pool.keep(ended_tx.clone());
     // One local connection per channel session. Another caller on this
     // host is closed: accepting it would hold a socket and a body with no
     // session to carry it.
@@ -137,7 +137,6 @@ pub async fn run(
             served
         }
     };
-    keeper.abort();
     result
 }
 

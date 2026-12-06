@@ -204,7 +204,7 @@ async fn connection<S>(
     // as it would have been (§5). A raised ceiling keeps it: the grant it
     // holds still lies within.
     let registering = Arc::clone(&channel);
-    let mut registered = match channel.sessions.register(fingerprint, move || {
+    let registered = match channel.sessions.register(fingerprint, move || {
         registering
             .admitted(&fingerprint)
             .ok()
@@ -225,6 +225,11 @@ async fn connection<S>(
     };
     let console = admitted == Admitted::Console;
     let authority = Authority::channel(request.intersection(admitted.ceiling()), console);
+    // The transport holds the session's place from here, and gives it up
+    // before it is closed (`Counted`): at the record stream's shutdown, at
+    // its drop, and when the first record is refused below.
+    let mut closing = registered.closing();
+    let io = super::sessions::Counted::new(registered, io);
     let Ok(stream) =
         RecordStream::after_first_opened(io, session.send, session.recv, first, Vec::new())
     else {
@@ -257,7 +262,7 @@ async fn connection<S>(
         // same wake that also saw the close.
         tokio::select! {
             biased;
-            () = registered.closed() => return,
+            () = closing.closed() => break,
             _stopped = stop.wait_for(|&stopped| stopped), if !shutting_down => {
                 shutting_down = true;
                 served.as_mut().graceful_shutdown();
@@ -266,7 +271,7 @@ async fn connection<S>(
                 if let Err(error) = result {
                     tracing::trace!("channel connection ended: {error:#}");
                 }
-                return;
+                break;
             }
         }
     }

@@ -3,7 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! This client's key file, and a daemon's public bundle as text.
+//! This client's key file, and a daemon's public bundle as text and as a
+//! file.
 
 use shekyl_rpc_channel::handshake::{StaticKeypair, StaticPublic};
 
@@ -105,6 +106,22 @@ pub fn fingerprint_hex(key: &StaticPublic) -> String {
     hex::encode(key.fingerprint().as_bytes())
 }
 
+/// A bundle's length in bytes: the X25519 key, then the ML-KEM-768
+/// encapsulation key.
+pub const BUNDLE_LEN: usize =
+    shekyl_rpc_channel::X25519_PUBLIC_LEN + shekyl_rpc_channel::MLKEM768_EK_LEN;
+
+/// A bundle's text length ([`bundle_text`]): padded base64 of
+/// [`BUNDLE_LEN`] bytes.
+pub const BUNDLE_TEXT_LEN: usize = BUNDLE_LEN.div_ceil(3) * 4;
+
+/// The most bytes of a bundle file that are read. The file holds the
+/// bundle's text and the whitespace an export or an editor leaves around
+/// it, which [`bundle_from_text`] trims; twice the text is room for any
+/// such. A longer file is not a bundle, and is refused without being read
+/// whole (rule 44).
+pub const BUNDLE_FILE_MAX: usize = 2 * BUNDLE_TEXT_LEN;
+
 /// A daemon's public bundle from its bytes: the X25519 key, then the
 /// ML-KEM-768 encapsulation key. Each half takes its exact length; any
 /// other total is not a bundle.
@@ -112,6 +129,52 @@ pub fn fingerprint_hex(key: &StaticPublic) -> String {
 pub fn bundle_from_bytes(bytes: &[u8]) -> Option<StaticPublic> {
     let (x25519, mlkem) = bytes.split_at_checked(shekyl_rpc_channel::X25519_PUBLIC_LEN)?;
     StaticPublic::from_parts(x25519.try_into().ok()?, mlkem.try_into().ok()?).ok()
+}
+
+/// A bundle's bytes, as [`bundle_from_bytes`] reads them.
+#[must_use]
+pub fn bundle_bytes(bundle: &StaticPublic) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(BUNDLE_LEN);
+    bytes.extend_from_slice(bundle.x25519());
+    bytes.extend_from_slice(bundle.mlkem_ek());
+    bytes
+}
+
+/// Why a bundle file gave no bundle.
+#[derive(Debug)]
+pub enum BundleFileFault {
+    /// The file could not be opened or read.
+    Unreadable(std::io::Error),
+    /// The file is not a bundle as [`bundle_text`] prints one: other text,
+    /// not UTF-8, or longer than [`BUNDLE_FILE_MAX`].
+    NotABundle,
+}
+
+/// The bundle in the file at `path`, reading at most one byte past
+/// [`BUNDLE_FILE_MAX`] of it.
+///
+/// # Errors
+///
+/// [`BundleFileFault`]: the file is unreadable, or holds no bundle.
+pub fn read_bundle_file(path: &std::path::Path) -> Result<StaticPublic, BundleFileFault> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).map_err(BundleFileFault::Unreadable)?;
+    // The cap plus one byte, so a longer file is seen to be longer. A cap
+    // this platform cannot count in a read length reads no bundle: the cap
+    // fails closed, never open.
+    let limit = u64::try_from(BUNDLE_FILE_MAX + 1).map_err(|_| BundleFileFault::NotABundle)?;
+    let mut text = String::new();
+    match file.take(limit).read_to_string(&mut text) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            return Err(BundleFileFault::NotABundle)
+        }
+        Err(e) => return Err(BundleFileFault::Unreadable(e)),
+    }
+    if text.len() > BUNDLE_FILE_MAX {
+        return Err(BundleFileFault::NotABundle);
+    }
+    bundle_from_text(&text).ok_or(BundleFileFault::NotABundle)
 }
 
 /// A daemon's bundle as `rpc bundle show` prints it and a
@@ -177,5 +240,40 @@ mod tests {
         assert_eq!(read.fingerprint(), public.fingerprint());
         assert!(bundle_from_text(&bundle_text(&bytes[..bytes.len() - 1])).is_none());
         assert!(bundle_from_text("not base64!").is_none());
+        assert_eq!(text.len(), BUNDLE_TEXT_LEN);
+        assert_eq!(bundle_bytes(&read), bytes);
+    }
+
+    /// A bundle file is read whole up to [`BUNDLE_FILE_MAX`], whitespace
+    /// around the text included, and a longer one is refused as no bundle
+    /// though it starts with one. Red edit: drop the length check in
+    /// `read_bundle_file` (the long file then reads as the bundle).
+    #[test]
+    fn a_bundle_file_is_read_up_to_its_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = StaticKeypair::generate().unwrap();
+        let text = bundle_text(&bundle_bytes(key.public()));
+        let padded = format!("{text}{}", "\n".repeat(BUNDLE_FILE_MAX - text.len()));
+        let at_cap = dir.path().join("at-cap.txt");
+        std::fs::write(&at_cap, &padded).unwrap();
+        let read = read_bundle_file(&at_cap).expect("a bundle at the cap");
+        assert_eq!(read.fingerprint(), key.public().fingerprint());
+
+        let past = dir.path().join("past-cap.txt");
+        std::fs::write(&past, format!("{padded}\n")).unwrap();
+        assert!(matches!(
+            read_bundle_file(&past),
+            Err(BundleFileFault::NotABundle)
+        ));
+        let binary = dir.path().join("binary.txt");
+        std::fs::write(&binary, [0xff, 0xfe]).unwrap();
+        assert!(matches!(
+            read_bundle_file(&binary),
+            Err(BundleFileFault::NotABundle)
+        ));
+        assert!(matches!(
+            read_bundle_file(&dir.path().join("absent.txt")),
+            Err(BundleFileFault::Unreadable(_))
+        ));
     }
 }

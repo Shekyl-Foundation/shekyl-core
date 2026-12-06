@@ -322,7 +322,7 @@ pub struct Listeners {
     /// The owner's socket or pipe (RT-15).
     pub owner: Option<crate::owner::ServedListener>,
     /// The channel's `rpc-listen` sockets.
-    pub channel_listen: Vec<BoundListener>,
+    pub channel_listen: Vec<crate::bind::BoundChannelListener>,
     /// A service's console leg (RT-O37).
     pub console: Option<crate::channel::console_leg::ConsoleListener>,
 }
@@ -333,7 +333,7 @@ pub struct Listeners {
 pub(crate) struct ChannelServed {
     pub(crate) router: Router,
     pub(crate) channel: Arc<crate::channel::Channel>,
-    pub(crate) network: Vec<BoundListener>,
+    pub(crate) network: Vec<crate::bind::BoundChannelListener>,
     pub(crate) console: Option<crate::channel::console_leg::ConsoleListener>,
 }
 
