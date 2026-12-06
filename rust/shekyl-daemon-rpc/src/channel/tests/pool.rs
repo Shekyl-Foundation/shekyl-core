@@ -996,9 +996,11 @@ async fn a_session_the_node_closes_after_its_hand_off_is_not_lent() {
         .client_set(HOST, fingerprint, &[CeilingWord::View])
         .expect("lowered");
     // Every connection's task has seen the node's close once its permit
-    // is back, the handed session's too.
+    // is back, the handed session's too. The waiting lend asked for a
+    // place before any came back, so the semaphore gives it the first one
+    // freed: every place is back when all but that one are free.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while pool.free_places() != shekyl_rpc_channel::SESSIONS_PER_CLIENT {
+    while pool.free_places() != shekyl_rpc_channel::SESSIONS_PER_CLIENT - 1 {
         assert!(
             Instant::now() < deadline,
             "the node closed the key's sessions"
