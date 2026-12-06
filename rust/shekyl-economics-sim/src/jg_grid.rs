@@ -27,7 +27,9 @@ use std::fmt;
 mod report;
 
 use serde::Serialize;
-use shekyl_tx_weight::{predict_weight, InputCount, OutputCount};
+use shekyl_tx_weight::{
+    predict_weight, InputCount, OutputCount, DESIGN_LOAD_SPEND_INPUTS, DESIGN_LOAD_SPEND_OUTPUTS,
+};
 use shekyl_wire::transaction::COINBASE_RESERVE;
 
 use crate::baseline::Override;
@@ -64,9 +66,8 @@ const EVERY_MINER: u64 = 100;
 /// `C` on the sum (§5.33's arm 5, `rails-only` since §5.34).
 const RAILS_AT_ONE: u64 = 1_000_000;
 
-/// The design load, in 2-in/2-out spends a block
-/// (`DAEMON_REDB_STORE.md` §1.3a.6, ruling 1).
-pub(crate) const DESIGN_LOAD_SPENDS: u64 = 30;
+/// The design load, in 2-in/2-out spends a block, from its one home.
+pub(crate) use shekyl_tx_weight::DESIGN_LOAD_SPENDS;
 
 /// The design load as ordinary transactions a block: its spends' weight
 /// over the ordinary 1-in/2-out's, rounded up, both at the shallowest
@@ -194,8 +195,8 @@ pub(crate) struct Zone {
 pub(crate) fn spend_weight_at_depth(base: &SimParams, tree_depth: u8) -> u64 {
     let fee = genesis_standard_tx(base).fee_atomic;
     predict_weight(
-        InputCount::clamped(2),
-        OutputCount::clamped(2),
+        InputCount::clamped(DESIGN_LOAD_SPEND_INPUTS),
+        OutputCount::clamped(DESIGN_LOAD_SPEND_OUTPUTS),
         crate::calibration::spend_layers(tree_depth).as_proof(),
         fee,
     ) as u64
