@@ -19,17 +19,18 @@ name: nightly/live-daemon-slow-gates
 # on the fixed interval they replaced. The job's timeout is the
 # hosted-runner maximum, so that a long draw is not reported as a red.
 #
-# The persona body-store fill's two walks are in the slow leg's roster.
-# They start on Chain L's snapshots (run_live_daemon_gates.sh fetches L and
-# builds both before the slow lane's first gate). While each built its
-# chain with real spends they had a job of their own, one leg a walk, as a
-# stopgap (CHAIN_FORGE.md §9): on 2026-11-21 the CompleteTree walk passed
-# in 7,214 s. On L their two legs took 19.0 and 21.3 minutes (2026-12-03, a
-# dispatch on dev), each paying its own container, apt set and build for
-# 818 s and 1,004 s of walk, so they rejoined the slow leg and the job
-# ended. The schedule runs main's copy of this file, which predates that
-# job, so it only ever ran in dispatches like that one; it would have run
-# every night once main carried dev's file.
+# The persona body-store fill's two walks are the last two gates of the
+# slow leg. Each opens a Chain L snapshot that the lane builds when it
+# reaches that walk, after the consensus gates listed above it
+# (run_live_daemon_gates.sh, chain_l_snapshot_before). While each built
+# its chain with real spends they had a job of their own, one leg a walk.
+# That split was the stopgap in CHAIN_FORGE.md CF-R29, and it ended (as of
+# 2026-12-05, #1639). On 2026-11-21 the CompleteTree walk passed in 7,214 s.
+# On L their two legs took 19.0 and 21.3 minutes (2026-12-03, a dispatch on
+# dev), each paying its own container, apt set and build, so they rejoined
+# the slow leg and the job ended. The schedule runs main's copy of this
+# file, which predates that job, so it only ever ran in dispatches like
+# that one; it would have run every night once main carried dev's file.
 #
 # A leg runs a lane only where the CHECKED-OUT revision has it. The matrix
 # is this file's, but each leg checks out matrix.branch and runs that

@@ -87,7 +87,7 @@ DRS (store, prune, pop), DRS-SB (below horizon), SO-D12 (settlement writer, bund
   - **A store built by replay (route 3): allowed, and not trusted import.** The store is built only through the daemon's production connect path and reuses `CF-4b`'s snapshot code, cache key and nightly rebuild (§8). No `shekyld` flag or import mode: the test fills the data directory, then starts the daemon on it. The pull request that does it names the tests that still cover `block_submit` and sync from genesis.
   - **A peer serving the corpus over P2P (route 1): not now.**
   - **The body-fill walks** start from a Chain L snapshot at a named event before the freeze window and the discard boundary; a dedicated plan only if the walks' shape would distort Chain L, saying which and why. The harness seed's wallet owns spendable coins at that snapshot.
-  - **Order:** #1500, the fee pull request, `CF-4b` with snapshots, then the body-fill walks moved onto it. The CI lane's split of those walks into separate jobs stays as the stopgap until then.
+  - **Order:** #1500, the fee pull request, `CF-4b` with snapshots, then the body-fill walks moved onto it. The CI lane's split of those walks into separate jobs stays as the stopgap until then. The stopgap ended (as of 2026-12-05, #1639): the walks are in the slow leg, and each snapshot is built immediately before its walk.
 
 The lane brief also fixes three security constraints. They are not open to design here; §5 and §6 show how each is met:
 

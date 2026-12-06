@@ -39,7 +39,7 @@
 #           walks since the DRS-X flip, two of which close and price an
 #           archival shard with real spends before they stake; and the
 #           persona body-store fill's two walks, which start on Chain L's
-#           snapshots).
+#           snapshots, each built when the lane reaches that walk).
 #   embargo — ARMED_EMBARGO, its own leg of the nightly live-daemon
 #           workflow: the relay embargo's two live walks. Each waits for
 #           a real embargo fire, which is a random draw (mean 230 s on
@@ -357,11 +357,13 @@ ARMED_SLOW=(
   # The persona body-store fill (WSS-Q4, WSS-Q15..Q18). Each walk starts on
   # Chain L at the cut its steps begin from: the daemon's chain store is
   # that event's snapshot, built by the production replay from genesis and
-  # held to the pinned trace (regtest_e2e_chain_l.rs, CHAIN_FORGE.md §8),
-  # and the lane fetches L and builds both snapshots first
-  # (prepare_chain_l_snapshot). On the hosted runner (2026-12-03, a
-  # dispatch on dev) the CompleteTree walk's step took 1 004 s and the
-  # market walk's 818 s, each building its snapshot.
+  # held to the pinned trace (regtest_e2e_chain_l.rs, CHAIN_FORGE.md §8).
+  # CHAIN_L_WALKS pairs the walk with the ignored test that builds its
+  # snapshot, and chain_l_snapshot_before runs that test when the lane
+  # reaches the walk, after the gates above. Measured on the hosted runner
+  # (2026-12-03, a dispatch on dev, while each walk still had its own job
+  # and the step included the replay): CompleteTree 1 004 s, market 818 s.
+  # The snapshot times alone are in CHAIN_FORGE.md §8.
   #   At `body-fill-complete-tree` (shard 0 closed at 677 and final, shard
   #   1 closed at 695 and not): a CompleteTree bond filled, posted, served,
   #   shard 1 pulled before its freeze epoch opens at 900, a corrupt body
@@ -510,23 +512,90 @@ if [ "$regtest_ignored" -ne "$accounted" ]; then
   exit 1
 fi
 
-GATE_LANE="${GATE_LANE:-pr}"
-# The body-fill walks start on Chain L (regtest_e2e_chain_l.rs). Before the
-# walk, its pinned copy is fetched, every layer checked against its pin, and
-# the walk's snapshot built by the production replay from genesis through
-# chain-ingest's ignored test for that event, in a release build, the step
-# the emission-claim bench row takes (capture_rust_baseline.sh): the walk
-# runs in a debug build, and a replay there would verify RandomX unoptimised.
-# CI keeps no snapshot between runs (CHAIN_FORGE.md §8), so the slow leg
-# builds both, one after the other; the second fetch and build find the
-# first's. Rule 47: one test named, the run held to one pass. Rule 46: the
-# log written, the exit kept, then shown.
-prepare_chain_l_snapshot() {
-  local test=$1 log status=0
+# A body-fill walk opens one Chain L event (regtest_e2e_chain_l.rs).
+# CHAIN_L_WALKS is the walk; CHAIN_L_SNAPSHOTS is chain-ingest's ignored
+# test that replays that one event from genesis. One row, one event: a
+# walk that opens an event adds one entry to each array, and the two stay
+# the same length. CI keeps no snapshot between runs (CHAIN_FORGE.md §8),
+# and a combined replay is refused there, so each row builds its own store.
+#
+# fetch_chain_l brings the pinned corpus once in this process. Every layer
+# is checked against its pin. prepare_chain_l_snapshot then replays the one
+# event, in a release build, the step the emission-claim bench row takes
+# (capture_rust_baseline.sh): the walk runs in a debug build, and a replay
+# there would verify RandomX unoptimised. A later row in the same process
+# finds the corpus already fetched and the release artifacts already built,
+# and still replays its own event from genesis into its own store.
+#
+# chain_l_snapshot_before is what a lane calls when it reaches a gate. The
+# gates listed above a walk therefore run first, and a red among them never
+# fetches or replays. A walk with no row opens the chain it mines.
+#
+# The check holds every walk to a lane the loop runs, so a renamed walk
+# fails here, in every lane, before any gate runs. A walk moved to
+# DECIDED_DARK drops its row in the same edit, since that list never
+# runs. A renamed snapshot test fails in prepare, which names one test
+# and holds the run to one pass (rule 47). The log is written, the exit
+# kept, then shown (rule 46).
+CHAIN_L_WALKS=(
+  engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
+  engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
+)
+CHAIN_L_SNAPSHOTS=(
+  chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
+  chain_l::the_body_fill_market_snapshot_builds_and_opens
+)
+
+# Empty until fetch_chain_l has the pinned corpus.
+chain_l_fetched=
+
+if [ "${#CHAIN_L_WALKS[@]}" -ne "${#CHAIN_L_SNAPSHOTS[@]}" ]; then
+  echo "FATAL: CHAIN_L_WALKS has ${#CHAIN_L_WALKS[@]} walks and CHAIN_L_SNAPSHOTS has ${#CHAIN_L_SNAPSHOTS[@]} tests." >&2
+  exit 1
+fi
+[ "${#CHAIN_L_WALKS[@]}" -gt 0 ] || {
+  echo "FATAL: CHAIN_L_WALKS is empty: the body-fill walks open Chain L snapshots" >&2
+  exit 1
+}
+for chain_l_index in "${!CHAIN_L_WALKS[@]}"; do
+  chain_l_walk="${CHAIN_L_WALKS[$chain_l_index]}"
+  chain_l_snapshot="${CHAIN_L_SNAPSHOTS[$chain_l_index]}"
+  [ -n "$chain_l_walk" ] && [ -n "$chain_l_snapshot" ] || {
+    echo "FATAL: a Chain L row is empty" >&2
+    exit 1
+  }
+  chain_l_listed=
+  for chain_l_lane_gate in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ACCEPTANCE[@]}"; do
+    if [ "$chain_l_walk" = "$chain_l_lane_gate" ]; then
+      chain_l_listed=1
+      break
+    fi
+  done
+  [ -n "$chain_l_listed" ] || {
+    echo "FATAL: Chain L walk '$chain_l_walk' is on no running lane — it was renamed, removed, or moved to DECIDED_DARK" >&2
+    exit 1
+  }
+done
+repeated=$(printf '%s\n' "${CHAIN_L_WALKS[@]}" "${CHAIN_L_SNAPSHOTS[@]}" | sort | uniq -d)
+if [ -n "$repeated" ]; then
+  echo "FATAL: a Chain L walk or snapshot test is listed twice: $(printf '%s' "$repeated" | tr '\n' ' ')" >&2
+  exit 1
+fi
+
+fetch_chain_l() {
+  if [ -n "$chain_l_fetched" ]; then
+    return 0
+  fi
   python3 "$REPO_ROOT/scripts/ci/fetch_test_chain.py" chain-l || {
     echo "FATAL: Chain L did not fetch: the body-fill walks start on its snapshots" >&2
     exit 1
   }
+  chain_l_fetched=1
+}
+
+prepare_chain_l_snapshot() {
+  local test=$1 log status=0
+  fetch_chain_l
   log="$(mktemp)"
   (
     cd "$REPO_ROOT/rust"
@@ -547,6 +616,19 @@ prepare_chain_l_snapshot() {
   rm -f "$log"
 }
 
+chain_l_snapshot_before() {
+  local walk=$1 chain_l_index
+  for chain_l_index in "${!CHAIN_L_WALKS[@]}"; do
+    if [ "$walk" = "${CHAIN_L_WALKS[$chain_l_index]}" ]; then
+      echo "building the Chain L snapshot ${CHAIN_L_SNAPSHOTS[$chain_l_index]} for $walk"
+      prepare_chain_l_snapshot "${CHAIN_L_SNAPSHOTS[$chain_l_index]}"
+      return 0
+    fi
+  done
+}
+
+GATE_LANE="${GATE_LANE:-pr}"
+
 case "$GATE_LANE" in
   pr)
     LANE_GATES=("${ARMED[@]}")
@@ -563,8 +645,6 @@ case "$GATE_LANE" in
     ;;
   slow)
     LANE_GATES=("${ARMED_SLOW[@]}")
-    prepare_chain_l_snapshot chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
-    prepare_chain_l_snapshot chain_l::the_body_fill_market_snapshot_builds_and_opens
     ;;
   embargo) LANE_GATES=("${ARMED_EMBARGO[@]}") ;;
   acceptance)
@@ -593,6 +673,7 @@ esac
 }
 
 for t in "${LANE_GATES[@]}"; do
+  chain_l_snapshot_before "$t"
   set +e
   cargo test -p shekyl-engine-core --lib "$t" \
     -- --ignored --exact --nocapture >"$gate_log" 2>&1
