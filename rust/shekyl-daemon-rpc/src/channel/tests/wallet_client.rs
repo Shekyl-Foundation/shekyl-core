@@ -323,3 +323,76 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
     served.stop.send_replace(true);
     served.serving.await.unwrap().unwrap();
 }
+
+/// **A wallet's channel closes its extra sessions once they idle past
+/// `EXTRA_SESSION_IDLE`, and keeps one** (`RPC_CHANNEL.md` §8). Its pool
+/// is the node's sessions per key for this account, shared with every
+/// other program of it, so extras held after a burst would refuse them at
+/// the cap until the node's own idle, an hour later. An unused channel
+/// dials nothing. Four calls at once open four sessions; after the idle
+/// limit the node holds one, and the kept session still answers. Real time:
+/// about 35 s. Red edit: in `Pool::lend`, do not start the sweep.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
+    use std::time::Instant;
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let target = client::ChannelTarget::new(
+        super::network_id(),
+        served.bundle(),
+        key,
+        client::Leg::ip(served.addr, None),
+    );
+    let route = shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
+    let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
+    let open_comes_to = |want: usize, within: Duration| {
+        let sessions = std::sync::Arc::clone(&served.channel.sessions);
+        async move {
+            let deadline = Instant::now() + within;
+            while sessions.open(&fingerprint) != want {
+                assert!(
+                    Instant::now() < deadline,
+                    "the node holds {} sessions, not {want}",
+                    sessions.open(&fingerprint)
+                );
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    };
+
+    let wallet = client::WalletChannel::new(target, Duration::from_secs(5));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        served.channel.sessions.open(&fingerprint),
+        0,
+        "an unused channel dials nothing"
+    );
+
+    let (a, b, c, d) = tokio::join!(
+        wallet.post(route, version.to_vec()),
+        wallet.post(route, version.to_vec()),
+        wallet.post(route, version.to_vec()),
+        wallet.post(route, version.to_vec()),
+    );
+    for reply in [a, b, c, d] {
+        reply.expect("an answer");
+    }
+    open_comes_to(
+        shekyl_rpc_channel::SESSIONS_PER_CLIENT,
+        Duration::from_secs(5),
+    )
+    .await;
+
+    tokio::time::sleep(client::EXTRA_SESSION_IDLE).await;
+    open_comes_to(1, Duration::from_secs(10)).await;
+    wallet
+        .post(route, version.to_vec())
+        .await
+        .expect("the kept session answers");
+    open_comes_to(1, Duration::from_secs(1)).await;
+
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}

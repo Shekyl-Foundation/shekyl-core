@@ -5,7 +5,7 @@
 
 //! Up to `SESSIONS_PER_CLIENT` sessions to one daemon under one grant.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError, Weak};
 use std::time::Duration;
 
 use hyper::body::Bytes;
@@ -86,6 +86,10 @@ pub struct Pool {
     request: GrantSet,
     slots: Arc<Semaphore>,
     state: Mutex<PoolState>,
+    /// This pool, for its sweep ([`sweep`]), which must not keep it alive.
+    me: Weak<Pool>,
+    /// The sweep starts at the first lend, where a runtime is certain.
+    sweeping: Once,
 }
 
 #[derive(Default)]
@@ -179,30 +183,33 @@ fn store_idle(state: &mut PoolState, session: Session, generation: u64) {
     }
 }
 
-/// Which idle sessions survive `now`. The kept session stays whatever its
-/// age. A missing kept session is filled by the oldest extra, even one
-/// past [`EXTRA_SESSION_IDLE`], and every other extra past that limit goes.
-/// `fresh` is true for an extra the pool still holds.
-fn sweep_idle<T>(
-    kept: Option<T>,
-    mut extras: Vec<T>,
-    fresh: impl Fn(&T) -> bool,
-) -> (Option<T>, Vec<T>) {
-    let kept = kept.or_else(|| (!extras.is_empty()).then(|| extras.remove(0)));
-    extras.retain(|extra| fresh(extra));
-    (kept, extras)
+/// The next extra to close: the oldest one `expired` says has idled past
+/// [`EXTRA_SESSION_IDLE`]. The kept session stays whatever its age. A
+/// missing kept session is filled by the oldest extra first, even one past
+/// the limit, so the pool keeps one session while it has any.
+fn take_expired<T>(
+    kept: &mut Option<T>,
+    extras: &mut Vec<T>,
+    expired: impl Fn(&T) -> bool,
+) -> Option<T> {
+    if kept.is_none() && !extras.is_empty() {
+        *kept = Some(extras.remove(0));
+    }
+    let at = extras.iter().position(expired)?;
+    Some(extras.remove(at))
 }
 
-/// Apply [`sweep_idle`] to the pool's sessions, after dropping closed ones.
-fn settle(state: &mut PoolState, now: tokio::time::Instant) {
-    drop_closed(state);
-    let kept = state.kept.take();
-    let extras = std::mem::take(&mut state.extras);
-    let (kept, extras) = sweep_idle(kept, extras, |idle| {
-        now.duration_since(idle.since) < EXTRA_SESSION_IDLE
-    });
-    state.kept = kept;
-    state.extras = extras;
+/// Close the pool's extras as they idle past [`EXTRA_SESSION_IDLE`], every
+/// [`KEEPER_TICK`], for as long as anything holds the pool. It never dials,
+/// and it goes on after a stop, since a renewal can follow one.
+async fn sweep(pool: Weak<Pool>) {
+    loop {
+        tokio::time::sleep(KEEPER_TICK).await;
+        let Some(pool) = pool.upgrade() else {
+            return;
+        };
+        pool.close_expired();
+    }
 }
 
 /// Close a lent session that is not given back, and free its permit only
@@ -221,12 +228,45 @@ impl Pool {
     /// dialed until [`Self::open_kept`] or the first [`Self::lend`].
     #[must_use]
     pub fn new(target: ChannelTarget, request: GrantSet) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
             target,
             request,
             slots: Arc::new(Semaphore::new(SESSIONS_PER_CLIENT)),
             state: Mutex::new(PoolState::default()),
+            me: me.clone(),
+            sweeping: Once::new(),
         })
+    }
+
+    /// Close each extra idle past [`EXTRA_SESSION_IDLE`] on a free permit,
+    /// freed only once the close is sent ([`close_then_free`]), so no lend
+    /// dials while the node still counts it. With no permit free, every
+    /// session is lent and none is idle.
+    fn close_expired(&self) {
+        let now = tokio::time::Instant::now();
+        while let Ok(slot) = Arc::clone(&self.slots).try_acquire_owned() {
+            let expired = {
+                let mut state = self.state();
+                drop_closed(&mut state);
+                let PoolState { kept, extras, .. } = &mut *state;
+                take_expired(kept, extras, |idle| {
+                    now.duration_since(idle.since) >= EXTRA_SESSION_IDLE
+                })
+            };
+            let Some(Idle {
+                session,
+                generation,
+                ..
+            }) = expired
+            else {
+                return;
+            };
+            close_then_free(Lent {
+                session,
+                generation,
+                _slot: slot,
+            });
+        }
     }
 
     /// Renew the pool in place: no stop and no grant known, so the next
@@ -239,8 +279,9 @@ impl Pool {
     /// outcome of an open begun before it does not stop the renewed pool or
     /// set its grant. The sessions of the earlier generation stay parked,
     /// counted among the node's sessions for this key, until a lend takes
-    /// one: that lend closes it and waits for the close to be sent before
-    /// it dials, on the same permit. So the pool never holds more than
+    /// one or, as an extra, it idles out. A lend that takes one closes it
+    /// and waits for the close to be sent before it dials, on the same
+    /// permit. So the pool never holds more than
     /// [`SESSIONS_PER_CLIENT`] sessions across the renewal, and never dials
     /// one past them while the node may still count a closed one.
     pub fn renew(&self) {
@@ -299,6 +340,8 @@ impl Pool {
     /// [`ChannelFault::PoolFull`] when none came free in time; the pool's
     /// stop; or why a new session did not open.
     pub async fn lend(&self) -> Result<Lent, ChannelFault> {
+        self.sweeping
+            .call_once(|| drop(tokio::spawn(sweep(self.me.clone()))));
         if let Some(stopped) = self.stopped() {
             return Err(stopped);
         }
@@ -473,8 +516,8 @@ impl Pool {
         response
     }
 
-    /// Close extras idle longer than [`EXTRA_SESSION_IDLE`], keeping one,
-    /// and open the kept session again when the daemon has closed it.
+    /// Open the kept session again when the daemon has closed it. The
+    /// pool's own sweep closes its idle extras.
     ///
     /// When the pool stops, `ended` receives the fault and this returns.
     /// A revocation found here, with no request in flight, is the same
@@ -488,7 +531,7 @@ impl Pool {
             }
             let reopen = {
                 let mut state = self.state();
-                settle(&mut state, tokio::time::Instant::now());
+                drop_closed(&mut state);
                 state.kept.is_none()
                     && state.extras.is_empty()
                     && self.slots.available_permits() == SESSIONS_PER_CLIENT
@@ -615,28 +658,33 @@ mod tests {
         assert_eq!(fault, revoked);
     }
 
-    /// The kept session stays however long it idles. An extra past
-    /// [`EXTRA_SESSION_IDLE`] goes, unless it is promoted into the empty
-    /// kept slot. Red edit: return `kept` unchanged from `sweep_idle` and
-    /// skip `extras.remove(0)`, and a closed kept session takes its oldest
-    /// extra with it.
+    /// The kept session stays however long it idles, and the oldest extra
+    /// fills a missing kept session even past the limit. Of the rest, the
+    /// oldest extra past [`EXTRA_SESSION_IDLE`] is closed first, one at a
+    /// time; a fresh one stays. Red edit: skip the promotion in
+    /// `take_expired`, and a closed kept session takes its oldest extra
+    /// with it.
     #[test]
     fn the_kept_session_stays_and_idle_extras_go() {
         let now = tokio::time::Instant::now() + Duration::from_secs(3_600);
         let old = now - EXTRA_SESSION_IDLE - Duration::from_secs(1);
+        let older = old - Duration::from_secs(1);
         let fresh = now - Duration::from_secs(1);
-        let still = |since: &tokio::time::Instant| now.duration_since(*since) < EXTRA_SESSION_IDLE;
+        let expired =
+            |since: &tokio::time::Instant| now.duration_since(*since) >= EXTRA_SESSION_IDLE;
 
-        let (kept, extras) = sweep_idle(Some(old), vec![old, fresh], still);
-        assert_eq!(kept, Some(old));
-        assert_eq!(extras, vec![fresh]);
+        let (mut kept, mut extras) = (Some(older), vec![old, fresh]);
+        assert_eq!(take_expired(&mut kept, &mut extras, expired), Some(old));
+        assert_eq!(take_expired(&mut kept, &mut extras, expired), None);
+        assert_eq!((kept, extras), (Some(older), vec![fresh]));
 
-        let (kept, extras) = sweep_idle(None, vec![old, fresh], still);
-        assert_eq!(kept, Some(old));
-        assert_eq!(extras, vec![fresh]);
+        let (mut kept, mut extras) = (None, vec![older, old, fresh]);
+        assert_eq!(take_expired(&mut kept, &mut extras, expired), Some(old));
+        assert_eq!(take_expired(&mut kept, &mut extras, expired), None);
+        assert_eq!((kept, extras), (Some(older), vec![fresh]));
 
-        let (kept, extras) = sweep_idle(None, Vec::<tokio::time::Instant>::new(), still);
+        let (mut kept, mut extras) = (None, Vec::<tokio::time::Instant>::new());
+        assert_eq!(take_expired(&mut kept, &mut extras, expired), None);
         assert!(kept.is_none());
-        assert!(extras.is_empty());
     }
 }
