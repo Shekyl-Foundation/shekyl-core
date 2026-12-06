@@ -272,10 +272,7 @@ pub mod schedule;
 pub mod seed;
 #[cfg(feature = "pipeline")]
 pub mod sequencer;
-#[cfg(all(
-    feature = "pipeline",
-    any(test, feature = "bench-internals", feature = "chain-l")
-))]
+#[cfg(all(feature = "pipeline", any(test, feature = "chain-l")))]
 pub(crate) mod snapshot;
 // The live arrival path: one door, the router, the connector.
 #[cfg(feature = "pipeline")]
