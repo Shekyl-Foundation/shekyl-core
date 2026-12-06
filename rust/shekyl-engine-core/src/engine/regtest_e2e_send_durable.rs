@@ -162,8 +162,9 @@ async fn each_stop_signal_closes_the_wallet() {
         ignored.is_empty(),
         "this test was launched with {} ignored, and every server it spawns would inherit \
          the ignore and honour it, so that stop could never close the wallet. `nohup` \
-         ignores SIGHUP and a non-interactive `&` ignores SIGINT: launch the test without \
-         them (`setsid -f` or an interactive shell)",
+         ignores SIGHUP and a non-interactive `&` ignores SIGINT. Launch it with \
+         `setsid -f env --default-signal=INT,HUP`, or from an interactive shell whose \
+         stops are not ignored: `setsid -f` alone detaches but keeps an ignore it inherits",
         ignored.join(" and ")
     );
 

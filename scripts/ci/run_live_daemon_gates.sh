@@ -73,15 +73,24 @@
 # is ever removed, the split loses its justification and the slow gates
 # move back to ARMED.
 #
-# LAUNCHING A LONG RUN ON A HOST. Start this script with `setsid -f` (or
-# from an interactive shell), never with `nohup` or a background `&` from
-# a script. `nohup` starts it with SIGHUP ignored, and a non-interactive
-# shell's `&` starts it with SIGINT ignored. A non-interactive shell cannot
-# trap or reset a signal it was started with ignored, so this script cannot
-# repair such a launch. Every process it spawns inherits the ignore, the
-# wallet server honours it, and a stop the gates send would then never
-# arrive. each_stop_signal_closes_the_wallet (ARMED) reads its own start
-# and refuses such a launch at once, naming the ignored signal.
+# LAUNCHING A LONG RUN ON A HOST. Start this script with
+#   setsid -f env --default-signal=INT,HUP scripts/ci/run_live_daemon_gates.sh
+# (or from an interactive shell whose stops are not ignored), never with
+# `nohup` or a background `&` from a script. `nohup` starts it with SIGHUP
+# ignored, and a non-interactive shell's `&` starts it with SIGINT ignored.
+# A non-interactive shell cannot trap or reset a signal it was started with
+# ignored, so this script's own `trap` cannot undo such a launch. Every
+# process it spawns inherits the ignore, the wallet server honours it, and
+# a stop the gates send would then never arrive.
+# each_stop_signal_closes_the_wallet (ARMED) reads its own start and
+# refuses such a launch at once, naming the ignored signal.
+#
+# `setsid -f` puts the run in a session of its own, so closing the login
+# cannot hang it up, but it keeps any ignore it inherits: launched from
+# inside a `nohup` or a script's `&`, it still passes the ignore on.
+# `env --default-signal` (GNU coreutils) resets SIGINT and SIGHUP to their
+# defaults before the script starts, so the line above works from any
+# shell.
 
 set -euo pipefail
 
