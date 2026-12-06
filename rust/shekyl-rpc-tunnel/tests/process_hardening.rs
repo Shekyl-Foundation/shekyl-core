@@ -30,6 +30,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use shekyl_os_account::private_file::write_private;
+use shekyl_os_account::test_fixture;
+
 const NAME: &str = "a_running_tunnel_is_hardened";
 
 /// How long the tunnel has to dial the listener.
@@ -46,12 +49,13 @@ fn bundle_file(dir: &Path) -> PathBuf {
     path
 }
 
-/// An empty configuration file of the test's own. Every run names it, so no
+/// An empty configuration file of the test's own, written private so the
+/// configuration file's writer rule passes it. Every run names it, so no
 /// file of the host's account is read; the tunnel's `config-file` takes a
 /// path only.
 fn config_file(dir: &Path) -> PathBuf {
     let path = dir.join("tunnel.toml");
-    std::fs::write(&path, "").expect("write the configuration file");
+    write_private(&path, b"").expect("write the configuration file");
     path
 }
 
@@ -78,7 +82,9 @@ fn a_running_tunnel_is_hardened() {
     }
     from_outside::assert_the_control_shows_the_subject(NAME);
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    // The fixture root: no world-writable ancestor, as the writer rule
+    // requires of the configuration file's directories.
+    let dir = test_fixture::tempdir().expect("a fixture directory");
     let bundle = bundle_file(dir.path());
     let config = config_file(dir.path());
     let key = key_file(dir.path(), &config);
