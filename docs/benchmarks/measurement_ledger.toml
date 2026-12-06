@@ -311,6 +311,7 @@ stale_through = [
   { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
   { through = "a615d5d476227effa6fc61848f7d0ea6fa380e6e", note = "Doc only in shekyl-pow-randomx: the rounding oracle's residual_sign (fpu_rounding/oracle.rs, cfg(test)) says it runs under round-to-nearest. No code changes; the cost is unchanged." },
   { through = "fef02a37d454720077b331c328f6c32992eaf7f5", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes a normal's unbiased exponent as Option and calls two_sum for the addend's error. No shipped code changes; the cost is unchanged. The rows stay stale." },
+  { through = "1bc0e8b648b17f699531a9ddb7e16cd3da1c2097", note = "Comments only in this path set: 1bc0e8b648 gives each unsafe block its own SAFETY comment and turns on clippy's undocumented_unsafe_blocks and unnecessary_safety_comment, which change no generated code (and rewords a comment in shekyl-pow-randomx's vm.rs). Nothing these rows price moves; they stay stale." },
 ]
 
 [[constant]]
@@ -837,6 +838,7 @@ cleared = [
   { through = "6ecc1155ec178d61e538e359591e50dcbc21a697", reason = "runtime.rs changes only a test: the accept-loop test calls signer_at_synced_tip without a width. SERVING_NICE and the runtime are unchanged. The BA-T5 session 3 T1 capture still prices this tree." },
   { through = "be9d8ab307dd7084cd98afe86228d6c754b509b6", reason = "Adds LOWERS_THREADS, a constant set in the same cfg arms that pick the call, and a test of it. The lowering call, SERVING_NICE 19 and the runtime are unchanged. The BA-T5 session 3 T1 capture still prices this tree." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", reason = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
+  { through = "1bc0e8b648b17f699531a9ddb7e16cd3da1c2097", reason = "Comments only in this path set: 1bc0e8b648 gives each unsafe block its own SAFETY comment and turns on clippy's undocumented_unsafe_blocks and unnecessary_safety_comment, which change no generated code (shekyl-thread-priority's getpriority and errno blocks). The nice value the row sets does not move." },
 ]
 
 [[constant]]
@@ -1647,6 +1649,7 @@ stale_through = [
   { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
   { through = "a615d5d476227effa6fc61848f7d0ea6fa380e6e", note = "Doc only in shekyl-pow-randomx: the rounding oracle's residual_sign (fpu_rounding/oracle.rs, cfg(test)) says it runs under round-to-nearest. No code changes; the cost is unchanged." },
   { through = "fef02a37d454720077b331c328f6c32992eaf7f5", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes a normal's unbiased exponent as Option and calls two_sum for the addend's error. Cache derivation runs no floating-point instruction and is unchanged. The row stays stale." },
+  { through = "1bc0e8b648b17f699531a9ddb7e16cd3da1c2097", note = "Comments only in this path set: 1bc0e8b648 gives each unsafe block its own SAFETY comment and turns on clippy's undocumented_unsafe_blocks and unnecessary_safety_comment, which change no generated code (vm.rs's pool-reuse comment is reworded). The cost is unchanged; the row stays stale." },
 ]
 
 [[constant]]
@@ -1677,6 +1680,7 @@ stale_through = [
   { through = "200f4b44ba43f983dc4bcc309d8a45a83129c4e2", note = "Test harness only: the instruction loop's cfg(test) watch, FDIV_M counted once per execute_program, and the hash-level tests moved beside vm.rs. record_census exists only under cfg(test), so a production VmState gains no field and no heap allocation. The per-call Vm allocation the capture timed is unchanged." },
   { through = "e53a0423256c0d87d7259823bd1f67159cca3e52", note = "A test-file attribute (#![cfg(test)] in vm/subnormal_tests.rs) and a doc comment in vm.rs; VmState and the per-call Vm allocation are unchanged." },
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", note = "The rustc 1.97.1 pin (#1628): one comment in vm.rs; no code the per-call Vm allocation runs is changed. The pin is also a channel move, which a compiler-built row hears through its [[toolchain]] entry, not here." },
+  { through = "1bc0e8b648b17f699531a9ddb7e16cd3da1c2097", note = "Comments only in this path set: 1bc0e8b648 gives each unsafe block its own SAFETY comment and turns on clippy's undocumented_unsafe_blocks and unnecessary_safety_comment, which change no generated code (vm.rs's pool-reuse comment is reworded). The cost is unchanged; the row stays stale." },
 ]
 
 [[constant]]
@@ -1869,6 +1873,7 @@ stale_through = [
 cleared = [
   { through = "80990036563bb09cc787c9d4323a345e79ae02be", reason = "The commit that sets HASH_CPU_NANOS from this capture: hash_budget.rs takes the measured figure and its interval test the new 5,340 ms. No hashing code changes, so the capture prices this tree." },
   { through = "fef02a37d454720077b331c328f6c32992eaf7f5", reason = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes a normal's unbiased exponent as Option and calls two_sum for the addend's error. No shipped code changes, so the capture still prices this tree." },
+  { through = "1bc0e8b648b17f699531a9ddb7e16cd3da1c2097", reason = "Comments only in this path set: 1bc0e8b648 gives each unsafe block its own SAFETY comment and turns on clippy's undocumented_unsafe_blocks and unnecessary_safety_comment, which change no generated code (vm.rs's pool-reuse comment is reworded). The hash cost the row prices does not move." },
 ]
 crypto_exempt = { class = "shared-types", reason = "The RPC hash budget: RandomX hashing; the measured path proves and verifies nothing." }
 
