@@ -171,10 +171,11 @@ jobs:
     # One number for both legs (the timeout gate takes a whole number), set
     # generously below the hosted maximum for the first nightly runs and
     # tightened from their times (ruled 2026-11-22). Measured on the hosted
-    # runner: the slow leg 146 to 159 minutes on dev, 2026-11-18 to 20,
-    # before the body-fill walks joined it and after they left; the embargo
-    # leg 43 minutes on its first run (2026-11-22, a dispatch on this
-    # branch). 330 is about twice the slow leg.
+    # runner: the slow leg 163 minutes with the body-fill walks in it
+    # (2026-12-05, a dispatch of the branch that moved them here; their
+    # part, Chain L's snapshots and the two walks, about 26 minutes); the
+    # embargo leg 43 minutes on its first run (2026-11-22, a dispatch on
+    # this branch). 330 is about twice the slow leg.
     timeout-minutes: 330
     strategy:
       fail-fast: false
