@@ -110,7 +110,7 @@ CLIENT_CUT = (
     "shekyl-p-transport",
     "shekyl-tor-control-client",
     "shekyl-tor-control-wallet",
-    "shekyl-tor-control-daemon",
+    "shekyl-tor-supervisor",
 )
 
 # Crates whose closure must never carry a SOCKS dial at all. Consensus, the

@@ -145,6 +145,7 @@ impl Service {
     }
 
     /// Ask for a clean stop (`SIGTERM`) and wait for it.
+    #[allow(unsafe_code)]
     fn stop(&mut self) -> ExitStatus {
         let pid = libc::pid_t::try_from(self.child.id()).expect("a pid");
         // SAFETY: signals this test's own child.
@@ -195,6 +196,7 @@ fn free_port() -> u16 {
         .port()
 }
 
+#[allow(unsafe_code)]
 fn running_as_root() -> bool {
     // SAFETY: no preconditions.
     unsafe { libc::geteuid() == 0 }

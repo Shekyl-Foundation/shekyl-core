@@ -36,7 +36,8 @@ use shekyl_tor_control_client::control::{
 use shekyl_tor_control_client::directory_cache;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 
-use crate::data_dir::{EphemeralDataDir, KeptLog};
+use crate::data_dir::{DataDirs, EphemeralDataDir, InstanceDir, KeptLog};
+use crate::ClaimedRoot;
 
 mod asker;
 mod kept;
@@ -44,6 +45,7 @@ mod spawn;
 
 pub use asker::ControlAsker;
 pub use kept::KeptSave;
+pub(crate) use spawn::ProcessLaunch;
 pub use spawn::{KeptDataDir, LaunchFailure, RespawnKept, SpawnError};
 
 /// Bound on the whole teardown sequence (graceful actor stop + child reap),
@@ -58,8 +60,8 @@ const REAP_TIMEOUT: Duration = Duration::from_secs(15);
 /// 13 ms; x86 max 7 ms).
 const FLOOR_DELETE_MAX_MS: u64 = 13;
 
-/// How long a stop waits for a tombstone's delete: ten times
-/// [`FLOOR_DELETE_MAX_MS`], provisioned at the floor device. A delete that
+/// How long a stop waits for a tombstone's delete: ten times the longest
+/// delete measured on the floor device (13 ms, `TSR-M10`). A delete that
 /// outlives it costs nothing but disk until the next start's sweep, so the
 /// bound need not cover every delete, only keep the stop from waiting on a
 /// stalled card. The daemon's runtime ends without waiting for a delete still
@@ -76,7 +78,8 @@ const DEL_ONION_UNKNOWN: u16 = 552;
 ///
 /// Every instance-identifying input is a parameter (PWD-E9): the binary
 /// witness and the DataDirectory *parent* arrive from the caller; this crate
-/// creates a unique subdirectory and retires it on teardown. The onion's ports
+/// creates the directory in it, per boot or durable as [`DataDirs`] says, and
+/// retires a per-boot one on teardown. The onion's ports
 /// are *not* here — they belong to [`DaemonTorControl::publish`], which runs
 /// after the caller has bound its inbound listener.
 pub struct DaemonTorConfig {
@@ -84,8 +87,11 @@ pub struct DaemonTorConfig {
     /// The caller runs `binary::discover_and_verify` (or `_at`); this crate
     /// cannot skip the gate because the type is the gate.
     pub tor_binary: VerifiedTorBinary,
-    /// Parent of this boot's data directory.
-    pub data_dir_parent: PathBuf,
+    /// The instance's root: this boot's data directory, the directory cache
+    /// and a persistent onion's guards all live in it.
+    pub root: Arc<ClaimedRoot>,
+    /// Whether the launch takes a new directory or the root's durable one.
+    pub dirs: DataDirs,
     /// Events the supervisor reads. One sink lives for the boot; each
     /// incarnation gets a clone.
     pub events: EventSink,
@@ -146,9 +152,8 @@ pub enum DaemonTorPublishError {
         /// The refused target.
         target: SocketAddr,
     },
-    /// The OS CSPRNG refused to produce a per-boot secret (the onion key,
-    /// or the probe's isolation pair). No fallback by design — a weaker
-    /// source would mint a guessable service key.
+    /// The OS CSPRNG refused to produce the per-boot onion key. No fallback
+    /// by design — a weaker source would mint a guessable service key.
     SeedRng,
     /// The control round-trip failed.
     Control(ControlError),
@@ -261,9 +266,9 @@ pub struct DaemonTorControl {
     handshake: Option<oneshot::Sender<()>>,
     /// Where a persistent onion's guards are written back at a clean stop.
     guard_state: Option<directory_cache::GuardState>,
-    /// Declared last so a plain drop retires the directory after the actor
+    /// Declared last so a plain drop retires a per-boot directory after the actor
     /// (and therefore the child) has been dropped.
-    data_dir: Option<EphemeralDataDir>,
+    data_dir: Option<InstanceDir>,
 }
 
 impl DaemonTorControl {
@@ -277,7 +282,7 @@ impl DaemonTorControl {
     /// `None` after a stop has taken it.
     #[must_use]
     pub fn data_path(&self) -> Option<&Path> {
-        self.data_dir.as_ref().map(EphemeralDataDir::path)
+        self.data_dir.as_ref().map(InstanceDir::path)
     }
 
     /// Bootstrap reached the ready gate.
@@ -464,8 +469,9 @@ impl DaemonTorControl {
     /// Bounded teardown at the daemon's stop (`TOR_SUPERVISOR.md` §4.7): the
     /// actor's graceful stop, which closes the owning control connection and
     /// reaps the child within `SHUTDOWN_GRACE`, killing it past that; then the
-    /// cache and guard write-back; then the directory is retired and its
-    /// tombstone deleted under [`TOMBSTONE_DELETE_BOUND`]. On a wedged actor,
+    /// cache and guard write-back; then a per-boot directory is retired and
+    /// its tombstone deleted under [`TOMBSTONE_DELETE_BOUND`]. A durable
+    /// directory stays. On a wedged actor,
     /// kill and proceed — the child reap is backstopped by `kill_on_drop` and
     /// by the owning control connection, whose close exits tor.
     pub async fn shutdown(mut self) -> Teardown {
@@ -475,8 +481,8 @@ impl DaemonTorControl {
         // stay. A respawn stop is this same write-back.
         let saved = self.save_kept(&exit).await;
         let retirement = match self.data_dir.take() {
-            Some(dir) => Some(retire(dir).await),
-            None => None,
+            Some(InstanceDir::PerBoot(dir)) => Some(retire(dir).await),
+            Some(InstanceDir::Durable(_)) | None => None,
         };
         Teardown {
             exit,
@@ -501,8 +507,12 @@ impl DaemonTorControl {
             return not_due();
         };
         let data_dir = dir.path().to_path_buf();
+        let cache_dir = dir.root().cache_dir();
         let guards = self.guard_state.clone();
-        match tokio::task::spawn_blocking(move || kept::save_from(&data_dir, guards.as_ref())).await
+        match tokio::task::spawn_blocking(move || {
+            kept::save_from(&cache_dir, &data_dir, guards.as_ref())
+        })
+        .await
         {
             Ok(saved) => saved,
             Err(join) => {
@@ -555,7 +565,7 @@ pub struct Teardown {
     /// The directory cache and, for a persistent onion, its guards.
     pub saved: KeptSave,
     /// What became of the directory and Tor's log. `None` when the control
-    /// held no directory.
+    /// held no directory, or held the durable one, which is not retired.
     pub retirement: Option<Retirement>,
 }
 
@@ -724,10 +734,21 @@ pub(crate) mod tests {
         }
     }
 
-    fn config_with(binary: VerifiedTorBinary, data_dir_parent: PathBuf) -> DaemonTorConfig {
+    /// `dir`, made owner-only and claimed as an instance's root.
+    fn claimed(dir: &Path) -> Arc<ClaimedRoot> {
+        crate::root::owner_only(dir);
+        Arc::new(
+            crate::InstanceRoot::at(dir)
+                .claim()
+                .expect("the root is claimed"),
+        )
+    }
+
+    fn config_with(binary: VerifiedTorBinary, root: Arc<ClaimedRoot>) -> DaemonTorConfig {
         DaemonTorConfig {
             tor_binary: binary,
-            data_dir_parent,
+            dirs: crate::DataDirs::PerBoot,
+            root,
             events: EventSink::unsubscribed(),
             reply_deadline: Duration::from_secs(30),
             socks_timeout: SocksTimeout::TorDefault,
@@ -740,19 +761,22 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn missing_binary_fails_start_loudly() {
         let dir = tempfile::tempdir().unwrap();
+        let root = claimed(dir.path());
         let config = config_with(
             VerifiedTorBinary::unchecked_for_test(PathBuf::from("/nonexistent/tor")),
-            dir.path().to_path_buf(),
+            Arc::clone(&root),
         );
         match DaemonTorControl::launch(config).await {
             Err(DaemonTorStartError::Control(_) | DaemonTorStartError::Died(_)) => {}
             other => panic!("expected Control/Died, got {other:?}"),
         }
         // A failed start retires its directory. A tombstone may remain when
-        // its delete outlived the bound; a live directory may not.
+        // its delete outlived the bound; a live directory may not. The
+        // root's lock file is the root's.
         let leftovers: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name != crate::LOCK_FILE_NAME)
             .collect();
         assert!(
             leftovers.iter().all(|name| name.ends_with(".tomb")),
@@ -767,11 +791,12 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_fresh_directory_keeps_the_replaced_incarnations_log() {
         let parent = tempfile::tempdir().unwrap();
+        let root = claimed(parent.path());
         let older = parent.path().join("ephemeral-tor-0000000000000000.log");
         std::fs::write(&older, b"an older incarnation").unwrap();
         let config = config_with(
             VerifiedTorBinary::unchecked_for_test(PathBuf::from("/nonexistent/tor")),
-            parent.path().to_path_buf(),
+            Arc::clone(&root),
         );
         let old = match DaemonTorControl::spawn_keeping(config, std::future::pending()).await {
             Err(SpawnError::Launch(failure)) => failure.directory,
@@ -785,7 +810,7 @@ pub(crate) mod tests {
         )
         .unwrap();
 
-        let retirement = old.replace().await;
+        let retirement = old.replace().await.expect("a per-boot directory retires");
         let KeptLog::Kept(kept) = retirement.log else {
             panic!(
                 "the replaced incarnation's log is kept: {:?}",
@@ -819,10 +844,10 @@ pub(crate) mod tests {
         let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
 
         let parent = tempfile::tempdir().unwrap();
-        let mut boot1 =
-            DaemonTorControl::launch(config_with(binary.clone(), parent.path().to_path_buf()))
-                .await
-                .expect("first boot start");
+        let root = claimed(parent.path());
+        let mut boot1 = DaemonTorControl::launch(config_with(binary.clone(), Arc::clone(&root)))
+            .await
+            .expect("first boot start");
         wait_for_the_network(&mut boot1).await;
         let identity1 = DaemonTorControl::mint_identity().expect("identity");
         assert_eq!(
@@ -865,7 +890,7 @@ pub(crate) mod tests {
         assert!(teardown.exit.is_some(), "teardown must observe a real reap");
         assert_retired_beside_the_cache(parent.path(), &teardown);
 
-        let mut boot2 = DaemonTorControl::launch(config_with(binary, parent.path().to_path_buf()))
+        let mut boot2 = DaemonTorControl::launch(config_with(binary, Arc::clone(&root)))
             .await
             .expect("second boot start");
         wait_for_the_network(&mut boot2).await;
@@ -910,7 +935,8 @@ pub(crate) mod tests {
         }
         let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
         let parent = tempfile::tempdir().unwrap();
-        let mut boot = DaemonTorControl::launch(config_with(binary, parent.path().to_path_buf()))
+        let root = claimed(parent.path());
+        let mut boot = DaemonTorControl::launch(config_with(binary, Arc::clone(&root)))
             .await
             .expect("cold start");
         assert!(
@@ -941,10 +967,10 @@ pub(crate) mod tests {
         })
     }
 
-    /// After a clean stop the parent holds the cache, Tor's kept log, and a
-    /// tombstone only when its delete outlived the bound; no live directory
-    /// (`TOR_SUPERVISOR.md` §4.7, §4.10). The kept log is Tor's own: it says
-    /// Tor bootstrapped.
+    /// After a clean stop the root holds its lock file, the cache, Tor's kept
+    /// log, and a tombstone only when its delete outlived the bound; no live
+    /// directory (`TOR_SUPERVISOR.md` §4.7, §4.10). The kept log is Tor's
+    /// own: it says Tor bootstrapped.
     fn assert_retired_beside_the_cache(parent: &std::path::Path, teardown: &Teardown) {
         let retirement = teardown
             .retirement
@@ -956,20 +982,25 @@ pub(crate) mod tests {
         let said = std::fs::read_to_string(log).expect("the kept log");
         assert!(said.contains("Bootstrapped 100%"), "Tor's own log: {said}");
         let mut expected = vec![
+            std::ffi::OsString::from(crate::LOCK_FILE_NAME),
             std::ffi::OsString::from(crate::data_dir::CACHE_DIR_NAME),
             log.file_name().expect("named").to_owned(),
         ];
-        match &retirement.tombstone {
-            TombstoneEnd::Deleted => {}
+        // A delete that outlived the bound is still running: the tombstone
+        // is there or already gone when the root is listed, and either is
+        // the stop's promise (a Windows run met it gone).
+        let outlived = match &retirement.tombstone {
+            TombstoneEnd::Deleted => None,
             TombstoneEnd::Outlived(tombstone) => {
-                expected.push(tombstone.file_name().expect("named").to_owned());
+                Some(tombstone.file_name().expect("named").to_owned())
             }
             other => panic!("the tombstone ends: {other:?}"),
-        }
+        };
         expected.sort();
         let mut names: Vec<_> = std::fs::read_dir(parent)
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
+            .filter(|name| Some(name) != outlived.as_ref())
             .collect();
         names.sort();
         assert_eq!(
@@ -998,10 +1029,10 @@ pub(crate) mod tests {
         let heard = |death| tokio::time::timeout(Duration::from_secs(30), death);
 
         let dir = tempfile::tempdir().unwrap();
-        let killed =
-            DaemonTorControl::launch(config_with(binary.clone(), dir.path().to_path_buf()))
-                .await
-                .expect("start");
+        let root = claimed(dir.path());
+        let killed = DaemonTorControl::launch(config_with(binary.clone(), Arc::clone(&root)))
+            .await
+            .expect("start");
         let death = tokio::spawn(killed.death());
         // Under the spawn lock, as every spawn in a crate that launches tor
         // is (TOR_SUPERVISOR.md 4.7): a child started in the launch window
@@ -1023,7 +1054,8 @@ pub(crate) mod tests {
         let _exit_after_kill = killed.shutdown().await;
 
         let dir = tempfile::tempdir().unwrap();
-        let stopped = DaemonTorControl::launch(config_with(binary, dir.path().to_path_buf()))
+        let root = claimed(dir.path());
+        let stopped = DaemonTorControl::launch(config_with(binary, Arc::clone(&root)))
             .await
             .expect("start");
         let death = tokio::spawn(stopped.death());

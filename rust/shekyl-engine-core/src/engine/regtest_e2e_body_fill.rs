@@ -379,7 +379,7 @@ impl Draws {
 ///    shard; the refusal names the node's recovery fetch, the only way the
 ///    bodies come back (§6.5.4). The reconcile's alarm says the same.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "body-fill-complete-tree lane (run_live_daemon_gates.sh ARMED_BODY_FILL_COMPLETE_TREE): requires SHEKYLD_BIN and the fetched chain-l; stakes on Chain L's cut and walks past the discard boundary"]
+#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN and the fetched chain-l; stakes on Chain L's cut and walks past the discard boundary"]
 async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
     let (daemon, at) = start_at("body-fill-complete-tree").await;
     let seed = shekyl_harness_wallet::HARNESS_SEED;
@@ -652,7 +652,7 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
 /// filled or posted; the final shard, filled while the node holds it, posts
 /// at its first admissible join (§6.5.2) and is served.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "body-fill-market lane (run_live_daemon_gates.sh ARMED_BODY_FILL_MARKET): requires SHEKYLD_BIN and the fetched chain-l; stakes a market bond onto a shard closed on Chain L"]
+#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN and the fetched chain-l; stakes a market bond onto a shard closed on Chain L"]
 async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves() {
     let started = Instant::now();
     let (daemon, at) = start_at("body-fill-market").await;

@@ -181,6 +181,7 @@ fn p2_dacl_is_protected() {
 /// Predicted: `Err`, never a silent join. This is WP-D3 mitigation (1); if it
 /// joins, squatting stops being DoS-only even on the self-hosted path.
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn p3_first_pipe_instance_refuses_a_taken_name() {
     use tokio::net::windows::named_pipe::ServerOptions;
 
@@ -228,6 +229,7 @@ async fn p3_first_pipe_instance_refuses_a_taken_name() {
 /// any pipe created without an explicit owner would be refused by our own peer
 /// check on an admin account, which production never does.
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn p7_unlabelled_pipe_is_read_as_medium() {
     use tokio::net::windows::named_pipe::ServerOptions;
 
@@ -258,6 +260,7 @@ async fn p7_unlabelled_pipe_is_read_as_medium() {
 
 /// P-5 — the peer check must accept our own pipe.
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn p5_peer_check_accepts_our_own_pipe() {
     use tokio::net::windows::named_pipe::ServerOptions;
 
@@ -284,6 +287,7 @@ async fn p5_peer_check_accepts_our_own_pipe() {
 /// A check that never refuses is the fail-open shape this project has now hit
 /// six times; asserting the happy path alone would repeat it exactly.
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn p6_peer_check_refuses_a_mismatched_owner() {
     use tokio::net::windows::named_pipe::ServerOptions;
 
@@ -355,6 +359,7 @@ fn p8_disk_probe_is_sane_and_refuses_a_bad_path() {
 /// here would mean a hostile server presenting a broken label is treated as
 /// trusted.
 #[test]
+#[allow(unsafe_code)]
 fn p14_truncated_label_ace_is_refused() {
     use windows_sys::Win32::Security::ACL;
 

@@ -72,7 +72,7 @@ use shekyl_daemon_rpc::submit::{
 use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
 use shekyl_fcmp::MAX_TREE_DEPTH;
 use shekyl_mempool::owner::{Answer, OfferReply};
-use shekyl_mempool::{judge, stateless, Admission, Judged, KeyImages};
+use shekyl_mempool::{judge, stateless, Admission, AtTip, Judged, KeyImages};
 use shekyl_rpc_types::wire::tx::{Rejection, Verdict};
 use shekyl_tx_builder::{
     encode_final_tx, phase1_payload_hashes, sign_pqc_auths, sign_transaction,
@@ -216,14 +216,16 @@ fn step1(chain: &MockChain, tx: &Transaction) -> Result<StatelessPass, InvalidBl
 /// The whole door for `tx` over `chain`, as the owner runs it.
 fn door(chain: &MockChain, tx: &Transaction) -> Judged {
     chain.with_view(|view| {
+        let at = AtTip::read(&view, RuleSet::GENESIS)
+            .unwrap_or_else(|fault| panic!("the harness view never faults: {fault:?}"));
         judge(
             tx,
             &view,
+            &at,
             &KeyImages::default(),
-            &RuleSet::GENESIS,
             &NETWORK,
             &AdmissionPolicy::GENESIS,
-            None,
+            shekyl_mempool::Kept::default(),
         )
         .unwrap_or_else(|fault| panic!("the harness view never faults: {fault:?}"))
     })

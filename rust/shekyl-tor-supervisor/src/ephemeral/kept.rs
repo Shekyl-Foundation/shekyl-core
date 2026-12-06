@@ -16,7 +16,6 @@ use std::path::Path;
 use shekyl_tor_control_client::directory_cache::{self, DirectoryCache, GuardState};
 
 use super::CacheSave;
-use crate::data_dir::CACHE_DIR_NAME;
 
 /// What a clean stop wrote back. `guards` is `None` for a per-boot onion,
 /// which keeps none.
@@ -50,17 +49,15 @@ pub(super) fn install_into(
     Ok(copied)
 }
 
-/// Write the cache and the guards back from `data_dir`. Each destination is
-/// judged on its own: a cache with no parent is not due, and the guards still
-/// try their own directory. A failure of one leaves the other's previous files.
-pub(super) fn save_from(data_dir: &Path, guards: Option<&GuardState>) -> KeptSave {
-    let cache = match data_dir.parent() {
-        Some(parent) => {
-            let cache = DirectoryCache::at(parent.join(CACHE_DIR_NAME));
-            outcome(save_cache(&cache, data_dir))
-        }
-        None => CacheSave::NotDue,
-    };
+/// Write the cache back to `cache_dir` and the guards back to their own
+/// directory, both from `data_dir`. Each destination is judged on its own: a
+/// failure of one leaves the other's previous files.
+pub(super) fn save_from(
+    cache_dir: &Path,
+    data_dir: &Path,
+    guards: Option<&GuardState>,
+) -> KeptSave {
+    let cache = outcome(save_cache(&DirectoryCache::at(cache_dir), data_dir));
     let guards = guards.map(|guards| outcome(guards.save_from(data_dir)));
     KeptSave { cache, guards }
 }
@@ -82,6 +79,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
+    use crate::data_dir::CACHE_DIR_NAME;
 
     /// A directory removed when the test ends, including on a panic.
     struct Scratch(PathBuf);
@@ -120,7 +118,7 @@ mod tests {
         std::fs::write(data.join("state"), b"guards").unwrap();
         let guards = GuardState::for_onion(root, "one");
 
-        let saved = save_from(&data, Some(&guards));
+        let saved = save_from(&root.join(CACHE_DIR_NAME), &data, Some(&guards));
         assert!(matches!(saved.cache, CacheSave::Saved), "{:?}", saved.cache);
         assert!(matches!(saved.guards, Some(CacheSave::Saved)));
         assert_eq!(
@@ -132,7 +130,7 @@ mod tests {
             b"guards"
         );
 
-        let per_boot = save_from(&data, None);
+        let per_boot = save_from(&root.join(CACHE_DIR_NAME), &data, None);
         assert!(matches!(per_boot.cache, CacheSave::Saved));
         assert!(per_boot.guards.is_none());
 
@@ -141,11 +139,5 @@ mod tests {
         let copied = install_into(&root.join(CACHE_DIR_NAME), &fresh, Some(&guards)).unwrap();
         assert_eq!(copied, ["cached-certs"]);
         assert_eq!(std::fs::read(fresh.join("state")).unwrap(), b"guards");
-
-        // A path with no parent has nowhere to put the cache. The guards,
-        // when this boot has none, stay absent.
-        let orphan = save_from(Path::new(""), None);
-        assert!(matches!(orphan.cache, CacheSave::NotDue));
-        assert!(orphan.guards.is_none());
     }
 }

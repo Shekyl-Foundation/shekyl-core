@@ -75,6 +75,9 @@ use shekyl_types::{
 };
 use shekyl_units::AtomicUnits;
 
+use shekyl_mempool::owner::NodeDoor;
+use shekyl_mempool::TipChange;
+
 use crate::schedule::ChainRules;
 
 #[path = "connector_bundles.rs"]
@@ -441,6 +444,11 @@ pub struct ConnectorArgs {
     /// tip move, and an alternative stored, promoted, refused or retired.
     /// `None` where nothing ranks.
     pub ranked: Option<Arc<tokio::sync::Notify>>,
+    /// The pool owner's door, told what each committed write did to the
+    /// tip before the tip is published (`POOL_OWNER_ROUND.md` §5i,
+    /// `RV-Q3`): the reconcile the new tip asks for looks its spends up in
+    /// the blocks it was told of. `None` where no pool is wired.
+    pub pool: Option<NodeDoor>,
 }
 
 /// The store behind its latch: the only way to a write closure, refusing
@@ -519,6 +527,8 @@ pub struct Connector {
     bundle_queued: Option<Arc<tokio::sync::Notify>>,
     /// [`ConnectorArgs::ranked`].
     ranked: Option<Arc<tokio::sync::Notify>>,
+    /// [`ConnectorArgs::pool`].
+    pool: Option<NodeDoor>,
     /// Drawable sets the count has already built, keyed by the epoch and
     /// the opening block's hash. Not chain state (`SO-D12b`).
     memo: DrawableMemo,
@@ -542,6 +552,7 @@ impl Actor for Connector {
             rules: args.rules,
             bundle_queued: args.bundle_queued,
             ranked: args.ranked,
+            pool: args.pool,
             memo: DrawableMemo::new(),
         };
         // The bundle queue and the body store are reconciled at open
@@ -683,8 +694,9 @@ impl Message<Apply> for Connector {
         let rules = self.rules;
         let trust = self.rules.trust();
         let memo = &mut self.memo;
-        let applied = self.writer.write(|batch| {
+        let (applied, committed) = self.writer.write(|batch| {
             let mut applied = Applied::default();
+            let mut committed = Vec::new();
             for (claimed, formed) in msg.0 {
                 let Some(judged) = connect_step::judge_connecting(
                     &mut applied,
@@ -700,13 +712,14 @@ impl Message<Apply> for Connector {
                 };
                 let height = judged.height;
                 applied.exercised.extend(judged.exercised());
+                committed.push(judged.committed());
                 batch.connect(judged.valid, judged.rule_set)?;
                 connect_step::record_connected(&mut applied, height, judged.facts);
             }
-            Ok(applied)
+            Ok((applied, committed))
         })?;
-        if !applied.connected.is_empty() {
-            self.tip_moved();
+        if !committed.is_empty() {
+            self.tip_moved(TipChange::Extended(committed));
         }
         Ok(applied)
     }
@@ -817,7 +830,7 @@ impl Connector {
             batch.retire_alt_blocks_on(&gone)?;
             Ok(())
         })?;
-        self.tip_moved();
+        self.tip_moved(TipChange::Rewound);
         Ok(Rewound::Popped {
             popped: popped.to_raw(),
             tip: to,

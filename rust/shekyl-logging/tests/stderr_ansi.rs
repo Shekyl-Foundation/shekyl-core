@@ -39,6 +39,7 @@ impl Write for Recorder {
 }
 
 #[test]
+#[allow(unsafe_code)]
 fn ansi_stderr_lines_carry_an_escape_byte() {
     // SAFETY: this file is its own process, and this is its only test.
     unsafe { std::env::set_var("NO_COLOR", "1") };

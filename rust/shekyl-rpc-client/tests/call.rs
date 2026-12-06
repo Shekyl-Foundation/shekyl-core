@@ -11,7 +11,7 @@
 
 use core::future::Future;
 use core::pin::Pin;
-use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+use core::task::{Context, Poll, Waker};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -19,16 +19,8 @@ use shekyl_rpc_client::{wire, DaemonFault, ErrorClass, Rpc, RpcError};
 use shekyl_rpc_types::kinds::NoParams;
 
 fn block_on<F: Future>(future: F) -> F::Output {
-    const VTABLE: RawWakerVTable = RawWakerVTable::new(
-        |_| RawWaker::new(core::ptr::null(), &VTABLE),
-        |_| {},
-        |_| {},
-        |_| {},
-    );
-    // SAFETY: a no-op vtable over a null data pointer is the standard inert
-    // waker; nothing here yields, so nothing is woken.
-    let waker = unsafe { Waker::from_raw(RawWaker::new(core::ptr::null(), &VTABLE)) };
-    let mut cx = Context::from_waker(&waker);
+    // Nothing here yields, so nothing is woken.
+    let mut cx = Context::from_waker(Waker::noop());
     let mut future = Box::pin(future);
     loop {
         if let Poll::Ready(out) = Pin::new(&mut future).poll(&mut cx) {

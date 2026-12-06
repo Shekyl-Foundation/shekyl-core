@@ -174,7 +174,7 @@ async fn a_returned_spend_the_chain_refuses_is_dropped_and_the_store_keeps_its_b
                 ReadScope::Shown,
                 UnixSeconds::from_raw(2),
                 view,
-                rule_set,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                 &AdmissionPolicy::GENESIS,
             )
             .expect("no fault")
@@ -246,8 +246,15 @@ async fn an_alternatives_bodies_are_the_stores_and_its_promotion_needs_no_pool()
     );
     let held = x
         .read_chain(|view, rule_set| {
-            pool.admit(stem.clone(), ReadScope::Shown, now, view, rule_set, &policy)
-                .expect("no fault")
+            pool.admit(
+                stem.clone(),
+                ReadScope::Shown,
+                now,
+                view,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                &policy,
+            )
+            .expect("no fault")
         })
         .await;
     assert_eq!(
@@ -270,7 +277,15 @@ async fn an_alternatives_bodies_are_the_stores_and_its_promotion_needs_no_pool()
         .expect("AL1 wrote the bodies");
     assert_eq!(bodies.transactions(), b[0].template.transactions.as_slice());
     let offers = x
-        .read_chain(|view, rule_set| pool.supplement(&bodies, now, view, rule_set, &policy))
+        .read_chain(|view, rule_set| {
+            pool.supplement(
+                &bodies,
+                now,
+                view,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                &policy,
+            )
+        })
         .await;
     assert!(offers.faults.is_empty(), "{:?}", offers.faults);
     assert_eq!(offers.admissions.len(), 3);
@@ -509,7 +524,7 @@ async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_i
                     ReadScope::Shown,
                     now,
                     view,
-                    rule_set,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                     &policy,
                 )
                 .expect("no fault");
@@ -523,7 +538,13 @@ async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_i
 
             // The same anchor: the reconcile verifies no proof.
             let before = probes::fcmp_verifies();
-            let reconciled = pool.reconcile(view, rule_set, &policy).expect("reconcile");
+            let reconciled = pool
+                .reconcile(
+                    view,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                    &policy,
+                )
+                .expect("reconcile");
             let same = (probes::fcmp_verifies() - before, reconciled.admitted);
             drop(pool);
 
@@ -533,7 +554,14 @@ async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_i
                 Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             let before = probes::fcmp_verifies();
             let again = restarted
-                .admit(spend, ReadScope::Shown, now, view, rule_set, &policy)
+                .admit(
+                    spend,
+                    ReadScope::Shown,
+                    now,
+                    view,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                    &policy,
+                )
                 .expect("no fault");
             (
                 same,
@@ -608,11 +636,11 @@ async fn the_door_verifies_exactly_what_the_shared_function_verifies() {
             let judged = judge(
                 &spend,
                 view,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                 &KeyImages::default(),
-                rule_set,
                 &shekyl_network::HARNESS_NETWORK_ID,
                 &AdmissionPolicy::GENESIS,
-                None,
+                shekyl_mempool::Kept::default(),
             )
             .expect("no fault");
             assert!(

@@ -53,7 +53,7 @@ impl Coupled {
         };
         let mut seen = Vec::new();
         if connectors.tor == TorSetting::Managed {
-            let (core, step) = Core::start(policy, connectors.clearnet_on, now);
+            let (core, step) = Core::start(policy, now);
             this.core = Some(core);
             this.expand_step(step, now, &mut seen);
         }
@@ -144,7 +144,7 @@ impl Coupled {
                     let Some(core) = self.core.as_mut() else {
                         continue;
                     };
-                    let step = core.on(input, now);
+                    let step = core.on(input.into(), now);
                     self.expand_step(step, now, seen);
                 }
             }

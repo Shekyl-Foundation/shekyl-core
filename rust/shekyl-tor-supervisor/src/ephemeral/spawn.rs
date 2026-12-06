@@ -7,9 +7,10 @@
 //!
 //! A failed spawn returns the directory. [`DaemonTorControl::stop_for_respawn`]
 //! stops the child, writes the directory cache and the guards back, and
-//! returns the directory. A directory that is not spawned into again is
-//! retired ([`KeptDataDir::retire`]): Tor's log is kept beside it and the
-//! rest becomes a tombstone (`TSR-Q1`, `TOR_SUPERVISOR.md` §4.7).
+//! returns the directory. A per-boot directory that is not spawned into
+//! again is retired ([`KeptDataDir::retire`]): Tor's log is kept beside it
+//! and the rest becomes a tombstone (`TSR-Q1`, `TOR_SUPERVISOR.md` §4.7). A
+//! durable directory ([`crate::DataDirs::Durable`]) is never retired.
 
 use std::future::Future;
 use std::io;
@@ -32,12 +33,34 @@ use shekyl_tor_control_client::directory_cache;
 use super::{
     kept, retire, DaemonTorConfig, DaemonTorControl, DaemonTorStartError, KeptSave, Retirement,
 };
-use crate::data_dir::{sweep_stale_data_dirs, EphemeralDataDir, CACHE_DIR_NAME};
+use crate::data_dir::{
+    sweep_stale_data_dirs, DataDirs, DurableDataDir, EphemeralDataDir, InstanceDir,
+};
 
-/// A data directory kept across a respawn. [`Self::retire`] ends it; a drop
-/// retires it too and leaves the tombstone to the next start's sweep.
+/// The process half of a launch, once its data directory exists.
+///
+/// [`DaemonTorConfig`] is this plus the root and [`DataDirs`]. A launch into
+/// a directory a previous incarnation kept has neither left to apply: the
+/// directory is the [`KeptDataDir`], and this is the process.
+pub(crate) struct ProcessLaunch {
+    /// The pinned binary.
+    pub(crate) tor_binary: VerifiedTorBinary,
+    /// Events the supervisor reads. One sink lives for the boot; this
+    /// incarnation gets a clone.
+    pub(crate) events: EventSink,
+    /// Bound on a control round-trip.
+    pub(crate) reply_deadline: Duration,
+    /// Tor's `SocksTimeout`.
+    pub(crate) socks_timeout: SocksTimeout,
+    /// A persistent onion's kept guards. `None` for a per-boot onion.
+    pub(crate) guard_state: Option<directory_cache::GuardState>,
+}
+
+/// A data directory kept across a respawn. [`Self::retire`] ends a per-boot
+/// one; a drop retires it too and leaves the tombstone to the next start's
+/// sweep. A durable one is left where it is either way.
 pub struct KeptDataDir {
-    dir: EphemeralDataDir,
+    dir: InstanceDir,
 }
 
 impl KeptDataDir {
@@ -47,13 +70,17 @@ impl KeptDataDir {
         self.dir.path()
     }
 
-    /// Keep Tor's log beside the directory, rename the directory to its
-    /// tombstone and delete that under
+    /// Keep Tor's log beside a per-boot directory, rename the directory to
+    /// its tombstone and delete that under
     /// [`super::TOMBSTONE_DELETE_BOUND`]. For a directory no later
     /// incarnation uses: the daemon's stop while Tor is down, and the switch
-    /// to a fresh directory after a run of failed launches.
-    pub async fn retire(self) -> Retirement {
-        retire(self.dir).await
+    /// to a fresh directory after a run of failed launches. A durable
+    /// directory is not retired: `None`, and it stays as it is.
+    pub async fn retire(self) -> Option<Retirement> {
+        match self.dir {
+            InstanceDir::PerBoot(dir) => Some(retire(dir).await),
+            InstanceDir::Durable(_) => None,
+        }
     }
 
     /// End this directory for a fresh one: sweep what earlier incarnations
@@ -62,10 +89,14 @@ impl KeptDataDir {
     /// sweep would otherwise remove (`TOR_SUPERVISOR.md` §4.10). The
     /// tombstone's delete may still be running when the caller next reads
     /// the disk; a later sweep that meets the same tree finds it gone.
-    pub async fn replace(self) -> Retirement {
-        if let Some(parent) = self.path().parent() {
-            sweep_stale_data_dirs(parent, Some(self.path()));
+    ///
+    /// A durable directory is never replaced ([`crate::DataDirs::Durable`]):
+    /// `None`, and nothing is swept or retired.
+    pub async fn replace(self) -> Option<Retirement> {
+        if matches!(self.dir, InstanceDir::Durable(_)) {
+            return None;
         }
+        sweep_stale_data_dirs(self.dir.root(), Some(self.path()));
         self.retire().await
     }
 }
@@ -108,10 +139,37 @@ impl DaemonTorControl {
         config: DaemonTorConfig,
         until: impl Future<Output = ()> + Send,
     ) -> Result<Self, SpawnError> {
-        let data_dir =
-            EphemeralDataDir::create_under(&config.data_dir_parent).map_err(SpawnError::DataDir)?;
-        let kept = KeptDataDir { dir: data_dir };
-        Self::spawn_in(kept, config, true, until)
+        let DaemonTorConfig {
+            tor_binary,
+            root,
+            dirs,
+            events,
+            reply_deadline,
+            socks_timeout,
+            guard_state,
+        } = config;
+        let launch = ProcessLaunch {
+            tor_binary,
+            events,
+            reply_deadline,
+            socks_timeout,
+            guard_state,
+        };
+        // A per-boot directory is new and takes the cache; a durable one
+        // takes it only when this launch made it.
+        let (dir, install_cache) = match dirs {
+            DataDirs::PerBoot => (
+                InstanceDir::PerBoot(
+                    EphemeralDataDir::create_in(&root).map_err(SpawnError::DataDir)?,
+                ),
+                true,
+            ),
+            DataDirs::Durable => {
+                let (dir, made) = DurableDataDir::open_in(&root).map_err(SpawnError::DataDir)?;
+                (InstanceDir::Durable(dir), made)
+            }
+        };
+        Self::spawn_in(KeptDataDir { dir }, launch, install_cache, until)
             .await
             .map_err(SpawnError::Launch)
     }
@@ -127,7 +185,8 @@ impl DaemonTorControl {
             Ok(up) => Ok(up),
             Err(SpawnError::DataDir(error)) => Err(DaemonTorStartError::DataDir(error)),
             Err(SpawnError::Launch(failure)) => {
-                failure.directory.retire().await;
+                // A durable directory stays: `None`.
+                drop(failure.directory.retire().await);
                 Err(failure.error)
             }
         }
@@ -135,58 +194,31 @@ impl DaemonTorControl {
 
     /// Spawn into a directory a previous incarnation kept. The cache is not
     /// copied again. `until` is as [`Self::spawn_keeping`]'s.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn spawn_into(
+    pub(crate) async fn spawn_into(
         directory: KeptDataDir,
-        tor_binary: VerifiedTorBinary,
-        events: EventSink,
-        reply_deadline: Duration,
-        socks_timeout: SocksTimeout,
-        guard_state: Option<directory_cache::GuardState>,
+        launch: ProcessLaunch,
         until: impl Future<Output = ()> + Send,
     ) -> Result<Self, LaunchFailure> {
-        let parent = directory
-            .path()
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        Self::spawn_in(
-            directory,
-            DaemonTorConfig {
-                tor_binary,
-                data_dir_parent: parent,
-                events,
-                reply_deadline,
-                socks_timeout,
-                guard_state,
-            },
-            false,
-            until,
-        )
-        .await
+        Self::spawn_in(directory, launch, false, until).await
     }
 
     async fn spawn_in(
         directory: KeptDataDir,
-        config: DaemonTorConfig,
+        launch: ProcessLaunch,
         install_cache: bool,
         until: impl Future<Output = ()> + Send,
     ) -> Result<Self, LaunchFailure> {
-        let DaemonTorConfig {
+        let ProcessLaunch {
             tor_binary,
             events,
             reply_deadline,
+            socks_timeout,
             guard_state,
-            ..
-        } = config;
+        } = launch;
         // A fresh directory takes the cache and, for a persistent onion, its
         // guards, in one copy. A kept directory already holds both.
         let copied = if install_cache {
-            let cache_dir = directory
-                .path()
-                .parent()
-                .map(|parent| parent.join(CACHE_DIR_NAME))
-                .unwrap_or_default();
+            let cache_dir = directory.dir.root().cache_dir();
             let data_path = directory.path().to_path_buf();
             let guards = guard_state.clone();
             match tokio::task::spawn_blocking(move || {
@@ -225,7 +257,7 @@ impl DaemonTorControl {
                 tor_binary,
                 data_dir: directory.path().to_path_buf(),
                 socks_port: SocksPort::Auto,
-                socks_timeout: config.socks_timeout,
+                socks_timeout,
                 disable_network: false,
                 disk_writes: DiskWrites::Prompt,
                 exit_observer: Some(exit_tx),
@@ -279,5 +311,50 @@ impl DaemonTorControl {
         KeptDataDir {
             dir: self.data_dir.take().expect("data directory"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::KeptDataDir;
+    use crate::data_dir::{DurableDataDir, EphemeralDataDir, InstanceDir};
+    use crate::InstanceRoot;
+
+    /// A kept durable directory is never retired, replaced or swept: retire
+    /// and replace answer `None`, and the directory, its `state` and a stale
+    /// per-boot entry beside it are as they were (replace sweeps only for a
+    /// per-boot directory). A per-boot one retires as before. Red edit: retire
+    /// the durable arm like the per-boot one, and its `state` is tombstoned.
+    #[tokio::test]
+    async fn a_kept_durable_directory_is_never_retired() {
+        let parent = tempfile::tempdir().unwrap();
+        crate::root::owner_only(parent.path());
+        let root = Arc::new(InstanceRoot::at(parent.path()).claim().unwrap());
+        let stale = parent.path().join("ephemeral-tor-deadbeef");
+        std::fs::create_dir(&stale).unwrap();
+        let durable = || {
+            let (dir, _) = DurableDataDir::open_in(&root).unwrap();
+            KeptDataDir {
+                dir: InstanceDir::Durable(dir),
+            }
+        };
+        let kept = durable();
+        let path = kept.path().to_path_buf();
+        std::fs::write(path.join("state"), b"guards").unwrap();
+
+        assert!(kept.retire().await.is_none());
+        assert!(durable().replace().await.is_none());
+        drop(durable());
+        assert_eq!(std::fs::read(path.join("state")).unwrap(), b"guards");
+        assert!(stale.is_dir(), "a durable replace sweeps nothing");
+
+        let per_boot = KeptDataDir {
+            dir: InstanceDir::PerBoot(EphemeralDataDir::create_in(&root).unwrap()),
+        };
+        let live = per_boot.path().to_path_buf();
+        assert!(per_boot.retire().await.is_some());
+        assert!(!live.exists(), "a per-boot directory retires");
     }
 }
