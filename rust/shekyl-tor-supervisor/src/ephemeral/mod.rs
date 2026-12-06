@@ -986,17 +986,21 @@ pub(crate) mod tests {
             std::ffi::OsString::from(crate::data_dir::CACHE_DIR_NAME),
             log.file_name().expect("named").to_owned(),
         ];
-        match &retirement.tombstone {
-            TombstoneEnd::Deleted => {}
+        // A delete that outlived the bound is still running: the tombstone
+        // is there or already gone when the root is listed, and either is
+        // the stop's promise (a Windows run met it gone).
+        let outlived = match &retirement.tombstone {
+            TombstoneEnd::Deleted => None,
             TombstoneEnd::Outlived(tombstone) => {
-                expected.push(tombstone.file_name().expect("named").to_owned());
+                Some(tombstone.file_name().expect("named").to_owned())
             }
             other => panic!("the tombstone ends: {other:?}"),
-        }
+        };
         expected.sort();
         let mut names: Vec<_> = std::fs::read_dir(parent)
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
+            .filter(|name| Some(name) != outlived.as_ref())
             .collect();
         names.sort();
         assert_eq!(
