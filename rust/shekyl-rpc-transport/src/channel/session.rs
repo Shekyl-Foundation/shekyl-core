@@ -6,17 +6,17 @@
 //! One HTTP connection over one record stream.
 
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper_util::rt::TokioIo;
 use shekyl_rpc_grants::GrantSet;
-use shekyl_rpc_stream::SubmissionMark;
+use shekyl_rpc_stream::{RecordStream, SubmissionMark};
 use shekyl_rpc_types::method::RpcMethod;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{watch, OwnedSemaphorePermit};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{oneshot, watch, OwnedSemaphorePermit};
 
 use super::handshake::Opened;
 use super::ChannelFault;
@@ -25,9 +25,10 @@ use super::ChannelFault;
 /// contracts): hyper's `client::conn::http1`, never a pooled client.
 pub struct Session {
     sender: hyper::client::conn::http1::SendRequest<Full<Bytes>>,
-    /// The task driving the connection, aborted when the session is
-    /// dropped.
-    task: tokio::task::AbortHandle,
+    /// Dropped with the session, which closes it: the task driving the
+    /// connection then ends its side and reads until the node has closed
+    /// its end ([`drive`]). A request still on it is abandoned.
+    _close: oneshot::Sender<()>,
     /// The pool's place this session takes while it is lent or closing
     /// ([`Place`]).
     place: Place,
@@ -44,10 +45,11 @@ pub struct Session {
 }
 
 /// The session's half of the connection task's lifetime. [`ConnectionEnd::wait`]
-/// completes when the task drops [`ConnectionHeld`]. The task holds that half
-/// and drops it after the connection future ends, including when the task
-/// itself is dropped. A response the connection already delivered is taken
-/// first ([`unless_ended`]).
+/// completes when the task drops [`ConnectionHeld`], as hyper's connection
+/// ends or the session closes, and before the task reads the stream to the
+/// node's close. The task drops it as well when the task itself is dropped.
+/// A response the connection already delivered is taken first
+/// ([`unless_ended`]).
 ///
 /// The watch sender lives here, and the receiver with the task. `closed`
 /// waits until every receiver is gone, which is the task's half. A fresh
@@ -60,29 +62,15 @@ struct ConnectionEnd {
 /// The task's half. Dropping it is the connection ending.
 struct ConnectionHeld {
     _receiver: watch::Receiver<()>,
-    /// The session's place, which the connection keeps until it ends.
-    _place: Place,
 }
 
-/// A pool's permit for one of the node's sessions for this key, while the
-/// session holds it ([`Session::take_place`]). The session and the task
-/// driving its connection share it, so the permit is freed when the last
-/// of the two lets go: a session dropped while lent or closing keeps its
-/// place until its connection has ended, whether the task finished, was
-/// aborted, or was dropped with its runtime. The node may count the session
-/// for as long as the connection lives.
-type Place = Arc<Mutex<Option<OwnedSemaphorePermit>>>;
-
 impl ConnectionEnd {
-    /// The task keeps `held`, and with it `place`, until the connection
-    /// future has ended.
-    fn hold(place: Place) -> (Self, ConnectionHeld) {
+    fn hold() -> (Self, ConnectionHeld) {
         let (waiter, receiver) = watch::channel(());
         (
             Self { waiter },
             ConnectionHeld {
                 _receiver: receiver,
-                _place: place,
             },
         )
     }
@@ -94,14 +82,185 @@ impl ConnectionEnd {
     }
 }
 
-/// A dropped session closes: the task driving its connection is aborted,
-/// and a request still on it is abandoned. Its place, if it holds one, is
-/// freed only once that task has ended, when the session's runtime runs
-/// the abort (see `Place`). Nothing waits for that here.
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.task.abort();
+/// A pool's permit for one of the node's sessions for this key, and where
+/// it goes if it is lost ([`LostPlaces`]).
+pub(super) struct Slot {
+    permit: OwnedSemaphorePermit,
+    lost: LostPlaces,
+}
+
+impl Slot {
+    pub(super) fn new(permit: OwnedSemaphorePermit, lost: &LostPlaces) -> Self {
+        Self {
+            permit,
+            lost: lost.clone(),
+        }
     }
+
+    /// Free the permit once the node has closed its end; keep it from the
+    /// pool when the connection's task ended before that.
+    fn settle(self, end: End) {
+        match end {
+            End::NodeClosed => drop(self.permit),
+            End::TaskGone => self.lost.keep(self.permit),
+        }
+    }
+}
+
+/// Permits whose connection's task ended before the node closed its end,
+/// as when the task's runtime shut down. The node may still count those
+/// sessions, so their places stay taken until the pool is renewed
+/// (`Pool::renew`), rather than being freed early.
+#[derive(Clone, Default)]
+pub(super) struct LostPlaces(Arc<Mutex<Vec<OwnedSemaphorePermit>>>);
+
+impl LostPlaces {
+    fn permits(&self) -> MutexGuard<'_, Vec<OwnedSemaphorePermit>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn keep(&self, permit: OwnedSemaphorePermit) {
+        self.permits().push(permit);
+    }
+
+    /// How many places are lost.
+    pub(super) fn count(&self) -> usize {
+        self.permits().len()
+    }
+
+    /// Give every lost place back to the pool.
+    pub(super) fn restore(&self) {
+        let restored = std::mem::take(&mut *self.permits());
+        drop(restored);
+    }
+}
+
+/// How a connection's task ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// The node closed its end: it no longer counts the session.
+    NodeClosed,
+    /// The task was dropped first, with its runtime: the node may still
+    /// count the session.
+    TaskGone,
+}
+
+/// A session's place: the pool's permit while the session is lent or
+/// closing ([`Session::take_place`]), shared by the session and the task
+/// driving its connection. The place is freed only once the node has
+/// closed its end of the connection, never when the session is dropped and
+/// never on a timer of the client's: the node counts the session until
+/// then. A task dropped before that, with its runtime, loses the place to
+/// the pool until it is renewed ([`LostPlaces`]).
+#[derive(Clone)]
+struct Place(Arc<Mutex<PlaceState>>);
+
+enum PlaceState {
+    /// The connection is open, or closing: the permit, while the session
+    /// holds one.
+    Open(Option<Slot>),
+    /// The connection's task has ended: a permit given now is settled at
+    /// once.
+    Ended(End),
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(PlaceState::Open(None))))
+    }
+}
+
+impl Place {
+    fn state(&self) -> MutexGuard<'_, PlaceState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn take(&self, slot: Slot) {
+        match &mut *self.state() {
+            PlaceState::Open(held) => *held = Some(slot),
+            PlaceState::Ended(end) => slot.settle(*end),
+        }
+    }
+
+    fn leave(&self) -> Option<Slot> {
+        match &mut *self.state() {
+            PlaceState::Open(held) => held.take(),
+            PlaceState::Ended(_) => None,
+        }
+    }
+
+    fn end(&self, end: End) {
+        let was = std::mem::replace(&mut *self.state(), PlaceState::Ended(end));
+        if let PlaceState::Open(Some(slot)) = was {
+            slot.settle(end);
+        }
+    }
+}
+
+/// The task's hold on its session's place, settled as the task ends: the
+/// node's close when the task has read it, otherwise [`End::TaskGone`].
+struct Draining {
+    place: Place,
+    end: End,
+}
+
+impl Drop for Draining {
+    fn drop(&mut self) {
+        self.place.end(self.end);
+    }
+}
+
+/// How much of a closed session's transport one read discards.
+const DISCARD_CHUNK: usize = 4096;
+
+/// Drive `connection` until it ends or its session is closed (`close`).
+/// Then end this side, and read the transport until the node has closed
+/// its end, which is the only point at which the session's place is freed.
+///
+/// The node holds a session until it has answered the message in flight:
+/// it reads nothing more until then (`OneMessage`), so it sees the close
+/// only after its answer, which is read here and discarded. The read is
+/// the raw transport's, with no stall or idle limit of the record stream's,
+/// so no client timer frees the place first. It ends at the node's close,
+/// as the transport reports it (an end of stream or a reset), or when the
+/// transport itself gives the connection up.
+async fn drive<S>(
+    mut connection: hyper::client::conn::http1::Connection<TokioIo<RecordStream<S>>, Full<Bytes>>,
+    held: ConnectionHeld,
+    close: oneshot::Receiver<()>,
+    mut draining: Draining,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    tokio::select! {
+        ended = std::future::poll_fn(|cx| connection.poll_without_shutdown(cx)) => {
+            if let Err(error) = ended {
+                tracing::debug!("channel session ended: {error}");
+            }
+        }
+        _closed = close => {}
+    }
+    // A response hyper delivered is already there for the biased select.
+    drop(held);
+    let mut stream = connection.into_parts().io.into_inner();
+    // The close record, then the transport's write side. A stream that
+    // cannot send its close still ends the transport's write side, so the
+    // node reads an end either way.
+    let shut = stream.shutdown().await;
+    let mut transport = stream.into_transport();
+    if let Err(error) = shut {
+        tracing::debug!("channel session's close was not sent: {error}");
+        if let Err(error) = transport.shutdown().await {
+            tracing::debug!("channel session's transport did not shut down: {error}");
+        }
+    }
+    let mut discard = [0_u8; DISCARD_CHUNK];
+    while let Ok(read) = transport.read(&mut discard).await {
+        if read == 0 {
+            break;
+        }
+    }
+    draining.end = End::NodeClosed;
 }
 
 /// `response`, or `None` once the task driving the connection has ended,
@@ -164,19 +323,16 @@ impl Session {
             .await
             .map_err(|_| ChannelFault::Closed)?;
         let place = Place::default();
-        let (connection_end, held) = ConnectionEnd::hold(Arc::clone(&place));
-        let task = tokio::spawn(async move {
-            // Dropped when this task ends, after `connection` has. A response
-            // it delivered is already there for the biased select.
-            let _held = held;
-            if let Err(error) = connection.await {
-                tracing::debug!("channel session ended: {error}");
-            }
-        })
-        .abort_handle();
+        let (connection_end, held) = ConnectionEnd::hold();
+        let (close, closed) = oneshot::channel();
+        let draining = Draining {
+            place: place.clone(),
+            end: End::TaskGone,
+        };
+        drop(tokio::spawn(drive(connection, held, closed, draining)));
         Ok(Self {
             sender,
-            task,
+            _close: close,
             place,
             connection_end,
             mark,
@@ -239,21 +395,17 @@ impl Session {
         self.sender.is_closed()
     }
 
-    /// Take `permit` as this session's place ([`Place`]): it is freed when
-    /// [`Self::leave_place`] returns it, or else once both this session is
-    /// dropped and its connection has ended.
-    pub(super) fn take_place(&mut self, permit: OwnedSemaphorePermit) {
-        *self.place() = Some(permit);
+    /// Take `slot` as this session's place ([`Place`]): it is freed when
+    /// [`Self::leave_place`] returns it, or else once the node has closed its
+    /// end of this session's connection.
+    pub(super) fn take_place(&self, slot: Slot) {
+        self.place.take(slot);
     }
 
     /// The place this session took, given up as the session goes idle,
     /// where the pool counts it without a permit.
-    pub(super) fn leave_place(&mut self) -> Option<OwnedSemaphorePermit> {
-        self.place().take()
-    }
-
-    fn place(&self) -> std::sync::MutexGuard<'_, Option<OwnedSemaphorePermit>> {
-        self.place.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(super) fn leave_place(&self) -> Option<Slot> {
+        self.place.leave()
     }
 
     /// Send one request, its body whole, and read its whole response. A
@@ -358,7 +510,7 @@ mod tests {
     /// in `unless_ended`, and this waits out its limit.
     #[tokio::test]
     async fn a_request_ends_when_its_connection_does() {
-        let (end, held) = ConnectionEnd::hold(Place::default());
+        let (end, held) = ConnectionEnd::hold();
         let mut waiting = std::pin::pin!(unless_ended(std::future::pending::<u8>(), &end));
         tokio::select! {
             biased;
@@ -375,39 +527,97 @@ mod tests {
     /// too. Red edit: drop `biased` in `unless_ended`, and it is lost.
     #[tokio::test]
     async fn a_response_already_here_outlives_its_connection() {
-        let (end, held) = ConnectionEnd::hold(Place::default());
+        let (end, held) = ConnectionEnd::hold();
         drop(held);
         assert_eq!(unless_ended(std::future::ready(7_u8), &end).await, Some(7));
     }
 
-    /// A place is freed when the last of the session and its connection
-    /// lets go, in either order. Red edit: give the task's half no place
-    /// (`ConnectionEnd::hold` keeping only the receiver), and the permit
-    /// is freed with the session while the connection lives.
+    /// A place is freed only once the node has closed its end, whichever
+    /// comes first of the place arriving and the connection ending. A task
+    /// that ends any other way loses the place until the pool restores it.
+    /// A place the session leaves is the pool's, whatever the task does
+    /// next. Red edits: settle [`End::TaskGone`] as the node's close in
+    /// `Slot::settle` (a dropped task frees its place); store the slot in an
+    /// ended place in `Place::take` (a place given after the end is never
+    /// settled, and frees only when the last holder drops it).
     #[test]
-    fn a_place_is_freed_only_once_the_session_and_its_connection_are_gone() {
+    fn a_place_is_freed_only_once_the_node_has_closed_its_end() {
         let slots = Arc::new(tokio::sync::Semaphore::new(1));
-        let taken = || {
-            Arc::clone(&slots)
-                .try_acquire_owned()
-                .expect("the place is free")
+        let lost = LostPlaces::default();
+        let slot = || {
+            Slot::new(
+                Arc::clone(&slots)
+                    .try_acquire_owned()
+                    .expect("the place is free"),
+                &lost,
+            )
         };
+        let free = || slots.available_permits() == 1;
 
+        // The place arrives, then the node closes.
         let place = Place::default();
-        let (_end, held) = ConnectionEnd::hold(Arc::clone(&place));
-        *place.lock().expect("the place") = Some(taken());
-        drop(place);
-        assert_eq!(slots.available_permits(), 0, "the connection still lives");
-        drop(held);
-        assert_eq!(slots.available_permits(), 1, "both are gone");
+        place.take(slot());
+        assert!(!free(), "the connection is open");
+        place.end(End::NodeClosed);
+        assert!(free(), "the node has closed its end");
 
+        // The node has closed before the place arrives: freed at once,
+        // while the session still holds the place.
         let place = Place::default();
-        let (_end, held) = ConnectionEnd::hold(Arc::clone(&place));
-        *place.lock().expect("the place") = Some(taken());
-        drop(held);
-        assert_eq!(slots.available_permits(), 0, "the session still holds it");
+        place.end(End::NodeClosed);
+        place.take(slot());
+        assert!(free(), "the node had already closed its end");
         drop(place);
-        assert_eq!(slots.available_permits(), 1, "both are gone");
+
+        // The task is dropped holding the place: lost until restored.
+        let place = Place::default();
+        place.take(slot());
+        place.end(End::TaskGone);
+        assert!(!free(), "a dropped task's place is not freed");
+        assert_eq!(lost.count(), 1);
+        drop(place);
+        assert!(!free(), "nor when the session goes too");
+        lost.restore();
+        assert!(free() && lost.count() == 0, "the pool restores it");
+
+        // The task was dropped before the place arrived: lost the same.
+        let place = Place::default();
+        place.end(End::TaskGone);
+        place.take(slot());
+        assert!(!free() && lost.count() == 1);
+        lost.restore();
+
+        // A place the session leaves is the pool's to free.
+        let place = Place::default();
+        place.take(slot());
+        let left = place.leave().expect("the place");
+        place.end(End::TaskGone);
+        assert_eq!(lost.count(), 0, "the task had no place to lose");
+        drop(left);
+        assert!(free());
+        assert!(
+            place.leave().is_none(),
+            "an ended place has nothing to leave"
+        );
+    }
+
+    /// The task's hold settles as the task ends: a task dropped before it
+    /// read the node's close loses the place. Red edit: give `Draining` the
+    /// end `End::NodeClosed` in `Session::start`, and it is freed.
+    #[test]
+    fn a_task_dropped_before_the_close_loses_its_place() {
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let lost = LostPlaces::default();
+        let place = Place::default();
+        place.take(Slot::new(
+            Arc::clone(&slots).try_acquire_owned().expect("free"),
+            &lost,
+        ));
+        drop(Draining {
+            place: place.clone(),
+            end: End::TaskGone,
+        });
+        assert_eq!((slots.available_permits(), lost.count()), (0, 1));
     }
 
     /// A `tx_submit` body is a submission; another method, or a body that
