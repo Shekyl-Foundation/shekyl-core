@@ -41,7 +41,7 @@ struct Timespec {
     tv_nsec: i64,
 }
 
-// SAFETY: glibc's `clock_gettime`, declared with its C signature;
+// glibc's `clock_gettime`, declared with its C signature;
 // `Timespec` is `struct timespec`'s layout on 64-bit Linux.
 #[allow(unsafe_code)]
 unsafe extern "C" {
