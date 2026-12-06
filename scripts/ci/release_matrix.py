@@ -47,7 +47,7 @@ NATIVE_KEYS = {"target", "env"}
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 PLACEHOLDERS = {
     "prefix", "cc", "ar", "target_dir", "version_full", "release_name", "is_release",
-    "macos_minimum", "macos_minimum_depends",
+    "macos_minimum", "macos_minimum_depends", "dlltool",
 }
 
 

@@ -155,8 +155,11 @@ then tag** (avoids the "tag not on the default branch" trap that
          gate refuses a cut at or past that release with any row left. The
          remedy is fixing the row's site; there is no command-line exemption.
    - [ ] **Windows reproducibility (genesis only):** two gitian builds of the
-         frozen SHA produce a byte-identical Windows archive. They do not yet
-         (`docs/FOLLOWUPS.md`), and a genesis cut waits until they do.
+         frozen SHA produce a byte-identical Windows archive, and a genesis
+         cut waits until they do. What made them differ, rustc's random
+         temporary folder in the import libraries' symbol names, is removed
+         by `rust/xtask/tools/dlltool-stable-names` and gated on the MinGW
+         depends leg (`scripts/ci/check_import_library_names.py`).
    - [ ] **Gitian dry-run gate** — dispatch the gitian workflow against the
          frozen SHA and confirm **all four platforms** (Linux/Windows/FreeBSD/macOS)
          build green *before* the cut/promote/tag:
@@ -320,7 +323,7 @@ each before the genesis freeze — after it, these are immutable.**
 | Item | testnet rehearsal | mainnet genesis |
 |---|---|---|
 | Tag | `v3.0.0-rc.N` (pre-release) | first non-pre-release tag |
-| Windows archive | not yet independently reproducible | two gitian builds byte-identical |
+| Windows archive | built by the same recipe; not compared | two gitian builds byte-identical |
 | Frozen tuple | `config::testnet::*` | `config::mainnet::*` |
 | Block version | `CURRENT_BLOCK_MAJOR_VERSION` 1 and `CURRENT_BLOCK_MINOR_VERSION` 0 | the same constants. There is no per-network fork number |
 | Snapshot allocation | none | per `GENESIS_TRANSPARENCY.md` decision |

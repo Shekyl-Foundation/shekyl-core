@@ -18,6 +18,7 @@ on:
       - 'contrib/depends/**'
       - '.github/workflows/depends.yml'
       - 'scripts/ci/depends_legs.py'
+      - 'scripts/ci/check_import_library_names.py'
       - 'rust/**'
   schedule:
     - cron: "7 4 * * *"   # daily 04:07 UTC — the rest of the matrix
@@ -149,7 +150,7 @@ jobs:
     - name: install Rust
       # Composite action (.github/actions/install-rust) with no extra
       # components — identical to the inline form this replaces (pinned
-      # 1.94.0, --profile minimal, GITHUB_PATH append, hardened
+      # 1.97.1, --profile minimal, GITHUB_PATH append, hardened
       # download-then-run): one definition to bump on a toolchain
       # change. Installed up front so the daemon build's parallel
       # cargos use the pin instead of racing to auto-install it.
@@ -185,6 +186,20 @@ jobs:
         esac
         # shellcheck disable=SC2086
         scripts/ci/check_binary_hardening.sh --tool-prefix "contrib/depends/$host/native/bin/$host-" $bins
+    # The Windows binaries' import-library symbols name no build folder: rustc's
+    # random temporary folder, which dlltool spelt into them, made two builds of
+    # one commit differ. The release recipe runs dlltool through
+    # rust/xtask/tools/dlltool-stable-names (its header says how); this reads the result off
+    # the staged files and fails when the wrapper did not run. The objdump is
+    # binutils-mingw-w64's, which the leg's g++-mingw-w64 package brings in.
+    - name: import-library names on the staged Windows binaries
+      if: ${{ matrix.toolchain.host == 'x86_64-w64-mingw32' }}
+      shell: bash
+      run: |
+        bindir=build/x86_64-w64-mingw32/release/bin
+        python3 scripts/ci/check_import_library_names.py \
+          --tool-prefix x86_64-w64-mingw32- \
+          --target-dir rust/target "$bindir/shekyld.exe" "$bindir/shekyl-rpc-tunnel.exe"
     # The shipped-binary branch gate on this leg's binaries (CA-2, CRYPTO_AUDIT.md §2.2), the
     # cross-target tier of the ct-gate workflow's per-PR Linux x86_64 check. It runs on the
     # Monday run of the daily schedule (weekly, without a second matrix run) and on a dispatch

@@ -233,7 +233,7 @@ jobs:
           python3 scripts/release/tor_bundle.py verify --host "$HOST" --dir "$TOR_DIR" \
             --sources tor-sources
 
-      - uses: dtolnay/rust-toolchain@1.94.0
+      - uses: dtolnay/rust-toolchain@1.97.1
 
       # The process clock is awake time on every platform (Rick,
       # 2026-11-11): every deadline and age in the node leaves a machine's

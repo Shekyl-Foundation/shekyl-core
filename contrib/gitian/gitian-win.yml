@@ -93,10 +93,10 @@ script: |
   # binaries (`cargo xtask dist`) and never lints, so clippy/rustfmt are
   # omitted, and nothing later auto-installs a profile into the shared
   # ~/.rustup/downloads dir ("component download failed ... could not rename",
-  # the alpha.6 gitian failure). Keep 1.94.0 in lockstep with
+  # the alpha.6 gitian failure). Keep 1.97.1 in lockstep with
   # rust/rust-toolchain.toml (see its bump-policy note).
   curl --proto '=https' --tlsv1.2 -sSf --retry 3 --retry-connrefused -o /tmp/rustup-init.sh https://sh.rustup.rs || { echo 'FATAL: rustup-init download failed' >&2; exit 1; }
-  sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.94.0
+  sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.97.1
   export PATH="$HOME/.cargo/bin:$PATH"
 
   cd shekyl
