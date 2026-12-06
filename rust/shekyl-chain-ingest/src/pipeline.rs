@@ -909,6 +909,7 @@ where
         rules,
         bundle_queued: None,
         ranked: None,
+        pool: None,
     });
 
     let mut drive = Drive {

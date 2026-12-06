@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use shekyl_harness_spender::Spender;
 use shekyl_mempool::owner::{Answer, Carriage, Facts, OfferReply, Outside};
-use shekyl_mempool::Admission;
+use shekyl_mempool::{Admission, Recheck};
 use shekyl_wire::Transaction;
 
 use crate::bench_support::BlockPath;
@@ -83,8 +83,10 @@ impl Burst {
         self.latencies[self.latencies.len() - 1].saturating_sub(self.latencies[0])
     }
 
-    /// The median gap between successive answers: one proof's time, as
-    /// the lane serves them.
+    /// The median gap between successive answers. It is one proof's time
+    /// only while the lane serves one proof at a time (one worker beside
+    /// the chain's); with more, answers land together and the gap is not
+    /// a proof's time.
     fn per_proof(&self) -> Duration {
         let mut gaps: Vec<Duration> = self
             .latencies
@@ -225,6 +227,12 @@ async fn the_relayed_lane_at_the_design_load() {
 /// served ahead of everything relayed, so a reconcile waits for at most
 /// the proofs already on workers. Handshakes and timed syncs are the
 /// transport's threads, not the owner's; their half is the live flood.
+///
+/// The chain does not move, and every admission is at the tip the last
+/// reconcile finished at, so every reconcile after the first is a lookup
+/// (`POOL_OWNER_ROUND.md` §5i): the line records how many spends each one
+/// judged without the door (`stood`), the per-entry cost F-B's floor
+/// reading reads against §5h's 6.6 ms at the door.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "floor device (rule 176): the owner's half of the flood proof; the floor run sheet records the line"]
 async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
@@ -247,6 +255,7 @@ async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
     drop(told);
     let offered = doors.len() * spends.len();
     let mut reconciles: Vec<Duration> = Vec::new();
+    let mut stood: Vec<Option<usize>> = Vec::new();
     let mut reads: Vec<Duration> = Vec::new();
     let mut samples = 0;
     let mut answered = 0;
@@ -257,12 +266,17 @@ async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
             "the flood drains within the limit"
         );
         let asked = Instant::now();
-        node.tip_moved()
+        let reconciled = node
+            .tip_moved()
             .expect("the owner runs")
             .recv_timeout(DRAIN_LIMIT)
             .expect("the reconcile is answered during the flood")
             .expect("it reconciles");
         reconciles.push(asked.elapsed());
+        stood.push(match reconciled.recheck {
+            Recheck::Lookup { stood } => Some(stood),
+            Recheck::Door => None,
+        });
         let asked = Instant::now();
         let _rows = operator
             .read_held()
@@ -283,11 +297,22 @@ async fn a_relayed_flood_leaves_the_chain_and_reads_served() {
     println!(
         "pool-owner-floor flood peers={PEERS} offered={offered} answered={answered} \
          samples={samples} proofs_while_sampled={runs_while_sampled} \
-         slowest_reconcile={:?} slowest_read={:?} reconciles={reconciles:?} reads={reads:?}",
+         slowest_reconcile={:?} slowest_read={:?} reconciles={reconciles:?} stood={stood:?} \
+         reads={reads:?}",
         reconciles.iter().max().copied().unwrap_or_default(),
         reads.iter().max().copied().unwrap_or_default(),
     );
     assert_eq!(answered, offered, "every flooded offer is answered");
+    // The reading's subject (rule 47): reconciles by lookup, over a pool
+    // that held spends.
+    assert!(
+        stood.iter().skip(1).all(Option::is_some),
+        "every reconcile after the first is a lookup: {stood:?}"
+    );
+    assert!(
+        stood.iter().flatten().any(|stood| *stood > 0),
+        "a lookup judged held spends: {stood:?}"
+    );
     assert!(
         runs_while_sampled > u64::try_from(spends.len()).expect("a few spends"),
         "the flood ran proofs beyond the first admissions while it was sampled, or it measured refusals"

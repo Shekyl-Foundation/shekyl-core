@@ -339,10 +339,7 @@ where
         let rpc = open_chain_reader(daemon, FILL_RPC_TIMEOUT).await.map_err(
             |ChainOpen { fault, detail }| {
                 tracing::warn!(%detail, "the fill could not open the channel");
-                FillFailure::Daemon {
-                    fault: shekyl_rpc_client::DaemonFault::Channel(fault),
-                    detail,
-                }
+                FillFailure::Daemon { fault, detail }
             },
         )?;
         let bodies = {

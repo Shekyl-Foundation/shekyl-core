@@ -305,7 +305,7 @@ async fn two_posts_by_one_persona_are_held_and_the_template_selects_one() {
                         ReadScope::Shown,
                         UnixSeconds::from_raw(1),
                         view,
-                        rule_set,
+                        &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                         &AdmissionPolicy::GENESIS,
                     )
                     .expect("no fault");

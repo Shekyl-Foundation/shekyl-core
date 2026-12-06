@@ -66,6 +66,7 @@ use shekyl_chain_store::store::{
     WriteBatch,
 };
 use shekyl_difficulty::{fork_choice, ForkChoiceVerdict};
+use shekyl_mempool::TipChange;
 use shekyl_types::archival::BundleReferences;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, CurveTreeRoot};
 use shekyl_wire::{Block, Transaction};
@@ -453,7 +454,7 @@ impl Message<Reorganize> for Connector {
             .with_store(|store| switch(store, rules, trust, memo, msg))?;
         self.seeds_may_have_moved();
         if let Switched::Done(done) = &switched {
-            self.tip_moved();
+            self.tip_moved(TipChange::Rewound);
             if let Some(reorg) = deep_reorg(done) {
                 self.note_deep_reorg(reorg);
             }

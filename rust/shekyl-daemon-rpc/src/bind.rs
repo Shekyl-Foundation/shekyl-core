@@ -150,16 +150,120 @@ pub async fn bind_listener(addr: SocketAddr) -> std::io::Result<BoundListener> {
 /// # Errors
 ///
 /// The bind's own error.
-pub async fn bind_channel_listener(addr: SocketAddr) -> std::io::Result<BoundListener> {
+pub async fn bind_channel_listener(addr: SocketAddr) -> std::io::Result<BoundChannelListener> {
     let addr = SocketAddr::new(addr.ip().to_canonical(), addr.port());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let addr = listener.local_addr()?;
-    Ok(BoundListener { addr, listener })
+    Ok(BoundChannelListener {
+        addr,
+        listener: ChannelListener(listener),
+    })
+}
+
+/// A bound channel listener. Constructible only through
+/// [`bind_channel_listener`], and the only thing the server serves the
+/// channel's network leg on, so every connection of that leg is accepted by
+/// a [`ChannelListener`].
+pub struct BoundChannelListener {
+    addr: SocketAddr,
+    listener: ChannelListener,
+}
+
+impl BoundChannelListener {
+    /// The address actually bound (a port of 0 has been resolved by the OS).
+    #[must_use]
+    pub fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub(crate) fn into_parts(self) -> (SocketAddr, ChannelListener) {
+        (self.addr, self.listener)
+    }
+}
+
+impl fmt::Debug for BoundChannelListener {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BoundChannelListener")
+            .field("addr", &self.addr)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The channel's TCP listener. Every connection it accepts carries the
+/// channel's keepalive (`shekyl_rpc_transport::channel::probed`), the same
+/// probe a wallet sets on the leg it dials, so both ends drop a dead path
+/// together: without it the node would count a session whose client's path
+/// had died until the session's idle, an hour later.
+pub(crate) struct ChannelListener(tokio::net::TcpListener);
+
+impl axum::serve::Listener for ChannelListener {
+    type Io = tokio::net::TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            // The inner listener's own `Listener` impl logs and backs off
+            // on a transient accept error, and yields a real connection.
+            let (io, addr) = axum::serve::Listener::accept(&mut self.0).await;
+            match shekyl_rpc_transport::channel::probed(io) {
+                Ok(io) => return (io, addr),
+                // A connection that cannot carry the probe is not served:
+                // it is closed here, and accepting goes on.
+                Err(error) => tracing::warn!(
+                    peer = %addr,
+                    "a channel connection was closed: its keepalive could not be set: {error}"
+                ),
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.0.local_addr()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{bind_listener, listen_addrs, parse_bind, refuse_non_loopback};
+
+    /// **Every connection the channel's listener accepts carries the
+    /// channel's keepalive**, the one a wallet sets on the leg it dials, so
+    /// the node drops a session whose client's path has died when the
+    /// wallet does. Red edit: in `ChannelListener::accept`, return the
+    /// connection as the inner listener accepted it.
+    #[tokio::test]
+    async fn an_accepted_channel_connection_carries_the_keepalive() {
+        let bound = super::bind_channel_listener(addr("127.0.0.1:0"))
+            .await
+            .expect("bind");
+        let (at, mut listener) = bound.into_parts();
+        let _client = tokio::net::TcpStream::connect(at).await.expect("dial");
+        let (accepted, _peer) = axum::serve::Listener::accept(&mut listener).await;
+        let socket = socket2::SockRef::from(&accepted);
+        assert!(socket.keepalive().expect("the option reads"));
+        // The getters are Linux's here; the settings are every platform's,
+        // and the bound on unacknowledged data is Linux's
+        // (`shekyl_rpc_transport::channel::probed`).
+        #[cfg(target_os = "linux")]
+        {
+            use shekyl_rpc_transport::channel::{
+                DEAD_PATH, KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_PROBES,
+            };
+            assert_eq!(socket.tcp_keepalive_time().expect("idle"), KEEPALIVE_IDLE);
+            assert_eq!(
+                socket.tcp_keepalive_interval().expect("interval"),
+                KEEPALIVE_INTERVAL
+            );
+            assert_eq!(
+                socket.tcp_keepalive_retries().expect("probes"),
+                KEEPALIVE_PROBES
+            );
+            assert_eq!(
+                socket.tcp_user_timeout().expect("the unacknowledged bound"),
+                Some(DEAD_PATH)
+            );
+        }
+    }
 
     fn addr(s: &str) -> std::net::SocketAddr {
         s.parse().expect("test address")

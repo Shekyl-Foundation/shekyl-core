@@ -162,8 +162,9 @@ impl Owner {
     pub(super) fn start_reconcile(&mut self, replies: Vec<Sender<TipDone>>) {
         let store = Arc::clone(&self.store);
         let rules = Arc::clone(&self.rules);
-        let needing = with_chain(&store, &rules, |_, view, _, rule_set| {
-            self.pool.needing_step1(view, rule_set)
+        let needing = with_chain(&store, &rules, |_, view, tip, rule_set| {
+            self.at_tip(view, tip, rule_set)
+                .map(|at| self.pool.needing_step1(&at))
         });
         let Ok(Ok(needing)) = needing else {
             tell(replies, &Err(NotReconciled::ChainUnread));
@@ -266,13 +267,13 @@ impl Owner {
         }
         let store = Arc::clone(&self.store);
         let rules = Arc::clone(&self.rules);
-        let done = match with_chain(&store, &rules, |_, view, _, rule_set| {
+        let done = match with_chain(&store, &rules, |_, view, tip, rule_set| {
+            let at = self
+                .at_tip(view, tip, rule_set)
+                .map_err(|fault| not_reconciled(&Fault::door(fault)))?;
             self.pool
-                .reconcile(view, rule_set, &self.policy)
-                .map_err(|fault| match fault {
-                    Fault::Chain(_) => NotReconciled::ChainUnread,
-                    Fault::TipMoved { .. } => NotReconciled::TipMoved,
-                })
+                .reconcile(view, &at, &self.policy)
+                .map_err(|fault| not_reconciled(&fault))
         }) {
             Err(ChainUnreadable) => Err(NotReconciled::ChainUnread),
             Ok(done) => done,
@@ -300,10 +301,22 @@ impl Owner {
             .collect();
         let store = Arc::clone(&self.store);
         let rules = Arc::clone(&self.rules);
-        let placed = with_chain(&store, &rules, |_, view, _, rule_set| {
-            let offers =
-                self.pool
-                    .offer_prepared(prepared, (self.wall)(), view, rule_set, &self.policy);
+        let placed = with_chain(&store, &rules, |_, view, tip, rule_set| {
+            let Ok(at) = self.at_tip(view, tip, rule_set) else {
+                // The tip's facts could not be read: every body waits for
+                // the next reconcile, as for a chain that could not be
+                // opened.
+                return Placed {
+                    offers: Offers {
+                        admissions: Vec::new(),
+                        faults: Vec::new(),
+                    },
+                    parked: bodies.values().cloned().collect(),
+                };
+            };
+            let offers = self
+                .pool
+                .offer_prepared(prepared, (self.wall)(), view, &at, &self.policy);
             self.touched();
             let mut left = Vec::new();
             let mut shown_changed = false;
@@ -353,6 +366,15 @@ impl Owner {
                 parked: bodies.into_values().collect(),
             },
         }
+    }
+}
+
+/// Why a reconcile did not finish, as its waiters are told: a chain the
+/// owner could not read, or a tip that moved under it.
+fn not_reconciled<F>(fault: &Fault<F>) -> NotReconciled {
+    match fault {
+        Fault::Chain(_) => NotReconciled::ChainUnread,
+        Fault::TipMoved { .. } => NotReconciled::TipMoved,
     }
 }
 
