@@ -71,7 +71,7 @@
 //! and a registration made there is late. What makes `P`'s outputs early is
 //! that `P` built the transactions that create them: their signed bytes sit
 //! in `P`'s sealed pending records from before the first send until the
-//! scan confirms them, and [`Engine::persona_expected_outputs`] names every
+//! scan confirms them, and [`PersonaSeals::expected_outputs`] names every
 //! output of those to the tree ahead of the block (§11.13). The scan seal
 //! remains the fallback — for an output the wallet did not build, and for a
 //! restart between a transaction's mining and the scan's confirmation.
@@ -104,7 +104,7 @@ pub(crate) struct OwnedSet {
     /// Every output of a transaction the persona built and has not yet seen
     /// mined — named by transaction and position, for the tree to register
     /// as it assigns their gindexes ([`Self::expected`]'s derivation is
-    /// [`Engine::persona_expected_outputs`]).
+    /// [`PersonaSeals::expected_outputs`]).
     pub(crate) expected: Vec<ExpectedOutput>,
     /// One of the persona's seals could not be read, so its funding outputs
     /// are not in [`Self::outputs`] or its pending transactions not in
