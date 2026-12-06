@@ -113,6 +113,7 @@ fn killed(status: ExitStatus) -> bool {
 /// The close-on-exec marks happen in the child (`DAEMON_CONFIG_CUTOVER.md`
 /// §2.10).
 #[cfg(unix)]
+#[allow(unsafe_code)]
 fn child_command(program: impl AsRef<OsStr>) -> Command {
     use std::os::unix::process::CommandExt;
     let mut command = Command::new(program);

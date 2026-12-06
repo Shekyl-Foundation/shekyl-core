@@ -10,8 +10,11 @@
 # touched, and the container runs as the invoking user.
 #
 # Workspaces (each a cargo-checkct workspace with its own lockfile):
-#   subject        crypto-bigint =0.5.5 (cb055) and dalek-ff-group =0.5.0 (dfg050)
-#   subject-noslp  the same, x86_64 only, with SLP vectorisation off (see README)
+#   fe25519        rust/shekyl-ed25519's FieldElement on fiat-crypto (drivers/fe25519.rs)
+#   fe25519-noslp  the same, x86_64 only, with SLP vectorisation off (see README)
+#   (subject and subject-noslp, crypto-bigint 0.5.5's cb055 and the field on it,
+#   dfg050, are retired since 2026-12-04: crypto-bigint 0.5 left the tree. Their
+#   records stay in results/; see README, "Retired drivers".)
 #   helio          helioselene (rust/shekyl-helioselene, first-party since 2026-11-29)
 #   fpprobe        CA-3's probe: can BINSEC model FN-DSA's SSE2 floating point?
 #   fips204-tag    CA-3: fips204's coefficient helpers at tag v0.5.0 (the control)
@@ -160,7 +163,7 @@ target = [${tlist%, }]
 rustflags = ["-C", "linker=rust-lld", "-C", "linker-flavor=ld.lld", "-C", "relocation-model=static"${x86extra}]
 
 [unstable]
-# dalek-ff-group 0.5.0 enables curve25519-dalek/alloc, so alloc must come
+# shekyl-ed25519 enables curve25519-dalek/alloc, so alloc must come
 # from build-std too; the drivers name a null allocator.
 build-std = ["core", "alloc", "panic_abort"]
 build-std-features = ["compiler-builtins-mem"]
@@ -230,23 +233,21 @@ EOF
     echo "lock_ws $1: locked the yanked exact pin(s) $pins" >&2
 }
 
-CB055='crypto-bigint = { version = "=0.5.5", default-features = false, features = ["zeroize"] }
-subtle = { version = "2", default-features = false }'
-DFG050='dalek-ff-group = { version = "=0.5.0", default-features = false }
+FE25519='shekyl-ed25519 = { path = "/repo/rust/shekyl-ed25519", default-features = false }
 ff = { version = "0.13", default-features = false, features = ["bits"] }
 subtle = { version = "2", default-features = false }'
 HELIO='helioselene = { package = "shekyl-helioselene", path = "/repo/rust/shekyl-helioselene", default-features = false }
 ff = { version = "0.13", default-features = false, features = ["bits"] }
 subtle = { version = "2", default-features = false }'
 
-ALL3="x86_64-unknown-linux-gnu riscv32imac-unknown-none-elf thumbv7em-none-eabihf"
-mkws subject       "$ALL3" "" abort "cb055:$CB055" "dfg050:$DFG050"
-mkws subject-noslp "x86_64-unknown-linux-gnu" ', "-C", "no-vectorize-slp"' abort "cb055:$CB055" "dfg050:$DFG050"
-# helioselene reads its secrets through shekyl-ct-barrier, which has an
-# audited value barrier for x86_64 and aarch64 only and refuses to build for
-# any other target (since 2026-11-29). The 32-bit stand-ins therefore no
-# longer compile the shipped code, so helio is x86_64 alone; aarch64 is the
-# dynamic test's.
+# Both fields read their secrets through shekyl-ct-barrier: helioselene's
+# Helios and Selene fields, and shekyl-ed25519's Field25519, which runs on
+# helioselene's fiat-crypto arithmetic. The barrier is audited for x86_64 and
+# aarch64 only and refuses to build for any other target (since 2026-11-29),
+# so the 32-bit stand-ins no longer compile the shipped code: fe25519 and
+# helio are x86_64 alone; aarch64 is the dynamic test's.
+mkws fe25519       "x86_64-unknown-linux-gnu" "" abort "fe25519:$FE25519"
+mkws fe25519-noslp "x86_64-unknown-linux-gnu" ', "-C", "no-vectorize-slp"' abort "fe25519:$FE25519"
 mkws helio         "x86_64-unknown-linux-gnu" "" abort "helio:$HELIO"
 # CA-3 probe: SSE2 double-precision instructions on secret operands, x86_64
 # only (the instructions are x86's). No dependency beyond the template's.

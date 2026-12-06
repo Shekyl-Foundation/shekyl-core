@@ -12,25 +12,24 @@
 
 use core::hint::black_box;
 
-use crypto_bigint::{Encoding, U256};
-use dalek_ff_group::FieldElement as Field25519;
 use helioselene::HelioseleneField;
+use shekyl_ed25519::FieldElement as Field25519;
 
 use crate::classes::Contrast;
 use crate::field::{decode, sink_word, FieldUnderTest};
 use crate::harness::Bench;
 use crate::operand::{
-    sparse_montgomery_fe25519, sparse_montgomery_fe25519_pair, Canonical, CtPair, FromShape,
-    Residue25519, Sample, Shape, ML_KEM_768_CIPHERTEXT_BYTES,
+    canonical_square, sparse_montgomery_fe25519, sparse_montgomery_fe25519_pair, CtPair, FromShape,
+    Sample, Shape, ML_KEM_768_CIPHERTEXT_BYTES,
 };
 use crate::rng::Rng;
 
 /// The suffix that names a row's equal-familiarity companion.
 const FIXED_PAIR_SUFFIX: &str = "[fixed-pair]";
 
-/// The mark of the Montgomery-residue rows. They exist for `fe25519` only:
-/// `HelioseleneField` stores the canonical value, and its sparse rows are
-/// the counterpart. The both-fields check skips this mark.
+/// The mark of the Montgomery-residue rows: `fe25519` operands whose
+/// residue `x·2^256 mod p` is sparse (see `sparse_montgomery_fe25519`).
+/// They exist for `fe25519` only; the both-fields check skips this mark.
 const MONTGOMERY_SPARSE_MARK: &str = "Montgomery-sparse";
 
 #[derive(Clone, Copy, Debug)]
@@ -45,7 +44,9 @@ impl FieldId {
     /// The heading of the field's section of test rows.
     fn heading(self) -> &'static str {
         match self {
-            FieldId::Fe25519 => "helioselene::Field25519 (dalek_ff_group::FieldElement)",
+            FieldId::Fe25519 => {
+                "helioselene::Field25519 (shekyl_ed25519::FieldElement, fiat-crypto)"
+            }
             FieldId::Helio => "helioselene::HelioseleneField",
         }
     }
@@ -56,10 +57,11 @@ impl FieldId {
 /// compiled into the timed loop: `Mul`/`Square` call the non-inlined
 /// wrappers (one addressable symbol per field), `MulDirect`/`SquareDirect`
 /// call the field's operator in the loop itself, inlined where the field's
-/// crate allows it (`HelioseleneField`'s are; dalek-ff-group's
-/// `FieldElement` operators are out-of-line calls either way). Every
-/// contrast runs on both, so a difference between them is a property of
-/// the code path, not of the contrast.
+/// crate allows it (`HelioseleneField`'s are marked `#[inline(always)]`;
+/// `shekyl_ed25519`'s `FieldElement` operators carry no inline attribute,
+/// so whether they inline is the compiler's choice, read from the binary).
+/// Every contrast runs on both, so a difference between them is a property
+/// of the code path, not of the contrast.
 #[derive(Clone, Copy, Debug)]
 enum FieldOp {
     Add,
@@ -271,17 +273,6 @@ const LOOP_CONTROL_SHORTEST: u8 = 1;
 /// Knuth's MMIX LCG multiplier: one iteration's work in the loop control.
 const LOOP_CONTROL_MULTIPLIER: u64 = 6_364_136_223_846_793_005;
 
-/// The canonical operands the two halves of a `HelioseleneField` square
-/// see.
-type HelioCanonical = Canonical<HelioseleneField>;
-
-/// The word a wide (lo, hi) product contributes to the sink; both halves
-/// reach the optimisation barrier, so neither can be dropped.
-fn wide_sink_word(product: (U256, U256)) -> u64 {
-    let (lo, _hi) = black_box(product);
-    lo.as_limbs()[0].0
-}
-
 /// Every section, in output order.
 pub fn run(h: &mut impl Bench) {
     let mut constants = Rng::from_os();
@@ -318,18 +309,7 @@ pub fn run(h: &mut impl Bench) {
         }
     }
 
-    h.section("the two halves of a square (crypto-bigint 0.5.5 U256::square_wide is shared by both fields; the reduction is not)");
-    // Operands are canonical HelioseleneField values, the whole field
-    // [0, p) as its arithmetic holds them.
-    tested(h, "half: U256::square_wide", HelioCanonical::sample, |a| {
-        wide_sink_word(a.value.square_wide())
-    });
-    tested(
-        h,
-        "half: U256::mul_wide",
-        <(HelioCanonical, HelioCanonical)>::sample,
-        |(a, b)| wide_sink_word(a.value.mul_wide(&b.value)),
-    );
+    h.section("the reduction half of a HelioseleneField square (red512, its wide_reduce)");
     // HelioseleneField::wide_reduce is the reduction of a 512-bit value
     // (red512) on its own, on uniform 512-bit input.
     tested(
@@ -338,18 +318,15 @@ pub fn run(h: &mut impl Bench) {
         <[u8; 64]>::sample,
         |b| sink_word(&HelioseleneField::wide_reduce(*b)),
     );
-    // The reduction fed with what a square produces.
+    // The reduction fed with what a square produces: the 512-bit square of
+    // a canonical HelioseleneField value, the whole field [0, p) as its
+    // arithmetic holds it. The square is computed when the operand is
+    // drawn; only the reduction is timed.
     tested(
         h,
-        "half: red512 of a square_wide",
-        HelioCanonical::sample,
-        |a| {
-            let (lo, hi) = a.value.square_wide();
-            let mut wide = [0u8; 64];
-            wide[..32].copy_from_slice(&lo.to_le_bytes());
-            wide[32..].copy_from_slice(&hi.to_le_bytes());
-            sink_word(&HelioseleneField::wide_reduce(wide))
-        },
+        "half: red512 of a field square",
+        canonical_square::<HelioseleneField>,
+        |wide| sink_word(&HelioseleneField::wide_reduce(*wide)),
     );
 
     h.section(
@@ -372,14 +349,6 @@ pub fn run(h: &mut impl Bench) {
         Contrast::Shaped(Box::new(sparse_montgomery_fe25519_pair)),
         <(Field25519, Field25519)>::sample,
         |(a, b)| sink_word(&(*a * *b)),
-    );
-
-    h.section("crypto-bigint 0.5.5 Residue::pow with a secret exponent (BINSEC found a branch; unreached by our code)");
-    tested(
-        h,
-        "residue pow (secret exponent)",
-        <(Residue25519, U256)>::sample,
-        |(a, e)| black_box(a.pow(e).retrieve()).as_limbs()[0].0,
     );
 
     h.section("CA-2: ML-KEM-768 ciphertext compare (subtle 2.6.1 [u8]::ct_ne, as fips203 0.5.0 ml_kem.rs:144). Class 0 is equal; class 1 is named by the row.");
@@ -533,16 +502,17 @@ mod tests {
         );
     }
 
-    /// Row names the harness no longer has, each still cited by the record
-    /// of the design step that retired it (`dynamic-x86_64-diagnostics.txt`,
-    /// 2026-10-24). A retired name is never reused for another row.
+    /// Row names the harness no longer has, each still cited by a committed
+    /// record: the design step of 2026-10-24 (`dynamic-x86_64-diagnostics.txt`)
+    /// for the first-design names, the records of the rows' own runs for the
+    /// rest. A retired name is never reused for another row.
     struct RetiredRow {
         name: &'static str,
         /// What the step showed and what took its place.
         disposition: &'static str,
     }
 
-    const RETIRED_ROWS: [RetiredRow; 12] = {
+    const RETIRED_ROWS: [RetiredRow; 20] = {
         const FIRST_NULL: &str = "first design's null naming; now `null: <field> <operation>`";
         const REPEAT: &str = "one fresh value repeated through a batch runs faster whatever \
             the value: no value repeats inside a batch now, and the constant rows keep the \
@@ -552,6 +522,18 @@ mod tests {
         const PAIR: &str = "first fixed-pair naming; now `<row> [fixed-pair]`";
         const MONTGOMERY_NAME: &str = "spelled with the type Field25519, which the both-fields \
             check does not see; now `property: fe25519 Montgomery-sparse ...`";
+        const CRYPTO_BIGINT_HALF: &str = "crypto-bigint 0.5 left the tree (CA-1's removal, the \
+            crypto-bigint removal PR, 2026-12-04), and with it the `U256::square_wide` and \
+            `U256::mul_wide` the halves timed: no shipped code has them; the earlier results \
+            stay as records";
+        const CRYPTO_BIGINT_SQUARE_HALF: &str = "timed crypto-bigint 0.5's `square_wide` and \
+            red512 in one loop; crypto-bigint left the tree (CA-1's removal, 2026-12-04), so the \
+            square is now drawn with the operand and only the reduction is timed, a different \
+            measurement: now `half: red512 of a field square`";
+        const CRYPTO_BIGINT_POW: &str = "crypto-bigint 0.5 left the tree (CA-1's removal, the \
+            crypto-bigint removal PR, 2026-12-04), and with it `Residue::pow`, which BINSEC found \
+            branching on a secret exponent: no shipped code has it; the earlier results stay as \
+            records";
         [
             RetiredRow {
                 name: "null: fe25519 mul random/random",
@@ -600,6 +582,38 @@ mod tests {
             RetiredRow {
                 name: "property: Field25519 Montgomery-sparse mul (direct)",
                 disposition: MONTGOMERY_NAME,
+            },
+            RetiredRow {
+                name: "half: U256::square_wide",
+                disposition: CRYPTO_BIGINT_HALF,
+            },
+            RetiredRow {
+                name: "half: U256::square_wide [fixed-pair]",
+                disposition: CRYPTO_BIGINT_HALF,
+            },
+            RetiredRow {
+                name: "half: U256::mul_wide",
+                disposition: CRYPTO_BIGINT_HALF,
+            },
+            RetiredRow {
+                name: "half: U256::mul_wide [fixed-pair]",
+                disposition: CRYPTO_BIGINT_HALF,
+            },
+            RetiredRow {
+                name: "half: red512 of a square_wide",
+                disposition: CRYPTO_BIGINT_SQUARE_HALF,
+            },
+            RetiredRow {
+                name: "half: red512 of a square_wide [fixed-pair]",
+                disposition: CRYPTO_BIGINT_SQUARE_HALF,
+            },
+            RetiredRow {
+                name: "residue pow (secret exponent)",
+                disposition: CRYPTO_BIGINT_POW,
+            },
+            RetiredRow {
+                name: "residue pow (secret exponent) [fixed-pair]",
+                disposition: CRYPTO_BIGINT_POW,
             },
         ]
     };

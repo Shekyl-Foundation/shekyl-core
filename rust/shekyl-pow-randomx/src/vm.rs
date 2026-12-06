@@ -2420,7 +2420,7 @@ pub(crate) fn compute_hash_inner(
     use blake2::digest::consts::U32;
     use blake2::{Blake2b, Blake2b512, Digest};
 
-    // Pool-reuse safety: reset `fprc` so a recycled `VmState` from
+    // Pool reuse: reset `fprc` so a recycled `VmState` from
     // [`crate::vm_pool::VmStatePool`] does not carry forward the
     // prior call's CFROUND mode. For a freshly-constructed
     // [`VmState`] from [`VmState::new`] the assignment is a no-op

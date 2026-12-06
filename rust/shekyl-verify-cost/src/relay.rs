@@ -29,16 +29,15 @@
 //! (`shekyl-tx-builder`), which draws from `OsRng` and so cannot give the
 //! drift gate a byte-identical fixture.
 
-use ciphersuite::group::ff::PrimeField;
-use ciphersuite::group::{Group, GroupEncoding};
-use ciphersuite::Ciphersuite;
-use dalek_ff_group::{EdwardsPoint, Scalar};
-use ec_divisors::DivisorCurve;
-use multiexp::multiexp_vartime;
 use rand_core::{CryptoRng, RngCore};
+use shekyl_ciphersuite::group::ff::PrimeField;
+use shekyl_ciphersuite::group::{Group, GroupEncoding};
+use shekyl_ciphersuite::Ciphersuite;
 use shekyl_ct_balance::{check_commitment_masks, MaskSubject, OutputPointsError};
 use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J};
 use shekyl_curve_generators::{SELENE_HASH_INIT, T};
+use shekyl_ec_divisors::DivisorCurve;
+use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_fcmp::proof::{
     prove_with_rng, verify, KeyImage, ProveInput, ShekylFcmpProof, VerifyError,
 };
@@ -50,6 +49,7 @@ use shekyl_fcmp::wide_path::{LeafSlot, WidePath};
 use shekyl_fcmp::PqcKeyScalar;
 use shekyl_fcmp_proofs::SELENE_FCMP_GENERATORS;
 use shekyl_helioselene::Selene;
+use shekyl_multiexp::multiexp_vartime;
 use shekyl_types::{CurveTreeRoot, TxSignableHash};
 
 /// Both admission checks' results, kept apart.

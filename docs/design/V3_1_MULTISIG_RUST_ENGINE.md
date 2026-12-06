@@ -199,7 +199,7 @@ true and incidental).
 
 Round 1 still needs **F-6 CI** + **F-7** for any gated work. F-3
 DELETE of the Option A fossil stands (`MultisigGroup.pqc_public_key` is
-gone); the SAL layer is `shekyl_fcmp::frost_sal` over `modular_frost`'s
+gone); the SAL layer is `shekyl_fcmp::frost_sal` over `shekyl_frost`'s
 machines (MS-2).
 
 **Product path is Option E′** (§0.5) — dealer-mode, MAX=5,
@@ -423,7 +423,7 @@ intent-binding and parameter-binding, each a type.
 
 | | |
 | --- | --- |
-| **Built** | Two-component `O` with `y ≠ 0`. The SAL leg is a FROST signature through `modular_frost`'s machines (`shekyl_fcmp::frost_sal`): the dealer split of `y_group`, the member-share loader, keys offset by `y_kem − o_blind`. 2-of-3 and 3-of-5 spends of real E′ outputs from member files verify (`rust/shekyl-fcmp/tests/frost_spend.rs`). No DKG: dealer-mode. |
+| **Built** | Two-component `O` with `y ≠ 0`. The SAL leg is a FROST signature through `shekyl_frost`'s machines (`shekyl_fcmp::frost_sal`): the dealer split of `y_group`, the member-share loader, keys offset by `y_kem − o_blind`. 2-of-3 and 3-of-5 spends of real E′ outputs from member files verify (`rust/shekyl-fcmp/tests/frost_spend.rs`). No DKG: dealer-mode. |
 | **Missing** | `frost-sal-v4 = []` was specified in §16.7 and never built — that is **E′'s feature gate**, and building it is the first real coexistence boundary (discriminability for 0x02). |
 | **Version** | `spend_auth_version = 0x02` for E′; **`0x01` never issued.** §15.5 + MSW-4/5 make that real instead of aspirational. |
 | **Address** | After MSW-8: KEM-only per participant. E′ layout: `B` + `Y_group` + N×1216 + `spend_auth_version=0x02`. |
@@ -950,7 +950,7 @@ monomorphization cost stops being zero before V4 (which §15.5 forecloses).
 Everything is Rust. The FROST layer lives in a crypto crate (rule 36):
 `shekyl_fcmp::frost_sal` holds the dealer split, the member-share loader
 (`threshold_keys`, 0-based member index → 1-based `Participant` in one
-place), `SalSigningParams` and the drivers over `modular_frost`'s own
+place), `SalSigningParams` and the drivers over `shekyl_frost`'s own
 machines (`preprocess`, `hold` / `HeldSession::resume`, `sign`,
 `complete`), so the binding factor, nonce hedging and nonce custody are
 the machine's. `shekyl-multisig` carries bytes and does no curve
@@ -1059,7 +1059,7 @@ the danger is scoped to one role:
    against two challenges (**fund theft**); (d) **bound to its
    parameters**: a `HeldSession` owns the parameters and keys it was
    made under and resumes only with them. The public sign machine is a
-   newtype, so `modular_frost`'s `from_cache` (which ignores its
+   newtype, so `shekyl_frost`'s `from_cache` (which ignores its
    parameters) is not a method of it.
 
 A restart before a member's share forfeits that member's part, since its

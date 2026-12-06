@@ -538,8 +538,12 @@ mod probe {
             lower_to_low_integrity(dup.0).map_err(SpawnFailure::Spawn)?;
         }
 
+        // SAFETY: `STARTUPINFOW` is plain data; all-zero is its documented
+        // empty value, and `cb` is set before it is passed.
         let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
         startup.cb = u32::try_from(size_of::<STARTUPINFOW>()).unwrap_or(0);
+        // SAFETY: `PROCESS_INFORMATION` is plain data; a zeroed value is a
+        // valid out-struct for `CreateProcessW` to fill.
         let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
 
         // Built from `OsStr`, never `to_string_lossy`: a Windows path is

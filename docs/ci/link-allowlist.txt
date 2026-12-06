@@ -90,3 +90,5 @@ docs/design/LV3_CONNECTION_OBJECT.md:../../src/cryptonote_config.h # the port an
 docs/CHANGELOG.md:../rust/shekyl-pow-randomx/src/cache_store.rs # records-was; the cache store was deleted by the hashing actor's cutover (RANDOMX_CACHE_ACTOR.md §6 step 3) after `bfdc84a30e`, the commit that still holds it (rule 91)
 docs/completed/RANDOMX_V2_PHASE2H_PLAN.md:../../rust/shekyl-pow-randomx/src/cache_store.rs # records-was; the cache store was deleted by the hashing actor's cutover (RANDOMX_CACHE_ACTOR.md §6 step 3) after `bfdc84a30e`, the commit that still holds it (rule 91)
 docs/CHANGELOG.md:../rust/shekyl-engine-prefs/src/  # a released entry names shekyl-engine-prefs, deleted 2026-11-21 (V3_WALLET_DECISION_LOG.md); the changelog keeps its history
+docs/CHANGELOG.md:../rust/shekyl-oxide/crypto/generalized-bulletproofs/src/inner_product.rs  # a historical entry; the crate moved to rust/shekyl-gbp in the first-party round (2026-12-04)
+docs/CHANGELOG.md:../rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT  # a historical entry; the pin was deleted when nothing was vendored any more (2026-12-04)

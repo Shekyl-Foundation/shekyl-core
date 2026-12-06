@@ -40,15 +40,16 @@ New functionality:
 
 - **`#![deny(unsafe_code)]` at the crate level.** Logic does not need
   `unsafe`. An exception is a reviewed, scoped block with a `SAFETY`
-  comment. The only
-  crate-level allows are the two RandomX C-reference crates rule 45
-  names.
+  comment, allowed on the item or module that makes the call; no crate
+  lifts the deny at its root (rule 45; core rule 145, which names the gate).
 - **Pin Rust dependency versions in `Cargo.lock`.** Audit new crate additions
   with `cargo audit`.
 - **Cross-compilation must work:** verify `rust/xtask/matrix.toml` handles new
   crates for all CI platforms before merge.
-- **Vendored dependencies (`shekyl-oxide`) live under `rust/` as path
-  dependencies**, not git deps. See `SHEKYL_OXIDE_VENDORING.md`.
+- **No Rust crate is vendored.** Code taken from an upstream project is a
+  first-party workspace crate, read against upstream and ported by review;
+  the FCMP++ crates that came from monero-oxide are listed, with the upstream
+  watch that reads their upstream, in `SHEKYL_OXIDE_VENDORING.md`.
 - **A long-lived task the node starts reports its end through
   `Node::ended()`.** The daemon waits on that one watch and exits failed
   on the first end it carries (`shekyl-node/src/ended.rs`). `Node::open`

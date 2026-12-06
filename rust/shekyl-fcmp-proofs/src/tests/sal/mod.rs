@@ -1,8 +1,8 @@
 use rand_core::OsRng;
 
-use ciphersuite::group::Group;
-use dalek_ff_group::{EdwardsPoint, Scalar};
-use multiexp::BatchVerifier;
+use shekyl_ciphersuite::group::Group;
+use shekyl_ed25519::{EdwardsPoint, Scalar};
+use shekyl_multiexp::BatchVerifier;
 
 use shekyl_curve_generators::T;
 

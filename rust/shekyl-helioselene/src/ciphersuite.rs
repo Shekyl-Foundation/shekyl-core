@@ -18,7 +18,7 @@ use group::Group;
 #[cfg(feature = "alloc")]
 use group::GroupEncoding;
 
-use ciphersuite::Ciphersuite;
+use shekyl_ciphersuite::Ciphersuite;
 
 /// The ciphersuite definition for the Helios elliptic curve.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Zeroize)]
@@ -36,7 +36,9 @@ impl Ciphersuite for Helios {
 
     fn hash_to_F(dst: &[u8], msg: &[u8]) -> Self::F {
         let mut uniform = [0; 64];
-        let mut hash = Blake2b512::digest([dst, msg].concat());
+        let mut hash = Blake2b512::new_with_prefix(dst)
+            .chain_update(msg)
+            .finalize();
         uniform.copy_from_slice(hash.as_slice());
         let hash_as_mut: &mut [u8] = hash.as_mut();
         hash_as_mut.zeroize();
@@ -75,7 +77,9 @@ impl Ciphersuite for Selene {
 
     fn hash_to_F(dst: &[u8], msg: &[u8]) -> Self::F {
         let mut uniform = [0; 64];
-        let mut hash = Blake2b512::digest([dst, msg].concat());
+        let mut hash = Blake2b512::new_with_prefix(dst)
+            .chain_update(msg)
+            .finalize();
         uniform.copy_from_slice(hash.as_slice());
         let hash_as_mut: &mut [u8] = hash.as_mut();
         hash_as_mut.zeroize();
@@ -95,5 +99,43 @@ impl Ciphersuite for Selene {
         let point = Option::<Self::G>::from(Self::G::from_bytes(&encoding))
             .ok_or_else(|| io::Error::other("invalid point"))?;
         Ok(point)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The wide reduction of Blake2b-512 over `dst || msg`, computed through
+    /// the concatenation: the definition `hash_to_F` must keep while it
+    /// streams the two into the hash and copies neither.
+    fn of_concatenation(dst: &[u8], msg: &[u8]) -> [u8; 64] {
+        let mut uniform = [0; 64];
+        uniform.copy_from_slice(Blake2b512::digest([dst, msg].concat()).as_slice());
+        uniform
+    }
+
+    /// Red edit: hash `msg` before `dst` in either `hash_to_F`.
+    #[test]
+    fn hash_to_f_reduces_the_hash_of_dst_then_msg() {
+        for (dst, msg) in [
+            (&b"dst"[..], &b"message"[..]),
+            (b"", b"message"),
+            (b"dst", b""),
+            (b"abc", b"def"),
+            (b"abcdef", b""),
+        ] {
+            let uniform = of_concatenation(dst, msg);
+            assert_eq!(
+                Helios::hash_to_F(dst, msg),
+                HelioseleneField::wide_reduce(uniform),
+                "Helios, {dst:?} then {msg:?}"
+            );
+            assert_eq!(
+                Selene::hash_to_F(dst, msg),
+                Field25519::wide_reduce(uniform),
+                "Selene, {dst:?} then {msg:?}"
+            );
+        }
     }
 }

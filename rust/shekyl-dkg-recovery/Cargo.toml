@@ -1,0 +1,67 @@
+[package]
+edition = "2021"
+rust-version.workspace = true
+name = "shekyl-dkg-recovery"
+version = "0.6.0"
+authors = [
+    "Luke Parker <lukeparker5132@gmail.com>",
+    "Shekyl Foundation <dev@shekyl.org>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Recover a secret-shared key from a collection of dkg::ThresholdKeys"
+readme = "README.md"
+keywords = [
+    "dkg",
+    "multisig",
+    "threshold",
+    "ff",
+    "group",
+]
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = [
+    "--cfg",
+    "docsrs",
+]
+
+[features]
+default = ["std"]
+std = [
+    "zeroize/std",
+    "thiserror/std",
+    "ciphersuite/std",
+    "dkg/std",
+]
+
+[lib]
+name = "shekyl_dkg_recovery"
+path = "src/lib.rs"
+
+[dependencies.ciphersuite]
+package = "shekyl-ciphersuite"
+path = "../shekyl-ciphersuite"
+default-features = false
+
+[dependencies.dkg]
+package = "shekyl-dkg"
+path = "../shekyl-dkg"
+default-features = false
+
+[dependencies.thiserror]
+version = "2"
+default-features = false
+
+[dependencies.zeroize]
+version = "^1.5"
+default-features = false
+
+[lints]
+workspace = true

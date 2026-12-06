@@ -82,7 +82,7 @@ SUBJECT = "shekyl-tor-control-client/src/control/launch.rs"
 
 SPAWN = re.compile(r"\b\w*Command::new\(")
 LOCK = "spawn_lock::"
-SKIPPED_DIRS = {"target", "shekyl-oxide"}
+SKIPPED_DIRS = {"target"}
 
 
 def spawn_files(root):
@@ -340,10 +340,9 @@ def selftest():
             1,
         ),
         "no subject": ({"a/src/lib.rs": "fn f() {}"}, watched, launch, 1),
-        "vendored and target skipped": (
+        "target skipped": (
             {
                 launch: locked_text,
-                "shekyl-oxide/v.rs": "Command::new(z)",
                 "target/t.rs": "Command::new(z)",
             },
             watched,
