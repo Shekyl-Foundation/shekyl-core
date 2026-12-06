@@ -57,13 +57,6 @@ use shekyl_wire::{Ct, Transaction};
 
 use super::{Built, BuiltKind, Forge, ForgeFault, Joined, ENDPOINT};
 
-/// Watched outputs the ballast keeps unspent before it stops watching all
-/// of a spend's outputs. Each ballast spend uses one watched output; while
-/// the pool is below this it watches every output its spends pay, above it
-/// only the first, so the pool holds steady. It covers the measured blocks'
-/// inputs (a few hundred) and the ballast of a maturity's worth of blocks.
-const BALLAST_POOL_RESERVE: usize = 4_096;
-
 /// The ballast: the shape every block after [`Action::FanOut`] carries,
 /// the watched outputs it spends, and a spender kept at the tip.
 ///
@@ -345,16 +338,16 @@ impl Ballast {
         self.pushed = chain.len();
     }
 
-    /// Watch `spend`'s outputs paid at `paid_at`: all of them while the
-    /// pool is below [`BALLAST_POOL_RESERVE`], else the first.
+    /// Watch every output `spend` pays, paid at `paid_at`.
+    ///
+    /// Every one: a spend's outputs share its value equally, so a pool
+    /// that kept one output a spend would shrink sixteenfold a maturity
+    /// until a spend no longer paid its fee. Kept whole, each generation
+    /// of outputs is sixteen times the last and is spent oldest first, so
+    /// the fan-out's (a sixteenth of a coinbase each) last some sixteen
+    /// maturities of ballast, and the next (a 256th) sixteen times that.
     fn watch(&mut self, spend: &Transaction, paid_at: BlockHeight) {
-        let all = self.pool.len() < BALLAST_POOL_RESERVE;
-        for output in spend
-            .prefix
-            .outputs
-            .iter()
-            .take(if all { usize::MAX } else { 1 })
-        {
+        for output in &spend.prefix.outputs {
             self.spender.own(output.key);
             self.pool.push_back(WatchedOutput {
                 key: output.key,
@@ -601,24 +594,39 @@ impl Forge {
                             Spent::Coinbase(coinbase) => drawn.spend_coinbase_paying(
                                 wallet, coinbase, connecting, plan.fee, outputs,
                             ),
-                            Spent::Owned(key) => drawn.spend_owned_paying(
-                                vec![spender.owned_input(&Owner::miner(wallet), key, connecting)],
-                                connecting,
-                                plan.fee,
-                                wallet.recipient(),
-                                outputs,
-                            ),
+                            Spent::Owned(key) => {
+                                let sourced =
+                                    spender.owned_input(&Owner::miner(wallet), key, connecting);
+                                // Each output carries at least one atomic unit.
+                                let needs = plan
+                                    .fee
+                                    .saturating_add(u64::try_from(outputs).expect("small"));
+                                let amount = sourced.input.amount.to_raw();
+                                if amount < needs {
+                                    return Err(ForgeFault::Plan(format!(
+                                        "a ballast input carries {amount} at {connecting}; \
+                                         its spend's fee and outputs need {needs}"
+                                    )));
+                                }
+                                drawn.spend_owned_paying(
+                                    vec![sourced],
+                                    connecting,
+                                    plan.fee,
+                                    wallet.recipient(),
+                                    outputs,
+                                )
+                            }
                         };
                         assert_priced(&body, &plan.sized, plan.rate);
-                        body
+                        Ok(body)
                     })
                 })
                 .collect();
             handles
                 .into_iter()
                 .map(|handle| handle.join().expect("a ballast spend builds"))
-                .collect()
-        });
+                .collect::<Result<Vec<_>, ForgeFault>>()
+        })?;
         for (body, input) in listed.iter().zip(&spent) {
             ballast.watch(body, connecting);
             self.built.push(Built {
