@@ -370,6 +370,10 @@ members = [
     # Per-P archival-firewall network transport (2d-2 SP-T1)
     "shekyl-p-transport",
     "shekyl-p2p-transport",
+    # The link layer below messages, shared by every connector (WSZ-0,
+    # docs/design/WIRE_SIZE_SYSTEM.md). Slice 1: the cell codec; nothing
+    # calls it yet (docs/design/LINK_LAYER_SLICE_1_BRIEF.md).
+    "shekyl-link",
     # What the P2P handshake and the RPC channel share: the Noise symmetric
     # primitives, the symmetric state and the record layer (RPC_CHANNEL.md
     # section 4.4, RT-O17). No handshake, no socket.
@@ -627,6 +631,7 @@ exclude = [
     "shekyl-engine-state/fuzz",
     "shekyl-p2p-transport/fuzz",
     "shekyl-noise/fuzz",
+    "shekyl-link/fuzz",
 ]
 resolver = "2"
 

@@ -17,14 +17,16 @@ Every cell has the same 7-byte header.
 | Field | Bytes | Meaning |
 | --- | --- | --- |
 | `length` | 2 | The whole cell, header included. At least 7. |
-| `flags` | 1 | `OPEN`, `LAST`, `REPLY`, `DUMMY`. Any other bit closes the session. |
+| `flags` | 1 | `OPEN` (bit 0), `LAST` (bit 1), `REPLY` (bit 2), `DUMMY` (bit 3). Any other bit closes the session. |
 | `id` | 4 | The message this cell belongs to. |
 
+- **Byte order:** every multi-byte field of the link layer, here and in §3, is little-endian, as Shekyl's own formats are (the Levin header it replaces, `shekyl-wire`). The Noise record length under it is big-endian; that is the channel's field, not the link's.
 - **`length` counts the header,** so no cell exceeds 65,535 bytes in all (`WSZ-1`). One cell then fits one clearnet record, whose body is also at most 65,535 (`rust/shekyl-p2p-transport/src/channel.rs:17`). The agreement comes from both using two bytes, not from one being derived from the other.
 - **`OPEN`** marks a message's first cell, **`LAST`** its final one. A message in one cell has both.
 - **`REPLY`** says `id` names a request the receiver sent, from the receiver's counter. Without it, `id` is from the sender's counter.
-- **`DUMMY`** marks a cell whose body is discarded. The format allows it; whether one is ever sent is `CBS-E3`.
-- **Floor (`WSZ-7`):** a cell without `LAST` carries at least F body bytes.
+- **`DUMMY`** marks a cell whose body is discarded. Its body is never parsed, whatever its other flags: a `DUMMY` cell with `OPEN` carries no message header. The format allows it; whether one is ever sent is `CBS-E3`.
+- **Floor (`WSZ-7`):** a cell without `LAST` carries at least F body bytes. The body is everything after the cell header, so an `OPEN` cell's message header counts toward F. F is provisional (`NON_FINAL_BODY_FLOOR` in `rust/shekyl-link/src/cell.rs`, `docs/RELEASE_CHECKLIST.md`). The codec reports a short non-final cell; the rule that closes on it is the receive side's.
+- **What a cell refuses on its own** (§5, rule 1), each a typed error of the codec (`CellRefusal`): a `length` under 7, an undefined flag bit, and an `OPEN` cell without `DUMMY` whose body is under the 6-byte message header. The last is refused from the first 3 bytes, before the rest arrives. A cell over 65,535 bytes cannot be written in two bytes, so a reader never meets one; a sender is refused it when it builds the header (`CellBuildError`), and so is an `OPEN` cell without room for the message header.
 
 ## 3. The message header
 
