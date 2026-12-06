@@ -656,9 +656,6 @@ version = "0.3.4"
 dependencies = [
  "blake2",
  "digest",
- "merlin",
- "std-shims",
- "subtle",
  "zeroize",
 ]
 
