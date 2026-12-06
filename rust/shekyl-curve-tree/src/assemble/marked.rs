@@ -10,7 +10,7 @@
 //! Each stamp falls between calls the spend makes. The leaf select, the
 //! key-image walk, the missing-body refusal and each layer's source are
 //! [`select_leaf_identities`], [`wide_leaf_from_identities`],
-//! [`refuse_missing_leaf`] and [`super::take_layer`]. The diagnostic does
+//! [`refuse_missing_leaf`] and [`take_layer`]. The diagnostic does
 //! not decide a slot or a refusal itself, so a step cannot drift from the
 //! code a spend runs. It asserts that the path it builds equals the
 //! assembler's, and that its inputs resolve to their own leaves.
@@ -18,11 +18,11 @@
 use std::time::Instant;
 
 use super::{
-    push_branch, seal_path, take_layer, tree_at, AssembledPath, ChunkSpan, ClientError,
-    CurveTreeClient,
+    push_branch, seal_path, tree_at, AssembledPath, ChunkSpan, ClientError, CurveTreeClient,
 };
 use crate::assemble_width::{
-    owned_position, refuse_missing_leaf, select_leaf_identities, wide_leaf_from_identities,
+    owned_position, refuse_missing_leaf, select_leaf_identities, take_layer,
+    wide_leaf_from_identities,
 };
 use crate::store::HeldBody;
 use crate::types::{AssembleInput, ReferenceBlock};

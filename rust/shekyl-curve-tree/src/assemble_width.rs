@@ -8,9 +8,10 @@
 //! Which source is live, and how full an open chunk is, follow the spent
 //! output's position. Both sources are presented at the layer's width, one
 //! is selected, and every slot past the live count holds slot 0 so the
-//! conversion that follows walks the whole width. The leaf layer's
-//! selection ([`leaf_chunk_at`]) lives here too, so the branch gate's
-//! `ca7-spend` subject reads this file whole.
+//! conversion that follows walks the whole width. Each layer's selection
+//! and refusals live here, the leaf layer's ([`leaf_chunk_at`]) and the
+//! branch layers' ([`take_layer`]), so the branch gate's `ca7-spend` subject
+//! reads every one of them.
 
 use std::collections::BTreeMap;
 
@@ -20,10 +21,11 @@ use crate::assemble::curve_element_at;
 use crate::client::{
     ChunkSpan, ClientError, IdentitySlot, OpenChunk, CAPTURED_IDENTITY_BYTES,
     CAPTURED_IDENTITY_CM_X_AT, CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT,
-    PADDING_SLOT,
+    NODE_CHILD_BYTES, PADDING_SLOT,
 };
 use crate::store::{HeldBody, StoreError};
 use crate::types::{CommitmentBytes, Gindex, OneTimePubkey};
+use crate::BlockHeight;
 use shekyl_fcmp::fixed_width::{cover_tail_with_first, fill_prefix, select_word};
 use shekyl_fcmp::tree::{chunk_width, key_image_generator, SELENE_CHUNK_WIDTH};
 use shekyl_fcmp::wide_path::{LeafCount, LeafSlot, WideLeafChunk, PADDING_LEAF};
@@ -224,6 +226,50 @@ pub(crate) fn leaf_chunk_at(
     let selected = select_leaf_identities(span, drained_count, offset, held, open);
     refuse_missing_leaf(span, drained_count, held)?;
     wide_leaf_from_identities(&selected)
+}
+
+/// One layer above the leaves: the held body when `closed`, otherwise the
+/// frontier's open branch, then the two refusals on the selected source.
+///
+/// The refusals are this function's, so the spend and the sub-step diagnostic
+/// decide them the same way. Each is combined as a [`Choice`] (`closed`,
+/// whether a body is held, whether the frontier is empty) and converted
+/// once, so neither is a branch on `closed` by itself. A spend that
+/// proceeds always falls through both: an open chunk's frontier holds its
+/// branch, and a closed chunk's body is held.
+///
+/// # Errors
+///
+/// [`ClientError::CaptureMissing`] for a closed chunk with no held body;
+/// [`ClientError::Frontier`] for an open chunk the frontier holds nothing
+/// for, a state the advance cannot produce.
+pub(crate) fn take_layer(
+    closed: Choice,
+    body: &[u8],
+    captured: Choice,
+    frontier: &[[u8; 32]],
+    layer: u8,
+    end_leaf: u64,
+    height: BlockHeight,
+) -> Result<(Vec<[u8; 32]>, usize), ClientError> {
+    let children: Vec<[u8; 32]> = body
+        .chunks_exact(NODE_CHILD_BYTES)
+        .map(|node| curve_element_at(node, 0))
+        .collect();
+    let (selected, count) = select_layer_source(closed, &children, frontier, layer);
+    // The frontier is the tree's public open state at the reference, the
+    // same for every spend there.
+    let frontier_empty = Choice::from(u8::from(frontier.is_empty()));
+    if bool::from(closed & !captured) {
+        return Err(ClientError::CaptureMissing { end_leaf, layer });
+    }
+    if bool::from(!closed & frontier_empty) {
+        return Err(ClientError::Frontier {
+            height,
+            source: crate::frontier::FrontierError::EmptyWithLeaves,
+        });
+    }
+    Ok((selected, count))
 }
 
 #[cfg(test)]

@@ -44,10 +44,8 @@
 //!
 //! See `docs/design/CURVE_TREE_CLIENT.md` §3.5 / §5.
 
-use crate::assemble_width::{branch_holds, leaf_chunk_at, owned_position, select_layer_source};
-use crate::client::{
-    ChunkSpan, ClientError, CurveTreeClient, CURVE_ELEMENT_BYTES, NODE_CHILD_BYTES,
-};
+use crate::assemble_width::{branch_holds, leaf_chunk_at, owned_position, take_layer};
+use crate::client::{ChunkSpan, ClientError, CurveTreeClient, CURVE_ELEMENT_BYTES};
 use crate::frontier::Frontier;
 use crate::store::{HeldBody, StoreError};
 use crate::types::{AssembleInput, CommitmentBytes, OneTimePubkey, ReferenceBlock, TreeContext};
@@ -58,9 +56,7 @@ use shekyl_fcmp::tree::{
     SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
 };
 use shekyl_fcmp::wide_path::{WideBranch, WidePath};
-use subtle::{Choice, ConstantTimeLess};
-
-use crate::BlockHeight;
+use subtle::ConstantTimeLess;
 
 #[cfg(test)]
 pub(crate) mod marked;
@@ -467,44 +463,6 @@ fn push_branch(
         )?);
     }
     Ok(())
-}
-
-/// One layer above the leaves: the held body when `closed`, otherwise the
-/// frontier's open branch, then the two refusals on the selected source.
-///
-/// The refusals are this function's, so the spend and the sub-step diagnostic
-/// decide them the same way: `closed` and whether a body is held are combined
-/// as a [`Choice`] before one conversion, and an empty frontier is not a
-/// branch on `closed` by itself.
-fn take_layer(
-    closed: Choice,
-    body: &[u8],
-    captured: Choice,
-    frontier: &[[u8; 32]],
-    layer: u8,
-    end_leaf: u64,
-    height: BlockHeight,
-) -> Result<(Vec<[u8; 32]>, usize), ClientError> {
-    let children: Vec<[u8; 32]> = body
-        .chunks_exact(NODE_CHILD_BYTES)
-        .map(|node| curve_element_at(node, 0))
-        .collect();
-    let (selected, count) = select_layer_source(closed, &children, frontier, layer);
-    // Refusals, decided on the selected source only: a closed chunk with no
-    // held body, or an open chunk the frontier holds nothing for (a state
-    // the advance cannot produce).
-    let missing_capture = bool::from(closed & !captured);
-    let empty_open = !bool::from(closed) & frontier.is_empty();
-    if missing_capture {
-        return Err(ClientError::CaptureMissing { end_leaf, layer });
-    }
-    if empty_open {
-        return Err(ClientError::Frontier {
-            height,
-            source: crate::frontier::FrontierError::EmptyWithLeaves,
-        });
-    }
-    Ok((selected, count))
 }
 
 /// The X3 check applied after resolving a leaf: the chunk leaf the capture
