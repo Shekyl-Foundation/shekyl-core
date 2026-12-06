@@ -41,7 +41,7 @@ async fn a_reconcile_brings_the_pool_up_to_the_chain() {
                         ReadScope::Shown,
                         UnixSeconds::from_raw(1),
                         view,
-                        rule_set,
+                        &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                         &policy
                     )
                     .expect("no fault"),
@@ -61,12 +61,24 @@ async fn a_reconcile_brings_the_pool_up_to_the_chain() {
         .unwrap_or_else(|o| panic!("a connects: {o}"));
     let (first, held, second) = scenario
         .read_chain(|view, rule_set| {
-            let first = pool.reconcile(view, rule_set, &policy).expect("reconciled");
+            let first = pool
+                .reconcile(
+                    view,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                    &policy,
+                )
+                .expect("reconciled");
             let held = (
                 pool.relay_view().record(&ida).is_some(),
                 pool.relay_view().record(&idb).map(|r| r.public),
             );
-            let second = pool.reconcile(view, rule_set, &policy).expect("again");
+            let second = pool
+                .reconcile(
+                    view,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                    &policy,
+                )
+                .expect("again");
             (first, held, second)
         })
         .await;
@@ -98,7 +110,7 @@ async fn a_restarted_pool_is_empty_and_admits_again_what_the_last_one_held() {
                     ReadScope::Shown,
                     UnixSeconds::from_raw(1),
                     view,
-                    rule_set,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                     &policy,
                 )
                 .expect("no fault");
@@ -118,7 +130,7 @@ async fn a_restarted_pool_is_empty_and_admits_again_what_the_last_one_held() {
                 ReadScope::Shown,
                 UnixSeconds::from_raw(2),
                 view,
-                rule_set,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                 &policy,
             )
             .expect("no fault")
@@ -170,7 +182,7 @@ async fn a_reconcile_removes_an_admitted_entry_the_chain_now_refuses() {
                     ReadScope::Shown,
                     UnixSeconds::from_raw(1),
                     view,
-                    rule_set,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                     &policy,
                 )
                 .expect("no fault");
@@ -187,7 +199,14 @@ async fn a_reconcile_removes_an_admitted_entry_the_chain_now_refuses() {
         .await
         .unwrap_or_else(|o| panic!("the other body connects: {o}"));
     let reconciled = scenario
-        .read_chain(|view, rule_set| pool.reconcile(view, rule_set, &policy).expect("reconciled"))
+        .read_chain(|view, rule_set| {
+            pool.reconcile(
+                view,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                &policy,
+            )
+            .expect("reconciled")
+        })
         .await;
     assert!(reconciled.admitted.is_empty());
     match reconciled.removed.as_slice() {
