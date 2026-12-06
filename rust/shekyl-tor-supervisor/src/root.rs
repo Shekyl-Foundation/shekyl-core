@@ -206,8 +206,12 @@ impl InstanceRoot {
             path: dir.clone(),
             source,
         };
+        // Windows has no mode bits to read: the directory takes the ACL its
+        // parent passes down, so the mode check is Unix's alone.
+        #[cfg(unix)]
         let pre_existing = dir.is_dir();
         std::fs::create_dir_all(&dir).map_err(unusable)?;
+        #[cfg(unix)]
         private(&dir, pre_existing)?;
         let file = OpenOptions::new()
             .read(true)
@@ -290,13 +294,6 @@ pub(crate) fn owner_only(dir: &Path) {
     }
     #[cfg(not(unix))]
     let _ = dir;
-}
-
-/// Windows has no mode bits to read: the directory takes the ACL its parent
-/// passes down.
-#[cfg(not(unix))]
-fn private(_dir: &Path, _pre_existing: bool) -> Result<(), RootRefused> {
-    Ok(())
 }
 
 #[cfg(test)]

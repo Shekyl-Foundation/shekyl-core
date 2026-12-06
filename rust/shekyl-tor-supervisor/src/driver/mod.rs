@@ -67,7 +67,7 @@ mod probe;
 #[cfg(all(test, unix))]
 mod publish_tests;
 mod requests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod test_host;
 
 use self::inbox::{Arrival, Changed, Inbox, Left, Timer, Wanted, Woken};
