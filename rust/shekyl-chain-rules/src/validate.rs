@@ -297,13 +297,9 @@ fn slot_rows(
         .map(|(n, tx)| (TxSlot::Listed(n), tx));
     let mut verified = Vec::with_capacity(candidate.transactions.len());
     for (slot, tx) in core::iter::once(miner).chain(listed) {
-        match judge_slot_stateless(tx, slot, rule_set, network, references, coverage) {
-            Ok(reference) => {
-                if slot != TxSlot::Miner {
-                    verified.push(reference);
-                }
-            }
-            Err(refused) => return Err(refused),
+        let reference = judge_slot_stateless(tx, slot, rule_set, network, references, coverage)?;
+        if slot != TxSlot::Miner {
+            verified.push(reference);
         }
     }
     rules::run_form::<H19>(&FormContext::new(candidate, rule_set), coverage)?;

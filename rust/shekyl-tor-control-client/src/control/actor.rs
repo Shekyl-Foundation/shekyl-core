@@ -2879,14 +2879,12 @@ mod live_tests {
                     ..
                 } => circuit = true,
                 TorEvent::Log(_) => notice = true,
-                TorEvent::HsDesc(desc) => {
-                    if desc.address.as_ref() == Some(&service_id) {
-                        upload |= desc.action == HsDescAction::Upload;
-                        triggered = rounds
-                            .observe(desc)
-                            .iter()
-                            .any(|mark| matches!(mark, RoundMark::FirstUploaded { .. }));
-                    }
+                TorEvent::HsDesc(desc) if desc.address.as_ref() == Some(&service_id) => {
+                    upload |= desc.action == HsDescAction::Upload;
+                    triggered = rounds
+                        .observe(desc)
+                        .iter()
+                        .any(|mark| matches!(mark, RoundMark::FirstUploaded { .. }));
                 }
                 _ => {}
             }

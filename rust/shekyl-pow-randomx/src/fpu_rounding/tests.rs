@@ -188,6 +188,24 @@ fn blocks_match_both_oracles_every_op_and_mode() {
     cross_check(20_000);
 }
 
+/// Square root, rounding down, of the largest even significand below
+/// `MAX`: `s * s` sits just above `MAX`. MinGW's software `fma` gave the
+/// residual the wrong sign here, so an oracle built on `f64::mul_add`
+/// answered `0x5fefffffffffffff`. Both oracles and the block must give
+/// the round-down result on every target.
+#[test]
+fn sqrt_down_next_to_max_does_not_lean_on_the_platform_fma() {
+    const DOWN: u32 = 1;
+    let a = f64::from_bits(0x7FEF_FFFF_FFFF_FFFE);
+    let want = 0x5FEF_FFFF_FFFF_FFFE_u64;
+    let got = block(&FpEnv::capture(), Op::Sqrt, [a, a], [0.0, 0.0], DOWN);
+    assert_eq!(got.map(f64::to_bits), [want; 2], "block");
+    for imp in [Impl::C, Impl::CInt] {
+        let got = oracle::op(imp, Op::Sqrt, [a, a], [0.0, 0.0], DOWN);
+        assert_eq!(got.map(f64::to_bits), [want; 2], "{imp:?}");
+    }
+}
+
 #[test]
 #[ignore = "long: RANDOMX_FP_FUZZ_N rounds per operand class (default 20 million); the nightly runs it"]
 fn blocks_match_both_oracles_long() {
