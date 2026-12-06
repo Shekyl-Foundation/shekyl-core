@@ -409,11 +409,14 @@ pub(crate) enum Rejudged {
 
 /// Re-judge one held entry at `at`.
 ///
-/// When `extension` says the chain only grew and `facts` carries nothing
-/// planted, a spend whose pass stands on that extension and whose key
-/// images no block on the way spent is kept under the policy alone. Every
-/// other entry is [`judge`], after the mined check, so a refusal is the
-/// door's own. A planted step 1 is a first reconcile and goes to [`judge`].
+/// When `extension` says the chain only grew, a spend whose kept pass
+/// stands on that extension and whose key images no block on the way spent
+/// is kept under the policy alone. The kept pass is that question. A step
+/// 1 planted for this round is not consulted: an entry planted with no
+/// pass has nothing that stands, so it is [`judge`], and a planted result
+/// does not override a pass that stands at this tip. Every other entry is
+/// [`judge`], after the mined check, a planted refusal included, so a
+/// refusal is the door's own.
 ///
 /// # Errors
 ///
@@ -427,15 +430,13 @@ pub(crate) fn rejudge<'id, V: ChainView<'id>>(
     policy: &AdmissionPolicy,
     extension: Option<&Extension>,
 ) -> Result<Rejudged, DoorFault<V::Fault>> {
-    if facts.staged.is_none() {
-        if let (Some(extension), Some(pass)) = (extension, facts.kept.pass) {
-            let stands = !extension.spent_any(facts.images)
-                && pass.stands_on_extension(facts.tx, at.rule_set(), network, at.claims());
-            if stands {
-                return Ok(Rejudged::Lookup(
-                    policy_at(facts.tx, at, policy).map(|_| facts.kept),
-                ));
-            }
+    if let (Some(extension), Some(pass)) = (extension, facts.kept.pass) {
+        let stands = !extension.spent_any(facts.images)
+            && pass.stands_on_extension(facts.tx, at.rule_set(), network, at.claims());
+        if stands {
+            return Ok(Rejudged::Lookup(
+                policy_at(facts.tx, at, policy).map(|_| facts.kept),
+            ));
         }
     }
     let txid = facts.tx.txid_parts().hash;

@@ -59,10 +59,12 @@ impl StatelessPass {
         self.coverage
     }
 
-    /// Whether this pass is still `tx`'s judgement under `rule_set` on
-    /// `network` against `claims`: the same transaction, the same rule set,
-    /// the same network, and the claim its reference has now is the one the
-    /// proof was verified against — or it had none then and has none now.
+    /// Whether [`Self::standing_under`] returns this pass: the claim its
+    /// reference has now is the one the proof was verified against, or it
+    /// had none then and has none now, and the transaction, rule set and
+    /// network are the ones this pass judged. A reference that has left
+    /// the claims is the other arm of that function, and this one is false
+    /// there.
     #[must_use]
     pub fn holds_under(
         &self,
@@ -71,14 +73,15 @@ impl StatelessPass {
         network: &NetworkId,
         claims: &ReferenceClaims,
     ) -> bool {
-        self.proven == claimed(tx, claims) && self.judged(tx, rule_set, network)
+        self.standing_under(tx, rule_set, network, claims)
+            .is_some_and(|standing| standing.proven == self.proven)
     }
 
     /// The pass step 1 would yield for `tx` under `rule_set` on `network`
     /// against `claims`, read off this one with nothing verified again:
-    /// this pass while it [holds](Self::holds_under); this pass without its
-    /// verified reference when that reference has no claim now; `None` when
-    /// step 1 must run.
+    /// this pass when the claim is the one it was verified against; this
+    /// pass without its verified reference when that reference has no claim
+    /// now; `None` when step 1 must run.
     ///
     /// The second case is a reference that left CEN-I11's window or the
     /// chain. Step 1 verifies a proof only against a claim
@@ -138,15 +141,18 @@ impl StatelessPass {
     /// between the two spent one of its key images (CEN-I7), which the
     /// caller looks up in the blocks it was told of.
     ///
-    /// True only for the ordinary spend whose pass [holds](Self::holds_under)
-    /// with a verified reference. Its [`crate::tx_against`] reads the chain
-    /// through CEN-I7's key images and the reference rows alone: CEN-I10's
-    /// lookup, CEN-I12's anchor and CEN-I13's depth read the reference
-    /// block, which a descendant holds unchanged; CEN-I11's window is
-    /// `claims`, and the pass holds only while its reference is in it. A
-    /// bond post reads its record (CEN-J13 to J18) and an emission the
-    /// close records and the claimant's (CEN-J23, J25), which blocks on the
-    /// way can change: those are judged again (`POOL_OWNER_ROUND.md` §5i).
+    /// True only for an ordinary spend whose [standing pass](Self::standing_under)
+    /// still carries the reference it was verified against. That pass is
+    /// this one ([`holds_under`](Self::holds_under)): the other arm clears
+    /// the reference, and those spends are judged at the door. Its
+    /// [`crate::tx_against`] reads the chain through CEN-I7's key images
+    /// and the reference rows alone: CEN-I10's lookup, CEN-I12's anchor
+    /// and CEN-I13's depth read the reference block, which a descendant
+    /// holds unchanged; CEN-I11's window is `claims`, and the pass stands
+    /// only while its reference is in it. A bond post reads its record
+    /// (CEN-J13 to J18) and an emission the close records and the
+    /// claimant's (CEN-J23, J25), which blocks on the way can change:
+    /// those are judged again (`POOL_OWNER_ROUND.md` §5i).
     #[must_use]
     pub fn stands_on_extension(
         &self,
@@ -155,9 +161,10 @@ impl StatelessPass {
         network: &NetworkId,
         claims: &ReferenceClaims,
     ) -> bool {
-        self.proven.is_some()
-            && matches!(lone_class(tx), Some(rules::tx::TxClass::Spend { .. }))
-            && self.holds_under(tx, rule_set, network, claims)
+        matches!(lone_class(tx), Some(rules::tx::TxClass::Spend { .. }))
+            && self
+                .standing_under(tx, rule_set, network, claims)
+                .is_some_and(|standing| standing.proven.is_some())
     }
 }
 
