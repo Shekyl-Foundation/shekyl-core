@@ -74,7 +74,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use shekyl_archival_retention::{
     emission_vin_verify, emission_vin_verify_auth, emission_vin_verify_backing,
     emission_vin_verify_claims_under, p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin,
-    ClaimantBondRecord, EmissionEpochSource, EmissionVerifyContext, EpochCloseInputs,
+    ClaimantBondRecord, ClaimsVerified, EmissionEpochSource, EmissionVerifyContext,
+    EpochCloseInputs,
 };
 use shekyl_network::NetworkId;
 use shekyl_types::{BlockHeight, CurveTreeRoot, PCanonicalId, SettlementEpoch, ShardId, TxHash};
@@ -470,6 +471,27 @@ pub enum ClaimProofs {
     Kept(EmissionProofs),
 }
 
+impl EmissionProofs {
+    /// The fact this judgement mints. It is built from the claim check's
+    /// witness, so it exists only once the chain's reads have passed: a kept
+    /// fact is compared after the claim check, never in its place, and a
+    /// claim the chain now refuses is refused with its proofs kept.
+    fn minted(
+        _claims: &ClaimsVerified,
+        cx: &TxContext<'_, NetworkId>,
+        rule_set: &RuleSet,
+        reference: &ReferenceContext,
+    ) -> Self {
+        Self {
+            txid: cx.tx.txid_parts().hash,
+            rule_set: *rule_set,
+            network: *cx.network(),
+            anchor: reference.anchor,
+            tree_depth: reference.tree_depth,
+        }
+    }
+}
+
 impl ClaimProofs {
     /// The fact, to keep beside the claim.
     #[must_use]
@@ -519,7 +541,9 @@ impl J25 {
     ///
     /// The backing proof and the auths run unless `kept` is the
     /// [`EmissionProofs`] this judgement would mint; the claim check runs
-    /// either way, first, so a refusal names the row it did before.
+    /// either way, first, so a refusal names the row it did before. The
+    /// fact is minted from the check's witness (`EmissionProofs::minted`),
+    /// so a kept one cannot be compared ahead of it.
     #[allow(
         clippy::too_many_arguments,
         reason = "the claim, its context, the connecting height the window was checked at, and the kept proofs"
@@ -603,13 +627,7 @@ impl J25 {
         let Ok(claims) = emission_vin_verify_claims_under(schedule, vin, &ctx, &sources) else {
             return Ok(refuse());
         };
-        let proofs = EmissionProofs {
-            txid: cx.tx.txid_parts().hash,
-            rule_set: *rule_set,
-            network: *cx.network(),
-            anchor: reference.anchor,
-            tree_depth: reference.tree_depth,
-        };
+        let proofs = EmissionProofs::minted(&claims, cx, rule_set, reference);
         if kept == Some(&proofs) {
             return Ok(Ok(ClaimProofs::Kept(proofs)));
         }
