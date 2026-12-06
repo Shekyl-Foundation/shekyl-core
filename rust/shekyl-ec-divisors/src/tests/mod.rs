@@ -5,11 +5,11 @@
 
 use rand_core::OsRng;
 
-use dalek_ff_group::{EdwardsPoint, FieldElement};
 use group::{
     ff::{Field as _, PrimeField as _},
     Group as _, GroupEncoding as _,
 };
+use shekyl_ed25519::{EdwardsPoint, FieldElement};
 
 use crate::{
     degree::DegreeBounds, new_divisor, reference::slope_intercept, testing, DivisorCurve,

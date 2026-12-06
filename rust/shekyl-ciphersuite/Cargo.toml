@@ -1,0 +1,164 @@
+[package]
+edition = "2021"
+rust-version.workspace = true
+name = "shekyl-ciphersuite"
+version = "0.4.2"
+authors = [
+    "Luke Parker <lukeparker5132@gmail.com>",
+    "Shekyl Foundation <dev@shekyl.org>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Ciphersuites built around ff/group"
+readme = "README.md"
+keywords = [
+    "ciphersuite",
+    "ff",
+    "group",
+]
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = [
+    "--cfg",
+    "docsrs",
+]
+
+[features]
+alloc = ["std-shims"]
+default = ["std"]
+ed448 = [
+    "sha3",
+    "minimal-ed448",
+]
+kp256 = [
+    "sha2",
+    "elliptic-curve",
+]
+p256 = [
+    "kp256",
+    "dep:p256",
+]
+secp256k1 = [
+    "kp256",
+    "k256",
+]
+std = [
+    "std-shims/std",
+    "rand_core/std",
+    "zeroize/std",
+    "subtle/std",
+    "digest/std",
+    "transcript/std",
+    "sha2?/std",
+    "sha3?/std",
+    "ff/std",
+    "elliptic-curve?/std",
+    "p256?/std",
+    "k256?/std",
+    "minimal-ed448?/std",
+]
+
+[lib]
+name = "shekyl_ciphersuite"
+path = "src/lib.rs"
+
+[dependencies.digest]
+version = "0.10"
+features = ["core-api"]
+default-features = false
+
+[dependencies.elliptic-curve]
+version = "0.13"
+features = ["hash2curve"]
+optional = true
+default-features = false
+
+[dependencies.ff]
+version = "0.13"
+features = ["bits"]
+default-features = false
+
+[dependencies.group]
+version = "0.13"
+default-features = false
+
+[dependencies.k256]
+version = "^0.13.1"
+features = [
+    "arithmetic",
+    "bits",
+    "hash2curve",
+]
+optional = true
+default-features = false
+
+[dependencies.minimal-ed448]
+version = "0.4"
+optional = true
+default-features = false
+
+[dependencies.p256]
+version = "^0.13.1"
+features = [
+    "arithmetic",
+    "bits",
+    "hash2curve",
+]
+optional = true
+default-features = false
+
+[dependencies.rand_core]
+version = "0.6"
+default-features = false
+
+[dependencies.sha2]
+version = "0.10"
+optional = true
+default-features = false
+
+[dependencies.sha3]
+version = "0.10"
+optional = true
+default-features = false
+
+[dependencies.std-shims]
+version = "^0.1.1"
+optional = true
+default-features = false
+
+[dependencies.subtle]
+version = "^2.4"
+default-features = false
+
+[dependencies.transcript]
+path = "../shekyl-transcript"
+default-features = false
+package = "shekyl-transcript"
+
+[dependencies.zeroize]
+version = "^1.5"
+features = ["derive"]
+default-features = false
+
+[dev-dependencies.ff-group-tests]
+version = "0.13"
+
+[dev-dependencies.hex]
+version = "0.4"
+features = ["std"]
+default-features = false
+
+[dev-dependencies.rand_core]
+version = "0.6"
+features = ["std"]
+default-features = false
+
+[lints]
+workspace = true

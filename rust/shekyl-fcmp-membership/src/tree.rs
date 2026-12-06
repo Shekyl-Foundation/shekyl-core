@@ -5,8 +5,8 @@
 
 use std_shims::vec::Vec;
 
-use ciphersuite::Ciphersuite;
-use multiexp::multiexp_vartime;
+use shekyl_ciphersuite::Ciphersuite;
+use shekyl_multiexp::multiexp_vartime;
 
 use shekyl_gbp::Generators;
 

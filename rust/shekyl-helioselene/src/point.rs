@@ -21,7 +21,7 @@ use group::{
 };
 
 use crate::{field::HelioseleneField, u8_from_bool};
-use dalek_ff_group::FieldElement as Field25519;
+use shekyl_ed25519::FieldElement as Field25519;
 
 macro_rules! curve {
     (

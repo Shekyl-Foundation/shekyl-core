@@ -11,7 +11,7 @@ d0ff6962afc29e5f7068d7699ef3d2b8368b38ca399f6d7ed88e33d512fb9f90  .cursor/rules/
 cb752f06edc4608f2943dd63e5db45fbd7c01f29a02eb997f39f52de284e1050  .cursor/rules/21-reversion-clause-discipline.mdc
 c28fc2dc9ffe03751b68b0ca737fc0c75b69d15d3e9205b6d8035350a68877b8  .cursor/rules/22-no-lazy-deferral.mdc
 c21186c19f7330a64b8fde8abaf1a3a60747717cfb0e100a33a6a4f131b1016f  .cursor/rules/23-disposition-visibility.mdc
-51e7e676aaaf4dfec042fdeb52680a669862a5a712deade97f7a704bfe5ed6fb  .cursor/rules/30-cryptography.mdc
+8a1c823b3a8fdef27d3b550c03f424f3525054bb1409db9232898c1a347b04ad  .cursor/rules/30-cryptography.mdc
 eaa103d90b1d4c0e1c32bf554eef63b50f8ad34edcf2352c8695220f4ffe63e9  .cursor/rules/35-secure-memory.mdc
 6222c2552d73c4c4de9d6977b7fb20ed09442929b420fd778aab506e536aadee  .cursor/rules/36-secret-locality.mdc
 08dbe97feb8b27e4fad650f550d21727d369b8117110a6c007c6231c7beb0786  .cursor/rules/37-internal-information-boundary.mdc

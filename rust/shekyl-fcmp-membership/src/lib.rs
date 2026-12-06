@@ -22,7 +22,7 @@ use blake2::{
     Blake2b,
 };
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{
         ff::{Field as _, FromUniformBytes, PrimeField},
         Group, GroupEncoding,
@@ -609,7 +609,7 @@ where
                 {
                     items.push((*scalar, *point));
                 }
-                TreeRoot::C1(params.curve_1_hash_init + multiexp::multiexp(&items))
+                TreeRoot::C1(params.curve_1_hash_init + shekyl_multiexp::multiexp(&items))
             }
             RootBranch::C1(branches) => {
                 let mut items = Vec::with_capacity(branches.len());
@@ -619,7 +619,7 @@ where
                 {
                     items.push((*scalar, *point));
                 }
-                TreeRoot::C1(params.curve_1_hash_init + multiexp::multiexp(&items))
+                TreeRoot::C1(params.curve_1_hash_init + shekyl_multiexp::multiexp(&items))
             }
             RootBranch::C2(branches) => {
                 let mut items = Vec::with_capacity(branches.len());
@@ -629,7 +629,7 @@ where
                 {
                     items.push((*scalar, *point));
                 }
-                TreeRoot::C2(params.curve_2_hash_init + multiexp::multiexp(&items))
+                TreeRoot::C2(params.curve_2_hash_init + shekyl_multiexp::multiexp(&items))
             }
         };
 

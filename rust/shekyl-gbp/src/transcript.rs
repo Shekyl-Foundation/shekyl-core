@@ -9,7 +9,7 @@ use std_shims::{io, vec::Vec};
 
 use blake2::{Blake2b512, Digest as _};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{
         ff::{Field as _, FromUniformBytes, PrimeField},
         GroupEncoding,

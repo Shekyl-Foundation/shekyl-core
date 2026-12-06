@@ -8,7 +8,7 @@ use std_shims::{vec, vec::Vec};
 
 use zeroize::Zeroize;
 
-use ciphersuite::group::ff::PrimeField;
+use shekyl_ciphersuite::group::ff::PrimeField;
 
 use crate::zip_exact;
 

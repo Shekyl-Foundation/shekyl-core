@@ -106,6 +106,7 @@ scripts/ci/check_seedable_rng.py	grep-gates:grep-gates
 scripts/ci/check_secret_byte_locality.py	docs-gates:check-doc-links
 scripts/ci/check_shell_gate_exits.py	docs-gates:check-doc-links
 scripts/ci/check_sim_integer_seams.py	grep-gates:grep-gates
+scripts/ci/check_snapshot_key_trees.py	rust-audit-test:rust-audit-and-test
 scripts/ci/check_spawn_children_inherit_stdio_only.py	grep-gates:grep-gates
 scripts/ci/check_spawn_sites_take_the_lock.py	grep-gates:grep-gates
 scripts/ci/check_store_error_conversion_ban.py	docs-gates:check-doc-links

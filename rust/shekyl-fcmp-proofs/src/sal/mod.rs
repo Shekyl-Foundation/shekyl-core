@@ -5,14 +5,14 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use blake2::{Blake2b512, Digest};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{
         ff::{Field, PrimeField},
         Group, GroupEncoding,
     },
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 
 use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, T};
 use shekyl_types::TxSignableHash;
@@ -419,7 +419,7 @@ impl SpendAuthAndLinkability {
     pub fn verify(
         &self,
         rng: &mut (impl RngCore + CryptoRng),
-        verifier: &mut multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+        verifier: &mut shekyl_multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
         signable_tx_hash: TxSignableHash,
         input: &Input,
         L: <Ed25519 as Ciphersuite>::G,

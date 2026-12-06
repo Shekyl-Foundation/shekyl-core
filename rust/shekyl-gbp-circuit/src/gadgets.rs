@@ -3,7 +3,7 @@
 // fork commit 100473a166. First-party in shekyl-core since 2026-12-04; upstream changes are read
 // and ported by review. Licence: MIT (LICENSE). See README.md, "Provenance".
 
-use ciphersuite::{group::ff::Field as _, Ciphersuite};
+use shekyl_ciphersuite::{group::ff::Field as _, Ciphersuite};
 
 use crate::*;
 

@@ -20,12 +20,12 @@
 # zero counting, division, Montgomery multiplication). Patched only in
 # 0.7.6; the advisory lists no affected functions, so it covers every 0.5.x.
 # Lockfile consumers:
-#   dalek-ff-group 0.4.6 and 0.5.0 (crates.io, serai)
-#   elliptic-curve 0.13.8 and minimal-ed448 0.4.2 (via ciphersuite 0.4.2)
+#   shekyl-ed25519 (serai's dalek-ff-group 0.5.0, first-party)
+#   elliptic-curve 0.13.8 and minimal-ed448 0.4.2 (via shekyl-ciphersuite)
 #   shekyl-helioselene and shekyl-ec-divisors (first-party),
 #   shekyl-curve-generators
 # Where it matters: `shekyl_helioselene::Field25519` IS
-# `dalek_ff_group::FieldElement`, whose arithmetic is crypto-bigint's
+# `shekyl_ed25519::FieldElement`, whose arithmetic is crypto-bigint's
 # `Residue` (Montgomery mul/sub) and whose wide reduction is `U512::rem`.
 # That field carries the FCMP++ prover's secret witness on the wallet
 # side, so the exposure is a co-located timing/microarchitectural observer
@@ -33,14 +33,14 @@
 # `HelioseleneField` takes only U256 limb plumbing from crypto-bigint
 # (sbb/adc, wide mul, ct_eq/ct_lt, conditional_select); its only division
 # calls are under `cfg(test)`.
-# Why it cannot be bumped: no RELEASED dalek-ff-group or ciphersuite uses
-# crypto-bigint 0.7 (latest 0.5.0 / 0.4.2). serai's `next` branch
-# (2026-09-22) has already moved dalek-ff-group onto a new `prime-field`
-# crate on crypto-bigint 0.7, unreleased; so the fix is a bump to that
-# branch pinned by git rev, with every pinned FCMP++/curve-tree vector held
-# byte-identical, not a port of our own.
+# Why it is not yet gone: every consumer is first-party since 2026-12-04,
+# and the removal is CA-1's fix, the first-party round's Part C:
+# shekyl-ed25519's field on fiat-crypto's arithmetic, a first-party limb
+# module for shekyl-helioselene, and shekyl-ciphersuite trimmed to its trait
+# and the Ed25519 and Ristretto suites, with every pinned FCMP++/curve-tree
+# vector held byte-identical.
 # Measured 2026-10-24 with cargo-checkct/BINSEC (docs/formal/checkct):
-# every crypto-bigint 0.5.5 operation dalek-ff-group uses, and every
+# every crypto-bigint 0.5.5 operation shekyl-ed25519 uses, and every
 # Field25519 operation, is branchless on x86_64 (and on the riscv32imac /
 # thumbv7em stand-ins) under the tool's nightly and under the LLVM 21 line
 # 1.94.0 ships. HelioseleneField: branchless for 10 of 12 operations on
@@ -52,9 +52,8 @@
 # (riscv32imac; x86_64 under LLVM 21), and nothing in our stack calls it
 # that way. aarch64 and riscv64 are outside the tool's reach (aarch64 gets a
 # dynamic row; riscv64 is not assessed).
-# Reopen when ANY of: (a) serai releases dalek-ff-group/ciphersuite on
-# crypto-bigint >= 0.7.6 -- bump, re-run the harness against the new
-# field, drop this; (b) the toolchain is bumped -- re-measure in the same
+# Reopen when ANY of: (a) Part C removes crypto-bigint 0.5 from every
+# lockfile -- drop this; (b) the toolchain is bumped -- re-measure in the same
 # PR (scripts/ci/check_checkct_toolchain.py makes a bump without it red);
 # (c) a static or dynamic row on a shipped target shows a branch or a
 # class difference in an operation we reach with a secret -- the pin
@@ -72,8 +71,8 @@
 # tier, and the checkct harness. A fuzz run on an AVX-512 runner could
 # exercise the backend, so a fuzz finding in curve25519-dalek arithmetic
 # there is checked against the serial backend before it is believed.
-# Why it cannot be bumped: 5.1.0 is a major version; dalek-ff-group 0.4.6 /
-# 0.5.0, ed25519-dalek 2.2 and x25519-dalek take 4.x only.
+# Why it cannot be bumped: 5.1.0 is a major version; shekyl-ed25519 (serai's
+# dalek-ff-group 0.5.0), ed25519-dalek 2.2 and x25519-dalek take 4.x only.
 # Reopen when ANY of: (a) the move to curve25519-dalek 5.x, queued by Rick's
 # ruling for the end of the crypto audit -- bump, drop this; (b) a shipped
 # binary is built on a nightly toolchain, or with

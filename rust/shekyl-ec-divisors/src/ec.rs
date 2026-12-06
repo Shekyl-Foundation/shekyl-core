@@ -217,8 +217,8 @@ mod ed25519_test {
         ec::{Projective, XyPoint as _},
         DivisorCurve as _,
     };
-    use dalek_ff_group::{EdwardsPoint, FieldElement};
     use group::{ff::Field as _, Group as _};
+    use shekyl_ed25519::{EdwardsPoint, FieldElement};
 
     #[test]
     fn projective() {

@@ -448,8 +448,13 @@ the cost lives.
 the dependency graph.** Proving and verifying run on the field
 (`shekyl-helioselene`), its barrier (`shekyl-ct-barrier`), the FCMP++
 crates (`shekyl-ec-divisors`, `shekyl-gbp`, `shekyl-fcmp-membership` and its
-`shekyl-ec-gadgets` and `shekyl-gbp-circuit`) and the other proof crates (`shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-bulletproofs`,
-`shekyl-ct-balance`): `COST_CRATES` in the check. A path set's closure is
+`shekyl-ec-gadgets` and `shekyl-gbp-circuit`), the other proof crates
+(`shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-bulletproofs`,
+`shekyl-ct-balance`), and the curve crates the FCMP++ stack runs on: the
+multi-scalar multiplication (`shekyl-multiexp`), the Ed25519 group
+(`shekyl-ed25519`), the ciphersuite that decodes a proof's points and
+scalars (`shekyl-ciphersuite`) and the transcript that hashes its
+challenges (`shekyl-transcript`): `COST_CRATES` in the check. A path set's closure is
 the crates whose tracked source `git ls-files` returns for its pathspecs,
 and every crate their compiled code links (normal and build edges, optional
 ones included, never dev edges; workspace members and the vendored path

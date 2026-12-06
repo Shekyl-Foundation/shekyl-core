@@ -13,9 +13,9 @@
 
 use super::*;
 
-use multiexp::BatchVerifier;
 use shekyl_crypto_pq::multisig_intent::RERANDOMIZATION_SEED_LEN;
 use shekyl_curve_generators::T;
+use shekyl_multiexp::BatchVerifier;
 
 const SIGNABLE: TxSignableHash = TxSignableHash::from_bytes([0x5A; 32]);
 
@@ -349,7 +349,7 @@ fn a_held_session_resumes_the_same_session() {
 }
 
 /// The nonces are a function of the seed and the share, not of the
-/// parameters: `modular_frost` would rebuild the same preprocess for a seed
+/// parameters: `shekyl_frost` would rebuild the same preprocess for a seed
 /// under any parameters. That is why [`HeldSession`] owns its parameters.
 #[test]
 fn a_preprocess_depends_on_its_seed_and_share_but_not_its_params() {
@@ -357,7 +357,7 @@ fn a_preprocess_depends_on_its_seed_and_share_but_not_its_params() {
     let one = params_for(&g);
     let other = params_for(&g);
     // The inner constructor, which the public machine does not expose:
-    // `modular_frost` rebuilds a preprocess from the seed alone.
+    // `shekyl_frost` rebuilds a preprocess from the seed alone.
     let seeded = |params: &SalSigningParams, p: u8, seed: u8| {
         let keys = params.offset_keys(g.keys[&participant(p)].clone()).unwrap();
         let cached = CachedPreprocess(Zeroizing::new([seed; 32]));
@@ -454,7 +454,7 @@ fn a_signer_with_another_rerandomization_is_blamed() {
 }
 
 /// A preprocess from another session (the signer's nonces are elsewhere)
-/// changes every binding factor. `modular_frost` has nothing to check a
+/// changes every binding factor. `shekyl_frost` has nothing to check a
 /// single-generator preprocess against at `sign`; the signer is caught at
 /// `complete`, by name.
 #[test]

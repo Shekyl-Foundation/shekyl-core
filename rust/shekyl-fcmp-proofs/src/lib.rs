@@ -22,11 +22,11 @@ use generic_array::typenum::U;
 
 use blake2::{Blake2b512, Digest};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{ff::PrimeField, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint};
+use shekyl_ed25519::{Ed25519, EdwardsPoint};
 use shekyl_helioselene::{Helios, Selene};
 
 pub use fcmps;
@@ -310,7 +310,7 @@ impl FcmpPlusPlus {
     pub fn verify(
         &self,
         rng: &mut (impl RngCore + CryptoRng),
-        verifier_ed: &mut multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+        verifier_ed: &mut shekyl_multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
         verifier_1: &mut shekyl_gbp::BatchVerifier<Selene>,
         verifier_2: &mut shekyl_gbp::BatchVerifier<Helios>,
         tree: TreeRoot<<Curves as FcmpCurves>::C1, <Curves as FcmpCurves>::C2>,
@@ -448,7 +448,7 @@ impl FcmpMembershipOnly {
     pub fn verify(
         &self,
         rng: &mut (impl RngCore + CryptoRng),
-        verifier_ed: &mut multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+        verifier_ed: &mut shekyl_multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
         verifier_1: &mut shekyl_gbp::BatchVerifier<Selene>,
         verifier_2: &mut shekyl_gbp::BatchVerifier<Helios>,
         tree: TreeRoot<<Curves as FcmpCurves>::C1, <Curves as FcmpCurves>::C2>,

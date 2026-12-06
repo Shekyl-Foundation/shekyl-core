@@ -1,8 +1,9 @@
 # The first-party round: the vendored crypto leaves the vendored set
 
-**Status:** OPEN for two decisions (below); the round's work is done. Opened 2026-11-29 by Rick's
-brief (the reorder); `helioselene` went first, the other five crates followed on 2026-12-04 (Rick's
-brief of that date). Nothing in shekyl-core is vendored now.
+**Status:** OPEN for one decision (below) and CA-1's removal (Part C). Opened 2026-11-29 by Rick's
+brief (the reorder); `helioselene` went first, the other five crates followed on 2026-12-04, and
+serai's nine crypto crates the same day (Rick's brief of that date, Part B). Nothing in shekyl-core is
+vendored now.
 
 ## Why
 
@@ -22,9 +23,16 @@ by review, not mirrored.
   `circuit-abstraction` → `shekyl-gbp-circuit`, `ec-gadgets` → `shekyl-ec-gadgets`, `divisors` →
   `shekyl-ec-divisors`, `fcmps` → `shekyl-fcmp-membership`. Each a workspace member under the workspace
   lints, with its provenance and audits in its README.
+- **serai's nine crypto crates** (2026-12-04, Part B), from their crates.io releases: `modular-frost` →
+  `shekyl-frost`, `schnorr-signatures` → `shekyl-schnorr`, `dkg`, `dkg-dealer`, `dkg-recovery` →
+  `shekyl-dkg`, `shekyl-dkg-dealer`, `shekyl-dkg-recovery`, `multiexp` → `shekyl-multiexp`,
+  `dalek-ff-group` 0.5.0 → `shekyl-ed25519`, `ciphersuite` → `shekyl-ciphersuite`,
+  `flexible-transcript` → `shekyl-transcript`. `dalek-ff-group` 0.4.6 left the graph: `shekyl-ed25519`
+  defines the Ed25519 and Ristretto suites. `std-shims` and `ff-group-tests` stay on crates.io.
 - **The upstream watch** replaces the content manifest and the fork-tip canary:
-  `rust/UPSTREAM_WATCH.toml` and a weekly run that lists every upstream commit to read
-  (`docs/SHEKYL_OXIDE_VENDORING.md`).
+  `rust/UPSTREAM_WATCH.toml` and a weekly run that lists every commit to read, from monero-oxide and
+  from serai, and every unread crates.io release of the two serai crates no serai commit is
+  established for (`docs/SHEKYL_OXIDE_VENDORING.md`).
 - **Licence notices** stay as each crate's MIT `LICENSE`; the repository `LICENSE` names the crates
   where they now live. **The Veridise provenance labels** stay on the code they label
   (`shekyl-helioselene`'s `src/field/verified/`), with each change since logged in the README.
@@ -33,6 +41,10 @@ by review, not mirrored.
 
 - **The fork repository's fate** (`Shekyl-Foundation/monero-oxide`): no gate reads it, and it is not
   this code's upstream. It stays as it is until Rick rules.
-- **CA-1's crypto-bigint 0.5 plan** (`CRYPTO_AUDIT.md` §1): whether a fiat-crypto `Field25519` beside
-  the first-party crates removes crypto-bigint 0.5 entirely. The inventory of every crate using it, and
-  what each step would cost, is in `CRYPTO_AUDIT.md` under CA-1.
+
+## Decided
+
+- **CA-1's crypto-bigint 0.5** (`CRYPTO_AUDIT.md` §1): to be removed by Part C (#1632), by Rick's brief
+  of 2026-12-04, on the inventory in `CRYPTO_AUDIT.md` §1.1: `Field25519` on fiat-crypto's arithmetic, a first-party
+  limb module for `shekyl-helioselene`, the public constants on the new field types, and
+  `shekyl-ciphersuite` trimmed to its trait and the Ed25519 and Ristretto suites.
