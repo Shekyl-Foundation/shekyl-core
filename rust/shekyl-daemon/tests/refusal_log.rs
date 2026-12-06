@@ -315,11 +315,8 @@ fn a_refused_start_with_a_fifo_for_its_log_exits_at_once() {
     let fifo = dir.path().join("shekyld.log");
     let fifo_c = std::ffi::CString::new(fifo.to_str().expect("a UTF-8 path")).expect("no NUL");
     // SAFETY: `fifo_c` is a NUL-terminated path; mkfifo reads it only.
-    assert_eq!(
-        unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) },
-        0,
-        "the FIFO"
-    );
+    let made = unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) };
+    assert_eq!(made, 0, "the FIFO");
     // A data directory that is a file: the walk refuses it before the lock.
     let data = dir.path().join("not-a-directory");
     std::fs::write(&data, b"").expect("the file in the data directory's place");
