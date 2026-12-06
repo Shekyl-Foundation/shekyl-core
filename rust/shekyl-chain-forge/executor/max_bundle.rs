@@ -33,7 +33,7 @@
 use std::collections::VecDeque;
 
 use shekyl_archival_retention::bundle::section_budget;
-use shekyl_archival_retention::{archival_params, MATURE_NETWORK_PAIRS, SETTLEMENT_EPOCH_BLOCKS};
+use shekyl_archival_retention::{archival_params, MATURE_NETWORK_PAIRS};
 use shekyl_chain_forge::{max_bundle_event, EventRecord, MeasuredShape};
 use shekyl_chain_ingest::admitted_draws::{bundle_for, every_draw_passes, DrawnBundle};
 use shekyl_chain_ingest::chain_drive::Driven;
@@ -179,7 +179,10 @@ pub fn plan_section_budget(pairs: u64, epoch_blocks: u64) -> Result<u64, ForgeFa
         Ok(section_budget(params, d, seb).get())
     };
     let planned = at(pairs, epoch_blocks)?;
-    let mature = at(u64::from(MATURE_NETWORK_PAIRS), SETTLEMENT_EPOCH_BLOCKS)?;
+    let mature = at(
+        u64::from(MATURE_NETWORK_PAIRS),
+        params.settlement_epoch_blocks,
+    )?;
     if planned == mature {
         Ok(planned)
     } else {
