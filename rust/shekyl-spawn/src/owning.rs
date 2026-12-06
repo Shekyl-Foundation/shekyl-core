@@ -196,6 +196,7 @@ fn adopt_unix(number: u64) -> Result<OwningConnection, AdoptError> {
     // SAFETY: `stat` is plain data; a zeroed value is a valid out-struct, and
     // `fstat` writes it for the open descriptor `fd`.
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `stat` is a live, writable `libc::stat`; `fstat` writes only it.
     if unsafe { libc::fstat(fd, &raw mut stat) } != 0 {
         return Err(AdoptError::Os(io::Error::last_os_error()));
     }
@@ -226,6 +227,8 @@ fn adopt_unix(number: u64) -> Result<OwningConnection, AdoptError> {
     let mut peer: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
     let mut peer_length = libc::socklen_t::try_from(std::mem::size_of::<libc::sockaddr_storage>())
         .expect("sockaddr_storage's size fits socklen_t");
+    // SAFETY: `peer` is a live, writable `sockaddr_storage` of `peer_length`
+    // bytes; `getpeername` writes at most that many and stores the length used.
     if unsafe {
         libc::getpeername(
             fd,

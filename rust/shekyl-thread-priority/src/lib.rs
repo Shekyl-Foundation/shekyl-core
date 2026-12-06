@@ -193,11 +193,12 @@ fn errno_slot() -> *mut libc::c_int {
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
 pub fn current_thread_nice() -> io::Result<i32> {
-    // SAFETY: `errno_slot` is this thread's errno slot; `getpriority`
-    // takes two integers and reads the calling thread when `who` is 0.
+    // SAFETY: `errno_slot` is this thread's errno slot, live for the thread.
     unsafe {
         *errno_slot() = 0;
     }
+    // SAFETY: `getpriority` takes two integers and reads the calling thread
+    // when `who` is 0; it touches no memory of ours.
     let value = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
     if value == -1 {
         let err = io::Error::last_os_error();

@@ -687,15 +687,20 @@ mod size_rolling_tests {
         use std::os::unix::fs::PermissionsExt;
 
         // Normalize umask so the observed mode is what we set, not
-        // what the test runner's shell happens to mask.
-        // SAFETY: unit tests run serially within this module's
-        // #[test] harness; no sibling threads mutate the process
-        // umask.
+        // what the test runner's shell happens to mask. The umask is
+        // process-wide and libtest runs tests on parallel threads; no
+        // other test in this crate reads it, and every file this crate
+        // creates has its mode set explicitly after creation, so a
+        // sibling test never depends on the value set here.
+        // SAFETY: umask(2) takes and returns a plain mode, reads and
+        // writes no memory of ours, and cannot fail.
         let saved_umask = unsafe { libc::umask(0) };
         struct UmaskRestore(libc::mode_t);
         impl Drop for UmaskRestore {
             #[allow(unsafe_code)]
             fn drop(&mut self) {
+                // SAFETY: as above; this restores the mode umask
+                // returned.
                 unsafe { libc::umask(self.0) };
             }
         }

@@ -949,9 +949,14 @@ redundant_closure_for_method_calls = "deny"
 redundant_else = "deny"
 string_add_assign = "deny"
 unchecked_time_subtraction = "deny"
+# Rule 125: an `unsafe` block states why it is sound in a `// SAFETY:` comment
+# directly above it, one per block; a `SAFETY` comment on code that is not
+# unsafe is refused, so the word keeps its meaning.
+undocumented_unsafe_blocks = "deny"
 uninlined_format_args = "deny"
 unnecessary_box_returns = "deny"
 unnecessary_join = "deny"
+unnecessary_safety_comment = "deny"
 unnecessary_wraps = "deny"
 unnested_or_patterns = "deny"
 unused_async = "deny"
