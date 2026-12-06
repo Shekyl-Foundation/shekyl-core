@@ -273,11 +273,11 @@ pub enum Action {
         /// The discarded shard.
         shard: u64,
     },
-    /// The ballast's first blocks, one coinbase maturity of them: ballast
-    /// whose inputs are kept coinbases, each paying the miner `outputs`
-    /// outputs, every one watched, until the first watched outputs are
-    /// spendable. From it on every block carries ballast of that shape
-    /// (`CHAIN_FORGE.md` `CF-7`).
+    /// The ballast's first blocks, one coinbase maturity of them: spends
+    /// of kept coinbases, each paying the miner `outputs` outputs, every
+    /// one watched, as few a block as feed a block of the design load once
+    /// they mature. From then on every block carries ballast of that shape
+    /// at the design load (`CHAIN_FORGE.md` `CF-7`).
     FanOut {
         /// Outputs each fan-out and ballast spend pays, up to the wire's
         /// limit.

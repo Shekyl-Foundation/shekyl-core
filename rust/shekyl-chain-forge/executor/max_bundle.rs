@@ -96,8 +96,9 @@ struct BallastBlock {
     design_load: u64,
     /// The limit in force for the block.
     limit: u64,
-    /// The count is the limit's, not the design load's.
-    limited: bool,
+    /// The block lists fewer spends than the design load needs: the limit
+    /// in force holds no more, or it is a fan-out block.
+    short: bool,
 }
 
 /// Where a ballast block's inputs come from.
@@ -385,15 +386,20 @@ impl Forge {
         self.ballast.as_mut().ok_or_else(no_ballast)
     }
 
-    /// [`Action::FanOut`]: the ballast's first [`maturity`] blocks, whose
-    /// inputs are kept coinbases, each spent to the miner in `outputs`
-    /// outputs, every output watched. A ballast block spends watched outputs
-    /// once they mature, and the first the fan-out pays are spendable in the
-    /// block after its last, so from the fan-out on every block carries
-    /// ballast.
-    /// It first mines empty blocks until the coinbases its blocks can take
-    /// are spendable: [`maturity`] blocks of as many spends as the
-    /// design-load limit holds, an upper bound on what each takes.
+    /// [`Action::FanOut`]: the ballast's first [`maturity`] blocks. Each
+    /// spends kept coinbases to the miner in `outputs` outputs, every output
+    /// watched: as many coinbases as, at `outputs` outputs a spend, feed
+    /// the spends a block of the design load lists once their outputs
+    /// mature. The first are spendable in the block after the fan-out's
+    /// last, so from then on every block carries ballast at the design
+    /// load.
+    ///
+    /// The fan-out is that small on purpose. It first mines empty blocks
+    /// until its coinbases are spendable, and the long-term median is taken
+    /// over every block of the window, so a long run of empty blocks keeps
+    /// it at the zone. The effective median is at most the surge factor
+    /// times the long-term one, so the design-load limit comes into force
+    /// only once ballast blocks are most of the window.
     ///
     /// [`Action::FanOut`]: shekyl_chain_forge::Action::FanOut
     pub(super) async fn fan_out(&mut self, outputs: u32) -> Result<(), ForgeFault> {
@@ -430,11 +436,9 @@ impl Forge {
         let weight = u64::try_from(sized.weight()).expect("a weight fits");
         let coinbase = coinbase_weight(self.chain.last().expect("genesis at least"));
         let design_load = design_load(layers_of(&sized)?, fee, coinbase)?;
-        let reserve = u64::try_from(COINBASE_RESERVE).expect("the reserve fits");
-        let gated =
-            shekyl_economics::block_weight_limit(design_load, shekyl_economics::economic_params());
-        let per_block = gated.saturating_sub(reserve) / weight;
-        let last = first + per_block * maturity() - 1;
+        let per_block = design_load.saturating_sub(coinbase).div_ceil(weight);
+        let spends = per_block.div_ceil(u64::try_from(outputs).expect("a count fits"));
+        let last = first + spends * maturity() - 1;
         while self.connecting() < BlockHeight::from_raw(last + maturity()) {
             let mined = self.scenario().mine(1).await;
             self.chain.extend(mined);
@@ -447,7 +451,11 @@ impl Forge {
             pool: VecDeque::new(),
         });
         for _ in 0..maturity() {
-            let plan = self.ballast_block(0, Inputs::Coinbases).await?;
+            let mut plan = self.ballast_block(0, Inputs::Coinbases).await?;
+            plan.count = plan
+                .count
+                .min(usize::try_from(spends).expect("a count fits"));
+            plan.short = true;
             let listed = self.build_ballast(&plan)?;
             let block = self
                 .scenario()
@@ -553,7 +561,7 @@ impl Forge {
             rate,
             design_load,
             limit,
-            limited: needed > fits,
+            short: needed > fits,
         })
     }
 
@@ -645,7 +653,7 @@ impl Forge {
     /// at the design load or more unless the limit was lower.
     fn held_to(block: &Mined, plan: &BallastBlock) -> Result<(), ForgeFault> {
         let weight = block.weights.weight.to_raw();
-        if weight > plan.limit || (!plan.limited && weight < plan.design_load) {
+        if weight > plan.limit || (!plan.short && weight < plan.design_load) {
             return Err(ForgeFault::Plan(format!(
                 "block {} weighs {weight}: design load {}, limit {}",
                 block.height, plan.design_load, plan.limit
@@ -1092,6 +1100,20 @@ impl Forge {
         let fee_probe = fee_at(&probe_spend, rate);
         let gated =
             shekyl_economics::block_weight_limit(design_load(layers, fee_probe, coinbase)?, params);
+        let facts = self
+            .scenario()
+            .facts()
+            .await
+            .map_err(|fault| ForgeFault::Plan(format!("the connector's facts: {fault}")))?;
+        let in_force = facts.medians.limit(params).to_raw();
+        if in_force < gated {
+            return Err(ForgeFault::Plan(format!(
+                "measured block {connecting}: the limit in force {in_force} (effective median \
+                 {}, long-term {}) is below the design-load limit {gated} at {layers} layers",
+                facts.medians.effective_median.to_raw(),
+                facts.medians.long_term_effective_median.to_raw()
+            )));
+        }
         let reserve = u64::try_from(COINBASE_RESERVE).expect("the reserve fits");
         let count = usize::try_from(gated.saturating_sub(reserve) / weight).expect("a count fits");
         let taken = self.ballast()?.take(count * inputs, connecting)?;
