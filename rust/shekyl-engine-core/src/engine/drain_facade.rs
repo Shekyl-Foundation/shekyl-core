@@ -45,7 +45,6 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::SpentRecordsDurablyPruned;
-use super::curve_tree_actor::CurveTreeHandleError;
 use super::drain_dispatch::DrainRequestError;
 use super::drain_orchestrator::DrainIntent;
 use super::drain_orchestrator::{DrainError, DrainOrchestrationError};
@@ -55,10 +54,10 @@ use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
+use super::spend_readiness::declined_input;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::SubmitSuccess;
 use super::Engine;
-use shekyl_curve_tree::ClientError;
 use shekyl_engine_file::WalletFile;
 
 /// What one drain did, projected public: the network verdict plus the
@@ -262,9 +261,9 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                 DrainOrchestrationError::Plan(e) => Self::Refused {
                     detail: e.to_string(),
                 },
-                DrainOrchestrationError::Tree(CurveTreeHandleError::Client(
-                    ClientError::OutputNotRegistered { .. },
-                )) => Self::Syncing,
+                // An input the tree cannot serve yet, registered or not, is
+                // still syncing: the send's remedy (`CA-7`).
+                DrainOrchestrationError::Tree(e) if declined_input(&e).is_some() => Self::Syncing,
                 DrainOrchestrationError::Tree(e) => Self::State {
                     context: "curve tree",
                     detail: format!("{e:?}"),
@@ -436,8 +435,10 @@ mod tests {
 
     use super::super::drain_dispatch::DrainRequestError;
     use super::super::drain_orchestrator::{DrainError, DrainOrchestrationError};
-    use super::{ClientError, CurveTreeHandleError, DrainToPrincipalError};
+    use super::DrainToPrincipalError;
+    use crate::engine::curve_tree_actor::CurveTreeHandleError;
     use crate::engine::Engine;
+    use shekyl_curve_tree::ClientError;
 
     /// The façade's structural pins, `drain_dispatch`-tripwire style (comment
     /// lines stripped so module docs cannot satisfy a negative guard):
@@ -542,17 +543,22 @@ mod tests {
             DrainToPrincipalError::Unanchorable { .. }
         ));
 
-        // An input the tree has not registered yet is still syncing, not a
-        // state fault (`CA-7`); any other tree refusal stays a fault.
-        let syncing: DrainToPrincipalError =
-            DrainRequestError::Drain(DrainOrchestrationError::Tree(CurveTreeHandleError::Client(
-                ClientError::OutputNotRegistered {
-                    gindex: shekyl_curve_tree::Gindex::from_raw(7),
-                    output_key: shekyl_curve_tree::OneTimePubkey::from_bytes([1; 32]),
-                },
-            )))
+        // An input the tree cannot serve yet is still syncing, not a state
+        // fault (`CA-7`): one it has not registered, and one registered
+        // whose position has not resolved. Any other tree refusal stays a
+        // fault.
+        let gindex = shekyl_curve_tree::Gindex::from_raw(7);
+        let output_key = shekyl_curve_tree::OneTimePubkey::from_bytes([1; 32]);
+        for declined in [
+            ClientError::OutputNotRegistered { gindex, output_key },
+            ClientError::OutputNotDrained { gindex, output_key },
+        ] {
+            let syncing: DrainToPrincipalError = DrainRequestError::Drain(
+                DrainOrchestrationError::Tree(CurveTreeHandleError::Client(declined)),
+            )
             .into();
-        assert!(matches!(syncing, DrainToPrincipalError::Syncing));
+            assert!(matches!(syncing, DrainToPrincipalError::Syncing));
+        }
         let poisoned: DrainToPrincipalError = DrainRequestError::Drain(
             DrainOrchestrationError::Tree(CurveTreeHandleError::Client(ClientError::Poisoned)),
         )

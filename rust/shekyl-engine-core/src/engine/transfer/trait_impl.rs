@@ -24,6 +24,7 @@ use super::super::output_selector::OutputSelector;
 use super::super::pending::{PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest};
 use super::super::signer::{Signer, TransferSigningContext};
 use super::super::signing_assembly::assemble_tx_to_sign;
+use super::super::spend_readiness::declined_input;
 use super::super::submit_lifecycle::{HeldSendFact, ReleasePersistence, WatchdogHost};
 use super::super::submit_watchdog::{self, HeldSubmit};
 use super::super::traits::{LedgerEngine, PendingTxEngine};
@@ -31,7 +32,7 @@ use super::super::transaction_submitter::TransactionSubmitter;
 use super::engine::{BuildSelected, LocalPendingTx};
 use super::reservation_cleanup::BuildReservationCleanup;
 use super::support::{
-    build_error_kind, declined_input, emit_build_failed, fail_build_after_attempted,
+    build_error_kind, emit_build_failed, fail_build_after_attempted,
     map_curve_tree_handle_error_for_send, map_fee_estimator_error, map_signer_error, sign_fault_of,
     TreeSpendGate,
 };

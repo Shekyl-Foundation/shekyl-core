@@ -107,19 +107,6 @@ pub(super) fn map_curve_tree_handle_error_for_send(err: &CurveTreeHandleError) -
     }
 }
 
-/// The input the curve tree declined because it cannot serve its path yet:
-/// not registered under its key, or registered and not resolved to a drained
-/// position (`CA-7`). `None` for every other failure.
-pub(super) fn declined_input(err: &CurveTreeHandleError) -> Option<shekyl_curve_tree::Gindex> {
-    match err {
-        CurveTreeHandleError::Client(
-            ClientError::OutputNotRegistered { gindex, .. }
-            | ClientError::OutputNotDrained { gindex, .. },
-        ) => Some(*gindex),
-        _ => None,
-    }
-}
-
 /// How a [`ClientError`] is reported on the re-anchor path.
 ///
 /// One arm per remedy this path can actually perform. [`client_reanchor_class`]

@@ -23,8 +23,26 @@ use std::sync::{Arc, PoisonError, RwLock};
 use shekyl_curve_tree::{BlockHeight, ClientError, CurveTreeClient, Gindex, OneTimePubkey};
 use shekyl_engine_state::{SpendHorizon, TransferDetails};
 
+use super::curve_tree_actor::CurveTreeHandleError;
+
 /// `(gindex, O)` per output the tree can assemble a path for now.
 pub(crate) type SpendReadySet = std::collections::BTreeSet<(Gindex, OneTimePubkey)>;
+
+/// The input the curve tree declined because it cannot serve its path yet:
+/// not registered under its key, or registered and not resolved to a drained
+/// position. Each is the state [`SpendReadiness::serves`] leaves out of a
+/// selection, met by a spend that read its readiness before the tree moved,
+/// so each spend path reports it as still syncing. `None` for every other
+/// failure.
+pub(crate) fn declined_input(err: &CurveTreeHandleError) -> Option<Gindex> {
+    match err {
+        CurveTreeHandleError::Client(
+            ClientError::OutputNotRegistered { gindex, .. }
+            | ClientError::OutputNotDrained { gindex, .. },
+        ) => Some(*gindex),
+        _ => None,
+    }
+}
 
 /// The reference heights the tree can anchor a spend at, and every output it
 /// can assemble a path for, read from one client in one handler so the two

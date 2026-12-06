@@ -1094,11 +1094,11 @@ fn the_backstop_counts_the_declined_input_as_syncing() {
         output_key: shekyl_curve_tree::OneTimePubkey::from_bytes([0x22; 32]),
     });
     assert_eq!(
-        super::support::declined_input(&declined),
+        crate::engine::spend_readiness::declined_input(&declined),
         Some(Gindex::from_raw(1))
     );
     assert_eq!(
-        super::support::declined_input(&CurveTreeHandleError::Unavailable),
+        crate::engine::spend_readiness::declined_input(&CurveTreeHandleError::Unavailable),
         None
     );
 }
