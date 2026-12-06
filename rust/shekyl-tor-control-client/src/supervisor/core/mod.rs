@@ -15,8 +15,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use super::posture::{
-    fixes, BootstrapLine, Carriage, Cause, Inbound, ProgressWindow, ReportedSkew, Shown, Space,
-    Status,
+    BootstrapLine, Carriage, Cause, Inbound, ProgressWindow, ReportedSkew, Shown, Space, Status,
 };
 
 mod announce;
@@ -422,7 +421,7 @@ impl ManagedRunning {
 }
 
 /// What the driver observed.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
     /// The pin accepted the binary: the witness the next launch spawns.
     PinAccepted {
@@ -896,8 +895,6 @@ enum Phase {
 #[derive(Debug)]
 pub struct Core {
     policy: Policy,
-    /// Whether clearnet is on beside this Tor: the install fixes read it.
-    clearnet_on: bool,
     phase: Phase,
     cause: Cause,
     /// The gate state last told to the host. The fold's close says
@@ -979,12 +976,11 @@ pub struct Core {
 }
 
 impl Core {
-    /// Start, beside clearnet on or off. The first action is the pin check.
+    /// Start. The first action is the pin check.
     #[must_use]
-    pub fn start(policy: Policy, clearnet_on: bool, now: u64) -> (Self, Step) {
+    pub fn start(policy: Policy, now: u64) -> (Self, Step) {
         let mut core = Self {
             policy,
-            clearnet_on,
             phase: Phase::Absent {
                 duty: AbsentDuty::Retry,
             },
@@ -1290,7 +1286,6 @@ impl Core {
             cause: self.cause.clone(),
             since: self.since,
             respawn_count: self.respawn_count,
-            fixes: fixes(&self.cause, self.clearnet_on),
             progress: self.progress.percent(),
             bootstrap,
             pace: bootstrap.and_then(BootstrapLine::pace),
@@ -1879,13 +1874,6 @@ impl Core {
 
     fn base(&self) -> u64 {
         duration_ns(self.policy.base)
-    }
-
-    /// Whether clearnet is on beside this Tor: the posture a test composes
-    /// around this instance's part.
-    #[cfg(test)]
-    pub(super) fn clearnet_on(&self) -> bool {
-        self.clearnet_on
     }
 
     fn cap(&self) -> u64 {

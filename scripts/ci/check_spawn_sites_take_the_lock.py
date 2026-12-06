@@ -65,7 +65,8 @@ WATCHED = {
     "shekyl-spawn",
     "shekyl-tor-control-client",
     "shekyl-tor-control-wallet",
-    "shekyl-tor-control-daemon",
+    # The shared driver of a managed Tor instance (TSR-W2): it spawns tor.
+    "shekyl-tor-supervisor",
     # The daemon's image: the network starts the managed Tor (shekyl-p2p,
     # built by shekyl-node), and the notify runner spawns operator commands
     # in the same process (shekyl-daemon notify.rs).

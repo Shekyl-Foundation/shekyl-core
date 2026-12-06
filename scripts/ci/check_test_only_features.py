@@ -264,6 +264,11 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     ): "forges VerifiedTorBinary, the SP-T0c hash-pin witness, for lifecycle "
     "tests that inject an arbitrary unpinned tor",
     (
+        "shekyl-tor-supervisor",
+        "unpinned-tor-for-tests",
+    ): "PinSource::Unchecked: an instance launching a binary a test names, "
+    "unchecked against the pin; it enables the client's forge",
+    (
         "shekyl-mempool",
         "owner-test-seams",
     ): "Pool::plant and NodeDoor::plant hold an entry without the door, so "
@@ -764,6 +769,7 @@ GOVERNED_OWNERS: frozenset[str] = frozenset(
         "shekyl-archival-retention",
         "shekyl-chain-store",
         "shekyl-tor-control-client",
+        "shekyl-tor-supervisor",
         "shekyl-chain-rules",
         "shekyl-p-host",
         "shekyl-chain-ingest",

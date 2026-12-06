@@ -15,8 +15,6 @@
 //! Tor. Each stand-in records its process and its data directory, so a
 //! test can see that neither outlives what ended it.
 
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,18 +27,16 @@ use shekyl_p2p::{
     SupervisorFeeds, SyncInbound, SyncOwner, Taken, TorPlan, TxId,
 };
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
-use shekyl_tor_control_client::control::{ReplyFramer, SocksTimeout};
-use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
-use shekyl_tor_control_daemon::{DaemonTorConfig, DaemonTorControl};
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
+use shekyl_tor_supervisor::stand_in::{
+    alive, frozen_tor, launches, nothing_outlives, quiet_tor, stand_in_if_requested,
+};
+use shekyl_tor_supervisor::{InstanceRoot, OnionSource, PinSource};
 use tokio::sync::watch;
 
-use super::node::actor::{Line, NodeArrival, NodeInbox, NodeOwner, NodeWoken};
+use super::host::ForwardNoted;
 use super::node::TorSetting;
-use super::{
-    drive, prepare, Drive, Inboxes, ManagedStart, OnionSource, PinSource, Prepared, Supervises,
-    Supervisor,
-};
+use super::{drive, prepare, Inboxes, Prepared, Supervises, Supervisor, SupervisorEnd};
 
 struct NoSync;
 
@@ -110,194 +106,6 @@ pub(super) fn network(dir: &std::path::Path, feeds: SupervisorFeeds) -> Network 
     .expect("the network starts")
 }
 
-/// Set only in a stand-in: the role this test binary plays as `tor`.
-const STAND_IN_ROLE: &str = "SHEKYL_TOR_STAND_IN_ROLE";
-
-/// Set only in a stand-in: the inherited control connection's descriptor.
-const STAND_IN_FD: &str = "SHEKYL_TOR_STAND_IN_FD";
-
-/// How long a frozen stand-in lives on after its control connection
-/// closes: longer than Tor's grace, so the reap has to kill it.
-const FROZEN_LIVES: Duration = Duration::from_secs(45);
-
-/// What a stand-in `tor` does on its control connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Role {
-    /// Says nothing, and exits when the connection closes, as Tor does when
-    /// it loses its owning controller.
-    Quiet,
-    /// Answers its first two control commands (the launch's `GETINFO
-    /// version`, then the next) and then nothing, and ignores the close of
-    /// its control connection: it lives on for [`FROZEN_LIVES`], until it is
-    /// killed. The reap waits Tor's grace for an exit that never comes.
-    Frozen,
-}
-
-impl Role {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Quiet => "quiet",
-            Self::Frozen => "frozen",
-        }
-    }
-}
-
-/// A stand-in `tor` at `dir/tor`: a POSIX shell script that records its
-/// launch, finds the inherited control connection, and `exec`s this test
-/// binary (so the recorded process is the stand-in itself) to re-run `test`
-/// (its full path, from `module_path!`) in `role`. The test calls
-/// [`stand_in_if_requested`] first. Rust, not the shell, reads and writes
-/// the connection: dash takes only one-digit descriptor numbers in a
-/// redirection, and bash, whose `read -u` takes more, is neither at
-/// `/bin/bash` on FreeBSD nor installed everywhere.
-fn stand_in(dir: &Path, role: Role, test: &str) -> VerifiedTorBinary {
-    let exe = std::env::current_exe().expect("the test binary");
-    let exe = sh_quoted(exe.to_str().expect("a UTF-8 test binary path"));
-    let name = sh_quoted(
-        test.split_once("::")
-            .expect("module path has a crate segment")
-            .1,
-    );
-    let script = format!(
-        "#!/bin/sh\n{RECORD}{OWNING_FD}export {STAND_IN_ROLE}={}\nexport {STAND_IN_FD}=\"$fd\"\n\
-         exec {exe} {name} --exact --nocapture --test-threads=1\n",
-        role.name()
-    );
-    let path = dir.join("tor");
-    let mut file = std::fs::File::create(&path).expect("the stand-in");
-    file.write_all(script.as_bytes())
-        .expect("the stand-in's text");
-    drop(file);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-        .expect("the stand-in runs");
-    VerifiedTorBinary::unchecked_for_test(path)
-}
-
-/// `text` as one POSIX shell word: single-quoted, each `'` closing the quote,
-/// escaped, and reopening it, so any path a checkout can have is carried.
-fn sh_quoted(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
-}
-
-/// **A path with an apostrophe is carried to the stand-in whole** (Copilot,
-/// #1493): a checkout or build directory may hold one. Red edit: quote
-/// without escaping, and the word ends at the apostrophe.
-#[test]
-fn a_quoted_word_carries_an_apostrophe() {
-    assert_eq!(sh_quoted("/srv/build"), "'/srv/build'");
-    assert_eq!(sh_quoted("/srv/o'brien/t"), "'/srv/o'\\''brien/t'");
-}
-
-/// The stand-in's role, in a re-run of the test that calls it; returns in
-/// the test itself. It takes the control connection by its inherited number,
-/// which only `unsafe` can (rule 45: allowed on this item alone).
-#[allow(unsafe_code)]
-fn stand_in_if_requested() {
-    use std::io::{BufRead, BufReader};
-    use std::os::fd::FromRawFd;
-
-    let Some(role) = std::env::var_os(STAND_IN_ROLE) else {
-        return;
-    };
-    let fd = std::env::var_os(STAND_IN_FD)
-        .and_then(|n| n.to_str().and_then(|n| n.parse::<libc::c_int>().ok()))
-        .expect("the control connection's descriptor");
-    // SAFETY: `fd` is the control connection this process inherited, and
-    // nothing else in it owns that descriptor.
-    let connection = unsafe { std::fs::File::from_raw_fd(fd) };
-    let mut answers = connection.try_clone().expect("the connection's write half");
-    let lines = BufReader::new(connection).split(b'\n');
-    if role == Role::Quiet.name() {
-        for line in lines {
-            if line.is_err() {
-                break;
-            }
-        }
-        std::process::exit(0);
-    }
-    assert_eq!(role, Role::Frozen.name(), "a stand-in role");
-    let mut answered = 0;
-    for line in lines {
-        let Ok(line) = line else {
-            break;
-        };
-        if answered < 2 {
-            answered += 1;
-            let reply: &[u8] = if line.starts_with(b"GETINFO version") {
-                b"250-version=0.4.9.14\r\n250 OK\r\n"
-            } else {
-                b"250 OK\r\n"
-            };
-            if answers.write_all(reply).is_err() {
-                break;
-            }
-        }
-    }
-    std::thread::sleep(FROZEN_LIVES);
-    std::process::exit(0);
-}
-
-/// The line each stand-in writes when it starts: its process id and the
-/// data directory it was given (`--DataDirectory`, the first argument).
-const RECORD: &str = r#"echo "$$ $2" >> "$(dirname "$0")/launches"
-"#;
-
-/// The shell that finds the inherited control connection's descriptor.
-const OWNING_FD: &str = r#"fd=
-while [ $# -gt 0 ]; do
-  if [ "$1" = "--__OwningControllerFD" ]; then fd=$2; fi
-  shift
-done
-"#;
-
-/// A quiet stand-in ([`Role::Quiet`]) for `test`.
-fn quiet_tor(dir: &Path, test: &str) -> VerifiedTorBinary {
-    stand_in(dir, Role::Quiet, test)
-}
-
-/// A frozen stand-in ([`Role::Frozen`]) for `test`.
-fn frozen_tor(dir: &Path, test: &str) -> VerifiedTorBinary {
-    stand_in(dir, Role::Frozen, test)
-}
-
-/// The stand-ins launched so far: each one's process and data directory.
-fn launches(dir: &Path) -> Vec<(String, PathBuf)> {
-    std::fs::read_to_string(dir.join("launches"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let (pid, data) = line.split_once(' ')?;
-            Some((pid.to_owned(), PathBuf::from(data)))
-        })
-        .collect()
-}
-
-/// Whether process `pid` still runs: signal 0, which checks and sends
-/// nothing. No process is started for it: this process launches Tor, and a
-/// start outside the spawn lock could inherit Tor's control connection.
-fn alive(pid: &str) -> bool {
-    let pid = pid
-        .parse::<i32>()
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-        .expect("a recorded process id");
-    rustix::process::test_kill_process(pid).is_ok()
-}
-
-/// Each stand-in launched has exited and its data directory is gone.
-fn nothing_outlives(dir: &Path, after: &str) {
-    let launched = launches(dir);
-    assert!(!launched.is_empty(), "{after}: no stand-in was launched");
-    for (pid, data) in launched {
-        assert!(!alive(&pid), "{after}: the stand-in {pid} still runs");
-        assert!(
-            !data.exists(),
-            "{after}: its data directory {} is still there",
-            data.display()
-        );
-    }
-}
-
 /// The directory a loop test works in, by path. The directory itself is
 /// [`on_the_loops_runtime`]'s, which removes it only once the runtime is gone.
 pub(super) struct Dir(PathBuf);
@@ -319,12 +127,35 @@ pub(super) fn on_the_loops_runtime<F: std::future::Future<Output = ()>>(
     test: impl FnOnce(Dir) -> F,
 ) {
     let dir = tempfile::tempdir().expect("tempdir");
+    // Made before the runtime, so dropped after it, a failed test included.
+    let _held = Released;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .expect("the loop's runtime");
     runtime.block_on(test(Dir(dir.path().to_path_buf())));
+}
+
+thread_local! {
+    /// The networks [`supervise_fed`] handed a supervisor, held as the
+    /// daemon's node holds its own (`run.rs` passes the supervisor a clone):
+    /// a supervisor that ends by itself then never drops the last one on
+    /// its task. A network owns a runtime, which is not dropped on an async
+    /// thread.
+    static HELD_NETWORKS: std::cell::RefCell<Vec<Network>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Drops the networks a loop test's supervisors were handed, on the test's
+/// own thread once its runtime is gone.
+struct Released;
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        let held = HELD_NETWORKS.with(|held| std::mem::take(&mut *held.borrow_mut()));
+        drop(held);
+    }
 }
 
 /// The relay's verdict feed, as the network holds it.
@@ -357,6 +188,8 @@ fn supervise_fed(
         ..
     } = prepared;
     let network = network(dir, feeds);
+    HELD_NETWORKS.with(|held| held.borrow_mut().push(network.clone()));
+    let forward = ForwardNoted::default();
     let task = tokio::spawn(drive(
         supervises,
         policy,
@@ -366,6 +199,7 @@ fn supervise_fed(
         Inboxes {
             node: node_inbox,
             instance: inbox,
+            forward: forward.clone(),
         },
         network,
     ));
@@ -373,6 +207,7 @@ fn supervise_fed(
         Supervisor {
             node_owner,
             owner,
+            forward,
             task: Some(task),
             managed,
         },
@@ -386,52 +221,11 @@ fn supervise(dir: &Path, tor: VerifiedTorBinary, policy: super::Policy) -> Super
     supervise_as(
         dir,
         Supervises::Managed {
-            pin: PinSource::Unchecked(tor),
+            pin: PinSource::unchecked(tor),
             onion: OnionSource::PerBoot,
         },
         policy,
     )
-}
-
-/// A managed Tor's driver for `pin` and `onion`, its data directory
-/// `dir/data`, beside a node layer's inbox nobody reads: what it reports
-/// goes nowhere.
-pub(super) fn start_drive(dir: &Path, pin: PinSource, onion: OnionSource) -> Drive {
-    start_drive_reporting(dir, pin, onion).0
-}
-
-/// [`start_drive`], with the node layer's inbox it reports into kept for the
-/// test to read, and that inbox's owner, which keeps it open.
-fn start_drive_reporting(
-    dir: &Path,
-    pin: PinSource,
-    onion: OnionSource,
-) -> (Drive, NodeInbox, NodeOwner) {
-    let data_dir = dir.join("data");
-    std::fs::create_dir_all(&data_dir).expect("the data directory");
-    let (prepared, feeds) = prepare(None);
-    let Prepared {
-        node_owner,
-        node_inbox,
-        inbox,
-        ..
-    } = prepared;
-    let network = network(dir, feeds);
-    let drive = Drive::start(
-        ManagedStart {
-            pin,
-            onion,
-            policy: super::policy(),
-            clearnet_on: true,
-            virtual_port: 18_021,
-            data_dir,
-        },
-        inbox,
-        node_inbox.poster(),
-        network,
-    )
-    .expect("the driver");
-    (drive, node_inbox, node_owner)
 }
 
 /// Ask the status, taken within a second.
@@ -591,88 +385,14 @@ fn a_status_ask_and_the_stop_are_taken_while_a_frozen_tor_is_reaped() {
     });
 }
 
-/// One `650` event line, framed as Tor sends it.
-fn event(line: &str) -> shekyl_tor_control_client::control::ControlReply {
-    let mut framer = ReplyFramer::default();
-    framer.push_bytes(format!("650 {line}\r\n").as_bytes());
-    framer
-        .next_reply()
-        .expect("frames")
-        .expect("one complete reply")
-}
-
-/// **The onion's events are read from the `ADD_ONION` send.** Tor uploads
-/// as soon as it takes the service, and its `HS_DESC` events reach the
-/// inbox on their own path, ahead of the reply if the reply's task is slow.
-/// Here the reply never comes: an `UPLOAD` for this onion, folded while the
-/// add is in flight, starts its upload round. Fails if the service and its
-/// rounds are set only when the reply is folded: the event is dropped, and
-/// the first upload's probe never comes.
-#[test]
-fn an_upload_before_the_add_onion_reply_is_read() {
-    stand_in_if_requested();
-    on_the_loops_runtime(|dir| async move {
-        let tor = frozen_tor(
-            dir.path(),
-            concat!(
-                module_path!(),
-                "::an_upload_before_the_add_onion_reply_is_read"
-            ),
-        );
-        let data_dir = dir.path().join("data");
-        let mut drive = start_drive(
-            dir.path(),
-            PinSource::Unchecked(tor.clone()),
-            OnionSource::PerBoot,
-        );
-        let events = drive.events.clone();
-        // A Tor that answered its launch, and answers nothing after it.
-        let up = DaemonTorControl::spawn_keeping(
-            DaemonTorConfig {
-                tor_binary: tor,
-                data_dir_parent: data_dir,
-                events,
-                reply_deadline: Duration::from_secs(5),
-                socks_timeout: SocksTimeout::TorDefault,
-                guard_state: None,
-            },
-            tokio::time::sleep(Duration::from_secs(5)),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("the launch"));
-        drive.control = Some(up);
-        drive.forward = Some(std::net::SocketAddr::from(([127, 0, 0, 1], 18_022)));
-        assert_eq!(drive.send_add(1), Ok(None), "the add is sent off the loop");
-        let onion = drive.managed.onion.service_id().as_str().to_owned();
-        let upload = event(&format!(
-            "HS_DESC UPLOAD {onion} UNKNOWN $9E67E885D46AE284534EBA3B71A2DFE13A0E4783~Torr4Tor GOkbpjFN0/2R6w08BkOWd3Zj62ZDCvu7bVmkseOLvcY"
-        ));
-        let inputs = drive.event_inputs(&upload);
-        assert!(
-            inputs
-                .iter()
-                .any(|input| matches!(input, Input::UploadRoundStarted { .. })),
-            "the upload was not read: {inputs:?}"
-        );
-        if let Some(control) = drive.control.take() {
-            drop(control.shutdown().await);
-        }
-        // The network owns a runtime, which is not dropped on an async thread.
-        tokio::task::spawn_blocking(move || drop(drive))
-            .await
-            .expect("the driver drops");
-        nothing_outlives(dir.path(), "the shutdown");
-    });
-}
-
 /// **A supervisor that runs no Tor holds none of a managed Tor's secrets.**
 /// Under `off` and an operator's Tor the node layer runs alone: there is no
 /// managed Tor's driver to hold an onion key, a probe isolation or a binary,
-/// and the status has no managed Tor's part. Under `managed` the driver
-/// holds them from its start. A failed mint is the supervisor's end, so a
-/// setting that does not use them must not mint them; the mints are reached
-/// only through the managed Tor's start. Red edit: start a managed Tor's
-/// driver whatever the setting.
+/// and the status has no managed Tor's part. A managed instance holds them
+/// from its start (the crate's `a_managed_instance_holds_its_secrets_from_its_start`).
+/// A failed mint is the supervisor's end, so a setting that does not use
+/// them must not mint them; the mints are reached only through the managed
+/// Tor's start. Red edit: start a managed Tor's driver whatever the setting.
 #[test]
 fn an_unmanaged_setting_mints_no_secret() {
     on_the_loops_runtime(|dir| async move {
@@ -691,19 +411,6 @@ fn an_unmanaged_setting_mints_no_secret() {
                 .await
                 .expect("the stop was taken");
         }
-        let drive = start_drive(
-            &dir.path().join("managed"),
-            PinSource::Discover(None),
-            OnionSource::PerBoot,
-        );
-        assert!(
-            !drive.managed.onion.service_id().as_str().is_empty(),
-            "a managed Tor's secrets"
-        );
-        // The network owns a runtime, which is not dropped on an async thread.
-        tokio::task::spawn_blocking(move || drop(drive))
-            .await
-            .expect("the driver drops");
     });
 }
 
@@ -739,47 +446,6 @@ fn an_off_supervisor_answers_and_runs_until_its_stop() {
     });
 }
 
-/// **The driver tells the node layer what happened, and asks it for its
-/// lines** (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3). A report in the step
-/// arrives in the node layer's inbox as it was, ahead of the step's
-/// actions; the posture and the progress line arrive as asks, each with the
-/// managed Tor's own part of the status as the driver read it. Red edits:
-/// drop a report while performing the step, or say a line on the driver
-/// instead of asking.
-#[test]
-fn the_driver_reports_to_the_node_layer_and_asks_it_for_its_lines() {
-    on_the_loops_runtime(|dir| async move {
-        let (mut drive, mut node, _node_owner) =
-            start_drive_reporting(dir.path(), PinSource::Discover(None), OnionSource::PerBoot);
-        let running = Report::Running { at: 5 };
-        // This step is the report alone. Performing the pin check that the
-        // start left queued would move the phase before the line is asked.
-        drive.step.items = vec![Produced::Report(running)];
-        let _performed = drive.perform();
-        let reported = node.wait().await;
-        assert!(
-            matches!(&reported, NodeWoken::Arrived(NodeArrival::Report(report)) if *report == running),
-            "{reported:?}"
-        );
-        for (action, line) in [
-            (Action::Announce, Line::Posture),
-            (Action::SayProgress, Line::Progress),
-        ] {
-            assert!(drive.act(action).is_ok());
-            let NodeWoken::Arrived(NodeArrival::Speak { line: asked, tor }) = node.wait().await
-            else {
-                panic!("an ask for {line:?}");
-            };
-            assert_eq!(asked, line);
-            assert_eq!(tor.state, TorState::Restarting, "the driver's own part");
-        }
-        // The network owns a runtime, which is not dropped on an async thread.
-        tokio::task::spawn_blocking(move || drop(drive))
-            .await
-            .expect("the driver drops");
-    });
-}
-
 /// **The network's verdict reaches `hiding` and the status through the node
 /// layer**, under a managed Tor and under `off`. The relay's verdict, fed as
 /// the network feeds it, makes Health true, and the status the RPC reads
@@ -801,7 +467,7 @@ fn the_networks_verdict_reaches_hiding_and_the_status_through_the_node_layer() {
             (
                 "managed",
                 Supervises::Managed {
-                    pin: PinSource::Unchecked(tor.clone()),
+                    pin: PinSource::unchecked(tor.clone()),
                     onion: OnionSource::PerBoot,
                 },
             ),
@@ -836,12 +502,66 @@ fn the_networks_verdict_reaches_hiding_and_the_status_through_the_node_layer() {
     });
 }
 
-/// A driver for a persistent onion: its guard manager is loaded from the
-/// onion's own guard directory under `dir`.
-pub(super) fn persistent(dir: &Path) -> Drive {
-    start_drive(
-        dir,
-        PinSource::Discover(None),
-        OnionSource::Persistent(DaemonTorControl::mint_identity().expect("an onion identity")),
-    )
+/// **A root another process holds ends the supervisor before any launch.**
+/// The root is claimed first by the test; the supervisor's first launch
+/// finds it held and ends with `TorRoot`, and no Tor was started. Red edit:
+/// treat a held root as unusable (Tor is held and the supervisor runs on).
+#[test]
+fn a_held_root_ends_the_supervisor_and_launches_nothing() {
+    stand_in_if_requested();
+    on_the_loops_runtime(|dir| async move {
+        let tor = quiet_tor(
+            dir.path(),
+            concat!(
+                module_path!(),
+                "::a_held_root_ends_the_supervisor_and_launches_nothing"
+            ),
+        );
+        let root = dir.path().join("data").join(super::TOR_ROOT_NAME);
+        let _held = InstanceRoot::at(&root)
+            .held_elsewhere()
+            .expect("the test's claim");
+        let mut supervisor = supervise(dir.path(), tor, super::policy());
+        let end = tokio::time::timeout(Duration::from_secs(5), supervisor.ended())
+            .await
+            .expect("a held root ends the supervisor");
+        assert!(matches!(end, SupervisorEnd::TorRoot(_)), "{end:?}");
+        assert!(launches(dir.path()).is_empty(), "a Tor was launched");
+    });
+}
+
+/// **A root that cannot be made holds Tor, and the node runs on** (§5.2's
+/// row). A file stands where the root goes; the first launch's claim cannot
+/// make the directory, so Tor is held as an unusable directory, no Tor is
+/// started, the supervisor answers, and the file is left as it was. Red
+/// edit: end the supervisor on an unusable root.
+#[test]
+fn an_unusable_root_holds_tor_and_the_supervisor_runs_on() {
+    stand_in_if_requested();
+    on_the_loops_runtime(|dir| async move {
+        let tor = quiet_tor(
+            dir.path(),
+            concat!(
+                module_path!(),
+                "::an_unusable_root_holds_tor_and_the_supervisor_runs_on"
+            ),
+        );
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).expect("the data directory");
+        let root = data_dir.join(super::TOR_ROOT_NAME);
+        std::fs::write(&root, b"not a directory").expect("the file in the way");
+        let supervisor = supervise(dir.path(), tor, super::policy());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let status = status_of(&supervisor, "the held launch").await;
+        assert_eq!(status.cause, Some(TorCause::Unusable(None)), "{status:?}");
+        assert!(launches(dir.path()).is_empty(), "a Tor was launched");
+        assert_eq!(
+            std::fs::read(&root).expect("the file"),
+            b"not a directory",
+            "the file in the way is left as it was"
+        );
+        tokio::time::timeout(Duration::from_secs(5), supervisor.shutdown())
+            .await
+            .expect("the stop");
+    });
 }

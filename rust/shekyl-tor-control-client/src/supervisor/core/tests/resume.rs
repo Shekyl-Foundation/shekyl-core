@@ -78,7 +78,7 @@ fn cancels_probe(step: &Step) -> bool {
 /// sleep: without the resume, the first look after a ten-minute sleep sees
 /// the percent and the bytes still for ten minutes.
 fn stalled_before_a_sleep() -> Core {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch, then the subscription; its `Replied` sends the first
@@ -159,7 +159,7 @@ fn a_late_deadline_does_not_infer_a_sleep() {
 /// evidence. Leaving the bound where it was fails this.
 #[test]
 fn a_probe_in_flight_through_a_sleep_keeps_a_whole_bound() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     replied(&mut core, 0);

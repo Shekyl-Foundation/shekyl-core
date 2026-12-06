@@ -516,7 +516,11 @@ members = [
     # dependency, shekyl-crypto-hash: the daemon, its configuration and the
     # clients that find it read the names without the channel's handshake.
     "shekyl-rpc-rendezvous",
-    "shekyl-tor-control-daemon",
+    # One managed Tor instance's driver, shared as code by every host that
+    # runs one: the daemon, and a persona's wallet process (TSR-W2). It
+    # holds what was shekyl-tor-control-daemon. No logging of its own; its
+    # host renders what it says.
+    "shekyl-tor-supervisor",
     # The Tor status as it crosses the wire, and the one renderer that
     # turns it into words (`docs/design/TOR_STATUS_CRATE.md`). No I/O;
     # serde only. The supervisor, the RPC types and the CLI depend on it.

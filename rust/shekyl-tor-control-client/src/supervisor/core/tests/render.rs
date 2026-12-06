@@ -115,6 +115,7 @@ fn the_traffic_sentences_follow_the_carriage_whatever_the_cause_and_shown_state(
                     let node = NodeSide {
                         origination,
                         sync: Vec::new(),
+                        clearnet_on: false,
                     };
                     let text = said_of_as(&status, node);
                     rendered += 1;
@@ -150,7 +151,7 @@ fn the_traffic_sentences_follow_the_carriage_whatever_the_cause_and_shown_state(
 /// open-connections sentence from the lagging verdict fails this.
 #[test]
 fn a_dead_tor_carries_nothing_while_the_verdict_lags() {
-    let (mut core, _) = super::Core::start(super::policy(), true, 0);
+    let (mut core, _) = super::Core::start(super::policy(), 0);
     super::reach_usable(&mut core);
     let step = core.on(
         super::Input::ProcessEnded { exit_code: Some(9) },
