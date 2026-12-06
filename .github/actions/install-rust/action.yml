@@ -29,7 +29,7 @@ inputs:
   toolchain:
     description: 'Rust toolchain channel to pin (keep in sync with rust/rust-toolchain.toml)'
     required: false
-    default: '1.94.0'
+    default: '1.97.1'
   components:
     description: >-
       Space-separated rustup components to install alongside the

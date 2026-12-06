@@ -326,10 +326,8 @@ fn spaced(tokens: impl ToTokens) -> String {
 fn domain_kind(ty: &str) -> Option<(&'static str, &'static str)> {
     let (kind, rest) = if let Some(rest) = ty.strip_prefix("IdDomain<") {
         ("id", rest)
-    } else if let Some(rest) = ty.strip_prefix("NameDomain<") {
-        ("name", rest)
     } else {
-        return None;
+        ("name", ty.strip_prefix("NameDomain<")?)
     };
     Some((kind, if rest.contains("W64") { "64" } else { "32" }))
 }

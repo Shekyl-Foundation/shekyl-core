@@ -244,12 +244,23 @@ fn resolve(key: &str, fill: &Fill, path_var: Option<&std::ffi::OsStr>) -> Result
         "is_release" => version_value(VersionKey::IsRelease, fill)?,
         "macos_minimum" => macos()?.value.clone(),
         "macos_minimum_depends" => macos()?.depends_spelling.clone(),
+        "dlltool" => {
+            if !Path::new(DLLTOOL_WRAPPER).is_file() {
+                return Err(format!("{{dlltool}}: {DLLTOOL_WRAPPER} is not a file"));
+            }
+            DLLTOOL_WRAPPER.to_owned()
+        }
         other => match other.strip_prefix("which:") {
             Some(name) => which(name, path_var)?,
             None => return Err(format!("{{{other}}} is not a placeholder the xtask fills")),
         },
     })
 }
+
+/// `{dlltool}`: the wrapper rustc runs as `-C dlltool` for windows-gnu, so the
+/// import libraries' symbol names do not carry rustc's random temporary
+/// folder (the script's header says how).
+const DLLTOOL_WRAPPER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tools/dlltool-stable-names");
 
 /// One of the three version placeholders.
 #[derive(Clone, Copy)]
@@ -444,6 +455,25 @@ mod tests {
             .outputs
             .iter()
             .all(|o| o.extension().is_some_and(|e| e == "exe")));
+    }
+
+    #[test]
+    fn the_windows_build_runs_dlltool_through_the_stable_names_wrapper() {
+        let m = matrix();
+        let (host, dist) = m.dist_host("x86_64-w64-mingw32").expect("host");
+        let path = tool_path();
+        let p = plan(&m, host, &dist.invocation, &fill(), false, Some(&path)).expect("plan");
+        let rustflags = &p
+            .env
+            .iter()
+            .find(|(n, _)| n == "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS")
+            .expect("windows-gnu RUSTFLAGS")
+            .1;
+        assert!(
+            rustflags.ends_with(&format!("-C dlltool={DLLTOOL_WRAPPER}")),
+            "{rustflags}"
+        );
+        assert!(Path::new(DLLTOOL_WRAPPER).is_file());
     }
 
     #[test]

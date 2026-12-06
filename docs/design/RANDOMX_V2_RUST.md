@@ -485,8 +485,12 @@ differential cron). Six checks, exact names, never a `randomx_*` glob:
 2. Deleted CryptoNote DAA (`cryptonote::next_difficulty` family) is absent.
 3. `shekyl_pow_randomx_v2_hash` is present (the daemon still embeds the
    Rust verifier).
-4. `aes`-crate internals (`_ZN3aes`) are present, per the Phase 2b
-   disposition.
+4. `aes`-crate internals are present, per the Phase 2b disposition: a
+   function symbol whose demangled path starts at the crate root
+   (`aes::…`, or a receiver `<aes::…`). `aes::` deeper in a path (drop
+   glue over an `aes` type, a foreign type's impl of an `aes` trait) or
+   on a data symbol does not count. The check reads the demangled path
+   because rustc 1.97 mangles as v0 (`_R…`), not legacy (`_ZN…`).
 5. `cn_slow_hash` / unprefixed `slow_hash_{allocate,free}_state` are
    absent (Phase 4 deleted CryptoNight).
 6. `cryptonote::set_pow_hash_override_for_tests` is absent (gc-sections

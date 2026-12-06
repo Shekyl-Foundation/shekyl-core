@@ -384,15 +384,41 @@ def legacy_decoded(name):
     return name.replace("..", "::")
 
 
+def v0_as_legacy(name):
+    """A v0-mangled Rust name (rustc 1.97's default) spelled as the legacy demangling spells it.
+
+    v0 writes an inherent method as `<crate::S<T>>::go` and a closure as `{closure#0}`; legacy
+    writes `crate::S<T>::go` and `{{closure}}`. Read with the generic-argument stripping below,
+    the v0 receiver bracket would go as if it were a generic argument and leave `::go`: every
+    inherent method of that name would share one binding. So a bracket that opens a path (at the
+    start, or after `<` or a space) and is neither `<S as Trait>` nor `<impl …>` is unwrapped, and
+    a v0 closure is spelled as legacy spells it. A legacy name passes unchanged."""
+    name = re.sub(r"\{closure#\d+\}", "{{closure}}", name)
+    opens, drop = [], set()
+    for i, c in enumerate(name):
+        if c == "<":
+            opens.append(i)
+        elif c == ">" and opens and name[i - 1] != "-":
+            start = opens.pop()
+            if start > 0 and name[start - 1] not in "< ":
+                continue
+            inner = re.sub(r"<[^<>]*>", "", name[start + 1:i])
+            while re.search(r"<[^<>]*>", inner):
+                inner = re.sub(r"<[^<>]*>", "", inner)
+            if not inner.startswith("impl ") and " as " not in inner:
+                drop.update((start, i))
+    return "".join(c for i, c in enumerate(name) if i not in drop)
+
+
 def function_hash(name):
     """A line-0 frame's binding when nothing inlined it: its function's name, with Rust's legacy
-    escapes decoded, generic arguments, a trailing `::h<hash>` and MSVC's `impl$N` numbering
-    removed, hashed as a line is.
+    escapes decoded, v0's spelling made legacy's (`v0_as_legacy`), generic arguments, a trailing
+    `::h<hash>` and MSVC's `impl$N` numbering removed, hashed as a line is.
 
     Only generic arguments go. A qualified receiver (`<S as Trait>::go`) and an impl path
     (`<impl Trait for S>::go`) are angle-bracketed too, but they say which implementation the
     function is, so they stay: two implementations in one file never share a binding."""
-    name = re.sub(r"::h[0-9a-f]{16}$", "", legacy_decoded(name.strip()))
+    name = re.sub(r"::h[0-9a-f]{16}$", "", v0_as_legacy(legacy_decoded(name.strip())))
     kept = []
 
     def generic_or_kept(group):
@@ -755,6 +781,16 @@ def selftest():
                       and function_hash("m::<impl crate::Tr for m::A<u8>>::go") == function_hash("m::<impl crate::Tr for m::A<u16>>::go")
                       and function_hash("<crate::S<C> as crate::Tr<X>>::go") == function_hash("<crate::S<D> as crate::Tr<Y>>::go")
                       and function_hash("crate::f::<u32>") == function_hash("crate::f")))
+        cases.append(("a v0 name binds as its legacy spelling does",
+                      function_hash("<crate::m::S<other::T<U>>>::verify::<R>") == fh
+                      and function_hash("<crate::m::S<C,R> as crate::t::Tr>::go") == trait_fh
+                      and function_hash("<crate::m::S<X>>::go::{closure#1}") == function_hash("crate::m::S<C>::go::{{closure}}")
+                      and function_hash("<<crate::O>::f<crate::m::S<X>>::{closure#0} as core::ops::FnOnce<()>>::call_once")
+                      == function_hash("<crate::O::f<C>::{{closure}} as core::ops::FnOnce<()>>::call_once")
+                      and function_hash("m::<impl crate::Tr for m::A<u8>>::go") == function_hash("m::<impl crate::Tr for m::A<u16>>::go")))
+        cases.append(("two v0 inherent methods of one name keep distinct bindings",
+                      function_hash("<crate::a::Public<X>>::verify::<R>") != function_hash("<crate::b::Secret<X>>::verify::<R>")
+                      and function_hash("<crate::a::Public<X>>::verify") != function_hash("crate::verify")))
         cases.append(("a Mach-O name's legacy escapes decode to the GNU demangling",
                       function_hash("_$LT$crate..m..S$LT$C$C$R$GT$$u20$as$u20$crate..t..Tr$GT$::go::h0123456789abcdef") == trait_fh))
         cases.append(("an enforcing frame outside a report-only innermost frame is enforced",

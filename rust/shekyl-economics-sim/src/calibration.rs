@@ -334,11 +334,11 @@ pub fn max_archival_bytes_per_block(block_weight: u64, tree_depth: u8, rate: Per
     all_shapes(spend_layers(tree_depth))
         .filter_map(|s| {
             let weight = s.tx_weight(tree_depth, rate)?;
-            Some(if weight == 0 {
-                0
-            } else {
-                (block_weight / weight).saturating_mul(s.archival_bytes(tree_depth))
-            })
+            Some(
+                block_weight
+                    .checked_div(weight)
+                    .map_or(0, |fit| fit.saturating_mul(s.archival_bytes(tree_depth))),
+            )
         })
         .max()
         .unwrap_or(0)
@@ -768,7 +768,7 @@ mod tests {
                         (w > 0).then(|| (s, (block_weight / w) * s.archival_bytes(depth)))
                     })
                     .collect();
-                by_block.sort_by(|a, b| b.1.cmp(&a.1));
+                by_block.sort_by_key(|entry| core::cmp::Reverse(entry.1));
                 let (top, top_bytes) = by_block[0];
                 let (next, next_bytes) = by_block[1];
                 let fewer = 1_000_000u128

@@ -163,11 +163,9 @@ proptest::proptest! {
     ) {
         let hash = [b; 32];
         // pass iff b == 0 or difficulty <= 255 / b (hash-target.cpp).
-        let golden = if b == 0 {
-            true
-        } else {
-            difficulty <= u128::from(255u8 / b)
-        };
+        let golden = 255u8
+            .checked_div(b)
+            .is_none_or(|quotient| difficulty <= u128::from(quotient));
         let typed = Difficulty::new(difficulty).expect("the range starts at one");
         proptest::prop_assert_eq!(check_hash(&hash, typed), golden);
     }
