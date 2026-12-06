@@ -329,7 +329,7 @@ pub use connector::{
 pub use corpus::CorpusSource;
 #[cfg(feature = "fetch")]
 pub use fetch::{fetch_corpus, FetchFault};
-pub use metrics::{Concurrency, Derives, Metrics, MetricsArtifact};
+pub use metrics::{Concurrency, HasherReading, Metrics, MetricsArtifact};
 pub use mutation::{Environment, ExpectedPlace, Mutated, Mutation, MutationFault, Pow, Unmutable};
 #[cfg(feature = "pipeline")]
 pub use pipeline::{
