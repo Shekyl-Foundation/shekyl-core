@@ -11,8 +11,10 @@ A chain snapshot (`CHAIN_FORGE.md` §8) is the store a replay from genesis
 leaves at one event. Its key names the pinned chain, the event, the store's
 schema version and a digest of source trees: any code the replay compiles
 can change the bytes it leaves, under a schema that did not move. The trees
-are therefore the snapshot build's inputs: `config/`, `rust/Cargo.lock`, and
-every workspace crate in shekyl-chain-ingest's normal and build dependency
+are therefore the snapshot build's inputs: `config/`, `rust/Cargo.lock`, the
+workspace's build configuration (`rust/Cargo.toml`'s profiles and dependency
+features, `rust/rust-toolchain.toml`'s compiler, `rust/.cargo/config.toml`'s
+flags), and every workspace crate in shekyl-chain-ingest's normal and build dependency
 closure, each as its tracked top-level entries less the directories its
 library and binaries never read (`tests`, `benches`, `examples`, `fuzz`,
 `proptest-regressions`).
@@ -40,7 +42,8 @@ tracked files and fails on any byte of difference. `--write` rewrites it.
 # Rule 47
 
 The check asserts its subject: `cargo metadata` names shekyl-chain-ingest,
-its closure holds it, and the list it renders is not empty. `--selftest`
+its closure holds it, every fixed input is tracked, and the list it renders is
+not empty. `--selftest`
 walks a planted resolve and proves a dev edge is not followed, a build edge
 is, a registry package is dropped, a crate's test directories are left out,
 an entry holding a `.gitignore` is listed by its files, and a crate-root
@@ -62,7 +65,15 @@ GENERATED = "rust/shekyl-chain-ingest/src/snapshot_key_trees.rs"
 # The package whose build the snapshot is.
 SUBJECT = "shekyl-chain-ingest"
 # Inputs outside any crate: the economics configuration and the lock file.
-FIXED_TREES = ("config", "rust/Cargo.lock")
+# The inputs every crate builds under: the consensus parameters, the lock file, and the workspace's
+# build configuration (its manifest's profiles and dependency features, the compiler, cargo's flags).
+FIXED_TREES = (
+    "config",
+    "rust/Cargo.lock",
+    "rust/Cargo.toml",
+    "rust/rust-toolchain.toml",
+    "rust/.cargo/config.toml",
+)
 # A crate's directories that its library and binaries never read.
 UNREAD_DIRS = frozenset({"tests", "benches", "examples", "fuzz", "proptest-regressions"})
 # The file that marks a directory as holding paths git ignores.
@@ -123,6 +134,10 @@ def crate_entries(crate: str, tracked: list[str]) -> list[str]:
 
 
 def trees(metadata: dict, tracked: list[str]) -> list[str]:
+    untracked = [entry for entry in FIXED_TREES
+                 if entry not in tracked and not any(path.startswith(entry + "/") for path in tracked)]
+    if untracked:
+        raise Refusal(f"fixed snapshot inputs not tracked: {', '.join(untracked)}")
     crates = closure(metadata)
     listed = [entry for crate in crates for entry in crate_entries(crate, tracked)]
     if not listed:
@@ -137,10 +152,11 @@ def render(listed: list[str]) -> str:
         "// it from the workspace's resolve and fails on any difference.\n"
         "\n"
         "/// The trees whose bytes key a snapshot, from the repository's root: `config/`, the lock\n"
-        "/// file, and each workspace crate in shekyl-chain-ingest's normal and build dependency\n"
-        "/// closure, as its tracked top-level entries less `tests`, `benches`, `examples`, `fuzz`\n"
-        "/// and `proptest-regressions`; an entry holding a `.gitignore` is listed by its files,\n"
-        "/// so the digest never reads a fetched chain. Any code the replay compiles can move the\n"
+        "/// file, the workspace's manifest, toolchain pin and cargo config, and each workspace\n"
+        "/// crate in shekyl-chain-ingest's normal and build dependency closure, as its tracked\n"
+        "/// top-level entries less `tests`, `benches`, `examples`, `fuzz` and\n"
+        "/// `proptest-regressions`; an entry holding a `.gitignore` is listed by its files, so\n"
+        "/// the digest never reads a fetched chain. Any code the replay compiles can move the\n"
         "/// bytes it leaves under one schema version, so the schema alone is no key\n"
         "/// (`CHAIN_FORGE.md` §8).\n"
         "pub const SNAPSHOT_KEY_TREES: &[&str] = &[\n"
@@ -163,7 +179,7 @@ def metadata() -> dict:
 
 def tracked_files() -> list[str]:
     out = subprocess.run(
-        ["git", "ls-files", "-z", "--", "rust"], cwd=ROOT, capture_output=True, check=True
+        ["git", "ls-files", "-z", "--", "rust", *FIXED_TREES], cwd=ROOT, capture_output=True, check=True
     )
     return [path for path in out.stdout.decode().split("\0") if path]
 
@@ -247,6 +263,17 @@ def selftest() -> int:
         expect("a crate-root .gitignore is refused", False)
     except Refusal:
         expect("a crate-root .gitignore is refused", True)
+    inputs = ["config/economics.toml", "rust/Cargo.lock", "rust/Cargo.toml", "rust/rust-toolchain.toml",
+              "rust/.cargo/config.toml"]
+    crates = ["rust/shekyl-chain-ingest/src/lib.rs", "rust/a/src/lib.rs", "rust/b/src/lib.rs",
+              "rust/d/src/lib.rs"]
+    expect("the workspace's build configuration is in the key",
+           set(FIXED_TREES) <= set(trees(planted, inputs + crates)))
+    try:
+        trees(planted, [path for path in inputs if path != "rust/Cargo.toml"] + crates)
+        expect("an untracked fixed input is refused", False)
+    except Refusal:
+        expect("an untracked fixed input is refused", True)
     planted["workspace_members"].remove("shekyl-chain-ingest 0.1")
     try:
         closure(planted)

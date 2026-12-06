@@ -5,7 +5,7 @@
 use alloc::vec;
 
 use subtle::{ConditionallySelectable, ConstantTimeEq as _};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use ff::PrimeFieldBits;
 use group::Group;
@@ -30,20 +30,20 @@ pub(crate) fn pippenger<G: Zeroize + ConditionallySelectable + Group<Scalar: Pri
 
         let mut buckets = vec![G::identity(); 2_usize.pow(window.into())];
         for p in 0..bits.len() {
-            let mut bucket = G::identity();
+            let mut bucket = Zeroizing::new(G::identity());
             for (i, bucket_i) in buckets.iter_mut().enumerate() {
                 bucket.conditional_assign(bucket_i, i.ct_eq(&usize::from(bits[p][n])));
             }
-            bucket += pairs[p].1;
+            *bucket += pairs[p].1;
             for (i, bucket_i) in buckets.iter_mut().enumerate() {
                 bucket_i.conditional_assign(&bucket, i.ct_eq(&usize::from(bits[p][n])));
             }
         }
 
-        let mut intermediate_sum = G::identity();
+        let mut intermediate_sum = Zeroizing::new(G::identity());
         for b in (1..buckets.len()).rev() {
-            intermediate_sum += buckets[b];
-            res += intermediate_sum;
+            *intermediate_sum += buckets[b];
+            res += *intermediate_sum;
         }
 
         buckets.zeroize();

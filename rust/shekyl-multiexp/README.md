@@ -39,6 +39,12 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-06:** the constant-time `straus` and `pippenger` wipe every value their secret
+  windows select, as they already wiped the window and bucket vectors: Straus's `elem_to_add`
+  (the table entry a window picks, which names the window against the public table) and
+  Pippenger's `bucket` and `intermediate_sum` are `Zeroizing`. No line moves, and the arithmetic
+  is unchanged; only the provers call these (verification is `multiexp_vartime`), so no
+  verification cost moves.
 - **2026-12-05, from upstream:** `BatchVerifier` is bounded by `PrimeGroup` (`c1913f2`, in the table
   below): in a group with a cofactor a torsion term can vanish under a batch weight. Every Shekyl
   caller already instantiates it over a prime-order group, so the workspace builds unchanged.
