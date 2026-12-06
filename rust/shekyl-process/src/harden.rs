@@ -3,8 +3,9 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Process hardening, the first statement of `shekyl_daemon::main`
-//! (`DAEMON_CONFIG_CUTOVER.md` §2.2, DC-Q21).
+//! Process hardening, the first half of [`crate::start`], which is the first
+//! statement of every Shekyl program's entry (`DAEMON_CONFIG_CUTOVER.md`
+//! §2.2, DC-Q21).
 //!
 //! Before an argument is read, a file opened, or a key derived, this
 //! process declares that a fatal signal ends it without writing its memory
@@ -30,8 +31,8 @@
 //!   `SEM_NOGPFAULTERRORBOX`, `SEM_FAILCRITICALERRORS`, and
 //!   `SEM_NOOPENFILEERRORBOX`: a fault does not block a headless service on
 //!   a dialog, and a missing volume or file is an error the code sees. The
-//!   panic hook ends the process the same way, with `0xC0000409`
-//!   ([`crate::panic_hook`]).
+//!   panic hook [`crate::start`] installs ends the process the same way,
+//!   with `0xC0000409`.
 //!
 //! # What does not hold
 //!
