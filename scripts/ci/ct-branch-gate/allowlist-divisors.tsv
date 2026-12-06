@@ -139,4 +139,5 @@ shekyl-ec-divisors/src/lib.rs:432	d8098e95bb4e	new_divisor's pairing loop: a tbz
 # The 1.97.1 read of 2026-12-05 (#1628; CRYPTO_AUDIT.md §5): the lines rustc 1.97.1 moved or newly
 # branches on, read in the release twins of every target. The 1.94.0 entries above stay: the GUI
 # still builds at 1.94.0.
+shekyl-ec-divisors/src/barycentric.rs:145	67364ccdcf42	the barycentric weights' inner loop over the domain's points: the slice iterator's end test and `filter`'s `*j != i`, an index against an index, so the count is the public domain size and no field value is read (its back-edge attributed to this line at rustc 1.97.1 where inlining differs, as in #1631's build)
 shekyl-ec-divisors/src/barycentric.rs:148	ad649ac511db	the `collect::<Box<[_]>>()` of the barycentric weights: its allocation's zero-size test and the loop over the points, whose count is the public domain size (moved from :146 at rustc 1.97.1)
