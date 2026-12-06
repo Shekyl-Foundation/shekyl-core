@@ -2,15 +2,19 @@
 // it from the workspace's resolve and fails on any difference.
 
 /// The trees whose bytes key a snapshot, from the repository's root: `config/`, the lock
-/// file, and each workspace crate in shekyl-chain-ingest's normal and build dependency
-/// closure, as its tracked top-level entries less `tests`, `benches`, `examples`, `fuzz`
-/// and `proptest-regressions`; an entry holding a `.gitignore` is listed by its files,
-/// so the digest never reads a fetched chain. Any code the replay compiles can move the
+/// file, the workspace's manifest, toolchain pin and cargo config, and each workspace
+/// crate in shekyl-chain-ingest's normal and build dependency closure, as its tracked
+/// top-level entries less `tests`, `benches`, `examples`, `fuzz` and
+/// `proptest-regressions`; an entry holding a `.gitignore` is listed by its files, so
+/// the digest never reads a fetched chain. Any code the replay compiles can move the
 /// bytes it leaves under one schema version, so the schema alone is no key
 /// (`CHAIN_FORGE.md` §8).
 pub const SNAPSHOT_KEY_TREES: &[&str] = &[
     "config",
+    "rust/.cargo/config.toml",
     "rust/Cargo.lock",
+    "rust/Cargo.toml",
+    "rust/rust-toolchain.toml",
     "rust/shekyl-address/Cargo.toml",
     "rust/shekyl-address/src",
     "rust/shekyl-archival-bond-builder/Cargo.toml",
