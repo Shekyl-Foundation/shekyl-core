@@ -272,8 +272,9 @@ fn adopt_windows(number: u64) -> Result<OwningConnection, AdoptError> {
     // Winsock must be started before a socket call; std starts it lazily, and
     // nothing in this process may have used the network yet. Reference
     // counted, so a later start by std is harmless.
-    // SAFETY: `data` is a local out-struct.
+    // SAFETY: `WSADATA` is plain data; a zeroed value is a valid out-struct.
     let mut data: WSADATA = unsafe { std::mem::zeroed() };
+    // SAFETY: `data` is a live, writable `WSADATA`; `WSAStartup` writes only it.
     if unsafe { WSAStartup(0x0202, &raw mut data) } != 0 {
         return Err(AdoptError::Os(io::Error::last_os_error()));
     }
@@ -305,6 +306,8 @@ fn adopt_windows(number: u64) -> Result<OwningConnection, AdoptError> {
     // passed.
     let mut peer: SOCKADDR_STORAGE = unsafe { std::mem::zeroed() };
     let mut peer_length = i32::try_from(std::mem::size_of::<SOCKADDR_STORAGE>()).expect("fits");
+    // SAFETY: `peer` is a live, writable `SOCKADDR_STORAGE` of `peer_length`
+    // bytes; `getpeername` writes at most that many and stores the length used.
     if unsafe { getpeername(socket, (&raw mut peer).cast(), &raw mut peer_length) } != 0 {
         // SAFETY: as above.
         let code = unsafe { WSAGetLastError() };

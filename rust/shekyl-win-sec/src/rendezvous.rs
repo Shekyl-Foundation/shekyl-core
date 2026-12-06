@@ -534,22 +534,19 @@ mod tests {
         buffer[2..4].copy_from_slice(&u16::try_from(mask_at + 4).unwrap().to_le_bytes());
         buffer[mask_at..mask_at + 4].copy_from_slice(&3u32.to_le_bytes());
         // SAFETY: the buffer is 32 readable bytes, more than any size here.
-        assert_eq!(
-            unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) }.unwrap(),
-            Some(3)
-        );
+        let read = unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) };
+        assert_eq!(read.unwrap(), Some(3));
         buffer[2..4].copy_from_slice(&u16::try_from(mask_at).unwrap().to_le_bytes());
         // SAFETY: as above.
+        let read = unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) };
         assert!(matches!(
-            unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) },
+            read,
             Err(RendezvousError::Read(ERROR_INVALID_ACL))
         ));
         buffer[0] = 0;
         // SAFETY: as above.
-        assert_eq!(
-            unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) }.unwrap(),
-            None
-        );
+        let read = unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) };
+        assert_eq!(read.unwrap(), None);
     }
 
     /// The three objects come out of their creating calls owner-only, with

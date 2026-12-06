@@ -325,13 +325,15 @@ unsafe fn view_of(owner: *mut c_void, dacl: *mut ACL) -> Result<DescriptorView, 
         if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
             continue;
         }
-        // SAFETY: the type says this ACE is an `ACCESS_ALLOWED_ACE` or an
+        // The type says this ACE is an `ACCESS_ALLOWED_ACE` or an
         // `ACCESS_DENIED_ACE`, which share one layout: a header, a mask, and
         // `SidStart`, the first dword of the SID that follows in the ACL.
         let entry = ace.cast::<ACCESS_ALLOWED_ACE>();
-        // Read through the raw pointer, as the header is: an ACE is
+        // SAFETY: `entry` points at an ACE of that layout inside the ACL, so
+        // its mask is in bounds. Read unaligned, as the header is: an ACE is
         // dword-aligned by contract, and the read does not depend on it.
         let ace_mask = unsafe { std::ptr::addr_of!((*entry).Mask).read_unaligned() };
+        // SAFETY: as above; this takes `SidStart`'s address and reads nothing.
         let sid = unsafe { (&raw const (*entry).SidStart).cast_mut().cast::<c_void>() };
         if let Ok(sid) = sid_to_string(sid) {
             into.push((sid, ace_mask));
