@@ -141,7 +141,7 @@ on:
       - '.github/workflows/randomx-v2-adversarial-ratio.yml'
   schedule:
     # Daily structural-validate at 05:11 UTC. Staggered from existing
-    # `nightly.yml` (03:17 UTC) + `shekyl-oxide-divergence.yml`
+    # `nightly.yml` (03:17 UTC) + `upstream-watch.yml`
     # (Mon 04:41 UTC) + `codeql.yml` (Mon 04:29 UTC).
     - cron: "11 5 * * *"
     # Weekly full-parity sweep on Monday at 06:13 UTC.

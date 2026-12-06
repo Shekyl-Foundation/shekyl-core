@@ -50,6 +50,8 @@
 //! honest reply the two derivations are equal by construction, and
 //! `leaf_from_chunk_entry` takes all four fields from the wire.
 
+#![deny(unsafe_code)]
+
 use std::io::Write as _;
 
 use shekyl_fcmp::tree::{leaves_per_segment, SELENE_CHUNK_WIDTH};

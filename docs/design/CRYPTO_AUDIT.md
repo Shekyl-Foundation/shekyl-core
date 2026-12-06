@@ -40,7 +40,7 @@ bump's commit is its record.
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **IGNORED BY RULING 2026-10-24** — fix undesigned (§1) |
 | `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **CLOSED with the fix's merge (#1599)**, by Rick's ruling of 2026-11-30: mechanism named, masks behind a value barrier, the shipped-binary branch gate holding it on every release target (§2.2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
-| `CA-5` | The prover's own code (`generalized-bulletproofs`, `fcmps`), the rest of fips204 and multiexp under the shipped-binary branch gate | **REVIEWED 2026-11-30**: 1,066 lines, one finding (CA-7); enforcing, and CLOSED, when the allowlists merge after #1609, CA-7's prover fix; it does not wait for CA-7 to close (Rick, 2026-12-04) (§5) |
+| `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`), the rest of fips204 and multiexp under the shipped-binary branch gate | **REVIEWED 2026-11-30**: 1,066 lines, one finding (CA-7); enforcing, and CLOSED, when the allowlists merge after #1609, CA-7's prover fix; it does not wait for CA-7 to close (Rick, 2026-12-04) (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
 | `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — the first fix is #1609: the prover reads flat on x86 and on the floor device; the wallet's assembly reads flat on x86 and, at #1609's final head, crosses on the floor device through the store's reads (2026-12-04, §7). The next fix holds every row a spend's assembly reads in memory and reads them all by one fixed pattern (Rick, 2026-12-04, §7). Closes when the gate shows no position-dependent branch on the reviewed lines, and registered sessions on the x86 host and the floor device read flat at that fix (§7) |
 | `CA-8` | Syncing and scanning: does the wallet do CPU work that depends on which outputs are its own, timed by T8's attacker? | **OPEN 2026-12-03** — registered by Rick's ruling, not yet reviewed (§8) |
@@ -57,7 +57,7 @@ affected functions, so it covers every 0.5.x release.
 **Consumers in `rust/Cargo.lock`.** `dalek-ff-group` 0.4.6 and 0.5.0
 (crates.io, serai), `elliptic-curve` 0.13.8 and `minimal-ed448` 0.4.2 (both
 via `ciphersuite` 0.4.2), and our `shekyl-helioselene` (first-party),
-`ec-divisors` (vendored `shekyl-oxide`) and `shekyl-curve-generators`.
+`shekyl-ec-divisors` (first-party) and `shekyl-curve-generators`.
 
 **Where secrets meet it.** `shekyl_helioselene::Field25519` is
 `dalek_ff_group::FieldElement`, whose arithmetic is crypto-bigint's
@@ -96,7 +96,7 @@ calibration and the full verdict tables are
   exponent:** `FieldElement::invert`/`sqrt`/`sqrt_ratio_i` use
   `dalek-ff-group`'s own table-walk `pow` (measured secure with a secret
   exponent on every target), and the remaining `Residue::pow` /
-  `DynResidue::pow` uses in `dalek-ff-group`, `ec-divisors` and
+  `DynResidue::pow` uses in `dalek-ff-group`, `shekyl-ec-divisors` and
   `minimal-ed448` are const-evaluated with public exponents;
   `elliptic-curve 0.13.8` does not use `Residue`.
 - `HelioseleneField`: secure on `riscv32imac` and `thumbv7em` for all twelve
@@ -105,7 +105,7 @@ calibration and the full verdict tables are
   in 3600 s under either toolchain (a timeout is never a pass). The call
   graph reaches `HelioseleneField::sqrt` only through point decompression
   (`recover_y` from `from_bytes`) and transcript-sampled points, public
-  inputs; the sqrt on the secret path is `Field25519`'s (ec-divisors'
+  inputs; the sqrt on the secret path is `Field25519`'s (`shekyl-ec-divisors`'
   Edwards x-recovery), which is measured secure.
 - Not covered statically: the shipped aarch64 and riscv64 (BINSEC has no
   64-bit ARM or RISC-V decoder; `thumbv7em` and `riscv32imac` stand in,
@@ -196,6 +196,52 @@ row in [`FOLLOWUPS.md`](../FOLLOWUPS.md).
    graph reaches with a secret (the `FieldElement` entrypoints of
    `drivers/dfg050.rs`, or a new secret-exponent path into `Residue::pow`) —
    the pin becomes blocking for the next release.
+
+### 1.1 Who uses crypto-bigint 0.5, and what a fiat-crypto `Field25519` would remove (2026-12-04)
+
+The first-party round's inventory (Rick's brief of 2026-12-04, B7), read from `rust/Cargo.lock` and
+`cargo tree` over normal and build edges. It records; it changes no dependency. The decision is Rick's.
+
+| Crate | Reached from | What it uses crypto-bigint 0.5 for | Secret data? |
+|---|---|---|---|
+| `dalek-ff-group` 0.5.0 | `shekyl-helioselene` (`Field25519` is its `FieldElement`), `shekyl-ec-divisors` (`ed25519`), `shekyl-curve-generators`, `shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-fcmp-membership`, `shekyl-engine-core`, `shekyl-verify-cost`, `shekyl-wss-q1b-bench`; and `modular-frost` 0.11.1 | `FieldElement`'s arithmetic: `Residue` (Montgomery mul/sub/invert), `U512::rem` for wide reduction | **Yes**: the prover's witness (Ed25519 coordinates, Selene's scalars). Measured secure (§1 above) |
+| `dalek-ff-group` 0.4.6 | `ciphersuite` 0.4.2 alone, an unconditional dependency of that crate; `ciphersuite` 0.4 is the group abstraction of the whole FCMP++ stack | the same `FieldElement` | no Shekyl code names this version |
+| `shekyl-helioselene` | its consumers | `HelioseleneField`'s U256 limb plumbing: `sbb`/`adc`, wide multiplication, `ct_eq`/`ct_lt`, `conditional_select`, and `Split`/`Concat` in the Veridise-verified `src/field/verified/red.rs`; division only under `cfg(test)` | **Yes**: Helios and Selene field elements of the witness |
+| `shekyl-curve-generators` | its consumers | `hash_to_point`: the hash's bytes as a `U256`, and the Curve25519 `A` and modulus as constants | no: public generators |
+| `shekyl-ec-divisors` | its `ed25519` feature | Wei25519's `a` and `b` from hex, and three constants (`D`, the y-to-x map's, `C`) const-evaluated with `DynResidue` | no: public constants |
+| `elliptic-curve` 0.13.8, `minimal-ed448` 0.4.2 | `ciphersuite` 0.4.2's optional features, which no workspace crate enables | in the lockfile, not compiled | — |
+
+**Would a fiat-crypto `Field25519` beside the first-party crates remove crypto-bigint 0.5 entirely?
+No, not by itself.** It removes the one use that carries the prover's witness through
+`dalek-ff-group`; crypto-bigint 0.5 stays in the graph through three other paths. Each step, and what
+it would cost:
+
+1. **`Field25519` on fiat-crypto** (formally verified field code) in place of `dalek_ff_group::
+   FieldElement`. `shekyl-helioselene` re-exports `Field25519` and Selene's scalar field is it, so
+   the change reaches `shekyl-helioselene`, the Ed25519 `DivisorCurve` in `shekyl-ec-divisors` (its
+   `FieldElement`), `shekyl-curve-generators` and every prover crate that names the field; the Ed25519
+   group itself (`dalek_ff_group::EdwardsPoint`, `Ed25519`) keeps its own field unless it is replaced
+   too. Cost: a new field crate implementing `ff`'s `Field`/`PrimeField` (and `PrimeFieldBits`) over
+   fiat-crypto's 25519 code, the conversions where the Ed25519 group meets it, and the pinned proof
+   (`a_seeded_proof_is_pinned_byte_for_byte`) and the FCMP++ and curve-tree vectors held byte-identical.
+   It ends crypto-bigint on the witness's Ed25519 and Selene-scalar arithmetic.
+2. **`HelioseleneField` off crypto-bigint's limbs.** The plumbing above sits partly in the
+   Veridise-verified code, so this edits audited code for a reason other than a lint: Rick's decision
+   under the round's rules. Cost: its own limb type (or core's `u64` arithmetic) under the verified
+   reductions, the 1,000,000-iteration equivalence against the current field, and the CA-2 gate re-run.
+3. **The public constants** in `shekyl-curve-generators` and `shekyl-ec-divisors`: a few lines each
+   (the values as constants of the new field). Small.
+4. **`ciphersuite` 0.4.2 and `modular-frost` 0.11.1**, serai's crates: `ciphersuite` 0.4.2 always pulls
+   `dalek-ff-group` 0.4.6, and `modular-frost` 0.11.1 pulls `dalek-ff-group` 0.5.0. crypto-bigint 0.5
+   leaves the graph only when both stop, which is a release of serai's `next` (where `dalek-ff-group`
+   moves to `prime-field` over crypto-bigint 0.7, unreleased; §1, "Why it is not fixed now"), a pin of
+   it by git rev, or Shekyl replacing both crates. This step gates the outcome.
+
+So: steps 1 and 3 take crypto-bigint 0.5 off every secret the FCMP++ prover holds in Ed25519's field;
+step 2 takes it off Helios and Selene's; step 4 is what removes the crate. The pin of serai's `next`
+(§1) is the other route for `dalek-ff-group` and `ciphersuite`: it moves both onto crypto-bigint 0.7
+in place of steps 1 and 4 for them, and leaves `shekyl-helioselene` (step 2) and, unless that branch
+covers it, `modular-frost` to follow.
 
 ## 2. `CA-2` — operand-dependent timing in `HelioseleneField` on x86_64
 
@@ -1096,8 +1142,8 @@ shekyl-dev (`claude/CA4_BAND_REGISTRATION_2026-11-29.md`,
 conditional jump attributed to a secret-handling subject must sit on a reviewed line, bound to a hash
 of that line's text. It enforced from the start on the field (with its inlined copies), the divisor
 crate, `ff`'s batch inversion, ML-KEM (fips203) and fips204's coefficient helpers. Two subjects ran
-report-only until reviewed: `prover` (`generalized-bulletproofs`, `fcmps`, `ec-gadgets`,
-`circuit-abstraction`) and `fips204` beyond the helpers. The review added a third subject,
+report-only until reviewed: `prover` (`shekyl-gbp`, `shekyl-fcmp-membership`, `shekyl-ec-gadgets`,
+`shekyl-gbp-circuit`) and `fips204` beyond the helpers. The review added a third subject,
 `multiexp`: the prover's constant-time multi-scalar multiplications over secret openings run there,
 and an out-of-line callee is otherwise invisible to the gate.
 
@@ -1276,7 +1322,7 @@ monero-oxide fork's `deny.toml`. **The move to 5.x is queued for the end of the 
 **Finding (2026-11-30, CA-5's line review).** Where the spent output sits in the curve tree decided
 branches and durations on the machine that builds the spend, at every level of its path. The threat
 is T8's (`THREAT_MODEL_WALLET.md`): a process on the proving machine, timing it.
-- **Within its leaf chunk:** the prover's `Path::opening_matches_chunk` (`fcmps/src/prover/mod.rs`,
+- **Within its leaf chunk:** the prover's `Path::opening_matches_chunk` (`shekyl-fcmp-membership/src/prover/mod.rs`,
   Shekyl's PL-D3 check that the spent output is in its chunk) scanned the chunk with `any` and stopped
   at the spent leaf.
 - **Within each branch layer:** the wallet's fold of its own path onto the root
@@ -1287,7 +1333,7 @@ is T8's (`THREAT_MODEL_WALLET.md`): a process on the proving machine, timing it.
   every chunk at its stored width with `hash_grow`'s variable-time multiexp, so the work followed each
   layer's fill. This class is public upstream as upstream monero-oxide issue 192 ("The index of the
   output being spent is used in variable-time operations", open since 2026-07-30), and upstream's own
-  comments say so (`fcmps/src/lib.rs`, `prove`; `prover/mod.rs`, `transcript_branches`).
+  comments say so (`shekyl-fcmp-membership/src/lib.rs`, `prove`; `prover/mod.rs`, `transcript_branches`).
 
 Together they could name the output a spend spends, to a process on the same machine.
 
@@ -1374,7 +1420,8 @@ these copies are the rest.
 
 **Close criterion.**
 - The shipped-binary branch gate shows no position-dependent branch on the lines the review named
-  (`fcmps/src/lib.rs:82–83`, `prover/mod.rs:57, 331, 337–338`, `fcmps/src/tree.rs:29–32`).
+  (`shekyl-fcmp-membership/src/lib.rs:87–88`, `prover/mod.rs:62, 336, 342–343`,
+  `shekyl-fcmp-membership/src/tree.rs:34–37`).
 - Registered timing runs on the bare-metal x86 host CA-2's dudect sessions used, with an ARM
   confirmation on the floor device: spends from the first, middle and last position of a full chunk,
   from a partial newest chunk, and (the wallet's assembly) from a closed path ranked deep among the

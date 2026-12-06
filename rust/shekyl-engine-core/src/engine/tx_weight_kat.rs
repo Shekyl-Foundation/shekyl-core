@@ -392,9 +392,13 @@ pub(crate) mod support {
         // Depth 1 and 4 are a young tree; the consensus maximum is where
         // the prover's multiexps, and so a full-scan multiexp's cost, peak.
         const DEEPEST: u8 = shekyl_tx_weight::MAX_TREE_DEPTH;
-        // The most inputs at the deepest tree is the longest a spend the
-        // caps allow can take to sign.
-        const MOST: usize = shekyl_tx_builder::MAX_INPUTS;
+        // The most inputs a wallet builds at the deepest tree is the longest
+        // a spend can take to sign. The input cap is the count at the
+        // lightest depth; the weight limit admits fewer at the deepest.
+        const MOST: usize = shekyl_tx_weight::max_buildable_inputs(
+            shekyl_tx_weight::NonCoinbaseOutputs::FEWEST,
+            shekyl_tx_weight::SpendLayers::DEEPEST,
+        );
         const SHAPES: [(usize, u8); 9] = [
             (1, 1),
             (2, 1),

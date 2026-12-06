@@ -99,6 +99,7 @@ impl std::error::Error for HardenError {
 /// # Errors
 ///
 /// The step that failed, with the operating system's error.
+#[allow(unsafe_code)]
 pub fn harden_process() -> Result<(), HardenError> {
     #[cfg(unix)]
     {
@@ -173,6 +174,7 @@ pub fn harden_process() -> Result<(), HardenError> {
 /// `EXCEPTION_EXECUTE_HANDLER` then lets the system end the process the
 /// ordinary way rather than loop.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 unsafe extern "system" fn end_at_fault(
     info: *const windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
 ) -> i32 {
@@ -197,6 +199,7 @@ unsafe extern "system" fn end_at_fault(
 /// never sees. The exit status is an `NTSTATUS`, distinct from the
 /// configuration refusal's 2 and the runtime failure's 1 (IG-11).
 #[cfg(windows)]
+#[allow(unsafe_code)]
 pub fn end_process(code: windows_sys::Win32::Foundation::NTSTATUS) {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle and reads
@@ -216,6 +219,7 @@ mod tests {
     /// After hardening, the core limit reads back as zero on both bounds:
     /// the process can write no core and cannot raise the limit again.
     #[test]
+    #[allow(unsafe_code)]
     fn hardening_zeroes_the_core_limit_on_both_bounds() {
         harden_process().expect("hardening applies to an ordinary process");
         let mut read = libc::rlimit {
@@ -232,6 +236,7 @@ mod tests {
     /// On Linux the dumpable flag reads back clear as well.
     #[cfg(target_os = "linux")]
     #[test]
+    #[allow(unsafe_code)]
     fn hardening_clears_the_dumpable_flag() {
         harden_process().expect("hardening applies to an ordinary process");
         // SAFETY: `prctl(PR_GET_DUMPABLE)` takes no pointer arguments and
@@ -244,6 +249,7 @@ mod tests {
     /// writes -1 for a process that refused it.
     #[cfg(target_os = "freebsd")]
     #[test]
+    #[allow(unsafe_code)]
     fn hardening_disables_tracing() {
         harden_process().expect("hardening applies to an ordinary process");
         let mut status: libc::c_int = 0;

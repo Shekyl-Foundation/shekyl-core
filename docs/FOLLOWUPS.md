@@ -26,7 +26,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: the CI lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (the probe's release and toolchain-bump run)
   - Target: pre-genesis (due: before the next release cut; the step is part of the release gate)
 
-- **`unsafe_code = "deny"` is set at each crate root by hand, and no integration-test root carries it.** Rule 45 requires the lint at every crate root, and each integration test is one; a `[workspace.lints.rust]` entry, with the two crates rule 145 allows `unsafe_code` overriding it, would hold every root by construction. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
+- **`unsafe_code = "deny"` is set at each crate root by hand, and no integration-test root carries it.** Rule 45 requires the lint at every crate root, and each integration test is one; a `[workspace.lints.rust]` entry would hold every root by construction, with no crate overriding it (rule 145 has no crate-level exception). Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
   - Owner: the structural lane, after the 1.97.1 pin — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain and lint enforcement)
   - Target: pre-genesis (trigger: the 1.97.1 pin merges)
 - **The wording of estate rules 44 and 45 is revisited once the pin lands.** Rule 44 (decoding untrusted bytes) and rule 45 (the lint checks) are copied verbatim into the GUI and prism, so any change moves all three copies and the estate manifest together. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
@@ -85,7 +85,7 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **The long-lived secret types are not locked in memory or excluded from core dumps (rule 35's OS-level section is unmet).** Nothing in the tree calls `mlock`, `VirtualLock` or `MADV_DONTDUMP`; the binaries' `harden_process` covers core dumps, not swap. The secrets-storage PR has the types in `shekyl-crypto-pq` apply both once, at construction, and moves the two key reductions the rule-36 inventory still lists behind `derive_output_secrets` (`x = ho + b`, `SSR-Q4`), which empties the inventory. The transaction key's reductions are already in `shekyl-crypto-pq` (`TxKey`, R-21, `SECRET_STORAGE.md` `SSR-Q3`). Design round first (rule 126). Blocker: ruled to land after the alpha.12 cut (Rick, 2026-11-08).
   - Owner: `SSR-R1` — [`SECRET_STORAGE.md`](design/SECRET_STORAGE.md)
   - Target: pre-genesis
-- **Four crates make operating-system calls under no crate-level `deny(unsafe_code)`, and the two RandomX C-reference crates do not state their crate-level allow (rule 45).** `shekyl-process`, `shekyl-thread-priority`, `shekyl-tor-control-client` and `shekyl-logging` take the deny with item-level allows and `// SAFETY:`; `randomx-v2-sys` and `shekyl-randomx-differential` keep a crate-level allow with the reason at the root. The same PR lands the decoder gate for rule 44's "Bound a count before it sizes an allocation" (a source scan refusing an allocation sized by an unbounded decoded count). Blocker: ruled to follow the secrets-storage PR (Rick, 2026-11-08).
+- **No gate holds rule 44's "Bound a count before it sizes an allocation".** A source scan refuses an allocation sized by a count decoded from untrusted bytes with no bound before it. The `unsafe` scoping the 2026-11-08 ruling paired with it landed in #1629, ahead of the secrets-storage PR (Rick, 2026-12-05). Blocker: ruled to follow the secrets-storage PR (Rick, 2026-11-08).
   - Owner: `SSR-R2` — [`SECRET_STORAGE.md`](design/SECRET_STORAGE.md)
   - Target: pre-genesis
 - **A node that returns to a heavier chain forking deeper than `D_max` cannot follow it by switching and has to re-bootstrap.** `D_max` is the switch's local limit from the pruning horizon, not a consensus refusal (CEN-E2 REJECTED, S1, design review 2026-11-03): the node raises the following-degraded latch and stays on its chain. A fresh or returning node is where that cost lands, and the bootstrap mechanism is what pays it. The skeleton offer that mechanism needs covers bundles too, by §8's kept-bytes rule (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §8, `SCS-P22`, `SCS-P36`): chain sync has none yet, so a block whose bundle bodies no node holds any more waits for them and expires (`shekyl-chain-sync` `runs/awaiting.rs`, the switch's C3).
@@ -921,9 +921,6 @@ Default. Lands before genesis if it should exist at launch.
 - **Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LocalLedger::from_test_blocks(blocks: Vec<Block>) -> Self`](../rust/shekyl-engine-core/src/engine/local_ledger.rs)**
   - Target: pre-genesis
 
-- **Define formal escalation policy for `shekyl-oxide` divergence [`docs/CI_BASELINE.md`](./CI_BASELINE.md)**
-  - Target: pre-genesis
-
 - **`WALLET_REWRITE_PLAN.md` systemic broken relative-link sweep.**
   - Target: pre-genesis
 
@@ -1326,7 +1323,7 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`P2P_3_IMPLEMENTATION_ROUND.md`](design/P2P_3_IMPLEMENTATION_ROUND.md) — fleet reachability is the round's operational surface
 
-- **The rest of the first-party round: divisors, generalized-bulletproofs, fcmps, ec-gadgets and circuit-abstraction leave the vendored set, and an upstream watch replaces the content manifest and the fork-tip canary.** `helioselene` went first (2026-11-29, as `shekyl-helioselene`) and set the template: move, rename and edit as separate commits; workspace lints with scoped allows only; provenance stamped; minimal lockfiles. Still open for Rick's round: crate names, the upstream watch, the fork repository's fate, licence notices, the Veridise provenance labels, and CA-1's crypto-bigint 0.5 plan.
+- **Two decisions of the first-party round: the fork repository's fate (`Shekyl-Foundation/monero-oxide`, which no gate reads now), and CA-1's crypto-bigint 0.5 plan on the inventory in `CRYPTO_AUDIT.md`.** The crates themselves are first-party and an upstream watch reads upstream (2026-12-04).
   - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
   - Target: pre-genesis
 

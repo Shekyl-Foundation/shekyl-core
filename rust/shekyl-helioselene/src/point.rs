@@ -459,13 +459,16 @@ macro_rules! curve {
         }
 
         #[cfg(feature = "alloc")]
-        impl ec_divisors::DivisorCurve for $Point {
+        impl shekyl_ec_divisors::DivisorCurve for $Point {
             type FieldElement = $Field;
-            type XyPoint = ec_divisors::Projective<Self>;
+            type XyPoint = shekyl_ec_divisors::Projective<Self>;
 
-            fn interpolator_for_scalar_mul() -> &'static ec_divisors::Interpolator<Self> {
-                static PRECOMPUTE: std_shims::sync::LazyLock<ec_divisors::Interpolator<$Point>> =
-                    std_shims::sync::LazyLock::new(ec_divisors::Interpolator::for_scalar_mul);
+            fn interpolator_for_scalar_mul() -> &'static shekyl_ec_divisors::Interpolator<Self> {
+                static PRECOMPUTE: std_shims::sync::LazyLock<
+                    shekyl_ec_divisors::Interpolator<$Point>,
+                > = std_shims::sync::LazyLock::new(
+                    shekyl_ec_divisors::Interpolator::for_scalar_mul,
+                );
                 &PRECOMPUTE
             }
 
@@ -486,7 +489,7 @@ macro_rules! curve {
         #[test]
         fn divisors() {
             use rand_core::OsRng;
-            ec_divisors::testing::assert_calculator_on_curve(&mut OsRng, |x| {
+            shekyl_ec_divisors::testing::assert_calculator_on_curve(&mut OsRng, |x| {
                 let y = Option::<_>::from(recover_y(x))?;
                 Option::<$Point>::from($Point::from_xy(x, y))
             });

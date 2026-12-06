@@ -66,6 +66,7 @@
 //!
 //! [`WINDOWS_WALLET_SUPPORT.md`]: https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/docs/design/WINDOWS_WALLET_SUPPORT.md
 
+#![deny(unsafe_code)]
 #![cfg_attr(not(windows), allow(unused))]
 
 #[cfg(windows)]

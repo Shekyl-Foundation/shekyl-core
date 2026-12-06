@@ -1,9 +1,10 @@
 // Provenance: this crate and its modules are forked from monero-oxide
 // (Shekyl-Foundation/monero-oxide, fcmp++ lineage), originally `shekyl-oxide/rpc`, last
 // vendored at 2753111c50. Relocated to a first-party shekyl-* crate in the shekyl-oxide
-// un-vendor (slice 2); no longer upstream-tracked. Transitional: the wallet's daemon
-// RPC client `Rpc` trait, slated for replacement by the Axum-side shekyl-daemon-rpc
-// cutover (tracked in docs/FOLLOWUPS.md). See docs/design/SHEKYL_OXIDE_UNVENDOR.md.
+// un-vendor (slice 2); upstream changes are read through the upstream watch
+// (rust/UPSTREAM_WATCH.toml). Transitional: the wallet's daemon RPC client `Rpc` trait,
+// slated for replacement by the Axum-side shekyl-daemon-rpc cutover (tracked in
+// docs/FOLLOWUPS.md). See docs/completed/SHEKYL_OXIDE_UNVENDOR.md.
 
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![doc = include_str!("../README.md")]

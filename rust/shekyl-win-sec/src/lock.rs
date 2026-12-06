@@ -23,6 +23,7 @@ use windows_sys::Win32::System::IO::OVERLAPPED;
 ///
 /// # Errors
 /// Any other failure of `LockFileEx`.
+#[allow(unsafe_code)]
 pub fn try_lock_exclusive(file: &File) -> std::io::Result<bool> {
     // SAFETY: `OVERLAPPED` is plain data the call reads for the offset.
     let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };

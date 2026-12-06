@@ -72,6 +72,8 @@
 //! broken stderr channel must not block the divergence-detection
 //! pipeline the banner exists to attest to.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::process::ExitCode;
 

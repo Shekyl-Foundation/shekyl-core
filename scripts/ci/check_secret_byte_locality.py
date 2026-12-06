@@ -63,9 +63,10 @@ CRYPTO_CRATES = (
     "shekyl-ct-balance",  # commitment-mask balancing
     "shekyl-curve-primitives",
     "shekyl-onion-key",  # v3 onion seed expansion and its public key
+    "shekyl-fcmp-membership",  # the membership prover: blinds the output it spends, builds the witness
+    "shekyl-gbp",  # the Generalized Bulletproofs prover: commits to the secret witness under its blinds
+    "shekyl-ec-divisors",  # decomposes a secret scalar and builds the divisor of its multiple
 )
-# Vendored downstream (rule 110); not ours to police.
-EXCLUDED_CRATES = ("shekyl-oxide",)
 TEST_DIRS = {"tests", "benches", "fuzz", "examples"}
 SKIP_DIRS = {"target", ".git", "node_modules"}
 MIN_FILES = 300
@@ -675,10 +676,6 @@ def rust_files(root: str) -> list[str]:
     base = os.path.join(root, "rust")
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        rel_dir = os.path.relpath(dirpath, root)
-        if crate_of(rel_dir + os.sep + "x") in EXCLUDED_CRATES:
-            dirnames[:] = []
-            continue
         for name in sorted(filenames):
             if name.endswith(".rs"):
                 found.append(os.path.join(dirpath, name))
@@ -905,7 +902,6 @@ def selftest() -> int:
         write("rust/shekyl-app/src/tests.rs", "mod deeper;\nfn y(sk: [u8; 32]) { Scalar::from_bytes_mod_order(sk); }\n")
         write("rust/shekyl-app/src/tests/deeper.rs", "fn y(sk: [u8; 32]) { Scalar::from_bytes_mod_order(sk); }\n")
         write("rust/shekyl-app/tests/it.rs", "fn y(sk: [u8; 32]) { Scalar::from_bytes_mod_order(sk); }\n")
-        write("rust/shekyl-oxide/src/lib.rs", "fn y(sk: [u8; 32]) { Scalar::from_bytes_mod_order(sk); }\n")
         write("rust/shekyl-app/src/checks/helper.rs", "fn y(seed: [u8; 32]) { Scalar::from_bytes_mod_order(seed); }\n")
         write("rust/shekyl-app/src/production_child.rs", "fn y(seed: [u8; 32]) { Scalar::from_bytes_mod_order(seed); }\n")
         write("rust/shekyl-app/src/commented.rs", "fn y(seed: [u8; 32]) { Scalar::from_bytes_mod_order(seed); }\n")
