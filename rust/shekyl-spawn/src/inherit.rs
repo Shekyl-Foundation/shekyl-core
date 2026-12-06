@@ -153,6 +153,7 @@ fn mark(fd: libc::c_int) -> std::io::Result<()> {
     if flags & libc::FD_CLOEXEC != 0 {
         return Ok(());
     }
+    // SAFETY: `F_SETFD` writes only this descriptor's flags, the ones just read.
     if unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
         return Err(std::io::Error::last_os_error());
     }

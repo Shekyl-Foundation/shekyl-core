@@ -93,25 +93,31 @@ class Subject:
 SUBJECTS = {
     # HelioseleneField's arithmetic (red256/red512/red1, Sub, invert, pow, sqrt) and its wrappers.
     "helioselene-field": Subject(re.compile(r"helioselene/src/field/"), Role.ENFORCE),
+    # Field25519 (shekyl-ed25519's FieldElement over fiat-crypto's curve25519_64), Helios's base field
+    # and Selene's scalar field, and the rest of that crate's wrappers; fiat-crypto's own code, inlined.
+    "field25519": Subject(re.compile(r"/shekyl-ed25519/src/|fiat-crypto-[0-9.]+/src/"), Role.ENFORCE),
     # ML-KEM (fips203): decapsulation's K-PKE decrypt/encrypt, NTT, compress/decompress, the compare.
     "fips203": Subject(re.compile(r"fips203[^ ]*/src/"), Role.ENFORCE),
     # ML-DSA (fips204): the coefficient helpers its fork made branch-free.
     # A git dependency (the Shekyl fork) sits at `fips204-<hash>/<rev>/src/`, a registry one at
     # `fips204-<version>/src/`.
     "fips204-helpers": Subject(re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"), Role.ENFORCE),
-    # ec-divisors (FCMP++'s divisor code: `Divisor::merge`, the polynomial arithmetic). Its own
+    # shekyl-ec-divisors (FCMP++'s divisor code: `Divisor::merge`, the polynomial arithmetic). Its own
     # selects go through `subtle`; this subject counts the branches its source lines carry.
-    "divisors": Subject(re.compile(r"crypto/divisors/src/"), Role.ENFORCE),
+    "divisors": Subject(re.compile(r"/shekyl-ec-divisors/src/"), Role.ENFORCE),
     # ff's batch inversion (inlined copies of the field arithmetic).
     "ff-batch": Subject(re.compile(r"/ff-0\.13[^/]*/src/batch\.rs"), Role.ENFORCE),
-    # The prover: generalized-bulletproofs and its circuit abstraction and EC gadgets, and FCMP++.
-    "prover": Subject(re.compile(r"crypto/(?:generalized-bulletproofs[^/]*|fcmps)/"), Role.ENFORCE),
+    # The prover: the proof system (shekyl-gbp) and its circuit abstraction and EC gadgets, and the
+    # FCMP++ membership proof.
+    "prover": Subject(
+        re.compile(r"/shekyl-(?:gbp|gbp-circuit|ec-gadgets|fcmp-membership)/src/"), Role.ENFORCE
+    ),
     # ML-DSA signing (fips204), all of it (the `fips204-helpers` subject is its old, narrower form).
     "fips204": Subject(re.compile(r"fips204[^ ]*/src/"), Role.ENFORCE),
-    # multiexp (serai's multi-scalar multiplication): the prover's constant-time multiexps over secret
-    # openings run its `multiexp`/straus/pippenger; its `*_vartime` forms run on public data, or on the
-    # inner-product argument's masked vectors (CA-5, CRYPTO_AUDIT.md §5).
-    "multiexp": Subject(re.compile(r"multiexp-[0-9.]+/src/"), Role.ENFORCE),
+    # shekyl-multiexp (serai's multi-scalar multiplication, first-party): the prover's constant-time
+    # multiexps over secret openings run its `multiexp`/straus/pippenger; its `*_vartime` forms run on
+    # public data, or on the inner-product argument's masked vectors (CA-5, CRYPTO_AUDIT.md §5).
+    "multiexp": Subject(re.compile(r"/shekyl-multiexp/src/"), Role.ENFORCE),
     # subtle, when inlined under a subject (ct_ne, conditional_assign): judged by its caller's frame.
     "subtle": Subject(re.compile(r"subtle-[0-9.]+/src/"), Role.CALLER),
 }
@@ -321,28 +327,44 @@ def frames(binary, arch, addresses):
 
 
 def load_allowlist(paths):
-    allowed = {}
-    for path in paths:
-        for key, hashes in load_one(path).items():
-            allowed.setdefault(key, {}).update(hashes)
-    return allowed
+    """Every reviewed row of the files in `paths`, as {key: {linehash: reason}}."""
+    return merged_rows(row for path in paths for row in allowlist_rows(path))
 
 
 def load_one(path):
-    """KEY<TAB>LINEHASH<TAB>REASON. LINEHASH binds the entry to the reviewed source text.
+    """The reviewed rows of one file, as {key: {linehash: reason}}."""
+    return merged_rows(allowlist_rows(path))
 
-    A key may repeat with different hashes: a line-0 key (`<file>:0`) is bound to the line that
-    inlined it, and one function is inlined from several lines; with nothing inlining it, to its
-    function's name (`function_hash`). Returns {key: {linehash: reason}}."""
-    allowed = {}
-    for line in open(path):
-        line = line.rstrip("\n")
-        if not line.strip() or line.startswith("#"):
-            continue
-        parts = line.split("\t")
-        if len(parts) != 3 or not re.fullmatch(r"[0-9a-f]{12}", parts[1]) or not parts[2].strip():
-            raise SystemExit(f"allowlist entry is not KEY<TAB>LINEHASH<TAB>REASON: {line}")
-        allowed.setdefault(parts[0], {})[parts[1]] = parts[2]
+
+def allowlist_rows(path):
+    """Each KEY<TAB>LINEHASH<TAB>REASON row of `path`, with where it stands (`path:lineno`).
+
+    LINEHASH binds the entry to the reviewed source text. A key may repeat with different hashes:
+    a line-0 key (`<file>:0`) is bound to the line that inlined it, and one function is inlined
+    from several lines; with nothing inlining it, to its function's name (`function_hash`)."""
+    with open(path, encoding="utf-8") as rows:
+        for lineno, line in enumerate(rows, 1):
+            line = line.rstrip("\n")
+            if not line.strip() or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) != 3 or not re.fullmatch(r"[0-9a-f]{12}", parts[1]) or not parts[2].strip():
+                raise SystemExit(f"allowlist entry is not KEY<TAB>LINEHASH<TAB>REASON: {line}")
+            yield f"{path}:{lineno}", parts[0], parts[1], parts[2]
+
+
+def merged_rows(rows):
+    """{key: {linehash: reason}} from `allowlist_rows` output.
+
+    A (key, linehash) pair is one reviewed line and has one reason. A second row for it, in the
+    same file or another, is refused with both places named: kept, one reason would silently
+    replace the other."""
+    allowed, first_seen = {}, {}
+    for where, key, linehash, reason in rows:
+        first = first_seen.setdefault((key, linehash), where)
+        if first != where:
+            raise SystemExit(f"allowlist entry {key} {linehash} is reviewed twice, at {first} and {where}: keep one row")
+        allowed.setdefault(key, {})[linehash] = reason
     return allowed
 
 
@@ -634,6 +656,7 @@ def selftest():
     # this list is edited on purpose.
     release_names = (
         "helioselene-field",
+        "field25519",
         "fips203",
         "fips204-helpers",
         "divisors",
@@ -745,10 +768,10 @@ def selftest():
             ("an enforcing subject with no branch fails", run([], {}) == 1),
             ("a report-only subject's unclassified branch does not fail",
              run([(1, "f", True, False, "jne")], {1: fr(3)}) == 0
-             and run([(2, "g", False, False, "jb")], {2: [("p", "/x/crypto/fcmps/src/lib.rs:9")]},
+             and run([(2, "g", False, False, "jb")], {2: [("p", "/x/shekyl-fcmp-membership/src/lib.rs:9")]},
                      report_only=("prover",), subjects=["helioselene-field", "prover"]) == 1
              and run([(1, "f", True, False, "jne"), (2, "g", False, False, "jb")],
-                     {1: fr(3), 2: [("p", "/x/crypto/fcmps/src/lib.rs:9")]},
+                     {1: fr(3), 2: [("p", "/x/shekyl-fcmp-membership/src/lib.rs:9")]},
                      report_only=("prover",), subjects=["helioselene-field", "prover"]) == 0),
             ("a line-0 frame binds to the line that inlined it",
              run([(1, "f", False, False, "jb")], {1: [("inner", f"{redp}:0"), ("outer", f"{redp}:3")]},
@@ -792,10 +815,10 @@ def selftest():
                       function_hash("_$LT$crate..m..S$LT$C$C$R$GT$$u20$as$u20$crate..t..Tr$GT$::go::h0123456789abcdef") == trait_fh))
         cases.append(("an enforcing frame outside a report-only innermost frame is enforced",
                       run([(1, "f", False, False, "jb")],
-                          {1: [("p", "/x/crypto/fcmps/src/lib.rs:9"), ("red512", f"{redp}:2")]},
+                          {1: [("p", "/x/shekyl-fcmp-membership/src/lib.rs:9"), ("red512", f"{redp}:2")]},
                           report_only=("prover",), subjects=["helioselene-field", "prover"]) == 1
                       and run([(1, "f", True, False, "jne")],
-                              {1: [("p", "/x/crypto/fcmps/src/lib.rs:9"), ("red512", f"{redp}:3")]},
+                              {1: [("p", "/x/shekyl-fcmp-membership/src/lib.rs:9"), ("red512", f"{redp}:3")]},
                               report_only=("prover",), subjects=["helioselene-field", "prover"]) == 0))
         # MSVC: a drive-letter path keys and reads like a POSIX one; .pdata ranges split the
         # disassembly, and a row outside every range is a function of its own.
@@ -807,6 +830,21 @@ def selftest():
         text = "\n".join(["0000000140001000 <.text>:", "140001000: push %rbx", "140001004: jb 0x140001000",
                            "140001010: ret", "140001020: jne 0x140001020", "140001030: nop"])
         parts = split_by_ranges(text, [(0x140001000, 0x140001011), (0x140001030, 0x140001031)])
+        listed = os.path.join(t, "a.tsv"), os.path.join(t, "b.tsv")
+        row = f"{key(3)}\t{line_hash(lines[2])}\tloop over a fixed count\n"
+        other = f"{key(3)}\t{line_hash(lines[1])}\tanother line's text\n"
+
+        def refused(*texts):
+            for path, text in zip(listed, texts):
+                open(path, "w").write(text)
+            try:
+                load_allowlist(listed[:len(texts)])
+            except SystemExit:
+                return True
+            return False
+        cases.append(("a reviewed line listed twice is refused, in one file or across two",
+                      refused(row + row) and refused(row, row)
+                      and not refused(row + other) and not refused(row, other)))
         cases.append(("pdata ranges split the disassembly",
                       [(f[0], len(f[2])) for f in parts] == [(0x140001000, 3), (0x140001020, 1), (0x140001030, 1)]))
     for name, passed in cases:

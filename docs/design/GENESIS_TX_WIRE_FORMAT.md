@@ -605,8 +605,9 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   tx; `shekyl-pow-randomx` consumes the blob. Rename the crate (it's more than
   "tx-wire"); see §1/§4.
 - **Q6 — proof / Bp+ canonical-serialization coverage.** *(RESOLVED → freeze by
-  reference; **re-vetted 2026-11-29 on pin `100473a166`** (the merge of fork PR #13, the
-  divisor's degree bound from one source and its refusals typed, the live pin), on 2026-11-28 on
+  reference; **re-vetted 2026-12-04 on the first-party crates** (the first-party round: the
+  vendored crates moved and renamed, the pin retired), on 2026-11-29 on pin `100473a166` (the
+  merge of fork PR #13, the divisor's degree bound from one source and its refusals typed), on 2026-11-28 on
   `dcde0df05c` (fork PR #12, six of upstream's 2026-11-26 commits and the divisor
   calculator's off-curve evaluation points), on 2026-11-23 on `c753b3475f` (the merge of fork PR #10,
   after #9), on 2026-11-21 on `4ea2c03215` (fork PR #8), and before it on 2026-09-29 on `2485a176` (merged into the fork as
@@ -615,7 +616,7 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   length-prefixes the FCMP++ proof as **opaque bytes** (`shekyl-wire`
   `Prunable::write`: `V(proof_len) ‖ fcmp_proof`) and writes the Bp+ by its fixed
   fields (`BpPlus`: `a‖a1‖b‖r1‖s1‖d1‖V(|L|)·L‖V(|R|)·R`); the canonical *interiors*
-  are defined in `rust/shekyl-oxide/crypto/fcmps/src/lib.rs` (FCMP++) and
+  are defined in `rust/shekyl-fcmp-membership/src/lib.rs` (FCMP++) and
   `rust/shekyl-bulletproofs/src/lib.rs` (Bp+). Round 1 cites
   these + the pinned commit as part of the freeze. *(Bp+ path updated by the
   un-vendor slice-2 relocate — `fcmp/bulletproofs` → first-party `shekyl-bulletproofs`;
@@ -717,6 +718,16 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   is unchanged, and so are the tape, the circuit, the transcript and the
   verifier. `a_seeded_proof_is_pinned_byte_for_byte` (shekyl-fcmp) passes
   unchanged at the new pin. The freeze **holds** at `100473a166`.
+
+  **Re-vet (2026-12-04, the first-party round).** The vendored crates leave the vendored
+  set: they move under `rust/` as `shekyl-gbp`, `shekyl-gbp-circuit`, `shekyl-ec-gadgets`,
+  `shekyl-ec-divisors` and `shekyl-fcmp-membership`, and the pin and content manifest are
+  retired for an upstream watch. Their code changes are imports renamed, provenance
+  comments, one doc comment, and in Shekyl's PL-D3 code a type alias for a type it already
+  used and two test calls; no interior of the proof, the tape, the circuit or the Bp+
+  changes. `a_seeded_proof_is_pinned_byte_for_byte` (shekyl-fcmp) passes unchanged. The
+  freeze **holds**, anchored from here on by the interiors' content and that digest rather
+  than by a vendored pin.
 - **Q7 — tag-numbering decision.** *(RESOLVED → clean dense renumber)* Monero is a
   proven *pattern*, not a *basis*: tags renumbered to the §2.0 dense scheme
   (inputs `0x00`–`0x04`, outputs `0x00`–`0x01`, ct `Null=0x00`/`Fcmp=0x01`); dead

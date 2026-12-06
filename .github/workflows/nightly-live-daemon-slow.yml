@@ -19,13 +19,18 @@ name: nightly/live-daemon-slow-gates
 # on the fixed interval they replaced. The job's timeout is the
 # hosted-runner maximum, so that a long draw is not reported as a red.
 #
-# The `body-fill` job's legs, GATE_LANE=body-fill-complete-tree and
-# GATE_LANE=body-fill-market, run the persona body-store fill's two walks
-# (ARMED_BODY_FILL_*), one walk each, with a timeout of their own. In the
-# slow leg they took it past its limit: on 2026-11-21 the CompleteTree walk passed in 7,214 s and the
-# market walk was then cut at the job's 240 minutes, while each walk built
-# its chain with real spends. They now start on Chain L's snapshots
-# (run_live_daemon_gates.sh fetches L in their lanes).
+# The persona body-store fill's two walks are the last two gates of the
+# slow leg. Each opens a Chain L snapshot that the lane builds when it
+# reaches that walk, after the consensus gates listed above it
+# (run_live_daemon_gates.sh, chain_l_snapshot_before). While each built
+# its chain with real spends they had a job of their own, one leg a walk.
+# That split was the stopgap in CHAIN_FORGE.md CF-R29, and it ended (as of
+# 2026-12-05, #1639). On 2026-11-21 the CompleteTree walk passed in 7,214 s.
+# On L their two legs took 19.0 and 21.3 minutes (2026-12-03, a dispatch on
+# dev), each paying its own container, apt set and build, so they rejoined
+# the slow leg and the job ended. The schedule runs main's copy of this
+# file, which predates that job, so it only ever ran in dispatches like
+# that one; it would have run every night once main carried dev's file.
 #
 # A leg runs a lane only where the CHECKED-OUT revision has it. The matrix
 # is this file's, but each leg checks out matrix.branch and runs that
@@ -87,7 +92,7 @@ on:
       lane:
         description: 'The lane to run; the others end green with a notice'
         type: choice
-        options: [all, slow, embargo, body-fill-complete-tree, body-fill-market]
+        options: [all, slow, embargo]
         default: all
       ref:
         description: 'Run over this one ref (a branch or a commit) in place of main and dev. For proving a lane on a branch.'
@@ -104,7 +109,7 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   BUILD_LINUX: 'cd rust && cargo xtask build --out ../build/bin'
-  # python3: the body-fill lanes fetch Chain L (scripts/ci/fetch_test_chain.py).
+  # python3: the slow lane fetches Chain L (scripts/ci/fetch_test_chain.py).
   APT_INSTALL_LINUX: 'apt -y install build-essential git curl clang libclang-dev python3'
   APT_SET_CONF: |
     tee -a /etc/apt/apt.conf.d/80-custom << EOF
@@ -131,7 +136,6 @@ jobs:
       contents: read
     outputs:
       slow-gates: ${{ steps.plan.outputs['slow-gates'] }}
-      body-fill: ${{ steps.plan.outputs['body-fill'] }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -168,10 +172,11 @@ jobs:
     # One number for both legs (the timeout gate takes a whole number), set
     # generously below the hosted maximum for the first nightly runs and
     # tightened from their times (ruled 2026-11-22). Measured on the hosted
-    # runner: the slow leg 146 to 159 minutes on dev, 2026-11-18 to 20,
-    # before the body-fill walks joined it and after they left; the embargo
-    # leg 43 minutes on its first run (2026-11-22, a dispatch on this
-    # branch). 330 is about twice the slow leg.
+    # runner: the slow leg 163 minutes with the body-fill walks in it
+    # (2026-12-05, a dispatch of the branch that moved them here; their
+    # part, Chain L's snapshots and the two walks, about 26 minutes); the
+    # embargo leg 43 minutes on its first run (2026-11-22, a dispatch on
+    # this branch). 330 is about twice the slow leg.
     timeout-minutes: 330
     strategy:
       fail-fast: false
@@ -243,101 +248,11 @@ jobs:
           GATE_LANE: ${{ matrix.lane }}
         run: scripts/ci/run_live_daemon_gates.sh
 
-  body-fill:
-    name: body-fill (${{ matrix.branch }}, ${{ matrix.lane }})
-    needs: [plan]
-    if: ${{ !cancelled() && needs.plan.outputs['body-fill'] != '{"include":[]}' }}
-    runs-on: ubuntu-latest
-    # One leg per walk; one number for both (the timeout gate takes a whole
-    # number per job), sized for the longer and set generously below the
-    # hosted maximum for the first nightly runs, then tightened from their
-    # times (ruled 2026-11-22). The CompleteTree leg took 117 minutes,
-    # checkout and build included, on 2026-11-22 (a dispatch on this
-    # branch), and about 145 on 2026-11-21, a night every gate ran 20 to 40
-    # per cent slower. The market walk has no finished hosted run yet: cut
-    # with the slow leg at 240 minutes on 2026-11-21, and its 2026-11-22
-    # dispatch cancelled at 79 minutes to free runners. Locally it takes 62
-    # per cent of the CompleteTree walk's time. 300 is about twice the
-    # slower CompleteTree night.
-    timeout-minutes: 300
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['body-fill'] || '{"include":[{"branch":"main","lane":"body-fill-complete-tree"},{"branch":"main","lane":"body-fill-market"},{"branch":"dev","lane":"body-fill-complete-tree"},{"branch":"dev","lane":"body-fill-market"}]}') }}
-    # The steps are slow-gates' own, written out (actionlint cannot check
-    # a job behind a YAML alias); scripts/ci/nightly_red.py --check holds
-    # the two copies equal.
-    container:
-      image: ubuntu:24.04
-      env:
-        DEBIAN_FRONTEND: noninteractive
-    steps:
-      - name: set apt conf
-        run: ${{env.APT_SET_CONF}}
-      - name: update apt
-        run: apt update
-      - name: install build dependencies
-        run: ${{env.APT_INSTALL_LINUX}}
-      - name: configure git
-        run: git config --global --add safe.directory '*'
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ matrix.sha || matrix.branch }}
-          submodules: recursive
-      - name: does this revision have the ${{ matrix.lane }} lane
-        # See the header: run where the checked-out script has the lane,
-        # red where the checked-out workflow names a lane its script
-        # lacks, a visible skip where the revision predates the lane.
-        id: lane
-        shell: bash
-        env:
-          LANE: ${{ matrix.lane }}
-          BRANCH: ${{ matrix.branch }}
-          SELECTED: ${{ inputs.lane || 'all' }}
-        run: |
-          set -euo pipefail
-          if [ "$SELECTED" != all ] && [ "$SELECTED" != "$LANE" ]; then
-            echo "::notice title=$LANE lane not selected::this dispatch runs the $SELECTED lane only. This leg ran no gate."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          script=scripts/ci/run_live_daemon_gates.sh
-          workflow=.github/workflows/nightly-live-daemon-slow.yml
-          [ -f "$script" ] || {
-            echo "::error::$BRANCH has no $script: the live-daemon gates have no runner"
-            exit 1
-          }
-          if grep -Eq "^[[:space:]]*${LANE}\)" "$script"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ -f "$workflow" ] && grep -Eq "\"lane\":\"${LANE}\"|^[[:space:]]*lane:[[:space:]]*\[([^]]*[,[:space:]])?${LANE}([,[:space:]][^]]*)?\]" "$workflow"; then
-            echo "::error::$BRANCH names the $LANE lane in $workflow, but its $script has no '$LANE)' arm: the lane's gates cannot run"
-            exit 1
-          fi
-          echo "::notice title=$LANE lane not on $BRANCH::$BRANCH predates the $LANE lane (neither its $script nor its $workflow names it). This leg ran no gate. It runs once the lane reaches $BRANCH."
-          echo "run=false" >> "$GITHUB_OUTPUT"
-      - name: install Rust
-        # Composite action (.github/actions/install-rust) — see build.yml
-        # for why it must come after checkout and before the daemon build.
-        if: steps.lane.outputs.run == 'true'
-        uses: ./.github/actions/install-rust
-      - name: build
-        if: steps.lane.outputs.run == 'true'
-        run: ${{env.BUILD_LINUX}}
-      - name: ${{ matrix.lane }} live-daemon gates
-        if: steps.lane.outputs.run == 'true'
-        # `shell: bash` for the same reason as build.yml's per-PR step: the
-        # container default is dash, which rejects `set -o pipefail`.
-        shell: bash
-        env:
-          GATE_LANE: ${{ matrix.lane }}
-        run: scripts/ci/run_live_daemon_gates.sh
-
   report-red:
     # The route to a human (header). Every leg, red or green, scheduled or
     # dispatched with `report`; not a run cancelled as a whole.
     # scripts/ci/nightly_red.py --check holds `needs` and this condition.
-    needs: [plan, slow-gates, body-fill]
+    needs: [plan, slow-gates]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.report) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10  # API calls only; nightly.yml's report-red p90 is 0.1 min
@@ -384,10 +299,8 @@ jobs:
               per_page: 100,
             });
             const what = {
-              'slow': 'the depth-3 FCMP++ spend and the bonded walks',
+              'slow': 'the depth-3 FCMP++ spend, the bonded walks and the body-store fill',
               'embargo': 'the relay embargo walks',
-              'body-fill-complete-tree': 'the body-store fill\'s CompleteTree walk',
-              'body-fill-market': 'the body-store fill\'s market walk',
             };
             // A leg is routed by its job's id (nightly_red.py's `key`), never
             // by parsing its name alone: `plan` has no matrix values. A lane
@@ -395,7 +308,7 @@ jobs:
             // read from the name as data, and nothing here evaluates them. A
             // red leg of a job named nowhere here fails this job by name
             // (nightly_red.py --check holds the jobs named here to `needs`).
-            const laneJobs = ['slow-gates', 'body-fill'];
+            const laneJobs = ['slow-gates'];
             for (const leg of red) {
               // `why` is GitHub's own annotation on a cancelled job, quoted;
               // `minutes` is null when GitHub recorded no start or end.

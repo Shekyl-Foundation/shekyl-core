@@ -279,12 +279,12 @@
 //! (`…_rust_eager_20261108T231752Z.txt`): it reproduces the September lone
 //! cells within 1.5 %, so the load did not bend the cells, and the folded
 //! figures are read against it. Eager lone minus folded lone is 15.96 ms,
-//! one `Â` multiexp; eager batch minus folded batch is 15.98 ms per proof:
+//! one `Â` shekyl_multiexp; eager batch minus folded batch is 15.98 ms per proof:
 //! the fold removed exactly the 46 `Â` multiexps.
 //!
 //! The control's decomposition also explains the batched figure. Per
 //! proof, a batch of 46 pays a residue of about 2.9 ms that it cannot
-//! share, and about 0.7 ms of the one shared multiexp; 2.9 + 0.7 is the
+//! share, and about 0.7 ms of the one shared shekyl_multiexp; 2.9 + 0.7 is the
 //! 3.66 ms measured. A lone proof pays the whole multiexp, about 15.9 ms
 //! of its 18.84. The multiexp is a larger share of the lone cost on the
 //! floor device than on x86, so the fold amortises more there: the batched

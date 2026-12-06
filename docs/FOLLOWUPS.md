@@ -26,7 +26,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: the CI lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (the probe's release and toolchain-bump run)
   - Target: pre-genesis (due: before the next release cut; the step is part of the release gate)
 
-- **`unsafe_code = "deny"` is set at each crate root by hand, and no integration-test root carries it.** Rule 45 requires the lint at every crate root, and each integration test is one; a `[workspace.lints.rust]` entry, with the two crates rule 145 allows `unsafe_code` overriding it, would hold every root by construction. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
+- **`unsafe_code = "deny"` is set at each crate root by hand, and no integration-test root carries it.** Rule 45 requires the lint at every crate root, and each integration test is one; a `[workspace.lints.rust]` entry would hold every root by construction, with no crate overriding it (rule 145 has no crate-level exception). Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
   - Owner: the structural lane, after the 1.97.1 pin — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain and lint enforcement)
   - Target: pre-genesis (trigger: the 1.97.1 pin merges)
 - **The wording of estate rules 44 and 45 is revisited once the pin lands.** Rule 44 (decoding untrusted bytes) and rule 45 (the lint checks) are copied verbatim into the GUI and prism, so any change moves all three copies and the estate manifest together. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
@@ -41,9 +41,6 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **The rustc 1.97.1 pin is revisited when upstream fixes the two miscompiles the review checked for.** The pin's miscompile review found neither rust#165204 (a stack probe away from function entry) nor rust#166733 (an `f64` vector phi fed by a scalar load) in a shipped binary. The pin moves to a stable release whose point release fixes both, or sooner if an upstream report matches code Shekyl ships.
   - Owner: the structural lane — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain pin)
   - Target: pre-genesis (trigger: a stable point release fixes rust#165204 and rust#166733, or an upstream report matches shipped code)
-- **The two body-fill walks run in full every night as a stopgap, until forged-chain walks replace them.** `e2e_complete_tree_bond_fills_serves_pulls_and_reconciles` and `e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves` (`shekyl-engine-core` `regtest_e2e_body_fill.rs`) mine their own chain (the CompleteTree leg 117 minutes of a hosted runner on 2026-11-22; the market leg not yet measured to its end); each is its own leg of `nightly-live-daemon-slow.yml`'s `body-fill` job (lanes `ARMED_BODY_FILL_COMPLETE_TREE`, `ARMED_BODY_FILL_MARKET` in `run_live_daemon_gates.sh`). When the walks start from a forged chain, they leave the nightly's full-length legs.
-  - Owner: the CI lane, with the chain forge lane — [`CHAIN_FORGE.md`](design/CHAIN_FORGE.md); `scripts/ci/run_live_daemon_gates.sh`
-  - Target: pre-genesis (trigger: the forged-chain body-fill walks land)
 - **The harness network id outlives the chains that need it unless `CF-5` deletes it.** `HARNESS_NETWORK_ID`, the all-zero id that chains which mine their own genesis sign under (`Trust::UNPINNED`), stays beside regtest's identity from `CF-1a` on. It is test-only: since `CF-1b` it sits behind the `TEST_ONLY` `harness` feature on `shekyl-network`, which the test-only feature gate holds to dev edges and the production graph check holds off in every shipped build, and `Spender::over`, which signed under it implicitly, is gone. `CF-5` deletes it, with `Trust::UNPINNED`, `GenesisPin::NONE` and `Persona::at`'s mainnet derivation, once every chain judged under `Trust::UNPINNED` is held to a genesis (`CHAIN_FORGE.md` §12.2). Falsify by: a build of the workspace at `CF-5`'s merge in which the name does not resolve.
   - Owner: the chain forge lane — [`CHAIN_FORGE.md`](design/CHAIN_FORGE.md) (`CF-R15`, `CF-5`)
   - Target: pre-genesis
@@ -85,7 +82,7 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **The long-lived secret types are not locked in memory or excluded from core dumps (rule 35's OS-level section is unmet).** Nothing in the tree calls `mlock`, `VirtualLock` or `MADV_DONTDUMP`; the binaries' `harden_process` covers core dumps, not swap. The secrets-storage PR has the types in `shekyl-crypto-pq` apply both once, at construction, and moves the two key reductions the rule-36 inventory still lists behind `derive_output_secrets` (`x = ho + b`, `SSR-Q4`), which empties the inventory. The transaction key's reductions are already in `shekyl-crypto-pq` (`TxKey`, R-21, `SECRET_STORAGE.md` `SSR-Q3`). Design round first (rule 126). Blocker: ruled to land after the alpha.12 cut (Rick, 2026-11-08).
   - Owner: `SSR-R1` — [`SECRET_STORAGE.md`](design/SECRET_STORAGE.md)
   - Target: pre-genesis
-- **Four crates make operating-system calls under no crate-level `deny(unsafe_code)`, and the two RandomX C-reference crates do not state their crate-level allow (rule 45).** `shekyl-process`, `shekyl-thread-priority`, `shekyl-tor-control-client` and `shekyl-logging` take the deny with item-level allows and `// SAFETY:`; `randomx-v2-sys` and `shekyl-randomx-differential` keep a crate-level allow with the reason at the root. The same PR lands the decoder gate for rule 44's "Bound a count before it sizes an allocation" (a source scan refusing an allocation sized by an unbounded decoded count). Blocker: ruled to follow the secrets-storage PR (Rick, 2026-11-08).
+- **No gate holds rule 44's "Bound a count before it sizes an allocation".** A source scan refuses an allocation sized by a count decoded from untrusted bytes with no bound before it. The `unsafe` scoping the 2026-11-08 ruling paired with it landed in #1629, ahead of the secrets-storage PR (Rick, 2026-12-05). Blocker: ruled to follow the secrets-storage PR (Rick, 2026-11-08).
   - Owner: `SSR-R2` — [`SECRET_STORAGE.md`](design/SECRET_STORAGE.md)
   - Target: pre-genesis
 - **A node that returns to a heavier chain forking deeper than `D_max` cannot follow it by switching and has to re-bootstrap.** `D_max` is the switch's local limit from the pruning horizon, not a consensus refusal (CEN-E2 REJECTED, S1, design review 2026-11-03): the node raises the following-degraded latch and stays on its chain. A fresh or returning node is where that cost lands, and the bootstrap mechanism is what pays it. The skeleton offer that mechanism needs covers bundles too, by §8's kept-bytes rule (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §8, `SCS-P22`, `SCS-P36`): chain sync has none yet, so a block whose bundle bodies no node holds any more waits for them and expires (`shekyl-chain-sync` `runs/awaiting.rs`, the switch's C3).
@@ -918,9 +915,6 @@ Default. Lands before genesis if it should exist at launch.
 - **Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LocalLedger::from_test_blocks(blocks: Vec<Block>) -> Self`](../rust/shekyl-engine-core/src/engine/local_ledger.rs)**
   - Target: pre-genesis
 
-- **Define formal escalation policy for `shekyl-oxide` divergence [`docs/CI_BASELINE.md`](./CI_BASELINE.md)**
-  - Target: pre-genesis
-
 - **`WALLET_REWRITE_PLAN.md` systemic broken relative-link sweep.**
   - Target: pre-genesis
 
@@ -1323,15 +1317,11 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`P2P_3_IMPLEMENTATION_ROUND.md`](design/P2P_3_IMPLEMENTATION_ROUND.md) — fleet reachability is the round's operational surface
 
-- **The rest of the first-party round: divisors, generalized-bulletproofs, fcmps, ec-gadgets and circuit-abstraction leave the vendored set, and an upstream watch replaces the content manifest and the fork-tip canary.** `helioselene` went first (2026-11-29, as `shekyl-helioselene`) and set the template: move, rename and edit as separate commits; workspace lints with scoped allows only; provenance stamped; minimal lockfiles. Still open for Rick's round: crate names, the upstream watch, the fork repository's fate, licence notices, the Veridise provenance labels, and CA-1's crypto-bigint 0.5 plan.
+- **One decision of the first-party round: the fork repository's fate (`Shekyl-Foundation/monero-oxide`, which no gate reads now).** The crates themselves, serai's included, are first-party and an upstream watch reads both upstreams (2026-12-04); CA-1's removal landed with #1632 (`CRYPTO_AUDIT.md` §1.1).
   - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
   - Target: pre-genesis
 
-- **The Ed25519 field arithmetic under FCMP++ runs on crypto-bigint 0.5.5, which RUSTSEC-2026-0387 flags for timing variability; `cargo audit` ignores it by ruling (`CA-1`).** `shekyl_helioselene::Field25519` is `dalek_ff_group::FieldElement` (crypto-bigint `Residue` Montgomery arithmetic), and it carries the wallet-side prover's secret witness. The fix is crypto-bigint >= 0.7.6, which no released `dalek-ff-group`/`ciphersuite` uses; serai's `next` branch (2026-09-22) already has `dalek-ff-group` on a `prime-field` crate over crypto-bigint 0.7, unreleased, so clearing it means pinning that branch by git rev with every pinned FCMP++/curve-tree vector held byte-identical. `HelioseleneField` is not part of it: it takes only U256 limb plumbing from crypto-bigint and stays on 0.5.5 with upstream monero-oxide. Measured 2026-10-24 (`docs/formal/checkct`): every operation we reach with a secret is branchless on x86_64 under both toolchains run; aarch64's dynamic row and riscv64 are the open cells. Blocked on serai releasing that branch, or on scheduling the pin; the pin's acceptance is the same harness green against `prime-field`'s field.
-  - Owner: `CA-1` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §1 (exposure, consumers, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
-  - Target: pre-genesis
-
-- **curve25519-dalek moves to 5.x, at the end of the crypto audit (Rick, 2026-11-29); until then RUSTSEC-2026-0620 is ignored (`CA-6`).** The advisory's AVX-512 backend is compiled in only by nightly toolchains on 4.x, and nothing shipped is built on nightly. The blocker is the audit's own order: the major bump crosses `dalek-ff-group`, `ed25519-dalek` and `x25519-dalek`, so it comes after the audit's open rows.
+- **curve25519-dalek moves to 5.x, at the end of the crypto audit (Rick, 2026-11-29); until then RUSTSEC-2026-0620 is ignored (`CA-6`).** The advisory's AVX-512 backend is compiled in only by nightly toolchains on 4.x, and nothing shipped is built on nightly. The blocker is the audit's own order: the major bump crosses `shekyl-ed25519` (serai's `dalek-ff-group`), `ed25519-dalek` and `x25519-dalek`, so it comes after the audit's open rows.
   - Owner: `CA-6` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
   - Target: pre-genesis
 

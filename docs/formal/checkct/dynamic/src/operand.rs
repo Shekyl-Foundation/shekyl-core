@@ -8,18 +8,17 @@
 //!
 //! - [`Sample`] is the uniform draw over the type's whole domain: every
 //!   field element (the near-modulus ones included, through the field's
-//!   wide reduction), every byte string (invalid encodings included), every
-//!   `U256`.
-//! - [`Canonical<F>`] is a `U256` that is the canonical value of a uniformly
-//!   random element of `F`: what the field's own arithmetic holds, the input
-//!   the two halves of a square see.
+//!   wide reduction), every byte string (invalid encodings included, and
+//!   every 256-bit integer as its 32 little-endian bytes).
+//! - [`Canonical<F>`] is the canonical little-endian encoding of a uniformly
+//!   random element of `F`: the whole field [0, p), the values whose
+//!   squares the reduction half of a square sees.
 //! - [`Shape`] is a structured operand class (sparse, small, dense), for the
 //!   rows that ask which operand property moves the time.
 
 use core::marker::PhantomData;
 
-use crypto_bigint::{impl_modulus, modular::constant_mod::Residue, Encoding, U256};
-use dalek_ff_group::FieldElement as Field25519;
+use shekyl_ed25519::FieldElement as Field25519;
 
 use crate::field::{decode, FieldUnderTest};
 use crate::rng::Rng;
@@ -35,17 +34,11 @@ impl Sample for u8 {
     }
 }
 
-/// Unrestricted bytes: for a 32-byte encoding, invalid ones included.
+/// Unrestricted bytes: for a 32-byte encoding, invalid ones included; as
+/// an integer, all 256 bits.
 impl<const N: usize> Sample for [u8; N] {
     fn sample(rng: &mut Rng) -> Self {
         rng.bytes()
-    }
-}
-
-/// Unrestricted: all 256 bits.
-impl Sample for U256 {
-    fn sample(rng: &mut Rng) -> Self {
-        U256::from_le_bytes(rng.bytes())
     }
 }
 
@@ -63,37 +56,60 @@ impl<F: FieldUnderTest> Sample for F {
     }
 }
 
-impl_modulus!(
-    P25519,
-    U256,
-    "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed"
-);
-
-/// crypto-bigint 0.5.5's own modular residue mod 2^255 − 19: the
-/// `Residue::pow` BINSEC found branching on a secret exponent.
-pub type Residue25519 = Residue<P25519, { U256::LIMBS }>;
-
-/// From an unrestricted `U256`, which the Montgomery conversion reduces.
-impl Sample for Residue25519 {
-    fn sample(rng: &mut Rng) -> Self {
-        Residue25519::new(&U256::sample(rng))
-    }
-}
-
-/// The canonical value of a uniformly random element of `F`, as a `U256`.
+/// The canonical value of a uniformly random element of `F`, as its
+/// little-endian encoding (`to_repr`).
 #[derive(Clone, Copy)]
 pub struct Canonical<F> {
-    pub value: U256,
+    pub value: [u8; 32],
     field: PhantomData<F>,
 }
 
 impl<F: FieldUnderTest> Sample for Canonical<F> {
     fn sample(rng: &mut Rng) -> Self {
         Canonical {
-            value: U256::from_le_bytes(F::sample(rng).to_repr()),
+            value: F::sample(rng).to_repr(),
             field: PhantomData,
         }
     }
+}
+
+/// 64-bit limbs in a 256-bit integer.
+const LIMBS: usize = 4;
+
+/// The 512-bit square of a 256-bit integer, both little-endian: the
+/// schoolbook product of four 64-bit limbs. Harness arithmetic, run where
+/// an operand is drawn and never in a timed loop.
+pub fn wide_square(value: &[u8; 32]) -> [u8; 64] {
+    let words: [u64; LIMBS] = core::array::from_fn(|i| {
+        u64::from_le_bytes(
+            value[i * LIMB_BYTES..(i + 1) * LIMB_BYTES]
+                .try_into()
+                .unwrap(),
+        )
+    });
+    let mut product = [0u64; 2 * LIMBS];
+    for i in 0..LIMBS {
+        let mut carry = 0u128;
+        for j in 0..LIMBS {
+            // At most (2^64 − 1)^2 + 2 (2^64 − 1) = 2^128 − 1: no overflow.
+            let term =
+                u128::from(words[i]) * u128::from(words[j]) + u128::from(product[i + j]) + carry;
+            product[i + j] = term as u64;
+            carry = term >> u64::BITS;
+        }
+        product[i + LIMBS] = carry as u64;
+    }
+    let mut wide = [0u8; 64];
+    for (bytes, word) in wide.chunks_mut(LIMB_BYTES).zip(product) {
+        bytes.copy_from_slice(&word.to_le_bytes());
+    }
+    wide
+}
+
+/// The 512-bit square of a [`Canonical`] value of `F`: what `F`'s square
+/// hands its wide reduction.
+pub fn canonical_square<F: FieldUnderTest>(rng: &mut Rng) -> [u8; 64] {
+    wide_square(&Canonical::<F>::sample(rng).value)
 }
 
 /// A structured operand class. Each draws a value below 2^CAPACITY, which
@@ -194,14 +210,17 @@ impl<F, A: FromShape<F>, B: FromShape<F>> FromShape<F> for (A, B) {
     }
 }
 
-/// A `Field25519` whose Montgomery residue is a sparse value.
-///
-/// The field stores `x·R mod p`, so [`FromShape`] of [`Shape::Sparse`] is
-/// not a sparse residue. This draw is `x = s·R⁻¹ mod p` for a sparse `s`.
+/// R⁻¹ mod (2^255 − 19), where R = 2^256 mod (2^255 − 19) = 38 is the
+/// radix of a Montgomery form over four 64-bit words.
+const MONTGOMERY_R_INV: Field25519 =
+    Field25519::from_be_hex("179435e50d79435e50d79435e50d79435e50d79435e50d79435e50d79435e50a");
+
+/// A `Field25519` whose Montgomery residue `x·R mod p` is a sparse value:
+/// `x = s·R⁻¹ mod p` for a sparse `s`. [`FromShape`] of [`Shape::Sparse`]
+/// is a sparse canonical value, not a sparse residue; this is the operand
+/// class CA-2's Montgomery-sparse rows measure.
 pub fn sparse_montgomery_fe25519(rng: &mut Rng) -> Field25519 {
-    let residue = U256::from_le_bytes(Shape::Sparse.encoding::<Field25519>(rng));
-    let canonical = Residue25519::from_montgomery(residue).retrieve();
-    decode(canonical.to_le_bytes())
+    decode::<Field25519>(Shape::Sparse.encoding::<Field25519>(rng)) * MONTGOMERY_R_INV
 }
 
 /// A product of two [`sparse_montgomery_fe25519`] draws.
@@ -256,9 +275,9 @@ impl CtPair {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dalek_ff_group::FieldElement as Field25519;
-    use ff::PrimeField;
+    use ff::{Field, PrimeField};
     use helioselene::HelioseleneField;
+    use shekyl_ed25519::FieldElement as Field25519;
 
     fn every_shape_is_canonical<F: FieldUnderTest>() {
         let mut rng = Rng::from_os();
@@ -278,23 +297,40 @@ mod tests {
         every_shape_is_canonical::<HelioseleneField>();
     }
 
+    /// Byte `index` of the 256-bit integer 2^capacity − 1, little-endian:
+    /// every bit below the capacity set, and no other.
+    fn below_capacity_byte(capacity: u32, index: usize) -> u8 {
+        let below = capacity.saturating_sub(index as u32 * u8::BITS);
+        u8::MAX
+            .checked_shr(u8::BITS.saturating_sub(below))
+            .unwrap_or(0)
+    }
+
     #[test]
     fn dense_is_every_bit_below_the_capacity() {
         let mut rng = Rng::from_os();
-        let dense = U256::from_le_bytes(Shape::Dense.encoding::<HelioseleneField>(&mut rng));
+        let dense = Shape::Dense.encoding::<HelioseleneField>(&mut rng);
         let capacity = HelioseleneField::CAPACITY;
-        assert_eq!(dense, U256::MAX.shr_vartime(256 - capacity as usize));
+        let expected: [u8; 32] = core::array::from_fn(|i| below_capacity_byte(capacity, i));
+        assert_eq!(dense, expected);
     }
 
     /// The canonical sampler reaches [2^CAPACITY, p), which a masked
     /// encoding never does: the near-modulus values the fields hold.
     #[test]
     fn canonical_values_reach_above_the_capacity() {
-        let mut rng = Rng::from_os();
-        let capacity_bound = U256::ONE.shl_vartime(HelioseleneField::CAPACITY as usize);
-        let reached = (0..256)
-            .any(|_| Canonical::<HelioseleneField>::sample(&mut rng).value >= capacity_bound);
-        assert!(reached);
+        fn reaches<F: FieldUnderTest>() -> bool {
+            let mut rng = Rng::from_os();
+            (0..256).any(|_| {
+                let value = Canonical::<F>::sample(&mut rng).value;
+                value
+                    .iter()
+                    .enumerate()
+                    .any(|(i, byte)| byte & !below_capacity_byte(F::CAPACITY, i) != 0)
+            })
+        }
+        assert!(reaches::<HelioseleneField>());
+        assert!(reaches::<Field25519>());
     }
 
     #[test]
@@ -307,6 +343,33 @@ mod tests {
         assert!(invalid);
     }
 
+    /// R = 2^256 mod (2^255 − 19) = 38.
+    const MONTGOMERY_R: Field25519 = Field25519::from_u256(&{
+        let mut le_bytes = [0u8; 32];
+        le_bytes[0] = 38;
+        le_bytes
+    });
+
+    /// R is 2^256 reduced, and R⁻¹ its inverse, by the field's own
+    /// arithmetic: 2^254 is canonical, and two doublings make 2^256.
+    #[test]
+    fn the_montgomery_radix_and_its_inverse() {
+        let mut two_254 = [0u8; 32];
+        two_254[31] = 0x40;
+        let two_256 = Field25519::from_repr(two_254).unwrap().double().double();
+        assert_eq!(MONTGOMERY_R, two_256);
+        assert_eq!(MONTGOMERY_R * MONTGOMERY_R_INV, Field25519::ONE);
+    }
+
+    /// The number of nonzero bytes of `x`'s Montgomery residue `x·R mod p`.
+    fn residue_set_bytes(x: Field25519) -> usize {
+        (x * MONTGOMERY_R)
+            .to_repr()
+            .iter()
+            .filter(|byte| **byte != 0)
+            .count()
+    }
+
     /// Re-entering the canonical value into Montgomery form gives back at
     /// most one set byte per limb.
     #[test]
@@ -314,25 +377,10 @@ mod tests {
         use crate::classes::{Retention, COMPLETE_OPERAND_MAX};
         let mut rng = Rng::from_os();
         for _ in 0..256 {
-            let x = sparse_montgomery_fe25519(&mut rng);
-            let canonical = U256::from_le_bytes(x.to_repr());
-            let residue = Residue25519::new(&canonical);
-            let set_bytes = residue
-                .as_montgomery()
-                .to_le_bytes()
-                .iter()
-                .filter(|byte| **byte != 0)
-                .count();
+            let set_bytes = residue_set_bytes(sparse_montgomery_fe25519(&mut rng));
             assert!(set_bytes <= 4, "residue has {set_bytes} set bytes");
         }
-        let uniform = Field25519::sample(&mut rng);
-        let uniform_residue = Residue25519::new(&U256::from_le_bytes(uniform.to_repr()));
-        let uniform_set = uniform_residue
-            .as_montgomery()
-            .to_le_bytes()
-            .iter()
-            .filter(|byte| **byte != 0)
-            .count();
+        let uniform_set = residue_set_bytes(Field25519::sample(&mut rng));
         assert!(
             uniform_set > 4,
             "a uniform residue was sparse ({uniform_set} set bytes)"
@@ -342,6 +390,32 @@ mod tests {
             Retention::for_operand(size_of::<CtPair>()),
             Retention::Windowed
         );
+    }
+
+    /// The square of the largest 256-bit integer, 2^512 − 2^257 + 1, sets
+    /// every carry path of the schoolbook product.
+    #[test]
+    fn wide_square_of_the_largest_integer() {
+        let mut expected = [0u8; 64];
+        expected[0] = 1;
+        expected[32] = 0xfe;
+        expected[33..].fill(u8::MAX);
+        assert_eq!(wide_square(&[u8::MAX; 32]), expected);
+    }
+
+    /// Each field's wide reduction of the harness's square is the field's
+    /// own square: the field is the oracle.
+    #[test]
+    fn wide_square_reduces_to_the_field_square() {
+        fn agrees<F: FieldUnderTest>() {
+            let mut rng = Rng::from_os();
+            for _ in 0..256 {
+                let a = F::sample(&mut rng);
+                assert_eq!(F::wide_reduce(wide_square(&a.to_repr())), a.square());
+            }
+        }
+        agrees::<HelioseleneField>();
+        agrees::<Field25519>();
     }
 
     #[test]

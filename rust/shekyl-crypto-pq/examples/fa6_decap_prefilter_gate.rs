@@ -17,6 +17,8 @@
 //! cargo run --release -p shekyl-crypto-pq --bin fa6_decap_prefilter_gate -- --path classical --scenario a
 //! ```
 
+#![deny(unsafe_code)]
+
 use std::time::Instant;
 
 use curve25519_dalek::constants::X25519_BASEPOINT;

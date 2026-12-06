@@ -3,14 +3,14 @@ mod sal;
 
 use rand_core::OsRng;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{Group, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
-use ec_divisors::{DivisorCurve, ScalarDecomposition};
-use multiexp::multiexp_vartime;
+use shekyl_ec_divisors::{DivisorCurve, ScalarDecomposition};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 use shekyl_helioselene::{Helios, Selene};
+use shekyl_multiexp::multiexp_vartime;
 
 use shekyl_curve_generators::{
     FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J, T,
@@ -158,9 +158,9 @@ fn test() {
 
     let fcmp_plus_plus = FcmpPlusPlus::new(vec![(input, spend_auth_and_linkability)], fcmp);
 
-    let mut ed_verifier = multiexp::BatchVerifier::new(1);
-    let mut c1_verifier = generalized_bulletproofs::Generators::batch_verifier();
-    let mut c2_verifier = generalized_bulletproofs::Generators::batch_verifier();
+    let mut ed_verifier = shekyl_multiexp::BatchVerifier::new(1);
+    let mut c1_verifier = shekyl_gbp::Generators::batch_verifier();
+    let mut c2_verifier = shekyl_gbp::Generators::batch_verifier();
 
     fcmp_plus_plus
         .verify(

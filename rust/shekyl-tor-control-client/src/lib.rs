@@ -33,6 +33,8 @@
 //! this crate. A caller that only needs types already on `WalletTorControl`'s
 //! public surface names the wallet crate.
 
+#![deny(unsafe_code)]
+
 pub mod awake;
 pub mod binary;
 pub mod control;

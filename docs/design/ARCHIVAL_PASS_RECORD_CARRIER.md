@@ -223,7 +223,7 @@ measurement: the segment layout fixes it.
 
 `SEGMENT_LAYER_J = 2` ([`segment.rs:18`](../../rust/shekyl-curve-tree/src/segment.rs#L18))
 with Selene/Helios widths 38/18
-([`fcmps/src/lib.rs:57,59`](../../rust/shekyl-oxide/crypto/fcmps/src/lib.rs#L57))
+([`shekyl-fcmp-membership/src/lib.rs:68,70`](../../rust/shekyl-fcmp-membership/src/lib.rs#L68))
 gives a segment of `38·18·38 = 25,992` leaves. The path assembler loops
 `for layer in 1..depth`
 ([`assemble.rs:164`](../../rust/shekyl-curve-tree/src/assemble.rs#L164)), so the

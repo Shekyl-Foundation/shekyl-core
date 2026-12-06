@@ -102,6 +102,16 @@ class GraphError(ValueError):
 HEADED_FOR_PRODUCTION: dict[str, str] = {
     "shekyl-multisig": "the multisig wallet's signing ceremony; the wallet engine links it in "
     "multisig slice 4a-2 (MULTISIG_SLICE4A_BRIEF)",
+    # serai's crates the ceremony links through shekyl-fcmp's `multisig` feature
+    # (first-party since 2026-12-04; FIRST_PARTY_ROUND.md).
+    "shekyl-frost": "serai's FROST (modular-frost), the ceremony's threshold signing; ships "
+    "with shekyl-multisig",
+    "shekyl-schnorr": "serai's Schnorr signatures, which shekyl-frost's Schnorr algorithm "
+    "signs with; ships with shekyl-multisig",
+    "shekyl-dkg": "serai's threshold-key types, the keys shekyl-frost signs with; ships with "
+    "shekyl-multisig",
+    "shekyl-dkg-dealer": "serai's trusted-dealer key split, which shekyl-fcmp's "
+    "frost_sal::dealer_split runs for a new group; ships with shekyl-multisig",
 }
 
 # Members no release builds, and why (CF-R26).
@@ -110,6 +120,8 @@ NOT_SHIPPED: dict[str, str] = {
     "harnesses; never linked into shekyld (RANDOMX_V2_RUST.md §2)",
     "shekyl-chain-forge": "the chain forge: test chains' plans, manifests and blocks.txt, its "
     "executor a test-kind target over the scenario driver (CHAIN_FORGE.md §11.1)",
+    "shekyl-dkg-recovery": "serai's threshold-key recovery, reached only through "
+    "shekyl-frost's test-only `tests` feature and its dev-dependencies",
     "shekyl-economics-sim": "the economics simulation: design and verification runs over the "
     "production economics crates",
     "shekyl-harness-spender": "test support: the wallet-side spender (CHAIN_FORGE.md §11.1)",
