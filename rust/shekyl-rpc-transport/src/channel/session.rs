@@ -6,24 +6,34 @@
 //! One HTTP connection over one record stream.
 
 use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper_util::rt::TokioIo;
 use shekyl_rpc_grants::GrantSet;
-use shekyl_rpc_stream::SubmissionMark;
+use shekyl_rpc_stream::{RecordStream, SubmissionMark};
 use shekyl_rpc_types::method::RpcMethod;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::watch;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{oneshot, watch};
 
 use super::handshake::Opened;
+use super::leg::EndWrites;
 use super::ChannelFault;
 
 /// One HTTP connection over one record stream (§13, RT-W11's client
 /// contracts): hyper's `client::conn::http1`, never a pooled client.
+///
+/// A session is a handle. The connection itself belongs to the task that
+/// drives it (`Connection::drive`), and dropping the session is the one
+/// way to close it.
 pub struct Session {
     sender: hyper::client::conn::http1::SendRequest<Full<Bytes>>,
+    /// Dropped with the session, which tells the connection's task to
+    /// close: it ends its side and reads until the node has closed its
+    /// end. A request still on the session is abandoned.
+    _close: oneshot::Sender<()>,
     /// Ends when the task driving the connection drops its half
     /// ([`unless_ended`]).
     connection_end: ConnectionEnd,
@@ -37,10 +47,12 @@ pub struct Session {
 }
 
 /// The session's half of the connection task's lifetime. [`ConnectionEnd::wait`]
-/// completes when the task drops [`ConnectionHeld`]. The task holds that half
-/// and drops it after the connection future ends, including when the task
-/// itself is dropped. A response the connection already delivered is taken
-/// first ([`unless_ended`]).
+/// completes when the task drops [`ConnectionHeld`], as hyper's connection
+/// ends or the session is dropped, and before the task reads the transport
+/// to the node's close. The task drops it as well when the task itself is
+/// dropped.
+/// A response the connection already delivered is taken first
+/// ([`unless_ended`]).
 ///
 /// The watch sender lives here, and the receiver with the task. `closed`
 /// waits until every receiver is gone, which is the task's half. A fresh
@@ -56,7 +68,6 @@ struct ConnectionHeld {
 }
 
 impl ConnectionEnd {
-    /// The task keeps `held` until the connection future has ended.
     fn hold() -> (Self, ConnectionHeld) {
         let (waiter, receiver) = watch::channel(());
         (
@@ -71,6 +82,94 @@ impl ConnectionEnd {
     /// the future leaves the sender as it was.
     fn wait(&self) -> impl Future<Output = ()> + '_ {
         self.waiter.closed()
+    }
+}
+
+/// The connection's task's side of a [`Session`]: the HTTP connection, and
+/// the two signals the task shares with the session.
+pub(super) struct Connection<S>
+where
+    S: AsyncRead + AsyncWrite + EndWrites + Unpin,
+{
+    http: hyper::client::conn::http1::Connection<TokioIo<RecordStream<S>>, Full<Bytes>>,
+    held: ConnectionHeld,
+    /// Completes when the session is dropped.
+    close: oneshot::Receiver<()>,
+}
+
+/// How much of a closed session's transport one read discards.
+const DISCARD_CHUNK: usize = 4096;
+
+impl<S> Connection<S>
+where
+    S: AsyncRead + AsyncWrite + EndWrites + Unpin + Send + 'static,
+{
+    /// Drive the connection until it ends or its session is dropped. Then
+    /// say the session's end, and read the transport until the node has
+    /// closed its end. This returns only then, save on the one kind of
+    /// transport named below: its caller holds whatever counts the
+    /// connection (a pool's permit) across the whole call.
+    ///
+    /// The end is the record stream's close record. The node holds a
+    /// session until it has answered the message in flight: it reads
+    /// nothing more until then (`OneMessage`), so it sees the close only
+    /// after its answer, which is read here and discarded. The transport
+    /// is not half-closed after the record: through Tor that would end the
+    /// stream both ways before the node's answer.
+    ///
+    /// A stream that has failed (the node's own fault, a stall, its idle)
+    /// cannot send the record. The transport's writing side is ended
+    /// instead ([`EndWrites`]), which the node reads as the close, again
+    /// once it has answered. A proxy with no half-close then ends the
+    /// stream both ways, and a transport that cannot end one side is
+    /// dropped: on those two, a failed stream's connection ends here while
+    /// the node may still be answering. That is the transport's limit, and
+    /// no timer of the wallet's.
+    ///
+    /// The read is the raw transport's, with no stall or idle limit of the
+    /// record stream's, so no client timer ends it. It ends at the node's
+    /// close, as the transport reports it (an end of stream or a reset),
+    /// or when the transport gives a dead path up (`leg::DEAD_PATH`).
+    pub(super) async fn drive(self) {
+        let Self {
+            mut http,
+            held,
+            close,
+        } = self;
+        tokio::select! {
+            ended = std::future::poll_fn(|cx| http.poll_without_shutdown(cx)) => {
+                if let Err(error) = ended {
+                    tracing::debug!("channel session ended: {error}");
+                }
+            }
+            // The session was dropped. Either way the receiver completes.
+            _dropped = close => {}
+        }
+        // hyper's half of the session goes with `into_parts`, so a call
+        // that wakes at `held` reads the session as closed. A response
+        // hyper delivered is already there for the biased select.
+        let mut stream = http.into_parts().io.into_inner();
+        drop(held);
+        // The close record. A leg's transport is not half-closed after it
+        // (`LegStream`'s shutdown): the record is the session's end, and
+        // the node's close is read on the same transport.
+        let closed = stream.shutdown().await;
+        let mut transport = stream.into_transport();
+        if let Err(error) = closed {
+            tracing::debug!("channel session's close record was not sent: {error}");
+            let ended =
+                std::future::poll_fn(|cx| Pin::new(&mut transport).poll_end_writes(cx)).await;
+            if let Err(error) = ended {
+                tracing::debug!("channel session's transport was dropped to close it: {error}");
+                return;
+            }
+        }
+        let mut discard = [0_u8; DISCARD_CHUNK];
+        while let Ok(read) = transport.read(&mut discard).await {
+            if read == 0 {
+                break;
+            }
+        }
     }
 }
 
@@ -105,11 +204,12 @@ pub fn is_submission(body: &[u8]) -> bool {
 }
 
 impl Session {
-    /// Start HTTP over `opened`. The first record is not sent here: the
-    /// daemon finishes the handshake, and starts the session's idle, only
-    /// when that record arrives (`RPC_CHANNEL.md` §4.3). A caller that
-    /// sends at once uses its request as the record. A caller that parks
-    /// the session sends one first, with [`Self::confirm`].
+    /// HTTP over `opened`: the session, and its connection for a task to
+    /// drive. The first record is not sent here: the daemon finishes the
+    /// handshake, and starts the session's idle, only when that record
+    /// arrives (`RPC_CHANNEL.md` §4.3). A caller that sends at once uses
+    /// its request as the record. A caller that parks the session sends
+    /// one first, with [`Self::confirm`].
     ///
     /// `idle` is how long the session may wait between records before the
     /// stream closes it; `None` keeps the stream's own limit.
@@ -117,9 +217,12 @@ impl Session {
     /// # Errors
     ///
     /// [`ChannelFault::Closed`] when hyper cannot start on the stream.
-    pub async fn start<S>(opened: Opened<S>, idle: Option<Duration>) -> Result<Self, ChannelFault>
+    pub(super) async fn over<S>(
+        opened: Opened<S>,
+        idle: Option<Duration>,
+    ) -> Result<(Self, Connection<S>), ChannelFault>
     where
-        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        S: AsyncRead + AsyncWrite + EndWrites + Unpin + Send + 'static,
     {
         let Opened {
             mut stream,
@@ -130,26 +233,45 @@ impl Session {
             stream.set_idle(idle);
         }
         let mark = stream.submission_mark();
-        let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        let (sender, http) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|_| ChannelFault::Closed)?;
         let (connection_end, held) = ConnectionEnd::hold();
-        tokio::spawn(async move {
-            // Dropped when this task ends, after `connection` has. A response
-            // it delivered is already there for the biased select.
-            let _held = held;
-            if let Err(error) = connection.await {
-                tracing::debug!("channel session ended: {error}");
-            }
-        });
-        Ok(Self {
-            sender,
-            connection_end,
-            mark,
-            ceiling,
-            granted,
-            confirmed: false,
-        })
+        let (close, closed) = oneshot::channel();
+        Ok((
+            Self {
+                sender,
+                _close: close,
+                connection_end,
+                mark,
+                ceiling,
+                granted,
+                confirmed: false,
+            },
+            Connection {
+                http,
+                held,
+                close: closed,
+            },
+        ))
+    }
+
+    /// A session with no pool, its connection driven on the runtime that
+    /// starts it: a test's own initiator. A program's sessions are a
+    /// pool's (`Pool::lend`), whose connections run on the pool's runtime
+    /// and are counted by it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::over`].
+    #[cfg(any(test, feature = "test-override"))]
+    pub async fn start<S>(opened: Opened<S>, idle: Option<Duration>) -> Result<Self, ChannelFault>
+    where
+        S: AsyncRead + AsyncWrite + EndWrites + Unpin + Send + 'static,
+    {
+        let (session, connection) = Self::over(opened, idle).await?;
+        drop(tokio::spawn(connection.drive()));
+        Ok(session)
     }
 
     /// Send the first record when this session would otherwise sit idle.
@@ -326,7 +448,11 @@ mod tests {
     async fn a_response_already_here_outlives_its_connection() {
         let (end, held) = ConnectionEnd::hold();
         drop(held);
-        assert_eq!(unless_ended(std::future::ready(7_u8), &end).await, Some(7));
+        // Unbiased, `select!` picks a ready branch at random: repeated, the
+        // red edit cannot pass by chance.
+        for _ in 0..64 {
+            assert_eq!(unless_ended(std::future::ready(7_u8), &end).await, Some(7));
+        }
     }
 
     /// A `tx_submit` body is a submission; another method, or a body that
