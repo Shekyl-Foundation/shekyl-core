@@ -17,15 +17,27 @@ macro_rules! run_bench {
     ($name: literal, $op:expr, $n_iters:expr) => {{
         let start_time = std::time::Instant::now();
         #[cfg(target_arch = "x86")]
+        // SAFETY: RDTSC reads the time-stamp counter into registers; it
+        // touches no memory and every x86 target this bench builds for has it.
+        #[allow(unsafe_code)]
         let start = unsafe { core::arch::x86::_rdtsc() };
         #[cfg(target_arch = "x86_64")]
+        // SAFETY: RDTSC reads the time-stamp counter into registers; it
+        // touches no memory and every x86 target this bench builds for has it.
+        #[allow(unsafe_code)]
         let start = unsafe { core::arch::x86_64::_rdtsc() };
         for _ in 0..$n_iters {
             let _ = core::hint::black_box($op);
         }
         #[cfg(target_arch = "x86")]
+        // SAFETY: RDTSC reads the time-stamp counter into registers; it
+        // touches no memory and every x86 target this bench builds for has it.
+        #[allow(unsafe_code)]
         let ticks_to_run = unsafe { core::arch::x86::_rdtsc() } - start;
         #[cfg(target_arch = "x86_64")]
+        // SAFETY: RDTSC reads the time-stamp counter into registers; it
+        // touches no memory and every x86 target this bench builds for has it.
+        #[allow(unsafe_code)]
         let ticks_to_run = unsafe { core::arch::x86_64::_rdtsc() } - start;
         let time_to_run = start_time.elapsed().as_millis();
 

@@ -12,8 +12,8 @@ repos: [core, gui, prism]
 # Rust lint checks
 
 Every Rust workspace in the Shekyl ecosystem (`shekyl-core/rust/`,
-`shekyl-gui-wallet/src-tauri/`, vendored `rust/shekyl-oxide/`, the
-`shekyl-prism` workspace, and any future Rust tree) enforces formatting and clippy gates. CI rejects
+`shekyl-gui-wallet/src-tauri/`, the `shekyl-prism` workspace, and any future Rust tree)
+enforces formatting and clippy gates. CI rejects
 violations; agents must run them locally before claiming a Rust change is
 done.
 
@@ -70,8 +70,9 @@ operating system or a C library allows `unsafe_code` on the item or module
 that makes the call, never on the crate, with a `// SAFETY:` comment on each
 `unsafe` block and a `# Safety` section on each `unsafe fn`.
 
-shekyl-core's two crate-level exceptions are core rule
-[`145-rust-lint-checks-core`](https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/.cursor/rules/145-rust-lint-checks-core.mdc). No other crate in any repository joins them.
+No crate in any repository lifts the deny at its root. shekyl-core's gate
+for it, and the kinds of its code that carry `unsafe`, are core rule
+[`145-rust-lint-checks-core`](https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/.cursor/rules/145-rust-lint-checks-core.mdc).
 
 ## Patterns clippy will catch that matter
 

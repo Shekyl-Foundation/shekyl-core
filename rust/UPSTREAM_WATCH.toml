@@ -1,0 +1,239 @@
+# The upstream watch (scripts/ci/upstream_watch.py; docs/SHEKYL_OXIDE_VENDORING.md).
+#
+# Crates here came from two upstreams: monero-oxide (its FCMP++ crypto, and code
+# forked out of its application layer) and serai (its FROST, DKG, Schnorr,
+# multiexp, Ed25519 group, ciphersuite and transcript crates). Nothing copies
+# upstream into them: upstream changes are read and ported by review. A weekly run
+# lists, per upstream, every commit after a path's `reviewed` that touches it, and
+# every crates.io release after a `[[release]]`'s `reviewed`, and fails naming
+# them. Close a red run by porting each listed commit or release into its crate,
+# or recording it as rejected in that crate's README with a one-line reason; then
+# advance `reviewed` to what the run read. Every crate whose sources carry an
+# upstream's stamp is mapped to that upstream here (`upstream_watch.py --stamps`,
+# with the grep gates).
+#
+# Each upstream's paths: a file belongs to the longest path containing it. An audit
+# folder maps to the crates it audits. A path with its own `reviewed` has been read
+# only through that commit: a newly mapped path starts at the upstream commit its
+# crate left from. A `skipped` path holds code Shekyl does not take, with the
+# reason; its commits are not listed.
+
+[[upstream]]
+name = "monero-oxide"
+repository = "https://github.com/monero-oxide/monero-oxide"
+branch = "fcmp++"
+# The header text of a source file that came from here.
+stamp = "monero-oxide"
+# The last upstream commit read: 676a83a (2026-12-03), read on 2026-12-04 with
+# every commit before it on the mapped paths. Each crate's README records what was
+# taken and what was not, with the reason.
+reviewed = "676a83a1cdcc574241025cca099c560e2899b498"
+
+# Any audit folder upstream adds is listed: a folder no line below names falls to
+# this one, which names every crypto crate here; the reader narrows it.
+[[upstream.path]]
+upstream = "audits"
+crates = ["rust/shekyl-helioselene", "rust/shekyl-gbp", "rust/shekyl-gbp-circuit", "rust/shekyl-ec-gadgets", "rust/shekyl-ec-divisors", "rust/shekyl-fcmp-membership", "rust/shekyl-fcmp-proofs", "rust/shekyl-bulletproofs", "rust/shekyl-curve-generators"]
+
+# The FCMP++ protocol's review record (its papers and their reviews).
+[[upstream.path]]
+upstream = "audits/fcmp++"
+crates = ["rust/shekyl-fcmp-proofs", "rust/shekyl-fcmp-membership"]
+
+# Cypher Stack's May 2025 audit of the code that became monero-oxide's
+# `monero-oxide` folder, where the slice-2 crates came from.
+[[upstream.path]]
+upstream = "audits/Cypher Stack May 2025"
+crates = ["rust/shekyl-fcmp-proofs", "rust/shekyl-bulletproofs", "rust/shekyl-curve-generators", "rust/shekyl-curve-io", "rust/shekyl-curve-primitives", "rust/shekyl-rpc-client", "rust/shekyl-rpc-transport", "rust/shekyl-scanner", "rust/shekyl-crypto-pq"]
+
+[[upstream.path]]
+upstream = "crypto/helioselene"
+crates = ["rust/shekyl-helioselene"]
+
+[[upstream.path]]
+upstream = "audits/helioselene"
+crates = ["rust/shekyl-helioselene"]
+
+[[upstream.path]]
+upstream = "crypto/generalized-bulletproofs"
+crates = ["rust/shekyl-gbp"]
+
+[[upstream.path]]
+upstream = "audits/generalized-bulletproofs"
+crates = ["rust/shekyl-gbp"]
+
+[[upstream.path]]
+upstream = "crypto/fcmps/circuit-abstraction"
+crates = ["rust/shekyl-gbp-circuit"]
+
+[[upstream.path]]
+upstream = "crypto/fcmps/ec-gadgets"
+crates = ["rust/shekyl-ec-gadgets"]
+
+[[upstream.path]]
+upstream = "crypto/divisors"
+crates = ["rust/shekyl-ec-divisors"]
+
+[[upstream.path]]
+upstream = "audits/divisors"
+crates = ["rust/shekyl-ec-divisors"]
+
+[[upstream.path]]
+upstream = "crypto/fcmps"
+crates = ["rust/shekyl-fcmp-membership"]
+
+[[upstream.path]]
+upstream = "audits/fcmps"
+crates = ["rust/shekyl-fcmp-membership"]
+
+# Code forked out of monero-oxide's application layer in the un-vendor (slice 2):
+# shekyl-core's copies were last taken from the Shekyl fork at 2753111c50, which
+# stood on upstream 066229801a (2026-06-05). The watch first read these paths from
+# there.
+[[upstream.path]]
+upstream = "monero-oxide/ringct/fcmp++"
+crates = ["rust/shekyl-fcmp-proofs"]
+
+[[upstream.path]]
+upstream = "monero-oxide/ringct/fcmp++/generators"
+crates = ["rust/shekyl-curve-generators"]
+
+[[upstream.path]]
+upstream = "monero-oxide/ringct/bulletproofs"
+crates = ["rust/shekyl-bulletproofs"]
+
+[[upstream.path]]
+upstream = "monero-oxide/ringct/bulletproofs/generators"
+crates = ["rust/shekyl-curve-generators"]
+
+[[upstream.path]]
+upstream = "monero-oxide/io"
+crates = ["rust/shekyl-curve-io"]
+
+[[upstream.path]]
+upstream = "monero-oxide/primitives"
+crates = ["rust/shekyl-curve-primitives"]
+
+# Upstream's ed25519 crate went three ways: its point compression to shekyl-curve-io,
+# its hash to point to shekyl-curve-generators, the rest (Commitment) to
+# shekyl-curve-primitives. Its tests are the hash-to-point and decompression vectors.
+[[upstream.path]]
+upstream = "monero-oxide/ed25519"
+crates = ["rust/shekyl-curve-primitives"]
+
+[[upstream.path]]
+upstream = "monero-oxide/ed25519/src/compressed_point.rs"
+crates = ["rust/shekyl-curve-io"]
+
+[[upstream.path]]
+upstream = "monero-oxide/ed25519/src/point.rs"
+crates = ["rust/shekyl-curve-generators"]
+
+[[upstream.path]]
+upstream = "monero-oxide/ed25519/tests"
+crates = ["rust/shekyl-curve-generators", "rust/shekyl-curve-io"]
+
+[[upstream.path]]
+upstream = "monero-oxide/interface"
+crates = ["rust/shekyl-rpc-client"]
+
+[[upstream.path]]
+upstream = "monero-oxide/interface/daemon/simple-request"
+crates = ["rust/shekyl-rpc-transport"]
+
+# Adapted from monero-oxide's wallet through an earlier Shekyl fork of it; the
+# commit they were taken at is not recorded, so the watch first read them from
+# where it read the forked crates.
+# The view pair holds the subaddress derivation shekyl-crypto-pq's spend offset
+# came from.
+[[upstream.path]]
+upstream = "monero-oxide/wallet/src/view_pair.rs"
+crates = ["rust/shekyl-crypto-pq", "rust/shekyl-scanner"]
+
+[[upstream.path]]
+upstream = "monero-oxide/wallet/src/scan.rs"
+crates = ["rust/shekyl-scanner"]
+
+[[upstream]]
+name = "serai"
+repository = "https://github.com/serai-dex/serai"
+branch = "next"
+stamp = "from serai's"
+# Read to this commit on 2026-12-05: the audit folder, and every commit on `next`
+# from each crate's source commit (its README, "Provenance") to here, ported or
+# recorded in the crate's README, "Upstream commits read".
+reviewed = "f483295da99c35267372d2d8b1c965b4e2dc81c1"
+
+# Cypher Stack's March 2023 audit of `/crypto`, and any crypto audit serai adds.
+[[upstream.path]]
+upstream = "audits/crypto"
+crates = ["rust/shekyl-frost", "rust/shekyl-schnorr", "rust/shekyl-dkg", "rust/shekyl-dkg-dealer", "rust/shekyl-dkg-recovery", "rust/shekyl-multiexp", "rust/shekyl-ed25519", "rust/shekyl-ciphersuite", "rust/shekyl-transcript"]
+
+# Least Authority's audit of dkg-evrf, which Shekyl does not take; read in case it
+# reaches the DKG crates Shekyl does take.
+[[upstream.path]]
+upstream = "audits/crypto/dkg"
+crates = ["rust/shekyl-dkg", "rust/shekyl-dkg-dealer", "rust/shekyl-dkg-recovery"]
+
+[[upstream.path]]
+upstream = "crypto/schnorr"
+crates = ["rust/shekyl-schnorr"]
+
+# dkg 0.6.1's packaging record names 8424516cbf, a pull request's commit; `next`
+# holds the same tree at this commit.
+[[upstream.path]]
+upstream = "crypto/dkg"
+crates = ["rust/shekyl-dkg"]
+
+# dkg-dealer and dkg-recovery 0.6.0 name a42c461e07, a pull request's commit;
+# `next` holds the same trees at this commit.
+[[upstream.path]]
+upstream = "crypto/dkg/dealer"
+crates = ["rust/shekyl-dkg-dealer"]
+
+[[upstream.path]]
+upstream = "crypto/dkg/recovery"
+crates = ["rust/shekyl-dkg-recovery"]
+
+[[upstream.path]]
+upstream = "crypto/dkg/evrf"
+crates = []
+skipped = "dkg-evrf, a DKG crate of its own; Shekyl does not take it"
+
+[[upstream.path]]
+upstream = "crypto/dkg/musig"
+crates = []
+skipped = "dkg-musig, a DKG crate of its own; Shekyl does not take it"
+
+[[upstream.path]]
+upstream = "crypto/multiexp"
+crates = ["rust/shekyl-multiexp"]
+
+[[upstream.path]]
+upstream = "crypto/ciphersuite"
+crates = ["rust/shekyl-ciphersuite"]
+
+[[upstream.path]]
+upstream = "crypto/ciphersuite/kp256"
+crates = []
+skipped = "serai's secp256k1 and P-256 ciphersuites, split into a crate of their own by b63ef328; Shekyl does not take them"
+
+[[upstream.path]]
+upstream = "crypto/transcript"
+crates = ["rust/shekyl-transcript"]
+
+# No commit in serai's public history holds the sources these two were published
+# from (each README, "Provenance"), so they are watched through their crates.io
+# releases: every version after `reviewed` is listed. serai's `crypto/frost` and
+# `crypto/dalek-ff-group` are not mapped above, for the same reason.
+[[release]]
+upstream = "serai"
+package = "modular-frost"
+reviewed = "0.11.1"
+crates = ["rust/shekyl-frost"]
+
+[[release]]
+upstream = "serai"
+package = "dalek-ff-group"
+reviewed = "0.5.0"
+crates = ["rust/shekyl-ed25519"]

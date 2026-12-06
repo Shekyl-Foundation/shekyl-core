@@ -13,7 +13,8 @@
 # The crate's docs call this set "the live lane": this job is it, and each
 # ignore string names the job. The set: the scenarios that fill shards
 # with real proofs (the archival pop round trips, the emission claims, the
-# levered slash chain, the join, the two pool-shim posts, a produced
+# levered slash chain, the join, the two pool-shim posts, Chain L under two
+# pools reconciled at every block (POOL_OWNER_ROUND.md 5i), a produced
 # bundle and a produced support bundle, each admitted), Chain L's consumed
 # snapshots rebuilt from genesis (CHAIN_FORGE.md §8), the miner
 # over real RandomX, two service runs past the first seed epoch, a spend
@@ -72,6 +73,7 @@ subjects=(
   'miner_tests::a_chain_at_the_difficulty_floor_mines_its_way_back'
   'miner_tests::the_miner_extends_the_chain_block_after_block'
   'miner_tests::the_miners_rate_per_worker'
+  'pool_lookup_chain_l_tests::over_chain_l_a_reconcile_by_lookup_leaves_the_pool_the_door_does'
   'pool_submit_tests::join_posts_are_accepted_through_the_pools_owner'
   'pool_submit_tests::two_posts_by_one_persona_are_held_and_the_template_selects_one'
   'rpc_store_facts_tests::below_horizon::the_wallet_and_the_rpc_read_a_spend_whose_shard_the_store_discarded'

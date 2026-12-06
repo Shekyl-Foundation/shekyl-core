@@ -2,16 +2,18 @@
 # CRYPTO_AUDIT.md §2.2). KEY<TAB>LINEHASH<TAB>REASON; LINEHASH is the first 12 hex digits of the
 # SHA-256 of the stripped source line, so an edited or moved line fails until it is reviewed again.
 # Keys name the crate directory as addr2line reports it (a registry crate by name-version, a git
-# dependency by its revision). A key may repeat with different hashes (a line-0 key per inlining line).
+# dependency by its revision). A key may repeat with different hashes (a line-0 key per inlining line);
+# a key and hash pair is one reviewed line, listed once across every allowlist file.
+# CA-1's removal (#1632) added the helioselene limb module's lines, read on every release target.
 shekyl-helioselene/src/field/verified/invert.rs:192	61c9fc90afb9	loop exit of `for _ in 2..=U256::LIMBS` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:41	4382c1cefbe1	loop exit of `for _ in 0..8` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:47	55c2084d4d48	loop exit of `for _ in 0..16` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:53	70e438f22555	loop exit of `for _ in 0..32` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:59	b65a38418f72	loop exit of `for _ in 0..64` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:65	b7317d8c34b4	the walk over the constant exponent's bits, MODULUS_PLUS_ONE_DIV_FOUR (public)
-shekyl-helioselene/src/field/mod.rs:92	9f89030166a7	`Sum`: the iterator's end (the slice length is public)
-shekyl-helioselene/src/field/mod.rs:207	be1c3ff6d0c1	`random`: `fill_bytes` chunking over a fixed 32-byte buffer (length, not data)
-shekyl-helioselene/src/field/mod.rs:209	d5c08e7d1727	`random`: `fill_bytes` chunking over a fixed 32-byte buffer (length, not data)
+shekyl-helioselene/src/field/mod.rs:94	9f89030166a7	`Sum`: the iterator's end (the slice length is public)
+shekyl-helioselene/src/field/mod.rs:201	be1c3ff6d0c1	`random`: `fill_bytes` chunking over a fixed 32-byte buffer (length, not data)
+shekyl-helioselene/src/field/mod.rs:203	d5c08e7d1727	`random`: `fill_bytes` chunking over a fixed 32-byte buffer (length, not data)
 fips203-0.5.0/src/byte_fns.rs:44	f2b62645d726	byte_encode: loop over the coefficients (fixed count)
 fips203-0.5.0/src/byte_fns.rs:92	fddfdf4e1b8c	byte_decode: loop over the input bytes (fixed count)
 fips203-0.5.0/src/byte_fns.rs:99	c2f0ac3df097	byte_decode: `while bit_index >= d`, a counter that depends only on d (public)
@@ -62,6 +64,7 @@ fips203-0.5.0/src/ml_kem.rs:113	5db5e7397e47	decaps_internal: bounds check of `d
 fips203-0.5.0/src/traits.rs:325	bdfec3d1d186	DummyRng::try_fill_bytes: `copy_from_slice` length check (lengths public); seen in the aarch64 build
 54b76cf/src/high_low.rs:79	5fd083a4e3e4	the public parameter gamma2 (ML-DSA-44 against 65/87); the fork's own gate allows it
 54b76cf/src/helpers.rs:26	a01a4af62da0	is_in_range in bit_unpack: decode validity; on a secret key the outcome is constant for every valid key, otherwise public (a signature)
+54b76cf/src/helpers.rs:15	cb31fc375b13	ensure!'s error return: its tests are decode validity (sk_decode's s1/s2 range check, bit_unpack's is_in_range), constant for every valid key and otherwise public (a signature), and public lengths (the pre-hash OID and digest, ctx); seen in the GUI's MSVC build, inlined into sk_decode
 54b76cf/src/helpers.rs:85	979413317c09	bit_length on the fixed security parameters (public, documented in the source)
 fips203-0.5.0/src/byte_fns.rs:53	5eeec5ffdd56	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/helpers.rs:147	9d2938e8d4e5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
@@ -165,6 +168,7 @@ shekyl-helioselene/src/field/verified/pow.rs:29	cedbbb12027b	pow's loop over the
 shekyl-helioselene/src/field/verified/pow.rs:35	3cad9387bd65	pow: `(i + 1) % 4 == 0` on the public loop counter; seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:36	be09da580c23	pow: `i != 3` on the public loop counter; seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:37	37af1af9bd26	pow: `for _ in 0..4` (constant count); seen in the windows-gnu build
+shekyl-helioselene/src/field/verified/pow.rs:43	e5339d831729	pow: the loop exit of the walk over the constant 15-entry window table (the select is `conditional_select`'s masks; constant count)
 shekyl-helioselene/src/field/verified/pow.rs:54	d10b36aa74a5	pow: the end of its window loop over the bits (public counters) and a bounds check; seen in the windows-gnu build
 54b76cf/src/helpers.rs:25	813d47b4664d	is_in_range: never-taken overflow check negating the public bound `lo`; seen in the windows-gnu build
 54b76cf/src/high_low.rs:166	04e9647f6c9b	use_hint: called only from verify_internal (public signature and hints); seen in the windows-gnu build
@@ -173,3 +177,23 @@ shekyl-helioselene/src/field/verified/pow.rs:54	d10b36aa74a5	pow: the end of its
 54b76cf/src/high_low.rs:186	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
 fips203-0.5.0/src/byte_fns.rs:0	98c78336612f	byte_encode inlined at k_pke.rs:216 (line 0 in DWARF): cbz on the remaining output length, computed from public slice lengths, leaving the byte-store loop for the bounds-check panic. Public; never taken for valid lengths. aarch64-apple-darwin and aarch64-unknown-linux-gnu, 2026-11-29.
 fips203-0.5.0/src/k_pke.rs:20	c4902857c74a	k_pke_key_gen's prologue stack probe (sub sp, #0x1000; str xzr, [sp]; cmp sp, x9; b.ne): a loop over the constant frame size. Public. aarch64-apple-darwin, 2026-11-29.
+shekyl-helioselene/src/field/limbs.rs:214	119fe0b5b92f	`from_le_slice`'s `assert_eq!` of the slice's length with the integer's width: every caller passes a fixed-width slice (the halves of a 64-byte array, a `[u8; 32]`); a length, never taken
+shekyl-helioselene/src/field/limbs.rs:507	36fcc98dbd83	`Debug`: the writer's error checks and core's hex digit loop, inlined at this line. It runs only when a value is printed, which discloses the value outright; no production path prints a secret
+shekyl-helioselene/src/field/limbs.rs:509	57d3b15811e2	`Debug`: the writer's error checks and core's hex digit loop, inlined at this line. It runs only when a value is printed, which discloses the value outright; no production path prints a secret
+
+# The 1.97.1 read of 2026-12-05 (#1628; CRYPTO_AUDIT.md §5): the lines rustc 1.97.1 moved or newly
+# branches on, read in the release twins of every target. The 1.94.0 entries above stay: the GUI
+# still builds at 1.94.0.
+54b76cf/src/high_low.rs:0	a412cbb7f25f	decompose inlined into use_hint at :163: called only from verify_internal (public signature, hints and public key); line 0 at rustc 1.97.1
+54b76cf/src/high_low.rs:163	a412cbb7f25f	use_hint's decompose call: called only from verify_internal (public signature, hints and public key); seen in the windows-gnu build
+fips203-0.5.0/src/helpers.rs:275	e9437dda4903	decompress_vector's loop back-edge (the slice iterator's end test) over the fixed K*256 or 256 coefficients, attributed to the `for` line at rustc 1.97.1; read in k_pke_encrypt and k_pke_decrypt
+fips203-0.5.0/src/helpers.rs:57	ca1b3e361c13	mul_mat_vec's loop back-edge over 0..K (constant; the range iterator's end test), attributed to the `for` line at rustc 1.97.1; seen in the windows-gnu build
+fips203-0.5.0/src/helpers.rs:77	ca1b3e361c13	mul_mat_t_vec's loop back-edge over 0..K (constant; the range iterator's end test), attributed to the `for` line at rustc 1.97.1
+fips203-0.5.0/src/k_pke.rs:216	98c78336612f	byte_encode inlined at this line (its own frame dropped at rustc 1.97.1): cbz on the remaining output length, computed from public slice lengths, leaving the byte-store loop for the bounds-check panic. Public; never taken for valid lengths (as the byte_fns.rs:0 entry bound to this line)
+fips203-0.5.0/src/lib.rs:281	4912f91e277b	DecapsKey::try_from_bytes: the `?` on EncapsKey::try_from_bytes of the encapsulation key stored inside dk (the published ek, public), taken only for a malformed stored key (moved from :283 at rustc 1.97.1)
+fips203-0.5.0/src/lib.rs:291	04656945d26b	DecapsKey::try_from_bytes: the loop end test of `chunks_exact(3)` over dk's first 384*K bytes (constant length); the range check inside accumulates into `bad` without a branch
+fips203-0.5.0/src/ml_kem.rs:0	64811543a221	a LazyLock initialiser's call_once_force closure (curve25519-dalek's basepoint table on macOS; public): the stack probe at the function's entry (aarch64 macOS: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+fips203-0.5.0/src/ml_kem.rs:0	6b5ea0b54b32	fn_dsa_keygen: the stack probe at the function's entry (aarch64 macOS: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+fips203-0.5.0/src/ml_kem.rs:0	df57a87ac8f9	a LazyLock initialiser's FnOnce shim (curve25519-dalek's basepoint table on macOS; public): the stack probe at the function's entry (aarch64 macOS: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+fips203-0.5.0/src/ml_kem.rs:0	f1bc4022342c	fn_dsa_sign: the stack probe at the function's entry (aarch64 macOS: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+fips203-0.5.0/src/types.rs:87	9948d6464d7e	aarch64, base_mul's overflow-checked `u128::from(prod) * M` (line 89, M = ceil(2^100/q)): LLVM tests the high word of the constant operand, held in a register loaded once with a nonzero constant and never written after (`cbz x9` in mul_mat_t_vec, `cbnz w17` with w17 = 1 in multiply_ntts_acc), so the direction is fixed for every product; read at rustc 1.97.1

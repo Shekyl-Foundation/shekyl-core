@@ -70,8 +70,8 @@ jobs:
 
       - name: Install Rust toolchain
         # The extractor runs cargo for crate metadata. Pinned to
-        # rust/rust-toolchain.toml (channel 1.94.0). Bump both together.
-        uses: dtolnay/rust-toolchain@1.94.0
+        # rust/rust-toolchain.toml (channel 1.97.1). Bump both together.
+        uses: dtolnay/rust-toolchain@1.97.1
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4

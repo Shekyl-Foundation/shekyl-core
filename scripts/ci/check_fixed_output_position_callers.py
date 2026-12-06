@@ -21,8 +21,8 @@ does: it lists the files allowed to, each with the reason.
 
 # What it asserts
 
-Over every `.rs` file under `rust/` (the vendored `shekyl-oxide` tree and
-build output aside), comment lines removed:
+Over every `.rs` file under `rust/` (build output aside), comment lines
+removed:
 
   1. The constructor exists where it is defined (`DEFINITION`), or the
      pattern names nothing and every scan below is vacuously green.
@@ -78,7 +78,7 @@ ALLOWED = {
     ),
 }
 
-EXCLUDED_PREFIXES = ("rust/target", "rust/shekyl-oxide/")
+EXCLUDED_PREFIXES = ("rust/target",)
 
 
 def code_lines(text: str) -> list[tuple[int, str]]:
@@ -186,11 +186,6 @@ def selftest() -> int:
             True,
         ),
         ("a missing definition is refused", {rel: call for rel in ALLOWED}, True),
-        (
-            "the vendored tree is not first-party",
-            {**good, "rust/shekyl-oxide/x/src/lib.rs": call},
-            False,
-        ),
     ]
     failed = 0
     for name, files, expect_red in cases:

@@ -148,12 +148,7 @@ impl Subsystem {
             // `tor` is the daemon's Tor driver's own target
             // (`shekyl-daemon/src/tor/`): its lines, a stuck round and each
             // descriptor event among them, are this subsystem's.
-            Self::Tor => &[
-                "shekyl_tor",
-                "shekyl_tor_control_client",
-                "shekyl_tor_control_daemon",
-                "tor",
-            ],
+            Self::Tor => &["shekyl_tor", "shekyl_tor_control_client", "tor"],
             Self::Miner => &[
                 "shekyl_block_template",
                 "shekyl_miner",

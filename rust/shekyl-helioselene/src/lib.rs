@@ -3,6 +3,7 @@
 // First-party in shekyl-core since 2026-11-29; upstream changes are read and ported by review.
 // Licence: MIT (LICENSE). See README.md, "Provenance".
 
+#![deny(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc = include_str!("../README.md")]
 #![no_std]
@@ -25,7 +26,7 @@ pub(crate) fn u8_from_bool(bit_ref: &mut bool) -> u8 {
     res
 }
 
-pub use dalek_ff_group::FieldElement as Field25519;
+pub use shekyl_ed25519::FieldElement as Field25519;
 
 mod field;
 pub use field::HelioseleneField;

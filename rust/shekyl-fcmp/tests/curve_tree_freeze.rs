@@ -32,12 +32,12 @@
 //!     segment must hash identically) and CT-2's reconstruct-root KAT rest on.
 //!     It is not "the wallet uses these primitives."
 
-use ciphersuite::{
+use rand_chacha::ChaCha20Rng;
+use rand_core::{RngCore, SeedableRng};
+use shekyl_ciphersuite::{
     group::ff::{Field, PrimeField},
     Ciphersuite,
 };
-use rand_chacha::ChaCha20Rng;
-use rand_core::{RngCore, SeedableRng};
 use shekyl_fcmp::tree::{
     build_layers, hash_grow_helios, hash_grow_selene, hash_trim_helios, hash_trim_selene,
     helios_hash_init, helios_point_to_selene_scalar, layer_is_selene, selene_hash_init,

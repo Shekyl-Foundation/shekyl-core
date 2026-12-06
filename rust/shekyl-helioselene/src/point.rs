@@ -21,7 +21,7 @@ use group::{
 };
 
 use crate::{field::HelioseleneField, u8_from_bool};
-use dalek_ff_group::FieldElement as Field25519;
+use shekyl_ed25519::FieldElement as Field25519;
 
 macro_rules! curve {
     (
@@ -31,7 +31,7 @@ macro_rules! curve {
     $B: expr,
     $G_Y: expr,
   ) => {
-        const G_X: $Field = $Field::from_u256(&U256::from_u8(1));
+        const G_X: $Field = $Field::ONE;
         const G_Y: $Field = $G_Y;
 
         const B: $Field = $B;
@@ -459,13 +459,16 @@ macro_rules! curve {
         }
 
         #[cfg(feature = "alloc")]
-        impl ec_divisors::DivisorCurve for $Point {
+        impl shekyl_ec_divisors::DivisorCurve for $Point {
             type FieldElement = $Field;
-            type XyPoint = ec_divisors::Projective<Self>;
+            type XyPoint = shekyl_ec_divisors::Projective<Self>;
 
-            fn interpolator_for_scalar_mul() -> &'static ec_divisors::Interpolator<Self> {
-                static PRECOMPUTE: std_shims::sync::LazyLock<ec_divisors::Interpolator<$Point>> =
-                    std_shims::sync::LazyLock::new(ec_divisors::Interpolator::for_scalar_mul);
+            fn interpolator_for_scalar_mul() -> &'static shekyl_ec_divisors::Interpolator<Self> {
+                static PRECOMPUTE: std_shims::sync::LazyLock<
+                    shekyl_ec_divisors::Interpolator<$Point>,
+                > = std_shims::sync::LazyLock::new(
+                    shekyl_ec_divisors::Interpolator::for_scalar_mul,
+                );
                 &PRECOMPUTE
             }
 
@@ -486,7 +489,7 @@ macro_rules! curve {
         #[test]
         fn divisors() {
             use rand_core::OsRng;
-            ec_divisors::testing::assert_calculator_on_curve(&mut OsRng, |x| {
+            shekyl_ec_divisors::testing::assert_calculator_on_curve(&mut OsRng, |x| {
                 let y = Option::<_>::from(recover_y(x))?;
                 Option::<$Point>::from($Point::from_xy(x, y))
             });
@@ -525,19 +528,13 @@ macro_rules! curve {
 }
 
 mod helios {
-    use crypto_bigint::U256;
-
     use super::*;
     curve!(
         HelioseleneField,
         Field25519,
         HeliosPoint,
-        Field25519::from_u256(&U256::from_be_hex(
-            "26bdec0884fe05f20cb42071569fab6432be360d07da8c5b460b82b980fd8c60"
-        )),
-        Field25519::from_u256(&U256::from_be_hex(
-            "611dffc62fe02c759e5ac10f40e009b8e3b147387068aaf810dbdf2d817c67ba"
-        )),
+        Field25519::from_be_hex("26bdec0884fe05f20cb42071569fab6432be360d07da8c5b460b82b980fd8c60"),
+        Field25519::from_be_hex("611dffc62fe02c759e5ac10f40e009b8e3b147387068aaf810dbdf2d817c67ba"),
     );
 
     #[test]
@@ -562,7 +559,7 @@ mod helios {
 pub use helios::HeliosPoint;
 
 mod selene {
-    use crypto_bigint::U256;
+    use crate::field::U256;
 
     use super::*;
 

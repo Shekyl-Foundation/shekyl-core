@@ -3,6 +3,8 @@
 # Keys start with the git checkout's short rev: a new rev re-reviews this list.
 # The cross-target read of 2026-12-04 (CRYPTO_AUDIT.md §5) added the lines only aarch64, the
 # windows-gnu or the MSVC build branches on (the twin listings of #1610's head).
+# The read of shekyl-core #1632's stack on every target (2026-12-05) added the macOS lines its base
+# already branched on there: stack probes, from_fn index checks and one loop bound, none on a coefficient.
 54b76cf/src/conversion.rs:0	df50d10fc875	the inlined sign test of i32::abs at :259, on b - 2^bitlen + 1 from the public parameters a, b; no coefficient is live there
 54b76cf/src/conversion.rs:156	a3f2f110f00b	the overflow check of a + b on the public bit-pack bounds (eta, 2^12, gamma1, ... constants); never taken
 54b76cf/src/conversion.rs:162	77068289daeb	loop exit of `for coeff in w.0` over the fixed 256 coefficients (plus the unswitched `a > 0` test on the public bound a); bit_pack never branches on a coefficient's value (abs_diff/unsigned_abs at :165/:168 compiled branch-free: no jump there)
@@ -95,6 +97,7 @@
 54b76cf/src/lib.rs:134	93cbcee7c2a5	HashML-DSA's DER check of the public hash OID (tag byte 0x06)
 54b76cf/src/lib.rs:135	8ea06a0ac5d2	HashML-DSA's DER check of the public hash OID (short-form length byte)
 54b76cf/src/lib.rs:140	08b178bfe887	HashML-DSA's bound on the length of the message digest (a public length, not a value)
+54b76cf/src/lib.rs:234	2444f223946a	the stack probe at try_keygen's entry (macOS: a loop of page-sized stores down to the constant frame size); no input is live there
 54b76cf/src/lib.rs:279	ee9e70ca97a0	the stack probe at try_keygen_with_rng's entry (aarch64: a loop of page-sized `str xzr` steps down to the constant frame size); no input is live there
 54b76cf/src/lib.rs:280	68038ff8d7fa	the `?` on ml_dsa::key_gen's Result, which fails only when the RNG fails (Shekyl's SeededRng); no key value decides it
 54b76cf/src/lib.rs:313	c3b048581a4c	`ensure!(ctx.len() < 256)` on the public context string's length
@@ -103,6 +106,7 @@
 54b76cf/src/lib.rs:414	a494264b75a8	the verifier's `ctx.len() > 255` check on the public context length
 54b76cf/src/lib.rs:443	a494264b75a8	hash_verify's test of the public context string's length
 54b76cf/src/lib.rs:447	e1e77867fc47	hash_verify's result test of check_pre_hash, on the public OID and digest length
+54b76cf/src/lib.rs:548	c644788bfce7	the stack probe at the private key's try_from_bytes's entry (macOS: a loop of page-sized stores down to the constant frame size); no input is live there
 54b76cf/src/lib.rs:549	bacae9ac8f0a	the `?` on expand_private, which propagates sk_decode's well-formedness verdict (the encodings.rs:214 judgement call): not taken for any keygen-encoded key, and the verdict is the returned Result
 54b76cf/src/lib.rs:554	35f1fdde2e63	the stack-probe loop at into_bytes' entry (back-edge on the signature line), over the fixed frame size
 54b76cf/src/lib.rs:561	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients (mont_reduce has no branch)
@@ -110,9 +114,11 @@
 54b76cf/src/lib.rs:566	20c04b602059	loop exit of core::array::from_fn over the fixed 256 coefficients (center_mod is branch-free)
 54b76cf/src/lib.rs:567	3a71ac67b550	core::array::from_fn's loop exit and index check over the constant L x 256 coefficients (a closure of its own on mingw); center_mod is branch-free
 54b76cf/src/lib.rs:571	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients
+54b76cf/src/lib.rs:572	1645319fd381	core::array::from_fn's index check against the constant K (a closure of its own on macOS: `cmp` on the index, then the jump to panic_bounds_check); the index is from_fn's counter; never taken
 54b76cf/src/lib.rs:575	20c04b602059	loop exit of core::array::from_fn over the fixed 256 coefficients
 54b76cf/src/lib.rs:576	29c8ee5333a6	core::array::from_fn's loop exit and index check over the constant K x 256 coefficients (a closure of its own on mingw); center_mod is branch-free
 54b76cf/src/lib.rs:581	af45cc4320f4	loop exit of core::array::from_fn over the fixed 256 coefficients
+54b76cf/src/lib.rs:582	a0896b6658b4	core::array::from_fn's index check against the constant K (a closure of its own on macOS and mingw: `cmp` on the index, then the jump to panic_bounds_check); the index is from_fn's counter; never taken
 54b76cf/src/lib.rs:585	20c04b602059	loop exit of core::array::from_fn over the fixed 256 coefficients
 54b76cf/src/lib.rs:586	49c4de54c497	core::array::from_fn's loop exit and index check over the constant K x 256 coefficients (a closure of its own on mingw); center_mod is branch-free
 54b76cf/src/lib.rs:599	aea09a5cea51	the `?` on expand_public of the public key bytes (public)
@@ -160,7 +166,9 @@
 54b76cf/src/ml_dsa.rs:508	2d0e54c6ba40	the XOF reader's buffer-position checks squeezing tr = H(pk) (public)
 54b76cf/src/ml_dsa.rs:514	ac41224340a3	loop exit of core::array::from_fn over the fixed 256 coefficients of the public t1
 54b76cf/src/ml_dsa.rs:52	ed51871c1289	the `?` on rng.try_fill_bytes for xi, which fails only when the RNG fails; not a test of the seed bytes
+54b76cf/src/ml_dsa.rs:65	50f4262078d2	the stack probe at key_gen_internal's entry (macOS: a loop of page-sized stores down to the constant frame size); no input is live there
 54b76cf/src/ml_dsa.rs:99	b6f430a997bf	loop exit of core::array::from_fn over the fixed 256 coefficients (full_reduce32 branch-free)
+54b76cf/src/ml_dsa.rs:522	421a4262fa76	the stack probe at private_to_public_key's entry (macOS: a loop of page-sized stores down to the constant frame size); no input is live there
 54b76cf/src/ml_dsa.rs:532	b30f13555e15	core::array::from_fn's loop exits (`cmp $0x100`) and index checks over the constant L x 256 coefficients in private_to_public_key; mont_reduce is branch-free, so no coefficient is tested
 54b76cf/src/ml_dsa.rs:537	dec8486f8919	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients in private_to_public_key; mont_reduce is branch-free, so no coefficient is tested
 54b76cf/src/ml_dsa.rs:541	be50e5ae4803	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients in private_to_public_key; center_mod is branch-free, so no coefficient is tested
@@ -168,6 +176,7 @@
 54b76cf/src/ml_dsa.rs:547	0dcd8f624c7e	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients in private_to_public_key; center_mod is branch-free, so no coefficient is tested
 54b76cf/src/ml_dsa.rs:553	e308f0a235fd	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients in private_to_public_key; full_reduce32 is branch-free, so no coefficient is tested
 54b76cf/src/ml_dsa.rs:564	ac41224340a3	core::array::from_fn's loop exits and index checks over the constant K x 256 coefficients of the public t1; mont_reduce is branch-free
+54b76cf/src/ntt.rs:0	3dcee0488f71	bound to `fips204::ntt::inv_ntt`; no source line: on aarch64 macOS its loop bound against the constant 256 coefficients (`cmp` with #0x100); no coefficient is live in the compare
 54b76cf/src/ntt.rs:22	7d6dadb3f8f9	core::array::from_fn's loop exit and index check over the constant KL x 256 coefficients (a closure of its own on mingw); a copy, no coefficient is tested
 54b76cf/src/ntt.rs:25	57c0525cfc09	loop exit of `for w_poly in &mut w_hat` over the constant KL polynomials (the counter is compared to KL x 1024 bytes)
 54b76cf/src/ntt.rs:124	9f69f9fafcbc	loop exit of `for w_poly in &mut w_out` over the fixed KL polynomials
@@ -196,3 +205,20 @@
 54b76cf/src/types.rs:75	4d13f5fab467	digest_len's search of the constant OID table for the public hash OID, compared by length then bytes; no secret is live
 54b76cf/src/types.rs:110	e4668f62e69c	the derived Zeroize/ZeroizeOnDrop loop over R's fixed 256 coefficients (drop glue), a back-edge on a fixed count
 54b76cf/src/types.rs:117	dd73dcb5ae81	the derived Zeroize/ZeroizeOnDrop loop over T's fixed 256 coefficients (drop glue, including [[T; 5]; 6]), a back-edge on a fixed count
+
+# The 1.97.1 read of 2026-12-05 (#1628; CRYPTO_AUDIT.md §5): the lines rustc 1.97.1 moved or newly
+# branches on, read in the release twins of every target. The 1.94.0 entries above stay: the GUI
+# still builds at 1.94.0.
+54b76cf/src/conversion.rs:0	5b34a422ea3f	expand_a: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/conversion.rs:0	a66f477b0ffe	fips205 slh_sign_with_rng, whose entry DWARF files under this crate's conversion.rs: the stack probe at the function's entry (aarch64, a `b.gt` loop to an aligned frame: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/encodings.rs:0	1425398fc117	sk_decode: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/hashing.rs:296	913105e18728	expand_a's outer `core::array::from_fn` loop over the constant K (the guard's index test), on the public seed rho
+54b76cf/src/hashing.rs:297	adf33f738a4a	expand_a's inner `core::array::from_fn` loop over the constant L (the guard's index test), on the public seed rho
+54b76cf/src/lib.rs:0	1d2fac1e3029	PublicKey::into_bytes: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/lib.rs:0	ef93650a5404	PrivateKey::into_bytes: the stack probe at the function's entry (aarch64 and x86_64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ml_dsa.rs:0	18391e8ef56e	key_gen: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ml_dsa.rs:0	4633161dcc3c	sign_internal: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ntt.rs:0	1a057b812a86	inv_ntt: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ntt.rs:0	4ead576020b7	HybridEd25519MlDsa::sign: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ntt.rs:0	d7cd4e1f8a16	HybridEd25519MlDsa::sign on x86_64 macOS: its entry stack probe (`movq $0,(%rsp); cmpq %r11,%rsp; jne`, down to the constant frame size), which LLVM 14 attributes to the private key's validate at line 0, inlined at sign_nested's `secret_key.validate()?` (shekyl-crypto-pq signature.rs); the only jump under this binding on any target at rustc 1.97.1; no input is live there
+54b76cf/src/ntt.rs:180	4ff745ed7fdc	loop back-edge of `for i in &mut w_poly.0` over the fixed 256 coefficients (the slice iterator's end test), attributed to the `for` line at rustc 1.97.1 (the exit is :181's)

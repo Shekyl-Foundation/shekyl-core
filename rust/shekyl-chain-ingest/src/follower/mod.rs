@@ -539,7 +539,14 @@ where
         return;
     };
     match ask(wait).await {
-        None | Some(Ok(_) | Err(NotReconciled::Unjudged | NotReconciled::TipMoved)) => {}
+        Some(Ok(reconciled)) => tracing::debug!(
+            recheck = ?reconciled.recheck,
+            claims_kept = reconciled.claims_kept,
+            kept = reconciled.admitted.len(),
+            removed = reconciled.removed.len(),
+            "the pool reconciled to the tip"
+        ),
+        None | Some(Err(NotReconciled::Unjudged | NotReconciled::TipMoved)) => {}
         Some(Err(NotReconciled::ChainUnread)) => shared.fail(ServiceFault::PoolChainUnread),
     }
 }

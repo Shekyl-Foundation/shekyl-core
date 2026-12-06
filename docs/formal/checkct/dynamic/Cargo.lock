@@ -39,37 +39,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "ciphersuite"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ae44ce6224d75ced726e5597265b8f334b9bf4767b8b42e058f2304005d8475"
-dependencies = [
- "digest",
- "ff",
- "flexible-transcript",
- "group",
- "rand_core",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "crypto-bigint"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0dc92fb57ca44df6db8059111ab3af99a63d5d0f8375d9972e319a379c6bab76"
-dependencies = [
- "subtle",
- "zeroize",
 ]
 
 [[package]]
@@ -86,9 +61,8 @@ dependencies = [
 name = "ct-dynamic"
 version = "0.0.0"
 dependencies = [
- "crypto-bigint",
- "dalek-ff-group",
  "ff",
+ "shekyl-ed25519",
  "shekyl-helioselene",
  "subtle",
 ]
@@ -124,25 +98,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dalek-ff-group"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26103554e8f7857b6015a4a9ef551c6ce0669f6caa040785d4394bf52041ccaf"
-dependencies = [
- "ciphersuite",
- "crypto-bigint",
- "curve25519-dalek",
- "digest",
- "ff",
- "group",
- "rand_core",
- "rustversion",
- "sha2",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -171,24 +126,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
-name = "flexible-transcript"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "329fdf3a39d36921c94b665764caa152fdf08f0ed631085ba4ee7e51899d93b4"
-dependencies = [
- "digest",
- "std-shims",
- "subtle",
- "zeroize",
-]
-
-[[package]]
-name = "foldhash"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
-
-[[package]]
 name = "funty"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -213,15 +150,6 @@ dependencies = [
  "ff",
  "rand_core",
  "subtle",
-]
-
-[[package]]
-name = "hashbrown"
-version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
-dependencies = [
- "foldhash",
 ]
 
 [[package]]
@@ -293,40 +221,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-ciphersuite"
+version = "0.4.2"
+dependencies = [
+ "digest",
+ "ff",
+ "group",
+ "rand_core",
+ "shekyl-transcript",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-ct-barrier"
 version = "3.1.0"
 
 [[package]]
-name = "shekyl-helioselene"
-version = "0.1.0"
+name = "shekyl-ed25519"
+version = "0.5.0"
 dependencies = [
- "blake2",
- "ciphersuite",
- "crypto-bigint",
- "dalek-ff-group",
+ "curve25519-dalek",
+ "digest",
  "ff",
+ "fiat-crypto",
  "group",
  "rand_core",
+ "rustversion",
+ "sha2",
+ "shekyl-ciphersuite",
  "shekyl-ct-barrier",
  "subtle",
  "zeroize",
 ]
 
 [[package]]
-name = "spin"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
+name = "shekyl-helioselene"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "ff",
+ "group",
+ "rand_core",
+ "shekyl-ciphersuite",
+ "shekyl-ct-barrier",
+ "shekyl-ed25519",
+ "subtle",
+ "zeroize",
+]
 
 [[package]]
-name = "std-shims"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "227c4f8561598188d0df96dbe749824576174bba278b5b6bb2eacff1066067d0"
+name = "shekyl-transcript"
+version = "0.3.4"
 dependencies = [
- "hashbrown",
- "rustversion",
- "spin",
+ "digest",
+ "zeroize",
 ]
 
 [[package]]
@@ -381,9 +330,9 @@ dependencies = [
 
 [[package]]
 name = "zeroize"
-version = "1.9.1"
+version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
  "zeroize_derive",
 ]

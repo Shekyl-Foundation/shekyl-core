@@ -59,7 +59,7 @@ fn bp_digest(prefix: &'static [u8]) -> String {
 /// Keccak-256 over an FCMP generator set (`g, h, g_bold, h_bold`).
 fn fcmp_digest<C>(gens: &FcmpGenerators<C>) -> String
 where
-    C: ciphersuite::Ciphersuite,
+    C: shekyl_ciphersuite::Ciphersuite,
     C::G: GroupEncoding<Repr = [u8; 32]>,
 {
     let mut h = Keccak256::new();
@@ -194,7 +194,7 @@ const PINNED_HELIOS_GENERATORS: usize = 32_768;
 /// The production table is exactly the first part of `long`.
 fn assert_is_prefix<C>(production: &FcmpGenerators<C>, long: &FcmpGenerators<C>, what: &str)
 where
-    C: ciphersuite::Ciphersuite,
+    C: shekyl_ciphersuite::Ciphersuite,
     C::G: GroupEncoding<Repr = [u8; 32]> + PartialEq,
 {
     let (table, pinned) = (&production.generators, &long.generators);

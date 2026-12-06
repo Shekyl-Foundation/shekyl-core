@@ -59,6 +59,7 @@ fn report(info: &PanicHookInfo<'_>) {
 /// A write that takes no lock: the panicking thread may hold the standard
 /// library's stderr lock.
 #[cfg(unix)]
+#[allow(unsafe_code)]
 fn write_stderr_raw(bytes: &[u8]) {
     let mut rest = bytes;
     while !rest.is_empty() {

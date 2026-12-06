@@ -145,12 +145,12 @@ pub fn recompute_segment_r_k(segment_leaf_bytes: &[[u8; 128]]) -> Result<[u8; 32
 mod tests {
     use super::*;
     use crate::segment::outputs_per_node;
-    use ciphersuite::{
+    use rand_chacha::rand_core::SeedableRng;
+    use rand_chacha::ChaCha20Rng;
+    use shekyl_ciphersuite::{
         group::ff::{Field, PrimeField},
         Ciphersuite,
     };
-    use rand_chacha::rand_core::SeedableRng;
-    use rand_chacha::ChaCha20Rng;
     use shekyl_fcmp::tree::SCALARS_PER_LEAF;
     use shekyl_fcmp::tree::{build_layers, build_upper_layers};
     use shekyl_helioselene::Selene;

@@ -317,6 +317,7 @@ impl AsyncWrite for ConnectedPipe {
 /// Every instance gets the same descriptor — the DACL and label are
 /// per-instance on Windows, so setting them once on the first would leave
 /// every later instance at the OS default.
+#[allow(unsafe_code)]
 fn create_instance(
     name: &str,
     descriptor: &OwnerOnlyDescriptor,
@@ -433,6 +434,7 @@ pub fn open_verified_by(name: &str, deadline: Instant) -> Result<VerifiedPipe, D
     open_verified_checked(name, Some(deadline))
 }
 
+#[allow(unsafe_code)]
 fn open_verified_checked(name: &str, deadline: Option<Instant>) -> Result<VerifiedPipe, DialError> {
     let me = current_user_sid()?;
     let file = open_pipe_handle(name, deadline)?;
@@ -448,6 +450,7 @@ fn open_verified_checked(name: &str, deadline: Option<Instant>) -> Result<Verifi
 
 /// `CreateFile` on the pipe name, synchronous, with a bounded busy-wait:
 /// at most [`BUSY_RETRIES`] waits of [`BUSY_WAIT_MS`], none past `deadline`.
+#[allow(unsafe_code)]
 fn open_pipe_handle(name: &str, deadline: Option<Instant>) -> Result<File, DialError> {
     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
     let mut busy_waits = 0;
@@ -526,6 +529,7 @@ fn os_code(err: &io::Error) -> Option<u32> {
 /// # Errors
 ///
 /// The operating system's, other than "nothing to cancel".
+#[allow(unsafe_code)]
 pub fn cancel_synchronous_io<T>(thread: &std::thread::JoinHandle<T>) -> io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;

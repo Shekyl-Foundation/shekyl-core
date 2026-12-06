@@ -1072,7 +1072,7 @@ fn alloc_zeroed_scratchpad() -> Box<[u8]> {
     // is a valid value (every `u8` from 0 to 255 is well-defined; 0 is
     // trivially in-range). `Box::new_zeroed_slice(len)` allocates `len`
     // contiguous `MaybeUninit<u8>` cells and zero-initializes them per its
-    // stabilized contract (Rust 1.92+; workspace MSRV 1.94), so converting
+    // stabilized contract (Rust 1.92+; workspace MSRV 1.97.1), so converting
     // `Box<[MaybeUninit<u8>]>` to `Box<[u8]>` via `assume_init` is sound
     // because every byte is a valid `u8` value. The length invariant
     // (`RANDOMX_SCRATCHPAD_L3` cells) is checked at the caller via the
@@ -2420,7 +2420,7 @@ pub(crate) fn compute_hash_inner(
     use blake2::digest::consts::U32;
     use blake2::{Blake2b, Blake2b512, Digest};
 
-    // Pool-reuse safety: reset `fprc` so a recycled `VmState` from
+    // Pool reuse: reset `fprc` so a recycled `VmState` from
     // [`crate::vm_pool::VmStatePool`] does not carry forward the
     // prior call's CFROUND mode. For a freshly-constructed
     // [`VmState`] from [`VmState::new`] the assignment is a no-op

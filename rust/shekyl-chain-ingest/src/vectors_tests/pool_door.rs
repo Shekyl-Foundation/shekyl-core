@@ -69,11 +69,11 @@ async fn every_captured_body_passes_the_doors_consensus_halves_against_its_paren
                 match judge(
                     tx,
                     &view,
+                    &shekyl_mempool::AtTip::read(&view, rule_set).expect("the tip's facts"),
                     &KeyImages::default(),
-                    &rule_set,
                     &rules.trust().network_id(),
                     &AdmissionPolicy::GENESIS,
-                    None,
+                    shekyl_mempool::Kept::default(),
                 )
                 .unwrap_or_else(|fault| panic!("{}: the door faulted: {fault:?}", manifest.shape))
                 {

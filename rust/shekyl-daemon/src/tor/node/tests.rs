@@ -24,6 +24,7 @@ use shekyl_tor_control_client::supervisor::{
     Action, Core, Input, OnionPath, PathReading, Policy, Report, RunState, SayAsk, Shown,
 };
 use shekyl_tor_status::{render, ManagedTor};
+use shekyl_tor_supervisor::HostInput;
 
 use super::coupled::{Coupled, Seen};
 use super::facts::{OwnTx, Syncing, TorQuiet};
@@ -472,13 +473,18 @@ fn readings(effects: &[NodeEffect]) -> Vec<PathReading> {
 fn asks_for_check(effects: &[NodeEffect]) -> bool {
     effects
         .iter()
-        .any(|effect| matches!(effect, NodeEffect::Instance(Input::CheckWanted { .. })))
+        .any(|effect| matches!(effect, NodeEffect::Instance(HostInput::CheckWanted { .. })))
 }
 
 fn says_progress(effects: &[NodeEffect]) -> usize {
     effects
         .iter()
-        .filter(|effect| matches!(effect, NodeEffect::Instance(Input::Say(SayAsk::Progress))))
+        .filter(|effect| {
+            matches!(
+                effect,
+                NodeEffect::Instance(HostInput::Say(SayAsk::Progress))
+            )
+        })
         .count()
 }
 
@@ -574,12 +580,16 @@ fn a_fact_the_node_learns_is_told_to_the_instance() {
     let between = node.on(NodeFact::PathWorked { at: secs(5) }, secs(12));
     assert_eq!(readings(&between), [working(secs(5))]);
     assert!(
-        between.contains(&NodeEffect::Instance(Input::CheckAnswered { at: secs(5) })),
+        between.contains(&NodeEffect::Instance(HostInput::CheckAnswered {
+            at: secs(5)
+        })),
         "{between:?}"
     );
     let after = node.on(NodeFact::PathWorked { at: secs(11) }, secs(13));
     assert!(
-        after.contains(&NodeEffect::Instance(Input::CheckAnswered { at: secs(11) })),
+        after.contains(&NodeEffect::Instance(HostInput::CheckAnswered {
+            at: secs(11)
+        })),
         "{after:?}"
     );
 }
@@ -641,10 +651,10 @@ fn the_line_stands_on_an_impaired_reading_with_peers_and_a_failed_dial() {
     let again = node.on(held_failing(Some(failed + secs(9))), failed + secs(9));
     assert_eq!(says_progress(&again), 0, "not said again");
     assert!(
-        again
-            .iter()
-            .chain(&first)
-            .all(|effect| matches!(effect, NodeEffect::Instance(Input::Say(SayAsk::Progress)))),
+        again.iter().chain(&first).all(|effect| matches!(
+            effect,
+            NodeEffect::Instance(HostInput::Say(SayAsk::Progress))
+        )),
         "a fact, never a cause: nothing but the line is asked for"
     );
     let at = failed + secs(10);
@@ -844,5 +854,67 @@ fn an_unmanaged_status_never_carries_an_install_cause() {
         let (coupled, _) = Coupled::start(policy(), unmanaged(tor), 0);
         assert!(coupled.core().is_none(), "{tor:?}");
         assert_eq!(coupled.view(1).tor, None, "{tor:?}: no cause, no fix");
+    }
+}
+
+/// **The node's status offers today's fixes for each install cause**
+/// (Rick, 2026-12-04, `TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8). The
+/// fixes moved from the instance's core into the node layer, which holds
+/// clearnet's setting; L1's trace cannot show the move, since none of its
+/// worlds reaches an install cause. Each row drives a core into its cause,
+/// takes the instance's part as it answers it, and composes the node's
+/// status. The expected fixes are what the core computed before the move
+/// (`posture::fixes` at `b021af2f7f`): restore and operator, clearnet on
+/// only while clearnet is off, then clearnet-only. Every other cause, and
+/// a Tor with no cause, offers none. The edits that make this red: offering
+/// clearnet-on while it is on, a fix for a held directory, or a dropped
+/// install row.
+#[test]
+fn the_node_offers_the_install_fixes_the_core_offered() {
+    use shekyl_tor_status::Fix;
+    /// The input that brings a core to a row's cause, and the row's name.
+    type Row = (fn() -> Input, &'static str);
+    let install: [Row; 3] = [
+        (|| Input::BundleMissing, "the bundle missing"),
+        (|| Input::PinRefused, "the pin refused"),
+        (|| Input::Unavailable, "no Tor for this platform"),
+    ];
+    let other: [Row; 2] = [
+        (
+            || Input::DirectoryUnusable { space: None },
+            "a held directory",
+        ),
+        (|| Input::ProcessEnded { exit_code: None }, "a death"),
+    ];
+    for clearnet_on in [true, false] {
+        let today = if clearnet_on {
+            vec![Fix::RestoreManaged, Fix::Operator, Fix::ClearnetOnly]
+        } else {
+            vec![
+                Fix::RestoreManaged,
+                Fix::Operator,
+                Fix::ClearnetOn,
+                Fix::ClearnetOnly,
+            ]
+        };
+        let rows = install
+            .iter()
+            .map(|(input, row)| (Some(*input), *row, today.clone()))
+            .chain(
+                other
+                    .iter()
+                    .map(|(input, row)| (Some(*input), *row, Vec::new())),
+            )
+            .chain([(None, "no cause", Vec::new())]);
+        for (input, row, expected) in rows {
+            let (mut core, _) = Core::start(policy(), 0);
+            if let Some(input) = input {
+                core.on(input(), 0);
+            }
+            let node = NodeLayer::start(managed(clearnet_on), 0);
+            let status = node.status(Some(core.view(1)), 1);
+            let fix = status.tor.expect("a managed Tor's part").fix;
+            assert_eq!(fix, expected, "{row}, clearnet on: {clearnet_on}");
+        }
     }
 }

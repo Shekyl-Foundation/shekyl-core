@@ -18,10 +18,15 @@ publish = false
 ff = { version = "0.13", default-features = false }
 group = { version = "0.13", default-features = false }
 helioselene = { package = "shekyl-helioselene", path = "../../../../rust/shekyl-helioselene" }
-ec-divisors = { path = "../../../../rust/shekyl-oxide/crypto/divisors", default-features = false }
+ec-divisors = { package = "shekyl-ec-divisors", path = "../../../../rust/shekyl-ec-divisors", default-features = false }
 
 [profile.release]
 # Parity with rust/Cargo.toml [profile.release], plus line tables for Memcheck's reports.
 panic = "abort"
 overflow-checks = true
 debug = "line-tables-only"
+
+# Rule 45. This crate is outside the workspace, so it carries the workspace's
+# `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).
+[lints.rust]
+unsafe_code = "deny"

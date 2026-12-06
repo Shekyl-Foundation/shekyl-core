@@ -38,7 +38,7 @@ async fn a_body_the_admission_declines_is_passed_over_and_the_next_is_listed() {
                         ReadScope::Shown,
                         UnixSeconds::from_raw(1),
                         view,
-                        rule_set,
+                        &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                         &AdmissionPolicy::GENESIS,
                     )
                     .expect("no fault"),
@@ -375,7 +375,7 @@ async fn the_template_rejudges_against_its_parent_and_m10_evicts_what_it_refuses
                         ReadScope::Shown,
                         UnixSeconds::from_raw(1),
                         view,
-                        rule_set,
+                        &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                         &AdmissionPolicy::GENESIS,
                     )
                     .expect("no fault"),
@@ -481,8 +481,15 @@ async fn a_full_pool_admits_a_better_payer_by_evicting_the_cheapest() {
                 Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
             pool.set_limits(Limits { max_weight: room });
             let mut admit = |tx: &shekyl_wire::Transaction| {
-                pool.admit(tx.clone(), ReadScope::Shown, now, view, rule_set, &policy)
-                    .expect("no fault")
+                pool.admit(
+                    tx.clone(),
+                    ReadScope::Shown,
+                    now,
+                    view,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                    &policy,
+                )
+                .expect("no fault")
             };
             let first = admit(&low);
             let second = admit(&high);
@@ -535,7 +542,7 @@ async fn an_admitted_entry_leaves_when_its_reference_leaves_the_window() {
                 ReadScope::Shown,
                 UnixSeconds::from_raw(1),
                 view,
-                rule_set,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                 &AdmissionPolicy::GENESIS,
             )
             .expect("no fault")
@@ -552,8 +559,12 @@ async fn an_admitted_entry_leaves_when_its_reference_leaves_the_window() {
         .await;
     let reconciled = scenario
         .read_chain(|view, rule_set| {
-            pool.reconcile(view, rule_set, &AdmissionPolicy::GENESIS)
-                .expect("reconcile")
+            pool.reconcile(
+                view,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                &AdmissionPolicy::GENESIS,
+            )
+            .expect("reconcile")
         })
         .await;
     match reconciled.removed.as_slice() {
@@ -588,7 +599,7 @@ async fn a_connect_under_the_pool_verifies_nothing_again() {
                         ReadScope::Shown,
                         UnixSeconds::from_raw(1),
                         view,
-                        rule_set,
+                        &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                         &AdmissionPolicy::GENESIS,
                     )
                     .expect("no fault");
@@ -613,7 +624,11 @@ async fn a_connect_under_the_pool_verifies_nothing_again() {
             };
             let before = count();
             let reconciled = pool
-                .reconcile(view, rule_set, &AdmissionPolicy::GENESIS)
+                .reconcile(
+                    view,
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                    &AdmissionPolicy::GENESIS,
+                )
                 .expect("reconcile");
             let after = count();
             (
@@ -629,10 +644,12 @@ async fn a_connect_under_the_pool_verifies_nothing_again() {
 }
 
 /// The follower lists, under the pool lock, every entry whose pass no
-/// longer holds, and runs step 1 for it outside the lock. Staged, the
-/// reconcile verifies nothing while it holds the pool. A pass that holds
-/// is not listed. The rule set is what moves here; a reorg that moves an
-/// entry's reference fails the same comparison (`holds_under`).
+/// longer stands (`StatelessPass::standing_under`), and runs step 1 for it
+/// outside the lock. Staged, the reconcile verifies nothing while it holds
+/// the pool. A pass that stands is not listed. The rule set is what moves
+/// here. A reorg never moves a reference's claim, which its block hash
+/// fixes; it can take the claim away, and a pass whose reference has no
+/// claim stands without it.
 #[tokio::test]
 async fn a_pass_that_no_longer_holds_is_verified_outside_the_pool_lock() {
     let (mut scenario, mined) = matured("pool-needing").await;
@@ -648,19 +665,22 @@ async fn a_pass_that_no_longer_holds_is_verified_outside_the_pool_lock() {
                 ReadScope::Shown,
                 now,
                 view,
-                rule_set,
+                &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                 &policy,
             )
             .expect("no fault");
-            let held = pool.needing_step1(view, rule_set).expect("reads").len();
+            let held = pool
+                .needing_step1(
+                    &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
+                )
+                .len();
             let other = shekyl_chain_rules::RuleSet::GENESIS.with_levers(
                 Some(std::num::NonZeroU128::new(7).expect("non-zero")),
                 shekyl_chain_rules::CappedEpoch::PRODUCTION,
             );
             assert_ne!(other, *rule_set, "fixture");
             let listed: Vec<_> = pool
-                .needing_step1(view, &other)
-                .expect("reads")
+                .needing_step1(&shekyl_mempool::AtTip::read(view, other).expect("the tip's facts"))
                 .into_iter()
                 .map(|(id, _)| id)
                 .collect();
@@ -675,7 +695,13 @@ async fn a_pass_that_no_longer_holds_is_verified_outside_the_pool_lock() {
             .expect("judged");
             pool.stage_step1(txid, step1);
             let before = probes::fcmp_verifies();
-            let reconciled = pool.reconcile(view, &other, &policy).expect("reconcile");
+            let reconciled = pool
+                .reconcile(
+                    view,
+                    &shekyl_mempool::AtTip::read(view, other).expect("the tip's facts"),
+                    &policy,
+                )
+                .expect("reconcile");
             assert_eq!(reconciled.admitted, vec![txid]);
             (held, listed, probes::fcmp_verifies() - before)
         })

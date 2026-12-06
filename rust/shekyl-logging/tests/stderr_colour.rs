@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use shekyl_logging::{Config, LineColour, __test_only_init_with_stderr};
+use shekyl_logging::{__test_only_init_with_stderr, Config, LineColour};
 use tracing::Level;
 
 /// How long to wait for the queued writer to deliver the line.
@@ -40,6 +40,7 @@ impl Write for Recorder {
 }
 
 #[test]
+#[allow(unsafe_code)]
 fn plain_stderr_lines_carry_no_escape_bytes() {
     // SAFETY: this file is its own process, and this is its only test.
     unsafe { std::env::remove_var("NO_COLOR") };

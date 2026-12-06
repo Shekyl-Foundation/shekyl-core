@@ -33,9 +33,10 @@ pub const BATCH: usize = 32;
 
 /// Largest operand [`Retention::Complete`] retains.
 ///
-/// A field element is 32 bytes and a product pair is 64, which is what the
-/// recorded field runs held in full. The ML-KEM ciphertext pair is 2,176
-/// and sits above this.
+/// A `HelioseleneField` element is 32 bytes and a `Field25519` element 40,
+/// so a field operand is at most an 80-byte product pair, held in full as
+/// the recorded field runs held theirs. The ML-KEM ciphertext pair is
+/// 2,176 and sits above this.
 pub const COMPLETE_OPERAND_MAX: usize = 256;
 
 /// Bytes in the cache pad, and the operand budget of one full window.
@@ -316,11 +317,12 @@ fn recorded_batches(operand_bytes: usize, window_bytes: usize) -> usize {
 /// under fat LTO: the pad is not an input, so a plain store is deleted.
 /// Not inlined, so the timed loop does not see the pad's body.
 #[inline(never)]
+#[allow(unsafe_code)]
 fn touch_cache_pad(pad: &mut [u8]) {
     let mut acc = 0u8;
     for (index, line) in pad.chunks_mut(CACHE_STRIDE).enumerate() {
         let mark = line_mark(index);
-        // Safety: `chunks_mut` yields a non-empty subslice here, so the
+        // SAFETY: `chunks_mut` yields a non-empty subslice here, so the
         // first byte is inside `pad`. `u8` has alignment 1.
         unsafe {
             let ptr = line.as_mut_ptr();
@@ -441,8 +443,9 @@ mod tests {
         );
     }
 
-    /// A field element is 32 bytes; the mul rows time a pair of them.
-    const FIELD_PAIR_BYTES: usize = 64;
+    /// The larger field element, `Field25519`, is 40 bytes; the mul rows
+    /// time a pair of them.
+    const FIELD_PAIR_BYTES: usize = 80;
 
     #[test]
     fn operand_size_selects_retention() {

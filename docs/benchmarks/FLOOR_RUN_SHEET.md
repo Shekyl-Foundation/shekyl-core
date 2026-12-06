@@ -38,6 +38,10 @@ cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
 | `spec_verify_cost_modal_cell` | the door's masks-and-proof term at depth 2, the modal cell, after CA-2's field masks |
+| `pi4_hybrid_sig_1in_ms` | the door's hybrid signature verify per input at the 1-input 2-output shape, at the pinned compiler |
+| `pi4_hybrid_sig_22in_ms` | the same at the tail shape (22 inputs at the derived cap), at the pinned compiler |
+| `pi4_range_proof_lone_1in_2out_ms` | the door's lone range-proof verify at the 1-input 2-output shape, at the pinned compiler |
+| `pi4_range_proof_lone_8in_2out_ms` | the same at 8 inputs, 2 outputs, at the pinned compiler |
 
 ## 2. The serve path (`BA-T5`)
 
@@ -200,13 +204,67 @@ rig's peers share the device's cores).
 `SHEKYLD_BIN` and the engine's test binary, cross-built at the head the
 session registers. Nothing else: the other fixtures are in the tree.
 
-No constant waits on this section: `pool_owner_proof_workers` and
-`pool_owner_offers_per_serve` are current from the session of 2026-12-03
-(`pool_owner_floor_pi4_20261204.md`). The instruments stay for the next
-change to the owner's path set.
+| Constant | What the session reads |
+| --- | --- |
+| `pool_owner_proof_workers` | the relayed lane's wait at the design load, by proof-worker count, at the pinned compiler |
+| `pool_owner_offers_per_serve` | the fee-refused flood's passes of `OFFERS_PER_SERVE`, and the reads answered meanwhile, at the pinned compiler |
+
+The last readings are at rustc 1.94.0: `pool_owner_proof_workers` from the
+session of 2026-12-03 ([`pool_owner_floor_pi4_20261204.md`](pool_owner_floor_pi4_20261204.md))
+and `pool_owner_offers_per_serve` from the form-step rounds of 2026-12-05
+([`pool_owner_form_step_pi4_20261205.md`](pool_owner_form_step_pi4_20261205.md)).
 
 **F-A's proof, run 2026-12-05** (`POOL_OWNER_ROUND.md` §5h;
 [`pool_owner_floor_pi4_20261205.md`](pool_owner_floor_pi4_20261205.md)).
 The behind phase that failed on 2026-12-03 now passes on the floor device:
 every handshake and timed sync answered while behind, the slowest
 handshake 239 ms.
+
+**F-B's reconcile, read 2026-12-05 at rustc 1.94.0** (`POOL_OWNER_ROUND.md`
+§5i;
+[`pool_owner_floor_pi4_20261205_fb.md`](pool_owner_floor_pi4_20261205_fb.md)).
+A reconcile at a tip the pool was told of looked up each held spend whose
+pass stood: about 0.37 ms a spend, and 10.6 ms with the design load's 28
+held. The relayed lane's last spend waited 2.49 s idle and 2.50 s busy at
+three workers. The binary predates the 1.97.1 pin, so
+`pool_owner_proof_workers` stays in the table above until the floor
+session re-reads it at the pinned compiler.
+
+## 11. The RPC hash budget (`BA-T40`)
+
+**Instrument.** RT-W10's hash series, as
+[`rt_w10_hash_series_20261129.md`](rt_w10_hash_series_20261129.md) ran it:
+`rust/shekyl-pow-randomx/examples/rt_w10_request_cost.rs`, the `header`
+and `max` series, 5 warmup calls then 100 samples each, the thread-CPU
+99th percentile, pinned to core 3 at `nice -n 10` and `ionice -c3`.
+
+No constant waits on this section: `hash_cpu_nanos` is current from the
+session of 2026-12-05 at rustc 1.97.1 (`rt_w10_hash_series_20261205.md`).
+The instrument stays for the next change to the hash budget's path set.
+
+## 12. The shard render (`BA-T18`)
+
+**Instrument.** `rust/shekyl-shard-visual/examples/budget_matrix.rs`, as
+[`shard_visual_budget_matrix_pi4_20260906T090000Z.txt`](shard_visual_budget_matrix_pi4_20260906T090000Z.txt)
+ran it: render and PNG encode through `render_candidate_png_from_params`,
+single-threaded, the median of 5 timed runs after one warm-up, per fixture
+and size. Cross-built for `aarch64` at the head the session registers.
+
+**Preconditions.** None beyond the device: the fixtures are in the tree.
+
+| Constant | What the session reads |
+| --- | --- |
+| `shard_render_floor_targets` | the render and encode at each size tier, against its target, at the pinned compiler |
+
+## 13. The RPC handshake's CPU (`BA-T36`)
+
+**Instrument.** `rust/shekyl-rpc-channel/examples/rt_p6_handshake_cost.rs`,
+as [`rt_p6_mac1_stranger_20261020.md`](rt_p6_mac1_stranger_20261020.md)
+registered it: the daemon's CPU per handshake with mac1, at the 99th
+percentile, built on the device.
+
+**Preconditions.** None beyond the device.
+
+| Constant | What the session reads |
+| --- | --- |
+| `handshake_daemon_cpu_ns` | the daemon's CPU per handshake with mac1, at the 99th percentile, at the pinned compiler |
