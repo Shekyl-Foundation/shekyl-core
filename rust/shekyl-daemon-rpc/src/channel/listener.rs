@@ -225,6 +225,11 @@ async fn connection<S>(
     };
     let console = admitted == Admitted::Console;
     let authority = Authority::channel(request.intersection(admitted.ceiling()), console);
+    // The transport holds the session's place from here, and gives it up
+    // before it is closed (`Counted`): at the record stream's shutdown, at
+    // its drop, and when the first record is refused below.
+    let mut closing = registered.closing();
+    let io = super::sessions::Counted::new(registered, io);
     let Ok(stream) =
         RecordStream::after_first_opened(io, session.send, session.recv, first, Vec::new())
     else {
@@ -234,10 +239,6 @@ async fn connection<S>(
     // bytes, not the last record hyper would otherwise read ahead into.
     let shape = stream.inbound_shape();
     let stream = super::message::OneMessage::new(stream, shape.clone());
-    // The transport holds the session's place, and gives it up before it
-    // is closed (`Counted`).
-    let mut closing = registered.closing();
-    let stream = super::sessions::Counted::new(registered, stream);
     let call = ChannelCall {
         client: fingerprint,
         console,

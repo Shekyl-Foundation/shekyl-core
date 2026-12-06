@@ -62,6 +62,21 @@ impl Served {
     /// A listener that also serves `extra`, a test's own routes beside the
     /// channel's.
     async fn start_with(service: bool, handshake_deadline: Duration, extra: axum::Router) -> Self {
+        Self::start_on(service, handshake_deadline, extra, |listener, _| listener).await
+    }
+
+    /// As [`Self::start_with`], the channel's listener wrapped by `wrap`,
+    /// which is given the channel it serves.
+    async fn start_on<L>(
+        service: bool,
+        handshake_deadline: Duration,
+        extra: axum::Router,
+        wrap: impl FnOnce(crate::bind::ChannelListener, &Arc<Channel>) -> L,
+    ) -> Self
+    where
+        L: crate::conn_limit::AdmitAs<Addr = SocketAddr> + Send + 'static,
+        L::Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
         let dir = tempfile::tempdir().expect("a directory");
         // The service's data directory is the service account's alone, as
         // the console's leg requires; tempfile leaves it to the umask.
@@ -87,6 +102,7 @@ impl Served {
             .expect("bind");
         let addr = bound.local_addr();
         let (_, listener) = bound.into_parts();
+        let listener = wrap(listener, &channel);
         let (stop, mut stopped) = watch::channel(false);
         let tracker = ConnTracker::new(ConnLimits::default());
         let serving = tokio::spawn(super::listener::serve_within(
@@ -847,6 +863,154 @@ async fn an_abandoned_slow_call_holds_its_place_until_the_node_has_closed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_abandoned_slow_call_holds_its_place_through_a_proxy_without_half_close() {
     an_abandoned_slow_call_holds_its_place(Some(proxy_without_half_close().await)).await;
+}
+
+/// How many sessions a key held at one moment, once that moment came.
+type Seen = Arc<std::sync::Mutex<Option<usize>>>;
+
+/// The channel's listener, each connection it accepts writing down how
+/// many sessions one key held when the node shut the connection down, and
+/// when it dropped it.
+struct Counting {
+    inner: crate::bind::ChannelListener,
+    sessions: Arc<super::sessions::Sessions>,
+    fingerprint: [u8; 32],
+    at_shutdown: Seen,
+    at_drop: Seen,
+}
+
+impl axum::serve::Listener for Counting {
+    type Io = CountingIo;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let (io, addr) = axum::serve::Listener::accept(&mut self.inner).await;
+        let io = CountingIo {
+            io,
+            sessions: Arc::clone(&self.sessions),
+            fingerprint: self.fingerprint,
+            at_shutdown: Arc::clone(&self.at_shutdown),
+            at_drop: Arc::clone(&self.at_drop),
+        };
+        (io, addr)
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        axum::serve::Listener::local_addr(&self.inner)
+    }
+}
+
+impl crate::conn_limit::AdmitAs for Counting {
+    fn admit_as(addr: &SocketAddr) -> std::net::IpAddr {
+        addr.ip()
+    }
+}
+
+/// One of [`Counting`]'s connections.
+struct CountingIo {
+    io: TcpStream,
+    sessions: Arc<super::sessions::Sessions>,
+    fingerprint: [u8; 32],
+    at_shutdown: Seen,
+    at_drop: Seen,
+}
+
+impl CountingIo {
+    fn write_down(&self, at: &Seen) {
+        let held = self.sessions.open(&self.fingerprint);
+        at.lock().unwrap().get_or_insert(held);
+    }
+}
+
+impl Drop for CountingIo {
+    fn drop(&mut self) {
+        self.write_down(&self.at_drop);
+    }
+}
+
+impl tokio::io::AsyncRead for CountingIo {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for CountingIo {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.write_down(&self.at_shutdown);
+        std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+/// **The node closes a session's connection only once the session has left
+/// its count** (Copilot on #1642): the wallet frees its own place when it
+/// reads that close, and may dial into it at once. The node's connection is
+/// watched where the listener hands it over: a session is opened, called
+/// and closed by the wallet, and the node's count for the key is written
+/// down when the node shuts the connection down and when it drops it. Red
+/// edit: in the listener's `connection`, hand the record stream the
+/// transport itself and keep the session until the function returns, as
+/// before the fix: the count is 1 at the shutdown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_node_closes_a_sessions_connection_only_once_it_has_left_the_count() {
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    let at_shutdown = Seen::default();
+    let at_drop = Seen::default();
+    let served = Served::start_on(
+        false,
+        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+        axum::Router::new(),
+        |inner, channel| Counting {
+            inner,
+            sessions: Arc::clone(&channel.sessions),
+            fingerprint,
+            at_shutdown: Arc::clone(&at_shutdown),
+            at_drop: Arc::clone(&at_drop),
+        },
+    )
+    .await;
+    served.enroll(&key, &[CeilingWord::View]);
+    let mut session = connect(&served, &key, Preset::View.grants())
+        .await
+        .expect("a session");
+    assert!(session.call("version", json!({})).await.is_some());
+    assert_eq!(served.channel.sessions.open(&fingerprint), 1);
+    drop(session);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while at_drop.lock().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the node drops the connection once the wallet has closed it");
+    assert_eq!(
+        *at_shutdown.lock().unwrap(),
+        Some(0),
+        "the node shut the connection down while it counted the session"
+    );
+    assert_eq!(*at_drop.lock().unwrap(), Some(0));
 }
 
 /// A TCP connection that says when it has been dropped: when the task that

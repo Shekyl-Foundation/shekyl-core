@@ -69,17 +69,25 @@ pub struct Closing(watch::Receiver<bool>);
 
 impl Closing {
     /// Resolves when the session's fingerprint is removed, or its ceiling
-    /// lowered.
+    /// lowered, and only then. The session leaving the index by its own
+    /// drop is not a close: it is how [`Counted`] gives up its place before
+    /// its transport closes, and the node then still sends its close
+    /// record. That drop takes the signal's sender with it, which the
+    /// channel reports as an error; a removal says `true` before then.
     pub async fn closed(&mut self) {
-        drop(self.0.wait_for(|&closed| closed).await);
+        if self.0.wait_for(|&closed| closed).await.is_err() {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
-/// A session's transport, holding the session's place in the index. The
-/// place is given up before the transport is closed: at the transport's
-/// shutdown, which hyper makes after the last message, and at drop, where
-/// the place is the first field to go. A client frees its own place when
-/// it reads the node's close, so by then the node counts the session no
+/// A session's raw transport, holding the session's place in the index.
+/// The place is given up before the transport is closed: at its shutdown,
+/// which the record stream makes after its close record once hyper has
+/// shut the session down, and at drop, where the place is the first field
+/// to go. That covers a record stream that is never built (a first record
+/// refused) as well as one that is. A client frees its own place when it
+/// reads the transport's end, so by then the node counts the session no
 /// more, and a session the client dials into that place is not refused at
 /// the cap.
 pub struct Counted<T> {
@@ -225,6 +233,32 @@ mod tests {
             Registration::NotAdmitted => panic!("not admitted"),
             Registration::AtCap => panic!("at the cap"),
         }
+    }
+
+    /// **A session's own drop is not its close**: `Counted` gives up its
+    /// place before its transport closes, and the node then still sends its
+    /// close record, so the serve loop must not read that drop as a removal.
+    /// A removal is read. Red edit: in `Closing::closed`, resolve when the
+    /// signal's sender is gone.
+    #[tokio::test]
+    async fn a_sessions_own_drop_is_not_its_close() {
+        let sessions = Arc::new(Sessions::default());
+        let dropped = registered(sessions.register([8; 32], || true));
+        let mut closing = dropped.closing();
+        drop(dropped);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), closing.closed())
+                .await
+                .is_err(),
+            "the session's own drop read as a close"
+        );
+        let removed = registered(sessions.register([8; 32], || true));
+        let mut closing = removed.closing();
+        assert_eq!(sessions.change(|c| c.close(&[8; 32])), 1);
+        drop(removed);
+        tokio::time::timeout(std::time::Duration::from_secs(1), closing.closed())
+            .await
+            .expect("a removal is a close");
     }
 
     /// Closing a fingerprint closes each of its sessions and no other's; a
