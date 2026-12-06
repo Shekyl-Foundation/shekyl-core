@@ -736,6 +736,15 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                 for said in said {
                     self.say(said);
                 }
+            } else if let Answer::Added {
+                outcome: Err(error),
+                ..
+            } = answer
+            {
+                // A refusal is said whether or not the core still waited, as
+                // a task's lines are; a stale success tells no one (§0.3
+                // item 9).
+                self.say(Said::NotPublished(error));
             }
             return Vec::new();
         }
@@ -848,7 +857,8 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
 
     /// A live `ADD_ONION` answer. Whoever keeps facts beside the instance
     /// hears every successful publish, before the core folds it (§0.3
-    /// item 9); a stale answer never reaches here.
+    /// item 9); a stale answer never reaches here, and a stale refusal is
+    /// said in [`Self::answered`].
     fn added(
         &mut self,
         mark: RouteMark,

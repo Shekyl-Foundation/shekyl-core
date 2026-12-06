@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{OnionSource, PinSource, RouteDown, RouteMark};
+use crate::{DaemonTorPublishError, OnionSource, PinSource, RouteDown, RouteMark, Said};
 use shekyl_timing_engine::{EngineService, MonotonicClock};
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::DescriptorKey;
@@ -282,6 +282,51 @@ fn a_republish_while_reachable_tells_the_onion_again() {
             "the republish is told, and no facet moved"
         );
         assert_eq!(published(&log).len(), 2);
+        dropped(drive, network).await;
+    });
+}
+
+/// **A refused publish is said even when the core no longer waits on it.**
+/// The Tor dies with its first `ADD_ONION` in flight, and the answer then
+/// arrives refused: it folds nothing and tells the `Beside` nothing, and the
+/// refusal is still said, as a stale answer's task lines are. Red edit: drop
+/// the stale `Added` arm in `Requests::answered`, and the refusal is said
+/// nowhere.
+#[test]
+fn a_stale_refused_publish_is_still_said() {
+    on_the_loops_runtime(|dir| async move {
+        let (mut drive, log, network) = recording_drive(dir.path());
+        let mut served = started(&mut drive);
+        bring_up(&mut drive, &mut served, 0);
+        let stale = served
+            .add_onion
+            .take()
+            .expect("the first ADD_ONION in flight");
+        fold(
+            &mut drive,
+            Input::ProcessEnded { exit_code: None },
+            secs(1),
+            &mut served,
+        );
+        let inputs = drive.answered(
+            stale,
+            Answer::Added {
+                mark: RouteMark::new(1),
+                outcome: Err(DaemonTorPublishError::SeedRng),
+            },
+        );
+        assert!(
+            inputs.is_empty(),
+            "a stale answer folds nothing: {inputs:?}"
+        );
+        assert!(published(&log).is_empty(), "a refusal tells nothing");
+        assert!(
+            log.said()
+                .iter()
+                .any(|said| matches!(said, Said::NotPublished(DaemonTorPublishError::SeedRng))),
+            "the stale refusal is said: {:?}",
+            log.said()
+        );
         dropped(drive, network).await;
     });
 }
