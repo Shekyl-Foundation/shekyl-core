@@ -1407,6 +1407,7 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "fa6fe4891faf2828d2e86cf9011f68a46591e90e", note = "CA-7: take_layer moves from assemble.rs to assemble_width.rs, and its two refusals each convert one combined Choice (whether the frontier is empty becomes a Choice) instead of converting closed alone. The same selection, the same allocations and the same work per layer; nothing priced moves." },
   { through = "d5f7a70971cbb76856439286382fb61c1d69294f", note = "CA-7 readiness: a snapshot-ring miss in assembly reads the ring's span once to name its refusal (below the ring, or a hole), and the send's refusal moves every candidate to waiting. Only a refused spend runs either; a spend that proceeds reads and computes what it did. Nothing priced moves." },
   { through = "9f5b13a9052a73cd6b70fd0973aed83c195af050", note = "The leaf chunk's slots are copied from the selected slots by reference instead of copying the 38-slot array first: one 3.6 KiB copy fewer per input, a few hundred nanoseconds against the proof; the spend is otherwise unchanged" },
   { through = "3fa634e3cf3d6fee2e1346813dbbef8234053b30", note = "the curve-tree client's spend_ready refuses a resolved position whose output is no longer registered instead of dropping it, an error the wallet reads after each refresh; the spend path's assembly and the prover are unchanged" },
