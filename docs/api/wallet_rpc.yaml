@@ -664,7 +664,16 @@ info:
   # wallet's channel pool was made in has shut down, so no call on it can
   # be carried and connecting again does not help. Distinct from -29224
   # CHANNEL_LOCAL, after which the channel is intact. api_version stays 1.
-  version: 0.32.0
+  # 0.33.0: -29119 SIGNER_FAILED's data.fault loses empty-leaf-chunk and
+  # leaf-chunk-too-large (CA-7). The spend's membership path reaches the
+  # signer at the circuit's width, its leaf chunk counting at least one leaf
+  # and at most the width, so neither state can be built and nothing emits
+  # either keyword. Both are retired, not freed. get_balance gains syncing,
+  # always present and in the balance (balance = spendable + syncing +
+  # incoming): spendable money whose membership data the wallet is still
+  # syncing, which a send leaves out (-29111 if it needs it). A client of
+  # 0.32.0 that sums the legs itself must add it. api_version stays 1.
+  version: 0.33.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1271,7 +1280,12 @@ components:
                                           the membership-data rebuild (CT-5
                                           §3.2.1); retry when it finishes.
                                           Distinct from -29101. Amounts stay
-                                          off the wire
+                                          off the wire. Also a drain whose
+                                          persona output the curve tree has
+                                          not registered yet (the window
+                                          before the first refresh after
+                                          the wallet opens, CA-7): sync and
+                                          retry
           -29112 OUTPUT_NOT_YET_SPENDABLE build: an output is too fresh for the
                                           reference block (data:
                                           {"wait_blocks"}); spendable as the
@@ -1312,9 +1326,7 @@ components:
                                           input-amount-overflow,
                                           output-amount-overflow,
                                           insufficient-funds,
-                                          empty-leaf-chunk,
                                           pqc-leaf-derivation,
-                                          leaf-chunk-too-large,
                                           zero-tree-depth, tree-too-shallow,
                                           tree-depth-too-large,
                                           branch-layer-mismatch,
@@ -2384,17 +2396,18 @@ components:
 
     GetBalanceResult:
       type: object
-      required: [balance, spendable, incoming, outgoing, unspendable]
+      required: [balance, spendable, syncing, incoming, outgoing, unspendable]
       description: >
         The balance and each of its legs once (A17; Rick, 2026-11-15).
-        balance = spendable + incoming; no other field is a sum
+        balance = spendable + syncing + incoming; no other field is a sum
         of others. outgoing and unspendable are beside the balance, never
         in it, and so are the staking fields. An in-flight send's inputs
         are in no leg: their value is that send's outgoing plus its
-        change. The tree rebuild is the wallet's state, not the money's:
-        money spendable by the rule stays in spendable while the wallet's
-        membership data catches up, and a send in that window is refused
-        -29111. Staking is first-class: `staked` and `claimable_rewards`
+        change. Money spendable by the rule whose membership data the
+        wallet is still syncing is in syncing, not spendable: a send leaves
+        it out, and one that needs it is refused -29111, so spendable
+        never shrinks without the difference showing (CA-7; Rick,
+        2026-12-05). Staking is first-class: `staked` and `claimable_rewards`
         carry live values projected from the same staking view
         `get_staked_balance` reads, genuinely "0" for a non-staker, and
         ABSENT (never "0") when the wallet's sealed staking state cannot
@@ -2404,15 +2417,24 @@ components:
       properties:
         balance:
           $ref: "#/components/schemas/AtomicUnits"
-          description: spendable + incoming.
+          description: spendable + syncing + incoming.
         spendable:
           $ref: "#/components/schemas/AtomicUnits"
           description: >
             What a send could use at the wallet's synced tip: outputs not
             spent, not unspendable, not under an in-flight
             send, and in the tree of the reference block the wallet
-            anchors to. The balance says spendable exactly when a build
-            can select the money.
+            anchors to, and whose membership path the wallet's curve tree
+            can serve. The balance says spendable exactly when a build can
+            select the money.
+        syncing:
+          $ref: "#/components/schemas/AtomicUnits"
+          description: >
+            Spendable by that rule and not yet: the wallet is still syncing
+            the output's membership data (after it opens, until its first
+            refresh registers what it holds, or while it catches up). A send
+            leaves it out; one that needs it is refused -29111. In the
+            balance. Always present; "0" is a true zero.
         incoming:
           $ref: "#/components/schemas/AtomicUnits"
           description: >

@@ -34,15 +34,15 @@ use shekyl_crypto_pq::multisig_receive::{
     GroupScanKeys,
 };
 use shekyl_crypto_pq::output::{compute_output_key_image, recover_combined_ss};
-use shekyl_curve_tree::{ChunkLeaf, PathParts};
+use shekyl_curve_tree::{LeafSlot, WidePath};
 use shekyl_fcmp::frost_sal::{dealer_split, threshold_keys, Ed25519T, ThresholdKeys};
-use shekyl_fcmp::proof::{BranchLayer, ProveInputLeafChunk};
+use shekyl_fcmp::proof::ProveInputLeafChunk;
 use shekyl_fcmp::tree::{
     build_layers, construct_leaf, ed25519_point_to_selene_scalar, key_image_generator,
     selene_point_to_helios_scalar,
 };
 use shekyl_multisig::{MemberFile, MemberSecrets};
-use shekyl_types::{CommitmentBytes, CurveTreeRoot, OneTimePubkey};
+use shekyl_types::CurveTreeRoot;
 
 pub mod wallet;
 
@@ -258,7 +258,7 @@ pub struct Paid {
     pub chunks: Vec<ProveInputLeafChunk>,
     /// The public path both outputs have in the tree (they share one leaf
     /// chunk), as parts a test batch is built from.
-    pub path: PathParts,
+    pub path: WidePath,
 }
 
 /// The amounts [`pay_group_twice`] pays, in output order.
@@ -322,20 +322,15 @@ pub fn pay_group_twice(address: &MultisigAddressPayload, files: &[MemberFile]) -
 fn tree(
     outputs: &[(MultisigOutputData, u64, u64)],
     scans: &[Scanned],
-) -> (CurveTreeRoot, u8, Vec<ProveInputLeafChunk>, PathParts) {
-    let leaf_outputs: Vec<([u8; 32], [u8; 32], [u8; 32])> = outputs
+) -> (CurveTreeRoot, u8, Vec<ProveInputLeafChunk>, WidePath) {
+    let leaves: Vec<LeafSlot> = outputs
         .iter()
-        .map(|(out, _, _)| {
-            (
-                out.output_key,
-                key_image_generator(&out.output_key),
-                out.commitment,
-            )
+        .map(|(out, _, _)| LeafSlot {
+            output_key: out.output_key,
+            key_image_gen: key_image_generator(&out.output_key),
+            commitment: out.commitment,
+            cm_x: ed25519_point_to_selene_scalar(&out.pqc_leaf.point).unwrap(),
         })
-        .collect();
-    let leaf_cm_x: Vec<[u8; 32]> = outputs
-        .iter()
-        .map(|(out, _, _)| ed25519_point_to_selene_scalar(&out.pqc_leaf.point).unwrap())
         .collect();
     let leaf_scalars: Vec<[u8; 32]> = outputs
         .iter()
@@ -356,38 +351,18 @@ fn tree(
     let root = CurveTreeRoot::from_bytes(layers[1][0]);
     let depth = u8::try_from(layers.len()).unwrap();
     let helios_chunk = vec![selene_point_to_helios_scalar(&layers[0][0]).unwrap()];
+    // The tree is real and its root is the fold of these branches, but the
+    // path is written out rather than assembled from a client, so a batch
+    // of it is built through the test-only constructor (R-25, R-26).
+    let path = WidePath::from_narrow(&leaves, &[], &[helios_chunk]).unwrap();
     let chunks = outputs
         .iter()
         .zip(scans)
         .map(|((out, _, _), s)| ProveInputLeafChunk {
             pqc_leaf_commitment: out.pqc_leaf.point,
             pqc_leaf_blind: *s.blind,
-            leaf_outputs: leaf_outputs.clone(),
-            leaf_cm_x: leaf_cm_x.clone(),
-            c1_branch_layers: vec![],
-            c2_branch_layers: vec![BranchLayer {
-                siblings: helios_chunk.clone(),
-            }],
+            path: path.clone(),
         })
         .collect();
-    // The tree is real and its root is the fold of these branches, but the
-    // path is written out rather than assembled from a client, so a batch
-    // of it is built through the test-only constructor (R-25, R-26).
-    let path = PathParts {
-        leaf_chunk: leaf_outputs
-            .iter()
-            .zip(&leaf_cm_x)
-            .map(
-                |(&(output_key, key_image_gen, commitment), &cm_x)| ChunkLeaf {
-                    output_key: OneTimePubkey::from_bytes(output_key),
-                    key_image_gen,
-                    commitment: CommitmentBytes::from_bytes(commitment),
-                    cm_x,
-                },
-            )
-            .collect(),
-        c1_layers: vec![],
-        c2_layers: vec![helios_chunk],
-    };
     (root, depth, chunks, path)
 }

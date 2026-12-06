@@ -169,8 +169,8 @@ impl<P: Pow> Pow for Clocked<P> {
         self.pow.permits()
     }
 
-    fn derives(&self) -> crate::metrics::Derives {
-        self.pow.derives()
+    fn hasher_reading(&self) -> crate::metrics::HasherReading {
+        self.pow.hasher_reading()
     }
 
     fn unlent<R>(&self, job: impl for<'job> FnOnce(&LendJob<'job, P::Fault>) -> R) -> R {

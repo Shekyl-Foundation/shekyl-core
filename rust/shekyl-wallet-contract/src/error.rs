@@ -2887,6 +2887,9 @@ impl From<DrainToPrincipalError> for WalletRpcError {
             DrainToPrincipalError::Unanchorable { detail } => Self::DrainUnanchorable { detail },
             DrainToPrincipalError::InFlight => Self::DrainInFlight,
             DrainToPrincipalError::InputRaced => Self::DrainInputRaced,
+            // The send path's code and remedy: a persona output the curve
+            // tree registers at the next refresh (`CA-7`).
+            DrainToPrincipalError::Syncing => Self::SpendUnavailableRebuilding,
             // A zero payment is a malformed request (`-32602`), never
             // `-29101` — "lower the payment" is unsatisfiable at zero
             // (rule 82). The `drain` handler already refuses zero at its
@@ -3681,6 +3684,14 @@ mod tests {
         for (err, code) in table {
             assert_eq!(err.code().as_i32(), code, "{err:?}");
         }
+        // A drain input the curve tree has not registered yet takes the send
+        // path's code and remedy (`CA-7`), never a drain-only code.
+        assert_eq!(
+            WalletRpcError::from(DrainToPrincipalError::Syncing)
+                .code()
+                .as_i32(),
+            -29111
+        );
 
         // The shared-code pair keeps distinct remedies — structurally, in
         // `data.cause` (automation must never have to parse the prose), and

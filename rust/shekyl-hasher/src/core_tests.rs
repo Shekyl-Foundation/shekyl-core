@@ -441,6 +441,8 @@ struct World {
     /// Caches the core freed whose drop the shell has not reported: the
     /// model's own ledger, so I1 does not rest on the core's count.
     freed: Vec<Seedhash>,
+    /// The most requests `pending` has held after any event.
+    pending_max: usize,
 }
 
 impl World {
@@ -779,6 +781,25 @@ fn run_sequence(ops: &[Op]) -> Result<(), TestCaseError> {
         // the claim term from `Core::quiet`.
         let at_rest = world.quiet() && world.claimed.is_none() && world.deriving.is_none();
         prop_assert_eq!(world.core.quiet(), at_rest, "quiet after {:?}", op);
+        // The published `waiting` is the model's own count of requests
+        // neither granted nor left. Red edit: count only the fifo in
+        // `Core::waiting`.
+        prop_assert_eq!(
+            world.core.waiting(),
+            world.pending.len(),
+            "waiting after {:?}",
+            op
+        );
+        // The published `waiting_max` is the most the model has counted
+        // waiting after any event. Red edit: drop the raise at the end
+        // of `Core::request`.
+        world.pending_max = world.pending_max.max(world.pending.len());
+        prop_assert_eq!(
+            world.core.waiting_max(),
+            world.pending_max,
+            "waiting_max after {:?}",
+            op
+        );
         // A job that waits always shows: no published state has a
         // waiter beside caches that are all warm.
         prop_assert!(

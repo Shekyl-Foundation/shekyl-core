@@ -361,6 +361,7 @@ impl OpenSpend {
 mod tests {
     use super::*;
     use crate::types::SignedProofs;
+    use shekyl_fcmp::wide_path::{WidePath, PADDING_LEAF};
     use shekyl_fcmp::PqcKeyScalar;
     use shekyl_types::{BlockHash, KeyImage};
     use shekyl_units::AtomicUnits;
@@ -410,9 +411,7 @@ mod tests {
             commitment_mask: [0; 32],
             combined_ss: vec![0; 64],
             output_index: 0,
-            leaf_chunk: Vec::new(),
-            c1_layers: Vec::new(),
-            c2_layers: Vec::new(),
+            path: WidePath::from_narrow(&[PADDING_LEAF], &[], &[]).expect("one leaf fits a chunk"),
         }
     }
 

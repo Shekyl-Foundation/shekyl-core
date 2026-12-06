@@ -119,21 +119,8 @@ pub(crate) fn validate_inputs(
         });
     }
 
-    let selene_chunk_width = shekyl_fcmp::SELENE_CHUNK_WIDTH;
-
     // --- Per-input structural checks ---
     for (i, inp) in inputs.iter().enumerate() {
-        if inp.leaf_chunk.is_empty() {
-            return Err(TxBuilderError::EmptyLeafChunk { index: i });
-        }
-        if inp.leaf_chunk.len() > selene_chunk_width {
-            return Err(TxBuilderError::LeafChunkTooLarge {
-                index: i,
-                count: inp.leaf_chunk.len(),
-                max: selene_chunk_width,
-            });
-        }
-
         // Branch layer consistency with tree depth (= upstream layers count).
         //
         // tree_depth here is the upstream library's `layers` value, which
@@ -151,8 +138,8 @@ pub(crate) fn validate_inputs(
         // same inversion, so the two agreed with each other while disagreeing
         // with the real curve-tree layer parity — the real `assemble_paths`
         // surfaced it.)
-        let c1 = inp.c1_layers.len();
-        let c2 = inp.c2_layers.len();
+        let c1 = inp.path.c1.len();
+        let c2 = inp.path.c2.len();
         let branch_count = (tree.tree_depth as usize).saturating_sub(1);
         let expected_c1 = branch_count / 2;
         let expected_c2 = branch_count.div_ceil(2);
