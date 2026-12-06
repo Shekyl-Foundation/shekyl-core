@@ -134,6 +134,7 @@ mod genesis_pin;
 mod header_facts;
 mod header_ladder;
 mod header_path;
+mod lone;
 mod policy;
 mod reorg;
 mod rule_set;
@@ -205,6 +206,7 @@ pub use header_path::{
     bind_body, form_header, judge_header, judge_header_cheap, HeaderJudged, HeaderProspect,
     ProspectFault,
 };
+pub use lone::{judge_lone_against, judge_lone_stateless, AgainstPass, StatelessPass};
 pub use policy::{policy_form, PolicyRefused};
 pub use relay_floor::{
     fee_ladder_at, fee_operands_at, relay_floor_at, relay_floor_under, relay_floor_window,
@@ -254,8 +256,8 @@ pub use trust::Trust;
 #[cfg(any(test, feature = "harness"))]
 pub use trust::HARNESS_NETWORK_ID;
 pub use validate::{
-    form, form_judged, judge_lone_against, judge_lone_stateless, judge_slot_stateless, tx_against,
-    tx_form, validate, validate_with_memo, AgainstPass, FormClaims, StatelessPass,
+    form, form_judged, judge_slot_stateless, tx_against, tx_form, validate, validate_with_memo,
+    FormClaims,
 };
 pub use verdict::{refused, ChainValid, InvalidBlock, Locus, TxSlot, Verdict};
 pub use view::{

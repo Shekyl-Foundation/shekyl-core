@@ -178,9 +178,14 @@ impl Owner {
                 return;
             };
             if let Ok(pass) = &step1 {
-                if !pass.holds_under(&tx, at.rule_set(), self.pool.network(), at.claims()) {
-                    // The owner never runs a proof: the claim moved, so it
-                    // goes back to a worker.
+                // A reference that left the window still stands, without its
+                // proof, and the door refuses it on the view-bound half.
+                // A different claim, or a different rule set, does not.
+                if pass
+                    .standing_under(&tx, at.rule_set(), self.pool.network(), at.claims())
+                    .is_none()
+                {
+                    // The owner never runs a proof: step 1 runs again.
                     self.kept.remove(&tx.txid_parts().hash);
                     self.rerun.push_back(InFlight {
                         tx,

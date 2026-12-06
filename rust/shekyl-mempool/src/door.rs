@@ -44,6 +44,10 @@
 //! reconcile, a batch of carried bodies, the relayed lane between tip
 //! moves — reads it once and hands it to each judgement.
 //!
+//! A reconcile offers each held entry to [`rejudge`]. When the chain only
+//! grew under the entry, that keeps a spend whose pass stands, the policy
+//! alone run; every other entry is [`judge`].
+//!
 //! Steps 2 and 3 read the view step 1's claim was read off: [`judge`]
 //! refuses an [`AtTip`] read at another tip than its view's, as
 //! [`DoorFault::TipMoved`]. A [`Stale`](shekyl_chain_rules::Stale) from the
@@ -54,15 +58,16 @@
 
 use shekyl_chain_rules::{
     judge_lone_against, judge_lone_stateless, policy_form, relay_floor_window, AdmissionPolicy,
-    AgainstPass, AtHeight, ChainView, EmissionProofs, Fault, InvalidBlock, PolicyCoverage,
-    PolicyRefused, ReferenceClaims, RuleSet, StatelessPass, Tip, ViewRead,
+    AgainstPass, AtHeight, ChainView, ClaimProofs, EmissionProofs, Fault, InvalidBlock,
+    PolicyCoverage, PolicyRefused, ReferenceClaims, RuleSet, StatelessPass, Tip, ViewRead,
 };
 use std::sync::Arc;
 
 use shekyl_network::NetworkId;
-use shekyl_types::BlockHeight;
+use shekyl_types::{BlockHeight, KeyImage};
 use shekyl_wire::Transaction;
 
+use crate::committed::Extension;
 use crate::view::{KeyImages, PoolView};
 
 /// What the door decided about one transaction.
@@ -359,18 +364,111 @@ pub fn judge<'id, V: ChainView<'id>>(
     })
 }
 
-/// Step 3 alone, over `at`'s relay floors: [`judge`]'s, and a reconcile's
-/// for a spend whose steps 1 and 2 stand by lookup ([`crate::committed`]).
+/// Step 3 alone, over `at`'s relay floors: [`judge`]'s third call, and
+/// [`rejudge`]'s when a spend's pass stands on the extension.
 ///
 /// # Errors
 ///
 /// The policy's refusal.
-pub(crate) fn policy_at(
+fn policy_at(
     tx: &Transaction,
     at: &AtTip,
     policy: &AdmissionPolicy,
 ) -> Result<PolicyCoverage, PolicyRefused> {
     policy_form(tx, policy, at.floors())
+}
+
+/// One held entry as [`rejudge`] sees it: the body, the key images it
+/// spends, what its last admission kept, and a step 1 planted outside the
+/// lock (`None` when the entry's own pass is the one to use).
+pub(crate) struct HeldFacts<'a> {
+    pub(crate) tx: &'a Transaction,
+    pub(crate) images: &'a [KeyImage],
+    pub(crate) kept: Kept,
+    pub(crate) staged: Option<Result<StatelessPass, InvalidBlock>>,
+}
+
+/// What [`rejudge`] decided about one held entry.
+pub(crate) enum Rejudged {
+    /// The pass stood on the extension, so only the policy ran. `Ok` is the
+    /// entry's own [`Kept`]. `Err` is the policy's refusal. Steps 1 and 2
+    /// did not run either way.
+    Lookup(Result<Kept, PolicyRefused>),
+    /// The door's three steps admitted it.
+    Admitted {
+        /// What the next judgement keeps.
+        kept: Kept,
+        /// J25 stood on the proofs kept from the last judgement.
+        claim_kept: bool,
+    },
+    /// The chain already holds the transaction.
+    Mined,
+    /// A step refused it.
+    Refused(Judged),
+}
+
+/// Re-judge one held entry at `at`.
+///
+/// When `extension` says the chain only grew and `facts` carries nothing
+/// planted, a spend whose pass stands on that extension and whose key
+/// images no block on the way spent is kept under the policy alone. Every
+/// other entry is [`judge`], after the mined check, so a refusal is the
+/// door's own. A planted step 1 is a first reconcile and goes to [`judge`].
+///
+/// # Errors
+///
+/// As [`judge`], plus the view's fault from the mined check.
+pub(crate) fn rejudge<'id, V: ChainView<'id>>(
+    facts: &HeldFacts<'_>,
+    chain: &V,
+    at: &AtTip,
+    pool: &KeyImages,
+    network: &NetworkId,
+    policy: &AdmissionPolicy,
+    extension: Option<&Extension>,
+) -> Result<Rejudged, DoorFault<V::Fault>> {
+    if facts.staged.is_none() {
+        if let (Some(extension), Some(pass)) = (extension, facts.kept.pass) {
+            let stands = !extension.spent_any(facts.images)
+                && pass.stands_on_extension(facts.tx, at.rule_set(), network, at.claims());
+            if stands {
+                return Ok(Rejudged::Lookup(
+                    policy_at(facts.tx, at, policy).map(|_| facts.kept),
+                ));
+            }
+        }
+    }
+    let txid = facts.tx.txid_parts().hash;
+    if chain
+        .has_transaction(&txid)
+        .map_err(|fault| DoorFault::Chain(Fault::View(fault)))?
+    {
+        return Ok(Rejudged::Mined);
+    }
+    let judged = if let Some(Err(refused)) = facts.staged {
+        Judged::Stateless(refused)
+    } else {
+        let pass = match facts.staged {
+            Some(Ok(pass)) => Some(pass),
+            _ => facts.kept.pass,
+        };
+        judge(
+            facts.tx,
+            chain,
+            at,
+            pool,
+            network,
+            policy,
+            Kept { pass, ..facts.kept },
+        )?
+    };
+    Ok(match judged {
+        Judged::Admitted { pass, against, .. } => Rejudged::Admitted {
+            claim_kept: matches!(against.claim_proofs(), Some(ClaimProofs::Kept(_))),
+            kept: Kept::admitted(&pass, &against),
+        },
+        refused => Rejudged::Refused(refused),
+    })
 }
 
 #[cfg(test)]

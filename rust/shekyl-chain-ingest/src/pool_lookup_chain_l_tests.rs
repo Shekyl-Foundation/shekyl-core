@@ -470,14 +470,14 @@ async fn over_chain_l_a_reconcile_by_lookup_leaves_the_pool_the_door_does() {
         pair.reconcile(&store, &rules, &mut tally);
         pair.offer(&store, &rules, &returned, &mut tally);
     }
-    eprintln!(
-        "chain L under two pools: {tally:?}, {switches} switches, tip {:?}",
-        tip_of(&store)
-    );
-
     // The subject (rule 47): the lookup ran, kept entries, and every cause
     // a regtest chain produces was decided on a reconcile that looked up.
-    assert!(tally.admitted > 0, "the pools held transactions");
+    // The census rides on the failure, so a miss names what the replay did.
+    let tip = tip_of(&store);
+    assert!(
+        tally.admitted > 0,
+        "the pools held transactions: {tally:?}, {switches} switches, tip {tip:?}"
+    );
     assert!(rival.is_some(), "L lists a coinbase spend to rival");
     assert!(
         tally.lookups > 0 && tally.stood > 0,
