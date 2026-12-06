@@ -12,7 +12,7 @@ use hyper::body::Bytes;
 use shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE;
 use shekyl_rpc_channel::SESSIONS_PER_CLIENT;
 use shekyl_rpc_grants::GrantSet;
-use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{watch, Semaphore};
 
 use super::handshake::ChannelTarget;
 use super::session::Session;
@@ -110,11 +110,13 @@ struct PoolState {
     granted: Option<(GrantSet, GrantSet)>,
 }
 
-/// A session lent by the pool; given back with [`Pool::give_back`].
+/// A session lent by the pool; given back with [`Pool::give_back`]. Its
+/// permit is the session's place: a lent session dropped instead, its
+/// caller cancelled or its exchange failed, closes, and frees the permit
+/// only once its connection has ended.
 pub struct Lent {
     session: Session,
     generation: u64,
-    _slot: OwnedSemaphorePermit,
 }
 
 impl Lent {
@@ -218,19 +220,6 @@ async fn sweep(pool: Weak<Pool>) {
     }
 }
 
-/// Close a session that is not lent again, and free its permit only once
-/// its connection has ended: a lend waiting for the permit would otherwise
-/// dial while the node still counts the closed session. The close runs on
-/// its own task, so no caller waits for it; the permit is held for exactly
-/// as long as the session's connection lives.
-fn close_then_free(lent: Lent) {
-    let Lent { session, _slot, .. } = lent;
-    tokio::spawn(async move {
-        session.close().await;
-        drop(_slot);
-    });
-}
-
 impl Pool {
     /// A pool to `target` asking for `request` on every session. Nothing is
     /// dialed until [`Self::open_kept`] or the first [`Self::lend`].
@@ -247,10 +236,10 @@ impl Pool {
     }
 
     /// Close each idle session of an earlier generation, and each extra
-    /// idle past [`EXTRA_SESSION_IDLE`], on a free permit, freed only once
-    /// the close is sent ([`close_then_free`]), so no lend
-    /// dials while the node still counts it. With no permit free, every
-    /// session is lent and none is idle.
+    /// idle past [`EXTRA_SESSION_IDLE`], on a free permit that the session
+    /// keeps until its connection has ended, so no lend dials while that
+    /// connection lives. With no permit free, every session is lent and
+    /// none is idle.
     fn close_expired(&self) {
         let now = tokio::time::Instant::now();
         while let Ok(slot) = Arc::clone(&self.slots).try_acquire_owned() {
@@ -271,19 +260,11 @@ impl Pool {
                     |idle| now.duration_since(idle.since) >= EXTRA_SESSION_IDLE,
                 )
             };
-            let Some(Idle {
-                session,
-                generation,
-                ..
-            }) = expired
-            else {
+            let Some(Idle { mut session, .. }) = expired else {
                 return;
             };
-            close_then_free(Lent {
-                session,
-                generation,
-                _slot: slot,
-            });
+            session.take_place(slot);
+            drop(session);
         }
     }
 
@@ -301,8 +282,8 @@ impl Pool {
     /// Either closes it on a permit that frees only once its connection has
     /// ended; a lend that took one waits for a permit again. So the pool
     /// never holds more than [`SESSIONS_PER_CLIENT`] sessions across the
-    /// renewal, and never dials one past them while the node may still
-    /// count a closed one.
+    /// renewal, and never dials one past them while a closed one's
+    /// connection lives.
     pub fn renew(&self) {
         let mut state = self.state();
         state.generation += 1;
@@ -354,8 +335,8 @@ impl Pool {
     /// the handshake deadline. An idle session of an earlier generation is
     /// closed on the permit the lend took, which frees once its connection
     /// has ended; the lend then waits for a permit again, within the same
-    /// deadline, so it never dials while the node may still count the
-    /// closed session, and never waits for the close itself.
+    /// deadline, so it never dials while the closed session's connection
+    /// lives, and never waits for the close itself.
     ///
     /// # Errors
     ///
@@ -383,22 +364,19 @@ impl Pool {
                 let mut state = self.state();
                 take_idle(&mut state).map(|(session, of)| (session, of == state.generation, of))
             };
-            let (session, generation) = match idle {
+            let (mut session, generation) = match idle {
                 Some((session, true, generation)) => (session, generation),
-                Some((stale, false, generation)) => {
-                    close_then_free(Lent {
-                        session: stale,
-                        generation,
-                        _slot: slot,
-                    });
+                Some((mut stale, false, _)) => {
+                    stale.take_place(slot);
+                    drop(stale);
                     continue;
                 }
                 None => self.open_session().await?,
             };
+            session.take_place(slot);
             return Ok(Lent {
                 session,
                 generation,
-                _slot: slot,
             });
         }
     }
@@ -431,14 +409,14 @@ impl Pool {
             }
             ExchangeEnd::HungUp => Err(self.closed_exchange(lent).await),
             ExchangeEnd::Budget => {
-                close_then_free(lent);
+                drop(lent);
                 Err(ChannelFault::Budget)
             }
             ExchangeEnd::Failed(fault) => {
                 if fault.keeps_session() {
                     self.give_back(lent);
                 } else {
-                    close_then_free(lent);
+                    drop(lent);
                 }
                 Err(fault)
             }
@@ -446,32 +424,35 @@ impl Pool {
     }
 
     /// Give a session back after its exchange. A closed one is dropped.
+    /// The permit is freed after the session is parked, so a lend it wakes
+    /// finds the session idle rather than dialing another.
     pub fn give_back(&self, lent: Lent) {
         let Lent {
-            session,
+            mut session,
             generation,
-            _slot,
         } = lent;
+        let place = session.leave_place();
         store_idle(&mut self.state(), session, generation);
+        drop(place);
     }
 
     /// A closed exchange can be the first evidence of revocation. Recheck
-    /// admission while holding this session's permit. The original call is
-    /// never resent. A session the recheck opens is parked for the next call.
+    /// admission on this session's permit: the node ended the session, so
+    /// its place is the recheck's. The original call is never resent. A
+    /// session the recheck opens is parked for the next call.
     pub(super) async fn closed_exchange(&self, lent: Lent) -> ChannelFault {
-        let Lent { session, _slot, .. } = lent;
+        let Lent { mut session, .. } = lent;
+        let place = session.leave_place();
         drop(session);
-        match recheck_end(self.open_session().await) {
+        let fault = match recheck_end(self.open_session().await) {
             Ok((session, generation)) => {
-                self.give_back(Lent {
-                    session,
-                    generation,
-                    _slot,
-                });
+                store_idle(&mut self.state(), session, generation);
                 ChannelFault::Closed
             }
             Err(fault) => fault,
-        }
+        };
+        drop(place);
+        fault
     }
 
     /// Open a session, in the generation the pool is in as the open begins,

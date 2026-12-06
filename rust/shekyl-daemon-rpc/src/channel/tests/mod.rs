@@ -564,10 +564,9 @@ async fn a_renewed_pool_lends_no_old_session_and_stays_inside_the_cap() {
 /// three new ones. The old session's permit is held while its connection
 /// lives: a lend past the cap waits, and the node never counts more than
 /// the cap. Once the old runtime runs, the close ends and the waiting lend
-/// is served. Red edits: bound the close's wait again (the waiting lend
-/// dials while the node still counts the old session, and is refused);
-/// close the stale session in `lend` itself (the lend waits on the
-/// stopped runtime).
+/// is served. Red edit: free a session's place as it is dropped
+/// (`Session::drop` taking the place out first), and the waiting lend dials
+/// while the node still counts the old session, and is refused.
 #[test]
 fn a_closed_session_frees_its_permit_only_once_its_connection_has_ended() {
     let node = tokio::runtime::Builder::new_multi_thread()
@@ -650,6 +649,95 @@ fn a_closed_session_frees_its_permit_only_once_its_connection_has_ended() {
             .expect("the old session's permit is the waiting lend's once it closed")
             .expect("joined");
         assert_eq!(last.session().granted(), Preset::View.grants());
+        open_comes_to(cap).await;
+        drop(last);
+        drop(held);
+    });
+}
+
+/// **A dropped lend keeps its place until its connection has ended, even
+/// when that connection's runtime shuts down** (Copilot on #1642). A
+/// session is lent on a runtime that is then not run, and dropped without
+/// being given back, as a cancelled caller drops it: the abort that closes
+/// it waits for that runtime. Three more lends fill the cap; a fifth waits
+/// while the dropped session's connection lives, and the node never counts
+/// more than the cap. The runtime is then shut down, which drops the
+/// connection with its task, and the waiting lend is served. Red edit: free
+/// a session's place as it is dropped (`Session::drop` taking the place
+/// out first), and the fifth lend dials while the node still counts the
+/// dropped session, and is refused.
+#[test]
+fn a_dropped_lend_keeps_its_place_until_its_connection_has_ended() {
+    let node = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("the node's runtime");
+    let stopped = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("the stopped runtime");
+    let served = node.block_on(Served::start(false));
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::View]);
+    let pool = pool_to(&served, key, GrantSet::ALL);
+    let cap = shekyl_rpc_channel::SESSIONS_PER_CLIENT;
+    let open_comes_to = |want: usize| {
+        let sessions = Arc::clone(&served.channel.sessions);
+        async move {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while sessions.open(&fingerprint) != want {
+                assert!(
+                    Instant::now() < deadline,
+                    "the node holds {} sessions, not {want}",
+                    sessions.open(&fingerprint)
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    let lend = || {
+        let pool = Arc::clone(&pool);
+        async move {
+            let mut lent = pool.lend().await.expect("a session");
+            lent.session()
+                .confirm()
+                .await
+                .expect("admitted, inside the cap");
+            lent
+        }
+    };
+
+    // The dropped session: its connection is driven by `stopped`, which
+    // runs only inside this `block_on`, and is never given back.
+    let dropped = stopped.block_on(lend());
+    drop(dropped);
+
+    let (held, waiting) = node.block_on(async {
+        let mut held = Vec::new();
+        for _ in 1..cap {
+            held.push(lend().await);
+        }
+        open_comes_to(cap).await;
+        let waiting = tokio::spawn(lend());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the dropped session's place is held while its connection lives"
+        );
+        assert_eq!(served.channel.sessions.open(&fingerprint), cap);
+        (held, waiting)
+    });
+
+    // The runtime shuts down: its tasks are dropped, the connection with
+    // them.
+    drop(stopped);
+    node.block_on(async {
+        let last = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the dropped session's place is the waiting lend's once it ended")
+            .expect("joined");
         open_comes_to(cap).await;
         drop(last);
         drop(held);
