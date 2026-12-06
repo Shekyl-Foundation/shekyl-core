@@ -840,12 +840,18 @@ mod tests {
         assert_eq!(fault, revoked);
     }
 
-    /// A pool on this runtime to a loopback port nothing listens on.
+    /// A pool on this runtime to a loopback port nothing listens on: an
+    /// open is refused at once.
     fn pool_to_nothing() -> Arc<Pool> {
-        use shekyl_rpc_channel::handshake::StaticKeypair;
         let silent = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
             .expect("a free loopback port");
+        pool_at(silent)
+    }
+
+    /// A pool on this runtime to `at`.
+    fn pool_at(at: std::net::SocketAddr) -> Arc<Pool> {
+        use shekyl_rpc_channel::handshake::StaticKeypair;
         Pool::new(
             Handle::current(),
             ChannelTarget::new(
@@ -855,7 +861,7 @@ mod tests {
                     .public()
                     .clone(),
                 StaticKeypair::generate().expect("a client key"),
-                super::super::Leg::ip(silent, None),
+                super::super::Leg::ip(at, None),
             ),
             GrantSet::EMPTY,
         )
@@ -1000,7 +1006,9 @@ mod tests {
     /// waits, and another waiter queues for a permit behind it. The lend is
     /// woken as if a session were parked, finds none, and waits again; a
     /// permit then comes free and is the lend's, not the later waiter's.
-    /// Red edit: in `lend`, acquire anew on each wait.
+    /// The node is a port that takes the connection and never answers, so
+    /// the lend's open holds the permit for the test's length. Red edit:
+    /// in `lend`, acquire anew on each wait.
     #[tokio::test]
     async fn a_woken_lend_keeps_its_place_for_a_permit() {
         let settle = || async {
@@ -1008,7 +1016,8 @@ mod tests {
                 tokio::task::yield_now().await;
             }
         };
-        let pool = pool_to_nothing();
+        let unanswering = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let pool = pool_at(unanswering.local_addr().expect("its address"));
         let every = u32::try_from(SESSIONS_PER_CLIENT).expect("a small cap");
         let mut held = Arc::clone(&pool.slots)
             .try_acquire_many_owned(every)
