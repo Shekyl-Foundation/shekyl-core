@@ -171,13 +171,14 @@ The actor's loop only takes lists, grants and releases leases, and queues builds
 
 ### 5.6 Publication
 
-The actor publishes `Resident` on a watch after every change: each place's seed and whether it is `Warm`, `Leased`, `Building` or `Retiring` (freed, its cache being dropped), with the count of builds and their total time, and `quiet`.
+The actor publishes `Resident` on a watch after every change: each place's seed and whether it is `Warm`, `Leased`, `Building` or `Retiring` (freed, its cache being dropped), with the count of builds and their total time, the jobs waiting for a cache now and at most, and `quiet`.
 
 - **`quiet` is the core's fact, not a reader's guess.** It is true when no job waits, no lease is out, the builder holds no claim, and every place is built and held: nothing reserved, deriving or being returned. The core sets it under its lock with every change. A quiet actor holds exactly the seeds its last list names (HA-R5), which `Ranked::seeds` gives a caller to compare; a reader that watched for unchanged warm places would be reading time, and a parked job is not a change.
 
 - **The place count is its length:** the quantity HA-R2 caps, an upper bound on the RandomX cache memory, never a reading of it. A place reserved for a build counts, and so does a derive still filling its pages, and a cache whose 256 MiB is still being returned. It is what the memory budget is checked against (PB-R1). `daemon_status` reports it as `randomx_cache_places`, in the part shown to `status`, beside `data_size`: the node's status facts read the watch when the call is made, and nothing else counts places. A caller without the grant gets no part.
 - **The tip follower reads it for the template's seed.** A seed is ready when its place is `Warm` or `Leased`. The follower first has the list name the tip's seeds (§5.1), then builds; when the build finds the seed still building it leaves the current job and waits on the watch for that seed, and builds again when it is built. It waits on the watch only then: a `Resident` change is every lease taken and returned.
 - **`builds` and `build_ns` are the one source of derive counts.** The ingest's metrics sink counts hashes and each job's wait for its lease, and its artifact reads the derives from here.
+- **`waiting` and `waiting_max` are the backlog.** `waiting` counts the jobs asked for and not yet granted, in both collections: queued for a place (HA-R8), or for their seed's build. `waiting_max` is the most it has counted at once. Both are the core's counts, set under its lock with every change, like `quiet`. A test that needs a job queued waits on `waiting`, not on time. The metrics artifact carries both (`jobs_waiting`, `jobs_waiting_max`). It is written at rest, where the high-water mark is the reading that shows whether jobs queued behind the cap.
 - **Nothing waits on a seed it found absent.** A span's forms and chain sync's proofs are jobs, and a job waits for its own build.
 
 ### 5.7 Stop

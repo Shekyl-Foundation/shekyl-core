@@ -304,7 +304,7 @@ async fn a_job_answers_in_item_order_and_ends_at_its_first_refusal() {
         "{results:?}"
     );
     assert!(
-        rig.metrics.snapshot(rig.pow.derives()).hashes <= 4,
+        rig.metrics.snapshot(rig.pow.hasher_reading()).hashes <= 4,
         "nothing past the refusal is taken"
     );
 }
@@ -528,6 +528,14 @@ async fn an_evidence_check_runs_after_the_one_job_ahead_of_it_not_the_stream() {
         "the check runs after the one job ahead of it"
     );
     rig.quiet_on(&[1, 2]);
+    // The profile carries the backlog it saw: none at rest, and the check
+    // with the stream behind it at most.
+    let profile = rig.pow.artifact();
+    assert_eq!(
+        (profile.jobs_waiting, profile.jobs_waiting_max),
+        (0, 4),
+        "the artifact reads the hasher's backlog"
+    );
 }
 
 /// `RANDOMX_CACHE_ACTOR.md` §8, HA-R7: two jobs outside the window while

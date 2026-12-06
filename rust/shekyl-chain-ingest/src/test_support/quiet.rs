@@ -176,6 +176,7 @@ mod quiet_wait {
             builds: 0,
             build_ns: 0,
             waiting: 0,
+            waiting_max: 0,
             quiet: false,
         }
     }

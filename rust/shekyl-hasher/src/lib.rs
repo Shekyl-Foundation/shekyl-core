@@ -193,6 +193,11 @@ pub struct Resident {
     /// set under its lock with every change, so a reader sees a job queued
     /// once its request has returned to waiting, never by a guess at time.
     pub waiting: usize,
+    /// The most jobs [`Resident::waiting`] has counted at once since the
+    /// hasher started: the backlog's high-water mark, the operational
+    /// reading of it (the metrics artifact's `jobs_waiting_max`), which a
+    /// reading taken at rest still carries.
+    pub waiting_max: usize,
     /// Nothing is in motion: no job waits, no lease is out, no build is
     /// reserved or deriving, and no freed cache is still being returned.
     /// The core's fact, set under its lock with every change. A quiet
@@ -210,6 +215,7 @@ impl Default for Resident {
             builds: 0,
             build_ns: 0,
             waiting: 0,
+            waiting_max: 0,
             quiet: true,
         }
     }
@@ -486,6 +492,7 @@ impl Shared {
             builds: state.builds,
             build_ns: state.build_ns,
             waiting: state.core.waiting(),
+            waiting_max: state.core.waiting_max(),
             quiet: state.core.quiet(),
         };
         self.resident.send_if_modified(|current| {
