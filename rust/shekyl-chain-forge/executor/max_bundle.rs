@@ -844,6 +844,11 @@ impl Forge {
 
     /// The joins of personas `next..` that fit one block under half the
     /// room `limit` leaves past the coinbase, the rest of it ballast.
+    ///
+    /// Sourced through the ballast's spender, brought up to the tip: a
+    /// spender built over the whole chain for each join block would scan
+    /// every ballast output again, which a chain at the design load makes
+    /// most of the forging's time.
     async fn build_joins(
         &mut self,
         next: u32,
@@ -852,10 +857,27 @@ impl Forge {
         closes: &[ClosedShard],
         limit: u64,
     ) -> Result<Vec<Transaction>, ForgeFault> {
+        let mut ballast = self.ballast.take().ok_or_else(no_ballast)?;
+        ballast.sync(&self.chain);
+        let joins = self
+            .joins_over(&ballast.spender, next, personas, shards, closes, limit)
+            .await;
+        self.ballast = Some(ballast);
+        joins
+    }
+
+    /// [`Self::build_joins`] over `spender`, a spender at the tip.
+    async fn joins_over(
+        &mut self,
+        spender: &Spender,
+        next: u32,
+        personas: u32,
+        shards: &[u64],
+        closes: &[ClosedShard],
+        limit: u64,
+    ) -> Result<Vec<Transaction>, ForgeFault> {
         let connecting = self.connecting();
         let rate = self.scenario().connecting_default_rate().await;
-        let network = self.scenario().network_id();
-        let spender = Spender::on(network, &self.chain);
         let wallet = self.scenario().wallet();
         let holdings = shard_set(shards.to_vec());
         // Sized by the first persona's join over its own coinbase; every
@@ -895,7 +917,7 @@ impl Forge {
                 .iter()
                 .zip(draws)
                 .map(|(&(slot, coinbase), spend_seeds)| {
-                    let (spender, sized, holdings) = (&spender, &sized, &holdings);
+                    let (sized, holdings) = (&sized, &holdings);
                     scope.spawn(move || {
                         let persona = Persona::from_master(
                             &seeds.persona_master(slot),
