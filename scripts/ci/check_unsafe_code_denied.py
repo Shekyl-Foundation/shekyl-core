@@ -194,13 +194,30 @@ def _tree(text: str, i: int, close: str) -> tuple[list, int]:
             out.append(("punct", c))
 
 
+def _source_start(text: str) -> int:
+    """Where a source file's tokens start, as rustc reads it: past a UTF-8 byte-order mark, then
+    past a shebang line. `#!` opens a shebang unless the first token after it, past whitespace and
+    comments, is `[`, which makes it an inner attribute (rustc_lexer's `strip_shebang`; an
+    unclosed block comment is still a comment there, so it leaves a shebang)."""
+    i = 1 if text.startswith("﻿") else 0
+    if text.startswith("#!", i):
+        try:
+            j = _skip_trivia(text, i + 2)
+        except Unreadable:
+            j = len(text)
+        if not text.startswith("[", j):
+            nl = text.find("\n", i)
+            return len(text) if nl < 0 else nl
+    return i
+
+
 def inner_attributes(text: str) -> list[list]:
     """The inner attributes (`#![...]`) that open a source file, each as the token trees inside its
-    brackets. Comments and whitespace between them are skipped; the first other token ends the
-    list. String and char literals are read past, so a bracket or parenthesis inside one is not a
-    delimiter."""
+    brackets. A byte-order mark and a shebang line are passed first; comments and whitespace
+    between attributes are skipped; the first other token ends the list. String and char literals
+    are read past, so a bracket or parenthesis inside one is not a delimiter."""
     attrs = []
-    i = 0
+    i = _source_start(text)
     while True:
         i = _skip_trivia(text, i)
         if not text.startswith("#!", i):
@@ -319,11 +336,13 @@ def _check_package(p: dict, in_workspace: bool, failures: list[str]) -> int:
     return read
 
 
-def check(metadata: dict, outside: list[dict] = ()) -> tuple[list[str], int]:
-    """The violations, and how many workspace library and binary roots were read.
+def check(metadata: dict, outside: list[dict] = ()) -> tuple[list[str], int, int]:
+    """The violations, how many workspace library and binary roots were read, and how many
+    packages outside the workspace were examined.
 
-    `metadata` is the workspace's `cargo metadata`; `outside` holds one per package
-    outside it."""
+    `metadata` is the workspace's `cargo metadata`; `outside` holds one per manifest found
+    outside it. A package two of those name (a member of a nested workspace, found both as
+    itself and through its workspace) is examined once."""
     failures: list[str] = []
     workspace_manifest = os.path.join(metadata["workspace_root"], "Cargo.toml")
     where = os.path.relpath(workspace_manifest, ROOT)
@@ -337,10 +356,26 @@ def check(metadata: dict, outside: list[dict] = ()) -> tuple[list[str], int]:
     read = 0
     for p in sorted(packages, key=lambda p: p["name"]):
         read += _check_package(p, True, failures)
+    examined: set[str] = set()
     for meta in outside:
         for p in meta["packages"]:
-            _check_package(p, False, failures)
-    return failures, read
+            key = os.path.realpath(p["manifest_path"])
+            if key not in examined:
+                examined.add(key)
+                _check_package(p, False, failures)
+    return failures, read, len(examined)
+
+
+def refusal(read: int, examined: int) -> str | None:
+    """Why the gate's subject is absent, if it is (rule 47): no workspace root read, or no
+    package outside the workspace examined. A manifest outside it that names no package (an
+    empty virtual workspace) is no subject."""
+    if read == 0:
+        return "cargo metadata named no library or binary root"
+    if examined == 0:
+        return ("no package outside the workspace was examined "
+                "(the fuzz crates and the checkct probes are this gate's subject too)")
+    return None
 
 
 def outside_manifests(root: str, workspace_manifests: set[str]) -> list[str]:
@@ -375,13 +410,10 @@ def gate() -> int:
     except RuntimeError as err:
         print(f"unsafe_code deny: REFUSED: {err}", file=sys.stderr)
         return 1
-    failures, read = check(meta, others)
-    if read == 0:
-        print("unsafe_code deny: REFUSED: cargo metadata named no library or binary root", file=sys.stderr)
-        return 1
-    if not others:
-        print("unsafe_code deny: REFUSED: the walk found no package outside the workspace "
-              "(the fuzz crates and the checkct probes are this gate's subject too)", file=sys.stderr)
+    failures, read, examined = check(meta, others)
+    why = refusal(read, examined)
+    if why:
+        print(f"unsafe_code deny: REFUSED: {why}", file=sys.stderr)
         return 1
     members = len(meta["workspace_members"])
     if failures:
@@ -389,7 +421,7 @@ def gate() -> int:
         for f in failures:
             print(f"  {f}")
         return 1
-    print(f"unsafe_code deny: {members} workspace members and {len(others)} packages outside it take the "
+    print(f"unsafe_code deny: {members} workspace members and {examined} packages outside it take the "
           f"lint from their manifests; no root weakens it; all {read} library and binary roots deny it")
     return 0
 
@@ -515,6 +547,21 @@ def selftest() -> int:
         expect("an item allow in a test passes",
                violations({"t.rs": ("a", "test", "#[allow(unsafe_code)]\nfn t() {}\n")}) == [])
 
+        # What rustc passes before a file's first token: a byte-order mark, a shebang line.
+        bom, shebang = "﻿", "#!/usr/bin/env -S cargo +nightly -Zscript\n"
+        for name, prefix in (("a byte-order mark", bom), ("a shebang", shebang), ("both", bom + shebang)):
+            expect(f"a test root's allow after {name} is reported",
+                   len(violations({"t.rs": ("a", "test", prefix + "#![allow(unsafe_code)]\nfn t() {}\n")})) == 1)
+            expect(f"a build script's cfg_attr allow after {name} is reported",
+                   len(violations({"build.rs": ("a", "custom-build", prefix +
+                                                "#![cfg_attr(unix, allow(unsafe_code))]\nfn main() {}\n")})) == 1)
+            expect(f"a library root's deny after {name} passes",
+                   violations({"a.rs": ("a", "lib", prefix + "#![deny(unsafe_code)]\n")}) == [])
+        expect("`#!` then `[` past whitespace and a comment is an attribute, not a shebang",
+               len(violations({"t.rs": ("a", "test", "#! /* c */\n[allow(unsafe_code)]\n")})) == 1)
+        expect("a shebang alone leaves a library root without the deny",
+               len(violations({"a.rs": ("a", "lib", shebang + "fn f() {}\n")})) == 1)
+
         # Every package takes the lint from its manifest.
         lib = {"a.rs": ("a", "lib", "#![deny(unsafe_code)]\n")}
         own = '[package]\nname = "a"\n\n[lints.rust]\nunsafe_code = "{}"\n'
@@ -551,6 +598,16 @@ def selftest() -> int:
         expect("an outside package's build script cfg_attr allow is reported",
                len(violations(lib, outside={"f": (out_own, {"build.rs": (
                    "custom-build", "#![cfg_attr(unix, allow(unsafe_code))]\n")})})) == 1)
+
+        # The gate's subject (rule 47): packages examined, not manifests found.
+        _, read, examined = check(meta(lib), [{"packages": []}])
+        expect("an outside manifest naming no package (an empty virtual workspace) examines none, and is refused",
+               examined == 0 and refusal(read, examined) is not None)
+        twice = packages(os.path.join(tmp, "out"), {"m.rs": ("f", "bin", "fn main() {}\n")}, {"f": out_own})
+        _, read, examined = check(meta(lib), [{"packages": twice}, {"packages": twice}])
+        expect("a package two outside manifests name is examined once, and the gate holds",
+               examined == 1 and refusal(read, examined) is None)
+        expect("a workspace with no root read is refused", refusal(0, 1) is not None)
 
         # The walk for packages outside the workspace.
         tree = os.path.join(tmp, "tree")

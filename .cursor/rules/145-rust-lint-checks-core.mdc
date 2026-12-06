@@ -33,9 +33,11 @@ the `unsafe_code` deny, and the kinds of code here that carry `unsafe`.
 `scripts/ci/check_unsafe_code_denied.py` holds all three on every pull
 request. It reads the workspace's roots from `cargo metadata`, finds the
 packages outside the workspace by walking the tree and reads each one's, and
-asserts it read both (rule 47). Its `--selftest` plants each violation, among
-them a `cfg_attr` allow on a test root and on a build script, and proves it is
-reported.
+asserts it read workspace roots and examined packages outside, not merely found
+manifests (rule 47). It reads a root's attributes as rustc does, past a
+byte-order mark and a shebang line. Its `--selftest` plants each violation,
+among them a `cfg_attr` allow on a test root and on a build script, and proves
+it is reported.
 
 ## The kinds of code that carry `unsafe`
 
