@@ -419,6 +419,7 @@ impl Forge {
         while self.connecting() < first_spendable {
             let mined = self.scenario().mine(1).await;
             self.chain.extend(mined);
+            self.note_closes().await?;
         }
         let connecting = self.connecting();
         let network = self.scenario().network_id();
@@ -444,6 +445,7 @@ impl Forge {
         while self.connecting() < BlockHeight::from_raw(last + maturity()) {
             let mined = self.scenario().mine(1).await;
             self.chain.extend(mined);
+            self.note_closes().await?;
         }
         self.ballast = Some(Ballast {
             outputs,
@@ -461,7 +463,28 @@ impl Forge {
                 .unwrap_or_else(|fault| panic!("a fan-out block connects: {fault}"));
             Self::held_to(&block, &plan)?;
             self.chain.push(block);
+            self.note_closes().await?;
         }
+        Ok(())
+    }
+
+    /// Record the shards the block just connected closed, at its height:
+    /// the connector's count moved past the plan's. Every block a ballast
+    /// step connects calls it, since a ballast spend pays outputs and any
+    /// block of them can close a shard.
+    async fn note_closes(&mut self) -> Result<(), ForgeFault> {
+        let now = closed_shards(self.scenario()).await;
+        let known = u64::try_from(self.closed.len()).expect("a count fits");
+        if now < known {
+            return Err(ForgeFault::Plan(format!(
+                "{now} shards closed, the plan knows {known}"
+            )));
+        }
+        let close_height = self.chain.last().expect("a block connected").height;
+        self.closed.extend((known..now).map(|shard| ClosedShard {
+            shard: ShardId::from_raw(shard),
+            close_height,
+        }));
         Ok(())
     }
 
@@ -639,40 +662,25 @@ impl Forge {
             .unwrap_or_else(|fault| panic!("a ballast block connects: {fault}"));
         Self::held_to(&block, &plan)?;
         self.chain.push(block);
-        Ok(())
+        self.note_closes().await
     }
 
-    /// [`Action::Ballast`]: ballast blocks until `shards` are closed. The
-    /// new closes, in the order the fold counted them.
+    /// [`Action::Ballast`]: ballast blocks until `shards` are closed. Each
+    /// block records its closes ([`Self::note_closes`]).
     ///
     /// [`Action::Ballast`]: shekyl_chain_forge::Action::Ballast
-    pub(super) async fn ballast_to(&mut self, shards: u64) -> Result<Vec<ClosedShard>, ForgeFault> {
-        let have = closed_shards(self.scenario()).await;
-        if have >= shards {
+    pub(super) async fn ballast_to(&mut self, shards: u64) -> Result<(), ForgeFault> {
+        let closed = |forge: &Self| u64::try_from(forge.closed.len()).expect("a count fits");
+        if closed(self) >= shards {
             return Err(ForgeFault::Plan(format!(
-                "{have} shards are closed; nothing to fill toward {shards}"
+                "{} shards are closed; nothing to fill toward {shards}",
+                closed(self)
             )));
         }
-        let mut closed = Vec::new();
-        loop {
-            let now = closed_shards(self.scenario()).await;
-            while have + (closed.len() as u64) < now {
-                // The block just connected moved the count: it closed the
-                // next shard.
-                let shard = ShardId::from_raw(have + closed.len() as u64);
-                let close_height = self.chain.last().expect("a block connected").height;
-                closed.push(ClosedShard {
-                    shard,
-                    close_height,
-                });
-            }
-            if now >= shards {
-                break;
-            }
+        while closed(self) < shards {
             self.mine_ballasted(Vec::new()).await?;
         }
-        self.closed.extend(closed.iter().copied());
-        Ok(closed)
+        Ok(())
     }
 
     /// [`Action::JoinAll`]: personas `0..personas` join `shards`, from the
@@ -1182,6 +1190,7 @@ impl Forge {
                 admitted.len()
             )));
         }
+        self.note_closes().await?;
         Ok(block)
     }
 

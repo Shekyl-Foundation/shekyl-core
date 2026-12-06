@@ -669,6 +669,7 @@ impl Forge {
     async fn step(&mut self, action: &Action) -> Result<Vec<EventRecord>, ForgeFault> {
         let mut closes = Vec::new();
         let mut measured = Vec::new();
+        let known = self.closed.len();
         match action {
             Action::Mine { blocks } => {
                 let mined = self.scenario().mine(*blocks).await;
@@ -720,7 +721,7 @@ impl Forge {
             Action::Collect { persona } => self.collect(*persona).await?,
             Action::SpendDiscarded { shard } => self.spend_discarded(*shard).await?,
             Action::FanOut { outputs } => self.fan_out(*outputs).await?,
-            Action::Ballast { shards } => closes = self.ballast_to(*shards).await?,
+            Action::Ballast { shards } => self.ballast_to(*shards).await?,
             Action::JoinAll { personas, shards } => self.join_all(*personas, shards).await?,
             Action::MaxBundle {
                 sections,
@@ -742,6 +743,16 @@ impl Forge {
                     .unwrap_or(std::time::Duration::from_millis(*start_spread_ms));
                 produce::step(self, *persona, spread).await?;
             }
+        }
+        if matches!(
+            action,
+            Action::FanOut { .. }
+                | Action::Ballast { .. }
+                | Action::JoinAll { .. }
+                | Action::MaxBundle { .. }
+        ) {
+            // Every block of a ballast step records its own closes.
+            closes = self.closed[known..].to_vec();
         }
         let written = self.write_new()?;
         let mut events = close_events(&closes, &written, self.stopped.is_some());
