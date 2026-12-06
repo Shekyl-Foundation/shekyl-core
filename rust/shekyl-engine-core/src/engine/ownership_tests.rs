@@ -494,47 +494,83 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
     let set = engine.owned_outputs(&spending);
     assert!(set.outputs.is_empty(), "and not once it is final");
 
-    // The same, from the merge's own flag: held while the spend is in
-    // flight (no height) or shallow, offered no more once it is final.
+    // The same, from the merge's own flag, on a result that starts past
+    // the spend: held while the spend is in flight (no height) or a reorg
+    // still replaces it, offered no more once it is final.
     let flag = |height: Option<u64>| {
         let mut state = engine.ledger.write();
         let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
         td.spent = true;
         td.spent_height = height.map(BlockHeight::from_raw);
     };
-    let at = |end: BlockHeight| {
-        let mut result = ScanResult::empty_at(BlockHeight::from_raw(2), None);
+    let from_to = |start: u64, end: BlockHeight| {
+        let mut result = ScanResult::empty_at(BlockHeight::from_raw(start), None);
         result.processed_height_range.end = end;
         engine.owned_outputs(&result)
     };
     flag(None);
     assert_eq!(
-        at(final_at).outputs,
+        from_to(3, final_at).outputs,
         vec![pair],
         "a spend in flight is held"
     );
     flag(Some(2));
-    assert_eq!(at(BlockHeight::from_raw(2)).outputs, vec![pair]);
-    assert_eq!(at(reachable_at).outputs, vec![pair]);
-    assert!(at(final_at).outputs.is_empty());
+    assert_eq!(from_to(3, BlockHeight::from_raw(3)).outputs, vec![pair]);
+    assert_eq!(from_to(3, reachable_at).outputs, vec![pair]);
+    assert!(from_to(3, final_at).outputs.is_empty());
+
+    // A reorg's result starts at the fork and runs to the tip. The flagged
+    // spend at the fork is one the merge is about to rewind, so however far
+    // past it the result runs, the flag does not make it final: this
+    // result did not see the spend, and the row is held.
+    let far = final_at.saturating_add(BlockCount::from_raw(1_000));
+    assert_eq!(
+        from_to(2, far).outputs,
+        vec![pair],
+        "a spend the result re-derives is not judged by the ledger's flag"
+    );
 }
 
-/// The load reads the same edge from the saved tip, which is the last
-/// block it has seen: a spend `depth − 1` below the tip is one a
-/// full-depth reorg replaces, and the daemon retires alternatives only at
-/// or below `tip − depth` (its death rule), so that block is the first
-/// final one.
+/// The load reads the same edge from the saved tip, the last block it has
+/// seen: a spend `depth − 1` below the tip is one a full-depth reorg
+/// replaces (the chain keeps the fork block and replaces at most `depth`
+/// above it), so the block `depth` below the tip is the first final one.
 #[test]
 fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
+    let (_tmp, engine) = non_staker_engine(SEED_MULT.wrapping_add(7));
+    let detected = detection(CHAIN, 5);
+    let pair = detected_output(&detected);
+    let mut merged = ScanResult::empty_at(BlockHeight::from_raw(1), None);
+    merged.processed_height_range = BlockHeight::from_raw(1)..BlockHeight::from_raw(2);
+    merged.block_hashes = vec![(
+        BlockHeight::from_raw(1),
+        shekyl_types::BlockHash::from_bytes([0x11; 32]),
+    )];
+    merged.new_transfers = vec![detected];
+    engine.apply_scan_result(merged).expect("the row merges");
+
     let depth = shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS;
-    let synced = BlockHeight::from_raw(10_000);
-    let held_at = synced.saturating_add(BlockCount::ONE);
-    let at_depth = |below_tip: u64| BlockHeight::from_raw(synced.to_raw() - below_tip);
-    assert!(!super::spend_is_final(held_at, at_depth(depth - 1)));
-    assert!(super::spend_is_final(held_at, at_depth(depth)));
+    let spent_at = BlockHeight::from_raw(2);
+    let loaded_at = |synced: u64| {
+        let mut state = engine.ledger.write();
+        state.ledger.ledger.tip.synced_height = BlockHeight::from_raw(synced);
+        let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
+        td.spent = true;
+        td.spent_height = Some(spent_at);
+        let seals = super::PersonaSeals {
+            file: &engine.persistence,
+            wrap: engine.state_wrap_key(),
+        };
+        super::held_at_load(&state.ledger, &seals).outputs
+    };
+    assert_eq!(
+        loaded_at(spent_at.to_raw() + depth - 1),
+        vec![pair],
+        "a spend a full-depth reorg still replaces is held"
+    );
     assert!(
-        !super::spend_is_final(held_at, held_at),
-        "a spend at the clock is not final"
+        loaded_at(spent_at.to_raw() + depth).is_empty(),
+        "a spend `depth` below the saved tip is final"
     );
 }
 

@@ -339,6 +339,17 @@ fn spend_is_final(held_at: BlockHeight, spent_at: BlockHeight) -> bool {
 }
 
 /// The ledger's rows below `below`, read for an offer made at `held_at`.
+///
+/// `below` is where the result's range starts, and the ledger is not read
+/// at or above it: a row there is one the result re-derives, and so is a
+/// spend. A row below the range whose spend the ledger records at or above
+/// it is held as spent and not final, whatever the spend's depth at
+/// `held_at`. On a reorg the range starts at the fork and runs to the tip,
+/// as far past the fork as the wallet was behind, and the merge is about to
+/// rewind that spend; whether the new chain spends the output is the
+/// result's own observation to judge ([`Engine::owned_outputs`]'s
+/// `finished_here`). At load `below` is `held_at`, past every recorded
+/// spend.
 fn ledger_rows(
     transfers: &[shekyl_engine_state::TransferDetails],
     below: BlockHeight,
@@ -350,7 +361,7 @@ fn ledger_rows(
         .map(|td| {
             let spent = td.spent.then(|| {
                 td.spent_height
-                    .is_some_and(|spent_at| spend_is_final(held_at, spent_at))
+                    .is_some_and(|spent_at| spent_at < below && spend_is_final(held_at, spent_at))
             });
             (owned_output(td), td.key_image, spent)
         })
@@ -621,8 +632,10 @@ impl<
     /// spendable again and its captures are what it would spend with. Past
     /// that it leaves the offer, and the tree's sweep deletes its
     /// captures (Rick, 2026-12-04: spent rows dropped at confirmed depth).
-    /// A spend in flight has no height and is held. "Spent" is read against
-    /// this result too: a ledger row the merge has not yet flagged, or a
+    /// A spend in flight has no height and is held, and so is a spend the
+    /// ledger records at or above the range start, which the result
+    /// re-derives as it does a row there (`ledger_rows`). "Spent" is read
+    /// against this result too: a ledger row the merge has not yet flagged, or a
     /// detection, whose key image the result saw spent, is judged by the
     /// height the result saw it at. The result's key images are every input
     /// in its range, unfiltered, so the test is made the other way round: the
