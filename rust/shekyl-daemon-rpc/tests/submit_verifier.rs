@@ -76,8 +76,8 @@ use shekyl_mempool::{judge, stateless, Admission, AtTip, Judged, KeyImages};
 use shekyl_rpc_types::wire::tx::{Rejection, Verdict};
 use shekyl_tx_builder::{
     encode_final_tx, phase1_payload_hashes, sign_pqc_auths, sign_transaction,
-    tx_prefix_hash_from_parts, LeafEntry, OutputInfo, PqcAuth as BuilderPqcAuth, SpendInput,
-    TreeContext, WireEncodeInput,
+    tx_prefix_hash_from_parts, OutputInfo, PqcAuth as BuilderPqcAuth, SpendInput, TreeContext,
+    WireEncodeInput,
 };
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, CurveTreeRoot, PCanonicalId, TxHash};
 use shekyl_units::AtomicUnits;
@@ -594,21 +594,11 @@ fn build_funding_setup() -> FundingSetup {
     let (_, path) = paths.into_paths().next().expect("one input, one path");
     let path = path.into_parts();
     assert_eq!(
-        path.c1_layers.len() + path.c2_layers.len() + 1,
+        path.c1.len() + path.c2.len() + 1,
         usize::from(tree.tree_depth),
         "C3 invariant: c1 + c2 + 1 (leaf) == tree_depth"
     );
 
-    let leaf_chunk: Vec<LeafEntry> = path
-        .leaf_chunk
-        .iter()
-        .map(|cl| LeafEntry {
-            output_key: cl.output_key.to_bytes(),
-            key_image_gen: cl.key_image_gen,
-            commitment: cl.commitment.to_bytes(),
-            cm_x: cl.cm_x,
-        })
-        .collect();
     let spend_input = SpendInput {
         output_key: spent.output_key,
         commitment: spent.commitment,
@@ -618,9 +608,7 @@ fn build_funding_setup() -> FundingSetup {
         commitment_mask: spent.z,
         combined_ss: combined_ss.0.to_vec(),
         output_index: spent_index,
-        leaf_chunk,
-        c1_layers: path.c1_layers,
-        c2_layers: path.c2_layers,
+        path,
     };
 
     let pqc_pk =

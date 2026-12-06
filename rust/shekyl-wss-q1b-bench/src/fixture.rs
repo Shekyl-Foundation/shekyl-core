@@ -41,12 +41,13 @@ use shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf;
 use shekyl_curve_generators::T;
 use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_fcmp::leaf::{PqcKeyScalar, PqcLeafScalar};
-use shekyl_fcmp::proof::{self, BranchLayer, KeyImage, ProveInput};
+use shekyl_fcmp::proof::{self, KeyImage, ProveInput};
 use shekyl_fcmp::tree::{
     build_layers, chunk_width, ed25519_point_to_selene_scalar, hash_grow_helios, hash_grow_selene,
     helios_hash_init, helios_point_to_selene_scalar, key_image_generator, layer_is_selene,
     selene_hash_init, selene_point_to_helios_scalar, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
 };
+use shekyl_fcmp::wide_path::{LeafSlot, WidePath};
 use shekyl_types::{CurveTreeRoot, TxSignableHash};
 
 const ZERO: [u8; 32] = [0u8; 32];
@@ -258,26 +259,18 @@ pub fn synth_sparse_path(corpus: &Corpus, tree_depth: u8) -> Path {
 /// 2-in transaction from one wallet ordinarily looks like.
 #[must_use]
 pub fn prove_inputs(corpus: &Corpus, path: &Path, n_in: usize) -> Vec<ProveInput> {
-    let leaf_chunk_outputs: Vec<([u8; 32], [u8; 32], [u8; 32])> = corpus
+    let leaves: Vec<LeafSlot> = corpus
         .chunk
         .iter()
-        .map(|l| (l.output_key, l.key_image_gen, l.commitment))
-        .collect();
-    let leaf_chunk_cm_x: Vec<[u8; 32]> = corpus.chunk.iter().map(|l| l.cm_x).collect();
-    let c1: Vec<BranchLayer> = path
-        .c1_layers
-        .iter()
-        .map(|s| BranchLayer {
-            siblings: s.clone(),
+        .map(|l| LeafSlot {
+            output_key: l.output_key,
+            key_image_gen: l.key_image_gen,
+            commitment: l.commitment,
+            cm_x: l.cm_x,
         })
         .collect();
-    let c2: Vec<BranchLayer> = path
-        .c2_layers
-        .iter()
-        .map(|s| BranchLayer {
-            siblings: s.clone(),
-        })
-        .collect();
+    let wide = WidePath::from_narrow(&leaves, &path.c1_layers, &path.c2_layers)
+        .expect("the corpus's chunks fit their widths");
 
     (0..n_in)
         .map(|i| {
@@ -299,10 +292,7 @@ pub fn prove_inputs(corpus: &Corpus, path: &Path, n_in: usize) -> Vec<ProveInput
                 // randomizes the rest; the harness does not build a balanced
                 // transaction, so every input gets a fresh blind.
                 pseudo_out_blind: Scalar::random(&mut OsRng).to_repr(),
-                leaf_chunk_outputs: leaf_chunk_outputs.clone(),
-                leaf_chunk_cm_x: leaf_chunk_cm_x.clone(),
-                c1_branch_layers: c1.clone(),
-                c2_branch_layers: c2.clone(),
+                path: wide.clone(),
             }
         })
         .collect()

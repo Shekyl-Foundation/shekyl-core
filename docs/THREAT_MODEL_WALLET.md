@@ -164,10 +164,15 @@ at its stored width, which is narrower at the tree's newest edge. Together these
 finds the output among the wallet's own without stopping, processes every chunk at its full
 width, reads each layer from both of its sources and selects one in constant time, and runs the wallet's check of its own path only
 after a spend's proof fails to verify. The wallet never asks a daemon for its path, so none of
-this crosses the network. What remains, measured on the floor device: which rows the wallet's
-store reads while it builds a spend, and whether each is found, still follow the position. The
-next fix holds those rows in memory and reads all of them on every spend. Status and evidence: [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7
-(`CA-7`).
+this crosses the network. On the floor device the wallet's store reads still followed the
+position at that fix: which rows it read while it built a spend, and whether each was found.
+The storage fix (#1625) holds every captured chunk and the newest leaf chunk in memory and reads
+all of them on every spend, carries the path at the circuit's full width from the wallet's
+assembly to the prover, and deletes a spent output's captured chunks once the spend is past the
+tree's rollback margin, keeping any chunk an output still held needs. The held chunks take
+about 4.5 KB of memory per output the wallet holds. Its timing sessions on the floor device and
+the x86 host are registered before they run. Status and evidence:
+[`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7 (`CA-7`).
 
 **Whether an output is ours, while the wallet syncs (`CA-8`).** Open: does syncing or scanning
 do CPU work that depends on which outputs belong to the wallet, so that T8's attacker could time

@@ -46,7 +46,7 @@ use super::super::tx_fee_model::build_fee_directive;
 
 use super::super::fee_convergence::{converge_selection, Converged};
 use super::super::fee_variant::selection_target;
-use super::candidates::CandidatePartition;
+use super::candidates::{CandidatePartition, SelectionFunds};
 use super::dispatch::DispatchFacts;
 use super::support::{
     assemble_input, build_error_kind, fail_build_after_attempted, map_fee_estimator_error,
@@ -214,6 +214,10 @@ pub(super) struct BuildSelected {
     /// The fee directive sized against the real tree depth.
     pub(super) fee_directive: super::super::traits::key::FeeDirective,
     pub(super) meta: BuiltPendingMeta,
+    /// The selection's figures, for the refusal if the tree then cannot
+    /// serve the spend ([`SelectionFunds::not_ready`],
+    /// [`SelectionFunds::none_ready`]).
+    pub(super) funds: SelectionFunds,
 }
 
 #[allow(private_bounds)]
@@ -281,7 +285,7 @@ where
         &self,
         request: &TxRequest,
         fee_snapshot: super::super::fee_policy::ValidatedFeeEstimates,
-        tree_gate: TreeSpendGate,
+        tree_gate: &TreeSpendGate,
         horizon: SpendHorizon,
         reference: Option<ReferenceBlock>,
         layers: Option<shekyl_tx_weight::SpendLayers>,
@@ -329,7 +333,7 @@ where
         // output is classified at that horizon (A17): the balance and the
         // build decide spendability by one predicate at one tip. Without a
         // tree there is no FCMP reference, so C2 does not apply.
-        let c2_active = matches!(tree_gate, TreeSpendGate::Enforced { .. });
+        let c2_active = matches!(tree_gate, TreeSpendGate::Enforced(_));
         let reference_height = if c2_active { horizon.reference() } else { None };
         debug_assert!(
             reference
@@ -529,17 +533,26 @@ where
         // the fold re-reads the transfers by index after the assemble await and
         // guards against an index shift by checking each transfer's `gindex`
         // against the matching `AssembleInput`.
-        let assemble_inputs = self.ledger.with_ledger_block(|ledger| {
+        let (assemble_inputs, selected_amounts) = self.ledger.with_ledger_block(|ledger| {
             let transfers = ledger.transfers();
             let mut assemble_inputs = Vec::with_capacity(selected.indices.len());
+            let mut amounts = Vec::with_capacity(selected.indices.len());
             for &index in &selected.indices {
                 let td = transfers.get(index).ok_or(SendError::BuildInvariant {
                     reason: "selected transfer index out of range",
                 })?;
-                assemble_inputs.push(assemble_input(td));
+                let input = assemble_input(td);
+                amounts.push((input.gindex, td.amount().to_raw()));
+                assemble_inputs.push(input);
             }
-            Ok::<_, SendError>(assemble_inputs)
+            Ok::<_, SendError>((assemble_inputs, amounts))
         })?;
+        let funds = SelectionFunds {
+            needed: selection_target(total_amount, fee)?.to_raw(),
+            spendable_now: partition.spendable_now,
+            pending_rebuild: partition.pending_rebuild,
+            selected: selected_amounts,
+        };
 
         let reservation_id = ReservationId::new(state.next_id);
         state.next_id = state
@@ -562,6 +575,7 @@ where
                 tip_hash,
                 reservation_id,
             },
+            funds,
         })
     }
 

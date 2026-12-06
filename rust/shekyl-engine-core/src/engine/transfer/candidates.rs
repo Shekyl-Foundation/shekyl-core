@@ -10,8 +10,8 @@
 //! ([`shekyl_engine_state::TransferDetails::state`], A17) at the build's
 //! horizon, the same horizon its reference block was bound from. The tree
 //! gate is applied after the classifier: an output spendable by the rule is
-//! a candidate when the wallet's tree has reached the reference, and money
-//! waiting on the rebuild otherwise. Outputs reserved by other built,
+//! a candidate when the wallet's tree has reached the reference and can
+//! serve that output's path, and money waiting on the rebuild otherwise. Outputs reserved by other built,
 //! unsubmitted sends are skipped: they are spendable money already promised.
 
 use std::collections::HashSet;
@@ -33,7 +33,8 @@ pub(super) struct CandidatePartition {
     /// Σ of the candidates.
     pub spendable_now: u64,
     /// Spendable by the rule while the wallet's tree has not reached the
-    /// reference block: the rebuild's money.
+    /// reference block, or cannot serve the output's path yet: the
+    /// rebuild's money, which the balance shows as still syncing.
     pub pending_rebuild: u64,
     /// Received and not yet spendable, `(eligible_height, amount)` each.
     pub incoming: Vec<(BlockHeight, u64)>,
@@ -47,7 +48,7 @@ impl CandidatePartition {
     pub fn of(
         wallet: &WalletLedger,
         horizon: SpendHorizon,
-        tree_gate: TreeSpendGate,
+        tree_gate: &TreeSpendGate,
         reserved: &HashSet<OutputId>,
     ) -> Self {
         let locks = wallet.spend_locks();
@@ -60,11 +61,10 @@ impl CandidatePartition {
             let raw = amount.to_raw();
             match td.state(horizon, &locks) {
                 OutputState::Spendable => {
-                    // Spendable means the horizon anchors a reference; the
-                    // gate asks whether the wallet's tree has reached it.
-                    let covered = horizon
-                        .reference()
-                        .is_some_and(|reference| tree_gate.covers(reference));
+                    // The gate asks whether the wallet's tree has reached
+                    // the horizon's reference, and whether it holds this
+                    // output's path: the balance's predicate.
+                    let covered = tree_gate.serves(horizon, td);
                     if covered {
                         partition.spendable_now = partition.spendable_now.saturating_add(raw);
                         partition.candidates.push(OutputCandidate { index, amount });
@@ -136,5 +136,55 @@ impl CandidatePartition {
             }
         }
         SendError::InsufficientFunds { needed, available }
+    }
+}
+
+/// What the selection counted, kept for the one refusal that can follow it:
+/// the curve tree unable to serve what the selection read as ready, a
+/// selected input the refresh has not registered and resolved, or the
+/// reference after an ingest dropped it from the snapshot ring (`CA-7`,
+/// [`super::super::spend_readiness::Unserved`]). The selection read the
+/// tree's readiness first, so this is a race with a refresh, and the
+/// actor's refusal is the backstop.
+pub(super) struct SelectionFunds {
+    /// Payments, fee and the change floor the selection covered.
+    pub(super) needed: u64,
+    /// The candidates' total.
+    pub(super) spendable_now: u64,
+    /// The rebuild's money at selection.
+    pub(super) pending_rebuild: u64,
+    /// Each selected input's amount, by its gindex.
+    pub(super) selected: Vec<(shekyl_curve_tree::Gindex, u64)>,
+}
+
+impl SelectionFunds {
+    /// [`SendError::SpendUnavailableRebuilding`] with the declined input
+    /// moved from spendable to waiting: not ready to spend yet, still
+    /// syncing. The other inputs may be in the same state; the next build
+    /// reads the tree again.
+    pub(super) fn not_ready(&self, declined: shekyl_curve_tree::Gindex) -> SendError {
+        self.waiting(
+            self.selected
+                .iter()
+                .find(|(gindex, _)| *gindex == declined)
+                .map_or(0, |(_, amount)| *amount),
+        )
+    }
+
+    /// [`SendError::SpendUnavailableRebuilding`] with every candidate moved
+    /// from spendable to waiting: the build's reference has left the tree's
+    /// snapshot ring, and every candidate was admitted at that one
+    /// reference, so the tree can serve none of them, selected or not.
+    pub(super) fn none_ready(&self) -> SendError {
+        self.waiting(self.spendable_now)
+    }
+
+    /// The refusal with `amount` moved from spendable to waiting.
+    fn waiting(&self, amount: u64) -> SendError {
+        SendError::SpendUnavailableRebuilding {
+            needed: self.needed,
+            spendable_now: self.spendable_now.saturating_sub(amount),
+            pending_rebuild: self.pending_rebuild.saturating_add(amount),
+        }
     }
 }

@@ -3,50 +3,25 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Membership of one output in its leaf chunk, walked at the chunk width
-//! (`CA-7`).
+//! Membership of one output in its leaf chunk, walked at the circuit's
+//! width (`CA-7`).
 //!
-//! The chunk the wallet hands the signer is the tree's stored width, which
-//! is short at the newest edge. The walk is one Selene chunk anyway, so a
-//! one-leaf chunk costs the same comparisons as a full one. An over-wide
-//! chunk, which a well-formed tree does not produce, is walked at its own
-//! length so a match past the width is not dropped.
+//! The chunk reaches the signer already widened ([`WideLeafChunk`]): every
+//! slot past the real leaves is the padding leaf, and the count says which
+//! slots are real. Every walk here reads all of them, so a one-leaf chunk
+//! costs the same comparisons as a full one and the time does not follow
+//! where the match sits.
 
+use shekyl_fcmp::wide_path::WideLeafChunk;
 use subtle::{Choice, ConstantTimeEq};
 
-use crate::types::LeafEntry;
-use shekyl_fcmp::fixed_width::for_each_slot;
-use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
-
-/// Visit one Selene chunk width of `chunk`'s slots, each with whether it
-/// is live. A slot past the chunk reads slot 0 and is not live. An empty
-/// chunk visits nothing.
-fn walk<T>(chunk: &[T], mut visit: impl FnMut(&T, Choice)) {
-    if chunk.is_empty() {
-        return;
-    }
-    let width = SELENE_CHUNK_WIDTH.max(chunk.len());
-    for_each_slot(width, chunk.len(), |idx, live| visit(&chunk[idx], live));
-}
-
-/// Whether any live slot is one `matches` accepts. Every slot of the width
-/// is compared and the results folded, so the time does not follow where
-/// the match sits. For a chunk of any entry type: the signer's
-/// [`LeafEntry`] and the curve tree's own leaves walk the same width.
+/// Whether any real slot carries `output_key`.
 #[must_use]
-pub fn chunk_holds<T>(chunk: &[T], mut matches: impl FnMut(&T) -> Choice) -> bool {
-    let mut found = Choice::from(0);
-    walk(chunk, |entry, live| found |= live & matches(entry));
-    bool::from(found)
+pub fn chunk_holds_output(chunk: &WideLeafChunk, output_key: &[u8; 32]) -> bool {
+    bool::from(chunk.holds(|slot| slot.output_key.ct_eq(output_key)))
 }
 
-/// Whether any live slot carries `output_key`.
-#[must_use]
-pub fn chunk_holds_output(chunk: &[LeafEntry], output_key: &[u8; 32]) -> bool {
-    chunk_holds(chunk, |entry| entry.output_key.ct_eq(output_key))
-}
-
-/// Whether any live slot matches `(output_key, commitment)`, and whether
+/// Whether any real slot matches `(output_key, commitment)`, and whether
 /// any of those also matches `cm_x`.
 ///
 /// Duplicate `(O, C)` pairs are an OR. One openable slot is enough, and a
@@ -55,17 +30,17 @@ pub fn chunk_holds_output(chunk: &[LeafEntry], output_key: &[u8; 32]) -> bool {
 /// the spent leaf.
 #[must_use]
 pub fn chunk_opening(
-    chunk: &[LeafEntry],
+    chunk: &WideLeafChunk,
     output_key: &[u8; 32],
     commitment: &[u8; 32],
     cm_x: &[u8; 32],
 ) -> (bool, bool) {
     let mut saw_output = Choice::from(0);
     let mut saw_openable = Choice::from(0);
-    walk(chunk, |entry, live| {
-        let same = live & entry.output_key.ct_eq(output_key) & entry.commitment.ct_eq(commitment);
+    chunk.for_each(|slot, real| {
+        let same = real & slot.output_key.ct_eq(output_key) & slot.commitment.ct_eq(commitment);
         saw_output |= same;
-        saw_openable |= same & entry.cm_x.ct_eq(cm_x);
+        saw_openable |= same & slot.cm_x.ct_eq(cm_x);
     });
     (bool::from(saw_output), bool::from(saw_openable))
 }
@@ -73,9 +48,11 @@ pub fn chunk_opening(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
+    use shekyl_fcmp::wide_path::{LeafSlot, PADDING_LEAF_POINT};
 
-    fn entry(output_key: u8, commitment: u8, cm_x: u8) -> LeafEntry {
-        LeafEntry {
+    fn entry(output_key: u8, commitment: u8, cm_x: u8) -> LeafSlot {
+        LeafSlot {
             output_key: [output_key; 32],
             key_image_gen: [0u8; 32],
             commitment: [commitment; 32],
@@ -83,24 +60,28 @@ mod tests {
         }
     }
 
+    fn wide(leaves: &[LeafSlot]) -> WideLeafChunk {
+        WideLeafChunk::from_prefix(leaves).expect("the chunk fits its width")
+    }
+
     #[test]
     fn a_match_at_either_end_of_a_full_chunk_is_found() {
         let mut chunk = vec![entry(1, 1, 1); SELENE_CHUNK_WIDTH];
         chunk[0] = entry(2, 3, 4);
-        assert!(chunk_holds_output(&chunk, &[2u8; 32]));
-        let (saw, openable) = chunk_opening(&chunk, &[2u8; 32], &[3u8; 32], &[4u8; 32]);
+        assert!(chunk_holds_output(&wide(&chunk), &[2u8; 32]));
+        let (saw, openable) = chunk_opening(&wide(&chunk), &[2u8; 32], &[3u8; 32], &[4u8; 32]);
         assert!(saw && openable);
 
         chunk[0] = entry(1, 1, 1);
         chunk[SELENE_CHUNK_WIDTH - 1] = entry(2, 3, 4);
-        assert!(chunk_holds_output(&chunk, &[2u8; 32]));
-        let (saw, openable) = chunk_opening(&chunk, &[2u8; 32], &[3u8; 32], &[4u8; 32]);
+        assert!(chunk_holds_output(&wide(&chunk), &[2u8; 32]));
+        let (saw, openable) = chunk_opening(&wide(&chunk), &[2u8; 32], &[3u8; 32], &[4u8; 32]);
         assert!(saw && openable);
     }
 
     #[test]
     fn a_one_leaf_chunk_matches_only_its_leaf() {
-        let chunk = vec![entry(2, 3, 4)];
+        let chunk = wide(&[entry(2, 3, 4)]);
         assert!(chunk_holds_output(&chunk, &[2u8; 32]));
         assert!(!chunk_holds_output(&chunk, &[9u8; 32]));
         let (saw, openable) = chunk_opening(&chunk, &[2u8; 32], &[3u8; 32], &[4u8; 32]);
@@ -113,32 +94,19 @@ mod tests {
     /// are reported; the scan does not stop at the first output match.
     #[test]
     fn a_later_duplicate_opening_is_not_hidden_by_an_earlier_output() {
-        let chunk = vec![entry(2, 3, 1), entry(2, 3, 4)];
+        let chunk = wide(&[entry(2, 3, 1), entry(2, 3, 4)]);
         let (saw, openable) = chunk_opening(&chunk, &[2u8; 32], &[3u8; 32], &[4u8; 32]);
         assert!(saw && openable);
     }
 
-    /// The walk takes any entry type (the multisig derivation passes the
-    /// curve tree's own leaves): a match in a full chunk's last slot is
-    /// found, and a short chunk's padding slots are not live.
+    /// A padding slot is never a match, even for the padding leaf's own key:
+    /// the count, not the slot's bytes, says which slots are real.
     #[test]
-    fn chunk_holds_walks_any_entry_type() {
-        let mut chunk = vec![[1u8; 32]; SELENE_CHUNK_WIDTH];
-        chunk[SELENE_CHUNK_WIDTH - 1] = [7u8; 32];
-        assert!(chunk_holds(&chunk, |slot| slot.ct_eq(&[7u8; 32])));
-        assert!(!chunk_holds(&chunk, |slot| slot.ct_eq(&[9u8; 32])));
-
-        let short = vec![[1u8; 32]];
-        assert!(chunk_holds(&short, |slot| slot.ct_eq(&[1u8; 32])));
-        assert!(!chunk_holds(&short, |slot| slot.ct_eq(&[7u8; 32])));
-        assert!(!chunk_holds(&Vec::<[u8; 32]>::new(), |_| Choice::from(1)));
-    }
-
-    #[test]
-    fn an_empty_chunk_holds_nothing() {
-        assert!(!chunk_holds_output(&[], &[2u8; 32]));
+    fn a_padding_slot_holds_nothing() {
+        let chunk = wide(&[entry(2, 3, 4)]);
+        assert!(!chunk_holds_output(&chunk, &PADDING_LEAF_POINT));
         assert_eq!(
-            chunk_opening(&[], &[2u8; 32], &[3u8; 32], &[4u8; 32]),
+            chunk_opening(&chunk, &PADDING_LEAF_POINT, &PADDING_LEAF_POINT, &[0u8; 32]),
             (false, false)
         );
     }

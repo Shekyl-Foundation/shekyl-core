@@ -18,7 +18,7 @@ use shekyl_crypto_pq::multisig_receive::{
     GroupScanKeys,
 };
 use shekyl_curve_tree::{
-    AssembleInput, AssembledPaths, BlockHeight, ChunkLeaf, Gindex, PathParts, ReferenceBlock,
+    AssembleInput, AssembledPaths, BlockHeight, Gindex, LeafSlot, ReferenceBlock, WidePath,
 };
 use shekyl_engine_state::ChainPlace;
 use shekyl_fcmp::tree::key_image_generator;
@@ -288,22 +288,19 @@ fn receive(g: &Group, output: &MultisigOutputData, member: u8) -> GroupReceipt {
 }
 
 /// The path every paid output has: one leaf chunk holding all of them.
-fn chunk(paid: &[Paid]) -> PathParts {
-    PathParts {
-        leaf_chunk: paid
-            .iter()
-            .map(|p| ChunkLeaf {
-                output_key: OneTimePubkey::from_bytes(p.output.output_key),
-                key_image_gen: key_image_generator(&p.output.output_key),
-                commitment: CommitmentBytes::from_bytes(p.output.commitment),
-                cm_x: PqcLeafScalar::from_commitment_point(&p.output.pqc_leaf.point)
-                    .unwrap()
-                    .0,
-            })
-            .collect(),
-        c1_layers: vec![],
-        c2_layers: vec![],
-    }
+fn chunk(paid: &[Paid]) -> WidePath {
+    let leaves: Vec<LeafSlot> = paid
+        .iter()
+        .map(|p| LeafSlot {
+            output_key: p.output.output_key,
+            key_image_gen: key_image_generator(&p.output.output_key),
+            commitment: p.output.commitment,
+            cm_x: PqcLeafScalar::from_commitment_point(&p.output.pqc_leaf.point)
+                .unwrap()
+                .0,
+        })
+        .collect();
+    WidePath::from_narrow(&leaves, &[], &[]).unwrap()
 }
 
 /// What a wallet asks its tree for, for `paid`.

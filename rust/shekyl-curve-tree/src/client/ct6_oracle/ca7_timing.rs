@@ -58,7 +58,7 @@ use shekyl_types::BlockCount;
 use super::super::test_fixtures::{ingest_outputs_at, raw_outputs_at};
 use super::super::{BlockLeaves, TxLeafInputs};
 use super::{lock_count, reference_at};
-use crate::types::{AssembleInput, BlockHeight};
+use crate::types::{AssembleInput, BlockHeight, ReferenceBlock};
 use crate::CurveTreeClient;
 use shekyl_fcmp::tree::{HELIOS_CHUNK_WIDTH, SELENE_CHUNK_WIDTH};
 
@@ -179,6 +179,36 @@ fn median(v: &[f64]) -> f64 {
     s[s.len() / 2]
 }
 
+/// The classes and the leaf position each spends. The last is `A` with the
+/// positive control's spin.
+const POSITIONS: [(&str, usize); 6] = [
+    ("A", 0),
+    ("M", SELENE_CHUNK_WIDTH / 2 - 1),
+    ("B", SELENE_CHUNK_WIDTH - 1),
+    ("P", LEAVES - 1),
+    (
+        "R",
+        CLOSED_NODES * HELIOS_CHUNK_WIDTH * SELENE_CHUNK_WIDTH - 1,
+    ),
+    ("A+spin", 0),
+];
+
+/// The tree with every leaf owned and its captures reconciled, each class's
+/// input, and the reference at the tip.
+fn setup() -> (CurveTreeClient, Vec<AssembleInput>, ReferenceBlock) {
+    let (mut client, tip) = tree();
+    let all = inputs_at(&client, tip);
+    let inputs: Vec<AssembleInput> = POSITIONS.iter().map(|(_, p)| all[*p]).collect();
+    for input in &all {
+        client
+            .register_owned(input.gindex, input.output_key)
+            .expect("a live client registers");
+    }
+    client.reconcile_captures().expect("reconciliation runs");
+    let reference = reference_at(&client, tip);
+    (client, inputs, reference)
+}
+
 #[test]
 #[ignore = "a registered CA-7 timing session only (shekyl-dev claude/CA7_TIMING_REGISTRATION_<date>.md)"]
 fn ca7_assembly_timing() {
@@ -192,28 +222,8 @@ fn ca7_assembly_timing() {
     let out = std::path::PathBuf::from(std::env::var("CA7_OUT").expect("CA7_OUT is required"));
     std::fs::create_dir_all(&out).expect("the output directory");
 
-    let (mut client, tip) = tree();
-    let positions = [
-        ("A", 0usize),
-        ("M", SELENE_CHUNK_WIDTH / 2 - 1),
-        ("B", SELENE_CHUNK_WIDTH - 1),
-        ("P", LEAVES - 1),
-        (
-            "R",
-            CLOSED_NODES * HELIOS_CHUNK_WIDTH * SELENE_CHUNK_WIDTH - 1,
-        ),
-        ("A+spin", 0),
-    ];
-    let all = inputs_at(&client, tip);
-    let inputs: Vec<AssembleInput> = positions.iter().map(|(_, p)| all[*p]).collect();
-    for input in &all {
-        client
-            .register_owned(input.gindex, input.output_key)
-            .expect("a live client registers");
-    }
-    client.reconcile_captures().expect("reconciliation runs");
-    let reference = reference_at(&client, tip);
-    for ((name, _), input) in positions.iter().zip(&inputs) {
+    let (client, inputs, reference) = setup();
+    for ((name, _), input) in POSITIONS.iter().zip(&inputs) {
         let paths = client
             .assemble_paths(std::slice::from_ref(input), &reference)
             .unwrap_or_else(|e| panic!("class {name} does not assemble: {e:?}"));
@@ -223,13 +233,13 @@ fn ca7_assembly_timing() {
     }
 
     let mut rng = ChaCha20Rng::seed_from_u64(seed);
-    let order = balanced_schedule(&mut rng, positions.len(), samples);
-    let mut times: Vec<Vec<f64>> = vec![Vec::new(); positions.len()];
+    let order = balanced_schedule(&mut rng, POSITIONS.len(), samples);
+    let mut times: Vec<Vec<f64>> = vec![Vec::new(); POSITIONS.len()];
     let started = Instant::now();
     for &c in &order {
         let t0 = Instant::now();
         let r = client.assemble_paths(std::slice::from_ref(&inputs[c]), &reference);
-        if c == positions.len() - 1 {
+        if c == POSITIONS.len() - 1 {
             spin(spin_ns);
         }
         let dt = t0.elapsed();
@@ -241,7 +251,7 @@ fn ca7_assembly_timing() {
     let mut csv = String::from("class,ns\n");
     for (c, ts) in times.iter().enumerate() {
         for t in ts {
-            csv.push_str(&format!("{},{t:.0}\n", positions[c].0));
+            csv.push_str(&format!("{},{t:.0}\n", POSITIONS[c].0));
         }
     }
     std::fs::write(out.join("assembly_samples.csv"), csv).expect("samples");
@@ -291,4 +301,131 @@ fn ca7_assembly_timing() {
     print!("{tail}");
     report.push_str(&tail);
     std::fs::write(out.join("assembly_report.txt"), report).expect("report");
+}
+
+/// CA-7's sub-step diagnostic (CRYPTO_AUDIT.md §7, after the fourth
+/// registered session): the same tree, classes and schedule, each call made
+/// through [`CurveTreeClient::assemble_marked`], which calls the assembler's
+/// own steps and marks the end of each. Every step's duration gets the
+/// pass, information and null lines; the positive control's spin follows the
+/// last step, so it reads on the total only. Run with its predictions
+/// registered (shekyl-dev `claude/CA7_SUBSTEP_REGISTRATION_<date>.md`):
+///
+/// ```text
+/// CA7_SAMPLES=N CA7_SEED=S CA7_SPIN_NS=NS CA7_OUT=DIR \
+///   cargo test --release --locked -p shekyl-curve-tree --lib \
+///   ca7_assembly_substeps -- --ignored --nocapture --test-threads=1
+/// ```
+#[test]
+#[ignore = "a CA-7 sub-step diagnostic only (shekyl-dev claude/CA7_SUBSTEP_REGISTRATION_<date>.md)"]
+fn ca7_assembly_substeps() {
+    use crate::assemble::marked::STEPS;
+
+    let samples = usize::try_from(env("CA7_SAMPLES")).expect("fits usize");
+    assert!(
+        samples >= 3,
+        "CA7_SAMPLES must be at least 3: each line's t takes two samples a side"
+    );
+    let seed = env("CA7_SEED");
+    let spin_ns = env("CA7_SPIN_NS");
+    let out = std::path::PathBuf::from(std::env::var("CA7_OUT").expect("CA7_OUT is required"));
+    std::fs::create_dir_all(&out).expect("the output directory");
+
+    let (client, inputs, reference) = setup();
+    let mut marks = [Instant::now(); STEPS.len()];
+    for ((name, _), input) in POSITIONS.iter().zip(&inputs) {
+        let marked = client
+            .assemble_marked(input, &reference, &mut marks)
+            .unwrap_or_else(|e| panic!("class {name} does not assemble: {e:?}"));
+        let assembled = client
+            .assemble_paths(std::slice::from_ref(input), &reference)
+            .unwrap_or_else(|e| panic!("class {name} does not assemble: {e:?}"));
+        let (_, path) = assembled.paths().next().expect("one path");
+        assert_eq!(
+            &marked, path,
+            "class {name}: the diagnostic's steps build the assembler's path"
+        );
+    }
+
+    // Column k < STEPS.len() is step k's duration; the last is the total.
+    let columns = STEPS.len() + 1;
+    let mut rng = ChaCha20Rng::seed_from_u64(seed);
+    let order = balanced_schedule(&mut rng, POSITIONS.len(), samples);
+    let mut times: Vec<Vec<Vec<f64>>> = vec![vec![Vec::new(); columns]; POSITIONS.len()];
+    let started = Instant::now();
+    for &c in &order {
+        let t0 = Instant::now();
+        let r = client.assemble_marked(&inputs[c], &reference, &mut marks);
+        if c == POSITIONS.len() - 1 {
+            spin(spin_ns);
+        }
+        let end = Instant::now();
+        std::hint::black_box(r.is_ok());
+        let mut before = t0;
+        for (k, mark) in marks.iter().enumerate() {
+            times[c][k].push(mark.duration_since(before).as_nanos() as f64);
+            before = *mark;
+        }
+        times[c][STEPS.len()].push(end.duration_since(t0).as_nanos() as f64);
+    }
+    let wall = started.elapsed();
+
+    let names: Vec<&str> = STEPS.iter().copied().chain(["total"]).collect();
+    let mut csv = format!("class,{}\n", names.join(","));
+    for (c, class) in times.iter().enumerate() {
+        for i in 0..class[0].len() {
+            let row: Vec<String> = class.iter().map(|col| format!("{:.0}", col[i])).collect();
+            csv.push_str(&format!("{},{}\n", POSITIONS[c].0, row.join(",")));
+        }
+    }
+    std::fs::write(out.join("substep_samples.csv"), csv).expect("samples");
+
+    // The null splits class A's samples by one seeded coin, the same split
+    // for every column.
+    let mut coin = ChaCha20Rng::seed_from_u64(seed ^ 0x5A5A_5A5A);
+    let halves: Vec<bool> = (0..times[0][0].len())
+        .map(|_| coin.next_u32() & 1 == 0)
+        .collect();
+    let mut report = String::new();
+    for (k, name) in names.iter().enumerate() {
+        let a = &times[0][k];
+        let (mut a1, mut a2) = (Vec::new(), Vec::new());
+        for (t, first) in a.iter().zip(&halves) {
+            if *first {
+                a1.push(*t);
+            } else {
+                a2.push(*t);
+            }
+        }
+        let mut line = |label: &str, kind: &str, x: &[f64], y: &[f64]| {
+            let raw = welch_t(x, y);
+            let crop = welch_t(&cropped(x), &cropped(y));
+            let verdict = if raw.abs().max(crop.abs()) > DUDECT_T_THRESHOLD {
+                "CROSSES"
+            } else {
+                "flat"
+            };
+            let row = format!(
+                "{name:<13} {kind:<12} {label:<12} median_ns={:.0}/{:.0} diff_ns={:.0} t_raw={raw:.2} t_crop1={crop:.2} -> {verdict}\n",
+                median(x),
+                median(y),
+                median(x) - median(y),
+            );
+            print!("{row}");
+            report.push_str(&row);
+        };
+        line("A-vs-B", "pass", a, &times[2][k]);
+        line("A-vs-P", "pass", a, &times[3][k]);
+        line("A-vs-R", "pass", a, &times[4][k]);
+        line("A-vs-M", "information", a, &times[1][k]);
+        line("A-vs-A", "null", &a1, &a2);
+        line("A-vs-A+spin", "control", a, &times[5][k]);
+    }
+    let tail = format!(
+        "substeps: samples per class {samples}; seed {seed}; spin_ns {spin_ns}; wall {:.1} s; threshold |t| > {DUDECT_T_THRESHOLD}; crop {TAIL_CROP_PERCENT}%\n",
+        wall.as_secs_f64()
+    );
+    print!("{tail}");
+    report.push_str(&tail);
+    std::fs::write(out.join("substep_report.txt"), report).expect("report");
 }

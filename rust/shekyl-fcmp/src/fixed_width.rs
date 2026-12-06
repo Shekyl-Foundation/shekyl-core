@@ -57,22 +57,6 @@ pub fn cover_tail_with_first(slots: &mut [[u8; 32]], live: u64) {
     }
 }
 
-/// Walk `bound` indexes. `slot` receives the index to read and whether it
-/// is inside the live prefix `real`.
-///
-/// `real` must be non-zero: a past-the-end index reads index 0, which has
-/// to exist. A live prefix longer than `bound` is visited only up to
-/// `bound`.
-pub fn for_each_slot(bound: usize, real: usize, mut slot: impl FnMut(usize, Choice)) {
-    debug_assert!(real > 0, "a fixed-width walk reads index 0");
-    let live_count = u64::try_from(real).unwrap_or(u64::MAX);
-    for j in 0..bound {
-        let live = (j as u64).ct_lt(&live_count);
-        let idx = live_index(live, j);
-        slot(idx, live);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,12 +82,5 @@ mod tests {
         assert_eq!(slots[1], [2u8; 32]);
         assert_eq!(slots[2], [1u8; 32]);
         assert_eq!(slots[3], [1u8; 32]);
-    }
-
-    #[test]
-    fn every_index_of_the_bound_is_visited_and_past_the_prefix_is_not_live() {
-        let mut seen = Vec::new();
-        for_each_slot(4, 2, |idx, live| seen.push((idx, bool::from(live))));
-        assert_eq!(seen, vec![(0, true), (1, true), (0, false), (0, false)]);
     }
 }

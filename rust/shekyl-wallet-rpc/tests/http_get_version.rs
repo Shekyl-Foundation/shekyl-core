@@ -480,6 +480,7 @@ async fn queries_balance_address_transfers_after_create() {
     for leg in [
         "balance",
         "spendable",
+        "syncing",
         "incoming",
         "outgoing",
         "unspendable",
