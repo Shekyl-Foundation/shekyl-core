@@ -287,7 +287,7 @@ impl GroupEncoding for EdwardsPoint {
     /// encodings with `y` not below `p` or a sign bit over `x = 0`, three
     /// decode, each to the identity, and every other is refused as off the
     /// curve or torsioned (`tests::a_non_canonical_encoding_decodes_to_the_identity_or_not_at_all`).
-    /// A caller reading untrusted bytes tests canonicity itself, as
+    /// A caller that must refuse a non-canonical encoding tests it itself, as
     /// [`Ciphersuite::read_G`](::ciphersuite::Ciphersuite::read_G) does by re-encoding.
     // The torsion test is called through a closure, as serai's macro expanded
     // it: that spelling compiles to the code `dev` built before the wrapper was
