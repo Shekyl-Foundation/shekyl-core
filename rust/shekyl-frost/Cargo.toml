@@ -32,7 +32,6 @@ rustdoc-args = [
 
 [features]
 ed25519 = ["dep:dalek-ff-group"]
-ristretto = ["dep:dalek-ff-group"]
 tests = [
     "dep:hex",
     "rand_core/getrandom",

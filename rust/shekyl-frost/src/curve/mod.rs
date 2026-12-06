@@ -20,12 +20,10 @@ pub use ciphersuite::{
     Ciphersuite,
 };
 
-#[cfg(any(feature = "ristretto", feature = "ed25519"))]
+#[cfg(feature = "ed25519")]
 mod dalek;
 #[cfg(feature = "ed25519")]
 pub use dalek::{Ed25519, IetfEd25519Hram};
-#[cfg(feature = "ristretto")]
-pub use dalek::{IetfRistrettoHram, Ristretto};
 
 /// FROST Ciphersuite.
 ///

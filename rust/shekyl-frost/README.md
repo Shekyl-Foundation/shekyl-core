@@ -22,10 +22,9 @@ culminating in commit
 [669d2dbffc1dafb82a09d9419ea182667115df06](https://github.com/serai-dex/serai/tree/669d2dbffc1dafb82a09d9419ea182667115df06).
 Any subsequent changes have not undergone auditing.
 
-In Shekyl it offers FROST over Ed25519 and Ristretto only (the `ed25519` and
-`ristretto` features, through `shekyl-ed25519`). serai's P-256, secp256k1 and
-Ed448 ciphersuites are removed with `shekyl-ciphersuite`'s (CA-1,
-`docs/design/CRYPTO_AUDIT.md`).
+In Shekyl it offers FROST over Ed25519 only (the `ed25519` feature, through
+`shekyl-ed25519`), the curve the multisig spend signs on. serai's P-256,
+secp256k1, Ed448 and Ristretto ciphersuites are removed.
 
 ## Provenance
 
@@ -50,6 +49,10 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-05, no Ristretto:** the `ristretto` feature goes, with its ciphersuite (`IetfRistrettoHram`,
+  `Ristretto` and the `FROST-RISTRETTO255-SHA512-v1` context) and its IETF vector test and file. No Shekyl
+  crate enabled it; the multisig spend signs over Ed25519. `shekyl-ed25519` keeps its Ristretto group,
+  which `shekyl-gbp`'s tests use.
 - **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
   changes.
 - **2026-12-04, Part C (CA-1):** the P-256, secp256k1 and Ed448 ciphersuites go (`src/curve/kp256.rs`, `src/curve/ed448.rs`, their literal tests and IETF vectors), with the `p256`, `secp256k1` and `ed448` features and the `minimal-ed448` dependency. The Ed25519 and Ristretto suites and every algorithm are unchanged.
