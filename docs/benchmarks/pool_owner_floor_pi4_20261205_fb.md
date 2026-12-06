@@ -40,8 +40,7 @@ floor device where the 6.6 ms was read.
    28 spends through the relayed lane at two, three and four workers,
    with the block pipeline idle and busy.
 
-`shekyld@testnet` was stopped through its service for the session and
-started after. No other node or test ran on the device.
+No other node or test ran on the device during the session.
 
 ## What each figure decides
 
