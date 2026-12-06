@@ -269,6 +269,9 @@ pub(crate) struct Core {
     third_pushed_by: Option<(Seedhash, Class)>,
     next_id: u64,
     closed: bool,
+    /// The most jobs [`Core::waiting`] has counted at once since the core
+    /// began: the published [`Resident::waiting_max`](crate::Resident::waiting_max).
+    waiting_max: usize,
 }
 
 impl Core {
@@ -361,6 +364,9 @@ impl Core {
             self.queue.enqueue(waiter);
         }
         self.settle(&mut out);
+        // A request is the one event that adds a job: every other event
+        // grants, moves or drops one, so the count can rise only here.
+        self.waiting_max = self.waiting_max.max(self.waiting());
         Some((ticket, out))
     }
 
@@ -562,6 +568,22 @@ impl Core {
                 .entries
                 .iter()
                 .all(|entry| entry.state == EntryState::Resident)
+    }
+
+    /// The jobs not yet granted, in both collections: the published
+    /// [`Resident::waiting`](crate::Resident::waiting). The property test
+    /// holds it to the model's own count of requests neither granted nor
+    /// left, after every event.
+    pub(crate) fn waiting(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// The most jobs [`Core::waiting`] has counted at once, read after each
+    /// event as it is published: the backlog's high-water mark, which a
+    /// reading taken when the hasher is idle still shows. The property test
+    /// holds it to the model's own maximum of its waiting requests.
+    pub(crate) const fn waiting_max(&self) -> usize {
+        self.waiting_max
     }
 
     /// Whether the hasher is stopping.

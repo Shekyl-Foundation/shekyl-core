@@ -1060,7 +1060,7 @@ where
             .chain(self.capture.drain(..))
             .collect();
         self.compare_checkpoint().await?;
-        self.report.metrics = self.metrics.snapshot(self.pow.derives());
+        self.report.metrics = self.metrics.snapshot(self.pow.hasher_reading());
         Ok(std::mem::take(&mut self.report))
     }
 

@@ -208,11 +208,17 @@ fn an_evidence_check_runs_before_the_stream_of_header_proofs_behind_it() {
         })
     };
     let evidence = run(s(20), Class::Evidence, "evidence");
-    std::thread::sleep(QUIET);
+    until(&hasher, "the check queued", |r| r.waiting == 1);
     let stream: Vec<_> = (0..3)
         .map(|_| run(s(10), Class::HeaderPow, "header"))
         .collect();
-    std::thread::sleep(QUIET);
+    // The stream is queued behind the check, or (the red edit) one of it
+    // has passed: either ends the wait, and the assert tells them apart.
+    let deadline = Instant::now() + PATIENCE;
+    while hasher.resident().borrow().waiting < 4 && order.lock().expect("order").is_empty() {
+        assert!(Instant::now() < deadline, "the stream never queued");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(
         order.lock().expect("order").is_empty(),
         "nothing passes the first job"

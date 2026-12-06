@@ -162,8 +162,8 @@ impl Pow for Gated {
         self.budget.permits()
     }
 
-    fn derives(&self) -> crate::metrics::Derives {
-        crate::metrics::Derives::default()
+    fn hasher_reading(&self) -> crate::metrics::HasherReading {
+        crate::metrics::HasherReading::default()
     }
 
     fn unlent<R>(&self, job: impl for<'job> FnOnce(&LendJob<'job, Self::Fault>) -> R) -> R {
