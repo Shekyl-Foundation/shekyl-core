@@ -643,7 +643,7 @@ fn a_closed_session_frees_its_permit_only_once_its_connection_has_ended() {
     });
 
     // `stopped` runs: the abort is carried out and the old connection ends.
-    stopped.block_on(tokio::time::sleep(Duration::from_millis(100)));
+    stopped.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await });
     node.block_on(async {
         let mut last = tokio::time::timeout(Duration::from_secs(5), waiting)
             .await
