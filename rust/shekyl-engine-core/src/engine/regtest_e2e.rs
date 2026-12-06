@@ -5259,6 +5259,12 @@ async fn plan_persona_stake(
                         daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
                         refresh(&arc).await;
                     }
+                    Err(StakeEngineError::Assembly(
+                        BondAssemblyError::OutputNotYetRegistered { gindex },
+                    )) => {
+                        eprintln!("funding output {gindex} not registered yet; refreshing");
+                        refresh(&arc).await;
+                    }
                     Err(e) => daemon.panic_with_log("assemble market bond post", format!("{e:?}")),
                 }
             }
@@ -6997,6 +7003,7 @@ async fn e2e_release_accepted_and_connected() {
                 e @ (BondAssemblyError::ReferenceResyncing { .. }
                 | BondAssemblyError::NoSpendableFunding
                 | BondAssemblyError::OutputNotYetDrained { .. }
+                | BondAssemblyError::OutputNotYetRegistered { .. }
                 | BondAssemblyError::InsufficientFunding { .. }),
             ))) => {
                 eprintln!("release attempt {attempt}: {e}; mining more");

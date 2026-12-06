@@ -89,7 +89,7 @@ fn hot_path_bench_balance_compute(c: &mut Criterion) {
                     shekyl_types::BlockHeight::from_raw(current_height),
                 );
                 b.iter(|| {
-                    black_box(BalanceSummary::compute(
+                    black_box(BalanceSummary::compute_all_served(
                         black_box(transfers),
                         horizon,
                         black_box(&journal),

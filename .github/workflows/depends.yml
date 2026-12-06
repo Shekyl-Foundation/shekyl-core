@@ -245,7 +245,7 @@ jobs:
           *-w64-mingw32) full="shekyld" ;;
           *) full="shekyld shekyl-cli shekyl-wallet-rpc" ;;
         esac
-        allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv"
+        allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv --allow scripts/ci/ct-branch-gate/allowlist-ca7.tsv"
         status=0
         for bin in $full shekyl-rpc-tunnel; do
           b="$rel/$bin$ext"

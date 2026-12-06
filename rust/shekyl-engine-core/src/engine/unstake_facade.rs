@@ -1007,7 +1007,8 @@ fn flatten_unstake_error(e: ReleaseRequestError) -> UnstakeError {
             }
         }
         ReleaseRequestError::Stake(StakeEngineError::Assembly(
-            ref a @ super::bond_assembly::BondAssemblyError::ReferenceResyncing { .. },
+            ref a @ (super::bond_assembly::BondAssemblyError::ReferenceResyncing { .. }
+            | super::bond_assembly::BondAssemblyError::OutputNotYetRegistered { .. }),
         )) => UnstakeError::Resyncing {
             detail: a.to_string(),
         },

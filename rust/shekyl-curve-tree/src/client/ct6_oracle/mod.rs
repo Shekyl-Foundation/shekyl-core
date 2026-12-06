@@ -24,10 +24,8 @@ use super::test_fixtures::{ingest_outputs_at, raw_outputs_at};
 use super::{BlockLeaves, CurveTreeClient, TxLeafInputs};
 use crate::assemble::verify_path_against_its_branches;
 use crate::recon::{assemble_leaf_stream, drained_sorted, root_from_scalars};
-use crate::types::{
-    AssembleInput, BlockHeight, ChunkLeaf, CurveTreeRoot, LeafEntry, ReferenceBlock,
-};
-use crate::{AssembledPath, AssembledPaths, ClientError, PathRootFault};
+use crate::types::{AssembleInput, BlockHeight, CurveTreeRoot, LeafEntry, ReferenceBlock};
+use crate::{AssembledPath, AssembledPaths, ClientError, PathRootFault, WideLeafChunk};
 use shekyl_consensus::COINBASE_LOCK_WINDOW;
 use shekyl_fcmp::tree::{
     layer_count_for_leaves, HELIOS_CHUNK_WIDTH, SCALARS_PER_LEAF, SELENE_CHUNK_WIDTH,
@@ -686,7 +684,7 @@ fn batched_assembly_keeps_each_input_its_own_path() {
             .eq(inputs.iter().copied()),
         "the batch holds each path beside the input it was asked for, in that order"
     );
-    let leaf_chunks: Vec<&[ChunkLeaf]> = paths.paths().map(|(_, p)| p.leaf_chunk()).collect();
+    let leaf_chunks: Vec<&WideLeafChunk> = paths.paths().map(|(_, p)| &p.wide().leaf).collect();
     assert_ne!(
         leaf_chunks[0], leaf_chunks[1],
         "positions {first} and {second} are in different layer-0 chunks, so their \
@@ -803,7 +801,9 @@ fn a_mutated_leaf_chunk_is_absent_from_its_branch() {
         .next()
         .expect("one input yields one path");
     let mut parts = path.into_parts();
-    parts.leaf_chunk[0].cm_x[0] ^= 0x01;
+    let mut slots = *parts.leaf.slots();
+    slots[0].cm_x[0] ^= 0x01;
+    parts.leaf = WideLeafChunk::new(slots, parts.leaf.count());
     let spliced =
         AssembledPaths::from_parts_unchecked(reference, tree.tree_depth, vec![(input, parts)]);
     assert_eq!(
@@ -823,9 +823,10 @@ fn a_mutated_leaf_chunk_is_absent_from_its_branch() {
     );
 }
 
-/// [`ChunkLeaf::scalars`] reproduces the leaf bytes `construct_leaf` wrote.
+/// `leaf_from_chunk_entry` reproduces the leaf bytes `construct_leaf` wrote,
+/// from a slot as a path's leaf chunk holds it.
 ///
-/// `ChunkLeaf::scalars` delegates to `leaf_from_chunk_entry`, the chunk-entry
+/// The fold rebuilds each leaf with `leaf_from_chunk_entry`, the chunk-entry
 /// inverse, because `construct_leaf` takes the `CM` point and a chunk carries
 /// only its x-coordinate. So this compares **two production functions**
 /// rather than a local restatement against one: the leaf bytes
@@ -834,7 +835,7 @@ fn a_mutated_leaf_chunk_is_absent_from_its_branch() {
 /// written for opposite directions and only agree if both are right, which a
 /// test over a single derivation could not establish.
 #[test]
-fn chunk_leaf_scalars_match_construct_leaf() {
+fn leaf_from_chunk_entry_matches_construct_leaf() {
     let tip = varying_tip();
     let mut client = CurveTreeClient::new();
     ingest_through(&mut client, tip, scheduled_outputs);
@@ -844,28 +845,18 @@ fn chunk_leaf_scalars_match_construct_leaf() {
     assert!(!drained.is_empty(), "the fixture must drain some leaves");
 
     for entry in &drained {
-        let chunk_leaf = ChunkLeaf {
-            output_key: entry.identity.output_key,
-            key_image_gen: shekyl_fcmp::tree::key_image_generator(
-                entry.identity.output_key.as_bytes(),
-            ),
-            commitment: entry
-                .identity
-                .commitment
-                .expect("a drained leaf carries a commitment"),
-            cm_x: entry.cm_x(),
-        };
-        let scalars = chunk_leaf
-            .scalars()
-            .expect("a drained leaf's points convert");
-
-        let mut flat = [0u8; 128];
-        for (slot, scalar) in flat.chunks_exact_mut(32).zip(scalars) {
-            slot.copy_from_slice(&scalar);
-        }
+        let slot = crate::client::open_tail::identity_slot(entry);
+        let [output_key, commitment, cm_x] = slot;
+        let flat = shekyl_fcmp::tree::leaf_from_chunk_entry(
+            &output_key,
+            &shekyl_fcmp::tree::key_image_generator(&output_key),
+            &commitment,
+            &cm_x,
+        )
+        .expect("a drained leaf's points convert");
         assert_eq!(
             flat, entry.leaf,
-            "ChunkLeaf::scalars drifted from the leaf construct_leaf stored at gindex {:?}",
+            "leaf_from_chunk_entry drifted from the leaf construct_leaf stored at gindex {:?}",
             entry.gindex
         );
     }

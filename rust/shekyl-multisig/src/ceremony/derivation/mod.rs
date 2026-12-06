@@ -76,10 +76,9 @@ use shekyl_curve_primitives::Commitment;
 use shekyl_curve_tree::{AssembledPath, TreeContext};
 use shekyl_engine_state::{GroupCoin, GroupLedgerBlock};
 use shekyl_fcmp::frost_sal::{FrostSalError, SalSigningParams, SpentOutput};
-use shekyl_fcmp::proof::{BranchLayer, ProveInputLeafChunk};
+use shekyl_fcmp::proof::ProveInputLeafChunk;
 use shekyl_fcmp::PqcLeafScalar;
 use shekyl_network::NetworkId;
-use shekyl_tx_builder::chunk_holds;
 use shekyl_tx_builder::outputs::{
     BuildSpendError, BuiltSpend, Payee, Recipient, RecipientKeys, SpendOutputs,
 };
@@ -170,32 +169,10 @@ impl InputContext {
     /// The prover's leaf chunk for this input: the coin's public path
     /// joined to the leaf point and the blind its secrets derive.
     pub(crate) fn leaf_chunk(&self) -> ProveInputLeafChunk {
-        let path = &self.path;
-        let branch = |layers: &[Vec<[u8; 32]>]| -> Vec<BranchLayer> {
-            layers
-                .iter()
-                .map(|siblings| BranchLayer {
-                    siblings: siblings.clone(),
-                })
-                .collect()
-        };
         ProveInputLeafChunk {
             pqc_leaf_commitment: *self.coin.leaf_point(),
             pqc_leaf_blind: *self.secrets.leaf_blind(),
-            leaf_outputs: path
-                .leaf_chunk()
-                .iter()
-                .map(|leaf| {
-                    (
-                        leaf.output_key.to_bytes(),
-                        leaf.key_image_gen,
-                        leaf.commitment.to_bytes(),
-                    )
-                })
-                .collect(),
-            leaf_cm_x: path.leaf_chunk().iter().map(|leaf| leaf.cm_x).collect(),
-            c1_branch_layers: branch(path.c1_layers()),
-            c2_branch_layers: branch(path.c2_layers()),
+            path: self.path.wide().clone(),
         }
     }
 
@@ -499,11 +476,11 @@ fn spendable(
     // `CM.x` names the spent one. Every slot of the chunk width is compared,
     // as the signer's own check does, so the time does not follow where the
     // spent leaf sits (`CA-7`).
-    if !chunk_holds(path.leaf_chunk(), |leaf| {
-        leaf.output_key.to_bytes().ct_eq(record.output_key())
-            & leaf.commitment.to_bytes().ct_eq(record.commitment())
+    if !bool::from(path.wide().leaf.holds(|leaf| {
+        leaf.output_key.ct_eq(record.output_key())
+            & leaf.commitment.ct_eq(record.commitment())
             & leaf.cm_x.ct_eq(&cm_x.0)
-    }) {
+    })) {
         return Err(DeriveError::Path { global_index });
     }
     Ok((record, path, secrets))

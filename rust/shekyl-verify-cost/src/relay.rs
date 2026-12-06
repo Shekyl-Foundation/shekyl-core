@@ -40,12 +40,13 @@ use shekyl_ct_balance::{check_commitment_masks, MaskSubject, OutputPointsError};
 use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J};
 use shekyl_curve_generators::{SELENE_HASH_INIT, T};
 use shekyl_fcmp::proof::{
-    prove_with_rng, verify, BranchLayer, KeyImage, ProveInput, ShekylFcmpProof, VerifyError,
+    prove_with_rng, verify, KeyImage, ProveInput, ShekylFcmpProof, VerifyError,
 };
 use shekyl_fcmp::tree::{
     hash_grow_helios, hash_grow_selene, helios_hash_init, helios_point_to_selene_scalar,
     selene_hash_init, selene_point_to_helios_scalar, HELIOS_CHUNK_WIDTH,
 };
+use shekyl_fcmp::wide_path::{LeafSlot, WidePath};
 use shekyl_fcmp::PqcKeyScalar;
 use shekyl_fcmp_proofs::SELENE_FCMP_GENERATORS;
 use shekyl_helioselene::Selene;
@@ -131,6 +132,9 @@ fn spread_chunks(n_in: usize) -> Vec<Vec<usize>> {
         .map(|c| (c..n_in).step_by(width).collect())
         .collect()
 }
+
+/// One branch chunk's siblings before the path widens it.
+type NarrowChunk = Vec<[u8; 32]>;
 
 /// Build a verifiable `n_in`-input, `n_out`-output admission fixture.
 ///
@@ -246,7 +250,7 @@ pub fn build_fixture<R: RngCore + CryptoRng>(
     // measured; depth 2 is the shallowest tree a live chain can present.
     // The walk is local rather than a call into `shekyl-engine-core`'s
     // `synthetic_tree` helpers, and deliberately: those are `pub(crate)`, they
-    // build wallet-side `LeafEntry` trees, and they have no notion of the
+    // build wallet-side `LeafSlot` trees, and they have no notion of the
     // multi-chunk `Spread` layout this sweep exists to measure. Widening a
     // production crate's visibility to serve a bench is the worse trade. What
     // IS shared is shared: the hashes and curve conversions below are
@@ -265,8 +269,8 @@ pub fn build_fixture<R: RngCore + CryptoRng>(
     // status wherever it is read.
     let (tree_root, c1_layers, c2_layers, per_input_chunk): (
         [u8; 32],
-        Vec<BranchLayer>,
-        Vec<BranchLayer>,
+        Vec<NarrowChunk>,
+        Vec<NarrowChunk>,
         Vec<Vec<usize>>,
     ) = if tree_depth == 1 {
         (
@@ -298,10 +302,8 @@ pub fn build_fixture<R: RngCore + CryptoRng>(
             .collect();
         let mut point = hash_grow_helios(&helios_hash_init(), 0, &[0u8; 32], &l1_children)
             .expect("layer-1 Helios node");
-        let mut c1: Vec<BranchLayer> = Vec::new();
-        let mut c2: Vec<BranchLayer> = vec![BranchLayer {
-            siblings: l1_children,
-        }];
+        let mut c1: Vec<Vec<[u8; 32]>> = Vec::new();
+        let mut c2: Vec<Vec<[u8; 32]>> = vec![l1_children];
 
         // Layers 2..tree_depth-1, alternating Selene / Helios.
         for layer in 2..tree_depth {
@@ -310,17 +312,13 @@ pub fn build_fixture<R: RngCore + CryptoRng>(
                     helios_point_to_selene_scalar(&point).expect("helios->selene conversion");
                 point = hash_grow_selene(&selene_hash_init(), 0, &[0u8; 32], &[child])
                     .expect("Selene node");
-                c1.push(BranchLayer {
-                    siblings: vec![child],
-                });
+                c1.push(vec![child]);
             } else {
                 let child =
                     selene_point_to_helios_scalar(&point).expect("selene->helios conversion");
                 point = hash_grow_helios(&helios_hash_init(), 0, &[0u8; 32], &[child])
                     .expect("Helios node");
-                c2.push(BranchLayer {
-                    siblings: vec![child],
-                });
+                c2.push(vec![child]);
             }
         }
 
@@ -340,13 +338,20 @@ pub fn build_fixture<R: RngCore + CryptoRng>(
             spend_key_y: ys[i].to_repr(),
             commitment_mask: Scalar::random(&mut *rng).to_repr(),
             pseudo_out_blind: Scalar::random(&mut *rng).to_repr(),
-            leaf_chunk_outputs: per_input_chunk[i]
-                .iter()
-                .map(|&j| (os[j].to_bytes(), is[j].to_bytes(), cs[j].to_bytes()))
-                .collect(),
-            leaf_chunk_cm_x: per_input_chunk[i].iter().map(|&j| all_cm_x[j]).collect(),
-            c1_branch_layers: c1_layers.clone(),
-            c2_branch_layers: c2_layers.clone(),
+            path: WidePath::from_narrow(
+                &per_input_chunk[i]
+                    .iter()
+                    .map(|&j| LeafSlot {
+                        output_key: os[j].to_bytes(),
+                        key_image_gen: is[j].to_bytes(),
+                        commitment: cs[j].to_bytes(),
+                        cm_x: all_cm_x[j],
+                    })
+                    .collect::<Vec<_>>(),
+                &c1_layers,
+                &c2_layers,
+            )
+            .expect("the fixture's chunks fit their widths"),
         })
         .collect();
 

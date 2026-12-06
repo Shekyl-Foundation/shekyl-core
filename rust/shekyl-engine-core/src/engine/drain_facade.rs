@@ -54,6 +54,7 @@ use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
+use super::spend_readiness::unserved;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::SubmitSuccess;
 use super::Engine;
@@ -183,6 +184,15 @@ pub enum DrainToPrincipalError {
     /// The node named its own remedy. The fault is the sentence.
     #[error("{0}")]
     Daemon(shekyl_rpc_client::DaemonFault),
+    /// A persona output the drain would spend is not ready yet: the curve
+    /// tree registers the wallet's outputs at a refresh and a spend never
+    /// registers one (`CA-7`), so before the first refresh after the wallet
+    /// opens the drain waits on it. Transient; retry after the wallet syncs
+    /// (`-29111`, the send path's "not spendable yet, still syncing").
+    /// Never folded into [`Self::Unanchorable`] (the reference, not an
+    /// input) or [`Self::State`] (not a fault).
+    #[error("a persona output is not ready to spend yet; the wallet is still syncing")]
+    Syncing,
     /// A non-transient engine fault: a sealed-state read, a corrupted
     /// resident key, the curve-tree actor, or the assembly itself. Fail
     /// closed; not retryable by waiting.
@@ -251,6 +261,9 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                 DrainOrchestrationError::Plan(e) => Self::Refused {
                     detail: e.to_string(),
                 },
+                // What the tree cannot serve yet, an input or the reference,
+                // is still syncing: the send's remedy (`CA-7`).
+                DrainOrchestrationError::Tree(e) if unserved(&e).is_some() => Self::Syncing,
                 DrainOrchestrationError::Tree(e) => Self::State {
                     context: "curve tree",
                     detail: format!("{e:?}"),
@@ -423,7 +436,9 @@ mod tests {
     use super::super::drain_dispatch::DrainRequestError;
     use super::super::drain_orchestrator::{DrainError, DrainOrchestrationError};
     use super::DrainToPrincipalError;
+    use crate::engine::curve_tree_actor::CurveTreeHandleError;
     use crate::engine::Engine;
+    use shekyl_curve_tree::ClientError;
 
     /// The façade's structural pins, `drain_dispatch`-tripwire style (comment
     /// lines stripped so module docs cannot satisfy a negative guard):
@@ -527,6 +542,40 @@ mod tests {
             unanchored,
             DrainToPrincipalError::Unanchorable { .. }
         ));
+
+        // What the tree cannot serve yet is still syncing, not a state
+        // fault (`CA-7`): an input it has not registered, one registered
+        // whose position has not resolved, and a reference its ring no
+        // longer holds. Any other tree refusal stays a fault.
+        let gindex = shekyl_curve_tree::Gindex::from_raw(7);
+        let output_key = shekyl_curve_tree::OneTimePubkey::from_bytes([1; 32]);
+        for declined in [
+            ClientError::OutputNotRegistered { gindex, output_key },
+            ClientError::OutputNotDrained { gindex, output_key },
+            ClientError::ReferenceBelowSnapshotRing {
+                height: shekyl_curve_tree::BlockHeight::from_raw(9),
+                oldest: shekyl_curve_tree::BlockHeight::from_raw(10),
+            },
+        ] {
+            let syncing: DrainToPrincipalError = DrainRequestError::Drain(
+                DrainOrchestrationError::Tree(CurveTreeHandleError::Client(declined)),
+            )
+            .into();
+            assert!(matches!(syncing, DrainToPrincipalError::Syncing));
+        }
+        let poisoned: DrainToPrincipalError = DrainRequestError::Drain(
+            DrainOrchestrationError::Tree(CurveTreeHandleError::Client(ClientError::Poisoned)),
+        )
+        .into();
+        assert!(matches!(poisoned, DrainToPrincipalError::State { .. }));
+        // A hole in the ring is not a reference the ledger will move past.
+        let hole: DrainToPrincipalError = DrainRequestError::Drain(DrainOrchestrationError::Tree(
+            CurveTreeHandleError::Client(ClientError::SnapshotRingHole {
+                height: shekyl_curve_tree::BlockHeight::from_raw(9),
+            }),
+        ))
+        .into();
+        assert!(matches!(hole, DrainToPrincipalError::State { .. }));
 
         let zero: DrainToPrincipalError =
             DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest))
