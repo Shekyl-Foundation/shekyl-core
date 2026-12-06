@@ -15,8 +15,10 @@ ended at 186 ms. Scaled from those 28 at the same rate, a pool at its
 genesis limit (about 2,800 design-load spends) would cost about 1 s of
 the owner's thread a block, where it would have cost about 19 s; that is
 an estimate, not a reading, though a lookup's work does not grow with
-the pool. A pop or a switch still sends every entry to the door, at
-2026-12-03's cost per entry. The relayed lane's last spend waits 2.49 s at three
+the pool. A pop or a switch still sends every entry to the door. That cost was
+not read here: 2026-12-03's 6.6 ms an entry included the tip's reads,
+which the door now makes once per tip, so it is below that by an amount
+this session does not measure. The relayed lane's last spend waits 2.49 s at three
 workers with the block pipeline idle and 2.50 s busy, against 2.67 s and
 2.70 s.
 
@@ -83,10 +85,16 @@ the slowest was 14 ms on 2026-12-03.
 | --- | --- | --- | --- | --- |
 | 2 | idle | 5.17 s | 191 ms | 5.37 s |
 | 2 | busy | 5.15 s | 191 ms | 5.33 s |
-| 3 | idle | **2.49 s** | 5.5 ms | **2.67 s** |
-| 3 | busy | **2.50 s** | 7.8 ms | **2.70 s** |
-| 4 | idle | 1.74 s | 10.0 ms | 1.92 s |
-| 4 | busy | 1.78 s | 10.8 ms | 1.93 s |
+| 3 | idle | **2.49 s** | — | **2.67 s** |
+| 3 | busy | **2.50 s** | — | **2.70 s** |
+| 4 | idle | 1.74 s | — | 1.92 s |
+| 4 | busy | 1.78 s | — | 1.93 s |
+
+"One proof" is the capture's `per_proof`, the median gap between
+answers. It is a proof's time only while the lane serves one at a time,
+at two workers (one is the chain's). At three and four, answers land
+together, and the gap (5.5 to 10.8 ms in the capture) is not a proof's
+time, so it is left out.
 
 The wait is 0.15 to 0.20 s lower at every worker count, about 6.5 ms for
 each of the 28 admissions. That is about what one entry's tip reads cost

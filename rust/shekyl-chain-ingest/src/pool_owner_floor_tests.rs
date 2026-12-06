@@ -83,8 +83,10 @@ impl Burst {
         self.latencies[self.latencies.len() - 1].saturating_sub(self.latencies[0])
     }
 
-    /// The median gap between successive answers: one proof's time, as
-    /// the lane serves them.
+    /// The median gap between successive answers. It is one proof's time
+    /// only while the lane serves one proof at a time (one worker beside
+    /// the chain's); with more, answers land together and the gap is not
+    /// a proof's time.
     fn per_proof(&self) -> Duration {
         let mut gaps: Vec<Duration> = self
             .latencies
