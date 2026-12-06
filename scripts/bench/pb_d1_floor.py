@@ -26,8 +26,14 @@
 # for the probe's one sample a second carries the probe's window as it is.
 #
 # Usage:
-#   scripts/bench/pb_d1_floor.py run --work DIR [--runs N]
+#   scripts/bench/pb_d1_floor.py run --work DIR [--runs N] [--bench-bin PATH --rev REV]
 #   scripts/bench/pb_d1_floor.py --selftest
+#
+# --bench-bin runs a bench binary built elsewhere (a cross build on a build
+# VM) instead of building on the device; the capture records its SHA-256 and
+# REV, the commit it was built at. The binary reads the source tree at the
+# path it was built in (the cache key's consensus trees, the pin and the
+# fetched chain), so this tree must sit at that same path on the device.
 #
 # --work is a directory on the device's storage. The bench's store is written
 # under it (TMPDIR), and so is the probe's file. A memory file system is
@@ -75,10 +81,21 @@ FEATURES = "bench-internals,harness,forged-snapshot"
 MEMORY_FS = ("tmpfs", "ramfs")
 
 
-def bench_command(pass_name=None):
+def bench_command(pass_name=None, bench_bin=None):
+    if bench_bin:
+        return [bench_bin, pass_name]
     cmd = ["cargo", "bench", "-p", "shekyl-chain-ingest", "--features", FEATURES,
            "--bench", "pb_d1"]
     return cmd + (["--", pass_name] if pass_name else ["--no-run"])
+
+
+def file_sha256(path):
+    import hashlib
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def rows_of(stdout):
@@ -171,7 +188,7 @@ def pin():
     return None
 
 
-def run_pass(pass_name, work, run, log):
+def run_pass(pass_name, work, run, log, bench_bin):
     probe_dir = os.path.join(work, f"probe-{run}-{pass_name}")
     probe_out = probe_dir + ".jsonl"
     os.makedirs(probe_dir, exist_ok=True)
@@ -185,7 +202,7 @@ def run_pass(pass_name, work, run, log):
     started = time.time()
     try:
         with open(log, "a", encoding="utf-8") as err:
-            done = subprocess.run(bench_command(pass_name), cwd=RUST, env=env,
+            done = subprocess.run(bench_command(pass_name, bench_bin), cwd=RUST, env=env,
                                   stdout=subprocess.PIPE, stderr=err, text=True, check=False)
     finally:
         probe.terminate()
@@ -225,7 +242,9 @@ def run(args):
         "captured_utc": stamp,
         "device": _read("/proc/device-tree/model"),
         "machine": platform.machine(),
-        "git_rev": _sh(["git", "-C", ROOT, "rev-parse", "HEAD"]),
+        "git_rev": args.rev or _sh(["git", "-C", ROOT, "rev-parse", "HEAD"]),
+        "bench_bin": ({"path": args.bench_bin, "sha256": file_sha256(args.bench_bin)}
+                      if args.bench_bin else None),
         "rustc": _sh(["rustc", "-V"]),
         "rustflags": os.environ.get("RUSTFLAGS"),
         "storage": {"source": _sh(["findmnt", "-no", "SOURCE", "-T", work]),
@@ -237,15 +256,17 @@ def run(args):
         "thermal_start": thermal(),
         "runs": [],
     }
-    with open(log, "a", encoding="utf-8") as err:
-        built = subprocess.run(bench_command(), cwd=RUST, stdout=err, stderr=err, check=False)
-    if built.returncode != 0:
-        print(f"pb_d1_floor: the bench did not build; see {log}", file=sys.stderr)
-        return 1
+    if not args.bench_bin:
+        with open(log, "a", encoding="utf-8") as err:
+            built = subprocess.run(bench_command(), cwd=RUST, stdout=err, stderr=err,
+                                   check=False)
+        if built.returncode != 0:
+            print(f"pb_d1_floor: the bench did not build; see {log}", file=sys.stderr)
+            return 1
     for i in range(1, args.runs + 1):
         one = {}
         for pass_name in PASSES:
-            done = run_pass(pass_name, work, i, log)
+            done = run_pass(pass_name, work, i, log, args.bench_bin)
             if done is None:
                 return 1
             one[pass_name] = done
@@ -298,6 +319,8 @@ def _selftest():
     check("a clean window carries no note", row["probe_note"], None)
     check("the build command", bench_command()[-1], "--no-run")
     check("a pass command", bench_command("whole")[-2:], ["--", "whole"])
+    check("a prebuilt binary's command", bench_command("section", "/b/pb_d1"),
+          ["/b/pb_d1", "section"])
     if fails:
         print("pb_d1_floor selftest FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
         return 1
@@ -313,12 +336,19 @@ def main(argv=None):
     r.add_argument("--work", required=True,
                    help="a directory on the device's storage: the store and the probe's file")
     r.add_argument("--runs", type=int, default=RUNS)
+    r.add_argument("--bench-bin", default=None,
+                   help="a pb_d1 bench binary built elsewhere, run instead of building here")
+    r.add_argument("--rev", default=None, help="the commit --bench-bin was built at")
     args = ap.parse_args(argv)
     if args.selftest:
         return _selftest()
     if args.cmd == "run":
         if args.runs < 1:
             ap.error("--runs must be at least 1")
+        if args.bench_bin:
+            if not args.rev:
+                ap.error("--bench-bin needs --rev, the commit it was built at")
+            args.bench_bin = os.path.abspath(args.bench_bin)
         return run(args)
     ap.print_usage(sys.stderr)
     return 2
