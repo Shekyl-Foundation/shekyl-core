@@ -285,7 +285,7 @@ pub fn start(
         Some((channel, at)) => {
             let bound: Vec<SocketAddr> = channel_listen
                 .iter()
-                .map(BoundListener::local_addr)
+                .map(crate::bind::BoundChannelListener::local_addr)
                 .collect();
             let bundle = crate::channel::bundle(&channel.key);
             let views: Vec<SocketAddr> = view.iter().map(BoundListener::local_addr).collect();

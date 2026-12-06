@@ -108,6 +108,9 @@ pub enum WalletChannelFault {
     /// The call exceeded the bound it was opened under. The request was not sent again.
     #[error("{CALL_BUDGET_EXCEEDED}")]
     Budget,
+    /// This program's connection to the node has stopped working and cannot be opened again. Restart the program.
+    #[error("This program's connection to the node has stopped working and cannot be opened again. Restart the program.")]
+    RuntimeGone,
     /// The wallet could not open the channel. Check its key and daemon bundle files and the local log.
     #[error("The wallet could not open the channel. Check its key and daemon bundle files and the local log.")]
     Local,
@@ -123,6 +126,7 @@ impl WalletChannelFault {
                 | Self::Revoked(_)
                 | Self::NotTheDaemon
                 | Self::NotRecognised
+                | Self::RuntimeGone
                 | Self::Local
         )
     }

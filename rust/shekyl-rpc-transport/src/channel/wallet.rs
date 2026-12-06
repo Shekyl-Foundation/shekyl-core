@@ -14,7 +14,8 @@ use shekyl_rpc_channel::handshake::StaticPublic;
 use shekyl_rpc_grants::GrantSet;
 
 use super::{
-    bundle_from_text, load_or_create_client_key, ChannelFault, ChannelTarget, KeyOrigin, Leg, Pool,
+    load_or_create_client_key, read_bundle_file, BundleFileFault, ChannelFault, ChannelTarget,
+    KeyOrigin, Leg, Pool,
 };
 
 /// The stem of the account key's file name. The network's name follows it,
@@ -54,12 +55,15 @@ impl RemoteNode {
     /// Read the pinned bundle without dialing or creating an identity.
     pub fn bundle(&self) -> Result<StaticPublic, ChannelFault> {
         let path = &self.bundle_file;
-        let text = std::fs::read_to_string(path).map_err(|e| {
-            ChannelFault::Local(format!("daemon-bundle-file {}: {e}", path.display()))
-        })?;
-        bundle_from_text(&text).ok_or_else(|| ChannelFault::Local(format!(
-            "daemon-bundle-file {} is not a public bundle exported by shekyl-cli rpc bundle show", path.display()
-        )))
+        read_bundle_file(path).map_err(|fault| match fault {
+            BundleFileFault::Unreadable(e) => {
+                ChannelFault::Local(format!("daemon-bundle-file {}: {e}", path.display()))
+            }
+            BundleFileFault::NotABundle => ChannelFault::Local(format!(
+                "daemon-bundle-file {} is not a public bundle exported by shekyl-cli rpc bundle show",
+                path.display()
+            )),
+        })
     }
 }
 
@@ -88,8 +92,15 @@ pub fn account_target(
 
 /// An engine connection. A cancelled exchange drops its lent session:
 /// unacknowledged submissions are never replayed by this transport.
+///
+/// Every clone shares one pool, which a program hands to all its readers
+/// (a wallet's engine, its scanner, its status reads), so they stay inside
+/// the node's sessions per key. The pool stops at a refusal of the key and
+/// dials no more; [`Self::reopen`], the person's "connect again", renews it
+/// for every clone at once.
 #[derive(Clone)]
 pub struct WalletChannel {
+    /// The pool every clone shares, renewed in place by [`Self::reopen`].
     pool: Arc<Pool>,
     within: Duration,
 }
@@ -103,19 +114,38 @@ impl std::fmt::Debug for WalletChannel {
 }
 
 impl WalletChannel {
-    /// A pool that has not dialed: a wallet session's channel. The first
-    /// [`Self::post`] admits the key. [`Self::admit`] admits before it
-    /// returns, which is what a chain read uses so an unenrolled key fails
-    /// as that read.
-    pub fn new(target: ChannelTarget, within: Duration) -> Self {
+    /// A pool on `runtime` that has not dialed: a wallet session's
+    /// channel. Its connections live on `runtime` ([`Pool::new`]), so the
+    /// channel is good for as long as that runtime runs: the program's
+    /// own, never one made for a single call. The first [`Self::post`]
+    /// admits the key. [`Self::admit`] admits before it returns, which is
+    /// what a chain read uses so an unenrolled key fails as that read.
+    pub fn new(runtime: tokio::runtime::Handle, target: ChannelTarget, within: Duration) -> Self {
         Self {
-            pool: Pool::new(target, GrantSet::ALL),
+            pool: Pool::new(runtime, target, GrantSet::ALL),
             within,
         }
     }
 
-    /// Admit the key, then hold the pool. `within` bounds the admission and
-    /// every later post. A deadline is [`ChannelFault::Budget`]. The kept
+    /// Connect again: the pool every clone shares is renewed
+    /// ([`Pool::renew`]), so it asks the node anew at its next call. A
+    /// refusal it met (not enrolled, revoked) is not carried, so an
+    /// enrollment or a grant the operator has added since is taken up, and
+    /// the grant is read again. Nothing calls this on its own: a refused
+    /// key is retried only when the person asks.
+    ///
+    /// No session opened under the old grant is lent again: a call already
+    /// on the pool ends on the session it was lent, and each old session is
+    /// replaced by the next lend that would take it, which closes it before
+    /// dialing. So the pool stays inside the node's sessions per key
+    /// throughout.
+    pub fn reopen(&self) {
+        self.pool.renew();
+    }
+
+    /// Admit the key, then hold the pool, on `runtime`, where its
+    /// connections live. `within` bounds the admission and every later
+    /// post. A deadline is [`ChannelFault::Budget`]. The kept
     /// session is parked for the next post, and the body of that post is
     /// not the admission.
     ///
@@ -123,8 +153,12 @@ impl WalletChannel {
     ///
     /// [`ChannelFault`], from the admission: not enrolled, not this node,
     /// not recognised, or the leg did not answer.
-    pub async fn admit(target: ChannelTarget, within: Duration) -> Result<Self, ChannelFault> {
-        let channel = Self::new(target, within);
+    pub async fn admit(
+        runtime: tokio::runtime::Handle,
+        target: ChannelTarget,
+        within: Duration,
+    ) -> Result<Self, ChannelFault> {
+        let channel = Self::new(runtime, target, within);
         match tokio::time::timeout(within, channel.pool.open_kept()).await {
             Ok(Ok(_)) => Ok(channel),
             Ok(Err(fault)) => Err(fault),
