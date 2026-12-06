@@ -886,3 +886,6 @@ shekyl-gbp/src/lincomb.rs:352	fdff568e9a93	`vector_commitments.sum()`: the inlin
 shekyl-gbp/src/transcript.rs:0	a3ff17578736	Circuit::first_layer: the stack probe at the function's entry (x86_64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
 shekyl-gbp/src/transcript.rs:0	3a069b64d286	BranchesWithBlinds::transcript_inputs, bound to prover/mod.rs:410: the stack probe at the function's entry (x86_64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
 shekyl-gbp/src/transcript.rs:0	7a9ed50e266c	BranchesWithBlinds::transcript_inputs: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+# The GUI's MSVC release build at shekyl-core 42f2abb794 (GUI #104's dry run of 2026-12-06): the one
+# line that build branches on and no twin does.
+shekyl-fcmp-membership/src/lib.rs:494	901ce0f418c2	in Fcmp::input (prover): `root_is_c1` on public `layers % 2`, the tree's depth, as Fcmp::verify's root-variant selection (lib.rs:1008); seen in the GUI's MSVC build
