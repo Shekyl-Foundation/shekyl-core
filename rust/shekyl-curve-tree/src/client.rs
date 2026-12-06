@@ -71,6 +71,10 @@ use crate::types::{
 };
 
 mod capture;
+mod open_tail;
+
+use open_tail::OpenLeafTail;
+pub(crate) use open_tail::{IdentitySlot, OpenChunk, PADDING_SLOT};
 
 pub(crate) use capture::{
     ChunkSpan, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT, CAPTURED_IDENTITY_COMMITMENT_AT,
@@ -187,19 +191,37 @@ pub enum ClientError {
         /// The output key this client holds at that `gindex`.
         got: OneTimePubkey,
     },
-    /// The reference height has no frontier snapshot, so the open chunks of
-    /// a captured path cannot be read at it.
+    /// The reference height is below the oldest row of the frontier-snapshot
+    /// ring, so the open chunks of a captured path cannot be read at it: the
+    /// tree has ingested past it.
     ///
     /// The ring holds `[tip - horizon, tip]` with the horizon at
     /// `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` (720), and the daemon rejects a
-    /// reference older than `REFERENCE_BLOCK_MAX_AGE` (100) blocks. A
-    /// reference past that horizon is one the daemon would refuse, and
-    /// rebuilding the tree from every drained leaf to serve it is not worth
-    /// the read. A miss *inside* the horizon is a hole: the height was
-    /// ingested, and reading it again does not write the row. Re-anchor
-    /// treats both as terminal. The unregistered route never reaches this
+    /// reference older than `REFERENCE_BLOCK_MAX_AGE` (100) blocks, so a
+    /// reference this old is one the daemon would refuse. Rebuilding the
+    /// tree from every drained leaf to serve it is not worth the read.
+    ///
+    /// A spend meets it when the tree's ingest has run more than the horizon
+    /// ahead of the ledger the spend took its reference from (`CA-7`). That
+    /// passes: once the ledger catches up, the next spend's reference is in
+    /// the ring. Re-anchor picks its height from the tree's own tip, so for
+    /// it this is terminal. The unregistered route never reaches this
     /// error; it rebuilds before the snapshot is consulted.
-    ReferenceOutsideSnapshotRing {
+    ReferenceBelowSnapshotRing {
+        /// The reference height asked for.
+        height: BlockHeight,
+        /// The ring's oldest row.
+        oldest: BlockHeight,
+    },
+    /// The frontier-snapshot ring has no row at a reference height it should
+    /// hold: one at or above its oldest row and no higher than the ingested
+    /// tip, or any such height when the ring holds no row at all.
+    ///
+    /// A hole: the height was ingested, and reading it again does not write
+    /// the row. Every caller treats it as terminal, the spend included. The
+    /// unregistered route never reaches this error; it rebuilds before the
+    /// snapshot is consulted.
+    SnapshotRingHole {
         /// The reference height asked for.
         height: BlockHeight,
     },
@@ -228,7 +250,10 @@ pub enum ClientError {
     /// (it also covers registrations the fold never saw). A held position
     /// the recomputation does not produce means the two orders have
     /// diverged, and every capture keyed on the fold's coordinate is then
-    /// keyed on the wrong leaf.
+    /// keyed on the wrong leaf. [`CurveTreeClient::spend_ready`] reports a
+    /// held position whose output is no longer registered the same way: the
+    /// recomputation, which keeps only registered outputs, would not produce
+    /// it either.
     ///
     /// Reported rather than repaired: reconciliation would otherwise
     /// silently overwrite one order's coordinates with the other's, and
@@ -264,12 +289,15 @@ pub enum ClientError {
     /// The requested output has no resolved owned position, so there is no
     /// captured path to read.
     ///
-    /// Assembly reads captures and never rebuilds; an input reaches it
-    /// registered or not at all. The curve-tree actor registers a batch's
-    /// inputs ([`CurveTreeClient::sync_owned`]) before assembling, so this
-    /// fires for a direct caller that skipped that, or for an input the sync
-    /// reported stale — the client holds a different output at that gindex,
-    /// and the caller's view of the chain is behind.
+    /// Assembly reads captures and never rebuilds, and never registers
+    /// (`CA-7`: a registration's backfill reads the store by the output's
+    /// position). The wallet registers everything it holds at each refresh
+    /// ([`CurveTreeClient::sync_owned`]) and its candidate selection leaves
+    /// out any output not yet ready, so this fires as the backstop: an input
+    /// the refresh has not registered yet (the window before the first
+    /// refresh after the wallet opens), or one the sync reported stale — the
+    /// client holds a different output at that gindex, and the caller's view
+    /// of the chain is behind. The wallet reads it as "still syncing".
     OutputNotRegistered {
         /// The input's global output index.
         gindex: Gindex,
@@ -491,7 +519,8 @@ impl ClientError {
             // disagreement, not an open-time outcome.
             ClientError::RegistrationIdentityMismatch { .. }
             | ClientError::OwnedPositionDrift { .. }
-            | ClientError::ReferenceOutsideSnapshotRing { .. }
+            | ClientError::ReferenceBelowSnapshotRing { .. }
+            | ClientError::SnapshotRingHole { .. }
             | ClientError::CaptureMissing { .. }
             | ClientError::RootMismatch { .. }
             | ClientError::PathRootMismatch { .. }
@@ -563,6 +592,12 @@ pub struct CurveTreeClient {
     /// in-memory state ([`Self::resume`], [`Self::rollback_to_fork`])
     /// re-derives it from the store rather than adjusting it.
     frontier: Frontier,
+    /// The drained leaves' identities from the open leaf chunk at the
+    /// ring's floor to the tip, by position (`CA-7`): the spend copies the
+    /// open leaf chunk at its reference from here and reads no leaf row.
+    /// Like [`Self::frontier`], it is appended on ingest and re-derived from
+    /// the store by every path that rebuilds in-memory state.
+    pub(crate) open_tail: OpenLeafTail,
     /// Outputs whose membership-path material this client captures, as
     /// `gindex -> O`.
     ///
@@ -585,8 +620,10 @@ pub struct CurveTreeClient {
     /// **Session-scoped on purpose.** [`Self::resume`] starts empty, because
     /// a registry persisted here would be a second copy of the wallet's own
     /// output list — the thing that would silently rot when the two diverge.
-    /// The wallet re-registers what it holds; what that leaves owed is the
-    /// captures for chunks that closed before the registration, which
+    /// The wallet derives it again when it loads, from its own persisted
+    /// output list, before anything reads what a spend can be served; what
+    /// that leaves owed is the captures for chunks that closed before the
+    /// registration and that the store does not already hold, which
     /// reconciliation discharges.
     pub(crate) owned_outputs: BTreeMap<Gindex, OneTimePubkey>,
     /// Drain positions of owned leaves, as the fold assigned them.
@@ -708,6 +745,15 @@ pub struct OwnershipSync {
     pub reconciliation: Option<CaptureReconciliation>,
 }
 
+/// What one [`CurveTreeClient::sweep_captures`] call did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct CaptureSweep {
+    /// Registrations the offer no longer named, dropped from the registry.
+    pub registrations_dropped: usize,
+    /// Capture bodies deleted, one per `(end_leaf, layer)`.
+    pub bodies_deleted: usize,
+}
+
 /// What one [`CurveTreeClient::reconcile_captures`] call did.
 ///
 /// Reported rather than returned as a bare count because the three numbers
@@ -743,6 +789,7 @@ struct RebuiltState {
     entries_by_maturity: BTreeMap<BlockHeight, Vec<usize>>,
     ingested_tip_height: Option<BlockHeight>,
     frontier: Frontier,
+    open_tail: OpenLeafTail,
 }
 
 impl Default for CurveTreeClient {
@@ -763,6 +810,7 @@ impl CurveTreeClient {
             ingested_tip_height: None,
             poisoned: false,
             frontier: Frontier::new(),
+            open_tail: OpenLeafTail::default(),
             owned_outputs: BTreeMap::new(),
             owned_positions: BTreeMap::new(),
             expected_outputs: BTreeMap::new(),
@@ -1015,6 +1063,7 @@ impl CurveTreeClient {
             ingested_tip_height: rebuilt.ingested_tip_height,
             poisoned: false,
             frontier: rebuilt.frontier,
+            open_tail: rebuilt.open_tail,
             // A resumed client holds no registrations: the wallet's output
             // list is the wallet's, and re-registering is what tells this
             // client what to capture. See `owned_outputs`.
@@ -1084,6 +1133,18 @@ impl CurveTreeClient {
             }
         };
 
+        // The open tail starts at the open leaf chunk under the oldest ring
+        // row's drained count (that row's own count, C3): no reference the
+        // ring can serve has its open chunk lower. With no ring row nothing
+        // is served yet, and the tail starts at the open chunk under the
+        // store's count, where the next block's leaves land.
+        let floor_drained = match store.frontier_snapshot_span().map_err(ClientError::from)? {
+            Some((oldest, _)) => Self::snapshot_at_in(store, oldest)?
+                .map_or(stored, |snapshot| snapshot.leaf_count()),
+            None => stored,
+        };
+        let open_tail = OpenLeafTail::from_drained(&drained, floor_drained);
+
         let mut entries: Vec<LeafEntry> = drained;
         entries.extend(pending);
         entries.sort_by_key(|entry| entry.gindex);
@@ -1125,6 +1186,7 @@ impl CurveTreeClient {
             entries_by_maturity,
             ingested_tip_height,
             frontier,
+            open_tail,
         })
     }
 
@@ -1245,6 +1307,7 @@ impl CurveTreeClient {
             }
         }
         self.frontier = rebuilt.frontier;
+        self.open_tail = rebuilt.open_tail;
         self.poisoned = false;
         Ok(())
     }
@@ -1399,6 +1462,10 @@ impl CurveTreeClient {
         self.next_gindex = collected.next_gindex;
         self.ingested_tip_height = Some(block.height);
         self.frontier = advanced;
+        self.open_tail.push_drained(&drained);
+        let floor_drained = open_tail::ring_floor(block.height)
+            .map(|floor| self.drained_leaf_count_at(crate::reference::drained_through(floor)));
+        self.open_tail.trim_to(floor_drained);
         self.owned_positions.extend(captured.pending_owned);
         self.owned_outputs.extend(matched.registered);
         self.expected_output_mismatches += matched.mismatches;
@@ -1567,6 +1634,21 @@ impl CurveTreeClient {
         &self,
         reference_height: BlockHeight,
     ) -> Result<(CurveTreeRoot, u8), ClientError> {
+        self.reading_at(reference_height)
+            .map(|(root, depth, _)| (root, depth))
+    }
+
+    /// [`Self::root_and_depth_at`]'s reading, and the snapshot it came from
+    /// when the ring covers the height.
+    ///
+    /// Assembly takes the snapshot from here, so a batch reads and decodes
+    /// the ring row once: the gate's root and the paths' open branches are
+    /// then the same decoded row (`CA-7`: the row at the reference is the
+    /// one storage read a spend makes).
+    pub(crate) fn reading_at(
+        &self,
+        reference_height: BlockHeight,
+    ) -> Result<(CurveTreeRoot, u8, Option<Frontier>), ClientError> {
         self.ensure_live()?;
         let within_chain = self
             .ingested_tip_height
@@ -1592,9 +1674,11 @@ impl CurveTreeClient {
                     expected: n,
                 });
             }
-            return Self::snapshot_reading(reference_height, &snapshot);
+            let (root, depth) = Self::snapshot_reading(reference_height, &snapshot)?;
+            return Ok((root, depth, Some(snapshot)));
         }
-        self.segment_tier_reading_at_count(n)
+        let (root, depth) = self.segment_tier_reading_at_count(n)?;
+        Ok((root, depth, None))
     }
 
     /// Root and depth off one snapshot, both taken from **its own** leaf
@@ -1682,11 +1766,32 @@ impl CurveTreeClient {
 
     /// Heights the snapshot ring currently covers, or `None` when it is
     /// empty — the snapshot tier's `HeightSpan`, read off the rows it has.
-    #[cfg(test)]
-    pub(crate) fn snapshot_span(&self) -> Result<Option<(BlockHeight, BlockHeight)>, ClientError> {
+    /// These are the reference heights a spend's paths can be assembled at
+    /// ([`Self::snapshot_miss`] refuses any other).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Store`] on a read failure.
+    pub fn snapshot_span(&self) -> Result<Option<(BlockHeight, BlockHeight)>, ClientError> {
         self.store
             .frontier_snapshot_span()
             .map_err(ClientError::from)
+    }
+
+    /// The refusal for a reference height the ring has no row at, read
+    /// against the span the ring holds:
+    /// [`ClientError::ReferenceBelowSnapshotRing`] below its oldest row,
+    /// [`ClientError::SnapshotRingHole`] anywhere else, and the store's own
+    /// error when the span cannot be read. The caller has already refused a
+    /// height above the ingested tip.
+    pub(crate) fn snapshot_miss(&self, height: BlockHeight) -> ClientError {
+        match self.snapshot_span() {
+            Ok(Some((oldest, _))) if height < oldest => {
+                ClientError::ReferenceBelowSnapshotRing { height, oldest }
+            }
+            Ok(_) => ClientError::SnapshotRingHole { height },
+            Err(err) => err,
+        }
     }
 
     /// The root a block built on the current tip commits to

@@ -13,7 +13,10 @@ when the change touches any of:
 - a crate in the reverse-dependency closure, over normal edges, of the subject crates
   (shekyl-helioselene, shekyl-ed25519 and fiat-crypto, shekyl-ct-barrier, fips203, fips204,
   shekyl-ec-divisors, and since CA-5 the prover's shekyl-gbp, shekyl-fcmp-membership,
-  shekyl-ec-gadgets and shekyl-gbp-circuit, and shekyl-multiexp): the subjects are inlined into it;
+  shekyl-ec-gadgets and shekyl-gbp-circuit, and shekyl-multiexp, and since CA-7
+  shekyl-curve-tree, whose spend-path selection is the `ca7-spend` subject; it already sits in
+  the closure through shekyl-fcmp, so naming it costs no run, and keeps the scope when that edge
+  moves): the subjects are inlined into it;
 - a local crate in the subjects' own dependency closure, over normal edges (shekyl-ciphersuite and
   shekyl-transcript among them): it is inlined into the subjects. A registry dependency changes
   only through the lock, which is below; a local one has no lock entry to change;
@@ -48,6 +51,7 @@ SUBJECT_CRATES = (
     "shekyl-ec-gadgets",
     "shekyl-gbp-circuit",
     "shekyl-multiexp",
+    "shekyl-curve-tree",
 )
 ALWAYS = (
     "rust/Cargo.lock",

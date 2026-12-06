@@ -72,7 +72,8 @@ use shekyl_crypto_pq::handle::OutputHandle;
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_crypto_pq::key_image::KeyImage;
 use shekyl_crypto_pq::output::EncryptedOutputField;
-use shekyl_tx_builder::{LeafEntry, PqcAuth, TreeContext};
+use shekyl_curve_tree::WidePath;
+use shekyl_tx_builder::{PqcAuth, TreeContext};
 use shekyl_units::AtomicUnits;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
@@ -370,12 +371,9 @@ pub(crate) struct TxInputSigningContext {
     pub output_key: [u8; 32],
     /// Pedersen commitment (on-chain).
     pub commitment: [u8; 32],
-    /// Sibling leaf chunk for FCMP++ membership proof.
-    pub leaf_chunk: Vec<LeafEntry>,
-    /// Selene (C1) branch layers, bottom-to-top.
-    pub c1_layers: Vec<Vec<[u8; 32]>>,
-    /// Helios (C2) branch layers, bottom-to-top.
-    pub c2_layers: Vec<Vec<[u8; 32]>>,
+    /// The FCMP++ membership path at the circuit's width (`CA-7`): the leaf
+    /// chunk and the branch chunks, bottom-to-top.
+    pub path: WidePath,
 }
 
 // CLIPPY: future-proofed for PR 5's potential re-acquisition of secret-bearing
@@ -394,9 +392,14 @@ impl std::fmt::Debug for TxInputSigningContext {
             .field("source_ciphertext", &self.source_ciphertext)
             .field("output_key", &"[REDACTED]")
             .field("commitment", &"[REDACTED]")
-            .field("leaf_chunk", &format!("{} entries", self.leaf_chunk.len()))
-            .field("c1_layers", &format!("{} layers", self.c1_layers.len()))
-            .field("c2_layers", &format!("{} layers", self.c2_layers.len()))
+            .field(
+                "path",
+                &format!(
+                    "{} C1 and {} C2 branch chunks",
+                    self.path.c1.len(),
+                    self.path.c2.len()
+                ),
+            )
             .finish()
     }
 }
@@ -435,8 +438,7 @@ impl std::fmt::Debug for TxInputSigningContext {
 /// - [`Self::output_index`] ↔ `SpendInput::output_index`
 ///
 /// The public on-chain components of `SpendInput` (`output_key`,
-/// `commitment`, `amount`, `leaf_chunk`, `c1_layers`,
-/// `c2_layers`) ride on the surrounding [`TxInputSigningContext`] /
+/// `commitment`, `amount`, `path`) ride on the surrounding [`TxInputSigningContext`] /
 /// [`TxToSign`] message shapes, not in this bundle — they are not
 /// secrets.
 ///
@@ -952,6 +954,13 @@ mod tests {
         }
     }
 
+    /// A path whose one leaf is the padding leaf: the redaction tests need a
+    /// context, not a spend.
+    fn one_padding_leaf() -> WidePath {
+        WidePath::from_narrow(&[shekyl_curve_tree::PADDING_LEAF], &[], &[])
+            .expect("one leaf fits a chunk")
+    }
+
     #[test]
     fn tx_input_signing_context_debug_redacts_on_chain_material() {
         let ctx = TxInputSigningContext {
@@ -963,9 +972,7 @@ mod tests {
             source_ciphertext: sentinel_ciphertext(),
             output_key: [0x44; 32],
             commitment: [0x55; 32],
-            leaf_chunk: Vec::new(),
-            c1_layers: Vec::new(),
-            c2_layers: Vec::new(),
+            path: one_padding_leaf(),
         };
         let rendered = format!("{ctx:?}");
         assert!(
@@ -1003,9 +1010,7 @@ mod tests {
                 source_ciphertext: sentinel_ciphertext(),
                 output_key: [0x44; 32],
                 commitment: [0x55; 32],
-                leaf_chunk: Vec::new(),
-                c1_layers: Vec::new(),
-                c2_layers: Vec::new(),
+                path: one_padding_leaf(),
             }],
             outputs: vec![],
             fcmp_plus_plus_context: FcmpPlusPlusContext {

@@ -47,10 +47,10 @@ it is **off the Phase-2A critical path**. Named prerequisite extracted
 from `PHASE_2A_SEND_PATH.md` §3.0.4; 2A consumes its output.
 
 **Why it exists.** FCMP++ membership proofs require the wallet to assemble the
-curve-tree branch path (`leaf_chunk` + `c1_layers` + `c2_layers`) for the output
+curve-tree branch path (`leaf` + `c1` + `c2`) for the output
 it spends, **locally**, never querying the daemon for a specific output's path
 (spend-revealing — `PHASE_2A_SEND_PATH.md` §3.0.1, binding). This component is
-what produces a verified, locally-computed `{leaf_chunk, c1_layers, c2_layers,
+what produces a verified, locally-computed `{leaf, c1, c2,
 TreeContext}` for the signer. It is the F1 prerequisite that ungates **real-root
 mainnet validity** (DoD #1 / §3.0.5; mainnet still also gated on Phase 6).
 
@@ -85,8 +85,8 @@ mainnet validity** (DoD #1 / §3.0.5; mainnet still also gated on Phase 6).
 4. **Root verification** of the locally-computed root against the consensus
    anchor (block-header `curve_tree_root` at the reference height — §3.3).
 5. **Reference-block selection** (§5) — the single tx-level anchor.
-6. **Path extraction** — the wallet's own output's `{leaf_chunk, c1_layers,
-   c2_layers, TreeContext}`, located by **local content match** (§4.3), not a
+6. **Path extraction** — the wallet's own output's `{leaf, c1,
+   c2, TreeContext}`, located by **local content match** (§4.3), not a
    stored tree position and not a query.
 7. The **interface** 2A's signer codes against (§3.5).
 
@@ -102,9 +102,9 @@ mainnet validity** (DoD #1 / §3.0.5; mainnet still also gated on Phase 6).
 ### DoD
 
 - Given an owned output (identity) and a synced leaf store, the client returns a
-  `{leaf_chunk, c1_layers, c2_layers, TreeContext}` whose root **equals** the
-  reference block's header `curve_tree_root`, with `c1_layers.len() +
-  c2_layers.len() + 1 == tree_depth` (the C3 invariant the actor re-checks,
+  `{leaf, c1, c2, TreeContext}` whose root **equals** the
+  reference block's header `curve_tree_root`, with `c1.len() +
+  c2.len() + 1 == tree_depth` (the C3 invariant the actor re-checks,
   §3.7.6 of 2A).
 - A reconstruct-root KAT (matches a fixed checkpoint root over a known leaf set)
   passes — this is the same KAT that gates the bulk RPC (§6).
@@ -139,7 +139,7 @@ Rust-side primitives **already exist** (`shekyl-fcmp::tree`):
   `SELENE_CHUNK_WIDTH` / `HELIOS_CHUNK_WIDTH` / `SCALARS_PER_LEAF`.
 
 **Gap (records-was, Round 0):** no wallet-side Rust path-assembler existed; layer
-walk + sibling extraction into `c1_layers`/`c2_layers` was the new work — landed
+walk + sibling extraction into `c1`/`c2` was the new work — landed
 as `assemble_path` (CT-4). The daemon's own per-output assembler
 (`get_curve_tree_path`) was **deleted 2026-09-18** (`SOK-10` Q7 → A,
 spend-revealing per `PHASE_2A_SEND_PATH.md` §3.0.1); the wallet is now the only
@@ -272,23 +272,56 @@ the Tier-2 `chunk_replace_*` / `undeepen_*` / `reorg_*` tests (§7.7) exercise t
 /// crate (F2): the secret-bearing `shekyl_tx_builder::SpendInput` is a
 /// *different* struct, and the engine/2A signer maps `AssembledPath` →
 /// `SpendInput` by adding secrets internally. The crate stays lean (no
-/// `shekyl-tx-builder` dependency); the duplicated public `ChunkLeaf` /
-/// `TreeContext` reverts to a shared low-level types crate only if the
-/// duplication causes drift (`21-reversion-clause-discipline.mdc`).
+/// `shekyl-tx-builder` dependency). The path type itself is
+/// `shekyl_fcmp::WidePath`, which every crate from here to the prover
+/// carries (`CA-7`), so there is no second copy to drift.
 ///
-/// Sealed (R-25): the fields are private, read through `leaf_chunk()`,
-/// `c1_layers()`, `c2_layers()` and the consuming `into_parts()`. The one
-/// constructor is the assembler's sealing step, reached only inside a
-/// batch. The batch's root is the reference block's header root as the
-/// wallet's own tree computes it (`RootMismatch`). Sealing does not fold
-/// the path onto that root: the spend's membership self-verify proves it,
-/// and only when that or proving fails does `AssembledPaths::diagnose` fold
-/// the paths and name the layer (`PathRootMismatch`; `CA-7`, its time
-/// follows the path's position). A path holds no tree of its own.
+/// Sealed (R-25): the field is private, read through `wide()` and the
+/// consuming `into_parts()`. The one constructor is the assembler's sealing
+/// step, reached only inside a batch. The batch's root is the reference
+/// block's header root as the wallet's own tree computes it
+/// (`RootMismatch`). Sealing does not fold the path onto that root: the
+/// spend's membership self-verify proves it, and only when that or proving
+/// fails does `AssembledPaths::diagnose` fold the paths and name the layer
+/// (`PathRootMismatch`; `CA-7`, its time follows the path's position). A
+/// path holds no tree of its own.
 pub struct AssembledPath {
-    leaf_chunk:  Vec<ChunkLeaf>,         // the path leaf node's outputs, incl. target
-    c1_layers:   Vec<Vec<[u8; 32]>>,     // Selene-node chunks, x-coords, bottom→top
-    c2_layers:   Vec<Vec<[u8; 32]>>,     // Helios-node chunks, x-coords, bottom→top
+    path: WidePath,
+}
+
+/// The path at the circuit's width (`shekyl-fcmp`, `CA-7`): nothing in it
+/// has a length that follows the spent output's position.
+pub struct WidePath {
+    pub leaf: WideLeafChunk,             // the leaf chunk holding the spent output
+    pub c1:   Vec<C1Branch>,             // Selene-node chunks, x-coords, bottom→top
+    pub c2:   Vec<C2Branch>,             // Helios-node chunks, x-coords, bottom→top
+}
+
+/// Always `SELENE_CHUNK_WIDTH` (38) slots; the count of real ones beside
+/// them, never one of them. Slots past the count hold the padding leaf,
+/// written by constant-time select. Read with `holds` / `for_each`, which
+/// visit every slot. `Debug` is opaque: printing the slots would print the
+/// count.
+pub struct WideLeafChunk {
+    slots: [LeafSlot; SELENE_CHUNK_WIDTH],
+    count: LeafCount,                    // 1..=38
+}
+
+/// A branch chunk at its layer's full width `W`, zero past the real
+/// children (`C1Branch = WideBranch<SELENE_CHUNK_WIDTH>`,
+/// `C2Branch = WideBranch<HELIOS_CHUNK_WIDTH>`). `Debug` is opaque.
+pub struct WideBranch<const W: usize> {
+    children: [[u8; 32]; W],
+}
+
+/// One slot of the leaf chunk. Carries compressed **points** (O, I, C), not
+/// x-coordinate scalars: the FCMP++ prover's `Path.leaves` consumes the
+/// points (F1, F6).
+pub struct LeafSlot {
+    pub output_key:    [u8; 32],         // O (compressed)
+    pub key_image_gen: [u8; 32],         // I = Hp(O) (compressed; derived in-crate)
+    pub commitment:    [u8; 32],         // C (compressed)
+    pub cm_x:          [u8; 32],         // the leaf's 4th scalar: CM.x (PL-D3)
 }
 
 /// One transaction's paths (R-26), built only by `assemble_paths`: the
@@ -301,17 +334,6 @@ pub struct AssembledPaths {
     reference:   ReferenceBlock,         // { height, curve_tree_root, block_hash }
     tree_depth:  u8,
     paths:       Vec<(AssembleInput, AssembledPath)>,
-}
-
-/// One output in the path's Selene leaf chunk. Mirrors the field names of
-/// `shekyl_tx_builder::types::LeafEntry` so the engine adapter is trivial.
-/// Carries compressed **points** (O, I, C), not x-coordinate scalars: the
-/// FCMP++ prover's `Path.leaves` consumes the points (F1, F6).
-pub struct ChunkLeaf {
-    pub output_key:    [u8; 32],         // O (compressed)
-    pub key_image_gen: [u8; 32],         // I = Hp(O) (compressed; derived in-crate)
-    pub commitment:    [u8; 32],         // C (compressed)
-    pub h_pqc:         [u8; 32],         // the leaf's 4th scalar: CM.x (PL-D3)
 }
 
 pub struct TreeContext {                 // mirrors shekyl_tx_builder::types::TreeContext
@@ -347,7 +369,7 @@ impl CurveTreeClient {
     /// Assemble every membership path of one transaction at a chosen
     /// reference block, as one sealed batch: the reference block, the
     /// tree's depth there, and each input's path in the order asked for.
-    /// `c1_layers.len() + c2_layers.len() + 1 == tree().tree_depth` for
+    /// `c1.len() + c2.len() + 1 == tree().tree_depth` for
     /// every path on success.
     pub fn assemble_paths(
         &self,
@@ -363,7 +385,7 @@ eventual `CtSig.referenceBlock`, supplied by the caller alongside the root so
 the anchor is one value, not a loose positional `[u8; 32]`);
 `tree_depth` is **derived** during assembly (`build_layers(stream).len()`, F4),
 not carried on `ReferenceBlock`, and packed into `TreeContext`. The C3 invariant
-`c1_layers.len() + c2_layers.len() + 1 == tree_depth` is then a self-check (the
+`c1.len() + c2.len() + 1 == tree_depth` is then a self-check (the
 leaf layer is the `+1`; the root layer is excluded — it is the prover's
 `TreeRoot`). In 2A tests this contract is satisfied by **synthetic vectors**; in
 production by this client. The C1 single-snapshot guarantee is a property of the
@@ -378,19 +400,20 @@ intent's inputs).
 **CT-4 design round (pinned at source).** The membership-path format is the
 FCMP++ prover's `Path` (`shekyl-oxide/crypto/fcmps/src/prover/mod.rs`; canonical
 builder `random_path`, `tests.rs`). With `C::C1 = Selene`, `C::C2 = Helios`,
-`C::OC = Ed25519`: `c1_layers`/`c2_layers` are **scalars (node x-coordinates),
+`C::OC = Ed25519`: `c1`/`c2` are **scalars (node x-coordinates),
 not points**, each layer the **full chunk including the path node** (siblings
-not excluded), root layer excluded. The leaf chunk hashes to a **C1 (Selene)**
+not excluded), root layer excluded. The wallet holds each layer at its full
+width, zero past the real children (`WideBranch`, `CA-7`). The leaf chunk hashes to a **C1 (Selene)**
 node; its x-coordinates feed a **C2 (Helios)** node; then C1, C2, … alternating.
-So the **odd** tree layers (1, 3, …) are Helios → `c2_layers`, and the **even**
-internal layers (2, 4, …) are Selene → `c1_layers`; the two vectors interleave
-in tree-layer order (`c2_layers[0]`, `c1_layers[0]`, `c2_layers[1]`, …). The
-implementation maps straight onto these field names (`c1_layers ≡
-Path::curve_1_layers`, `c2_layers ≡ Path::curve_2_layers`), so the engine
+So the **odd** tree layers (1, 3, …) are Helios → `c2`, and the **even**
+internal layers (2, 4, …) are Selene → `c1`; the two vectors interleave
+in tree-layer order (`c2[0]`, `c1[0]`, `c2[1]`, …). The
+implementation maps straight onto these field names (`c1 ≡
+Path::curve_1_layers`, `c2 ≡ Path::curve_2_layers`), so the engine
 adapter is a field copy. Extraction reuses the public `build_layers` (full layer
 stack), `layer_is_selene` / `chunk_width`, and the
 `selene_point_to_helios_scalar` / `helios_point_to_selene_scalar` conversions.
-`leaf_chunk` needs the compressed `O`/`I`/`C` identities (F6), so the client
+`leaf` needs the compressed `O`/`I`/`C` identities (F6), so the client
 retains the per-drained-leaf `OutputIdentity` alongside the x-coord leaf and
 derives the compressed `I = Hp(O)` via `shekyl_fcmp::tree::key_image_generator`
 (a thin wrapper over the same `biased_hash_to_point` `construct_leaf` uses,
@@ -451,7 +474,7 @@ design that preserves ACID reorg atomicity. See [`CT1_ROUND1_PINS.md`](../comple
 
 ## 4. #3 — Data-source field enumeration (two distinct field sets)
 
-The adversarial finding: branch layers (`c1_layers`/`c2_layers`) and `leaf_chunk`
+The adversarial finding: branch layers (`c1`/`c2`) and `leaf`
 are **not** sourced from `TransferDetails` — the client computes them. What
 `TransferDetails` supplies splits into two non-overlapping sets.
 

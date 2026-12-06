@@ -14,9 +14,10 @@ pub(crate) mod support {
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_crypto_pq::output::construct_output;
     use shekyl_curve_generators::biased_hash_to_point;
+    use shekyl_curve_tree::LeafSlot;
     use shekyl_fcmp::PqcLeafScalar;
     use shekyl_tx_builder::{
-        sign_transaction, LeafEntry, OutputInfo, SpendInput, TreeContext, TxBuilderError,
+        sign_transaction, OutputInfo, SpendInput, TreeContext, TxBuilderError,
     };
     use shekyl_units::AtomicUnits;
 
@@ -70,7 +71,7 @@ pub(crate) mod support {
         let recipient = *keys.keys().spend_pk.as_canonical_bytes();
 
         let mut leaf_chunk = Vec::with_capacity(n_in);
-        let mut spend_inputs = Vec::with_capacity(n_in);
+        let mut secrets = Vec::with_capacity(n_in);
         let mut input_total = 0u64;
 
         let tx_key = shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY);
@@ -102,7 +103,7 @@ pub(crate) mod support {
             let h_pqc = PqcLeafScalar::from_commitment_point(&constructed.pqc_leaf.point)
                 .expect("constructed leaf commitment decompresses")
                 .0;
-            leaf_chunk.push(LeafEntry {
+            leaf_chunk.push(LeafSlot {
                 output_key: constructed.output_key,
                 key_image_gen: biased_hash_to_point(constructed.output_key)
                     .compress()
@@ -111,7 +112,17 @@ pub(crate) mod support {
                 cm_x: h_pqc,
             });
 
-            spend_inputs.push(SpendInput {
+            secrets.push((amount, bundle));
+        }
+
+        // PF7: one depth-consistent single-path tree over the shared leaf chunk
+        // (all inputs sit in it — the M3c shape). Every input shares the same
+        // path and root, so the FCMP++ witness is consistent at any depth.
+        let (path, tree_root) = consistent_synthetic_path(&leaf_chunk, tree_depth);
+        let spend_inputs: Vec<SpendInput> = secrets
+            .into_iter()
+            .enumerate()
+            .map(|(i, (amount, bundle))| SpendInput {
                 output_key: leaf_chunk[i].output_key,
                 commitment: leaf_chunk[i].commitment,
                 amount: AtomicUnits::from_raw(amount),
@@ -120,22 +131,9 @@ pub(crate) mod support {
                 commitment_mask: *bundle.commitment_mask,
                 combined_ss: bundle.combined_ss.to_vec(),
                 output_index: i as u64,
-                // Filled below with the one shared depth-consistent path.
-                leaf_chunk: Vec::new(),
-                c1_layers: Vec::new(),
-                c2_layers: Vec::new(),
-            });
-        }
-
-        // PF7: one depth-consistent single-path tree over the shared leaf chunk
-        // (all inputs sit in it — the M3c shape). Every input shares the same
-        // branches and root, so the FCMP++ witness is consistent at any depth.
-        let (c1, c2, tree_root) = consistent_synthetic_path(&leaf_chunk, tree_depth);
-        for inp in &mut spend_inputs {
-            inp.leaf_chunk = leaf_chunk.clone();
-            inp.c1_layers = c1.clone();
-            inp.c2_layers = c2.clone();
-        }
+                path: path.clone(),
+            })
+            .collect();
 
         let fee = 1_000u64;
         let payment = input_total.saturating_sub(fee);

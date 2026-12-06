@@ -347,6 +347,18 @@ mod end_to_end {
         .await
         .expect("tree-build task completes");
         let tree = CurveTreeHandle::spawn(client);
+        // The refresh registers the persona's funding outputs; the spend
+        // path does not (`CA-7`).
+        let funding_pairs: Vec<_> = [&backing_record, &fee_record]
+            .into_iter()
+            .map(|record| {
+                let input = crate::engine::ownership::p_assemble_input(record);
+                (input.gindex, input.output_key)
+            })
+            .collect();
+        tree.sync_owned(funding_pairs)
+            .await
+            .expect("the funding outputs register");
 
         // A FOREIGN persona's later bond post: the ownership filter must
         // not read it — if it did, the sweep boundary would move past the

@@ -32,7 +32,7 @@ use shekyl_fcmp::PqcKeyScalar;
 use shekyl_tx_builder::outputs::{BuiltSpend, Payee, Recipient as Payment};
 use shekyl_tx_builder::{
     open_spend, sign_pqc_auths, sign_transaction_with_terms, tx_prefix_hash_from_parts_with_extra,
-    AuthSlots, InputTerm, LeafEntry, OutputInfo, OutputTerm, SpendInput, SpendLayout, TreeContext,
+    AuthSlots, InputTerm, OutputInfo, OutputTerm, SpendInput, SpendLayout, TreeContext,
 };
 use shekyl_types::{BlockHash, BlockHeight, CurveTreeRoot, KeyImage};
 use shekyl_units::AtomicUnits;
@@ -701,16 +701,6 @@ impl Spender {
         let tree = batch.tree();
         let (_, path) = batch.into_paths().next().expect("one input, one path");
         let path = path.into_parts();
-        let leaf_chunk: Vec<LeafEntry> = path
-            .leaf_chunk
-            .iter()
-            .map(|cl| LeafEntry {
-                output_key: cl.output_key.to_bytes(),
-                key_image_gen: cl.key_image_gen,
-                commitment: cl.commitment.to_bytes(),
-                cm_x: cl.cm_x,
-            })
-            .collect();
         Sourced {
             input: SpendInput {
                 output_key: output.key,
@@ -721,9 +711,7 @@ impl Spender {
                 commitment_mask: scanned.z,
                 combined_ss: combined_ss.0.to_vec(),
                 output_index: index_in_tx,
-                leaf_chunk,
-                c1_layers: path.c1_layers,
-                c2_layers: path.c2_layers,
+                path,
             },
             key_image: ki.key_image,
             tree: TreeContext {

@@ -19,12 +19,13 @@ pub mod frost_sal;
 pub mod leaf;
 pub mod proof;
 pub mod tree;
+pub mod wide_path;
 
 pub use leaf::{PqcKeyScalar, PqcLeafScalar, ShekylLeaf};
 #[cfg(feature = "multisig")]
 pub use proof::ProveInputLeafChunk;
 pub use proof::{
-    BranchLayer, FreshBlind, ProofBlind, ProveError, ProveInput, ProveResult, RerandomizationBlind,
+    FreshBlind, ProofBlind, ProveError, ProveInput, ProveResult, RerandomizationBlind,
     ShekylFcmpProof, VerifyError,
 };
 pub use tree::{

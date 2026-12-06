@@ -13,6 +13,49 @@ use super::*;
 
 use tempfile::TempDir;
 
+// Test-only fixtures on the actor and its handle, kept beside the tests.
+
+/// Test-only message behind [`CurveTreeHandle::poison_for_test`].
+struct PoisonForTest;
+
+impl Message<PoisonForTest> for CurveTreeActor {
+    type Reply = Result<(), ClientError>;
+
+    async fn handle(
+        &mut self,
+        _msg: PoisonForTest,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.client().test_tamper_poison();
+        match self.publish_readiness() {
+            Err(ClientError::Poisoned) => Ok(()),
+            other => panic!("a poisoned client reads no readiness, read {other:?}"),
+        }
+    }
+}
+
+impl CurveTreeHandle {
+    /// Test-only: stop the underlying actor and wait for its task to end,
+    /// simulating a fail-stop (the `on_panic → Break` path) without a real
+    /// panic. After this returns the actor is gone and every handle call
+    /// collapses to [`CurveTreeHandleError::Unavailable`], for good.
+    pub(crate) async fn kill_and_wait_for_test(&self) {
+        let actor = self.actor_ref();
+        actor.kill();
+        actor.wait_for_shutdown().await;
+    }
+
+    /// Test-only: poison the actor's client, as a post-commit rollback
+    /// failure would, so [`Self::recover`] can be driven.
+    pub(crate) async fn poison_for_test(&self) {
+        self.actor_ref()
+            .ask(PoisonForTest)
+            .await
+            .map_err(collapse_send_error)
+            .expect("the actor is running");
+    }
+}
+
 /// Open a fresh, empty [`CurveTreeClient`] over a tempdir-backed store.
 fn fresh_client() -> (TempDir, CurveTreeClient) {
     let dir = TempDir::new().expect("tempdir");
@@ -21,18 +64,24 @@ fn fresh_client() -> (TempDir, CurveTreeClient) {
     (dir, client)
 }
 
-/// **Lock-ordering clause 1 (§3.1 / E2), enforced mechanically.** The
-/// actor's only construction input is the [`CurveTreeClient`]: `on_start`
-/// receives exactly [`Actor::Args`] plus a [`WeakActorRef`] (no engine
-/// state), so pinning `Args = CurveTreeClient` makes "reach back for engine
-/// state" a compile error — a field that needed engine state would have to
-/// enter through `Args` and break this bound. A future "let the actor read
-/// engine config for X" change fails to compile here, on this rule, rather
-/// than passing tests until a deadlock interleaving in production.
+/// **Lock-ordering clause 1 (§3.1 / E2), enforced mechanically.**
+/// `on_start` receives [`CurveTreeActorArgs`] plus a [`WeakActorRef`]. The
+/// args are the client and the publication cell, and the destructure names
+/// both fields and no others: a new field fails to compile, and so does a
+/// change of either field's type. An engine lock would be that new field.
 #[test]
-fn actor_constructed_from_only_the_client() {
-    fn assert_actor_args_are_curve_tree_client<A: Actor<Args = CurveTreeClient>>() {}
-    assert_actor_args_are_curve_tree_client::<CurveTreeActor>();
+fn actor_is_built_from_the_client_and_the_publication_cell() {
+    fn assert_args<A: Actor<Args = CurveTreeActorArgs>>() {}
+    assert_args::<CurveTreeActor>();
+
+    fn only_these_fields(args: CurveTreeActorArgs) {
+        let CurveTreeActorArgs { client, published } = args;
+        fn client_is_the_client(_: CurveTreeClient) {}
+        fn cell_is_the_cell(_: PublishedReadiness) {}
+        client_is_the_client(client);
+        cell_is_the_cell(published);
+    }
+    let _ = only_these_fields;
 }
 
 /// kameo requires the actor and its messages to be `Send`. (The replies are
@@ -224,16 +273,14 @@ async fn sync_owned_registers_through_the_handle_and_a_re_offer_is_held() {
     assert_eq!(again.already_held, 1, "the same pair is held and served");
 }
 
-/// `AssembleTx` registers its inputs before assembling, so an input the
-/// wallet never registered is not refused as unregistered — it is refused
-/// for the real reason, which on an empty tree is that it has not drained.
+/// `AssembleTx` registers nothing (`CA-7`): an input the wallet never
+/// registered is refused by name, and the handler leaves the registry as it
+/// found it, so a later offer of the pair registers it for the first time.
 ///
-/// The discriminator: the registry holds the pair (the handler's sync put
-/// it there) and no position is resolved, which is `OutputNotDrained`;
-/// `OutputNotRegistered` would mean the handler assembled without
-/// syncing first.
+/// The discriminator: `OutputNotRegistered`, not `OutputNotDrained`. The
+/// second would mean the handler registered the pair before assembling.
 #[tokio::test]
-async fn assemble_tx_registers_its_inputs_before_assembling() {
+async fn assemble_tx_registers_nothing_and_refuses_an_unregistered_input() {
     let (_dir, client) = fresh_client();
     let handle = CurveTreeHandle::spawn(client);
     let input = AssembleInput {
@@ -257,21 +304,128 @@ async fn assemble_tx_registers_its_inputs_before_assembling() {
     let err = handle
         .assemble_tx(reference, vec![input])
         .await
-        .expect_err("an undrained input cannot have a path");
+        .expect_err("an unregistered input has no path");
     assert!(
         matches!(
             err,
-            CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. })
+            CurveTreeHandleError::Client(ClientError::OutputNotRegistered { gindex, .. })
                 if gindex == input.gindex
         ),
-        "expected OutputNotDrained after the handler's own sync; got {err:?}"
+        "expected OutputNotRegistered: the handler registers nothing; got {err:?}"
     );
-    // And the sync did register it: a re-offer is held.
-    let again = handle
+    let first = handle
         .sync_owned(vec![(input.gindex, input.output_key)])
         .await
         .expect("sync on a live actor");
-    assert_eq!(again.already_held, 1, "the handler registered the pair");
+    assert_eq!(
+        first.before_drain, 1,
+        "the offer registers the pair for the first time"
+    );
+}
+
+/// The ready set is every registered output resolved to a drained position:
+/// a pair registered before its drain is not in it. The spawn publishes the
+/// client's own readiness, the load step's, before any message; a read
+/// publishes what it read.
+///
+/// Red edit: delete the publication in `CurveTreeHandle::spawn`, and the
+/// first read of the published copy is `None`.
+#[tokio::test]
+async fn the_ready_set_holds_only_resolved_registrations_and_a_read_publishes_it() {
+    let (_dir, client) = fresh_client();
+    let handle = CurveTreeHandle::spawn(client);
+    let at_spawn = handle
+        .published_readiness()
+        .expect("the spawn publishes the client's readiness");
+    assert!(
+        at_spawn.ready.is_empty() && at_spawn.anchors.is_none(),
+        "a fresh client serves nothing"
+    );
+    let pair = (
+        shekyl_curve_tree::Gindex::from_raw(3),
+        shekyl_curve_tree::OneTimePubkey::from_bytes([0x22u8; 32]),
+    );
+    handle
+        .sync_owned(vec![pair])
+        .await
+        .expect("sync on a live actor");
+    let read = handle
+        .spend_readiness()
+        .await
+        .expect("a live actor answers");
+    assert!(
+        read.ready.is_empty(),
+        "registered before its drain, so no path to serve yet"
+    );
+    assert_eq!(read.anchors, None, "and a fresh tree anchors nothing");
+    let published = handle.published_readiness().expect("the read is published");
+    assert!(
+        Arc::ptr_eq(&read, &published),
+        "the read is what was published"
+    );
+}
+
+/// Every change that can take readiness away publishes what it leaves, in
+/// its own handler: a rollback its lowered ring, an ingest its moved ring, a
+/// poisoned client nothing, an in-place rebuild its empty registry. A
+/// stopped actor serves nothing.
+#[tokio::test]
+async fn a_change_that_takes_readiness_away_publishes_what_it_leaves() {
+    let (_dir, client) = fresh_client();
+    let handle = CurveTreeHandle::spawn(client);
+    for height in 0..=4 {
+        handle
+            .ingest(BlockHeight::from_raw(height), Arc::new(Vec::new()))
+            .await
+            .expect("empty-leaf ingest advances the cursor");
+    }
+    handle
+        .spend_readiness()
+        .await
+        .expect("a live actor answers");
+    let covered = |handle: &CurveTreeHandle| {
+        handle
+            .published_readiness()
+            .map(|readiness| readiness.anchors.map(|(_, tip)| tip))
+    };
+    assert_eq!(covered(&handle), Some(Some(BlockHeight::from_raw(4))));
+
+    handle
+        .rollback_to_fork(BlockHeight::from_raw(2))
+        .await
+        .expect("the rollback lands");
+    assert_eq!(
+        covered(&handle),
+        Some(Some(BlockHeight::from_raw(2))),
+        "the rollback published its tip, with no read after it"
+    );
+    handle
+        .ingest(BlockHeight::from_raw(3), Arc::new(Vec::new()))
+        .await
+        .expect("the next block ingests");
+    assert_eq!(
+        covered(&handle),
+        Some(Some(BlockHeight::from_raw(3))),
+        "an ingest published the ring's new span"
+    );
+
+    handle.poison_for_test().await;
+    assert_eq!(covered(&handle), None, "a poisoned client serves nothing");
+
+    handle.recover().await.expect("the store resumes in place");
+    let rebuilt = handle
+        .published_readiness()
+        .expect("the rebuild published what it left");
+    assert!(
+        rebuilt.ready.is_empty(),
+        "a rebuilt client holds no registrations"
+    );
+
+    handle.kill_and_wait_for_test().await;
+    assert!(
+        handle.published_readiness().is_none(),
+        "a stopped actor serves nothing"
+    );
 }
 
 #[tokio::test]
