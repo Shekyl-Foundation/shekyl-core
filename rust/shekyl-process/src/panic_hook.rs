@@ -6,13 +6,15 @@
 //! The panic hook every Shekyl program installs through [`crate::start`]
 //! (`DAEMON_CONFIG_CUTOVER.md` §2.2 step 1, DC-F46).
 //!
-//! The workspace builds with `panic = "abort"`, so a panic cannot be caught
-//! and turned into an exit status. What can be done is to make the panic
-//! never silent: the hook records the program, the panicking thread's name,
-//! the message and the location, writes them to standard error first,
-//! directly and with no lock taken, then offers them to the log through a
-//! call that never blocks (every log sink is queued, #1069), and returns;
-//! the abort follows. The abort's status is distinct from the configuration
+//! The workspace's `dev` and `release` profiles build with
+//! `panic = "abort"` (a test build unwinds, as `cargo test` requires), so in
+//! a program a panic cannot be caught and turned into an exit status. What
+//! can be done is to make the panic never silent: the hook records the
+//! program, the panicking thread's name, the message and the location,
+//! writes them to standard error first, directly and with no lock taken,
+//! then offers them to the log through a call that never blocks (every log
+//! sink is queued, #1069), and returns; the abort follows (in a test
+//! build, the unwind). The abort's status is distinct from the configuration
 //! refusal's 2 and the runtime failure's 1, so a supervisor tells the three
 //! apart. The log line's target is `daemon`, the process subsystem
 //! (`shekyl_logging::Subsystem::Daemon`), which every program's
