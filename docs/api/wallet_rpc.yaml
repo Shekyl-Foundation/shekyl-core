@@ -665,7 +665,10 @@ info:
   # and its message names what to do with each; count stays, their sum. A
   # -29107 SUBMIT_AMBIGUOUS send no longer blocks a close: the wallet holds
   # its inputs, resubmits its bytes and alarms if they stay unanswered, and
-  # its handle is spent (alpha.12 stressnet issues 03 and 04). api_version
+  # its handle is spent. A held send refused stale once the wallet has
+  # synced past the bytes' proof life ends, and its inputs are freed;
+  # tx_resend's -29106 data gains ended, which says whether the refusal
+  # ended the send (alpha.12 stressnet issues 03, 3a and 04). api_version
   # stays 1.
   version: 0.32.0
   description: >
@@ -2685,7 +2688,11 @@ components:
             ladder's lookback. peerless: the daemon has no peers. offline:
             the daemon was started offline. reference-stale: the daemon
             refused the bytes for a stale reference; they cannot be offered
-            again as built, and rebuilding is the user's decision.
+            again as built, and rebuilding is the user's decision. Once the
+            wallet has synced past the bytes' proof life (the reference's
+            maximum age plus the wallet's reorg margin from the height the
+            send left), a stale refusal of them ends the send instead: its
+            inputs are freed and it leaves this list.
             bytes-missing: the record holds no bytes to resend.
         sent_height:
           type: integer
@@ -2975,10 +2982,13 @@ components:
         status query. From here the session owns the send: the wallet's
         own same-bytes resubmission applies to it again. The result is
         SubmitPendingTxResult; a refusal is -29106 with the same data as
-        submit's — a terminal refusal also releases the send's input locks,
-        since a definite refusal proves the bytes are in neither pool nor
-        chain — and no verdict is -29107. -29121 TX_NOT_HELD, -29122
-        TX_BYTES_MISSING.
+        submit's, plus ended (boolean, always present): true when the
+        refusal ended the send and released its input locks, false when the
+        send stays held. A terminal refusal ends it, since a definite
+        refusal proves the bytes are in neither pool nor chain; so does a
+        stale refusal once the wallet has synced past the bytes' proof life
+        and the reorg margin, since no block can list them. No verdict is
+        -29107. -29121 TX_NOT_HELD, -29122 TX_BYTES_MISSING.
       properties:
         id:
           $ref: "#/components/schemas/Hex32"

@@ -1256,6 +1256,7 @@ where
                 selected,
                 retained: shekyl_engine_state::TxSecretKey::new(held.tx_key.store()),
                 recipients: held.request.journal_recipients(),
+                reference_height: held.reference.height,
             };
             state.in_flight.insert(
                 id,

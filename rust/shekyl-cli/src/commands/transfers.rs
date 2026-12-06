@@ -479,7 +479,35 @@ pub fn cmd_tx_resend(rpc: &RpcSession, txid: &str) -> CommandResult {
     require_open(rpc)?;
     match rpc.call("tx_resend", json!({ "id": txid })) {
         Ok(val) => Ok(val),
-        Err(e) => Err(report_refusal(rpc, "Failed to resend the send", &e)),
+        Err(e) => Err(report_resend_refusal(rpc, &e)),
+    }
+}
+
+/// A resend refusal. One that ended the send (`-29106`'s `ended`) says so:
+/// a stale refusal that ended it means the transaction can never be mined,
+/// which "build it again" would not tell the user.
+fn report_resend_refusal(rpc: &RpcSession, e: &RpcError) -> crate::outcome::CommandFailed {
+    const CONTEXT: &str = "Failed to resend the send";
+    let mut reported = report_refusal(rpc, CONTEXT, e);
+    if let Some(why) = reported.data.as_ref().and_then(resend_ended_words) {
+        reported.message = format!("{CONTEXT}: {why}");
+    }
+    reported
+}
+
+/// The words for a resend refusal that ended a send whose reference went
+/// stale; `None` for any other refusal, which [`refusal_words`] words.
+fn resend_ended_words(data: &Value) -> Option<String> {
+    if data.get("ended").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    match data.get("cause")?.as_str()? {
+        "stale_root" | "reference_too_recent" | "reference_not_found" => Some(
+            "the transaction is too old to be mined now. The send has ended, and its funds \
+             are free to spend again"
+                .to_owned(),
+        ),
+        _ => None,
     }
 }
 
@@ -531,7 +559,7 @@ pub(crate) fn show_abandoned(_val: &Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_built_pending_tx, refusal_words, MalformedBuild};
+    use super::{parse_built_pending_tx, refusal_words, resend_ended_words, MalformedBuild};
 
     /// A19: a refusal's cause reaches the user in words. A double spend
     /// says what it means (the A19 self-conflict among them), a consensus
@@ -551,6 +579,32 @@ mod tests {
         .expect("worded");
         assert!(row.contains("CEN-J15"), "{row}");
         assert_eq!(refusal_words(&json!({"detail": "x"})), None);
+    }
+
+    /// Issue 3a: a resend refused stale after the send's proof life ended
+    /// the send, and the user is told it ended and its funds are free, not
+    /// to build it again. A stale refusal that kept the send held, and any
+    /// other refusal, keep the cause's own words.
+    #[test]
+    fn a_resend_that_ended_the_send_says_so() {
+        let ended = resend_ended_words(&json!({
+            "verdict": "rejected", "cause": "stale_root", "ended": true
+        }))
+        .expect("worded");
+        assert!(ended.contains("has ended"), "{ended}");
+        assert!(ended.contains("free to spend again"), "{ended}");
+        assert_eq!(
+            resend_ended_words(&json!({
+                "verdict": "rejected", "cause": "stale_root", "ended": false
+            })),
+            None
+        );
+        assert_eq!(
+            resend_ended_words(&json!({
+                "verdict": "rejected", "cause": "fee_too_low", "ended": true
+            })),
+            None
+        );
     }
     use crate::resolve::FeePriority;
     use serde_json::json;

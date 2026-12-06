@@ -35,6 +35,20 @@ pub(super) struct DispatchFacts {
     /// The recipients the journal records. A group still carries its
     /// address; the journal stores it with the row.
     pub(super) recipients: Vec<shekyl_engine_state::JournalRecipient>,
+    /// The height of the reference block the bytes' proof is anchored to.
+    /// The dispatch is refused unless it is at or below the height the row
+    /// records, which is what bounds the bytes' proof life from the
+    /// wallet's own records (`submit_lifecycle::bytes_past_their_life`).
+    pub(super) reference_height: shekyl_curve_tree::BlockHeight,
+}
+
+/// Why a dispatch was not saved.
+enum DispatchRefused {
+    /// The wallet's ledger rolled back below the bytes' reference block
+    /// between the submit's staleness check and this save.
+    ReferenceAboveTip,
+    /// The save failed.
+    NotSaved(super::super::error::PersistenceError),
 }
 
 #[allow(private_bounds)]
@@ -71,7 +85,9 @@ where
     /// On a failed save nothing left the wallet and the record is undone:
     /// the reservation goes back to `consumer_held` with its output locks,
     /// exactly as before the flip, and the submit is refused
-    /// [`SubmitError::DispatchNotSaved`]. On success the send is marked as
+    /// [`SubmitError::DispatchNotSaved`]. A ledger that rolled back below the
+    /// bytes' reference block is refused the same way, before anything is
+    /// written, as [`SubmitError::ReanchorUnavailable`]: the retry re-anchors. On success the send is marked as
     /// this session's: the watchdog may resend its bytes on its own (rung
     /// 1). A held send outside that set was dispatched before a restart, and
     /// resending it is the user's decision (§5.3).
@@ -88,8 +104,17 @@ where
             selected,
             retained,
             recipients,
+            reference_height,
         } = dispatch;
         let saved = self.ledger.with_wallet_ledger_mut(|wallet| {
+            // The row records the ledger's height read under this guard as
+            // the dispatch height, and a reference above it would break the
+            // bound the stale-refusal release rests on. Only a rollback
+            // landing after the submit's staleness check gets here; the
+            // reference is then above the tip, so the retry re-anchors.
+            if reference_height > wallet.ledger.height() {
+                return Err(DispatchRefused::ReferenceAboveTip);
+            }
             // The input set is resolved here, under the write guard the
             // save holds, so the row records the transfers the lock names.
             let inputs = selected
@@ -116,6 +141,7 @@ where
                     tx_bytes,
                 },
             )
+            .map_err(DispatchRefused::NotSaved)
         });
 
         let mut state = self
@@ -131,7 +157,9 @@ where
                 );
                 Ok(durable)
             }
-            Err(source) => {
+            Err(refused) => {
+                // Nothing left the wallet: the reservation goes back to
+                // `consumer_held` with its output locks, as before the flip.
                 if let Some(flight) = state.in_flight.remove(&id) {
                     state.consumer_held.insert(id, flight.entry);
                 }
@@ -139,9 +167,14 @@ where
                     self.sink.as_ref(),
                     PendingTxDiagnostic::SubmitNotSaved { reservation_id: id },
                 );
-                Err(SubmitError::DispatchNotSaved {
-                    reservation_id: id,
-                    source,
+                Err(match refused {
+                    DispatchRefused::ReferenceAboveTip => {
+                        SubmitError::ReanchorUnavailable { reservation_id: id }
+                    }
+                    DispatchRefused::NotSaved(source) => SubmitError::DispatchNotSaved {
+                        reservation_id: id,
+                        source,
+                    },
                 })
             }
         }

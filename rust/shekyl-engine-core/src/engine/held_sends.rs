@@ -32,6 +32,7 @@ use super::submit::SubmitReceipt;
 use super::submit_lifecycle::{
     held_send_attention, HeldSendAttention, ReportedVerdict, WatchdogHost,
 };
+use super::traits::TxSubmitOutcome;
 use super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
 };
@@ -78,6 +79,19 @@ pub enum ResendError {
     RejectedRetryable {
         /// The daemon's cause.
         cause: RetryableRejectCause,
+    },
+    /// The daemon refused the bytes as stale, and the wallet's own records
+    /// show them past their proof life
+    /// ([`bytes_past_their_life`](super::submit_lifecycle::bytes_past_their_life)):
+    /// no block can list them, so the send has ended and its input locks
+    /// were released (§2.6, §5.3). `released` says whether that release
+    /// was saved.
+    #[error("the resend's bytes are past their proof life: {cause:?}")]
+    Expired {
+        /// The daemon's cause.
+        cause: RetryableRejectCause,
+        /// Whether the release of the send's inputs was saved.
+        released: bool,
     },
     /// The daemon gave no verdict. The send stays held; resending again
     /// is the status query.
@@ -211,33 +225,101 @@ impl<
             held,
             outcome.clone(),
         );
-        // A continuation records an in-memory sight; there is no ledger
-        // write to fail. A release reports whether the inputs are
-        // confirmed free.
-        let verdict_saved = match recorded {
-            ReportedVerdict::Continued | ReportedVerdict::ReferenceStale => true,
-            ReportedVerdict::Released(persistence) => persistence.inputs_confirmed_free(),
-        };
-        match outcome_to_result(outcome) {
-            Ok(SubmitSuccess::Broadcast { kind, .. }) => Ok(SubmitReceipt {
-                outcome: kind.into_outcome(tx_hash),
-                verdict_saved,
-            }),
-            Ok(SubmitSuccess::AlreadyInChain { height, .. }) => Ok(SubmitReceipt {
-                outcome: SubmitOutcome::AlreadyInChain {
-                    hash: tx_hash,
-                    height,
-                },
-                verdict_saved,
-            }),
-            Err(SubmitterError::RejectedTerminal { kind }) => Err(ResendError::RejectedTerminal {
-                kind,
-                released: verdict_saved,
-            }),
-            Err(SubmitterError::RejectedRetryable { cause }) => {
-                Err(ResendError::RejectedRetryable { cause })
+        resend_answer(tx_hash, outcome, &recorded)
+    }
+}
+
+/// The answer to a resend, from the daemon's verdict and what the submit
+/// driver recorded of it.
+///
+/// The record decides whether a stale refusal ended the send: the driver
+/// settles one past the bytes' proof life as confirmed-absent and releases
+/// the inputs, and the answer must then say the send ended
+/// ([`ResendError::Expired`]), never ask for a rebuild of a send that is no
+/// longer held. Before, the answer was read from the verdict alone, so that
+/// release went out as [`ResendError::RejectedRetryable`].
+fn resend_answer(
+    tx_hash: TxHash,
+    outcome: TxSubmitOutcome,
+    recorded: &ReportedVerdict,
+) -> Result<SubmitReceipt, ResendError> {
+    // A continuation records an in-memory sight; there is no ledger
+    // write to fail. A release reports whether the inputs are
+    // confirmed free.
+    let ended = matches!(recorded, ReportedVerdict::Released(_));
+    let verdict_saved = match recorded {
+        ReportedVerdict::Continued | ReportedVerdict::ReferenceStale => true,
+        ReportedVerdict::Released(persistence) => persistence.inputs_confirmed_free(),
+    };
+    match outcome_to_result(outcome) {
+        Ok(SubmitSuccess::Broadcast { kind, .. }) => Ok(SubmitReceipt {
+            outcome: kind.into_outcome(tx_hash),
+            verdict_saved,
+        }),
+        Ok(SubmitSuccess::AlreadyInChain { height, .. }) => Ok(SubmitReceipt {
+            outcome: SubmitOutcome::AlreadyInChain {
+                hash: tx_hash,
+                height,
+            },
+            verdict_saved,
+        }),
+        Err(SubmitterError::RejectedTerminal { kind }) => Err(ResendError::RejectedTerminal {
+            kind,
+            released: verdict_saved,
+        }),
+        // The driver settled a stale refusal past the bytes' proof life
+        // as confirmed-absent: the send ended, so the answer says so,
+        // never "rebuild" for a send that is no longer held.
+        Err(SubmitterError::RejectedRetryable { cause }) if ended => Err(ResendError::Expired {
+            cause,
+            released: verdict_saved,
+        }),
+        Err(SubmitterError::RejectedRetryable { cause }) => {
+            Err(ResendError::RejectedRetryable { cause })
+        }
+        Err(SubmitterError::Ambiguous { kind }) => Err(ResendError::Ambiguous { kind }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::submit_lifecycle::ReleasePersistence;
+    use shekyl_rpc_client::Rejection;
+
+    fn stale() -> TxSubmitOutcome {
+        TxSubmitOutcome::Rejected {
+            cause: Rejection::StaleRoot,
+        }
+    }
+
+    /// Issue 3a, the resend's own answer: when the driver released a send
+    /// refused stale past its proof life, the user's resend reports the
+    /// send ended, not "rebuild". Red edit: drop the `ended` arm, and the
+    /// release goes out as a retryable refusal of a send that is gone.
+    #[test]
+    fn a_stale_refusal_the_driver_released_answers_that_the_send_ended() {
+        let tx = TxHash::from_bytes([7; 32]);
+        let recorded = ReportedVerdict::Released(ReleasePersistence::Confirmed);
+        match resend_answer(tx, stale(), &recorded) {
+            Err(ResendError::Expired { cause, released }) => {
+                assert_eq!(cause, RetryableRejectCause::StaleRoot);
+                assert!(released, "the release was saved");
             }
-            Err(SubmitterError::Ambiguous { kind }) => Err(ResendError::Ambiguous { kind }),
+            other => panic!("expected Expired, got {other:?}"),
+        }
+    }
+
+    /// A stale refusal inside the bytes' window keeps the send held, and
+    /// the answer stays the retryable refusal.
+    #[test]
+    fn a_stale_refusal_the_driver_kept_answers_retryable() {
+        let tx = TxHash::from_bytes([7; 32]);
+        match resend_answer(tx, stale(), &ReportedVerdict::ReferenceStale) {
+            Err(ResendError::RejectedRetryable { cause }) => {
+                assert_eq!(cause, RetryableRejectCause::StaleRoot);
+            }
+            other => panic!("expected RejectedRetryable, got {other:?}"),
         }
     }
 }

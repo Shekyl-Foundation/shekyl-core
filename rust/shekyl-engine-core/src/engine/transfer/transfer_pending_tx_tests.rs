@@ -3642,6 +3642,90 @@ async fn the_watchdog_re_offers_an_ambiguous_send_on_its_next_tick() {
     );
 }
 
+/// Extend the funded ledger with empty blocks through `to`.
+fn advance_ledger_to(ledger: &LocalLedger, to: u64) {
+    use shekyl_scanner::{LedgerIndexesExt, Timelocked};
+
+    let mut guard = ledger.write();
+    let state = &mut *guard;
+    let from = state.ledger.ledger.height().to_raw() + 1;
+    for h in from..=to {
+        let hash = [u8::try_from(h & 0xFF).unwrap(); 32];
+        let _ = state.indexes.process_scanned_outputs(
+            &mut state.ledger.ledger,
+            shekyl_types::BlockHeight::from_raw(h),
+            BlockHash::from_bytes(hash),
+            Timelocked::from_vec(Vec::new()),
+        );
+    }
+}
+
+/// Issue 3a end to end, over the real host rather than a stub: an
+/// unanswered send is held from its dispatch height, the wallet syncs past
+/// the bytes' proof life and the reorg margin, and the watchdog's resend is
+/// refused stale. That refusal ends the send: its lock is gone and its
+/// inputs are free. The host reads the dispatch height from the send's own
+/// journal row. Red edit: a host whose `sent_height` answers `None` keeps
+/// the lock and raises the rebuild alarm, as before the fix.
+#[tokio::test]
+async fn a_held_send_refused_stale_past_its_proof_life_frees_its_inputs() {
+    use crate::engine::submit_lifecycle::{SubmitLifecycleDriver, WatchdogHost};
+    use crate::engine::test_support::{TestDaemon, DEFAULT_TEST_SEED};
+    use crate::engine::traits::TxSubmitOutcome;
+
+    let (pending, ledger, _tree_dir) = funded_pending_tx().await;
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    let txid = canonical_tx_id(&built.tx_bytes);
+    pending.queue_submit_daemon_outcome(Err(SubmitterError::Ambiguous {
+        kind: AmbiguousErrorKind::DaemonUnavailable,
+    }));
+    pending
+        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .await
+        .expect_err("the answer was lost");
+    let sent = ledger.read().ledger.ledger.height();
+    assert_eq!(
+        WatchdogHost::sent_height(&pending, &txid),
+        Some(sent),
+        "the host reads the row's dispatch height"
+    );
+
+    let past_life = sent.to_raw()
+        + shekyl_curve_tree::REFERENCE_BLOCK_MAX_AGE.to_raw()
+        + shekyl_engine_state::WalletSafetyConstants::DEFAULTS
+            .max_reorg_depth
+            .to_raw();
+    advance_ledger_to(&ledger, past_life);
+    let daemon = TestDaemon::with_seed(DEFAULT_TEST_SEED);
+    daemon.queue_submit_verdict(TxSubmitOutcome::Rejected {
+        cause: shekyl_rpc_client::Rejection::StaleRoot,
+    });
+    SubmitLifecycleDriver::new()
+        .tick(&pending, &daemon, &NoSaveCommit)
+        .await;
+
+    assert_eq!(
+        daemon.submit_calls(),
+        1,
+        "the watchdog re-offered the bytes"
+    );
+    let guard = ledger.read();
+    let row = guard
+        .ledger
+        .send_journal
+        .rows
+        .get(&txid.to_bytes())
+        .expect("the row stays, settled");
+    assert!(!row.is_in_flight(), "the stale refusal ended the send");
+    assert!(
+        guard.ledger.send_journal.spend_locks().is_empty(),
+        "its inputs are free"
+    );
+}
+
 /// Records, at each save, whether the reservation still held its inputs.
 struct ReservationAtSave<'a> {
     pending: &'a TestPendingTx,
@@ -3776,6 +3860,71 @@ async fn build_in_flight_mid_submit(pending: &TestPendingTx) -> PendingTx {
     }
     assert_eq!(pending.outstanding(), 1);
     built
+}
+
+/// The stale-refusal release bounds the bytes' proof life by the row's
+/// dispatch height, which holds only if the bytes' reference is never above
+/// it. The submit re-anchors a reference above the tip before it flips, but
+/// a ledger rollback can land between that check and the dispatch save. The
+/// save reads the height it records under its own guard and refuses a
+/// reference above it: nothing is written or sent, the reservation is held,
+/// and the retry re-anchors. Red edit: drop the check, and the row is saved
+/// with its reference above its dispatch height.
+#[tokio::test]
+async fn a_dispatch_never_records_a_height_below_its_reference() {
+    use super::dispatch::DispatchFacts;
+    use crate::engine::transaction_submitter::wire_fee;
+
+    let (pending, ledger, _tree_dir) = funded_pending_tx().await;
+    let built = build_in_flight_mid_submit(&pending).await;
+    let tip = ledger.read().ledger.ledger.height();
+    let facts = {
+        let state = pending.state.lock().expect("state lock");
+        let flight = state.in_flight.get(&built.id).expect("in flight");
+        let selected = state
+            .output_locks
+            .iter()
+            .filter_map(|(output, owner)| (*owner == built.id).then_some(*output))
+            .collect();
+        DispatchFacts {
+            txid: canonical_tx_id(&flight.entry.tx_bytes),
+            fee: wire_fee(&flight.entry.tx_bytes),
+            tx_bytes: flight.entry.tx_bytes.clone(),
+            selected,
+            retained: shekyl_engine_state::TxSecretKey::new(flight.entry.tx_key.store()),
+            recipients: flight.entry.request.journal_recipients(),
+            reference_height: shekyl_curve_tree::BlockHeight::from_raw(tip.to_raw() + 1),
+        }
+    };
+    let txid = facts.txid;
+
+    let refused = pending
+        .save_dispatch(built.id, facts, &NoSaveCommit)
+        .expect_err("a reference above the recorded height is refused");
+    assert!(
+        matches!(refused, SubmitError::ReanchorUnavailable { reservation_id } if reservation_id == built.id),
+        "the retry re-anchors: {refused:?}"
+    );
+    assert_eq!(
+        refused.reservation_after(),
+        crate::engine::error::ReservationAfterSubmit::Held
+    );
+    let state = pending.state.lock().expect("state lock");
+    assert!(
+        state.consumer_held.contains_key(&built.id),
+        "held for the retry"
+    );
+    assert!(!state.in_flight.contains_key(&built.id));
+    drop(state);
+    assert!(
+        !ledger
+            .read()
+            .ledger
+            .send_journal
+            .rows
+            .contains_key(&txid.to_bytes()),
+        "nothing was written"
+    );
 }
 
 /// A close waits on two kinds of reservation, and the caller acts on each

@@ -1916,6 +1916,16 @@ impl WalletRpcError {
         Self::SubmitRejected { data }
     }
 
+    /// `tx_resend`'s `-29106`: the submit's data, plus `ended`, whether the
+    /// refusal ended the send and released its inputs.
+    fn resend_rejected(cause: RejectCause, row: Option<String>, ended: bool) -> Self {
+        let mut rejected = Self::submit_rejected(cause, row);
+        if let Self::SubmitRejected { data } = &mut rejected {
+            data["ended"] = json!(ended);
+        }
+        rejected
+    }
+
     /// Map a producer failure that arrives **after** `start_rescan` returned
     /// a handle — i.e. after the reset is durable.
     ///
@@ -3091,20 +3101,29 @@ impl From<SubmitError> for WalletRpcError {
 impl From<ResendError> for WalletRpcError {
     /// A resend's refusals speak the submit's vocabulary: a daemon refusal
     /// is `-29106` with the same `data` (`verdict`, `cause`, and `row` for
-    /// a consensus refusal), and no verdict is `-29107`.
+    /// a consensus refusal), and no verdict is `-29107`. A resend's refusal
+    /// data also always carries `ended`: whether the refusal ended the send
+    /// and released its inputs. A terminal refusal does, and so does a stale
+    /// one of bytes past their proof life. Any other stale refusal keeps the
+    /// send held. The cause alone cannot say which: a stale cause is the
+    /// same word either way.
     fn from(err: ResendError) -> Self {
         match err {
             ResendError::NotHeld => Self::TxNotHeld,
             ResendError::BytesMissing => Self::TxBytesMissing,
-            ResendError::RejectedTerminal { kind, .. } => Self::submit_rejected(
+            ResendError::RejectedTerminal { kind, .. } => Self::resend_rejected(
                 terminal_to_reject_cause(kind),
                 match kind {
                     TerminalErrorKind::ConsensusRule { row } => Some(row.as_str().to_owned()),
                     _ => None,
                 },
+                true,
             ),
             ResendError::RejectedRetryable { cause } => {
-                Self::submit_rejected(retryable_to_reject_cause(cause), None)
+                Self::resend_rejected(retryable_to_reject_cause(cause), None, false)
+            }
+            ResendError::Expired { cause, .. } => {
+                Self::resend_rejected(retryable_to_reject_cause(cause), None, true)
             }
             ResendError::Ambiguous { .. } => Self::SubmitAmbiguous,
         }
@@ -3675,6 +3694,43 @@ mod tests {
         assert_eq!(
             data["row"], "CEN-J15",
             "the row rides to the wallet's caller"
+        );
+    }
+
+    /// Issue 3a's answer to the caller: a resend refused stale, once its
+    /// bytes are past their proof life, ended the send. The cause alone
+    /// reads the same as a stale refusal that keeps the send held, so the
+    /// resend's data says which in `ended`, on every refusal.
+    #[test]
+    fn a_resend_refusal_says_whether_it_ended_the_send() {
+        use shekyl_engine_core::engine::error::TerminalErrorKind;
+        use shekyl_engine_core::engine::ResendError;
+
+        let ended = |err: ResendError| {
+            let err: WalletRpcError = err.into();
+            assert_eq!(err.code(), WalletRpcErrorCode::SubmitRejected);
+            let data = err.data().expect("data");
+            (data["cause"].clone(), data["ended"].clone())
+        };
+        assert_eq!(
+            ended(ResendError::Expired {
+                cause: RetryableRejectCause::StaleRoot,
+                released: true,
+            }),
+            (json!("stale_root"), json!(true))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedRetryable {
+                cause: RetryableRejectCause::StaleRoot,
+            }),
+            (json!("stale_root"), json!(false))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedTerminal {
+                kind: TerminalErrorKind::FeeTooLow,
+                released: true,
+            }),
+            (json!("fee_too_low"), json!(true))
         );
     }
 

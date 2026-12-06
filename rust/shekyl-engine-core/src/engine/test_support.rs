@@ -335,6 +335,12 @@ struct State {
     /// retry contract handles a daemon that errors *before* having
     /// observed the tx.
     submit_errors: VecDeque<RpcError>,
+    /// Verdicts queued for upcoming `submit_transaction` calls (FIFO),
+    /// answered after any queued error and before the dedup check: a
+    /// daemon that refuses the bytes.
+    submit_verdicts: VecDeque<TxSubmitOutcome>,
+    /// Every `submit_transaction` call, whatever it answered.
+    submit_calls: usize,
 
     /// Snapshot returned by `get_fee_estimates` when no error is
     /// queued. Defaults to a monotonically-increasing
@@ -377,6 +383,8 @@ impl State {
             reorgs_after_fetch: VecDeque::new(),
             submitted_hashes: HashSet::new(),
             submit_errors: VecDeque::new(),
+            submit_verdicts: VecDeque::new(),
+            submit_calls: 0,
             fee_estimates: default_fee_estimates(),
             fee_errors: VecDeque::new(),
             health: default_health(),
@@ -677,6 +685,16 @@ impl TestDaemon {
             .push_back(err);
     }
 
+    /// Queue a one-shot verdict for the next `submit_transaction` call,
+    /// answered in place of the dedup outcome (FIFO).
+    pub(crate) fn queue_submit_verdict(&self, verdict: TxSubmitOutcome) {
+        self.state
+            .lock()
+            .expect("TestDaemon state poisoned")
+            .submit_verdicts
+            .push_back(verdict);
+    }
+
     /// Queue a one-shot error for the next `get_fee_estimates`
     /// call. Multiple invocations queue multiple errors (FIFO).
     /// Once the queue drains, subsequent calls return the
@@ -697,6 +715,14 @@ impl TestDaemon {
     /// retry path re-submits the same bytes (dedup absorbs it)
     /// rather than constructing a different transaction (which
     /// would double-spend).
+    /// Every `submit_transaction` call so far, refused, failed or taken.
+    pub(crate) fn submit_calls(&self) -> usize {
+        self.state
+            .lock()
+            .expect("TestDaemon state poisoned")
+            .submit_calls
+    }
+
     pub(crate) fn submitted_count(&self) -> usize {
         self.state
             .lock()
@@ -879,8 +905,12 @@ impl DaemonEngine for TestDaemon {
             let hash = crate::engine::transaction_submitter::canonical_tx_id_opt(&tx_bytes)
                 .unwrap_or_else(|| TxHash::from_bytes(shekyl_crypto_hash::keccak256(&tx_bytes)));
             let mut state = state.lock().expect("TestDaemon state poisoned");
+            state.submit_calls += 1;
             if let Some(err) = state.submit_errors.pop_front() {
                 return Err(err);
+            }
+            if let Some(verdict) = state.submit_verdicts.pop_front() {
+                return Ok(verdict);
             }
             if state.submitted_hashes.insert(hash) {
                 Ok(TxSubmitOutcome::Submitted { hash })

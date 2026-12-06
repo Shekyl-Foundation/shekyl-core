@@ -339,7 +339,7 @@ pub enum WatchdogProbeOutcome {
 /// | `BuildSucceeded` | C5 `LocalPendingTx::build` exit, after `Reservation` + `output_locks` inserted (P7-atomic). |
 /// | `BuildFailed` | C5 `LocalPendingTx::build` error paths; mapped from [`SendError`](crate::engine::error::SendError) via [`BuildErrorKind`]. |
 /// | `SubmitAttempted` | C5 `LocalPendingTx::submit`, once the dispatch record is saved and before the bytes leave. |
-/// | `SubmitNotSaved` | `LocalPendingTx::submit`, when the dispatch save failed and nothing was sent (A19). |
+/// | `SubmitNotSaved` | `LocalPendingTx::submit`, when the dispatch was not saved (the save failed, or the ledger rolled back below the bytes' reference) and nothing was sent (A19). |
 /// | `SubmitSucceeded` | C5 `LocalPendingTx::submit` happy-path exit; paired with daemon-`Accepted` outcome. |
 /// | `SubmitPendingResolution` | C5 `LocalPendingTx::submit` ambiguous-daemon-outcome exit; the send journal takes the send over and the reservation lets go. |
 /// | `SubmitSnapshotInvalidated` | C5 `LocalPendingTx::submit` lazy-R5 staleness-check exit before daemon dispatch. |
@@ -415,8 +415,9 @@ pub enum PendingTxDiagnostic {
         reservation_id: ReservationId,
     },
 
-    /// A19: the dispatch record could not be saved, so the submit sent
-    /// nothing; the reservation is back in `consumer_held`.
+    /// A19: the dispatch record was not saved (the save failed, or the
+    /// ledger rolled back below the bytes' reference block), so the submit
+    /// sent nothing; the reservation is back in `consumer_held`.
     SubmitNotSaved {
         /// The reservation whose submit was refused.
         reservation_id: ReservationId,
