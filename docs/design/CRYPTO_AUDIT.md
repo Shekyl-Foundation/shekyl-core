@@ -468,7 +468,13 @@ that no LLVM pass sees through:
 - `invert`'s `a_is_odd`, `a_lt_b`, `u_sub_v_neg` and `result_is_odd`.
 
 The divisor code gets no barrier: a Memcheck taint probe of the divisor path
-found only validity exits and overflow checks that are never taken. Every
+found only validity exits and overflow checks that are never taken. The probe's
+release and toolchain-bump run reads each such report against the reviewed lines
+in `docs/formal/checkct/ctprobe/memcheck-reviewed.tsv`, keyed and hash-bound as
+the branch gate keys a line: a report on any other line, or on an edited one,
+fails. The field's operations must report none. Only jumps are reviewed: every
+error context Memcheck counts is read, and any other kind (a tainted value used
+as an address, an invalid read) fails every operation. Every
 value is the one the verified code computes. A 1,000,000-iteration
 equivalence against the field before the change is bit-identical, and the
 change to `src/field/verified/` is logged in the crate's README.
@@ -1194,6 +1200,44 @@ compile lines that x86_64 Linux does not branch on: 55 keys, all public:
   - ML-DSA `bit_unpack`'s short-input arm and the overflow and sign tests of `b - 2^bitlen + 1`,
     under its closing brace, on the input length and the public bounds only; its coefficient
     compares are `is_in_range`'s, under that line's reviewed key.
+
+**Read again at rustc 1.97.1 (2026-12-05, #1628).** The compiler pin moved code the gate had
+reviewed, so the gate was re-read on the release twins of every target, built at #1628's head to
+the plan's recipe: Linux x86_64 and aarch64, windows-gnu, and macOS x86_64 and aarch64. Each was read
+with the tools each CI job reads it with: binutils 2.38 for the depends legs, 2.42 for the PR job,
+and LLVM 14 for Mach-O. Three things changed:
+- **The gate's line-0 binding read v0 names wrongly.** rustc 1.97 mangles symbols as v0, which
+  demangles an inherent method as `<path::Type<…>>::m` and a closure as `{closure#N}`. The binding
+  removed the receiver's brackets as if they were generic arguments, so every function-bound line-0
+  key collapsed to its method's bare name (every `verify` bound alike), which weakened the binding.
+  The gate now spells a v0 name as the legacy demangling does before hashing it, so the 1.94.0
+  bindings hold unchanged; its selftest pins both forms and two same-named inherent methods.
+- **Stack probes are line 0.** A large frame's entry probe (x86_64 inline, aarch64 a loop of
+  page-sized stores down to the constant frame size) has no source line at 1.97.1. Each is bound to
+  its function: `Fcmp::prove` and `verify`, ML-DSA `key_gen`, `sign_internal`, `sk_decode` and the
+  keys' `into_bytes`, `expand_a`, `inv_ntt`, SLH-DSA signing, FN-DSA signing and key generation,
+  two `LazyLock` initialisers of public tables, and the prover's circuit, transcript and tape
+  functions. On x86_64 macOS, LLVM 14 files the hybrid signer's probe under the private key's
+  inlined `validate`, so that one binds to the calling line. No input is live at a probe.
+- **Lines moved.** Loop exits over constant coefficient counts and the public seed in fips203 and
+  fips204, ML-KEM's `?` on the stored public key, `chunks_exact`'s end test over the key's constant
+  length, the barycentric weights' collect, the prover's map iteration over public commitment
+  indices, and empty tests on a constraint's public term lists, attributed to new lines. On aarch64,
+  ML-KEM's `base_mul` tests the high word of its constant reduction operand, a register loaded once
+  and never written, and a derived `Clone` tests a public length for capacity overflow.
+
+binutils 2.38 also prints some line-0 frames with no file, so their code is attributed to the calling
+line (`Self::input(` in `Fcmp::prove` and `verify`); 2.42 and 2.44 give the same addresses as the
+reviewed line-0 key bound to that line. Every new key is public. The 1.94.0 entries stay, because the
+GUI wallet still builds at 1.94.0. The divisor path under Memcheck reports the same 25 jumps per curve
+at 1.97.1 as at 1.94.0, every one on a reviewed line, and no other error: Memcheck counts 25 error
+contexts per curve (§2.2). The pin's record of it is a run of the probe at `ca945578e4` in ubuntu
+22.04 (valgrind 3.18.1, rustc 1.97.1): the planted control detected, the field's five operations
+clean, and each curve's 25 jumps on reviewed lines (shekyl-dev
+`claude/tc1628_memcheck_20261205/`, each operation's stderr kept). The `ct_gate` dispatch's own
+Memcheck step has not yet reached valgrind in CI; its FOLLOWUPS row is the CI lane's, due before the
+next release cut. The branch gate passes on all six release targets in that dispatch at `f8cd61923d`
+(run 47561505077).
 
 **Status.** All three subjects enforce, with #1609 (CA-7's fix in the prover) merged in: the
 allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and

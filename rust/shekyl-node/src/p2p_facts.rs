@@ -232,7 +232,7 @@ fn project_stem_tallies(snapshot: &RelaySnapshot) -> RelayStats {
     }
     let mut rows: Vec<&(shekyl_relay::ConnectionId, StemTallySnapshot)> =
         snapshot.tallies.iter().collect();
-    rows.sort_by(|left, right| left.0 .0.cmp(&right.0 .0));
+    rows.sort_by_key(|row| row.0 .0);
     let tally = rows
         .into_iter()
         .map(|(peer, tally)| Tally {

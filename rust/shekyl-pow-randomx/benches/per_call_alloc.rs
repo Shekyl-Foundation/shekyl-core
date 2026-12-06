@@ -161,7 +161,7 @@ fn bench_vmstate_alloc_scratchpad_zeroed(c: &mut Criterion) {
         b.iter(|| {
             // `Box::new_zeroed_slice(N)` + `assume_init` is the
             // exact pattern `crate::vm::alloc_zeroed_scratchpad`
-            // uses (stable since Rust 1.92; workspace MSRV 1.94). The
+            // uses (stable since Rust 1.92; workspace MSRV 1.97.1). The
             // unsafe block is the bench-side mirror of
             // the production carve-out's unsafe block — same
             // safety reasoning applies (every `u8` bit pattern is
@@ -174,7 +174,7 @@ fn bench_vmstate_alloc_scratchpad_zeroed(c: &mut Criterion) {
             // value 0..=255 is in range; 0 is trivially valid).
             // `Box::new_zeroed_slice(len)` allocates `len` contiguous
             // `MaybeUninit<u8>` cells and zero-initializes them per its
-            // stabilized contract (Rust 1.92+; MSRV 1.94). Converting
+            // stabilized contract (Rust 1.92+; MSRV 1.97.1). Converting
             // `Box<[MaybeUninit<u8>]>` to `Box<[u8]>` via `assume_init`
             // is therefore sound. Mirrors the SAFETY comment on
             // `crate::vm::alloc_zeroed_scratchpad` per the

@@ -594,20 +594,20 @@ resolver = "2"
 [workspace.package]
 version = "3.1.0"
 edition = "2021"
-# MSRV binding constraints (workspace floor = max of consumers):
-#   - `kameo = "=0.20.0"`: 1.88.0 (crates.io index, 2026-05-29)
-#   - `redb = "4.4.0"` (CT-1 LeafStore, the daemon store): 1.90
-#   - `shekyl-pow-randomx`: `Box::new_zeroed_slice` (stable 1.92.0)
-# Workspace pins 1.94.0 intentionally (RandomX PoW + CT-1 redb) and
-# aligns with `shekyl-gui-wallet/src-tauri/
-# rust-toolchain.toml`. Per `RANDOMX_V2_PHASE2B_PLAN.md` §9: the
-# declared floor produces a clean cargo MSRV error rather than a
-# cryptic compile failure deep in the graph. CI runs an explicit
-# `rust-msrv-gate` job at 1.94.0 in addition to `@stable`; no
-# workspace `rust-toolchain.toml` — the gate is the declaration plus
-# the job, not a pinned local channel. Guix substrate does not exist
-# today per `RANDOMX_V2_RUST.md` §22; when it lands, its rustc must
-# be ≥ MSRV.
+# The declared floor is the pinned toolchain, patch release included:
+# `rust/rust-toolchain.toml` names the same release.
+# `shekyl-gui-wallet/src-tauri/rust-toolchain.toml` still names 1.94.0,
+# so the GUI's build of these crates stops at this floor until its pin
+# moves (`docs/FOLLOWUPS.md`: the GUI builds core's crates on its own
+# toolchain and profile). 1.97.1 is the floor
+# because rustc before 1.97.0 miscompiles a by-value `Copy` argument
+# (rust-lang/rust issue 155241; the canary in
+# `shekyl-pow-randomx/tests/toolchain_canary.rs`), and 1.97.1 fixes an
+# LLVM miscompile 1.97.0 made likelier. A build with an older rustc
+# stops with cargo's version error, not a compile failure deep in the
+# graph (`RANDOMX_V2_PHASE2B_PLAN.md` §9). The dependencies alone need
+# less: `kameo = "=0.20.0"` 1.88.0, `redb = "4.4.0"` 1.90,
+# `Box::new_zeroed_slice` in `shekyl-pow-randomx` 1.92.0.
 #
 # Enforcement: this declaration is inherited by every first-party crate
 # via `rust-version.workspace = true` in each member's `[package]`. The
@@ -616,7 +616,7 @@ edition = "2021"
 # `rust-version` (literal or `.workspace = true`). Propagating the
 # inherit to all members makes the gate real per-crate rather than a
 # virtual-root annotation; a future bump touches only the value here.
-rust-version = "1.94"
+rust-version = "1.97.1"
 license = "BSD-3-Clause"
 repository = "https://github.com/radawson/Shekyl"
 
@@ -863,7 +863,10 @@ shekyl-tx-weight = { opt-level = 3 }
 # cache and hashes in light mode, and an unoptimised verifier made the
 # miner's one default-lane test take 158 s of every debug `cargo test` run.
 # Optimisation does not change the hash: the crate is spec-vector tested
-# and release builds are what the daemon ships.
+# and release builds are what the daemon ships. The toolchain canary
+# (`tests/toolchain_canary.rs`) is compiled with this override. On a
+# compiler that has rust-lang/rust issue 155241 the closure fails here
+# and passes at opt-level 0, so at opt-level 0 the canary is blind.
 shekyl-pow-randomx = { opt-level = 3 }
 # Its three hashing dependencies: the cache's Argon2d fill and its BLAKE2b
 # compression, and the AES rounds of every program.
