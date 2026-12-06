@@ -2,7 +2,8 @@
 # CRYPTO_AUDIT.md §2.2). KEY<TAB>LINEHASH<TAB>REASON; LINEHASH is the first 12 hex digits of the
 # SHA-256 of the stripped source line, so an edited or moved line fails until it is reviewed again.
 # Keys name the crate directory as addr2line reports it (a registry crate by name-version, a git
-# dependency by its revision). A key may repeat with different hashes (a line-0 key per inlining line).
+# dependency by its revision). A key may repeat with different hashes (a line-0 key per inlining line);
+# a key and hash pair is one reviewed line, listed once across every allowlist file.
 # CA-1's removal (#1632) added the helioselene limb module's lines, read on every release target.
 shekyl-helioselene/src/field/verified/invert.rs:192	61c9fc90afb9	loop exit of `for _ in 2..=U256::LIMBS` (a constant count)
 shekyl-helioselene/src/field/verified/sqrt.rs:41	4382c1cefbe1	loop exit of `for _ in 0..8` (a constant count)
