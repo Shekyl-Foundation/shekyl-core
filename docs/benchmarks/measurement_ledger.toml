@@ -293,6 +293,7 @@ stale_through = [
   { through = "1bd698e2d643c8fbb35a149471fefa3040cc3bab", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes its residual from an error-free product instead of f64::mul_add, and tests.rs pins one case. No shipped code changes; the cost is unchanged." },
   { through = "a615d5d476227effa6fc61848f7d0ea6fa380e6e", note = "Doc only in shekyl-pow-randomx: the rounding oracle's residual_sign (fpu_rounding/oracle.rs, cfg(test)) says it runs under round-to-nearest. No code changes; the cost is unchanged." },
   { through = "fef02a37d454720077b331c328f6c32992eaf7f5", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes a normal's unbiased exponent as Option and calls two_sum for the addend's error. No shipped code changes; the cost is unchanged. The rows stay stale." },
+  { through = "985546f32bb5d4b05bf2a5d9bd124b5a1e0b68fb", note = "proofs.rs records its rows through record_proof_rows, which judge_proofs and a pass read without its claim both call. The same rows are recorded and the same proofs verified, in the same order; no verify step is added, removed or reordered. Not re-measured. The rows stay stale." },
 ]
 
 [[constant]]
@@ -414,6 +415,7 @@ stale_through = [
   { through = "9e08c032f69b27c50e177bf7536eda1469859167", note = "helioselene renamed shekyl-helioselene: dependency keys and import paths in shekyl-fcmp only. A release shekyl-cli built before and after has identical machine code in every function holding the field (#1598), so the door's verify cost does not move." },
   { through = "d45bb8d88dcce577a882df9de06cb9c99a8884cc", note = "#1577 (fork PRs #12 and #13) and #1582's weight-model move, merged here from dev: cb4cf8daaf and 249412e594 change the prover's divisors and its blind errors, and #1577 records that fcmps' verify, the circuit and its gadgets are unchanged and no verify step is added, removed or reordered; 455ddd9f21 is patch-identical to this branch's 7d045c4b21, which precedes the capture at 4354a1cf1d. This merge keeps both sides' additions to proof.rs. The door's verify cost does not move." },
   { through = "6de7b34624c2d462d0d7eaf688d06c9dc969244d", note = "In this path set, proofs.rs factors the class-to-proof-row mapping judge_proofs reads into proof_row, which a pass read without its claim also uses (StatelessPass::standing_under). judge_proofs records the same rows and verifies the same proofs in the same order; no verify step is added, removed or reordered. Not re-measured; nothing the capture priced has moved. The masks-and-proof term is unchanged." },
+  { through = "985546f32bb5d4b05bf2a5d9bd124b5a1e0b68fb", note = "proofs.rs records its rows through record_proof_rows, which judge_proofs and a pass read without its claim both call. The same rows are recorded and the same proofs verified, in the same order. The masks-and-proof term is unchanged. The row stays stale." },
 ]
 
 [[constant]]
@@ -2184,6 +2186,7 @@ stale_through = [
   { through = "55b9ab95f2b03ab7d4f6d33ddbd73985767ece1f", note = "F-B's policy-arm test: AtTip::with_floors exists only in test builds (owner-test-seams), and the rest is a test and the round doc. No production path changes. The row stays stale from the 1.97.1 pin." },
   { through = "6de7b34624c2d462d0d7eaf688d06c9dc969244d", note = "F-B's aged-out fix: a pass whose reference has no claim stands without it, so the pre-pass sends no step 1 to a worker for that entry and the door refuses it on the view-bound half. An offer is admitted by the same rows; the workers only do less, so the lane's wait can only fall. The row stays stale from the 1.97.1 pin." },
   { through = "e7756fe1d0d4686afe8a008343de6c250a708057", note = "F-B RV-Q4 (POOL_OWNER_ROUND.md 5i): an emission claim's J25 backing proof and auths are verified at admission and their fact kept, so a reconcile and a template verify neither again while it holds. An offer is admitted by the same rows with the same proofs, one more boxed pass per admission aside; the workers and the owner's thread only do less. The row stays stale from the 1.97.1 pin." },
+  { through = "985546f32bb5d4b05bf2a5d9bd124b5a1e0b68fb", note = "The reconcile's admission is door::rejudge: a standing spend still runs only the policy, and every other entry still runs the door's three steps, so the judgements do not change. The relayed lane's second reading uses standing_under, so a reference that left the window is not proved again and the lane's wait can only fall. The rows stay stale from the 1.97.1 pin." },
 ]
 
 [[constant]]
