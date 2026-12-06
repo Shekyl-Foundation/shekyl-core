@@ -17,24 +17,6 @@ impl<F: Zeroize + PrimeField> Mul<F> for Poly<F> {
     }
 }
 
-#[allow(unsafe_code)]
-fn prepend_zeroes<F: Zeroize + PrimeField>(slice: &mut Box<[F]>, zeroes: usize) {
-    let mut prepended = Box::new_uninit_slice(zeroes + slice.len());
-    {
-        let mut prepended = prepended.iter_mut();
-        for item in (&mut prepended).take(zeroes) {
-            item.write(F::ZERO);
-        }
-        for (dst, src) in prepended.zip(slice.iter()) {
-            dst.write(*src);
-        }
-    }
-    // SAFETY: We iterated over every item and wrote a value to each one
-    let mut prepended = unsafe { prepended.assume_init() };
-    core::mem::swap(slice, &mut prepended);
-    prepended.zeroize();
-}
-
 impl<F: Zeroize + PrimeField> Poly<F> {
     /// This runs in time solely variable to the structure of the polynomial and the power of `x`.
     #[must_use]

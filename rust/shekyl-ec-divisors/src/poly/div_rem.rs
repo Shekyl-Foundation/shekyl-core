@@ -45,24 +45,6 @@ fn pop_zero<F: Zeroize + PrimeField>(slice: &mut Box<[F]>) {
     }
 }
 
-#[allow(unsafe_code)]
-fn append_zeroes<F: Zeroize + PrimeField>(slice: &mut Box<[F]>, zeroes: usize) {
-    let mut appended = Box::new_uninit_slice(slice.len() + zeroes);
-    {
-        let mut appended = appended.iter_mut();
-        for (dst, src) in (&mut appended).take(slice.len()).zip(slice.iter()) {
-            dst.write(*src);
-        }
-        for item in appended {
-            item.write(F::ZERO);
-        }
-    }
-    // SAFETY: We iterated over every item and wrote a value to each one
-    let mut appended = unsafe { appended.assume_init() };
-    core::mem::swap(slice, &mut appended);
-    appended.zeroize();
-}
-
 impl<F: Zeroize + PrimeField> Poly<F> {
     /// Iterate over all coefficients within this polynomial, with their indexes.
     ///

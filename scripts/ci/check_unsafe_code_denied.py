@@ -9,9 +9,9 @@
 
 Rule 125: `#![deny(unsafe_code)]` at the crate level; an exception is a
 reviewed, scoped `#[allow(unsafe_code)]` on the item or module that needs
-it, with a `SAFETY` comment on each block. Rule 145 names the only two
-packages that may lift the deny at their root, the RandomX C-reference
-crates: `randomx-v2-sys` and `shekyl-randomx-differential`.
+it, with a `SAFETY` comment on each block. No crate lifts the deny at its
+root (rule 45; shekyl-core's part, rule 145): the RandomX C-reference
+crates, which call C, allow it on the module that makes the calls.
 
 Nothing held this. On 2026-12-05 thirteen library roots and twenty-six
 binary roots carried no deny, four of them with `unsafe` in them, and a
@@ -23,8 +23,8 @@ For every workspace package, every library and binary target's root file
 (`cargo metadata` says which files those are) carries `#![deny(unsafe_code)]`
 or `#![forbid(unsafe_code)]` among the inner attributes that open it. A
 `cfg_attr` deny does not count: it denies on some platforms only. No root
-outside the two packages weakens the lint again: no `allow`, `warn` or
-`expect` of `unsafe_code`, bare or under a `cfg_attr`. A later level
+weakens the lint again: no `allow`, `warn` or `expect` of `unsafe_code`,
+bare or under a `cfg_attr`. A later level
 overrides the deny, and a platform's `cfg_attr` does so where a Linux clippy
 run never looks.
 
@@ -39,10 +39,8 @@ none carries the deny anywhere in the workspace.
 
 # Rule 47
 
-The gate asserts its subject: `cargo metadata` named workspace packages, the
-scan read library and binary roots from them, and both packages rule 145
-names are workspace members (an exemption for a package that is gone is a
-stale exemption). `--selftest` plants each violation in a scratch tree and
+The gate asserts its subject: `cargo metadata` named workspace packages, and
+the scan read library and binary roots from them. `--selftest` plants each violation in a scratch tree and
 proves it is reported, and proves the passing shapes pass.
 
 Exit status is the verdict (rule 46): 0 held, 1 a violation or a refusal.
@@ -57,9 +55,6 @@ import sys
 import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-
-# Rule 145: the only packages that may lift the deny at their root.
-ROOT_ALLOWED = ("randomx-v2-sys", "shekyl-randomx-differential")
 
 # The target kinds whose root is a crate that can ship or be depended on.
 ROOT_KINDS = frozenset({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro", "bin"})
@@ -232,12 +227,7 @@ def check(metadata: dict) -> tuple[list[str], int]:
     """The violations, and how many roots were read."""
     members = set(metadata["workspace_members"])
     packages = [p for p in metadata["packages"] if p["id"] in members]
-    names = {p["name"] for p in packages}
-    failures = [
-        f"rule 145 names {name}, which is not a workspace member: drop it from ROOT_ALLOWED"
-        for name in ROOT_ALLOWED
-        if name not in names
-    ]
+    failures: list[str] = []
     read = 0
     for p in sorted(packages, key=lambda p: p["name"]):
         for t in p["targets"]:
@@ -252,19 +242,14 @@ def check(metadata: dict) -> tuple[list[str], int]:
                 except Unreadable as err:
                     failures.append(f"{where}: its inner attributes do not read ({err})")
                     continue
-            if p["name"] in ROOT_ALLOWED:
-                if not always & {"deny", "forbid", "allow"}:
-                    failures.append(f"{where}: neither denies nor (rule 145) allows `unsafe_code` at its root")
-                continue
             # A later or conditional level overrides the deny (on some builds only, for a
             # `cfg_attr`, which a Linux clippy run never sees), so any weaker level is refused.
             weakened = sorted((always | conditional) & WEAKER)
             if weakened:
                 failures.append(
                     f"{where}: `{'`, `'.join(weakened)}(unsafe_code)` at a crate root"
-                    f"{' under a cfg_attr' if conditional & WEAKER else ''}; only "
-                    f"{', '.join(ROOT_ALLOWED)} may lift the deny there (rule 145). Scope the allow to "
-                    "the item or module that needs it"
+                    f"{' under a cfg_attr' if conditional & WEAKER else ''}; no crate lifts the deny "
+                    "at its root (rule 145). Scope the allow to the item or module that needs it"
                 )
             elif not always & {"deny", "forbid"}:
                 failures.append(f"{where}: no `#![deny(unsafe_code)]` at the crate root (rule 125)")
@@ -303,7 +288,7 @@ def gate() -> int:
 
 
 def selftest() -> int:
-    """Each violation reported; each passing shape passing; a stale exemption refused."""
+    """Each violation reported; each passing shape passing."""
     wrong = 0
 
     def expect(name: str, ok: bool) -> None:
@@ -313,15 +298,9 @@ def selftest() -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
 
-        def meta(roots: dict[str, tuple[str, str, str]], allowed_present: bool = True) -> dict:
+        def meta(roots: dict[str, tuple[str, str, str]]) -> dict:
             """roots: file name -> (package, kind, source text)."""
             pkgs: dict[str, list[dict]] = {}
-            if allowed_present:
-                for name in ROOT_ALLOWED:
-                    path = os.path.join(tmp, f"{name}.rs")
-                    with open(path, "w") as fh:
-                        fh.write("// The C reference's bindings.\n#![allow(unsafe_code)]\n")
-                    pkgs.setdefault(name, []).append({"kind": ["lib"], "src_path": path})
             for fname, (pkg, kind, text) in roots.items():
                 path = os.path.join(tmp, fname)
                 with open(path, "w") as fh:
@@ -330,8 +309,8 @@ def selftest() -> int:
             packages = [{"id": f"{n} 0.1", "name": n, "targets": ts} for n, ts in pkgs.items()]
             return {"workspace_members": [p["id"] for p in packages], "packages": packages}
 
-        def violations(roots: dict[str, tuple[str, str, str]], allowed_present: bool = True) -> list[str]:
-            return check(meta(roots, allowed_present))[0]
+        def violations(roots: dict[str, tuple[str, str, str]]) -> list[str]:
+            return check(meta(roots))[0]
 
         header = "// Copyright\n//! Docs.\n/* block\n comment */\n"
         expect("a denying library root passes",
@@ -352,7 +331,7 @@ def selftest() -> int:
                len(violations({"a.rs": ("a", "lib", "#![cfg_attr(unix, deny(unsafe_code))]\n")})) == 1)
         expect("a lint whose name contains unsafe_code is not it",
                len(violations({"a.rs": ("a", "lib", "#![deny(unsafe_code_extra)]\n")})) == 1)
-        expect("a root allow outside rule 145 is reported",
+        expect("a root allow is reported",
                len(violations({"a.rs": ("a", "lib", "#![allow(unsafe_code)]\n")})) == 1)
         expect("a deny followed by an expect is reported",
                len(violations({"a.rs": ("a", "lib", "#![deny(unsafe_code)]\n#![expect(unsafe_code)]\n")})) == 1)
@@ -383,13 +362,9 @@ def selftest() -> int:
         expect("a test, bench, example or build script is out of scope",
                violations({f"{k}.rs": ("a", k, "fn main() {}\n")
                            for k in ("test", "bench", "example", "custom-build")}) == [])
-        expect("a rule-145 package with no level at its root is reported",
-               len(violations({"r.rs": ("randomx-v2-sys", "bin", "fn main() {}\n")})) == 1)
-        expect("a rule-145 package that denies passes",
-               violations({"r.rs": ("randomx-v2-sys", "bin", "#![deny(unsafe_code)]\n")}) == [])
-        expect("a rule-145 package that is gone is a stale exemption",
-               len(violations({"a.rs": ("a", "lib", "#![deny(unsafe_code)]\n")}, allowed_present=False))
-               == len(ROOT_ALLOWED))
+        expect("a root allow in a crate that calls C is reported like any other",
+               len(violations({"r.rs": ("randomx-v2-sys", "lib",
+                                        "// The C reference's bindings.\n#![allow(unsafe_code)]\n")})) == 1)
 
     print(f"selftest: {'ok' if not wrong else f'FAILED ({wrong} wrong)'}")
     return 1 if wrong else 0
