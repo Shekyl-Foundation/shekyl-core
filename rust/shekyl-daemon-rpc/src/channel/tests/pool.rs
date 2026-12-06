@@ -1026,9 +1026,10 @@ async fn a_session_the_node_closes_after_its_hand_off_is_not_lent() {
 /// **A session handed as the pool's runtime ends is not lent.** The pool
 /// lives on its own runtime, full to the cap; a lend waits, polled on the
 /// node's runtime; a session is given back, which hands it over; then the
-/// pool's runtime shuts down, before the waiting lend runs again. The lend
-/// is told `RuntimeGone`, not lent a session whose task has gone. Red
-/// edit: in `Pool::take_handed`, drop the liveness check.
+/// pool's runtime shuts down, before the waiting lend runs again. The
+/// runtime's end has ended the session's connection, so the lend drops
+/// it and is told `RuntimeGone`, not lent a session whose task has gone.
+/// Red edit: in `Pool::take_handed`, drop the closed check.
 #[test]
 fn a_session_handed_as_the_runtime_ends_is_not_lent() {
     let node = tokio::runtime::Builder::new_multi_thread()
