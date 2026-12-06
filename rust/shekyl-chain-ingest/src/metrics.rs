@@ -262,7 +262,7 @@ impl Metrics {
         let seat_wait_ns = self.seat_wait_ns.load(Ordering::Relaxed);
         let entries = self.entries.load(Ordering::Relaxed);
         let entry_ns = self.entry_ns.load(Ordering::Relaxed);
-        let mean = |total: u64, n: u64| if n == 0 { None } else { Some(total / n) };
+        let mean = |total: u64, n: u64| total.checked_div(n);
         MetricsArtifact {
             schema_version: METRICS_SCHEMA,
             host: Host::this(),

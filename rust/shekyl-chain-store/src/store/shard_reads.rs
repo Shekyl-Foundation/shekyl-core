@@ -210,7 +210,7 @@ fn walk_block(
     let mut txs = Vec::new();
     let mut tx_outputs = 0u64;
     let miner = body.block.miner_transaction.hash();
-    for hash in std::iter::once(miner).chain(body.block.transaction_hashes.into_iter()) {
+    for hash in std::iter::once(miner).chain(body.block.transaction_hashes) {
         let placed = place_tx(snap, hash, shard_id, cum)?;
         if let Some(domain) = placed.in_domain {
             if cum_before_first.is_none() {

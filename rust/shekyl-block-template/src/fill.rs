@@ -369,12 +369,11 @@ impl<'a> Fill<'a> {
         // A zero-weight body does not move the block, so it never leaves the
         // free prefix. A weighted one ends inside while its place fits in
         // the room the run started with; the rest of `taken` ends past it.
-        let within_free = if weight == 0 {
-            taken
-        } else {
-            free.saturating_sub(start) / weight
-        }
-        .min(taken);
+        let within_free = free
+            .saturating_sub(start)
+            .checked_div(weight)
+            .unwrap_or(taken)
+            .min(taken);
         let refusal = (taken < count).then(|| {
             self.refusal(weight, fee)
                 .expect("a short offer is a body admit refuses")
@@ -399,10 +398,10 @@ impl<'a> Fill<'a> {
                 0
             }
         } else {
-            match self.penalty_free_bodies().checked_sub(self.bodies_weight()) {
-                None => 0,
-                Some(room) => (room / weight).min(count),
-            }
+            self.penalty_free_bodies()
+                .checked_sub(self.bodies_weight())
+                .and_then(|room| room.checked_div(weight))
+                .map_or(0, |fit| fit.min(count))
         };
         // The reward is fixed, so body `i` fits while `coinbase + i·fee`
         // does. That also keeps the fees alone in range.
