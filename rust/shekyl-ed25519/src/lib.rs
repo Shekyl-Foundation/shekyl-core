@@ -138,13 +138,6 @@ macro_rules! math_op_without_wrapping {
     };
 }
 
-/// Whether `point` has no torsion component: the test both tested constructors
-/// apply. It takes the point by value, as serai's macro passed it; taken by
-/// reference, `from_bytes` compiles differently.
-fn torsion_free(point: DEdwardsPoint) -> bool {
-    point.is_torsion_free()
-}
-
 /// An element of Ed25519's prime-order subgroup, over dalek's point.
 ///
 /// Every operation keeps a value in the subgroup. The field is private, so a
@@ -162,7 +155,7 @@ impl EdwardsPoint {
     /// decoded point, for a point computed in dalek.
     #[must_use]
     pub fn from_dalek(point: DEdwardsPoint) -> CtOption<Self> {
-        CtOption::new(Self(point), choice(torsion_free(point)))
+        CtOption::new(Self(point), choice(point.is_torsion_free()))
     }
 
     /// `point` taken as an element of the prime-order subgroup without the
@@ -296,6 +289,10 @@ impl GroupEncoding for EdwardsPoint {
     /// curve or torsioned (`tests::a_non_canonical_encoding_decodes_to_the_identity_or_not_at_all`).
     /// A caller reading untrusted bytes tests canonicity itself, as
     /// [`Ciphersuite::read_G`](::ciphersuite::Ciphersuite::read_G) does by re-encoding.
+    // The torsion test is called through a closure, as serai's macro expanded
+    // it: that spelling compiles to the code `dev` built before the wrapper was
+    // written out, where a method call or a function compiles differently.
+    #[allow(clippy::redundant_closure_call)]
     fn from_bytes(bytes: &Self::Repr) -> CtOption<Self> {
         let decompressed = CompressedEdwardsY(*bytes).decompress();
         // A refused encoding stands in as the identity, so the torsion test
@@ -303,7 +300,8 @@ impl GroupEncoding for EdwardsPoint {
         let point = decompressed.unwrap_or(DEdwardsPoint::identity());
         CtOption::new(
             Self(point),
-            choice(black_box(decompressed).is_some()) & choice(torsion_free(point)),
+            choice(black_box(decompressed).is_some())
+                & choice((|point: DEdwardsPoint| point.is_torsion_free())(point)),
         )
     }
 
