@@ -58,7 +58,9 @@ pub enum ChannelFault {
     SessionCap,
     /// The connection closed under a call.
     Closed,
-    /// This client's own state failed: its key, or randomness.
+    /// This client's own state failed: its key, randomness, a request it
+    /// could not build, or the runtime its pool was made in (none, or one
+    /// that has shut down).
     Local(String),
 }
 

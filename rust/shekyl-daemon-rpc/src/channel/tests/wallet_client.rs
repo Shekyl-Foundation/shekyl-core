@@ -333,7 +333,7 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
 /// limit the node holds one, and the kept session still answers. After
 /// "Connect again" the kept session, of the old grant, is closed too, and
 /// the next call opens one under the new grant. Real time: about 35 s. Red
-/// edits: in `Pool::lend`, do not start the sweep; in `take_expired`, keep
+/// edits: in `Pool::new`, do not spawn the upkeep; in `take_expired`, keep
 /// a stale kept session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
@@ -397,7 +397,7 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
     open_comes_to(1, Duration::from_secs(1)).await;
 
     // Connecting again: the kept session is of the old grant, never lent
-    // again, so the sweep closes it rather than keep it beside the new one.
+    // again, so the upkeep closes it rather than keep it beside the new one.
     served
         .channel
         .client_set(HOST, fingerprint, &[CeilingWord::Admin])

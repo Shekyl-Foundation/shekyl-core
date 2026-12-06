@@ -6,7 +6,6 @@
 //! One HTTP connection over one record stream.
 
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
@@ -16,22 +15,23 @@ use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_stream::{RecordStream, SubmissionMark};
 use shekyl_rpc_types::method::RpcMethod;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{oneshot, watch, OwnedSemaphorePermit};
+use tokio::sync::{oneshot, watch};
 
 use super::handshake::Opened;
 use super::ChannelFault;
 
 /// One HTTP connection over one record stream (§13, RT-W11's client
 /// contracts): hyper's `client::conn::http1`, never a pooled client.
+///
+/// A session is a handle. The connection itself belongs to the task that
+/// drives it (`Connection::drive`), and dropping the session is the one
+/// way to close it.
 pub struct Session {
     sender: hyper::client::conn::http1::SendRequest<Full<Bytes>>,
-    /// Dropped with the session, which closes it: the task driving the
-    /// connection then ends its side and reads until the node has closed
-    /// its end ([`drive`]). A request still on it is abandoned.
+    /// Dropped with the session, which tells the connection's task to
+    /// close: it ends its side and reads until the node has closed its
+    /// end. A request still on the session is abandoned.
     _close: oneshot::Sender<()>,
-    /// The pool's place this session takes while it is lent or closing
-    /// ([`Place`]).
-    place: Place,
     /// Ends when the task driving the connection drops its half
     /// ([`unless_ended`]).
     connection_end: ConnectionEnd,
@@ -46,8 +46,9 @@ pub struct Session {
 
 /// The session's half of the connection task's lifetime. [`ConnectionEnd::wait`]
 /// completes when the task drops [`ConnectionHeld`], as hyper's connection
-/// ends or the session closes, and before the task reads the stream to the
-/// node's close. The task drops it as well when the task itself is dropped.
+/// ends or the session is dropped, and before the task reads the transport
+/// to the node's close. The task drops it as well when the task itself is
+/// dropped.
 /// A response the connection already delivered is taken first
 /// ([`unless_ended`]).
 ///
@@ -82,185 +83,83 @@ impl ConnectionEnd {
     }
 }
 
-/// A pool's permit for one of the node's sessions for this key, and where
-/// it goes if it is lost ([`LostPlaces`]).
-pub(super) struct Slot {
-    permit: OwnedSemaphorePermit,
-    lost: LostPlaces,
-}
-
-impl Slot {
-    pub(super) fn new(permit: OwnedSemaphorePermit, lost: &LostPlaces) -> Self {
-        Self {
-            permit,
-            lost: lost.clone(),
-        }
-    }
-
-    /// Free the permit once the node has closed its end; keep it from the
-    /// pool when the connection's task ended before that.
-    fn settle(self, end: End) {
-        match end {
-            End::NodeClosed => drop(self.permit),
-            End::TaskGone => self.lost.keep(self.permit),
-        }
-    }
-}
-
-/// Permits whose connection's task ended before the node closed its end,
-/// as when the task's runtime shut down. The node may still count those
-/// sessions, so their places stay taken until the pool is renewed
-/// (`Pool::renew`), rather than being freed early.
-#[derive(Clone, Default)]
-pub(super) struct LostPlaces(Arc<Mutex<Vec<OwnedSemaphorePermit>>>);
-
-impl LostPlaces {
-    fn permits(&self) -> MutexGuard<'_, Vec<OwnedSemaphorePermit>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn keep(&self, permit: OwnedSemaphorePermit) {
-        self.permits().push(permit);
-    }
-
-    /// How many places are lost.
-    pub(super) fn count(&self) -> usize {
-        self.permits().len()
-    }
-
-    /// Give every lost place back to the pool.
-    pub(super) fn restore(&self) {
-        let restored = std::mem::take(&mut *self.permits());
-        drop(restored);
-    }
-}
-
-/// How a connection's task ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum End {
-    /// The node closed its end: it no longer counts the session.
-    NodeClosed,
-    /// The task was dropped first, with its runtime: the node may still
-    /// count the session.
-    TaskGone,
-}
-
-/// A session's place: the pool's permit while the session is lent or
-/// closing ([`Session::take_place`]), shared by the session and the task
-/// driving its connection. The place is freed only once the node has
-/// closed its end of the connection, never when the session is dropped and
-/// never on a timer of the client's: the node counts the session until
-/// then. A task dropped before that, with its runtime, loses the place to
-/// the pool until it is renewed ([`LostPlaces`]).
-#[derive(Clone)]
-struct Place(Arc<Mutex<PlaceState>>);
-
-enum PlaceState {
-    /// The connection is open, or closing: the permit, while the session
-    /// holds one.
-    Open(Option<Slot>),
-    /// The connection's task has ended: a permit given now is settled at
-    /// once.
-    Ended(End),
-}
-
-impl Default for Place {
-    fn default() -> Self {
-        Self(Arc::new(Mutex::new(PlaceState::Open(None))))
-    }
-}
-
-impl Place {
-    fn state(&self) -> MutexGuard<'_, PlaceState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn take(&self, slot: Slot) {
-        match &mut *self.state() {
-            PlaceState::Open(held) => *held = Some(slot),
-            PlaceState::Ended(end) => slot.settle(*end),
-        }
-    }
-
-    fn leave(&self) -> Option<Slot> {
-        match &mut *self.state() {
-            PlaceState::Open(held) => held.take(),
-            PlaceState::Ended(_) => None,
-        }
-    }
-
-    fn end(&self, end: End) {
-        let was = std::mem::replace(&mut *self.state(), PlaceState::Ended(end));
-        if let PlaceState::Open(Some(slot)) = was {
-            slot.settle(end);
-        }
-    }
-}
-
-/// The task's hold on its session's place, settled as the task ends: the
-/// node's close when the task has read it, otherwise [`End::TaskGone`].
-struct Draining {
-    place: Place,
-    end: End,
-}
-
-impl Drop for Draining {
-    fn drop(&mut self) {
-        self.place.end(self.end);
-    }
+/// The connection's task's side of a [`Session`]: the HTTP connection, and
+/// the two signals the task shares with the session.
+pub(super) struct Connection<S>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    http: hyper::client::conn::http1::Connection<TokioIo<RecordStream<S>>, Full<Bytes>>,
+    held: ConnectionHeld,
+    /// Completes when the session is dropped.
+    close: oneshot::Receiver<()>,
 }
 
 /// How much of a closed session's transport one read discards.
 const DISCARD_CHUNK: usize = 4096;
 
-/// Drive `connection` until it ends or its session is closed (`close`).
-/// Then end this side, and read the transport until the node has closed
-/// its end, which is the only point at which the session's place is freed.
-///
-/// The node holds a session until it has answered the message in flight:
-/// it reads nothing more until then (`OneMessage`), so it sees the close
-/// only after its answer, which is read here and discarded. The read is
-/// the raw transport's, with no stall or idle limit of the record stream's,
-/// so no client timer frees the place first. It ends at the node's close,
-/// as the transport reports it (an end of stream or a reset), or when the
-/// transport itself gives the connection up.
-async fn drive<S>(
-    mut connection: hyper::client::conn::http1::Connection<TokioIo<RecordStream<S>>, Full<Bytes>>,
-    held: ConnectionHeld,
-    close: oneshot::Receiver<()>,
-    mut draining: Draining,
-) where
+impl<S> Connection<S>
+where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    tokio::select! {
-        ended = std::future::poll_fn(|cx| connection.poll_without_shutdown(cx)) => {
-            if let Err(error) = ended {
-                tracing::debug!("channel session ended: {error}");
+    /// Drive the connection until it ends or its session is dropped. Then
+    /// send the close record, and read the transport until the node has
+    /// closed its end. This returns only then: its caller holds whatever
+    /// counts the connection (a pool's permit) across the whole call.
+    ///
+    /// The node holds a session until it has answered the message in
+    /// flight: it reads nothing more until then (`OneMessage`), so it sees
+    /// the close only after its answer, which is read here and discarded.
+    /// The read is the raw transport's, with no stall or idle limit of the
+    /// record stream's, so no client timer ends it first. It ends at the
+    /// node's close, as the transport reports it (an end of stream or a
+    /// reset), or when the transport gives a dead path up (a direct TCP
+    /// leg's keepalive, `leg.rs`). The transport is never half-closed:
+    /// through Tor that would end the stream both ways before the node's
+    /// answer.
+    ///
+    /// A stream that has already failed cannot send its close. Its
+    /// transport is dropped instead, which the node reads as the close once
+    /// it has answered. A stream fails at the node's own fault, its
+    /// silence, or a cut path, so the node then holds a message whole or
+    /// none. The one case in which this returns while the node still
+    /// counts the connection is a call the node takes longer than the
+    /// stream's idle (`shekyl_rpc_stream::RECORD_IDLE`) to answer.
+    pub(super) async fn drive(self) {
+        let Self {
+            mut http,
+            held,
+            close,
+        } = self;
+        tokio::select! {
+            ended = std::future::poll_fn(|cx| http.poll_without_shutdown(cx)) => {
+                if let Err(error) = ended {
+                    tracing::debug!("channel session ended: {error}");
+                }
+            }
+            // The session was dropped. Either way the receiver completes.
+            _dropped = close => {}
+        }
+        // hyper's half of the session goes with `into_parts`, so a call
+        // that wakes at `held` reads the session as closed. A response
+        // hyper delivered is already there for the biased select.
+        let mut stream = http.into_parts().io.into_inner();
+        drop(held);
+        // The close record. A leg's transport is not half-closed after it
+        // (`LegStream`'s shutdown): the record is the session's end, and
+        // the node's close is read on the same transport.
+        if let Err(error) = stream.shutdown().await {
+            tracing::debug!("channel session's close was not sent: {error}");
+            return;
+        }
+        let mut transport = stream.into_transport();
+        let mut discard = [0_u8; DISCARD_CHUNK];
+        while let Ok(read) = transport.read(&mut discard).await {
+            if read == 0 {
+                break;
             }
         }
-        _closed = close => {}
     }
-    // A response hyper delivered is already there for the biased select.
-    drop(held);
-    let mut stream = connection.into_parts().io.into_inner();
-    // The close record, then the transport's write side. A stream that
-    // cannot send its close still ends the transport's write side, so the
-    // node reads an end either way.
-    let shut = stream.shutdown().await;
-    let mut transport = stream.into_transport();
-    if let Err(error) = shut {
-        tracing::debug!("channel session's close was not sent: {error}");
-        if let Err(error) = transport.shutdown().await {
-            tracing::debug!("channel session's transport did not shut down: {error}");
-        }
-    }
-    let mut discard = [0_u8; DISCARD_CHUNK];
-    while let Ok(read) = transport.read(&mut discard).await {
-        if read == 0 {
-            break;
-        }
-    }
-    draining.end = End::NodeClosed;
 }
 
 /// `response`, or `None` once the task driving the connection has ended,
@@ -294,11 +193,12 @@ pub fn is_submission(body: &[u8]) -> bool {
 }
 
 impl Session {
-    /// Start HTTP over `opened`. The first record is not sent here: the
-    /// daemon finishes the handshake, and starts the session's idle, only
-    /// when that record arrives (`RPC_CHANNEL.md` §4.3). A caller that
-    /// sends at once uses its request as the record. A caller that parks
-    /// the session sends one first, with [`Self::confirm`].
+    /// HTTP over `opened`: the session, and its connection for a task to
+    /// drive. The first record is not sent here: the daemon finishes the
+    /// handshake, and starts the session's idle, only when that record
+    /// arrives (`RPC_CHANNEL.md` §4.3). A caller that sends at once uses
+    /// its request as the record. A caller that parks the session sends
+    /// one first, with [`Self::confirm`].
     ///
     /// `idle` is how long the session may wait between records before the
     /// stream closes it; `None` keeps the stream's own limit.
@@ -306,7 +206,10 @@ impl Session {
     /// # Errors
     ///
     /// [`ChannelFault::Closed`] when hyper cannot start on the stream.
-    pub async fn start<S>(opened: Opened<S>, idle: Option<Duration>) -> Result<Self, ChannelFault>
+    pub(super) async fn over<S>(
+        opened: Opened<S>,
+        idle: Option<Duration>,
+    ) -> Result<(Self, Connection<S>), ChannelFault>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -319,27 +222,45 @@ impl Session {
             stream.set_idle(idle);
         }
         let mark = stream.submission_mark();
-        let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        let (sender, http) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|_| ChannelFault::Closed)?;
-        let place = Place::default();
         let (connection_end, held) = ConnectionEnd::hold();
         let (close, closed) = oneshot::channel();
-        let draining = Draining {
-            place: place.clone(),
-            end: End::TaskGone,
-        };
-        drop(tokio::spawn(drive(connection, held, closed, draining)));
-        Ok(Self {
-            sender,
-            _close: close,
-            place,
-            connection_end,
-            mark,
-            ceiling,
-            granted,
-            confirmed: false,
-        })
+        Ok((
+            Self {
+                sender,
+                _close: close,
+                connection_end,
+                mark,
+                ceiling,
+                granted,
+                confirmed: false,
+            },
+            Connection {
+                http,
+                held,
+                close: closed,
+            },
+        ))
+    }
+
+    /// A session with no pool, its connection driven on the runtime that
+    /// starts it: a test's own initiator. A program's sessions are a
+    /// pool's (`Pool::lend`), whose connections run on the pool's runtime
+    /// and are counted by it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::over`].
+    #[cfg(any(test, feature = "test-override"))]
+    pub async fn start<S>(opened: Opened<S>, idle: Option<Duration>) -> Result<Self, ChannelFault>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (session, connection) = Self::over(opened, idle).await?;
+        drop(tokio::spawn(connection.drive()));
+        Ok(session)
     }
 
     /// Send the first record when this session would otherwise sit idle.
@@ -393,19 +314,6 @@ impl Session {
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.sender.is_closed()
-    }
-
-    /// Take `slot` as this session's place ([`Place`]): it is freed when
-    /// [`Self::leave_place`] returns it, or else once the node has closed its
-    /// end of this session's connection.
-    pub(super) fn take_place(&self, slot: Slot) {
-        self.place.take(slot);
-    }
-
-    /// The place this session took, given up as the session goes idle,
-    /// where the pool counts it without a permit.
-    pub(super) fn leave_place(&self) -> Option<Slot> {
-        self.place.leave()
     }
 
     /// Send one request, its body whole, and read its whole response. A
@@ -529,95 +437,11 @@ mod tests {
     async fn a_response_already_here_outlives_its_connection() {
         let (end, held) = ConnectionEnd::hold();
         drop(held);
-        assert_eq!(unless_ended(std::future::ready(7_u8), &end).await, Some(7));
-    }
-
-    /// A place is freed only once the node has closed its end, whichever
-    /// comes first of the place arriving and the connection ending. A task
-    /// that ends any other way loses the place until the pool restores it.
-    /// A place the session leaves is the pool's, whatever the task does
-    /// next. Red edits: settle [`End::TaskGone`] as the node's close in
-    /// `Slot::settle` (a dropped task frees its place); store the slot in an
-    /// ended place in `Place::take` (a place given after the end is never
-    /// settled, and frees only when the last holder drops it).
-    #[test]
-    fn a_place_is_freed_only_once_the_node_has_closed_its_end() {
-        let slots = Arc::new(tokio::sync::Semaphore::new(1));
-        let lost = LostPlaces::default();
-        let slot = || {
-            Slot::new(
-                Arc::clone(&slots)
-                    .try_acquire_owned()
-                    .expect("the place is free"),
-                &lost,
-            )
-        };
-        let free = || slots.available_permits() == 1;
-
-        // The place arrives, then the node closes.
-        let place = Place::default();
-        place.take(slot());
-        assert!(!free(), "the connection is open");
-        place.end(End::NodeClosed);
-        assert!(free(), "the node has closed its end");
-
-        // The node has closed before the place arrives: freed at once,
-        // while the session still holds the place.
-        let place = Place::default();
-        place.end(End::NodeClosed);
-        place.take(slot());
-        assert!(free(), "the node had already closed its end");
-        drop(place);
-
-        // The task is dropped holding the place: lost until restored.
-        let place = Place::default();
-        place.take(slot());
-        place.end(End::TaskGone);
-        assert!(!free(), "a dropped task's place is not freed");
-        assert_eq!(lost.count(), 1);
-        drop(place);
-        assert!(!free(), "nor when the session goes too");
-        lost.restore();
-        assert!(free() && lost.count() == 0, "the pool restores it");
-
-        // The task was dropped before the place arrived: lost the same.
-        let place = Place::default();
-        place.end(End::TaskGone);
-        place.take(slot());
-        assert!(!free() && lost.count() == 1);
-        lost.restore();
-
-        // A place the session leaves is the pool's to free.
-        let place = Place::default();
-        place.take(slot());
-        let left = place.leave().expect("the place");
-        place.end(End::TaskGone);
-        assert_eq!(lost.count(), 0, "the task had no place to lose");
-        drop(left);
-        assert!(free());
-        assert!(
-            place.leave().is_none(),
-            "an ended place has nothing to leave"
-        );
-    }
-
-    /// The task's hold settles as the task ends: a task dropped before it
-    /// read the node's close loses the place. Red edit: give `Draining` the
-    /// end `End::NodeClosed` in `Session::start`, and it is freed.
-    #[test]
-    fn a_task_dropped_before_the_close_loses_its_place() {
-        let slots = Arc::new(tokio::sync::Semaphore::new(1));
-        let lost = LostPlaces::default();
-        let place = Place::default();
-        place.take(Slot::new(
-            Arc::clone(&slots).try_acquire_owned().expect("free"),
-            &lost,
-        ));
-        drop(Draining {
-            place: place.clone(),
-            end: End::TaskGone,
-        });
-        assert_eq!((slots.available_permits(), lost.count()), (0, 1));
+        // Unbiased, `select!` picks a ready branch at random: repeated, the
+        // red edit cannot pass by chance.
+        for _ in 0..64 {
+            assert_eq!(unless_ended(std::future::ready(7_u8), &end).await, Some(7));
+        }
     }
 
     /// A `tx_submit` body is a submission; another method, or a body that

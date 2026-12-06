@@ -11,10 +11,36 @@
 //! Windows pipe.
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::ChannelFault;
+
+/// How long a TCP leg may carry nothing before the kernel asks the far end
+/// whether it is still there, and how often it asks again after that (the
+/// number of unanswered asks before it gives the connection up is the
+/// system's own). A closed session's connection is read until the node
+/// closes its end (`session::Connection::drive`), with nothing of the
+/// wallet's left to send; on a path that has died, only the transport's own
+/// probe ends that read. Through a proxy the probe reaches the proxy alone,
+/// which ends the stream itself when its path to the node dies. **Assumption** (2026-12-06): the transport's verdict on a dead
+/// path, not a timer on the session: a node that answers the probe keeps
+/// its session however long its answer takes. Linux gives up after nine
+/// unanswered probes, so a dead path is found within about two and a half
+/// minutes of its last traffic.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+
+/// `tcp`, with the kernel's probe of a dead path on ([`KEEPALIVE_IDLE`]).
+fn probed(tcp: tokio::net::TcpStream) -> std::io::Result<tokio::net::TcpStream> {
+    socket2::SockRef::from(&tcp).set_tcp_keepalive(
+        &socket2::TcpKeepalive::new()
+            .with_time(KEEPALIVE_IDLE)
+            .with_interval(KEEPALIVE_INTERVAL),
+    )?;
+    Ok(tcp)
+}
 
 /// Where the daemon's channel is.
 #[derive(Clone, Debug)]
@@ -164,11 +190,16 @@ impl AsyncWrite for LegStream {
         each_leg!(self, io => std::pin::Pin::new(io).poll_flush(cx))
     }
 
+    /// Flushes, and leaves the transport open both ways. A leg is never
+    /// half-closed: Tor has no half-close, and its proxy ends a stream both
+    /// ways once its client ends its side, so a closed session could no
+    /// longer read the node's close. The record stream's close record is
+    /// the session's end; the transport closes when it is dropped.
     fn poll_shutdown(
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        each_leg!(self, io => std::pin::Pin::new(io).poll_shutdown(cx))
+        each_leg!(self, io => std::pin::Pin::new(io).poll_flush(cx))
     }
 }
 
@@ -186,6 +217,7 @@ impl Leg {
         match self {
             Self::Ip { addr, proxy: None } => tokio::net::TcpStream::connect(addr)
                 .await
+                .and_then(probed)
                 .map(LegStream::Tcp)
                 .map_err(|e| unreachable(e.to_string())),
             Self::Ip {
@@ -217,13 +249,13 @@ impl Leg {
         proxy: &SocketAddr,
         destination: shekyl_socks::Destination<'_>,
     ) -> Result<LegStream, ChannelFault> {
-        let mut tcp =
-            tokio::net::TcpStream::connect(proxy)
-                .await
-                .map_err(|e| ChannelFault::Unreachable {
-                    at: self.to_string(),
-                    cause: format!("the SOCKS proxy {proxy}: {e}"),
-                })?;
+        let mut tcp = tokio::net::TcpStream::connect(proxy)
+            .await
+            .and_then(probed)
+            .map_err(|e| ChannelFault::Unreachable {
+                at: self.to_string(),
+                cause: format!("the SOCKS proxy {proxy}: {e}"),
+            })?;
         shekyl_socks::connect(&mut tcp, shekyl_socks::Isolation::Principal, destination)
             .await
             .map_err(|e| ChannelFault::Unreachable {

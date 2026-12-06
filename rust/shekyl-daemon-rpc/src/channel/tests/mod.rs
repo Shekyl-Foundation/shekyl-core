@@ -591,173 +591,166 @@ async fn admitted_lend(pool: Arc<client::Pool>) -> client::Lent {
     lent
 }
 
-/// **A closed session frees its place only once the node has closed its
-/// end** (Copilot on #1642; Rick's ruling, option 3). A session is
-/// confirmed and parked on a runtime that is then not run, so the task that
-/// closes it waits for that runtime. After a renewal the pool lends in its
-/// place without waiting for the close, and the node counts the old session
-/// and three new ones. The old session's place is held while the node
-/// counts it: a lend past the cap waits, and the node never counts more
-/// than the cap. Once the old runtime runs, the session sends its close,
-/// the node closes its end, and the waiting lend is served. Red edit: free
-/// a session's place as it is dropped (an `impl Drop for Session` that
-/// takes `leave_place`), and the waiting lend dials while the node still
-/// counts the old session, and is refused.
+/// **The pool's runtime is gone, and no lend succeeds** (Rick's ruling on
+/// #1642). A pool holds a parked session and a lent one on the runtime it
+/// was built in. That runtime shuts down, which drops both connections'
+/// tasks: the node closes its ends, and counts none. Asked on another
+/// runtime, the pool lends nothing, however often, and dials nothing: every
+/// lend is the local fault, and the node still counts none. A renewal does
+/// not bring it back. Red edit: in `Pool::open_session`, spawn the
+/// connection with `tokio::spawn`, and the lend opens a session on the
+/// caller's runtime.
 #[test]
-fn a_closed_session_frees_its_place_only_once_the_node_has_closed_its_end() {
+fn the_pools_runtime_is_gone_and_no_lend_succeeds() {
     let node = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .expect("the node's runtime");
-    let stopped = tokio::runtime::Builder::new_current_thread()
+    let home = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
         .enable_all()
         .build()
-        .expect("the stopped runtime");
+        .expect("the pool's runtime");
     let served = node.block_on(Served::start(false));
     let key = StaticKeypair::generate().unwrap();
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::View]);
-    let pool = pool_to(&served, key, GrantSet::ALL);
     let sessions = Arc::clone(&served.channel.sessions);
-    let cap = shekyl_rpc_channel::SESSIONS_PER_CLIENT;
 
-    // The old session: its connection is driven by `stopped`, which runs
-    // only inside these `block_on` calls.
-    stopped.block_on(async {
-        let old = admitted_lend(Arc::clone(&pool)).await;
-        pool.give_back(old);
+    let (pool, lent) = home.block_on(async {
+        let pool = pool_to(&served, key, GrantSet::ALL);
+        let lent = admitted_lend(Arc::clone(&pool)).await;
+        let parked = admitted_lend(Arc::clone(&pool)).await;
+        pool.give_back(parked);
+        (pool, lent)
     });
-    pool.renew();
+    node.block_on(open_comes_to(&sessions, &fingerprint, 2));
 
-    let (held, waiting) = node.block_on(async {
-        open_comes_to(&sessions, &fingerprint, 1).await;
-        // The first lend takes the old session, hands its close to its own
-        // task, and opens another: it does not wait for the close.
-        let mut held = Vec::new();
-        for _ in 1..cap {
-            held.push(
-                tokio::time::timeout(Duration::from_secs(5), admitted_lend(Arc::clone(&pool)))
-                    .await
-                    .expect("a lend does not wait for the close it handed off"),
-            );
-        }
-        open_comes_to(&sessions, &fingerprint, cap).await;
-        let waiting = tokio::spawn(admitted_lend(Arc::clone(&pool)));
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        assert!(
-            !waiting.is_finished(),
-            "the old session's place is held while the node counts it"
-        );
-        assert_eq!(sessions.open(&fingerprint), cap);
-        (held, waiting)
-    });
-
-    // `stopped` runs the close: the session ends its side, the node reads
-    // that and closes its end, and the place frees.
-    stopped.block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !waiting.is_finished() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
+    drop(home);
+    node.block_on(async {
+        open_comes_to(&sessions, &fingerprint, 0).await;
+        let no_lend = |pool: Arc<client::Pool>| async move {
+            match pool.lend().await {
+                Ok(_) => panic!("a pool whose runtime is gone lent a session"),
+                Err(fault) => fault,
             }
-        })
-        .await
-        .expect("the old session's place is the waiting lend's once the node closed it");
-    });
-    node.block_on(async {
-        let mut last = waiting.await.expect("joined");
-        assert_eq!(last.session().granted(), Preset::View.grants());
-        open_comes_to(&sessions, &fingerprint, cap).await;
-        drop(last);
-        drop(held);
+        };
+        for _ in 0..=shekyl_rpc_channel::SESSIONS_PER_CLIENT {
+            assert!(matches!(
+                no_lend(Arc::clone(&pool)).await,
+                client::ChannelFault::Local(_)
+            ));
+        }
+        pool.give_back(lent);
+        pool.renew();
+        assert!(matches!(
+            no_lend(Arc::clone(&pool)).await,
+            client::ChannelFault::Local(_)
+        ));
+        assert_eq!(sessions.open(&fingerprint), 0, "nothing was dialed");
     });
 }
 
-/// **A lend dropped on a runtime that shuts down loses its place until the
-/// pool is renewed** (Copilot on #1642; Rick's ruling, option 3). A session
-/// is lent on a runtime that is then not run, and dropped without being
-/// given back, as a cancelled caller drops it: the task that closes it
-/// waits for that runtime. Three more lends fill the cap; a fifth waits.
-/// The runtime is then shut down, which drops the task before the node's
-/// close was read: the node goes on to close the session, but the pool
-/// cannot know that, and the place stays taken rather than being freed
-/// early. The waiting lend is served once the pool is renewed. Red edit:
-/// settle `End::TaskGone` as the node's close in `Slot::settle`, and the
-/// waiting lend is served before the renewal.
-#[test]
-fn a_lend_dropped_with_its_runtime_loses_its_place_until_the_pool_is_renewed() {
-    let node = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .expect("the node's runtime");
-    let stopped = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("the stopped runtime");
-    let served = node.block_on(Served::start(false));
+/// **A pool asked to keep a session opens one again when it holds none,
+/// and says a revocation with no call in flight** (§8; the tunnel's pool).
+/// The operator lowers the key's ceiling, which closes the kept session:
+/// the pool's upkeep opens one again, under the lowered grant, with no call
+/// asking. The operator then removes the key: the upkeep's next open is
+/// refused, and the pool's stop reaches the watcher as a revocation. Red
+/// edits: in `Pool::tend`, return before `open_kept` (no session is opened
+/// again); drop `say_stop` after it (the revocation is never said).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_pool_opens_its_session_again_and_says_a_revocation() {
+    let served = Served::start(false).await;
     let key = StaticKeypair::generate().unwrap();
     let fingerprint = *key.public().fingerprint().as_bytes();
-    served.enroll(&key, &[CeilingWord::View]);
+    served.enroll(&key, &[CeilingWord::Wallet]);
     let pool = pool_to(&served, key, GrantSet::ALL);
     let sessions = Arc::clone(&served.channel.sessions);
-    let cap = shekyl_rpc_channel::SESSIONS_PER_CLIENT;
+    let (_ceiling, granted) = pool.open_kept().await.expect("the kept session");
+    assert_eq!(granted, Preset::Wallet.grants());
+    let (ended, mut said) = watch::channel(None);
+    pool.keep(ended);
 
-    // The dropped session: its connection is driven by `stopped`, which
-    // runs only inside this `block_on`, and is never given back.
-    let dropped = stopped.block_on(admitted_lend(Arc::clone(&pool)));
-    drop(dropped);
-
-    let (held, waiting) = node.block_on(async {
-        let mut held = Vec::new();
-        for _ in 1..cap {
-            held.push(admitted_lend(Arc::clone(&pool)).await);
-        }
-        open_comes_to(&sessions, &fingerprint, cap).await;
-        let waiting = tokio::spawn(admitted_lend(Arc::clone(&pool)));
-        tokio::time::sleep(Duration::from_secs(2)).await;
+    served
+        .channel
+        .client_set(HOST, fingerprint, &[CeilingWord::View])
+        .expect("lowered");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while pool.granted().map(|(_, granted)| granted) != Some(Preset::View.grants()) {
         assert!(
-            !waiting.is_finished(),
-            "the dropped session's place is held while the node counts it"
+            Instant::now() < deadline,
+            "the kept session was not opened again"
         );
-        assert_eq!(sessions.open(&fingerprint), cap);
-        (held, waiting)
-    });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    open_comes_to(&sessions, &fingerprint, 1).await;
+    assert_eq!(*said.borrow(), None, "a closed session is not a stop");
 
-    // The runtime shuts down: its tasks are dropped, the connection with
-    // them, and the node closes the session.
-    drop(stopped);
-    node.block_on(async {
-        open_comes_to(&sessions, &fingerprint, cap - 1).await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(
-            !waiting.is_finished(),
-            "a place lost with its task stays taken until the pool is renewed"
-        );
-        pool.renew();
-        let last = tokio::time::timeout(Duration::from_secs(5), waiting)
-            .await
-            .expect("the renewal gives the lost place back")
-            .expect("joined");
-        open_comes_to(&sessions, &fingerprint, cap).await;
-        drop(last);
-        drop(held);
-    });
+    served
+        .channel
+        .client_remove(HOST, fingerprint)
+        .expect("removed");
+    tokio::time::timeout(Duration::from_secs(10), said.changed())
+        .await
+        .expect("the upkeep says the stop")
+        .expect("the pool lives");
+    assert_eq!(
+        *said.borrow(),
+        Some(client::ChannelFault::Revoked { fingerprint })
+    );
+    assert_eq!(sessions.open(&fingerprint), 0);
 }
 
-/// **An abandoned slow call holds its place until the node has answered it
-/// and closed** (Rick's ruling on #1642, option 3). A call outlives its
-/// bound on a route the node answers only when the test lets it, and the
-/// pool abandons it. Three more lends fill the cap, and a fifth waits
-/// rather than being refused: the node is still answering the abandoned
-/// call, and counts that session until it has answered, read the wallet's
-/// close, and closed its end. Once the node answers, the waiting lend is
-/// served inside the cap. Red edit: in `drive`, set `draining.end` to
-/// `End::NodeClosed` and drop it before the transport is read, and the
-/// fifth lend dials while the node still counts the abandoned session, and
-/// is refused.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_abandoned_slow_call_holds_its_place_until_the_node_has_closed() {
+/// A SOCKS5 proxy that ends a stream both ways once its client ends its
+/// side, as Tor's does: Tor has no half-close. It takes the one request a
+/// leg's dial sends, with no authentication, to an IPv4 address.
+async fn proxy_without_half_close() -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("the proxy's address");
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            tokio::spawn(relay_without_half_close(client));
+        }
+    });
+    addr
+}
+
+async fn relay_without_half_close(mut client: TcpStream) -> std::io::Result<()> {
+    let mut greeting = [0_u8; 2];
+    client.read_exact(&mut greeting).await?;
+    let mut methods = vec![0_u8; usize::from(greeting[1])];
+    client.read_exact(&mut methods).await?;
+    client.write_all(&[5, 0]).await?;
+    let mut request = [0_u8; 10];
+    client.read_exact(&mut request).await?;
+    assert_eq!(request[..4], [5, 1, 0, 1], "a connect to an IPv4 address");
+    let to = SocketAddr::from((
+        [request[4], request[5], request[6], request[7]],
+        u16::from_be_bytes([request[8], request[9]]),
+    ));
+    let node = TcpStream::connect(to).await?;
+    client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+    let (mut from_client, mut to_client) = client.into_split();
+    let (mut from_node, mut to_node) = node.into_split();
+    // Either side's end ends both: every half is dropped here.
+    tokio::select! {
+        _ = tokio::io::copy(&mut from_client, &mut to_node) => {}
+        _ = tokio::io::copy(&mut from_node, &mut to_client) => {}
+    }
+    Ok(())
+}
+
+/// A call outlives its bound on a route the node answers only when the test
+/// lets it, and the pool abandons it. Three more lends fill the cap, and a
+/// fifth waits rather than being refused: the node is still answering the
+/// abandoned call, and counts that session until it has answered, read the
+/// wallet's close, and closed its end. Once the node answers, the waiting
+/// lend is served inside the cap. `proxy`, when given, carries the leg.
+async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
     let answer = Arc::new(Semaphore::new(0));
     let slow = {
         let answer = Arc::clone(&answer);
@@ -781,10 +774,21 @@ async fn an_abandoned_slow_call_holds_its_place_until_the_node_has_closed() {
     let key = StaticKeypair::generate().unwrap();
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::View]);
-    let pool = pool_to(&served, key, GrantSet::ALL);
+    let pool = client::Pool::new(
+        client::ChannelTarget::new(
+            network_id(),
+            served.bundle(),
+            key,
+            client::Leg::ip(served.addr, proxy),
+        ),
+        GrantSet::ALL,
+    );
     let sessions = Arc::clone(&served.channel.sessions);
     let cap = shekyl_rpc_channel::SESSIONS_PER_CLIENT;
 
+    // The session is open and confirmed first, so the bound is the slow
+    // call's alone.
+    pool.open_kept().await.expect("the kept session");
     assert_eq!(
         pool.post("slow", Vec::new(), Duration::from_millis(500))
             .await
@@ -813,6 +817,28 @@ async fn an_abandoned_slow_call_holds_its_place_until_the_node_has_closed() {
     assert_eq!(last.session().granted(), Preset::View.grants());
     open_comes_to(&sessions, &fingerprint, cap).await;
     drop(held);
+}
+
+/// **An abandoned slow call holds its place until the node has answered it
+/// and closed** (Rick's ruling on #1642, option 3), on a direct leg. Red
+/// edit: in `Connection::drive`, return once the close record is sent,
+/// before the transport is read, and the fifth lend dials while the node
+/// still counts the abandoned session, and is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_abandoned_slow_call_holds_its_place_until_the_node_has_closed() {
+    an_abandoned_slow_call_holds_its_place(None).await;
+}
+
+/// **The same through a proxy that ends a stream both ways once its client
+/// ends its side**, as Tor's does (the independent review of #1642). The
+/// wallet sends its close record and never half-closes the transport, so
+/// the node's close is still read through the proxy. Red edit: in
+/// `LegStream::poll_shutdown`, shut the transport's write side, and the
+/// proxy ends the stream at once: the permit frees while the node still
+/// counts the session, and the fifth lend is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_abandoned_slow_call_holds_its_place_through_a_proxy_without_half_close() {
+    an_abandoned_slow_call_holds_its_place(Some(proxy_without_half_close().await)).await;
 }
 
 /// **A revocation stops the pool, which does not dial again** (§4.5,
