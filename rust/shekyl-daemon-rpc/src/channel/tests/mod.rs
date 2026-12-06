@@ -475,19 +475,19 @@ async fn the_pool_reuses_its_sessions_and_waits_at_its_cap() {
         .expect("a session");
 }
 
-/// **A renewed pool keeps no session from before, and stays inside the
-/// node's sessions per key across the renewal** (the wallet's "connect
-/// again", `WalletChannel::reopen`). With one session idle and one lent,
-/// the operator raises the key's ceiling and the pool is renewed: the idle
-/// session closes at once. While the lent one is still out, the renewed
-/// pool lends three sessions under the new grant and a fourth lend waits
-/// rather than open a session past the cap; given back, the old session
-/// closes, not parked, and the waiting lend opens one under the new grant.
-/// Red edits: in `Pool::renew`, leave the idle sessions (the node holds
-/// two, not one), or leave the generation (the old session is parked: the
-/// waiting lend takes it, and its grant is the old one).
+/// **A renewed pool lends no session from before, and never holds more
+/// than the node's sessions per key across the renewal** (the wallet's
+/// "connect again", `WalletChannel::reopen`). With one session idle and one
+/// lent, the operator raises the key's ceiling and the pool is renewed.
+/// The next lend replaces the idle session with one under the new grant;
+/// two more lends fill the cap beside the old session still out, and a
+/// fourth waits rather than dial past it. Given back, the old session is
+/// replaced by the waiting lend in turn. Every lend confirms its session,
+/// so a session the node refuses at its cap fails the test. Red edits: in
+/// `Pool::renew`, leave the generation (the idle session is lent with the
+/// old grant); in `take_idle`, mark every session current (the same).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_renewed_pool_keeps_no_old_session_and_stays_inside_the_cap() {
+async fn a_renewed_pool_lends_no_old_session_and_stays_inside_the_cap() {
     let served = Served::start(false).await;
     let key = StaticKeypair::generate().unwrap();
     let fingerprint = *key.public().fingerprint().as_bytes();
@@ -507,12 +507,16 @@ async fn a_renewed_pool_keeps_no_old_session_and_stays_inside_the_cap() {
             }
         }
     };
-    // The node counts a session once its first record opens: each confirms.
+    // The node counts a session once its first record opens: each confirms,
+    // and one past the node's cap is refused there.
     let lend = || {
         let pool = Arc::clone(&pool);
         async move {
             let mut lent = pool.lend().await.expect("a session");
-            lent.session().confirm().await.expect("admitted");
+            lent.session()
+                .confirm()
+                .await
+                .expect("admitted, inside the cap");
             lent
         }
     };
@@ -527,7 +531,7 @@ async fn a_renewed_pool_keeps_no_old_session_and_stays_inside_the_cap() {
         .expect("raised");
 
     pool.renew();
-    open_comes_to(1).await;
+    assert_eq!(pool.granted(), None, "no grant known until the next open");
     let mut held = Vec::new();
     for _ in 1..shekyl_rpc_channel::SESSIONS_PER_CLIENT {
         let mut lent = lend().await;

@@ -67,8 +67,18 @@ pub const EXTRA_SESSION_IDLE: Duration = Duration::from_secs(30);
 /// How often a pool looks at its idle sessions.
 const KEEPER_TICK: Duration = Duration::from_secs(1);
 
-/// An idle session and when it became idle.
-type Idle = (Session, tokio::time::Instant);
+/// How long closing a session may take before the pool goes on without
+/// it: the connection task is aborted, so this bounds only a runtime that
+/// has not yet run the abort.
+const CLOSE_WITHIN: Duration = Duration::from_secs(1);
+
+/// An idle session, when it became idle, and the generation it was opened
+/// in ([`Pool::renew`]).
+struct Idle {
+    session: Session,
+    since: tokio::time::Instant,
+    generation: u64,
+}
 
 /// Up to `SESSIONS_PER_CLIENT` sessions to one daemon under one grant (§8).
 pub struct Pool {
@@ -94,8 +104,8 @@ struct PoolState {
     stopped: Option<ChannelFault>,
     /// Which renewal of the pool this is ([`Pool::renew`]). A session, and
     /// an outcome of opening one, belong to the generation in which the
-    /// open began; one from an earlier generation is never parked, and
-    /// never sets the stop, the grant or `held`.
+    /// open began. A session of an earlier generation is never lent again,
+    /// and an outcome of one never sets the stop, the grant or `held`.
     generation: u64,
     /// The grant the daemon gave, once known.
     granted: Option<(GrantSet, GrantSet)>,
@@ -120,30 +130,48 @@ fn drop_closed(state: &mut PoolState) {
     if state
         .kept
         .as_ref()
-        .is_some_and(|(session, _)| session.is_closed())
+        .is_some_and(|idle| idle.session.is_closed())
     {
         state.kept = None;
     }
-    state.extras.retain(|(session, _)| !session.is_closed());
+    state.extras.retain(|idle| !idle.session.is_closed());
 }
 
-/// The newest extra, or the kept session when no extra is idle.
-fn take_idle(state: &mut PoolState) -> Option<Session> {
+/// An idle session for a lend, with its generation: one of the current
+/// generation first (the newest extra, then the kept session), otherwise
+/// one of an earlier generation, which the lend replaces.
+fn take_idle(state: &mut PoolState) -> Option<(Session, u64)> {
     drop_closed(state);
-    if let Some((session, _)) = state.extras.pop() {
-        return Some(session);
-    }
-    state.kept.take().map(|(session, _)| session)
+    let now = state.generation;
+    let idle = if let Some(i) = state.extras.iter().rposition(|idle| idle.generation == now) {
+        state.extras.remove(i)
+    } else if state
+        .kept
+        .as_ref()
+        .is_some_and(|idle| idle.generation == now)
+    {
+        state.kept.take()?
+    } else if let Some(idle) = state.extras.pop() {
+        idle
+    } else {
+        state.kept.take()?
+    };
+    Some((idle.session, idle.generation))
 }
 
 /// Put a live session of `generation` back. The first idle session is the
 /// kept one; every later one is an extra. A session of an earlier
-/// generation is not parked: it closes.
+/// generation is parked too: it still counts among the node's sessions for
+/// this key, and the lend that takes it closes it before dialing.
 fn store_idle(state: &mut PoolState, session: Session, generation: u64) {
-    if session.is_closed() || generation != state.generation {
+    if session.is_closed() {
         return;
     }
-    let idle = (session, tokio::time::Instant::now());
+    let idle = Idle {
+        session,
+        since: tokio::time::Instant::now(),
+        generation,
+    };
     if state.kept.is_none() && state.extras.is_empty() {
         state.kept = Some(idle);
     } else {
@@ -170,11 +198,22 @@ fn settle(state: &mut PoolState, now: tokio::time::Instant) {
     drop_closed(state);
     let kept = state.kept.take();
     let extras = std::mem::take(&mut state.extras);
-    let (kept, extras) = sweep_idle(kept, extras, |(_, since)| {
-        now.duration_since(*since) < EXTRA_SESSION_IDLE
+    let (kept, extras) = sweep_idle(kept, extras, |idle| {
+        now.duration_since(idle.since) < EXTRA_SESSION_IDLE
     });
     state.kept = kept;
     state.extras = extras;
+}
+
+/// Close a lent session that is not given back, and free its permit only
+/// once the close is on the wire: a lend waiting for the permit would
+/// otherwise dial while the node still counts the closed session.
+fn close_then_free(lent: Lent) {
+    let Lent { session, _slot, .. } = lent;
+    tokio::spawn(async move {
+        session.close(CLOSE_WITHIN).await;
+        drop(_slot);
+    });
 }
 
 impl Pool {
@@ -190,24 +229,25 @@ impl Pool {
         })
     }
 
-    /// Renew the pool in place: no stop, no grant known, and its idle
-    /// sessions closed now. The next lend asks the node anew, so an
-    /// enrollment or a grant added since is taken up. That a session was
-    /// held stays known, so a refusal after the renewal is still said as a
-    /// revocation.
+    /// Renew the pool in place: no stop and no grant known, so the next
+    /// lend asks the node anew, and an enrollment or a grant added since is
+    /// taken up. That a session was held stays known, so a refusal after
+    /// the renewal is still said as a revocation.
     ///
-    /// The calls already on the pool end on the sessions they were lent,
-    /// which close when given back, never parked, and an outcome of an open
-    /// begun before the renewal does not stop the renewed pool. Those
-    /// sessions keep their permits until then, so the pool stays inside
-    /// [`SESSIONS_PER_CLIENT`] across the renewal: a lend past it waits.
+    /// No session opened before the renewal is lent again. The calls
+    /// already on the pool end on the sessions they were lent, and an
+    /// outcome of an open begun before it does not stop the renewed pool or
+    /// set its grant. The sessions of the earlier generation stay parked,
+    /// counted among the node's sessions for this key, until a lend takes
+    /// one: that lend closes it and waits for the close to be sent before
+    /// it dials, on the same permit. So the pool never holds more than
+    /// [`SESSIONS_PER_CLIENT`] sessions across the renewal, and never dials
+    /// one past them while the node may still count a closed one.
     pub fn renew(&self) {
         let mut state = self.state();
         state.generation += 1;
         state.stopped = None;
         state.granted = None;
-        state.kept = None;
-        state.extras.clear();
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, PoolState> {
@@ -251,7 +291,8 @@ impl Pool {
 
     /// A session for one exchange: an idle one, or a new one while the
     /// pool holds fewer than the cap; otherwise wait for one, bounded by
-    /// the handshake deadline.
+    /// the handshake deadline. An idle session of an earlier generation is
+    /// replaced: closed, and a new one opened on its permit.
     ///
     /// # Errors
     ///
@@ -271,13 +312,17 @@ impl Pool {
         if let Some(stopped) = self.stopped() {
             return Err(stopped);
         }
-        let (idle, generation) = {
+        let idle = {
             let mut state = self.state();
-            (take_idle(&mut state), state.generation)
+            take_idle(&mut state).map(|(session, of)| (session, of == state.generation, of))
         };
-        let session = match idle {
-            Some(session) => session,
-            None => self.open_session(generation).await?,
+        let (session, generation) = match idle {
+            Some((session, true, generation)) => (session, generation),
+            Some((stale, false, _)) => {
+                stale.close(CLOSE_WITHIN).await;
+                self.open_session().await?
+            }
+            None => self.open_session().await?,
         };
         Ok(Lent {
             session,
@@ -313,10 +358,15 @@ impl Pool {
                 Ok(body)
             }
             ExchangeEnd::HungUp => Err(self.closed_exchange(lent).await),
-            ExchangeEnd::Budget => Err(ChannelFault::Budget),
+            ExchangeEnd::Budget => {
+                close_then_free(lent);
+                Err(ChannelFault::Budget)
+            }
             ExchangeEnd::Failed(fault) => {
                 if fault.keeps_session() {
                     self.give_back(lent);
+                } else {
+                    close_then_free(lent);
                 }
                 Err(fault)
             }
@@ -337,17 +387,13 @@ impl Pool {
     /// admission while holding this session's permit. The original call is
     /// never resent. A session the recheck opens is parked for the next call.
     pub(super) async fn closed_exchange(&self, lent: Lent) -> ChannelFault {
-        let Lent {
-            session,
-            generation,
-            _slot,
-        } = lent;
+        let Lent { session, _slot, .. } = lent;
         drop(session);
         if let Some(stopped) = self.stopped() {
             return stopped;
         }
-        match recheck_end(self.open_session(generation).await) {
-            Ok(session) => {
+        match recheck_end(self.open_session().await) {
+            Ok((session, generation)) => {
                 self.give_back(Lent {
                     session,
                     generation,
@@ -359,11 +405,12 @@ impl Pool {
         }
     }
 
-    /// Open a session for `generation`. Its outcome is the pool's (the
-    /// stop, the grant, `held`) only while the pool is still that
-    /// generation: an open begun before a renewal answers its own call and
-    /// nothing more.
-    async fn open_session(&self, generation: u64) -> Result<Session, ChannelFault> {
+    /// Open a session, in the generation the pool is in as the open begins,
+    /// which is returned with it. Its outcome is the pool's (the stop, the
+    /// grant, `held`) only while the pool is still that generation: an open
+    /// begun before a renewal answers its own call and nothing more.
+    async fn open_session(&self) -> Result<(Session, u64), ChannelFault> {
+        let generation = self.state().generation;
         let opened = self.target.open(self.request).await;
         let opened = match opened {
             Ok(opened) => opened,
@@ -396,7 +443,7 @@ impl Pool {
             state.held = true;
             state.granted = Some((session.ceiling(), session.granted()));
         }
-        Ok(session)
+        Ok((session, generation))
     }
 
     /// One exchange on a lent session, given back after.

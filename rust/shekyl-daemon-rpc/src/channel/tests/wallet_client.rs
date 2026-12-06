@@ -239,9 +239,12 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
 /// **Connecting again moves every clone of a wallet's channel, and takes up
 /// what the operator changed.** A program hands one channel to all its
 /// readers by clone, so a revocation stops the pool for every one of them.
-/// Once the operator enrolls the key again with a raised ceiling, a reopen
-/// on one clone moves the others: a clone made before it is admitted again
-/// and holds the raised grant. Red edit: make `reopen` keep the old pool.
+/// Connecting again before the operator acts is refused as a revocation
+/// still, not as a key never enrolled. Once the operator enrolls the key
+/// again with a raised ceiling, a reopen on one clone moves the others: a
+/// clone made before it is admitted again and holds the raised grant. Red
+/// edits: make `reopen` keep the old pool; in `Pool::renew`, forget that a
+/// session was held (the second refusal is `NotEnrolled`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
     use shekyl_rpc_grants::Preset;
@@ -282,6 +285,12 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
         wallet.post(route, version.to_vec()).await.unwrap_err(),
         revoked,
         "one pool: the revocation stopped it for every clone"
+    );
+    wallet.reopen();
+    assert_eq!(
+        engine.post(route, version.to_vec()).await.unwrap_err(),
+        revoked,
+        "connecting again before the operator acts: still said as revoked"
     );
 
     served

@@ -24,6 +24,8 @@ use super::ChannelFault;
 /// contracts): hyper's `client::conn::http1`, never a pooled client.
 pub struct Session {
     sender: hyper::client::conn::http1::SendRequest<Full<Bytes>>,
+    /// The task driving the connection, aborted by [`Session::close`].
+    task: tokio::task::AbortHandle,
     /// Ends when the task driving the connection drops its half
     /// ([`unless_ended`]).
     connection_end: ConnectionEnd,
@@ -134,16 +136,18 @@ impl Session {
             .await
             .map_err(|_| ChannelFault::Closed)?;
         let (connection_end, held) = ConnectionEnd::hold();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             // Dropped when this task ends, after `connection` has. A response
             // it delivered is already there for the biased select.
             let _held = held;
             if let Err(error) = connection.await {
                 tracing::debug!("channel session ended: {error}");
             }
-        });
+        })
+        .abort_handle();
         Ok(Self {
             sender,
+            task,
             connection_end,
             mark,
             ceiling,
@@ -203,6 +207,15 @@ impl Session {
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.sender.is_closed()
+    }
+
+    /// Close the session now and wait, at most `within`, until the task
+    /// driving its connection has ended: the stream is dropped, so its close
+    /// is on the wire before the caller dials again. A request still on the
+    /// session is abandoned.
+    pub async fn close(self, within: Duration) {
+        self.task.abort();
+        drop(tokio::time::timeout(within, self.connection_end.wait()).await);
     }
 
     /// Send one request, its body whole, and read its whole response. A

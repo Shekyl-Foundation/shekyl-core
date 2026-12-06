@@ -132,10 +132,11 @@ impl WalletChannel {
     /// the grant is read again. Nothing calls this on its own: a refused
     /// key is retried only when the person asks.
     ///
-    /// The pool's idle sessions close now. A call already on it ends on the
-    /// session it was lent, which closes with the call, so no session
-    /// opened under the old grant is lent again, and the pool stays inside
-    /// the node's sessions per key throughout.
+    /// No session opened under the old grant is lent again: a call already
+    /// on the pool ends on the session it was lent, and each old session is
+    /// replaced by the next lend that would take it, which closes it before
+    /// dialing. So the pool stays inside the node's sessions per key
+    /// throughout.
     pub fn reopen(&self) {
         self.pool.renew();
     }
