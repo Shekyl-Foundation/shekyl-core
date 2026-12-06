@@ -62,7 +62,7 @@ env:
   # value. cargo-fuzz is pinned beside it and installed with `--locked`,
   # from source: a prebuilt musl cargo-fuzz builds the harness for musl,
   # where the address sanitizer is refused.
-  FUZZ_TOOLCHAIN: nightly-2026-04-01
+  FUZZ_TOOLCHAIN: nightly-2026-06-13
   CARGO_FUZZ_VERSION: 0.13.1
 
 jobs:
