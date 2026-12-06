@@ -36,6 +36,7 @@ fn child_mode() -> Option<String> {
 
 /// Re-executes this test binary on `test` alone, in `mode`, with `cwd` as
 /// its working directory and its soft core limit raised to the hard bound.
+#[allow(unsafe_code)]
 fn run_child(mode: &str, test: &str, cwd: &Path) -> Output {
     let mut command = Command::new(std::env::current_exe().expect("this test binary"));
     command
@@ -88,6 +89,7 @@ fn names_in(dir: &Path) -> Vec<String> {
 /// the child exits with a status: the write did not fault, or the fault
 /// was caught.
 #[test]
+#[allow(unsafe_code)]
 fn a_fault_after_hardening_ends_by_sigsegv_and_writes_no_core() {
     const NAME: &str = "a_fault_after_hardening_ends_by_sigsegv_and_writes_no_core";
     if child_mode().as_deref() == Some("fault") {

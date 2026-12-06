@@ -13,6 +13,7 @@ use tracing::Level;
 /// A shell export cannot raise a wallet's log level. Red edit: read
 /// `SHEKYL_LOG` in `install_subscriber_with_stderr`, and `INFO` is enabled.
 #[test]
+#[allow(unsafe_code)]
 fn no_environment_variable_sets_the_filter() {
     // SAFETY: this file is its own process, and this test runs before any
     // thread of ours exists.

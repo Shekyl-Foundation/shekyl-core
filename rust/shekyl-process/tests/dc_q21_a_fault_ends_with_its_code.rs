@@ -69,6 +69,7 @@ fn child_mode() -> Option<String> {
 /// whose own mode carries `SEM_NOGPFAULTERRORBOX` (a CI agent, a shell
 /// that hardened itself) would otherwise keep WER out of every child and
 /// make the dump check pass for nothing (DC-F44).
+#[allow(unsafe_code)]
 fn clear_inherited_error_mode() {
     use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SetErrorMode};
     // SAFETY: both take and return a flags word and touch no memory of ours.
@@ -133,6 +134,7 @@ struct ScratchPolicy {
 }
 
 impl ScratchPolicy {
+    #[allow(unsafe_code)]
     fn set() -> Self {
         use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS};
         use windows_sys::Win32::System::Registry::{
@@ -243,6 +245,7 @@ impl ScratchPolicy {
 }
 
 impl Drop for ScratchPolicy {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         use windows_sys::Win32::System::Registry::{RegDeleteTreeW, HKEY_LOCAL_MACHINE};
         // SAFETY: the subkey is the NUL-terminated buffer `set` built.
@@ -304,6 +307,7 @@ fn assert_ended_with(policy: &ScratchPolicy, ended: &Ended, code: i32, what: &st
 /// parent half only asks for the policy, whose creation runs this child
 /// and requires the dump; every other test shares that proof.
 #[test]
+#[allow(unsafe_code)]
 fn a_fault_without_hardening_writes_a_dump_to_the_scratch_policy() {
     if child_mode().as_deref() == Some("control") {
         clear_inherited_error_mode();
@@ -321,6 +325,7 @@ fn a_fault_without_hardening_writes_a_dump_to_the_scratch_policy() {
 /// of `harden_process`'s Windows lines are gone and WER wrote the dump the
 /// control shows it can.
 #[test]
+#[allow(unsafe_code)]
 fn a_fault_after_hardening_ends_with_its_code_and_writes_no_dump() {
     const NAME: &str = "a_fault_after_hardening_ends_with_its_code_and_writes_no_dump";
     if child_mode().as_deref() == Some("fault") {

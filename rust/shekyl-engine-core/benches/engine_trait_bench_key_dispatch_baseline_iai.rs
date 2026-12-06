@@ -90,7 +90,7 @@
 use std::future::Future;
 use std::hint::black_box;
 use std::pin::pin;
-use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+use std::task::{Context, Poll, Waker};
 
 // Valgrind client requests exist only where the Callgrind benches
 // measure (the crate's `cfg(target_os = "linux")` dev-dependency).
@@ -116,17 +116,7 @@ use shekyl_engine_core::__bench_internals::{
 /// a no-op waker is the honest deterministic-crypto measurement: one
 /// poll, asserted `Ready`, zero runtime noise.
 fn poll_ready<F: Future>(fut: F) -> F::Output {
-    const VTABLE: RawWakerVTable = RawWakerVTable::new(
-        |_| RawWaker::new(std::ptr::null(), &VTABLE),
-        |_| {},
-        |_| {},
-        |_| {},
-    );
-    // SAFETY: the vtable's clone/wake/wake_by_ref/drop are all no-ops over
-    // a null data pointer, so the waker is never dereferenced; it satisfies
-    // the `RawWaker` contract trivially.
-    let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
-    let mut cx = Context::from_waker(&waker);
+    let mut cx = Context::from_waker(Waker::noop());
     match pin!(fut).poll(&mut cx) {
         Poll::Ready(v) => v,
         Poll::Pending => {

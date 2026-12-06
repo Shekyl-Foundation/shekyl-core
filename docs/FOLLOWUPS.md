@@ -18,7 +18,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: the chain-rules lane, as its own round — [`CONSENSUS_RULE_CENSUS.md`](design/CONSENSUS_RULE_CENSUS.md) (CEN-I11; recorded by the Step 0 review, `docs/design/POOL_OWNER_ROUND.md` §5b)
   - Target: pre-genesis
 
-- **The GUI builds core's crates on its own toolchain and profile, which the rustc 1.97.1 pin has not reached.** `shekyl-gui-wallet` still pins rustc 1.94.0 and sets no build profile, so its release build of core's crates runs with overflow checks off, unlike core's. The dependency-shape scan of the 1.97.1 miscompile review covered core's release graph, not the GUI's own. The three move together: the GUI's pin to 1.97.1, a profile that matches core's, and the scan over the GUI's graph (Rick, 2026-12-05: a core PR does not wait on the GUI).
+- **The GUI builds core's crates on its own toolchain and profile, which the rustc 1.97.1 pin has not reached.** `shekyl-gui-wallet` still pins rustc 1.94.0 and sets no build profile, so its release build of core's crates runs with overflow checks off, unlike core's. The dependency-shape scan of the 1.97.1 miscompile review covered core's release graph, not the GUI's own. The three move together: the GUI's pin to 1.97.1, a profile that matches core's, and the scan over the GUI's graph (Rick, 2026-12-05: a core PR does not wait on the GUI). Once the GUI builds at 1.97.1, the Crypto Audit lane removes the 1.94.0 entries of the constant-time branch gate's allowlists (`scripts/ci/ct-branch-gate/`), which stay only while the GUI builds at 1.94.0 (Rick, 2026-12-05).
   - Owner: the GUI sync lane, in `shekyl-gui-wallet` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (`CA-2`: a toolchain move re-checks every shipped build of the crypto crates)
   - Target: pre-genesis
 
@@ -26,14 +26,8 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: the CI lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (the probe's release and toolchain-bump run)
   - Target: pre-genesis (due: before the next release cut; the step is part of the release gate)
 
-- **`unsafe_code = "deny"` is set at each crate root by hand, and no integration-test root carries it.** Rule 45 requires the lint at every crate root, and each integration test is one; a `[workspace.lints.rust]` entry would hold every root by construction, with no crate overriding it (rule 145 has no crate-level exception). Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
-  - Owner: the structural lane, after the 1.97.1 pin — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain and lint enforcement)
-  - Target: pre-genesis (trigger: the 1.97.1 pin merges)
 - **The wording of estate rules 44 and 45 is revisited once the pin lands.** Rule 44 (decoding untrusted bytes) and rule 45 (the lint checks) are copied verbatim into the GUI and prism, so any change moves all three copies and the estate manifest together. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
   - Owner: the structural lane, after the 1.97.1 pin — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain and lint enforcement)
-  - Target: pre-genesis (trigger: the 1.97.1 pin merges)
-- **`ViewMaterial::try_from_keys` is public, and only tests and a doc example call it.** `shekyl-engine-core`'s `engine/view_material.rs` exposes it beside the production constructors; it becomes test-only so the engine's public surface carries no constructor that production does not use. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
-  - Owner: the structural lane, after the 1.97.1 pin — [`ENGINE_COMPOSITION_DECOMPOSITION.md`](design/ENGINE_COMPOSITION_DECOMPOSITION.md) §3 (the engine's API surface)
   - Target: pre-genesis (trigger: the 1.97.1 pin merges)
 - **RandomX's 1,024 canonical hashes are re-checked only beside the C reference.** `shekyl-randomx-differential`'s `canonical_pins_full.rs` walks the committed pins, and that crate needs the C library, so the workspace test lane excludes it. A replay test over the same 1,024 pinned pairs in `shekyl-pow-randomx`, needing no C reference, would run on every target the release builds (Rick, 2026-12-05).
   - Owner: the hashing lane — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §3 (the spec and its vectors are the source of truth)
