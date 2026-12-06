@@ -16,7 +16,7 @@ use super::ChannelFault;
 
 /// A channel target a synchronous caller can hold.
 ///
-/// This is the same [`Pool`] the async wallet holds, built in a
+/// This is the same [`Pool`] the async wallet holds, on a
 /// current-thread runtime of its own, which runs only inside this type's
 /// calls: the pool's connections and upkeep make progress there, and a
 /// closed session's permit is freed in a later call. `within` bounds
@@ -63,11 +63,7 @@ impl ChannelDaemon {
             .enable_all()
             .build()
             .map_err(|e| ChannelFault::Local(format!("runtime: {e}")))?;
-        // The pool's runtime is the one it is built in.
-        let pool = {
-            let _within = runtime.enter();
-            Pool::new(target.clone(), request)
-        };
+        let pool = Pool::new(runtime.handle().clone(), target.clone(), request);
         let (_ceiling, granted) = runtime.block_on(pool.open_kept())?;
         Ok(Self {
             runtime,

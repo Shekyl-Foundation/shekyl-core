@@ -104,6 +104,9 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 [dev-dependencies]
 # This crate's own integration tests name a test node's directory.
 shekyl-rpc-transport = { path = ".", features = ["test-override"] }
+# Reads a leg's keepalive back in a test (`channel::leg`): `all` is the
+# getters' feature. TEST_ONLY.
+socket2 = { version = "0.6", features = ["all"] }
 # rt for #[tokio::test]; io-util for the in-test SOCKS5 acceptor's
 # read_exact/write_all (the ATYP=DOMAIN wire pin in `http_client`).
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "io-util"] }

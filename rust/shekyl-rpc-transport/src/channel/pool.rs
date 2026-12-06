@@ -10,8 +10,8 @@
 //!
 //! - **One runtime.** A pool captures the runtime it is built in. Every
 //!   connection's task ([`connection`]) and the pool's one upkeep task
-//!   ([`upkeep`]) are spawned there. A pool with no runtime, or whose
-//!   runtime has shut down, lends nothing.
+//!   ([`upkeep`]) are spawned there. A pool whose runtime has shut down
+//!   lends nothing.
 //! - **One count.** The semaphore's permits are the only count of
 //!   sessions. A connection's task owns one from before its dial until the
 //!   node has closed its end, whatever becomes of its [`Session`].
@@ -60,12 +60,13 @@ fn exchange_end(finished: Option<Result<Vec<u8>, ChannelFault>>) -> ExchangeEnd 
 /// What a revocation recheck does with the session it opened.
 ///
 /// `Ok` parks that session: the original body is not sent on it. An
-/// admission fault is reported as itself. Any other failure leaves the
+/// admission fault is reported as itself, and so is a runtime that has
+/// gone: each is every later call's fault too. Any other failure leaves the
 /// call a close, because the recheck could not name a stronger fact.
 fn recheck_end<T>(opened: Result<T, ChannelFault>) -> Result<T, ChannelFault> {
     match opened {
         Ok(opened) => Ok(opened),
-        Err(fault) if fault.admission_stop() => Err(fault),
+        Err(fault) if fault.admission_stop() || fault == ChannelFault::RuntimeGone => Err(fault),
         Err(_) => Err(ChannelFault::Closed),
     }
 }
@@ -82,15 +83,6 @@ pub const EXTRA_SESSION_IDLE: Duration = Duration::from_secs(30);
 
 /// How often a pool's upkeep runs.
 const KEEPER_TICK: Duration = Duration::from_secs(1);
-
-/// A lend on a pool that was built outside a runtime.
-const NO_RUNTIME: &str = "the channel's pool was made outside an async runtime";
-
-/// A lend on a pool whose runtime has shut down.
-const RUNTIME_GONE: &str = "the runtime the channel's pool was made in has shut down";
-
-/// A connection's task ended without answering, and not with its runtime.
-const TASK_FAILED: &str = "the channel's connection task failed";
 
 /// Which renewal of a pool ([`Pool::renew`]) a session was born in. Two
 /// are only ever compared for equality.
@@ -119,9 +111,9 @@ type Opening = Result<Lent, ChannelFault>;
 pub struct Pool {
     target: ChannelTarget,
     request: GrantSet,
-    /// The runtime this pool was built in, where every connection and the
-    /// upkeep run. `None` when it was built outside one: it lends nothing.
-    runtime: Option<Handle>,
+    /// The runtime this pool was built for, where every connection and
+    /// the upkeep run.
+    runtime: Handle,
     /// The only count of this pool's sessions. A permit is one connection
     /// the node may count for this key, and its connection's task owns it.
     slots: Arc<Semaphore>,
@@ -300,26 +292,23 @@ async fn upkeep(pool: Weak<Pool>) {
 }
 
 impl Pool {
-    /// A pool to `target` asking for `request` on every session, on the
-    /// runtime this is called in. Nothing is dialed until
-    /// [`Self::open_kept`] or the first [`Self::lend`].
-    ///
-    /// Called outside a runtime, the pool has none, and every lend is
-    /// [`ChannelFault::Local`].
+    /// A pool on `runtime` to `target`, asking for `request` on every
+    /// session. Its connections and its upkeep run on `runtime`, whichever
+    /// runtime its callers are on, so the pool is good for as long as that
+    /// runtime runs. Nothing is dialed until [`Self::open_kept`] or the
+    /// first [`Self::lend`].
     #[must_use]
-    pub fn new(target: ChannelTarget, request: GrantSet) -> Arc<Self> {
+    pub fn new(runtime: Handle, target: ChannelTarget, request: GrantSet) -> Arc<Self> {
         let pool = Arc::new_cyclic(|me| Self {
             target,
             request,
-            runtime: Handle::try_current().ok(),
+            runtime,
             slots: Arc::new(Semaphore::new(SESSIONS_PER_CLIENT)),
             parked: Notify::new(),
             state: Mutex::new(PoolState::default()),
             me: me.clone(),
         });
-        if let Some(runtime) = &pool.runtime {
-            drop(runtime.spawn(upkeep(pool.me.clone())));
-        }
+        drop(pool.runtime.spawn(upkeep(pool.me.clone())));
         pool
     }
 
@@ -462,8 +451,8 @@ impl Pool {
     /// # Errors
     ///
     /// [`ChannelFault::PoolFull`] when neither came in time; the pool's
-    /// stop; [`ChannelFault::Local`] when the pool has no runtime or its
-    /// runtime has shut down; or why a new session did not open.
+    /// stop; [`ChannelFault::RuntimeGone`] when the pool's runtime has shut
+    /// down; or why a new session did not open.
     pub async fn lend(&self) -> Result<Lent, ChannelFault> {
         let deadline = tokio::time::Instant::now() + HANDSHAKE_DEADLINE;
         let permit = loop {
@@ -553,9 +542,9 @@ impl Pool {
     /// closed session is dropped, and the recheck is a lend: it dials only
     /// when no session is parked and a permit is free within the handshake
     /// deadline, and the session it is lent is parked for the next call.
-    /// An admission fault is the call's fault; anything else leaves the
-    /// hangup a close, and the next call meets a revocation if there is
-    /// one. The original call is never resent.
+    /// An admission fault, or a runtime that has gone, is the call's fault;
+    /// anything else leaves the hangup a close, and the next call meets a
+    /// revocation if there is one. The original call is never resent.
     pub(super) async fn closed_exchange(&self, lent: Lent) -> ChannelFault {
         drop(lent);
         match recheck_end(self.lend().await) {
@@ -580,9 +569,8 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// The pool's stop; [`ChannelFault::Local`] when the pool has no
-    /// runtime, or its runtime has shut down; or why the session did not
-    /// open.
+    /// The pool's stop; [`ChannelFault::RuntimeGone`] when the pool's
+    /// runtime has shut down; or why the session did not open.
     async fn open_session(&self, permit: OwnedSemaphorePermit) -> Result<Lent, ChannelFault> {
         let generation = {
             let state = self.state();
@@ -591,27 +579,19 @@ impl Pool {
             }
             state.generation
         };
-        let Some(runtime) = &self.runtime else {
-            return Err(ChannelFault::Local(NO_RUNTIME.to_owned()));
-        };
         let (reply, opening) = oneshot::channel();
-        let task = runtime.spawn(connection(
+        drop(self.runtime.spawn(connection(
             self.me.clone(),
             self.target.clone(),
             self.request,
             generation,
             permit,
             reply,
-        ));
-        match opening.await {
-            Ok(opening) => opening,
-            // The task ended without answering. A runtime that has shut
-            // down drops the task as it is spawned, its permit with it.
-            Err(_dropped) => Err(ChannelFault::Local(match task.await {
-                Err(ended) if ended.is_panic() => TASK_FAILED.to_owned(),
-                _ => RUNTIME_GONE.to_owned(),
-            })),
-        }
+        )));
+        // A task always answers before it ends. One that never ran was
+        // dropped with its runtime, which drops a task spawned after its
+        // shutdown too, the permit with it.
+        opening.await.unwrap_or(Err(ChannelFault::RuntimeGone))
     }
 
     /// Take the outcome of an open begun in `generation`, and answer the
@@ -730,6 +710,10 @@ mod tests {
             unrecognised
         );
         assert_eq!(
+            recheck_end::<u8>(Err(ChannelFault::RuntimeGone)).unwrap_err(),
+            ChannelFault::RuntimeGone
+        );
+        assert_eq!(
             recheck_end::<u8>(Err(ChannelFault::Unreachable {
                 at: "127.0.0.1:1".into(),
                 cause: "connection refused".into(),
@@ -748,22 +732,7 @@ mod tests {
     /// drop the stop check from `open_session`.
     #[tokio::test]
     async fn a_stopped_pool_opens_no_session() {
-        use shekyl_rpc_channel::handshake::StaticKeypair;
-        let silent = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .expect("a free loopback port");
-        let pool = Pool::new(
-            ChannelTarget::new(
-                shekyl_network::Network::Regtest.network_id(),
-                StaticKeypair::generate()
-                    .expect("a daemon key")
-                    .public()
-                    .clone(),
-                StaticKeypair::generate().expect("a client key"),
-                super::super::Leg::ip(silent, None),
-            ),
-            GrantSet::EMPTY,
-        );
+        let pool = pool_to_nothing();
         let revoked = ChannelFault::Revoked {
             fingerprint: [3; 32],
         };
@@ -777,13 +746,14 @@ mod tests {
         assert_eq!(fault, revoked);
     }
 
-    /// A pool to a loopback port nothing listens on.
+    /// A pool on this runtime to a loopback port nothing listens on.
     fn pool_to_nothing() -> Arc<Pool> {
         use shekyl_rpc_channel::handshake::StaticKeypair;
         let silent = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
             .expect("a free loopback port");
         Pool::new(
+            Handle::current(),
             ChannelTarget::new(
                 shekyl_network::Network::Regtest.network_id(),
                 StaticKeypair::generate()
@@ -795,29 +765,6 @@ mod tests {
             ),
             GrantSet::EMPTY,
         )
-    }
-
-    /// **A pool built outside a runtime lends nothing**, on whichever
-    /// runtime it is asked: it has no runtime of its own for a connection
-    /// to live on, and a caller's is never used. The dial would otherwise
-    /// fail as unreachable. Red edit: in `open_session`, spawn the
-    /// connection on the caller's runtime when the pool has none.
-    #[test]
-    fn a_pool_built_outside_a_runtime_lends_nothing() {
-        let pool = pool_to_nothing();
-        let asked = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime");
-        let Err(fault) = asked.block_on(pool.lend()) else {
-            panic!("a pool with no runtime lent a session");
-        };
-        assert_eq!(fault, ChannelFault::Local(NO_RUNTIME.to_owned()));
-        assert_eq!(
-            pool.slots.available_permits(),
-            SESSIONS_PER_CLIENT,
-            "the refused lend holds no permit"
-        );
     }
 
     /// **A pool whose runtime has shut down lends nothing**, and holds no
@@ -840,7 +787,7 @@ mod tests {
             let Err(fault) = asked.block_on(pool.lend()) else {
                 panic!("a pool whose runtime is gone lent a session");
             };
-            assert_eq!(fault, ChannelFault::Local(RUNTIME_GONE.to_owned()));
+            assert_eq!(fault, ChannelFault::RuntimeGone);
         }
         assert_eq!(pool.slots.available_permits(), SESSIONS_PER_CLIENT);
     }

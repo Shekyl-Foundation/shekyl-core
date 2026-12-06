@@ -114,13 +114,15 @@ impl std::fmt::Debug for WalletChannel {
 }
 
 impl WalletChannel {
-    /// A pool that has not dialed: a wallet session's channel. The first
-    /// [`Self::post`] admits the key. [`Self::admit`] admits before it
-    /// returns, which is what a chain read uses so an unenrolled key fails
-    /// as that read.
-    pub fn new(target: ChannelTarget, within: Duration) -> Self {
+    /// A pool on `runtime` that has not dialed: a wallet session's
+    /// channel. Its connections live on `runtime` ([`Pool::new`]), so the
+    /// channel is good for as long as that runtime runs: the program's
+    /// own, never one made for a single call. The first [`Self::post`]
+    /// admits the key. [`Self::admit`] admits before it returns, which is
+    /// what a chain read uses so an unenrolled key fails as that read.
+    pub fn new(runtime: tokio::runtime::Handle, target: ChannelTarget, within: Duration) -> Self {
         Self {
-            pool: Pool::new(target, GrantSet::ALL),
+            pool: Pool::new(runtime, target, GrantSet::ALL),
             within,
         }
     }
@@ -141,7 +143,8 @@ impl WalletChannel {
         self.pool.renew();
     }
 
-    /// Admit the key, then hold the pool. `within` bounds the admission and
+    /// Admit the key, then hold the pool, on the runtime this is awaited
+    /// in. `within` bounds the admission and
     /// every later post. A deadline is [`ChannelFault::Budget`]. The kept
     /// session is parked for the next post, and the body of that post is
     /// not the admission.
@@ -151,7 +154,7 @@ impl WalletChannel {
     /// [`ChannelFault`], from the admission: not enrolled, not this node,
     /// not recognised, or the leg did not answer.
     pub async fn admit(target: ChannelTarget, within: Duration) -> Result<Self, ChannelFault> {
-        let channel = Self::new(target, within);
+        let channel = Self::new(tokio::runtime::Handle::current(), target, within);
         match tokio::time::timeout(within, channel.pool.open_kept()).await {
             Ok(Ok(_)) => Ok(channel),
             Ok(Err(fault)) => Err(fault),

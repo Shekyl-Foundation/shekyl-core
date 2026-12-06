@@ -17,23 +17,38 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::ChannelFault;
 
-/// How long a TCP leg may carry nothing before the kernel asks the far end
-/// whether it is still there, and how often it asks again after that (the
-/// number of unanswered asks before it gives the connection up is the
-/// system's own). A closed session's connection is read until the node
-/// closes its end (`session::Connection::drive`), with nothing of the
-/// wallet's left to send; on a path that has died, only the transport's own
-/// probe ends that read. Through a proxy the probe reaches the proxy alone,
-/// which ends the stream itself when its path to the node dies. **Assumption** (2026-12-06): the transport's verdict on a dead
-/// path, not a timer on the session: a node that answers the probe keeps
-/// its session however long its answer takes. Linux gives up after nine
-/// unanswered probes, so a dead path is found within about two and a half
-/// minutes of its last traffic.
-const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// How long a channel's TCP connection may carry nothing before the kernel
+/// asks the far end whether it is still there, and how often it asks again
+/// after that (the number of unanswered asks before it gives the
+/// connection up is the system's own). Both ends of the channel set the
+/// same probe ([`probed`]): the wallet on a leg it dials, the node on every
+/// connection its channel listener accepts, so both drop a dead path
+/// together.
+///
+/// A closed session's connection is read until the node closes its end
+/// (`session::Connection::drive`), with nothing of the wallet's left to
+/// send, and the node holds a session until its client closes or its idle
+/// passes. On a path that has died, only the transport's own probe ends
+/// either wait. Through a proxy the probe reaches the proxy alone, which
+/// ends the stream itself when its path dies.
+///
+/// **Assumption** (2026-12-06): the transport's verdict on a dead path, not
+/// a timer on the session: a peer that answers the probe keeps its session
+/// however long its answer takes. Linux gives up after nine unanswered
+/// probes, so a dead path is found within about two and a half minutes of
+/// its last traffic.
+pub const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
 
-/// `tcp`, with the kernel's probe of a dead path on ([`KEEPALIVE_IDLE`]).
-fn probed(tcp: tokio::net::TcpStream) -> std::io::Result<tokio::net::TcpStream> {
+/// See [`KEEPALIVE_IDLE`].
+pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+
+/// `tcp`, with the kernel's probe of a dead path on ([`KEEPALIVE_IDLE`]):
+/// the one setting both ends of a channel's TCP connection carry.
+///
+/// # Errors
+///
+/// The socket option's own error.
+pub fn probed(tcp: tokio::net::TcpStream) -> std::io::Result<tokio::net::TcpStream> {
     socket2::SockRef::from(&tcp).set_tcp_keepalive(
         &socket2::TcpKeepalive::new()
             .with_time(KEEPALIVE_IDLE)
@@ -271,6 +286,33 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
     use super::Leg;
+
+    /// **A direct leg's connection carries the channel's keepalive**, the
+    /// one the node sets on the connections it accepts. Red edit: dial in
+    /// `Leg::dial` without `probed`.
+    #[tokio::test]
+    async fn a_dialed_tcp_leg_carries_the_keepalive() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let at = listener.local_addr().expect("the address");
+        let super::LegStream::Tcp(dialed) = Leg::ip(at, None).dial().await.expect("dial") else {
+            panic!("an IP leg dials TCP");
+        };
+        let socket = socket2::SockRef::from(&dialed);
+        assert!(socket.keepalive().expect("the option reads"));
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(
+                socket.tcp_keepalive_time().expect("idle"),
+                super::KEEPALIVE_IDLE
+            );
+            assert_eq!(
+                socket.tcp_keepalive_interval().expect("interval"),
+                super::KEEPALIVE_INTERVAL
+            );
+        }
+    }
 
     fn v4(octets: [u8; 4], port: u16) -> SocketAddr {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::from(octets)), port)

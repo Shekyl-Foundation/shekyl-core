@@ -75,7 +75,7 @@ pub async fn run(
         key,
         config.leg.clone(),
     );
-    let pool = Pool::new(target, config.request);
+    let pool = Pool::new(tokio::runtime::Handle::current(), target, config.request);
     let (ceiling, granted) = pool.open_kept().await.map_err(|fault| fault.to_string())?;
     tracing::info!(
         target: "global",

@@ -395,9 +395,10 @@ async fn a_kept_session_past_the_cap_is_not_announced() {
     drop(held);
 }
 
-/// A pool to `served` as `key`, asking for `request`.
+/// A pool on this runtime to `served` as `key`, asking for `request`.
 fn pool_to(served: &Served, key: StaticKeypair, request: GrantSet) -> Arc<client::Pool> {
     client::Pool::new(
+        tokio::runtime::Handle::current(),
         client::ChannelTarget::new(
             network_id(),
             served.bundle(),
@@ -596,7 +597,7 @@ async fn admitted_lend(pool: Arc<client::Pool>) -> client::Lent {
 /// was built in. That runtime shuts down, which drops both connections'
 /// tasks: the node closes its ends, and counts none. Asked on another
 /// runtime, the pool lends nothing, however often, and dials nothing: every
-/// lend is the local fault, and the node still counts none. A renewal does
+/// lend is `RuntimeGone`, and the node still counts none. A renewal does
 /// not bring it back. Red edit: in `Pool::open_session`, spawn the
 /// connection with `tokio::spawn`, and the lend opens a session on the
 /// caller's runtime.
@@ -637,17 +638,17 @@ fn the_pools_runtime_is_gone_and_no_lend_succeeds() {
             }
         };
         for _ in 0..=shekyl_rpc_channel::SESSIONS_PER_CLIENT {
-            assert!(matches!(
+            assert_eq!(
                 no_lend(Arc::clone(&pool)).await,
-                client::ChannelFault::Local(_)
-            ));
+                client::ChannelFault::RuntimeGone
+            );
         }
         pool.give_back(lent);
         pool.renew();
-        assert!(matches!(
+        assert_eq!(
             no_lend(Arc::clone(&pool)).await,
-            client::ChannelFault::Local(_)
-        ));
+            client::ChannelFault::RuntimeGone
+        );
         assert_eq!(sessions.open(&fingerprint), 0, "nothing was dialed");
     });
 }
@@ -775,6 +776,7 @@ async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::View]);
     let pool = client::Pool::new(
+        tokio::runtime::Handle::current(),
         client::ChannelTarget::new(
             network_id(),
             served.bundle(),

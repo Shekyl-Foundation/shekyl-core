@@ -359,6 +359,8 @@ wallet_rpc_error_codes! {
     ChannelBudget = -29225 => "CHANNEL_BUDGET",
     /// The node revoked this client's enrollment. Enroll it again with: shekyl-cli rpc client add the client fingerprint wallet
     ChannelRevoked = -29226 => "CHANNEL_REVOKED",
+    /// This program's connection to the node has stopped working and cannot be opened again. Restart the program.
+    ChannelRuntimeGone = -29227 => "CHANNEL_RUNTIME_GONE",
     /// `check_*`: proof string failed decode / framing / size caps.
     ProofMalformed = -29300 => "PROOF_MALFORMED",
     /// `get_tx_proof` OUTBOUND: no retained per-tx secret for the txid.
@@ -2201,6 +2203,7 @@ const fn channel_rpc_code(fault: shekyl_rpc_client::WalletChannelFault) -> Walle
         Fault::Closed => WalletRpcErrorCode::ChannelClosed,
         Fault::Budget => WalletRpcErrorCode::ChannelBudget,
         Fault::Revoked(_) => WalletRpcErrorCode::ChannelRevoked,
+        Fault::RuntimeGone => WalletRpcErrorCode::ChannelRuntimeGone,
         Fault::Local => WalletRpcErrorCode::ChannelLocal,
     }
 }
@@ -4833,6 +4836,11 @@ mod tests {
                 Some(json!({"fingerprint": digest(9)})),
             ),
             (DaemonFault::Channel(Channel::Local), C::ChannelLocal, None),
+            (
+                DaemonFault::Channel(Channel::RuntimeGone),
+                C::ChannelRuntimeGone,
+                None,
+            ),
             (DaemonFault::Unreachable, C::DaemonUnreachable, None),
             (
                 wire(0x0003_001d, 0x0003_001c),

@@ -222,12 +222,21 @@ impl DaemonTarget {
     /// and a key the node has not enrolled are the first call's error, with
     /// that fault's own remedy.
     ///
+    /// `runtime` is where a channel's connections live
+    /// ([`ResolvedDaemon::open`]).
+    ///
     /// # Errors
     ///
     /// A target that does not resolve: an unusable bundle or key, or a
     /// service record that cannot be read.
-    pub fn connect(&self, timeout: Option<Duration>) -> Result<DaemonTransport, RpcError> {
-        Ok(self.resolve()?.open(timeout.unwrap_or(local::CALL_WITHIN)))
+    pub fn connect(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        timeout: Option<Duration>,
+    ) -> Result<DaemonTransport, RpcError> {
+        Ok(self
+            .resolve()?
+            .open(runtime, timeout.unwrap_or(local::CALL_WITHIN)))
     }
 }
 
@@ -239,12 +248,24 @@ impl ResolvedDaemon {
     /// the first call ([`WalletChannel::new`]), as the owner socket dials on
     /// its. So a wallet is created, opened, and restored while its node is
     /// down, and a fault reaches the call that needed the node.
+    ///
+    /// A channel's connections live on `runtime` for as long as the
+    /// transport is held ([`WalletChannel::new`]): the program's own
+    /// runtime, never one made for a single call. The owner socket dials
+    /// anew at each call and does not use it.
     #[must_use]
-    pub fn open(self, within: Duration) -> DaemonTransport {
+    pub fn open(self, runtime: &tokio::runtime::Handle, within: Duration) -> DaemonTransport {
         match self {
-            Self::Channel(target) => DaemonTransport::Channel(WalletChannel::new(*target, within)),
-            Self::Owner(target) => DaemonTransport::ThisComputer(LocalRpc::within(target, within)),
+            Self::Channel(target) => {
+                DaemonTransport::Channel(WalletChannel::new(runtime.clone(), *target, within))
+            }
+            Self::Owner(target) => Self::owner(target, within),
         }
+    }
+
+    /// The owner socket's transport, which holds no connection.
+    fn owner(target: local::LocalTarget, within: Duration) -> DaemonTransport {
+        DaemonTransport::ThisComputer(LocalRpc::within(target, within))
     }
 
     /// A chain read's transport. As [`Self::open`], except that an enrolled
@@ -252,7 +273,8 @@ impl ResolvedDaemon {
     /// under `within`: the read is the call, so a key that is not enrolled, a
     /// bundle that is not this node, and a leg that does not answer fail as
     /// this read, with the channel fault's own remedy. The owner socket has
-    /// no admission and opens as [`Self::open`] does.
+    /// no admission and opens as [`Self::open`] does. The channel's
+    /// connections live on the runtime this is awaited in.
     ///
     /// # Errors
     ///
@@ -262,7 +284,7 @@ impl ResolvedDaemon {
             Self::Channel(target) => Ok(DaemonTransport::Channel(
                 WalletChannel::admit(*target, within).await?,
             )),
-            session => Ok(session.open(within)),
+            Self::Owner(target) => Ok(Self::owner(target, within)),
         }
     }
 }
@@ -331,7 +353,8 @@ mod tests {
         );
         let within = Duration::from_secs(5);
 
-        let session = ResolvedDaemon::Channel(Box::new(target.clone())).open(within);
+        let session = ResolvedDaemon::Channel(Box::new(target.clone()))
+            .open(&tokio::runtime::Handle::current(), within);
         assert!(
             matches!(session, DaemonTransport::Channel(_)),
             "a session does not dial"
@@ -348,8 +371,9 @@ mod tests {
 
     /// The caller's bound is the owner socket's bound. `None` is
     /// [`local::CALL_WITHIN`], the same default the channel uses.
-    #[test]
-    fn the_owner_socket_opens_under_the_callers_bound() {
+    #[tokio::test]
+    async fn the_owner_socket_opens_under_the_callers_bound() {
+        let runtime = tokio::runtime::Handle::current();
         let dir = tempfile::tempdir().unwrap();
         let target = DaemonTarget::Owner(local::LocalTarget::test_override(
             Network::Regtest,
@@ -358,13 +382,13 @@ mod tests {
             None,
         ));
         let asked = Duration::from_secs(10);
-        let rpc = target.connect(Some(asked)).expect("no dial");
+        let rpc = target.connect(&runtime, Some(asked)).expect("no dial");
         let DaemonTransport::ThisComputer(local) = rpc else {
             panic!("an owner target opens the owner socket");
         };
         assert_eq!(local.bound(), asked);
 
-        let rpc = target.connect(None).expect("no dial");
+        let rpc = target.connect(&runtime, None).expect("no dial");
         let DaemonTransport::ThisComputer(local) = rpc else {
             panic!("an owner target opens the owner socket");
         };

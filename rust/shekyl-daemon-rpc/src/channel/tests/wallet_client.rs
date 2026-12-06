@@ -59,6 +59,7 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
     .unwrap();
     let local_wallet = || {
         client::WalletChannel::new(
+            tokio::runtime::Handle::current(),
             shekyl_rpc_transport::service_channel(&local, network, Some(&key_file))
                 .unwrap()
                 .expect("the service published a channel"),
@@ -66,7 +67,13 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
         )
     };
     let body = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
-    let connect = || client::WalletChannel::new(open().unwrap(), Duration::from_secs(5));
+    let connect = || {
+        client::WalletChannel::new(
+            tokio::runtime::Handle::current(),
+            open().unwrap(),
+            Duration::from_secs(5),
+        )
+    };
     assert_eq!(
         connect()
             .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
@@ -148,7 +155,11 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
         Some(&key_file),
     )
     .unwrap();
-    let wallet = client::WalletChannel::new(target, Duration::from_secs(5));
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
     for _ in 0..2 {
         assert!(matches!(
             wallet
@@ -187,7 +198,11 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
     };
     assert_eq!(connect_console(), Preset::Wallet.grants());
 
-    let wallet = client::WalletChannel::new(target.clone(), Duration::from_secs(5));
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target.clone(),
+        Duration::from_secs(5),
+    );
     let mine_stop = br#"{"jsonrpc":"2.0","id":1,"method":"mine_stop","params":{}}"#;
     let reply = wallet
         .post(
@@ -219,7 +234,11 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
         "a raise applies on the next connection"
     );
 
-    let wallet = client::WalletChannel::new(target, Duration::from_secs(5));
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
     let reply = wallet
         .post(
             shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
@@ -262,7 +281,11 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
     let route = shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
     let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
 
-    let wallet = client::WalletChannel::new(target, Duration::from_secs(5));
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
     let engine = wallet.clone();
     let reply = engine.post(route, version.to_vec()).await.unwrap();
     assert_eq!(
@@ -365,7 +388,11 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
         }
     };
 
-    let wallet = client::WalletChannel::new(target, Duration::from_secs(5));
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         served.channel.sessions.open(&fingerprint),
