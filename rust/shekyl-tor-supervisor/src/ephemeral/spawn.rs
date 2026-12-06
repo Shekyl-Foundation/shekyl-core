@@ -37,6 +37,25 @@ use crate::data_dir::{
     sweep_stale_data_dirs, DataDirs, DurableDataDir, EphemeralDataDir, InstanceDir,
 };
 
+/// The process half of a launch, once its data directory exists.
+///
+/// [`DaemonTorConfig`] is this plus the root and [`DataDirs`]. A launch into
+/// a directory a previous incarnation kept has neither left to apply: the
+/// directory is the [`KeptDataDir`], and this is the process.
+pub(crate) struct ProcessLaunch {
+    /// The pinned binary.
+    pub(crate) tor_binary: VerifiedTorBinary,
+    /// Events the supervisor reads. One sink lives for the boot; this
+    /// incarnation gets a clone.
+    pub(crate) events: EventSink,
+    /// Bound on a control round-trip.
+    pub(crate) reply_deadline: Duration,
+    /// Tor's `SocksTimeout`.
+    pub(crate) socks_timeout: SocksTimeout,
+    /// A persistent onion's kept guards. `None` for a per-boot onion.
+    pub(crate) guard_state: Option<directory_cache::GuardState>,
+}
+
 /// A data directory kept across a respawn. [`Self::retire`] ends a per-boot
 /// one; a drop retires it too and leaves the tombstone to the next start's
 /// sweep. A durable one is left where it is either way.
@@ -120,22 +139,37 @@ impl DaemonTorControl {
         config: DaemonTorConfig,
         until: impl Future<Output = ()> + Send,
     ) -> Result<Self, SpawnError> {
+        let DaemonTorConfig {
+            tor_binary,
+            root,
+            dirs,
+            events,
+            reply_deadline,
+            socks_timeout,
+            guard_state,
+        } = config;
+        let launch = ProcessLaunch {
+            tor_binary,
+            events,
+            reply_deadline,
+            socks_timeout,
+            guard_state,
+        };
         // A per-boot directory is new and takes the cache; a durable one
         // takes it only when this launch made it.
-        let (dir, install_cache) = match config.dirs {
+        let (dir, install_cache) = match dirs {
             DataDirs::PerBoot => (
                 InstanceDir::PerBoot(
-                    EphemeralDataDir::create_in(&config.root).map_err(SpawnError::DataDir)?,
+                    EphemeralDataDir::create_in(&root).map_err(SpawnError::DataDir)?,
                 ),
                 true,
             ),
             DataDirs::Durable => {
-                let (dir, made) =
-                    DurableDataDir::open_in(&config.root).map_err(SpawnError::DataDir)?;
+                let (dir, made) = DurableDataDir::open_in(&root).map_err(SpawnError::DataDir)?;
                 (InstanceDir::Durable(dir), made)
             }
         };
-        Self::spawn_in(KeptDataDir { dir }, config, install_cache, until)
+        Self::spawn_in(KeptDataDir { dir }, launch, install_cache, until)
             .await
             .map_err(SpawnError::Launch)
     }
@@ -160,51 +194,27 @@ impl DaemonTorControl {
 
     /// Spawn into a directory a previous incarnation kept. The cache is not
     /// copied again. `until` is as [`Self::spawn_keeping`]'s.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn spawn_into(
+    pub(crate) async fn spawn_into(
         directory: KeptDataDir,
-        tor_binary: VerifiedTorBinary,
-        events: EventSink,
-        reply_deadline: Duration,
-        socks_timeout: SocksTimeout,
-        guard_state: Option<directory_cache::GuardState>,
+        launch: ProcessLaunch,
         until: impl Future<Output = ()> + Send,
     ) -> Result<Self, LaunchFailure> {
-        let root = Arc::clone(directory.dir.root());
-        let dirs = match directory.dir {
-            InstanceDir::PerBoot(_) => DataDirs::PerBoot,
-            InstanceDir::Durable(_) => DataDirs::Durable,
-        };
-        Self::spawn_in(
-            directory,
-            DaemonTorConfig {
-                tor_binary,
-                root,
-                dirs,
-                events,
-                reply_deadline,
-                socks_timeout,
-                guard_state,
-            },
-            false,
-            until,
-        )
-        .await
+        Self::spawn_in(directory, launch, false, until).await
     }
 
     async fn spawn_in(
         directory: KeptDataDir,
-        config: DaemonTorConfig,
+        launch: ProcessLaunch,
         install_cache: bool,
         until: impl Future<Output = ()> + Send,
     ) -> Result<Self, LaunchFailure> {
-        let DaemonTorConfig {
+        let ProcessLaunch {
             tor_binary,
             events,
             reply_deadline,
+            socks_timeout,
             guard_state,
-            ..
-        } = config;
+        } = launch;
         // A fresh directory takes the cache and, for a persistent onion, its
         // guards, in one copy. A kept directory already holds both.
         let copied = if install_cache {
@@ -247,7 +257,7 @@ impl DaemonTorControl {
                 tor_binary,
                 data_dir: directory.path().to_path_buf(),
                 socks_port: SocksPort::Auto,
-                socks_timeout: config.socks_timeout,
+                socks_timeout,
                 disable_network: false,
                 disk_writes: DiskWrites::Prompt,
                 exit_observer: Some(exit_tx),

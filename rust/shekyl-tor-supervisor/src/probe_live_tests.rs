@@ -433,11 +433,13 @@ async fn a_respawn_republishes_the_same_onion_and_is_reachable_again() {
     );
     let mut boot = DaemonTorControl::spawn_into(
         kept.directory,
-        binary,
-        events,
-        Duration::from_secs(30),
-        SocksTimeout::TorDefault,
-        None,
+        crate::ProcessLaunch {
+            tor_binary: binary,
+            events,
+            reply_deadline: Duration::from_secs(30),
+            socks_timeout: SocksTimeout::TorDefault,
+            guard_state: None,
+        },
         tokio::time::sleep(Duration::from_secs(30)),
     )
     .await

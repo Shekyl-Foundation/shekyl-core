@@ -289,9 +289,9 @@ fn a_republish_while_reachable_tells_the_onion_again() {
 /// **A refused publish is said even when the core no longer waits on it.**
 /// The Tor dies with its first `ADD_ONION` in flight, and the answer then
 /// arrives refused: it folds nothing and tells the `Beside` nothing, and the
-/// refusal is still said, as a stale answer's task lines are. Red edit: drop
-/// the stale `Added` arm in `Requests::answered`, and the refusal is said
-/// nowhere.
+/// refusal is still said, because the answer carries that line. Red edit:
+/// `Answer::onion_added` drops the error, or `discard` drops a refusal's
+/// lines, and the refusal is said nowhere.
 #[test]
 fn a_stale_refused_publish_is_still_said() {
     on_the_loops_runtime(|dir| async move {
@@ -310,10 +310,7 @@ fn a_stale_refused_publish_is_still_said() {
         );
         let inputs = drive.answered(
             stale,
-            Answer::Added {
-                mark: RouteMark::new(1),
-                outcome: Err(DaemonTorPublishError::SeedRng),
-            },
+            Answer::onion_added(RouteMark::new(1), Err(DaemonTorPublishError::SeedRng)),
         );
         assert!(
             inputs.is_empty(),

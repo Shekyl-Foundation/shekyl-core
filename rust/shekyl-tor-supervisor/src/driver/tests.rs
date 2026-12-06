@@ -1,0 +1,174 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The driver's pure decisions: which keys a sample asks, when a wait is a
+//! sleep, what a death folds, and the one pin class the core and the posture
+//! share.
+
+use std::path::PathBuf;
+
+use super::*;
+use shekyl_tor_control_client::supervisor::{wire_cause, Cause};
+use shekyl_tor_status::TorCause;
+
+/// A bootstrap sample does not ask Tor about its network. A Running
+/// sample does (§4.2): "no circuit" during bootstrap is not a statement.
+#[test]
+fn a_bootstrap_sample_does_not_ask_tor_about_its_network() {
+    let bootstrap = sample_keys(false);
+    assert!(!bootstrap.iter().any(|key| key == NETWORK_LIVENESS));
+    assert!(!bootstrap.iter().any(|key| key == CIRCUIT_ESTABLISHED));
+    let running = sample_keys(true);
+    assert!(running.iter().any(|key| key == NETWORK_LIVENESS));
+    assert!(running.iter().any(|key| key == CIRCUIT_ESTABLISHED));
+    assert!(running.starts_with(&bootstrap));
+}
+
+/// A consensus ask that fails is a process fault: the control ended
+/// (the core holds the reply bound, so no ask here times out). Tor having
+/// no `valid-after` yet, or no wall time to compare, is no clock input.
+/// Fails if `consensus_sample` turns a failed ask into `Ok(None)`: the
+/// supervisor would keep a dead control connection and never name the
+/// clock.
+#[test]
+fn a_failed_consensus_ask_is_a_process_fault_and_a_missing_consensus_is_not() {
+    let closed = DaemonTorStartError::Control(
+        shekyl_tor_control_client::control::ControlError::ConnectionClosed,
+    );
+    let gone = DaemonTorStartError::Died(None);
+    assert_eq!(
+        consensus_sample(Err(&closed), Some(1)),
+        Err(Input::ControlEnded)
+    );
+    assert_eq!(
+        consensus_sample(Err(&gone), Some(1)),
+        Err(Input::ControlEnded)
+    );
+    assert_eq!(consensus_sample(Ok(None), Some(1)), Ok(None));
+    assert_eq!(consensus_sample(Ok(Some(10)), None), Ok(None));
+    assert_eq!(
+        consensus_sample(Ok(Some(10)), Some(20)),
+        Ok(Some(Input::ConsensusClock {
+            valid_after: 10,
+            wall: 20,
+        }))
+    );
+}
+
+fn secs(seconds: u64) -> u64 {
+    seconds * 1_000_000_000
+}
+
+fn duration_ns_of(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).expect("fits")
+}
+
+/// At a wake other producers fire too, so a cell can hold a value when
+/// the late wait returns. The pass folds the sleep before it, so it is
+/// judged on windows that start at the wake (§5, "Resumed from
+/// suspend"). The one cell this loop keeps is the forward listener; a
+/// host's own facts are its own loop's, which reads the wake by the same
+/// rule ([`slept`]). Folding the cells ahead of the lead fails
+/// this; so does judging the sleep only when a deadline woke the loop.
+#[test]
+fn a_wake_with_a_cell_waiting_folds_the_resume_first() {
+    use shekyl_tor_control_client::control::RESUMED_AFTER;
+    let due = secs(30);
+    let woke = due + duration_ns_of(RESUMED_AFTER) + secs(1);
+    let lead = slept(Some(due), 0, woke).map(|late_by| Input::Resumed { late_by });
+    let batch = led(lead, vec![Input::EndpointReady]);
+    assert!(
+        matches!(
+            batch.as_slice(),
+            [Input::Resumed { .. }, Input::EndpointReady]
+        ),
+        "the resume is folded first: {batch:?}"
+    );
+    let on_time = due + duration_ns_of(RESUMED_AFTER);
+    let lead = slept(Some(due), 0, on_time).map(|late_by| Input::Resumed { late_by });
+    assert_eq!(lead, None, "a wake on time is not a sleep");
+}
+
+/// A deadline already past when the wait began has no time left; a
+/// return more than `RESUMED_AFTER` later is still a sleep. With no
+/// deadline armed nothing is late.
+#[test]
+fn a_wait_is_late_against_the_deadline_it_was_armed_with() {
+    use shekyl_tor_control_client::control::RESUMED_AFTER;
+    let after = duration_ns_of(RESUMED_AFTER);
+    assert_eq!(slept(Some(secs(5)), secs(10), secs(10) + after), None);
+    assert_eq!(
+        slept(Some(secs(5)), secs(10), secs(11) + after),
+        Some(Duration::from_nanos(secs(1) + after))
+    );
+    assert_eq!(slept(None, 0, secs(3600)), None);
+}
+
+/// An exit reaches the phase with its code. A stop does not. Swapping
+/// the arms fails this.
+#[test]
+fn an_exit_reaches_the_phase_and_a_stop_does_not() {
+    assert_eq!(
+        observed_death(TorDeath::Exited { code: Some(9) }),
+        Some(Input::ProcessEnded { exit_code: Some(9) })
+    );
+    assert_eq!(
+        observed_death(TorDeath::Exited { code: None }),
+        Some(Input::ProcessEnded { exit_code: None })
+    );
+    assert_eq!(observed_death(TorDeath::Stopped), None);
+}
+
+/// **One class for the core and the posture.** A missed discovery and a
+/// platform with no managed Tor are their own inputs; every other refusal
+/// is a binary that was found and refused, an install defect on the wire.
+/// The host's warning speaks the cause this match gives, so the two cannot
+/// disagree. Red edit: classify a refusal as missing, or give the core
+/// and the posture two matches.
+#[test]
+fn a_refused_pin_is_one_class_for_the_core_and_the_posture() {
+    let missing = TorBinaryError::NotFound {
+        searched: vec![PathBuf::from("/srv/missing/tor")],
+    };
+    let class = classify_pin(&missing);
+    assert_eq!(class.input, Input::BundleMissing);
+    assert_eq!(class.cause, Cause::BundleMissing);
+
+    let unavailable = TorBinaryError::Unavailable {
+        reason: "no bundle for this target",
+    };
+    let class = classify_pin(&unavailable);
+    assert_eq!(class.input, Input::Unavailable);
+    assert_eq!(class.cause, Cause::Unavailable);
+
+    let refused = TorBinaryError::NotAFile(PathBuf::from("/srv/tor-dir"));
+    let class = classify_pin(&refused);
+    assert_eq!(class.input, Input::PinRefused);
+    assert_eq!(class.cause, Cause::PinRefused);
+    assert_eq!(wire_cause(&class.cause), Some(TorCause::InstallDefect));
+}
+
+/// **A running re-check's refusal is said, with the error** (Rick,
+/// 2026-11-12): the status carries no path, so the log does. The first
+/// pin's refusal is the start's announcement and is not said twice. The
+/// host's words for it are its own (the daemon's names the file and the
+/// reason). Fails if the re-check's error is thrown away, or the first is
+/// said again.
+#[test]
+fn a_re_checks_refusal_is_said_with_its_error() {
+    let refused = TorBinaryError::NotExecutable(PathBuf::from("/srv/tor/tor"));
+    assert!(
+        PinCheck::Start.refusal(&refused).is_none(),
+        "the first pin's refusal is the start's to announce"
+    );
+    assert!(
+        matches!(
+            PinCheck::Recheck.refusal(&refused),
+            Some(Said::PinRefused(TorBinaryError::NotExecutable(path)))
+                if path == std::path::Path::new("/srv/tor/tor")
+        ),
+        "a re-check's refusal is said, with its error"
+    );
+}

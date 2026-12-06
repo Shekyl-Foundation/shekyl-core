@@ -38,8 +38,8 @@ use tokio::sync::watch;
 
 use crate::{
     Beside, ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError,
-    DaemonTorStartError, InstanceEnd, InstanceHost, KeptDataDir, OnionPow, RouteMark, Said,
-    SpawnError,
+    DaemonTorStartError, InstanceEnd, InstanceHost, KeptDataDir, OnionPow, ProcessLaunch,
+    RouteMark, Said, SpawnError,
 };
 use shekyl_tor_control_client::control::{
     parse_bootstrap_progress, parse_consensus_valid_after, parse_network_view,
@@ -95,10 +95,14 @@ pub(super) enum Answer {
         sample: Result<ControlReply, DaemonTorStartError>,
         consensus: Option<(Result<ControlReply, DaemonTorStartError>, Option<u64>)>,
     },
-    /// `ADD_ONION`'s outcome, on the route it was sent on.
+    /// `ADD_ONION`'s outcome, on the route it was sent on. A refusal's lines
+    /// are built when the task posts the answer ([`Self::onion_added`]), so
+    /// a live fold and a stale answer say the same line. A success carries
+    /// none: a stale success tells no one (§0.3 item 9).
     Added {
         mark: RouteMark,
-        outcome: Result<ServiceId, DaemonTorPublishError>,
+        /// The service Tor took, or the lines that say why it refused.
+        outcome: Result<ServiceId, Vec<Said>>,
     },
     /// A guard pin's outcome, and the manager it took, coming home. A
     /// managed pin is a witness or a fault. `took` is the pin's awake time
@@ -125,17 +129,31 @@ impl std::fmt::Debug for Answer {
     }
 }
 
-impl Answer {
-    /// Whether this answer holds a Tor or a directory.
-    fn holds(&self) -> bool {
-        matches!(
-            self,
-            Self::Launched(Ok(_) | Err((_, Some(_))))
-                | Self::Reaped(_)
-                | Self::Held { kept: Some(_), .. }
-        )
-    }
+/// What an answer still holds once its lines are taken. The lines are said
+/// on the loop; ending a Tor or a directory waits, so that runs off it.
+enum Held {
+    /// The answer held nothing.
+    None,
+    /// A Tor to stop. Boxed: the control is the large variant, and this
+    /// enum also carries the empty and directory arms.
+    Tor(Box<DaemonTorControl>),
+    /// A directory to retire.
+    Directory(KeptDataDir),
+}
 
+impl Held {
+    /// The ending's lines: a retired directory, when the retirement has one.
+    async fn finish(self) -> Vec<Said> {
+        let retirement = match self {
+            Self::None => None,
+            Self::Tor(control) => (*control).shutdown().await.retirement,
+            Self::Directory(kept) => kept.retire().await,
+        };
+        retirement.map(Said::Retirement).into_iter().collect()
+    }
+}
+
+impl Answer {
     /// Inputs ready to fold, with nothing said.
     pub(super) fn inputs(inputs: Vec<Input>) -> Self {
         Self::Inputs {
@@ -144,32 +162,51 @@ impl Answer {
         }
     }
 
-    /// End what this answer holds: a Tor is stopped, a directory retired.
-    /// For an answer the core no longer waits on, one that cannot be
-    /// delivered, and a launch abandoned before it answered. Returns what is
-    /// said, in order: the lines the answer carried, then the ending's.
-    pub(super) async fn discard(self) -> Vec<Said> {
+    /// `ADD_ONION` answered on `mark`. A refusal becomes
+    /// [`Said::NotPublished`] here, once, and both paths that take the
+    /// answer say that line.
+    pub(super) fn onion_added(
+        mark: RouteMark,
+        outcome: Result<ServiceId, DaemonTorPublishError>,
+    ) -> Self {
+        Self::Added {
+            mark,
+            outcome: outcome.map_err(|error| vec![Said::NotPublished(error)]),
+        }
+    }
+
+    /// The lines this answer says when it is not folded, and what it still
+    /// holds. A success says nothing. A refusal says why. An
+    /// [`Self::Inputs`] answer says the lines its task carried, ahead of
+    /// anything the ending says.
+    fn unfold(self) -> (Vec<Said>, Held) {
         match self {
-            Self::Inputs { said, .. } => said,
+            Self::Inputs { said, .. }
+            | Self::Added {
+                outcome: Err(said), ..
+            } => (said, Held::None),
             Self::Launched(Ok(control)) => {
-                let mut said = vec![Said::LaunchDiscarded];
-                if let Some(retirement) = control.shutdown().await.retirement {
-                    said.push(Said::Retirement(retirement));
-                }
-                said
+                (vec![Said::LaunchDiscarded], Held::Tor(Box::new(control)))
             }
             Self::Reaped(kept)
             | Self::Held {
                 kept: Some(kept), ..
             }
-            | Self::Launched(Err((_, Some(kept)))) => kept
-                .retire()
-                .await
-                .map(Said::Retirement)
-                .into_iter()
-                .collect(),
-            _ => Vec::new(),
+            | Self::Launched(Err((_, Some(kept)))) => (Vec::new(), Held::Directory(kept)),
+            Self::Added { outcome: Ok(_), .. }
+            | Self::Held { kept: None, .. }
+            | Self::Launched(Err((_, None)))
+            | Self::Sampled { .. }
+            | Self::Guards { .. } => (Vec::new(), Held::None),
         }
+    }
+
+    /// End what this answer holds, and return what is said when it is not
+    /// folded. A Tor is stopped and a directory retired.
+    pub(super) async fn discard(self) -> Vec<Said> {
+        let (mut said, held) = self.unfold();
+        said.extend(held.finish().await);
+        said
     }
 }
 
@@ -387,11 +424,13 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             let launched = match reuse {
                 Some(directory) => DaemonTorControl::spawn_into(
                     directory,
-                    binary,
-                    events,
-                    REPLY_BOUND,
-                    socks_timeout,
-                    guard_state,
+                    ProcessLaunch {
+                        tor_binary: binary,
+                        events,
+                        reply_deadline: REPLY_BOUND,
+                        socks_timeout,
+                        guard_state,
+                    },
                     until,
                 )
                 .await
@@ -570,7 +609,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                     OnionPow::Enabled,
                 )
                 .await;
-            Answer::Added { mark, outcome }
+            Answer::onion_added(mark, outcome)
         });
         Ok(None)
     }
@@ -725,26 +764,25 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             // and no directory outlives it.
             // Its lines are said all the same: the task said them whether or
             // not the core still waited.
-            if answer.holds() {
-                let lines = self.lines();
-                self.hold(async move {
-                    for said in answer.discard().await {
-                        lines.say(said);
+            // The lines are said here. A Tor or a directory ends off the
+            // loop, and its ending's lines follow. A success says nothing.
+            let (said, held) = answer.unfold();
+            match held {
+                Held::None => {
+                    for line in said {
+                        self.say(line);
                     }
-                });
-            } else if let Answer::Inputs { said, .. } = answer {
-                for said in said {
-                    self.say(said);
                 }
-            } else if let Answer::Added {
-                outcome: Err(error),
-                ..
-            } = answer
-            {
-                // A refusal is said whether or not the core still waited, as
-                // a task's lines are; a stale success tells no one (§0.3
-                // item 9).
-                self.say(Said::NotPublished(error));
+                held => {
+                    let lines = self.lines();
+                    self.hold(async move {
+                        let mut said = said;
+                        said.extend(held.finish().await);
+                        for line in said {
+                            lines.say(line);
+                        }
+                    });
+                }
             }
             return Vec::new();
         }
@@ -857,20 +895,18 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
 
     /// A live `ADD_ONION` answer. Whoever keeps facts beside the instance
     /// hears every successful publish, before the core folds it (§0.3
-    /// item 9); a stale answer never reaches here, and a stale refusal is
-    /// said in [`Self::answered`].
-    fn added(
-        &mut self,
-        mark: RouteMark,
-        outcome: Result<ServiceId, DaemonTorPublishError>,
-    ) -> Input {
+    /// item 9). A stale answer never reaches here: its refusal is the line
+    /// [`Answer::onion_added`] already carries, said by [`Answer::discard`].
+    fn added(&mut self, mark: RouteMark, outcome: Result<ServiceId, Vec<Said>>) -> Input {
         match outcome {
             Ok(service) => {
                 self.beside.published(mark, &service);
                 Input::OnionPublished
             }
-            Err(error) => {
-                self.say(Said::NotPublished(error));
+            Err(said) => {
+                for line in said {
+                    self.say(line);
+                }
                 Input::OnionRejected
             }
         }

@@ -45,6 +45,7 @@ mod spawn;
 
 pub use asker::ControlAsker;
 pub use kept::KeptSave;
+pub(crate) use spawn::ProcessLaunch;
 pub use spawn::{KeptDataDir, LaunchFailure, RespawnKept, SpawnError};
 
 /// Bound on the whole teardown sequence (graceful actor stop + child reap),

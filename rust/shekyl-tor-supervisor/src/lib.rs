@@ -70,6 +70,7 @@ pub use driver::inbox::{
     Owner as InstanceOwner, Poster as InstancePoster, Timer, Wanted,
 };
 pub use driver::{slept, Instance};
+pub(crate) use ephemeral::ProcessLaunch;
 pub use ephemeral::{
     CacheSave, ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError,
     DaemonTorStartError, KeptDataDir, KeptSave, LaunchFailure, RespawnKept, Retirement, SpawnError,
