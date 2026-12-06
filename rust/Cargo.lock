@@ -4642,6 +4642,7 @@ version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
+ "http",
  "serde",
  "serde_json",
  "sha2",

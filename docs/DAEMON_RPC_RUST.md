@@ -199,10 +199,14 @@ machines you own), not from a public-remote-node model:
 **The view listener is an operator tool.** `rpc-view-listen` is a
 plaintext listener on loopback, off by default, at the network's view port
 when given an address alone (11030 on mainnet). It serves the `view` preset
-of the grant table (with `submit` and `mining-work` until RT-W12 re-scopes
-it), for *your* tools on this machine: a status reader, a co-located
-website, a wallet beside a service. It is not a public-remote-node product,
-and nothing advertises it. Another machine of yours reaches the node over
+of the grant table, for *your* tools on this machine: a status reader, a
+co-located website, a wallet beside a service. It is not a public-remote-node product,
+and nothing advertises it. A page in a local browser can reach it, so it
+keeps the browser boundary (`shekyl_rpc_types::endpoint::browser_boundary`,
+RPC 4.13): a POST whose `Content-Type` is not `application/json` is HTTP 415,
+and a request addressed by a name other than an IP literal or `localhost`
+is HTTP 421, each with a JSON-RPC error body (`rpc.request.media_type`,
+`rpc.request.host`). Another machine of yours reaches the node over
 the authenticated channel (`rpc-listen`), as an enrolled key.
 
 **Phone-only gap (deliberate product boundary).** Under operator-to-operator
@@ -216,9 +220,8 @@ protocol that does not restore foreign-daemon RPC. Disposition is never
 ## Grants
 
 Every connection carries a grant set (`docs/design/RPC_CHANNEL.md` §6.1),
-one table for every leg: the owner's socket or pipe and the plaintext admin
-listener hold every grant; the view listener holds the `view` preset (with
-`submit` and `mining-work` until RT-W12); a channel session holds its key's
+one table for every leg: the owner's socket or pipe holds every grant; the
+view listener holds the `view` preset; a channel session holds its key's
 ceiling, the request clamped to it. A method outside the connection's grant
 is refused as `OutsideTheGrant` (`-32002`) before its handler runs.
 
@@ -238,7 +241,9 @@ as the remote-security story — that is the authenticated channel.
 ## CORS
 
 Default-deny (`CorsLayer::new()`). When `--rpc-access-control-origins` is set,
-Axum honors the comma-separated allow-list (never `*`).
+Axum honors the comma-separated allow-list (never `*`). On the view listener
+the browser boundary runs first, so a page from an allowed origin still
+sends `application/json` to an IP address or `localhost`.
 
 ## Connection limits
 

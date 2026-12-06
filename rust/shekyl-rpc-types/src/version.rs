@@ -129,7 +129,16 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// `grant.outside`. A wallet submits over the channel or the owner's socket.
 /// A 4.11 client that submitted on the view port is refused there; the
 /// version read is unchanged.
-pub const CORE_RPC_VERSION_MINOR: u32 = 12;
+///
+/// 4.13: the plaintext view listener keeps the browser boundary
+/// (`crate::endpoint::browser_boundary`; Rick, 2026-12-06). A POST whose
+/// `Content-Type` is not `application/json` is HTTP 415, and a request
+/// addressed by a name other than an IP literal or `localhost` is HTTP 421,
+/// each with a JSON-RPC error body whose diagnostic is
+/// `rpc.request.media_type` or `rpc.request.host`. A 4.12 client that posted
+/// another media type, or addressed the listener by a hostname, is refused
+/// there; the version read is unchanged.
+pub const CORE_RPC_VERSION_MINOR: u32 = 13;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -143,15 +152,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 12)` is `(4 << 16) | 12` = 262156. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 13)` is `(4 << 16) | 13` = 262157. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_156);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 12);
+        assert_eq!(CORE_RPC_VERSION, 262_157);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 13);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 12);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.12");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 13);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.13");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

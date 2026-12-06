@@ -212,8 +212,15 @@ is **DNS rebinding**: a page's hostname re-pointed at `127.0.0.1` makes its
 JSON fetch same-origin, with no preflight to refuse. Rebinding needs a DNS
 name, so where authentication is disabled the `Host` must be an IP literal
 or `localhost` (421 otherwise); on an authenticated leg the credential is
-the gate and a hostname keeps working. Both halves are one middleware,
-`browser_boundary`, ahead of the body limit and the credential check.
+the gate and a hostname keeps working. Both halves are one judgment,
+`shekyl_rpc_types::endpoint::browser_boundary`, and each refusal has its
+own status and its own diagnostic code (`rpc.request.media_type`,
+`rpc.request.host`) in a JSON-RPC error body. Every plaintext loopback
+listener applies it before anything else reads the request: the wallet
+RPC, ahead of the body limit and the credential check; the daemon's view
+listener; and the tunnel's loopback port. Neither of the last two has a
+credential, so both judge the `Host` always. The owner's socket or pipe
+and the channel are out of a browser's reach and carry no boundary.
 
 ### RT-3 — Remote legs are mutually authenticated and encrypted
 

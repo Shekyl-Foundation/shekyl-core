@@ -189,116 +189,32 @@ impl AppState {
     }
 }
 
-/// The one body media type the JSON-RPC endpoint accepts.
-///
-/// This is half of the browser boundary, and it is structural rather than a
-/// matter of authentication. A web page can make a browser send a
-/// cross-origin POST to `127.0.0.1` without any preflight *as long as* the
-/// request is "simple" — `text/plain` or a form type — and default-deny CORS
-/// only hides the **response** from the page; the request still executes. So
-/// on the loopback listener, where RT-2 permits `AuthConfig::Disabled`, a
-/// page could otherwise drive spends through a `no-cors` `text/plain` POST
-/// carrying JSON-RPC. `application/json` is not a simple type: a browser
-/// must preflight it, and the default-deny `CorsLayer` refuses every
-/// preflight, so the request is never sent. Anything else is refused with
-/// 415 before the credential check, the body limit, or the body is looked
-/// at. Non-browser clients send `application/json` anyway
-/// (`docs/api/wallet_rpc.yaml`). The other half is [`host_is_unrebindable`].
-const JSON_MEDIA_TYPE: &str = "application/json";
-
-/// The other half of the browser boundary: **DNS rebinding**. A page served
-/// from `evil.example` can have that name re-pointed at `127.0.0.1` after it
-/// loads; the browser then treats an `application/json` fetch to
-/// `evil.example:29500` as same-origin, sends no preflight, and the JSON
-/// gate alone does not stop it. Rebinding needs a DNS *name*, so the request
-/// carries one in its `Host` — and a wallet bound to a numeric address has
-/// no legitimate reason to be addressed by a name other than `localhost`.
-/// Accepted: an IP literal (`127.0.0.1:29500`, `[::1]:29500`) or `localhost`,
-/// port optional, case folded — parsed as an authority, strictly: a
-/// bracketed IPv6 literal may be followed by nothing or `:<port>`, and so
-/// may an IPv4 literal or `localhost`, with the port numeric. Anything else
-/// — a name DNS could re-point, or non-authority syntax such as
-/// `[::1]evil` — is a request that was routed here by a name this server
-/// never answered to.
-///
-/// Applied only where authentication is disabled — the loopback exception,
-/// where the browser boundary is the only gate. On an authenticated leg the
-/// credential is the gate and an operator's `wallet.lan:29500` keeps working.
-fn host_is_unrebindable(host: &str) -> bool {
-    /// Nothing, or `:<u16>` — the only suffix an authority's host may carry.
-    fn port_suffix_ok(suffix: &str) -> bool {
-        suffix.is_empty()
-            || suffix
-                .strip_prefix(':')
-                .is_some_and(|port| port.parse::<u16>().is_ok())
-    }
-    let host = host.trim();
-    if let Some(rest) = host.strip_prefix('[') {
-        // `[v6]` or `[v6]:port`; the brackets are the v6 literal's syntax.
-        return rest.split_once(']').is_some_and(|(inner, after)| {
-            inner.parse::<std::net::Ipv6Addr>().is_ok() && port_suffix_ok(after)
-        });
-    }
-    let (name, suffix) = host.split_at(host.find(':').unwrap_or(host.len()));
-    (name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::Ipv4Addr>().is_ok())
-        && port_suffix_ok(suffix)
-}
-
-/// `Content-Type` media type, parameters (`; charset=utf-8`) ignored, case
-/// folded (RFC 9110 §8.3.1).
-fn is_json_media_type(content_type: &str) -> bool {
-    content_type
-        .split(';')
-        .next()
-        .is_some_and(|media| media.trim().eq_ignore_ascii_case(JSON_MEDIA_TYPE))
-}
-
-/// Axum middleware: the browser boundary. Refuse any body-carrying request
-/// (POST, PUT, PATCH) that is not `application/json` (415) — a request with
-/// no body has no media type to judge, and the router's own 405 is the
-/// accurate answer to a `GET /` — and, where authentication is disabled,
-/// any request addressed by a rebindable name (421 Misdirected Request),
-/// method-independent: a rebound page could read as well as spend. Both run
-/// before the credential check, the body limit, or the body.
+/// Axum middleware: the browser boundary
+/// (`shekyl_rpc_types::endpoint::browser_boundary`), before the credential
+/// check, the body limit, or the body. The `Host` is judged only where
+/// authentication is disabled, the loopback exception, where the boundary
+/// is the only gate; on an authenticated leg the credential is the gate,
+/// and an operator's `wallet.lan:29500` keeps working.
 async fn browser_boundary(
     axum::extract::State(auth): axum::extract::State<Arc<AuthConfig>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    use axum::http::header;
     use axum::response::IntoResponse as _;
-    // Both verdicts are taken before the await: a borrow of the request kept
+    use shekyl_rpc_types::endpoint::HostRule;
+    let hosts = match &*auth {
+        AuthConfig::Disabled => HostRule::Unrebindable,
+        AuthConfig::Basic(_) => HostRule::Any,
+    };
+    // The verdict is taken before the await: a borrow of the request kept
     // alive across `next.run` would make this future `!Send` (`Body` is not
     // `Sync`), and axum's middleware requires `Send`.
-    let headers = request.headers();
-    let carries_body = matches!(
-        *request.method(),
-        axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH
-    );
-    let is_json = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(is_json_media_type);
-    let host_ok = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(host_is_unrebindable);
-    if carries_body && !is_json {
-        return (
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "this endpoint accepts only Content-Type: application/json",
-        )
-            .into_response();
+    let verdict =
+        shekyl_rpc_types::endpoint::browser_boundary(request.method(), request.headers(), hosts);
+    match verdict {
+        Ok(()) => next.run(request).await,
+        Err(refusal) => (refusal.status(), Json(refusal.body())).into_response(),
     }
-    if matches!(*auth, AuthConfig::Disabled) && !host_ok {
-        return (
-            StatusCode::MISDIRECTED_REQUEST,
-            "this endpoint answers only to its IP address or `localhost` when authentication \
-             is disabled (a hostname can be rebound to this machine by a web page)",
-        )
-            .into_response();
-    }
-    next.run(request).await
 }
 
 /// Build the axum router (shared by TCP, UDS, the pipe, and in-process tests).
@@ -1312,67 +1228,5 @@ mod tests {
             logged.contains("operates that daemon"),
             "the statement precedes the bind that failed with {err}: {logged}"
         );
-    }
-
-    /// The browser boundary's predicate: the JSON media type with or without
-    /// parameters, any case, and nothing a browser can send without a
-    /// preflight. The integration test in `tests/http_get_version.rs`
-    /// proves the wiring (a `text/plain` POST is 415).
-    #[test]
-    fn only_the_json_media_type_passes_the_gate() {
-        for ok in [
-            "application/json",
-            "application/json; charset=utf-8",
-            "Application/JSON",
-            " application/json ;charset=utf-8",
-        ] {
-            assert!(is_json_media_type(ok), "{ok:?}");
-        }
-        for bad in [
-            "text/plain",
-            "text/plain;charset=UTF-8",
-            "application/x-www-form-urlencoded",
-            "multipart/form-data; boundary=x",
-            "application/jsonx",
-            "application/json-rpc",
-            "",
-        ] {
-            assert!(!is_json_media_type(bad), "{bad:?}");
-        }
-    }
-
-    /// The rebinding half's predicate: IP literals and `localhost`, with or
-    /// without a port, any case; never a name that DNS could re-point.
-    #[test]
-    fn only_ip_literals_and_localhost_are_unrebindable() {
-        for ok in [
-            "127.0.0.1",
-            "127.0.0.1:29500",
-            "[::1]",
-            "[::1]:29500",
-            "localhost",
-            "LOCALHOST:29500",
-            "192.168.1.20:29500",
-        ] {
-            assert!(host_is_unrebindable(ok), "{ok:?}");
-        }
-        for bad in [
-            "",
-            "evil.example",
-            "evil.example:29500",
-            "localhost.evil.example",
-            "127.0.0.1.evil.example",
-            "[evil.example]:29500",
-            "::1",
-            // Non-authority syntax: the boundary must not be parsable around.
-            "[::1]evil",
-            "[::1]:notaport",
-            "[::1]:",
-            "127.0.0.1:notaport",
-            "localhost:",
-            "localhost:29500:evil",
-        ] {
-            assert!(!host_is_unrebindable(bad), "{bad:?}");
-        }
     }
 }

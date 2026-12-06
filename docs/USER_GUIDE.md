@@ -25,11 +25,12 @@ you are reading this inside a release archive, find them at
 9. [Network Selection](#network-selection)
 10. [Post-Quantum Security](#post-quantum-security)
 11. [Wallet RPC Server](#wallet-rpc-server-shekyl-wallet-rpc)
-12. [Blockchain Utilities](#blockchain-utilities)
-13. [Security and Backup](#security-and-backup)
-14. [Troubleshooting](#troubleshooting)
-15. [Glossary](#glossary)
-16. [Getting Help](#getting-help)
+12. [RPC Tunnel](#rpc-tunnel-shekyl-rpc-tunnel)
+13. [Blockchain Utilities](#blockchain-utilities)
+14. [Security and Backup](#security-and-backup)
+15. [Troubleshooting](#troubleshooting)
+16. [Glossary](#glossary)
+17. [Getting Help](#getting-help)
 
 ---
 
@@ -375,8 +376,12 @@ whether `option_set` changes it while the daemon runs.
 
 Wallets on another machine use the authenticated listener configured with
 `rpc-listen`. The owner socket is the default for a wallet running under the
-node's account. Keep the plaintext admin and view listeners on loopback.
-The wallet RPC server also accepts only local listeners.
+node's account. The plaintext view listener (`rpc-view-listen`) is loopback
+only, and it answers only requests whose `Content-Type` is
+`application/json` and that are addressed to its IP address or
+`localhost`, so a web page in your browser can neither post to it nor
+read your node through it. The wallet RPC server also accepts only local
+listeners.
 
 **Background operation**
 
@@ -1125,7 +1130,8 @@ The wallet RPC accepts local connections only. To reach it from another machine,
 page in your browser from driving the wallet on `127.0.0.1` — every real
 client sends it anyway — and, when you run without a login, it answers
 only to its IP address or `localhost`, not to a hostname a web page could
-have pointed at your machine.
+have pointed at your machine (HTTP 421). Each refusal is a JSON-RPC error
+whose diagnostic names it: `rpc.request.media_type` or `rpc.request.host`.
 
 ### Method categories
 
@@ -1162,6 +1168,43 @@ in the contract so they cannot be silently re-minted.
 
 For the full RPC reference, see the wallet-RPC contract
 [`docs/api/wallet_rpc.yaml`](api/wallet_rpc.yaml).
+
+---
+
+## RPC Tunnel (`shekyl-rpc-tunnel`)
+
+`shekyl-rpc-tunnel` lets a program on one computer, such as a miner or a
+script that speaks JSON-RPC over HTTP, use a node on another. The tunnel
+holds its own key, which the node's operator enrolls for the grants the
+program needs (`shekyl-cli rpc client add <fingerprint> <grants>`). It
+carries each request to the node over the node's encrypted channel and
+listens on this computer for the programs it serves: on a loopback
+address and port (`listen`), or, on Linux, macOS and FreeBSD, on a socket
+in a directory only its account can enter (`listen-socket-file`). Its
+options are
+[`docs/generated/shekyl-rpc-tunnel_options.md`](generated/shekyl-rpc-tunnel_options.md).
+
+Whatever reaches the tunnel's listener acts with the grants its key is
+enrolled for. On the loopback port the tunnel answers only requests whose
+`Content-Type` is `application/json` and that are addressed to its IP
+address or `localhost`, as the wallet RPC does, so a web page in your
+browser can neither drive the node through it nor read its answers. Where
+your program can use a socket, prefer it: only the tunnel's account can
+reach it.
+
+**Until the tunnel runs as a service on Windows and macOS (RT-W14):**
+
+- **Do not run the tunnel under the same account as a node.** On Windows
+  and macOS the tunnel runs as the user who starts it. Under the account
+  that runs a node, it can read that account's files, the node's console
+  key among them, so the grants you enrolled the tunnel for no longer limit
+  what a fault in it could do. Run it under another account, or on another
+  computer. On Linux and FreeBSD the shipped unit and rc.d script run it as
+  its own account, `shekyl-tunnel`.
+- **On Windows, the tunnel's port is open to every program on the
+  computer**, every user's included: there is no socket in its place on
+  Windows. Enroll the tunnel for the fewest grants its programs need, and
+  do not run it on a computer other people use.
 
 ---
 

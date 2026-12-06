@@ -184,12 +184,22 @@ fn consumer_call(listen: &str, method: &str) -> (u16, String) {
 }
 
 fn try_consumer_call(listen: &str, method: &str) -> std::io::Result<(u16, String)> {
+    try_consumer_send(listen, method, "application/json", "localhost")
+}
+
+/// [`try_consumer_call`], sent with `content_type` and addressed to `host`.
+fn try_consumer_send(
+    listen: &str,
+    method: &str,
+    content_type: &str,
+    host: &str,
+) -> std::io::Result<(u16, String)> {
     let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{}}}}"#);
     let mut tcp = std::net::TcpStream::connect(listen)?;
     tcp.set_read_timeout(Some(Duration::from_secs(30)))?;
     write!(
         tcp,
-        "POST /json_rpc HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n\
+        "POST /json_rpc HTTP/1.1\r\nhost: {host}\r\ncontent-type: {content_type}\r\n\
          content-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     )?;
@@ -384,6 +394,26 @@ fn enroll_dial_call_revoke_and_a_refused_call_after() {
     let (status, body) = consumer_call(&listen, "version");
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("\"result\""), "{body}");
+
+    // The browser boundary on the TCP listener (Rick, 2026-12-06): a
+    // `text/plain` POST and a request addressed by a name DNS could
+    // re-point are refused with their own codes; the IP literals are
+    // carried to the node. Red edit: run the TCP listener's accept loop as
+    // `Reach::ThisAccount`.
+    let send = |content_type: &str, host: &str| {
+        try_consumer_send(&listen, "version", content_type, host).expect("the tunnel listens")
+    };
+    let (status, body) = send("text/plain", "localhost");
+    assert_eq!(status, 415, "{body}");
+    assert!(body.contains("rpc.request.media_type"), "{body}");
+    let (status, body) = send("application/json", "evil.example");
+    assert_eq!(status, 421, "{body}");
+    assert!(body.contains("rpc.request.host"), "{body}");
+    for host in [listen.as_str(), "[::1]"] {
+        let (status, body) = send("application/json", host);
+        assert_eq!(status, 200, "{host}: {body}");
+        assert!(body.contains("\"result\""), "{host}: {body}");
+    }
 
     // A service manager's stop: a second tunnel, as the unit and the rc.d
     // script stop one, ends cleanly on SIGTERM sent the moment it says it
