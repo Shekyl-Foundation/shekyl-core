@@ -44,7 +44,7 @@ by review, not mirrored.
 
 ## Decided
 
-- **CA-1's crypto-bigint 0.5** (`CRYPTO_AUDIT.md` §1): removed, by Rick's brief of 2026-12-04, Part C,
-  on the inventory in `CRYPTO_AUDIT.md` §1.1: `Field25519` on fiat-crypto's arithmetic, a first-party
+- **CA-1's crypto-bigint 0.5** (`CRYPTO_AUDIT.md` §1): to be removed by Part C (#1632), by Rick's brief
+  of 2026-12-04, on the inventory in `CRYPTO_AUDIT.md` §1.1: `Field25519` on fiat-crypto's arithmetic, a first-party
   limb module for `shekyl-helioselene`, the public constants on the new field types, and
   `shekyl-ciphersuite` trimmed to its trait and the Ed25519 and Ristretto suites.
