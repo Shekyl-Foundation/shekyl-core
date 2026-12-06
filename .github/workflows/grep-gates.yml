@@ -348,10 +348,6 @@ jobs:
             python3 scripts/ci/check_feature_gated_members.py --selftest
           run_one "A feature never changes a public type's shape (rule 125)" \
             python3 scripts/ci/check_feature_gated_members.py
-          run_one "Every crate root denies unsafe_code (selftest)" \
-            python3 scripts/ci/check_unsafe_code_lint.py --selftest
-          run_one "Every crate root denies unsafe_code (rule 45)" \
-            python3 scripts/ci/check_unsafe_code_lint.py
           run_one "RandomX symbol-isolation negatives (rule 50)" \
             scripts/ci/test_check_randomx_symbol_isolation.sh
           run_one "§94: transit provenance marker outlives its constant" \

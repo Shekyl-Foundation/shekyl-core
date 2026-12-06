@@ -905,14 +905,14 @@ overflow-checks = true
 overflow-checks = true
 
 [workspace.lints.rust]
-# Rule 45: no crate needs `unsafe` for its logic. Each crate root also says
-# `#![deny(unsafe_code)]`; this entry reaches the roots that line cannot, every
-# integration test, bench, example and build script of a member that inherits
-# the workspace's lints. A member that does not inherit them carries the same
-# entry in its own `[lints.rust]` (scripts/ci/check_unsafe_code_lint.py holds
-# every member to one or the other). `deny`, not `forbid`: an item that calls
-# the operating system or a C library allows it, with a `// SAFETY:` comment,
-# and so do the two crates rule 145 names, at their root.
+# Rule 45: no crate needs `unsafe` for its logic. Each library and binary root
+# also says `#![deny(unsafe_code)]`; this entry reaches the roots that line does
+# not, every integration test, bench, example and build script of a member that
+# inherits the workspace's lints. A member that does not inherit them, and every
+# package outside the workspace, carries the same entry in its own
+# `[lints.rust]` (rule 145; scripts/ci/check_unsafe_code_denied.py holds it).
+# `deny`, not `forbid`: an item or module that calls the operating system or a
+# C library allows it, with a `// SAFETY:` comment.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

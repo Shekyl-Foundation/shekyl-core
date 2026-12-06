@@ -1,5 +1,5 @@
 ---
-description: "shekyl-core's part of the Rust lint checks (45): no crate lifts the unsafe_code deny at its root, the gate that holds it, and the kinds of code that carry unsafe."
+description: "shekyl-core's part of the Rust lint checks (45): every target takes the unsafe_code deny from its manifest, no crate lifts it at its root, the gate that holds it, and the kinds of code that carry unsafe."
 globs:
   - "**/*.rs"
   - "**/Cargo.toml"
@@ -12,18 +12,30 @@ Estate rule [`45-rust-lint-checks`](45-rust-lint-checks.mdc) holds in every Shek
 This rule holds the part of it that only shekyl-core has: the gate that holds
 the `unsafe_code` deny, and the kinds of code here that carry `unsafe`.
 
-## No crate lifts the deny at its root
+## Every target takes the deny, and no crate lifts it at its root
 
-Every library and binary root in the workspace carries
-`#![deny(unsafe_code)]`, and none weakens it again: no `allow`, `warn` or
-`expect` of `unsafe_code` at a root, bare or under a `cfg_attr`. There is no
-crate-level exception. A crate whose job is to call C or the operating system
-allows `unsafe_code` on the module or item that makes the call, as rule 45
-says for every crate.
+- **From the manifest, for every target.** `rust/Cargo.toml` sets
+  `[workspace.lints.rust] unsafe_code = "deny"`, which the compiler applies to
+  every target of a member: library, binaries, integration tests, benches,
+  examples and build script. Each member inherits it (`[lints] workspace =
+  true`) or sets `[lints.rust] unsafe_code` to `deny` or `forbid` itself.
+  Each Rust package outside the workspace (the fuzz crates, the
+  constant-time probes under `docs/formal/checkct/`) sets it itself.
+- **At the root, for what ships.** Every library and binary root of a
+  workspace member carries `#![deny(unsafe_code)]`, as rule 45 says.
+- **Never lifted.** No root of any target kind, in the workspace or outside
+  it, weakens the lint: no `allow`, `warn` or `expect` of `unsafe_code` among
+  a root's inner attributes, bare or under a `cfg_attr`. There is no
+  crate-level exception. A crate whose job is to call C or the operating
+  system allows `unsafe_code` on the module or item that makes the call, as
+  rule 45 says for every crate.
 
-`scripts/ci/check_unsafe_code_denied.py` holds this on every pull request. It
-reads the roots `cargo metadata` names and asserts it read some (rule 47), and
-its `--selftest` plants each violation and proves it is reported.
+`scripts/ci/check_unsafe_code_denied.py` holds all three on every pull
+request. It reads the workspace's roots from `cargo metadata`, finds the
+packages outside the workspace by walking the tree and reads each one's, and
+asserts it read both (rule 47). Its `--selftest` plants each violation, among
+them a `cfg_attr` allow on a test root and on a build script, and proves it is
+reported.
 
 ## The kinds of code that carry `unsafe`
 

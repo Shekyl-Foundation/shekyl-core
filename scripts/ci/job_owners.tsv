@@ -118,7 +118,6 @@ scripts/ci/check_transit_marker.sh	grep-gates:grep-gates
 scripts/ci/check_tx_weight_literals.py	docs-gates:check-doc-links
 scripts/ci/check_unbounded_device_read.sh	grep-gates:grep-gates
 scripts/ci/check_unsafe_code_denied.py	rust-audit-test:rust-audit-and-test
-scripts/ci/check_unsafe_code_lint.py	grep-gates:grep-gates
 scripts/ci/check_vacated_rule_numbers.py	grep-gates:grep-gates
 scripts/ci/check_wallet_rpc_liveness.sh	wallet-rpc-liveness:wallet-rpc-liveness
 scripts/ci/check_wire_raw_hash_surface.py	docs-gates:check-doc-links

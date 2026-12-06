@@ -3,7 +3,7 @@
 #
 # All rights reserved.
 # BSD-3-Clause
-"""Every crate root in the workspace denies `unsafe_code`.
+"""Every crate root denies `unsafe_code`, and nothing lifts the deny.
 
 # The rule
 
@@ -19,14 +19,28 @@ review found the gap one PR at a time.
 
 # What is held
 
-For every workspace package, every library and binary target's root file
-(`cargo metadata` says which files those are) carries `#![deny(unsafe_code)]`
-or `#![forbid(unsafe_code)]` among the inner attributes that open it. A
-`cfg_attr` deny does not count: it denies on some platforms only. No root
-weakens the lint again: no `allow`, `warn` or `expect` of `unsafe_code`,
-bare or under a `cfg_attr`. A later level
-overrides the deny, and a platform's `cfg_attr` does so where a Linux clippy
-run never looks.
+Three things, over the workspace and over every Rust package outside it (the
+fuzz crates and the constant-time probes under `docs/formal/checkct/`):
+
+1. **Every package takes the lint from its manifest.** `rust/Cargo.toml`
+   sets `[workspace.lints.rust] unsafe_code = "deny"`, which the compiler
+   applies to every target of a member: library, binaries, integration
+   tests, benches, examples and build script. Each member inherits it
+   (`[lints] workspace = true`) or sets `[lints.rust] unsafe_code` to
+   `deny` or `forbid` itself. A package outside the workspace sets it
+   itself.
+2. **No root of any target kind weakens it:** no `allow`, `warn` or
+   `expect` of `unsafe_code` among the inner attributes that open a root,
+   bare or under a `cfg_attr`. A later level overrides the deny, and a
+   platform's `cfg_attr` does so where a Linux clippy run never looks.
+3. **Every library and binary root of a workspace member carries
+   `#![deny(unsafe_code)]`** (or `forbid`) among the inner attributes that
+   open it, as rule 45 words the rule. A `cfg_attr` deny does not count: it
+   denies on some platforms only.
+
+`cargo metadata` says which files are roots. Packages outside the workspace
+are found by walking the tree for `Cargo.toml` files (build output and hidden
+directories pruned), and each is read with its own `cargo metadata`.
 
 The attributes are read as token trees, not matched as text: string and
 char literals are read past, so a parenthesis or bracket in a
@@ -34,14 +48,12 @@ char literals are read past, so a parenthesis or bracket in a
 argument only, and a `cfg_attr` nested in another is read at any depth. An
 attribute that does not close is a failure, not a skip.
 
-Tests, benches, examples and build scripts are out of scope: none ships, and
-none carries the deny anywhere in the workspace.
-
 # Rule 47
 
-The gate asserts its subject: `cargo metadata` named workspace packages, and
-the scan read library and binary roots from them. `--selftest` plants each violation in a scratch tree and
-proves it is reported, and proves the passing shapes pass.
+The gate asserts its subject: `cargo metadata` named workspace packages, the
+scan read library and binary roots from them, and the walk found packages
+outside the workspace. `--selftest` plants each violation in a scratch tree
+and proves it is reported, and proves the passing shapes pass.
 
 Exit status is the verdict (rule 46): 0 held, 1 a violation or a refusal.
 """
@@ -53,11 +65,22 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
-# The target kinds whose root is a crate that can ship or be depended on.
+# The target kinds whose root is a crate that can ship or be depended on: each
+# carries the deny itself (rule 45). Every other kind (test, bench, example,
+# custom-build) takes it from the manifest, and is held only to not weaken it.
 ROOT_KINDS = frozenset({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro", "bin"})
+
+# A package's own `[lints.rust] unsafe_code` may be at least as strict as the
+# workspace's.
+OWN_LEVELS = frozenset({"deny", "forbid"})
+
+# Directories the walk for packages outside the workspace does not enter:
+# build output and dependency caches, never a tracked package.
+PRUNED_DIRS = frozenset({"target", "node_modules", "build"})
 
 LEVELS = frozenset({"deny", "forbid", "allow", "warn", "expect"})
 WEAKER = frozenset({"allow", "warn", "expect"})
@@ -223,67 +246,151 @@ def lint_levels(attrs: list[list]) -> tuple[set[str], set[str]]:
     return always, some
 
 
-def check(metadata: dict) -> tuple[list[str], int]:
-    """The violations, and how many roots were read."""
+def _level(entry: object) -> str | None:
+    """A lint entry's level, written `"deny"` or `{ level = "deny", ... }`."""
+    if isinstance(entry, str):
+        return entry
+    if isinstance(entry, dict) and isinstance(entry.get("level"), str):
+        return entry["level"]
+    return None
+
+
+def manifest_failure(manifest: dict, where: str, in_workspace: bool) -> str | None:
+    """Why the manifest gives its package no `unsafe_code` deny, or None if it does."""
+    lints = manifest.get("lints")
+    lints = lints if isinstance(lints, dict) else {}
+    if in_workspace and lints.get("workspace") is True:
+        return None
+    rust = lints.get("rust")
+    if isinstance(rust, dict) and _level(rust.get("unsafe_code")) in OWN_LEVELS:
+        return None
+    if in_workspace:
+        return (
+            f"{where}: neither inherits the workspace's lints (`[lints] workspace = true`) nor sets "
+            '`[lints.rust] unsafe_code = "deny"`; none of its targets takes the lint (rule 145)'
+        )
+    return (
+        f'{where}: a package outside the workspace without `[lints.rust] unsafe_code = "deny"`; '
+        "none of its targets takes the lint (rule 145)"
+    )
+
+
+def _read_toml(path: str, where: str, failures: list[str]) -> dict | None:
+    try:
+        with open(path, "rb") as fh:
+            return tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        failures.append(f"{where}: the manifest does not read ({err})")
+        return None
+
+
+def _check_package(p: dict, in_workspace: bool, failures: list[str]) -> int:
+    """Hold one package's manifest and roots; the number of library and binary roots read."""
+    where = os.path.relpath(p["manifest_path"], ROOT)
+    manifest = _read_toml(p["manifest_path"], where, failures)
+    if manifest is not None:
+        failure = manifest_failure(manifest, where, in_workspace)
+        if failure:
+            failures.append(failure)
+    read = 0
+    for t in p["targets"]:
+        shipped = bool(ROOT_KINDS.intersection(t["kind"]))
+        read += shipped
+        path = t["src_path"]
+        where = os.path.relpath(path, ROOT)
+        with open(path, encoding="utf-8") as fh:
+            try:
+                always, conditional = lint_levels(inner_attributes(fh.read()))
+            except Unreadable as err:
+                failures.append(f"{where}: its inner attributes do not read ({err})")
+                continue
+        # A later or conditional level overrides the deny (on some builds only, for a
+        # `cfg_attr`, which a Linux clippy run never sees), so any weaker level is refused,
+        # at the root of every target kind.
+        weakened = sorted((always | conditional) & WEAKER)
+        if weakened:
+            failures.append(
+                f"{where}: `{'`, `'.join(weakened)}(unsafe_code)` at a crate root"
+                f"{' under a cfg_attr' if conditional & WEAKER else ''}; no crate lifts the deny "
+                "at its root (rule 145). Scope the allow to the item or module that needs it"
+            )
+        elif in_workspace and shipped and not always & {"deny", "forbid"}:
+            failures.append(f"{where}: no `#![deny(unsafe_code)]` at the crate root (rule 125)")
+    return read
+
+
+def check(metadata: dict, outside: list[dict] = ()) -> tuple[list[str], int]:
+    """The violations, and how many workspace library and binary roots were read.
+
+    `metadata` is the workspace's `cargo metadata`; `outside` holds one per package
+    outside it."""
+    failures: list[str] = []
+    workspace_manifest = os.path.join(metadata["workspace_root"], "Cargo.toml")
+    where = os.path.relpath(workspace_manifest, ROOT)
+    ws = _read_toml(workspace_manifest, where, failures)
+    if ws is not None:
+        entry = ws.get("workspace", {}).get("lints", {}).get("rust", {}).get("unsafe_code")
+        if _level(entry) != "deny":
+            failures.append(f'{where}: `[workspace.lints.rust] unsafe_code` is {entry!r}, not "deny" (rule 145)')
     members = set(metadata["workspace_members"])
     packages = [p for p in metadata["packages"] if p["id"] in members]
-    failures: list[str] = []
     read = 0
     for p in sorted(packages, key=lambda p: p["name"]):
-        for t in p["targets"]:
-            if not ROOT_KINDS.intersection(t["kind"]):
-                continue
-            path = t["src_path"]
-            read += 1
-            where = os.path.relpath(path, ROOT)
-            with open(path, encoding="utf-8") as fh:
-                try:
-                    always, conditional = lint_levels(inner_attributes(fh.read()))
-                except Unreadable as err:
-                    failures.append(f"{where}: its inner attributes do not read ({err})")
-                    continue
-            # A later or conditional level overrides the deny (on some builds only, for a
-            # `cfg_attr`, which a Linux clippy run never sees), so any weaker level is refused.
-            weakened = sorted((always | conditional) & WEAKER)
-            if weakened:
-                failures.append(
-                    f"{where}: `{'`, `'.join(weakened)}(unsafe_code)` at a crate root"
-                    f"{' under a cfg_attr' if conditional & WEAKER else ''}; no crate lifts the deny "
-                    "at its root (rule 145). Scope the allow to the item or module that needs it"
-                )
-            elif not always & {"deny", "forbid"}:
-                failures.append(f"{where}: no `#![deny(unsafe_code)]` at the crate root (rule 125)")
+        read += _check_package(p, True, failures)
+    for meta in outside:
+        for p in meta["packages"]:
+            _check_package(p, False, failures)
     return failures, read
 
 
-def metadata(manifest_dir: str) -> dict:
+def outside_manifests(root: str, workspace_manifests: set[str]) -> list[str]:
+    """Every `Cargo.toml` under `root` that is neither a workspace member's nor the workspace's."""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in PRUNED_DIRS and not d.startswith("."))
+        if "Cargo.toml" in filenames:
+            path = os.path.join(dirpath, "Cargo.toml")
+            if os.path.realpath(path) not in workspace_manifests:
+                found.append(path)
+    return found
+
+
+def metadata(manifest_path: str) -> dict:
     out = subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-        cwd=manifest_dir,
+        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest_path],
         capture_output=True,
         text=True,
     )
     if out.returncode != 0:
-        raise RuntimeError(f"cargo metadata failed:\n{out.stderr}")
+        raise RuntimeError(f"cargo metadata failed for {os.path.relpath(manifest_path, ROOT)}:\n{out.stderr}")
     return json.loads(out.stdout)
 
 
 def gate() -> int:
     try:
-        meta = metadata(os.path.join(ROOT, "rust"))
+        meta = metadata(os.path.join(ROOT, "rust", "Cargo.toml"))
+        known = {os.path.realpath(p["manifest_path"]) for p in meta["packages"]}
+        known.add(os.path.realpath(os.path.join(meta["workspace_root"], "Cargo.toml")))
+        others = [metadata(m) for m in outside_manifests(ROOT, known)]
     except RuntimeError as err:
         print(f"unsafe_code deny: REFUSED: {err}", file=sys.stderr)
         return 1
-    failures, read = check(meta)
+    failures, read = check(meta, others)
     if read == 0:
         print("unsafe_code deny: REFUSED: cargo metadata named no library or binary root", file=sys.stderr)
         return 1
+    if not others:
+        print("unsafe_code deny: REFUSED: the walk found no package outside the workspace "
+              "(the fuzz crates and the checkct probes are this gate's subject too)", file=sys.stderr)
+        return 1
+    members = len(meta["workspace_members"])
     if failures:
-        print(f"unsafe_code deny: {len(failures)} violation(s) in {read} crate roots:")
+        print(f"unsafe_code deny: {len(failures)} violation(s):")
         for f in failures:
             print(f"  {f}")
         return 1
-    print(f"unsafe_code deny: all {read} library and binary roots deny `unsafe_code`")
+    print(f"unsafe_code deny: {members} workspace members and {len(others)} packages outside it take the "
+          f"lint from their manifests; no root weakens it; all {read} library and binary roots deny it")
     return 0
 
 
@@ -296,21 +403,47 @@ def selftest() -> int:
         print(f"selftest: {name}: {'as required' if ok else 'WRONG'}")
         wrong += 0 if ok else 1
 
+    inherit = '[package]\nname = "p"\n\n[lints]\nworkspace = true\n'
+    ws_deny = '[workspace]\n\n[workspace.lints.rust]\nunsafe_code = "deny"\n'
+
     with tempfile.TemporaryDirectory() as tmp:
 
-        def meta(roots: dict[str, tuple[str, str, str]]) -> dict:
-            """roots: file name -> (package, kind, source text)."""
+        def write(path: str, text: str) -> str:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(text)
+            return path
+
+        def packages(base: str, roots: dict[str, tuple[str, str, str]], manifests: dict[str, str]) -> list[dict]:
+            """roots: file name -> (package, kind, source text); manifests: package -> manifest text."""
             pkgs: dict[str, list[dict]] = {}
             for fname, (pkg, kind, text) in roots.items():
-                path = os.path.join(tmp, fname)
-                with open(path, "w") as fh:
-                    fh.write(text)
+                path = write(os.path.join(base, pkg, fname), text)
                 pkgs.setdefault(pkg, []).append({"kind": [kind], "src_path": path})
-            packages = [{"id": f"{n} 0.1", "name": n, "targets": ts} for n, ts in pkgs.items()]
-            return {"workspace_members": [p["id"] for p in packages], "packages": packages}
+            for pkg in manifests:
+                pkgs.setdefault(pkg, [])
+            out = []
+            for n, ts in pkgs.items():
+                manifest = write(os.path.join(base, n, "Cargo.toml"), manifests.get(n, inherit))
+                out.append({"id": f"{n} 0.1", "name": n, "targets": ts, "manifest_path": manifest})
+            return out
 
-        def violations(roots: dict[str, tuple[str, str, str]]) -> list[str]:
-            return check(meta(roots))[0]
+        def meta(roots: dict[str, tuple[str, str, str]], manifests: dict[str, str] | None = None,
+                 ws: str = ws_deny) -> dict:
+            base = os.path.join(tmp, "ws")
+            write(os.path.join(base, "Cargo.toml"), ws)
+            pkgs = packages(base, roots, manifests or {})
+            return {"workspace_root": base, "workspace_members": [p["id"] for p in pkgs], "packages": pkgs}
+
+        def violations(roots: dict[str, tuple[str, str, str]], manifests: dict[str, str] | None = None,
+                       ws: str = ws_deny, outside: dict | None = None) -> list[str]:
+            """outside: package -> (manifest text, {file name: (kind, source text)})."""
+            others = [
+                {"packages": packages(os.path.join(tmp, "out"),
+                                      {f: (pkg, k, t) for f, (k, t) in files.items()}, {pkg: text})}
+                for pkg, (text, files) in (outside or {}).items()
+            ]
+            return check(meta(roots, manifests, ws), others)[0]
 
         header = "// Copyright\n//! Docs.\n/* block\n comment */\n"
         expect("a denying library root passes",
@@ -359,12 +492,77 @@ def selftest() -> int:
         expect("a cfg_attr allowing another lint beside the deny passes",
                violations({"a.rs": ("a", "lib",
                                     "#![deny(unsafe_code)]\n#![cfg_attr(not(windows), allow(unused))]\n")}) == [])
-        expect("a test, bench, example or build script is out of scope",
+        expect("a test, bench, example or build script need not carry the deny itself",
                violations({f"{k}.rs": ("a", k, "fn main() {}\n")
                            for k in ("test", "bench", "example", "custom-build")}) == [])
         expect("a root allow in a crate that calls C is reported like any other",
                len(violations({"r.rs": ("randomx-v2-sys", "lib",
                                         "// The C reference's bindings.\n#![allow(unsafe_code)]\n")})) == 1)
+
+        # Every root of every target kind: none weakens the lint.
+        for kind in ("test", "bench", "example", "custom-build"):
+            expect(f"a {kind} root allow is reported",
+                   len(violations({"t.rs": ("a", kind, "#![allow(unsafe_code)]\n")})) == 1)
+        expect("a test root's cfg_attr allow is reported",
+               len(violations({"t.rs": ("a", "test", "#![cfg_attr(unix, allow(unsafe_code))]\nfn t() {}\n")})) == 1)
+        expect("a build script's cfg_attr allow is reported",
+               len(violations({"build.rs": ("a", "custom-build",
+                                            "#![cfg_attr(windows, allow(unsafe_code))]\nfn main() {}\n")})) == 1)
+        expect("a bench root's expect is reported",
+               len(violations({"b.rs": ("a", "bench", "#![expect(unsafe_code)]\n")})) == 1)
+        expect("an example root's warn is reported",
+               len(violations({"e.rs": ("a", "example", "#![warn(unsafe_code)]\n")})) == 1)
+        expect("an item allow in a test passes",
+               violations({"t.rs": ("a", "test", "#[allow(unsafe_code)]\nfn t() {}\n")}) == [])
+
+        # Every package takes the lint from its manifest.
+        lib = {"a.rs": ("a", "lib", "#![deny(unsafe_code)]\n")}
+        own = '[package]\nname = "a"\n\n[lints.rust]\nunsafe_code = "{}"\n'
+        expect("a member that inherits the workspace's lints passes", violations(lib) == [])
+        expect("a member with its own deny passes", violations(lib, {"a": own.format("deny")}) == [])
+        expect("a member with its own forbid passes", violations(lib, {"a": own.format("forbid")}) == [])
+        expect("a member with its own deny as a table passes",
+               violations(lib, {"a": '[package]\nname = "a"\n\n[lints.rust]\n'
+                                     'unsafe_code = { level = "deny", priority = 1 }\n'}) == [])
+        expect("a member that takes no lint is reported",
+               len(violations(lib, {"a": '[package]\nname = "a"\n'})) == 1)
+        expect("a member whose own entry warns is reported",
+               len(violations(lib, {"a": own.format("warn")})) == 1)
+        expect("a member that inherits nothing but other lints is reported",
+               len(violations(lib, {"a": '[package]\nname = "a"\n\n[lints.clippy]\npedantic = "warn"\n'})) == 1)
+        expect("a workspace without the entry is reported", len(violations(lib, ws="[workspace]\n")) == 1)
+        expect("a workspace whose entry warns is reported",
+               len(violations(lib, ws='[workspace]\n\n[workspace.lints.rust]\nunsafe_code = "warn"\n')) == 1)
+        expect("a manifest that does not parse is reported",
+               len(violations(lib, {"a": "[package\n"})) == 1)
+
+        # Packages outside the workspace: their own entry, and no root weakens it.
+        out_own = '[package]\nname = "f"\n\n[workspace]\n\n[lints.rust]\nunsafe_code = "deny"\n'
+        fuzz = {"fuzz_targets/t.rs": ("bin", "#![no_main]\nfn t() {}\n")}
+        expect("an outside package with its own deny passes, its bin root without one",
+               violations(lib, outside={"f": (out_own, fuzz)}) == [])
+        expect("an outside package without the entry is reported",
+               len(violations(lib, outside={"f": ('[package]\nname = "f"\n\n[workspace]\n', fuzz)})) == 1)
+        expect("an outside package that only inherits its own empty workspace is reported",
+               len(violations(lib, outside={"f": ('[package]\nname = "f"\n\n[workspace]\n\n[lints]\n'
+                                                  'workspace = true\n', fuzz)})) == 1)
+        expect("an outside package's root allow is reported",
+               len(violations(lib, outside={"f": (out_own, {"m.rs": ("bin", "#![allow(unsafe_code)]\n")})})) == 1)
+        expect("an outside package's build script cfg_attr allow is reported",
+               len(violations(lib, outside={"f": (out_own, {"build.rs": (
+                   "custom-build", "#![cfg_attr(unix, allow(unsafe_code))]\n")})})) == 1)
+
+        # The walk for packages outside the workspace.
+        tree = os.path.join(tmp, "tree")
+        member = write(os.path.join(tree, "rust", "a", "Cargo.toml"), "")
+        ws_toml = write(os.path.join(tree, "rust", "Cargo.toml"), "")
+        fuzz_toml = write(os.path.join(tree, "rust", "a", "fuzz", "Cargo.toml"), "")
+        probe_toml = write(os.path.join(tree, "docs", "probe", "Cargo.toml"), "")
+        write(os.path.join(tree, "rust", "target", "x", "Cargo.toml"), "")
+        write(os.path.join(tree, ".git", "y", "Cargo.toml"), "")
+        found = outside_manifests(tree, {os.path.realpath(member), os.path.realpath(ws_toml)})
+        expect("the walk finds the packages outside the workspace and nothing else",
+               sorted(found) == sorted([fuzz_toml, probe_toml]))
 
     print(f"selftest: {'ok' if not wrong else f'FAILED ({wrong} wrong)'}")
     return 1 if wrong else 0
