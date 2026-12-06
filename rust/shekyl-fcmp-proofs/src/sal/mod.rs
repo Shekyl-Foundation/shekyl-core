@@ -14,7 +14,7 @@ use shekyl_ciphersuite::{
 };
 use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 
-use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, T};
+use shekyl_curve_generators::ed25519;
 use shekyl_types::TxSignableHash;
 
 use crate::{Input, Output};
@@ -171,9 +171,9 @@ impl RerandomizedOutput {
         r_r_i: <Ed25519 as Ciphersuite>::F,
         r_c: <Ed25519 as Ciphersuite>::F,
     ) -> RerandomizedOutput {
-        let O_tilde = output.O() + (EdwardsPoint(*T) * r_o);
-        let I_tilde = output.I() + (EdwardsPoint(*FCMP_PLUS_PLUS_U) * r_i);
-        let R = (EdwardsPoint(*FCMP_PLUS_PLUS_V) * r_i) + (EdwardsPoint(*T) * r_r_i);
+        let O_tilde = output.O() + (*ed25519::T * r_o);
+        let I_tilde = output.I() + (*ed25519::FCMP_PLUS_PLUS_U * r_i);
+        let R = (*ed25519::FCMP_PLUS_PLUS_V * r_i) + (*ed25519::T * r_r_i);
         let C_tilde = output.C() + (<Ed25519 as Ciphersuite>::generator() * r_c);
 
         RerandomizedOutput {
@@ -267,7 +267,7 @@ impl OpenedInputTuple {
     ) -> Option<OpenedInputTuple> {
         // Verify the opening is consistent.
         let mut y_tilde = rerandomized_output.r_o + y;
-        if (<Ed25519 as Ciphersuite>::generator() * x) + (EdwardsPoint(*T) * y_tilde)
+        if (<Ed25519 as Ciphersuite>::generator() * x) + (*ed25519::T * y_tilde)
             != rerandomized_output.input.O_tilde
         {
             y_tilde.zeroize();
@@ -347,9 +347,9 @@ impl SpendAuthAndLinkability {
         opening: &OpenedInputTuple,
     ) -> (<Ed25519 as Ciphersuite>::G, SpendAuthAndLinkability) {
         let G = <Ed25519 as Ciphersuite>::G::generator();
-        let T_ = EdwardsPoint(*T);
-        let U = EdwardsPoint(*FCMP_PLUS_PLUS_U);
-        let V = EdwardsPoint(*FCMP_PLUS_PLUS_V);
+        let T_ = *ed25519::T;
+        let U = *ed25519::FCMP_PLUS_PLUS_U;
+        let V = *ed25519::FCMP_PLUS_PLUS_V;
 
         let L = (opening.input.I_tilde * opening.x) - (U * (opening.r_i * opening.x));
 
@@ -425,9 +425,9 @@ impl SpendAuthAndLinkability {
         L: <Ed25519 as Ciphersuite>::G,
     ) {
         let G = <Ed25519 as Ciphersuite>::G::generator();
-        let T_ = EdwardsPoint(*T);
-        let U = EdwardsPoint(*FCMP_PLUS_PLUS_U);
-        let V = EdwardsPoint(*FCMP_PLUS_PLUS_V);
+        let T_ = *ed25519::T;
+        let U = *ed25519::FCMP_PLUS_PLUS_U;
+        let V = *ed25519::FCMP_PLUS_PLUS_V;
 
         let e = Self::challenge(
             signable_tx_hash,

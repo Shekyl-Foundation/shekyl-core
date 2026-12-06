@@ -206,15 +206,37 @@ macro_rules! dalek_group {
     $BASEPOINT_POINT: ident,
     $BASEPOINT_TABLE: ident
   ) => {
-        /// Wrapper around the dalek Point type.
+        /// An element of the prime-order subgroup, over the dalek point type.
         ///
-        /// All operations will be restricted to a prime-order subgroup (equivalent to the group itself
-        /// in the case of Ristretto). The exposure of the internal element does allow bypassing this
-        /// however, which may lead to undefined/computationally-unsafe behavior, and is entirely at
-        /// the user's risk.
+        /// Every operation keeps a value in the subgroup. The field is private, so a
+        /// value is made in one of three ways: decoded and tested
+        /// ([`GroupEncoding::from_bytes`]), from a dalek point and tested
+        /// ([`$Point::from_dalek`]), or from a dalek point with the test skipped
+        /// ([`$Point::from_dalek_unchecked`]), which every caller justifies where it
+        /// calls it. Reading the dalek point goes through [`Deref`].
         #[derive(Clone, Copy, PartialEq, Eq, Debug, Zeroize)]
-        pub struct $Point(pub $DPoint);
+        pub struct $Point($DPoint);
         deref_borrow!($Point, $DPoint);
+
+        impl $Point {
+            /// `point` as an element of the prime-order subgroup, or none when it has a
+            /// torsion component: the test [`GroupEncoding::from_bytes`] applies to a
+            /// decoded point, for a point computed in dalek.
+            #[must_use]
+            pub fn from_dalek(point: $DPoint) -> CtOption<Self> {
+                CtOption::new(Self(point), choice($torsion_free(point)))
+            }
+
+            /// `point` taken as an element of the prime-order subgroup without the
+            /// torsion test. Every operation on the result assumes it is in the
+            /// subgroup. A caller states why it is (a cofactor-cleared hash, a
+            /// multiple of a prime-order generator), or why a point outside it is
+            /// meant (the FCMP++ padding leaf).
+            #[must_use]
+            pub const fn from_dalek_unchecked(point: $DPoint) -> Self {
+                Self(point)
+            }
+        }
         constant_time!($Point, $DPoint);
         math_neg!($Point, Scalar, $DPoint::add, $DPoint::sub, $DPoint::mul);
 

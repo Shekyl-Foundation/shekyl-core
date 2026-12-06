@@ -19,7 +19,7 @@ use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 use shekyl_helioselene::{Helios, Selene};
 use shekyl_multiexp::multiexp_vartime;
 
-use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, T};
+use shekyl_curve_generators::ed25519;
 
 use crate::{
     fcmps::{Branches, CBlind, Fcmp, IBlind, IBlindBlind, OBlind, OutputBlinds, Path, TreeRoot},
@@ -60,7 +60,7 @@ struct Leaf {
 fn make_leaf() -> Leaf {
     let x = Scalar::random(&mut OsRng);
     let y = Scalar::random(&mut OsRng);
-    let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+    let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
     let I = EdwardsPoint::random(&mut OsRng);
     let C = EdwardsPoint::random(&mut OsRng);
     Leaf {
@@ -131,18 +131,18 @@ fn tree_and_fcmp(
         });
         blinds.push(OutputBlinds::new(
             OBlind::new(
-                EdwardsPoint(*T),
+                *ed25519::T,
                 ScalarDecomposition::new(rerandomized.o_blind()).unwrap(),
             )
             .unwrap(),
             IBlind::new(
-                EdwardsPoint(*FCMP_PLUS_PLUS_U),
-                EdwardsPoint(*FCMP_PLUS_PLUS_V),
+                *ed25519::FCMP_PLUS_PLUS_U,
+                *ed25519::FCMP_PLUS_PLUS_V,
                 ScalarDecomposition::new(rerandomized.i_blind()).unwrap(),
             )
             .unwrap(),
             IBlindBlind::new(
-                EdwardsPoint(*T),
+                *ed25519::T,
                 ScalarDecomposition::new(rerandomized.i_blind_blind()).unwrap(),
             )
             .unwrap(),

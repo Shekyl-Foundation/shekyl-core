@@ -475,7 +475,8 @@ impl SalSigningParams {
         let rng = &mut rerandomization_seed.rng();
         let o = decode_point(spent.output_key).ok_or(FrostSalError::OutputKey)?;
         let c = decode_point(spent.commitment).ok_or(FrostSalError::Commitment)?;
-        let i = EdwardsPoint(shekyl_curve_generators::biased_hash_to_point(
+        // Unchecked: the hash to point clears the cofactor.
+        let i = EdwardsPoint::from_dalek_unchecked(shekyl_curve_generators::biased_hash_to_point(
             *spent.output_key,
         ));
         let output = Output::new(o, i, c).map_err(|_| FrostSalError::OutputKey)?;

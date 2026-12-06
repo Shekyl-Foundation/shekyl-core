@@ -112,6 +112,37 @@ pub static PQC_LEAF_COMMITMENT_G_K_TABLE: LazyLock<EdwardsBasepointTable> =
 pub static PQC_LEAF_COMMITMENT_J_TABLE: LazyLock<EdwardsBasepointTable> =
     LazyLock::new(|| EdwardsBasepointTable::create(&PQC_LEAF_COMMITMENT_J));
 
+/// The generators above as elements of the prime-order group
+/// ([`shekyl_ed25519::EdwardsPoint`]), for code that works over that type: one
+/// static per generator, beside the dalek one it wraps and named as it is.
+/// Each is a [`hash_to_point`] output, which clears the cofactor, so it is in
+/// the prime-order subgroup by construction; `tests::the_group_generators_are_torsion_free`
+/// holds each to that and to its dalek generator.
+pub mod ed25519 {
+    use shekyl_ed25519::EdwardsPoint;
+    use std_shims::sync::LazyLock;
+
+    /// [`super::T`].
+    pub static T: LazyLock<EdwardsPoint> =
+        LazyLock::new(|| EdwardsPoint::from_dalek_unchecked(*super::T));
+
+    /// [`super::FCMP_PLUS_PLUS_U`].
+    pub static FCMP_PLUS_PLUS_U: LazyLock<EdwardsPoint> =
+        LazyLock::new(|| EdwardsPoint::from_dalek_unchecked(*super::FCMP_PLUS_PLUS_U));
+
+    /// [`super::FCMP_PLUS_PLUS_V`].
+    pub static FCMP_PLUS_PLUS_V: LazyLock<EdwardsPoint> =
+        LazyLock::new(|| EdwardsPoint::from_dalek_unchecked(*super::FCMP_PLUS_PLUS_V));
+
+    /// [`super::PQC_LEAF_COMMITMENT_G_K`].
+    pub static PQC_LEAF_COMMITMENT_G_K: LazyLock<EdwardsPoint> =
+        LazyLock::new(|| EdwardsPoint::from_dalek_unchecked(*super::PQC_LEAF_COMMITMENT_G_K));
+
+    /// [`super::PQC_LEAF_COMMITMENT_J`].
+    pub static PQC_LEAF_COMMITMENT_J: LazyLock<EdwardsPoint> =
+        LazyLock::new(|| EdwardsPoint::from_dalek_unchecked(*super::PQC_LEAF_COMMITMENT_J));
+}
+
 /// Decompress a published PQC leaf commitment point and check it is a
 /// canonical, prime-order, non-identity point — the admission rule's content
 /// check for the `tx_extra` `0x07` field (`PL-D3`,

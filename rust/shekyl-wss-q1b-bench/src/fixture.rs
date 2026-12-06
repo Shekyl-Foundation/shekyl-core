@@ -38,7 +38,7 @@ use rand_core::OsRng;
 use shekyl_ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
 use shekyl_crypto_pq::derivation::derive_pqc_public_key;
 use shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf;
-use shekyl_curve_generators::T;
+use shekyl_curve_generators::ed25519;
 use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_fcmp::leaf::{PqcKeyScalar, PqcLeafScalar};
 use shekyl_fcmp::proof::{self, BranchLayer, KeyImage, ProveInput};
@@ -440,7 +440,7 @@ struct SpendMaterial {
 fn derive_spend() -> SpendMaterial {
     let x = Scalar::random(&mut OsRng);
     let y = Scalar::random(&mut OsRng);
-    let o = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+    let o = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
     let z = Scalar::random(&mut OsRng);
     let c = EdwardsPoint::random(&mut OsRng);
     SpendMaterial {

@@ -34,8 +34,7 @@ use shekyl_ciphersuite::group::ff::PrimeField;
 use shekyl_ciphersuite::group::{Group, GroupEncoding};
 use shekyl_ciphersuite::Ciphersuite;
 use shekyl_ct_balance::{check_commitment_masks, MaskSubject, OutputPointsError};
-use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J};
-use shekyl_curve_generators::{SELENE_HASH_INIT, T};
+use shekyl_curve_generators::{ed25519, SELENE_HASH_INIT};
 use shekyl_ec_divisors::DivisorCurve;
 use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_fcmp::proof::{
@@ -186,13 +185,12 @@ pub fn build_fixture<R: RngCore + CryptoRng>(
     for _ in 0..n_in {
         let x = Scalar::random(&mut *rng);
         let y = Scalar::random(&mut *rng);
-        let o = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+        let o = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
         let i = EdwardsPoint::random(&mut *rng);
         let c = EdwardsPoint::random(&mut *rng);
         let k = Scalar::random(&mut *rng);
         let r = Scalar::random(&mut *rng);
-        let cm = (EdwardsPoint(*PQC_LEAF_COMMITMENT_G_K) * k)
-            + (EdwardsPoint(*PQC_LEAF_COMMITMENT_J) * r);
+        let cm = (*ed25519::PQC_LEAF_COMMITMENT_G_K * k) + (*ed25519::PQC_LEAF_COMMITMENT_J * r);
         let h = <EdwardsPoint as DivisorCurve>::to_xy(cm)
             .expect("CM is not the identity")
             .0;
