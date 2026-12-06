@@ -593,6 +593,23 @@ impl ReferenceClaims {
         Self::named_in_window(view, connecting, &named)
     }
 
+    /// The claim for every header in CEN-I11's window at `connecting`, read
+    /// off `view` once: the claims any transaction judged at `connecting`
+    /// could be handed, since a transaction's claim is its reference's entry
+    /// here or none ([`Self::for_transaction`] selects the same entry). The
+    /// pool's shape: one read per tip serves every transaction it judges
+    /// there (`POOL_OWNER_ROUND.md` §5i, `RV-Q2`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_headers`].
+    pub fn in_window<'id, V: HeaderView<'id>>(
+        view: &V,
+        connecting: BlockHeight,
+    ) -> Result<Self, V::Fault> {
+        Self::window_where(view, connecting, |_| true)
+    }
+
     /// Claim every header in CEN-I11's window at `connecting` whose identity
     /// is in `named`, at its height with its `curve_tree_root`.
     fn named_in_window<'id, V: HeaderView<'id>>(
@@ -603,6 +620,17 @@ impl ReferenceClaims {
         if named.is_empty() {
             return Ok(Self::EMPTY);
         }
+        Self::window_where(view, connecting, |hash| named.contains(hash))
+    }
+
+    /// Claim every header in CEN-I11's window at `connecting` that `wanted`
+    /// keeps, at its height with its `curve_tree_root`. A height the view
+    /// answers `AboveTip` for is left unclaimed.
+    fn window_where<'id, V: HeaderView<'id>>(
+        view: &V,
+        connecting: BlockHeight,
+        wanted: impl Fn(&BlockHash) -> bool,
+    ) -> Result<Self, V::Fault> {
         let Some((oldest, newest)) = crate::rules::tx_against::admissible_references(connecting)
         else {
             return Ok(Self::EMPTY);
@@ -613,7 +641,7 @@ impl ReferenceClaims {
             let AtHeight::Recorded(record) = view.header_at(height)? else {
                 continue;
             };
-            if named.contains(&record.hash) {
+            if wanted(&record.hash) {
                 claims.insert(record.hash, height, record.header.curve_tree_root);
             }
         }

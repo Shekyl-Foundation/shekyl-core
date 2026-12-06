@@ -74,7 +74,7 @@ fn a_full_pool_refuses_at_or_below_its_cheapest_before_the_door() {
                 ReadScope::Shown,
                 UnixSeconds::from_raw(1),
                 &view,
-                &RuleSet::GENESIS,
+                &crate::door::AtTip::read(&view, RuleSet::GENESIS).expect("the tip's facts"),
                 &AdmissionPolicy::GENESIS,
             )
             .expect("no fault")
