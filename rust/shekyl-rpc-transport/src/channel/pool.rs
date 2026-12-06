@@ -14,7 +14,11 @@
 //!   lends nothing.
 //! - **One count.** The semaphore's permits are the only count of
 //!   sessions. A connection's task owns one from before its dial until the
-//!   node has closed its end, whatever becomes of its [`Session`].
+//!   node has closed its end, whatever becomes of its [`Session`]. The one
+//!   exception is a transport that cannot end its writing side and still
+//!   be read (`Connection::drive`).
+//! - **A session no lend takes is closed.** One that opened for a lend no
+//!   longer waiting has sent no record, and is not parked.
 //! - **A session is a handle.** Dropped, its task closes the connection.
 //!   Given back, it is parked with its permit still its task's.
 //! - **Generations.** A session is lent only in the generation it was born
@@ -163,8 +167,9 @@ struct PoolState {
 /// A session lent by the pool, with the generation it was born in. Given
 /// back with [`Pool::give_back`], it is parked for the next lend. Dropped
 /// instead, its caller cancelled or its exchange failed, it closes. Either
-/// way its permit stays with its connection's task, which frees it only
-/// once the node has closed its end.
+/// way its permit stays with its connection's task, which frees it once
+/// the node has closed its end (`Connection::drive` names the one
+/// transport that cannot wait for that).
 pub struct Lent {
     session: Session,
     generation: Generation,
@@ -255,8 +260,11 @@ fn take_expired<T>(
 }
 
 /// One connection's task, on its pool's runtime. It owns `permit` from
-/// before the dial until the node has closed its end of the connection, or
-/// until nothing was opened. No other code holds or frees a permit.
+/// before the dial until the node has closed its end of the connection
+/// (`Connection::drive`, which names the one transport that cannot wait for
+/// that), or until nothing was opened. A permit that stands for a
+/// connection is freed nowhere else: a lend holds one only until it gives
+/// it here, and a stopped pool's open drops it before any dial.
 ///
 /// The outcome of the open is the pool's whether or not the lend that
 /// asked still waits ([`Pool::opened`]). The pool is not held while the
@@ -289,8 +297,9 @@ async fn connection(
 }
 
 /// The pool's one upkeep task, on its runtime, every [`KEEPER_TICK`] for as
-/// long as anything holds the pool ([`Pool::tend`]). It goes on after a
-/// stop, since a renewal can follow one.
+/// long as anything else holds the pool ([`Pool::tend`]): it holds the pool
+/// only through a round, the kept session's open included. It goes on after
+/// a stop, since a renewal can follow one.
 async fn upkeep(pool: Weak<Pool>) {
     loop {
         tokio::time::sleep(KEEPER_TICK).await;
@@ -352,7 +361,8 @@ impl Pool {
             return;
         }
         // Every permit free is no connection at all: none lent, none
-        // parked, and none still closing at the node.
+        // parked, and none still closing at the node (save on a transport
+        // that cannot end its writing side, `Connection::drive`).
         if self.slots.available_permits() < SESSIONS_PER_CLIENT {
             return;
         }
@@ -401,10 +411,13 @@ impl Pool {
     /// on the pool end on the sessions they were lent, and an outcome of an
     /// open begun before it does not stop the renewed pool or set its
     /// grant. A parked session of an earlier generation is dropped by the
-    /// next lend or by the upkeep, within a second. Its task keeps its
-    /// permit until the node has closed it, so the pool never holds more
-    /// than [`SESSIONS_PER_CLIENT`] connections across the renewal, and
-    /// never dials one past them while the node still counts a closed one.
+    /// next lend or by the upkeep's next round: within a second, unless
+    /// that round is opening the kept session ([`Self::keep`]), which is
+    /// bounded by the handshake. Its task keeps its permit until the node
+    /// has closed it, so the pool never holds more than
+    /// [`SESSIONS_PER_CLIENT`] connections across the renewal, and never
+    /// dials one past them while the node still counts a closed one (save
+    /// on a transport that cannot end its writing side, `Connection::drive`).
     pub fn renew(&self) {
         let mut state = self.state();
         state.generation = state.generation.next();
@@ -420,6 +433,14 @@ impl Pool {
     #[must_use]
     pub fn target(&self) -> &ChannelTarget {
         &self.target
+    }
+
+    /// How many of the pool's permits are free: connections it may still
+    /// open. For a test that a place has come back.
+    #[cfg(any(test, feature = "test-override"))]
+    #[must_use]
+    pub fn free_places(&self) -> usize {
+        self.slots.available_permits()
     }
 
     /// Why the pool stopped, if it has.
@@ -455,8 +476,19 @@ impl Pool {
     /// new one while the pool holds fewer connections than the cap;
     /// otherwise wait, bounded by the handshake deadline, for whichever
     /// comes first of a session being parked and a permit coming free. A
-    /// permit comes free only once the node has closed a connection, so a
-    /// lend never dials while the node still counts a closed session.
+    /// new session's open is bounded apart, by the handshake's own retry
+    /// policy (`ChannelTarget::open`), on the pool's runtime. A permit
+    /// that stood for a connection comes free only once the node has
+    /// closed it, so a lend never dials while the node still counts a
+    /// closed session (save on a transport that cannot end its writing
+    /// side, `Connection::drive`).
+    ///
+    /// Waiting lends are not queued for parked sessions. A session parked
+    /// wakes the longest-waiting lend, but a lend that looks before that
+    /// one runs takes the session first, and the woken lend waits on. It
+    /// keeps its place in the permits' queue for its whole wait, so it is
+    /// next for a permit; but with more callers than the cap and every
+    /// session busy, a lend can reach its deadline while others are served.
     ///
     /// # Errors
     ///
@@ -465,21 +497,22 @@ impl Pool {
     /// down; or why a new session did not open.
     pub async fn lend(&self) -> Result<Lent, ChannelFault> {
         let deadline = tokio::time::Instant::now() + HANDSHAKE_DEADLINE;
+        // One place in the permits' queue for the whole wait, so a lend
+        // woken for a session another took does not go to the back.
+        let acquiring = tokio::time::timeout_at(deadline, Arc::clone(&self.slots).acquire_owned());
+        let mut acquiring = std::pin::pin!(acquiring);
         let permit = loop {
             let woken = self.parked.notified();
             let mut woken = std::pin::pin!(woken);
             match self.look(woken.as_mut()) {
-                Look::Stopped(stopped) => return Err(self.unless_gone(stopped).await),
+                Look::Stopped(stopped) => return Err(self.unless_gone(stopped)),
                 Look::Lent(lent) => return Ok(lent),
                 Look::Wait => {}
             }
             tokio::select! {
                 biased;
                 () = woken => {}
-                permit = tokio::time::timeout_at(
-                    deadline,
-                    Arc::clone(&self.slots).acquire_owned(),
-                ) => {
+                permit = acquiring.as_mut() => {
                     break permit
                         .map_err(|_| ChannelFault::PoolFull)?
                         .map_err(|_| ChannelFault::PoolFull)?;
@@ -491,9 +524,11 @@ impl Pool {
 
     /// One look for a session by a lend that will wait if it finds none.
     /// The lend is registered to be woken (`woken`, enabled here) before
-    /// it looks, so a session parked at any moment after the look wakes it
-    /// ([`Self::wake_a_lend`]): each parking wakes one registered lend, and
-    /// two parkings are never folded into one wake.
+    /// it looks, so a session parked at any moment after the registration
+    /// wakes a registered lend ([`Self::wake_a_lend`]), the longest-waiting
+    /// first: each parking wakes one, and while any is registered two
+    /// parkings are not folded into one wake. With none registered, a
+    /// parking is stored for the next registration, which looks again.
     ///
     /// The wait is the window in which a revocation lands: a parked session
     /// of a stopped pool is not lent either. A dial reads the stop itself
@@ -514,12 +549,25 @@ impl Pool {
     /// `stop`, unless the pool's runtime has gone. A stop is a refusal of
     /// the key, whose remedy is to connect again once someone has acted;
     /// with the runtime gone nothing can open, and the remedy is a restart
-    /// ([`ChannelFault::RuntimeGone`]). A task spawned on a runtime that
-    /// has shut down is dropped unrun, and its handle answers cancelled.
-    async fn unless_gone(&self, stop: ChannelFault) -> ChannelFault {
-        match self.runtime.spawn(async {}).await {
-            Ok(()) => stop,
-            Err(_) => ChannelFault::RuntimeGone,
+    /// ([`ChannelFault::RuntimeGone`]).
+    ///
+    /// The runtime is asked with a task that does nothing. One spawned on
+    /// a runtime that has shut down is shut down as it is spawned, so its
+    /// handle already answers cancelled; on a live runtime it has not run
+    /// yet, or has run. The handle is read once, without waiting, so a
+    /// runtime that is alive but not being run does not hold the caller.
+    ///
+    /// The read is `unconstrained`: a caller whose task has spent its
+    /// cooperative budget would otherwise be told "not yet" by a handle
+    /// that has its answer.
+    fn unless_gone(&self, stop: ChannelFault) -> ChannelFault {
+        use std::future::Future as _;
+        let probe = tokio::task::unconstrained(self.runtime.spawn(async {}));
+        let mut probe = std::pin::pin!(probe);
+        let mut asked = std::task::Context::from_waker(std::task::Waker::noop());
+        match probe.as_mut().poll(&mut asked) {
+            std::task::Poll::Ready(Err(ended)) if ended.is_cancelled() => ChannelFault::RuntimeGone,
+            _ => stop,
         }
     }
 
@@ -604,7 +652,7 @@ impl Pool {
     /// the generation.
     ///
     /// Dropping this future does not end the open. Its outcome is still
-    /// the pool's, and a session it opens is parked ([`Self::opened`]).
+    /// the pool's, and a session it opens is closed ([`Self::opened`]).
     ///
     /// # Errors
     ///
@@ -620,7 +668,7 @@ impl Pool {
         };
         let generation = match generation {
             Ok(generation) => generation,
-            Err(stopped) => return Err(self.unless_gone(stopped).await),
+            Err(stopped) => return Err(self.unless_gone(stopped)),
         };
         let (reply, opening) = oneshot::channel();
         drop(self.runtime.spawn(connection(
@@ -631,9 +679,11 @@ impl Pool {
             permit,
             reply,
         )));
-        // A task always answers before it ends. One that never ran was
-        // dropped with its runtime, which drops a task spawned after its
-        // shutdown too, the permit with it.
+        // A task answers before it ends, unless it is dropped first: with
+        // its runtime, at a shutdown that finds it not yet run or still
+        // opening, and on a task spawned after the shutdown too, the
+        // permit with it. (A panic would end it unanswered as well; the
+        // release build aborts on one.)
         opening.await.unwrap_or(Err(ChannelFault::RuntimeGone))
     }
 
@@ -643,8 +693,10 @@ impl Pool {
     /// before a renewal answers its own call and nothing more. A refusal
     /// of the key after a session was held is a revocation.
     ///
-    /// A lend that no longer waits, its caller cancelled, leaves its
-    /// session parked for the next one.
+    /// A session no lend takes, its caller cancelled, is closed, not
+    /// parked: it has sent no record, and the node would close it at its
+    /// handshake deadline, perhaps under the next call lent it. So is one
+    /// whose answer was sent but never read: it is dropped with the reply.
     fn opened(
         &self,
         generation: Generation,
@@ -679,9 +731,8 @@ impl Pool {
                 }
             }
         };
-        if let Err(Ok(unclaimed)) = reply.send(opening) {
-            self.give_back(unclaimed);
-        }
+        // An answer that cannot be delivered is dropped, its session with it.
+        drop(reply.send(opening));
     }
 
     /// One exchange on a lent session, given back after it is answered. A
@@ -838,8 +889,9 @@ mod tests {
     /// **A stopped pool whose runtime has gone says the runtime** (Copilot
     /// on #1642): its stop, a refusal of the key, names a remedy that
     /// cannot help once nothing can open. While the runtime lives, the stop
-    /// is said as it is. Red edit: in `lend`, return the stop without
-    /// `unless_gone`.
+    /// is said as it is: a runtime alive but not being run does not hold
+    /// the caller. Red edits: in `lend`, return the stop without
+    /// `unless_gone`; the same in `open_session`.
     #[test]
     fn a_stopped_pool_whose_runtime_is_gone_says_the_runtime() {
         let home = tokio::runtime::Builder::new_current_thread()
@@ -862,6 +914,57 @@ mod tests {
             .expect("a runtime");
         let Err(fault) = asked.block_on(pool.lend()) else {
             panic!("a stopped pool lent a session");
+        };
+        assert_eq!(fault, ChannelFault::RuntimeGone);
+        // A stop read by the dial itself, after a permit came free.
+        let permit = Arc::clone(&pool.slots)
+            .try_acquire_owned()
+            .expect("a free permit");
+        let Err(fault) = asked.block_on(pool.open_session(permit)) else {
+            panic!("a stopped pool opened a session");
+        };
+        assert_eq!(fault, ChannelFault::RuntimeGone);
+    }
+
+    /// **A lend waiting at the cap when the pool's runtime shuts down says
+    /// the runtime, not a full pool.** Every permit is held by a task on
+    /// the pool's runtime. A lend on another runtime is polled once, and
+    /// waits at the cap. The pool's runtime is dropped, its tasks and their
+    /// permits with it; the lend takes a freed permit, and its dial finds
+    /// the runtime gone. Red edit: in `open_session`, answer an open that
+    /// never ran as `PoolFull`.
+    #[test]
+    fn a_lend_waiting_at_the_cap_when_the_runtime_goes_says_the_runtime() {
+        use std::future::Future as _;
+        let home = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("the pool's runtime");
+        let pool = home.block_on(async { pool_to_nothing() });
+        let every = u32::try_from(SESSIONS_PER_CLIENT).expect("a small cap");
+        let held = Arc::clone(&pool.slots)
+            .try_acquire_many_owned(every)
+            .expect("every permit");
+        drop(home.spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        }));
+        let asked = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let mut lending = std::pin::pin!(pool.lend());
+        {
+            let _inside = asked.enter();
+            let mut once = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(
+                lending.as_mut().poll(&mut once).is_pending(),
+                "the lend waits at the cap"
+            );
+        }
+        drop(home);
+        let Err(fault) = asked.block_on(lending) else {
+            panic!("a pool whose runtime is gone lent a session");
         };
         assert_eq!(fault, ChannelFault::RuntimeGone);
     }
@@ -890,6 +993,44 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(1), second)
             .await
             .expect("the second lend is woken");
+    }
+
+    /// **A lend woken for a session another took keeps its place in the
+    /// permits' queue** (independent review of #1642). At the cap, a lend
+    /// waits, and another waiter queues for a permit behind it. The lend is
+    /// woken as if a session were parked, finds none, and waits again; a
+    /// permit then comes free and is the lend's, not the later waiter's.
+    /// Red edit: in `lend`, acquire anew on each wait.
+    #[tokio::test]
+    async fn a_woken_lend_keeps_its_place_for_a_permit() {
+        let settle = || async {
+            for _ in 0..16 {
+                tokio::task::yield_now().await;
+            }
+        };
+        let pool = pool_to_nothing();
+        let every = u32::try_from(SESSIONS_PER_CLIENT).expect("a small cap");
+        let mut held = Arc::clone(&pool.slots)
+            .try_acquire_many_owned(every)
+            .expect("every permit");
+        let lending = tokio::spawn({
+            let pool = Arc::clone(&pool);
+            async move { pool.lend().await.map(|_| ()) }
+        });
+        settle().await;
+        let later = tokio::spawn(Arc::clone(&pool.slots).acquire_owned());
+        settle().await;
+        pool.wake_a_lend();
+        settle().await;
+        assert!(!lending.is_finished(), "the woken lend waits again");
+        drop(held.split(1).expect("one of the held permits"));
+        settle().await;
+        assert!(
+            !later.is_finished(),
+            "the freed permit went to the waiter behind the lend"
+        );
+        lending.abort();
+        later.abort();
     }
 
     /// The outcome of an open is the pool's only in the generation the

@@ -597,6 +597,38 @@ async fn open_comes_to(
     }
 }
 
+/// **A session no lend takes is closed, and its place comes back.** A lend
+/// is dropped once it has taken a permit and begun the open, which goes on
+/// on the pool's runtime with nobody waiting. Its session has sent no
+/// record, so it is closed, not parked, and every permit is free again
+/// well inside the node's handshake deadline. Red edit: in `Pool::opened`,
+/// give an unclaimed session back; it is parked, and its place stays taken
+/// until the node closes it at that deadline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_no_lend_takes_is_closed_and_its_place_comes_back() {
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    served.enroll(&key, &[CeilingWord::View]);
+    let pool = pool_to(&served, key, Preset::View.grants());
+    // A zero bound polls the lend once: it takes a permit and spawns the
+    // open, and is dropped as it waits for the answer.
+    assert!(
+        tokio::time::timeout(Duration::ZERO, pool.lend())
+            .await
+            .is_err(),
+        "the lend is dropped while its session opens"
+    );
+    let deadline = Instant::now() + shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE / 2;
+    while pool.free_places() < shekyl_rpc_channel::SESSIONS_PER_CLIENT {
+        assert!(
+            Instant::now() < deadline,
+            "the unclaimed session still holds its place"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(admitted_lend(Arc::clone(&pool)).await);
+}
+
 /// A lend from `pool` whose session the node admits: each confirms, and a
 /// session past the node's cap is refused there.
 async fn admitted_lend(pool: Arc<client::Pool>) -> client::Lent {

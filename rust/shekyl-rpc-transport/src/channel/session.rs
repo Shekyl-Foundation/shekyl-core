@@ -106,8 +106,9 @@ where
 {
     /// Drive the connection until it ends or its session is dropped. Then
     /// say the session's end, and read the transport until the node has
-    /// closed its end. This returns only then: its caller holds whatever
-    /// counts the connection (a pool's permit) across the whole call.
+    /// closed its end. This returns only then, save on the one kind of
+    /// transport named below: its caller holds whatever counts the
+    /// connection (a pool's permit) across the whole call.
     ///
     /// The end is the record stream's close record. The node holds a
     /// session until it has answered the message in flight: it reads
