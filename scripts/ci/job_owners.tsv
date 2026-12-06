@@ -114,6 +114,7 @@ scripts/ci/check_store_invariant_register.py	docs-gates:check-doc-links
 scripts/ci/check_store_unlock_time_projection.py	docs-gates:check-doc-links
 scripts/ci/check_template_secrets.sh	grep-gates:grep-gates
 scripts/ci/check_test_only_features.py	docs-gates:check-doc-links,grep-gates:grep-gates,rust-audit-test:rust-audit-and-test
+scripts/ci/check_toolchain_pins.py	docs-gates:check-doc-links
 scripts/ci/check_tor_pin_targets.py	grep-gates:grep-gates
 scripts/ci/check_transit_marker.sh	grep-gates:grep-gates
 scripts/ci/check_tx_weight_literals.py	docs-gates:check-doc-links

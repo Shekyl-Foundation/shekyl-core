@@ -18,10 +18,11 @@
 # harness (docs/formal/checkct/README.md), commit the new results/<date>/
 # tables, and update measured.toml in the same PR as the bump.
 #
-# The dynamic crate (docs/formal/checkct/dynamic/rust-toolchain.toml) pins
-# the same channel, so a device row is built with what ships; it is checked
-# here too. Rule 47: every file must exist and carry one channel; a missing
-# subject is red, not green. `--selftest` exercises every arm.
+# The harness's own workspaces (ctprobe/, dynamic/) pin the shipped channel
+# too, so a row is built with what ships; scripts/ci/check_toolchain_pins.py
+# holds every workspace pin in the tree to it. Rule 47: both files must
+# exist and carry one channel; a missing subject is red, not green.
+# `--selftest` exercises every arm.
 import re
 import sys
 import tempfile
@@ -30,9 +31,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TOOLCHAIN = ROOT / "rust/rust-toolchain.toml"
 MEASURED = ROOT / "docs/formal/checkct/results/measured.toml"
-# The dynamic (dudect-style) crate pins the shipped toolchain too, so a
-# device row is for the binary the wallet ships; it must move with the bump.
-DYNAMIC = ROOT / "docs/formal/checkct/dynamic/rust-toolchain.toml"
 
 CHANNEL_RE = re.compile(r'^channel\s*=\s*"([^"]+)"\s*$', re.M)
 MEASURED_RE = re.compile(r'^rust_toolchain_channel\s*=\s*"([^"]+)"\s*$', re.M)
@@ -47,10 +45,9 @@ def read_channel(path: Path, pattern: re.Pattern, what: str) -> str:
     return found[0]
 
 
-def check(toolchain: Path, measured: Path, dynamic: Path) -> str:
+def check(toolchain: Path, measured: Path) -> str:
     shipped = read_channel(toolchain, CHANNEL_RE, "rust-toolchain.toml")
     covered = read_channel(measured, MEASURED_RE, "checkct measured.toml")
-    pinned = read_channel(dynamic, CHANNEL_RE, "checkct dynamic/rust-toolchain.toml")
     if shipped != covered:
         raise SystemExit(
             f"FAIL: rust-toolchain.toml is {shipped} but the constant-time harness was last "
@@ -58,36 +55,26 @@ def check(toolchain: Path, measured: Path, dynamic: Path) -> str:
             f"results/<date>/ tables, and set rust_toolchain_channel in {measured} "
             f"in the same PR."
         )
-    if shipped != pinned:
-        raise SystemExit(
-            f"FAIL: rust-toolchain.toml is {shipped} but the dynamic harness crate pins {pinned} "
-            f"({dynamic}); a device row must be built with the shipped toolchain."
-        )
-    return f"OK: constant-time harness measured for, and its dynamic crate pinned to, the shipped toolchain {shipped}"
+    return f"OK: constant-time harness measured for the shipped toolchain {shipped}"
 
 
 def selftest() -> None:
     cases = [
-        ("match", 'channel = "1.94.0"\n', 'rust_toolchain_channel = "1.94.0"\n', 'channel = "1.94.0"\n', True),
-        ("bump", 'channel = "1.95.0"\n', 'rust_toolchain_channel = "1.94.0"\n', 'channel = "1.95.0"\n', False),
-        ("no measured channel", 'channel = "1.94.0"\n', "measured_on = \"2026-10-24\"\n", 'channel = "1.94.0"\n', False),
-        ("two channels", 'channel = "1.94.0"\nchannel = "1.95.0"\n', 'rust_toolchain_channel = "1.94.0"\n', 'channel = "1.94.0"\n', False),
-        ("missing measured", 'channel = "1.94.0"\n', None, 'channel = "1.94.0"\n', False),
-        ("dynamic pin drifted", 'channel = "1.94.0"\n', 'rust_toolchain_channel = "1.94.0"\n', 'channel = "1.93.0"\n', False),
-        ("missing dynamic pin", 'channel = "1.94.0"\n', 'rust_toolchain_channel = "1.94.0"\n', None, False),
+        ("match", 'channel = "1.94.0"\n', 'rust_toolchain_channel = "1.94.0"\n', True),
+        ("bump", 'channel = "1.95.0"\n', 'rust_toolchain_channel = "1.94.0"\n', False),
+        ("no measured channel", 'channel = "1.94.0"\n', "measured_on = \"2026-10-24\"\n", False),
+        ("two channels", 'channel = "1.94.0"\nchannel = "1.95.0"\n', 'rust_toolchain_channel = "1.94.0"\n', False),
+        ("missing measured", 'channel = "1.94.0"\n', None, False),
     ]
-    for name, tc, me, dy, want_ok in cases:
+    for name, tc, me, want_ok in cases:
         with tempfile.TemporaryDirectory() as d:
             t = Path(d) / "rust-toolchain.toml"
             t.write_text(tc, encoding="utf-8")
             m = Path(d) / "measured.toml"
             if me is not None:
                 m.write_text(me, encoding="utf-8")
-            dyn = Path(d) / "dynamic-rust-toolchain.toml"
-            if dy is not None:
-                dyn.write_text(dy, encoding="utf-8")
             try:
-                check(t, m, dyn)
+                check(t, m)
                 ok = True
             except SystemExit:
                 ok = False
@@ -96,7 +83,6 @@ def selftest() -> None:
     # The live files are the subject: both must parse, whatever they say.
     read_channel(TOOLCHAIN, CHANNEL_RE, "rust-toolchain.toml")
     read_channel(MEASURED, MEASURED_RE, "checkct measured.toml")
-    read_channel(DYNAMIC, CHANNEL_RE, "checkct dynamic/rust-toolchain.toml")
     print(f"selftest OK: {len(cases)} cases")
 
 
@@ -104,7 +90,7 @@ def main() -> None:
     if "--selftest" in sys.argv[1:]:
         selftest()
         return
-    print(check(TOOLCHAIN, MEASURED, DYNAMIC))
+    print(check(TOOLCHAIN, MEASURED))
 
 
 if __name__ == "__main__":

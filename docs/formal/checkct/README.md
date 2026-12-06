@@ -73,10 +73,11 @@ static relocation model, and that the controls use upstream's
 rustflags it was made with.
 
 **Toolchain gate.** `results/measured.toml` names the shipped channel the
-latest run covers, and `dynamic/rust-toolchain.toml` pins the same channel;
-`scripts/ci/check_checkct_toolchain.py` (docs-gates, which runs on every PR
-to `dev`) fails when `rust/rust-toolchain.toml` names another, so a
-toolchain bump re-measures in the same PR.
+latest run covers; `scripts/ci/check_checkct_toolchain.py` (docs-gates, which
+runs on every PR to `dev`) fails when `rust/rust-toolchain.toml` names
+another, so a toolchain bump re-measures in the same PR. `ctprobe/` and
+`dynamic/` pin the shipped channel, and `scripts/ci/check_toolchain_pins.py`
+fails when any workspace's pin differs from it.
 
 It also does not see micro-architectural effects beyond control flow,
 addresses and division, or anything the driver does not call. Each verdict
