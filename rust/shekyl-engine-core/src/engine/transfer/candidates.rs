@@ -138,3 +138,56 @@ impl CandidatePartition {
         SendError::InsufficientFunds { needed, available }
     }
 }
+
+/// What the selection counted, kept for the one refusal that can follow it:
+/// the curve tree unable to serve what the selection read as ready, a
+/// selected input the refresh has not registered and resolved, or the
+/// reference after an ingest dropped it from the snapshot ring (`CA-7`,
+/// [`super::super::spend_readiness::Unserved`]). The selection read the
+/// tree's readiness first, so this is a race with a refresh, and the
+/// actor's refusal is the backstop.
+pub(super) struct SelectionFunds {
+    /// Payments, fee and the change floor the selection covered.
+    pub(super) needed: u64,
+    /// The candidates' total.
+    pub(super) spendable_now: u64,
+    /// The rebuild's money at selection.
+    pub(super) pending_rebuild: u64,
+    /// Each selected input's amount, by its gindex.
+    pub(super) selected: Vec<(shekyl_curve_tree::Gindex, u64)>,
+}
+
+impl SelectionFunds {
+    /// [`SendError::SpendUnavailableRebuilding`] with the declined input
+    /// moved from spendable to waiting: not ready to spend yet, still
+    /// syncing. The other inputs may be in the same state; the next build
+    /// reads the tree again.
+    pub(super) fn not_ready(&self, declined: shekyl_curve_tree::Gindex) -> SendError {
+        self.waiting(
+            self.selected
+                .iter()
+                .find(|(gindex, _)| *gindex == declined)
+                .map_or(0, |(_, amount)| *amount),
+        )
+    }
+
+    /// [`SendError::SpendUnavailableRebuilding`] with every selected input
+    /// moved from spendable to waiting: the tree can serve none of them at
+    /// the build's reference, which has left its snapshot ring.
+    pub(super) fn none_ready(&self) -> SendError {
+        self.waiting(
+            self.selected
+                .iter()
+                .fold(0u64, |total, (_, amount)| total.saturating_add(*amount)),
+        )
+    }
+
+    /// The refusal with `amount` moved from spendable to waiting.
+    fn waiting(&self, amount: u64) -> SendError {
+        SendError::SpendUnavailableRebuilding {
+            needed: self.needed,
+            spendable_now: self.spendable_now.saturating_sub(amount),
+            pending_rebuild: self.pending_rebuild.saturating_add(amount),
+        }
+    }
+}

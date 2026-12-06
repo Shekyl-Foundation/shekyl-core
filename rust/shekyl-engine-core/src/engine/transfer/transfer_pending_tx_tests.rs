@@ -1071,7 +1071,7 @@ async fn an_output_the_tree_does_not_serve_is_left_out_and_counted_as_syncing() 
 #[test]
 fn the_backstop_counts_the_declined_input_as_syncing() {
     use shekyl_curve_tree::Gindex;
-    let funds = super::engine::SelectionFunds {
+    let funds = super::candidates::SelectionFunds {
         needed: 60_000,
         spendable_now: 80_000,
         pending_rebuild: 5_000,
