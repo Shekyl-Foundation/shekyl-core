@@ -133,7 +133,7 @@ def problems(op, rc, err, reviewed):
 
 def selftest():
     """`problems` on canned Memcheck stderr, before it judges a real run (rule 47)."""
-    reviewed_frame = f"{ROOT}/rust/shekyl-oxide/crypto/divisors/src/lib.rs:475"
+    reviewed_frame = f"{ROOT}/rust/shekyl-ec-divisors/src/lib.rs:480"
     text = gate.source_line(reviewed_frame)
     if text is None:
         print(f"selftest: {reviewed_frame} can't be read")
@@ -146,11 +146,11 @@ def selftest():
         return (f"==1== Memcheck, a memory error detector\n==1== \n{body}{tail}"
                 f"==1== ERROR SUMMARY: {7 * n} errors from {n} contexts (suppressed: 0 from 0)\n")
 
-    jump = (f"==1== {REPORT}(s)\n==1==    at 0x1: <ec_divisors::ScalarDecomposition<F>>::new ({reviewed_frame})\n"
+    jump = (f"==1== {REPORT}(s)\n==1==    at 0x1: <shekyl_ec_divisors::ScalarDecomposition<F>>::new ({reviewed_frame})\n"
             "==1==    by 0x2: ct_probe::main (/p/main.rs:158)\n==1==  Uninitialised value was created by a client request\n"
             "==1==    at 0x3: statx (statx.c:28)\n==1== \n")
-    unreviewed_jump = jump.replace("lib.rs:475", "lib.rs:404")
-    address = (f"==1== Use of uninitialised value of size 8\n==1==    at 0x4: <ec_divisors::Poly<F>>::mul ({reviewed_frame})\n"
+    unreviewed_jump = jump.replace("lib.rs:480", "lib.rs:409")
+    address = (f"==1== Use of uninitialised value of size 8\n==1==    at 0x4: <shekyl_ec_divisors::Poly<F>>::mul ({reviewed_frame})\n"
                "==1==  Uninitialised value was created by a client request\n==1==    at 0x3: statx (statx.c:28)\n==1== \n")
     invalid_read = ("==1== Invalid read of size 4\n==1==    at 0x5: ct_probe::main (/p/main.rs:160)\n"
                     "==1==  Address 0x0 is not stack'd, malloc'd or (recently) free'd\n==1== \n")
