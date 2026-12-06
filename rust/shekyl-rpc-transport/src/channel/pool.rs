@@ -24,6 +24,7 @@
 //! - **Generations.** A session is lent only in the generation it was born
 //!   in ([`Pool::renew`]). No permit moves from one session to another.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -133,6 +134,9 @@ pub struct Pool {
     slots: Arc<Semaphore>,
     /// Wakes a lend that waits at the cap when a session is parked.
     parked: Notify,
+    /// `true` until the upkeep task is dropped. The runtime drops that
+    /// task when it shuts down. [`Self::unless_gone`] reads it.
+    live: Arc<AtomicBool>,
     state: Mutex<PoolState>,
     /// This pool, for its tasks, which must not keep it alive.
     me: Weak<Pool>,
@@ -296,11 +300,24 @@ async fn connection(
     drop(permit);
 }
 
+/// Cleared when dropped. The upkeep task holds one, so the flag falls when
+/// that task is dropped: the runtime shut down, or the spawn was cancelled.
+struct UpkeepLive(Arc<AtomicBool>);
+
+impl Drop for UpkeepLive {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The pool's one upkeep task, on its runtime, every [`KEEPER_TICK`] for as
 /// long as anything else holds the pool ([`Pool::tend`]): it holds the pool
 /// only through a round, the kept session's open included. It goes on after
 /// a stop, since a renewal can follow one.
-async fn upkeep(pool: Weak<Pool>) {
+///
+/// `_live` is held for the whole task, the sleep included. Dropping the
+/// task, because the runtime shut down, clears the pool's liveness flag.
+async fn upkeep(pool: Weak<Pool>, _live: UpkeepLive) {
     loop {
         tokio::time::sleep(KEEPER_TICK).await;
         let Some(pool) = pool.upgrade() else {
@@ -318,16 +335,23 @@ impl Pool {
     /// first [`Self::lend`].
     #[must_use]
     pub fn new(runtime: Handle, target: ChannelTarget, request: GrantSet) -> Arc<Self> {
+        let live = Arc::new(AtomicBool::new(true));
         let pool = Arc::new_cyclic(|me| Self {
             target,
             request,
             runtime,
             slots: Arc::new(Semaphore::new(SESSIONS_PER_CLIENT)),
             parked: Notify::new(),
+            live: Arc::clone(&live),
             state: Mutex::new(PoolState::default()),
             me: me.clone(),
         });
-        drop(pool.runtime.spawn(upkeep(pool.me.clone())));
+        // The task holds the flag. A runtime that has already shut down
+        // drops the task as it is spawned, and the flag falls then.
+        drop(
+            pool.runtime
+                .spawn(upkeep(pool.me.clone(), UpkeepLive(live))),
+        );
         pool
     }
 
@@ -550,15 +574,16 @@ impl Pool {
     /// parkings are not folded into one wake. With none registered, a
     /// parking is stored for the next registration, which looks again.
     ///
-    /// The wait is the window in which a revocation lands: a parked session
-    /// of a stopped pool is not lent either. A dial reads the stop itself
-    /// (`open_session`).
+    /// The stop and the parked session are read under one lock. A revocation
+    /// that lands between two locks would otherwise lend a session the pool
+    /// has already stopped. A dial reads the stop itself (`open_session`).
     fn look(&self, woken: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>) -> Look {
         woken.enable();
-        if let Some(stopped) = self.stopped() {
+        let mut state = self.state();
+        if let Some(stopped) = state.stopped.clone() {
             return Look::Stopped(stopped);
         }
-        take_idle(&mut self.state()).map_or(Look::Wait, Look::Lent)
+        take_idle(&mut state).map_or(Look::Wait, Look::Lent)
     }
 
     /// Wake one lend waiting for a session, for the session just parked.
@@ -571,23 +596,15 @@ impl Pool {
     /// with the runtime gone nothing can open, and the remedy is a restart
     /// ([`ChannelFault::RuntimeGone`]).
     ///
-    /// The runtime is asked with a task that does nothing. One spawned on
-    /// a runtime that has shut down is shut down as it is spawned, so its
-    /// handle already answers cancelled; on a live runtime it has not run
-    /// yet, or has run. The handle is read once, without waiting, so a
-    /// runtime that is alive but not being run does not hold the caller.
-    ///
-    /// The read is `unconstrained`: a caller whose task has spent its
-    /// cooperative budget would otherwise be told "not yet" by a handle
-    /// that has its answer.
+    /// The upkeep task holds the liveness flag. The runtime drops that task
+    /// when it shuts down, and the flag falls. The read does not spawn and
+    /// does not wait, so a runtime that is alive but not being run does not
+    /// hold the caller and does not queue a task per refusal.
     fn unless_gone(&self, stop: ChannelFault) -> ChannelFault {
-        use std::future::Future as _;
-        let probe = tokio::task::unconstrained(self.runtime.spawn(async {}));
-        let mut probe = std::pin::pin!(probe);
-        let mut asked = std::task::Context::from_waker(std::task::Waker::noop());
-        match probe.as_mut().poll(&mut asked) {
-            std::task::Poll::Ready(Err(ended)) if ended.is_cancelled() => ChannelFault::RuntimeGone,
-            _ => stop,
+        if self.live.load(Ordering::Acquire) {
+            stop
+        } else {
+            ChannelFault::RuntimeGone
         }
     }
 
@@ -639,6 +656,14 @@ impl Pool {
     #[cfg(any(test, feature = "test-override"))]
     pub fn give_back(&self, lent: Lent) {
         self.park(lent);
+    }
+
+    /// Latch `fault` as the pool's stop while a test still holds a parked
+    /// session. A shipped build latches the stop only from an admission
+    /// failure ([`Self::opened`]).
+    #[cfg(any(test, feature = "test-override"))]
+    pub fn stop_for_test(&self, fault: ChannelFault) {
+        self.state().stopped = Some(fault);
     }
 
     /// The private [`Self::park`], so a shipped build's callers keep the name.

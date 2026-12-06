@@ -809,3 +809,25 @@ async fn a_revocation_stops_the_pool_and_it_does_not_dial_again() {
     );
     assert!(before.elapsed() < Duration::from_millis(100), "no new dial");
 }
+
+/// **A pool that has stopped does not lend a session it still holds.**
+/// The stop is latched while the parked session is open, so the look sees
+/// both. Red edit: in `Pool::look`, take the idle session before reading
+/// the stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_pool_does_not_lend_the_session_it_holds() {
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    served.enroll(&key, &[CeilingWord::View]);
+    let pool = pool_to(&served, key, Preset::View.grants());
+    let lent = admitted_lend(Arc::clone(&pool)).await;
+    pool.give_back(lent);
+    let revoked = client::ChannelFault::Revoked {
+        fingerprint: [9; 32],
+    };
+    pool.stop_for_test(revoked.clone());
+    match pool.lend().await {
+        Ok(_) => panic!("a stopped pool lent its parked session"),
+        Err(fault) => assert_eq!(fault, revoked),
+    }
+}
