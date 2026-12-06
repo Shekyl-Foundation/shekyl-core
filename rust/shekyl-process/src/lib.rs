@@ -34,7 +34,8 @@ pub mod stop;
 /// `program` (DC-Q21, DC-F46). Every shipped program calls this and nothing
 /// else installs the hook, so no program hardens without it: on Windows a
 /// panic outside the hook would end through `abort`'s `__fastfail`, which
-/// no top-level filter sees.
+/// no top-level filter sees. A program calls it once, from its entry; a
+/// library never does, since the hook speaks for the one program.
 ///
 /// # Errors
 ///

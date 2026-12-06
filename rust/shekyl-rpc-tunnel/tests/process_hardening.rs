@@ -90,6 +90,10 @@ fn a_running_tunnel_is_hardened() {
     let key = key_file(dir.path(), &config);
     let node = TcpListener::bind("127.0.0.1:0").expect("bind the silent node");
     let node_addr = node.local_addr().expect("the node's address");
+    // `listen` must name a port (the grammar refuses port 0). The tunnel
+    // binds it only once the node's handshake completes, which this node
+    // never answers, so the port is named and never bound: no other test
+    // can race the tunnel for it.
     let listen = TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
         .expect("a free port for the tunnel's listener");
