@@ -330,8 +330,11 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
 /// other program of it, so extras held after a burst would refuse them at
 /// the cap until the node's own idle, an hour later. An unused channel
 /// dials nothing. Four calls at once open four sessions; after the idle
-/// limit the node holds one, and the kept session still answers. Real time:
-/// about 35 s. Red edit: in `Pool::lend`, do not start the sweep.
+/// limit the node holds one, and the kept session still answers. After
+/// "Connect again" the kept session, of the old grant, is closed too, and
+/// the next call opens one under the new grant. Real time: about 35 s. Red
+/// edits: in `Pool::lend`, do not start the sweep; in `take_expired`, keep
+/// a stale kept session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
     use std::time::Instant;
@@ -391,6 +394,24 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
         .post(route, version.to_vec())
         .await
         .expect("the kept session answers");
+    open_comes_to(1, Duration::from_secs(1)).await;
+
+    // Connecting again: the kept session is of the old grant, never lent
+    // again, so the sweep closes it rather than keep it beside the new one.
+    served
+        .channel
+        .client_set(HOST, fingerprint, &[CeilingWord::Admin])
+        .expect("raised");
+    wallet.reopen();
+    open_comes_to(0, Duration::from_secs(5)).await;
+    wallet
+        .post(route, version.to_vec())
+        .await
+        .expect("a session under the new grant");
+    assert_eq!(
+        wallet.granted().map(|(_, granted)| granted),
+        Some(shekyl_rpc_grants::Preset::Admin.grants())
+    );
     open_comes_to(1, Duration::from_secs(1)).await;
 
     served.stop.send_replace(true);

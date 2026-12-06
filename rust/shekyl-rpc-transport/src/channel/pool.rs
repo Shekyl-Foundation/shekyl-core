@@ -183,15 +183,25 @@ fn store_idle(state: &mut PoolState, session: Session, generation: u64) {
     }
 }
 
-/// The next extra to close: the oldest one `expired` says has idled past
-/// [`EXTRA_SESSION_IDLE`]. The kept session stays whatever its age. A
-/// missing kept session is filled by the oldest extra first, even one past
+/// The next idle session to close. First a session `stale` says is of an
+/// earlier generation ([`Pool::renew`]), the kept one included, whatever
+/// its age: it is never lent again, and the kept slot is for a session of
+/// the current grant. Then the oldest extra `expired` says has idled past
+/// [`EXTRA_SESSION_IDLE`]. A current kept session stays whatever its age,
+/// and a missing one is filled by the oldest extra first, even one past
 /// the limit, so the pool keeps one session while it has any.
 fn take_expired<T>(
     kept: &mut Option<T>,
     extras: &mut Vec<T>,
+    stale: impl Fn(&T) -> bool,
     expired: impl Fn(&T) -> bool,
 ) -> Option<T> {
+    if kept.as_ref().is_some_and(&stale) {
+        return kept.take();
+    }
+    if let Some(at) = extras.iter().position(&stale) {
+        return Some(extras.remove(at));
+    }
     if kept.is_none() && !extras.is_empty() {
         *kept = Some(extras.remove(0));
     }
@@ -199,8 +209,9 @@ fn take_expired<T>(
     Some(extras.remove(at))
 }
 
-/// Close the pool's extras as they idle past [`EXTRA_SESSION_IDLE`], every
-/// [`KEEPER_TICK`], for as long as anything holds the pool. It never dials,
+/// Close the pool's sessions of an earlier generation, and its extras as
+/// they idle past [`EXTRA_SESSION_IDLE`], every [`KEEPER_TICK`], for as
+/// long as anything holds the pool. It never dials,
 /// and it goes on after a stop, since a renewal can follow one.
 async fn sweep(pool: Weak<Pool>) {
     loop {
@@ -238,8 +249,9 @@ impl Pool {
         })
     }
 
-    /// Close each extra idle past [`EXTRA_SESSION_IDLE`] on a free permit,
-    /// freed only once the close is sent ([`close_then_free`]), so no lend
+    /// Close each idle session of an earlier generation, and each extra
+    /// idle past [`EXTRA_SESSION_IDLE`], on a free permit, freed only once
+    /// the close is sent ([`close_then_free`]), so no lend
     /// dials while the node still counts it. With no permit free, every
     /// session is lent and none is idle.
     fn close_expired(&self) {
@@ -248,10 +260,19 @@ impl Pool {
             let expired = {
                 let mut state = self.state();
                 drop_closed(&mut state);
-                let PoolState { kept, extras, .. } = &mut *state;
-                take_expired(kept, extras, |idle| {
-                    now.duration_since(idle.since) >= EXTRA_SESSION_IDLE
-                })
+                let PoolState {
+                    kept,
+                    extras,
+                    generation,
+                    ..
+                } = &mut *state;
+                let current = *generation;
+                take_expired(
+                    kept,
+                    extras,
+                    |idle| idle.generation != current,
+                    |idle| now.duration_since(idle.since) >= EXTRA_SESSION_IDLE,
+                )
             };
             let Some(Idle {
                 session,
@@ -278,10 +299,10 @@ impl Pool {
     /// already on the pool end on the sessions they were lent, and an
     /// outcome of an open begun before it does not stop the renewed pool or
     /// set its grant. The sessions of the earlier generation stay parked,
-    /// counted among the node's sessions for this key, until a lend takes
-    /// one or, as an extra, it idles out. A lend that takes one closes it
-    /// and waits for the close to be sent before it dials, on the same
-    /// permit. So the pool never holds more than
+    /// counted among the node's sessions for this key, until the pool's
+    /// sweep closes them, within a second, or a lend takes one
+    /// first. Either closes it on a permit and waits for the close to be
+    /// sent; the lend then dials, on the same permit. So the pool never holds more than
     /// [`SESSIONS_PER_CLIENT`] sessions across the renewal, and never dials
     /// one past them while the node may still count a closed one.
     pub fn renew(&self) {
@@ -661,30 +682,55 @@ mod tests {
     /// The kept session stays however long it idles, and the oldest extra
     /// fills a missing kept session even past the limit. Of the rest, the
     /// oldest extra past [`EXTRA_SESSION_IDLE`] is closed first, one at a
-    /// time; a fresh one stays. Red edit: skip the promotion in
-    /// `take_expired`, and a closed kept session takes its oldest extra
-    /// with it.
+    /// time; a fresh one stays. A session of an earlier generation goes
+    /// first whatever its age, the kept one included, so the kept slot is
+    /// refilled with a current session. Red edits: skip the promotion in
+    /// `take_expired` (a closed kept session takes its oldest extra with
+    /// it); drop its stale kept check (a renewed pool keeps a session it
+    /// never lends).
     #[test]
     fn the_kept_session_stays_and_idle_extras_go() {
         let now = tokio::time::Instant::now() + Duration::from_secs(3_600);
         let old = now - EXTRA_SESSION_IDLE - Duration::from_secs(1);
         let older = old - Duration::from_secs(1);
         let fresh = now - Duration::from_secs(1);
+        // (since, generation); the pool is in generation 1.
+        let stale = |idle: &(tokio::time::Instant, u64)| idle.1 != 1;
         let expired =
-            |since: &tokio::time::Instant| now.duration_since(*since) >= EXTRA_SESSION_IDLE;
+            |idle: &(tokio::time::Instant, u64)| now.duration_since(idle.0) >= EXTRA_SESSION_IDLE;
 
-        let (mut kept, mut extras) = (Some(older), vec![old, fresh]);
-        assert_eq!(take_expired(&mut kept, &mut extras, expired), Some(old));
-        assert_eq!(take_expired(&mut kept, &mut extras, expired), None);
-        assert_eq!((kept, extras), (Some(older), vec![fresh]));
+        let (mut kept, mut extras) = (Some((older, 1)), vec![(old, 1), (fresh, 1)]);
+        assert_eq!(
+            take_expired(&mut kept, &mut extras, stale, expired),
+            Some((old, 1))
+        );
+        assert_eq!(take_expired(&mut kept, &mut extras, stale, expired), None);
+        assert_eq!((kept, extras), (Some((older, 1)), vec![(fresh, 1)]));
 
-        let (mut kept, mut extras) = (None, vec![older, old, fresh]);
-        assert_eq!(take_expired(&mut kept, &mut extras, expired), Some(old));
-        assert_eq!(take_expired(&mut kept, &mut extras, expired), None);
-        assert_eq!((kept, extras), (Some(older), vec![fresh]));
+        let (mut kept, mut extras) = (None, vec![(older, 1), (old, 1), (fresh, 1)]);
+        assert_eq!(
+            take_expired(&mut kept, &mut extras, stale, expired),
+            Some((old, 1))
+        );
+        assert_eq!(take_expired(&mut kept, &mut extras, stale, expired), None);
+        assert_eq!((kept, extras), (Some((older, 1)), vec![(fresh, 1)]));
 
-        let (mut kept, mut extras) = (None, Vec::<tokio::time::Instant>::new());
-        assert_eq!(take_expired(&mut kept, &mut extras, expired), None);
+        // A renewal: the fresh kept session of generation 0 goes, then the
+        // stale extra, and the current extra fills the kept slot.
+        let (mut kept, mut extras) = (Some((fresh, 0)), vec![(fresh, 0), (fresh, 1)]);
+        assert_eq!(
+            take_expired(&mut kept, &mut extras, stale, expired),
+            Some((fresh, 0))
+        );
+        assert_eq!(
+            take_expired(&mut kept, &mut extras, stale, expired),
+            Some((fresh, 0))
+        );
+        assert_eq!(take_expired(&mut kept, &mut extras, stale, expired), None);
+        assert_eq!((kept, extras), (Some((fresh, 1)), vec![]));
+
+        let (mut kept, mut extras) = (None, Vec::<(tokio::time::Instant, u64)>::new());
+        assert_eq!(take_expired(&mut kept, &mut extras, stale, expired), None);
         assert!(kept.is_none());
     }
 }
