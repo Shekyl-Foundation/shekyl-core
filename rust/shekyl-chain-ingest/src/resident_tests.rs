@@ -146,7 +146,7 @@ async fn a_fresh_store_derives_the_null_seed_and_block_zeros_and_keeps_one() {
         "block 0's id alone is resident; the null seed's cache was freed"
     );
     assert_eq!(
-        own.pow.derives().builds,
+        own.pow.hasher_reading().builds,
         2,
         "the null seed for genesis's form, then block 0's id for the list"
     );
@@ -186,11 +186,11 @@ async fn a_switch_whose_blocks_carry_recorded_hashes_builds_nothing() {
     };
     // Settle first, so a refill in flight is not counted as the switch's.
     let _resident = quiet(&own, "the builds so far have settled").await;
-    let (builds, hashes) = (own.pow.derives().builds, own.pow.artifact().hashes);
+    let (builds, hashes) = (own.pow.hasher_reading().builds, own.pow.artifact().hashes);
     let switched = x.reorganize(&plan).await.expect("switch");
     assert!(matches!(switched, Switched::Done(_)), "{switched:?}");
     assert_eq!(
-        (own.pow.derives().builds, own.pow.artifact().hashes),
+        (own.pow.hasher_reading().builds, own.pow.artifact().hashes),
         (builds, hashes),
         "{} blocks re-formed through their recorded hashes: no build, no hash",
         plan.demoted.len() + plan.promoted.len()
@@ -275,13 +275,13 @@ async fn a_held_fork_past_its_seed_point_is_warm_until_it_leaves_the_cap() {
         "the window's two seeds and the held fork's own"
     );
     // A second span of the live fork: its seed is warm.
-    let builds = own.pow.derives().builds;
+    let builds = own.pow.hasher_reading().builds;
     assert!(matches!(
         x.offer(second_span).await.expect("offer"),
         Offered::Held { .. }
     ));
     assert_eq!(
-        own.pow.derives().builds,
+        own.pow.hasher_reading().builds,
         builds,
         "a second span of a live fork builds nothing"
     );
@@ -295,7 +295,7 @@ async fn a_held_fork_past_its_seed_point_is_warm_until_it_leaves_the_cap() {
         "the fork left the cap and its cache is gone"
     );
     assert_eq!(
-        own.pow.derives().builds,
+        own.pow.hasher_reading().builds,
         builds,
         "and nothing was built since"
     );
