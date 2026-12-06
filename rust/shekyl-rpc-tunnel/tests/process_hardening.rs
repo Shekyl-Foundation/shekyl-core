@@ -46,12 +46,21 @@ fn bundle_file(dir: &Path) -> PathBuf {
     path
 }
 
-/// The tunnel's own key, made by the binary as an operator makes it. Every
-/// run names `--config-file none`: no file of the host's account is read.
-fn key_file(dir: &Path) -> PathBuf {
+/// An empty configuration file of the test's own. Every run names it, so no
+/// file of the host's account is read; the tunnel's `config-file` takes a
+/// path only.
+fn config_file(dir: &Path) -> PathBuf {
+    let path = dir.join("tunnel.toml");
+    std::fs::write(&path, "").expect("write the configuration file");
+    path
+}
+
+/// The tunnel's own key, made by the binary as an operator makes it.
+fn key_file(dir: &Path, config: &Path) -> PathBuf {
     let path = dir.join("tunnel.key");
     let made = Command::new(env!("CARGO_BIN_EXE_shekyl-rpc-tunnel"))
-        .args(["--network", "regtest", "--config-file", "none"])
+        .args(["--network", "regtest", "--config-file"])
+        .arg(config)
         .args(["--rpc-key-create", "--rpc-key-file"])
         .arg(&path)
         .output()
@@ -71,7 +80,8 @@ fn a_running_tunnel_is_hardened() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let bundle = bundle_file(dir.path());
-    let key = key_file(dir.path());
+    let config = config_file(dir.path());
+    let key = key_file(dir.path(), &config);
     let node = TcpListener::bind("127.0.0.1:0").expect("bind the silent node");
     let node_addr = node.local_addr().expect("the node's address");
     let listen = TcpListener::bind("127.0.0.1:0")
@@ -80,7 +90,8 @@ fn a_running_tunnel_is_hardened() {
     let stderr_path = dir.path().join("stderr");
     let mut child = from_outside::Started::new(
         from_outside::raised(env!("CARGO_BIN_EXE_shekyl-rpc-tunnel"))
-            .args(["--network", "regtest", "--config-file", "none"])
+            .args(["--network", "regtest", "--config-file"])
+            .arg(&config)
             .arg("--daemon-endpoint")
             .arg(node_addr.to_string())
             .arg("--daemon-bundle-file")
