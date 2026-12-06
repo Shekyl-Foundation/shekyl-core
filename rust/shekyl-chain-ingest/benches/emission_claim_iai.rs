@@ -28,7 +28,7 @@
 
 use gungraun::{library_benchmark, library_benchmark_group, main, LibraryBenchmarkConfig};
 use shekyl_chain_ingest::bench_support::{extend_at, BlockPath, Claimed};
-use shekyl_chain_ingest::chain_l_snapshot;
+use shekyl_chain_ingest::forged_snapshot::{self, CHAIN_L};
 use shekyl_chain_rules::StructurallyValid;
 use std::hint::black_box;
 
@@ -39,7 +39,7 @@ const SUBJECT_EVENT: &str = "first-claim";
 
 /// Chain L at its first settled epoch, and the claim's block formed.
 fn before_connect_claim() -> (BlockPath, StructurallyValid, Claimed) {
-    let at = chain_l_snapshot::event(SNAPSHOT_EVENT);
+    let at = forged_snapshot::event(CHAIN_L, SNAPSHOT_EVENT);
     let subject_at = at.main(SUBJECT_EVENT).record;
     assert_eq!(
         subject_at.to_raw(),

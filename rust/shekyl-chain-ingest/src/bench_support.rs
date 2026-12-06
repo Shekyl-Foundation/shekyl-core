@@ -44,6 +44,15 @@
 //! The store arrives as a production replay left it, and the driver reads
 //! what it needs off the store as the connector answers the ingest driver.
 //!
+//! # A block's section, judged on its own
+//!
+//! [`BlockPath::connect_judging_section`] times the two calls `validate`
+//! makes for a block's bundle section (through `bundle_admission::admit`)
+//! on the batch's own view before the connect: the filing of the response
+//! window's epochs into the memo, then the section and its bodies
+//! (`judge_bundles`). `PB-D1` reports that share of the block beside the
+//! block's whole time (`DAEMON_REDB_STORE.md` §1.3a.7, shape 8).
+//!
 //! Behind `bench-internals` with `harness`; the fixture tests compile it
 //! under `cfg(test)`.
 
@@ -51,10 +60,12 @@ use std::fs::File;
 use std::io::{BufReader, Cursor};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::{
-    form, seed_height, validate_with_memo, AtHeight, Candidate, DrawableMemo, FormAttempt,
-    FormClaims, HeaderRecord, ReferenceClaims, RuleSet, StructurallyValid, Substrate, Target,
+    form, judge_bundles, open_reference, remember_window_epochs, seed_height, validate_with_memo,
+    AtHeight, Candidate, ChainView, DrawableMemo, FormAttempt, FormClaims, HeaderRecord,
+    ReferenceClaims, RuleSet, StructurallyValid, Substrate, Target,
 };
 use shekyl_chain_store::apply_policy::ApplyPolicy;
 use shekyl_chain_store::store::{ChainStore, Horizons};
@@ -320,6 +331,57 @@ impl BlockPath {
         record(&mut self.targets, &mut self.hashes, claimed, &block);
     }
 
+    /// [`Self::connect`], with the block's section judged on its own first,
+    /// on the same batch's view, and timed (module docs). The connect that
+    /// follows finds the window's epochs filed, so its time is not the
+    /// block's: the block's is [`Self::connect`]'s on a path that did not
+    /// judge the section first.
+    ///
+    /// # Panics
+    ///
+    /// The block carries no section, the section or the block is refused,
+    /// or the store faults: a stale chain.
+    pub fn connect_judging_section(
+        &mut self,
+        formed: StructurallyValid,
+        claimed: &Claimed,
+    ) -> SectionShare {
+        let trust = self.rules.trust();
+        let memo = &mut self.memo;
+        let (block, share) = self
+            .store
+            .write(
+                |batch| -> Result<_, shekyl_chain_store::store::StoreError> {
+                    let view = batch.chain_view();
+                    let share = judge_section(&formed, claimed, &view, memo);
+                    let valid = judged(
+                        validate_with_memo(formed, &view, &claimed.rule_set, &trust, Some(memo)),
+                        claimed.height,
+                    );
+                    let block = valid.block().block().clone();
+                    batch.connect(valid, claimed.rule_set)?;
+                    Ok((block, share))
+                },
+            )
+            .expect("the bench store connects the block");
+        record(&mut self.targets, &mut self.hashes, claimed, &block);
+        share
+    }
+
+    /// The store's tables digest at its tip: what a forged chain's trace
+    /// carries at each named event.
+    ///
+    /// # Panics
+    ///
+    /// The store faults.
+    #[must_use]
+    pub fn tables_digest(&self) -> crate::trace::Digest {
+        self.store
+            .begin_read()
+            .and_then(|read| read.tables_digest_v1())
+            .expect("the bench store digests its tables")
+    }
+
     /// Pop the tip block in one write closure and its commit, as the
     /// connector's rewind runs it.
     ///
@@ -367,6 +429,121 @@ impl BlockPath {
     #[must_use]
     pub fn hashes(&self) -> &[BlockHash] {
         &self.hashes
+    }
+}
+
+/// A block's section, judged on its own ([`BlockPath::connect_judging_section`]).
+#[derive(Clone, Copy, Debug)]
+pub struct SectionShare {
+    /// Filing the response window's epochs into the memo.
+    pub filing: Duration,
+    /// Opening the references, then the section check and every bundle's
+    /// verification.
+    pub judging: Duration,
+    /// The section's bundles.
+    pub bundles: usize,
+    /// Its economy draws, every bundle's: the section's records.
+    pub draws: usize,
+}
+
+/// `admit`'s calls for `formed`'s section on `view`, each timed.
+fn judge_section<'id, V: ChainView<'id>>(
+    formed: &StructurallyValid,
+    claimed: &Claimed,
+    view: &V,
+    memo: &mut DrawableMemo,
+) -> SectionShare
+where
+    V::Fault: std::fmt::Debug,
+{
+    let candidate = formed.candidate();
+    let section = candidate
+        .bundle_references
+        .as_ref()
+        .unwrap_or_else(|| panic!("the block at {} carries no section", claimed.height));
+    let started = Instant::now();
+    remember_window_epochs(view, claimed.height, &claimed.rule_set, memo)
+        .unwrap_or_else(|fault| panic!("the window's epochs at {}: {fault:?}", claimed.height));
+    let filing = started.elapsed();
+    let started = Instant::now();
+    let refs: Vec<_> = section
+        .as_slice()
+        .iter()
+        .enumerate()
+        .map(|(position, bytes)| {
+            open_reference(position, bytes).unwrap_or_else(|refused| {
+                panic!("reference {position} at {}: {refused:?}", claimed.height)
+            })
+        })
+        .collect();
+    let bundles = view.bundles(memo, claimed.height, claimed.rule_set.settlement_schedule());
+    let admitted = judge_bundles(
+        &refs,
+        &candidate.bundle_bodies,
+        candidate.block.header.section_root.as_bytes(),
+        claimed.height,
+        &bundles,
+        &claimed.rule_set,
+        &formed.network_id(),
+    )
+    .unwrap_or_else(|fault| panic!("the section at {}: {fault:?}", claimed.height));
+    let judging = started.elapsed();
+    SectionShare {
+        filing,
+        judging,
+        bundles: refs.len(),
+        draws: admitted.iter().map(|one| one.draws.len()).sum(),
+    }
+}
+
+/// A forged chain's extends after a record, in corpus order: what a walk
+/// forward from an event's snapshot connects.
+pub struct Extends {
+    source: CorpusSource<BufReader<File>>,
+}
+
+impl Extends {
+    /// The extends of `corpus` after `record`.
+    ///
+    /// # Panics
+    ///
+    /// The corpus does not read or ends before `record`.
+    #[must_use]
+    pub fn after(corpus: &Path, record: SequenceNo) -> Self {
+        let mut source = CorpusSource::open(BufReader::new(
+            File::open(corpus).expect("the fetched corpus opens"),
+        ))
+        .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"));
+        loop {
+            let next = source
+                .next()
+                .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))
+                .unwrap_or_else(|| panic!("the corpus ends before record {}", record.to_raw()));
+            if next.seq == record {
+                return Self { source };
+            }
+        }
+    }
+}
+
+impl Iterator for Extends {
+    type Item = (SequenceNo, Candidate);
+
+    /// The next extend and its record.
+    ///
+    /// # Panics
+    ///
+    /// The corpus does not read, or holds a rewind or an offer: a walk
+    /// forward connects one branch.
+    fn next(&mut self) -> Option<Self::Item> {
+        let next = self
+            .source
+            .next()
+            .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))?;
+        match next.event {
+            IngestEvent::Extend(candidate) => Some((next.seq, *candidate)),
+            other => panic!("record {} is not an extend: {other:?}", next.seq.to_raw()),
+        }
     }
 }
 

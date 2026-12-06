@@ -349,16 +349,17 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "shipped build would be a second producer",
     (
         "shekyl-chain-ingest",
-        "chain-l",
-    ): "Chain L's snapshot at a named event (chain_l_snapshot.rs, "
-    "CHAIN_FORGE.md §8): the cache key, the pinned digest and the rules one "
-    "event's snapshot is built, found and opened under. The public surface "
+        "forged-snapshot",
+    ): "a hosted forged chain's snapshot at a named event "
+    "(forged_snapshot.rs, CHAIN_FORGE.md §8): the cache key, the pinned "
+    "digest and the rules one event's snapshot is built, found and opened "
+    "under. The public surface "
     "is this crate's own types; the forge document stays private, and "
     "snapshot stays crate-private, over an optional edge to "
     "shekyl-chain-forge's pin. Enabled from shekyl-engine-core's dev edge, "
     "whose body-fill walks open the snapshot as a daemon's chain store "
-    "before the daemon starts, and from the emission-claim bench row's "
-    "required-features. A shipped build opens no forged chain",
+    "before the daemon starts, and from the emission-claim and PB-D1 bench "
+    "rows' required-features. A shipped build opens no forged chain",
     (
         "shekyl-p2p-session",
         "harness",

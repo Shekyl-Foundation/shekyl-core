@@ -372,6 +372,15 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/bench/fsync_probe.py --selftest
 
+      - name: Run the PB-D1 floor runner selftest
+        # PB-D1's floor capture on Chain M (DAEMON_REDB_STORE.md §1.3a.7,
+        # shape 8): a run's section time is paired with the same run's
+        # block, a block is over the budget only when every run is, and a
+        # probe stall in a block's window is written beside it, never
+        # voiding it.
+        if: '!cancelled()'
+        run: python3 scripts/bench/pb_d1_floor.py --selftest
+
       - name: Run the regtest session selftest
         # The durability harnesses compose one session: a published tip is
         # the chain length minus one, and a header range is read in chunks

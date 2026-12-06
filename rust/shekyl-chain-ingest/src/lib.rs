@@ -154,11 +154,6 @@ pub mod chain_drive;
 mod chain_facts;
 #[cfg(all(test, feature = "pipeline"))]
 mod chain_l;
-/// Chain L's snapshot at a named event, for a reader outside this crate:
-/// the emission-claim bench row and the wallet's body-fill walks
-/// (`CHAIN_FORGE.md` §8). Behind the TEST_ONLY `chain-l` feature.
-#[cfg(all(feature = "pipeline", any(test, feature = "chain-l")))]
-pub mod chain_l_snapshot;
 #[cfg(feature = "pipeline")]
 pub mod connector;
 pub mod corpus;
@@ -169,6 +164,12 @@ pub mod corpus;
 pub mod emission_assembly;
 #[cfg(feature = "fetch")]
 pub mod fetch;
+/// A hosted forged chain's snapshot at a named event, for a reader outside
+/// this crate: on Chain L the emission-claim bench row and the wallet's
+/// body-fill walks, on Chain M the `PB-D1` row (`CHAIN_FORGE.md` §8).
+/// Behind the TEST_ONLY `forged-snapshot` feature.
+#[cfg(all(feature = "pipeline", any(test, feature = "forged-snapshot")))]
+pub mod forged_snapshot;
 // The tip follower: the seed window, then the pool, then the miner's job.
 #[cfg(feature = "pipeline")]
 pub mod follower;
@@ -277,7 +278,7 @@ pub mod seed;
 pub mod sequencer;
 #[cfg(all(
     feature = "pipeline",
-    any(test, feature = "bench-internals", feature = "chain-l")
+    any(test, feature = "bench-internals", feature = "forged-snapshot")
 ))]
 pub(crate) mod snapshot;
 // The live arrival path: one door, the router, the connector.

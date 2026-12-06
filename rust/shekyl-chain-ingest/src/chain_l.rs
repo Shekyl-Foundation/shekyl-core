@@ -5,7 +5,7 @@
 
 //! A scenario resumed on Chain L at a named event (`CHAIN_FORGE.md` §8,
 //! `CF-4b`): the store a production replay left there, through
-//! [`crate::chain_l_snapshot`], instead of connecting the prefix again.
+//! [`crate::forged_snapshot`], instead of connecting the prefix again.
 //!
 //! The driver's verdict fields ([`Mined`]) exist only for blocks it
 //! connected itself, so a resumed chain's [`Mined`] list starts at the first
@@ -26,8 +26,8 @@ use shekyl_types::Timestamp;
 use shekyl_wire::block::Block;
 use shekyl_wire::Transaction;
 
-use crate::chain_l_snapshot::event as chain_l_event;
 use crate::corpus::CorpusSource;
+use crate::forged_snapshot::{event as forged_event, CHAIN_L};
 use crate::scenario::{FreeHash, Scenario};
 use crate::scenario_shard::ClosedShard;
 use crate::schedule::ChainRules;
@@ -118,10 +118,10 @@ fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
 ///
 /// # Panics
 ///
-/// As [`chain_l_event`] and [`ChainLEvent::ensure`](crate::chain_l_snapshot::ChainLEvent::ensure), or if the snapshot is
+/// As [`forged_event`] and [`ForgedEvent::ensure`](crate::forged_snapshot::ForgedEvent::ensure), or if the snapshot is
 /// refused on open.
 pub async fn resume_at(name: &str, event: &str) -> Resumed {
-    let at = chain_l_event(event);
+    let at = forged_event(CHAIN_L, event);
     let ensured = at.ensure().await;
     let rules = at.rules();
     let closed: Vec<ClosedShard> = at
@@ -177,7 +177,7 @@ pub async fn resume_at(name: &str, event: &str) -> Resumed {
 /// build times are read (`CHAIN_FORGE.md` §8).
 async fn built_and_opened(event: &str) {
     let started = std::time::Instant::now();
-    let at = chain_l_event(event);
+    let at = forged_event(CHAIN_L, event);
     let ensured = at.ensure().await;
     eprintln!("{}", ensured.readiness(at.name(), started.elapsed()));
     let copy = tempfile::tempdir().expect("a directory for the copy");
