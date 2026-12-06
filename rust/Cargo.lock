@@ -3619,6 +3619,7 @@ dependencies = [
  "shekyl-p-serve",
  "shekyl-p-store",
  "shekyl-p2p-transport",
+ "shekyl-process",
  "shekyl-proofs",
  "shekyl-relay",
  "shekyl-rpc-client",

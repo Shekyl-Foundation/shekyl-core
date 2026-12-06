@@ -26,10 +26,11 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::mine_address_from_seed;
-// `build` (without its submit) serves only the unix stop-signal gate.
+// `build` (without its submit) and `tail` serve only the unix gates: the
+// stop signals and the refused save.
 #[cfg(unix)]
-use super::wallet_server::build;
-use super::wallet_server::{fund, open, refresh, send, tail, wallet_and_daemon, WalletServer};
+use super::wallet_server::{build, tail};
+use super::wallet_server::{fund, open, refresh, send, wallet_and_daemon, WalletServer};
 
 /// The wallet's name on the wire: the server opens `<wallet-dir>/<name>.wallet`.
 const NAME: &str = "a19";
@@ -134,9 +135,39 @@ async fn a_send_survives_a_kill_after_its_accept() {
 
 /// Each stop signal closes the wallet cleanly: the process exits 0 after
 /// logging the close, and the next server finds the send it made.
+///
+/// A server inherits this test's ignored signals and honours them by design
+/// (`shekyl_process::stop::Inherited`), so a launch that ignores one, `nohup`
+/// for `SIGHUP` or a non-interactive `&` for `SIGINT`, can never see that
+/// signal close the wallet. The test reads its own dispositions first and
+/// refuses such a launch by name, before it spawns anything.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SHEKYLD_BIN and SHEKYL_WALLET_RPC_BIN; spawns a live daemon"]
 async fn each_stop_signal_closes_the_wallet() {
+    use shekyl_process::stop::{Inherited, Trigger};
+
+    let signals = [
+        (Trigger::Terminate, "TERM"),
+        (Trigger::Interrupt, "INT"),
+        (Trigger::Hangup, "HUP"),
+    ];
+    let inherited = Inherited::at_start();
+    let ignored: Vec<&str> = signals
+        .iter()
+        .filter(|(trigger, _)| !inherited.takes(*trigger))
+        .map(|(trigger, _)| trigger.name())
+        .collect();
+    assert!(
+        ignored.is_empty(),
+        "this test was launched with {} ignored, and every server it spawns would inherit \
+         the ignore and honour it, so that stop could never close the wallet. `nohup` \
+         ignores SIGHUP and a non-interactive `&` ignores SIGINT. Launch it with \
+         `setsid -f env --default-signal=INT,HUP`, or from an interactive shell whose \
+         stops are not ignored: `setsid -f` alone detaches but keeps an ignore it inherits",
+        ignored.join(" and ")
+    );
+
     let (daemon, wallet_dir, logs) = wallet_and_daemon(NAME, 0x63).await;
     let recipient = mine_address_from_seed(
         &[0x64; shekyl_crypto_pq::account::SEED_BYTES],
@@ -145,7 +176,7 @@ async fn each_stop_signal_closes_the_wallet() {
     const AMOUNT: u64 = 1_000_000_000;
 
     let mut previous: Option<String> = None;
-    for signal in ["TERM", "INT", "HUP"] {
+    for (_, signal) in signals {
         let mut server = WalletServer::spawn(wallet_dir.path(), &daemon, logs.path(), signal);
         open(&server, NAME);
         if let Some(txid) = &previous {
