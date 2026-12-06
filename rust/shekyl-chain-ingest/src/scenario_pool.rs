@@ -84,11 +84,13 @@ impl<P: Pow> Scenario<P> {
                 let returned = done.returned.clone();
                 let offers = self
                     .read_chain(|view, rule_set| {
+                        let at = shekyl_mempool::AtTip::read(view, *rule_set)
+                            .unwrap_or_else(|fault| panic!("the tip's facts: {fault:?}"));
                         pool.returned(
                             returned,
                             now,
                             view,
-                            rule_set,
+                            &at,
                             &shekyl_chain_rules::AdmissionPolicy::GENESIS,
                         )
                     })
@@ -221,12 +223,14 @@ impl<P: Pow> Scenario<P> {
         self.read_chain(|view, rule_set| {
             let mut pool = Pool::empty(view, network)
                 .unwrap_or_else(|fault| panic!("the pool reads its limits: {fault:?}"));
+            let at = shekyl_mempool::AtTip::read(view, *rule_set)
+                .unwrap_or_else(|fault| panic!("the tip's facts: {fault:?}"));
             for tx in listed {
                 let txid = tx.txid_parts().hash;
                 // The driver is the node judging its own listing: it knows
                 // everything the pool holds.
                 let answer = pool
-                    .admit(tx.clone(), ReadScope::Held, now, view, rule_set, &policy)
+                    .admit(tx.clone(), ReadScope::Held, now, view, &at, &policy)
                     .unwrap_or_else(|fault| panic!("the pool judges {txid}: {fault:?}"));
                 match answer {
                     Admission::Admitted { evicted } if evicted.is_empty() => {}

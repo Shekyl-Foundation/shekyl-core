@@ -4,7 +4,21 @@ globs:
   - rust/shekyl-crypto-pq/**
   - rust/shekyl-proofs/**
   - rust/shekyl-fcmp/**
-  - rust/shekyl-oxide/**
+  - rust/shekyl-fcmp-membership/**
+  - rust/shekyl-gbp/**
+  - rust/shekyl-gbp-circuit/**
+  - rust/shekyl-ec-gadgets/**
+  - rust/shekyl-ec-divisors/**
+  - rust/shekyl-helioselene/**
+  - rust/shekyl-frost/**
+  - rust/shekyl-schnorr/**
+  - rust/shekyl-dkg/**
+  - rust/shekyl-dkg-dealer/**
+  - rust/shekyl-dkg-recovery/**
+  - rust/shekyl-ed25519/**
+  - rust/shekyl-ciphersuite/**
+  - rust/shekyl-multiexp/**
+  - rust/shekyl-transcript/**
   - prism-*/**
   - shekyl-prism/**
 scope: estate

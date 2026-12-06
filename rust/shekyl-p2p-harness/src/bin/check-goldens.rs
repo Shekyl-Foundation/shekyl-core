@@ -8,6 +8,8 @@
 //! Every harness seed against the seam, compared to the recorded parity
 //! goldens. The epee host is not in this process.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;

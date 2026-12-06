@@ -36,9 +36,10 @@
 //! # Field shape (Phase 0a binding form per §4)
 //!
 //! The five fields are derived at engine assembly. The spend point is
-//! the one the open-time check stored; [`ViewMaterial::try_from_keys`]
-//! is that construction for a blob open has already accepted, and tests
-//! use it. They are the exact set previously
+//! the one the open-time check stored; production builds through
+//! `ViewMaterial::try_from_checked`, and the test-only
+//! `ViewMaterial::try_from_keys` builds from a blob open has already
+//! accepted. They are the exact set previously
 //! extracted by the C5β-retired free function
 //! `build_scanner_from_keys` in `crate::engine::refresh` (deleted
 //! in C5β = `b6a1274de` alongside the legacy `produce_scan_result`
@@ -224,14 +225,17 @@ impl ViewMaterial {
         Self::from_blob(keys.keys(), keys.spend_point())
     }
 
-    /// [`Self::try_from_checked`] for a blob whose spend key open has
-    /// already accepted. A spend key that is not a prime-order point
-    /// panics: that refusal is `-29019` at open, not a scanner error.
+    /// [`Self::try_from_checked`] for a test's blob, whose spend key open
+    /// would accept. Test-only: production holds a [`CheckedKeys`] from
+    /// open and builds through `try_from_checked`. A spend key that is not
+    /// a prime-order point panics: that refusal is `-29019` at open, not a
+    /// scanner error.
     ///
     /// # Errors
     ///
     /// As [`Self::try_from_checked`]: a non-canonical view scalar.
-    pub fn try_from_keys(keys: &AllKeysBlob) -> Result<Self, RefreshError> {
+    #[cfg(test)]
+    pub(crate) fn try_from_keys(keys: &AllKeysBlob) -> Result<Self, RefreshError> {
         let spend_pub = CheckedKeys::point_of(keys)
             .expect("spend key is a prime-order point; open refuses one that is not (-29019)");
         Self::from_blob(keys, spend_pub)

@@ -21,8 +21,7 @@
 use shekyl_tor_status as wire;
 
 use super::posture::{
-    BootstrapPace, Carriage, Cause, Inbound, InboundCause, ManagedTorFix, ReportedSkew, Shown,
-    Status,
+    BootstrapPace, Carriage, Cause, Inbound, InboundCause, ReportedSkew, Shown, Status,
 };
 
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
@@ -55,16 +54,10 @@ pub fn managed(status: &Status, now: u64) -> wire::ManagedTor {
         respawn_count: status.respawn_count,
         progress: speaks_bootstrap.then_some(status.progress),
         flagged: status.cause == Cause::DangerousVersion,
-        fix: status
-            .fixes
-            .iter()
-            .map(|fix| match fix {
-                ManagedTorFix::RestoreManaged => wire::Fix::RestoreManaged,
-                ManagedTorFix::Operator => wire::Fix::Operator,
-                ManagedTorFix::ClearnetOn => wire::Fix::ClearnetOn,
-                ManagedTorFix::ClearnetOnly => wire::Fix::ClearnetOnly,
-            })
-            .collect(),
+        // The fixes are advice about the host's own settings, which only the
+        // host holds. The daemon's node layer fills them when it composes
+        // the node's status (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8).
+        fix: Vec::new(),
         onion: onion(status.inbound, now),
         bootstrap: status.bootstrap.map(|line| wire::Bootstrap {
             pace: match status.pace {

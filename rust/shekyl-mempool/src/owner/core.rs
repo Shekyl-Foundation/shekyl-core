@@ -31,8 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{never, select_biased, Receiver, RecvError, TryRecvError};
-use shekyl_chain_rules::{AdmissionPolicy, Tip};
-use shekyl_chain_store::store::ChainStore;
+use shekyl_chain_rules::{AdmissionPolicy, RuleSet, Tip};
+use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
 use shekyl_types::{BlockHash, TxHash};
 use shekyl_wire::Transaction;
 
@@ -47,7 +47,7 @@ use super::reading::{
     ShownAnswer, TipDone, Wall,
 };
 use super::relayed::InFlight;
-use crate::door::stateless;
+use crate::door::{stateless, AtTip, DoorFault};
 use crate::pool::{Pool, ReadScope};
 use crate::relay::shown;
 
@@ -62,12 +62,12 @@ const MESSAGES_PER_SERVE: usize = 64;
 /// would not end the pass, and the chain's messages would wait behind every
 /// offer the lane holds, each one's form check run on this thread (§5g).
 ///
-/// Sized on the floor device (`BA-T48`, 2026-12-03,
-/// `docs/benchmarks/pool_owner_floor_pi4_20261204.md`): a pass of such
+/// Sized on the floor device (`BA-T48`, 2026-12-05,
+/// `docs/benchmarks/pool_owner_form_step_pi4_20261205.md`): a pass of such
 /// answers costs no more than one relayed proof, the wait the chain already
-/// takes. One proof step took 185 ms there and the worst form check 22.5 ms
-/// (a spend at the output cap), so eight.
-pub const OFFERS_PER_SERVE: usize = 8;
+/// takes. One proof step took 174.4 ms there and the worst form check
+/// 22.45 ms (a spend at the output cap), so seven.
+pub const OFFERS_PER_SERVE: usize = 7;
 
 /// The owner's two inboxes ([`super::doors`]). The node's own is read
 /// before the outside one, message by message: a message from the node
@@ -206,8 +206,9 @@ pub(super) struct Owner {
     pub(super) rerun: VecDeque<InFlight>,
     pub(super) reconcile: Option<ProofBatch<Vec<Sender<TipDone>>>>,
     pub(super) tip_waiting: Vec<Sender<TipDone>>,
-    /// The relay floors, read once per tip.
-    pub(super) floors: Option<(Option<Tip>, Arc<[u64]>)>,
+    /// What the door reads that depends on the tip alone, read once per
+    /// tip (`RV-Q2`): every judgement at that tip is handed it.
+    pub(super) at_tip: Option<Arc<AtTip>>,
     /// Proof results of refused broadcasts (RV-8, A3).
     pub(super) kept: HashMap<TxHash, shekyl_chain_rules::StatelessPass>,
     pub(super) carried: HashMap<u64, ProofBatch<Sender<CarriedAnswer>>>,
@@ -221,6 +222,27 @@ pub(super) struct Owner {
 }
 
 impl Owner {
+    /// The tip's facts for a judgement on `view`, whose tip is `tip` under
+    /// `rule_set`: the ones already read when the tip has not moved, else
+    /// read now and kept until it does.
+    ///
+    /// # Errors
+    ///
+    /// The door's: the view's fault, or a relay-floor window above the tip.
+    pub(super) fn at_tip(
+        &mut self,
+        view: &SnapshotView<'_>,
+        tip: Option<Tip>,
+        rule_set: &RuleSet,
+    ) -> Result<Arc<AtTip>, DoorFault<StoreError>> {
+        if let Some(at) = self.at_tip.as_ref().filter(|at| at.tip() == tip) {
+            return Ok(Arc::clone(at));
+        }
+        let at = Arc::new(AtTip::read(view, *rule_set)?);
+        self.at_tip = Some(Arc::clone(&at));
+        Ok(at)
+    }
+
     /// Handle what has arrived, at most [`MESSAGES_PER_SERVE`] at a time,
     /// then hand out proof work. A pass that returns [`Served::Capped`]
     /// does not wait: the owner reads what has arrived and serves again.
@@ -277,6 +299,7 @@ impl Owner {
         match message {
             NodeMsg::Behind(behind) => self.behind = behind,
             NodeMsg::Shown(txid) => self.note_shown(&txid),
+            NodeMsg::Committed(change) => self.pool.note_committed(change),
             NodeMsg::TipMoved(reply) => self.tip_moved(reply),
             NodeMsg::ProofDone(done) => self.proof_done(done),
             NodeMsg::Read(ask) => self.answer_read(ask),
@@ -686,7 +709,7 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
         rerun: VecDeque::new(),
         reconcile: None,
         tip_waiting: Vec::new(),
-        floors: None,
+        at_tip: None,
         kept: HashMap::new(),
         carried: HashMap::new(),
         next_round: 0,

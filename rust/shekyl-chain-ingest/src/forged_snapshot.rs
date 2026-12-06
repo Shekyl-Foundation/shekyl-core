@@ -175,7 +175,7 @@ pub fn event(chain: &str, name: &str) -> ForgedEvent {
         manifest.schedule.reorg_cap_blocks,
     );
     let key = SnapshotKey::at(&fetched.pin().digest, name, &repo_root())
-        .unwrap_or_else(|fault| panic!("the consensus trees: {fault}"));
+        .unwrap_or_else(|fault| panic!("the snapshot key trees: {fault}"));
     let expected = {
         let (corpus, trace) = (fetched.corpus(), fetched.trace());
         ChainFiles {

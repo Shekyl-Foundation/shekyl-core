@@ -21,16 +21,16 @@ use shekyl_types::CurveTreeRoot;
 /// Root = `SELENE_HASH_INIT + multiexp(generators, [O.x, I.x, C.x, CM.x] per leaf)`.
 #[must_use]
 pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafEntry]) -> CurveTreeRoot {
-    use ciphersuite::{
+    use shekyl_ciphersuite::{
         group::{ff::PrimeField, GroupEncoding},
         Ciphersuite,
     };
-    use dalek_ff_group::EdwardsPoint as DfgEdwardsPoint;
-    use ec_divisors::DivisorCurve;
-    use multiexp::multiexp_vartime;
     use shekyl_curve_generators::SELENE_HASH_INIT;
+    use shekyl_ec_divisors::DivisorCurve;
+    use shekyl_ed25519::EdwardsPoint as DfgEdwardsPoint;
     use shekyl_fcmp_proofs::SELENE_FCMP_GENERATORS;
     use shekyl_helioselene::Selene;
+    use shekyl_multiexp::multiexp_vartime;
 
     let leaves: Vec<(EdwardsPoint, EdwardsPoint, EdwardsPoint, [u8; 32])> = leaf_chunk
         .iter()
@@ -59,7 +59,8 @@ pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafEntry]) -> CurveTr
         needed,
         leaves.len(),
     );
-    let mut terms: Vec<(<Selene as ciphersuite::Ciphersuite>::F, _)> = Vec::with_capacity(needed);
+    let mut terms: Vec<(<Selene as shekyl_ciphersuite::Ciphersuite>::F, _)> =
+        Vec::with_capacity(needed);
 
     let mut g_idx = 0usize;
     for (o, i, c, h_pqc) in &leaves {
@@ -94,7 +95,7 @@ pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafEntry]) -> CurveTr
         g_idx += 1;
     }
 
-    let root_point: <Selene as ciphersuite::Ciphersuite>::G =
+    let root_point: <Selene as shekyl_ciphersuite::Ciphersuite>::G =
         *SELENE_HASH_INIT + multiexp_vartime(&terms);
     CurveTreeRoot::from_bytes(root_point.to_bytes())
 }

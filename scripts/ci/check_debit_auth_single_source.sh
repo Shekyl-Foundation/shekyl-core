@@ -208,7 +208,7 @@ if [ -n "$across" ] || [ -z "$inline" ]; then
   exit 1
 fi
 
-sources=$(rg --files rust -g '*.rs' -g '!**/target/**' -g '!rust/shekyl-oxide/**' \
+sources=$(rg --files rust -g '*.rs' -g '!**/target/**' \
             -g '!rust/shekyl-archival-retention/src/debit_auth.rs' \
             -g '!*_tests.rs' -g '!**/tests/**' -g '!**/benches/**') || {
   echo "FAIL: rg could not list the Rust sources (a scan error is not a verdict)."

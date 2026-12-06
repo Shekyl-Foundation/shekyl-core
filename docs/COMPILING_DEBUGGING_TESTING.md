@@ -18,11 +18,9 @@ verification.
 ### Requirements
 
 - **x86_64 host only.** Rust does not produce bit-identical output across CPU architectures (see Monero #9801). Release artifacts must be built on x86_64 Linux. ARM64, RISC-V, and other architectures may produce functionally correct binaries but they will not match the deterministic reference hash.
-- **Pinned toolchain and vendored snapshot.** The workspace uses `Cargo.lock`
-  to pin dependency versions, and vendored `shekyl-oxide` crates under
-  `rust/shekyl-oxide/` are tracked via
-  `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT`. All `cargo build`
-  invocations in CI and `cargo xtask` pass `--locked` to enforce reproducibility.
+- **Pinned toolchain and lockfile.** The workspace uses `Cargo.lock` to pin
+  dependency versions. All `cargo build` invocations in CI and `cargo xtask`
+  pass `--locked` to enforce reproducibility.
 - **Stable Rust.** The workspace targets stable Rust (currently 1.94.0+). Nightly features are not used.
 
 ### Verifying determinism locally

@@ -11,10 +11,7 @@
 
 use std::sync::Arc;
 
-use shekyl_chain_rules::{
-    policy_form, relay_floor_window, tx_form, AtHeight, ReferenceClaims, RuleSet, StatelessPass,
-    Tip, TxSlot,
-};
+use shekyl_chain_rules::{policy_form, tx_form, RuleSet, StatelessPass, TxSlot};
 use shekyl_chain_store::store::{ReadSnapshot, SnapshotView};
 use shekyl_types::TxHash;
 use shekyl_wire::Transaction;
@@ -47,22 +44,6 @@ pub(super) struct InFlight {
 }
 
 impl Owner {
-    /// The floors at `tip`, read once per tip.
-    fn floors_at(&mut self, view: &SnapshotView<'_>, tip: Option<Tip>) -> Option<Arc<[u64]>> {
-        if let Some((at, floors)) = &self.floors {
-            if *at == tip {
-                return Some(Arc::clone(floors));
-            }
-        }
-        let connecting = Tip::connecting_height(tip.as_ref());
-        let AtHeight::Recorded(floors) = relay_floor_window(view, connecting).ok()? else {
-            return None;
-        };
-        let floors: Arc<[u64]> = floors.into();
-        self.floors = Some((tip, Arc::clone(&floors)));
-        Some(floors)
-    }
-
     /// Steps 1 to 5 for an offer whose turn it is. The offer's charge is
     /// released wherever it ends, as it is answered ([`OwedReply`]).
     pub(super) fn take_offer(&mut self, source: Source, offer: Offer) {
@@ -112,11 +93,11 @@ impl Owner {
                 reply.answered(Answer::Settled(admission), Some(Facts::Keyed(&reading)));
                 return;
             }
-            let Some(floors) = self.floors_at(view, tip) else {
+            let Ok(at) = self.at_tip(view, tip, rule_set) else {
                 reply.answered(Answer::Fault, None);
                 return;
             };
-            if let Err(refused) = policy_form(&tx, &self.policy, &floors) {
+            if let Err(refused) = policy_form(&tx, &self.policy, at.floors()) {
                 let reading = self.keyed(snap, view, rule_set, scope);
                 reply.answered(
                     Answer::Settled(Admission::Refused(Judged::Policy(refused))),
@@ -192,15 +173,19 @@ impl Owner {
         let mut reply = Some(reply);
         let opened = with_chain(&store, &rules, |snap, view, tip, rule_set| {
             let reply = reply.take().expect("one reply");
-            let connecting = Tip::connecting_height(tip.as_ref());
+            let Ok(at) = self.at_tip(view, tip, rule_set) else {
+                reply.answered(Answer::Fault, None);
+                return;
+            };
             if let Ok(pass) = &step1 {
-                let Ok(claims) = ReferenceClaims::for_transaction(view, connecting, &tx) else {
-                    reply.answered(Answer::Fault, None);
-                    return;
-                };
-                if !pass.holds_under(&tx, rule_set, self.pool.network(), &claims) {
-                    // The owner never runs a proof: the claim moved, so it
-                    // goes back to a worker.
+                // A reference that left the window still stands, without its
+                // proof, and the door refuses it on the view-bound half.
+                // A different claim, or a different rule set, does not.
+                if pass
+                    .standing_under(&tx, at.rule_set(), self.pool.network(), at.claims())
+                    .is_none()
+                {
+                    // The owner never runs a proof: step 1 runs again.
                     self.kept.remove(&tx.txid_parts().hash);
                     self.rerun.push_back(InFlight {
                         tx,
@@ -228,7 +213,7 @@ impl Owner {
                 scope_of(source),
                 (self.wall)(),
                 view,
-                rule_set,
+                &at,
                 &self.policy,
             );
             let Ok(admission) = admitted else {

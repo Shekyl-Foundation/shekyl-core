@@ -148,6 +148,7 @@ fn run(test: &str, dir: &Path, args: &[&str]) -> (i32, String, Option<String>) {
 /// another account can read, fails its RPC after the logger runs. Red edit:
 /// write a start's refusal to standard error alone, as `exit::refuse` did.
 #[test]
+#[allow(unsafe_code)]
 fn a_refused_service_start_leaves_its_refusal_in_the_log() {
     const NAME: &str = "a_refused_service_start_leaves_its_refusal_in_the_log";
     run_child_if_requested();
@@ -304,6 +305,7 @@ fn a_refused_verify_writes_no_log_and_a_refused_start_does() {
 /// Red edit: open the log with a plain blocking append, and the child
 /// hangs on the FIFO until this test's deadline kills it (Copilot, #1439).
 #[test]
+#[allow(unsafe_code)]
 fn a_refused_start_with_a_fifo_for_its_log_exits_at_once() {
     const NAME: &str = "a_refused_start_with_a_fifo_for_its_log_exits_at_once";
     /// Far beyond a refusal's few milliseconds, far below a hang's forever.
@@ -313,11 +315,8 @@ fn a_refused_start_with_a_fifo_for_its_log_exits_at_once() {
     let fifo = dir.path().join("shekyld.log");
     let fifo_c = std::ffi::CString::new(fifo.to_str().expect("a UTF-8 path")).expect("no NUL");
     // SAFETY: `fifo_c` is a NUL-terminated path; mkfifo reads it only.
-    assert_eq!(
-        unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) },
-        0,
-        "the FIFO"
-    );
+    let made = unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) };
+    assert_eq!(made, 0, "the FIFO");
     // A data directory that is a file: the walk refuses it before the lock.
     let data = dir.path().join("not-a-directory");
     std::fs::write(&data, b"").expect("the file in the data directory's place");

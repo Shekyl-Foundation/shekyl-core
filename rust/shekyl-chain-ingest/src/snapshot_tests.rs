@@ -136,38 +136,16 @@ fn each_part_of_the_key_moves_its_name() {
     }
 }
 
-/// The key covers every source tree the ledger's block-path set names: a
-/// tree added there and not here would change a chain's derived rows under
-/// a key that did not move.
-#[test]
-fn the_consensus_trees_cover_the_block_path_set() {
-    let ledger = fs::read_to_string(repo_root().join("docs/benchmarks/measurement_ledger.toml"))
-        .expect("the ledger reads");
-    let at = ledger.find("id = \"block-path\"").expect("the path set");
-    let spec = &ledger[at..];
-    let open = spec.find('[').expect("its spec");
-    let close = spec[open..].find(']').expect("its spec's end") + open;
-    let trees: Vec<&str> = spec[open + 1..close]
-        .split(',')
-        .map(|entry| entry.trim().trim_matches('"'))
-        .filter(|entry| !entry.is_empty() && !entry.ends_with("/benches"))
-        .collect();
-    assert!(!trees.is_empty(), "the block-path set names its trees");
-    for tree in trees {
-        assert!(CONSENSUS_TREES.contains(&tree), "{tree} is not in the key");
-    }
-}
-
-/// The key's digest moves when one consensus file does.
+/// The key's digest reads every key tree, and refuses a tree that is not there.
 #[test]
 fn the_code_digest_reads_every_tree() {
     let root = repo_root();
-    let digest = consensus_code_digest(&root).expect("the trees read");
+    let digest = key_trees_digest(&root).expect("the trees read");
     assert_eq!(digest.len(), 64);
-    assert_eq!(digest, consensus_code_digest(&root).expect("again"));
+    assert_eq!(digest, key_trees_digest(&root).expect("again"));
     let missing = tempfile::tempdir().expect("a directory");
     assert!(
-        consensus_code_digest(missing.path()).is_err(),
+        key_trees_digest(missing.path()).is_err(),
         "a tree that is not there is an error, not an empty hash"
     );
 }

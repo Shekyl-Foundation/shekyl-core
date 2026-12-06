@@ -112,7 +112,7 @@ def scan(rust_root: Path) -> list[tuple[str, str, str]]:
     aliases_for = {crate: workspace_aliases(root, crate) for crate in MEASUREMENT_CRATES}
 
     # RECURSIVE. `*/Cargo.toml` saw only crates one level down and missed every
-    # nested one -- `shekyl-*/fuzz/Cargo.toml`, `shekyl-oxide/crypto/*` -- so a
+    # nested one -- `shekyl-*/fuzz/Cargo.toml` -- so a
     # reverse edge added there was invisible while the gate reported clean over
     # "every other crate". A gate with an unchecked subtree is not a gate over
     # the graph it names.

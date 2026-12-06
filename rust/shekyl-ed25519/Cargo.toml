@@ -1,0 +1,123 @@
+[package]
+edition = "2021"
+rust-version.workspace = true
+name = "shekyl-ed25519"
+version = "0.5.0"
+authors = [
+    "Luke Parker <lukeparker5132@gmail.com>",
+    "Shekyl Foundation <dev@shekyl.org>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "ff/group bindings around curve25519-dalek"
+readme = "README.md"
+keywords = [
+    "curve25519",
+    "ed25519",
+    "ristretto",
+    "dalek",
+    "group",
+]
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = [
+    "--cfg",
+    "docsrs",
+]
+
+[features]
+alloc = [
+    "zeroize/alloc",
+    "ciphersuite/alloc",
+]
+default = ["std"]
+std = [
+    "alloc",
+    "zeroize/std",
+    "subtle/std",
+    "rand_core/std",
+    "digest/std",
+    "sha2/std",
+    "ciphersuite/std",
+]
+
+[lib]
+name = "shekyl_ed25519"
+path = "src/lib.rs"
+
+[dependencies.ciphersuite]
+package = "shekyl-ciphersuite"
+path = "../shekyl-ciphersuite"
+default-features = false
+
+[dependencies.fiat-crypto]
+version = "0.2.9"
+default-features = false
+
+[dependencies.shekyl-ct-barrier]
+path = "../shekyl-ct-barrier"
+
+[dependencies.curve25519-dalek]
+version = ">= 4.0, < 4.2.0"
+features = [
+    "alloc",
+    "zeroize",
+    "digest",
+    "group-bits",
+    "precomputed-tables",
+]
+default-features = false
+
+[dependencies.digest]
+version = "0.10"
+default-features = false
+
+[dependencies.ff]
+version = "0.13"
+features = ["bits"]
+default-features = false
+
+[dependencies.group]
+version = "0.13"
+default-features = false
+
+[dependencies.rand_core]
+version = "0.6"
+default-features = false
+
+[dependencies.rustversion]
+version = "1"
+
+[dependencies.sha2]
+version = "0.10"
+default-features = false
+
+[dependencies.subtle]
+version = "2.4"
+default-features = false
+
+[dependencies.zeroize]
+version = "1.5"
+features = ["zeroize_derive"]
+default-features = false
+
+[dev-dependencies.ff-group-tests]
+version = "0.13"
+
+[dev-dependencies.hex]
+version = "0.4"
+
+[dev-dependencies.rand_core]
+version = "0.6"
+features = ["std"]
+default-features = false
+
+[lints]
+workspace = true

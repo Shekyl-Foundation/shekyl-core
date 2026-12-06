@@ -1,196 +1,181 @@
-# Vendored FCMP++ Crypto — Maintenance Workflow
+# The first-party crypto's upstreams: the upstream watch
 
-This document defines the maintenance workflow for the **only** code still
-vendored from the `monero-oxide` fork: the FCMP++ research crypto crates.
+Nothing in shekyl-core is vendored. The FCMP++ crypto that once was vendored from monero-oxide is
+first-party: six workspace crates, under the workspace lints, maintained here. So is the code
+forked out of monero-oxide's application layer in the un-vendor's slice 2, and so are serai's nine
+crypto crates (FROST, its DKG, Schnorr signatures, multiexp, the Ed25519 group, the ciphersuite
+trait and the transcripts) that came to the workspace from crates.io. Upstream changes to the code
+all of them came from are read and ported by review. This document is how that reading is kept
+honest, and the record of how the crates became first-party.
 
-> **Scope narrowed (un-vendor slice-2, 2026-06-25).** The application/support
-> layer that used to live under `rust/shekyl-oxide/shekyl-oxide/` — `io`,
-> `generators`, `primitives`, `bulletproofs`, `fcmp++`, `rpc`, the main crate —
-> has been **forked out** into first-party `shekyl-*` crates and is no longer
-> upstream-tracked (see [`completed/SHEKYL_OXIDE_UNVENDOR.md`](completed/SHEKYL_OXIDE_UNVENDOR.md)).
-> "Vendored" now means exactly the crypto subtree below; everything else is ours.
+## The crates
 
-## Vendored source location
+| Crate | Directory | Upstream directory (`monero-oxide/monero-oxide`) | Audit |
+|---|---|---|---|
+| `shekyl-helioselene` | `rust/shekyl-helioselene` | `crypto/helioselene` | Veridise (curve choice; formal verification of `src/field/verified/`) |
+| `shekyl-gbp` | `rust/shekyl-gbp` | `crypto/generalized-bulletproofs` | Cypher Stack; zkSecurity at upstream `f3660043e0` |
+| `shekyl-gbp-circuit` | `rust/shekyl-gbp-circuit` | `crypto/fcmps/circuit-abstraction` | Veridise (with fcmps); Picus |
+| `shekyl-ec-gadgets` | `rust/shekyl-ec-gadgets` | `crypto/fcmps/ec-gadgets` | Veridise (with fcmps) |
+| `shekyl-ec-divisors` | `rust/shekyl-ec-divisors` | `crypto/divisors` | never audited |
+| `shekyl-fcmp-membership` | `rust/shekyl-fcmp-membership` | `crypto/fcmps` | Veridise; Shekyl's PL-D3 additions are not audited |
 
-Only the FCMP++ research crypto remains vendored, under:
+Each crate's README has a Provenance section: its origin, its audits and what they covered,
+every change since the audited commit, and the upstream commits it does not take with the
+reason. Each source file starts with a provenance comment. The original licences (MIT) and
+copyrights are unchanged (rule 92).
 
-- `rust/shekyl-oxide/crypto/{divisors, generalized-bulletproofs,
-  fcmps, fcmps/ec-gadgets, fcmps/circuit-abstraction}`
+The crates forked out in slice 2, and two files adapted from monero-oxide's wallet, are
+Shekyl's own code that diverged from upstream long ago. The watch reads the upstream paths
+they came from all the same, because a fix there can matter here (the SAL's multisig
+zeroization, `cc4812f`, arrived that way):
 
-`helioselene` is not vendored: it is the first-party crate `shekyl-helioselene`
-(`rust/shekyl-helioselene`), the first crate of the first-party round (Rick's
-brief of 2026-11-29; see [Leaving the vendored set](#leaving-the-vendored-set)).
+| Crate | Upstream path (`monero-oxide/monero-oxide`) |
+|---|---|
+| `shekyl-fcmp-proofs` | `monero-oxide/ringct/fcmp++` (the FCMP++ proof and its SAL) |
+| `shekyl-curve-generators` | `monero-oxide/ringct/fcmp++/generators`, `monero-oxide/ringct/bulletproofs/generators`, `monero-oxide/ed25519/src/point.rs` |
+| `shekyl-bulletproofs` | `monero-oxide/ringct/bulletproofs` |
+| `shekyl-curve-io` | `monero-oxide/io`, `monero-oxide/ed25519/src/compressed_point.rs` |
+| `shekyl-curve-primitives` | `monero-oxide/primitives`, the rest of `monero-oxide/ed25519` |
+| `shekyl-rpc-client` | `monero-oxide/interface` |
+| `shekyl-rpc-transport` | `monero-oxide/interface/daemon/simple-request` |
+| `shekyl-scanner`, `shekyl-crypto-pq` | `monero-oxide/wallet/src/view_pair.rs` (and `scan.rs`, the scanner's) |
 
-These are **workspace-excluded** (so upstream code is not subject to Shekyl's
-`-D warnings` clippy gate) and consumed by the first-party crates by path.
+Each has an "Upstream" section in its README with the commits read and what became of them.
 
-Upstream tracking reference (the single source of truth for "where fixes go"):
+### From serai
 
-- `https://github.com/Shekyl-Foundation/monero-oxide` (`fcmp++` lineage)
+Taken from crates.io, each the `.crate` whose SHA-256 the lockfile pinned, and audited by Cypher
+Stack in March 2023 (serai's `/crypto` up to `669d2dbffc`, less Ed448). Each README's
+"Provenance" section gives the serai commit its sources match, or says that none is established,
+and every serai commit to its path since the audit.
 
-Vendored snapshot metadata + integrity:
+| Crate | Directory | Published as | serai path (`serai-dex/serai`) | Watched |
+|---|---|---|---|---|
+| `shekyl-frost` | `rust/shekyl-frost` | `modular-frost` 0.11.1 | `crypto/frost` | crates.io releases (no serai commit established) |
+| `shekyl-schnorr` | `rust/shekyl-schnorr` | `schnorr-signatures` 0.5.3 | `crypto/schnorr` | `next` from `8a1b56a928` |
+| `shekyl-dkg` | `rust/shekyl-dkg` | `dkg` 0.6.1 | `crypto/dkg` | `next` from `104c0d4492` |
+| `shekyl-dkg-dealer` | `rust/shekyl-dkg-dealer` | `dkg-dealer` 0.6.0 | `crypto/dkg/dealer` | `next` from `cc662cb591` |
+| `shekyl-dkg-recovery` | `rust/shekyl-dkg-recovery` | `dkg-recovery` 0.6.0 | `crypto/dkg/recovery` | `next` from `cc662cb591` |
+| `shekyl-multiexp` | `rust/shekyl-multiexp` | `multiexp` 0.5.2 | `crypto/multiexp` | `next` from `b26ac40677` |
+| `shekyl-ed25519` | `rust/shekyl-ed25519` | `dalek-ff-group` 0.5.0 | `crypto/dalek-ff-group` | crates.io releases (no serai commit established) |
+| `shekyl-ciphersuite` | `rust/shekyl-ciphersuite` | `ciphersuite` 0.4.2 | `crypto/ciphersuite` | `next` from `900a6612d7` |
+| `shekyl-transcript` | `rust/shekyl-transcript` | `flexible-transcript` 0.3.4 | `crypto/transcript` | `next` from `900a6612d7` |
 
-- `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT` — pinned commit
-  (`100473a1667e2e6030ca8811f32f9e2e053f375b`, the merge of fork PR #13: a
-  divisor's degree bound has one source, `DegreeBounds::for_points`, which sizes
-  the interpolator, refuses more points than it holds up front, and trims the
-  divisor, refusing a non-zero coefficient past the bound in every build; a
-  refused divisor names its cause, `DivisorError`, whose `DegreeBoundExceeded` is
-  a fault, and `fcmps`' blinds return `UnusableDivisor`. Below it, `e3ff7bb26d`,
-  the merge of fork PR #12, takes six of upstream `fcmp++`'s eight commits of
-  2026-11-26: the SAL multisig zeroizes, blinds are single-use, the blind
-  constructors stop panicking, `Poly` is rewritten over zeroizing storage, and
-  tests raise the recursion limit; of `545b655`, `ec-divisors` keeps `std-shims`,
-  for the Ed25519 interpolator's `LazyLock`. It rejects the other two (below),
-  and instead makes the divisor calculator complete by evaluating at points off
-  the curve. Below it, `dae42d0` (fork PR #11, `Fcmp::proof_size` a `const fn`)
-  and `c753b3475f`, the merge of fork PR #10,
-  `LinComb::evaluate`'s row sum statically dispatched, on top of the merge of fork PR #9 (`6bf40e5118`):
-  `generalized-bulletproofs` correct in every build. Its inner-product prover
-  takes no opening point; its vector lengths hold in every build; its prover is
-  formed from commitments made from their openings and checks every length and
-  constraint in every build; `circuit-abstraction`'s circuit has a role
-  (proving, verifying). Before it, `4ea2c03215` (fork PR #8: upstream
-  `497f60b`'s multiexp hunks, multiexp 0.5 for a constant-time prover, MSRV
-  1.81), whose parent `3abb123` carries the crypto tree of `2485a176`, the
-  tip named in the Q6 re-vet. Synced 2026-11-29.)
-- `rust/shekyl-oxide/CRYPTO_CONTENT_MANIFEST.sha256` — the A1 content gate: the
-  vendored crypto subtree is verified byte-for-byte against this manifest on
-  push/PR (`scripts/ci/check_vendored_crypto_manifest.sh`), so an in-place edit
-  that bypasses the fork workflow fails CI.
+**Every crate whose sources carry an upstream's stamp is mapped to that upstream** (the stamp is
+`monero-oxide` in the header of a file from there, `from serai's` in one from serai):
+`upstream_watch.py --stamps`, with the grep gates, fails when one is not.
 
-## What the pin covers
+## The upstream watch
 
-The pin names the fork commit the subtree was taken from; it is not a claim that
-the subtree is byte-identical to that commit. Verified 2026-09-29 by reformatting
-the fork's `crypto/` at the pin with the workspace `rustfmt.toml` and diffing, and
-again for `divisors` at `100473a1667e`:
+- **`rust/UPSTREAM_WATCH.toml`** lists the upstreams (`[[upstream]]`): monero-oxide
+  (`monero-oxide/monero-oxide`, `fcmp++`) and serai (`serai-dex/serai`, `next`). Each names its
+  repository and branch, the last commit reviewed (`reviewed`), its stamp, and which upstream
+  path each crate came from. An upstream audit folder maps to the crates it audits, so a new
+  audit is listed too. A `skipped` path holds code Shekyl does not take (serai's `dkg-evrf`,
+  `dkg-musig` and `kp256` crates), with the reason. A crate with no established upstream commit
+  is a `[[release]]` instead: its crates.io package and the last version reviewed.
+- **`scripts/ci/upstream_watch.py`** resolves each upstream's tip. When the tip is past a
+  reviewed commit, it fetches the history without file contents into a temporary repository and
+  lists every commit on the branch's first-parent line since then that touches a mapped path,
+  with the crates it concerns; a merge is one change, what it brings to the branch. For a
+  release, it reads the package's entry in the crates.io index and lists every later version,
+  yanked ones excepted. It fails naming what is unread. A path may carry its own `reviewed`: a
+  newly mapped path starts at the upstream commit its crate left from. It refuses a `reviewed`
+  commit that is not on the branch, and a reviewed version the index does not list. Nothing it
+  fetches reaches a build. `--selftest` runs its rules on a local repository and a local index,
+  and `--stamps` checks that every stamped crate is mapped, both with the bundled grep gates.
+- **`.github/workflows/upstream-watch.yml`** runs it weekly (Monday 04:41 UTC) and on dispatch.
 
-- `divisors`, `generalized-bulletproofs`, `fcmps/ec-gadgets`,
-  `fcmps/circuit-abstraction` are **mirrors** of the pin. The only differences
-  are the workspace formatting, the dropped `[lints] workspace = true` (these
-  crates are workspace-excluded, so there is no workspace to inherit from), the
-  Shekyl `A5-12` soundness note appended to the Bulletproofs README.
-  `divisors` mirrors the fork but **deliberately diverges from upstream**: the
-  fork keeps the evaluation-form divisor calculator upstream removed (see
-  [the rejected commits](#upstream-commits-the-fork-rejects)). An upstream
-  change to it is ported into the fork after review, as upstream `fcmps`
-  changes are ported into PL-D3. It is never taken wholesale.
-- `fcmps` (the crate itself) is **Shekyl's PL-D3 fork**, not a mirror. Its leaf
-  is the `K`-point commitment shape (`output_cm`, `leaves_cm_x`); the fork's
-  `fcmps` still carries the June `EXTRA_LEAF_SCALARS` shape. Upstream `fcmps`
-  fixes are ported by hand into this crate and re-vetted against the Q6 freeze;
-  a wholesale copy from the fork would delete PL-D3. Upstream's 2026-11-26
-  commits are its first `fcmps` change since `0662298`, and are ported: blinds,
-  paths and branches lose `Clone` and blinds are documented single-use, the tape
-  stores `Box`, and tests take `recursion_limit = "256"`. The blind constructors
-  return fork PR #13's `UnusableDivisor`, a zero `x` coefficient or the
-  `DivisorError` the divisor was refused for, where upstream returns `Option`.
-  PL-D3's `KBlind` returns it too and documents why its scalar, the opening of
-  the output's on-chain commitment, is the one blind reused on every spend. Fork PR #11's
-  `Fcmp::proof_size` `const fn` is ported by `6996d65124`, which shekyl-core #1582 landed ahead of #1543. Of `497f60b`'s dependency reconciliation,
-  the multiexp hunks are ported (multiexp 0.5 and `subtle`, with the MSRV 1.81
-  multiexp 0.5 needs); the rest of that commit (the `zeroize_derive` floors,
-  `tap`, and the edits to `helioselene`, `divisors` and the gadget crates) is not
-  taken. Fork PR #9's `fcmps` changes are ported: the tape yields its vector
-  commitments' openings (`VectorCommitmentTape::openings`, a branch's opening
-  without its zero padding), committed once through `Openings::commit`, in place
-  of `VectorCommitmentTape::commit`; the circuit wrapper and its gadgets are
-  generic over the circuit's role. PL-D3's own `Path::opening_matches_chunk`
-  compares every leaf in constant time and folds the results (`CA-7`,
-  `CRYPTO_AUDIT.md` §7).
+### Closing a red run
 
-## Upstream commits the fork rejects
+For each listed commit (or release: its `.crate` read against the version reviewed), in order:
 
-Upstream commits are taken on their merits. These are not taken:
+1. **Read it** against the crate it concerns: what it changes, and whether it applies to
+   Shekyl's code, which diverges from upstream where the crate's README says.
+2. **Port it, or reject it.**
+   - A port is an ordinary pull request on the crate. Its README logs the change under "Every
+     change since the audited commit". A change to audited code is reviewed as one: say which
+     audited region it touches.
+   - A rejection is a row in the crate's README, "Upstream commits not taken", with a one-line
+     reason. A rejection with a measurable condition for revisiting it states that condition.
+3. **Check the genesis format.** `a_seeded_proof_is_pinned_byte_for_byte` (`shekyl-fcmp`) pins the
+   prover's output. A port that moves a proof byte is a genesis-format change: re-vet the Q6
+   freeze ([`design/GENESIS_TX_WIRE_FORMAT.md`](design/GENESIS_TX_WIRE_FORMAT.md) §6) before the
+   digest is re-pinned.
+4. **Advance `reviewed`** to the tip the run read (for a release, the last version read), in the
+   pull request that closes the last listed commit, and drop any path's own `reviewed`.
 
-| Upstream commit | What it does | Why the fork rejects it |
-|---|---|---|
-| `3383652` | Removes the evaluation-form (Barycentric) divisor calculator and constructs divisors over `Poly`'s arithmetic. | It makes a spend prove 3.7 to 6.4 times slower, measured as a same-host comparison on a Raspberry Pi 4 (an ARM reading, not taken on the floor device). The calculator's defect, a division undefined where an evaluation point equals a curve point's x coordinate, is fixed at its cause instead: the calculator evaluates at points that are the x coordinate of no curve point. |
-| `33c42e2` | Reworks the interpolation weights for evaluation points 0, 1, 2, … | Superseded. The off-curve evaluation points need the general Barycentric weights, which replace them. |
+## What is not watched
 
-**What the fork ships in their place.** For each curve, the evaluation points
-are the smallest non-negative integers x for which x³ + ax + b has no square
-root (zero has one). They are derived once from the curve's `a` and `b`, and the
-interpolator is typed by its curve. Upstream's `Poly` construction stays in
-`divisors` as the reference its tests compare the calculator against, on
-Helios, Selene and Ed25519. `Poly`'s multiply and divide are on no production
-path.
+- **`shekyl-ct-barrier`** is first-party and canonical here; another repository carries a
+  hash-checked copy of it.
+- **The Shekyl fork, `Shekyl-Foundation/monero-oxide`,** is not this code's upstream. It carried
+  the crates while they were vendored and no gate reads it.
+- **serai's `std-shims` and `ff-group-tests`** stay crates.io dependencies: `std-shims` is a
+  no-std compatibility layer with no cryptography, and `ff-group-tests` is a test-only conformance
+  suite (a dev-dependency). The crypto closure holds both at their versions.
+- **serai's `crypto/frost` and `crypto/dalek-ff-group` paths:** no commit there holds the sources
+  `shekyl-frost` and `shekyl-ed25519` came from, so a commit after the nearest one could already
+  be in them or not. Their crates.io releases are watched instead; a change serai makes there and
+  never publishes is not listed.
 
-**Reopening criterion.** If upstream ships a divisor calculator that is complete
-and proves within noise of this one on the floor device, review taking
-upstream's in place of the fork's, to end the divergence.
+## How the crates left the vendored set
 
-## Leaving the vendored set
+The crates had been held byte-identical to Shekyl's fork, pinned by a commit file and a content
+manifest, with a weekly canary comparing the pin to the fork's tip. They became first-party
+because Shekyl owns their future: they already diverged from upstream (the divisor calculator,
+`fcmps`' PL-D3 leaf), and fixes of ours land in them (CA-2's in the field). `helioselene` left
+first (2026-11-29), and set the template; the other five followed on 2026-12-04, in dependency
+order (`generalized-bulletproofs`, `circuit-abstraction`, `ec-gadgets`, `divisors`, `fcmps`):
 
-A vendored crate becomes first-party when Shekyl owns its future: it already
-diverges from upstream, or a fix of ours lands in it. `helioselene` was the first
-(2026-11-29, ahead of the rest of the first-party round, because CA-2's fix lands
-in its field). It is the template for the crates that follow:
-
-- **Move, then rename, then edit, as separate commits.** `git mv` keeps the
-  history. The package takes a role-honest `shekyl-*` name (here
-  `shekyl-helioselene`, as the un-vendor slice named `shekyl-curve-io`), and
-  first-party import sites follow. Code still vendored (here `fcmps`) and pinned
-  harnesses keep their source and point at the new crate through a Cargo
+- **Move, then rename, then edit, as separate commits per crate.** `git mv` keeps the history. Each
+  package takes a role-honest `shekyl-*` name, and first-party import sites follow; a pinned
+  harness (`docs/formal/checkct/`) keeps its source and points at the new crate through a Cargo
   `package =` alias.
-- **Workspace lints on inherited code.** The crate becomes a workspace member
-  under `[lints] workspace = true` and `-D warnings`. Verified or audited code is
-  never edited to satisfy a lint; a scoped `#[allow]` with a reason goes on that
-  module instead. (`shekyl-helioselene` needed none.)
-- **Provenance.** The original licence file and copyright stay (rule 92). Each
-  source file starts with a provenance comment (origin path, the fork commit it
-  left from, the licence). The README records the origin, that upstream changes
-  are read and ported by review, and, for audited code, a link to the audit and a
-  log of every later change to it.
-- **Lockfiles.** A new member's dev-dependencies enter `Cargo.lock`. Write that
-  change minimally (the new packages only, checked with `--locked`), so a move
-  doesn't re-resolve unrelated crates.
-- **Records.** The content manifest drops the crate, this document's mirror list
-  drops it, and the staleness canary's note says it is watched by review.
+- **Workspace lints on inherited code.** Each crate is a workspace member under
+  `[lints] workspace = true` and `-D warnings`. Audited code is never edited to satisfy a lint;
+  a scoped `#[allow]` with a reason goes on that module instead. Code that is not audited (all of
+  `shekyl-ec-divisors`, and Shekyl's PL-D3 additions in `shekyl-fcmp-membership`) is fixed.
+- **Provenance.** The licence file and copyright stay. Each source file starts with a provenance
+  comment (origin, the fork commit it left from, the licence). The README records the origin,
+  the audits, and every change since the audited commit.
+- **Lockfiles.** The workspace and fuzz lockfiles change minimally: new packages and renames only,
+  checked with `--locked`.
+- **Records.** Gates keyed on the old paths and package names follow them: the shipped-binary
+  branch gate's subjects and its divisor allowlist (re-keyed to the same lines' text), the
+  measurement ledger's path sets, the test-only feature registry.
 
-Upstream `helioselene` changes are read and ported into `shekyl-helioselene` by
-review, as for `fcmps`. Nothing compares it with the fork or upstream
-automatically. What replaces the content manifest and the fork-tip canary for the
-rest of the crypto (an upstream watch) is the first-party round's decision.
+With nothing vendored, the vendoring machinery was deleted: `rust/shekyl-oxide/` with
+`UPSTREAM_MONERO_OXIDE_COMMIT` and `CRYPTO_CONTENT_MANIFEST.sha256`,
+`scripts/ci/check_vendored_crypto_manifest.sh`, and the `vendored-crypto-content` and
+`shekyl-oxide-divergence` workflows. The upstream watch replaces them. The first watch reviewed
+upstream through `63e7e7d215`, the last of the 2026-11-26 commits Shekyl's fork had read. Its
+first run on 2026-12-04 listed `676a83a` (boxing the discrete-logarithm gadget's arrays),
+ported into `shekyl-ec-gadgets` and `shekyl-fcmp-membership`. The slice-2 crates' paths were
+mapped the same day, from upstream `066229801a`, where their copies came from; their 14 commits
+were read and recorded in each crate's README.
 
-## Required update workflow
+## How serai's crates became first-party
 
-When upstream ships a fix to the crypto crates, use this sequence (do **not** do
-blind direct merges from upstream into consensus-critical crypto):
+The nine serai crates were crates.io dependencies until 2026-12-04, when they moved into the
+workspace in dependents-first order (`modular-frost`, `schnorr-signatures`, `dkg-recovery`,
+`dkg-dealer`, `dkg`, `multiexp`, `dalek-ff-group`, `ciphersuite`, `flexible-transcript`), with the
+same three commits per crate as the monero-oxide crates:
 
-1. Cherry-pick or merge the upstream fix into the Shekyl fork
-   (`Shekyl-Foundation/monero-oxide`).
-2. Run the fork's tests in isolation in the fork repository.
-3. Sync the updated crypto subtree into `shekyl-core/rust/shekyl-oxide/crypto/`.
-4. Update `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT` and regenerate
-   `CRYPTO_CONTENT_MANIFEST.sha256`.
-5. Run the verification suite:
-   - `cd rust && cargo test --locked -p shekyl-fcmp`
-   - `cd rust && cargo clippy --workspace --all-targets -- -D warnings`
-   - `bash scripts/ci/check_vendored_crypto_manifest.sh`
-   - a crypto subtree re-vendor that changes the genesis proof/Bp+ interiors is
-     a **genesis-format change** — re-vet the Q6 freeze
-     ([`design/GENESIS_TX_WIRE_FORMAT.md`](design/GENESIS_TX_WIRE_FORMAT.md) §6).
-6. Commit with the upstream commit reference in the message.
+- **Move.** The published `.crate` whose SHA-256 equals the lockfile's checksum, extracted as
+  published less its packaging files (`.cargo_vcs_info.json`, `Cargo.toml.orig`, `Cargo.lock`);
+  each manifest naming the package takes a `path` for its `version`. The checksum is in the move
+  commit and the crate's README.
+- **Rename.** The package and lib take their `shekyl-*` names; first-party import sites follow.
+  Inside the moved serai crates and the pinned `checkct` harnesses, a renamed dependency keeps its
+  old key as a `package =` alias, so their sources stay as published.
+- **Lints, provenance, metadata.** As for the monero-oxide crates; serai's own lint tables give way
+  to the workspace's, and the code is formatted with shekyl-core's rustfmt style (whitespace and
+  import order only).
 
-## CI support
+One structural change rode with them: `dalek-ff-group` 0.4.6 left the graph. `ciphersuite` 0.4.2
+defined its Ed25519 and Ristretto suites over it; `shekyl-ed25519` (0.5.0) defines both, so those
+definitions were removed from `shekyl-ciphersuite`, as serai's own `b63ef328` arranged. The
+watch's first run over serai, on 2026-12-04, listed 38 commits on `next` after the crates'
+sources, each to be read and ported or rejected like any listed commit.
 
-- `.github/workflows/vendored-crypto-content.yml` — the **content gate** (A1):
-  verifies the local subtree byte-for-byte against the checked-in manifest on
-  push/PR. This is the gate that catches the `divisors`-style in-place drift.
-- `.github/workflows/shekyl-oxide-divergence.yml` — the weekly **staleness
-  canary**: compares the pinned commit hash to the fork tip (commit-hash
-  staleness only; explicitly distinct from the content gate). Scoped to the
-  crypto crates.
-
-## History
-
-The former "local patches applied ahead of the fork" list (the RPC
-`Content-Type` / JSON-RPC 2.0 client fixes) is retired: those crates are now the
-first-party `shekyl-rpc-client` / `shekyl-rpc-transport`, maintained here, not
-upstreamed. The `divisors` `div`/`interpolate` hardening and the PQC extra-leaf
-delta were re-based onto the upstream tip and re-pinned at `2753111c50`
-(slice-2 Track A); the vendored copy is a pristine mirror of the fork at that pin
-(reformatted to the workspace rustfmt style — see
-[`completed/SHEKYL_OXIDE_UNVENDOR.md`](completed/SHEKYL_OXIDE_UNVENDOR.md) §6 A0/A1).

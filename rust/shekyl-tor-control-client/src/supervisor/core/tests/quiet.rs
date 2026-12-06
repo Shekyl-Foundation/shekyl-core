@@ -29,7 +29,7 @@ fn tor_says(liveness: Reported, circuits: Reported) -> Input {
 /// purpose, that was a false alarm.
 #[test]
 fn tors_sampled_view_names_and_clears_a_blocked_link_only_while_running() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     let step = core.on(tor_says(Reported::Yes, Reported::No), 1);
@@ -40,7 +40,7 @@ fn tors_sampled_view_names_and_clears_a_blocked_link_only_while_running() {
         "bootstrapping: no circuit yet"
     );
 
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     assert_eq!(
         announces(&core.on(tor_says(Reported::Unknown, Reported::Unknown), 1)),
@@ -75,7 +75,7 @@ fn tors_sampled_view_names_and_clears_a_blocked_link_only_while_running() {
 /// fails this.
 #[test]
 fn the_sample_after_a_clock_jump_names_no_block() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     core.on(Input::ClockJumped, 10);
     let step = core.on(tor_says(Reported::Yes, Reported::No), 11);
@@ -90,7 +90,7 @@ fn the_sample_after_a_clock_jump_names_no_block() {
 /// link does not stop a control failure from being a process fault.
 #[test]
 fn a_blocked_link_still_respawns_when_the_control_connection_fails() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     core.on(Input::ExternalBlocked, 1);
     core.on(Input::ControlEnded, 2);
@@ -117,7 +117,7 @@ fn a_blocked_link_still_respawns_when_the_control_connection_fails() {
 #[test]
 fn tor_reaching_its_network_clears_the_network_causes_only() {
     for named in [Input::ExternalBlocked, Input::DirectoryUnreachable] {
-        let (mut core, _) = Core::start(policy(), true, 0);
+        let (mut core, _) = Core::start(policy(), 0);
         reach_usable(&mut core);
         core.on(named, 1);
         assert_eq!(core.status().shown, Shown::Degraded);
@@ -126,7 +126,7 @@ fn tor_reaching_its_network_clears_the_network_causes_only() {
         assert_eq!(core.status().cause, Cause::None);
         assert_eq!(core.status().shown, Shown::Usable);
     }
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     core.on(Input::TooManyFiles { open: 1024 }, 3);
     let step = core.on(Input::ExternalCleared, 4);

@@ -1,0 +1,95 @@
+[package]
+edition = "2021"
+rust-version.workspace = true
+name = "shekyl-multiexp"
+version = "0.5.2"
+authors = [
+    "Luke Parker <lukeparker5132@gmail.com>",
+    "Shekyl Foundation <dev@shekyl.org>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Multiexponentiation algorithms for ff/group"
+readme = "README.md"
+keywords = [
+    "multiexp",
+    "ff",
+    "group",
+]
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = [
+    "--cfg",
+    "docsrs",
+]
+
+[package.metadata.cargo-machete]
+ignored = ["tap"]
+
+[features]
+alloc = ["zeroize/alloc"]
+batch = [
+    "alloc",
+    "dep:rand_core",
+]
+default = ["std"]
+std = [
+    "alloc",
+    "zeroize/std",
+    "subtle/std",
+    "ff/std",
+    "rand_core?/std",
+]
+
+[lib]
+name = "shekyl_multiexp"
+path = "src/lib.rs"
+
+[dependencies.ff]
+version = "0.13"
+features = ["bits"]
+default-features = false
+
+[dependencies.group]
+version = "0.13"
+default-features = false
+
+[dependencies.rand_core]
+version = "0.6"
+optional = true
+default-features = false
+
+[dependencies.subtle]
+version = "2.4"
+default-features = false
+
+[dependencies.tap]
+version = "1.0.1"
+default-features = false
+
+[dependencies.zeroize]
+version = "1.5"
+features = ["zeroize_derive"]
+default-features = false
+
+[dev-dependencies.dalek-ff-group]
+package = "shekyl-ed25519"
+path = "../shekyl-ed25519"
+default-features = false
+
+[dev-dependencies.shekyl-helioselene]
+path = "../shekyl-helioselene"
+
+[dev-dependencies.rand_core]
+version = "0.6"
+features = ["std"]
+
+[lints]
+workspace = true

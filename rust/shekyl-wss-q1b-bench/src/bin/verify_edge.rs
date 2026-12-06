@@ -12,6 +12,8 @@
 //!
 //! It emits **no verdict**. See [`shekyl_wss_q1b_bench::verifyedge`].
 
+#![deny(unsafe_code)]
+
 use std::process::ExitCode;
 
 use clap::Parser;

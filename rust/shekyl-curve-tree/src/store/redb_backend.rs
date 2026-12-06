@@ -3112,12 +3112,12 @@ mod tests {
     }
     use crate::segment::leaves_per_segment;
     use crate::types::OutputIdentity;
-    use ciphersuite::{
+    use rand_chacha::rand_core::{RngCore, SeedableRng};
+    use rand_chacha::ChaCha20Rng;
+    use shekyl_ciphersuite::{
         group::ff::{Field, PrimeField},
         Ciphersuite,
     };
-    use rand_chacha::rand_core::{RngCore, SeedableRng};
-    use rand_chacha::ChaCha20Rng;
     use shekyl_helioselene::Selene;
 
     fn sample_entry(gindex: u64, maturity: u64) -> LeafEntry {

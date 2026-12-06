@@ -19,6 +19,8 @@
 //! The `unsafe` here is the operating-system calls these modules make; the
 //! programs that call them are safe Rust.
 
+#![deny(unsafe_code)]
+
 pub mod harden;
 pub mod panic_hook;
 pub mod platform;

@@ -224,6 +224,18 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/ci/check_checkct_toolchain.py --selftest
 
+      - name: Every workspace builds on the shipped toolchain
+        # A workspace beside rust/ (the constant-time harness's ctprobe/ and
+        # dynamic/, tests/field-equivalence/) has its own rust-toolchain.toml,
+        # and its verdicts are about the compiler it names; every tracked pin
+        # must name rust/'s channel. Under a second, as is its selftest.
+        if: '!cancelled()'
+        run: python3 scripts/ci/check_toolchain_pins.py
+
+      - name: Workspace toolchain pin gate selftest
+        if: '!cancelled()'
+        run: python3 scripts/ci/check_toolchain_pins.py --selftest
+
       - name: Change-scope classifier selftest
         # scripts/ci/change_scope.py decides which changes skip the builds,
         # the Rust suite and the CodeQL Rust analysis (build.yml,

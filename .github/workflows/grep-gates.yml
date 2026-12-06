@@ -142,6 +142,13 @@ jobs:
             python3 scripts/ci/check_job_timeouts.py --selftest
           run_one "Every step job carries its own timeout" \
             python3 scripts/ci/check_job_timeouts.py
+          # The upstream watch's rules, on a local repository (no network):
+          # the weekly run itself is upstream-watch.yml. Then this tree:
+          # every crate carrying the monero-oxide stamp is mapped.
+          run_one "The upstream watch reads what it should (selftest)" \
+            python3 scripts/ci/upstream_watch.py --selftest
+          run_one "Every crate ported from monero-oxide is watched" \
+            python3 scripts/ci/upstream_watch.py --stamps
           # A merge to dev must not cancel the dev run before it in the
           # workflows whose runs outlast the gap between merges; only a
           # pull request's newer push cancels its older run.
@@ -165,8 +172,7 @@ jobs:
             python3 scripts/ci/failed_tests.py --selftest
           # The nightly workflows' reporters run on every run not cancelled
           # as a whole, so a leg cut at its timeout opens an issue named as
-          # a timeout; each needs every job, and the slow workflow's two
-          # lane jobs run one set of steps.
+          # a timeout, and each needs every job.
           run_one "A nightly timeout is a red, named as one (selftest)" \
             python3 scripts/ci/nightly_red.py --selftest
           run_one "The nightly reporters need every job and report timeouts" \

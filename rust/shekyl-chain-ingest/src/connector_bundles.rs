@@ -58,6 +58,7 @@ use shekyl_chain_store::store::{
     ChainStore, QueueCannot, ReadSnapshot, SnapshotView, StoreBundleView, StoreCannot, StoreError,
     WriteBatch,
 };
+use shekyl_mempool::TipChange;
 use shekyl_network::NetworkId;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 use zeroize::Zeroizing;
@@ -284,7 +285,10 @@ impl Connector {
     /// then publish it. A queue upkeep that faults is logged here and has
     /// already latched the writer if it was terminal; the next write meets
     /// the halt, and the tip the committed write left is published.
-    pub(crate) fn tip_moved(&mut self) {
+    pub(crate) fn tip_moved(&mut self, change: TipChange) {
+        if let Some(pool) = &self.pool {
+            pool.committed(change);
+        }
         if let Err(fault) = self.upkeep_queue() {
             tracing::error!("the bundle queue's upkeep faulted: {fault}");
         }
@@ -803,23 +807,26 @@ impl Message<ApplyAdmitting> for Connector {
                 msg.formed,
             )?
             else {
-                return Ok(AppliedAdmitting {
+                let unconnected = AppliedAdmitting {
                     applied,
                     admitted: Vec::new(),
-                });
+                };
+                return Ok((unconnected, None));
             };
             let height = judged.height;
             let in_force = judged.rule_set;
             let admitted = judged.valid.block().admitted().to_vec();
+            let committed = judged.committed();
             applied.exercised.extend(judged.exercised());
             // `connect` takes the admitted entries out of the queue and
             // holds their bodies under the block (`bundle_holders.rs`).
             batch.connect(judged.valid, in_force)?;
             super::connect_step::record_connected(&mut applied, height, judged.facts);
-            Ok(AppliedAdmitting { applied, admitted })
+            Ok((AppliedAdmitting { applied, admitted }, Some(committed)))
         })?;
-        if !out.applied.connected.is_empty() {
-            self.tip_moved();
+        let (out, committed) = out;
+        if let Some(committed) = committed {
+            self.tip_moved(TipChange::Extended(vec![committed]));
         }
         Ok(out)
     }
