@@ -535,8 +535,8 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
 /// seen: a spend `depth − 1` below the tip is one a full-depth reorg
 /// replaces (the chain keeps the fork block and replaces at most `depth`
 /// above it), so the block `depth` below the tip is the first final one.
-#[test]
-fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
+#[tokio::test(flavor = "multi_thread")]
+async fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
     let (_tmp, engine) = non_staker_engine(SEED_MULT.wrapping_add(7));
     let detected = detection(CHAIN, 5);
     let pair = detected_output(&detected);
