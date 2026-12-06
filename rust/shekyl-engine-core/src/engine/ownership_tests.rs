@@ -680,12 +680,7 @@ async fn a_reopened_wallet_serves_what_it_holds_before_any_refresh() {
     let (tmp, engine, held, _) = refreshed_wallet(SEED_MULT.wrapping_add(7), true).await;
     let engine = kill_and_reopen(&tmp, engine).await;
 
-    let read = engine
-        .curve_tree
-        .spend_readiness()
-        .await
-        .expect("a live actor answers");
-    assert!(read.ready.contains(&held), "the send's read serves it");
+    // The published copy first: a read through the actor publishes too.
     let published = engine
         .curve_tree
         .published_readiness()
@@ -694,6 +689,12 @@ async fn a_reopened_wallet_serves_what_it_holds_before_any_refresh() {
         published.ready.contains(&held),
         "the balance's copy serves it"
     );
+    let read = engine
+        .curve_tree
+        .spend_readiness()
+        .await
+        .expect("a live actor answers");
+    assert!(read.ready.contains(&held), "the send's read serves it");
 }
 
 /// Kill between a send's accept and the next refresh, reopen: nothing the

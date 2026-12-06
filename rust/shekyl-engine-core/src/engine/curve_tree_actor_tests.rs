@@ -324,13 +324,23 @@ async fn assemble_tx_registers_nothing_and_refuses_an_unregistered_input() {
 }
 
 /// The ready set is every registered output resolved to a drained position:
-/// a pair registered before its drain is not in it. A read publishes what
-/// it read; nothing is published before the first.
+/// a pair registered before its drain is not in it. The spawn publishes the
+/// client's own readiness, the load step's, before any message; a read
+/// publishes what it read.
+///
+/// Red edit: delete the publication in `CurveTreeHandle::spawn`, and the
+/// first read of the published copy is `None`.
 #[tokio::test]
 async fn the_ready_set_holds_only_resolved_registrations_and_a_read_publishes_it() {
     let (_dir, client) = fresh_client();
     let handle = CurveTreeHandle::spawn(client);
-    assert!(handle.published_readiness().is_none(), "nothing read yet");
+    let at_spawn = handle
+        .published_readiness()
+        .expect("the spawn publishes the client's readiness");
+    assert!(
+        at_spawn.ready.is_empty() && at_spawn.anchors.is_none(),
+        "a fresh client serves nothing"
+    );
     let pair = (
         shekyl_curve_tree::Gindex::from_raw(3),
         shekyl_curve_tree::OneTimePubkey::from_bytes([0x22u8; 32]),
