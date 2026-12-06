@@ -161,6 +161,10 @@ note = "Comment only: the bump policy gains the miscompile audit re-run and the 
 commit = "58e1e68b5f1c218365124e1dfdf3e9f8579a53d6"
 note = "Comment only: the pin's header names one canary, the closure. The channel stays 1.97.1; no figure moves."
 
+[[toolchain]]
+commit = "0b9042af1d4ea1ce71df10fe0742f6422e8e3d0b"
+note = "Comment only: the bump policy gains every other workspace's rust-toolchain.toml and the gate that holds them. The channel stays 1.97.1; no figure moves."
+
 # One ceiling for every path set whose measured cost does not run the crypto
 # its closure still links. The check computes the reach. A path set cites
 # this class and says what its own measurement does instead.
