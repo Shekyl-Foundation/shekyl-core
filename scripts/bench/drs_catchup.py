@@ -132,7 +132,7 @@ def artifact_refusals(artifact):
     return reasons
 
 
-def _metrics_pow(replay_bin, seed_rpc_port, work, tip_count):
+def _metrics_pow(replay_bin, seed_view_url, work, tip_count):
     """The replay tool's mean light-mode hash over the seed's chain.
 
     The store is a file inside a directory. Removing the directory removes
@@ -145,7 +145,7 @@ def _metrics_pow(replay_bin, seed_rpc_port, work, tip_count):
     store = os.path.join(store_dir, "chain.db")
     trace = os.path.join(work, "pow.trace.e2")
     metrics = os.path.join(work, "pow.metrics.json")
-    R.run_tool([replay_bin, "fetch", "--daemon", f"http://127.0.0.1:{seed_rpc_port}",
+    R.run_tool([replay_bin, "fetch", "--daemon", seed_view_url,
                 *R.FETCH_CHAIN, "--from", "0", "--to", str(tip_count), "--out", corpus])
     R.run_tool([replay_bin, "baseline", "--corpus", corpus, "--store", store,
                 *R.REPLAY_CHAIN, "--out", trace, "--metrics-out", metrics])
@@ -219,7 +219,7 @@ def run(args):
                 B._fail("networked seed never came up")
             timed = sync_subject(tip_count, timed=True)
             load = one_load(session.tx_counts(session.srpc, stopped_count, tip_count - 1))
-            hash_ns_mean = _metrics_pow(session.replay, session.srpc, work, tip_count)
+            hash_ns_mean = _metrics_pow(session.replay, session.view_url(session.srpc), work, tip_count)
     finally:
         probe.terminate()
         try:

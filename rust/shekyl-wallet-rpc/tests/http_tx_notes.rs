@@ -28,7 +28,7 @@ use shekyl_engine_core::Network;
 use shekyl_engine_state::TX_NOTE_MAX_BYTES;
 use shekyl_wallet_rpc::auth::AuthConfig;
 use shekyl_wallet_rpc::server::{build_router, AppState};
-use shekyl_wallet_rpc::tenant::{DaemonTarget, TenantState};
+use shekyl_wallet_rpc::tenant::TenantState;
 use tokio::sync::Notify;
 use tower::ServiceExt;
 
@@ -46,7 +46,7 @@ fn test_state() -> Arc<AppState> {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             std::env::temp_dir(),
             Network::Stagenet,
-            DaemonTarget::fixture_with_proxy("http://127.0.0.1:1".into(), None),
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
             shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(AuthConfig::Disabled),

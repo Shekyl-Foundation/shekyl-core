@@ -14,8 +14,7 @@
 //! - [`Leg`]: where the daemon is. An IP may be direct or through a SOCKS
 //!   proxy. An onion carries its proxy. A service's console leg is a
 //!   socket or a Windows pipe. Dialed into a [`LegStream`]. A grammar peer
-//!   becomes that leg through [`PeerRoute`], which is also the plaintext
-//!   HTTP base.
+//!   becomes that leg through [`PeerRoute`].
 //! - [`handshake_over`]: the client's side of the handshake over any
 //!   stream, ending in the record stream and the ceiling message 4 carried.
 //!   [`ChannelTarget::open`] dials and runs it under §4.3's policy: the
@@ -32,8 +31,8 @@
 //!   beyond the cap waits for a session, bounded by the handshake deadline.
 //!   A revocation stops the pool, which does not dial again.
 //!
-//! [`ChannelDaemon`] is the synchronous shell over one [`Session`], the
-//! shape [`crate::SyncDaemon`] has for plaintext HTTP. The key and bundle
+//! [`ChannelDaemon`] is the synchronous shell over one [`Session`]. The key
+//! and bundle
 //! helpers read and write the files a client holds.
 //!
 //! Every failure is a [`ChannelFault`], worded for the person who reads it
@@ -53,7 +52,7 @@ pub use fault::ChannelFault;
 pub use handshake::{handshake_over, Attempt, ChannelTarget, Opened};
 pub use key::{
     bundle_from_bytes, bundle_from_text, bundle_text, create_client_key, fingerprint_hex,
-    read_client_key,
+    load_or_create_client_key, read_client_key, KeyOrigin,
 };
 pub use leg::{Leg, LegStream};
 pub use pool::{Lent, Pool, EXTRA_SESSION_IDLE};
@@ -62,4 +61,6 @@ pub use session::{is_submission, Session};
 pub use sync::ChannelDaemon;
 
 mod wallet;
-pub use wallet::{account_target, default_key_file, RemoteNode, WalletChannel};
+pub use wallet::{
+    account_target, default_key_file, key_file_in, RemoteNode, WalletChannel, KEY_FILE_STEM,
+};

@@ -433,7 +433,7 @@ ARMED_EMBARGO=(
 #   bench_source::bench_tx_source — the performance budget's transaction
 #     source (DAEMON_REDB_STORE.md §1.3a, PB-S1's pool point). A load
 #     generator driven by scripts/bench/drs_crash.py against a daemon it
-#     did not start (SHEKYL_BENCH_DAEMON_RPC); without that daemon it has
+#     did not start (SHEKYL_BENCH_DAEMON_SOCKET_DIR); without that daemon it has
 #     nothing to do. Not a pass/fail proposition: the crash harness judges
 #     the subject, and the source only feeds it.
 #   flood::a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered

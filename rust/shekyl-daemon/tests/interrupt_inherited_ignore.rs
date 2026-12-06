@@ -31,7 +31,7 @@ use shekyl_daemon_config::Platform;
 
 /// The child's working directory. Set only when this binary is the child.
 const CHILD_DIR: &str = "SHEKYL_TEST_INTERRUPT_CHILD_DIR";
-/// The child's admin RPC port. Its bind is the sign that the stop owner is
+/// The child's view RPC port. Its bind is the sign that the stop owner is
 /// installed: the start owns the stop triggers before the RPC listens.
 const CHILD_PORT: &str = "SHEKYL_TEST_INTERRUPT_CHILD_PORT";
 
@@ -71,7 +71,7 @@ fn run_child_if_requested() {
         "off",
         "--tor",
         "off",
-        "--rpc-admin-listen",
+        "--rpc-view-listen",
         listen.as_str(),
         "--data-dir",
         data_dir.to_str().expect("a UTF-8 path"),

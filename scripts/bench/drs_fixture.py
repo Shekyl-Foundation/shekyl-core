@@ -56,7 +56,6 @@ def valid_artifact(engine="lmdb", **over):
             "imposed_argv": ["--network", "regtest", "--dev-difficulty", "1",
                              "--data-dir", "/x/subject",
                              "--clearnet-listen", "127.0.0.1:1",
-                             "--rpc-admin-listen", "127.0.0.1:2",
                              "--p2p-closed-peer", "127.0.0.1:3"],
             "observed": True,
             "resolved_log_line": LMDB_READBACK if engine == "lmdb" else REDB_READBACK,

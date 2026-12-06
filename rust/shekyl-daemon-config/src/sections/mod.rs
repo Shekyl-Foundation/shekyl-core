@@ -167,8 +167,6 @@ pub struct P2p {
 /// The RPC service's section.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rpc {
-    /// The plaintext full-access listeners, loopback only.
-    pub admin_listen: Vec<SocketAddr>,
     /// The plaintext view listeners, loopback only.
     pub view_listen: Vec<SocketAddr>,
     /// The web origins allowed; empty denies all.
@@ -437,7 +435,6 @@ pub(crate) fn build(
         tor,
         p2p,
         rpc: Rpc {
-            admin_listen: rpc.admin_listen,
             view_listen: rpc.view_listen,
             cors_origins: rpc.cors_origins,
             connections_max: rpc
@@ -669,7 +666,6 @@ fn rate_cap(bound: RateBound) -> Option<u64> {
 /// The RPC rows. `connections_max` is `None` only after a fault, so the
 /// listeners stay available for the client-endpoint check.
 struct RpcRead {
-    admin_listen: Vec<SocketAddr>,
     view_listen: Vec<SocketAddr>,
     cors_origins: Vec<String>,
     connections_max: Option<NonZeroU32>,
@@ -714,13 +710,13 @@ fn rpc_section(r: &mut Reader<'_>, run_mode: RunMode) -> RpcRead {
         );
     }
     RpcRead {
-        admin_listen: r.endpoint_list("rpc-admin-listen", true),
         view_listen: r.endpoint_list("rpc-view-listen", true),
         cors_origins: r.origin_list("rpc-cors-origin"),
         connections_max: r.required_count("rpc-connections-max"),
         instance,
         socket_dir: if cfg!(windows) { None } else { socket_dir },
-        channel_listen: r.endpoint_list("rpc-listen", true),
+        // Absent is a node run as its owner: no channel listener.
+        channel_listen: r.endpoint_list("rpc-listen", false),
     }
 }
 

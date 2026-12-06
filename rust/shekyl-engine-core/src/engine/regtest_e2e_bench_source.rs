@@ -29,7 +29,9 @@
 //!   killed, or the wallet ran out). A fresh wallet each run holds no send
 //!   record, so every run starts from the same spendable outputs.
 //!
-//! `SHEKYL_BENCH_DAEMON_RPC` names the daemon's RPC port;
+//! `SHEKYL_BENCH_DAEMON_SOCKET_DIR` names the regtest daemon's
+//! `rpc-socket-dir`: the source reaches it on the owner's socket, which
+//! serves its submissions (RT-O33);
 //! `SHEKYL_BENCH_SPEND_ATOMIC` the amount each spend pays (default one
 //! SKL); `SHEKYL_BENCH_TX_COUNT` a limit on spends (default none);
 //! `SHEKYL_BENCH_SPEND_EVERY_MS` a pause after each accepted spend (default
@@ -58,7 +60,11 @@ use super::super::error::SendError;
 use super::super::pending::{FeePriority, SubmitOutcome, TxDestination, TxRecipient, TxRequest};
 use super::super::refresh::RefreshOptions;
 use super::super::{Engine, SoloSigner};
-use super::{create_wallet, loopback_rpc};
+use shekyl_network::Network;
+use shekyl_rpc_rendezvous::Instance;
+use shekyl_rpc_transport::local::{LocalRpc, LocalTarget};
+
+use super::create_wallet;
 
 /// The source's seed: one wallet, the same in every run.
 const SEED_BYTE: u8 = 0xB5;
@@ -85,12 +91,16 @@ fn say(line: &str) {
 async fn bench_tx_source() {
     let mode = std::env::var("SHEKYL_BENCH_TX_SOURCE")
         .expect("SHEKYL_BENCH_TX_SOURCE is address or spend");
-    let port = u16::try_from(
-        env_u64("SHEKYL_BENCH_DAEMON_RPC").expect("SHEKYL_BENCH_DAEMON_RPC is the daemon's port"),
-    )
-    .expect("a port");
+    let socket_dir = std::env::var_os("SHEKYL_BENCH_DAEMON_SOCKET_DIR")
+        .expect("SHEKYL_BENCH_DAEMON_SOCKET_DIR is the daemon's rpc-socket-dir");
+    let owner = LocalTarget::test_override(
+        Network::Regtest,
+        &Instance::Default,
+        Some(std::path::Path::new(&socket_dir)),
+        None,
+    );
     let seed = [SEED_BYTE; shekyl_crypto_pq::account::SEED_BYTES];
-    let (wallet, _tmp) = create_wallet(loopback_rpc(port).await, &seed, b"bench-source");
+    let (wallet, _tmp) = create_wallet(LocalRpc::new(owner).into(), &seed, b"bench-source");
     let address = wallet.primary_address().encode().expect("encode address");
     match mode.as_str() {
         "address" => say(&format!("BENCH_TX_SOURCE_ADDR={address}")),

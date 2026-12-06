@@ -520,7 +520,6 @@ mod start_rescan_integration_tests {
 
     use shekyl_crypto_pq::account::SEED_BYTES;
     use shekyl_engine_state::BlockchainTip;
-    use shekyl_rpc_transport::HttpRpc;
     use tempfile::TempDir;
     use tokio::sync::RwLock;
 
@@ -534,7 +533,7 @@ mod start_rescan_integration_tests {
     /// `Engine<SoloSigner>` wired to an unreachable daemon, in the
     /// `Arc<RwLock<…>>` shape `start_rescan` takes. The `TempDir` comes back
     /// so the caller keeps the wallet file alive for the test's scope.
-    async fn make_engine_arc() -> (Arc<RwLock<Engine<SoloSigner>>>, TempDir) {
+    fn make_engine_arc() -> (Arc<RwLock<Engine<SoloSigner>>>, TempDir) {
         let tmp = tempfile::tempdir().expect("tempdir");
         let base_path = tmp.path().join("wallet");
         let creds = Credentials::password_only(b"start-rescan integration tests");
@@ -543,9 +542,9 @@ mod start_rescan_integration_tests {
             *b = u8::try_from(i & 0xff).unwrap_or(0).wrapping_mul(7);
         }
         let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
-        let rpc = HttpRpc::new("http://127.0.0.1:1".to_string())
-            .await
-            .expect("construct HttpRpc against unreachable URL (no connect attempt yet)");
+        let rpc =
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+                .transport();
         let wallet = Engine::<SoloSigner>::create(params, DaemonClient::new(rpc))
             .expect("create FULL wallet for start_rescan integration tests");
         (Arc::new(RwLock::new(wallet)), tmp)
@@ -555,8 +554,8 @@ mod start_rescan_integration_tests {
     /// `DaemonClient`, per the §6.3 hybrid-construction discipline. Needed
     /// wherever a test has to get *past* the daemon preflight to reach a
     /// later refusal.
-    async fn make_hybrid_engine_arc() -> (Arc<RwLock<Engine<SoloSigner, TestDaemon>>>, TempDir) {
-        let (arc, tmp) = make_engine_arc().await;
+    fn make_hybrid_engine_arc() -> (Arc<RwLock<Engine<SoloSigner, TestDaemon>>>, TempDir) {
+        let (arc, tmp) = make_engine_arc();
         let real = Arc::try_unwrap(arc)
             .expect("sole owner of the engine arc")
             .into_inner();
@@ -610,7 +609,7 @@ mod start_rescan_integration_tests {
     /// the single-flight slot for the retry.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn unreachable_daemon_refuses_without_touching_the_wallet() {
-        let (arc, _tmp) = make_engine_arc().await;
+        let (arc, _tmp) = make_engine_arc();
         let seeded = seed_scanned_state(&arc).await;
 
         let err = Engine::start_rescan(arc.clone(), RefreshOptions::default())
@@ -648,7 +647,7 @@ mod start_rescan_integration_tests {
         // dispatched input set across the wipe and the merge reconciler
         // re-derives the F14 locks during replay, so a pending submitted
         // tx no longer wedges rescan.
-        let (arc, _tmp) = make_hybrid_engine_arc().await;
+        let (arc, _tmp) = make_hybrid_engine_arc();
         let seeded = seed_scanned_state(&arc).await;
         {
             let engine = arc.write().await;
@@ -680,7 +679,7 @@ mod start_rescan_integration_tests {
     /// discard-then-rescan is the in-session remedy.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn held_reservation_still_blocks_rescan_without_touching_the_wallet() {
-        let (arc, _tmp) = make_hybrid_engine_arc().await;
+        let (arc, _tmp) = make_hybrid_engine_arc();
         let seeded = seed_scanned_state(&arc).await;
         {
             let engine = arc.read().await;
@@ -736,7 +735,7 @@ mod start_rescan_integration_tests {
             parent = block.block.hash();
             chain.push(block);
         }
-        let (arc, _tmp) = make_engine_arc().await;
+        let (arc, _tmp) = make_engine_arc();
         let real = Arc::try_unwrap(arc)
             .expect("sole owner of the engine arc")
             .into_inner();
@@ -823,7 +822,7 @@ mod start_rescan_integration_tests {
     /// preflight and before any reset.
     #[tokio::test(flavor = "current_thread")]
     async fn rescan_while_refresh_holds_the_slot_is_already_running() {
-        let (arc, _tmp) = make_engine_arc().await;
+        let (arc, _tmp) = make_engine_arc();
 
         let refresh = Engine::start_refresh(arc.clone(), RefreshOptions::default())
             .await

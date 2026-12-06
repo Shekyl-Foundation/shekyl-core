@@ -411,9 +411,9 @@ jobs:
         run: python3 scripts/bench/drs_powerloss.py --selftest
 
       - name: Run RPC column capture selftest
-        # `rpc_capture.py` writes one file per chain read and reserves the
-        # loopback port the kept-chain capture binds. The capture's own
-        # console log is where a bind failure is written.
+        # `rpc_capture.py` writes one file per chain read, asked on the
+        # daemon's owner socket, and keeps every answer as evidence: its
+        # status, and its body or, when that is not JSON, its bytes.
         if: '!cancelled()'
         run: python3 scripts/bench/test_rpc_capture.py
 

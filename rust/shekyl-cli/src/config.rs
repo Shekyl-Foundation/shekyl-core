@@ -839,6 +839,29 @@ mod tests {
         assert!(options.enroll_remote.is_some());
     }
 
+    /// An operator's `--daemon-address <url>` before a command is one
+    /// refusal, and the URL is the retired row's value, not the command: the
+    /// options after it are still read, so a fault among them is reported
+    /// too. Red edit: record `daemon-address` as taking nothing, and the URL
+    /// becomes the command, so the misspelled `--netwrk` after it is a word
+    /// of the command's and the second case reports one fault.
+    #[test]
+    fn a_retired_daemon_address_with_its_url_before_a_command_is_one_refusal() {
+        let url = "http://127.0.0.1:11029";
+        assert_eq!(
+            refused(&["--daemon-address", url, "balance"]),
+            [Code::NameRejected]
+        );
+        assert_eq!(
+            refused(&["--daemon-address", url, "--netwrk", "testnet", "balance"]),
+            [Code::NameRejected, Code::NameUnknown]
+        );
+        assert_eq!(
+            refused(&["--daemon-address", url, "--network", "testnet", "balance"]),
+            [Code::NameRejected]
+        );
+    }
+
     /// The daemon's rejected row names its reason.
     #[test]
     fn the_rejected_rows_are_refused() {
