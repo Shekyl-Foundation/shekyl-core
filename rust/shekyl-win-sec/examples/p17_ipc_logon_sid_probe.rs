@@ -68,7 +68,10 @@ fn main() {
     }
 }
 
+// The probe is Win32 calls end to end, so the module allows `unsafe_code`;
+// each block carries its own `// SAFETY:` comment.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 mod probe {
     use std::ffi::c_void;
     use std::sync::mpsc;

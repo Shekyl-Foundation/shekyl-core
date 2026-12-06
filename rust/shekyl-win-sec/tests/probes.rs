@@ -181,6 +181,7 @@ fn p2_dacl_is_protected() {
 /// Predicted: `Err`, never a silent join. This is WP-D3 mitigation (1); if it
 /// joins, squatting stops being DoS-only even on the self-hosted path.
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn p3_first_pipe_instance_refuses_a_taken_name() {
     use tokio::net::windows::named_pipe::ServerOptions;
 
@@ -189,6 +190,8 @@ async fn p3_first_pipe_instance_refuses_a_taken_name() {
     let d = OwnerOnlyDescriptor::new(&sid, &logon).expect("P-3: descriptor");
     let name = unique_pipe_name("p3");
 
+    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
+    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
     let _first = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -196,6 +199,8 @@ async fn p3_first_pipe_instance_refuses_a_taken_name() {
     }
     .expect("P-3: the FIRST create should succeed");
 
+    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
+    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
     let second = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -224,6 +229,7 @@ async fn p3_first_pipe_instance_refuses_a_taken_name() {
 /// any pipe created without an explicit owner would be refused by our own peer
 /// check on an admin account, which production never does.
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn p7_unlabelled_pipe_is_read_as_medium() {
     use tokio::net::windows::named_pipe::ServerOptions;
 
@@ -231,6 +237,8 @@ async fn p7_unlabelled_pipe_is_read_as_medium() {
     let logon = current_logon_sid().expect("P-7: logon SID");
     let d = OwnerOnlyDescriptor::without_label_for_testing(&sid, &logon).expect("P-7: descriptor");
     let name = unique_pipe_name("p7");
+    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
+    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
     let server = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -251,6 +259,7 @@ async fn p7_unlabelled_pipe_is_read_as_medium() {
 
 /// P-5 — the peer check must accept our own pipe.
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn p5_peer_check_accepts_our_own_pipe() {
     use tokio::net::windows::named_pipe::ServerOptions;
 
@@ -258,6 +267,8 @@ async fn p5_peer_check_accepts_our_own_pipe() {
     let logon = current_logon_sid().expect("P-5: logon SID");
     let d = OwnerOnlyDescriptor::new(&sid, &logon).expect("P-5: descriptor");
     let name = unique_pipe_name("p5");
+    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
+    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
     let server = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -274,6 +285,7 @@ async fn p5_peer_check_accepts_our_own_pipe() {
 /// A check that never refuses is the fail-open shape this project has now hit
 /// six times; asserting the happy path alone would repeat it exactly.
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn p6_peer_check_refuses_a_mismatched_owner() {
     use tokio::net::windows::named_pipe::ServerOptions;
 
@@ -281,6 +293,8 @@ async fn p6_peer_check_refuses_a_mismatched_owner() {
     let logon = current_logon_sid().expect("P-6: logon SID");
     let d = OwnerOnlyDescriptor::new(&sid, &logon).expect("P-6: descriptor");
     let name = unique_pipe_name("p6");
+    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
+    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
     let server = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -342,6 +356,7 @@ fn p8_disk_probe_is_sane_and_refuses_a_bad_path() {
 /// here would mean a hostile server presenting a broken label is treated as
 /// trusted.
 #[test]
+#[allow(unsafe_code)]
 fn p14_truncated_label_ace_is_refused() {
     use windows_sys::Win32::Security::ACL;
 
