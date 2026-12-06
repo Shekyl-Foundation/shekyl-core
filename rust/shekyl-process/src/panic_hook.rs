@@ -3,18 +3,21 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The daemon's panic hook (`DAEMON_CONFIG_CUTOVER.md` §2.2 step 1).
+//! The panic hook every Shekyl program installs through [`crate::start`]
+//! (`DAEMON_CONFIG_CUTOVER.md` §2.2 step 1, DC-F46).
 //!
 //! The workspace builds with `panic = "abort"`, so a panic cannot be caught
-//! and turned into an exit status, and an unwind across the C++ frames
-//! would be undefined anyway. What can be done is to make the panic never
-//! silent: the hook records the panicking thread's name, the message and
-//! the location, writes them to standard error first, directly and with no
-//! lock taken, then offers them to the log through a call that never
-//! blocks (every log sink is queued, #1069), and returns; the abort
-//! follows. The abort's status is distinct from the configuration
+//! and turned into an exit status. What can be done is to make the panic
+//! never silent: the hook records the program, the panicking thread's name,
+//! the message and the location, writes them to standard error first,
+//! directly and with no lock taken, then offers them to the log through a
+//! call that never blocks (every log sink is queued, #1069), and returns;
+//! the abort follows. The abort's status is distinct from the configuration
 //! refusal's 2 and the runtime failure's 1, so a supervisor tells the three
-//! apart.
+//! apart. The log line's target is `daemon`, the process subsystem
+//! (`shekyl_logging::Subsystem::Daemon`), which every program's
+//! `log-category` lists. A program with no standard error and no log, a
+//! Windows GUI process, still ends the way the next paragraph says.
 //!
 //! On Windows the hook does not return. It ends the process with
 //! `TerminateProcess` and `0xC0000409` (`STATUS_STACK_BUFFER_OVERRUN`),
@@ -25,13 +28,14 @@
 
 use std::panic::PanicHookInfo;
 
-/// Installs the hook. Called once, first thing in the daemon's entry.
-pub fn install() {
-    std::panic::set_hook(Box::new(report));
+/// Installs the hook for `program`, the name its line starts with. Called
+/// once, by [`crate::start`].
+pub(crate) fn install(program: &'static str) {
+    std::panic::set_hook(Box::new(move |info| report(program, info)));
 }
 
-/// The one line the hook writes.
-fn describe(info: &PanicHookInfo<'_>) -> String {
+/// The one line the hook writes for `program`.
+fn describe(program: &str, info: &PanicHookInfo<'_>) -> String {
     let thread = std::thread::current();
     let name = thread.name().unwrap_or("<unnamed>");
     let message = info
@@ -44,11 +48,11 @@ fn describe(info: &PanicHookInfo<'_>) -> String {
         || "<unknown>".to_owned(),
         |l| format!("{}:{}", l.file(), l.line()),
     );
-    format!("shekyld: panic in thread '{name}' at {location}: {message}; aborting\n")
+    format!("{program}: panic in thread '{name}' at {location}: {message}; aborting\n")
 }
 
-fn report(info: &PanicHookInfo<'_>) {
-    let line = describe(info);
+fn report(program: &str, info: &PanicHookInfo<'_>) {
+    let line = describe(program, info);
     write_stderr_raw(line.as_bytes());
     // Queued sinks: this call hands the line to a writer thread and returns.
     tracing::error!(target: "daemon", "{}", line.trim_end());

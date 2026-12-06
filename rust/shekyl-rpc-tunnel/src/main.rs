@@ -12,6 +12,10 @@ use shekyl_rpc_transport::channel::{create_client_key, fingerprint_hex, read_cli
 use shekyl_rpc_tunnel::config::{self, Action};
 use shekyl_rpc_tunnel::{serve, table::TABLE};
 
+/// The program's name: its help, the lines it says on standard error and
+/// its panic hook's line begin with it.
+const PROGRAM: &str = "shekyl-rpc-tunnel";
+
 fn refuse(diagnostics: &[shekyl_options::Diagnostic]) -> ExitCode {
     for diagnostic in diagnostics {
         eprintln!("{}", diagnostic.render());
@@ -20,13 +24,14 @@ fn refuse(diagnostics: &[shekyl_options::Diagnostic]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    // The first statement is the process hardening (rule 35): no core and
-    // no same-account tracer, before an argument is read or the key is.
-    // A packaged unit's sandbox does not cover a tunnel started by hand.
-    if let Err(error) = shekyl_process::harden::harden_process() {
+    // The first statement is `shekyl_process::start` (rule 35): no core, no
+    // same-account tracer, and the panic hook, before an argument is read
+    // or the key is. A packaged unit's sandbox does not cover a tunnel
+    // started by hand.
+    if let Err(error) = shekyl_process::start(PROGRAM) {
         drop(writeln!(
             std::io::stderr(),
-            "shekyl-rpc-tunnel: process hardening {error}; not starting"
+            "{PROGRAM}: process hardening {error}; not starting"
         ));
         return ExitCode::FAILURE;
     }
@@ -46,7 +51,7 @@ fn main() -> ExitCode {
                 "{}",
                 shekyl_options::help(
                     &TABLE,
-                    "shekyl-rpc-tunnel",
+                    PROGRAM,
                     shekyl_version::RELEASE_NAME,
                     shekyl_version::VERSION_FULL,
                     "Serves a node's RPC to this host's consumers over the RPC channel.",
@@ -132,8 +137,8 @@ fn run(config: config::Config, inherited: shekyl_process::stop::Inherited) -> Ex
             return ExitCode::FAILURE;
         }
     };
-    if let Some(line) = inherited.line("shekyl-rpc-tunnel") {
-        eprintln!("shekyl-rpc-tunnel: {line}");
+    if let Some(line) = inherited.line(PROGRAM) {
+        eprintln!("{PROGRAM}: {line}");
     }
     match runtime.block_on(serve::run(config, inherited, key, |line| {
         println!("{line}")
