@@ -13,7 +13,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Ciphersuites built around ff/group"
+description = "The Ciphersuite trait: a prime-order group over ff/group, with its hash to the scalar field"
 readme = "README.md"
 keywords = [
     "ciphersuite",

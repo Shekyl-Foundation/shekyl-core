@@ -8,9 +8,8 @@ A Schnorr algorithm is provided, of the form (R, s) where `s = r + cx`, which
 allows specifying the challenge format. This is intended to easily allow
 integrating with existing systems.
 
-This library offers ciphersuites compatible with the
-[IETF draft](https://github.com/cfrg/draft-irtf-cfrg-frost). Currently, version
-15 is supported.
+This library offers the Ed25519 ciphersuite of the
+[IETF draft](https://github.com/cfrg/draft-irtf-cfrg-frost), version 15.
 
 A variety of testing utilities are provided under the `tests` feature. These
 are provided with no guarantees and may have completely arbitrary behavior,

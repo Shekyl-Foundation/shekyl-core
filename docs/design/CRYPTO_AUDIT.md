@@ -166,8 +166,8 @@ removal, Part C of the first-party round (Rick's brief of 2026-12-04,
 #1632; §1.1). `Field25519` runs on fiat-crypto's arithmetic with every
 select and mask through `shekyl-ct-barrier`, `HelioseleneField` on a
 first-party limb module, the public constants are constants of the new
-field types, and `shekyl-ciphersuite` is trimmed to its trait and the
-Ed25519 and Ristretto suites.
+field types, and `shekyl-ciphersuite` is trimmed to its trait (the
+Ed25519 and Ristretto suites are `shekyl-ed25519`'s).
 
 **Acceptance (definition of done).** crypto-bigint 0.5 in no workspace or
 fuzz lockfile; the pinned proof, the curve-tree KAT, the frozen generators
@@ -236,8 +236,8 @@ because `shekyl-ed25519` defines both suites.
 3. **The public constants** of `shekyl-curve-generators` (`hash_to_point`'s `A` and `-A`) and
    `shekyl-ec-divisors` (Wei25519's `a` and `b`, `D`, the y-to-x map's constant, `C` and `C^2`)
    are literals of the new field, each recomputed from its definition by a test.
-4. **`shekyl-ciphersuite` and `shekyl-frost` trimmed** to the trait and the Ed25519 and Ristretto
-   suites, taking `elliptic-curve` and `minimal-ed448` out of the lockfiles.
+4. **`shekyl-ciphersuite` and `shekyl-frost` trimmed:** the first to its trait (`shekyl-ed25519`
+   defines the Ed25519 and Ristretto suites), the second to FROST over Ed25519, taking `elliptic-curve` and `minimal-ed448` out of the lockfiles.
 
 **Acceptance, at the PR's head.**
 
