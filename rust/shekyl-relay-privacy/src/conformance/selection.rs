@@ -457,9 +457,8 @@ pub fn simulate_induced_churn_exposure<R: RelayRng + ?Sized>(
         // --- arm 2: §19.2. The source walks its frozen set and stops.
         // Its own slot first, then the remaining initial peers — the alternate.
         let mut frozen_exposed = adversarial(initial[pinned_slot]);
-        let mut walked = 1_usize;
         let mut exhausted = false;
-        for _ in 0..forced_rerolls {
+        for walked in (1_usize..).take(forced_rerolls) {
             if walked >= initial.len() {
                 // Frozen set exhausted: no successor, so no exposure — but the
                 // source fluffs for the rest of the epoch, which is the cost
@@ -468,7 +467,6 @@ pub fn simulate_induced_churn_exposure<R: RelayRng + ?Sized>(
                 break;
             }
             let next = initial[(pinned_slot + walked) % initial.len()];
-            walked += 1;
             frozen_exposed |= adversarial(next);
         }
 

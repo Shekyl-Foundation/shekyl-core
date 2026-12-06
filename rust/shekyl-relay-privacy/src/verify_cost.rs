@@ -394,7 +394,7 @@ impl SpecVerifyCost {
     /// [`VerifyCostRefusal`] for why each refusal is the correct answer and
     /// what harm a fallback would do (§83.3, §87.3).
     pub const fn f_ms(&self, n_in: usize, depth: u32) -> Result<f64, VerifyCostRefusal> {
-        // `?` is not yet stable in `const fn` (rustc 1.94).
+        // `?` is not yet stable in `const fn` (rustc 1.97).
         match self.cell(n_in, depth) {
             Ok(cell) => Ok(cell.millis + node_crypto_ms(cell.msg_bytes)),
             Err(e) => Err(e),

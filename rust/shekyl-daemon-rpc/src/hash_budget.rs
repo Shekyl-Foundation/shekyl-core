@@ -26,15 +26,15 @@ use std::time::{Duration, Instant};
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, RpcError};
 
 /// One RandomX hash on the floor device, thread-CPU 99th percentile:
-/// RT-W10's header series on the floor of record (1.8 GHz) with the
-/// RandomX rounding fix,
-/// `docs/benchmarks/rt_w10_hash_series_20261129.md`. The same series on
-/// a 1.5 GHz test device read 1,526,655,460 ns
+/// RT-W10's header series on the floor of record (1.8 GHz), compiled on
+/// the device at rustc 1.97.1,
+/// `docs/benchmarks/rt_w10_hash_series_20261205.md`. The same series on
+/// a 1.5 GHz test device read 1,526,655,460 ns at rustc 1.94.0
 /// (`rt_w10_hash_series_20261128.md`); that device is not the floor.
 /// `pow` spends this once, after the seed's cache is held.
 /// A header read with `pow` does not: it reads the hash recorded at
 /// validation.
-pub const HASH_CPU_NANOS: u64 = 1_337_826_433;
+pub const HASH_CPU_NANOS: u64 = 1_334_831_554;
 
 /// The share of one core the long-run charge rate allows, in thousandths.
 /// The handshake budget's share.
@@ -209,6 +209,6 @@ mod tests {
 
     #[test]
     fn one_hash_is_about_five_seconds_of_the_share() {
-        assert_eq!(HASH_EARNED_EVERY, Duration::from_millis(5352));
+        assert_eq!(HASH_EARNED_EVERY, Duration::from_millis(5340));
     }
 }
