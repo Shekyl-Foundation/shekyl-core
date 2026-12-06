@@ -445,7 +445,7 @@ reason = "curve25519-dalek 4.1.3's build.rs: reads the compiler's channel and ve
 [[package]]
 name = "rustversion"
 version = "1.0.23"
-reason = "Compiler-version gates in shekyl-ed25519, generic-array, minimal-ed448, shekyl-multiexp and std-shims. 1.0.23 admitted after diffing src: version string and a lint allowance."
+reason = "Compiler-version gates in shekyl-ed25519, generic-array, minimal-ed448 and std-shims. 1.0.23 admitted after diffing src: version string and a lint allowance."
 
 [[package]]
 name = "sec1"
