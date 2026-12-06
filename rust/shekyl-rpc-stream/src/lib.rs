@@ -363,6 +363,16 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         self.idle = idle;
     }
 
+    /// The transport, once this stream's session is over. Nothing more is
+    /// opened or sealed: bytes buffered here are dropped, and what the
+    /// transport still carries is the caller's to discard. A client that has
+    /// closed a session reads its transport to the end, which is the peer's
+    /// close, with no stall or idle limit of this stream's to end it first.
+    #[must_use]
+    pub fn into_transport(self) -> T {
+        self.io
+    }
+
     /// The switch that arms this stream's next unclassified message.
     #[must_use]
     pub fn submission_mark(&self) -> SubmissionMark {

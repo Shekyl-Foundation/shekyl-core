@@ -8162,7 +8162,7 @@ async fn handlers_apply_their_own_request_caps() {
         },
         key_file: Some(key_file),
     }
-    .connect(None)
+    .connect(&tokio::runtime::Handle::current(), None)
     .unwrap();
     let over = wallet
         .call_or_refusal::<wire::ChainSpent>(wire::chain::SpentQuery {

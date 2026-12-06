@@ -736,7 +736,7 @@ where
             .await
             .map_err(|ChainOpen { fault, detail }| {
                 tracing::warn!(%detail, "the exit could not open the channel");
-                UnstakeError::DaemonTarget(shekyl_rpc_client::DaemonFault::Channel(fault))
+                UnstakeError::DaemonTarget(fault)
             })?;
 
         let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();

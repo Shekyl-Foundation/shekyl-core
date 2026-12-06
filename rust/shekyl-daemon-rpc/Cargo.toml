@@ -129,6 +129,9 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 # §7.1). The pin the channel crate already carries.
 rand_core = { version = "0.6", features = ["getrandom"] }
 [dev-dependencies]
+# Reads a channel socket's keepalive back in a test (`bind.rs`). Already in
+# the workspace lockfile; `all` is the getters' feature. TEST_ONLY.
+socket2 = { version = "0.6", features = ["all"] }
 # `FreshWork::for_tests` (`owner-test-seams`): the race suite scripts the
 # pool's concealed answer, which only the pool's fresh path builds in a
 # production build (F41). Dev edge only; TEST_ONLY.

@@ -56,6 +56,27 @@ impl Served {
 
     /// A listener whose handshakes end at `handshake_deadline`.
     async fn start_within(service: bool, handshake_deadline: Duration) -> Self {
+        Self::start_with(service, handshake_deadline, axum::Router::new()).await
+    }
+
+    /// A listener that also serves `extra`, a test's own routes beside the
+    /// channel's.
+    async fn start_with(service: bool, handshake_deadline: Duration, extra: axum::Router) -> Self {
+        Self::start_on(service, handshake_deadline, extra, |listener, _| listener).await
+    }
+
+    /// As [`Self::start_with`], the channel's listener wrapped by `wrap`,
+    /// which is given the channel it serves.
+    async fn start_on<L>(
+        service: bool,
+        handshake_deadline: Duration,
+        extra: axum::Router,
+        wrap: impl FnOnce(crate::bind::ChannelListener, &Arc<Channel>) -> L,
+    ) -> Self
+    where
+        L: crate::conn_limit::AdmitAs<Addr = SocketAddr> + Send + 'static,
+        L::Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
         let dir = tempfile::tempdir().expect("a directory");
         // The service's data directory is the service account's alone, as
         // the console's leg requires; tempfile leaves it to the umask.
@@ -75,12 +96,13 @@ impl Served {
         })
         .expect("the channel opens");
         let state = app_state(Arc::clone(&channel));
-        let router = crate::server::channel_router(state, &[]);
+        let router = crate::server::channel_router(state, &[]).merge(extra);
         let bound = crate::bind::bind_channel_listener("127.0.0.1:0".parse().unwrap())
             .await
             .expect("bind");
         let addr = bound.local_addr();
         let (_, listener) = bound.into_parts();
+        let listener = wrap(listener, &channel);
         let (stop, mut stopped) = watch::channel(false);
         let tracker = ConnTracker::new(ConnLimits::default());
         let serving = tokio::spawn(super::listener::serve_within(
@@ -201,7 +223,7 @@ async fn session_over<S>(
     request: GrantSet,
 ) -> Result<Session, NoSession>
 where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + client::EndWrites + Unpin + Send + 'static,
 {
     let inner = client::Session::start(
         client::Opened {
@@ -389,9 +411,10 @@ async fn a_kept_session_past_the_cap_is_not_announced() {
     drop(held);
 }
 
-/// A pool to `served` as `key`, asking for `request`.
+/// A pool on this runtime to `served` as `key`, asking for `request`.
 fn pool_to(served: &Served, key: StaticKeypair, request: GrantSet) -> Arc<client::Pool> {
     client::Pool::new(
+        tokio::runtime::Handle::current(),
         client::ChannelTarget::new(
             network_id(),
             served.bundle(),
@@ -422,110 +445,6 @@ async fn a_parked_session_outlives_the_handshake_deadline() {
         1,
         "the daemon closed the parked session at the handshake deadline"
     );
-}
-
-/// **The pool reuses a session, holds at most `SESSIONS_PER_CLIENT`, and a
-/// lend past them waits for one to come back** (§8, RT-O37). Red edit:
-/// make `Pool::lend` leave an idle session in the list and open a new one,
-/// and the daemon holds two sessions after two calls in turn.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_pool_reuses_its_sessions_and_waits_at_its_cap() {
-    let served = Served::start(false).await;
-    let key = StaticKeypair::generate().unwrap();
-    let fingerprint = *key.public().fingerprint().as_bytes();
-    served.enroll(&key, &[CeilingWord::View]);
-    let pool = pool_to(&served, key, Preset::View.grants());
-    let (ceiling, granted) = pool.open_kept().await.expect("the kept session");
-    assert_eq!(
-        (ceiling, granted),
-        (Preset::View.grants(), Preset::View.grants())
-    );
-    for _ in 0..2 {
-        let mut lent = pool.lend().await.expect("a session");
-        lent.session()
-            .post(
-                shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
-                br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#.to_vec(),
-            )
-            .await
-            .expect("an answer");
-        pool.give_back(lent);
-    }
-    assert_eq!(
-        served.channel.sessions.open(&fingerprint),
-        1,
-        "one session, reused"
-    );
-
-    let mut held = Vec::new();
-    for _ in 0..shekyl_rpc_channel::SESSIONS_PER_CLIENT {
-        held.push(pool.lend().await.expect("a session under the cap"));
-    }
-    let waiting = {
-        let pool = Arc::clone(&pool);
-        tokio::spawn(async move { pool.lend().await.map(|_| ()) })
-    };
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!waiting.is_finished(), "a lend past the cap waits");
-    pool.give_back(held.pop().expect("held"));
-    tokio::time::timeout(Duration::from_secs(5), waiting)
-        .await
-        .expect("the returned session is lent")
-        .expect("joined")
-        .expect("a session");
-}
-
-/// **A revocation stops the pool, which does not dial again** (§4.5,
-/// RT-W11). Enroll, dial, call; remove the key; the next call is refused as
-/// revoked, and so is every one after, with no new handshake. Red edit:
-/// make `Pool::open_session` report `NotEnrolled` after a held session, and
-/// the refusal is not a revocation.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_revocation_stops_the_pool_and_it_does_not_dial_again() {
-    let served = Served::start(false).await;
-    let key = StaticKeypair::generate().unwrap();
-    let fingerprint = *key.public().fingerprint().as_bytes();
-    served.enroll(&key, &[CeilingWord::View]);
-    let pool = pool_to(&served, key, Preset::View.grants());
-    let call = || {
-        let pool = Arc::clone(&pool);
-        async move {
-            let request = hyper::Request::post("/json_rpc")
-                .header("content-type", "application/json")
-                .body(hyper::body::Bytes::from_static(
-                    br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#,
-                ))
-                .unwrap();
-            pool.send(request).await
-        }
-    };
-    call().await.expect("an enrolled key is served");
-    served
-        .channel
-        .client_remove(HOST, fingerprint)
-        .expect("removed");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let refused = loop {
-        match call().await {
-            Ok(_) => {
-                assert!(Instant::now() < deadline, "the pool kept being served");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            Err(client::ChannelFault::Closed) => {}
-            Err(fault) => break fault,
-        }
-    };
-    assert_eq!(refused, client::ChannelFault::Revoked { fingerprint });
-    assert_eq!(
-        pool.stopped(),
-        Some(client::ChannelFault::Revoked { fingerprint })
-    );
-    let before = Instant::now();
-    assert_eq!(
-        call().await.err(),
-        Some(client::ChannelFault::Revoked { fingerprint })
-    );
-    assert!(before.elapsed() < Duration::from_millis(100), "no new dial");
 }
 
 /// **A lowered ceiling closes the session; a raised one does not** (§5:
@@ -963,4 +882,5 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
     );
 }
 
+mod pool;
 mod wallet_client;
