@@ -21,7 +21,9 @@ use super::super::error::{PendingTxError, SendError, SignerError, SubmitError};
 use super::super::fee_estimator::FeeEstimator;
 use super::super::fee_snapshot::FeeSnapshotSource;
 use super::super::output_selector::OutputSelector;
-use super::super::pending::{PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest};
+use super::super::pending::{
+    OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
+};
 use super::super::signer::{Signer, TransferSigningContext};
 use super::super::signing_assembly::assemble_tx_to_sign;
 use super::super::submit_lifecycle::{HeldSendFact, ReleasePersistence, WatchdogHost};
@@ -81,6 +83,16 @@ where
 
     fn held_bytes_for(&self, tx_hash: &TxHash) -> Option<Vec<u8>> {
         LocalPendingTx::held_bytes_for(self, tx_hash)
+    }
+
+    fn sent_height(&self, tx_hash: &TxHash) -> Option<BlockHeight> {
+        self.ledger.with_wallet_ledger(|wallet| {
+            wallet
+                .send_journal
+                .rows
+                .get(&tx_hash.to_bytes())
+                .map(|row| row.dispatched_at_height)
+        })
     }
 
     fn prune_settled_send_bytes(&self) {
@@ -457,9 +469,14 @@ where
         self.signal_mempool_evicted_sync(rid)
     }
 
-    fn outstanding(&self) -> usize {
+    fn outstanding_reservations(&self) -> OutstandingReservations {
         let state = self.state.lock().expect("pending-tx state lock poisoned");
-        state.consumer_held.len() + state.in_flight.len()
+        let mut unsubmitted: Vec<ReservationId> = state.consumer_held.keys().copied().collect();
+        unsubmitted.sort_unstable();
+        OutstandingReservations {
+            unsubmitted,
+            submitting: state.in_flight.len(),
+        }
     }
 
     #[cfg(test)]

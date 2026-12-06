@@ -71,11 +71,14 @@
 //!   [`WatchdogAlarmReason::HeldBytesMissing`].
 //! - **Retryable probe rejection.** The daemon can reject the resubmit
 //!   with a *retryable* cause (stale root / reference too recent /
-//!   reference not found). The bytes are neither admitted nor terminally
-//!   dead; recovery needs a fresh reference, which is a human-authorized
-//!   rebuild (§7.1). The kernel's [`ProbeOutcome`] has no retryable arm
-//!   by construction, so the driver alarms directly
-//!   ([`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`]).
+//!   reference not found). While the bytes may still be in their window
+//!   they are neither admitted nor terminally dead; recovery needs a fresh
+//!   reference, which is a human-authorized rebuild (§7.1). The kernel's
+//!   [`ProbeOutcome`] has no retryable arm by construction, so the driver
+//!   alarms directly ([`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`]).
+//!   Once the wallet's own records show the bytes past their proof life
+//!   ([`bytes_past_their_life`]), the same refusal is the confirmed-absent
+//!   verdict, and the locks release (§2.6, §5.3).
 
 use std::collections::{HashMap, HashSet};
 
@@ -176,6 +179,12 @@ pub(crate) trait WatchdogHost: Send + Sync {
     /// for the resubmit-same-bytes probe (they live on its journal row,
     /// saved at dispatch). `None` when the row holds none.
     fn held_bytes_for(&self, tx_hash: &TxHash) -> Option<Vec<u8>>;
+
+    /// The wallet's synced height when the held send `tx_hash` left (its
+    /// row's dispatch height), or `None` when no row holds it. The send's
+    /// reference is never above it, so it bounds the bytes' proof life from
+    /// the wallet's own records ([`bytes_past_their_life`]).
+    fn sent_height(&self, tx_hash: &TxHash) -> Option<BlockHeight>;
 
     /// Drop the saved bytes of every send that has settled. The rule
     /// reads each row's state, never the held projection: a send awaiting
@@ -587,7 +596,7 @@ impl SubmitLifecycleDriver {
             outcome: probe_trace(&verdict),
         });
 
-        match verdict {
+        match settle_past_life(host, held.tx_hash, synced, verdict) {
             ProbeVerdict::ReferenceStale => {
                 raise_alarm(
                     host,
@@ -667,7 +676,7 @@ impl SubmitLifecycleDriver {
         outcome: TxSubmitOutcome,
     ) -> ReportedVerdict {
         let synced = host.synced_height().to_raw();
-        match classify_probe(outcome) {
+        match settle_past_life(host, held.tx_hash, synced, classify_probe(outcome)) {
             ProbeVerdict::ReferenceStale => {
                 raise_alarm(
                     host,
@@ -755,6 +764,58 @@ fn classify_probe(outcome: TxSubmitOutcome) -> ProbeVerdict {
             }
         },
     }
+}
+
+/// A refusal for a stale reference, of bytes the wallet's own records show
+/// can no longer be mined, is the confirmed-absent verdict (§2.6: "ref aged
+/// past the FCMP++ max-age window → `StaleRoot`, a natural terminal for
+/// same-bytes liveness"; §5.3: `StaleRoot` resolves the wait). Any other
+/// verdict, and a stale refusal while the bytes may still be in their
+/// window, passes through unchanged: the daemon's word alone does not
+/// release, since its `StaleRoot` also covers a reference a reorg took or
+/// one that moved under the submit, either of which can come back.
+///
+/// Without this, a send refused stale stayed locked for good. The alarm
+/// asks the user to rebuild, the wallet has no rebuild, and abandoning
+/// keeps the locks until confirmed-absent evidence, which a stale refusal
+/// never wrote.
+fn settle_past_life(
+    host: &dyn WatchdogHost,
+    tx_hash: TxHash,
+    synced: u64,
+    verdict: ProbeVerdict,
+) -> ProbeVerdict {
+    match verdict {
+        ProbeVerdict::ReferenceStale
+            if host
+                .sent_height(&tx_hash)
+                .is_some_and(|sent| bytes_past_their_life(synced, sent)) =>
+        {
+            ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal)
+        }
+        other => other,
+    }
+}
+
+/// Whether bytes dispatched at `sent_height` are past their proof life on
+/// every chain the wallet's reorg bound allows, read from the wallet's own
+/// view and no daemon's.
+///
+/// A send's reference is never above the height it left at: it is anchored
+/// below the build's tip, and a submit re-anchors to a reference below its
+/// own tip. So once the reference's connecting age at `sent_height` passes
+/// the consensus maximum ([`shekyl_curve_tree::proof_expired`]), the real
+/// reference's has too, and no block can list the bytes (CEN-I11). The tip
+/// is taken `max_reorg_depth` below the synced height, so a reorg the wallet
+/// tolerates cannot bring the window back.
+pub(crate) fn bytes_past_their_life(synced: u64, sent_height: BlockHeight) -> bool {
+    let margin = shekyl_engine_state::WalletSafetyConstants::DEFAULTS
+        .max_reorg_depth
+        .to_raw();
+    shekyl_curve_tree::proof_expired(
+        BlockHeight::from_raw(synced.saturating_sub(margin)),
+        sent_height,
+    )
 }
 
 /// Project one classified probe onto the observability trace

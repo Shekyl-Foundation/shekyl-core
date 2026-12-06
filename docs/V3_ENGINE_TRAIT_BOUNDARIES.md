@@ -1633,11 +1633,14 @@ pub trait PendingTxEngine: Send + Sync + 'static {
     /// rid either (a) drops from `in_flight` on
     /// `TerminalErrorKind` outcomes (and the engine emits
     /// `Discarded { rid, DaemonRejectedTerminal { kind } }`), or
-    /// (b) stays in `in_flight` on `AmbiguousErrorKind` outcomes
-    /// (R9 daemon-side-authority per Finding 2; the engine emits
-    /// `SubmitPendingResolution { rid, tx_hash, kind }`), or (c)
-    /// drops from `in_flight` on accept (and the engine emits
-    /// `SubmitSucceeded { rid, tx_hash }`).
+    /// (b) drops from `in_flight` on `AmbiguousErrorKind` outcomes
+    /// once the send journal's row holds the inputs at its dispatch
+    /// height (R9 daemon-side-authority per Finding 2: the submit
+    /// watchdog re-offers the same bytes until a verdict; the engine
+    /// emits `SubmitPendingResolution { rid, tx_hash, kind }`), or (c)
+    /// drops from `in_flight` on accept, once the journal's row holds
+    /// them (and the engine emits `SubmitSucceeded { rid, tx_hash }`).
+    /// A submit dropped before its verdict hands over the same way.
     ///
     /// **Staleness check (segment-2h F1 pin).** Before dispatching
     /// to the daemon, the handler reads `current_snapshot` (Stage 1

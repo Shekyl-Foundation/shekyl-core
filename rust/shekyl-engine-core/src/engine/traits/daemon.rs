@@ -127,7 +127,7 @@ pub struct FeeEstimates {
 /// `TxSubmitOutcome`: it is [`Self::Error`](DaemonEngine::Error), which
 /// the orchestrator maps to
 /// [`SubmitError::DaemonAmbiguous`](crate::engine::error::SubmitError::DaemonAmbiguous)
-/// (R9 discipline — reservation retained). Ambiguity is the *absence*
+/// (R9 discipline — the inputs stay locked). Ambiguity is the *absence*
 /// of a daemon verdict; representing it here too would duplicate the
 /// concept across two enums.
 ///

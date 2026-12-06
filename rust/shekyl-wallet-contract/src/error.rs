@@ -664,11 +664,21 @@ pub enum WalletRpcError {
     /// disk full, filesystem error. The cause stays in the server log.
     #[error("reading or writing the wallet's files failed — check the disk, then retry")]
     WalletFileIoFailed,
-    /// `-29014`: close refused while transactions are in flight.
-    #[error("{count} transaction(s) are in flight — submit or discard them, then close")]
+    /// `-29014`: close refused while transactions are unfinished. A built
+    /// one the caller has not submitted is named, to submit or discard; a
+    /// submit still running is counted, to wait for. A sent transaction
+    /// never blocks a close: once its submit returns, the wallet holds it
+    /// across the close.
+    #[error(
+        "{} built transaction(s) are not submitted and {submitting} are still submitting \
+         — submit or discard each built one, let the others finish, then close",
+        .unsubmitted.len()
+    )]
     WalletCloseBlocked {
-        /// Pending transactions still held.
-        count: usize,
+        /// The built transactions' `pending_tx_id`s, ascending.
+        unsubmitted: Vec<String>,
+        /// Submits still running.
+        submitting: usize,
     },
     /// `-29015`: the curve-tree membership data is unavailable for this
     /// session — its actor stopped, or its store would not rebuild.
@@ -1809,7 +1819,14 @@ impl WalletRpcError {
             Self::WalletNetworkMismatch { wallet, expected } => {
                 Some(json!({ "wallet": wallet, "expected": expected }))
             }
-            Self::WalletCloseBlocked { count } => Some(json!({ "count": count })),
+            Self::WalletCloseBlocked {
+                unsubmitted,
+                submitting,
+            } => Some(json!({
+                "count": unsubmitted.len() + submitting,
+                "unsubmitted": unsubmitted,
+                "submitting": submitting,
+            })),
             Self::DerivationSelfCheckFailed { platform } => Some(json!({ "platform": platform })),
             Self::CurveTreeStoreUnusable { cause } => Some(json!({ "cause": cause.as_str() })),
             Self::DaemonVersionMismatch {
@@ -1961,7 +1978,14 @@ impl From<OpenError> for WalletRpcError {
     fn from(err: OpenError) -> Self {
         match err {
             OpenError::IncorrectPassword => Self::InvalidPassword,
-            OpenError::OutstandingPendingTx { count } => Self::WalletCloseBlocked { count },
+            OpenError::OutstandingPendingTx { outstanding } => Self::WalletCloseBlocked {
+                unsubmitted: outstanding
+                    .unsubmitted
+                    .iter()
+                    .map(|id| id.raw().to_string())
+                    .collect(),
+                submitting: outstanding.submitting,
+            },
             OpenError::NetworkMismatch { wallet, expected } => Self::WalletNetworkMismatch {
                 wallet: wallet.to_string(),
                 expected: expected.to_string(),
@@ -3205,7 +3229,7 @@ fn internal_detail(category: &'static str, detail: impl std::fmt::Display) -> Wa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_engine_core::MAX_INPUTS;
+    use shekyl_engine_core::{OutstandingReservations, ReservationId, MAX_INPUTS};
 
     #[test]
     fn maps_incorrect_password() {
@@ -4250,11 +4274,33 @@ mod tests {
         }
     }
 
+    /// Issue 04 (alpha.12 stressnet): the refusal told the caller to
+    /// "submit or discard" every reservation, and named none, so a caller
+    /// that had lost its handles, or whose reservations were mid-submit,
+    /// could not follow it. It names the built handles in the build's own
+    /// `pending_tx_id` form and counts the running submits apart.
     #[test]
-    fn a_blocked_close_counts_what_is_in_flight() {
-        let err: WalletRpcError = OpenError::OutstandingPendingTx { count: 2 }.into();
+    fn a_blocked_close_names_the_built_handles_and_counts_running_submits() {
+        let err: WalletRpcError = OpenError::OutstandingPendingTx {
+            outstanding: OutstandingReservations {
+                unsubmitted: vec![ReservationId::from_raw(3), ReservationId::from_raw(7)],
+                submitting: 1,
+            },
+        }
+        .into();
         assert_eq!(err.code().as_i32(), -29014);
-        assert_eq!(err.data().expect("data")["count"], 2);
+        assert_eq!(
+            err.data().expect("data"),
+            json!({ "count": 3, "unsubmitted": ["3", "7"], "submitting": 1 })
+        );
+        let message = err.message();
+        for part in [
+            "2 built",
+            "1 are still submitting",
+            "submit or discard each built one",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
     }
 
     /// The curve-tree store's classified fault reaches its code; the store's

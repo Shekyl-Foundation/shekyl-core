@@ -442,6 +442,21 @@ impl SendRecord {
     }
 }
 
+/// The one rule for a dispatch with no verdict: a `Dispatched` row without
+/// a baseline is locked at its own dispatch height, as an accept would have
+/// locked it. Shared by the open-time sweep
+/// ([`SendJournalBlock::lock_unverdicted_dispatches`]) and the in-session
+/// stamp ([`SendJournalBlock::lock_unverdicted_dispatch`]). Returns whether
+/// it stamped.
+fn lock_unverdicted(row: &mut SendRecord) -> bool {
+    if matches!(row.state, SendState::Dispatched) && row.lock_baseline.is_none() {
+        row.lock_baseline = Some(row.dispatched_at_height.to_raw());
+        true
+    } else {
+        false
+    }
+}
+
 /// The one implementation of "Σ recipient amounts", shared by
 /// [`SendRecord::sent_amount`] and the write path below so the sent
 /// total cannot drift between writer and reader.
@@ -620,8 +635,9 @@ impl SendJournalBlock {
 
     /// Place the F14 lock on every `Dispatched` row that has none: a
     /// dispatch whose verdict was never recorded, because the process
-    /// ended between the dispatch save and the verdict (a crash, a kill,
-    /// or an ambiguous verdict nobody resolved before close).
+    /// ended between the dispatch save and the verdict (a crash or a
+    /// kill). In a running session a lost verdict is stamped when it is
+    /// lost ([`Self::lock_unverdicted_dispatch`]).
     ///
     /// Called once when the wallet opens, before anything can submit, so
     /// no row stamped here is in flight in this session. The bytes may
@@ -632,14 +648,26 @@ impl SendJournalBlock {
     /// and, because it was dispatched before this session, asks the user
     /// rather than resending (§5.3). Returns the number of rows stamped.
     pub fn lock_unverdicted_dispatches(&mut self) -> usize {
-        let mut stamped = 0;
-        for row in self.rows.values_mut() {
-            if matches!(row.state, SendState::Dispatched) && row.lock_baseline.is_none() {
-                row.lock_baseline = Some(row.dispatched_at_height.to_raw());
-                stamped += 1;
-            }
-        }
-        stamped
+        self.rows
+            .values_mut()
+            .map(lock_unverdicted)
+            .filter(|stamped| *stamped)
+            .count()
+    }
+
+    /// Place the F14 lock on the one `Dispatched` row `txid` if it has none:
+    /// a dispatch this session sent whose verdict did not come back (the
+    /// daemon's answer was lost, or the submit was dropped before it came).
+    ///
+    /// The same rule as [`Self::lock_unverdicted_dispatches`], applied in
+    /// the session: the bytes may be on the network, so the inputs are
+    /// locked as an accept would have locked them, baselined at the row's
+    /// own dispatch height. This session dispatched the row, so the
+    /// watchdog re-offers the same bytes on its own (§5.3 rung 1). Returns
+    /// whether the row was stamped; a row with a baseline, in another state,
+    /// or absent is left as it is.
+    pub fn lock_unverdicted_dispatch(&mut self, txid: &[u8; 32]) -> bool {
+        self.rows.get_mut(txid).is_some_and(lock_unverdicted)
     }
 
     /// Drop the saved bytes of every row that can no longer need them,

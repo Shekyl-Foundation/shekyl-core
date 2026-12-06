@@ -132,23 +132,21 @@ pub enum RetryableRejectCause {
 /// Ambiguous submit-side daemon-rejection sub-discriminant. R9
 /// Finding 2 closure per `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.4:
 /// the daemon round-trip did not produce a definitive outcome
-/// (timeout, transport failure). The reservation **remains** in
-/// `in_flight` because the daemon may still relay the transaction —
-/// auto-releasing the `output_locks` here would race the daemon's
-/// eventual mempool-accept.
+/// (timeout, transport failure). The inputs stay locked, because the
+/// daemon may still relay the transaction — releasing them here would
+/// race the daemon's eventual mempool-accept.
 ///
-/// The consumer cannot force-discard an `AmbiguousErrorKind`
-/// reservation per the F2 ownership-boundary adjudication; the R8
-/// TTL safety-net is the eventual release path. Stage 4's actor
-/// migration adds the V3.x `MempoolMonitorActor` consumer pattern
-/// that observes daemon-mempool state and calls `signal_mempool_evicted`
-/// on confirmed-evicted reservations (G1 per §5.6.10).
+/// The lock moves from the reservation to the send journal: the row
+/// takes its F14 lock at its dispatch height before the reservation lets
+/// go, and the §5.3 submit watchdog re-offers the same bytes on its next
+/// tick until a verdict settles the send (`DAEMON_SUBMIT_VERDICT.md`
+/// §2.5). The consumer's handle is spent; the send is the wallet's to
+/// settle, as one sent before a restart is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum AmbiguousErrorKind {
     /// The daemon RPC did not return within the submit-path timeout.
-    /// The reservation stays in `in_flight`; the daemon may still
-    /// have accepted the transaction.
+    /// The daemon may still have accepted the transaction.
     DaemonTimeout,
 
     /// The daemon RPC failed at the transport layer (connection
@@ -203,16 +201,17 @@ pub enum SubmitError {
     },
 
     /// R9: the daemon round-trip completed with an ambiguous outcome.
-    /// The rid **stays** in `in_flight`; `output_locks` are retained
-    /// until either the daemon resolves (mempool-accept or
-    /// mempool-evict) or the R8 TTL safety-net fires. Consumer-explicit
-    /// discard is blocked per F2 ownership-boundary — see
-    /// [`PendingTxError::DiscardBlockedPendingDaemonAck`](super::PendingTxError::DiscardBlockedPendingDaemonAck).
-    #[error("daemon submit ambiguous: {kind:?} (reservation {reservation_id:?} retained)")]
+    /// The send is handed to the send journal: its row's F14 lock holds
+    /// the inputs, placed before the reservation lets go, and the submit
+    /// watchdog re-offers the same bytes until a verdict settles it. The
+    /// handle is spent, so a discard or a second submit of it is
+    /// [`SubmitError::ReservationNotFound`]; the send itself stays in
+    /// flight ([`ReservationAfterSubmit::InFlight`]).
+    #[error("daemon submit ambiguous: {kind:?} (reservation {reservation_id:?} handed to the send journal)")]
     DaemonAmbiguous {
         /// The ambiguous sub-discriminant.
         kind: AmbiguousErrorKind,
-        /// The reservation that remains `in_flight`.
+        /// The reservation whose send the journal now holds.
         reservation_id: ReservationId,
     },
 
@@ -334,9 +333,11 @@ pub enum ReservationAfterSubmit {
     /// to discard. A consumer that forgets it leaves its inputs locked
     /// with no handle to release them.
     Held,
-    /// `in_flight`: the daemon may have it. The engine holds it until the
-    /// daemon's verdict or the R8 TTL; the caller's discard is refused
-    /// meanwhile (F2), and a second submit is refused as pending.
+    /// The daemon may have it, and the engine holds it until a verdict:
+    /// a submit still running (`in_flight`; the caller's discard is
+    /// refused meanwhile (F2), and a second submit as pending), or a send
+    /// whose verdict was lost, which the send journal holds and the submit
+    /// watchdog re-offers. The caller lets go and never discards it.
     InFlight,
     /// Dropped, its locks released, or never issued.
     Gone,
@@ -364,7 +365,7 @@ impl SubmitError {
             | Self::ReanchorUnavailable { .. }
             // Preserved for review before the consumer discards it.
             | Self::ReselectionRequired { .. } => ReservationAfterSubmit::Held,
-            // Ambiguous: `in_flight` until the daemon resolves or the TTL.
+            // Ambiguous: the send journal holds it until a verdict.
             Self::DaemonAmbiguous { .. }
             // The first submit is still `in_flight`.
             | Self::SubmitAlreadyPending { .. } => ReservationAfterSubmit::InFlight,

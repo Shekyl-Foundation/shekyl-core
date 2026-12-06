@@ -11,7 +11,7 @@
 
 use super::super::diagnostics::{emit_pending_tx_diagnostic, PendingTxDiagnostic};
 use super::super::dispatch_durability::{
-    commit_dispatch, DispatchRecord, DurableTxBytes, LedgerCommit,
+    commit_dispatch, lock_unverdicted_send, DispatchRecord, DurableTxBytes, LedgerCommit,
 };
 use super::super::error::SubmitError;
 use super::super::fee_estimator::FeeEstimator;
@@ -145,6 +145,17 @@ where
                 })
             }
         }
+    }
+
+    /// Lock the dispatched send `txid` at its dispatch height in memory,
+    /// for a submit that ended before it named a verdict
+    /// ([`UnverdictedDispatchGuard`](super::reservation_cleanup::UnverdictedDispatchGuard)).
+    /// Nothing is saved here: the next save writes the lock, and a crash
+    /// before it leaves a row the open sweep locks the same way.
+    pub(super) fn lock_unverdicted_in_memory(&self, txid: &TxHash) {
+        self.ledger.with_wallet_ledger_mut(|wallet| {
+            lock_unverdicted_send(wallet, &txid.to_bytes());
+        });
     }
 
     /// The saved network-exposed bytes of the held send `tx_hash`, cloned

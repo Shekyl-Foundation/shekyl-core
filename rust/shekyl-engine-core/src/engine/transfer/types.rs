@@ -304,10 +304,11 @@ where
 /// - `consumer_held` — reservations the engine has built and the
 ///   consumer has not yet submitted. Values carry the pinned
 ///   `snapshot_id` and build-time chain tags for submit checks.
-/// - `in_flight` — reservations whose `submit` is mid-flight
-///   (daemon round-trip outstanding) or whose daemon outcome is
-///   `AmbiguousErrorKind` (R9 daemon-side-authority preserved).
-///   The map value carries [`InFlightSubmit`] with the preserved
+/// - `in_flight` — reservations whose `submit` is mid-flight (daemon
+///   round-trip outstanding). A verdict, or a lost one (`AmbiguousErrorKind`,
+///   or the submit dropped), ends the stay: an accept or a lost answer hands
+///   the send to the journal's F14 lock and the watchdog, a refusal releases
+///   or restores it. The map value carries [`InFlightSubmit`] with the preserved
 ///   `created_at` from `consumer_held` plus the `submitted_at`
 ///   transition timestamp.
 /// - `next_id` — monotone counter that mints fresh

@@ -3466,8 +3466,19 @@ async fn submit_retryable_rejection_restores_reservation() {
     assert_eq!(pending.outstanding(), 0);
 }
 
+/// A lost answer hands the send to the journal at once (§2.5
+/// `Err(RpcError)`: hold the locks, resubmit the same bytes). The row is
+/// locked at its own dispatch height, its inputs are F14-locked, the
+/// reservation is gone, and the watchdog's projection holds it as this
+/// session's, so rung 1 re-offers the bytes on the next chain advance.
+/// The stressnet run left 31 such sends in flight for up to eight hours:
+/// no baseline, so the watchdog never saw them, while a resubmit of the
+/// reservation was refused as already pending and its discard as blocked.
+/// Red edit: leave the ambiguous reservation in flight (no edit).
 #[tokio::test]
-async fn submit_timeout_keeps_reservation_in_flight() {
+async fn an_ambiguous_submit_hands_the_send_to_the_watchdog() {
+    use crate::engine::submit_lifecycle::WatchdogHost;
+
     let sink = Arc::new(AssertionSink::new());
     let (pending, _ledger, _tree_dir) =
         funded_pending_tx_with_sink(Arc::clone(&sink) as Arc<dyn DiagnosticSink>).await;
@@ -3475,6 +3486,7 @@ async fn submit_timeout_keeps_reservation_in_flight() {
         .build(standard_request(7_000))
         .await
         .expect("build ok");
+    let txid = canonical_tx_id(&built.tx_bytes);
     pending.queue_submit_daemon_outcome(Err(SubmitterError::Ambiguous {
         kind: AmbiguousErrorKind::DaemonTimeout,
     }));
@@ -3490,7 +3502,49 @@ async fn submit_timeout_keeps_reservation_in_flight() {
             ..
         }
     ));
-    assert_eq!(pending.outstanding(), 1);
+    assert_eq!(pending.outstanding(), 0, "the reservation is handed over");
+    {
+        let state = pending.state.lock().expect("state");
+        assert!(
+            !state.output_locks.values().any(|owner| *owner == built.id),
+            "the journal holds the inputs now, not the reservation"
+        );
+    }
+    {
+        let guard = pending.ledger.read();
+        let row = guard
+            .ledger
+            .send_journal
+            .rows
+            .get(&txid.to_bytes())
+            .expect("the dispatch row");
+        assert_eq!(
+            row.lock_baseline,
+            Some(row.dispatched_at_height.to_raw()),
+            "locked at its own dispatch height"
+        );
+        assert!(row.is_in_flight());
+        let locks = guard.ledger.send_journal.spend_locks();
+        for input in &row.inputs {
+            assert!(
+                locks.contains(shekyl_types::GlobalOutputIndex::from_raw(input.gindex)),
+                "every input of the maybe-out send is F14-locked"
+            );
+        }
+        guard
+            .ledger
+            .check_invariants()
+            .expect("I-2 across the handover");
+    }
+    let held = WatchdogHost::held_submits(&pending);
+    assert!(
+        held.iter().any(|h| h.tx_hash == txid),
+        "the watchdog sees the send: {held:?}"
+    );
+    assert!(
+        WatchdogHost::dispatched_this_session(&pending, &txid),
+        "this session's send, so rung 1 re-offers it without asking"
+    );
 
     let events = sink.recorded_pending();
     let Some(PendingTxDiagnostic::SubmitPendingResolution {
@@ -3502,12 +3556,14 @@ async fn submit_timeout_keeps_reservation_in_flight() {
         panic!("expected SubmitPendingResolution, got {events:?}");
     };
     assert_eq!(*reservation_id, built.id, "the event correlates by id");
-    // The reservation IS still in flight here, so a real hash exists and
-    // must be reported. The negative control is the shape of the retired
-    // `phase1_tx_hash`: the ReservationId little-endian in the low 8
-    // bytes, zeroes after. A value of that shape is a plausible,
-    // NONEXISTENT txid — the thing a mempool monitor would chase.
-    let hash = tx_hash.expect("bytes are in flight, so the hash is real");
+    // The bytes were in flight when the answer was lost, so a real hash
+    // exists and must be reported. The negative control is the shape of
+    // the retired `phase1_tx_hash`: the ReservationId little-endian in
+    // the low 8 bytes, zeroes after. A value of that shape is a
+    // plausible, NONEXISTENT txid — the thing a mempool monitor would
+    // chase.
+    let hash = tx_hash.expect("bytes were in flight, so the hash is real");
+    assert_eq!(hash, txid);
     let manufactured = {
         let mut bytes = [0u8; 32];
         bytes[..8].copy_from_slice(&built.id.raw().to_le_bytes());
@@ -3522,16 +3578,148 @@ async fn submit_timeout_keeps_reservation_in_flight() {
         !events
             .iter()
             .any(|e| matches!(e, PendingTxDiagnostic::Discarded { .. })),
-        "ambiguous submit must not emit Discarded: {events:?}"
+        "a lost answer is not a discard: {events:?}"
     );
 
-    let discard_err = pending
-        .discard(built.id, DiscardReason::ConsumerExplicit)
-        .unwrap_err();
+    // The reservation is gone: neither a resubmit nor a discard can act
+    // on it. The send is the watchdog's.
     assert!(matches!(
-        discard_err,
-        PendingTxError::DiscardBlockedPendingDaemonAck { .. }
+        pending.discard(built.id, DiscardReason::ConsumerExplicit),
+        Err(PendingTxError::ReservationNotFound { .. })
     ));
+    assert!(matches!(
+        pending
+            .submit(built.id, built.content_gen, &NoSaveCommit)
+            .await,
+        Err(SubmitError::ReservationNotFound { .. })
+    ));
+}
+
+/// The whole path a lost answer takes, on the production host: the
+/// ambiguous submit hands the send over, and the watchdog's next tick
+/// re-offers the same bytes (rung 1) without asking anyone, because this
+/// session dispatched them. The daemon takes them, and the send stays held,
+/// locked, until refresh sees it confirm. Red edit: leave the ambiguous
+/// reservation in flight (the tick then has nothing to probe).
+#[tokio::test]
+async fn the_watchdog_re_offers_an_ambiguous_send_on_its_next_tick() {
+    use crate::engine::submit_lifecycle::SubmitLifecycleDriver;
+    use crate::engine::test_support::{TestDaemon, DEFAULT_TEST_SEED};
+
+    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    let txid = canonical_tx_id(&built.tx_bytes);
+    pending.queue_submit_daemon_outcome(Err(SubmitterError::Ambiguous {
+        kind: AmbiguousErrorKind::DaemonUnavailable,
+    }));
+    pending
+        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .await
+        .expect_err("the answer was lost");
+
+    let daemon = TestDaemon::with_seed(DEFAULT_TEST_SEED);
+    let mut driver = SubmitLifecycleDriver::new();
+    driver.tick(&pending, &daemon, &NoSaveCommit).await;
+
+    assert_eq!(
+        daemon.submitted_count(),
+        1,
+        "rung 1 re-offered the same bytes on the first tick"
+    );
+    let guard = pending.ledger.read();
+    let row = guard
+        .ledger
+        .send_journal
+        .rows
+        .get(&txid.to_bytes())
+        .expect("the dispatch row");
+    assert!(
+        row.is_in_flight(),
+        "re-offered and taken: still held until refresh sees it confirm"
+    );
+}
+
+/// Records, at each save, whether the reservation still held its inputs.
+struct ReservationAtSave<'a> {
+    pending: &'a TestPendingTx,
+    id: ReservationId,
+    held: std::sync::Mutex<Vec<bool>>,
+}
+
+impl crate::engine::dispatch_durability::LedgerCommit for ReservationAtSave<'_> {
+    fn commit(
+        &self,
+        _ledger: &shekyl_engine_state::WalletLedger,
+    ) -> Result<shekyl_engine_file::Durability, crate::engine::error::PersistenceError> {
+        let holds = self
+            .pending
+            .state
+            .lock()
+            .expect("state lock")
+            .output_locks
+            .values()
+            .any(|owner| *owner == self.id);
+        self.held.lock().expect("held").push(holds);
+        Ok(shekyl_engine_file::Durability::Confirmed)
+    }
+}
+
+/// A verdict that places the F14 lock is applied, and saved, while the
+/// reservation still holds the inputs; only then does the reservation let
+/// them go. Before, the reservation released them under the state lock and
+/// the journal edit landed after it dropped, so a build in between found
+/// the inputs free and could select them again: a second spend of the same
+/// key images. Checked at the verdict's save for an accept, an
+/// already-in-chain answer and a lost answer. Red edit: release the
+/// reservation in the finalizer, before the commit.
+#[tokio::test]
+async fn a_lock_placing_verdict_is_saved_before_the_reservation_lets_go() {
+    let outcomes = |hash| {
+        [
+            Ok(SubmitSuccess::Broadcast {
+                hash,
+                kind: BroadcastKind::Accepted,
+            }),
+            Ok(SubmitSuccess::AlreadyInChain { hash, height: 25 }),
+            Err(SubmitterError::Ambiguous {
+                kind: AmbiguousErrorKind::DaemonUnavailable,
+            }),
+        ]
+    };
+    for case in 0..3 {
+        let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
+        let built = pending
+            .build(standard_request(7_000))
+            .await
+            .expect("build ok");
+        let outcome = outcomes(canonical_tx_id(&built.tx_bytes))
+            .into_iter()
+            .nth(case)
+            .expect("three cases");
+        pending.queue_submit_daemon_outcome(outcome);
+        let commit = ReservationAtSave {
+            pending: &pending,
+            id: built.id,
+            held: std::sync::Mutex::new(Vec::new()),
+        };
+        let submitted = pending.submit(built.id, built.content_gen, &commit).await;
+        assert_eq!(
+            submitted.is_ok(),
+            case < 2,
+            "case {case}: an answer is a receipt, a lost one an error: {submitted:?}"
+        );
+        let held = commit.held.lock().expect("held").clone();
+        assert_eq!(
+            held,
+            vec![true, true],
+            "case {case}: the dispatch save and the verdict save both run while the \
+             reservation holds the inputs"
+        );
+        assert_eq!(pending.outstanding(), 0, "case {case}: then it lets go");
+    }
 }
 
 #[tokio::test]
@@ -3553,36 +3741,67 @@ async fn submit_daemon_unavailable_same_as_timeout() {
             ..
         })
     ));
-    assert_eq!(pending.outstanding(), 1);
+    assert_eq!(
+        pending.outstanding(),
+        0,
+        "an unavailable daemon is a lost answer too: handed to the watchdog"
+    );
 }
 
 // ── Phase 0m: signal_mempool_evicted (STAGE_1_PR_5 §5.6.12 C5β) ─
 
-async fn build_in_flight_via_daemon_timeout(pending: &TestPendingTx) -> PendingTx {
+/// A reservation whose submit is still running: moved from
+/// `consumer_held` to `in_flight` as the broadcast gate moves it, with no
+/// verdict yet. A finished submit never leaves one there (a verdict or a
+/// lost answer ends the stay), so this is the only state the eviction
+/// signal can meet.
+async fn build_in_flight_mid_submit(pending: &TestPendingTx) -> PendingTx {
     let built = pending
         .build(standard_request(7_000))
         .await
         .expect("build ok");
-    pending.queue_submit_daemon_outcome(Err(SubmitterError::Ambiguous {
-        kind: AmbiguousErrorKind::DaemonTimeout,
-    }));
-    assert!(matches!(
-        pending
-            .submit(built.id, built.content_gen, &NoSaveCommit)
-            .await,
-        Err(SubmitError::DaemonAmbiguous {
-            kind: AmbiguousErrorKind::DaemonTimeout,
-            ..
-        })
-    ));
+    {
+        let mut state = pending.state.lock().expect("state lock");
+        let entry = state
+            .consumer_held
+            .remove(&built.id)
+            .expect("a fresh build is consumer-held");
+        state.in_flight.insert(
+            built.id,
+            InFlightSubmit {
+                entry,
+                submitted_at: Instant::now(),
+            },
+        );
+    }
     assert_eq!(pending.outstanding(), 1);
     built
+}
+
+/// A close waits on two kinds of reservation, and the caller acts on each
+/// differently: a built one is named, to submit or discard; a running
+/// submit is counted, to wait for. Before the split, the refusal gave one
+/// count and told the caller to submit or discard every one of them.
+#[tokio::test]
+async fn outstanding_names_the_built_handles_and_counts_running_submits() {
+    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
+    let submitting = build_in_flight_mid_submit(&pending).await;
+    pending.test_hold_reservation();
+
+    let outstanding = pending.outstanding_reservations();
+    assert_eq!(outstanding.submitting, 1);
+    assert_eq!(outstanding.unsubmitted.len(), 1);
+    assert!(
+        !outstanding.unsubmitted.contains(&submitting.id),
+        "a running submit is not the caller's to submit or discard"
+    );
+    assert_eq!(pending.outstanding(), 2);
 }
 
 #[tokio::test]
 async fn signal_mempool_evicted_on_in_flight_succeeds() {
     let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = build_in_flight_via_daemon_timeout(&pending).await;
+    let built = build_in_flight_mid_submit(&pending).await;
     pending
         .signal_mempool_evicted(built.id)
         .expect("in_flight eviction succeeds");
@@ -3616,7 +3835,7 @@ async fn signal_mempool_evicted_emits_mempool_evicted_diagnostic() {
     let sink = Arc::new(AssertionSink::new());
     let (pending, _ledger, _tree_dir) =
         funded_pending_tx_with_sink(Arc::clone(&sink) as Arc<dyn DiagnosticSink>).await;
-    let built = build_in_flight_via_daemon_timeout(&pending).await;
+    let built = build_in_flight_mid_submit(&pending).await;
     pending
         .signal_mempool_evicted(built.id)
         .expect("eviction ok");
@@ -3636,7 +3855,7 @@ async fn signal_mempool_evicted_emits_mempool_evicted_diagnostic() {
 #[tokio::test]
 async fn signal_mempool_evicted_releases_output_locks() {
     let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = build_in_flight_via_daemon_timeout(&pending).await;
+    let built = build_in_flight_mid_submit(&pending).await;
     pending
         .signal_mempool_evicted(built.id)
         .expect("eviction releases locks");
@@ -3653,7 +3872,7 @@ async fn signal_mempool_evicted_releases_output_locks() {
 #[tokio::test]
 async fn signal_mempool_evicted_ownership_boundary() {
     let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = build_in_flight_via_daemon_timeout(&pending).await;
+    let built = build_in_flight_mid_submit(&pending).await;
 
     pending
         .discard(built.id, DiscardReason::ConsumerExplicit)
@@ -4154,6 +4373,66 @@ impl crate::engine::dispatch_durability::LedgerCommit for CapturingCommit {
         *self.saved.lock().expect("capture lock") = Some(bytes);
         Ok(shekyl_engine_file::Durability::Confirmed)
     }
+}
+
+/// A submit dropped at the daemon round trip, in a session that goes on
+/// (the caller timed out, or its task was cancelled): the bytes may be out
+/// and no verdict was named. The send is handed to the watchdog exactly as
+/// a lost answer is: locked at its dispatch height, the reservation gone,
+/// held as this session's. Before, the reservation stayed in flight for
+/// the rest of the session with no baseline, so nothing could settle it
+/// and the wallet could not close. Red edit: drop the guard's handover.
+#[tokio::test]
+async fn a_submit_dropped_mid_round_trip_hands_the_send_to_the_watchdog() {
+    use crate::engine::submit_lifecycle::WatchdogHost;
+
+    let (ledger, _tree_dir, tree) =
+        funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    let pending = LocalPendingTx::new(
+        Arc::new(LocalSigner::new(test_signer_handle())),
+        WalletGreedyOutputSelector,
+        DaemonFeeEstimator,
+        test_fee_snapshot_source(),
+        Arc::new(NeverAnswers),
+        Arc::clone(&ledger),
+        Some(tree),
+        Arc::new(TracingDiagnosticSink),
+        ReservationTTLConfig::default(),
+        Network::Mainnet,
+    );
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    let txid = canonical_tx_id(&built.tx_bytes);
+
+    let submit = pending.submit(built.id, built.content_gen, &NoSaveCommit);
+    let outcome = tokio::time::timeout(std::time::Duration::from_millis(500), submit).await;
+    assert!(outcome.is_err(), "the submitter never answers");
+
+    assert_eq!(pending.outstanding(), 0, "the reservation is handed over");
+    {
+        let guard = pending.ledger.read();
+        let row = guard
+            .ledger
+            .send_journal
+            .rows
+            .get(&txid.to_bytes())
+            .expect("the dispatch row");
+        assert_eq!(
+            row.lock_baseline,
+            Some(row.dispatched_at_height.to_raw()),
+            "locked at its own dispatch height"
+        );
+        let locks = guard.ledger.send_journal.spend_locks();
+        for input in &row.inputs {
+            assert!(locks.contains(shekyl_types::GlobalOutputIndex::from_raw(input.gindex)));
+        }
+    }
+    assert!(WatchdogHost::held_submits(&pending)
+        .iter()
+        .any(|held| held.tx_hash == txid));
+    assert!(WatchdogHost::dispatched_this_session(&pending, &txid));
 }
 
 /// A19, the crash between the dispatch save and the send. The submitter

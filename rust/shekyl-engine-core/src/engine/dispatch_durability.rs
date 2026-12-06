@@ -239,11 +239,13 @@ pub(crate) fn accept_applied(durability: &Durability) {
     }
 }
 
-/// What a definite daemon verdict writes on the send journal.
+/// What a daemon verdict writes on the send journal.
 ///
 /// The finalizer names the edit. [`commit_verdict`] applies it and saves
 /// it under one ledger write guard, after the pending-tx state lock has
-/// been released.
+/// been released. An edit that [places the lock](Self::places_lock) is
+/// applied before the reservation lets its inputs go, so no build sees them
+/// unlocked in between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VerdictEdit {
     /// Fresh accept or pool duplicate. Baseline the lock at the wallet's
@@ -260,6 +262,15 @@ pub(crate) enum VerdictEdit {
         /// clamped to a height this wallet has reached.
         claimed_height: u64,
     },
+    /// No verdict came back: the answer was lost, or the submit was dropped
+    /// before it arrived. The bytes may be out, so lock at the row's own
+    /// dispatch height, as the open-time sweep locks a dispatch a crash
+    /// left without a verdict. The watchdog then re-offers the same bytes
+    /// (§2.5 `Err(RpcError)`: hold the locks, resubmit the same bytes).
+    LockAtDispatchHeight {
+        /// Canonical transaction id.
+        txid: [u8; 32],
+    },
     /// Definite terminal refusal. The row stays as failed-send history.
     TerminalRefusal {
         /// Canonical transaction id.
@@ -270,6 +281,20 @@ pub(crate) enum VerdictEdit {
         /// Canonical transaction id.
         txid: [u8; 32],
     },
+}
+
+impl VerdictEdit {
+    /// Whether the edit places the F14 lock on the send's inputs. The
+    /// journal then holds them, and the reservation that held them until
+    /// now can let them go.
+    pub(crate) const fn places_lock(self) -> bool {
+        match self {
+            Self::LockAtSyncedHeight { .. }
+            | Self::LockAtClaimedHeight { .. }
+            | Self::LockAtDispatchHeight { .. } => true,
+            Self::TerminalRefusal { .. } | Self::RetryableRefusal { .. } => false,
+        }
+    }
 }
 
 /// What [`commit_verdict`] did with a [`VerdictEdit`].
@@ -335,6 +360,7 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit) {
             let synced = wallet.ledger.height().to_raw();
             wallet.stamp_send_lock_baseline(&txid, claimed_height.min(synced));
         }
+        VerdictEdit::LockAtDispatchHeight { txid } => lock_unverdicted_send(wallet, &txid),
         VerdictEdit::TerminalRefusal { txid } => {
             wallet.retire_retained_tx_key(&txid);
             wallet.send_journal.mark_terminal_rejected(&txid);
@@ -343,6 +369,17 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit) {
             wallet.retire_retained_tx_key(&txid);
             wallet.send_journal.undo_dispatch(&txid);
         }
+    }
+}
+
+/// Lock a dispatch this session sent whose verdict was lost, at the row's
+/// dispatch height ([`shekyl_engine_state::SendJournalBlock::lock_unverdicted_dispatch`]).
+/// The spend can already have been observed during the lost round trip, so
+/// the reconcile settles it now, as the accept's stamp does. One body for
+/// the named edit and for the submit dropped before it named one.
+pub(crate) fn lock_unverdicted_send(wallet: &mut WalletLedger, txid: &[u8; 32]) {
+    if wallet.send_journal.lock_unverdicted_dispatch(txid) {
+        wallet.reconcile_send_journal(None);
     }
 }
 

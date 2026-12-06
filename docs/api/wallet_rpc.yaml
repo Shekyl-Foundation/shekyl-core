@@ -660,7 +660,14 @@ info:
   # address on another computer, and the plaintext target is deleted: the
   # wallet's node is this computer or an enrolled channel, whose failures
   # keep their own codes. api_version stays 1.
-  version: 0.31.0
+  # 0.32.0: -29014 WALLET_CLOSE_BLOCKED's data gains unsubmitted (the built
+  # transactions' pending_tx_ids) and submitting (submits still running),
+  # and its message names what to do with each; count stays, their sum. A
+  # -29107 SUBMIT_AMBIGUOUS send no longer blocks a close: the wallet holds
+  # its inputs, resubmits its bytes and alarms if they stay unanswered, and
+  # its handle is spent (alpha.12 stressnet issues 03 and 04). api_version
+  # stays 1.
+  version: 0.32.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1148,9 +1155,16 @@ components:
                                           error, a failed atomic rename, a
                                           rescan reset whose durable save
                                           failed). Paths stay in the server log
-          -29014 WALLET_CLOSE_BLOCKED     close: transactions are in flight
-                                          (data: {"count"}); submit or discard
-                                          them first
+          -29014 WALLET_CLOSE_BLOCKED     close: transactions are unfinished.
+                                          data: {"count", "unsubmitted",
+                                          "submitting"}: unsubmitted lists the
+                                          built transactions' pending_tx_ids,
+                                          ascending, to submit or discard;
+                                          submitting counts submits still
+                                          running, to wait for; count is both.
+                                          A sent transaction never blocks a
+                                          close: once its submit returns, the
+                                          wallet holds it across the close
           -29015 CURVE_TREE_UNAVAILABLE   build/refresh: the wallet's curve-tree
                                           membership data is unavailable for
                                           this session (its actor stopped, or
@@ -1218,9 +1232,14 @@ components:
                                           (data carries the SubmitVerdict
                                           projection per DAEMON_SUBMIT_VERDICT
                                           §2.5)
-          -29107 SUBMIT_AMBIGUOUS         submit: transport-level RpcError;
-                                          resubmit-of-held-bytes is the
-                                          status query
+          -29107 SUBMIT_AMBIGUOUS         submit: transport-level RpcError.
+                                          The send may be on the network:
+                                          the wallet holds its inputs,
+                                          resubmits the same bytes, and
+                                          raises a tx alarm if they stay
+                                          unanswered. The handle is spent (a
+                                          later submit or discard of it is
+                                          -29103). Never rebuild it
           -29108 ABANDON_STATE_FORBIDS    abandon_tx: the send's state
                                           forbids abandoning (CONFIRMED is
                                           on chain; FAILED never relayed).

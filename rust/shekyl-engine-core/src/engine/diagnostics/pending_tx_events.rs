@@ -341,7 +341,7 @@ pub enum WatchdogProbeOutcome {
 /// | `SubmitAttempted` | C5 `LocalPendingTx::submit`, once the dispatch record is saved and before the bytes leave. |
 /// | `SubmitNotSaved` | `LocalPendingTx::submit`, when the dispatch save failed and nothing was sent (A19). |
 /// | `SubmitSucceeded` | C5 `LocalPendingTx::submit` happy-path exit; paired with daemon-`Accepted` outcome. |
-/// | `SubmitPendingResolution` | C5 `LocalPendingTx::submit` ambiguous-daemon-outcome exit; reservation stays in `in_flight` per F2 ownership-boundary. |
+/// | `SubmitPendingResolution` | C5 `LocalPendingTx::submit` ambiguous-daemon-outcome exit; the send journal takes the send over and the reservation lets go. |
 /// | `SubmitSnapshotInvalidated` | C5 `LocalPendingTx::submit` lazy-R5 staleness-check exit before daemon dispatch. |
 /// | `Discarded` | C5 `LocalPendingTx::discard` exit; C5 daemon-terminal-error path; C5β `signal_mempool_evicted` (segment-2i G1). |
 /// | `ReservationOutstanding` | V3.x `ReservationTTLActor` emitter only; no V3.0 in-process emitter (variant pre-pinned for the V3.x consumer-actor PR). |
@@ -437,12 +437,10 @@ pub enum PendingTxDiagnostic {
     },
 
     /// Daemon round-trip completed with an
-    /// [`AmbiguousErrorKind`] outcome; reservation stays in
-    /// `in_flight` per F2 ownership-boundary. Consumer learns
-    /// terminal resolution via `SubmitSucceeded` /
-    /// `Discarded { DaemonRejectedTerminal }` /
-    /// `Discarded { MempoolEvicted }` arriving later, or via R8
-    /// TTL safety-net.
+    /// [`AmbiguousErrorKind`] outcome; the send is handed to the send
+    /// journal, whose row's F14 lock holds the inputs, and the reservation
+    /// lets go. The submit watchdog re-offers the same bytes, and its
+    /// verdict settles the send.
     SubmitPendingResolution {
         /// The reservation whose submit ended in an ambiguous
         /// state.

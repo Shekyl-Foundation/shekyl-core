@@ -15,7 +15,7 @@
 //! state per the (γ) lean state shape; `discard` releases a
 //! consumer-held reservation; `signal_mempool_evicted` admits a
 //! consumer-observed mempool eviction per the F2 ownership-boundary
-//! adjudication (segment-2i G1); `outstanding` reports the count of
+//! adjudication (segment-2i G1); `outstanding_reservations` reports the
 //! reservations awaiting resolution.
 //!
 //! # Round 3 disposition: `&self` over `&mut self`
@@ -103,7 +103,9 @@ use std::future::Future;
 use crate::engine::diagnostics::DiscardReason;
 use crate::engine::dispatch_durability::LedgerCommit;
 use crate::engine::error::{PendingTxError, SendError, SubmitError};
-use crate::engine::pending::{PendingTx, ReservationId, SubmitReceipt, TxRequest};
+use crate::engine::pending::{
+    OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxRequest,
+};
 
 /// Engine-side surface for the [`PendingTx`] lifecycle (§2.4).
 ///
@@ -211,11 +213,14 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// resolution, the rid either (a) drops from `in_flight` on
     /// `TerminalErrorKind` outcomes (and the engine emits
     /// `Discarded { rid, DaemonRejectedTerminal { kind } }`), or
-    /// (b) stays in `in_flight` on `AmbiguousErrorKind` outcomes
-    /// (R9 daemon-side-authority per Finding 2; the engine emits
-    /// `SubmitPendingResolution { rid, tx_hash, kind }`), or (c)
-    /// drops from `in_flight` on accept (and the engine emits
-    /// `SubmitSucceeded { rid, tx_hash }`).
+    /// (b) drops from `in_flight` on `AmbiguousErrorKind` outcomes
+    /// once the send journal's row holds the inputs at its dispatch
+    /// height (R9 daemon-side-authority per Finding 2: the submit
+    /// watchdog re-offers the same bytes until a verdict; the engine
+    /// emits `SubmitPendingResolution { rid, tx_hash, kind }`), or (c)
+    /// drops from `in_flight` on accept, once the journal's row holds
+    /// them (and the engine emits `SubmitSucceeded { rid, tx_hash }`).
+    /// A submit dropped before its verdict hands over the same way.
     ///
     /// **Staleness + re-anchor (CT-5d, `docs/design/CT5D_REANCHOR.md`).** The
     /// *reference block* the proof is anchored to is the staleness authority
@@ -405,9 +410,11 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     #[allow(dead_code)]
     fn signal_mempool_evicted(&self, rid: ReservationId) -> Result<(), PendingTxError>;
 
-    /// Total in-process reservations awaiting resolution. Sum of
-    /// `consumer_held.len() + in_flight.len()` per the (γ) lean
-    /// state shape.
+    /// The in-process reservations awaiting resolution, split as
+    /// [`OutstandingReservations`]: `consumer_held`'s ids (built, not
+    /// submitted) and `in_flight`'s count (submits still running), per
+    /// the (γ) lean state shape. Both halves are read under one lock, so
+    /// a reservation moving between them is counted once.
     ///
     /// # Cancellation
     ///
@@ -415,8 +422,8 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     ///
     /// # Idempotency
     ///
-    /// **Yes**: a snapshot read of the current `consumer_held +
-    /// in_flight` cardinality. Repeated calls observe whatever
+    /// **Yes**: a snapshot read of the current `consumer_held` and
+    /// `in_flight` collections. Repeated calls observe whatever
     /// value the last mutating call left in place.
     ///
     /// # Panics
@@ -429,7 +436,14 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// [`signal_mempool_evicted`](Self::signal_mempool_evicted)) map
     /// poisoning to a domain error instead. The asymmetry is
     /// deliberate; see the module-level rustdoc.
-    fn outstanding(&self) -> usize;
+    fn outstanding_reservations(&self) -> OutstandingReservations;
+
+    /// How many reservations [`outstanding_reservations`] reports.
+    ///
+    /// [`outstanding_reservations`]: Self::outstanding_reservations
+    fn outstanding(&self) -> usize {
+        self.outstanding_reservations().count()
+    }
 
     /// Test-only: mint a dummy consumer-held reservation so tests can
     /// exercise reservation-gated refusals (the `-29202` reservations

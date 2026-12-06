@@ -48,6 +48,7 @@ use super::super::fee_convergence::{converge_selection, Converged};
 use super::super::fee_variant::selection_target;
 use super::candidates::CandidatePartition;
 use super::dispatch::DispatchFacts;
+use super::reservation_cleanup::UnverdictedDispatchGuard;
 use super::support::{
     assemble_input, build_error_kind, fail_build_after_attempted, map_fee_estimator_error,
     map_handle_err_to_reanchor, map_signer_error, release_output_locks_for,
@@ -1267,7 +1268,14 @@ where
         };
 
         // --- save before send: only a saved dispatch can be handed over ---
+        let dispatch_txid = dispatch.txid;
         let durable = self.save_dispatch(id, dispatch, commit)?;
+        // From here the bytes may be out. If this submit ends before a
+        // verdict is named (its future dropped at the round trip, or the
+        // state lock poisoned), the guard locks the inputs at the dispatch
+        // height and hands the reservation to the journal, exactly as a lost
+        // answer does: the watchdog then settles the send.
+        let mut unverdicted = UnverdictedDispatchGuard::new(self, id, dispatch_txid);
 
         // The daemon round-trip does not hold the pending-tx lock. A
         // test-injected reply takes the same path as the transport, and
@@ -1307,10 +1315,20 @@ where
                 }
             }
         };
+        // A verdict is named; the commit below applies it. Nothing between
+        // here and there awaits.
+        unverdicted.disarm();
 
         let applied = if let Some(edit) = edit {
-            self.ledger
-                .with_wallet_ledger_mut(|wallet| commit_verdict(wallet, commit, edit))
+            let applied = self
+                .ledger
+                .with_wallet_ledger_mut(|wallet| commit_verdict(wallet, commit, edit));
+            // The journal holds the inputs now (the edit stays in memory
+            // even when its save failed), so the reservation lets them go.
+            if edit.places_lock() {
+                self.hand_over_to_journal(id);
+            }
+            applied
         } else {
             super::super::dispatch_durability::AppliedVerdict {
                 saved: true,

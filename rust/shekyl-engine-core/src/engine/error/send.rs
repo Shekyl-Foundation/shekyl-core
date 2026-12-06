@@ -278,8 +278,8 @@ pub enum PendingTxError {
     /// is outstanding). Per the F2 ownership-boundary adjudication
     /// (`STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.5 F2) the consumer
     /// does not own discard authority on `in_flight` reservations —
-    /// the daemon does. The R8 TTL safety-net is the eventual
-    /// release path when the daemon never resolves.
+    /// the daemon does. The round-trip's end, a verdict or none, hands
+    /// the send to the send journal and ends the reservation.
     #[error("discard blocked: reservation {reservation_id:?} is in_flight pending daemon ack")]
     DiscardBlockedPendingDaemonAck {
         /// The reservation whose discard was refused.
