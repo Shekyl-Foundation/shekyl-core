@@ -119,6 +119,7 @@ impl Node {
     /// Start this test binary again as `test_name`, with `SIGINT` set to
     /// `SIG_IGN` when `ignored` and to `SIG_DFL` otherwise. Returns once
     /// the RPC accepts a connection.
+    #[allow(unsafe_code)]
     fn start(test_name: &str, ignored: bool) -> Self {
         let dir = shekyl_os_account::test_fixture::tempdir().expect("a directory");
         #[cfg(unix)]

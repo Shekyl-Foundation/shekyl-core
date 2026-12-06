@@ -9,7 +9,7 @@
 //! It is **not** the control-protocol client — that is
 //! `shekyl_tor_control_client::TorControlClient`, which any owner may use
 //! against a Tor instance this supervisor must never share. The daemon's
-//! sibling is `DaemonTorControl` (PWD-E7 piece 2, `shekyl-tor-control-daemon`).
+//! sibling is `DaemonTorControl` (PWD-E7 piece 2, `shekyl-tor-supervisor`).
 //!
 //! This crate owns what PWD-E9 marks **NO** to share with the daemon:
 //!

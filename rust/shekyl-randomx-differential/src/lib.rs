@@ -105,6 +105,7 @@
 //!   (R1-D2 close cache-level test-internals surface + C-side
 //!   symmetric counterpart).
 
+#![deny(unsafe_code)]
 #![doc(hidden)]
 
 pub mod adversarial;

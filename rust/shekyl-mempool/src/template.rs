@@ -10,15 +10,18 @@
 //! Candidates are what the node shows ([`shown`]: public — a
 //! stem-phase transaction is never in a template), most fee per unit of
 //! weight first (ties: the earliest held, then
-//! the hash). Each is judged again by [`tx_against`] at `TxSlot::Lone`
-//! against the parent, over the parent plus the key images already
+//! the hash). Each is judged again by [`judge_lone_against`] (`tx_against`
+//! at `TxSlot::Lone`) against the parent, over the parent plus the key images already
 //! selected — the view-bound half `validate` will run on the block, so a
 //! transaction whose reference has aged out of CEN-I11's window, or whose
 //! image the chain has spent since it was admitted, is not selected. Those
 //! are returned for CEN-M10 to evict ([`Pool::evict`]). The comparison
 //! claim is the anchor the pool recorded (CEN-M8): a parent whose root at
 //! the reference moved since is a stale anchor, not a refusal, and the
-//! transaction waits for the reconcile to judge it again.
+//! transaction waits for the reconcile to judge it again. An emission
+//! claim's backing proof and auths are verified again only when the fact
+//! the pool kept for them does not hold at the parent (`RV-Q4`,
+//! [`crate::Kept`]); its chain reads are read every time.
 //!
 //! The rows that hold across a block's transactions are asked as each is
 //! selected: CEN-L1 by the key images already selected (above), and CEN-G9
@@ -32,7 +35,7 @@
 //!
 //! [`select`] and [`select_admitting`] borrow the pool. [`select_shown`]
 //! runs the same scan over a [`ShownBody`] snapshot, so a caller can drop
-//! the pool lock before `tx_against`. Both entry points share one ordering
+//! the pool lock before the judgement. Both entry points share one ordering
 //! and one judgement.
 //!
 //! The coinbase, the header and the section budget are the template
@@ -40,14 +43,14 @@
 
 use crate::record::ReceivedHour;
 use shekyl_chain_rules::{
-    tx_against, BlockArchivalKeys, CenRow, ChainView, Fault, FormAttempt, InvalidBlock, RuleSet,
-    StatelessPass, TxSlot, VerifiedReference,
+    judge_lone_against, BlockArchivalKeys, CenRow, ChainView, Fault, InvalidBlock, RuleSet,
 };
 use shekyl_network::NetworkId;
 use shekyl_types::TxHash;
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Transaction;
 
+use crate::door::Kept;
 use crate::policy::{AdmissionRank, FeeRate};
 use crate::pool::{key_images_of, Pool};
 use crate::relay::shown;
@@ -100,7 +103,7 @@ pub struct ShownBody {
     weight: u64,
     fee: AtomicUnits,
     received: ReceivedHour,
-    pass: Option<StatelessPass>,
+    kept: Kept,
 }
 
 impl Pool {
@@ -117,7 +120,7 @@ impl Pool {
                 weight: held.weight,
                 fee: held.fee,
                 received: held.record.received,
-                pass: held.pass,
+                kept: held.kept,
             })
             .collect()
     }
@@ -131,7 +134,9 @@ struct Candidate<'a> {
     weight: u64,
     fee: AtomicUnits,
     rank: AdmissionRank<ReceivedHour>,
-    anchor: Option<VerifiedReference>,
+    /// What the pool kept from the body's last admission: the anchor its
+    /// proof was verified against (CEN-M8), and an emission claim's proofs.
+    kept: Kept,
 }
 
 /// Select from `pool` the bodies a block on `parent` lists under
@@ -179,7 +184,7 @@ pub fn select_admitting<'id, V: ChainView<'id>>(
             weight: held.weight,
             fee: held.fee,
             rank: held.rank(*id),
-            anchor: held.pass.and_then(|pass| pass.proven()),
+            kept: held.kept,
         })
         .collect();
     choose(candidates, parent, rule_set, pool.network(), budget, admit)
@@ -211,7 +216,7 @@ pub fn select_shown<'id, V: ChainView<'id>>(
                 body.received,
                 body.id,
             ),
-            anchor: body.pass.and_then(|pass| pass.proven()),
+            kept: body.kept,
         })
         .collect();
     choose(candidates, parent, rule_set, network, budget, admit)
@@ -239,14 +244,13 @@ fn choose<'id, V: ChainView<'id>>(
             continue;
         }
         let view = PoolView::new(parent, &spent);
-        match tx_against(
+        match judge_lone_against(
             candidate.tx,
-            TxSlot::Lone,
             &view,
             rule_set,
             network,
-            candidate.anchor,
-            FormAttempt::FIRST,
+            candidate.kept.pass.and_then(|pass| pass.proven()),
+            candidate.kept.proofs.as_ref(),
         ) {
             Ok(Ok(_)) => {
                 // Added to a copy first: a body the admission declines must

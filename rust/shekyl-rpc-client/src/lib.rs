@@ -1,9 +1,10 @@
 // Provenance: this crate and its modules are forked from monero-oxide
 // (Shekyl-Foundation/monero-oxide, fcmp++ lineage), originally `shekyl-oxide/rpc`, last
 // vendored at 2753111c50. Relocated to a first-party shekyl-* crate in the shekyl-oxide
-// un-vendor (slice 2); no longer upstream-tracked. Transitional: the wallet's daemon
-// RPC client `Rpc` trait, slated for replacement by the Axum-side shekyl-daemon-rpc
-// cutover (tracked in docs/FOLLOWUPS.md). See docs/design/SHEKYL_OXIDE_UNVENDOR.md.
+// un-vendor (slice 2); upstream changes are read through the upstream watch
+// (rust/UPSTREAM_WATCH.toml). Transitional: the wallet's daemon RPC client `Rpc` trait,
+// slated for replacement by the Axum-side shekyl-daemon-rpc cutover (tracked in
+// docs/FOLLOWUPS.md). See docs/completed/SHEKYL_OXIDE_UNVENDOR.md.
 
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![doc = include_str!("../README.md")]
@@ -107,6 +108,9 @@ pub enum WalletChannelFault {
     /// The call exceeded the bound it was opened under. The request was not sent again.
     #[error("{CALL_BUDGET_EXCEEDED}")]
     Budget,
+    /// This program's connection to the node has stopped working and cannot be opened again. Restart the program.
+    #[error("This program's connection to the node has stopped working and cannot be opened again. Restart the program.")]
+    RuntimeGone,
     /// The wallet could not open the channel. Check its key and daemon bundle files and the local log.
     #[error("The wallet could not open the channel. Check its key and daemon bundle files and the local log.")]
     Local,
@@ -122,6 +126,7 @@ impl WalletChannelFault {
                 | Self::Revoked(_)
                 | Self::NotTheDaemon
                 | Self::NotRecognised
+                | Self::RuntimeGone
                 | Self::Local
         )
     }

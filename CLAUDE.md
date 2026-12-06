@@ -75,7 +75,7 @@ Foundations & process
 
 Architecture & scope
 
-- [`110-shekyl-first`](.cursor/rules/110-shekyl-first.mdc) — shekyl-core is primary; the `shekyl-oxide` fork is a disposable downstream consumer
+- [`110-shekyl-first`](.cursor/rules/110-shekyl-first.mdc) — shekyl-core is primary; the monero-oxide fork is a disposable downstream consumer
 - [`15-deletion-and-debt`](.cursor/rules/15-deletion-and-debt.mdc) — when to delete vs. defer; migration-code lifecycle
 - [`16-architectural-inheritance`](.cursor/rules/16-architectural-inheritance.mdc) — inherited code is not inherited architecture; migrate flows that contradict the threat model
 - [`119-validation-surface-discipline`](.cursor/rules/119-validation-surface-discipline.mdc) — bundle work by validation surface, not feature topic
@@ -97,7 +97,7 @@ Rust
 - [`118-type-placement`](.cursor/rules/118-type-placement.mdc) — transform- vs state-shaped types; byte-layout discipline
 - [`142-serialization-policy`](.cursor/rules/142-serialization-policy.mdc) — persisted-block wire change ⇒ version-constant bump (CI-enforced)
 - [`45-rust-lint-checks`](.cursor/rules/45-rust-lint-checks.mdc) — `cargo fmt` + `cargo clippy --all-targets -- -D warnings` before any Rust commit
-  - core part: [`145-rust-lint-checks-core`](.cursor/rules/145-rust-lint-checks-core.mdc) — the two crates allowed `unsafe_code` at their root
+  - core part: [`145-rust-lint-checks-core`](.cursor/rules/145-rust-lint-checks-core.mdc) — every target takes the `unsafe_code` deny from its manifest and no crate lifts it at its root; the gate, and the kinds of code that carry `unsafe`
 - [`46-shell-gate-exits`](.cursor/rules/46-shell-gate-exits.mdc) — gate verdicts never travel through a pipe; `PIPESTATUS`/unpiped exits; the pipefail SIGPIPE trap; `pgrep -f` matches the caller
 - [`47-gate-subject-assertion`](.cursor/rules/47-gate-subject-assertion.mdc) — a gate must assert its own subject exists; absence of signal is first evidence the subject is absent
 - [`43-absence-is-not-a-value`](.cursor/rules/43-absence-is-not-a-value.mdc) — zero is a value; "no result" is `None` / `null`, never an in-band sentinel
@@ -136,9 +136,11 @@ inherited from the Monero/CryptoNote lineage and keep their original
 copyright, but **Monero is not an upstream to track** — the codebases are
 siblings, and inherited data flows that contradict Shekyl's threat model are
 *migrated, not rationalized* ([`16`](.cursor/rules/16-architectural-inheritance.mdc),
-[`60`](.cursor/rules/60-no-monero-legacy.mdc)). The vendored
-`rust/shekyl-oxide/` is a **disposable downstream consumer**, used for its
-crypto primitives; the rest of that tree's application/protocol code is ours
+[`60`](.cursor/rules/60-no-monero-legacy.mdc)). Nothing is vendored: the
+FCMP++ crypto crates that came from monero-oxide are first-party, and an
+upstream watch lists upstream's changes to read and port by review
+([`SHEKYL_OXIDE_VENDORING.md`](docs/SHEKYL_OXIDE_VENDORING.md)). The Shekyl
+fork of monero-oxide is a **disposable downstream consumer**
 ([`110`](.cursor/rules/110-shekyl-first.mdc)).
 
 ---

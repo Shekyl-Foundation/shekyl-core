@@ -200,7 +200,7 @@ where
             .await
             .map_err(|crate::engine::prpc::ChainOpen { fault, detail }| {
                 tracing::warn!(%detail, "serving could not open the claim source");
-                ServingStartError::Daemon(shekyl_rpc_client::DaemonFault::Channel(fault))
+                ServingStartError::Daemon(fault)
             })?;
 
         // The `SF-D5` gate's height (`WSS-24`), on this same reader.

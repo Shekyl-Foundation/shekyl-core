@@ -1,0 +1,45 @@
+# The field-equivalence harness: the two fields after crypto-bigint 0.5's removal against the
+# same fields before it. Its own workspace and lockfile, never a member of rust/: the oracle side
+# is the code being removed, and that is the one place crypto-bigint 0.5 stays in the tree. See
+# README.md.
+[package]
+name = "field-equivalence"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "BSD-3-Clause"
+
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+# The oracle: the code being replaced, pinned exactly.
+# Field25519 as dalek-ff-group 0.5.0 published it (crypto-bigint 0.5's Montgomery residues);
+# shekyl-ed25519 is that crate moved first-party with no code change (#1631).
+old-ed25519 = { package = "dalek-ff-group", version = "=0.5.0" }
+# HelioseleneField and the two curves as dev was before the removal (crypto-bigint 0.5 limbs),
+# over the same dalek-ff-group 0.5.0.
+old-helioselene = { package = "shekyl-helioselene", git = "https://github.com/Shekyl-Foundation/shekyl-core", rev = "a77fbb4af8663379ce81887c27b9c5e2f9389d98" }
+# Read only to build the oracle's own `from_u256` input; the new side takes the bytes.
+old-crypto-bigint = { package = "crypto-bigint", version = "0.5", default-features = false }
+
+# The code under test: this tree's crates.
+shekyl-ed25519 = { path = "../../rust/shekyl-ed25519" }
+shekyl-helioselene = { path = "../../rust/shekyl-helioselene" }
+
+ff = { version = "0.13", default-features = false, features = ["bits"] }
+group = { version = "0.13", default-features = false }
+subtle = { version = "2.4", default-features = false }
+rand_core = { version = "0.6", default-features = false }
+rand_chacha = { version = "0.3", default-features = false }
+
+# Rule 45. This crate is outside the workspace, so it carries the workspace's
+# `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).
+[lints.rust]
+unsafe_code = "deny"
+
+[profile.test]
+opt-level = 3
+debug-assertions = true
+overflow-checks = true

@@ -65,7 +65,6 @@ SKIP_DIRS = {
     "build",
     "external",
     "node_modules",
-    "shekyl-oxide",
 }
 
 SOURCE_SUFFIXES = {".py", ".rs", ".sh"}

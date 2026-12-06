@@ -21,7 +21,7 @@ use std::time::Duration;
 use shekyl_rpc_client::{wire, RpcMethod};
 use shekyl_rpc_transport::channel::{ChannelDaemon, ChannelFault};
 use shekyl_rpc_transport::local::{LocalFault, LocalTarget};
-use shekyl_rpc_transport::{DaemonTarget, JsonRpcError, ResolvedDaemon};
+use shekyl_rpc_transport::{DaemonTarget, JsonRpcError, ResolveFault, ResolvedDaemon};
 use shekyl_rpc_types::kinds::{Count, NoParams};
 use shekyl_rpc_types::wire::daemon::DaemonStatus;
 use shekyl_rpc_types::wire::node::{MineStart, MineStatus, Threads};
@@ -198,11 +198,13 @@ impl DaemonClient {
     /// A channel opens with the grants enrolled on the daemon. Later calls
     /// reuse the pool, including the status reads that disclose data by grant.
     fn open(&self) -> Result<Connection, DaemonError> {
-        match self
-            .target
-            .resolve()
-            .map_err(|fault| self.channel_error(fault))?
-        {
+        let resolved = self.target.resolve().map_err(|fault| match fault {
+            ResolveFault::Channel(fault) => self.channel_error(fault),
+            ResolveFault::Service(view) => {
+                DaemonError::Service(shekyl_rpc_client::service_refusal(view))
+            }
+        })?;
+        match resolved {
             ResolvedDaemon::Channel(target) => Ok(Connection::Channel(
                 ChannelDaemon::connect_enrolled(&target, DAEMON_TIMEOUT)
                     .map_err(|fault| self.channel_error(fault))?,

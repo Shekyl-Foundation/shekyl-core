@@ -209,11 +209,26 @@ session registers. Nothing else: the other fixtures are in the tree.
 | `pool_owner_proof_workers` | the relayed lane's wait at the design load, by proof-worker count, at the pinned compiler |
 | `pool_owner_offers_per_serve` | the fee-refused flood's passes of `OFFERS_PER_SERVE`, and the reads answered meanwhile, at the pinned compiler |
 
+The last readings are at rustc 1.94.0: `pool_owner_proof_workers` from the
+session of 2026-12-03 ([`pool_owner_floor_pi4_20261204.md`](pool_owner_floor_pi4_20261204.md))
+and `pool_owner_offers_per_serve` from the form-step rounds of 2026-12-05
+([`pool_owner_form_step_pi4_20261205.md`](pool_owner_form_step_pi4_20261205.md)).
+
 **F-A's proof, run 2026-12-05** (`POOL_OWNER_ROUND.md` §5h;
 [`pool_owner_floor_pi4_20261205.md`](pool_owner_floor_pi4_20261205.md)).
 The behind phase that failed on 2026-12-03 now passes on the floor device:
 every handshake and timed sync answered while behind, the slowest
 handshake 239 ms.
+
+**F-B's reconcile, read 2026-12-05 at rustc 1.94.0** (`POOL_OWNER_ROUND.md`
+§5i;
+[`pool_owner_floor_pi4_20261205_fb.md`](pool_owner_floor_pi4_20261205_fb.md)).
+A reconcile at a tip the pool was told of looked up each held spend whose
+pass stood: about 0.37 ms a spend, and 10.6 ms with the design load's 28
+held. The relayed lane's last spend waited 2.49 s idle and 2.50 s busy at
+three workers. The binary predates the 1.97.1 pin, so
+`pool_owner_proof_workers` stays in the table above until the floor
+session re-reads it at the pinned compiler.
 
 ## 11. The RPC hash budget (`BA-T40`)
 

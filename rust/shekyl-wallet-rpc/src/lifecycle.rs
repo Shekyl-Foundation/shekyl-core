@@ -109,7 +109,8 @@ pub(crate) async fn create_wallet(
     // Move password into Zeroizing before any slow work so the serde
     // String is consumed (no residual plaintext copy beside the wipeable vec).
     let password = Zeroizing::new(p.password.into_bytes());
-    let created = create_wallet_engine(&base, network, &daemon, &password, kdf);
+    let created = make_daemon(&tokio::runtime::Handle::current(), &daemon, network)
+        .and_then(|daemon| create_wallet_engine(&base, network, daemon, &password, kdf));
     let (engine, backup) = match created {
         Ok(v) => v,
         Err(e) => {
@@ -140,16 +141,15 @@ pub(crate) async fn create_wallet(
     Ok(result)
 }
 
-/// Slow half of create: daemon connect + seed gen + Argon2 `Engine::create`.
+/// Slow half of create: seed gen + Argon2 `Engine::create`.
 /// Runs without holding the tenant mutex.
 fn create_wallet_engine(
     base: &Path,
     network: Network,
-    daemon: &DaemonTarget,
+    daemon: DaemonClient,
     password: &[u8],
     kdf: KdfParams,
 ) -> Result<(Engine<SoloSigner>, SeedBackup), WalletRpcError> {
-    let daemon = make_daemon(daemon, network)?;
     let creds = Credentials::password_only(password);
 
     let (seed, backup) = generate_seed_material()?;
@@ -232,15 +232,18 @@ pub(crate) async fn restore_wallet(
         )
     };
 
-    let restored = restore_wallet_engine(
-        &base,
-        network,
-        &daemon,
-        &password,
-        &mnemonic,
-        restore_height,
-        kdf,
-    );
+    let restored =
+        make_daemon(&tokio::runtime::Handle::current(), &daemon, network).and_then(|daemon| {
+            restore_wallet_engine(
+                &base,
+                network,
+                daemon,
+                &password,
+                &mnemonic,
+                restore_height,
+                kdf,
+            )
+        });
     let engine = match restored {
         Ok(v) => v,
         Err(e) => {
@@ -264,18 +267,17 @@ pub(crate) async fn restore_wallet(
     Ok(json!({ "wallet": handle }))
 }
 
-/// Slow half of restore: daemon connect + mnemonic derivation + Argon2
+/// Slow half of restore: mnemonic derivation + Argon2
 /// `Engine::create`. Runs without holding the tenant mutex.
 fn restore_wallet_engine(
     base: &Path,
     network: Network,
-    daemon: &DaemonTarget,
+    daemon: DaemonClient,
     password: &[u8],
     mnemonic: &str,
     restore_height: u32,
     kdf: KdfParams,
 ) -> Result<Engine<SoloSigner>, WalletRpcError> {
-    let daemon = make_daemon(daemon, network)?;
     let creds = Credentials::password_only(password);
 
     // The words are the seed's spelling on every network. Validation lives
@@ -333,7 +335,8 @@ pub(crate) async fn open_wallet(
     // Same password hand-off as create: consume the serde String into
     // Zeroizing before daemon connect / Argon2.
     let password = Zeroizing::new(p.password.into_bytes());
-    let opened = open_wallet_engine(&base, network, &daemon, &password);
+    let opened = make_daemon(&tokio::runtime::Handle::current(), &daemon, network)
+        .and_then(|daemon| open_wallet_engine(&base, network, daemon, &password));
     let (engine, restore_hint) = match opened {
         Ok(v) => v,
         Err(e) => {
@@ -357,14 +360,13 @@ pub(crate) async fn open_wallet(
     Ok(json!({ "wallet": handle }))
 }
 
-/// Slow half of open: daemon connect + Argon2 `Engine::open_full`.
+/// Slow half of open: Argon2 `Engine::open_full`.
 fn open_wallet_engine(
     base: &Path,
     network: Network,
-    daemon: &DaemonTarget,
+    daemon: DaemonClient,
     password: &[u8],
 ) -> Result<(Engine<SoloSigner>, Option<i64>), WalletRpcError> {
-    let daemon = make_daemon(daemon, network)?;
     let creds = Credentials::password_only(password);
 
     let opened = tokio::task::block_in_place(|| {
@@ -598,12 +600,16 @@ fn validate_wallet_name(name: &str) -> Result<(), WalletRpcError> {
 /// verifier's daemon without any open wallet — through the same target
 /// (this computer, or the enrolled channel and its proxy), so a proof check
 /// never bypasses the proxy posture.
+///
+/// `runtime` is the server's own: a channel's connections live on it for
+/// as long as the client is held (`DaemonTarget::connect`).
 pub(crate) fn make_daemon(
+    runtime: &tokio::runtime::Handle,
     daemon: &DaemonTarget,
     network: Network,
 ) -> Result<DaemonClient, WalletRpcError> {
     let rpc = daemon
-        .connect(None)
+        .connect(runtime, None)
         .map_err(|error| crate::error::from_daemon_rpc_error(&error))?;
     // Identity-verifying (VC-4): the daemon must prove it is this network,
     // running this build's rules and RPC contract, before the first request.
@@ -1081,7 +1087,7 @@ async fn reopen_with_first_stake_intent(
         other => WalletRpcError::InternalError(format!("stake: password verification: {other}")),
     })?;
     // Connect-then-close: a daemon refusal also lands pre-close.
-    let daemon = make_daemon(&endpoint, network)?;
+    let daemon = make_daemon(&tokio::runtime::Handle::current(), &endpoint, network)?;
 
     // Close via the shared choreography (identical restore-on-failure
     // semantics as `close_wallet`), name-bound so a concurrently swapped
@@ -1117,8 +1123,9 @@ async fn reopen_with_first_stake_intent(
             // staker — the user should not be logged out by a fault in a
             // non-close RPC.
             let restored = async {
+                let daemon = make_daemon(&tokio::runtime::Handle::current(), &endpoint, network)?;
                 let (engine, _hint) =
-                    open_wallet_engine(&base, network, &endpoint, password.as_slice())?;
+                    open_wallet_engine(&base, network, daemon, password.as_slice())?;
                 wrap_and_start_tasks(engine, &endpoint, &tor_file).await
             }
             .await;

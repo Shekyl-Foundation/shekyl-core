@@ -482,7 +482,13 @@ fi
 # that inject a free-form domain label. Does NOT cover Ed25519T::ID / ::CONTEXT
 # (those are typed associated consts; covered by row-presence + const binding,
 # and by the ciphersuite pin below scoped to shekyl-fcmp-proofs).
-MECH3_TRANSCRIPT_EXPECTED=2
+# serai's crates first-party (2026-12-04): 2 -> 10. shekyl-frost's sign.rs
+# (FROST) and nonce.rs (nonce, commitments), three frozen rows (sign.rs's
+# FROST_rho, built through A::Transcript::new, is rowed but not counted here); shekyl-schnorr's
+# aggregate.rs (signatures, two sites, one excluded row: no Shekyl crate
+# aggregated), until 2026-12-05 deleted it: 10 -> 8; shekyl-transcript's src/tests.rs (d, d1, d2, test-only rows,
+# under cfg(any(test, feature = "tests")) in a file this count reads).
+MECH3_TRANSCRIPT_EXPECTED=8
 mech3_tx=$(count_pattern 'RecommendedTranscript::new\(|\.domain_separate\(')
 if [[ "$mech3_tx" != "$MECH3_TRANSCRIPT_EXPECTED" ]]; then
   echo "COUNT DRIFT mech 3 (FROST transcript labels): found $mech3_tx, pinned $MECH3_TRANSCRIPT_EXPECTED." >&2
@@ -492,8 +498,8 @@ fi
 
 # --- mech 3b: FROST ciphersuite ID/CONTEXT associated consts ---
 # Scoped to shekyl-fcmp-proofs (the only production FROST ciphersuite owner in
-# our tree). Helios/Selene curve IDs in shekyl-oxide are unrelated and out of
-# scope. Catches a new production ID/CONTEXT declaration in the SAL path.
+# our tree). Helios/Selene curve IDs in shekyl-helioselene are unrelated and
+# out of scope. Catches a new production ID/CONTEXT declaration in the SAL path.
 MECH3_CIPHERSUITE_EXPECTED=2
 mech3_cs=$(count_pattern 'const (?:ID|CONTEXT):\s*&'\''static \[u8\]' rust/shekyl-fcmp-proofs)
 if [[ "$mech3_cs" != "$MECH3_CIPHERSUITE_EXPECTED" ]]; then

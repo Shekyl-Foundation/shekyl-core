@@ -26,8 +26,8 @@ use curve25519_dalek::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 use zeroize::Zeroizing;
 
-use ciphersuite::group::GroupEncoding;
 use common::{found_group, load_keys, pay_group_twice, random_scalar};
+use shekyl_ciphersuite::group::GroupEncoding;
 use shekyl_crypto_pq::key_image::KeyImage;
 use shekyl_crypto_pq::multisig_intent::{IntentSeed, INTENT_SEED_LEN};
 use shekyl_fcmp::frost_sal::{

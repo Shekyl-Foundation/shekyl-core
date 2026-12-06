@@ -127,7 +127,7 @@ pub(super) fn publishes_inbound(step: &Step) -> Vec<Inbound> {
 /// file has appeared, so the only deadlines are the liveness sample and
 /// what the probe arms.
 pub(super) fn published() -> Core {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     replied(&mut core, 0);
@@ -598,7 +598,7 @@ fn no_probe_runs_or_judges_while_outbound_is_not_usable() {
 
     // A probe due while the onion is owed again (a republish in progress)
     // is skipped: its round's descriptor is the one being replaced.
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
     core.on(Input::RouteInstalled, 0);
     core.on(uploaded(0), 0);

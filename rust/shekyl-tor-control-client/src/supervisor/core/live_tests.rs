@@ -30,7 +30,7 @@ fn says_progress(step: &super::Step) -> usize {
 /// 2026-10-23).
 #[test]
 fn a_running_tor_is_sampled_and_a_late_reply_restarts_it() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     // The deferred writes' `SETCONF` is answered.
@@ -75,7 +75,7 @@ fn a_running_tor_is_sampled_and_a_late_reply_restarts_it() {
 /// clears it, so an absent or stopping Tor is never asked.
 #[test]
 fn the_liveness_sample_ends_with_the_running_phase() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     core.on(Input::StateFileAppeared, 0);
     core.on(Input::ProcessEnded { exit_code: Some(1) }, 1);
@@ -86,7 +86,7 @@ fn the_liveness_sample_ends_with_the_running_phase() {
         step.actions()
     );
 
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     reach_usable(&mut core);
     core.on(Input::Shutdown, 1);
     assert!(
@@ -101,7 +101,7 @@ fn the_liveness_sample_ends_with_the_running_phase() {
 /// said nothing (Linux acceptance, 2026-10-23).
 #[test]
 fn a_bootstrap_says_its_progress_and_whether_bytes_are_moving() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch and its subscription. The progress line is not said from
@@ -160,7 +160,7 @@ fn a_bootstrap_says_its_progress_and_whether_bytes_are_moving() {
 /// does not claim a stall it did not measure.
 #[test]
 fn a_bootstrap_without_a_count_does_not_claim_a_stall() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     core.on(
@@ -183,7 +183,7 @@ fn a_bootstrap_without_a_count_does_not_claim_a_stall() {
 /// acceptance, 2026-10-24). Dropping the cause check fails this.
 #[test]
 fn a_blocked_bootstrap_is_said_by_its_cause_not_by_the_progress_line() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     let first = core.on(Input::ExternalBlocked, 1);
@@ -217,7 +217,7 @@ fn a_blocked_bootstrap_is_said_by_its_cause_not_by_the_progress_line() {
 /// `alive_every`. Assigning the policy interval fails this.
 #[test]
 fn the_progress_line_measures_the_span_it_names() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     replied(&mut core, 0);
@@ -260,7 +260,7 @@ fn the_progress_line_measures_the_span_it_names() {
 /// folding the notice back into `DirectorySample`, fails this.
 #[test]
 fn a_bootstrap_notice_leaves_the_traffic_sample_where_it_was_armed() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     // The launch, then the subscription; its `Replied` sends the first
@@ -323,7 +323,7 @@ fn a_bootstrap_notice_leaves_the_traffic_sample_where_it_was_armed() {
 /// line, not the progress line, so the hold is not logged as news.
 #[test]
 fn an_origin_hold_during_bootstrap_is_announced_not_said_as_progress() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     let up = core.on(verdict_recovers(), 0);

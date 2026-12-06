@@ -21,12 +21,12 @@
 //! a concealed answer cannot exist unless the walk ran to the end. A fast
 //! path that answers sooner does not compile.
 
-use shekyl_chain_rules::{AdmissionPolicy, ChainView, RuleSet, StatelessPass};
+use shekyl_chain_rules::{AdmissionPolicy, ChainView};
 use shekyl_types::TxHash;
 use shekyl_wire::Transaction;
 
 use super::{fee_paid, Pool, PoolFault, ReadScope, Step1};
-use crate::door::{self, Judged};
+use crate::door::{self, AtTip, Judged, Kept};
 use crate::policy::FeeRate;
 
 /// Proof that an offer's walk after its proofs found it room: step 2 and
@@ -58,8 +58,9 @@ pub(super) enum Walked {
     Refused(Judged),
     /// Admitted by the door, with room once `evicted` leave.
     Room {
-        /// The step-1 pass the entry is held with.
-        pass: StatelessPass,
+        /// What the entry is held with: its step-1 pass, and an emission
+        /// claim's proofs. Boxed, as the door's judgement is.
+        kept: Box<Kept>,
         /// What would leave to make room, in eviction order.
         evicted: Vec<TxHash>,
         /// The proof that the walk got here.
@@ -68,8 +69,8 @@ pub(super) enum Walked {
 }
 
 impl Pool {
-    /// The path for `tx` after its proofs, against `chain` under `rule_set`
-    /// and `policy`, as a caller who knows `scope` sees the pool: step 2
+    /// The path for `tx` after its proofs, against `chain` at `at` under
+    /// `policy`, as a caller who knows `scope` sees the pool: step 2
     /// reads the key images of every entry under [`ReadScope::Held`], and
     /// of the shown entries only under [`ReadScope::Shown`]. Both maps
     /// answer in one lookup, so the walk costs the same whatever this node
@@ -84,7 +85,7 @@ impl Pool {
         scope: ReadScope,
         step1: Step1,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Result<Walked, PoolFault<V::Fault>> {
         // CEN-M10's rising minimum, before the door's crypto: a full pool
@@ -112,21 +113,24 @@ impl Pool {
         let judged = door::judge(
             tx,
             chain,
+            at,
             key_images,
-            rule_set,
             self.network(),
             policy,
-            prior.as_ref(),
+            Kept {
+                pass: prior,
+                ..Kept::default()
+            },
         )
         .map_err(PoolFault::door)?;
-        let Judged::Admitted { pass, .. } = judged else {
+        let Judged::Admitted { pass, against, .. } = judged else {
             return Ok(Walked::Refused(judged));
         };
         let Some(evicted) = self.room_for(weight, rate) else {
             return Ok(Walked::PoolFull);
         };
         Ok(Walked::Room {
-            pass: *pass,
+            kept: Box::new(Kept::admitted(&pass, &against)),
             evicted,
             work: FreshWork { sealed: () },
         })

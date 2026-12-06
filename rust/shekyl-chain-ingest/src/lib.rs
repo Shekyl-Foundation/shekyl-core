@@ -200,6 +200,14 @@ pub mod plan_form;
 mod pool_block_tests;
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_door_tests;
+/// The reconcile by lookup over Chain L: two pools, one told of each
+/// block and one never told, reconciled at every tip the chain moves to.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_lookup_chain_l_tests;
+/// The reconcile by lookup over real spends: the connector tells the
+/// owner what it committed, and the lookup judges as the door does.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_lookup_tests;
 /// The pool owner's floor figures (A6, A7), run on the floor device.
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_owner_floor_tests;
@@ -272,10 +280,7 @@ pub mod schedule;
 pub mod seed;
 #[cfg(feature = "pipeline")]
 pub mod sequencer;
-#[cfg(all(
-    feature = "pipeline",
-    any(test, feature = "bench-internals", feature = "chain-l")
-))]
+#[cfg(all(feature = "pipeline", any(test, feature = "chain-l")))]
 pub(crate) mod snapshot;
 // The live arrival path: one door, the router, the connector.
 #[cfg(feature = "pipeline")]

@@ -9,12 +9,12 @@
 //! runtime). Production uses `SEGMENT_LAYER_J = 2`; Tier-A `store_kat` covers
 //! the real leaf stream at mainnet scale.
 
-use ciphersuite::{
+use rand_chacha::rand_core::SeedableRng;
+use rand_chacha::ChaCha20Rng;
+use shekyl_ciphersuite::{
     group::ff::{Field, PrimeField},
     Ciphersuite,
 };
-use rand_chacha::rand_core::SeedableRng;
-use rand_chacha::ChaCha20Rng;
 use shekyl_curve_tree::segment::outputs_per_node;
 use shekyl_curve_tree::store::mixed_composition_root;
 use shekyl_fcmp::tree::{build_layers, build_upper_layers, SCALARS_PER_LEAF};

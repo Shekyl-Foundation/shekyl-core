@@ -58,7 +58,13 @@ pub enum ChannelFault {
     SessionCap,
     /// The connection closed under a call.
     Closed,
-    /// This client's own state failed: its key, or randomness.
+    /// The runtime this client's pool was made in no longer runs its
+    /// connections: it has shut down. Every call on the pool ends this way,
+    /// and connecting again does not help. The program is restarted.
+    RuntimeGone,
+    /// This client's own state failed before anything was sent: its key,
+    /// randomness, or a request it could not build. A session it was on is
+    /// intact.
     Local(String),
 }
 
@@ -80,6 +86,7 @@ impl ChannelFault {
             Self::PoolFull => Wallet::PoolFull,
             Self::SessionCap => Wallet::SessionCap,
             Self::Closed => Wallet::Closed,
+            Self::RuntimeGone => Wallet::RuntimeGone,
             Self::Local(_) => Wallet::Local,
         }
     }
@@ -99,7 +106,8 @@ impl ChannelFault {
             | Self::Busy
             | Self::PoolFull
             | Self::SessionCap
-            | Self::Closed => None,
+            | Self::Closed
+            | Self::RuntimeGone => None,
         }
     }
 

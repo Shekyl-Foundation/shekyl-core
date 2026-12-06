@@ -250,7 +250,7 @@ What this shows:
 accepts; lowering them is a circuit change, not a tuning. Traced 2026-11-22;
 closed by `ICD-R12` (the floors stay).** `ipa_rows` raises the padded rows to at least 256 Selene
 and 128 Helios (`C1_TARGET_ROWS`, `C2_TARGET_ROWS`,
-`rust/shekyl-oxide/crypto/fcmps/src/lib.rs:74-75`). One input at depth 2
+`rust/shekyl-fcmp-membership/src/lib.rs:81-82`). One input at depth 2
 needs only 111 and 32 rows, which would pad to 128 and 32, so the question
 was what the floors cost the smallest spends.
 
@@ -901,7 +901,7 @@ Neither option §9 first offered is taken.
   or dev dependency (`cargo tree -p <crate> -e normal,build` and `-e dev`).
   `shekyl-wire` already depends on `shekyl-curve-generators` and
   `shekyl-bulletproofs`.
-- `Fcmp::proof_size` (`rust/shekyl-oxide/crypto/fcmps/src/lib.rs:274`) becomes
+- `Fcmp::proof_size` (`rust/shekyl-fcmp-membership/src/lib.rs:281`) becomes
   a `const fn`. Its body is integer arithmetic over `ipa_rows`, which is
   already `const`, and `usize::div_ceil`, which is `const`.
 - `MAX_FCMP_INPUTS` is computed at compile time from that model and
@@ -911,7 +911,7 @@ Neither option §9 first offered is taken.
 - `shekyl_fcmp::MAX_INPUTS` is deleted. The prover and verifier refuse at the
   generators' capacity for the proof's depth, which is what
   `Generators::reduce` already enforces as `NotEnoughGenerators`
-  (`rust/shekyl-oxide/crypto/generalized-bulletproofs/src/lib.rs:254-273`). The
+  (`rust/shekyl-gbp/src/lib.rs:259-278`). The
   pre-check in `proof.rs` asks the same question of `ipa_rows` before any work.
 - **`batch_weights.rs:119` needs no cap at all.** It reads `MAX_INPUTS` only to
   pre-size a `Vec` for the framed lists. It can size from the generators'
@@ -1205,7 +1205,7 @@ comment to say so.
 
 `C1_TARGET_ROWS` and `C2_TARGET_ROWS` stay as they are. The trace holds: the
 tape places witness values in `COMMITMENT_WORD_LEN = 128`-slot words
-(`rust/shekyl-oxide/crypto/fcmps/src/tape.rs:20`), and the floors are the
+(`rust/shekyl-fcmp-membership/src/tape.rs:26`), and the floors are the
 smallest sizes that layout can hold, not a tuning knob. Going lower means
 changing the circuit's word length, a departure from what upstream had audited,
 for one or two 11–15 % steps on small spends that end at about 18 million

@@ -13,7 +13,8 @@
 //! admission function. A transaction is admitted by the validator's own
 //! judgement — `shekyl_chain_rules::judge_slot_stateless` at
 //! `TxSlot::Lone`, the function `form` runs per slot, then
-//! `shekyl_chain_rules::tx_against` over [`PoolView`], then
+//! `shekyl_chain_rules::judge_lone_against` (`tx_against` at `Lone`) over
+//! [`PoolView`], then
 //! `shekyl_chain_rules::policy_form` — and by nothing written here. No
 //! proof, signature or range proof is verified in this crate, and no
 //! consensus or policy predicate is restated in it. If a change here needs
@@ -44,6 +45,8 @@
 #[cfg(feature = "pool")]
 mod block;
 #[cfg(feature = "pool")]
+mod committed;
+#[cfg(feature = "pool")]
 mod door;
 #[cfg(feature = "pool")]
 mod evict;
@@ -69,14 +72,16 @@ mod view;
 #[cfg(feature = "pool")]
 pub use block::Offers;
 #[cfg(feature = "pool")]
-pub use door::{judge, stateless, DoorFault, Judged};
+pub use committed::{CommittedBlock, TipChange};
+#[cfg(feature = "pool")]
+pub use door::{judge, stateless, AtTip, DoorFault, Judged, Kept};
 #[cfg(feature = "pool")]
 pub use evict::Evicted;
 pub use policy::Limits;
 #[cfg(feature = "pool")]
 pub use pool::{Admission, Duplicate, FreshWork, Pool, PoolFault, ReadScope};
 #[cfg(feature = "pool")]
-pub use reconcile::{Reconciled, Removed};
+pub use reconcile::{Recheck, Reconciled, Removed};
 pub use record::{PoolRecord, ReceivedHour};
 #[cfg(feature = "pool")]
 pub use relay::{shown, Entry, Listed, RelayView};

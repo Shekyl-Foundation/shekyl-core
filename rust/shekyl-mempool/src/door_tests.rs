@@ -15,20 +15,21 @@ use shekyl_chain_rules::{
 };
 use shekyl_types::BlockHeight;
 
-use super::{judge, priced_floors, DoorFault, Judged};
+use super::{judge, priced_floors, AtTip, DoorFault, Judged};
 use crate::view::KeyImages;
 
 fn judged(tx: &shekyl_wire::Transaction) -> Judged {
     let chain = spendable_chain();
     chain.with_view(|view| {
+        let at = AtTip::read(&view, RuleSet::GENESIS).expect("the tip's facts");
         match judge(
             tx,
             &view,
+            &at,
             &KeyImages::default(),
-            &RuleSet::GENESIS,
             &shekyl_chain_rules::HARNESS_NETWORK_ID,
             &AdmissionPolicy::GENESIS,
-            None,
+            crate::Kept::default(),
         ) {
             Ok(judged) => judged,
             Err(fault) => panic!("the harness view never faults: {fault:?}"),

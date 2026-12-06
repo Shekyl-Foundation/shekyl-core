@@ -33,7 +33,7 @@ fn sample_read(core: &mut Core, at: u64, percent: u8, read: Option<u64>) -> Step
 }
 
 fn bootstrapping() -> Core {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(Input::accepted(), 0);
     core.on(Input::Spawned, 0);
     core

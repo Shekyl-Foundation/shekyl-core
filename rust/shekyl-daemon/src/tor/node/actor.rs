@@ -20,7 +20,7 @@
 //! A wake is the node layer's own to see (Rick, 2026-11-30). It keeps one
 //! deadline armed at all times ([`WAKE_WATCH`]), and a wait that returns
 //! more than `control::RESUMED_AFTER` past it is a sleep, read by the rule
-//! the managed Tor's loop reads its own by (`super::super::slept`). Each pass
+//! the managed Tor's loop reads its own by (`shekyl_tor_supervisor::slept`). Each pass
 //! folds that wake first, then the cells, then the arrival: a dial result
 //! waiting in its cell at a wake is judged on a quiet line that starts at the
 //! wake, so a sleep never says "no peer answers" from failures it caused
@@ -44,8 +44,10 @@ use shekyl_tor_control_client::supervisor::{OnionPath, PathReading, Policy, Repo
 use shekyl_tor_status::{render, ManagedTor, TorStatus};
 use tokio::sync::{mpsc, oneshot, Notify};
 
-use super::super::inbox::{self as instance, Arrival as InstanceArrival, DeadlinePost, Timer};
-use super::super::{say_resumed, slept, SupervisorEnd};
+use shekyl_tor_supervisor::{slept, DeadlinePost, InstancePoster, Timer};
+
+use super::super::said::say_resumed;
+use super::super::SupervisorEnd;
 use super::{Connectors, DialTally, NodeEffect, NodeFact, NodeLayer, Sessions, TorCensus};
 
 /// One thing that happened, in the order it was posted.
@@ -330,7 +332,7 @@ pub(in crate::tor) struct NodeActor {
     /// Where the reading is published, and the want's draw is taken.
     network: Network,
     /// The managed Tor's instance. `None` under `off` or an operator's Tor.
-    instance: Option<instance::Poster>,
+    instance: Option<InstancePoster>,
     /// The daemon's data directory, which its log names.
     data_dir: PathBuf,
     /// The wake watch's producer.
@@ -347,7 +349,7 @@ impl NodeActor {
         connectors: Connectors,
         inbox: NodeInbox,
         network: Network,
-        instance: Option<instance::Poster>,
+        instance: Option<InstancePoster>,
         data_dir: PathBuf,
     ) -> Result<Self, SupervisorEnd> {
         let owner = network
@@ -469,7 +471,7 @@ impl NodeActor {
     async fn instance_view(&self) -> Option<ManagedTor> {
         let instance = self.instance.as_ref()?;
         let (reply, answer) = oneshot::channel();
-        instance.post(InstanceArrival::View(reply));
+        instance.view(reply);
         answer.await.ok()
     }
 
@@ -500,7 +502,7 @@ impl NodeActor {
                 }
                 NodeEffect::Instance(input) => {
                     if let Some(instance) = &self.instance {
-                        instance.post(InstanceArrival::Host(input));
+                        instance.ask(input);
                     }
                 }
             }

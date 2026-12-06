@@ -124,6 +124,7 @@ pub struct OwnerOnlyDescriptor {
 // Needed so the pipe listener that holds one can live inside a spawned serve
 // task — `pipe.rs` carries a compile-time `Send` assertion that goes red if
 // this impl is removed.
+#[allow(unsafe_code)]
 unsafe impl Send for OwnerOnlyDescriptor {}
 
 impl OwnerOnlyDescriptor {
@@ -239,6 +240,7 @@ impl OwnerOnlyDescriptor {
 
     /// Hand a finished SDDL string to the OS. Every constructor ends here, so
     /// there is exactly one `unsafe` conversion to review.
+    #[allow(unsafe_code)]
     pub(crate) fn from_sddl(sddl: &str) -> Result<Self, SddlError> {
         let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
 
@@ -317,6 +319,7 @@ impl OwnerOnlyDescriptor {
     /// as one and be compared. Used by the probe suite to assert that the OS
     /// preserved what we wrote — which is a claim about the OS, not about our
     /// formatting, and therefore worth testing rather than assuming.
+    #[allow(unsafe_code)]
     pub fn to_sddl(&self) -> Result<String, SddlError> {
         // SAFETY: `lpSecurityDescriptor` is a live descriptor owned by `self`
         // for the duration of the call.
@@ -334,6 +337,7 @@ impl OwnerOnlyDescriptor {
     /// Whether the DACL is **protected** — inherited ACEs cannot widen it
     /// (**P-2**). `D:P` in the SDDL should produce this; the probe asserts the
     /// OS agrees.
+    #[allow(unsafe_code)]
     pub fn dacl_is_protected(&self) -> bool {
         let mut control: u16 = 0;
         let mut revision: u32 = 0;
@@ -358,6 +362,7 @@ impl OwnerOnlyDescriptor {
 ///
 /// # Safety
 /// `psd` must point to a valid security descriptor that outlives the call.
+#[allow(unsafe_code)]
 pub(crate) unsafe fn sddl_of(
     psd: *mut c_void,
     info: windows_sys::Win32::Security::OBJECT_SECURITY_INFORMATION,
@@ -384,6 +389,7 @@ pub(crate) unsafe fn sddl_of(
 }
 
 impl Drop for OwnerOnlyDescriptor {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: `lpSecurityDescriptor` came from a successful
         // `ConvertStringSecurityDescriptorToSecurityDescriptorW`, which

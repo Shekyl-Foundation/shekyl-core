@@ -1,9 +1,10 @@
-// Provenance: forked from monero-oxide (Shekyl-Foundation/monero-oxide, fcmp++
-// lineage), originally `shekyl-oxide/rpc/simple-request`, last vendored at 2753111c50.
-// Relocated to a first-party shekyl-* crate in the shekyl-oxide un-vendor (slice 2); no
-// longer upstream-tracked. Implements shekyl-rpc-client's `Rpc` trait over a small
-// hyper client (`http_client`, re-absorbed from the external simple-request so it can
-// carry an optional SOCKS5h proxy). See docs/design/SHEKYL_OXIDE_UNVENDOR.md.
+// Provenance: forked from monero-oxide (Shekyl-Foundation/monero-oxide, fcmp++ lineage),
+// originally `shekyl-oxide/rpc/simple-request`, last vendored at 2753111c50. Relocated to
+// a first-party shekyl-* crate in the shekyl-oxide un-vendor (slice 2); upstream changes
+// are read through the upstream watch (rust/UPSTREAM_WATCH.toml). Implements
+// shekyl-rpc-client's `Rpc` trait over a small hyper client (`http_client`, re-absorbed
+// from the external simple-request so it can carry an optional SOCKS5h proxy). See
+// docs/completed/SHEKYL_OXIDE_UNVENDOR.md.
 
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![doc = include_str!("../README.md")]
@@ -30,7 +31,7 @@ mod target;
 pub mod wallet_http;
 
 use http_client::{error_chain, HttpClient, HttpError};
-pub use target::{service_channel, DaemonTarget, ResolvedDaemon};
+pub use target::{service_channel, DaemonTarget, ResolveFault, ResolvedDaemon};
 
 /// A failure of a view reader's connection, classified where it is raised.
 /// [`HttpRpc`] folds it into its [`RpcError`].

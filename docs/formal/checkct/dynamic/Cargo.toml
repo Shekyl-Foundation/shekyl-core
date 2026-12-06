@@ -5,7 +5,8 @@
 #
 # Dynamic (dudect-style) timing test for the CA-1 field arithmetic on the
 # shipped targets BINSEC cannot decode (aarch64, riscv64). Not a workspace
-# member: it pins the audited crypto-bigint and is built for the device.
+# member: it measures the two fields as the workspace builds them, and is
+# built for the device.
 [package]
 name = "ct-dynamic"
 version = "0.0.0"
@@ -15,8 +16,7 @@ publish = false
 [workspace]
 
 [dependencies]
-crypto-bigint = { version = "=0.5.5", default-features = false, features = ["zeroize"] }
-dalek-ff-group = { version = "=0.5.0", default-features = false }
+shekyl-ed25519 = { path = "../../../../rust/shekyl-ed25519", default-features = false }
 helioselene = { package = "shekyl-helioselene", path = "../../../../rust/shekyl-helioselene", default-features = false }
 ff = { version = "0.13", default-features = false, features = ["bits"] }
 subtle = { version = "2", default-features = false }
@@ -27,11 +27,17 @@ panic = "abort"
 overflow-checks = true
 
 # CA-2's localisation (CRYPTO_AUDIT.md §2): the same build with fat LTO and
-# one codegen unit, so crypto-bigint's square_wide / mul_wide and the
-# vendored red512 inline into the `half:` rows' timed loop as the field's
-# own inlined square does. Not the shipped profile: an instrument for
-# locating the effect, named apart so no record mistakes it for the release.
+# one codegen unit, so field arithmetic not marked inline (red512 in the
+# `half:` rows, the Field25519 operators) can inline into the timed loop
+# across its crate boundary, as `HelioseleneField`'s `#[inline(always)]`
+# square does. Not the shipped profile: an instrument for locating the
+# effect, named apart so no record mistakes it for the release.
 [profile.release-lto]
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+
+# Rule 45. This crate is outside the workspace, so it carries the workspace's
+# `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).
+[lints.rust]
+unsafe_code = "deny"
