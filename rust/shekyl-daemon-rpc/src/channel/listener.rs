@@ -204,7 +204,7 @@ async fn connection<S>(
     // as it would have been (§5). A raised ceiling keeps it: the grant it
     // holds still lies within.
     let registering = Arc::clone(&channel);
-    let mut registered = match channel.sessions.register(fingerprint, move || {
+    let registered = match channel.sessions.register(fingerprint, move || {
         registering
             .admitted(&fingerprint)
             .ok()
@@ -234,6 +234,10 @@ async fn connection<S>(
     // bytes, not the last record hyper would otherwise read ahead into.
     let shape = stream.inbound_shape();
     let stream = super::message::OneMessage::new(stream, shape.clone());
+    // The transport holds the session's place, and gives it up before it
+    // is closed (`Counted`).
+    let mut closing = registered.closing();
+    let stream = super::sessions::Counted::new(registered, stream);
     let call = ChannelCall {
         client: fingerprint,
         console,
@@ -257,7 +261,7 @@ async fn connection<S>(
         // same wake that also saw the close.
         tokio::select! {
             biased;
-            () = registered.closed() => break,
+            () = closing.closed() => break,
             _stopped = stop.wait_for(|&stopped| stopped), if !shutting_down => {
                 shutting_down = true;
                 served.as_mut().graceful_shutdown();
@@ -270,13 +274,6 @@ async fn connection<S>(
             }
         }
     }
-    // The session leaves the count before its transport closes: `served`
-    // holds the transport and is dropped at the end of this scope, after
-    // this. A client frees its place for the key when it reads the node's
-    // close (`shekyl_rpc_transport::channel`, the pool's lifecycle), so by
-    // then the node counts the session no more, and a session dialed into
-    // that place is not refused at the cap.
-    drop(registered);
 }
 
 /// A session past its key's cap (RT-O37): its first request is answered

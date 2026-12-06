@@ -97,6 +97,16 @@ impl Generation {
     }
 }
 
+/// What a lend's look found ([`Pool::look`]).
+enum Look {
+    /// The pool is stopped.
+    Stopped(ChannelFault),
+    /// A parked session of this generation.
+    Lent(Lent),
+    /// Nothing: the lend waits for a session or a permit.
+    Wait,
+}
+
 /// A parked session, when it was parked, and the generation it was born in.
 struct Idle {
     session: Session,
@@ -456,21 +466,16 @@ impl Pool {
     pub async fn lend(&self) -> Result<Lent, ChannelFault> {
         let deadline = tokio::time::Instant::now() + HANDSHAKE_DEADLINE;
         let permit = loop {
-            // The wait is the window in which a revocation lands: a parked
-            // session of a stopped pool is not lent either. A dial reads
-            // the stop itself (`open_session`).
-            if let Some(stopped) = self.stopped() {
-                return Err(stopped);
+            let woken = self.parked.notified();
+            let mut woken = std::pin::pin!(woken);
+            match self.look(woken.as_mut()) {
+                Look::Stopped(stopped) => return Err(self.unless_gone(stopped).await),
+                Look::Lent(lent) => return Ok(lent),
+                Look::Wait => {}
             }
-            if let Some(lent) = take_idle(&mut self.state()) {
-                return Ok(lent);
-            }
-            // A session parked since the look above is not missed: its
-            // wake (`Notify::notify_one`) went to a lend already waiting,
-            // which takes it, or is stored for this wait.
             tokio::select! {
                 biased;
-                () = self.parked.notified() => {}
+                () = woken => {}
                 permit = tokio::time::timeout_at(
                     deadline,
                     Arc::clone(&self.slots).acquire_owned(),
@@ -482,6 +487,40 @@ impl Pool {
             }
         };
         self.open_session(permit).await
+    }
+
+    /// One look for a session by a lend that will wait if it finds none.
+    /// The lend is registered to be woken (`woken`, enabled here) before
+    /// it looks, so a session parked at any moment after the look wakes it
+    /// ([`Self::wake_a_lend`]): each parking wakes one registered lend, and
+    /// two parkings are never folded into one wake.
+    ///
+    /// The wait is the window in which a revocation lands: a parked session
+    /// of a stopped pool is not lent either. A dial reads the stop itself
+    /// (`open_session`).
+    fn look(&self, woken: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>) -> Look {
+        woken.enable();
+        if let Some(stopped) = self.stopped() {
+            return Look::Stopped(stopped);
+        }
+        take_idle(&mut self.state()).map_or(Look::Wait, Look::Lent)
+    }
+
+    /// Wake one lend waiting for a session, for the session just parked.
+    fn wake_a_lend(&self) {
+        self.parked.notify_one();
+    }
+
+    /// `stop`, unless the pool's runtime has gone. A stop is a refusal of
+    /// the key, whose remedy is to connect again once someone has acted;
+    /// with the runtime gone nothing can open, and the remedy is a restart
+    /// ([`ChannelFault::RuntimeGone`]). A task spawned on a runtime that
+    /// has shut down is dropped unrun, and its handle answers cancelled.
+    async fn unless_gone(&self, stop: ChannelFault) -> ChannelFault {
+        match self.runtime.spawn(async {}).await {
+            Ok(()) => stop,
+            Err(_) => ChannelFault::RuntimeGone,
+        }
     }
 
     /// One POST on a lent session, bounded by `within`.
@@ -535,7 +574,7 @@ impl Pool {
             return;
         }
         store_idle(&mut self.state(), lent);
-        self.parked.notify_one();
+        self.wake_a_lend();
     }
 
     /// A closed exchange can be the first evidence of revocation. The
@@ -574,10 +613,14 @@ impl Pool {
     async fn open_session(&self, permit: OwnedSemaphorePermit) -> Result<Lent, ChannelFault> {
         let generation = {
             let state = self.state();
-            if let Some(stopped) = &state.stopped {
-                return Err(stopped.clone());
+            match &state.stopped {
+                Some(stopped) => Err(stopped.clone()),
+                None => Ok(state.generation),
             }
-            state.generation
+        };
+        let generation = match generation {
+            Ok(generation) => generation,
+            Err(stopped) => return Err(self.unless_gone(stopped).await),
         };
         let (reply, opening) = oneshot::channel();
         drop(self.runtime.spawn(connection(
@@ -790,6 +833,63 @@ mod tests {
             assert_eq!(fault, ChannelFault::RuntimeGone);
         }
         assert_eq!(pool.slots.available_permits(), SESSIONS_PER_CLIENT);
+    }
+
+    /// **A stopped pool whose runtime has gone says the runtime** (Copilot
+    /// on #1642): its stop, a refusal of the key, names a remedy that
+    /// cannot help once nothing can open. While the runtime lives, the stop
+    /// is said as it is. Red edit: in `lend`, return the stop without
+    /// `unless_gone`.
+    #[test]
+    fn a_stopped_pool_whose_runtime_is_gone_says_the_runtime() {
+        let home = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("the pool's runtime");
+        let pool = home.block_on(async { pool_to_nothing() });
+        let refused = ChannelFault::NotEnrolled {
+            fingerprint: [7; 32],
+        };
+        pool.state().stopped = Some(refused.clone());
+        let Err(fault) = home.block_on(pool.lend()) else {
+            panic!("a stopped pool lent a session");
+        };
+        assert_eq!(fault, refused, "the stop, while the runtime lives");
+        drop(home);
+        let asked = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let Err(fault) = asked.block_on(pool.lend()) else {
+            panic!("a stopped pool lent a session");
+        };
+        assert_eq!(fault, ChannelFault::RuntimeGone);
+    }
+
+    /// **A lend misses no session parked between its look and its wait**
+    /// (Copilot on #1642). Two lends look and find nothing; two sessions
+    /// are parked before either waits; each lend is woken. The steps are
+    /// taken one by one, so the interleaving is the test's, not the
+    /// scheduler's. Red edit: in `look`, drop `enable`: the lends are not
+    /// registered when the two parkings wake, the two wakes fold into one,
+    /// and the second lend is never woken.
+    #[tokio::test]
+    async fn a_lend_misses_no_session_parked_between_its_look_and_its_wait() {
+        let pool = pool_to_nothing();
+        let first = pool.parked.notified();
+        let second = pool.parked.notified();
+        let mut first = std::pin::pin!(first);
+        let mut second = std::pin::pin!(second);
+        assert!(matches!(pool.look(first.as_mut()), Look::Wait));
+        assert!(matches!(pool.look(second.as_mut()), Look::Wait));
+        pool.wake_a_lend();
+        pool.wake_a_lend();
+        tokio::time::timeout(Duration::from_secs(1), first)
+            .await
+            .expect("the first lend is woken");
+        tokio::time::timeout(Duration::from_secs(1), second)
+            .await
+            .expect("the second lend is woken");
     }
 
     /// The outcome of an open is the pool's only in the generation the
