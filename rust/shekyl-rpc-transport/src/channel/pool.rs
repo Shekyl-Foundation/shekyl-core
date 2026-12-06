@@ -307,8 +307,9 @@ impl Pool {
                 .await
                 .map_err(|_| ChannelFault::PoolFull)?
                 .map_err(|_| ChannelFault::PoolFull)?;
-        // The wait is the window in which a revocation lands. A dial after
-        // it would open a session the pool has already stopped.
+        // The wait is the window in which a revocation lands: an idle
+        // session of a stopped pool is not lent either. A dial reads the
+        // stop itself (`open_session`).
         if let Some(stopped) = self.stopped() {
             return Err(stopped);
         }
@@ -389,9 +390,6 @@ impl Pool {
     pub(super) async fn closed_exchange(&self, lent: Lent) -> ChannelFault {
         let Lent { session, _slot, .. } = lent;
         drop(session);
-        if let Some(stopped) = self.stopped() {
-            return stopped;
-        }
         match recheck_end(self.open_session().await) {
             Ok((session, generation)) => {
                 self.give_back(Lent {
@@ -409,8 +407,22 @@ impl Pool {
     /// which is returned with it. Its outcome is the pool's (the stop, the
     /// grant, `held`) only while the pool is still that generation: an open
     /// begun before a renewal answers its own call and nothing more.
+    ///
+    /// A stopped pool opens nothing: every dial is here, so a stop that
+    /// lands while a caller waits (for a permit, or for a replaced
+    /// session's close) is read in the same lock as the generation.
+    ///
+    /// # Errors
+    ///
+    /// The pool's stop; or why the session did not open.
     async fn open_session(&self) -> Result<(Session, u64), ChannelFault> {
-        let generation = self.state().generation;
+        let generation = {
+            let state = self.state();
+            if let Some(stopped) = &state.stopped {
+                return Err(stopped.clone());
+            }
+            state.generation
+        };
         let opened = self.target.open(self.request).await;
         let opened = match opened {
             Ok(opened) => opened,
@@ -568,6 +580,39 @@ mod tests {
         );
         assert!(ChannelFault::Local("could not build the request".into()).keeps_session());
         assert!(!ChannelFault::SessionCap.keeps_session());
+    }
+
+    /// **A stopped pool dials nothing**, whichever path reaches the dial: a
+    /// stop that lands while a lend waits to replace a stale session is
+    /// read by the open itself. The leg is a loopback port nothing listens
+    /// on, so a dial would fail as unreachable, not as the stop. Red edit:
+    /// drop the stop check from `open_session`.
+    #[tokio::test]
+    async fn a_stopped_pool_opens_no_session() {
+        use shekyl_rpc_channel::handshake::StaticKeypair;
+        let silent = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a free loopback port");
+        let pool = Pool::new(
+            ChannelTarget::new(
+                shekyl_network::Network::Regtest.network_id(),
+                StaticKeypair::generate()
+                    .expect("a daemon key")
+                    .public()
+                    .clone(),
+                StaticKeypair::generate().expect("a client key"),
+                super::super::Leg::ip(silent, None),
+            ),
+            GrantSet::EMPTY,
+        );
+        let revoked = ChannelFault::Revoked {
+            fingerprint: [3; 32],
+        };
+        pool.state().stopped = Some(revoked.clone());
+        let Err(fault) = pool.open_session().await else {
+            panic!("a stopped pool opened a session");
+        };
+        assert_eq!(fault, revoked);
     }
 
     /// The kept session stays however long it idles. An extra past
