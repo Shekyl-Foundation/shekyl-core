@@ -774,7 +774,10 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
 /// are verified at its first judgement, and the fact J25 mints for them is
 /// the answer at the next while its key holds; a fact for another claim
 /// (`other`, the same terms under another transaction key) is not this
-/// claim's, and that one is verified. A pool admits the claim once and
+/// claim's, and that one is verified; nor is the claim's own fact on
+/// another network, where J25 refuses it. Red edit: drop `network` from
+/// the key, and step 2 admits the claim on the other network on the kept
+/// fact; no later row of step 2 refuses it. A pool admits the claim once and
 /// reconciles it twice on what it kept, its chain reads read each time.
 fn the_claims_proofs_are_verified_once(
     store: &ChainStore,
@@ -805,6 +808,26 @@ fn the_claims_proofs_are_verified_once(
         panic!("another claim's fact does not stand for this one");
     };
     assert_ne!(others, proofs);
+
+    // The network is in the fact's key: judged on another network, the
+    // claim is not this fact's, so J25 verifies its proofs there, and
+    // they were framed under this network. Step 2 is handed the pass
+    // step 1 proved on this network, so J25 is the row that refuses.
+    let elsewhere = Network::Testnet.network_id();
+    assert_ne!(elsewhere, network, "the scenario is not on testnet");
+    let pass = judge_lone_stateless(claim, &rule_set, &network, at.claims(), None)
+        .expect("step 1 admits the claim");
+    let refused = judge_lone_against(
+        claim,
+        &view,
+        &rule_set,
+        &elsewhere,
+        pass.proven(),
+        Some(&proofs),
+    )
+    .expect("no fault")
+    .expect_err("this network's proofs do not stand on another");
+    assert_eq!(refused.rule, CenRow::J25, "{refused:?}");
 
     let mut pool = Pool::empty(&view, network).expect("the limits read");
     let admitted = pool
