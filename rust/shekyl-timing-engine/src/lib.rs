@@ -190,7 +190,7 @@ mod source {
     /// the plain call moves only at each clock tick (0.5 to 15.6 ms). It
     /// needs Windows 10 or Windows Server 2016, which every Shekyl Windows
     /// build already does: Rust's `x86_64-pc-windows-msvc` target supports
-    /// nothing older since 1.78, and the workspace pins 1.94.
+    /// nothing older since 1.78, and the workspace pins 1.97.1.
     #[cfg(windows)]
     #[derive(Debug)]
     pub(super) struct Reading(u64);

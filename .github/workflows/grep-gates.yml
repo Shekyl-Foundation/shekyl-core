@@ -239,6 +239,17 @@ jobs:
             python3 scripts/ci/check_rt_p4_standing.py --selftest
           run_one "RT-P4 standing check" \
             python3 scripts/ci/check_rt_p4_standing.py
+          # The miscompile audit's premises (#1628, Rick 2026-12-05): every
+          # profile keeps overflow checks on, and nothing builds at
+          # opt-level 1, s or z. Self-test first.
+          run_one "Profile premises: self-test" \
+            python3 scripts/ci/check_profile_premises.py --selftest
+          run_one "Profile premises" \
+            python3 scripts/ci/check_profile_premises.py
+          # The Windows import-library names gate runs on the MinGW depends
+          # leg's staged binaries; its self-test runs here.
+          run_one "Import-library names: self-test" \
+            python3 scripts/ci/check_import_library_names.py --selftest
           run_one "Consensus-invariants" \
             scripts/ci/check_consensus_invariants.sh
           # PDM-Q7: the stripe engine and its pruning_seed wire field are

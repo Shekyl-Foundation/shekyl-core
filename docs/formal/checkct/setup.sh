@@ -178,7 +178,59 @@ EOF
 }
 
 lock_ws() {
-    inctr "cd /repo/docs/formal/checkct/.build/$1/checkct && cargo generate-lockfile >/dev/null 2>&1"
+    if inctr "cd /repo/docs/formal/checkct/.build/$1/checkct && cargo generate-lockfile >/dev/null 2>&1"; then
+        return 0
+    fi
+    lock_yanked "$1"
+}
+
+# A workspace that measures one exact release keeps measuring it after
+# crates.io yanks it: crypto-bigint 0.7.5 and 0.7.6, the ctl75/ctl76
+# controls, were yanked after the 2026-10-24 runs. The resolver refuses
+# a yanked version in a requirement but keeps one a lock file already
+# holds, so each exact pin is relaxed to its minor line, the lock is made,
+# moved to the pinned release with `update --precise` (a nightly option),
+# and the pin restored. `cargo metadata --locked` then proves the lock and
+# the manifest agree; anything else stops setup.
+lock_yanked() {
+    local dir=/repo/docs/formal/checkct/.build/$1/checkct
+    # A missing manifest list must not become grep's stdin: an unquoted
+    # empty expansion makes grep wait on this script's input. Quote the
+    # files, and keep grep's "no match" (exit 1) from aborting under
+    # pipefail before the no-pin message below can run.
+    local -a manifests=()
+    local manifest pins="" name ver
+    while IFS= read -r manifest; do
+        [ -n "$manifest" ] || continue
+        manifests+=("$manifest")
+    done < <(ls "$BUILD/$1/checkct"/*/Cargo.toml 2>/dev/null | grep -v '/driver/' || true)
+    if [ ${#manifests[@]} -gt 0 ]; then
+        pins=$(grep -hoE '^[a-z0-9_-]+ = \{ version = "=[0-9.]+"' "${manifests[@]}" \
+            | sed -E 's/^([a-z0-9_-]+) = \{ version = "=([0-9.]+)"/\1@\2/' \
+            | sort -u || true)
+    fi
+    [ -n "$pins" ] || { echo "lock_ws $1: generate-lockfile failed and no exact pin to recover" >&2; return 1; }
+    local f
+    for f in "${manifests[@]}"; do cp "$f" "$f.pinned"; done
+    local cmds="cd $dir && cargo generate-lockfile -q"
+    local p
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        name=${p%@*}
+        ver=${p#*@}
+        sed -i -E "s/^${name} = \\{ version = \"=${ver}\"/${name} = { version = \"${ver%.*}\"/" \
+            "${manifests[@]}"
+        cmds+=" && cargo update -q -p ${name} --precise ${ver} -Zunstable-options"
+    done <<EOF
+$pins
+EOF
+    local rc=0
+    inctr "$cmds" || rc=$?
+    for f in "${manifests[@]}"; do mv "$f.pinned" "$f"; done
+    [ "$rc" -eq 0 ] || { echo "lock_ws $1: could not lock $pins" >&2; return 1; }
+    inctr "cd $dir && cargo metadata --locked --format-version 1 >/dev/null" \
+        || { echo "lock_ws $1: the lock does not match the exact pins $pins" >&2; return 1; }
+    echo "lock_ws $1: locked the yanked exact pin(s) $pins" >&2
 }
 
 FE25519='shekyl-ed25519 = { path = "/repo/rust/shekyl-ed25519", default-features = false }
@@ -188,10 +240,15 @@ HELIO='helioselene = { package = "shekyl-helioselene", path = "/repo/rust/shekyl
 ff = { version = "0.13", default-features = false, features = ["bits"] }
 subtle = { version = "2", default-features = false }'
 
-ALL3="x86_64-unknown-linux-gnu riscv32imac-unknown-none-elf thumbv7em-none-eabihf"
-mkws fe25519       "$ALL3" "" abort "fe25519:$FE25519"
+# Both fields read their secrets through shekyl-ct-barrier: helioselene's
+# Helios and Selene fields, and shekyl-ed25519's Field25519, which runs on
+# helioselene's fiat-crypto arithmetic. The barrier is audited for x86_64 and
+# aarch64 only and refuses to build for any other target (since 2026-11-29),
+# so the 32-bit stand-ins no longer compile the shipped code: fe25519 and
+# helio are x86_64 alone; aarch64 is the dynamic test's.
+mkws fe25519       "x86_64-unknown-linux-gnu" "" abort "fe25519:$FE25519"
 mkws fe25519-noslp "x86_64-unknown-linux-gnu" ', "-C", "no-vectorize-slp"' abort "fe25519:$FE25519"
-mkws helio         "$ALL3" "" abort "helio:$HELIO"
+mkws helio         "x86_64-unknown-linux-gnu" "" abort "helio:$HELIO"
 # CA-3 probe: SSE2 double-precision instructions on secret operands, x86_64
 # only (the instructions are x86's). No dependency beyond the template's.
 mkws fpprobe       "x86_64-unknown-linux-gnu" "" abort "fpprobe:"

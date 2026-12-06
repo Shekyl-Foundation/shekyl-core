@@ -567,10 +567,42 @@ mod tests {
         }
     }
 
-    /// `-C link-arg=<flag>` tokens, in order. Any other rustflag is an error:
-    /// a dist rustflags value is the C flags restated for the link.
-    fn link_arguments(value: &str) -> Result<Vec<&str>, String> {
-        let mut args = Vec::new();
+    /// The program rustc runs to build each Windows import library, on the
+    /// one host that builds them. Every other dist build names none.
+    fn dist_dlltool(host: &str) -> Option<&'static str> {
+        match host {
+            "x86_64-w64-mingw32" => Some("{dlltool}"),
+            _ => None,
+        }
+    }
+
+    /// One rustflag of a dist build. Only two kinds belong there, and
+    /// neither changes the code rustc generates: a linker argument, and the
+    /// dlltool that names a Windows import library's symbols.
+    #[derive(Debug, PartialEq, Eq)]
+    enum DistRustflag<'a> {
+        LinkArg(&'a str),
+        Dlltool(&'a str),
+    }
+
+    impl<'a> DistRustflag<'a> {
+        fn parse(argument: &'a str) -> Result<Self, String> {
+            if let Some(arg) = argument.strip_prefix("link-arg=") {
+                Ok(Self::LinkArg(arg))
+            } else if let Some(program) = argument.strip_prefix("dlltool=") {
+                Ok(Self::Dlltool(program))
+            } else {
+                Err(format!(
+                    "-C {argument} is neither a link-arg nor the dlltool"
+                ))
+            }
+        }
+    }
+
+    /// A dist rustflags value's `-C` flags, in order. A token that is not a
+    /// `-C` flag, or a `-C` of any other kind, is an error.
+    fn dist_rustflags(value: &str) -> Result<Vec<DistRustflag<'_>>, String> {
+        let mut flags = Vec::new();
         let mut tokens = value.split_whitespace();
         while let Some(token) = tokens.next() {
             let argument = if token == "-C" {
@@ -582,13 +614,9 @@ mod tests {
             } else {
                 return Err(format!("{token} is not a `-C` flag"));
             };
-            args.push(
-                argument
-                    .strip_prefix("link-arg=")
-                    .ok_or_else(|| format!("{argument} is not a link-arg"))?,
-            );
+            flags.push(DistRustflag::parse(argument)?);
         }
-        Ok(args)
+        Ok(flags)
     }
 
     fn one_env(env: &[(String, String)], keep: impl Fn(&str) -> bool) -> Option<&str> {
@@ -599,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn dist_rustflags_are_the_cflags_as_link_arguments() {
+    fn dist_rustflags_are_the_cflags_as_link_arguments_and_the_hosts_dlltool() {
         let matrix = committed();
         for host in &matrix.hosts {
             let Some(dist) = &host.dist else {
@@ -611,19 +639,48 @@ mod tests {
             let (Some(cflags), Some(rustflags)) = (cflags, rustflags) else {
                 panic!("{}: cflags and rustflags come together", host.name);
             };
-            let cflag_tokens: Vec<&str> = cflags.split_whitespace().collect();
-            let link_args = link_arguments(rustflags).expect(&host.name);
+            let flags = dist_rustflags(rustflags).expect(&host.name);
+            let link_args: Vec<&str> = flags
+                .iter()
+                .filter_map(|flag| match flag {
+                    DistRustflag::LinkArg(arg) => Some(*arg),
+                    DistRustflag::Dlltool(_) => None,
+                })
+                .collect();
+            let dlltools: Vec<&str> = flags
+                .iter()
+                .filter_map(|flag| match flag {
+                    DistRustflag::Dlltool(program) => Some(*program),
+                    DistRustflag::LinkArg(_) => None,
+                })
+                .collect();
             let extras = dist_link_extras(&host.name);
             assert_eq!(
                 link_args,
-                cflag_tokens
-                    .iter()
-                    .copied()
+                cflags
+                    .split_whitespace()
                     .chain(extras.iter().copied())
                     .collect::<Vec<_>>(),
                 "{}",
                 host.name
             );
+            assert_eq!(
+                dlltools,
+                Vec::from_iter(dist_dlltool(&host.name)),
+                "{}",
+                host.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_dist_rustflag_of_another_kind_is_refused() {
+        assert_eq!(
+            dist_rustflags("-C link-arg=-fPIC -Cdlltool=/w").expect("two kinds"),
+            [DistRustflag::LinkArg("-fPIC"), DistRustflag::Dlltool("/w")]
+        );
+        for refused in ["-C opt-level=3", "-Ctarget-cpu=native", "--cfg x", "-C"] {
+            assert!(dist_rustflags(refused).is_err(), "{refused}");
         }
     }
 

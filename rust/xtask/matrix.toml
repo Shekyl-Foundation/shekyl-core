@@ -23,6 +23,9 @@
 #   {macos_minimum}  the host's minimum macOS (Rick, 2026-11-23: 10.15 on
 #                    x86_64, 11.0 on aarch64)
 #   {macos_minimum_depends}  the same value as depends' compiler spells it
+#   {dlltool}        rust/xtask/tools/dlltool-stable-names, the windows-gnu
+#                    `-C dlltool` that keeps rustc's random temporary folder
+#                    out of the import libraries' symbol names
 #
 # The C flags and link arguments of each `dist` table are resolved constants:
 # what the compilers depends pins accept, read from a real configure of the
@@ -193,7 +196,7 @@ env = [
     ["CC_x86_64_pc_windows_gnu", "{cc}"],
     ["AR_x86_64_pc_windows_gnu", "{ar}"],
     ["CFLAGS_x86_64_pc_windows_gnu", "-maes  -fno-strict-aliasing -D_GNU_SOURCE  -DWIN32_LEAN_AND_MEAN -fPIC  -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=1 -Wformat -fno-extended-identifiers -fstack-reuse=none -fstack-protector -fstack-protector-strong -fcf-protection=full -Werror=switch -Werror=return-type"],
-    ["CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS", "-C link-arg=-maes -C link-arg=-fno-strict-aliasing -C link-arg=-D_GNU_SOURCE -C link-arg=-DWIN32_LEAN_AND_MEAN -C link-arg=-fPIC -C link-arg=-U_FORTIFY_SOURCE -C link-arg=-D_FORTIFY_SOURCE=1 -C link-arg=-Wformat -C link-arg=-fno-extended-identifiers -C link-arg=-fstack-reuse=none -C link-arg=-fstack-protector -C link-arg=-fstack-protector-strong -C link-arg=-fcf-protection=full -C link-arg=-Werror=switch -C link-arg=-Werror=return-type -C link-arg=-l:libssp.a -C link-arg=-lmsvcrt -C link-arg=-ladvapi32 -C link-arg=-lgcc"],
+    ["CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS", "-C link-arg=-maes -C link-arg=-fno-strict-aliasing -C link-arg=-D_GNU_SOURCE -C link-arg=-DWIN32_LEAN_AND_MEAN -C link-arg=-fPIC -C link-arg=-U_FORTIFY_SOURCE -C link-arg=-D_FORTIFY_SOURCE=1 -C link-arg=-Wformat -C link-arg=-fno-extended-identifiers -C link-arg=-fstack-reuse=none -C link-arg=-fstack-protector -C link-arg=-fstack-protector-strong -C link-arg=-fcf-protection=full -C link-arg=-Werror=switch -C link-arg=-Werror=return-type -C link-arg=-l:libssp.a -C link-arg=-lmsvcrt -C link-arg=-ladvapi32 -C link-arg=-lgcc -C dlltool={dlltool}"],
 ]
 binary_mode = "inherit"
 files = [
