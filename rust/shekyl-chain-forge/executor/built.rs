@@ -63,6 +63,12 @@ pub enum BuiltKind {
         /// The output's key.
         output_key: [u8; 32],
     },
+    /// A spend of several outputs blocks paid the miner: a measured
+    /// block's spend (`CF-7`).
+    OwnedMany {
+        /// The outputs' keys, as sourced.
+        output_keys: Vec<[u8; 32]>,
+    },
     /// Persona `slot`'s emission claim.
     Claim {
         /// The persona.

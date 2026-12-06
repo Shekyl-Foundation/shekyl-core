@@ -433,6 +433,7 @@ impl Spender {
             bond: None,
             recipient: wallet.recipient(),
             outputs: 2,
+            split: Split::Even,
             twist: Twist {
                 break_range_proof: true,
                 ..Twist::default()
@@ -477,6 +478,7 @@ impl Spender {
             bond: None,
             recipient: wallet.recipient(),
             outputs: 2,
+            split: Split::Even,
             twist: Twist {
                 reference: Some(reference),
                 ..Twist::default()
@@ -522,6 +524,7 @@ impl Spender {
             bond,
             recipient: wallet.recipient(),
             outputs: 2,
+            split: Split::Even,
             twist: Twist {
                 break_membership_proof: true,
                 ..Twist::default()
@@ -799,6 +802,7 @@ impl Spender {
             bond,
             recipient,
             outputs: 2,
+            split: Split::Even,
             twist: Twist::default(),
         }
         .spend(sourced)
@@ -836,6 +840,65 @@ impl Spender {
         fee: u64,
         recipient: &Recipient,
     ) -> Transaction {
+        Self::spend_owned_paying_drawn(seeds, sourced, connecting, fee, recipient, 2)
+    }
+
+    /// [`Self::spend_owned`] paying `recipient` in `outputs` outputs, up to
+    /// the output cap (`shekyl_wire`'s `MAX_OUTPUTS`): every output but the
+    /// last carries an equal share of what the fee leaves, as
+    /// [`Self::spend_coinbase_paying`]'s do. A chain that needs more inputs
+    /// than its coinbases grows them this way: each spend of one owned
+    /// output leaves `outputs` the caller can watch.
+    #[must_use]
+    #[allow(
+        clippy::unused_self,
+        reason = "the inputs were sourced from this spender; the call stays a method"
+    )]
+    pub fn spend_owned_paying(
+        &self,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        recipient: &Recipient,
+        outputs: usize,
+    ) -> Transaction {
+        Self::spend_owned_paying_drawn(None, sourced, connecting, fee, recipient, outputs)
+    }
+
+    /// [`Self::spend_owned`] paying `recipient` in `outputs` outputs, up to
+    /// the output cap, every output but one carrying one atomic unit and
+    /// that one, the change, the rest. Yields the body and the change's
+    /// output key, which the body alone does not tell: outputs are placed
+    /// in the order the transaction key derives.
+    ///
+    /// The shape a chain that grows its inputs from owned outputs spends
+    /// once it has enough of them: the inputs' value stays in one output,
+    /// less the fee, where an equal split would leave each output a share
+    /// too small to pay the next spend's fee.
+    #[must_use]
+    #[allow(
+        clippy::unused_self,
+        reason = "the inputs were sourced from this spender; the call stays a method"
+    )]
+    pub fn spend_owned_with_change(
+        &self,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        recipient: &Recipient,
+        outputs: usize,
+    ) -> (Transaction, [u8; 32]) {
+        Self::spend_owned_with_change_drawn(None, sourced, connecting, fee, recipient, outputs)
+    }
+
+    pub(crate) fn spend_owned_with_change_drawn(
+        seeds: Option<SpendSeeds>,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        recipient: &Recipient,
+        outputs: usize,
+    ) -> (Transaction, [u8; 32]) {
         assert!(!sourced.is_empty(), "a spend has an input");
         SpendShape {
             seeds,
@@ -843,7 +906,30 @@ impl Spender {
             fee,
             bond: None,
             recipient,
-            outputs: 2,
+            outputs,
+            split: Split::Change,
+            twist: Twist::default(),
+        }
+        .spend_paying_last(sourced)
+    }
+
+    pub(crate) fn spend_owned_paying_drawn(
+        seeds: Option<SpendSeeds>,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        recipient: &Recipient,
+        outputs: usize,
+    ) -> Transaction {
+        assert!(!sourced.is_empty(), "a spend has an input");
+        SpendShape {
+            seeds,
+            connecting,
+            fee,
+            bond: None,
+            recipient,
+            outputs,
+            split: Split::Even,
             twist: Twist::default(),
         }
         .spend(sourced)
@@ -906,6 +992,7 @@ impl Spender {
             bond: None,
             recipient: wallet.recipient(),
             outputs: 2,
+            split: Split::Even,
             twist: Twist::default(),
         }
         .spend(inputs);
@@ -966,6 +1053,7 @@ impl Spender {
             bond: None,
             recipient: wallet.recipient(),
             outputs,
+            split: Split::Even,
             twist: Twist::default(),
         }
         .spend(sourced)
@@ -1044,9 +1132,26 @@ struct SpendShape<'a> {
     recipient: &'a Recipient,
     /// How many outputs.
     outputs: usize,
+    /// How what the fee leaves is divided over them.
+    split: Split,
     /// A negative fixture's departure ([`Twist`]).
     twist: Twist,
 }
+
+/// How a spend divides what its fee and bond leave over its outputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Split {
+    /// Every output but the last an equal share, the last the rest: at
+    /// two outputs, a payment of half and the change.
+    Even,
+    /// Every output but the last [`CHANGE_SPLIT_SHARE`], the last the
+    /// rest: the change, which keeps the inputs' value in one output.
+    Change,
+}
+
+/// What [`Split::Change`] pays every output but the change: one atomic
+/// unit, the least an output carries (the tx-builder refuses a zero one).
+const CHANGE_SPLIT_SHARE: u64 = 1;
 
 /// Mixed into the low eight bytes of a seeded spend's pin. A small height
 /// stays non-zero, and the tag is not the coinbase harness's `0x0A` fill.
@@ -1116,13 +1221,20 @@ impl SpendShape<'_> {
     /// against the same reference — paying `fee` to the chain and the rest
     /// to `recipient` in two outputs, with `bond` riding it if given. The
     /// body every `spend_*` builder hands out.
-    fn spend(self, mut sourced: Vec<Sourced>) -> Transaction {
+    fn spend(self, sourced: Vec<Sourced>) -> Transaction {
+        self.spend_paying_last(sourced).0
+    }
+
+    /// [`Self::spend`], and the key of the output paying the last of its
+    /// payments: under [`Split::Change`], the change.
+    fn spend_paying_last(self, mut sourced: Vec<Sourced>) -> (Transaction, [u8; 32]) {
         let SpendShape {
             seeds,
             fee,
             bond,
             recipient,
             outputs,
+            split,
             twist,
             #[cfg(feature = "seeded-rng")]
             connecting,
@@ -1181,10 +1293,17 @@ impl SpendShape<'_> {
             .and_then(|funds| funds.checked_sub(fee))
             .and_then(|funds| funds.checked_sub(credit))
             .expect("the coinbase funds the fee and the bond credit");
-        // Every output but the last carries an equal share and the last
-        // the rest: at two outputs, a payment of half and the change.
+        // Every output but the last carries the split's share and the last
+        // the rest.
         let count = u64::try_from(outputs).expect("under the output cap");
-        let share = spendable / count;
+        let share = match split {
+            Split::Even => spendable / count,
+            Split::Change => CHANGE_SPLIT_SHARE,
+        };
+        assert!(
+            share >= 1 && share * (count - 1) < spendable,
+            "the spend's outputs each carry an atomic unit at least"
+        );
         let amounts: Vec<u64> = (0..count)
             .map(|index| {
                 if index + 1 == count {
@@ -1216,6 +1335,10 @@ impl SpendShape<'_> {
             })
             .collect();
         let built = BuiltSpend::build(&tx_key, &payments).expect("the outputs build");
+        let last_key = built
+            .output_for(outputs - 1)
+            .expect("the spend pays its last payment")
+            .output_key;
         let extra = built.extra().to_vec();
         let output_infos: Vec<OutputInfo> =
             built.outputs().iter().map(|o| o.info.clone()).collect();
@@ -1370,7 +1493,9 @@ impl SpendShape<'_> {
         let bytes = open
             .encode(extra_signatures)
             .expect("the production encoder emits the spend");
-        Transaction::from_bytes(&bytes).expect("the encoder's bytes parse as a transaction")
+        let tx =
+            Transaction::from_bytes(&bytes).expect("the encoder's bytes parse as a transaction");
+        (tx, last_key)
     }
 }
 

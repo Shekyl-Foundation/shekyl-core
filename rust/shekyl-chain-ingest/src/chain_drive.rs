@@ -47,7 +47,9 @@ use shekyl_wire::Transaction;
 use crate::connector::{ArchivalState, Rewound};
 use crate::emission_assembly::{assemble_emission_claim_drawing, ClaimTerms, EmissionSeeds};
 use crate::priced::{assert_priced, fee_at, SIZING_FEE};
-use crate::scenario::{FreeHash, Mined, NextBlock, Scenario, StepOutcome};
+use crate::scenario::{
+    FreeHash, ListingFault, Mined, NextBlock, PoolPassage, Scenario, StepOutcome,
+};
 use shekyl_chain_rules::SettlementSchedule;
 
 /// The tables a pruning boundary's batch retires rows from.
@@ -602,6 +604,51 @@ impl Driven {
         }
         self.chain.push(again.clone());
         Ok((again, readmitted))
+    }
+
+    /// [`Self::connect_admitting`] for a listing the daemon's pool judged
+    /// first, as [`Scenario::mine_admitted`] judges one: the pool admits
+    /// every body or the block is never formed, and the block lists the
+    /// bodies the pool admitted, in that order (`CHAIN_FORGE.md` §11.4).
+    /// The block records [`PoolPassage::Admitted`].
+    ///
+    /// # Errors
+    ///
+    /// [`ListingFault::Pool`] for the first body the pool refuses, or
+    /// [`ListingFault::Step`] for a block that did not land.
+    ///
+    /// # Panics
+    ///
+    /// If the block lists other bodies than the pool admitted.
+    pub async fn connect_admitting_pooled(
+        &mut self,
+        listed: Vec<Transaction>,
+    ) -> Result<(Mined, Vec<shekyl_chain_rules::Admitted>), ListingFault> {
+        self.scenario
+            .admit(&listed)
+            .await
+            .map_err(ListingFault::Pool)?;
+        let offered: Vec<_> = listed.iter().map(|tx| tx.txid_parts().hash).collect();
+        let (mut block, admitted) = self
+            .connect_admitting(listed)
+            .await
+            .map_err(ListingFault::Step)?;
+        let connected: Vec<_> = block
+            .template
+            .transactions
+            .iter()
+            .map(|tx| tx.txid_parts().hash)
+            .collect();
+        assert_eq!(
+            connected, offered,
+            "the block lists the transactions the pool admitted"
+        );
+        block.pool_passage = PoolPassage::Admitted;
+        self.chain
+            .last_mut()
+            .expect("the block just connected")
+            .pool_passage = PoolPassage::Admitted;
+        Ok((block, admitted))
     }
 
     /// Empty blocks until `to` is the next height. Each goes through
