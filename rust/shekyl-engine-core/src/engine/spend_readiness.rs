@@ -37,9 +37,9 @@ pub(crate) enum Unserved {
     /// One input the tree cannot serve yet: not registered under its key,
     /// or registered and not resolved to a drained position.
     Input(Gindex),
-    /// The spend's reference block has left the snapshot ring: an ingest
-    /// ran the tree ahead of the ledger. No input can be served at that
-    /// reference until the ledger catches up and moves it.
+    /// The spend's reference block is below the snapshot ring's oldest row:
+    /// an ingest ran the tree ahead of the ledger. No input can be served at
+    /// that reference until the ledger catches up and moves it.
     Reference,
 }
 
@@ -50,9 +50,11 @@ pub(crate) fn unserved(err: &CurveTreeHandleError) -> Option<Unserved> {
             ClientError::OutputNotRegistered { gindex, .. }
             | ClientError::OutputNotDrained { gindex, .. },
         ) => Some(Unserved::Input(*gindex)),
-        CurveTreeHandleError::Client(ClientError::ReferenceOutsideSnapshotRing { .. }) => {
+        CurveTreeHandleError::Client(ClientError::ReferenceBelowSnapshotRing { .. }) => {
             Some(Unserved::Reference)
         }
+        // A ring with no row at a height it should hold is a hole, which no
+        // amount of syncing writes: a fault, as `None` reports it.
         _ => None,
     }
 }

@@ -155,18 +155,20 @@ fn client_reanchor_class(err: &ClientError) -> ClientReanchorClass {
         // reconcile step, and a new outcome submit cannot honor would be a
         // remedy in name only. The reservation stays; the registrant owns
         // the reconcile.
-        // `ReferenceOutsideSnapshotRing` meets a height
-        // `two_sided_reference_height` already chose, at most `REBUILD_AT`
-        // behind the tip. The ring covers
+        // `SnapshotRingHole` and `ReferenceBelowSnapshotRing` meet a height
+        // `two_sided_reference_height` already chose from the tree's own
+        // tip, at most `REBUILD_AT` behind it. The ring covers
         // `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`. A miss inside that window is
-        // a hole, and retrying the same height does not write the row.
+        // a hole, and retrying the same height does not write the row; a
+        // ring that does not reach that far back is the same defect.
         // `ReferenceResyncing` is the actor-stopped outcome, which this is
         // not: the actor answered.
         ClientError::PathRootMismatch { .. }
         | ClientError::CaptureIdentitiesIncomplete { .. }
         | ClientError::OwnedPositionDrift { .. }
         | ClientError::CaptureMissing { .. }
-        | ClientError::ReferenceOutsideSnapshotRing { .. } => ClientReanchorClass::Terminal,
+        | ClientError::ReferenceBelowSnapshotRing { .. }
+        | ClientError::SnapshotRingHole { .. } => ClientReanchorClass::Terminal,
         // A body that does not decode is corruption: delete the store and
         // rebuild it. Io, a lock held elsewhere, and an internal fault have
         // different remedies, and they stay on the reselection arm below.
@@ -383,15 +385,21 @@ mod reanchor_classification_tests {
     /// The actor answered. The reservation stays.
     #[test]
     fn a_hole_in_the_snapshot_ring_keeps_the_reservation() {
-        let err = CurveTreeHandleError::Client(ClientError::ReferenceOutsideSnapshotRing {
-            height: shekyl_curve_tree::BlockHeight::from_raw(5),
-        });
-        match map_handle_err_to_reanchor(&err) {
-            ReanchorError::Failed(_) => {}
-            other => panic!(
-                "a missing snapshot at the fresh reference is a hole, not a \
-                 cue to pick another input or to wait for a resync; got {other:?}"
-            ),
+        let height = shekyl_curve_tree::BlockHeight::from_raw(5);
+        for missed in [
+            ClientError::SnapshotRingHole { height },
+            ClientError::ReferenceBelowSnapshotRing {
+                height,
+                oldest: shekyl_curve_tree::BlockHeight::from_raw(6),
+            },
+        ] {
+            match map_handle_err_to_reanchor(&CurveTreeHandleError::Client(missed)) {
+                ReanchorError::Failed(_) => {}
+                other => panic!(
+                    "a missing snapshot at the fresh reference is a hole, not a \
+                     cue to pick another input or to wait for a resync; got {other:?}"
+                ),
+            }
         }
     }
 

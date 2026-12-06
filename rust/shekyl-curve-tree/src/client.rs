@@ -191,19 +191,37 @@ pub enum ClientError {
         /// The output key this client holds at that `gindex`.
         got: OneTimePubkey,
     },
-    /// The reference height has no frontier snapshot, so the open chunks of
-    /// a captured path cannot be read at it.
+    /// The reference height is below the oldest row of the frontier-snapshot
+    /// ring, so the open chunks of a captured path cannot be read at it: the
+    /// tree has ingested past it.
     ///
     /// The ring holds `[tip - horizon, tip]` with the horizon at
     /// `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` (720), and the daemon rejects a
-    /// reference older than `REFERENCE_BLOCK_MAX_AGE` (100) blocks. A
-    /// reference past that horizon is one the daemon would refuse, and
-    /// rebuilding the tree from every drained leaf to serve it is not worth
-    /// the read. A miss *inside* the horizon is a hole: the height was
-    /// ingested, and reading it again does not write the row. Re-anchor
-    /// treats both as terminal. The unregistered route never reaches this
+    /// reference older than `REFERENCE_BLOCK_MAX_AGE` (100) blocks, so a
+    /// reference this old is one the daemon would refuse. Rebuilding the
+    /// tree from every drained leaf to serve it is not worth the read.
+    ///
+    /// A spend meets it when the tree's ingest has run more than the horizon
+    /// ahead of the ledger the spend took its reference from (`CA-7`). That
+    /// passes: once the ledger catches up, the next spend's reference is in
+    /// the ring. Re-anchor picks its height from the tree's own tip, so for
+    /// it this is terminal. The unregistered route never reaches this
     /// error; it rebuilds before the snapshot is consulted.
-    ReferenceOutsideSnapshotRing {
+    ReferenceBelowSnapshotRing {
+        /// The reference height asked for.
+        height: BlockHeight,
+        /// The ring's oldest row.
+        oldest: BlockHeight,
+    },
+    /// The frontier-snapshot ring has no row at a reference height it should
+    /// hold: one at or above its oldest row and no higher than the ingested
+    /// tip, or any such height when the ring holds no row at all.
+    ///
+    /// A hole: the height was ingested, and reading it again does not write
+    /// the row. Every caller treats it as terminal, the spend included. The
+    /// unregistered route never reaches this error; it rebuilds before the
+    /// snapshot is consulted.
+    SnapshotRingHole {
         /// The reference height asked for.
         height: BlockHeight,
     },
@@ -501,7 +519,8 @@ impl ClientError {
             // disagreement, not an open-time outcome.
             ClientError::RegistrationIdentityMismatch { .. }
             | ClientError::OwnedPositionDrift { .. }
-            | ClientError::ReferenceOutsideSnapshotRing { .. }
+            | ClientError::ReferenceBelowSnapshotRing { .. }
+            | ClientError::SnapshotRingHole { .. }
             | ClientError::CaptureMissing { .. }
             | ClientError::RootMismatch { .. }
             | ClientError::PathRootMismatch { .. }
@@ -1746,7 +1765,7 @@ impl CurveTreeClient {
     /// Heights the snapshot ring currently covers, or `None` when it is
     /// empty — the snapshot tier's `HeightSpan`, read off the rows it has.
     /// These are the reference heights a spend's paths can be assembled at
-    /// (`ReferenceOutsideSnapshotRing` refuses any other).
+    /// ([`Self::snapshot_miss`] refuses any other).
     ///
     /// # Errors
     ///
@@ -1755,6 +1774,22 @@ impl CurveTreeClient {
         self.store
             .frontier_snapshot_span()
             .map_err(ClientError::from)
+    }
+
+    /// The refusal for a reference height the ring has no row at, read
+    /// against the span the ring holds:
+    /// [`ClientError::ReferenceBelowSnapshotRing`] below its oldest row,
+    /// [`ClientError::SnapshotRingHole`] anywhere else, and the store's own
+    /// error when the span cannot be read. The caller has already refused a
+    /// height above the ingested tip.
+    pub(crate) fn snapshot_miss(&self, height: BlockHeight) -> ClientError {
+        match self.snapshot_span() {
+            Ok(Some((oldest, _))) if height < oldest => {
+                ClientError::ReferenceBelowSnapshotRing { height, oldest }
+            }
+            Ok(_) => ClientError::SnapshotRingHole { height },
+            Err(err) => err,
+        }
     }
 
     /// The root a block built on the current tip commits to

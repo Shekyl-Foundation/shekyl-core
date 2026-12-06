@@ -552,8 +552,9 @@ mod tests {
         for declined in [
             ClientError::OutputNotRegistered { gindex, output_key },
             ClientError::OutputNotDrained { gindex, output_key },
-            ClientError::ReferenceOutsideSnapshotRing {
+            ClientError::ReferenceBelowSnapshotRing {
                 height: shekyl_curve_tree::BlockHeight::from_raw(9),
+                oldest: shekyl_curve_tree::BlockHeight::from_raw(10),
             },
         ] {
             let syncing: DrainToPrincipalError = DrainRequestError::Drain(
@@ -567,6 +568,14 @@ mod tests {
         )
         .into();
         assert!(matches!(poisoned, DrainToPrincipalError::State { .. }));
+        // A hole in the ring is not a reference the ledger will move past.
+        let hole: DrainToPrincipalError = DrainRequestError::Drain(DrainOrchestrationError::Tree(
+            CurveTreeHandleError::Client(ClientError::SnapshotRingHole {
+                height: shekyl_curve_tree::BlockHeight::from_raw(9),
+            }),
+        ))
+        .into();
+        assert!(matches!(hole, DrainToPrincipalError::State { .. }));
 
         let zero: DrainToPrincipalError =
             DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest))

@@ -1696,14 +1696,16 @@ fn an_owned_leaf_in_the_open_leaf_chunk_assembles_from_the_tail() {
     assert!(sparse.diagnose().is_ok(), "diagnose agrees with the fold");
 }
 
-/// A reference height the ring no longer holds is refused by name.
+/// A reference height below the ring's oldest row is refused by name, with
+/// that row.
 ///
-/// Reachable only for a reference the daemon would reject as too old — the
-/// ring keeps 720 blocks and the daemon accepts 100 — so the refusal is not
-/// a limitation a spend can meet. The alternative was to rebuild the tree
-/// from every drained leaf to serve a reference that cannot be submitted.
+/// The ring keeps 720 blocks and the daemon accepts a reference 100 old, so
+/// the daemon would reject this reference. The alternative was to rebuild
+/// the tree from every drained leaf to serve a reference that cannot be
+/// submitted. A wallet meets it when the tree has ingested that far ahead of
+/// the ledger its reference came from.
 #[test]
-fn a_reference_outside_the_ring_is_refused() {
+fn a_reference_below_the_ring_is_refused() {
     let (mut client, tip) = drained_chunks(&[OWNED_POSITION]);
     let input = input_at(&client, tip, OWNED_POSITION);
     let reference = reference_at(&client, tip);
@@ -1720,11 +1722,54 @@ fn a_reference_outside_the_ring_is_refused() {
         "the fixture must have evicted the reference height's row"
     );
 
+    let (oldest, _) = client
+        .snapshot_span()
+        .expect("ring reads")
+        .expect("the ring holds the new rows");
+    assert!(
+        tip < oldest,
+        "the fixture must leave the reference below the ring"
+    );
     match client.assemble_paths(std::slice::from_ref(&input), &reference) {
-        Err(crate::ClientError::ReferenceOutsideSnapshotRing { height }) => {
+        Err(crate::ClientError::ReferenceBelowSnapshotRing {
+            height,
+            oldest: named,
+        }) => {
+            assert_eq!(height, tip, "the refusal names the height");
+            assert_eq!(named, oldest, "and the ring's oldest row");
+        }
+        other => panic!("expected ReferenceBelowSnapshotRing, got {other:?}"),
+    }
+}
+
+/// A reference height inside the ring's span with no row is a hole, refused
+/// as one and not as a reference the ring has moved past: reading it again
+/// does not write the row, so no caller waits for it.
+#[test]
+fn a_hole_inside_the_ring_is_refused_as_a_hole() {
+    let (mut client, tip) = drained_chunks(&[OWNED_POSITION]);
+    let input = input_at(&client, tip, OWNED_POSITION);
+    let reference = reference_at(&client, tip);
+    // One more block, so the reference's row has rows on both sides.
+    let next = tip + BlockCount::ONE;
+    ingest_range(&mut client, next, next, &[]);
+    client
+        .test_set_snapshot(tip, None)
+        .expect("the test deletes the reference's row");
+    let (oldest, newest) = client
+        .snapshot_span()
+        .expect("ring reads")
+        .expect("the ring keeps its other rows");
+    assert!(
+        oldest < tip && tip < newest,
+        "the fixture must leave the hole inside the span"
+    );
+
+    match client.assemble_paths(std::slice::from_ref(&input), &reference) {
+        Err(crate::ClientError::SnapshotRingHole { height }) => {
             assert_eq!(height, tip, "the refusal names the height");
         }
-        other => panic!("expected ReferenceOutsideSnapshotRing, got {other:?}"),
+        other => panic!("expected SnapshotRingHole, got {other:?}"),
     }
 }
 

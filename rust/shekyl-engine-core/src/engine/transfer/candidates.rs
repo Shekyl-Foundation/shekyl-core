@@ -171,15 +171,12 @@ impl SelectionFunds {
         )
     }
 
-    /// [`SendError::SpendUnavailableRebuilding`] with every selected input
-    /// moved from spendable to waiting: the tree can serve none of them at
-    /// the build's reference, which has left its snapshot ring.
+    /// [`SendError::SpendUnavailableRebuilding`] with every candidate moved
+    /// from spendable to waiting: the build's reference has left the tree's
+    /// snapshot ring, and every candidate was admitted at that one
+    /// reference, so the tree can serve none of them, selected or not.
     pub(super) fn none_ready(&self) -> SendError {
-        self.waiting(
-            self.selected
-                .iter()
-                .fold(0u64, |total, (_, amount)| total.saturating_add(*amount)),
-        )
+        self.waiting(self.spendable_now)
     }
 
     /// The refusal with `amount` moved from spendable to waiting.

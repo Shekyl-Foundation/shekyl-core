@@ -615,7 +615,8 @@ impl CurveTreeClient {
     /// leaf at the reference height. [`ClientError::IdentityMismatch`] if the
     /// leaf at a `gindex` does not carry the expected `(output_key, commitment)`.
     /// [`ClientError::OutputNotRegistered`] if an input was never registered.
-    /// [`ClientError::ReferenceOutsideSnapshotRing`],
+    /// [`ClientError::ReferenceBelowSnapshotRing`],
+    /// [`ClientError::SnapshotRingHole`],
     /// [`ClientError::SnapshotLeafCountMismatch`], [`ClientError::CaptureMissing`],
     /// and [`ClientError::Frontier`] when the snapshot or the held captures cannot
     /// serve the path. A path that does not fold onto the root is not an
@@ -691,9 +692,11 @@ impl CurveTreeClient {
     /// [`ClientError::OutputNotDrained`] if that position is at or above the
     /// drained count at the reference height, or the pair is held with no
     /// position yet;
-    /// [`ClientError::ReferenceOutsideSnapshotRing`] if the ring has no row
-    /// there; [`ClientError::SnapshotLeafCountMismatch`] if the row's count
-    /// is not the height's (C3); [`ClientError::CaptureMissing`] if a closed
+    /// [`ClientError::ReferenceBelowSnapshotRing`] if the reference is below
+    /// the ring's oldest row; [`ClientError::SnapshotRingHole`] if the ring
+    /// has no row there otherwise;
+    /// [`ClientError::SnapshotLeafCountMismatch`] if the row's count is not
+    /// the height's (C3); [`ClientError::CaptureMissing`] if a closed
     /// chunk's row lacks the layer; [`ClientError::IdentityMismatch`] if the
     /// leaf at the position does not carry the input's `(O, C)`;
     /// [`ClientError::Store`] on a read failure. The fold onto the root is
@@ -745,9 +748,9 @@ impl CurveTreeClient {
 
         // The gate's own snapshot, already checked against this height's
         // drained count (C3): the batch reads the ring row once.
-        let snapshot = snapshot.ok_or(ClientError::ReferenceOutsideSnapshotRing {
-            height: reference.height,
-        })?;
+        let Some(snapshot) = snapshot else {
+            return Err(self.snapshot_miss(reference.height));
+        };
         let open = snapshot
             .open_branches()
             .map_err(|source| ClientError::Frontier {

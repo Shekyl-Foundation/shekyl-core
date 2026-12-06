@@ -1066,14 +1066,14 @@ async fn an_output_the_tree_does_not_serve_is_left_out_and_counted_as_syncing() 
 
 /// The backstop's refusal moves the declined input from spendable to
 /// waiting and keeps every other figure the selection counted; a reference
-/// the ring has dropped moves every selected input; a failure that is
-/// neither is not read as one.
+/// the ring has dropped moves every candidate, the unselected ones too; a
+/// hole in the ring and a failure that is neither are not read as either.
 #[test]
 fn the_backstop_counts_the_declined_input_as_syncing() {
     use shekyl_curve_tree::Gindex;
     let funds = super::candidates::SelectionFunds {
         needed: 60_000,
-        spendable_now: 80_000,
+        spendable_now: 120_000,
         pending_rebuild: 5_000,
         selected: vec![(Gindex::from_raw(0), 50_000), (Gindex::from_raw(1), 30_000)],
     };
@@ -1084,7 +1084,7 @@ fn the_backstop_counts_the_declined_input_as_syncing() {
             pending_rebuild,
         } => assert_eq!(
             (needed, spendable_now, pending_rebuild),
-            (60_000, 50_000, 35_000)
+            (60_000, 90_000, 35_000)
         ),
         other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
     }
@@ -1101,12 +1101,19 @@ fn the_backstop_counts_the_declined_input_as_syncing() {
     );
     assert_eq!(unserved(&CurveTreeHandleError::Unavailable), None);
 
-    // A reference the ring has dropped since the selection read it: none
-    // of the selected inputs can be served there, so all of them wait.
-    let evicted = CurveTreeHandleError::Client(ClientError::ReferenceOutsideSnapshotRing {
+    // A reference the ring has dropped since the selection read it: no
+    // candidate can be served there, selected or not, so all of them wait.
+    let evicted = CurveTreeHandleError::Client(ClientError::ReferenceBelowSnapshotRing {
         height: shekyl_curve_tree::BlockHeight::from_raw(14),
+        oldest: shekyl_curve_tree::BlockHeight::from_raw(15),
     });
     assert_eq!(unserved(&evicted), Some(Unserved::Reference));
+    // A ring missing a row it should hold is a hole, which syncing does not
+    // write: a fault, not a wait.
+    let hole = CurveTreeHandleError::Client(ClientError::SnapshotRingHole {
+        height: shekyl_curve_tree::BlockHeight::from_raw(14),
+    });
+    assert_eq!(unserved(&hole), None);
     match funds.none_ready() {
         SendError::SpendUnavailableRebuilding {
             needed,
@@ -1114,7 +1121,7 @@ fn the_backstop_counts_the_declined_input_as_syncing() {
             pending_rebuild,
         } => assert_eq!(
             (needed, spendable_now, pending_rebuild),
-            (60_000, 0, 85_000)
+            (60_000, 0, 125_000)
         ),
         other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
     }
@@ -4641,7 +4648,7 @@ async fn a_rollback_the_refresh_does_not_finish_leaves_the_balance_agreeing_with
 /// An ingest publishes the readiness it leaves, including the ring's span
 /// (`CA-7`): during a long refresh the tree ingests far past the ledger
 /// before the merge, and its snapshot ring drops the ledger's reference
-/// block, which assembly then refuses (`ReferenceOutsideSnapshotRing`). The
+/// block, which assembly then refuses (`ReferenceBelowSnapshotRing`). The
 /// balance must say so with selection, though nothing but ingests ran since
 /// the last publication.
 #[tokio::test]
