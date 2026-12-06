@@ -69,7 +69,7 @@ fn main() {
 }
 
 // The probe is Win32 calls end to end, so the module allows `unsafe_code`;
-// each block carries its own `// SAFETY:` comment.
+// each unsafe block carries its own safety comment.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod probe {
