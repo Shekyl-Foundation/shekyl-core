@@ -40,9 +40,8 @@ New functionality:
 
 - **`#![deny(unsafe_code)]` at the crate level.** Logic does not need
   `unsafe`. An exception is a reviewed, scoped block with a `SAFETY`
-  comment. The only
-  crate-level allows are the two RandomX C-reference crates rule 45
-  names.
+  comment, allowed on the item or module that makes the call; no crate
+  lifts the deny at its root (rule 45; core rule 145, which names the gate).
 - **Pin Rust dependency versions in `Cargo.lock`.** Audit new crate additions
   with `cargo audit`.
 - **Cross-compilation must work:** verify `rust/xtask/matrix.toml` handles new
