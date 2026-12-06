@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use shekyl_p2p::{LinkTally, OriginVerdict, PathFact, PerConnector, SupervisorFeeds};
 use shekyl_timing_engine::{Clock, ManualClock, Tick};
-use shekyl_tor_supervisor::{instance_inbox as inbox, HostInput, InstanceInbox, InstanceOwner};
+use shekyl_tor_supervisor::instance_inbox as inbox;
+#[cfg(unix)]
+use shekyl_tor_supervisor::{HostInput, InstanceInbox, InstanceOwner};
 
 use super::super::super::feeds;
 use super::{node_inbox, NodeArrival, NodeCells, NodeInbox, NodeOwner, NodeWoken};
