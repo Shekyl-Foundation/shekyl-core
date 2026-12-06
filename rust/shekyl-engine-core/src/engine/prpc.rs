@@ -10,8 +10,8 @@
 //! enrolled channel (RT-W12 D1: there is no plaintext target). A channel
 //! failure stays a channel failure.
 
-use shekyl_rpc_client::{Rpc, WalletChannelFault};
-use shekyl_rpc_transport::{DaemonTarget, DaemonTransport};
+use shekyl_rpc_client::{DaemonFault, Rpc};
+use shekyl_rpc_transport::{DaemonTarget, DaemonTransport, ResolveFault};
 use std::time::Duration;
 
 /// A chain reader selected by the wallet for its persona.
@@ -20,11 +20,12 @@ pub(crate) trait WalletChainReader: Rpc {}
 impl WalletChainReader for DaemonTransport {}
 
 /// Why a persona read could not open its daemon: the enrolled channel
-/// refused, or its key, bundle or service record could not be read.
+/// refused, or its key, bundle or service record could not be read, or
+/// this computer's node is a service that publishes no channel.
 #[derive(Debug)]
 pub(crate) struct ChainOpen {
-    /// The operator sentence.
-    pub(crate) fault: WalletChannelFault,
+    /// The operator sentence: a channel fault, or the service's.
+    pub(crate) fault: DaemonFault,
     /// The leg or the local cause, for a log; empty when the sentence
     /// already says everything.
     pub(crate) detail: String,
@@ -45,8 +46,18 @@ impl ChainOpen {
 
     fn from_channel(fault: &shekyl_rpc_transport::channel::ChannelFault) -> Self {
         Self {
-            fault: fault.wallet_fault(),
+            fault: DaemonFault::Channel(fault.wallet_fault()),
             detail: fault.place().unwrap_or_default(),
+        }
+    }
+
+    fn from_resolve(fault: &ResolveFault) -> Self {
+        match fault {
+            ResolveFault::Channel(fault) => Self::from_channel(fault),
+            ResolveFault::Service(view) => Self {
+                fault: DaemonFault::Service(*view),
+                detail: String::new(),
+            },
         }
     }
 }
@@ -66,7 +77,7 @@ pub(crate) async fn open_chain_reader(
 ) -> Result<DaemonTransport, ChainOpen> {
     daemon
         .resolve()
-        .map_err(|fault| ChainOpen::from_channel(&fault))?
+        .map_err(|fault| ChainOpen::from_resolve(&fault))?
         .admit(request_timeout)
         .await
         .map_err(|fault| ChainOpen::from_channel(&fault))

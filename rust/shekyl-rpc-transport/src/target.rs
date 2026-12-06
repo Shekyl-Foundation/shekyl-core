@@ -89,6 +89,33 @@ impl std::fmt::Debug for DaemonTarget {
     }
 }
 
+/// Why a target did not resolve to a door.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolveFault {
+    /// The channel's own parts: the account key, the bundle, or a service
+    /// record that cannot be used.
+    Channel(channel::ChannelFault),
+    /// This computer's node runs as a service and publishes no channel, so
+    /// a wallet has no door to it: the fact [`local::LocalFault::Service`]
+    /// says on the owner's leg, with the record's `view` as it names it.
+    Service(Option<std::net::SocketAddr>),
+}
+
+impl From<channel::ChannelFault> for ResolveFault {
+    fn from(fault: channel::ChannelFault) -> Self {
+        Self::Channel(fault)
+    }
+}
+
+impl From<ResolveFault> for RpcError {
+    fn from(fault: ResolveFault) -> Self {
+        match fault {
+            ResolveFault::Channel(fault) => fault.into(),
+            ResolveFault::Service(view) => Self::Service(view),
+        }
+    }
+}
+
 /// The enrolled channel for a local service, or `None` when the owner
 /// rendezvous is the door.
 ///
@@ -99,13 +126,15 @@ impl std::fmt::Debug for DaemonTarget {
 ///
 /// # Errors
 ///
-/// A malformed or unreadable service record, a channel that is not loopback,
-/// an unusable bundle, or an account identity that needs enrollment.
+/// [`ResolveFault::Service`] for a service that publishes no channel;
+/// otherwise [`ResolveFault::Channel`]: a malformed or unreadable service
+/// record, a channel that is not loopback, an unusable bundle, or an
+/// account identity that needs enrollment.
 pub fn service_channel(
     local: &local::LocalTarget,
     network: shekyl_network::Network,
     key_file: Option<&std::path::Path>,
-) -> Result<Option<channel::ChannelTarget>, channel::ChannelFault> {
+) -> Result<Option<channel::ChannelTarget>, ResolveFault> {
     if let Some(owner) = local.path() {
         match std::fs::symlink_metadata(owner) {
             Ok(_) => return Ok(None),
@@ -114,31 +143,32 @@ pub fn service_channel(
                 return Err(channel::ChannelFault::Local(format!(
                     "cannot inspect the owner rendezvous {}: {error}",
                     owner.display()
-                )))
+                ))
+                .into())
             }
         }
     }
     let Some(record) = local.service()? else {
         return Ok(None);
     };
-    let service = record.channel.ok_or_else(|| {
-        channel::ChannelFault::Local(
-            "the local service has no channel listener. Set rpc-listen on the node to a loopback address"
-                .into(),
-        )
-    })?;
+    let Some(service) = record.channel else {
+        return Err(ResolveFault::Service(record.view));
+    };
     // The record names an address and no proxy. The leg is what "this
     // computer" means, the same predicate a configured channel uses.
     let leg = channel::Leg::ip(service.address, None);
     if !leg.on_this_computer() {
         return Err(channel::ChannelFault::Local(
             "the service record must name a loopback channel".into(),
-        ));
+        )
+        .into());
     }
     let bundle = channel::bundle_from_bytes(&service.bundle).ok_or_else(|| {
         channel::ChannelFault::Local("the local service published an invalid channel bundle".into())
     })?;
-    channel::account_target(network, leg, bundle, key_file).map(Some)
+    Ok(Some(channel::account_target(
+        network, leg, bundle, key_file,
+    )?))
 }
 
 impl DaemonTarget {
@@ -158,9 +188,9 @@ impl DaemonTarget {
     ///
     /// # Errors
     ///
-    /// [`channel::ChannelFault`]: the account key, the bundle, or the local
-    /// service record.
-    pub fn resolve(&self) -> Result<ResolvedDaemon, channel::ChannelFault> {
+    /// [`ResolveFault`]: the account key, the bundle, or the local service
+    /// record; or a service that publishes no channel.
+    pub fn resolve(&self) -> Result<ResolvedDaemon, ResolveFault> {
         match self {
             Self::Channel {
                 network,
@@ -242,6 +272,41 @@ mod tests {
     use super::*;
     use shekyl_network::Network;
     use shekyl_rpc_rendezvous::Instance;
+
+    /// **A service that publishes no channel is said as the service it is**,
+    /// not as an unreadable key or bundle: `service_channel` refuses it as
+    /// [`ResolveFault::Service`], which every client says in the service's
+    /// own words ([`RpcError::Service`], as the owner's leg says it). Red
+    /// edit: refuse it as `ChannelFault::Local` again.
+    #[test]
+    fn a_service_with_no_channel_is_the_service_s_refusal() {
+        let owner = tempfile::tempdir().unwrap();
+        let service = tempfile::tempdir().unwrap();
+        let local = local::LocalTarget::test_override(
+            Network::Regtest,
+            &Instance::Default,
+            Some(owner.path()),
+            Some(service.path()),
+        );
+        std::fs::write(
+            shekyl_rpc_rendezvous::service_record_path(
+                service.path(),
+                &Network::Regtest.network_id(),
+                &Instance::Default,
+            ),
+            shekyl_rpc_rendezvous::ServiceRecord {
+                channel: None,
+                view: None,
+            }
+            .bytes(),
+        )
+        .unwrap();
+        let Err(fault) = service_channel(&local, Network::Regtest, None) else {
+            panic!("a service with no channel is no door");
+        };
+        assert_eq!(fault, ResolveFault::Service(None));
+        assert!(matches!(RpcError::from(fault), RpcError::Service(None)));
+    }
 
     /// A wallet session opens while its node is down, on the channel as on
     /// the owner socket; a chain read admits the channel first,

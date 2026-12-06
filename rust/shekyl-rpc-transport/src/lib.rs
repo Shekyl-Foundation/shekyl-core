@@ -30,7 +30,7 @@ mod target;
 pub mod wallet_http;
 
 use http_client::{error_chain, HttpClient, HttpError};
-pub use target::{service_channel, DaemonTarget, ResolvedDaemon};
+pub use target::{service_channel, DaemonTarget, ResolveFault, ResolvedDaemon};
 
 /// A failure of a view reader's connection, classified where it is raised.
 /// [`HttpRpc`] folds it into its [`RpcError`].
