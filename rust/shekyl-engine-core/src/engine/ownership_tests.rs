@@ -11,6 +11,7 @@ use shekyl_curve_tree::BlockHeight;
 use shekyl_engine_state::pscan_cursor::PScanCursor;
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PFundingOutputRecord, PScanState};
 use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
+use shekyl_types::BlockCount;
 
 use super::*;
 use crate::engine::test_support::{
@@ -396,11 +397,22 @@ async fn a_detection_spent_within_the_same_result_is_held_until_the_spend_is_fin
     let set = engine.owned_outputs(&result);
     assert_eq!(set.outputs, vec![pair], "a shallow spend is held");
 
+    // The edge: with the result's last block `margin` above the spend, the
+    // spend's block is the deepest a reorg still replaces; one block later
+    // it is past every reorg.
     let mut deep = scan_result(CHAIN, &[5]).await;
     deep.spent_key_images = result.spent_key_images.clone();
-    deep.processed_height_range.end = BlockHeight::from_raw(
+    let last_reachable = BlockHeight::from_raw(
         spent_at.to_raw() + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS,
     );
+    deep.processed_height_range.end = last_reachable;
+    let set = engine.owned_outputs(&deep);
+    assert_eq!(
+        set.outputs,
+        vec![pair],
+        "a spend a full-depth reorg still replaces is held"
+    );
+    deep.processed_height_range.end = last_reachable.saturating_add(BlockCount::ONE);
     let set = engine.owned_outputs(&deep);
     assert!(set.outputs.is_empty(), "a final spend is not offered");
 
@@ -468,7 +480,16 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
         vec![pair],
         "a row whose spend this result observed is held while the spend is shallow"
     );
-    let final_at = BlockHeight::from_raw(2 + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS);
+    let reachable_at =
+        BlockHeight::from_raw(2 + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS);
+    let final_at = reachable_at.saturating_add(BlockCount::ONE);
+    spending.processed_height_range.end = reachable_at;
+    let set = engine.owned_outputs(&spending);
+    assert_eq!(
+        set.outputs,
+        vec![pair],
+        "held while a full-depth reorg still replaces the spend"
+    );
     spending.processed_height_range.end = final_at;
     let set = engine.owned_outputs(&spending);
     assert!(set.outputs.is_empty(), "and not once it is final");
@@ -494,7 +515,27 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
     );
     flag(Some(2));
     assert_eq!(at(BlockHeight::from_raw(2)).outputs, vec![pair]);
+    assert_eq!(at(reachable_at).outputs, vec![pair]);
     assert!(at(final_at).outputs.is_empty());
+}
+
+/// The load reads the same edge from the saved tip, which is the last
+/// block it has seen: a spend `depth − 1` below the tip is one a
+/// full-depth reorg replaces, and the daemon retires alternatives only at
+/// or below `tip − depth` (its death rule), so that block is the first
+/// final one.
+#[test]
+fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
+    let depth = shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS;
+    let synced = BlockHeight::from_raw(10_000);
+    let held_at = synced.saturating_add(BlockCount::ONE);
+    let at_depth = |below_tip: u64| BlockHeight::from_raw(synced.to_raw() - below_tip);
+    assert!(!super::spend_is_final(held_at, at_depth(depth - 1)));
+    assert!(super::spend_is_final(held_at, at_depth(depth)));
+    assert!(
+        !super::spend_is_final(held_at, held_at),
+        "a spend at the clock is not final"
+    );
 }
 
 /// A reorg rebinds gindexes, so the registration is made after the

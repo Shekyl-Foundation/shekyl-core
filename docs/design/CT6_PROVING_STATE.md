@@ -1677,10 +1677,13 @@ that never reconciled.
 
 **Held until the spend is final** (`CA-7`, Rick 2026-12-04). A ledger output
 or detection stays in the offer while it is unspent, and after its spend until
-the spend is `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` deep, judged from the
-ledger's flag and height or the result's observed key images; a reorg inside
-that margin makes it spendable again. Past the margin the refresh stops naming
-it. Every whole offer, the first after open included, ends in the client's
+no reorg can replace the spend's block, judged from the ledger's flag and
+height or the result's observed key images; a reorg that replaces it makes the
+output spendable again. A reorg replaces at most
+`SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` blocks (the daemon retires the
+alternatives at or below `tip − depth`), so the spend is final once its block
+is at or below the last block the offer has seen minus that depth. Past that
+the refresh stops naming it. Every whole offer, the first after open included, ends in the client's
 sweep (`CurveTreeClient::sweep_captures`): a registration the offer neither
 names nor expects leaves the registry, and every captured chunk that no
 remaining registration is due is deleted, from the table and the held set,

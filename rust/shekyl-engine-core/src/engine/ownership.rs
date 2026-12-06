@@ -324,11 +324,18 @@ pub(crate) async fn curve_tree_sync_owned(
 type LedgerRow = (OwnedOutput, Option<KeyImage>, Option<bool>);
 
 /// Whether a spend seen at `spent_at` is final for an offer made at
-/// `held_at`: [`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`] deep,
-/// past any reorg that could make the output spendable again.
+/// `held_at`, one past the last block the offer has seen (`synced + 1` at
+/// load, the result's end on a refresh).
+///
+/// Final is below every block a reorg can replace. A reorg replaces at most
+/// [`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`] blocks, the
+/// chain's reorg depth: the daemon retires the alternatives at or below
+/// `tip − depth`, so the block at `tip − depth + 1` is the deepest one a
+/// switch still reaches. With the tip at `held_at − 1`, the spend is final
+/// once `held_at − spent_at` is past the depth.
 fn spend_is_final(held_at: BlockHeight, spent_at: BlockHeight) -> bool {
     held_at.to_raw().saturating_sub(spent_at.to_raw())
-        >= shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS
+        > shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS
 }
 
 /// The ledger's rows below `below`, read for an offer made at `held_at`.
@@ -607,11 +614,12 @@ impl<
     ///    about to reach.
     ///
     /// **Held until the spend is final.** A ledger output or detection stays
-    /// in the offer while it is unspent, and after it is spent until the
-    /// spend is [`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]
-    /// deep at the result's end, because a reorg inside that margin makes it
+    /// in the offer while it is unspent, and after it is spent until no
+    /// reorg can replace the spend's block (`spend_is_final`: below the
+    /// deepest of the last [`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]
+    /// blocks the result has seen), because a reorg that does makes it
     /// spendable again and its captures are what it would spend with. Past
-    /// the margin it leaves the offer, and the tree's sweep deletes its
+    /// that it leaves the offer, and the tree's sweep deletes its
     /// captures (Rick, 2026-12-04: spent rows dropped at confirmed depth).
     /// A spend in flight has no height and is held. "Spent" is read against
     /// this result too: a ledger row the merge has not yet flagged, or a
