@@ -274,15 +274,19 @@ impl ResolvedDaemon {
     /// bundle that is not this node, and a leg that does not answer fail as
     /// this read, with the channel fault's own remedy. The owner socket has
     /// no admission and opens as [`Self::open`] does. The channel's
-    /// connections live on the runtime this is awaited in.
+    /// connections live on `runtime`, as [`Self::open`]'s do.
     ///
     /// # Errors
     ///
     /// The [`channel::ChannelFault`] from the admission.
-    pub async fn admit(self, within: Duration) -> Result<DaemonTransport, channel::ChannelFault> {
+    pub async fn admit(
+        self,
+        runtime: &tokio::runtime::Handle,
+        within: Duration,
+    ) -> Result<DaemonTransport, channel::ChannelFault> {
         match self {
             Self::Channel(target) => Ok(DaemonTransport::Channel(
-                WalletChannel::admit(*target, within).await?,
+                WalletChannel::admit(runtime.clone(), *target, within).await?,
             )),
             Self::Owner(target) => Ok(Self::owner(target, within)),
         }
@@ -353,15 +357,15 @@ mod tests {
         );
         let within = Duration::from_secs(5);
 
-        let session = ResolvedDaemon::Channel(Box::new(target.clone()))
-            .open(&tokio::runtime::Handle::current(), within);
+        let runtime = tokio::runtime::Handle::current();
+        let session = ResolvedDaemon::Channel(Box::new(target.clone())).open(&runtime, within);
         assert!(
             matches!(session, DaemonTransport::Channel(_)),
             "a session does not dial"
         );
 
         let read = ResolvedDaemon::Channel(Box::new(target))
-            .admit(within)
+            .admit(&runtime, within)
             .await;
         assert!(
             read.is_err(),

@@ -66,7 +66,8 @@ impl ChainOpen {
 ///
 /// This computer opens without a dial. An enrolled channel is admitted
 /// here ([`shekyl_rpc_transport::ResolvedDaemon::admit`]), so its fault is
-/// this read's.
+/// this read's. Its connections live on the engine's runtime, the one this
+/// is awaited in.
 ///
 /// # Errors
 ///
@@ -78,7 +79,7 @@ pub(crate) async fn open_chain_reader(
     daemon
         .resolve()
         .map_err(|fault| ChainOpen::from_resolve(&fault))?
-        .admit(request_timeout)
+        .admit(&tokio::runtime::Handle::current(), request_timeout)
         .await
         .map_err(|fault| ChainOpen::from_channel(&fault))
 }

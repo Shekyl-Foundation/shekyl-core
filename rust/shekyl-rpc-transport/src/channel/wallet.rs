@@ -143,9 +143,9 @@ impl WalletChannel {
         self.pool.renew();
     }
 
-    /// Admit the key, then hold the pool, on the runtime this is awaited
-    /// in. `within` bounds the admission and
-    /// every later post. A deadline is [`ChannelFault::Budget`]. The kept
+    /// Admit the key, then hold the pool, on `runtime`, where its
+    /// connections live. `within` bounds the admission and every later
+    /// post. A deadline is [`ChannelFault::Budget`]. The kept
     /// session is parked for the next post, and the body of that post is
     /// not the admission.
     ///
@@ -153,8 +153,12 @@ impl WalletChannel {
     ///
     /// [`ChannelFault`], from the admission: not enrolled, not this node,
     /// not recognised, or the leg did not answer.
-    pub async fn admit(target: ChannelTarget, within: Duration) -> Result<Self, ChannelFault> {
-        let channel = Self::new(tokio::runtime::Handle::current(), target, within);
+    pub async fn admit(
+        runtime: tokio::runtime::Handle,
+        target: ChannelTarget,
+        within: Duration,
+    ) -> Result<Self, ChannelFault> {
+        let channel = Self::new(runtime, target, within);
         match tokio::time::timeout(within, channel.pool.open_kept()).await {
             Ok(Ok(_)) => Ok(channel),
             Ok(Err(fault)) => Err(fault),
