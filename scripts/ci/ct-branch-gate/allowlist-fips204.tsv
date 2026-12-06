@@ -205,3 +205,20 @@
 54b76cf/src/types.rs:75	4d13f5fab467	digest_len's search of the constant OID table for the public hash OID, compared by length then bytes; no secret is live
 54b76cf/src/types.rs:110	e4668f62e69c	the derived Zeroize/ZeroizeOnDrop loop over R's fixed 256 coefficients (drop glue), a back-edge on a fixed count
 54b76cf/src/types.rs:117	dd73dcb5ae81	the derived Zeroize/ZeroizeOnDrop loop over T's fixed 256 coefficients (drop glue, including [[T; 5]; 6]), a back-edge on a fixed count
+
+# The 1.97.1 read of 2026-12-05 (#1628; CRYPTO_AUDIT.md §5): the lines rustc 1.97.1 moved or newly
+# branches on, read in the release twins of every target. The 1.94.0 entries above stay: the GUI
+# still builds at 1.94.0.
+54b76cf/src/conversion.rs:0	5b34a422ea3f	expand_a: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/conversion.rs:0	a66f477b0ffe	fips205 slh_sign_with_rng, whose entry DWARF files under this crate's conversion.rs: the stack probe at the function's entry (aarch64, a `b.gt` loop to an aligned frame: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/encodings.rs:0	1425398fc117	sk_decode: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/hashing.rs:296	913105e18728	expand_a's outer `core::array::from_fn` loop over the constant K (the guard's index test), on the public seed rho
+54b76cf/src/hashing.rs:297	adf33f738a4a	expand_a's inner `core::array::from_fn` loop over the constant L (the guard's index test), on the public seed rho
+54b76cf/src/lib.rs:0	1d2fac1e3029	PublicKey::into_bytes: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/lib.rs:0	ef93650a5404	PrivateKey::into_bytes: the stack probe at the function's entry (aarch64 and x86_64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ml_dsa.rs:0	18391e8ef56e	key_gen: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ml_dsa.rs:0	4633161dcc3c	sign_internal: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ntt.rs:0	1a057b812a86	inv_ntt: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ntt.rs:0	4ead576020b7	HybridEd25519MlDsa::sign: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+54b76cf/src/ntt.rs:0	d7cd4e1f8a16	HybridEd25519MlDsa::sign on x86_64 macOS: its entry stack probe (`movq $0,(%rsp); cmpq %r11,%rsp; jne`, down to the constant frame size), which LLVM 14 attributes to the private key's validate at line 0, inlined at sign_nested's `secret_key.validate()?` (shekyl-crypto-pq signature.rs); the only jump under this binding on any target at rustc 1.97.1; no input is live there
+54b76cf/src/ntt.rs:180	4ff745ed7fdc	loop back-edge of `for i in &mut w_poly.0` over the fixed 256 coefficients (the slice iterator's end test), attributed to the `for` line at rustc 1.97.1 (the exit is :181's)
