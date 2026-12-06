@@ -4,11 +4,11 @@
 # inner-product argument's masked vectors. A new multiexp_vartime call site on a secret reopens CA-5.
 # The first-party round re-keyed every row to the line of the same text; the lines its format pass
 # re-spaced (serai's `0 .. n` ranges, one wrapped statement) were re-read and carry a note.
-shekyl-multiexp/src/batch.rs:46	943c20bb3c1e	BatchVerifier::new: with_capacity's size checks and its loop over a public capacity (verifier side)
-shekyl-multiexp/src/batch.rs:57	60717ebf04e5	BatchVerifier::queue: `self.0.is_empty()` on the public count of queued statements (verifier side)
-shekyl-multiexp/src/batch.rs:61	c1c80a35e1b8	BatchVerifier::queue: the loop drawing a nonzero random batch weight; the weight is the verifier's own randomness over public statements
-shekyl-multiexp/src/batch.rs:100	60d006bffdd2	BatchVerifier::queue: the push and collect over the public pairs of a queued statement (reallocation) (re-read for the first-party format pass, which wrapped this statement over lines 100-106; the same code; the gate's run on the first-party build confirms the line)
-shekyl-multiexp/src/batch.rs:113	d10b36aa74a5	BatchVerifier::verify_vartime: drop and iteration over the public queued statements
+shekyl-multiexp/src/batch.rs:52	943c20bb3c1e	BatchVerifier::new: with_capacity's size checks and its loop over a public capacity (verifier side)
+shekyl-multiexp/src/batch.rs:63	60717ebf04e5	BatchVerifier::queue: `self.0.is_empty()` on the public count of queued statements (verifier side)
+shekyl-multiexp/src/batch.rs:67	c1c80a35e1b8	BatchVerifier::queue: the loop drawing a nonzero random batch weight; the weight is the verifier's own randomness over public statements
+shekyl-multiexp/src/batch.rs:106	60d006bffdd2	BatchVerifier::queue: the push and collect over the public pairs of a queued statement (reallocation) (re-read for the first-party format pass, which wrapped this statement over lines 106-112; the same code; the gate's run on the first-party build confirms the line)
+shekyl-multiexp/src/batch.rs:119	d10b36aa74a5	BatchVerifier::verify_vartime: drop and iteration over the public queued statements
 shekyl-multiexp/src/lib.rs:105	3b8da645bce0	algorithm(len): the Straus/Pippenger choice on the public pair count (the wallet's hash of its own path chunk passes a fixed-width chunk once CA-7 pads it)
 shekyl-multiexp/src/lib.rs:107	f83479345c3f	algorithm(len): the Straus/Pippenger choice on the public pair count (the wallet's hash of its own path chunk passes a fixed-width chunk once CA-7 pads it)
 shekyl-multiexp/src/lib.rs:109	396cfd13df0d	algorithm(len): the Straus/Pippenger choice on the public pair count (the wallet's hash of its own path chunk passes a fixed-width chunk once CA-7 pads it)
