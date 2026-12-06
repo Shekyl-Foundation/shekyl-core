@@ -658,7 +658,8 @@ impl Pool {
     /// the end of the pool's runtime may have come since the session was
     /// given back, or since it was handed. A runtime that has gone is
     /// [`ChannelFault::RuntimeGone`], and a stop is the stop. A session of an
-    /// earlier generation is dropped (`None`), and the lend looks again; it
+    /// earlier generation, or one the node has closed since, is dropped
+    /// (`None`), and the lend looks again; it
     /// joins the waiters anew, at the back, but keeps its place for a
     /// permit.
     fn take_handed(&self, lent: Lent) -> Result<Option<Lent>, ChannelFault> {
@@ -672,7 +673,7 @@ impl Pool {
             }
             state.generation
         };
-        Ok((lent.generation == current).then_some(lent))
+        Ok((lent.generation == current && !lent.session.is_closed()).then_some(lent))
     }
 
     /// One look for a session by a lend. The stop, the parked sessions and

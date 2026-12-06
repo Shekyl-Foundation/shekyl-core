@@ -973,6 +973,54 @@ async fn a_session_handed_before_a_renewal_is_not_lent() {
     drop((held, lent));
 }
 
+/// **A session the node closes after its hand-off is not lent.** At the
+/// cap under the wallet grant, a lend waits; a session is given back,
+/// which hands it over; then the operator lowers the key's ceiling, and the
+/// node closes every session of the key, the handed one too, before the
+/// waiting lend runs again. The lend drops the closed session, waits on,
+/// and is lent a new one under the lowered grant. Red edit: in
+/// `Pool::take_handed`, drop the closed check: the lend is lent the closed
+/// session, under the wallet grant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_the_node_closes_after_its_hand_off_is_not_lent() {
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let pool = pool_to(&served, key, GrantSet::ALL);
+    let mut held = at_the_cap(&served, &pool, &fingerprint).await;
+    let waiting = a_waiting_lend(&pool).await;
+    pool.give_back(held.pop().expect("held"));
+    served
+        .channel
+        .client_set(HOST, fingerprint, &[CeilingWord::View])
+        .expect("lowered");
+    // Every connection's task has seen the node's close once its permit
+    // is back, the handed session's too.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pool.free_places() != shekyl_rpc_channel::SESSIONS_PER_CLIENT {
+        assert!(
+            Instant::now() < deadline,
+            "the node closed the key's sessions"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut lent = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the waiting lend is served")
+        .expect("a new session");
+    lent.session()
+        .confirm()
+        .await
+        .expect("admitted, inside the cap");
+    assert_eq!(
+        lent.session().granted(),
+        Preset::View.grants(),
+        "the lend was given a session opened after the close"
+    );
+    drop((held, lent));
+}
+
 /// **A session handed as the pool's runtime ends is not lent.** The pool
 /// lives on its own runtime, full to the cap; a lend waits, polled on the
 /// node's runtime; a session is given back, which hands it over; then the
