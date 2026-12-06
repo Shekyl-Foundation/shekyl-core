@@ -322,10 +322,10 @@ jobs:
           python3 scripts/ci/check_crypto_closure.py --complete
       - name: every crate root denies unsafe_code (rule 125)
         # Every library and binary root `cargo metadata --no-deps` names
-        # carries `#![deny(unsafe_code)]`; only rule 145's two RandomX
-        # C-reference packages may lift it at their root. A read of the
-        # manifests and the root files, no compile (about a second). The
-        # selftest first, so a scan that reads nothing cannot pass
+        # carries `#![deny(unsafe_code)]`, and no root lifts it again
+        # (rule 145): a site allows `unsafe_code` on its module or item.
+        # A read of the manifests and the root files, no compile (about a
+        # second). The selftest first, so a scan that reads nothing cannot pass
         # (rule 47); two calls, two verdicts (46-shell-gate-exits.mdc).
         run: |
           python3 scripts/ci/check_unsafe_code_denied.py --selftest
