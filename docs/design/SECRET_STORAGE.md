@@ -1,8 +1,8 @@
 # Secret storage — locked pages for the long-lived secret types
 
 **Status:** OPEN — design round (rule 126) not yet run. Scope ruled by Rick,
-2026-11-08 (`SSR-R1`). The work lands after the alpha.12 cut, and the
-`unsafe` scoping PR (`SSR-R2`) follows it. `SSR-Q3`, the transaction key,
+2026-11-08 (`SSR-R1`). The work lands after the alpha.12 cut, and rule 44's
+decoder gate (`SSR-R2`) follows it. `SSR-Q3`, the transaction key,
 is answered ahead of the round (R-21, Rick, 2026-11-15) and built.
 
 This doc is where the round runs. It holds the ruled scope, the inputs and
@@ -21,18 +21,18 @@ the questions the round answers; `SSR-Q3` is the one answered.
   OS-level section names, and the move
   [`36-secret-locality`](../../.cursor/rules/36-secret-locality.mdc)'s
   inventory note names.
-- **`SSR-R2` — the `unsafe` scoping PR, after `SSR-R1`.** `shekyl-process`,
-  `shekyl-thread-priority`, `shekyl-tor-control-client` and `shekyl-logging`
-  take `#![deny(unsafe_code)]` with item-level
-  allows and `// SAFETY:` comments; `randomx-v2-sys` and
-  `shekyl-randomx-differential` keep a crate-level allow with the reason
-  stated at the root
-  ([`45-rust-lint-checks`](../../.cursor/rules/45-rust-lint-checks.mdc)).
-  The same PR lands the decoder gate: a source scan that refuses an
-  allocation sized by a count read from untrusted bytes with no bound
-  before it
+- **`SSR-R2` — rule 44's decoder gate, after `SSR-R1`.** A source scan that
+  refuses an allocation sized by a count read from untrusted bytes with no
+  bound before it
   ([`44-decoding-untrusted-bytes`](../../.cursor/rules/44-decoding-untrusted-bytes.mdc);
-  ruled by Rick, 2026-11-08).
+  ruled by Rick, 2026-11-08). The `unsafe` scoping the same ruling paired
+  with it is not part of `SSR-R2`: it landed in #1629, ahead of `SSR-R1`
+  (Rick, 2026-12-05). Every crate root denies `unsafe_code`, each site
+  allows it on its item or module with a `// SAFETY:` comment per block, and
+  `scripts/ci/check_unsafe_code_denied.py` and clippy's
+  `undocumented_unsafe_blocks` hold that
+  ([`45-rust-lint-checks`](../../.cursor/rules/45-rust-lint-checks.mdc),
+  [`145-rust-lint-checks-core`](../../.cursor/rules/145-rust-lint-checks-core.mdc)).
 
 ## 2. Inputs
 
