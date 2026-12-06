@@ -150,10 +150,8 @@ async fn fetch_block(rpc: &HttpRpc, path: ReadPath, h: u64) -> Result<Option<Vec
 
 /// Open an independent client — a distinct `reqwest` pool ⇒ a distinct TCP
 /// connection, mirroring the per-`P` isolation posture (never a shared clone).
-async fn open_client(port: u16) -> HttpRpc {
-    HttpRpc::new(format!("http://127.0.0.1:{port}"))
-        .await
-        .expect("construct per-persona rpc client")
+fn open_client(port: u16) -> HttpRpc {
+    HttpRpc::new(format!("http://127.0.0.1:{port}")).expect("construct per-persona rpc client")
 }
 
 // ---------------------------------------------------------------------------
@@ -233,7 +231,7 @@ async fn measure_enum(port: u16) {
     let ok = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut handles = Vec::new();
     for _ in 0..N {
-        let rpc = open_client(port).await;
+        let rpc = open_client(port);
         let stop = stop.clone();
         let ok = ok.clone();
         handles.push(tokio::spawn(async move {
@@ -259,7 +257,7 @@ async fn measure_enum(port: u16) {
     let connected = ok.load(Ordering::Relaxed);
 
     // What the RPC surface reports as its own connection count.
-    let probe = open_client(port).await;
+    let probe = open_client(port);
     let status = probe
         .call::<wire::DaemonStatus>(NoParams)
         .await
@@ -355,7 +353,7 @@ async fn coupling_sweep(port: u16, path: ReadPath, tip: u64) -> Vec<(usize, u64,
     const LEVELS: [usize; 6] = [0, 1, 2, 4, 8, 16];
     const SAMPLES: usize = 200;
 
-    let probe = open_client(port).await;
+    let probe = open_client(port);
     // Warm the daemon's read path so we measure lock coupling, not cold I/O.
     let _ = probe_latencies(&probe, path, tip, 64).await;
 
@@ -364,7 +362,7 @@ async fn coupling_sweep(port: u16, path: ReadPath, tip: u64) -> Vec<(usize, u64,
         let stop = Arc::new(AtomicBool::new(false));
         let mut handles = Vec::new();
         for j in 0..c {
-            let rpc = open_client(port).await;
+            let rpc = open_client(port);
             let stop = stop.clone();
             handles.push(tokio::spawn(run_contender(
                 rpc,
@@ -530,7 +528,7 @@ async fn measure_consistency(daemon: Arc<RegtestDaemon>, tip: u64) {
 
     let mut readers = Vec::new();
     for _ in 0..READERS {
-        let rpc = open_client(port).await;
+        let rpc = open_client(port);
         let commits = commits.clone();
         let stable_reads = stable_reads.clone();
         let mismatches = mismatches.clone();

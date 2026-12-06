@@ -11,7 +11,7 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -21,6 +21,9 @@ use shekyl_levin::{
     invoke, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest, PortableMap, Received,
     COMMAND_HANDSHAKE,
 };
+
+#[path = "../support/owner_rpc.rs"]
+mod owner_rpc;
 
 #[path = "../support/owner_socket_dir.rs"]
 mod owner_socket_dir;
@@ -33,16 +36,17 @@ use sealed_stream::SealedStream;
 pub struct Daemon {
     pub child: Child,
     pub data_dir: PathBuf,
-    /// The owner's socket directory. Not under [`Self::data_dir`]: that
-    /// path is too long for `sun_path` on macOS.
-    socket_dir: PathBuf,
+    /// The owner's socket directory, where a test calls the daemon's RPC
+    /// ([`rpc_body`]). Not under [`Self::data_dir`]: that path is too long
+    /// for `sun_path` on macOS.
+    pub socket_dir: PathBuf,
     pub p2p_port: u16,
-    pub rpc_port: u16,
 }
 
 impl Daemon {
-    /// Spawn the daemon on a fresh data directory, clearnet listener and
-    /// admin listener on loopback, Tor off, and wait until it answers.
+    /// Spawn the daemon on a fresh data directory, clearnet listener on
+    /// loopback, its owner's socket in a private directory, Tor off, and
+    /// wait until it answers.
     pub fn start(test: &str) -> Self {
         Self::start_with(test, None, "warn")
     }
@@ -68,10 +72,7 @@ impl Daemon {
                  --test {test} -- --ignored --nocapture"
             )
         }));
-        // One draw. Two probes of port 0 can return the same number, and
-        // the daemon dies if its admin listener and its clearnet listener
-        // are that number.
-        let [rpc_port, p2p_port] = distinct_ports();
+        let p2p_port = free_port();
         let data_dir = shekyl_os_account::test_fixture::path(&format!("{test}-{p2p_port}"))
             .expect("a fixture path");
         drop(std::fs::remove_dir_all(&data_dir));
@@ -99,8 +100,6 @@ impl Daemon {
             "1",
             "--clearnet-listen",
             &format!("127.0.0.1:{p2p_port}"),
-            "--rpc-admin-listen",
-            &format!("127.0.0.1:{rpc_port}"),
             "--data-dir",
             data_dir.to_str().expect("utf8 data dir"),
             "--log-file",
@@ -141,7 +140,6 @@ impl Daemon {
             data_dir,
             socket_dir,
             p2p_port,
-            rpc_port,
         };
         d.await_ready();
         d
@@ -168,7 +166,8 @@ impl Daemon {
                     tail.into_iter().rev().collect::<Vec<_>>().join("\n")
                 );
             }
-            if rpc_ok(self.rpc_port) && TcpStream::connect(("127.0.0.1", self.p2p_port)).is_ok() {
+            if rpc_ok(&self.socket_dir) && TcpStream::connect(("127.0.0.1", self.p2p_port)).is_ok()
+            {
                 return;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -220,39 +219,17 @@ pub fn distinct_ports<const N: usize>() -> [u16; N] {
     ports
 }
 
-/// The body of a `json_rpc` call of `method` with no parameters, or `None`
-/// when the daemon did not answer.
-pub fn rpc_body(rpc_port: u16, method: &str) -> Option<String> {
-    let mut s = TcpStream::connect(("127.0.0.1", rpc_port)).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-    let body = format!(r#"{{"jsonrpc":"2.0","id":0,"method":"{method}"}}"#);
-    let req = format!(
-        "POST /json_rpc HTTP/1.1\r\nHost: 127.0.0.1:{rpc_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    s.write_all(req.as_bytes()).ok()?;
-    let mut buf = Vec::new();
-    s.read_to_end(&mut buf).ok()?;
-    let text = String::from_utf8_lossy(&buf);
-    let start = text.find("\r\n\r\n")? + 4;
-    Some(text[start..].to_string())
+/// The body of a `json_rpc` call of `method` with no parameters on the
+/// daemon whose owner's socket is in `socket_dir`, or `None` when the daemon
+/// did not answer.
+pub fn rpc_body(socket_dir: &Path, method: &str) -> Option<String> {
+    owner_rpc::json_rpc_body(socket_dir, method)
 }
 
-pub fn rpc_ok(rpc_port: u16) -> bool {
-    let Ok(mut s) = TcpStream::connect(("127.0.0.1", rpc_port)) else {
-        return false;
-    };
-    drop(s.set_read_timeout(Some(Duration::from_secs(2))));
-    let body = r#"{"jsonrpc":"2.0","id":0,"method":"daemon_status"}"#;
-    let req = format!(
-        "POST /json_rpc HTTP/1.1\r\nHost: 127.0.0.1:{rpc_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    if s.write_all(req.as_bytes()).is_err() {
-        return false;
-    }
-    let mut buf = Vec::new();
-    s.read_to_end(&mut buf).is_ok() && String::from_utf8_lossy(&buf).contains("\"height\"")
+/// Whether the daemon whose owner's socket is in `socket_dir` answers
+/// `daemon_status` with a height.
+pub fn rpc_ok(socket_dir: &Path) -> bool {
+    rpc_body(socket_dir, "daemon_status").is_some_and(|body| body.contains("\"height\""))
 }
 
 /// Why a simulated peer could not reach the daemon.

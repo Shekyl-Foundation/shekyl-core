@@ -61,8 +61,8 @@ pub mod codes {
     pub const BEYOND_CALLER: &str = "rpc.client.beyond-caller";
     /// The console key, which is not an enrollment (§5).
     pub const CONSOLE: &str = "rpc.client.console";
-    /// Enrollment on a plaintext listener. It is served on the owner's
-    /// socket and over the channel (§5).
+    /// Enrollment off the owner's leg and the channel, where alone it is
+    /// served (§5).
     pub const PLAINTEXT: &str = "rpc.client.plaintext";
     /// The enrolled set could not be read or written.
     pub const STORE: &str = "rpc.client.store";
@@ -107,13 +107,13 @@ pub struct ChannelCall {
 }
 
 /// Who is enrolling. A channel caller is that caller. The owner's socket
-/// is the host. A plaintext listener is refused: it is reachable by any
-/// local account until RT-W12, and an enrollment made there would outlive
-/// it (§5, RT-O33).
+/// is the host. Any other leg is refused whatever its grant, so a listener
+/// added later that held `enroll` could not enroll (§5, RT-O33); the view
+/// listener, the one plaintext listener, does not hold it.
 ///
 /// # Errors
 ///
-/// [`codes::PLAINTEXT`] when the caller is a plaintext listener.
+/// [`codes::PLAINTEXT`] when the caller is on neither leg.
 pub fn enrollment_caller(call: Option<&ChannelCall>, owner: bool) -> Result<Enroller, RpcError> {
     if let Some(call) = call {
         return Ok(call.enroller());

@@ -62,8 +62,6 @@ fn run_child_if_requested() {
         "off",
         "--tor",
         "off",
-        "--rpc-admin-listen",
-        "none",
         "--data-dir",
         data_dir.to_str().expect("a UTF-8 path"),
         "--log-file",

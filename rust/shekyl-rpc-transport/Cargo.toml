@@ -31,8 +31,7 @@ test-override = []
 tempfile = "3"
 hex = { version = "0.4", default-features = false, features = ["alloc"] }
 zeroize = { version = "^1.5", default-features = false, features = ["alloc", "std"] }
-digest_auth = { version = "0.3", default-features = false }
-# sync = Mutex (auth serialization), time = request timeout, net = the TCP
+# sync = the channel session's locks, time = request timeout, net = the TCP
 # stream the SOCKS connector dials. Previously pulled in transitively via
 # simple-request; made explicit now that it is gone.
 # macros: `select!` in the channel session, which ends a request when its
@@ -40,11 +39,11 @@ digest_auth = { version = "0.3", default-features = false }
 tokio = { version = "1", default-features = false, features = ["sync", "time", "net", "io-util", "rt", "macros"] }
 
 # Small hyper client owned in `http_client` (re-absorbed from simple-request so
-# a SOCKS5h connector can be added). Feature flags mirror what simple-request's
-# `tls` feature pulled: native roots via ring, http1, the legacy pooled client.
+# a SOCKS5h connector can be added): plain `http://` alone, http1, the legacy
+# pooled client. No TLS: a daemon is reached on the owner's leg or the channel
+# (RPC_CHANNEL.md RT-W12 D8).
 hyper = { version = "1", default-features = false, features = ["http1", "client"] }
 hyper-util = { version = "0.1", default-features = false, features = ["http1", "client-legacy", "tokio"] }
-hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "rustls-native-certs", "native-tokio"] }
 http-body-util = { version = "0.1", default-features = false }
 tower-service = { version = "0.3", default-features = false }
 # SOCKS5h (remote-DNS) handshake. The proxy resolves the hostname. This
@@ -52,7 +51,7 @@ tower-service = { version = "0.3", default-features = false }
 shekyl-socks = { path = "../shekyl-socks" }
 
 shekyl-rpc-client = { path = "../shekyl-rpc-client", default-features = false, features = ["std"] }
-# The one JSON-RPC framing (`SyncDaemon::json_rpc`) reads a refusal through
+# The one JSON-RPC framing (`call_via`) reads a refusal through
 # `read_error_object` (RW-Q3). This crate already reaches the types through
 # `shekyl-rpc-client`; the direct edge is the call.
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
@@ -63,8 +62,8 @@ serde_json = { workspace = true }
 # network whose id the name hashes.
 shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 shekyl-network = { path = "../shekyl-network" }
-# A grammar peer (`PeerEndpoint`) is the route a client dials. The plaintext
-# HTTP base and the channel leg are both that route (`channel::PeerRoute`).
+# A grammar peer (`PeerEndpoint`) is the route a client dials
+# (`channel::PeerRoute`).
 shekyl-options = { path = "../shekyl-options" }
 
 # The account's root and, on Unix, the peer's account for the owner's leg's

@@ -17,12 +17,10 @@ import json
 import os
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # checkout root (this file is rust/shekyl-wire/tests/vectors/ → 4 levels up). In a
@@ -48,23 +46,11 @@ N_BLOCKS = 5
 CAPTURE_HEIGHTS = [0, 1, 2]
 
 
-def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
-
-
-def rpc(url, method, params=None):
-    """One JSON-RPC 2.0 call; a refusal raises with its class and code."""
-    body = {"jsonrpc": "2.0", "id": 0, "method": method}
-    if params is not None:
-        body["params"] = params
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        res = json.loads(r.read())
+def rpc(socket_dir, method, params=None):
+    """One JSON-RPC 2.0 call on the owner's socket in `socket_dir`, which
+    serves the armed levers (RT-W12 deleted the plaintext admin listener);
+    a refusal raises with its class and code."""
+    res = owner_socket.json_rpc(socket_dir, method, params, timeout=60)
     if "error" in res:
         raise RuntimeError(f"{method} -> {res['error']}")
     return res["result"]
@@ -81,20 +67,16 @@ def account_home():
 
 
 def start_daemon(workdir, addr, attempts=5):
-    """Launch shekyld, retrying on a fresh port if it dies before its RPC is ready.
-
-    `free_port()` has an inherent TOCTOU race — the port can be claimed between the
-    probe and shekyld's bind — which surfaces as the daemon exiting early. Detect that
-    (and a plain readiness timeout) and retry on a new port instead of failing the whole
-    capture. A daemon that is up and did not announce the armed row is stopped and
-    the capture fails at once: that is the binary, not the port.
-    Returns (daemon, url, log); raises if every attempt fails.
+    """Launch shekyld on a fresh owner's socket, retrying if it dies before its
+    RPC is ready (and on a plain readiness timeout) instead of failing the whole
+    capture. A daemon that is up and did not announce the armed row is stopped
+    and the capture fails at once: that is the binary, not the start.
+    Returns (daemon, socket_dir, log); raises if every attempt fails.
     """
     last = "unknown"
     unannounced = False
     for attempt in range(attempts):
-        port = free_port()
-        url = f"http://127.0.0.1:{port}/json_rpc"
+        socket_dir = owner_socket.directory("coinbase")
         log = open(os.path.join(workdir, f"daemon.{attempt}.log"), "w")
         # dev_block_generate is an armed test lever. The row is set on this
         # spawn, and the announcement is checked once RPC is up.
@@ -107,21 +89,19 @@ def start_daemon(workdir, addr, attempts=5):
              "--dev-difficulty", "1", armed_lever.FLAG, "--mine-address", addr,
              "--data-dir", workdir,
              "--log-file", os.path.join(workdir, "shekyld.log"),
-             "--rpc-admin-listen", f"127.0.0.1:{port}", "--log-level", "warn"]
-            + owner_socket.argv("coinbase"),
+             "--log-level", "warn", "--rpc-socket-dir", socket_dir],
             stdout=log, stderr=subprocess.STDOUT)
         for _ in range(120):
             if daemon.poll() is not None:
-                last = (f"daemon exited early (rc={daemon.returncode}) on port {port} "
-                        "— likely a port conflict")
+                last = f"daemon exited early (rc={daemon.returncode}); see {log.name}"
                 break
             try:
-                ready = isinstance(rpc(url, "daemon_status"), dict)
+                ready = isinstance(rpc(socket_dir, "daemon_status"), dict)
             except Exception:
                 ready = False
             if ready:
                 if armed_lever.announced_since(log.name, 0):
-                    return daemon, url, log
+                    return daemon, socket_dir, log
                 # Up, and this spawn did not announce the row. Retrying the
                 # same binary will not announce it either, so stop here.
                 last = (
@@ -132,7 +112,7 @@ def start_daemon(workdir, addr, attempts=5):
                 break
             time.sleep(0.5)
         else:
-            last = f"daemon RPC not ready after ~60s on port {port} (see {log.name})"
+            last = f"daemon RPC not ready after ~60s (see {log.name})"
         if daemon.poll() is None:
             daemon.send_signal(signal.SIGINT)
             try:
@@ -153,13 +133,13 @@ def main():
     root = os.path.join(account_home(), ".shekyl-test")
     os.makedirs(root, mode=0o700, exist_ok=True)
     workdir = tempfile.mkdtemp(prefix=f"{os.getpid()}-cbcap_", dir=root)
-    daemon, url, log = start_daemon(workdir, addr)
+    daemon, socket_dir, log = start_daemon(workdir, addr)
     try:
-        posted_template.await_posted(url)
-        rpc(url, "dev_block_generate", {"count": N_BLOCKS})
+        posted_template.await_posted_on_socket(socket_dir)
+        rpc(socket_dir, "dev_block_generate", {"count": N_BLOCKS})
         hashes = {}
         for h in CAPTURE_HEIGHTS:
-            blk = rpc(url, "block_show", {"height": h})
+            blk = rpc(socket_dir, "block_show", {"height": h})
             blob = base64.b64decode(blk["body"], validate=True)
             out = os.path.join(HERE, f"regtest_coinbase_h{h}.block")
             with open(out, "wb") as f:

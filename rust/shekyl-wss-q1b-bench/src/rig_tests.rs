@@ -186,41 +186,6 @@ fn each_pinned_device_marker_is_accepted_on_its_own() {
     }
 }
 
-// ── Posture ─────────────────────────────────────────────────────────────────
-
-#[test]
-fn loopback_endpoints_are_recognised_and_others_are_not() {
-    for url in [
-        "http://127.0.0.1:18081",
-        "http://localhost:18081",
-        "http://[::1]:18081",
-        "http://127.2.3.4:28591/json_rpc",
-        "localhost:18081",
-    ] {
-        assert!(rig_is_loopback(url), "{url} should be loopback");
-    }
-    for url in [
-        "http://192.168.1.10:18081",
-        "http://daemon.example:18081",
-        "http://10.0.0.1",
-        // The trap a substring check would fall into: loopback in the PATH,
-        // not the host.
-        "http://evil.example/127.0.0.1",
-        // The trap a PREFIX check falls into, and the one the hand-rolled
-        // version actually fell into: a remote hostname that begins with the
-        // loopback digits. `is_loopback_host` parses an IP literal first, so a
-        // name that is not an address cannot pass.
-        "http://127.0.0.1.evil.com:18081",
-        "http://127evil.com",
-    ] {
-        assert!(!rig_is_loopback(url), "{url} should not be loopback");
-    }
-}
-
-fn rig_is_loopback(url: &str) -> bool {
-    super::is_loopback_endpoint(url)
-}
-
 #[test]
 fn a_cortex_a72_core_string_alone_no_longer_grades() {
     // The hole the marker list reopened: the A72 is a CPU CORE shipped in many

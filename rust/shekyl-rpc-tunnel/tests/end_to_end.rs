@@ -63,8 +63,6 @@ fn run_child_if_requested() {
         "off",
         "--tor",
         "off",
-        "--rpc-admin-listen",
-        "none",
         "--rpc-listen",
         &listen,
         "--data-dir",

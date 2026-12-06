@@ -6,8 +6,7 @@
 use super::blockchain::median;
 use super::status::{mining_speed, sync_percentage};
 use super::*;
-use std::io::{Read, Write};
-use std::net::TcpListener;
+use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
 
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass};
 use shekyl_rpc_types::kinds::{Count, Duration, Integer, Size, Time};
@@ -15,7 +14,7 @@ use shekyl_rpc_types::nullable::Nullable;
 use shekyl_rpc_types::wire::node::MineSpeed;
 use shekyl_types::{BlockHash, TxHash};
 
-fn run(args: &[&str], address: Option<&str>) -> Result<String, String> {
+fn run(args: &[&str], address: Option<&FakeOwner>) -> Result<String, String> {
     // Mainnet: these harnesses drive the dispatch, not the handshake, and
     // their fake daemons answer mainnet.
     run_on(shekyl_rpc_types::Network::Mainnet, args, address)
@@ -24,23 +23,17 @@ fn run(args: &[&str], address: Option<&str>) -> Result<String, String> {
 /// [`run`], as a console started for `network`.
 fn with_daemon(
     network: shekyl_rpc_types::Network,
-    address: Option<&str>,
+    address: Option<&FakeOwner>,
     call: impl FnOnce(&DaemonClient) -> Result<String, String>,
 ) -> Result<String, String> {
     let address = address.ok_or_else(|| "no daemon".to_owned())?;
-    let daemon = DaemonClient::new(
-        shekyl_rpc_transport::DaemonTarget::fixture_address(format!("http://{address}")),
-        None,
-        network,
-    )
-    .map_err(|error| error.to_string())?;
-    call(&daemon)
+    call(&DaemonClient::new(address.daemon(), None, network))
 }
 
 fn run_on(
     network: shekyl_rpc_types::Network,
     args: &[&str],
-    address: Option<&str>,
+    address: Option<&FakeOwner>,
 ) -> Result<String, String> {
     match crate::grammar::parse(&args.join(" ")) {
         crate::resolve::ResolvedCommand::Daemon(view) => {
@@ -144,14 +137,14 @@ fn agreeing_version() -> String {
     version_but(|_| {})
 }
 
-/// A multi-request acceptor that routes on the JSON-RPC `method` in the
-/// body (every call is on `/json_rpc`, RW-Q2).
+/// A node on this computer's owner leg that routes on the JSON-RPC
+/// `method` in the body (every call is on `/json_rpc`, RW-Q2).
 ///
 /// Routing rather than replaying a queue means the assertion is on the
 /// reply the console asked for, not on call order: a command that stopped
 /// issuing one of its legs gets `no reply`, not a silently shifted answer.
 /// An unrouted request is answered `404` with an empty body.
-fn route_server(routes: Vec<(&'static str, String)>) -> String {
+fn route_server(routes: Vec<(&'static str, String)>) -> FakeOwner {
     route_server_recording(routes).0
 }
 
@@ -163,7 +156,7 @@ fn route_server(routes: Vec<(&'static str, String)>) -> String {
 pub(crate) fn route_server_recording(
     mut routes: Vec<(&'static str, String)>,
 ) -> (
-    String,
+    FakeOwner,
     std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 ) {
     // Every remote-arm command handshakes first (VC-3), so an agreeing
@@ -174,71 +167,24 @@ pub(crate) fn route_server_recording(
         routes.push((version, agreeing_version()));
     }
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap().to_string();
     let recorder = std::sync::Arc::clone(&log);
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut s) = stream else { return };
-            let Some((path, body)) = read_request(&mut s) else {
-                continue;
-            };
-            if let Ok(mut log) = recorder.lock() {
-                log.push((path.clone(), body.clone()));
-            }
-            let key = if path == shekyl_rpc_types::endpoint::JSON_RPC_PATH {
-                method_of(&body).map_or_else(|| path.clone(), |m| format!("json_rpc:{m}"))
-            } else {
-                path.clone()
-            };
-            let reply = routes.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
-            let (status, body) = reply.map_or_else(
-                || ("404 Not Found", String::new()),
-                |r| ("200 OK", r.clone()),
-            );
-            let head = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            // One write: a head-then-body pair lets a client that hung up
-            // between them see a truncated reply.
-            let mut response = head.into_bytes();
-            response.extend_from_slice(body.as_bytes());
-            if s.write_all(&response).is_err() {
-                continue;
-            }
+    let node = FakeOwner::serve(shekyl_rpc_types::Network::Mainnet, move |request| {
+        let path = request.path.clone();
+        let body = String::from_utf8_lossy(&request.body).into_owned();
+        if let Ok(mut log) = recorder.lock() {
+            log.push((path.clone(), body.clone()));
+        }
+        let key = if path == shekyl_rpc_types::endpoint::JSON_RPC_PATH {
+            method_of(&body).map_or_else(|| path.clone(), |m| format!("json_rpc:{m}"))
+        } else {
+            path
+        };
+        match routes.iter().find(|(k, _)| *k == key) {
+            Some((_, reply)) => fake_owner::ok_json(reply.as_bytes()),
+            None => fake_owner::response("404 Not Found", b""),
         }
     });
-    (address, log)
-}
-
-/// Read one HTTP request, returning its path and body.
-///
-/// Headers first, then exactly `Content-Length` more bytes — a single
-/// `read` would truncate a body split across packets, which on loopback
-/// is rare enough to pass locally and fail in CI.
-fn read_request(s: &mut std::net::TcpStream) -> Option<(String, String)> {
-    let mut buf = Vec::new();
-    let mut byte = [0u8; 1];
-    while !buf.ends_with(b"\r\n\r\n") {
-        if s.read(&mut byte).ok()? == 0 {
-            return None;
-        }
-        buf.push(byte[0]);
-    }
-    let head = String::from_utf8_lossy(&buf).into_owned();
-    let path = head.split_whitespace().nth(1)?.to_owned();
-    let length: usize = head
-        .lines()
-        .find_map(|l| {
-            let (name, value) = l.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse().ok())?
-        })
-        .unwrap_or(0);
-    let mut body = vec![0u8; length];
-    s.read_exact(&mut body).ok()?;
-    Some((path, String::from_utf8_lossy(&body).into_owned()))
+    (node, log)
 }
 
 /// A structurally canonical spend for the body-binding: the console now
@@ -446,7 +392,7 @@ fn mined_entry(label: [u8; 32], body: &[u8]) -> serde_json::Value {
 fn tx_list_server(
     slots: serde_json::Value,
 ) -> (
-    String,
+    FakeOwner,
     std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 ) {
     route_server_recording(vec![(rpc::<wire::TxList>(), rpc_result(slots))])
@@ -760,7 +706,11 @@ fn malformed_reply_is_named_as_such() {
 
 #[test]
 fn refused_connection_is_a_request_failure_with_a_reason() {
-    let text = run(&["chain", "height"], Some("127.0.0.1:1")).expect_err("refused");
+    let text = run(
+        &["chain", "height"],
+        Some(&FakeOwner::absent(shekyl_rpc_types::Network::Mainnet)),
+    )
+    .expect_err("refused");
     assert!(!text.is_empty());
 }
 
@@ -2053,12 +2003,7 @@ fn tor_vectors(kind: &str) -> Vec<(String, serde_json::Value)> {
 fn the_tor_vectors_read_through_the_client() {
     let read = |value: serde_json::Value| {
         let address = route_server(vec![(rpc::<wire::DaemonStatus>(), rpc_result(value))]);
-        let daemon = DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::fixture_address(format!("http://{address}")),
-            None,
-            shekyl_rpc_types::Network::Mainnet,
-        )
-        .expect("a client");
+        let daemon = DaemonClient::new(address.daemon(), None, shekyl_rpc_types::Network::Mainnet);
         daemon.daemon_status()
     };
     let known = tor_vectors("known");

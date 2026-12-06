@@ -446,7 +446,7 @@ it appears to is a refusal rather than a footnote. Beyond the rig pins above:
 | A control arm's timing series did not converge | The divergence is a median, and a median from an unconverged series is the statistic §5.2 says to report rather than compute a licence from |
 | Sparse unlicensed **and** the dense fallback misses the requested depth | The fallback is the *window's* tree, whose depth is set by the leaf count, so a refused control would silently move the denominator to another depth |
 | Control depths repeated, non-adjacent, or below the ladder floor | A set that cannot express flatness across adjacent rungs cannot license anything |
-| A non-loopback daemon with `--grade` (open edge) | §6.3.4 row 3's budget is defined for the local posture and the record hard-codes that claim; grading a remote daemon against it is a category error, not a slow run |
+| A daemon off this computer (open edge) | Not expressible, so not a refusal: `open_edge` names a network and reaches that network's node on this computer's owner leg (RT-W12). §6.3.4 row 3's budget is defined for the local posture and the record hard-codes that claim, and the local posture is the only one the binary can reach |
 | `--json` was requested and could not be written | A pass or miss with no artifact behind it is worse than no run |
 
 Argument validity is checked **before** the rig gate: an unusable control set

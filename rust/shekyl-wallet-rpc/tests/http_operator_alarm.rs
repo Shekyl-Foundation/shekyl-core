@@ -26,7 +26,7 @@ use shekyl_operator_alarm::cadence::{
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_wallet_rpc::auth::{AuthConfig, BasicCredential};
 use shekyl_wallet_rpc::server::{build_router, AppState};
-use shekyl_wallet_rpc::tenant::{DaemonTarget, TenantState};
+use shekyl_wallet_rpc::tenant::TenantState;
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
@@ -44,7 +44,7 @@ fn state(dir: &TempDir, auth: AuthConfig) -> Arc<AppState> {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             dir.path().to_path_buf(),
             Network::Stagenet,
-            DaemonTarget::fixture_with_proxy("http://127.0.0.1:1".into(), None),
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
             shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(auth),
