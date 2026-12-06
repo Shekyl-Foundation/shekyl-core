@@ -6,7 +6,7 @@
 //! One transaction at [`TxSlot::Lone`]: the pool's stateless pass and the
 //! view-bound judgement that keeps an emission claim's proofs.
 //!
-//! A block is [`crate::validate`]. What the pool holds is judged here, at
+//! A block is [`crate::validate()`]. What the pool holds is judged here, at
 //! one slot, and the pass it keeps is this module's. The block path calls
 //! [`crate::tx_against`] and passes no kept fact.
 

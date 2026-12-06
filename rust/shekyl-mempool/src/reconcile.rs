@@ -26,7 +26,7 @@
 //! spend whose pass stands on that extension, under the policy at the new
 //! tip, if no block on the way spent one of its key images. The validator
 //! says which passes stand
-//! ([`StatelessPass::stands_on_extension`]): those whose door verdict, at
+//! ([`StatelessPass::stands_on_extension`](shekyl_chain_rules::StatelessPass::stands_on_extension)): those whose door verdict, at
 //! the new tip, could change only through a key image spent on the way.
 //! Every other entry is the door's three steps, so every refusal is the
 //! door's.

@@ -644,10 +644,12 @@ async fn a_connect_under_the_pool_verifies_nothing_again() {
 }
 
 /// The follower lists, under the pool lock, every entry whose pass no
-/// longer holds, and runs step 1 for it outside the lock. Staged, the
-/// reconcile verifies nothing while it holds the pool. A pass that holds
-/// is not listed. The rule set is what moves here; a reorg that moves an
-/// entry's reference fails the same comparison (`holds_under`).
+/// longer stands (`StatelessPass::standing_under`), and runs step 1 for it
+/// outside the lock. Staged, the reconcile verifies nothing while it holds
+/// the pool. A pass that stands is not listed. The rule set is what moves
+/// here. A reorg never moves a reference's claim, which its block hash
+/// fixes; it can take the claim away, and a pass whose reference has no
+/// claim stands without it.
 #[tokio::test]
 async fn a_pass_that_no_longer_holds_is_verified_outside_the_pool_lock() {
     let (mut scenario, mined) = matured("pool-needing").await;

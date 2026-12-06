@@ -856,24 +856,32 @@ async fn the_operators_duplicate_and_a_refused_fee_run_no_proof() {
     assert_eq!(refused.1, 0, "a refused fee runs none");
 }
 
-/// A pass is used only under the claim it was proved against
-/// (`DAEMON_SUBMIT_VERDICT.md` §3.5 item 2, the deleted certificate's
-/// binding): while a peer's proof runs, the chain under the owner is
-/// rewound below the spend's reference block. The owner, applying the
-/// pass, finds the claim gone, proves the spend again against the chain as
-/// it is, and answers that judgement, a refusal. Red edit: drop the
-/// `holds_under` re-check in `apply`; one proof runs.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_pass_whose_claim_moved_under_it_is_proved_again() {
+/// How many blocks the chain under the owner is rewound by while a spend's
+/// proof is in flight: enough to take the spend's reference block with
+/// them ([`paying_the_floor`] references the newest block admissible at
+/// [`AT`]).
+const BELOW_THE_REFERENCE: u64 = 8;
+
+/// A matured chain, a spend on it, and a pool on a copy of it whose
+/// connector tells the pool's owner what it commits.
+async fn a_spend_on_a_followed_copy(
+    name: &str,
+) -> (
+    Scenario<FreeHash>,
+    Vec<Mined>,
+    Transaction,
+    OnCopy,
+    crate::service::Service<crate::service::service_tests::Gated>,
+) {
     use crate::service::{Follow, PoolWiring, Service};
 
-    let (mut scenario, mined) = matured("owner-claim-moved").await;
+    let (mut scenario, mined) = matured(name).await;
     let spend = paying_the_floor(&mut scenario, &mined, 0).await;
-    let pool = OnCopy::of(&mut scenario, "owner-claim-moved-copy").await;
+    let pool = OnCopy::of(&mut scenario, &format!("{name}-copy")).await;
     let service = Service::start(
-        std::sync::Arc::clone(&pool.store),
+        Arc::clone(&pool.store),
         crate::scenario::RULES,
-        std::sync::Arc::new(crate::service::service_tests::Gated::new()),
+        Arc::new(crate::service::service_tests::Gated::new()),
         crate::service::ServiceConfig::default(),
         Follow {
             job: None,
@@ -883,13 +891,29 @@ async fn a_pass_whose_claim_moved_under_it_is_proved_again() {
             ..Default::default()
         },
     );
+    (scenario, mined, spend, pool, service)
+}
+
+/// A pass is used only under the claim it was proved against
+/// (`DAEMON_SUBMIT_VERDICT.md` §3.5 item 2, the deleted certificate's
+/// binding). While a peer's proof runs, the chain under the owner is
+/// rewound below the spend's reference block. Applying the pass, the owner
+/// finds no claim for the reference: the pass stands without it
+/// (`StatelessPass::standing_under`), so step 1 does not run again, and the
+/// door refuses the spend at CEN-I10. A reference names a block by its
+/// hash, which fixes the claim, so a rewind takes a claim away and never
+/// moves it. Red edit: `apply` on `holds_under`; a second proof runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_whose_reference_left_under_it_is_refused_without_a_second_proof() {
+    let (scenario, _, spend, pool, service) =
+        a_spend_on_a_followed_copy("owner-reference-left").await;
     let peer = pool.owner.outside(Outside::Peer(1));
     pool.probe.hold();
     let answered = offer_through(&peer, spend, Carriage::Stem);
     await_runs(&pool, 1);
     service
         .rewinder()
-        .pop_blocks(8)
+        .pop_blocks(BELOW_THE_REFERENCE)
         .await
         .expect("the chain under the owner rewinds");
     pool.probe.release();
@@ -899,9 +923,59 @@ async fn a_pass_whose_claim_moved_under_it_is_proved_again() {
     drop(service);
     drop(pool);
     scenario.close().await;
-    assert_eq!(runs, 2, "the moved claim was proved again");
     assert!(
-        matches!(answer, Answer::Settled(Admission::Refused(_))),
+        matches!(
+            &answer,
+            Answer::Settled(Admission::Refused(Judged::Chain(refused))) if refused.rule == CenRow::I10
+        ),
         "the spend's reference is gone: {answer:?}"
     );
+    assert_eq!(runs, 1, "a reference that left is not proved again");
+}
+
+/// The other side of the same reading: a spend proved while its reference
+/// block was not in the chain under the owner, so its pass holds no claim,
+/// and the block connects while the proof runs. Applying the pass, the
+/// owner finds a claim the proof was not verified against, so step 1 runs
+/// again and the spend is admitted on that second pass. The chain is
+/// rewound before the offer, and the very blocks it lost are offered back
+/// to the connector. Red edit: `apply` keeping a pass `standing_under`
+/// refuses. The door is still sound: it reads the pass through the same
+/// `standing_under` and runs step 1 itself, so the spend is admitted, but
+/// that proof runs on the owner's thread, which never runs one, and no
+/// second worker run is counted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_proved_before_its_reference_connected_is_proved_again() {
+    let (scenario, mined, spend, pool, service) =
+        a_spend_on_a_followed_copy("owner-reference-arrived").await;
+    service
+        .rewinder()
+        .pop_blocks(BELOW_THE_REFERENCE)
+        .await
+        .expect("the chain under the owner rewinds");
+    let peer = pool.owner.outside(Outside::Peer(1));
+    pool.probe.hold();
+    let answered = offer_through(&peer, spend, Carriage::Stem);
+    await_runs(&pool, 1);
+    let lost = usize::try_from(BELOW_THE_REFERENCE).expect("a few blocks");
+    let replies =
+        crate::service::service_tests::offer_all(&service, 1, &mined[mined.len() - lost..]).await;
+    assert!(
+        replies
+            .iter()
+            .all(|reply| matches!(reply, crate::service::Reply::Connected { .. })),
+        "the lost blocks connect again: {replies:?}"
+    );
+    pool.probe.release();
+    let answer = answered.recv_timeout(WAIT).expect("answered");
+    let runs = pool.probe.runs();
+    drop(peer);
+    drop(service);
+    drop(pool);
+    scenario.close().await;
+    assert!(
+        admitted(&answer),
+        "proved against the claim it now has: {answer:?}"
+    );
+    assert_eq!(runs, 2, "a claim the proof did not see is proved again");
 }

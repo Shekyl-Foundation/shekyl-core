@@ -785,7 +785,7 @@ pub fn tx_against<'id, V: ChainView<'id>>(
     )
 }
 
-/// [`tx_against`]'s body, with the kept proofs [`judge_lone_against`]
+/// [`tx_against`]'s body, with the kept proofs [`judge_lone_against`](crate::judge_lone_against)
 /// hands J25.
 #[allow(
     clippy::too_many_arguments,
