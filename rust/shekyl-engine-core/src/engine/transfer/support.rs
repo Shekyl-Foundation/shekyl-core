@@ -59,10 +59,11 @@ pub(super) fn with_pending_tx_state_mut<R>(
 /// local tree cannot yet assemble a membership path for. With a tree, an
 /// output is selected only when [`SpendReadiness::serves`] it: the tree's
 /// snapshot ring holds the spend's reference block, and the tree holds the
-/// output registered and resolved. The balance applies the same predicate. The refresh registers
-/// what the wallet holds and the spend path never registers or rebuilds
-/// (`CA-7`, Rick 2026-12-04), so an output not yet served waits, still
-/// syncing, with the rebuild's money ([`SendError::SpendUnavailableRebuilding`]).
+/// output registered and resolved. The balance applies the same predicate. The
+/// wallet's load and every refresh register what it holds, and the spend path
+/// never registers or rebuilds (`CA-7`, Rick 2026-12-04), so an output not yet
+/// served is one the tree has not caught up to: it waits, still syncing, with
+/// the rebuild's money ([`SendError::SpendUnavailableRebuilding`]).
 #[derive(Clone)]
 pub(super) enum TreeSpendGate {
     /// No curve tree wired into this builder (direct-construction unit tests).

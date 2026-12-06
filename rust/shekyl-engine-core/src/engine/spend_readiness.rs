@@ -116,8 +116,10 @@ impl SpendReadiness {
 /// and an offer's sweep. One read ([`SpendReadiness::read`]), so the anchor
 /// span and the ready set are one state. A client that cannot read its
 /// readiness, such as one a failed rollback poisoned, publishes `None`. The
-/// refresh publishes again once its ingest is done. `None` before the first
-/// publication, and once the actor has stopped, means nothing is ready.
+/// handle publishes the client's readiness at spawn, which is the load
+/// step's (`ownership::load_ownership`), and the refresh publishes again
+/// once its ingest is done. `None`, and a stopped actor, means nothing is
+/// ready.
 #[derive(Clone, Default)]
 pub(crate) struct PublishedReadiness(Arc<RwLock<Option<Arc<SpendReadiness>>>>);
 

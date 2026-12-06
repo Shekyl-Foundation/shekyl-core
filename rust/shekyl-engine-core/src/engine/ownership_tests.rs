@@ -570,3 +570,236 @@ async fn a_rebuilt_client_is_re_offered_the_set_before_it_folds() {
     assert_eq!(after.already_held, 1);
     assert_eq!(after.reconciliation, None);
 }
+
+// ---------------------------------------------------------------------------
+// The load step (Rick, 2026-12-06): what a send can spend is derived from the
+// wallet's persisted state when it loads, and its offer is the sweep's first
+// complete one.
+// ---------------------------------------------------------------------------
+
+/// A block-2 output of the fixture chain: its own leaf chunk, shared with no
+/// block-1 output, so a sweep of its captures shows.
+fn block_two_output(index: u64) -> OwnedOutput {
+    (
+        shekyl_curve_tree::Gindex::from_raw(2 * PER_BLOCK + index),
+        shekyl_curve_tree::OneTimePubkey::from_bytes(seeded_output_key(CHAIN, 2, index)),
+    )
+}
+
+/// A wallet as a refresh leaves it: the fixture chain ingested, its one
+/// detection captured as it folded and, when `saved` is true, merged into the
+/// ledger. Then `stray`, an output only this session registered, so its
+/// captures are ones the persisted state does not name — what an open's
+/// sweep takes, when it sweeps.
+///
+/// With `saved` false the ledger stays at the genesis while the tree holds
+/// the whole range: a process that ended between the tree's commits and the
+/// ledger's save.
+async fn refreshed_wallet(
+    seed: u8,
+    saved: bool,
+) -> (
+    tempfile::TempDir,
+    Engine<SoloSigner>,
+    OwnedOutput,
+    OwnedOutput,
+) {
+    let (tmp, engine) = engine_at_genesis(seed).await;
+    let mut result = scan_result(CHAIN, &[5]).await;
+    let held = detected_output(&result.new_transfers[0]);
+    engine
+        .ingest_scan_result_into_curve_tree(&mut result)
+        .await
+        .expect("the scan result ingests");
+    if saved {
+        result.block_hashes = (1..END)
+            .map(|h| {
+                let byte = u8::try_from(h).expect("a fixture height fits a byte");
+                (
+                    BlockHeight::from_raw(h),
+                    shekyl_types::BlockHash::from_bytes([byte; 32]),
+                )
+            })
+            .collect();
+        engine.apply_scan_result(result).expect("the result merges");
+    }
+    let stray = block_two_output(7);
+    let late = probe(&engine, stray).await;
+    assert_eq!(
+        late.reconciliation.map(|r| r.chunks_written),
+        Some(1),
+        "the stray output's leaf chunk is captured this session"
+    );
+    (tmp, engine, held, stray)
+}
+
+/// End the process the way a kill after a save does: the state saved, the
+/// actors stopped, no close. Then open the wallet again, as a new process.
+async fn kill_and_reopen(
+    tmp: &tempfile::TempDir,
+    engine: Engine<SoloSigner>,
+) -> Engine<SoloSigner> {
+    use crate::engine::OpenedEngine;
+    let network = engine.network();
+    engine.persist_for_close().expect("the state saves");
+    engine.release().await;
+    let opened = Engine::<SoloSigner>::open_full(
+        &tmp.path().join("wallet"),
+        &crate::engine::test_support::test_creds(),
+        network,
+        crate::engine::test_support::dummy_daemon(),
+        shekyl_engine_file::SafetyOverrides::none(),
+    )
+    .expect("the wallet reopens");
+    match opened {
+        OpenedEngine::Loaded(engine) => engine,
+        OpenedEngine::Restored { wallet, .. } => wallet,
+    }
+}
+
+/// Whether `pair`'s captures survived the open: re-offered now, it is a
+/// late registration either way (the open did not name it), and the
+/// reconciliation writes a chunk only if the open's sweep took it.
+async fn rebuilt_on_reoffer(engine: &Engine<SoloSigner>, pair: OwnedOutput) -> usize {
+    let sync = probe(engine, pair).await;
+    assert_eq!(sync.after_drain, 1, "the open did not register {pair:?}");
+    sync.reconciliation
+        .expect("a late registration reconciles")
+        .chunks_written
+}
+
+/// A reopened wallet serves what it holds before any refresh: the send's
+/// selection and the balance's published copy both read the output as
+/// ready the moment the open returns.
+///
+/// Red edits: delete `load_ownership`'s call in `Engine::assemble`, and
+/// both reads are empty; delete the publication in `CurveTreeHandle::spawn`,
+/// and the balance's copy is `None` while the actor's own read is right.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reopened_wallet_serves_what_it_holds_before_any_refresh() {
+    let (tmp, engine, held, _) = refreshed_wallet(SEED_MULT.wrapping_add(7), true).await;
+    let engine = kill_and_reopen(&tmp, engine).await;
+
+    let read = engine
+        .curve_tree
+        .spend_readiness()
+        .await
+        .expect("a live actor answers");
+    assert!(read.ready.contains(&held), "the send's read serves it");
+    let published = engine
+        .curve_tree
+        .published_readiness()
+        .expect("the load's readiness is published at spawn");
+    assert!(
+        published.ready.contains(&held),
+        "the balance's copy serves it"
+    );
+}
+
+/// Kill between a send's accept and the next refresh, reopen: nothing the
+/// held send needs is swept, and the open's sweep did run — the stray
+/// output's captures are gone.
+///
+/// The accept's own state is what persists: the journal row carrying the
+/// input, its ledger row unspent. The open's offer names that row, so the
+/// input stays registered and resolved over the captures the store kept.
+///
+/// Red edit: drop rows a lock-bearing journal row carries from
+/// `held_at_load`, and the input is neither ready nor kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kill_between_accept_and_refresh_sweeps_nothing_the_held_send_needs() {
+    let (tmp, engine, held, stray) = refreshed_wallet(SEED_MULT.wrapping_add(8), true).await;
+    {
+        let mut state = engine.ledger.write();
+        state.ledger.send_journal.rows.insert(
+            [0x8a; 32],
+            shekyl_engine_state::SendRecord {
+                dispatched_at_height: BlockHeight::from_raw(END - 1),
+                fee: 1,
+                recipients: Vec::new(),
+                change_amount: 0,
+                inputs: vec![shekyl_engine_state::SendInputRef {
+                    gindex: held.0.to_raw(),
+                    amount: 1_000,
+                }],
+                lock_baseline: Some(END - 1),
+                state: shekyl_engine_state::SendState::Dispatched,
+                tx_bytes: None,
+            },
+        );
+    }
+    let engine = kill_and_reopen(&tmp, engine).await;
+
+    let read = engine
+        .curve_tree
+        .spend_readiness()
+        .await
+        .expect("a live actor answers");
+    assert!(
+        read.ready.contains(&held),
+        "the held send's input is registered and resolved over its kept captures"
+    );
+    let after = probe(&engine, held).await;
+    assert_eq!(after.already_held, 1);
+    assert_eq!(
+        after.reconciliation, None,
+        "nothing of it was swept to rebuild"
+    );
+    assert_eq!(
+        rebuilt_on_reoffer(&engine, stray).await,
+        1,
+        "the open's offer was whole and swept what nothing held needs"
+    );
+}
+
+/// An open with a persona seal it cannot read sweeps nothing: the stray
+/// output's captures survive it, where the whole open above takes them.
+///
+/// Red edit: make `load_ownership`'s offer whole regardless of the seals,
+/// and the stray output's chunk is rebuilt.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_with_an_unreadable_persona_seal_sweeps_nothing() {
+    let (tmp, engine, held, stray) = refreshed_wallet(SEED_MULT.wrapping_add(9), true).await;
+    engine
+        .persistence()
+        .save_pscan_state(engine.state_wrap_key().as_bytes(), b"not a scan state")
+        .expect("seal bytes the decoder refuses");
+    let engine = kill_and_reopen(&tmp, engine).await;
+
+    let read = engine
+        .curve_tree
+        .spend_readiness()
+        .await
+        .expect("a live actor answers");
+    assert!(
+        read.ready.contains(&held),
+        "the ledger's outputs still load"
+    );
+    assert_eq!(
+        rebuilt_on_reoffer(&engine, stray).await,
+        0,
+        "nothing was swept"
+    );
+}
+
+/// A tree ahead of the saved ledger holds captures only the rescan of the
+/// unsaved blocks will name, so the open sweeps nothing until a refresh.
+///
+/// Red edit: drop the tree-tip condition from `load_ownership`'s `whole`,
+/// and the stray output's chunk is rebuilt.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_with_the_tree_ahead_of_the_saved_ledger_sweeps_nothing() {
+    let (tmp, engine, held, stray) = refreshed_wallet(SEED_MULT.wrapping_add(10), false).await;
+    let engine = kill_and_reopen(&tmp, engine).await;
+
+    assert_eq!(
+        rebuilt_on_reoffer(&engine, held).await,
+        0,
+        "the detection's captures survived the open"
+    );
+    assert_eq!(
+        rebuilt_on_reoffer(&engine, stray).await,
+        0,
+        "nothing was swept"
+    );
+}

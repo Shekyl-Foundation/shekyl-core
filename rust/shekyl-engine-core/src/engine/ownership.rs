@@ -7,16 +7,35 @@
 //!
 //! The tree captures membership-path material only for outputs it has been
 //! told about (`CT6_PROVING_STATE.md` §11.9, §11.12, §11.13), and the wallet
-//! is the only party that knows. Two sites tell it:
+//! is the only party that knows. Two sites tell it, with one derivation from
+//! the wallet's persisted state (Rick, 2026-12-06):
 //!
+//! - **the load step**, when the wallet loads, on the curve-tree client
+//!   before its actor exists ([`load_ownership`]): every output the ledger
+//!   and the persona's seals name. The client keeps its registry in memory
+//!   and resumes with none, so this is where what a send can spend is
+//!   derived; the store kept the captures, and the step resolves each held
+//!   output against them;
 //! - **the refresh's ingest**, between its rollback and its first fold
 //!   (`merge::curve_tree_ingest_scan_result`), through [`curve_tree_offer`]
-//!   with [`Engine::owned_outputs`]: every pair the wallet can name, and
-//!   every output of a transaction the persona built and has not yet seen
-//!   mined, named by `(tx_hash, vout, O)` for the ingest to complete as it
-//!   assigns gindexes;
-//! - **the curve-tree actor's `AssembleTx` handler**, with a spend's own
-//!   inputs, which is what makes the capture path total.
+//!   with [`Engine::owned_outputs`]: the same derivation with the result's
+//!   detections layered on, and every output of a transaction the persona
+//!   built and has not yet seen mined, named by `(tx_hash, vout, O)` for the
+//!   ingest to complete as it assigns gindexes. The refresh updates what the
+//!   load derived; it does not create it.
+//!
+//! A spend registers nothing (`CA-7`): it selects only what the tree serves.
+//!
+//! # What only the session holds
+//!
+//! One registration is not derivable at load: a persona output the ingest
+//! matched to an expectation, from the block that mined it until the
+//! persona's scan seals it as a funding record. The tree keeps no transaction
+//! hash for an ingested leaf, and matching by key alone would take a copied
+//! key ([`shekyl_curve_tree::CurveTreeClient::set_expected_outputs`]). Across
+//! a restart in that window the output is registered when its record is
+//! sealed, late, and its closed chunks are rebuilt from the leaves. The
+//! persona cannot spend it before then either: it spends from sealed records.
 //!
 //! # Why inside the ingest
 //!
@@ -58,16 +77,17 @@
 //! restart between a transaction's mining and the scan's confirmation.
 
 use crate::engine::{
-    curve_tree_actor::CurveTreeHandle,
+    curve_tree_actor::{CurveTreeHandle, OfferOwned, OfferReply},
     diagnostics::{DiagnosticSink, RefreshDiagnostic},
     local_ledger::LocalLedger,
     merge::map_curve_tree_handle_error,
+    sealing_keys::StateWrapKey,
     traits::DaemonEngine,
     Engine, EngineSignerKind, RefreshError,
 };
 use crate::scan::{DetectedTransfer, ScanResult};
 use shekyl_curve_tree::ExpectedOutput;
-use shekyl_types::KeyImage;
+use shekyl_types::{BlockHeight, KeyImage};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One owned output as the curve tree registers it: `(gindex, O)`.
@@ -230,6 +250,13 @@ pub(crate) async fn curve_tree_offer(
         )
         .await
         .map_err(|e| map_curve_tree_handle_error(&e))?;
+    note_offer(&reply);
+    Ok(reply.sync)
+}
+
+/// Log what an offer did: its registration's notes, and a sweep that
+/// released anything.
+fn note_offer(reply: &OfferReply) {
     note_ownership_sync(&reply.sync);
     if let Some(sweep) = reply
         .sweep
@@ -241,7 +268,6 @@ pub(crate) async fn curve_tree_offer(
             "curve tree: captures no held output needs were swept"
         );
     }
-    Ok(reply.sync)
 }
 
 /// Log a stale registration and a reconciliation, when the sync reports one.
@@ -292,134 +318,46 @@ pub(crate) async fn curve_tree_sync_owned(
     Ok(sync)
 }
 
-#[allow(private_bounds)]
-impl<
-        S: EngineSignerKind,
-        D: DaemonEngine,
-        E: super::traits::EconomicsEngine,
-        R: super::traits::RefreshEngine,
-        P: super::traits::PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P>
-{
-    /// Every output the wallet will hold once `result` has merged, as
-    /// registration pairs, for the ingest of that same result; and every
-    /// ledger output it has finished with, for the tree to release.
-    ///
-    /// Three sources, in this order:
-    ///
-    /// 1. **The ledger's transfers below the result's range.** A row at or
-    ///    above the range start is one this result re-derives — the range
-    ///    starts at the fork on a reorg, and one past the ledger's height
-    ///    otherwise — so offering it would register a pair the merge is
-    ///    about to rewind.
-    /// 2. **`P`'s held funding outputs** ([`Self::p_funding_outputs`]).
-    /// 3. **What `result` detected.** These are not in the ledger yet — the
-    ///    merge follows the ingest — and they are the outputs the fold is
-    ///    about to reach.
-    ///
-    /// **Held until the spend is final.** A ledger output or detection stays
-    /// in the offer while it is unspent, and after it is spent until the
-    /// spend is [`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]
-    /// deep at the result's end, because a reorg inside that margin makes it
-    /// spendable again and its captures are what it would spend with. Past
-    /// the margin it leaves the offer, and the tree's sweep deletes its
-    /// captures (Rick, 2026-12-04: spent rows dropped at confirmed depth).
-    /// A spend in flight has no height and is held. "Spent" is read against
-    /// this result too: a ledger row the merge has not yet flagged, or a
-    /// detection, whose key image the result saw spent, is judged by the
-    /// height the result saw it at. The result's key images are every input
-    /// in its range, unfiltered, so the test is made the other way round: the
-    /// wallet's own key images (ledger rows and detections, a small set) are
-    /// collected once, and the result's list is walked once against them —
-    /// linear in the result, never the product.
-    ///
-    /// `P`'s funding outputs need no such test: the persona's scan prunes a
-    /// record when it sees the spend, and it reads only blocks its reorg
-    /// depth behind the tip, so a record leaves the offer once its spend is
-    /// that deep, which covers the margin (the assertion above [`OwnedSet`]'s
-    /// impl).
-    ///
-    /// Sent whole on every refresh. The registry does not persist, so the
-    /// first refresh after open is a mass late registration; a re-offer of a
-    /// held pair is `AlreadyHeld` and costs a map lookup, and sending it
-    /// every time is what keeps the tree's view of ownership from drifting.
-    /// A whole offer is also the tree's sweep: it keeps exactly the captures
-    /// the offered and expected outputs need and deletes the rest
-    /// ([`shekyl_curve_tree::CurveTreeClient::sweep_captures`]), which is
-    /// how a spent output's captures go, and whatever an earlier session
-    /// left (Rick, 2026-12-05).
-    ///
-    /// The ledger is read under a brief guard that is released before the
-    /// seal is opened: the lock is not re-entrant, and nothing here needs
-    /// the two reads to be one instant — a pair missed by a moment is
-    /// offered by the next refresh.
-    pub(crate) fn owned_outputs(&self, result: &ScanResult) -> OwnedSet {
-        let range_start = result.processed_height_range.start;
-        let synced = result.processed_height_range.end;
-        let final_at = |spent_at: shekyl_types::BlockHeight| {
-            synced.to_raw().saturating_sub(spent_at.to_raw())
-                >= shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS
-        };
-        let ledger: Vec<(OwnedOutput, Option<KeyImage>, Option<bool>)> = {
-            let guard = self.ledger.read();
-            guard
-                .ledger
-                .ledger
-                .transfers()
-                .iter()
-                .filter(|td| td.block_height < range_start)
-                .map(|td| {
-                    // `Some(final)` once spent; a spend in flight has no
-                    // height and is not final.
-                    let spent = td.spent.then(|| td.spent_height.is_some_and(final_at));
-                    (owned_output(td), td.key_image, spent)
-                })
-                .collect()
-        };
-        // The spends this result observed of what is being offered, with the
-        // height each was seen at.
-        let own: BTreeSet<KeyImage> = ledger
-            .iter()
-            .filter_map(|(_, ki, _)| *ki)
-            .chain(result.new_transfers.iter().map(|d| *d.output.key_image()))
-            .collect();
-        let spent_here: BTreeMap<KeyImage, shekyl_types::BlockHeight> = result
-            .spent_key_images
-            .iter()
-            .filter(|observed| own.contains(&observed.key_image))
-            .map(|observed| (observed.key_image, observed.block_height))
-            .collect();
-        let finished_here = |ki: &KeyImage| spent_here.get(ki).copied().is_some_and(final_at);
+/// A ledger row as the offer reads it: its pair, its key image, and
+/// `Some(final)` once it is spent (a spend in flight has no height and is
+/// not final).
+type LedgerRow = (OwnedOutput, Option<KeyImage>, Option<bool>);
 
-        let mut outputs: Vec<OwnedOutput> = ledger
-            .into_iter()
-            .filter(|(_, ki, flagged)| {
-                flagged != &Some(true) && !ki.as_ref().is_some_and(finished_here)
-            })
-            .map(|(pair, _, _)| pair)
-            .collect();
-        // The pending seal before the scan seal, in the order the persona
-        // writes them (`PendingPostBlock`'s removal-ordering contract): a
-        // record retired between the two reads has its outputs in the scan
-        // seal by then, so nothing falls between.
-        let expected = self.persona_expected_outputs();
-        let persona = self.p_funding_outputs();
-        let persona_seal_unreadable = expected.is_none() || persona.is_none();
-        outputs.extend(persona.unwrap_or_default());
-        outputs.extend(
-            result
-                .new_transfers
-                .iter()
-                .filter(|detected| !finished_here(detected.output.key_image()))
-                .map(detected_output),
-        );
-        OwnedSet {
-            outputs,
-            expected: expected.unwrap_or_default(),
-            persona_seal_unreadable,
-        }
-    }
+/// Whether a spend seen at `spent_at` is final for an offer made at
+/// `held_at`: [`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`] deep,
+/// past any reorg that could make the output spendable again.
+fn spend_is_final(held_at: BlockHeight, spent_at: BlockHeight) -> bool {
+    held_at.to_raw().saturating_sub(spent_at.to_raw())
+        >= shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS
+}
 
+/// The ledger's rows below `below`, read for an offer made at `held_at`.
+fn ledger_rows(
+    transfers: &[shekyl_engine_state::TransferDetails],
+    below: BlockHeight,
+    held_at: BlockHeight,
+) -> Vec<LedgerRow> {
+    transfers
+        .iter()
+        .filter(|td| td.block_height < below)
+        .map(|td| {
+            let spent = td.spent.then(|| {
+                td.spent_height
+                    .is_some_and(|spent_at| spend_is_final(held_at, spent_at))
+            });
+            (owned_output(td), td.key_image, spent)
+        })
+        .collect()
+}
+
+/// The wallet's persisted seals, read for an offer: the persona's pending
+/// records and its scan state.
+struct PersonaSeals<'a> {
+    file: &'a shekyl_engine_file::WalletFile,
+    wrap: &'a StateWrapKey,
+}
+
+impl PersonaSeals<'_> {
     /// Every output of every transaction the persona has built and not yet
     /// seen confirmed, from its sealed pending records.
     ///
@@ -439,13 +377,13 @@ impl<
     /// A record whose bytes do not parse is skipped, not fatal: the bytes
     /// were this wallet's own assembly, so that is a defect to log, and
     /// the output is still registered from the scan seal later. An
-    /// unreadable seal is `None`, as for [`Self::p_funding_outputs`].
-    fn persona_expected_outputs(&self) -> Option<Vec<ExpectedOutput>> {
+    /// unreadable seal is `None`, as for [`Self::funding_outputs`].
+    fn expected_outputs(&self) -> Option<Vec<ExpectedOutput>> {
         use shekyl_engine_state::pending_post_block::PendingPostBlock;
 
         let sealed = self
-            .persistence
-            .open_pending_posts(self.state_wrap_key().as_bytes())
+            .file
+            .open_pending_posts(self.wrap.as_bytes())
             .map_err(|e| e.to_string())
             .and_then(|body| {
                 body.map(|bytes| {
@@ -461,7 +399,7 @@ impl<
                     %detail,
                     "curve tree: the persona's pending seal could not be read; \
                      the outputs of its unconfirmed transactions are not \
-                     expected this refresh"
+                     expected, and nothing is swept, until it reads"
                 );
                 return None;
             }
@@ -490,10 +428,10 @@ impl<
     /// A seal that cannot be opened or decoded is **logged and read as
     /// empty**, which is the opposite of every staking read and deliberate.
     /// Those reads decide what the wallet tells its user it holds, so they
-    /// fail closed; this one decides only *when* captures are written.
-    /// Nothing is lost by missing it: the `AssembleTx` handler registers a
-    /// spend's inputs itself, so `P`'s spend still assembles, later and at
-    /// the late path's cost. Failing instead would stop the principal's
+    /// fail closed; this one decides what the tree holds served. Missing it
+    /// leaves `P`'s outputs unregistered, so `P`'s spends wait as still
+    /// syncing, and the offer is not whole, so nothing is swept, until the
+    /// seal reads again. Failing instead would stop the principal's open and
     /// refresh on the state of `P`'s file, and the principal does not depend
     /// on `P`.
     ///
@@ -501,12 +439,12 @@ impl<
     /// the user's own view of it is the staking read, which opens the same
     /// file the same way and fails closed.
     ///
-    /// Small synchronous file I/O, once per refresh, of the same class as
-    /// the staking reads' own opens.
-    fn p_funding_outputs(&self) -> Option<Vec<OwnedOutput>> {
+    /// Small synchronous file I/O, once per offer, of the same class as the
+    /// staking reads' own opens.
+    fn funding_outputs(&self) -> Option<Vec<OwnedOutput>> {
         let sealed = self
-            .persistence
-            .open_pscan_state(self.state_wrap_key().as_bytes())
+            .file
+            .open_pscan_state(self.wrap.as_bytes())
             .map_err(|e| e.to_string())
             .and_then(|body| {
                 body.map(|bytes| {
@@ -522,12 +460,225 @@ impl<
                 tracing::warn!(
                     %detail,
                     "curve tree: the persona scan seal could not be read; its \
-                     funding outputs are not registered this refresh and will \
-                     be when they are spent"
+                     funding outputs are not registered, and nothing is swept, \
+                     until it reads"
                 );
                 None
             }
         }
+    }
+}
+
+impl OwnedSet {
+    /// What the persisted state names: the ledger `rows` still held, then
+    /// `P`'s funding outputs and the persona's expectations from its seals.
+    ///
+    /// A row leaves the set once it is flagged spent and final, or once
+    /// `finished` says its key image's spend is final. The one derivation
+    /// the load step and every refresh make ([`held_at_load`],
+    /// [`Engine::owned_outputs`]), so the two cannot name the wallet's
+    /// outputs two ways.
+    fn from_persisted(
+        rows: Vec<LedgerRow>,
+        finished: impl Fn(&KeyImage) -> bool,
+        seals: &PersonaSeals<'_>,
+    ) -> Self {
+        let mut outputs: Vec<OwnedOutput> = rows
+            .into_iter()
+            .filter(|(_, ki, flagged)| {
+                flagged != &Some(true) && !ki.as_ref().is_some_and(&finished)
+            })
+            .map(|(pair, _, _)| pair)
+            .collect();
+        // The pending seal before the scan seal, in the order the persona
+        // writes them (`PendingPostBlock`'s removal-ordering contract): a
+        // record retired between the two reads has its outputs in the scan
+        // seal by then, so nothing falls between.
+        let expected = seals.expected_outputs();
+        let persona = seals.funding_outputs();
+        let persona_seal_unreadable = expected.is_none() || persona.is_none();
+        outputs.extend(persona.unwrap_or_default());
+        Self {
+            outputs,
+            expected: expected.unwrap_or_default(),
+            persona_seal_unreadable,
+        }
+    }
+}
+
+/// What the wallet holds when it loads, from its persisted state alone: every
+/// ledger row not spent and final at the ledger's synced height, and the
+/// persona's funding outputs and expectations from its seals.
+///
+/// The set [`load_ownership`] offers. A load has no scan result, so this is
+/// [`Engine::owned_outputs`]'s derivation with nothing layered on it: the
+/// ledger's rows, all of them below the height after its synced one, read
+/// at that height.
+fn held_at_load(ledger: &shekyl_engine_state::WalletLedger, seals: &PersonaSeals<'_>) -> OwnedSet {
+    // The height a refresh's result would start at, as the merge reads it.
+    let held_at = ledger
+        .ledger
+        .tip
+        .synced_height
+        .saturating_add(shekyl_types::BlockCount::ONE);
+    let rows = ledger_rows(ledger.ledger.transfers(), held_at, held_at);
+    OwnedSet::from_persisted(rows, |_| false, seals)
+}
+
+/// The load step: derive what the wallet holds from its persisted state
+/// and offer it to the curve-tree client, before the client's actor exists
+/// (Rick, 2026-12-06).
+///
+/// The client keeps its registry in memory and resumes with none, so this is
+/// where the wallet's outputs become served: each held output registers after
+/// its drain and [`shekyl_curve_tree::CurveTreeClient::reconcile_captures`]
+/// resolves its position against the captures the store kept, rebuilding
+/// only a chunk that is missing. The spend-ready set a send and the balance
+/// read is derived here; every refresh updates it, and none creates it.
+/// [`Engine::assemble`](crate::engine::Engine) calls this for every path that
+/// loads a wallet, a new one included.
+///
+/// It is also the sweep's first complete offer, and it is whole only when
+/// the persisted state can name everything the store may hold captures for:
+///
+/// - both persona seals read ([`OwnedSet::persona_seal_unreadable`]);
+/// - the tree has not ingested past the ledger's synced height. A process
+///   that ended between a block's tree commit and the ledger's save leaves
+///   the tree ahead, holding captures for outputs only the rescan of those
+///   blocks will name.
+///
+/// Short of either, nothing is swept until a refresh offers the whole set.
+///
+/// # Errors
+///
+/// The client's own: a poisoned client, a store read or write the
+/// reconciliation or the sweep needs, a recomputed chunk that disagrees with
+/// a stored one, drift between the client's two views. The open reports each
+/// as the store fault it is ([`shekyl_curve_tree::ClientError::open_fault`]).
+pub(crate) fn load_ownership(
+    client: &mut shekyl_curve_tree::CurveTreeClient,
+    ledger: &shekyl_engine_state::WalletLedger,
+    file: &shekyl_engine_file::WalletFile,
+    wrap: &StateWrapKey,
+) -> Result<OfferReply, shekyl_curve_tree::ClientError> {
+    let set = held_at_load(ledger, &PersonaSeals { file, wrap });
+    let synced = ledger.ledger.tip.synced_height;
+    let tree_within_ledger = client.ingested_tip_height().is_none_or(|tip| tip <= synced);
+    let whole = !set.persona_seal_unreadable && tree_within_ledger;
+    if !tree_within_ledger {
+        tracing::info!(
+            "curve tree: the tree is ahead of the wallet's saved height; nothing is \
+             swept until a refresh rescans those blocks"
+        );
+    }
+    let reply = OfferOwned {
+        expected: set.expected,
+        outputs: set.outputs,
+        whole,
+    }
+    .apply(client)?;
+    note_offer(&reply);
+    Ok(reply)
+}
+
+#[allow(private_bounds)]
+impl<
+        S: EngineSignerKind,
+        D: DaemonEngine,
+        E: super::traits::EconomicsEngine,
+        R: super::traits::RefreshEngine,
+        P: super::traits::PendingTxEngine,
+    > Engine<S, D, LocalLedger, E, R, P>
+{
+    /// Every output the wallet will hold once `result` has merged, as
+    /// registration pairs, for the ingest of that same result; and every
+    /// ledger output it has finished with, for the tree to release.
+    ///
+    /// [`held_at_load`]'s derivation, with the result layered on:
+    ///
+    /// 1. **The ledger's transfers below the result's range.** A row at or
+    ///    above the range start is one this result re-derives — the range
+    ///    starts at the fork on a reorg, and one past the ledger's height
+    ///    otherwise — so offering it would register a pair the merge is
+    ///    about to rewind.
+    /// 2. **`P`'s held funding outputs** ([`PersonaSeals::funding_outputs`]).
+    /// 3. **What `result` detected.** These are not in the ledger yet — the
+    ///    merge follows the ingest — and they are the outputs the fold is
+    ///    about to reach.
+    ///
+    /// **Held until the spend is final.** A ledger output or detection stays
+    /// in the offer while it is unspent, and after it is spent until the
+    /// spend is [`shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`]
+    /// deep at the result's end, because a reorg inside that margin makes it
+    /// spendable again and its captures are what it would spend with. Past
+    /// the margin it leaves the offer, and the tree's sweep deletes its
+    /// captures (Rick, 2026-12-04: spent rows dropped at confirmed depth).
+    /// A spend in flight has no height and is held. "Spent" is read against
+    /// this result too: a ledger row the merge has not yet flagged, or a
+    /// detection, whose key image the result saw spent, is judged by the
+    /// height the result saw it at. The result's key images are every input
+    /// in its range, unfiltered, so the test is made the other way round: the
+    /// wallet's own key images (ledger rows and detections, a small set) are
+    /// collected once, and the result's list is walked once against them —
+    /// linear in the result, never the product.
+    ///
+    /// `P`'s funding outputs need no such test: the persona's scan prunes a
+    /// record when it sees the spend, and it reads only blocks its reorg
+    /// depth behind the tip, so a record leaves the offer once its spend is
+    /// that deep, which covers the margin (the assertion above [`OwnedSet`]'s
+    /// impl).
+    ///
+    /// Sent whole on every refresh. A re-offer of a held pair is
+    /// `AlreadyHeld` and costs a map lookup, and sending it every time is
+    /// what keeps the tree's view of ownership from drifting. A whole offer
+    /// is also the tree's sweep: it keeps exactly the captures the offered
+    /// and expected outputs need and deletes the rest
+    /// ([`shekyl_curve_tree::CurveTreeClient::sweep_captures`]), which is
+    /// how a spent output's captures go (Rick, 2026-12-05).
+    ///
+    /// The ledger is read under a brief guard that is released before the
+    /// seal is opened: the lock is not re-entrant, and nothing here needs
+    /// the two reads to be one instant — a pair missed by a moment is
+    /// offered by the next refresh.
+    pub(crate) fn owned_outputs(&self, result: &ScanResult) -> OwnedSet {
+        let range_start = result.processed_height_range.start;
+        let held_at = result.processed_height_range.end;
+        let rows = {
+            let guard = self.ledger.read();
+            ledger_rows(guard.ledger.ledger.transfers(), range_start, held_at)
+        };
+        // The spends this result observed of what is being offered, with the
+        // height each was seen at.
+        let own: BTreeSet<KeyImage> = rows
+            .iter()
+            .filter_map(|(_, ki, _)| *ki)
+            .chain(result.new_transfers.iter().map(|d| *d.output.key_image()))
+            .collect();
+        let spent_here: BTreeMap<KeyImage, BlockHeight> = result
+            .spent_key_images
+            .iter()
+            .filter(|observed| own.contains(&observed.key_image))
+            .map(|observed| (observed.key_image, observed.block_height))
+            .collect();
+        let finished_here = |ki: &KeyImage| {
+            spent_here
+                .get(ki)
+                .is_some_and(|spent_at| spend_is_final(held_at, *spent_at))
+        };
+
+        let seals = PersonaSeals {
+            file: &self.persistence,
+            wrap: self.state_wrap_key(),
+        };
+        let mut set = OwnedSet::from_persisted(rows, finished_here, &seals);
+        set.outputs.extend(
+            result
+                .new_transfers
+                .iter()
+                .filter(|detected| !finished_here(detected.output.key_image()))
+                .map(detected_output),
+        );
+        set
     }
 }
 

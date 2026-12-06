@@ -244,8 +244,9 @@ pub(crate) struct IngestedTipHeight;
 /// [`CurveTreeIngestFault::ClientPoisoned`](super::error::CurveTreeIngestFault::ClientPoisoned)
 /// names; it never reopens the file and never mints a second writer. The
 /// rebuilt client holds no output registrations, so the engine's retry
-/// re-offers them, as after a fresh open. The handler publishes the
-/// readiness the rebuild leaves.
+/// re-offers them before it folds, as the load step does for a client at
+/// open (`ownership::load_ownership`). The handler publishes the readiness
+/// the rebuild leaves.
 pub(crate) struct Recover;
 
 /// Actor message for the persona serving host's pin (SH-2): pin every shard
@@ -667,8 +668,8 @@ impl Message<AssembleTx> for CurveTreeActor {
         // No registration here (`CA-7`, Rick 2026-12-04): the spend path
         // reads the held captures and nothing else, so it neither registers
         // an input nor rebuilds a missing capture from the leaf rows. The
-        // refresh registers everything the wallet holds, and the build
-        // selects only what the tree can serve
+        // wallet's load and every refresh register everything it holds, and
+        // the build selects only what the tree can serve
         // ([`CurveTreeClient::spend_ready`]). An input that is not registered
         // and resolved is refused by name (`OutputNotRegistered`,
         // `OutputNotDrained`): the backstop for a race between that selection
@@ -685,11 +686,10 @@ impl Message<AssembleTx> for CurveTreeActor {
 
 /// Register a batch of owned outputs, reconciling once if any is owed.
 ///
-/// The wallet's refresh sends everything it holds on every pass — a resume
-/// is a mass late registration, and the registry does not persist — and the
-/// scan's newly inserted transfers after each merge. See
-/// [`CurveTreeClient::sync_owned`] for the per-pair verdicts and why a stale
-/// pair is reported rather than fatal.
+/// A probe and the transfer suite's registration pass use it; the wallet's
+/// load and its refresh offer through [`OfferOwned`], which also replaces the
+/// expectations and sweeps. See [`CurveTreeClient::sync_owned`] for the
+/// per-pair verdicts and why a stale pair is reported rather than fatal.
 pub(crate) struct SyncOwned {
     /// `(gindex, O)` per output; the pair, because a gindex is a name a
     /// reorg re-derives and `O` is the identity that survives it.
@@ -753,19 +753,22 @@ impl Message<OfferOwned> for CurveTreeActor {
     ) -> Self::Reply {
         // The sweep drops registrations, on success or part-way; the reply
         // is the offer's own error first.
-        let offered = self.offer(&msg);
+        let offered = msg.apply(self.client());
         let published = self.publish_readiness();
         offered.and_then(|reply| published.map(|_| reply))
     }
 }
 
-impl CurveTreeActor {
-    /// [`OfferOwned`]'s three steps, in order.
-    fn offer(&mut self, msg: &OfferOwned) -> Result<OfferReply, ClientError> {
-        self.client().set_expected_outputs(&msg.expected)?;
-        let sync = self.client().sync_owned(&msg.outputs)?;
-        let sweep = if msg.whole {
-            Some(self.client().sweep_captures(&msg.outputs, &msg.expected)?)
+impl OfferOwned {
+    /// The offer's three steps, in order, on `client`: the handler's, and
+    /// the load step's on the client before its actor exists
+    /// ([`super::ownership::load_ownership`]). One body, so the open and
+    /// the refresh offer the same way.
+    pub(crate) fn apply(&self, client: &mut CurveTreeClient) -> Result<OfferReply, ClientError> {
+        client.set_expected_outputs(&self.expected)?;
+        let sync = client.sync_owned(&self.outputs)?;
+        let sweep = if self.whole {
+            Some(client.sweep_captures(&self.outputs, &self.expected)?)
         } else {
             None
         };
@@ -850,7 +853,13 @@ impl CurveTreeHandle {
     ///
     /// Panics if called with no ambient Tokio runtime; the message names the fix.
     pub(crate) fn spawn(client: CurveTreeClient) -> Self {
+        // The readiness the client holds, published before its first
+        // message: the load step offered the wallet's outputs on the client
+        // value (`ownership::load_ownership`), so the balance reads them
+        // from the open on. A client that cannot read it publishes `None`,
+        // as the handlers do.
         let published = PublishedReadiness::default();
+        published.publish(SpendReadiness::read(&client).ok().map(Arc::new));
         Self {
             actor: Self::spawn_actor(client, published.clone()),
             published,
@@ -903,8 +912,10 @@ impl CurveTreeHandle {
     }
 
     /// The readiness last published ([`PublishedReadiness`]), read without
-    /// a round-trip. `None` before the first, and once the actor has
-    /// stopped: nothing is ready to spend.
+    /// a round-trip. [`Self::spawn`] publishes the client's own first, so
+    /// this is the load step's from the open on. `None` from a client that
+    /// could not read it, and once the actor has stopped: nothing is ready
+    /// to spend.
     pub(crate) fn published_readiness(&self) -> Option<Arc<SpendReadiness>> {
         if self.actor.is_alive() {
             self.published.read()

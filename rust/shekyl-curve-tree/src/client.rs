@@ -620,8 +620,10 @@ pub struct CurveTreeClient {
     /// **Session-scoped on purpose.** [`Self::resume`] starts empty, because
     /// a registry persisted here would be a second copy of the wallet's own
     /// output list — the thing that would silently rot when the two diverge.
-    /// The wallet re-registers what it holds; what that leaves owed is the
-    /// captures for chunks that closed before the registration, which
+    /// The wallet derives it again when it loads, from its own persisted
+    /// output list, before anything reads what a spend can be served; what
+    /// that leaves owed is the captures for chunks that closed before the
+    /// registration and that the store does not already hold, which
     /// reconciliation discharges.
     pub(crate) owned_outputs: BTreeMap<Gindex, OneTimePubkey>,
     /// Drain positions of owned leaves, as the fold assigned them.

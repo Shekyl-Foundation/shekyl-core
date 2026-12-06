@@ -1561,17 +1561,21 @@ and the sealed store defend there. The capture table is plaintext on disk until 
   scan prunes its record (the scan reads only blocks `ARCHIVAL_REORG_DEPTH_BLOCKS` behind the tip,
   the constant the margin is defined as, and a compile-time assertion holds the depth at or above
   the margin); and whatever an earlier session left, including a persona prune the wallet closed or
-  crashed before sweeping. Nothing new is persisted. A refresh with a persona seal unreadable sweeps
-  nothing. A chunk swept wrongly is rebuilt from the stored leaves, the same bytes, when the output
+  crashed before sweeping. Nothing new is persisted. An offer with a persona seal unreadable sweeps
+  nothing, and neither does the load's while the tree has ingested past the ledger's saved height. A chunk swept wrongly is rebuilt from the stored leaves, the same bytes, when the output
   is next offered.
-- **The spend never registers.** Only the refresh registers the wallet's outputs; the curve-tree
-  actor's assembly takes inputs a refresh registered and resolved and refuses any other
+- **The spend never registers.** The wallet's outputs are registered from its persisted state when
+  it loads, on the curve-tree client before its actor exists, and again at each refresh with what
+  the refresh found (Rick, 2026-12-06: the spend-ready set is derived at load; the refresh updates
+  it and does not create it). The curve-tree actor's assembly takes inputs that are registered and
+  resolved and refuses any other
   (`OutputNotRegistered`), so a registration's backfill, which reads leaf rows by the output's
   position, never runs on the spend path. An output is ready to spend when the tree's snapshot ring
   still holds the spend's reference block (assembly refuses any other) and the tree holds the
   output registered and resolved; candidate selection and the balance decide this by one predicate.
   Selection reads the tree's readiness for each build. The balance reads a published copy: the
-  refresh publishes it when its ingest is done, and every handler that can change what a spend
+  handle publishes the load's at spawn, the refresh publishes it when its ingest is done, and every
+  handler that can change what a spend
   can be served publishes the whole readiness it leaves, anchors and ready set together, on
   success and on failure: an ingested block, a rollback, an in-place rebuild and the sweep.
   A refresh that fails part-way, or runs the tree far past the

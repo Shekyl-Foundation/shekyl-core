@@ -285,10 +285,11 @@ impl CurveTreeClient {
     /// that has closed is captured.
     ///
     /// An output the wallet holds and this set lacks is not ready to spend
-    /// yet: the refresh registers it, or resolves it at its drain, and the
-    /// spend path never registers or rebuilds (`CA-7`, Rick 2026-12-04). The
-    /// wallet reads this after each refresh, so its balance can show such an
-    /// output as still syncing and its selection can leave it out.
+    /// yet: the wallet registers what it holds when it loads and at each
+    /// refresh, an output resolves at its drain, and the spend path never
+    /// registers or rebuilds (`CA-7`, Rick 2026-12-04). The wallet reads this
+    /// from its load on and after each refresh, so its balance can show such
+    /// an output as still syncing and its selection can leave it out.
     ///
     /// # Errors
     ///
@@ -449,8 +450,10 @@ impl CurveTreeClient {
     /// A capture that is due and missing is a late registration, whatever
     /// made it late. Resume is the mass case: the registry does not persist,
     /// so after every resume each held output is
-    /// [`OwnedRegistration::AfterDrain`]. Late discovery — the scanner names
-    /// an output after its chunks have closed — is the other.
+    /// [`OwnedRegistration::AfterDrain`]. The wallet registers them when it
+    /// loads, and this call finds the captures the store kept and writes only
+    /// what is missing. Late discovery — the scanner names an output after
+    /// its chunks have closed — is the other.
     ///
     /// A pre-capture store cannot be opened
     /// ([`crate::store::StoreError::SchemaVersionMismatch`] is a strict
@@ -593,7 +596,7 @@ impl CurveTreeClient {
     /// that margin makes it spendable again); a persona funding output's,
     /// once the persona's scan prunes its record; and whatever an earlier
     /// session left, since the registry does not persist and the first
-    /// sweep after open reads the whole held set. The candidates come from
+    /// whole offer after open, the wallet's load, reads the whole held set. The candidates come from
     /// the held set, so finding them reads no table. The deletes are one
     /// transaction ([`crate::store::LeafStore::release_captured_layers`]),
     /// and the registry follows only after it commits.

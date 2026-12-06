@@ -185,10 +185,11 @@ pub enum DrainToPrincipalError {
     #[error("{0}")]
     Daemon(shekyl_rpc_client::DaemonFault),
     /// A persona output the drain would spend is not ready yet: the curve
-    /// tree registers the wallet's outputs at a refresh and a spend never
-    /// registers one (`CA-7`), so before the first refresh after the wallet
-    /// opens the drain waits on it. Transient; retry after the wallet syncs
-    /// (`-29111`, the send path's "not spendable yet, still syncing").
+    /// tree has not resolved it, because the tree has not reached its drain.
+    /// The wallet's outputs are registered when it loads and at each refresh,
+    /// and a spend never registers one (`CA-7`), so the drain waits while the
+    /// tree catches up. Transient; retry after the wallet syncs (`-29111`,
+    /// the send path's "not spendable yet, still syncing").
     /// Never folded into [`Self::Unanchorable`] (the reference, not an
     /// input) or [`Self::State`] (not a fault).
     #[error("a persona output is not ready to spend yet; the wallet is still syncing")]

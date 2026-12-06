@@ -308,7 +308,7 @@ have re-imported the dependency this round exists outside of.
 | **2** | **The C1 oracle, height-keyed.** At every fixture height `h`, root, depth, and drained-leaf count equal `assemble_leaf_stream` + `root_from_scalars` over the leaves drained through `h - 1`. That cutoff is written in the test, not read from `drained_through`. Depth is graded at the two leaf counts where `layer_count_for_leaves` steps (`0`, and `SELENE_CHUNK_WIDTH * HELIOS_CHUNK_WIDTH`). **Q2 examiner armed here, graded at increment 4:** `examine_tier_readings` compares a `TierReading` (root and depth) per tier. `TierCoverage::OutsideSpan` is the only non-answer; a tier error has no variant to hide in. Agreeing overlap is success, a root or depth mismatch is `Disagree`, and a height in neither `HeightSpan` is `Uncovered`. The 2026-09-23 decision-log row records why the examiner is armed before its tiers exist | §6.3.4 row 4; Q2 | Q2 (**ruled**); Q1's *shape* only — its constants are not inputs to the oracle |
 | **3** | **Per-transaction reconstruction reuse.** `drained`/`layers` once per tx, `gindex → drain-position` index | **Closeout (a)** — F3b | 2 |
 | **4** | **The snapshot ring + advance — BUILT (§10).** One dense ring over the reorg horizon, total by construction (`Q1` RULED 2026-09-28, §9) — no tiers, no spacing, no eviction. `shekyl_curve_tree::frontier::Frontier` advances inside `ingest_block`; the ring is the `frontier_snapshots` table of the wallet's own `LeafStore`, written and evicted in the block's own transaction; `root_and_depth_at` reads it for in-horizon heights and falls through to `root_at_count` elsewhere. `per_block_advance_worst_case_s` is **re-derived from the built advance** (Q4). The increment-2 examiner grades the real segment tier against the real snapshot tier, **unmodified** | **Closeout (b)** — F3a | 2, 3; Q2, Q3 (**ruled**); **`Q1` RULED by derivation (§9); `Q4` pre-registered with its re-point as a landing condition** — the gate is open |
-| **5** | **Path capture** — **one capture side, not two** (Q5 closed) — and the reorg refusal path (C7) with its rule-82 copy. **C7 BUILT 2026-09-30** (the fork walk and the tree-tip backstop share one comparison; the hash window holds `W` plus the kept block; `ResyncRequired` is `-29211`; a rescan sets `history_cleared`; §10.3's framing corrected); **path capture is BUILT** — its *instrument* landed first (the structural red-bite, the O(chain) before-figure, and §11.6's gate spec, PRs #927/#931), and **§11.6's integrity gate is BUILT**: `verify_path_against_its_branches` recomputes the root from an assembled path's own branches and refuses with `PathRootMismatch`, so the artifact is checked rather than the store compared with itself. **The capture mechanism is BUILT** (PR #945): the fold captures every chunk that closes over a registered output, reconciliation backfills what a late registration is owed, and assembly reads captures and the frontier snapshot without touching `entries` — `assembly_today_depends_on_every_foreign_leaf` is at **state 3 of 3** as `capture::a_path_from_captures_equals_the_rebuilt_one_with_every_foreign_leaf_gone`. **The registrant is BUILT** (PR #966, its own by rule 119) and **the rebuild is deleted**: the curve-tree actor registers a spend's inputs in the same handler invocation that assembles them, and the refresh's ingest offers everything the wallet will hold once it has merged — ledger, the persona's funding outputs, and that result's own detections — between its rollback and its first fold, so a found output is captured as it folds and a resume is a mass late registration, cheap because a held pair is `AlreadyHeld` — §11.12. **Registration at construction is BUILT** (the PR after #966): the persona's pending records already hold its unconfirmed transactions, so their outputs are named to the tree by `(tx_hash, vout, O)` and registered as their block folds — §11.13. `assemble_paths` has no fallback; an unregistered input is refused by name. The §6.3.3 precondition this row used to carry is **discharged** — that sentence was reconciled on `dev` (`WALLET_SIDE_STORE.md` §6.3.3 now reads *"There is one capture side, not two"*), so nothing waits on it | §6.3.3; C7; §11.6 | 4. **Q5's gate is removed**: the dissolution leaves nothing for this increment to wait on |
+| **5** | **Path capture** — **one capture side, not two** (Q5 closed) — and the reorg refusal path (C7) with its rule-82 copy. **C7 BUILT 2026-09-30** (the fork walk and the tree-tip backstop share one comparison; the hash window holds `W` plus the kept block; `ResyncRequired` is `-29211`; a rescan sets `history_cleared`; §10.3's framing corrected); **path capture is BUILT** — its *instrument* landed first (the structural red-bite, the O(chain) before-figure, and §11.6's gate spec, PRs #927/#931), and **§11.6's integrity gate is BUILT**: `verify_path_against_its_branches` recomputes the root from an assembled path's own branches and refuses with `PathRootMismatch`, so the artifact is checked rather than the store compared with itself. **The capture mechanism is BUILT** (PR #945): the fold captures every chunk that closes over a registered output, reconciliation backfills what a late registration is owed, and assembly reads captures and the frontier snapshot without touching `entries` — `assembly_today_depends_on_every_foreign_leaf` is at **state 3 of 3** as `capture::a_path_from_captures_equals_the_rebuilt_one_with_every_foreign_leaf_gone`. **The registrant is BUILT** (PR #966, its own by rule 119) and **the rebuild is deleted**: the wallet's load registers every output its persisted state names, before its curve-tree actor exists, so a resume is one mass late registration at open; the refresh's ingest offers the same derivation plus that result's own detections between its rollback and its first fold, so a found output is captured as it folds; a spend registers nothing (`CA-7`) — §11.12. **Registration at construction is BUILT** (the PR after #966): the persona's pending records already hold its unconfirmed transactions, so their outputs are named to the tree by `(tx_hash, vout, O)` and registered as their block folds — §11.13. `assemble_paths` has no fallback; an unregistered input is refused by name. The §6.3.3 precondition this row used to carry is **discharged** — that sentence was reconciled on `dev` (`WALLET_SIDE_STORE.md` §6.3.3 now reads *"There is one capture side, not two"*), so nothing waits on it | §6.3.3; C7; §11.6 | 4. **Q5's gate is removed**: the dissolution leaves nothing for this increment to wait on |
 | **6** | **Re-grade rows 2 and 3** on the amortized form, same harness, same rig — **and it is also `Q4`'s only seat.** Increment 4 re-derived the advance field and measured it off-rig; a fraction of cadence computed anywhere but the pinned Pi 4 is a property of the machine that computed it (rule 176). The blocker is the board, not the code | §6.3.4; Q4 | 4 |
 | **7** | **`.curvetree` retirement** | `WSS-18` | **P-store lane** (Q6) |
 
@@ -1212,9 +1212,11 @@ simply works.
 
 **The registry does not persist.** `resume` starts empty. A copy of the
 wallet's output list kept here would be the copy that rots when the two
-diverge; the wallet re-registers what it holds. The consequence is stated
-rather than hidden: after every resume, each held output is `AfterDrain`, and
-what that leaves owed is reconciliation's whole job.
+diverge; the wallet derives it again from its own persisted state when it
+loads (§11.12's load step), before anything reads what a spend can be served.
+The consequence is stated rather than hidden: after every resume, each held
+output is `AfterDrain`, and what that leaves owed is reconciliation's whole
+job.
 
 **Positions come from the fold, because the fold is the one instrument.** A
 leaf's position is its index in drain order, which is what the frontier counts
@@ -1498,17 +1500,29 @@ backfill onward. `reconciliation_resolves_the_position_so_the_fold_continues`
 grows the fixture to the chunk count that closes a layer-1 node after the
 reconcile, because that is the only way to observe it.
 
-### 11.12 The registrant: two sites, one batch call, no fallback
+### 11.12 The registrant: two sites, one derivation, no fallback
 
-**Where ownership enters the tree.** Two sites, both through one client call,
-`sync_owned(&[(gindex, O)])`, which registers what it can, reconciles **once**
-iff anything was owed, and reports — not refuses — the pairs whose key the
-tree disagrees with.
+**Where ownership enters the tree.** Two sites, both one offer
+(`OfferOwned::apply`: replace the expectations, `sync_owned(&[(gindex, O)])`,
+then the sweep when the offer is whole), and both from one derivation of the
+wallet's persisted state (Rick, 2026-12-06). `sync_owned` registers what it
+can, reconciles **once** iff anything was owed, and reports — not refuses —
+the pairs whose key the tree disagrees with. The spend registers nothing
+(`CA-7`, Rick 2026-12-04): it selects only what the tree serves.
 
 | site | when | what it buys |
 | --- | --- | --- |
-| the refresh's ingest (`merge::curve_tree_ingest_scan_result`) | every refresh, between the ingest's rollback and its first fold, with everything the wallet will hold once this refresh has merged (`Engine::owned_outputs`) | **registration before the leaf folds**, so the chunk is captured as it closes and nothing is rebuilt; and **resume as a mass late registration** — the registry does not persist, so the first refresh after open is one reconcile (zero hashing when the captures are there) and every later one is all `AlreadyHeld` |
-| the curve-tree actor's `AssembleTx` handler | before every assembly, in the same handler invocation (E1: no ingest or rollback interleaves) | **the capture path is total.** A spend's inputs already carry `(gindex, O)`; the handler registers them and then assembles. Whatever reached the actor — a spend, a claim, a bond, a release — assembles from captures, whether the refresh registered it earlier or not. A held pair is `AlreadyHeld` and costs a map lookup |
+| the load step (`ownership::load_ownership`, from `Engine::assemble`) | every load of a wallet, a new one included, on the client value before its actor exists, with every output the ledger and the persona's seals name | **resume as a mass late registration, at open** — the registry does not persist, so the load is one reconcile (zero hashing when the captures are there), and what a send can spend is derived before anything reads it. A reopened wallet spends without waiting for a refresh, and `-29111` keeps one meaning: the tree is catching up. Its offer is the sweep's first complete one, and it sweeps only when the persisted state can name everything the store may hold captures for: both persona seals read, and the tree not ingested past the ledger's synced height |
+| the refresh's ingest (`merge::curve_tree_ingest_scan_result`) | every refresh, between the ingest's rollback and its first fold, with the load's derivation and this result's detections (`Engine::owned_outputs`) | **registration before the leaf folds**, so the chunk is captured as it closes and nothing is rebuilt; every held pair is `AlreadyHeld` and costs a map lookup. The refresh updates what the load derived and does not create it |
+
+**One registration only the session holds.** A persona output the ingest
+matched to an expectation (§11.13) is registered from the block that mined it
+until the persona's scan seals it as a funding record, and nothing persisted
+names its `gindex` in that window: the tree keeps no transaction hash for an
+ingested leaf, and matching by key alone would take a copied key. Across a
+restart in that window the output registers when its record is sealed, late,
+and its closed chunks are rebuilt from the leaves. The persona spends only
+from sealed records, so nothing waits on it.
 
 **Why inside the ingest, and why at that point.** One scan result spans
 everything from the ledger's height to the tip (`local_refresh.rs`:
@@ -1638,9 +1652,9 @@ row).
 
 **And the rebuild is deleted.** #945's dispatch comment promised the registrant
 PR would retire the fallback, and the first site is what makes that honest
-rather than a tense change: with registration only at refresh, a wallet that
-opened and spent before its first refresh would have taken the `O(chain)`
-rebuild through a door nothing closed. Now `assemble_paths` has one path.
+rather than a tense change: the wallet registers what it holds when it loads,
+so no spend reaches assembly with an input the registry has not been offered.
+Now `assemble_paths` has one path.
 An input with no resolved position is refused by name —
 `OutputNotRegistered` if the pair is not held (a direct caller that skipped
 the sync, or a pair the sync reported stale), `OutputNotDrained` if it is
