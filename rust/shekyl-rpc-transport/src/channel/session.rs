@@ -209,13 +209,16 @@ impl Session {
         self.sender.is_closed()
     }
 
-    /// Close the session now and wait, at most `within`, until the task
-    /// driving its connection has ended: the stream is dropped, so its close
-    /// is on the wire before the caller dials again. A request still on the
-    /// session is abandoned.
-    pub async fn close(self, within: Duration) {
+    /// Close the session now, and return once the task driving its
+    /// connection has ended: the stream is dropped, so its close is on the
+    /// wire. A request still on the session is abandoned.
+    ///
+    /// The end comes when the session's runtime runs the abort, and not
+    /// before: a caller that must not wait for that spawns the close, as
+    /// the pool does, which frees the session's permit only then.
+    pub async fn close(self) {
         self.task.abort();
-        drop(tokio::time::timeout(within, self.connection_end.wait()).await);
+        self.connection_end.wait().await;
     }
 
     /// Send one request, its body whole, and read its whole response. A

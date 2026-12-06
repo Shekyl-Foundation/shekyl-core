@@ -159,8 +159,10 @@ pub enum BundleFileFault {
 pub fn read_bundle_file(path: &std::path::Path) -> Result<StaticPublic, BundleFileFault> {
     use std::io::Read as _;
     let file = std::fs::File::open(path).map_err(BundleFileFault::Unreadable)?;
-    // The cap plus one byte, so a longer file is seen to be longer.
-    let limit = u64::try_from(BUNDLE_FILE_MAX + 1).unwrap_or(u64::MAX);
+    // The cap plus one byte, so a longer file is seen to be longer. A cap
+    // this platform cannot count in a read length reads no bundle: the cap
+    // fails closed, never open.
+    let limit = u64::try_from(BUNDLE_FILE_MAX + 1).map_err(|_| BundleFileFault::NotABundle)?;
     let mut text = String::new();
     match file.take(limit).read_to_string(&mut text) {
         Ok(_) => {}

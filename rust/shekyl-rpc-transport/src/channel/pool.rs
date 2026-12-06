@@ -67,11 +67,6 @@ pub const EXTRA_SESSION_IDLE: Duration = Duration::from_secs(30);
 /// How often a pool looks at its idle sessions.
 const KEEPER_TICK: Duration = Duration::from_secs(1);
 
-/// How long closing a session may take before the pool goes on without
-/// it: the connection task is aborted, so this bounds only a runtime that
-/// has not yet run the abort.
-const CLOSE_WITHIN: Duration = Duration::from_secs(1);
-
 /// An idle session, when it became idle, and the generation it was opened
 /// in ([`Pool::renew`]).
 struct Idle {
@@ -223,13 +218,15 @@ async fn sweep(pool: Weak<Pool>) {
     }
 }
 
-/// Close a lent session that is not given back, and free its permit only
-/// once the close is on the wire: a lend waiting for the permit would
-/// otherwise dial while the node still counts the closed session.
+/// Close a session that is not lent again, and free its permit only once
+/// its connection has ended: a lend waiting for the permit would otherwise
+/// dial while the node still counts the closed session. The close runs on
+/// its own task, so no caller waits for it; the permit is held for exactly
+/// as long as the session's connection lives.
 fn close_then_free(lent: Lent) {
     let Lent { session, _slot, .. } = lent;
     tokio::spawn(async move {
-        session.close(CLOSE_WITHIN).await;
+        session.close().await;
         drop(_slot);
     });
 }
@@ -300,11 +297,12 @@ impl Pool {
     /// outcome of an open begun before it does not stop the renewed pool or
     /// set its grant. The sessions of the earlier generation stay parked,
     /// counted among the node's sessions for this key, until the pool's
-    /// sweep closes them, within a second, or a lend takes one
-    /// first. Either closes it on a permit and waits for the close to be
-    /// sent; the lend then dials, on the same permit. So the pool never holds more than
-    /// [`SESSIONS_PER_CLIENT`] sessions across the renewal, and never dials
-    /// one past them while the node may still count a closed one.
+    /// sweep closes them, within a second, or a lend takes one first.
+    /// Either closes it on a permit that frees only once its connection has
+    /// ended; a lend that took one waits for a permit again. So the pool
+    /// never holds more than [`SESSIONS_PER_CLIENT`] sessions across the
+    /// renewal, and never dials one past them while the node may still
+    /// count a closed one.
     pub fn renew(&self) {
         let mut state = self.state();
         state.generation += 1;
@@ -354,7 +352,10 @@ impl Pool {
     /// A session for one exchange: an idle one, or a new one while the
     /// pool holds fewer than the cap; otherwise wait for one, bounded by
     /// the handshake deadline. An idle session of an earlier generation is
-    /// replaced: closed, and a new one opened on its permit.
+    /// closed on the permit the lend took, which frees once its connection
+    /// has ended; the lend then waits for a permit again, within the same
+    /// deadline, so it never dials while the node may still count the
+    /// closed session, and never waits for the close itself.
     ///
     /// # Errors
     ///
@@ -366,34 +367,40 @@ impl Pool {
         if let Some(stopped) = self.stopped() {
             return Err(stopped);
         }
-        let slot =
-            tokio::time::timeout(HANDSHAKE_DEADLINE, Arc::clone(&self.slots).acquire_owned())
+        let deadline = tokio::time::Instant::now() + HANDSHAKE_DEADLINE;
+        loop {
+            let slot = tokio::time::timeout_at(deadline, Arc::clone(&self.slots).acquire_owned())
                 .await
                 .map_err(|_| ChannelFault::PoolFull)?
                 .map_err(|_| ChannelFault::PoolFull)?;
-        // The wait is the window in which a revocation lands: an idle
-        // session of a stopped pool is not lent either. A dial reads the
-        // stop itself (`open_session`).
-        if let Some(stopped) = self.stopped() {
-            return Err(stopped);
-        }
-        let idle = {
-            let mut state = self.state();
-            take_idle(&mut state).map(|(session, of)| (session, of == state.generation, of))
-        };
-        let (session, generation) = match idle {
-            Some((session, true, generation)) => (session, generation),
-            Some((stale, false, _)) => {
-                stale.close(CLOSE_WITHIN).await;
-                self.open_session().await?
+            // The wait is the window in which a revocation lands: an idle
+            // session of a stopped pool is not lent either. A dial reads the
+            // stop itself (`open_session`).
+            if let Some(stopped) = self.stopped() {
+                return Err(stopped);
             }
-            None => self.open_session().await?,
-        };
-        Ok(Lent {
-            session,
-            generation,
-            _slot: slot,
-        })
+            let idle = {
+                let mut state = self.state();
+                take_idle(&mut state).map(|(session, of)| (session, of == state.generation, of))
+            };
+            let (session, generation) = match idle {
+                Some((session, true, generation)) => (session, generation),
+                Some((stale, false, generation)) => {
+                    close_then_free(Lent {
+                        session: stale,
+                        generation,
+                        _slot: slot,
+                    });
+                    continue;
+                }
+                None => self.open_session().await?,
+            };
+            return Ok(Lent {
+                session,
+                generation,
+                _slot: slot,
+            });
+        }
     }
 
     /// One POST on a lent session, bounded by `within`.

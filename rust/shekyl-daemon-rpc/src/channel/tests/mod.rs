@@ -556,6 +556,106 @@ async fn a_renewed_pool_lends_no_old_session_and_stays_inside_the_cap() {
     drop(held);
 }
 
+/// **A closed session's permit frees only once its connection has ended**
+/// (Copilot on #1642). A session is confirmed and parked on a runtime that
+/// is then not run, so the abort that closes it waits for that runtime and
+/// its connection lives on. After a renewal the pool lends in its place
+/// without waiting for the close, and the node counts the old session and
+/// three new ones. The old session's permit is held while its connection
+/// lives: a lend past the cap waits, and the node never counts more than
+/// the cap. Once the old runtime runs, the close ends and the waiting lend
+/// is served. Red edits: bound the close's wait again (the waiting lend
+/// dials while the node still counts the old session, and is refused);
+/// close the stale session in `lend` itself (the lend waits on the
+/// stopped runtime).
+#[test]
+fn a_closed_session_frees_its_permit_only_once_its_connection_has_ended() {
+    let node = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("the node's runtime");
+    let stopped = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("the stopped runtime");
+    let served = node.block_on(Served::start(false));
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::View]);
+    let pool = pool_to(&served, key, GrantSet::ALL);
+    let cap = shekyl_rpc_channel::SESSIONS_PER_CLIENT;
+    let open_comes_to = |want: usize| {
+        let sessions = Arc::clone(&served.channel.sessions);
+        async move {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while sessions.open(&fingerprint) != want {
+                assert!(
+                    Instant::now() < deadline,
+                    "the node holds {} sessions, not {want}",
+                    sessions.open(&fingerprint)
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    let lend = || {
+        let pool = Arc::clone(&pool);
+        async move {
+            let mut lent = pool.lend().await.expect("a session");
+            lent.session()
+                .confirm()
+                .await
+                .expect("admitted, inside the cap");
+            lent
+        }
+    };
+
+    // The old session: its connection is driven by `stopped`, which runs
+    // only inside these `block_on` calls.
+    stopped.block_on(async {
+        let old = lend().await;
+        pool.give_back(old);
+    });
+    pool.renew();
+
+    let (held, waiting) = node.block_on(async {
+        open_comes_to(1).await;
+        // The first lend takes the old session, hands its close to its own
+        // task, and opens another: it does not wait for the close.
+        let mut held = Vec::new();
+        for _ in 1..cap {
+            held.push(
+                tokio::time::timeout(Duration::from_secs(5), lend())
+                    .await
+                    .expect("a lend does not wait for the close it handed off"),
+            );
+        }
+        open_comes_to(cap).await;
+        let waiting = tokio::spawn(lend());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the old session's permit is held while its connection lives"
+        );
+        assert_eq!(served.channel.sessions.open(&fingerprint), cap);
+        (held, waiting)
+    });
+
+    // `stopped` runs: the abort is carried out and the old connection ends.
+    stopped.block_on(tokio::time::sleep(Duration::from_millis(100)));
+    node.block_on(async {
+        let mut last = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the old session's permit is the waiting lend's once it closed")
+            .expect("joined");
+        assert_eq!(last.session().granted(), Preset::View.grants());
+        open_comes_to(cap).await;
+        drop(last);
+        drop(held);
+    });
+}
+
 /// **A revocation stops the pool, which does not dial again** (§4.5,
 /// RT-W11). Enroll, dial, call; remove the key; the next call is refused as
 /// revoked, and so is every one after, with no new handshake. Red edit:
