@@ -57,6 +57,12 @@ use shekyl_wire::{Ct, Transaction};
 
 use super::{Built, BuiltKind, Forge, ForgeFault, Joined, ENDPOINT};
 
+/// How many times the watched outputs a block of the design load spends
+/// the fan-out pays a block. Each pool output carries ballast once a
+/// maturity, losing a fee each time, and the measured blocks' spends join
+/// many of them into two; the headroom keeps the pool ahead of both.
+const FAN_OUT_HEADROOM: u64 = 2;
+
 /// The ballast: the shape every block after [`Action::FanOut`] carries,
 /// the watched outputs it spends, and a spender kept at the tip.
 ///
@@ -339,14 +345,9 @@ impl Ballast {
         self.pushed = chain.len();
     }
 
-    /// Watch every output `spend` pays, paid at `paid_at`.
-    ///
-    /// Every one: a spend's outputs share its value equally, so a pool
-    /// that kept one output a spend would shrink sixteenfold a maturity
-    /// until a spend no longer paid its fee. Kept whole, each generation
-    /// of outputs is sixteen times the last and is spent oldest first, so
-    /// the fan-out's (a sixteenth of a coinbase each) last some sixteen
-    /// maturities of ballast, and the next (a 256th) sixteen times that.
+    /// Watch every output `spend` pays, paid at `paid_at`: a fan-out
+    /// spend's, whose outputs share its coinbase equally, or a measured
+    /// spend's.
     fn watch(&mut self, spend: &Transaction, paid_at: BlockHeight) {
         for output in &spend.prefix.outputs {
             self.spender.own(output.key);
@@ -355,6 +356,15 @@ impl Ballast {
                 paid_at,
             });
         }
+    }
+
+    /// Watch one output, paid at `paid_at`: a pool spend's change. Its
+    /// other outputs carry an atomic unit each and are not watched, so a
+    /// watched output loses only a fee a use, where an equal split would
+    /// leave each output too small to pay the next spend's fee.
+    fn watch_change(&mut self, key: [u8; 32], paid_at: BlockHeight) {
+        self.spender.own(key);
+        self.pool.push_back(WatchedOutput { key, paid_at });
     }
 
     /// The oldest watched outputs spendable at `connecting`, `count` of
@@ -387,10 +397,11 @@ impl Forge {
     }
 
     /// [`Action::FanOut`]: the ballast's first [`maturity`] blocks. Each
-    /// spends kept coinbases to the miner in `outputs` outputs, every output
-    /// watched: as many coinbases as, at `outputs` outputs a spend, feed
-    /// the spends a block of the design load lists once their outputs
-    /// mature. The first are spendable in the block after the fan-out's
+    /// spends kept coinbases to the miner in `outputs` equal outputs, every
+    /// output watched: as many coinbases as, at `outputs` outputs a spend,
+    /// feed [`FAN_OUT_HEADROOM`] times the spends a block of the design
+    /// load lists once their outputs mature. Every later ballast spend
+    /// keeps its input's value in one change output, the one watched. The first are spendable in the block after the fan-out's
     /// last, so from then on every block carries ballast at the design
     /// load.
     ///
@@ -437,7 +448,8 @@ impl Forge {
         let coinbase = coinbase_weight(self.chain.last().expect("genesis at least"));
         let design_load = design_load(layers_of(&sized)?, fee, coinbase)?;
         let per_block = design_load.saturating_sub(coinbase).div_ceil(weight);
-        let spends = per_block.div_ceil(u64::try_from(outputs).expect("a count fits"));
+        let spends =
+            (FAN_OUT_HEADROOM * per_block).div_ceil(u64::try_from(outputs).expect("a count fits"));
         let last = first + spends * maturity() - 1;
         while self.connecting() < BlockHeight::from_raw(last + maturity()) {
             let mined = self.scenario().mine(1).await;
@@ -591,7 +603,7 @@ impl Forge {
         let wallet = MinerWallet::harness_regtest();
         let ballast = self.ballast.as_mut().ok_or_else(no_ballast)?;
         let (spender, outputs) = (&ballast.spender, ballast.outputs);
-        let listed: Vec<Transaction> = std::thread::scope(|scope| {
+        let built: Vec<(Transaction, Option<[u8; 32]>)> = std::thread::scope(|scope| {
             let handles: Vec<_> = spent
                 .iter()
                 .zip(seeds)
@@ -599,8 +611,11 @@ impl Forge {
                     scope.spawn(move || {
                         let drawn = spender.drawing(seeds);
                         let body = match input {
-                            Spent::Coinbase(coinbase) => drawn.spend_coinbase_paying(
-                                wallet, coinbase, connecting, plan.fee, outputs,
+                            Spent::Coinbase(coinbase) => (
+                                drawn.spend_coinbase_paying(
+                                    wallet, coinbase, connecting, plan.fee, outputs,
+                                ),
+                                None,
                             ),
                             Spent::Owned(key) => {
                                 let sourced =
@@ -616,16 +631,17 @@ impl Forge {
                                          its spend's fee and outputs need {needs}"
                                     )));
                                 }
-                                drawn.spend_owned_paying(
+                                let (body, change) = drawn.spend_owned_with_change(
                                     vec![sourced],
                                     connecting,
                                     plan.fee,
                                     wallet.recipient(),
                                     outputs,
-                                )
+                                );
+                                (body, Some(change))
                             }
                         };
-                        assert_priced(&body, &plan.sized, plan.rate);
+                        assert_priced(&body.0, &plan.sized, plan.rate);
                         Ok(body)
                     })
                 })
@@ -635,8 +651,12 @@ impl Forge {
                 .map(|handle| handle.join().expect("a ballast spend builds"))
                 .collect::<Result<Vec<_>, ForgeFault>>()
         })?;
-        for (body, input) in listed.iter().zip(&spent) {
-            ballast.watch(body, connecting);
+        let mut listed = Vec::with_capacity(built.len());
+        for ((body, change), input) in built.into_iter().zip(&spent) {
+            match change {
+                Some(change) => ballast.watch_change(change, connecting),
+                None => ballast.watch(&body, connecting),
+            }
             self.built.push(Built {
                 body: body.clone(),
                 connecting,
@@ -645,6 +665,7 @@ impl Forge {
                     Spent::Owned(output_key) => BuiltKind::Owned { output_key },
                 },
             });
+            listed.push(body);
         }
         Ok(listed)
     }
