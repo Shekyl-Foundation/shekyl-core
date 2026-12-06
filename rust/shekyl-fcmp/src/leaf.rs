@@ -147,11 +147,11 @@ impl PqcKeyScalar {
     /// compress/decompress round-trip. Multiplies over the generator's
     /// precomputed basepoint table.
     #[must_use]
-    pub fn key_point(&self) -> dalek_ff_group::EdwardsPoint {
+    pub fn key_point(&self) -> shekyl_ed25519::EdwardsPoint {
         use curve25519_dalek::scalar::Scalar;
         // Canonical by the constructors' invariant; reduction is the identity.
         let k = Scalar::from_bytes_mod_order(self.0);
-        dalek_ff_group::EdwardsPoint(&*shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K_TABLE * &k)
+        shekyl_ed25519::EdwardsPoint(&*shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K_TABLE * &k)
     }
 }
 
@@ -220,7 +220,7 @@ impl ShekylLeaf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ciphersuite::group::ff::PrimeField;
+    use shekyl_ciphersuite::group::ff::PrimeField;
     use shekyl_helioselene::HelioseleneField;
 
     // The byte pins for `PqcKeyScalar::from_pqc_public_key` live in
@@ -360,7 +360,7 @@ mod tests {
     /// between them would split the prover's and verifier's public input.
     #[test]
     fn key_point_agrees_with_compressed_point() {
-        use ciphersuite::group::GroupEncoding;
+        use shekyl_ciphersuite::group::GroupEncoding;
         let s = PqcKeyScalar::from_pqc_public_key(&[0xab; 1952]);
         assert_eq!(s.key_point().to_bytes(), s.point());
     }

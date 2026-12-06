@@ -11,8 +11,12 @@ verdict without touching the field: any crate that inlines it does. The per-PR `
 when the change touches any of:
 
 - a crate in the reverse-dependency closure, over normal edges, of the subject crates
-  (shekyl-helioselene, shekyl-ct-barrier, fips203, fips204, shekyl-ec-divisors, and since CA-5 the
-  prover's shekyl-gbp, shekyl-fcmp-membership, shekyl-ec-gadgets and shekyl-gbp-circuit, and multiexp);
+  (shekyl-helioselene, shekyl-ed25519 and fiat-crypto, shekyl-ct-barrier, fips203, fips204,
+  shekyl-ec-divisors, and since CA-5 the prover's shekyl-gbp, shekyl-fcmp-membership,
+  shekyl-ec-gadgets and shekyl-gbp-circuit, and shekyl-multiexp): the subjects are inlined into it;
+- a local crate in the subjects' own dependency closure, over normal edges (shekyl-ciphersuite and
+  shekyl-transcript among them): it is inlined into the subjects. A registry dependency changes
+  only through the lock, which is below; a local one has no lock entry to change;
 - `rust/Cargo.lock`, `rust/rust-toolchain.toml`, `rust/Cargo.toml` (the profiles), any Cargo
   config (`.cargo/config*`), `rust/xtask/matrix.toml`;
 - the gate itself: this script, `ct_branch_gate.py`, its allowlists, the Memcheck probe, the
@@ -33,6 +37,8 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SUBJECT_CRATES = (
     "shekyl-helioselene",
+    "shekyl-ed25519",
+    "fiat-crypto",
     "shekyl-ct-barrier",
     "fips203",
     "fips204",
@@ -41,7 +47,7 @@ SUBJECT_CRATES = (
     "shekyl-fcmp-membership",
     "shekyl-ec-gadgets",
     "shekyl-gbp-circuit",
-    "multiexp",
+    "shekyl-multiexp",
 )
 ALWAYS = (
     "rust/Cargo.lock",
@@ -55,23 +61,31 @@ ALWAYS = (
 ALWAYS_PREFIXES = ("scripts/ci/ct-branch-gate/", "docs/formal/checkct/ctprobe/")
 
 
+def _walk(start, edges):
+    seen = set(start)
+    todo = list(start)
+    while todo:
+        for nxt in edges.get(todo.pop(), ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return seen
+
+
 def closure_dirs(metadata):
-    """Repository-relative directories of the local crates whose normal-edge closure reaches a
-    subject crate (the subjects' own local directories included)."""
+    """Repository-relative directories of the local crates whose code can meet a subject's in one
+    function: those whose normal-edge closure reaches a subject crate, and those in a subject's own
+    normal-edge closure (the subjects' own local directories included)."""
     pkgs = {p["id"]: p for p in metadata["packages"]}
     nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
-    rdeps = {}
+    deps, rdeps = {}, {}
     for node in nodes.values():
         for dep in node["deps"]:
             if any(k.get("kind") is None for k in dep["dep_kinds"]):
+                deps.setdefault(node["id"], set()).add(dep["pkg"])
                 rdeps.setdefault(dep["pkg"], set()).add(node["id"])
-    todo = [i for i, p in pkgs.items() if p["name"] in SUBJECT_CRATES]
-    seen = set(todo)
-    while todo:
-        for parent in rdeps.get(todo.pop(), ()):
-            if parent not in seen:
-                seen.add(parent)
-                todo.append(parent)
+    subjects = [i for i, p in pkgs.items() if p["name"] in SUBJECT_CRATES]
+    seen = _walk(subjects, rdeps) | _walk(subjects, deps)
     dirs = set()
     for i in seen:
         p = pkgs[i]
@@ -108,9 +122,17 @@ def selftest():
             {"id": "f", "name": "shekyl-fcmp", "source": None, "manifest_path": f"{ROOT}/rust/shekyl-fcmp/Cargo.toml"},
             {"id": "w", "name": "shekyl-wire", "source": None, "manifest_path": f"{ROOT}/rust/shekyl-wire/Cargo.toml"},
             {"id": "b", "name": "shekyl-build-only", "source": None, "manifest_path": f"{ROOT}/rust/shekyl-build-only/Cargo.toml"},
+            {"id": "c", "name": "shekyl-ciphersuite", "source": None, "manifest_path": f"{ROOT}/rust/shekyl-ciphersuite/Cargo.toml"},
+            {"id": "t", "name": "shekyl-test-only", "source": None, "manifest_path": f"{ROOT}/rust/shekyl-test-only/Cargo.toml"},
+            {"id": "r", "name": "subtle", "source": "registry+https://github.com/rust-lang/crates.io-index", "manifest_path": "/registry/subtle/Cargo.toml"},
         ],
         "resolve": {"nodes": [
-            {"id": "h", "deps": []},
+            {"id": "h", "deps": [{"pkg": "c", "dep_kinds": [{"kind": None}]},
+                                 {"pkg": "t", "dep_kinds": [{"kind": "dev"}]},
+                                 {"pkg": "r", "dep_kinds": [{"kind": None}]}]},
+            {"id": "c", "deps": []},
+            {"id": "t", "deps": []},
+            {"id": "r", "deps": []},
             {"id": "f", "deps": [{"pkg": "h", "dep_kinds": [{"kind": None}]}]},
             {"id": "w", "deps": []},
             {"id": "b", "deps": [{"pkg": "h", "dep_kinds": [{"kind": "build"}]}]},
@@ -122,6 +144,8 @@ def selftest():
         ("a crate that inlines it", decide(["rust/shekyl-fcmp/src/proof.rs"], dirs)[0]),
         ("an unrelated crate", not decide(["rust/shekyl-wire/src/lib.rs"], dirs)[0]),
         ("a build-only dependent", not decide(["rust/shekyl-build-only/src/lib.rs"], dirs)[0]),
+        ("a local crate the field links", decide(["rust/shekyl-ciphersuite/src/lib.rs"], dirs)[0]),
+        ("a dev-only dependency of the field", not decide(["rust/shekyl-test-only/src/lib.rs"], dirs)[0]),
         ("the lockfile", decide(["rust/Cargo.lock"], dirs)[0]),
         ("the toolchain", decide(["rust/rust-toolchain.toml"], dirs)[0]),
         ("a cargo config", decide([".cargo/config.toml"], dirs)[0] and decide(["rust/.cargo/config.toml"], dirs)[0]),

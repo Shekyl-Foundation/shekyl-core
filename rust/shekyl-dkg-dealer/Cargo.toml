@@ -1,0 +1,82 @@
+[package]
+edition = "2021"
+rust-version.workspace = true
+name = "shekyl-dkg-dealer"
+version = "0.6.0"
+authors = [
+    "Luke Parker <lukeparker5132@gmail.com>",
+    "Shekyl Foundation <dev@shekyl.org>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Produce dkg::ThresholdKeys with a dealer key generation"
+readme = "README.md"
+keywords = [
+    "dkg",
+    "multisig",
+    "threshold",
+    "ff",
+    "group",
+]
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = [
+    "--cfg",
+    "docsrs",
+]
+
+[features]
+default = ["std"]
+std = [
+    "zeroize/std",
+    "rand_core/std",
+    "std-shims/std",
+    "ciphersuite/std",
+    "dkg/std",
+]
+
+[lib]
+name = "shekyl_dkg_dealer"
+path = "src/lib.rs"
+
+[dependencies.ciphersuite]
+package = "shekyl-ciphersuite"
+path = "../shekyl-ciphersuite"
+default-features = false
+
+[dependencies.dkg]
+package = "shekyl-dkg"
+path = "../shekyl-dkg"
+default-features = false
+
+[dependencies.rand_core]
+version = "0.6"
+default-features = false
+
+[dependencies.std-shims]
+version = "0.1"
+default-features = false
+
+[dependencies.zeroize]
+version = "^1.5"
+default-features = false
+
+[dev-dependencies.dalek-ff-group]
+package = "shekyl-ed25519"
+path = "../shekyl-ed25519"
+features = ["std"]
+
+[dev-dependencies.rand_chacha]
+version = "0.3"
+features = ["std"]
+default-features = false
+
+[lints]
+workspace = true

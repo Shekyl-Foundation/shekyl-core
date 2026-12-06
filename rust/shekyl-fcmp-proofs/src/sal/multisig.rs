@@ -8,16 +8,16 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use transcript::Transcript;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{
         ff::{Field, PrimeField},
         Group, GroupEncoding,
     },
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 
-use modular_frost::{
+use shekyl_frost::{
     algorithm::Algorithm, curve::Curve, FrostError, Participant, ThresholdKeys, ThresholdView,
 };
 
@@ -352,7 +352,7 @@ impl<
             s_r_p,
         };
 
-        let mut verifier = multiexp::BatchVerifier::new(4);
+        let mut verifier = shekyl_multiexp::BatchVerifier::new(4);
         // Use the internal RNG for this
         sig.verify(
             &mut self.batch_verification_rng.clone(),

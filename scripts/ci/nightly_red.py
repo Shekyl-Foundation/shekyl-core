@@ -166,26 +166,6 @@ def problems_in(filename: str, doc: object) -> list[str]:
     return problems
 
 
-# nightly-live-daemon-slow.yml's jobs that run gate lanes: one set of steps,
-# written out in each (actionlint cannot check a job behind a YAML alias), so
-# a fix to one copy that misses the other is caught here.
-LANE_JOBS = ("nightly-live-daemon-slow.yml", ("slow-gates", "body-fill"))
-
-
-def copies_differ(filename: str, doc: object, names: tuple[str, ...]) -> list[str]:
-    jobs = doc.get("jobs", {}) if isinstance(doc, dict) else {}
-    missing = [n for n in names if n not in jobs]
-    if missing:
-        return [f"{filename}: no {', '.join(missing)} job; the lane jobs are named here"]
-    first = names[0]
-    problems = []
-    for other in names[1:]:
-        for part in ("container", "steps"):
-            if jobs[first].get(part) != jobs[other].get(part):
-                problems.append(f"{filename}: {other}'s {part} differ from {first}'s; the lane jobs run one set")
-    return problems
-
-
 def check() -> int:
     problems = []
     for filename in SUBJECTS:
@@ -196,13 +176,11 @@ def check() -> int:
         with open(path, encoding="utf-8") as f:
             doc = yaml.load(f, Loader=StrictLoader)
         problems += problems_in(filename, doc)
-        if filename == LANE_JOBS[0]:
-            problems += copies_differ(filename, doc, LANE_JOBS[1])
     for p in problems:
         print(f"FATAL: {p}")
     if not problems:
         print(f"nightly reporters: {', '.join(SUBJECTS)} each need every job, name a route for each, "
-              f"and report on {CONDITION}; {LANE_JOBS[0]}'s lane jobs run one set of steps")
+              f"and report on {CONDITION}")
     return 1 if problems else 0
 
 
@@ -250,8 +228,8 @@ def selftest() -> int:
            [job("slow-gates (dev)", "cancelled", 330.2, 2)],
            [("slow-gates (dev)", "cancelled", "The run was canceled by @radawson.")])
     expect("a timeout with no recorded end still names its reason",
-           [job("body-fill (dev, body-fill-market)", "cancelled", None, 4)],
-           [("body-fill (dev, body-fill-market)", "timed out", said[4][0])])
+           [job("slow-gates (dev, slow)", "cancelled", None, 4)],
+           [("slow-gates (dev, slow)", "timed out", said[4][0])])
     expect("a cancellation with only the generic line has no reason",
            [job("wire-ignored (main)", "cancelled", 3, 3)], [("wire-ignored (main)", "cancelled", None)])
     expect("a cancellation GitHub annotated nothing on is red, with no reason",
@@ -267,8 +245,8 @@ def selftest() -> int:
            [("store-ignored (x)", "failed", None)])
     if asked:
         bad.append(f"annotations were read for jobs that did not end cancelled: {asked}")
-    legs = classify([job("body-fill (dev, body-fill-market)", "cancelled", None, 4)], annotations)
-    if legs[0]["minutes"] is not None or legs[0]["key"] != "body-fill":
+    legs = classify([job("slow-gates (dev, slow)", "cancelled", None, 4)], annotations)
+    if legs[0]["minutes"] is not None or legs[0]["key"] != "slow-gates":
         bad.append(f"a leg with no end: minutes {legs[0]['minutes']!r}, key {legs[0]['key']!r}")
 
     # The reporter's `if`: a superseded run never reaches it.
@@ -306,19 +284,6 @@ def selftest() -> int:
         if got != want:
             bad.append(f"{label}: {got} problem(s), expected {want}")
 
-    lanes = {"jobs": {"x": {"container": {"image": "i"}, "steps": [{"run": "a"}]},
-                      "y": {"container": {"image": "i"}, "steps": [{"run": "a"}]}}}
-    for label, edit, want in (
-        ("two lane jobs with one set of steps", lambda j: None, 0),
-        ("a step changed in one copy", lambda j: j["y"]["steps"].append({"run": "b"}), 1),
-        ("a lane job gone", lambda j: j.pop("y"), 1),
-    ):
-        doc = yaml.safe_load(yaml.safe_dump(lanes))
-        edit(doc["jobs"])
-        got = len(copies_differ("fixture.yml", doc, ("x", "y")))
-        if got != want:
-            bad.append(f"{label}: {got} problem(s), expected {want}")
-
     if bad:
         for b in bad:
             print(f"SELFTEST FAIL: {b}")
@@ -328,7 +293,7 @@ def selftest() -> int:
           "and API-timed-out legs are red; green, skipped and unfinished legs are not, and read no annotation; "
           "the reporter needs every job and runs on !cancelled(), so a superseded run reports nothing, and "
           "failure(), always(), ||, a missing reporter and a malformed needs each fail without a crash; a "
-          "needed job the script names no route for fails; lane jobs whose steps differ, or one gone, fail")
+          "needed job the script names no route for fails")
     return 0
 
 

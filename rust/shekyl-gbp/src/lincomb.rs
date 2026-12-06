@@ -8,7 +8,7 @@ use std_shims::{collections::BTreeMap, vec, vec::Vec};
 
 use zeroize::Zeroize;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::ff::{Field as _, PrimeField},
     Ciphersuite,
 };

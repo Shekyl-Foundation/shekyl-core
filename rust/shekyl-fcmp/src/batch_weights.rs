@@ -12,7 +12,7 @@
 //! is queued.
 //!
 //! The vendored verifiers read their RNG only for batch weights — one per
-//! statement queued on the Ed25519 verifier (`multiexp::BatchVerifier::queue`:
+//! statement queued on the Ed25519 verifier (`shekyl_multiexp::BatchVerifier::queue`:
 //! four per input in the SAL, one in the membership-only spend auth), one for
 //! the root-blind proof of knowledge, and one in each circuit statement's
 //! verify (`shekyl-gbp`'s arithmetic-circuit proof); the

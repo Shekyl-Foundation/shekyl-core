@@ -10,14 +10,14 @@
 
 use rand_core::{CryptoRng, OsRng, RngCore};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{ff::PrimeField, Group, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
-use multiexp::multiexp_vartime;
 use shekyl_ec_divisors::{DivisorCurve, ScalarDecomposition};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 use shekyl_helioselene::{Helios, Selene};
+use shekyl_multiexp::multiexp_vartime;
 
 use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, T};
 
@@ -189,7 +189,7 @@ fn membership_only_proof(
 }
 
 struct Verifiers {
-    ed: multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+    ed: shekyl_multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
     c1: shekyl_gbp::BatchVerifier<Selene>,
     c2: shekyl_gbp::BatchVerifier<Helios>,
 }
@@ -197,7 +197,7 @@ struct Verifiers {
 impl Verifiers {
     fn new() -> Self {
         Verifiers {
-            ed: multiexp::BatchVerifier::new(8),
+            ed: shekyl_multiexp::BatchVerifier::new(8),
             c1: shekyl_gbp::Generators::batch_verifier(),
             c2: shekyl_gbp::Generators::batch_verifier(),
         }
@@ -450,7 +450,7 @@ fn membership_only_zero_rng_synthesis() {
         0,
         &opening,
     );
-    let mut verifier = multiexp::BatchVerifier::new(1);
+    let mut verifier = shekyl_multiexp::BatchVerifier::new(1);
     msa.verify(
         &mut OsRng,
         &mut verifier,
@@ -679,7 +679,7 @@ fn membership_spend_auth_index_binding() {
         &opening,
     );
 
-    let mut verifier = multiexp::BatchVerifier::new(1);
+    let mut verifier = shekyl_multiexp::BatchVerifier::new(1);
     msa.verify(
         &mut OsRng,
         &mut verifier,

@@ -13,53 +13,6 @@
 #
 # --- Vulnerability ignored by ruling (not an unmaintained notice) ---
 #
-# crypto-bigint 0.5.5 -- RUSTSEC-2026-0387 (crypto-failure, 2026-10-23),
-# crypto audit row CA-1 (docs/design/CRYPTO_AUDIT.md), ignored by Rick's
-# ruling of 2026-10-24:
-# timing variability in operations meant to be constant-time (subtraction,
-# zero counting, division, Montgomery multiplication). Patched only in
-# 0.7.6; the advisory lists no affected functions, so it covers every 0.5.x.
-# Lockfile consumers:
-#   dalek-ff-group 0.4.6 and 0.5.0 (crates.io, serai)
-#   elliptic-curve 0.13.8 and minimal-ed448 0.4.2 (via ciphersuite 0.4.2)
-#   shekyl-helioselene and shekyl-ec-divisors (first-party),
-#   shekyl-curve-generators
-# Where it matters: `shekyl_helioselene::Field25519` IS
-# `dalek_ff_group::FieldElement`, whose arithmetic is crypto-bigint's
-# `Residue` (Montgomery mul/sub) and whose wide reduction is `U512::rem`.
-# That field carries the FCMP++ prover's secret witness on the wallet
-# side, so the exposure is a co-located timing/microarchitectural observer
-# of the proving machine. Verification (daemon) handles public data only.
-# `HelioseleneField` takes only U256 limb plumbing from crypto-bigint
-# (sbb/adc, wide mul, ct_eq/ct_lt, conditional_select); its only division
-# calls are under `cfg(test)`.
-# Why it cannot be bumped: no RELEASED dalek-ff-group or ciphersuite uses
-# crypto-bigint 0.7 (latest 0.5.0 / 0.4.2). serai's `next` branch
-# (2026-09-22) has already moved dalek-ff-group onto a new `prime-field`
-# crate on crypto-bigint 0.7, unreleased; so the fix is a bump to that
-# branch pinned by git rev, with every pinned FCMP++/curve-tree vector held
-# byte-identical, not a port of our own.
-# Measured 2026-10-24 with cargo-checkct/BINSEC (docs/formal/checkct):
-# every crypto-bigint 0.5.5 operation dalek-ff-group uses, and every
-# Field25519 operation, is branchless on x86_64 (and on the riscv32imac /
-# thumbv7em stand-ins) under the tool's nightly and under the LLVM 21 line
-# 1.94.0 ships. HelioseleneField: branchless for 10 of 12 operations on
-# x86_64 and 12 of 12 on the stand-ins; its `pow` (public exponent in
-# production) and `sqrt` (reached only through point decompression and
-# transcript sampling, on public inputs; the secret-path sqrt is
-# Field25519's, measured) are NOT ASSESSED on x86_64 (BINSEC timeout).
-# 0.5.5's own `Residue::pow` with a SECRET exponent does branch
-# (riscv32imac; x86_64 under LLVM 21), and nothing in our stack calls it
-# that way. aarch64 and riscv64 are outside the tool's reach (aarch64 gets a
-# dynamic row; riscv64 is not assessed).
-# Reopen when ANY of: (a) serai releases dalek-ff-group/ciphersuite on
-# crypto-bigint >= 0.7.6 -- bump, re-run the harness against the new
-# field, drop this; (b) the toolchain is bumped -- re-measure in the same
-# PR (scripts/ci/check_checkct_toolchain.py makes a bump without it red);
-# (c) a static or dynamic row on a shipped target shows a branch or a
-# class difference in an operation we reach with a secret -- the pin
-# becomes blocking for the next release, not optional.
-#
 # curve25519-dalek 4.1.3 -- RUSTSEC-2026-0620 (2026-11-29), crypto audit row
 # CA-6 (docs/design/CRYPTO_AUDIT.md), ignored by Rick's ruling of 2026-11-29:
 # the AVX-512 backend can compute a scalar multiplication on an
@@ -72,13 +25,13 @@
 # tier, and the checkct harness. A fuzz run on an AVX-512 runner could
 # exercise the backend, so a fuzz finding in curve25519-dalek arithmetic
 # there is checked against the serial backend before it is believed.
-# Why it cannot be bumped: 5.1.0 is a major version; dalek-ff-group 0.4.6 /
-# 0.5.0, ed25519-dalek 2.2 and x25519-dalek take 4.x only.
+# Why it cannot be bumped: 5.1.0 is a major version; shekyl-ed25519 (serai's
+# dalek-ff-group 0.5.0), ed25519-dalek 2.2 and x25519-dalek take 4.x only.
 # Reopen when ANY of: (a) the move to curve25519-dalek 5.x, queued by Rick's
 # ruling for the end of the crypto audit -- bump, drop this; (b) a shipped
 # binary is built on a nightly toolchain, or with
 # --cfg curve25519_dalek_backend; (c) a 4.x release fixes it -- bump, drop this.
-ignore = ["RUSTSEC-2026-0387", "RUSTSEC-2026-0620"]
+ignore = ["RUSTSEC-2026-0620"]
 
 [output]
 # An "unsound" informational advisory fails the audit, as a vulnerability

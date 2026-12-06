@@ -12,7 +12,7 @@
 .github/FUNDING.yml	none
 .github/actions/build-randomx-v2-ref/action.yml	randomx-v2-adversarial-ratio:adversarial-ratio,randomx-v2-differential:full-parity,randomx-v2-differential:native-arm,randomx-v2-differential:rotating,randomx-v2-differential:rotating-pr,randomx-v2-differential:runtime-modes,randomx-v2-differential:structural-validate,randomx-v2-differential:verdict-ratchet
 .github/actions/fuzz-one-target/action.yml	fuzz-nightly:fuzz,fuzz-nightly:fuzz-weekly
-.github/actions/install-rust/action.yml	benchmarks:capture-pr,benchmarks:profile-on-fail,benchmarks:update-baseline,build:build-ubuntu,chain-forge:aarch64,chain-forge:x86_64,depends-aarch64-kats:aarch64-kats,depends:build-cross,fuzz-harness:compile,fuzz-nightly:fuzz-build,gf7-no-emit-guard:no-emit-guard,nightly-live-daemon-slow:body-fill,nightly-live-daemon-slow:slow-gates,nightly:bench-full,nightly:chain-ingest-ignored,nightly:economics-sim-ignored,nightly:hasher-ignored,nightly:producer-gate,nightly:proptest-exhaustive,nightly:staking-sim-ignored,nightly:store-ignored,nightly:trybuild-ignored,nightly:wire-ignored,randomx-v2-adversarial-ratio:adversarial-ratio,randomx-v2-differential:full-parity,randomx-v2-differential:native-arm,randomx-v2-differential:rotating,randomx-v2-differential:rotating-pr,randomx-v2-differential:runtime-modes,randomx-v2-differential:structural-validate,randomx-v2-differential:verdict-ratchet,rust-audit-test:economics-sim-narrations,rust-audit-test:rust-audit-and-test,schema-snapshot:assert-snapshots,ct-gate:gate,ct-gate:scope
+.github/actions/install-rust/action.yml	benchmarks:capture-pr,benchmarks:profile-on-fail,benchmarks:update-baseline,build:build-ubuntu,chain-forge:aarch64,chain-forge:x86_64,depends-aarch64-kats:aarch64-kats,depends:build-cross,fuzz-harness:compile,fuzz-nightly:fuzz-build,gf7-no-emit-guard:no-emit-guard,nightly-live-daemon-slow:slow-gates,nightly:bench-full,nightly:chain-ingest-ignored,nightly:economics-sim-ignored,nightly:hasher-ignored,nightly:producer-gate,nightly:proptest-exhaustive,nightly:staking-sim-ignored,nightly:store-ignored,nightly:trybuild-ignored,nightly:wire-ignored,randomx-v2-adversarial-ratio:adversarial-ratio,randomx-v2-differential:full-parity,randomx-v2-differential:native-arm,randomx-v2-differential:rotating,randomx-v2-differential:rotating-pr,randomx-v2-differential:runtime-modes,randomx-v2-differential:structural-validate,randomx-v2-differential:verdict-ratchet,rust-audit-test:economics-sim-narrations,rust-audit-test:rust-audit-and-test,schema-snapshot:assert-snapshots,ct-gate:gate,ct-gate:scope
 .github/codeql/config.yml	codeql:analyze-rust
 .github/pull_request_template.md	none
 contrib/depends/	depends:build-cross,depends:legs
@@ -106,6 +106,7 @@ scripts/ci/check_seedable_rng.py	grep-gates:grep-gates
 scripts/ci/check_secret_byte_locality.py	docs-gates:check-doc-links
 scripts/ci/check_shell_gate_exits.py	docs-gates:check-doc-links
 scripts/ci/check_sim_integer_seams.py	grep-gates:grep-gates
+scripts/ci/check_snapshot_key_trees.py	rust-audit-test:rust-audit-and-test
 scripts/ci/check_spawn_children_inherit_stdio_only.py	grep-gates:grep-gates
 scripts/ci/check_spawn_sites_take_the_lock.py	grep-gates:grep-gates
 scripts/ci/check_store_error_conversion_ban.py	docs-gates:check-doc-links
@@ -113,6 +114,7 @@ scripts/ci/check_store_invariant_register.py	docs-gates:check-doc-links
 scripts/ci/check_store_unlock_time_projection.py	docs-gates:check-doc-links
 scripts/ci/check_template_secrets.sh	grep-gates:grep-gates
 scripts/ci/check_test_only_features.py	docs-gates:check-doc-links,grep-gates:grep-gates,rust-audit-test:rust-audit-and-test
+scripts/ci/check_toolchain_pins.py	docs-gates:check-doc-links
 scripts/ci/check_tor_pin_targets.py	grep-gates:grep-gates
 scripts/ci/check_transit_marker.sh	grep-gates:grep-gates
 scripts/ci/check_tx_weight_literals.py	docs-gates:check-doc-links
@@ -126,6 +128,7 @@ scripts/ci/check_workflows_parse.py	grep-gates:grep-gates,nightly-live-daemon-sl
 scripts/ci/check_zeroize.sh	grep-gates:grep-gates
 scripts/ci/count_engine_pub_methods.py	grep-gates:grep-gates
 scripts/ci/ct-branch-gate/allowlist-divisors.tsv	ct-gate:gate,depends:build-cross
+scripts/ci/ct-branch-gate/allowlist-field25519.tsv	ct-gate:gate,depends:build-cross
 scripts/ci/ct-branch-gate/allowlist-fips204.tsv	ct-gate:gate,depends:build-cross
 scripts/ci/ct-branch-gate/allowlist-multiexp.tsv	ct-gate:gate,depends:build-cross
 scripts/ci/ct-branch-gate/allowlist-prover.tsv	ct-gate:gate,depends:build-cross
@@ -163,7 +166,7 @@ scripts/ci/producer_gate.sh	nightly:producer-gate,nightly:report-red
 scripts/ci/push_scope_base.sh	build:changes,rust-audit-test:changes,ct-gate:scope
 scripts/ci/release_matrix.py	build:build-ubuntu,docs-gates:check-doc-links,grep-gates:grep-gates,gui-drift:gui-pin,gui-drift:gui-pin-nightly,rust-audit-test:rust-audit-and-test
 scripts/ci/require_live_tests.sh	tor-pin-verify:verify
-scripts/ci/run_live_daemon_gates.sh	build:build-ubuntu,nightly-live-daemon-slow:body-fill,nightly-live-daemon-slow:slow-gates
+scripts/ci/run_live_daemon_gates.sh	build:build-ubuntu,nightly-live-daemon-slow:slow-gates
 scripts/ci/run_live_tor_tests.sh	grep-gates:grep-gates,tor-pin-verify:verify
 scripts/ci/rust_scoped_tests.sh	freebsd-nightly:freebsd,rust-audit-test:rust-audit-and-test
 scripts/ci/shipped_graph.py	grep-gates:grep-gates,gui-drift:gui-pin,gui-drift:gui-pin-nightly

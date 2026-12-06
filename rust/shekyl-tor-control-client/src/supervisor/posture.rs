@@ -7,19 +7,6 @@
 //! supervisor's snapshot puts this read in the wire's shape, and that
 //! crate's renderer is the one place it becomes words (`TSR-Q13`).
 
-/// A fix the posture offers. The wire carries the variant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ManagedTorFix {
-    /// Stay managed and restore a bundle that passes the pin.
-    RestoreManaged,
-    /// Use a Tor the operator runs.
-    Operator,
-    /// Turn clearnet on. Tor stays managed.
-    ClearnetOn,
-    /// Turn Tor off and send over clearnet.
-    ClearnetOnly,
-}
-
 /// The phase the posture line shows (§4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
@@ -432,8 +419,6 @@ pub struct Status {
     pub since: u64,
     /// Process-fault respawns this boot.
     pub respawn_count: u32,
-    /// Fixes offered for an install cause. Empty otherwise.
-    pub fixes: Vec<ManagedTorFix>,
     /// The last bootstrap percent. Telemetry for the posture line.
     pub progress: u8,
     /// The bootstrap's progress line. Only while bootstrapping, once the
@@ -453,31 +438,6 @@ pub struct Status {
     /// `valid-after` while [`InboundCause::ClockBehind`] stands: a lower
     /// bound. `None` otherwise.
     pub clock_behind: Option<std::time::Duration>,
-}
-
-/// Fixes for an install cause (§5), for a managed Tor beside clearnet on or
-/// off. Empty for every other cause, including a Tor that is bootstrapping,
-/// degraded, or restarting after a process fault.
-#[must_use]
-pub fn fixes(cause: &Cause, clearnet_on: bool) -> Vec<ManagedTorFix> {
-    if !install_cause(cause) {
-        return Vec::new();
-    }
-    let mut offered = vec![ManagedTorFix::RestoreManaged, ManagedTorFix::Operator];
-    if !clearnet_on {
-        offered.push(ManagedTorFix::ClearnetOn);
-    }
-    offered.push(ManagedTorFix::ClearnetOnly);
-    offered
-}
-
-/// The install rows that carry `ManagedTorFix` (§5). A missing directory
-/// does not: the row names no fix.
-fn install_cause(cause: &Cause) -> bool {
-    matches!(
-        cause,
-        Cause::BundleMissing | Cause::PinRefused | Cause::Unavailable
-    )
 }
 
 /// What the Tor behind the link carries (`TSR-Q12`). The core reads it

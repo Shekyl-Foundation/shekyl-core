@@ -10,11 +10,9 @@ docs/formal/checkct/
 ├── setup.sh            builds the pinned tool container, clones the pinned trees,
 │                       lays out the workspaces under .build/ (git-ignored)
 ├── run.sh <workspace>  verifies one workspace; log + compact record in results/<date>/
-├── drivers/cb055.rs    crypto-bigint 0.5.5 as dalek-ff-group uses it: U256 add/sub mod,
-│                       Residue new/retrieve/add/sub/neg/mul/square/invert/pow, U512 rem, ct_lt
-├── drivers/dfg050.rs   dalek_ff_group::FieldElement 0.5.0 (= shekyl_helioselene::Field25519):
-│                       from/to_repr, add, sub, neg, mul, square, invert, sqrt, sqrt_ratio_i,
-│                       is_odd, pow with a secret exponent, wide_reduce
+├── drivers/fe25519.rs  shekyl-ed25519's FieldElement on fiat-crypto (= shekyl_helioselene::Field25519):
+│                       from/to_repr, from_u256, add, sub, neg, mul, square, invert, sqrt,
+│                       sqrt_ratio_i, is_odd, pow with a secret exponent, wide_reduce
 ├── drivers/helio.rs    shekyl_helioselene::HelioseleneField (package alias `helioselene`): the same operations
 ├── drivers/ctl.rs      controls: crypto-bigint 0.7.x sub_mod, a branch on a secret bit,
 │                       a table lookup indexed by a secret
@@ -24,6 +22,19 @@ docs/formal/checkct/
 │                       unrestricted secret i32s, at the tag (control) and on the fork
 └── results/<date>/     one .txt per run: pins, run window, verdict table, leak lines
 ```
+
+**Retired drivers (2026-12-04).** crypto-bigint 0.5 left the tree with CA-1's
+removal: `Field25519` runs on fiat-crypto, and `HelioseleneField`'s
+integers are its own. Two drivers measured code that no longer ships:
+`cb055` (crypto-bigint 0.5.5 as dalek-ff-group used it) and `dfg050`
+(`Field25519` on crypto-bigint). They are retired, together with their
+workspaces, `subject` and `subject-noslp`. `fe25519` replaces `dfg050`, with
+`fe25519_` entrypoints for its `dfg_` ones, plus `from_u256`. It builds for
+x86_64 alone, as helio does: `Field25519` reads its secrets through
+`shekyl-ct-barrier`, which refuses to build for the 32-bit stand-ins. The retired
+drivers' records stay in `results/`, and their sources are in the git
+history of the commit each record pins. A retired driver's ID is not
+reused.
 
 ## What the tool sees, and does not
 
@@ -62,10 +73,11 @@ static relocation model, and that the controls use upstream's
 rustflags it was made with.
 
 **Toolchain gate.** `results/measured.toml` names the shipped channel the
-latest run covers, and `dynamic/rust-toolchain.toml` pins the same channel;
-`scripts/ci/check_checkct_toolchain.py` (docs-gates, which runs on every PR
-to `dev`) fails when `rust/rust-toolchain.toml` names another, so a
-toolchain bump re-measures in the same PR.
+latest run covers; `scripts/ci/check_checkct_toolchain.py` (docs-gates, which
+runs on every PR to `dev`) fails when `rust/rust-toolchain.toml` names
+another, so a toolchain bump re-measures in the same PR. `ctprobe/` and
+`dynamic/` pin the shipped channel, and `scripts/ci/check_toolchain_pins.py`
+fails when any workspace's pin differs from it.
 
 It also does not see micro-architectural effects beyond control flow,
 addresses and division, or anything the driver does not call. Each verdict
@@ -86,8 +98,9 @@ dynamically (`CRYPTO_AUDIT.md` §3.1).
 Two tool gaps met on 2026-10-24: BINSEC does not model `movmskps`, which
 LLVM emits when it SLP-vectorises the four-limb `is_zero` compare in
 `FieldElement::invert` (the path is cut, verdict `unknown`; the surrounding
-code is a `cmp`/`sbb` mask, branchless by inspection), so `subject-noslp`
-repeats x86_64 with `-C no-vectorize-slp`; and the template's `thumbv6m`
+code is a `cmp`/`sbb` mask, branchless by inspection), so a `-noslp`
+workspace (`subject-noslp` then, `fe25519-noslp` now) repeats x86_64 with
+`-C no-vectorize-slp`; and the template's `thumbv6m`
 cannot build our stack (`spin` needs compare-and-swap), so the low-end
 targets are `riscv32imac` and `thumbv7em`.
 
@@ -232,10 +245,10 @@ refuses it.
 ```bash
 docs/formal/checkct/setup.sh                 # docker; ~5 min the first time
 docs/formal/checkct/run.sh ctlpre            # must end INSECURE (calibration)
-docs/formal/checkct/run.sh subject --timeout 900
-docs/formal/checkct/run.sh subject-noslp --checks control-flow,memory-access,dividend,divisor
+docs/formal/checkct/run.sh fe25519 --timeout 900
+docs/formal/checkct/run.sh fe25519-noslp --checks control-flow,memory-access,dividend,divisor
 docs/formal/checkct/run.sh helio --timeout 3600
-CHECKCT_NIGHTLY=nightly-2026-06-13 docs/formal/checkct/setup.sh && docs/formal/checkct/run.sh subject-noslp
+CHECKCT_NIGHTLY=nightly-2026-06-13 docs/formal/checkct/setup.sh && docs/formal/checkct/run.sh fe25519-noslp
 ```
 
 The dynamic crate samples the same way (64 bytes through `wide_reduce`;
@@ -288,8 +301,8 @@ How the crate is built, so its rows can be read:
   on two paths, each across every contrast: behind non-inlined wrappers
   (`op_helio_mul`, `op_fe25519_square`, ...: the symbols to disassemble),
   and `(direct)`, the field's operator called in the loop and inlined
-  where its crate allows (`HelioseleneField`'s are, dalek-ff-group's are
-  out-of-line calls either way).
+  where its crate allows (`HelioseleneField`'s are `#[inline(always)]`;
+  `Field25519`'s operators are not marked, so the compiler decides).
 - **Operand domains are types**, as in the static drivers: field operands
   from the field's wide reduction of 64 bytes (the whole field), the
   `from_repr` rows from unrestricted bytes (invalid encodings included),

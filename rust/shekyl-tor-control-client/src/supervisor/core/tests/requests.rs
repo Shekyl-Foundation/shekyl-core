@@ -23,7 +23,7 @@ fn bound() -> u64 {
 
 /// A core whose launch is in flight, sent at 0.
 fn launching() -> Core {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     let step = core.on(Input::accepted(), 0);
     assert!(
         step.actions()
@@ -126,7 +126,7 @@ fn a_launch_is_followed_by_its_subscription_then_its_first_sample() {
 /// sends what follows a refused request.
 #[test]
 fn a_refused_delete_sends_no_add() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
     let installed = core.on(Input::RouteInstalled, 0);
     assert!(
@@ -149,7 +149,7 @@ fn a_refused_delete_sends_no_add() {
 /// for the whole bound.
 #[test]
 fn a_sample_due_while_one_waits_is_not_queued_again() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
     core.on(Input::RouteInstalled, 0);
     // The publish's delete and add, answered.
@@ -239,7 +239,7 @@ fn deletes(actions: super::super::Acts<'_>) -> usize {
 /// publication is queued behind the one in flight.
 #[test]
 fn a_publication_spanning_a_sample_deadline_is_sent_once() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     let up = bring_up(&mut core);
     let installed = core.on(Input::RouteInstalled, 0);
     let mut sent = deletes(up.actions()) + deletes(installed.actions());
@@ -290,7 +290,7 @@ fn a_late_reply_reaps_the_tor_it_was_asked_of() {
 /// running Tor to the next launch.
 #[test]
 fn a_hold_while_tor_runs_reaps_it() {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
     let held = core.on(Input::PinRefused, secs(1));
     assert!(
@@ -302,7 +302,7 @@ fn a_hold_while_tor_runs_reaps_it() {
 
 /// Running, the onion published, nothing in flight.
 fn published_onion() -> Core {
-    let (mut core, _) = Core::start(policy(), true, 0);
+    let (mut core, _) = Core::start(policy(), 0);
     bring_up(&mut core);
     // The transition into Running publishes the route and the onion. The
     // route publish is ahead of the delete; answer the delete and the add.

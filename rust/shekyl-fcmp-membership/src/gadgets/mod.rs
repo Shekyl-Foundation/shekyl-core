@@ -5,7 +5,7 @@
 
 use std_shims::vec::Vec;
 
-use ciphersuite::Ciphersuite;
+use shekyl_ciphersuite::Ciphersuite;
 
 use crate::*;
 

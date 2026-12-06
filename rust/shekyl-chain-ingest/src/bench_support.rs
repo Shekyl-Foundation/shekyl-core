@@ -38,7 +38,7 @@
 //! # A forged chain's snapshot
 //!
 //! [`BlockPath::resumed`] starts from a store the snapshot cache holds
-//! ([`crate::snapshot`], `CHAIN_FORGE.md` §8) instead of a replayed
+//! (`CHAIN_FORGE.md` §8, through `chain_l_snapshot`) instead of a replayed
 //! fixture: a forged chain's state at a named event, which a fixture of a
 //! few hundred blocks cannot reach (a settled epoch, a claim's backing).
 //! The store arrives as a production replay left it, and the driver reads
@@ -159,7 +159,7 @@ impl BlockPath {
 
     /// A driver over the store `place` writes at the path it is handed,
     /// judged under `rules`: a snapshot's copy, placed by
-    /// [`open_copy`](crate::snapshot::open_copy), which refuses a store
+    /// `chain_l_snapshot::ChainLEvent::open`, which refuses a store
     /// whose bytes moved.
     ///
     /// Nothing is connected and no corpus is walked. The identities and the

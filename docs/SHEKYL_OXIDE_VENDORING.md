@@ -1,10 +1,12 @@
-# The FCMP++ crypto's upstream: the upstream watch
+# The first-party crypto's upstreams: the upstream watch
 
-Nothing in shekyl-core is vendored from monero-oxide. The FCMP++ crypto that once was is
+Nothing in shekyl-core is vendored. The FCMP++ crypto that once was vendored from monero-oxide is
 first-party: six workspace crates, under the workspace lints, maintained here. So is the code
-forked out of monero-oxide's application layer in the un-vendor's slice 2. Upstream changes to
-the code all of them came from are read and ported by review. This document is how that
-reading is kept honest, and the record of how the crates left the vendored set.
+forked out of monero-oxide's application layer in the un-vendor's slice 2, and so are serai's nine
+crypto crates (FROST, its DKG, Schnorr signatures, multiexp, the Ed25519 group, the ciphersuite
+trait and the transcripts) that came to the workspace from crates.io. Upstream changes to the code
+all of them came from are read and ported by review. This document is how that reading is kept
+honest, and the record of how the crates became first-party.
 
 ## The crates
 
@@ -39,27 +41,54 @@ zeroization, `cc4812f`, arrived that way):
 | `shekyl-scanner`, `shekyl-crypto-pq` | `monero-oxide/wallet/src/view_pair.rs` (and `scan.rs`, the scanner's) |
 
 Each has an "Upstream" section in its README with the commits read and what became of them.
-**Every crate whose sources carry the monero-oxide stamp is mapped:** `upstream_watch.py
---stamps`, with the grep gates, fails when one is not.
+
+### From serai
+
+Taken from crates.io, each the `.crate` whose SHA-256 the lockfile pinned, and audited by Cypher
+Stack in March 2023 (serai's `/crypto` up to `669d2dbffc`, less Ed448). Each README's
+"Provenance" section gives the serai commit its sources match, or says that none is established,
+and every serai commit to its path since the audit.
+
+| Crate | Directory | Published as | serai path (`serai-dex/serai`) | Watched |
+|---|---|---|---|---|
+| `shekyl-frost` | `rust/shekyl-frost` | `modular-frost` 0.11.1 | `crypto/frost` | crates.io releases (no serai commit established) |
+| `shekyl-schnorr` | `rust/shekyl-schnorr` | `schnorr-signatures` 0.5.3 | `crypto/schnorr` | `next` from `8a1b56a928` |
+| `shekyl-dkg` | `rust/shekyl-dkg` | `dkg` 0.6.1 | `crypto/dkg` | `next` from `104c0d4492` |
+| `shekyl-dkg-dealer` | `rust/shekyl-dkg-dealer` | `dkg-dealer` 0.6.0 | `crypto/dkg/dealer` | `next` from `cc662cb591` |
+| `shekyl-dkg-recovery` | `rust/shekyl-dkg-recovery` | `dkg-recovery` 0.6.0 | `crypto/dkg/recovery` | `next` from `cc662cb591` |
+| `shekyl-multiexp` | `rust/shekyl-multiexp` | `multiexp` 0.5.2 | `crypto/multiexp` | `next` from `b26ac40677` |
+| `shekyl-ed25519` | `rust/shekyl-ed25519` | `dalek-ff-group` 0.5.0 | `crypto/dalek-ff-group` | crates.io releases (no serai commit established) |
+| `shekyl-ciphersuite` | `rust/shekyl-ciphersuite` | `ciphersuite` 0.4.2 | `crypto/ciphersuite` | `next` from `900a6612d7` |
+| `shekyl-transcript` | `rust/shekyl-transcript` | `flexible-transcript` 0.3.4 | `crypto/transcript` | `next` from `900a6612d7` |
+
+**Every crate whose sources carry an upstream's stamp is mapped to that upstream** (the stamp is
+`monero-oxide` in the header of a file from there, `from serai's` in one from serai):
+`upstream_watch.py --stamps`, with the grep gates, fails when one is not.
 
 ## The upstream watch
 
-- **`rust/UPSTREAM_WATCH.toml`** names upstream's repository and branch
-  (`monero-oxide/monero-oxide`, `fcmp++`), the last upstream commit reviewed (`reviewed`), and
-  which upstream directory each crate came from. An upstream audit folder maps to the crates it
-  audits, and `audits` itself maps to every crypto crate, so a new audit folder is listed too.
-- **`scripts/ci/upstream_watch.py`** resolves upstream's tip. When the tip is past `reviewed`, it
-  fetches upstream's history without file contents into a temporary repository, lists every
-  commit since `reviewed` that touches a mapped path with the crates it concerns, and fails
-  naming them. A path may carry its own `reviewed`: a newly mapped path starts at the upstream
-  commit its crate left from. It refuses a `reviewed` commit that is not on upstream's branch.
-  Nothing it fetches reaches a build. `--selftest` runs its rules on a local repository, and
-  `--stamps` checks that every stamped crate is mapped, both with the bundled grep gates.
+- **`rust/UPSTREAM_WATCH.toml`** lists the upstreams (`[[upstream]]`): monero-oxide
+  (`monero-oxide/monero-oxide`, `fcmp++`) and serai (`serai-dex/serai`, `next`). Each names its
+  repository and branch, the last commit reviewed (`reviewed`), its stamp, and which upstream
+  path each crate came from. An upstream audit folder maps to the crates it audits, so a new
+  audit is listed too. A `skipped` path holds code Shekyl does not take (serai's `dkg-evrf`,
+  `dkg-musig` and `kp256` crates), with the reason. A crate with no established upstream commit
+  is a `[[release]]` instead: its crates.io package and the last version reviewed.
+- **`scripts/ci/upstream_watch.py`** resolves each upstream's tip. When the tip is past a
+  reviewed commit, it fetches the history without file contents into a temporary repository and
+  lists every commit on the branch's first-parent line since then that touches a mapped path,
+  with the crates it concerns; a merge is one change, what it brings to the branch. For a
+  release, it reads the package's entry in the crates.io index and lists every later version,
+  yanked ones excepted. It fails naming what is unread. A path may carry its own `reviewed`: a
+  newly mapped path starts at the upstream commit its crate left from. It refuses a `reviewed`
+  commit that is not on the branch, and a reviewed version the index does not list. Nothing it
+  fetches reaches a build. `--selftest` runs its rules on a local repository and a local index,
+  and `--stamps` checks that every stamped crate is mapped, both with the bundled grep gates.
 - **`.github/workflows/upstream-watch.yml`** runs it weekly (Monday 04:41 UTC) and on dispatch.
 
 ### Closing a red run
 
-For each listed commit, in order:
+For each listed commit (or release: its `.crate` read against the version reviewed), in order:
 
 1. **Read it** against the crate it concerns: what it changes, and whether it applies to
    Shekyl's code, which diverges from upstream where the crate's README says.
@@ -73,8 +102,8 @@ For each listed commit, in order:
    prover's output. A port that moves a proof byte is a genesis-format change: re-vet the Q6
    freeze ([`design/GENESIS_TX_WIRE_FORMAT.md`](design/GENESIS_TX_WIRE_FORMAT.md) §6) before the
    digest is re-pinned.
-4. **Advance `reviewed`** to the tip the run read, in the pull request that closes the last listed
-   commit, and drop any path's own `reviewed`.
+4. **Advance `reviewed`** to the tip the run read (for a release, the last version read), in the
+   pull request that closes the last listed commit, and drop any path's own `reviewed`.
 
 ## What is not watched
 
@@ -82,6 +111,13 @@ For each listed commit, in order:
   hash-checked copy of it.
 - **The Shekyl fork, `Shekyl-Foundation/monero-oxide`,** is not this code's upstream. It carried
   the crates while they were vendored and no gate reads it.
+- **serai's `std-shims` and `ff-group-tests`** stay crates.io dependencies: `std-shims` is a
+  no-std compatibility layer with no cryptography, and `ff-group-tests` is a test-only conformance
+  suite (a dev-dependency). The crypto closure holds both at their versions.
+- **serai's `crypto/frost` and `crypto/dalek-ff-group` paths:** no commit there holds the sources
+  `shekyl-frost` and `shekyl-ed25519` came from, so a commit after the nearest one could already
+  be in them or not. Their crates.io releases are watched instead; a change serai makes there and
+  never publishes is not listed.
 
 ## How the crates left the vendored set
 
@@ -118,3 +154,28 @@ first run on 2026-12-04 listed `676a83a` (boxing the discrete-logarithm gadget's
 ported into `shekyl-ec-gadgets` and `shekyl-fcmp-membership`. The slice-2 crates' paths were
 mapped the same day, from upstream `066229801a`, where their copies came from; their 14 commits
 were read and recorded in each crate's README.
+
+## How serai's crates became first-party
+
+The nine serai crates were crates.io dependencies until 2026-12-04, when they moved into the
+workspace in dependents-first order (`modular-frost`, `schnorr-signatures`, `dkg-recovery`,
+`dkg-dealer`, `dkg`, `multiexp`, `dalek-ff-group`, `ciphersuite`, `flexible-transcript`), with the
+same three commits per crate as the monero-oxide crates:
+
+- **Move.** The published `.crate` whose SHA-256 equals the lockfile's checksum, extracted as
+  published less its packaging files (`.cargo_vcs_info.json`, `Cargo.toml.orig`, `Cargo.lock`);
+  each manifest naming the package takes a `path` for its `version`. The checksum is in the move
+  commit and the crate's README.
+- **Rename.** The package and lib take their `shekyl-*` names; first-party import sites follow.
+  Inside the moved serai crates and the pinned `checkct` harnesses, a renamed dependency keeps its
+  old key as a `package =` alias, so their sources stay as published.
+- **Lints, provenance, metadata.** As for the monero-oxide crates; serai's own lint tables give way
+  to the workspace's, and the code is formatted with shekyl-core's rustfmt style (whitespace and
+  import order only).
+
+One structural change rode with them: `dalek-ff-group` 0.4.6 left the graph. `ciphersuite` 0.4.2
+defined its Ed25519 and Ristretto suites over it; `shekyl-ed25519` (0.5.0) defines both, so those
+definitions were removed from `shekyl-ciphersuite`, as serai's own `b63ef328` arranged. The
+watch's first run over serai, on 2026-12-04, listed 38 commits on `next` after the crates'
+sources, each to be read and ported or rejected like any listed commit.
+

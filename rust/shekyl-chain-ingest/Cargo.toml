@@ -67,7 +67,7 @@ fetch = ["dep:shekyl-rpc-client", "dep:shekyl-rpc-types"]
 # it: `harness` is TEST_ONLY and no feature of this crate may turn it on
 # (check_test_only_features.py). The bench target requires both, and the
 # capture script names both on its command line.
-bench-internals = ["pipeline", "dep:tempfile", "dep:sha2", "dep:shekyl-hash-budget"]
+bench-internals = ["pipeline", "dep:tempfile", "dep:shekyl-hash-budget"]
 # chain-l: Chain L's snapshot at a named event (`chain_l_snapshot.rs`,
 # CHAIN_FORGE.md §8) for a reader outside this crate: the emission-claim
 # bench row and shekyl-engine-core's body-fill walks, which open it as a
@@ -309,7 +309,7 @@ shekyl-archival-fetch-sched = { path = "../shekyl-archival-fetch-sched", optiona
 
 # bench-internals: the bench store's own directory (`bench_support.rs`).
 tempfile = { workspace = true, optional = true }
-# The snapshot cache's file digest (`snapshot.rs`, bench-internals and tests).
+# The snapshot cache's file digest (`snapshot.rs`, chain-l and tests).
 sha2 = { workspace = true, optional = true }
 # Chain L's pin and fetched files, for the TEST_ONLY `chain-l` feature
 # alone. shekyl-chain-forge's own edge to this crate is a dev edge, so the

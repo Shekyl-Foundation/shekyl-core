@@ -13,7 +13,7 @@ use zeroize::Zeroize;
 
 use generic_array::{typenum::Unsigned as _, GenericArray};
 
-use ciphersuite::{group::ff::PrimeFieldBits, Ciphersuite};
+use shekyl_ciphersuite::{group::ff::PrimeFieldBits, Ciphersuite};
 
 use shekyl_ec_divisors::Poly;
 use shekyl_gbp::PedersenVectorOpening;

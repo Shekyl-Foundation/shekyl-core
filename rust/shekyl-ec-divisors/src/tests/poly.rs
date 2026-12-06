@@ -86,7 +86,7 @@ impl<F: From<u64> + Zeroize + PrimeField> PartialEq for Poly<F> {
     }
 }
 
-type F = dalek_ff_group::Scalar;
+type F = shekyl_ed25519::Scalar;
 
 #[test]
 fn test_poly() {

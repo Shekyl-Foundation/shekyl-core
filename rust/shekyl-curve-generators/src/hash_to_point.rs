@@ -6,10 +6,17 @@
 use subtle::ConditionallySelectable;
 
 use curve25519_dalek::edwards::EdwardsPoint;
-use dalek_ff_group::FieldElement;
 use group::ff::{Field, PrimeField};
+use shekyl_ed25519::FieldElement;
 
 use crate::keccak256;
+
+/// Curve25519's `A`, 486662.
+const A: FieldElement =
+    FieldElement::from_be_hex("0000000000000000000000000000000000000000000000000000000000076d06");
+/// `-A`, `2 ** 255 - 19 - 486662`.
+const NEGATIVE_A: FieldElement =
+    FieldElement::from_be_hex("7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff892e7");
 
 fn elligator2_with_uniform_bytes_input(bytes: [u8; 32]) -> EdwardsPoint {
     /*
@@ -18,15 +25,9 @@ fn elligator2_with_uniform_bytes_input(bytes: [u8; 32]) -> EdwardsPoint {
       A Curve25519 point `(u, v)` may be mapped to an Ed25519 point `(x, y)` with the map
       `(sqrt(-(A + 2)) u / v, (u - 1) / (u + 1))`.
     */
-    use crypto_bigint::U256;
-    const A_U256: U256 = U256::from_u64(486662);
-    const A: FieldElement = FieldElement::from_u256(&A_U256);
-    const MODULUS: U256 = U256::ONE.shl_vartime(255).wrapping_sub(&U256::from_u64(19));
-    const NEGATIVE_A: FieldElement = FieldElement::from_u256(&MODULUS.wrapping_sub(&A_U256));
 
     // Convert the uniform bytes to a FieldElement
     let r = {
-        use crypto_bigint::Encoding;
         /*
           This isn't a wide reduction, implying it'd be biased, yet the bias should only be negligible
           due to the shape of the prime number. All elements within the prime field field have a
@@ -38,7 +39,7 @@ fn elligator2_with_uniform_bytes_input(bytes: [u8; 32]) -> EdwardsPoint {
 
           which is of negligible probability.
         */
-        FieldElement::from_u256(&U256::from_le_bytes(bytes))
+        FieldElement::from_u256(&bytes)
     };
 
     // Per Section 5.5, take `u = 2`. This is the smallest quadratic non-residue in the field
@@ -126,4 +127,10 @@ pub fn hash_to_point(bytes: [u8; 32]) -> EdwardsPoint {
     let hashed: [u8; 64] = blake2::Blake2b512::digest(bytes).into();
     elligator2_with_uniform_bytes_input(hashed[..32].try_into().unwrap())
         + elligator2_with_uniform_bytes_input(hashed[32..].try_into().unwrap())
+}
+
+#[test]
+fn constants() {
+    assert_eq!(A, FieldElement::from(486_662u64));
+    assert_eq!(NEGATIVE_A, -A);
 }
