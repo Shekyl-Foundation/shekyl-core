@@ -836,6 +836,39 @@ impl Spender {
         fee: u64,
         recipient: &Recipient,
     ) -> Transaction {
+        Self::spend_owned_paying_drawn(seeds, sourced, connecting, fee, recipient, 2)
+    }
+
+    /// [`Self::spend_owned`] paying `recipient` in `outputs` outputs, up to
+    /// the output cap (`shekyl_wire`'s `MAX_OUTPUTS`): every output but the
+    /// last carries an equal share of what the fee leaves, as
+    /// [`Self::spend_coinbase_paying`]'s do. A chain that needs more inputs
+    /// than its coinbases grows them this way: each spend of one owned
+    /// output leaves `outputs` the caller can watch.
+    #[must_use]
+    #[allow(
+        clippy::unused_self,
+        reason = "the inputs were sourced from this spender; the call stays a method"
+    )]
+    pub fn spend_owned_paying(
+        &self,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        recipient: &Recipient,
+        outputs: usize,
+    ) -> Transaction {
+        Self::spend_owned_paying_drawn(None, sourced, connecting, fee, recipient, outputs)
+    }
+
+    pub(crate) fn spend_owned_paying_drawn(
+        seeds: Option<SpendSeeds>,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        recipient: &Recipient,
+        outputs: usize,
+    ) -> Transaction {
         assert!(!sourced.is_empty(), "a spend has an input");
         SpendShape {
             seeds,
@@ -843,7 +876,7 @@ impl Spender {
             fee,
             bond: None,
             recipient,
-            outputs: 2,
+            outputs,
             twist: Twist::default(),
         }
         .spend(sourced)
