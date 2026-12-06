@@ -22,11 +22,14 @@
 # (forged_chain.rs, chain_m_plans_sections_the_count_rule_produces).
 #
 # The ballast is 1-in/16-out spends to the miner. The fan-out's blocks, one
-# coinbase maturity of them, spend as few kept coinbases as feed a block of
-# the design load once their outputs mature; every block after carries
-# ballast of the miner's watched outputs weighing the design load (30
-# two-in/two-out spends at the chain's layers, priced at the daemon's rate)
-# or the limit in force while that is lower. The fan-out is small so that
+# coinbase maturity of them, spend as few kept coinbases as feed twice a
+# block of the design load once their outputs mature, each into 16 equal
+# outputs; every block after carries ballast of the miner's watched outputs
+# weighing the design load (30 two-in/two-out spends at the chain's layers,
+# priced at the daemon's rate) or the limit in force while that is lower.
+# A ballast spend of a watched output pays one atomic unit to 15 outputs and
+# the rest to a change output, the one watched, so its value lasts many
+# fees. The fan-out is small so that
 # few empty blocks come before it: the effective median is at most twice
 # the long-term median, which is taken over every block, so ballast blocks
 # must be most of the chain before the design-load limit is in force at a

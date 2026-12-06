@@ -274,10 +274,12 @@ pub enum Action {
         shard: u64,
     },
     /// The ballast's first blocks, one coinbase maturity of them: spends
-    /// of kept coinbases, each paying the miner `outputs` outputs, every
-    /// one watched, as few a block as feed a block of the design load once
-    /// they mature. From then on every block carries ballast of that shape
-    /// at the design load (`CHAIN_FORGE.md` `CF-7`).
+    /// of kept coinbases, each paying the miner `outputs` equal outputs,
+    /// every one watched, as few a block as feed twice a block of the
+    /// design load once they mature. From then on every block carries
+    /// ballast of that shape at the design load, each spend of a watched
+    /// output keeping its value in one change output, the one watched
+    /// (`CHAIN_FORGE.md` `CF-7`).
     FanOut {
         /// Outputs each fan-out and ballast spend pays, up to the wire's
         /// limit.

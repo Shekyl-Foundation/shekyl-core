@@ -63,6 +63,9 @@ use super::{Built, BuiltKind, Forge, ForgeFault, Joined, ENDPOINT};
 /// many of them into two; the headroom keeps the pool ahead of both.
 const FAN_OUT_HEADROOM: u64 = 2;
 
+/// Ballast blocks between two of [`Forge::report`]'s lines.
+const BALLAST_REPORT_EVERY: u64 = 100;
+
 /// The ballast: the shape every block after [`Action::FanOut`] carries,
 /// the watched outputs it spends, and a spender kept at the tip.
 ///
@@ -478,6 +481,7 @@ impl Forge {
             self.chain.push(block);
             self.note_closes().await?;
         }
+        self.report("fan-out").await;
         Ok(())
     }
 
@@ -499,6 +503,30 @@ impl Forge {
             close_height,
         }));
         Ok(())
+    }
+
+    /// One line on stderr: where a ballast step stands, so a long forging
+    /// that stops says how far it got and what the limit was.
+    async fn report(&mut self, what: &str) {
+        let height = self.chain.last().expect("genesis at least").height;
+        let pool = self
+            .ballast
+            .as_ref()
+            .map_or(0, |ballast| ballast.pool.len());
+        let closed = self.closed.len();
+        match self.scenario().facts().await {
+            Ok(facts) => eprintln!(
+                "forge: {what}: block {height}, {closed} shards closed, pool {pool}, limit in \
+                 force {}, effective median {}, long-term {}",
+                facts
+                    .medians
+                    .limit(shekyl_economics::economic_params())
+                    .to_raw(),
+                facts.medians.effective_median.to_raw(),
+                facts.medians.long_term_effective_median.to_raw()
+            ),
+            Err(fault) => eprintln!("forge: {what}: block {height}: no facts: {fault}"),
+        }
     }
 
     /// The next kept coinbase [`Forge::reserve`] hands out.
@@ -698,8 +726,13 @@ impl Forge {
             .await
             .unwrap_or_else(|fault| panic!("a ballast block connects: {fault}"));
         Self::held_to(&block, &plan)?;
+        let height = block.height.to_raw();
         self.chain.push(block);
-        self.note_closes().await
+        self.note_closes().await?;
+        if height % BALLAST_REPORT_EVERY == 0 {
+            self.report("ballast").await;
+        }
+        Ok(())
     }
 
     /// [`Action::Ballast`]: ballast blocks until `shards` are closed. Each
@@ -717,6 +750,7 @@ impl Forge {
         while closed(self) < shards {
             self.mine_ballasted(Vec::new()).await?;
         }
+        self.report("ballast step").await;
         Ok(())
     }
 
@@ -798,6 +832,7 @@ impl Forge {
             }
             next += count;
         }
+        self.report("join-all").await;
         Ok(())
     }
 
@@ -1127,6 +1162,10 @@ impl Forge {
             .await
             .map_err(|fault| ForgeFault::Plan(format!("the connector's facts: {fault}")))?;
         let in_force = facts.medians.limit(params).to_raw();
+        eprintln!(
+            "forge: measured block {connecting}: {layers} layers, design-load limit {gated}, \
+             limit in force {in_force}"
+        );
         if in_force < gated {
             return Err(ForgeFault::Plan(format!(
                 "measured block {connecting}: the limit in force {in_force} (effective median \
