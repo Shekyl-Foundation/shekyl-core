@@ -1190,8 +1190,8 @@ None that blocks L1 or L2. Rick ruled the five that this round asked (§0.3,
 2026-11-28) and how announcements reach the cap (2026-11-29). `TSR-F27`'s
 shape is `TSR-W3`'s open design point (§10), not a question for this round.
 
-Three open items, to be decided on purpose rather than left by accident,
-and one that L2 answered:
+Two open items, to be decided on purpose rather than left by accident, and
+one that L2 answered:
 
 1. **Where the posture line's cap lives** (Rick, 2026-11-29). The daemon's
    log line arguably belongs to whoever composes `daemon_status`, which
@@ -1281,17 +1281,3 @@ and one that L2 answered:
      `on_round_deadline`). The lifetime has its own anchor, and the drop
      goes by order of first sight, not by time. The PR records its
      reading of each reset.
-4. **The second probe shows what our own Tor can reach, not what a new
-   client can** (Rick, 2026-12-06; a probe design item for the Tor lane).
-   After a first miss the driver has Tor refetch the descriptor (`HSFETCH`)
-   and sends the second probe after a drawn delay (§4.6). That probe leaves
-   through the same Tor that just fetched the descriptor. Its arrival
-   therefore shows that our Tor can reach the onion with what it has just
-   fetched. A client that has never fetched the descriptor asks the
-   directories for it, and may not be served it. The floor-device re-run of
-   §9.2 at 48 kbit showed the gap, on the base and on the lift alike: a
-   node stated `Reachable` on a second probe that arrived in seconds while
-   every dial by the answer key, a new client each time, failed for up to
-   four minutes. The design item is what the second probe must show before
-   it makes a verdict of `Reachable`, and how. It is not in L2, which moves
-   the driver without changing what the probe measures.
