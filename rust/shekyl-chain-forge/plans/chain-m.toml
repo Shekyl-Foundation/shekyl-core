@@ -21,8 +21,9 @@
 # sections with in one drawn epoch, checked when the plan is built
 # (forged_chain.rs, chain_m_plans_sections_the_count_rule_produces).
 #
-# Every block after the fan-out carries ballast, 1-in/16-out spends of the
-# miner's watched outputs, weighing the design load (30 two-in/two-out
+# Every block from the fan-out on carries ballast, 1-in/16-out spends of the
+# miner's kept coinbases (the fan-out's blocks, one coinbase maturity of
+# them) and then of its watched outputs, weighing the design load (30 two-in/two-out
 # spends at the chain's layers, priced at the daemon's rate) or the limit
 # in force while that is lower: the medians come to carry the design load,
 # so the limit in force at a measured block is the design-load limit. No

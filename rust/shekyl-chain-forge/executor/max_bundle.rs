@@ -10,8 +10,8 @@
 //! filled to the design-load limit, beside a bundle section at its full
 //! budget. Four steps build it:
 //!
-//! - [`Action::FanOut`] spends a few kept coinbases into many watched
-//!   outputs, the ballast's first inputs.
+//! - [`Action::FanOut`] mines the ballast's first blocks, whose inputs are
+//!   kept coinbases, until the outputs they pay are spendable.
 //! - [`Action::Ballast`] mines blocks of ballast until the shards are
 //!   closed. Each block weighs the design load, or the limit in force while
 //!   that is lower, so the chain's medians come to carry the design load
@@ -64,14 +64,6 @@ use super::{Built, BuiltKind, Forge, ForgeFault, Joined, ENDPOINT};
 /// inputs (a few hundred) and the ballast of a maturity's worth of blocks.
 const BALLAST_POOL_RESERVE: usize = 4_096;
 
-/// Coinbases [`Action::FanOut`] spends for each block of [`maturity`]:
-/// each pays a ballast block's worth of outputs or more (16 at the output
-/// cap, against about 16 spends a block at the zone's limit), and two keep
-/// the pool ahead of the ballast until the outputs it pays mature.
-///
-/// [`Action::FanOut`]: shekyl_chain_forge::Action::FanOut
-const FAN_OUT_PER_MATURITY_BLOCK: u64 = 2;
-
 /// The ballast: the shape every block after [`Action::FanOut`] carries,
 /// the watched outputs it spends, and a spender kept at the tip.
 ///
@@ -97,6 +89,8 @@ struct WatchedOutput {
 /// What one block's ballast is: its spends' price and shape at the
 /// connecting height, and how many reach the design load.
 struct BallastBlock {
+    /// Where the spends' inputs come from.
+    inputs: Inputs,
     /// The spends the block lists.
     count: usize,
     /// Each spend's fee.
@@ -111,6 +105,25 @@ struct BallastBlock {
     limit: u64,
     /// The count is the limit's, not the design load's.
     limited: bool,
+}
+
+/// Where a ballast block's inputs come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inputs {
+    /// Kept coinbases: the fan-out's blocks, before any watched output
+    /// matures.
+    Coinbases,
+    /// The oldest matured watched outputs.
+    Pool,
+}
+
+/// One ballast spend's input.
+#[derive(Clone, Copy)]
+enum Spent {
+    /// A kept coinbase, by its height.
+    Coinbase(BlockHeight),
+    /// A watched output, by its key.
+    Owned([u8; 32]),
 }
 
 /// A measured block's plan: the section and the spends.
@@ -379,12 +392,15 @@ impl Forge {
         self.ballast.as_mut().ok_or_else(no_ballast)
     }
 
-    /// [`Action::FanOut`]: kept coinbases, each spent to the miner in
-    /// `outputs` outputs, in one block; every output watched. It spends
-    /// [`FAN_OUT_PER_MATURITY_BLOCK`] coinbases for each block of
-    /// [`maturity`], so the ballast's first outputs last until the outputs
-    /// its own first blocks pay are spendable; it mines empty blocks first
-    /// until the last of them is.
+    /// [`Action::FanOut`]: the ballast's first [`maturity`] blocks, whose
+    /// inputs are kept coinbases, each spent to the miner in `outputs`
+    /// outputs, every output watched. A ballast block spends watched outputs
+    /// once they mature, and the first the fan-out pays are spendable in the
+    /// block after its last, so from the fan-out on every block carries
+    /// ballast.
+    /// It first mines empty blocks until the coinbases its blocks can take
+    /// are spendable: [`maturity`] blocks of as many spends as the
+    /// design-load limit holds, an upper bound on what each takes.
     ///
     /// [`Action::FanOut`]: shekyl_chain_forge::Action::FanOut
     pub(super) async fn fan_out(&mut self, outputs: u32) -> Result<(), ForgeFault> {
@@ -397,95 +413,76 @@ impl Forge {
                 "a ballast spend pays 2 to {MAX_OUTPUTS} outputs, not {outputs}"
             )));
         }
-        let coinbases = FAN_OUT_PER_MATURITY_BLOCK * maturity();
-        // The last coinbase the fan-out takes is the one `coinbases − 1`
-        // past the next kept one; mine until it is spendable.
-        let next_kept = if self.reserved < super::FILL_FROM_COINBASE {
-            self.reserved
-        } else {
-            self.above_fill
-        };
-        let spendable_at = BlockHeight::from_raw(next_kept + coinbases - 1 + maturity());
-        while self.connecting() < spendable_at {
+        // Size one spend from the next kept coinbase, once it is spendable.
+        let first = self.next_kept();
+        let first_spendable = BlockHeight::from_raw(first + maturity());
+        while self.connecting() < first_spendable {
             let mined = self.scenario().mine(1).await;
             self.chain.extend(mined);
         }
         let connecting = self.connecting();
-        let mut spent = Vec::new();
-        for _ in 0..coinbases {
-            spent.push(self.reserve(connecting)?);
-        }
         let network = self.scenario().network_id();
         let spender = Spender::on(network, &self.chain);
         let rate = self.scenario().connecting_default_rate().await;
         let wallet = self.scenario().wallet();
-        let sized =
-            spender.spend_coinbase_paying(wallet, spent[0], connecting, SIZING_FEE, outputs);
-        let fee = fee_at(&sized, rate);
-        let seeds: Vec<_> = spent
-            .iter()
-            .map(|_| {
-                let spend = self.next_spend();
-                self.seeds.spend(spend)
-            })
-            .collect();
-        let listed: Vec<Transaction> = std::thread::scope(|scope| {
-            let handles: Vec<_> = spent
-                .iter()
-                .zip(seeds)
-                .map(|(&coinbase, seeds)| {
-                    let (spender, sized) = (&spender, &sized);
-                    scope.spawn(move || {
-                        let body = spender
-                            .drawing(seeds)
-                            .spend_coinbase_paying(wallet, coinbase, connecting, fee, outputs);
-                        assert_priced(&body, sized, rate);
-                        body
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().expect("a fan-out spend builds"))
-                .collect()
-        });
-        let mut ballast = Ballast {
+        let sized = spender.spend_coinbase_paying(
+            wallet,
+            BlockHeight::from_raw(first),
+            connecting,
+            SIZING_FEE,
             outputs,
-            spender,
+        );
+        let fee = fee_at(&sized, rate);
+        let weight = u64::try_from(sized.weight()).expect("a weight fits");
+        let coinbase = coinbase_weight(self.chain.last().expect("genesis at least"));
+        let design_load = design_load(layers_of(&sized)?, fee, coinbase)?;
+        let reserve = u64::try_from(COINBASE_RESERVE).expect("the reserve fits");
+        let gated =
+            shekyl_economics::block_weight_limit(design_load, shekyl_economics::economic_params());
+        let per_block = gated.saturating_sub(reserve) / weight;
+        let last = first + per_block * maturity() - 1;
+        while self.connecting() < BlockHeight::from_raw(last + maturity()) {
+            let mined = self.scenario().mine(1).await;
+            self.chain.extend(mined);
+        }
+        self.ballast = Some(Ballast {
+            outputs,
+            spender: Spender::on(network, &self.chain),
             pushed: self.chain.len(),
             pool: VecDeque::new(),
-        };
-        for (body, coinbase) in listed.iter().zip(&spent) {
-            for output in &body.prefix.outputs {
-                ballast.spender.own(output.key);
-                ballast.pool.push_back(WatchedOutput {
-                    key: output.key,
-                    paid_at: connecting,
-                });
-            }
-            self.built.push(Built {
-                body: body.clone(),
-                connecting,
-                kind: BuiltKind::Paying {
-                    coinbase: *coinbase,
-                },
-            });
+        });
+        for _ in 0..maturity() {
+            let plan = self.ballast_block(0, Inputs::Coinbases).await?;
+            let listed = self.build_ballast(&plan)?;
+            let block = self
+                .scenario()
+                .mine_admitted(listed)
+                .await
+                .unwrap_or_else(|fault| panic!("a fan-out block connects: {fault}"));
+            Self::held_to(&block, &plan)?;
+            self.chain.push(block);
         }
-        let block = self
-            .scenario()
-            .mine_admitted(listed)
-            .await
-            .unwrap_or_else(|fault| panic!("the fan-out connects: {fault}"));
-        self.chain.push(block);
-        ballast.sync(&self.chain);
-        self.ballast = Some(ballast);
         Ok(())
     }
 
+    /// The next kept coinbase [`Forge::reserve`] hands out.
+    fn next_kept(&self) -> u64 {
+        if self.reserved < super::FILL_FROM_COINBASE {
+            self.reserved
+        } else {
+            self.above_fill
+        }
+    }
+
     /// The ballast a block at the connecting height lists beside `beside`,
-    /// whose weight is `beside_weight`: enough spends to weigh the design
-    /// load, or as many as the limit in force holds while it is lower.
-    async fn ballast_block(&mut self, beside_weight: u64) -> Result<BallastBlock, ForgeFault> {
+    /// whose weight is `beside_weight`, its inputs from `inputs`: enough
+    /// spends to weigh the design load, or as many as the limit in force
+    /// holds while it is lower.
+    async fn ballast_block(
+        &mut self,
+        beside_weight: u64,
+        inputs: Inputs,
+    ) -> Result<BallastBlock, ForgeFault> {
         let connecting = self.connecting();
         let params = shekyl_economics::economic_params();
         let facts = self
@@ -497,19 +494,33 @@ impl Forge {
         let rate = self.scenario().connecting_default_rate().await;
         let coinbase = coinbase_weight(self.chain.last().expect("genesis at least"));
         let wallet = self.scenario().wallet();
+        let next_kept = BlockHeight::from_raw(self.next_kept());
         let ballast = self.ballast.as_mut().ok_or_else(no_ballast)?;
         ballast.sync(&self.chain);
-        let probe = *ballast.pool.front().ok_or_else(|| {
-            ForgeFault::Plan("the ballast's pool is empty: nothing to size a spend from".into())
-        })?;
-        let owner = Owner::miner(wallet);
-        let sized = ballast.spender.spend_owned_paying(
-            vec![ballast.spender.owned_input(&owner, probe.key, connecting)],
-            connecting,
-            SIZING_FEE,
-            wallet.recipient(),
-            ballast.outputs,
-        );
+        let sized = match inputs {
+            Inputs::Coinbases => ballast.spender.spend_coinbase_paying(
+                wallet,
+                next_kept,
+                connecting,
+                SIZING_FEE,
+                ballast.outputs,
+            ),
+            Inputs::Pool => {
+                let probe = *ballast.pool.front().ok_or_else(|| {
+                    ForgeFault::Plan(
+                        "the ballast's pool is empty: nothing to size a spend from".into(),
+                    )
+                })?;
+                let owner = Owner::miner(wallet);
+                ballast.spender.spend_owned_paying(
+                    vec![ballast.spender.owned_input(&owner, probe.key, connecting)],
+                    connecting,
+                    SIZING_FEE,
+                    wallet.recipient(),
+                    ballast.outputs,
+                )
+            }
+        };
         let fee = fee_at(&sized, rate);
         let weight = u64::try_from(sized.weight()).expect("a weight fits");
         let design_load = design_load(layers_of(&sized)?, fee, coinbase)?;
@@ -519,6 +530,7 @@ impl Forge {
             .div_ceil(weight);
         let fits = limit.saturating_sub(reserve + beside_weight) / weight;
         Ok(BallastBlock {
+            inputs,
             count: usize::try_from(needed.min(fits)).expect("a count fits"),
             fee,
             sized,
@@ -529,12 +541,23 @@ impl Forge {
         })
     }
 
-    /// Build `plan`'s ballast spends for the connecting height, from the
-    /// oldest watched outputs, and watch what they pay.
+    /// Build `plan`'s ballast spends for the connecting height, from kept
+    /// coinbases or the oldest watched outputs as `plan` says, and watch
+    /// what they pay.
     fn build_ballast(&mut self, plan: &BallastBlock) -> Result<Vec<Transaction>, ForgeFault> {
         let connecting = self.connecting();
-        let inputs = self.ballast()?.take(plan.count, connecting)?;
-        let seeds: Vec<_> = inputs
+        let spent: Vec<Spent> = match plan.inputs {
+            Inputs::Coinbases => (0..plan.count)
+                .map(|_| self.reserve(connecting).map(Spent::Coinbase))
+                .collect::<Result<_, _>>()?,
+            Inputs::Pool => self
+                .ballast()?
+                .take(plan.count, connecting)?
+                .into_iter()
+                .map(|watched| Spent::Owned(watched.key))
+                .collect(),
+        };
+        let seeds: Vec<_> = spent
             .iter()
             .map(|_| {
                 let spend = self.next_spend();
@@ -542,23 +565,27 @@ impl Forge {
             })
             .collect();
         let wallet = MinerWallet::harness_regtest();
-        let ballast = self.ballast.as_mut().expect("checked above");
+        let ballast = self.ballast.as_mut().ok_or_else(no_ballast)?;
         let (spender, outputs) = (&ballast.spender, ballast.outputs);
         let listed: Vec<Transaction> = std::thread::scope(|scope| {
-            let handles: Vec<_> = inputs
+            let handles: Vec<_> = spent
                 .iter()
                 .zip(seeds)
-                .map(|(watched, seeds)| {
-                    let key = watched.key;
+                .map(|(&input, seeds)| {
                     scope.spawn(move || {
-                        let owner = Owner::miner(wallet);
-                        let body = spender.drawing(seeds).spend_owned_paying(
-                            vec![spender.owned_input(&owner, key, connecting)],
-                            connecting,
-                            plan.fee,
-                            wallet.recipient(),
-                            outputs,
-                        );
+                        let drawn = spender.drawing(seeds);
+                        let body = match input {
+                            Spent::Coinbase(coinbase) => drawn.spend_coinbase_paying(
+                                wallet, coinbase, connecting, plan.fee, outputs,
+                            ),
+                            Spent::Owned(key) => drawn.spend_owned_paying(
+                                vec![spender.owned_input(&Owner::miner(wallet), key, connecting)],
+                                connecting,
+                                plan.fee,
+                                wallet.recipient(),
+                                outputs,
+                            ),
+                        };
                         assert_priced(&body, &plan.sized, plan.rate);
                         body
                     })
@@ -569,13 +596,14 @@ impl Forge {
                 .map(|handle| handle.join().expect("a ballast spend builds"))
                 .collect()
         });
-        for (body, watched) in listed.iter().zip(&inputs) {
+        for (body, input) in listed.iter().zip(&spent) {
             ballast.watch(body, connecting);
             self.built.push(Built {
                 body: body.clone(),
                 connecting,
-                kind: BuiltKind::Owned {
-                    output_key: watched.key,
+                kind: match *input {
+                    Spent::Coinbase(coinbase) => BuiltKind::Paying { coinbase },
+                    Spent::Owned(output_key) => BuiltKind::Owned { output_key },
                 },
             });
         }
@@ -601,7 +629,7 @@ impl Forge {
             .iter()
             .map(|tx| u64::try_from(tx.weight()).expect("a weight fits"))
             .sum();
-        let plan = self.ballast_block(beside_weight).await?;
+        let plan = self.ballast_block(beside_weight, Inputs::Pool).await?;
         let mut listed = beside;
         listed.extend(self.build_ballast(&plan)?);
         let block = self
@@ -906,7 +934,7 @@ impl Forge {
                     (measured.spends, None, offered)
                 }
                 None => {
-                    let plan = self.ballast_block(0).await?;
+                    let plan = self.ballast_block(0, Inputs::Pool).await?;
                     let listed = self.build_ballast(&plan)?;
                     (listed, Some(plan), usize::from(filed.is_some()))
                 }
