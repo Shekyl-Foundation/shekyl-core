@@ -1163,7 +1163,7 @@ construction: no copy of a wallet contains one.
   forfeit: a new intent completes the spend, and no funds are at stake.
 - **Used once.** To sign, the ceremony takes the nonce out of the store;
   only a taken nonce is a `ConsumedNonce`, and signing consumes it.
-- **Bound to its parameters.** `modular_frost`'s `from_cache` cannot fail
+- **Bound to its parameters.** `shekyl_frost`'s `from_cache` cannot fail
   and ignores its parameters: the nonces are a hash of the 32-byte seed
   and the member's share, and every SAL commitment is on `T`. The public
   sign machine does not expose `cache` or `from_cache`. A held session
@@ -1670,7 +1670,7 @@ shrink auth blobs (15.4b).
 **Built:** the two-component output (`derive_output_secrets` asserts
 `y ≠ 0`), the E′ address (`B` + `Y_group` + `(N+1)`×KEM), the `0x0D`
 receive path, the dealer split of `y_group`, and the SAL leg as a FROST
-signature through `modular_frost`'s machines (`shekyl_fcmp::frost_sal`;
+signature through `shekyl_frost`'s machines (`shekyl_fcmp::frost_sal`;
 keys offset by `y_kem − o_blind`, refused when they do not open the
 rerandomized output), and the signing ceremony (§11): a 2-of-3 and a
 3-of-5 group each spend two of their outputs, verified from the wire

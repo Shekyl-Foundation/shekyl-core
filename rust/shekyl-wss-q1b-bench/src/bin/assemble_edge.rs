@@ -19,6 +19,8 @@
 //!
 //! Run `--plan` to print the derived populations without measuring anything.
 
+#![deny(unsafe_code)]
+
 use std::process::ExitCode;
 
 use clap::Parser;

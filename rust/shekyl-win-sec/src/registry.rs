@@ -189,6 +189,7 @@ impl RendezvousKey {
     /// # Errors
     ///
     /// The key could not be opened for writing, or the value not set.
+    #[allow(unsafe_code)]
     pub fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let key = self.open(KEY_SET_VALUE)?;
         let name = wide(name);
@@ -206,6 +207,7 @@ impl RendezvousKey {
     /// # Errors
     ///
     /// The key could not be opened or the value read.
+    #[allow(unsafe_code)]
     pub fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let key = match self.open(KEY_QUERY_VALUE) {
             Ok(key) => key,
@@ -262,6 +264,7 @@ impl RendezvousKey {
     /// # Errors
     ///
     /// The key could not be opened or the value not removed.
+    #[allow(unsafe_code)]
     pub fn remove(&self, name: &str) -> io::Result<()> {
         let key = match self.open(KEY_SET_VALUE) {
             Ok(key) => key,
@@ -277,6 +280,7 @@ impl RendezvousKey {
         status(rc)
     }
 
+    #[allow(unsafe_code)]
     fn open(&self, access: u32) -> io::Result<Key> {
         let subkey = wide(&self.subkey);
         let mut key: HKEY = std::ptr::null_mut();
@@ -300,6 +304,7 @@ impl RendezvousKey {
 struct Key(HKEY);
 
 impl Drop for Key {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: an open handle `RegOpenKeyExW` returned, closed once.
         unsafe { RegCloseKey(self.0) };
@@ -337,6 +342,7 @@ impl ScratchKey {
     /// The descriptor does not parse, or the key cannot be created (an
     /// unelevated session).
     #[must_use]
+    #[allow(unsafe_code)]
     pub fn new(test: &str, sddl: &str) -> Self {
         use windows_sys::Win32::System::Registry::{
             RegCreateKeyExW, KEY_READ, REG_OPTION_NON_VOLATILE,
@@ -401,6 +407,7 @@ impl ScratchKey {
 
 #[cfg(any(test, feature = "test-utils"))]
 impl Drop for ScratchKey {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         use windows_sys::Win32::System::Registry::RegDeleteKeyExW;
         let subkey = wide(&self.0.subkey);

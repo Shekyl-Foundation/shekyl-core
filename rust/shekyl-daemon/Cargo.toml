@@ -28,6 +28,8 @@ shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 # The one Node (DRS-X N1): the store, ingest, the pool, chain sync and the
 # network built from the plan.
 shekyl-node = { path = "../shekyl-node" }
+# The managed Tor's probe delays, drawn from the CSPRNG (TOR_SUPERVISOR_LIFT_ROUND.md §5.3).
+shekyl-draw-rng = { path = "../shekyl-draw-rng" }
 # The network's types and the Tor supervisor's verbs on it.
 shekyl-p2p = { path = "../shekyl-p2p" }
 # The platform probes, the process hardening and the panic hook.
@@ -41,8 +43,9 @@ shekyl-version = { path = "../shekyl-version" }
 shekyl-socks = { path = "../shekyl-socks" }
 # The one runtime constructor (D14); the signal owner runs on it.
 shekyl-runtime = { path = "../shekyl-runtime" }
-# The managed Tor's owner (§2.2 steps 6, 8, 9) and its binary discovery.
-shekyl-tor-control-daemon = { path = "../shekyl-tor-control-daemon" }
+# The managed Tor's owner (§2.2 steps 6, 8, 9) and its binary discovery:
+# the shared driver's crate (TSR-W2).
+shekyl-tor-supervisor = { path = "../shekyl-tor-supervisor" }
 shekyl-tor-control-client = { path = "../shekyl-tor-control-client" }
 # This node's persistent onion (`tor-onion-key-file`): Tor's own key file,
 # read through the one key-file reader (only this account and the
@@ -103,6 +106,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # The supervisor's loop test runs a stand-in Tor that never answers, launched
 # through the unpinned witness. Dev edge only (`check_test_only_features.py`).
 shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = ["unpinned-tor-for-tests"] }
+# The same stand-in reaches the instance as `PinSource::Unchecked`. Dev edge
+# only (`check_test_only_features.py`).
+shekyl-tor-supervisor = { path = "../shekyl-tor-supervisor", features = ["unpinned-tor-for-tests"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 # The notify tests plant a descriptor without close-on-exec. The loop

@@ -61,6 +61,8 @@
 //! synthetic fallback anywhere in this crate, because a measurement that quietly
 //! substituted its payload would be worse than no measurement.
 
+#![deny(unsafe_code)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

@@ -139,7 +139,6 @@ Audit FCMP++ integration for paired computations.
 Expose FCMP++ verification cache stats via daemon RPC (stressnet F14).
 Rust replacements for chaingen-deleted validation invariants.
 Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LocalLedger::from_test_blocks(blocks: Vec<Block>) -> Self`](../rust/shekyl-engine-core/src/engine/local_ledger.rs)
-Define formal escalation policy for `shekyl-oxide` divergence [`docs/CI_BASELINE.md`](./CI_BASELINE.md)
 `WALLET_REWRITE_PLAN.md` systemic broken relative-link sweep.
 Retire the iai-callgrind→gungraun bench-flake bisect harness (spawned by the gungraun 0.19 migration, 2026-06-16; cause closed 2026-08-14).
 rand 0.9 migration and curve25519-dalek 5 cascade.

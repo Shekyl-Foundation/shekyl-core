@@ -1,0 +1,51 @@
+[package]
+name = "shekyl-gbp"
+version = "0.1.0"
+description = "Generalized Bulletproofs"
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+authors = ["Luke Parker <lukeparker5132@gmail.com>", "Shekyl Foundation <dev@shekyl.org>"]
+keywords = ["ciphersuite", "ff", "group"]
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[package.metadata.cargo-machete]
+ignored = ["shekyl-transcript", "ff"]
+
+[dependencies]
+std-shims = { version = "0.1.4", default-features = false }
+
+rand_core = { version = "0.6", default-features = false }
+
+zeroize = { version = "^1.5", default-features = false, features = ["zeroize_derive", "alloc"] }
+subtle = { version = "^2.4", default-features = false }
+
+blake2 = { version = "0.10", default-features = false }
+
+shekyl-multiexp = { path = "../shekyl-multiexp", default-features = false, features = ["batch"] }
+shekyl-transcript = { path = "../shekyl-transcript", default-features = false } # Needed minimum version for msrv
+ff = { version = "0.13", default-features = false, features = ["alloc"] } # Needed feature for batch invert
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+# Its own integration tests use the insecure test generators, which only the
+# `tests` feature exposes: a dev edge on itself turns it on for the crate's
+# test build, so `cargo test -p shekyl-gbp` builds them without relying on
+# another crate's dev-dependency to unify the feature in.
+shekyl-gbp = { path = ".", features = ["tests"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
+shekyl-ed25519 = { path = "../shekyl-ed25519" }
+
+[features]
+std = ["std-shims/std", "rand_core/std", "zeroize/std", "subtle/std", "blake2/std", "shekyl-multiexp/std", "shekyl-transcript/std", "shekyl-ciphersuite/std"]
+tests = ["std"]
+default = ["std"]

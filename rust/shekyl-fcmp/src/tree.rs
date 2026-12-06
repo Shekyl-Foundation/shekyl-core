@@ -32,12 +32,12 @@
 pub use crate::leaf::LeafInput;
 use crate::leaf::ShekylLeaf;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{ff::PrimeField, GroupEncoding},
     Ciphersuite,
 };
-use ec_divisors::DivisorCurve;
 use shekyl_curve_generators::{HELIOS_HASH_INIT, SELENE_HASH_INIT};
+use shekyl_ec_divisors::DivisorCurve;
 use shekyl_fcmp_proofs::fcmps;
 use shekyl_helioselene::{Helios, Selene};
 
@@ -489,7 +489,7 @@ pub fn helios_hash_init() -> [u8; 32] {
 /// the point, maps it to short Weierstrass form (Wei25519), and returns the
 /// x-coordinate as a 32-byte Selene scalar.
 pub fn ed25519_point_to_selene_scalar(compressed: &[u8; 32]) -> Option<[u8; 32]> {
-    use dalek_ff_group::EdwardsPoint as DfgEdwardsPoint;
+    use shekyl_ed25519::EdwardsPoint as DfgEdwardsPoint;
 
     let point = <DfgEdwardsPoint as GroupEncoding>::from_bytes(compressed);
     if bool::from(point.is_none()) {

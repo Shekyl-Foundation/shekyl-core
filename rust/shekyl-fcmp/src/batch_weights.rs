@@ -12,10 +12,10 @@
 //! is queued.
 //!
 //! The vendored verifiers read their RNG only for batch weights — one per
-//! statement queued on the Ed25519 verifier (`multiexp::BatchVerifier::queue`:
+//! statement queued on the Ed25519 verifier (`shekyl_multiexp::BatchVerifier::queue`:
 //! four per input in the SAL, one in the membership-only spend auth), one for
 //! the root-blind proof of knowledge, and one in each circuit statement's
-//! verify (`generalized-bulletproofs`' arithmetic-circuit proof); the
+//! verify (`shekyl-gbp`'s arithmetic-circuit proof); the
 //! inner-product verify reads none. So, as for the BP+ batch
 //! (`shekyl-bulletproofs`' `derived.rs`), the weights are a pure function of
 //! the statement: a prover who knows them in advance cannot use them,

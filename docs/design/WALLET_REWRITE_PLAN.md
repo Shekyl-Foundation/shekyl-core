@@ -315,8 +315,8 @@ The operational consequence of PR 0.4. The audit identifies the vendor-bump `87a
 
 PR shape (single commit, mechanical):
 
-1. Copy the fork subtree at `3933664` into [`rust/shekyl-oxide/`](../../rust/shekyl-oxide), preserving the existing path layout (i.e., do **not** adopt upstream's restructure — that's Operation B).
-2. Update [`rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT`](../../rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT).
+1. Copy the fork subtree at `3933664` into `rust/shekyl-oxide/` (since deleted: the crates are first-party), preserving the existing path layout (i.e., do **not** adopt upstream's restructure — that's Operation B).
+2. Update `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT` (since deleted, with the pin it held).
 3. Run the workspace verification suite per [`docs/SHEKYL_OXIDE_VENDORING.md`](../SHEKYL_OXIDE_VENDORING.md): `cargo build --workspace`, `cargo test --workspace`, KAT regression intact.
 4. **Targeted content review of `182b648`'s base58 decoder hardening.** This is the only commit in the five-commit delta that changes algorithm semantics (the other four are non-crypto). Verify it does not alter the address-string ↔ bytes round-trip behavior that [`shekyl-address`](../../rust/shekyl-address) relies on. If review surfaces a concern (probably won't, but the audit doesn't pre-clear it), bail out of PR 0.6 and file a deeper analysis as a follow-up — do not paper over.
 

@@ -34,7 +34,7 @@ pub use events::{
     CERTIFICATE_OUT_OF_DATE,
 };
 pub use posture::{
-    fixes, BootstrapLine, BootstrapPace, Carriage, Cause, Inbound, InboundCause, ManagedTorFix,
-    ReportedSkew, Shown, Space, Status,
+    BootstrapLine, BootstrapPace, Carriage, Cause, Inbound, InboundCause, ReportedSkew, Shown,
+    Space, Status,
 };
 pub use view::{age, managed, wire_cause};

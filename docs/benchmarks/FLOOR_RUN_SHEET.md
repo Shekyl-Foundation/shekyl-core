@@ -209,6 +209,11 @@ session registers. Nothing else: the other fixtures are in the tree.
 | `pool_owner_proof_workers` | the relayed lane's wait at the design load, by proof-worker count, at the pinned compiler |
 | `pool_owner_offers_per_serve` | the fee-refused flood's passes of `OFFERS_PER_SERVE`, and the reads answered meanwhile, at the pinned compiler |
 
+The last readings are at rustc 1.94.0: `pool_owner_proof_workers` from the
+session of 2026-12-03 ([`pool_owner_floor_pi4_20261204.md`](pool_owner_floor_pi4_20261204.md))
+and `pool_owner_offers_per_serve` from the form-step rounds of 2026-12-05
+([`pool_owner_form_step_pi4_20261205.md`](pool_owner_form_step_pi4_20261205.md)).
+
 **F-A's proof, run 2026-12-05** (`POOL_OWNER_ROUND.md` §5h;
 [`pool_owner_floor_pi4_20261205.md`](pool_owner_floor_pi4_20261205.md)).
 The behind phase that failed on 2026-12-03 now passes on the floor device:

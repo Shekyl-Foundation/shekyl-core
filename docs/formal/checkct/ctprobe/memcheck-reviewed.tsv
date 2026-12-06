@@ -2,19 +2,19 @@
 # keyed as ct_branch_gate.py keys a line, at the report's innermost frame in an enforcing gate subject.
 # Each is a validity exit or a check that is never taken for a valid scalar: its direction is fixed for
 # every valid input. Read 2026-12-05 at rustc 1.97.1 and 1.94.0 (the same 25 reports per curve).
-divisors/src/ec.rs:92	70f11bd59638	From<C> for Projective: to_xy's CtOption-to-Option on z's inverse, for -s*G (lib.rs:657); None only for the identity, which a nonzero scalar (line 475 refuses zero) on a non-identity generator never gives
-divisors/src/ec.rs:196	ae92fa86af9b	batch_to_xy's assert that z is nonzero: the points lines_and_denoms passes are never the identity (line 404 refuses one first); never fails
-divisors/src/lib.rs:404	bb61a6307cb2	new_divisor's refusal of an identity point or points not summing to the identity: scalar_mul_divisor's points are -s*G and the generator's doublings, which sum to the identity by construction; taken only for an invalid input
-divisors/src/lib.rs:475	2f80999ac4dc	ScalarDecomposition::new's refusal of the zero scalar (documented: constant time for a nonzero scalar); taken only for zero
-divisors/src/lib.rs:527	6f11ea7d00c1	the overflow check of a bit plus the modulus's digit (each at most 2); never taken
-divisors/src/lib.rs:537	fbd9692fdd92	the overflow check of the coefficient sum, at most twice NUM_BITS; never taken
-divisors/src/lib.rs:574	49672deaf111	the underflow check of a coefficient's decrement (2, only when the coefficient exceeds 1; at line 601, 1, only when it is nonzero); never taken
-divisors/src/lib.rs:577	193b719dd933	the overflow check of the next coefficient's increment by 0 or 1 (coefficients stay below NUM_BITS); never taken
-divisors/src/lib.rs:580	656e60279a54	the underflow check of the coefficient sum's decrement by 0 or 1, while it exceeds NUM_BITS; never taken
-divisors/src/lib.rs:601	49672deaf111	the underflow check of a coefficient's decrement by 1, only when it is nonzero; never taken
-divisors/src/lib.rs:605	d10ef8761df1	the overflow check of the lower coefficient's increment by 0 or 2 (coefficients stay below NUM_BITS); never taken
-divisors/src/lib.rs:608	3ba1dd3ce88a	the overflow check of the coefficient sum's increment by 0 or 1, up to NUM_BITS; never taken
-divisors/src/lib.rs:670	c75bd50a38ac	the overflow check of write_above's running sum of the coefficients, which total NUM_BITS; never taken
-divisors/src/poly/mod.rs:219	b5bfd41f1dc9	trimmed_to's then_some on the degree-bound test: DegreeBoundExceeded, a fault no divisor gives (scalar_mul_divisor's documentation); taken only on a fault
+shekyl-ec-divisors/src/ec.rs:97	70f11bd59638	From<C> for Projective: to_xy's CtOption-to-Option on z's inverse, for -s*G (lib.rs:662); None only for the identity, which a nonzero scalar (line 480 refuses zero) on a non-identity generator never gives
+shekyl-ec-divisors/src/ec.rs:201	ae92fa86af9b	batch_to_xy's assert that z is nonzero: the points lines_and_denoms passes are never the identity (line 409 refuses one first); never fails
+shekyl-ec-divisors/src/lib.rs:409	bb61a6307cb2	new_divisor's refusal of an identity point or points not summing to the identity: scalar_mul_divisor's points are -s*G and the generator's doublings, which sum to the identity by construction; taken only for an invalid input
+shekyl-ec-divisors/src/lib.rs:480	2f80999ac4dc	ScalarDecomposition::new's refusal of the zero scalar (documented: constant time for a nonzero scalar); taken only for zero
+shekyl-ec-divisors/src/lib.rs:532	6f11ea7d00c1	the overflow check of a bit plus the modulus's digit (each at most 2); never taken
+shekyl-ec-divisors/src/lib.rs:542	fbd9692fdd92	the overflow check of the coefficient sum, at most twice NUM_BITS; never taken
+shekyl-ec-divisors/src/lib.rs:579	49672deaf111	the underflow check of a coefficient's decrement (2, only when the coefficient exceeds 1; at line 606, 1, only when it is nonzero); never taken
+shekyl-ec-divisors/src/lib.rs:582	193b719dd933	the overflow check of the next coefficient's increment by 0 or 1 (coefficients stay below NUM_BITS); never taken
+shekyl-ec-divisors/src/lib.rs:585	656e60279a54	the underflow check of the coefficient sum's decrement by 0 or 1, while it exceeds NUM_BITS; never taken
+shekyl-ec-divisors/src/lib.rs:606	49672deaf111	the underflow check of a coefficient's decrement by 1, only when it is nonzero; never taken
+shekyl-ec-divisors/src/lib.rs:610	d10ef8761df1	the overflow check of the lower coefficient's increment by 0 or 2 (coefficients stay below NUM_BITS); never taken
+shekyl-ec-divisors/src/lib.rs:613	3ba1dd3ce88a	the overflow check of the coefficient sum's increment by 0 or 1, up to NUM_BITS; never taken
+shekyl-ec-divisors/src/lib.rs:675	c75bd50a38ac	the overflow check of write_above's running sum of the coefficients, which total NUM_BITS; never taken
+shekyl-ec-divisors/src/poly/mod.rs:224	b5bfd41f1dc9	trimmed_to's then_some on the degree-bound test: DegreeBoundExceeded, a fault no divisor gives (scalar_mul_divisor's documentation); taken only on a fault
 ff-0.13.1/src/batch.rs:42	ead924d0b42d	batch_invert's acc.invert().unwrap(): acc is the product of the nonzero elements only (a zero is skipped by the select), so it is never zero and the unwrap's assert never fails
 ff-0.13.1/src/batch.rs:82	ead924d0b42d	invert_with_external_scratch's acc.invert().unwrap(): acc is the product of the nonzero elements only, so it is never zero and the unwrap's assert never fails
