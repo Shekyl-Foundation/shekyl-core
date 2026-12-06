@@ -31,8 +31,8 @@
 //!   `SEM_NOGPFAULTERRORBOX`, `SEM_FAILCRITICALERRORS`, and
 //!   `SEM_NOOPENFILEERRORBOX`: a fault does not block a headless service on
 //!   a dialog, and a missing volume or file is an error the code sees. The
-//!   panic hook ends the process the same way, with `0xC0000409`
-//!   ([`crate::panic_hook`]).
+//!   panic hook [`crate::start`] installs ends the process the same way,
+//!   with `0xC0000409`.
 //!
 //! # What does not hold
 //!

@@ -39,8 +39,9 @@ pub mod stop;
 ///
 /// # Errors
 ///
-/// The hardening step that failed. The hook is not installed; the program
-/// says so on standard error and does not start.
+/// The hardening step that failed. The hook is not installed, and `start`
+/// writes nothing: the caller reports the step on standard error and does
+/// not start, as every shipped program does.
 pub fn start(program: &'static str) -> Result<(), harden::HardenError> {
     harden::harden_process()?;
     panic_hook::install(program);

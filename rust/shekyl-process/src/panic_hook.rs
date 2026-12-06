@@ -13,10 +13,11 @@
 //! program, the panicking thread's name, the message and the location,
 //! writes them to standard error first, directly and with no lock taken,
 //! then offers them to the log through a call that never blocks (every log
-//! sink is queued, #1069), and returns; the abort follows (in a test
-//! build, the unwind). The abort's status is distinct from the configuration
-//! refusal's 2 and the runtime failure's 1, so a supervisor tells the three
-//! apart. The log line's target is `daemon`, the process subsystem
+//! sink is queued, #1069). On Unix the hook then returns, and the abort
+//! follows (in a test build, the unwind). On Windows it ends the process
+//! itself, in every build, as the next paragraph says. The abort's status
+//! is distinct from the configuration refusal's 2 and the runtime
+//! failure's 1, so a supervisor tells the three apart. The log line's target is `daemon`, the process subsystem
 //! (`shekyl_logging::Subsystem::Daemon`), which every program's
 //! `log-category` lists. A program with no standard error and no log, a
 //! Windows GUI process, still ends the way the next paragraph says.
