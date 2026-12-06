@@ -232,7 +232,7 @@ jobs:
           echo "Cargo path portability guard passed."
       # Pinned to match rust/rust-toolchain.toml; the build refuses another
       # channel. Bump both together.
-      - uses: dtolnay/rust-toolchain@1.94.0
+      - uses: dtolnay/rust-toolchain@1.97.1
       - name: build
         run: cd rust && cargo xtask build --out ../build/bin
       # The Mach-O half of the hardening gate (MH_PIE, no executable stack,
@@ -372,7 +372,7 @@ jobs:
       # rather than in rust-toolchain.toml on purpose — that file explains why
       # it carries no components (parallel cargo processes would race to
       # auto-install into a shared dir during the daemon build).
-      - uses: dtolnay/rust-toolchain@1.94.0
+      - uses: dtolnay/rust-toolchain@1.97.1
         with:
           components: clippy
       # Every Rust step below builds into rust/target, the release build

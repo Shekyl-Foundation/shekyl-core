@@ -73,16 +73,27 @@ and `Impl::CInt` for the integer path). Every case below is in the per-op
 cross-check's edge set, which compares both oracles with the blocks per
 operation and mode.
 
+The oracle's residual for mul, div and sqrt is not the platform's FMA.
+`f64::mul_add` is one rounding only where the CPU or its libm provides
+one; MinGW's runtime computes it in software and rounds some inputs
+wrongly, which made the oracle, not the block, wrong on
+`sqrt(0x7feffffffffffffe)` rounding down (#1628's review, 2026-12-05).
+`Impl::C` takes the residual's exact sign from Dekker's error-free product
+on the operands scaled to their significands, with the third operand
+grown into it as a nonoverlapping expansion: plain `f64` arithmetic,
+exact under round-to-nearest on every IEEE 754 target. The case is
+pinned (`sqrt_down_next_to_max_does_not_lean_on_the_platform_fma`).
+
 | case | what IEEE 754 requires | what (c) does | why it is right |
 |---|---|---|---|
 | inexact, in range | round to the neighbour in the mode's direction | RN result `s`, then one step if `true − s` points that way | RN is within half an ulp, so the directed result is `s` or its neighbour; the exact sign of the error picks which. At a binade boundary (`s = 2^k`, error negative) the true value lies in `(next_down(s), s)`, so `next_down` is still the answer. |
-| exact result | unchanged | error is exactly zero, no step | TwoSum and the FMA residual are exact, so zero error means exact. |
+| exact result | unchanged | error is exactly zero, no step | TwoSum and the error-free residual are exact, so zero error means exact. |
 | overflow, RN gives ±inf from finite operands | down/zero give `MAX` for positive, up/zero give `−MAX` for negative, else ±inf | `overflow(s, mode)` before any error is computed | RN only overflows when the true value is beyond `MAX + ulp/2`, so every directed mode's answer is fixed by sign alone. The residual would be NaN here, which is why this check comes first. |
 | true value just above `MAX`, RN gives `MAX` | up gives +inf | error positive, `next_up(MAX) = inf` | falls out of the general rule. |
 | infinite operand | result exact (inf) | returned unchanged | no rounding happens; E-group infinities (6.85 % of programs) take this path. |
 | exact zero from add/sub of opposite values | `+0` in every mode except down, which gives `−0`; `(−0) + (−0) = −0` always | RN gives the right sign except in mode down, which is patched: `−0` unless both operands are `+0` | addition never underflows inexactly, so `s == 0` is exact; only the sign is mode-dependent. 145 such zeros in the census. |
 | zero operand in mul/div | exact, sign by XOR | returned unchanged | exact. |
-| results near or below `2^−1022` | (cannot occur in RandomX, §5) | FMA path refuses (exponent guard); the integer comparison is exact for subnormals too | the FMA residual is not representable below the guard, the integer comparison does not depend on representability. |
+| results near or below `2^−1022` | (cannot occur in RandomX, §5) | the residual path refuses (exponent guard); the integer comparison is exact for subnormals too | below the guard an operand of the residual may be subnormal, and its significand scaling assumes normal operands; the integer comparison does not depend on representability. |
 | spurious overflow inside TwoSum next to `MAX` | n/a | halve both operands and take the error's sign from the halves | halving is exact for operands that large; only the sign is needed. Never seen in RandomX ranges (F stays below about 2^49). |
 | NaN | n/a | propagated | cannot occur (§5). |
 
