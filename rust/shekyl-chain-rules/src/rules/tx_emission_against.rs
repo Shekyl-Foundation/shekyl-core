@@ -74,8 +74,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use shekyl_archival_retention::{
     emission_vin_verify, emission_vin_verify_auth, emission_vin_verify_backing,
     emission_vin_verify_claims_under, p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin,
-    ClaimantBondRecord, ClaimsVerified, EmissionEpochSource, EmissionVerifyContext,
-    EpochCloseInputs,
+    ClaimantBondRecord, EmissionEpochSource, EmissionVerifyContext, EpochCloseInputs,
 };
 use shekyl_network::NetworkId;
 use shekyl_types::{BlockHeight, CurveTreeRoot, PCanonicalId, SettlementEpoch, ShardId, TxHash};
@@ -472,12 +471,14 @@ pub enum ClaimProofs {
 }
 
 impl EmissionProofs {
-    /// The fact this judgement mints. It is built from the claim check's
-    /// witness, so it exists only once the chain's reads have passed: a kept
-    /// fact is compared after the claim check, never in its place, and a
-    /// claim the chain now refuses is refused with its proofs kept.
+    /// The fact this judgement mints, once the claim check has passed.
+    ///
+    /// The key is what the two proofs read, named on [`EmissionProofs`].
+    /// The claim check's witness is not in it: that check reads the chain
+    /// and runs on every judgement, ahead of this call, and a claim it
+    /// refuses is refused with its proofs still kept. A kept fact is
+    /// compared only for a claim the chain still admits.
     fn minted(
-        _claims: &ClaimsVerified,
         cx: &TxContext<'_, NetworkId>,
         rule_set: &RuleSet,
         reference: &ReferenceContext,
@@ -540,10 +541,9 @@ impl J25 {
     /// is the view's fault from the record read.
     ///
     /// The backing proof and the auths run unless `kept` is the
-    /// [`EmissionProofs`] this judgement would mint; the claim check runs
-    /// either way, first, so a refusal names the row it did before. The
-    /// fact is minted from the check's witness (`EmissionProofs::minted`),
-    /// so a kept one cannot be compared ahead of it.
+    /// [`EmissionProofs`] this judgement would mint. The claim check runs
+    /// either way, first, so a refusal names the row it did before, and
+    /// [`EmissionProofs::minted`] runs only after it returns.
     #[allow(
         clippy::too_many_arguments,
         reason = "the claim, its context, the connecting height the window was checked at, and the kept proofs"
@@ -627,7 +627,7 @@ impl J25 {
         let Ok(claims) = emission_vin_verify_claims_under(schedule, vin, &ctx, &sources) else {
             return Ok(refuse());
         };
-        let proofs = EmissionProofs::minted(&claims, cx, rule_set, reference);
+        let proofs = EmissionProofs::minted(cx, rule_set, reference);
         if kept == Some(&proofs) {
             return Ok(Ok(ClaimProofs::Kept(proofs)));
         }
