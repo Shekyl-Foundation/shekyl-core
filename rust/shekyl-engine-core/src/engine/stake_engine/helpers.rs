@@ -384,7 +384,7 @@ pub(crate) const ENTRY_GAP_DEGENERACY_BOUND: u128 = 100_000_000;
 /// `window + 1`, the number of spreads in `[0, window]`.
 ///
 /// `None` when `window` is 0: every spread is 0, so a pair cannot differ.
-/// `u128::from` is not const on the 1.94 toolchain; the cast widens.
+/// `u128::from` is not const on stable Rust (1.97); the cast widens.
 const fn entry_gap_pair_base(window: u64) -> Option<u128> {
     let base = (window as u128) + 1;
     if base > 1 {
