@@ -24,7 +24,7 @@ use super::super::output_selector::OutputSelector;
 use super::super::pending::{PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest};
 use super::super::signer::{Signer, TransferSigningContext};
 use super::super::signing_assembly::assemble_tx_to_sign;
-use super::super::spend_readiness::declined_input;
+use super::super::spend_readiness::{unserved, Unserved};
 use super::super::submit_lifecycle::{HeldSendFact, ReleasePersistence, WatchdogHost};
 use super::super::submit_watchdog::{self, HeldSubmit};
 use super::super::traits::{LedgerEngine, PendingTxEngine};
@@ -378,15 +378,16 @@ where
                 },
             )
         })?;
-        // The tree declining an input it cannot serve is the backstop to the
-        // selection's ready set (`CA-7`): not ready to spend yet, still
-        // syncing, never a tree fault.
+        // The tree refusing what it cannot serve, an input or the reference,
+        // is the backstop to the selection's readiness (`CA-7`): not ready to
+        // spend yet, still syncing, never a tree fault.
         let paths = handle
             .assemble_tx(reference, assemble_inputs.clone())
             .await
             .map_err(|err| {
-                let mapped = match declined_input(&err) {
-                    Some(gindex) => funds.not_ready(gindex),
+                let mapped = match unserved(&err) {
+                    Some(Unserved::Input(gindex)) => funds.not_ready(gindex),
+                    Some(Unserved::Reference) => funds.none_ready(),
                     None => map_curve_tree_handle_error_for_send(&err),
                 };
                 fail_build_after_attempted(self.sink.as_ref(), mapped)

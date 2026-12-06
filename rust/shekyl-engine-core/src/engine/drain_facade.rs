@@ -54,7 +54,7 @@ use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
-use super::spend_readiness::declined_input;
+use super::spend_readiness::unserved;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::SubmitSuccess;
 use super::Engine;
@@ -261,9 +261,9 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                 DrainOrchestrationError::Plan(e) => Self::Refused {
                     detail: e.to_string(),
                 },
-                // An input the tree cannot serve yet, registered or not, is
-                // still syncing: the send's remedy (`CA-7`).
-                DrainOrchestrationError::Tree(e) if declined_input(&e).is_some() => Self::Syncing,
+                // What the tree cannot serve yet, an input or the reference,
+                // is still syncing: the send's remedy (`CA-7`).
+                DrainOrchestrationError::Tree(e) if unserved(&e).is_some() => Self::Syncing,
                 DrainOrchestrationError::Tree(e) => Self::State {
                     context: "curve tree",
                     detail: format!("{e:?}"),
@@ -543,15 +543,18 @@ mod tests {
             DrainToPrincipalError::Unanchorable { .. }
         ));
 
-        // An input the tree cannot serve yet is still syncing, not a state
-        // fault (`CA-7`): one it has not registered, and one registered
-        // whose position has not resolved. Any other tree refusal stays a
-        // fault.
+        // What the tree cannot serve yet is still syncing, not a state
+        // fault (`CA-7`): an input it has not registered, one registered
+        // whose position has not resolved, and a reference its ring no
+        // longer holds. Any other tree refusal stays a fault.
         let gindex = shekyl_curve_tree::Gindex::from_raw(7);
         let output_key = shekyl_curve_tree::OneTimePubkey::from_bytes([1; 32]);
         for declined in [
             ClientError::OutputNotRegistered { gindex, output_key },
             ClientError::OutputNotDrained { gindex, output_key },
+            ClientError::ReferenceOutsideSnapshotRing {
+                height: shekyl_curve_tree::BlockHeight::from_raw(9),
+            },
         ] {
             let syncing: DrainToPrincipalError = DrainRequestError::Drain(
                 DrainOrchestrationError::Tree(CurveTreeHandleError::Client(declined)),

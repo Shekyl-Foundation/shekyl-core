@@ -1065,8 +1065,9 @@ async fn an_output_the_tree_does_not_serve_is_left_out_and_counted_as_syncing() 
 }
 
 /// The backstop's refusal moves the declined input from spendable to
-/// waiting and keeps every other figure the selection counted; a failure
-/// that is not a declined input is not read as one.
+/// waiting and keeps every other figure the selection counted; a reference
+/// the ring has dropped moves every selected input; a failure that is
+/// neither is not read as one.
 #[test]
 fn the_backstop_counts_the_declined_input_as_syncing() {
     use shekyl_curve_tree::Gindex;
@@ -1093,14 +1094,30 @@ fn the_backstop_counts_the_declined_input_as_syncing() {
         gindex: Gindex::from_raw(1),
         output_key: shekyl_curve_tree::OneTimePubkey::from_bytes([0x22; 32]),
     });
+    use crate::engine::spend_readiness::{unserved, Unserved};
     assert_eq!(
-        crate::engine::spend_readiness::declined_input(&declined),
-        Some(Gindex::from_raw(1))
+        unserved(&declined),
+        Some(Unserved::Input(Gindex::from_raw(1)))
     );
-    assert_eq!(
-        crate::engine::spend_readiness::declined_input(&CurveTreeHandleError::Unavailable),
-        None
-    );
+    assert_eq!(unserved(&CurveTreeHandleError::Unavailable), None);
+
+    // A reference the ring has dropped since the selection read it: none
+    // of the selected inputs can be served there, so all of them wait.
+    let evicted = CurveTreeHandleError::Client(ClientError::ReferenceOutsideSnapshotRing {
+        height: shekyl_curve_tree::BlockHeight::from_raw(14),
+    });
+    assert_eq!(unserved(&evicted), Some(Unserved::Reference));
+    match funds.none_ready() {
+        SendError::SpendUnavailableRebuilding {
+            needed,
+            spendable_now,
+            pending_rebuild,
+        } => assert_eq!(
+            (needed, spendable_now, pending_rebuild),
+            (60_000, 0, 85_000)
+        ),
+        other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
+    }
 }
 
 /// Once the tree has ingested up to the **reference** height the gate is

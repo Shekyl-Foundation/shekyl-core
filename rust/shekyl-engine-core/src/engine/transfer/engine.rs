@@ -214,16 +214,19 @@ pub(super) struct BuildSelected {
     /// The fee directive sized against the real tree depth.
     pub(super) fee_directive: super::super::traits::key::FeeDirective,
     pub(super) meta: BuiltPendingMeta,
-    /// The selection's figures, for the refusal if the tree then declines an
-    /// input ([`SelectionFunds::not_ready`]).
+    /// The selection's figures, for the refusal if the tree then cannot
+    /// serve the spend ([`SelectionFunds::not_ready`],
+    /// [`SelectionFunds::none_ready`]).
     pub(super) funds: SelectionFunds,
 }
 
 /// What the selection counted, kept for the one refusal that can follow it:
-/// the curve tree declining a selected input that the refresh has not yet
-/// registered and resolved (`CA-7`). The selection read the tree's ready set
-/// first, so this is a race with a refresh, and the actor's refusal is the
-/// backstop.
+/// the curve tree unable to serve what the selection read as ready, a
+/// selected input the refresh has not registered and resolved, or the
+/// reference after an ingest dropped it from the snapshot ring (`CA-7`,
+/// [`super::super::spend_readiness::Unserved`]). The selection read the
+/// tree's readiness first, so this is a race with a refresh, and the
+/// actor's refusal is the backstop.
 pub(super) struct SelectionFunds {
     /// Payments, fee and the change floor the selection covered.
     pub(super) needed: u64,
@@ -246,6 +249,21 @@ impl SelectionFunds {
             .iter()
             .find(|(gindex, _)| *gindex == declined)
             .map_or(0, |(_, amount)| *amount);
+        SendError::SpendUnavailableRebuilding {
+            needed: self.needed,
+            spendable_now: self.spendable_now.saturating_sub(amount),
+            pending_rebuild: self.pending_rebuild.saturating_add(amount),
+        }
+    }
+
+    /// [`SendError::SpendUnavailableRebuilding`] with every selected input
+    /// moved from spendable to waiting: the tree can serve none of them at
+    /// the build's reference, which has left its snapshot ring.
+    pub(super) fn none_ready(&self) -> SendError {
+        let amount = self
+            .selected
+            .iter()
+            .fold(0u64, |total, (_, amount)| total.saturating_add(*amount));
         SendError::SpendUnavailableRebuilding {
             needed: self.needed,
             spendable_now: self.spendable_now.saturating_sub(amount),

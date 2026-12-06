@@ -28,18 +28,31 @@ use super::curve_tree_actor::CurveTreeHandleError;
 /// `(gindex, O)` per output the tree can assemble a path for now.
 pub(crate) type SpendReadySet = std::collections::BTreeSet<(Gindex, OneTimePubkey)>;
 
-/// The input the curve tree declined because it cannot serve its path yet:
-/// not registered under its key, or registered and not resolved to a drained
-/// position. Each is the state [`SpendReadiness::serves`] leaves out of a
-/// selection, met by a spend that read its readiness before the tree moved,
-/// so each spend path reports it as still syncing. `None` for every other
-/// failure.
-pub(crate) fn declined_input(err: &CurveTreeHandleError) -> Option<Gindex> {
+/// What the curve tree could not serve a spend, when it refuses one that
+/// read its readiness before the tree moved: the state
+/// [`SpendReadiness::serves`] leaves out of a selection, met by the tree's
+/// own refusal. Each spend path reports it as still syncing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unserved {
+    /// One input the tree cannot serve yet: not registered under its key,
+    /// or registered and not resolved to a drained position.
+    Input(Gindex),
+    /// The spend's reference block has left the snapshot ring: an ingest
+    /// ran the tree ahead of the ledger. No input can be served at that
+    /// reference until the ledger catches up and moves it.
+    Reference,
+}
+
+/// The [`Unserved`] state `err` reports, or `None` for every other failure.
+pub(crate) fn unserved(err: &CurveTreeHandleError) -> Option<Unserved> {
     match err {
         CurveTreeHandleError::Client(
             ClientError::OutputNotRegistered { gindex, .. }
             | ClientError::OutputNotDrained { gindex, .. },
-        ) => Some(*gindex),
+        ) => Some(Unserved::Input(*gindex)),
+        CurveTreeHandleError::Client(ClientError::ReferenceOutsideSnapshotRing { .. }) => {
+            Some(Unserved::Reference)
+        }
         _ => None,
     }
 }
