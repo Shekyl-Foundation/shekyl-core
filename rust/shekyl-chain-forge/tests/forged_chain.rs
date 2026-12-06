@@ -63,6 +63,9 @@ const OTHERS: [Network; 3] = [Network::Mainnet, Network::Testnet, Network::Stage
 /// Blocks mined at the tip, each committing its draws, before one draws.
 const DRAWING_WITHIN: u64 = 64;
 
+/// The draw selections Chain M's plan check runs its policy over.
+const CHAIN_M_SELECTIONS: u64 = 64;
+
 fn plan(file: &str) -> Plan {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("plans")
@@ -72,8 +75,9 @@ fn plan(file: &str) -> Plan {
 
 /// Chain M's plan (`CHAIN_FORGE.md` `CF-7`), before any forging: its `D`
 /// gives the mature network's section budget, the count rule reaches every
-/// section it asks for under its admission policy, each a section of two or
-/// more bundles at the full budget (the plan builder's check), the measured
+/// section it asks for under its admission policy over every selection of
+/// the draws it tries, each a section of two or more bundles at the full
+/// budget (the plan builder's check), the measured
 /// shape's source is in the repository, and its levers are regtest's alone
 /// (§6, lock 1).
 #[test]
@@ -107,18 +111,24 @@ fn chain_m_plans_sections_the_count_rule_produces() {
         })
         .expect("chain M measures");
     let budget = plan_section_budget(pairs, seb).expect("the mature network's budget");
-    let planned = planned_sections(pairs, seb, admit_first, admit_after).expect("the count runs");
-    assert!(
-        planned.len() >= usize::try_from(sections).expect("small"),
-        "the policy reaches {} sections; the plan asks for {sections}: {planned:?}",
-        planned.len()
-    );
-    for section in planned
-        .iter()
-        .take(usize::try_from(sections).expect("small"))
-    {
-        assert_eq!(section.charges.iter().sum::<u64>(), budget, "{section:?}");
-        assert!(section.charges.len() >= 2, "{section:?}");
+    // The draws follow the block hashes, so the plan holds over every
+    // selection it tries, not one.
+    for seed in 0..CHAIN_M_SELECTIONS {
+        let planned =
+            planned_sections(pairs, seb, admit_first, admit_after, seed).expect("the count runs");
+        assert!(
+            planned.len() >= usize::try_from(sections).expect("small"),
+            "selection {seed}: the policy reaches {} sections; the plan asks for {sections}: \
+             {planned:?}",
+            planned.len()
+        );
+        for section in planned
+            .iter()
+            .take(usize::try_from(sections).expect("small"))
+        {
+            assert_eq!(section.charges.iter().sum::<u64>(), budget, "{section:?}");
+            assert!(section.charges.len() >= 2, "{section:?}");
+        }
     }
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")

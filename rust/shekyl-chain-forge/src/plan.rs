@@ -311,7 +311,9 @@ pub enum Action {
     /// measured block; otherwise it is held. The first block whose window
     /// holds bundles whose draws sum to the section budget is a measured
     /// block: those bundles are filed, it admits them as its section, and
-    /// it lists the measured shape filled to the design-load limit. Names
+    /// it lists the measured shape filled to the design-load limit. A
+    /// block that is neither admits the held bundle whose window closes at
+    /// it, so the shortfall keeps falling while bundles are held. Names
     /// its blocks itself, `max-bundle-<k>`.
     MaxBundle {
         /// Measured blocks.
