@@ -26,7 +26,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: the CI lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (the probe's release and toolchain-bump run)
   - Target: pre-genesis (due: before the next release cut; the step is part of the release gate)
 
-- **`unsafe_code = "deny"` is set at each crate root by hand, and no integration-test root carries it.** Rule 45 requires the lint at every crate root, and each integration test is one; a `[workspace.lints.rust]` entry, with the two crates rule 145 allows `unsafe_code` overriding it, would hold every root by construction. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
+- **`unsafe_code = "deny"` is set at each crate root by hand, and no integration-test root carries it.** Rule 45 requires the lint at every crate root, and each integration test is one; a `[workspace.lints.rust]` entry would hold every root by construction, with no crate overriding it (rule 145 has no crate-level exception). Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
   - Owner: the structural lane, after the 1.97.1 pin — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain and lint enforcement)
   - Target: pre-genesis (trigger: the 1.97.1 pin merges)
 - **The wording of estate rules 44 and 45 is revisited once the pin lands.** Rule 44 (decoding untrusted bytes) and rule 45 (the lint checks) are copied verbatim into the GUI and prism, so any change moves all three copies and the estate manifest together. Parked until the 1.97.1 pin lands (Rick, 2026-12-05).
