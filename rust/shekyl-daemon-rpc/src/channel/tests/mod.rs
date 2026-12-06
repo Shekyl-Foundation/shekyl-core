@@ -207,7 +207,7 @@ async fn session_over<S>(
     request: GrantSet,
 ) -> Result<Session, NoSession>
 where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + client::EndWrites + Unpin + Send + 'static,
 {
     let inner = client::Session::start(
         client::Opened {
@@ -745,15 +745,10 @@ async fn relay_without_half_close(mut client: TcpStream) -> std::io::Result<()> 
     Ok(())
 }
 
-/// A call outlives its bound on a route the node answers only when the test
-/// lets it, and the pool abandons it. Three more lends fill the cap, and a
-/// fifth waits rather than being refused: the node is still answering the
-/// abandoned call, and counts that session until it has answered, read the
-/// wallet's close, and closed its end. Once the node answers, the waiting
-/// lend is served inside the cap. `proxy`, when given, carries the leg.
-async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
+/// A route, `/slow`, that the node answers only once the test adds a permit.
+fn slow_route() -> (Arc<Semaphore>, axum::Router) {
     let answer = Arc::new(Semaphore::new(0));
-    let slow = {
+    let route = {
         let answer = Arc::clone(&answer);
         axum::Router::new().route(
             "/slow",
@@ -766,6 +761,17 @@ async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
             }),
         )
     };
+    (answer, route)
+}
+
+/// A call outlives its bound on a route the node answers only when the test
+/// lets it, and the pool abandons it. Three more lends fill the cap, and a
+/// fifth waits rather than being refused: the node is still answering the
+/// abandoned call, and counts that session until it has answered, read the
+/// wallet's close, and closed its end. Once the node answers, the waiting
+/// lend is served inside the cap. `proxy`, when given, carries the leg.
+async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
+    let (answer, slow) = slow_route();
     let served = Served::start_with(
         false,
         shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
@@ -841,6 +847,140 @@ async fn an_abandoned_slow_call_holds_its_place_until_the_node_has_closed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_abandoned_slow_call_holds_its_place_through_a_proxy_without_half_close() {
     an_abandoned_slow_call_holds_its_place(Some(proxy_without_half_close().await)).await;
+}
+
+/// A TCP connection that says when it has been dropped: when the task that
+/// drives a session over it has ended.
+struct Watched {
+    io: TcpStream,
+    dropped: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.dropped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl tokio::io::AsyncRead for Watched {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for Watched {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    /// As a leg's: a flush, and no half-close.
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_flush(cx)
+    }
+}
+
+impl client::EndWrites for Watched {
+    fn poll_end_writes(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_end_writes(cx)
+    }
+}
+
+/// **A session whose stream has failed is still read until the node has
+/// closed its end** (Bugbot on #1642). The stream fails at its own idle
+/// while the node answers a slow call, so it cannot send its close record.
+/// Its connection ends the transport's writing side instead and reads on:
+/// the transport, and with it a pool's place, is held while the node
+/// counts the session, and goes only once the node has answered, read the
+/// end, and closed. By then the node counts the session no more. Red edit:
+/// in `Connection::drive`, return when the close record cannot be sent,
+/// and the transport is dropped while the node still counts the session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_streams_connection_is_read_until_the_node_has_closed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (answer, slow) = slow_route();
+    let served = Served::start_with(
+        false,
+        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+        slow,
+    )
+    .await;
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::View]);
+    let sessions = Arc::clone(&served.channel.sessions);
+
+    let dropped = Arc::new(AtomicBool::new(false));
+    let io = Watched {
+        io: TcpStream::connect(served.addr).await.expect("connect"),
+        dropped: Arc::clone(&dropped),
+    };
+    let (stream, ceiling) = open_over(io, &served.bundle(), &key, GrantSet::ALL)
+        .await
+        .expect("the handshake");
+    // The stream's idle is shorter than the node's answer, so the stream
+    // fails under the call.
+    let mut session = client::Session::start(
+        client::Opened {
+            stream,
+            ceiling,
+            granted: ceiling,
+        },
+        Some(Duration::from_millis(300)),
+    )
+    .await
+    .expect("http");
+    session
+        .post("slow", Vec::new())
+        .await
+        .expect_err("the stream fails at its idle, under the call");
+    drop(session);
+
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        sessions.open(&fingerprint),
+        1,
+        "the node is still answering"
+    );
+    assert!(
+        !dropped.load(Ordering::SeqCst),
+        "the connection is read while the node counts its session"
+    );
+
+    answer.add_permits(1);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !dropped.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the connection ends once the node has closed its end");
+    assert_eq!(
+        sessions.open(&fingerprint),
+        0,
+        "the node counts a session no more once it has closed its end"
+    );
 }
 
 /// **A revocation stops the pool, which does not dial again** (§4.5,

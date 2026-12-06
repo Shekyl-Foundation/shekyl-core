@@ -55,7 +55,10 @@ pub use key::{
     fingerprint_hex, load_or_create_client_key, read_bundle_file, read_client_key, BundleFileFault,
     KeyOrigin, BUNDLE_FILE_MAX, BUNDLE_LEN, BUNDLE_TEXT_LEN,
 };
-pub use leg::{probed, Leg, LegStream, KEEPALIVE_IDLE, KEEPALIVE_INTERVAL};
+pub use leg::{
+    probed, EndWrites, Leg, LegStream, DEAD_PATH, KEEPALIVE_IDLE, KEEPALIVE_INTERVAL,
+    KEEPALIVE_PROBES,
+};
 pub use pool::{Lent, Pool, EXTRA_SESSION_IDLE};
 pub use reach::{socks5h_url, PeerRoute, PeerRouteError};
 pub use session::{is_submission, Session};

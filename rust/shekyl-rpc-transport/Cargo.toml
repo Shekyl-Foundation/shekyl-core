@@ -81,14 +81,15 @@ shekyl-rpc-grants = { path = "../shekyl-rpc-grants" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 tracing = "0.1"
 
-# A direct TCP leg's keepalive (`channel::leg`), on every platform. On Unix
-# also the shared socket bind (`listen::bind_owner_only_socket`): bind,
+# A channel's TCP connection's dead-path settings (`channel::leg`), on every
+# platform: `all` is the feature of the probe count and of Linux's bound on
+# unacknowledged data. On Unix also the shared socket bind (`listen::bind_owner_only_socket`): bind,
 # narrow to 0600, then listen, which tokio's and std's one-call bind cannot
 # order, and the replace decision's bounded probe, without unsafe code.
 # Close-on-exec before the bind (atomic at creation on Linux and FreeBSD,
 # just after it on macOS). Already in the workspace lockfile (through
 # tokio), and a direct dependency of shekyl-levin.
-socket2 = "0.6"
+socket2 = { version = "0.6", features = ["all"] }
 
 [target.'cfg(unix)'.dependencies]
 # The bind holds the socket directory and works from that descriptor:
@@ -104,9 +105,6 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 [dev-dependencies]
 # This crate's own integration tests name a test node's directory.
 shekyl-rpc-transport = { path = ".", features = ["test-override"] }
-# Reads a leg's keepalive back in a test (`channel::leg`): `all` is the
-# getters' feature. TEST_ONLY.
-socket2 = { version = "0.6", features = ["all"] }
 # rt for #[tokio::test]; io-util for the in-test SOCKS5 acceptor's
 # read_exact/write_all (the ATYP=DOMAIN wire pin in `http_client`).
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "io-util"] }

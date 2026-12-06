@@ -18,43 +18,123 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use super::ChannelFault;
 
 /// How long a channel's TCP connection may carry nothing before the kernel
-/// asks the far end whether it is still there, and how often it asks again
-/// after that (the number of unanswered asks before it gives the
-/// connection up is the system's own). Both ends of the channel set the
-/// same probe ([`probed`]): the wallet on a leg it dials, the node on every
-/// connection its channel listener accepts, so both drop a dead path
-/// together.
+/// asks the far end whether it is still there. It asks again every
+/// [`KEEPALIVE_INTERVAL`], and gives the connection up after
+/// [`KEEPALIVE_PROBES`] asks unanswered: [`DEAD_PATH`] in all. Both ends of
+/// the channel set the same probe ([`probed`]): the wallet on a leg it
+/// dials, the node on every connection its channel listener accepts, so
+/// both drop a dead path together.
 ///
 /// A closed session's connection is read until the node closes its end
-/// (`session::Connection::drive`), with nothing of the wallet's left to
-/// send, and the node holds a session until its client closes or its idle
-/// passes. On a path that has died, only the transport's own probe ends
-/// either wait. Through a proxy the probe reaches the proxy alone, which
-/// ends the stream itself when its path dies.
+/// (`session::Connection::drive`), and the node holds a session until its
+/// client closes or its idle passes. On a path that has died, only the
+/// transport's own verdict ends either wait. Through a proxy the probe
+/// reaches the proxy alone, which ends the stream itself when its path
+/// dies.
 ///
 /// **Assumption** (2026-12-06): the transport's verdict on a dead path, not
 /// a timer on the session: a peer that answers the probe keeps its session
-/// however long its answer takes. Linux gives up after nine unanswered
-/// probes, so a dead path is found within about two and a half minutes of
-/// its last traffic.
+/// however long its answer takes.
 pub const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
 
 /// See [`KEEPALIVE_IDLE`].
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// `tcp`, with the kernel's probe of a dead path on ([`KEEPALIVE_IDLE`]):
+/// See [`KEEPALIVE_IDLE`].
+pub const KEEPALIVE_PROBES: u32 = 3;
+
+/// How long a path may answer nothing before a channel's TCP connection
+/// over it is given up: the idle, then every probe unanswered.
+///
+/// The kernel probes only a connection with nothing of its own waiting to
+/// be acknowledged. One that has sent into a dead path (a request, or a
+/// session's close record) is given up by the kernel's retransmission
+/// limit instead, which is many minutes by default. So where the system
+/// has the setting (Linux), [`probed`] bounds that case by this same
+/// length. Elsewhere the system's own limit ends it: later than this,
+/// never sooner.
+pub const DEAD_PATH: Duration =
+    KEEPALIVE_IDLE.saturating_add(KEEPALIVE_INTERVAL.saturating_mul(KEEPALIVE_PROBES));
+
+/// `tcp`, given up once its path has answered nothing for [`DEAD_PATH`]:
 /// the one setting both ends of a channel's TCP connection carry.
 ///
 /// # Errors
 ///
-/// The socket option's own error.
+/// A socket option's own error.
 pub fn probed(tcp: tokio::net::TcpStream) -> std::io::Result<tokio::net::TcpStream> {
-    socket2::SockRef::from(&tcp).set_tcp_keepalive(
-        &socket2::TcpKeepalive::new()
-            .with_time(KEEPALIVE_IDLE)
-            .with_interval(KEEPALIVE_INTERVAL),
-    )?;
+    {
+        let socket = socket2::SockRef::from(&tcp);
+        socket.set_tcp_keepalive(
+            &socket2::TcpKeepalive::new()
+                .with_time(KEEPALIVE_IDLE)
+                .with_interval(KEEPALIVE_INTERVAL)
+                .with_retries(KEEPALIVE_PROBES),
+        )?;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        socket.set_tcp_user_timeout(Some(DEAD_PATH))?;
+    }
     Ok(tcp)
+}
+
+/// A transport that can end its writing side and still be read.
+///
+/// A session ends with its record stream's close record, and its transport
+/// stays open both ways until the node has closed its end. A stream that
+/// has failed cannot send that record, and this is the one close left to
+/// it: the node reads the end of the transport once it has answered, and
+/// closes, which the connection still reads.
+pub trait EndWrites {
+    /// End the writing side. The reading side stays open.
+    ///
+    /// # Errors
+    ///
+    /// The transport cannot end one side alone, or has already failed. Its
+    /// holder drops it, which ends both sides at once.
+    fn poll_end_writes(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>>;
+}
+
+impl EndWrites for tokio::net::TcpStream {
+    fn poll_end_writes(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.poll_shutdown(cx)
+    }
+}
+
+#[cfg(unix)]
+impl EndWrites for tokio::net::UnixStream {
+    fn poll_end_writes(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.poll_shutdown(cx)
+    }
+}
+
+impl EndWrites for LegStream {
+    /// TCP and a Unix socket end their writing side. Through a proxy that
+    /// has no half-close (Tor's), the proxy then ends the stream both
+    /// ways, so the read that follows ends at once. A Windows pipe has no
+    /// half-close at all.
+    fn poll_end_writes(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(io) => std::pin::Pin::new(io).poll_shutdown(cx),
+            #[cfg(unix)]
+            Self::Unix(io) => std::pin::Pin::new(io).poll_shutdown(cx),
+            #[cfg(windows)]
+            Self::Pipe(_) => {
+                std::task::Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::Unsupported)))
+            }
+        }
+    }
 }
 
 /// Where the daemon's channel is.
@@ -205,11 +285,13 @@ impl AsyncWrite for LegStream {
         each_leg!(self, io => std::pin::Pin::new(io).poll_flush(cx))
     }
 
-    /// Flushes, and leaves the transport open both ways. A leg is never
-    /// half-closed: Tor has no half-close, and its proxy ends a stream both
-    /// ways once its client ends its side, so a closed session could no
-    /// longer read the node's close. The record stream's close record is
-    /// the session's end; the transport closes when it is dropped.
+    /// Flushes, and leaves the transport open both ways. A record stream
+    /// shuts its transport down after its close record, and a leg is not
+    /// half-closed then: Tor has no half-close, and its proxy ends a stream
+    /// both ways once its client ends its side, so a closed session could
+    /// no longer read the node's close. The close record is the session's
+    /// end. Only a stream that could not send it ends the leg's writing
+    /// side ([`EndWrites`]).
     fn poll_shutdown(
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
@@ -311,7 +393,26 @@ mod tests {
                 socket.tcp_keepalive_interval().expect("interval"),
                 super::KEEPALIVE_INTERVAL
             );
+            assert_eq!(
+                socket.tcp_keepalive_retries().expect("probes"),
+                super::KEEPALIVE_PROBES
+            );
+            assert_eq!(
+                socket.tcp_user_timeout().expect("the unacknowledged bound"),
+                Some(super::DEAD_PATH)
+            );
         }
+    }
+
+    /// **A dead path is given up after the idle and every probe**, and the
+    /// bound on what was sent into it is that same length. Red edit: give
+    /// `DEAD_PATH` a length of its own.
+    #[test]
+    fn a_dead_path_is_the_idle_and_every_probe() {
+        assert_eq!(
+            super::DEAD_PATH,
+            super::KEEPALIVE_IDLE + super::KEEPALIVE_INTERVAL * super::KEEPALIVE_PROBES
+        );
     }
 
     fn v4(octets: [u8; 4], port: u16) -> SocketAddr {

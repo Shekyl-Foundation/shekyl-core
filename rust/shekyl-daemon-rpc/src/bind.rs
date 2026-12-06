@@ -241,15 +241,26 @@ mod tests {
         let (accepted, _peer) = axum::serve::Listener::accept(&mut listener).await;
         let socket = socket2::SockRef::from(&accepted);
         assert!(socket.keepalive().expect("the option reads"));
-        // The getters for the two periods are Linux's here; the setter is
-        // every platform's (`shekyl_rpc_transport::channel::probed`).
+        // The getters are Linux's here; the settings are every platform's,
+        // and the bound on unacknowledged data is Linux's
+        // (`shekyl_rpc_transport::channel::probed`).
         #[cfg(target_os = "linux")]
         {
-            use shekyl_rpc_transport::channel::{KEEPALIVE_IDLE, KEEPALIVE_INTERVAL};
+            use shekyl_rpc_transport::channel::{
+                DEAD_PATH, KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_PROBES,
+            };
             assert_eq!(socket.tcp_keepalive_time().expect("idle"), KEEPALIVE_IDLE);
             assert_eq!(
                 socket.tcp_keepalive_interval().expect("interval"),
                 KEEPALIVE_INTERVAL
+            );
+            assert_eq!(
+                socket.tcp_keepalive_retries().expect("probes"),
+                KEEPALIVE_PROBES
+            );
+            assert_eq!(
+                socket.tcp_user_timeout().expect("the unacknowledged bound"),
+                Some(DEAD_PATH)
             );
         }
     }

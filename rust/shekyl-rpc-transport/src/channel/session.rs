@@ -6,6 +6,7 @@
 //! One HTTP connection over one record stream.
 
 use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
@@ -18,6 +19,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{oneshot, watch};
 
 use super::handshake::Opened;
+use super::leg::EndWrites;
 use super::ChannelFault;
 
 /// One HTTP connection over one record stream (§13, RT-W11's client
@@ -87,7 +89,7 @@ impl ConnectionEnd {
 /// the two signals the task shares with the session.
 pub(super) struct Connection<S>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + EndWrites + Unpin,
 {
     http: hyper::client::conn::http1::Connection<TokioIo<RecordStream<S>>, Full<Bytes>>,
     held: ConnectionHeld,
@@ -100,31 +102,33 @@ const DISCARD_CHUNK: usize = 4096;
 
 impl<S> Connection<S>
 where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    S: AsyncRead + AsyncWrite + EndWrites + Unpin + Send + 'static,
 {
     /// Drive the connection until it ends or its session is dropped. Then
-    /// send the close record, and read the transport until the node has
+    /// say the session's end, and read the transport until the node has
     /// closed its end. This returns only then: its caller holds whatever
     /// counts the connection (a pool's permit) across the whole call.
     ///
-    /// The node holds a session until it has answered the message in
-    /// flight: it reads nothing more until then (`OneMessage`), so it sees
-    /// the close only after its answer, which is read here and discarded.
-    /// The read is the raw transport's, with no stall or idle limit of the
-    /// record stream's, so no client timer ends it first. It ends at the
-    /// node's close, as the transport reports it (an end of stream or a
-    /// reset), or when the transport gives a dead path up (a direct TCP
-    /// leg's keepalive, `leg.rs`). The transport is never half-closed:
-    /// through Tor that would end the stream both ways before the node's
-    /// answer.
+    /// The end is the record stream's close record. The node holds a
+    /// session until it has answered the message in flight: it reads
+    /// nothing more until then (`OneMessage`), so it sees the close only
+    /// after its answer, which is read here and discarded. The transport
+    /// is not half-closed after the record: through Tor that would end the
+    /// stream both ways before the node's answer.
     ///
-    /// A stream that has already failed cannot send its close. Its
-    /// transport is dropped instead, which the node reads as the close once
-    /// it has answered. A stream fails at the node's own fault, its
-    /// silence, or a cut path, so the node then holds a message whole or
-    /// none. The one case in which this returns while the node still
-    /// counts the connection is a call the node takes longer than the
-    /// stream's idle (`shekyl_rpc_stream::RECORD_IDLE`) to answer.
+    /// A stream that has failed (the node's own fault, a stall, its idle)
+    /// cannot send the record. The transport's writing side is ended
+    /// instead ([`EndWrites`]), which the node reads as the close, again
+    /// once it has answered. A proxy with no half-close then ends the
+    /// stream both ways, and a transport that cannot end one side is
+    /// dropped: on those two, a failed stream's connection ends here while
+    /// the node may still be answering. That is the transport's limit, and
+    /// no timer of the wallet's.
+    ///
+    /// The read is the raw transport's, with no stall or idle limit of the
+    /// record stream's, so no client timer ends it. It ends at the node's
+    /// close, as the transport reports it (an end of stream or a reset),
+    /// or when the transport gives a dead path up (`leg::DEAD_PATH`).
     pub(super) async fn drive(self) {
         let Self {
             mut http,
@@ -148,11 +152,17 @@ where
         // The close record. A leg's transport is not half-closed after it
         // (`LegStream`'s shutdown): the record is the session's end, and
         // the node's close is read on the same transport.
-        if let Err(error) = stream.shutdown().await {
-            tracing::debug!("channel session's close was not sent: {error}");
-            return;
-        }
+        let closed = stream.shutdown().await;
         let mut transport = stream.into_transport();
+        if let Err(error) = closed {
+            tracing::debug!("channel session's close record was not sent: {error}");
+            let ended =
+                std::future::poll_fn(|cx| Pin::new(&mut transport).poll_end_writes(cx)).await;
+            if let Err(error) = ended {
+                tracing::debug!("channel session's transport was dropped to close it: {error}");
+                return;
+            }
+        }
         let mut discard = [0_u8; DISCARD_CHUNK];
         while let Ok(read) = transport.read(&mut discard).await {
             if read == 0 {
@@ -211,7 +221,7 @@ impl Session {
         idle: Option<Duration>,
     ) -> Result<(Self, Connection<S>), ChannelFault>
     where
-        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        S: AsyncRead + AsyncWrite + EndWrites + Unpin + Send + 'static,
     {
         let Opened {
             mut stream,
@@ -256,7 +266,7 @@ impl Session {
     #[cfg(any(test, feature = "test-override"))]
     pub async fn start<S>(opened: Opened<S>, idle: Option<Duration>) -> Result<Self, ChannelFault>
     where
-        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        S: AsyncRead + AsyncWrite + EndWrites + Unpin + Send + 'static,
     {
         let (session, connection) = Self::over(opened, idle).await?;
         drop(tokio::spawn(connection.drive()));

@@ -257,7 +257,7 @@ async fn connection<S>(
         // same wake that also saw the close.
         tokio::select! {
             biased;
-            () = registered.closed() => return,
+            () = registered.closed() => break,
             _stopped = stop.wait_for(|&stopped| stopped), if !shutting_down => {
                 shutting_down = true;
                 served.as_mut().graceful_shutdown();
@@ -266,10 +266,17 @@ async fn connection<S>(
                 if let Err(error) = result {
                     tracing::trace!("channel connection ended: {error:#}");
                 }
-                return;
+                break;
             }
         }
     }
+    // The session leaves the count before its transport closes: `served`
+    // holds the transport and is dropped at the end of this scope, after
+    // this. A client frees its place for the key when it reads the node's
+    // close (`shekyl_rpc_transport::channel`, the pool's lifecycle), so by
+    // then the node counts the session no more, and a session dialed into
+    // that place is not refused at the cap.
+    drop(registered);
 }
 
 /// A session past its key's cap (RT-O37): its first request is answered
