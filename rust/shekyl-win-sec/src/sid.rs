@@ -115,10 +115,10 @@ impl std::error::Error for SidError {}
 /// a buffer overrun waiting for an unusual account.
 #[allow(unsafe_code)]
 pub fn current_user_sid() -> Result<SidString, SidError> {
+    let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle that needs no close.
     // `token` is written only on success, and `TokenGuard` closes it on every
     // path out of this function.
-    let mut token: HANDLE = std::ptr::null_mut();
     let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) };
     if opened == 0 {
         return Err(SidError::OpenToken(last_error()));
@@ -200,9 +200,9 @@ const LOGON_SID_PREFIX: &str = "S-1-5-5-";
 /// distinction is the whole point of WP-D6.
 #[allow(unsafe_code)]
 pub fn current_logon_sid() -> Result<SidString, SidError> {
+    let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: pseudo-handle needing no close; `token` written only on success
     // and closed by `TokenGuard` on every path out.
-    let mut token: HANDLE = std::ptr::null_mut();
     let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) };
     if opened == 0 {
         return Err(SidError::OpenToken(last_error()));
@@ -253,10 +253,11 @@ pub(crate) fn logon_sid_of(token: HANDLE) -> Result<SidString, SidError> {
         return Err(SidError::QueryToken(last_error()));
     }
 
+    let groups = buf.as_ptr().cast::<TOKEN_GROUPS>();
     // SAFETY: on success the buffer holds a `TOKEN_GROUPS` whose `Groups` array
     // is `GroupCount` long and lives in the same allocation.
-    let groups = buf.as_ptr().cast::<TOKEN_GROUPS>();
     let count = unsafe { (*groups).GroupCount } as usize;
+    // SAFETY: as above; this takes the array's address and reads nothing.
     let first = unsafe { std::ptr::addr_of!((*groups).Groups) }
         .cast::<windows_sys::Win32::Security::SID_AND_ATTRIBUTES>();
 
@@ -345,9 +346,13 @@ impl Drop for LocalFreeGuard {
 #[allow(unsafe_code)]
 pub(crate) unsafe fn wide_to_string(p: *const u16) -> String {
     let mut len = 0usize;
+    // SAFETY: the caller's contract: `p` is a NUL-terminated wide string, so
+    // every unit up to and including the NUL is readable.
     while unsafe { *p.add(len) } != 0 {
         len += 1;
     }
+    // SAFETY: the `len` units before the NUL were just read, so they are
+    // readable and initialised, and the string outlives this call.
     let slice = unsafe { std::slice::from_raw_parts(p, len) };
     String::from_utf16_lossy(slice)
 }

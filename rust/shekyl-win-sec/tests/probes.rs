@@ -190,8 +190,8 @@ async fn p3_first_pipe_instance_refuses_a_taken_name() {
     let d = OwnerOnlyDescriptor::new(&sid, &logon).expect("P-3: descriptor");
     let name = unique_pipe_name("p3");
 
-    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
-    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
+    // SAFETY: `d` is borrowed for the whole call, so the attributes and the
+    // descriptor they point at outlive `CreateNamedPipe`'s read of them.
     let _first = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -199,8 +199,8 @@ async fn p3_first_pipe_instance_refuses_a_taken_name() {
     }
     .expect("P-3: the FIRST create should succeed");
 
-    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
-    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
+    // SAFETY: `d` is borrowed for the whole call, so the attributes and the
+    // descriptor they point at outlive `CreateNamedPipe`'s read of them.
     let second = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -237,8 +237,8 @@ async fn p7_unlabelled_pipe_is_read_as_medium() {
     let logon = current_logon_sid().expect("P-7: logon SID");
     let d = OwnerOnlyDescriptor::without_label_for_testing(&sid, &logon).expect("P-7: descriptor");
     let name = unique_pipe_name("p7");
-    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
-    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
+    // SAFETY: `d` is borrowed for the whole call, so the attributes and the
+    // descriptor they point at outlive `CreateNamedPipe`'s read of them.
     let server = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -247,7 +247,8 @@ async fn p7_unlabelled_pipe_is_read_as_medium() {
     .expect("P-7: create");
 
     // SAFETY: `server` outlives the call; the handle is ours.
-    match unsafe { PeerCheck::verify(handle_of(&server), &sid) } {
+    let verdict = unsafe { PeerCheck::verify(handle_of(&server), &sid) };
+    match verdict {
         Ok(_) => {}
         Err(PeerCheckError::IntegrityTooLow(level)) => panic!(
             "P-7: an UNLABELLED pipe was read as {level:?} rather than Medium — \
@@ -267,8 +268,8 @@ async fn p5_peer_check_accepts_our_own_pipe() {
     let logon = current_logon_sid().expect("P-5: logon SID");
     let d = OwnerOnlyDescriptor::new(&sid, &logon).expect("P-5: descriptor");
     let name = unique_pipe_name("p5");
-    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
-    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
+    // SAFETY: `d` is borrowed for the whole call, so the attributes and the
+    // descriptor they point at outlive `CreateNamedPipe`'s read of them.
     let server = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -277,7 +278,8 @@ async fn p5_peer_check_accepts_our_own_pipe() {
     .expect("P-5: create");
 
     // SAFETY: `server` outlives the call; the handle is ours.
-    unsafe { PeerCheck::verify(handle_of(&server), &sid) }.expect("P-5: our own pipe was refused");
+    let verdict = unsafe { PeerCheck::verify(handle_of(&server), &sid) };
+    verdict.expect("P-5: our own pipe was refused");
 }
 
 /// P-6 — the peer check must **refuse** a mismatched owner. The bite check.
@@ -293,8 +295,8 @@ async fn p6_peer_check_refuses_a_mismatched_owner() {
     let logon = current_logon_sid().expect("P-6: logon SID");
     let d = OwnerOnlyDescriptor::new(&sid, &logon).expect("P-6: descriptor");
     let name = unique_pipe_name("p6");
-    // SAFETY: `d` outlives the call, and `attributes_ptr` points at its initialized
-    // `SECURITY_ATTRIBUTES`, which is what tokio requires of the pointer.
+    // SAFETY: `d` is borrowed for the whole call, so the attributes and the
+    // descriptor they point at outlive `CreateNamedPipe`'s read of them.
     let server = unsafe {
         ServerOptions::new()
             .first_pipe_instance(true)
@@ -305,7 +307,8 @@ async fn p6_peer_check_refuses_a_mismatched_owner() {
     // LocalSystem — a real, well-known SID that is definitively not us.
     let wrong = shekyl_win_sec::sid_for_testing("S-1-5-18");
     // SAFETY: `server` outlives the call; the handle is ours.
-    match unsafe { PeerCheck::verify(handle_of(&server), &wrong) } {
+    let verdict = unsafe { PeerCheck::verify(handle_of(&server), &wrong) };
+    match verdict {
         Err(PeerCheckError::OwnerMismatch { .. }) => {}
         Ok(_) => panic!(
             "P-6: the peer check ACCEPTED a pipe owned by someone else — it is \

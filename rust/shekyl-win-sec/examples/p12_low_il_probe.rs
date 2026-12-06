@@ -103,7 +103,7 @@ fn main() {
 }
 
 // The probe is Win32 calls end to end, so the module allows `unsafe_code`;
-// each block carries its own `// SAFETY:` comment.
+// each unsafe block carries its own safety comment.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod probe {
@@ -541,11 +541,12 @@ mod probe {
             lower_to_low_integrity(dup.0).map_err(SpawnFailure::Spawn)?;
         }
 
-        // SAFETY: `STARTUPINFOW` is a C struct of integers and pointers, for
-        // which all zeroes is a valid value and the documented starting state.
+        // SAFETY: `STARTUPINFOW` is plain data; all-zero is its documented
+        // empty value, and `cb` is set before it is passed.
         let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
         startup.cb = u32::try_from(size_of::<STARTUPINFOW>()).unwrap_or(0);
-        // SAFETY: as above; `CreateProcessW` fills it in.
+        // SAFETY: `PROCESS_INFORMATION` is plain data; a zeroed value is a
+        // valid out-struct for `CreateProcessW` to fill.
         let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
 
         // Built from `OsStr`, never `to_string_lossy`: a Windows path is
