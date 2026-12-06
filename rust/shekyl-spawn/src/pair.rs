@@ -301,6 +301,7 @@ pub fn clear_cloexec(fd: RawEnd) -> io::Result<()> {
     if flags < 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: as above; `F_SETFD` writes back the flags just read, less one bit.
     if unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0 {
         return Err(io::Error::last_os_error());
     }

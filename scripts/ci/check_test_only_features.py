@@ -173,6 +173,14 @@ from pathlib import Path
 # declaration that the feature must never reach a shipped binary; adding the
 # feature without a row leaves it ungated, so add both in the same commit.
 TEST_ONLY: dict[tuple[str, str], str] = {
+    ("shekyl-gbp", "tests"): "insecure test generators (`tests::insecure_test_generators`) "
+    "for the crate's own tests and shekyl-fcmp-membership's (a dev edge). Generators whose "
+    "discrete logarithms are known would forge any proof, so the feature never reaches a "
+    "normal edge. Inherited with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ec-divisors", "testing"): "the curve-generic calculator tests "
+    "(`testing::assert_calculator_on_curve` and the reference construction) that "
+    "shekyl-helioselene runs on Helios and Selene (a dev edge). Inherited with the crate "
+    "when it became first-party (2026-12-04)",
     (
         "shekyl-os-account",
         "test-fixture",
@@ -508,6 +516,25 @@ CONSUMER_OWNED: dict[tuple[str, str], tuple[str, str]] = {
 # and `shekyl-p2p-harness` take `pipeline` alone with `default-features =
 # false`; `shekyl-chain-sync` takes none).
 PERMANENT: dict[tuple[str, str], str] = {
+    ("shekyl-gbp", "std"): "the std build of the Generalized Bulletproofs proof system, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-gbp-circuit", "std"): "the std build of its circuit abstraction, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ec-gadgets", "std"): "the std build of the embedded-curve gadgets, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ec-divisors", "std"): "the std build of the divisor calculator, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-fcmp-membership", "std"): "the std build of the full-chain membership proof, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ec-divisors", "ed25519"): "the Ed25519 (Wei25519) `DivisorCurve`, the "
+    "prover's divisors over the output curve (shekyl-fcmp, shekyl-fcmp-proofs and its build "
+    "script, shekyl-engine-core). A production surface, inherited with the crate when it "
+    "became first-party (2026-12-04)",
     (
         "shekyl-helioselene",
         "std",
@@ -520,7 +547,7 @@ PERMANENT: dict[tuple[str, str], str] = {
         "alloc",
     ): "the alloc build without std: the divisor-backed curve operations and "
     "std-shims' collections. `std` turns it on. The optional `std-shims` and "
-    "`ec-divisors` dependencies are enabled with `dep:` and are not features. "
+    "`shekyl-ec-divisors` dependencies are enabled with `dep:` and are not features. "
     "A production surface",
     (
         "shekyl-mempool",
@@ -646,7 +673,7 @@ PERMANENT: dict[tuple[str, str], str] = {
 # `shekyl-helioselene` joined 2026-11-29, when the move into the workspace
 # made `std` a feature other crates enable (`shekyl-curve-generators` and
 # `shekyl-fcmp-proofs` forward it). Its features are `std` and `alloc`.
-# The optional `std-shims` and `ec-divisors` dependencies are `dep:` names,
+# The optional `std-shims` and `shekyl-ec-divisors` dependencies are `dep:` names,
 # not features: the code is cfg'd on `alloc`.
 #
 # This set is opt-in — the crates named below, out of a workspace approaching
@@ -691,6 +718,11 @@ GOVERNED_OWNERS: frozenset[str] = frozenset(
         "shekyl-os-account",
         "shekyl-logging",
         "shekyl-helioselene",
+        "shekyl-gbp",
+        "shekyl-gbp-circuit",
+        "shekyl-ec-gadgets",
+        "shekyl-ec-divisors",
+        "shekyl-fcmp-membership",
     }
 )
 

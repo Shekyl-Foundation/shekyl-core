@@ -44,6 +44,7 @@ const DEFAULT_RTT: u16 = TCP_INITIAL_RTO_DEFAULT_RTT as u16;
 /// `InvalidInput` for a `retries` the field reserves (`0xFE`, `0xFF`), and the
 /// WinSock error when the system refuses the option. The socket is unchanged
 /// then, and still dials with the system's default retries.
+#[allow(unsafe_code)]
 pub fn cap_syn_retransmissions(socket: &impl AsRawSocket, retries: u8) -> std::io::Result<()> {
     if RESERVED.contains(&retries) {
         return Err(std::io::Error::new(

@@ -492,8 +492,8 @@ fi
 
 # --- mech 3b: FROST ciphersuite ID/CONTEXT associated consts ---
 # Scoped to shekyl-fcmp-proofs (the only production FROST ciphersuite owner in
-# our tree). Helios/Selene curve IDs in shekyl-oxide are unrelated and out of
-# scope. Catches a new production ID/CONTEXT declaration in the SAL path.
+# our tree). Helios/Selene curve IDs in shekyl-helioselene are unrelated and
+# out of scope. Catches a new production ID/CONTEXT declaration in the SAL path.
 MECH3_CIPHERSUITE_EXPECTED=2
 mech3_cs=$(count_pattern 'const (?:ID|CONTEXT):\s*&'\''static \[u8\]' rust/shekyl-fcmp-proofs)
 if [[ "$mech3_cs" != "$MECH3_CIPHERSUITE_EXPECTED" ]]; then

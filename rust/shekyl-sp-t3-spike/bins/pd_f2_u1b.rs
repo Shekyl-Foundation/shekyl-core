@@ -19,6 +19,8 @@
 //! All of it is [`shekyl_sp_t3_spike::ceiling`] and
 //! [`shekyl_sp_t3_spike::capacity`]; this file only reads and prints.
 
+#![deny(unsafe_code)]
+
 use std::path::Path;
 
 use shekyl_sp_t3_spike::capacity::{

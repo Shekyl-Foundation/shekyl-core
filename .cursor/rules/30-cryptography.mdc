@@ -4,7 +4,12 @@ globs:
   - rust/shekyl-crypto-pq/**
   - rust/shekyl-proofs/**
   - rust/shekyl-fcmp/**
-  - rust/shekyl-oxide/**
+  - rust/shekyl-fcmp-membership/**
+  - rust/shekyl-gbp/**
+  - rust/shekyl-gbp-circuit/**
+  - rust/shekyl-ec-gadgets/**
+  - rust/shekyl-ec-divisors/**
+  - rust/shekyl-helioselene/**
   - prism-*/**
   - shekyl-prism/**
 scope: estate

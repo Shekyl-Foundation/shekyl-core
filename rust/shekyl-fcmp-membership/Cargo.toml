@@ -1,0 +1,69 @@
+[package]
+name = "shekyl-fcmp-membership"
+version = "0.1.0"
+description = "Implementation of full-chain membership proofs for Confidential Transaction protocols"
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+authors = ["Luke Parker <lukeparker5132@gmail.com>", "Shekyl Foundation <dev@shekyl.org>"]
+keywords = ["monero", "ciphersuite", "ff", "group"]
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+std-shims = { version = "^0.1.1", default-features = false }
+
+rand_core = { version = "0.6", default-features = false }
+
+subtle = { version = "2.4", default-features = false }
+zeroize = { version = "^1.5", default-features = false, features = ["zeroize_derive"] }
+
+generic-array = { version = "1", default-features = false, features = ["alloc"] }
+
+blake2 = { version = "0.10", default-features = false }
+
+multiexp = { version = "0.5", default-features = false, features = ["batch"] }
+ciphersuite = { version = "0.4", default-features = false }
+
+shekyl-ec-divisors = { path = "../shekyl-ec-divisors", default-features = false }
+shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
+shekyl-gbp-circuit = { path = "../shekyl-gbp-circuit", default-features = false }
+shekyl-ec-gadgets = { path = "../shekyl-ec-gadgets", default-features = false }
+
+[dev-dependencies]
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+ciphersuite = { version = "0.4" }
+
+dalek-ff-group = "0.5"
+shekyl-helioselene = { path = "../shekyl-helioselene" }
+
+shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
+shekyl-gbp = { path = "../shekyl-gbp", features = ["tests"] }
+
+[features]
+std = [
+  "std-shims/std",
+
+  "rand_core/std",
+
+  "subtle/std",
+  "zeroize/std",
+
+  "blake2/std",
+
+  "multiexp/std",
+  "ciphersuite/std",
+
+  "shekyl-ec-divisors/std",
+  "shekyl-gbp/std",
+  "shekyl-gbp-circuit/std",
+  "shekyl-ec-gadgets/std"
+]
+default = ["std"]

@@ -110,6 +110,7 @@ fn wide(path: &Path) -> Vec<u16> {
 
 /// Create `path` as a directory under `descriptor`. `Ok(false)` when it
 /// already exists, which the caller decides about; nothing is adopted here.
+#[allow(unsafe_code)]
 fn create_dir(path: &Path, descriptor: &OwnerOnlyDescriptor) -> Result<bool, RendezvousError> {
     let w = wide(path);
     // SAFETY: `w` is NUL-terminated and outlives the call;
@@ -179,6 +180,7 @@ pub fn create_console_file(path: &Path) -> Result<File, RendezvousError> {
 }
 
 /// `CREATE_NEW` of `path` under `descriptor`.
+#[allow(unsafe_code)]
 fn create_new_file(path: &Path, descriptor: &OwnerOnlyDescriptor) -> Result<File, RendezvousError> {
     let w = wide(path);
     // SAFETY: as for `create_dir`; `CreateFileW` reads both pointers only
@@ -327,6 +329,7 @@ struct SecurityRead {
 }
 
 impl Drop for SecurityRead {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: `GetNamedSecurityInfoW` or `GetSecurityInfo` allocated the
         // descriptor with `LocalAlloc`; it is freed exactly once, here.
@@ -336,6 +339,7 @@ impl Drop for SecurityRead {
 }
 
 impl SecurityRead {
+    #[allow(unsafe_code)]
     fn of(path: &Path) -> Result<Self, RendezvousError> {
         let w = wide(path);
         let mut owner: *mut c_void = std::ptr::null_mut();
@@ -364,6 +368,7 @@ impl SecurityRead {
 
     /// The same read as [`Self::of`], of the open file `file` through its
     /// handle.
+    #[allow(unsafe_code)]
     fn of_file(file: &File) -> Result<Self, RendezvousError> {
         let mut owner: *mut c_void = std::ptr::null_mut();
         let mut dacl: *mut ACL = std::ptr::null_mut();
@@ -408,6 +413,7 @@ impl SecurityRead {
     }
 
     /// Who may read and who may write, from the DACL this snapshot holds.
+    #[allow(unsafe_code)]
     fn grantees(&self) -> Result<(Vec<Grantee>, Vec<Grantee>), RendezvousError> {
         // SAFETY: `owner` and `dacl` point into `psd`, which `self` keeps
         // alive for this call. `grantees_of` copies the SIDs out before it
@@ -423,6 +429,7 @@ impl SecurityRead {
         sid_to_string(self.owner).map_err(RendezvousError::Sid)
     }
 
+    #[allow(unsafe_code)]
     fn dacl_protected(&self) -> bool {
         let mut control: u16 = 0;
         let mut revision: u32 = 0;
@@ -433,6 +440,7 @@ impl SecurityRead {
         ok != 0 && (control & SE_DACL_PROTECTED) != 0
     }
 
+    #[allow(unsafe_code)]
     fn label_policy(&self) -> Result<Option<u32>, RendezvousError> {
         if self.sacl.is_null() {
             return Ok(None);
@@ -491,6 +499,7 @@ impl SecurityRead {
 ///
 /// [`RendezvousError::Read`] with `ERROR_INVALID_ACL` for a label ACE shorter
 /// than its mask.
+#[allow(unsafe_code)]
 unsafe fn label_mask(ace: std::ptr::NonNull<u8>) -> Result<Option<u32>, RendezvousError> {
     let ace = ace.as_ptr().cast_const();
     // SAFETY: the caller guarantees a readable header.
@@ -517,6 +526,7 @@ mod tests {
     /// Red edit: drop the size check and the short ACE's mask is read from
     /// past its end.
     #[test]
+    #[allow(unsafe_code)]
     fn a_label_ace_too_short_for_its_mask_is_refused() {
         let mask_at = std::mem::offset_of!(SYSTEM_MANDATORY_LABEL_ACE, Mask);
         let mut buffer = [0u8; 32];
@@ -524,22 +534,19 @@ mod tests {
         buffer[2..4].copy_from_slice(&u16::try_from(mask_at + 4).unwrap().to_le_bytes());
         buffer[mask_at..mask_at + 4].copy_from_slice(&3u32.to_le_bytes());
         // SAFETY: the buffer is 32 readable bytes, more than any size here.
-        assert_eq!(
-            unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) }.unwrap(),
-            Some(3)
-        );
+        let read = unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) };
+        assert_eq!(read.unwrap(), Some(3));
         buffer[2..4].copy_from_slice(&u16::try_from(mask_at).unwrap().to_le_bytes());
         // SAFETY: as above.
+        let read = unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) };
         assert!(matches!(
-            unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) },
+            read,
             Err(RendezvousError::Read(ERROR_INVALID_ACL))
         ));
         buffer[0] = 0;
         // SAFETY: as above.
-        assert_eq!(
-            unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) }.unwrap(),
-            None
-        );
+        let read = unsafe { label_mask(std::ptr::NonNull::from(&buffer).cast()) };
+        assert_eq!(read.unwrap(), None);
     }
 
     /// The three objects come out of their creating calls owner-only, with

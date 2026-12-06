@@ -309,8 +309,8 @@ fn artifact_path() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("target/gf7-seal-receipts.jsonl"))
 }
 
-/// Append one run's receipts to the artifact (crash-safety: a killed session
-/// keeps every completed run's rows).
+/// Append one run's receipts to the artifact, so a killed session keeps every
+/// completed run's rows.
 fn append_receipts(path: &std::path::Path, receipts: &[Receipt]) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("create artifact dir");
