@@ -107,16 +107,12 @@ def declares_export(source):
 
 
 def crate_of(path):
-    """The crate a `rust/<crate>/src/**/*.rs` path belongs to, or None.
-
-    `shekyl-oxide` is the vendored tree, not a Shekyl export crate.
-    """
+    """The crate a `rust/<crate>/src/**/*.rs` path belongs to, or None."""
     parts = pathlib.PurePosixPath(path).parts
     if (
         len(parts) >= 4
         and parts[0] == "rust"
         and parts[2] == "src"
-        and parts[1] != "shekyl-oxide"
         and path.endswith(".rs")
     ):
         return parts[1]

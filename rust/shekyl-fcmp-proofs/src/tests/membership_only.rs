@@ -15,8 +15,8 @@ use ciphersuite::{
     Ciphersuite,
 };
 use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
-use ec_divisors::{DivisorCurve, ScalarDecomposition};
 use multiexp::multiexp_vartime;
+use shekyl_ec_divisors::{DivisorCurve, ScalarDecomposition};
 use shekyl_helioselene::{Helios, Selene};
 
 use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, T};
@@ -190,16 +190,16 @@ fn membership_only_proof(
 
 struct Verifiers {
     ed: multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
-    c1: generalized_bulletproofs::BatchVerifier<Selene>,
-    c2: generalized_bulletproofs::BatchVerifier<Helios>,
+    c1: shekyl_gbp::BatchVerifier<Selene>,
+    c2: shekyl_gbp::BatchVerifier<Helios>,
 }
 
 impl Verifiers {
     fn new() -> Self {
         Verifiers {
             ed: multiexp::BatchVerifier::new(8),
-            c1: generalized_bulletproofs::Generators::batch_verifier(),
-            c2: generalized_bulletproofs::Generators::batch_verifier(),
+            c1: shekyl_gbp::Generators::batch_verifier(),
+            c2: shekyl_gbp::Generators::batch_verifier(),
         }
     }
 

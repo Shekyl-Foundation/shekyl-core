@@ -27,10 +27,8 @@
 //!   [`NotLowered::Unsupported`] and the caller's failure path applies:
 //!   serving continues at normal priority, counted and warned about.
 //!
-//! This crate holds the `unsafe` OS calls so that `shekyl-runtime` can
-//! keep `deny(unsafe_code)`. Each function that makes one allows it, with
-//! a `// SAFETY:` comment; the root denies it everywhere else (rule 45).
-//! Nothing here needs privilege.
+//! This crate holds the three `unsafe` calls so that `shekyl-runtime` can
+//! keep `deny(unsafe_code)`. Nothing here needs privilege.
 
 #![deny(unsafe_code)]
 

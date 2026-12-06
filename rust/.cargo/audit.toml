@@ -22,7 +22,7 @@
 # Lockfile consumers:
 #   dalek-ff-group 0.4.6 and 0.5.0 (crates.io, serai)
 #   elliptic-curve 0.13.8 and minimal-ed448 0.4.2 (via ciphersuite 0.4.2)
-#   shekyl-helioselene (first-party), ec-divisors (vendored shekyl-oxide),
+#   shekyl-helioselene and shekyl-ec-divisors (first-party),
 #   shekyl-curve-generators
 # Where it matters: `shekyl_helioselene::Field25519` IS
 # `dalek_ff_group::FieldElement`, whose arithmetic is crypto-bigint's

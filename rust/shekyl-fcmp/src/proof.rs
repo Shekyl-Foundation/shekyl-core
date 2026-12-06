@@ -28,8 +28,8 @@ use ciphersuite::{
     Ciphersuite,
 };
 use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
-use ec_divisors::{DivisorError, ScalarDecomposition};
 use rand_core::{CryptoRng, OsRng, RngCore};
+use shekyl_ec_divisors::{DivisorError, ScalarDecomposition};
 use shekyl_helioselene::{Helios, Selene};
 
 use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, PQC_LEAF_COMMITMENT_J, T};
@@ -1158,8 +1158,8 @@ pub fn verify(
     refuse_trailing_bytes(rest, proof.data.len(), layer_count)?;
 
     let mut ed_verifier = multiexp::BatchVerifier::new(num_inputs);
-    let mut c1_verifier = generalized_bulletproofs::Generators::batch_verifier();
-    let mut c2_verifier = generalized_bulletproofs::Generators::batch_verifier();
+    let mut c1_verifier = shekyl_gbp::Generators::batch_verifier();
+    let mut c2_verifier = shekyl_gbp::Generators::batch_verifier();
 
     fcmp_pp
         .verify(
@@ -1279,8 +1279,8 @@ pub fn verify_membership_only(
     refuse_trailing_bytes(rest, proof.data.len(), layer_count)?;
 
     let mut ed_verifier = multiexp::BatchVerifier::new(num_inputs);
-    let mut c1_verifier = generalized_bulletproofs::Generators::batch_verifier();
-    let mut c2_verifier = generalized_bulletproofs::Generators::batch_verifier();
+    let mut c1_verifier = shekyl_gbp::Generators::batch_verifier();
+    let mut c2_verifier = shekyl_gbp::Generators::batch_verifier();
 
     fcmp_mo
         .verify(
@@ -1576,8 +1576,8 @@ mod tests {
     }
 
     fn random_pqc_leaf(rng: &mut (impl RngCore + CryptoRng)) -> PqcLeaf {
-        use ec_divisors::DivisorCurve;
         use shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K;
+        use shekyl_ec_divisors::DivisorCurve;
         let k = Scalar::random(&mut *rng);
         let r = Scalar::random(&mut *rng);
         let cm = (EdwardsPoint(*PQC_LEAF_COMMITMENT_G_K) * k)
@@ -1632,9 +1632,9 @@ mod tests {
 
     #[allow(non_snake_case)]
     fn depth1_fixture(rng: &mut (impl RngCore + CryptoRng)) -> Depth1 {
-        use ec_divisors::DivisorCurve;
         use multiexp::multiexp_vartime;
         use shekyl_curve_generators::SELENE_HASH_INIT;
+        use shekyl_ec_divisors::DivisorCurve;
 
         let x = Scalar::random(&mut *rng);
         let y = Scalar::random(&mut *rng);
@@ -1736,8 +1736,8 @@ mod tests {
     }
 
     /// The seeded fixture's depth-1 proof and its pseudo-outs, hashed: the prover's output pinned
-    /// byte for byte (rule 30). A change to the vendored prover (generalized-bulletproofs,
-    /// circuit-abstraction, ec-gadgets, fcmps) that moves no proof byte keeps this digest; one
+    /// byte for byte (rule 30). A change to the prover's crates (shekyl-gbp, shekyl-gbp-circuit,
+    /// shekyl-ec-gadgets, shekyl-fcmp-membership) that moves no proof byte keeps this digest; one
     /// that moves a byte changes the genesis proof format and is re-vetted against the Q6 freeze
     /// (`GENESIS_TX_WIRE_FORMAT.md` §6) before the digest is re-pinned.
     #[test]
@@ -1893,7 +1893,7 @@ mod tests {
     fn the_padding_leaf_is_zero_in_the_tree_and_no_output() {
         let point = decompress_leaf_point(&PADDING_LEAF_POINT, Choice::from(1))
             .expect("the padding point decompresses");
-        let (x, _) = <EdwardsPoint as ec_divisors::DivisorCurve>::to_xy(point)
+        let (x, _) = <EdwardsPoint as shekyl_ec_divisors::DivisorCurve>::to_xy(point)
             .expect("the padding point is not the identity");
         assert_eq!(
             x,
@@ -2327,11 +2327,11 @@ mod tests {
     #[allow(non_snake_case)]
     fn ct5_partial_branch_chunk_is_padded_and_verifies() {
         use crate::tree::{hash_grow_helios, helios_hash_init, selene_point_to_helios_scalar};
-        use ec_divisors::DivisorCurve;
         use multiexp::multiexp_vartime;
         use rand::SeedableRng;
         use rand_chacha::ChaCha20Rng;
         use shekyl_curve_generators::SELENE_HASH_INIT;
+        use shekyl_ec_divisors::DivisorCurve;
 
         // Deterministic: a regression KAT must reproduce the same witness every
         // run, so a failure is debuggable and the `selene_point_to_helios_scalar`
@@ -2614,9 +2614,9 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn prove_verify_wrong_signable_tx_hash_fails() {
-        use ec_divisors::DivisorCurve;
         use multiexp::multiexp_vartime;
         use shekyl_curve_generators::SELENE_HASH_INIT;
+        use shekyl_ec_divisors::DivisorCurve;
 
         let tree_depth: u8 = 1;
         let signable_tx_hash = TxSignableHash::from_bytes([0xABu8; 32]);
@@ -2695,9 +2695,9 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn legacy_single_component_key_with_mask_as_y_must_fail() {
-        use ec_divisors::DivisorCurve;
         use multiexp::multiexp_vartime;
         use shekyl_curve_generators::SELENE_HASH_INIT;
+        use shekyl_ec_divisors::DivisorCurve;
 
         let tree_depth: u8 = 1;
         let signable_tx_hash = [0xBBu8; 32];
@@ -2768,9 +2768,9 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn two_component_key_with_real_y_must_succeed() {
-        use ec_divisors::DivisorCurve;
         use multiexp::multiexp_vartime;
         use shekyl_curve_generators::SELENE_HASH_INIT;
+        use shekyl_ec_divisors::DivisorCurve;
 
         let tree_depth: u8 = 1;
         let signable_tx_hash = [0xCCu8; 32];

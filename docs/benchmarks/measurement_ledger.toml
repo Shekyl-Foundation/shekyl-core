@@ -170,11 +170,11 @@ why = "Reached through shekyl-curve-generators or shekyl-wire (the curve tree li
 crates = [
   "shekyl-helioselene",
   "shekyl-ct-barrier",
-  "ec-divisors",
-  "generalized-bulletproofs",
-  "full-chain-membership-proofs",
-  "generalized-bulletproofs-ec-gadgets",
-  "generalized-bulletproofs-circuit-abstraction",
+  "shekyl-ec-divisors",
+  "shekyl-gbp",
+  "shekyl-fcmp-membership",
+  "shekyl-ec-gadgets",
+  "shekyl-gbp-circuit",
   "shekyl-fcmp",
   "shekyl-fcmp-proofs",
   "shekyl-bulletproofs",
@@ -188,7 +188,9 @@ id = "block-weight"
 spec = [
   "rust/shekyl-fcmp/src",
   "rust/shekyl-fcmp-proofs/src",
-  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-ec-gadgets",
+  "rust/shekyl-fcmp-membership",
+  "rust/shekyl-gbp-circuit",
   "rust/shekyl-chain-rules/src/rules/proofs.rs",
   "rust/shekyl-ct-balance/src",
   "rust/shekyl-bulletproofs/src",
@@ -196,10 +198,16 @@ spec = [
   "rust/shekyl-pow-randomx/src",
   "rust/shekyl-helioselene/src",
   "rust/shekyl-ct-barrier/src",
-  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
-  "rust/shekyl-oxide/crypto/divisors/src",
+  "rust/shekyl-gbp",
+  "rust/shekyl-ec-divisors/src",
 ]
 stale_through = [
+  { through = "efdcb91e7202c92927095c7e7d28cd7a6a7bceff", note = "ec-divisors only: 1994028a44 moves the padding helper (pad_with_zeroes, prepend_zeroes, append_zeroes) from the middle of poly/mod.rs to its end, so no line the constant-time gate's allowlist reviewed changes position. No code changes; the helper runs only in the reference divisor construction and the tests. Nothing these rows price moves." },
+  { through = "d6e80346bd5137146eab934b72d5d45102b7154a", note = "ec-divisors only: d6e80346bd rewrites prepend_zeroes and append_zeroes, the padding under Poly's multiplication and division, without unsafe: the buffer is allocated zero-filled at its final length and the coefficients are copied in. Poly's multiplication and division run only in the reference divisor construction and the tests (mul_mod is cfg(test) or the testing feature); the production divisor is built over Evals (divisor.rs), so no priced path runs the changed code. The rows stay stale." },
+  { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", note = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. The rows stay stale." },
+  { through = "3505f88b0e8d88bc6307a7fe438494f86747a13b", note = "Doc comments only: two intra-doc links in shekyl-gbp's scalar_vector.rs and point_vector.rs name zip_exact() the function, which rustdoc read as ambiguous with its module. No code changed. The rows stay stale." },
+  { through = "998769d1b61e148020a634d8a803010b4044039e", note = "#1629, upstream monero-oxide 676a83a's port (33a0e88591): the dlog gadget's generator tables, challenge points and challenged generators, and the tape's divisor variables, move from stack GenericArrays to Box<GenericArray> (default_boxed, try_from_vec). The elements and every operation on them are unchanged; prover and verifier each make a few heap allocations of typenum-constant size per discrete-log claim where they wrote the stack. e4f9093cc9 rewrites provenance comments, 998769d1b6 renames a crate path in a test, and 5b8da3fb5f merges dev, whose commits are heard on dev's entries. Signing timed on the floor device against the round before the port (5114b9ff6c against 35b515429d, median of 5, rounds base, head, head, base; capture infrastructure/captures/first-party-round/2026-12-04-port-676a83a-pi4-ab in shekyl-dev): 1.001 to 1.014 of base over eight shapes, 8 inputs at depth 4 in 39.45 s against 38.90 s. Verify not re-measured; the rows stay stale." },
+  { through = "523661c399492a06252f0da9f372fae688cf1f80", note = "The first-party round (2026-12-04): generalized-bulletproofs, its circuit abstraction, the EC gadgets, ec-divisors and fcmps leave the vendored set as shekyl-gbp, shekyl-gbp-circuit, shekyl-ec-gadgets, shekyl-ec-divisors and shekyl-fcmp-membership: moved (git mv), renamed (package, lib and import paths), provenance comments, workspace lints with two scoped allows, one doc comment, and in PL-D3 a type alias for a type it already used and two test calls; this path set's spec follows the new paths. No source the cost reads changed: Release shekyld and shekyl-cli built at dev b021af2f7f and at 81f0c5a594 (the round's code) have identical machine code in every function from the five crates (63 in shekyld, 129 in shekyl-cli; names, addresses, LLVM's per-crate anonymous symbols and alignment padding normalized; capture infrastructure/captures/first-party-round/2026-12-04-code-comparison in shekyl-dev), and the pinned proof digest is unchanged. Not re-measured." },
   { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width, where it copied the live prefix and then decoded. The decodes were already one per slot. No verify code changed, so no block-weight cost moved." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", note = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. The verify path is unchanged, so no block-weight cost moved." },
   { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", note = "shekyl-ct-barrier created (#1597): the value barrier, an empty asm register identity. Nothing on the verify path calls it at this commit, so no cost moved." },
@@ -334,6 +342,7 @@ spec = [
 crypto_exempt = { class = "shared-types", reason = "Bulletproof+ range-proof verification is Ed25519 arithmetic in shekyl-bulletproofs; the Helios/Selene crates and the FCMP++ stack are linked through shekyl-curve-generators' generator tables and are not on the measured path." }
 stale_through = [
   { through = "ccc7c5f79a4e71f88d7e91a2ad654b5fd93ea835", note = "3f2922f1ce replaces the folded verifier's variable-time multiexp of single-term (INV_EIGHT, P) pairs with one constant-time scalar multiplication per commitment, the product the prover already used. The points are unchanged; the lone cell's time moves by that difference and has not been re-measured. ccc7c5f79a names that padded bit-length once for the prover and both verifiers and asserts reduce returns it. No multiplication is added. d6e8da7d44, in this history, is #![deny(unsafe_code)] at the crate root and compiles to nothing. The 2026-11-08 capture priced the previous opening, so the lone operands go stale here; BA-T10 re-runs them." },
+  { through = "e4f9093cc912a00d11e9b3916f0b523b73f24bcd", note = "Comments only: the provenance stamp in shekyl-bulletproofs/src/lib.rs names the upstream watch (rust/UPSTREAM_WATCH.toml) where it said the crate was no longer upstream-tracked. No code changed; the range-proof verify the rows price did not move." },
 ]
 
 [[path_set]]
@@ -343,9 +352,11 @@ spec = [
   "rust/shekyl-wire/tests/input_cap_cost.rs",
   "rust/shekyl-helioselene/src",
   "rust/shekyl-ct-barrier/src",
-  "rust/shekyl-oxide/crypto/divisors/src",
-  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
-  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-ec-divisors/src",
+  "rust/shekyl-gbp",
+  "rust/shekyl-ec-gadgets",
+  "rust/shekyl-fcmp-membership",
+  "rust/shekyl-gbp-circuit",
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-bulletproofs/src",
 ]
@@ -369,9 +380,11 @@ spec = [
   "rust/shekyl-curve-generators/src",
   "rust/shekyl-helioselene/src",
   "rust/shekyl-ct-barrier/src",
-  "rust/shekyl-oxide/crypto/divisors/src",
-  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
-  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-ec-divisors/src",
+  "rust/shekyl-gbp",
+  "rust/shekyl-ec-gadgets",
+  "rust/shekyl-fcmp-membership",
+  "rust/shekyl-gbp-circuit",
   "rust/shekyl-fcmp-proofs/src",
 ]
 
@@ -397,13 +410,21 @@ spec = [
   "rust/shekyl-ct-balance/src",
   "rust/shekyl-helioselene/src",
   "rust/shekyl-ct-barrier/src",
-  "rust/shekyl-oxide/crypto/divisors/src",
-  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
-  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-ec-divisors/src",
+  "rust/shekyl-gbp",
+  "rust/shekyl-ec-gadgets",
+  "rust/shekyl-fcmp-membership",
+  "rust/shekyl-gbp-circuit",
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-bulletproofs/src",
 ]
 stale_through = [
+  { through = "efdcb91e7202c92927095c7e7d28cd7a6a7bceff", note = "ec-divisors only: 1994028a44 moves the padding helper (pad_with_zeroes, prepend_zeroes, append_zeroes) from the middle of poly/mod.rs to its end, so no line the constant-time gate's allowlist reviewed changes position. No code changes; the helper runs only in the reference divisor construction and the tests. Nothing these rows price moves." },
+  { through = "d6e80346bd5137146eab934b72d5d45102b7154a", note = "ec-divisors only: d6e80346bd rewrites prepend_zeroes and append_zeroes, the padding under Poly's multiplication and division, without unsafe: the buffer is allocated zero-filled at its final length and the coefficients are copied in. Poly's multiplication and division run only in the reference divisor construction and the tests (mul_mod is cfg(test) or the testing feature); the production divisor is built over Evals (divisor.rs), so no priced path runs the changed code. The rows stay stale." },
+  { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", note = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. The rows stay stale." },
+  { through = "3505f88b0e8d88bc6307a7fe438494f86747a13b", note = "Doc comments only: two intra-doc links in shekyl-gbp's scalar_vector.rs and point_vector.rs name zip_exact() the function, which rustdoc read as ambiguous with its module. No code changed. The cell stays stale." },
+  { through = "998769d1b61e148020a634d8a803010b4044039e", note = "#1629, upstream monero-oxide 676a83a's port (33a0e88591): the dlog gadget's generator tables, challenge points and challenged generators, and the tape's divisor variables, move from stack GenericArrays to Box<GenericArray> (default_boxed, try_from_vec). The elements and every operation on them are unchanged; prover and verifier each make a few heap allocations of typenum-constant size per discrete-log claim where they wrote the stack. e4f9093cc9 rewrites provenance comments, 998769d1b6 renames a crate path in a test, and 5b8da3fb5f merges dev, whose commits are heard on dev's entries. Signing timed on the floor device against the round before the port (5114b9ff6c against 35b515429d, median of 5, rounds base, head, head, base; capture infrastructure/captures/first-party-round/2026-12-04-port-676a83a-pi4-ab in shekyl-dev): 1.001 to 1.014 of base over eight shapes, 8 inputs at depth 4 in 39.45 s against 38.90 s. The cell's verify cost is not re-measured; it stays stale." },
+  { through = "523661c399492a06252f0da9f372fae688cf1f80", note = "The first-party round (2026-12-04): generalized-bulletproofs, its circuit abstraction, the EC gadgets, ec-divisors and fcmps leave the vendored set as shekyl-gbp, shekyl-gbp-circuit, shekyl-ec-gadgets, shekyl-ec-divisors and shekyl-fcmp-membership: moved (git mv), renamed (package, lib and import paths), provenance comments, workspace lints with two scoped allows, one doc comment, and in PL-D3 a type alias for a type it already used and two test calls; this path set's spec follows the new paths. No source the cost reads changed: Release shekyld and shekyl-cli built at dev b021af2f7f and at 81f0c5a594 (the round's code) have identical machine code in every function from the five crates (63 in shekyld, 129 in shekyl-cli; names, addresses, LLVM's per-crate anonymous symbols and alignment padding normalized; capture infrastructure/captures/first-party-round/2026-12-04-code-comparison in shekyl-dev), and the pinned proof digest is unchanged. Not re-measured." },
   { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7: the prover writes a leaf chunk's and a branch layer's live prefix by a walk of the chunk width, then decodes that width. No verify code changed, so the masks-and-proof term is unchanged." },
   { through = "418e6403e53b8c3d5b5726da9b9e205a9f5a7a3d", note = "CA-7 (a2020babe7 and this commit): the prover decodes the leaf chunk and each branch layer at full width (three decompressions and a torsion test per leaf slot), and membership is a constant-time fold. No verify code changed, so the masks-and-proof term is unchanged." },
   { through = "1d3742ecf0209f6dd09b500a2f8b283035d4996c", note = "shekyl-ct-barrier created (#1597); nothing on the verify path calls it at this commit, so no cost moved." },
@@ -784,6 +805,7 @@ spec = [
 ]
 crypto_exempt = { class = "shared-types", reason = "The serving runtime's thread priority and scheduling: the measured path proves and verifies nothing." }
 cleared = [
+  { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", reason = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. Nothing these rows price moves." },
   { through = "2fb779723ea04ce06f65d3547c51f3e89661de17", reason = "The Android target_os gates are deleted. Linux still calls setpriority with SERVING_NICE 19, and the serving runtime's Linux test still reads that value back. The BA-T5 session 3 T1 capture still prices this tree." },
   { through = "b0cbd52d721ca83c78271234e335e9e138ea1b00", reason = "runtime.rs changes only a test: the accept-loop test names the receipt width on signer_at_synced_tip. SERVING_NICE and the runtime are unchanged. The BA-T5 session 3 T1 capture still prices this tree." },
   { through = "6ecc1155ec178d61e538e359591e50dcbc21a697", reason = "runtime.rs changes only a test: the accept-loop test calls signer_at_synced_tip without a width. SERVING_NICE and the runtime are unchanged. The BA-T5 session 3 T1 capture still prices this tree." },
@@ -1393,14 +1415,22 @@ id = "wss-spend"
 spec = [
   "rust/shekyl-curve-tree/src",
   "rust/shekyl-fcmp/src",
-  "rust/shekyl-oxide/crypto/divisors/src",
+  "rust/shekyl-ec-divisors/src",
   "rust/shekyl-helioselene/src",
   "rust/shekyl-ct-barrier/src",
-  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
-  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-gbp",
+  "rust/shekyl-ec-gadgets",
+  "rust/shekyl-fcmp-membership",
+  "rust/shekyl-gbp-circuit",
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "efdcb91e7202c92927095c7e7d28cd7a6a7bceff", note = "ec-divisors only: 1994028a44 moves the padding helper (pad_with_zeroes, prepend_zeroes, append_zeroes) from the middle of poly/mod.rs to its end, so no line the constant-time gate's allowlist reviewed changes position. No code changes; the helper runs only in the reference divisor construction and the tests. Nothing these rows price moves." },
+  { through = "d6e80346bd5137146eab934b72d5d45102b7154a", note = "ec-divisors only: d6e80346bd rewrites prepend_zeroes and append_zeroes, the padding under Poly's multiplication and division, without unsafe: the buffer is allocated zero-filled at its final length and the coefficients are copied in. Poly's multiplication and division run only in the reference divisor construction and the tests (mul_mod is cfg(test) or the testing feature); the production divisor is built over Evals (divisor.rs), so no priced path runs the changed code. The rows stay stale." },
+  { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", note = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. The rows stay stale." },
+  { through = "3505f88b0e8d88bc6307a7fe438494f86747a13b", note = "Doc comments only: two intra-doc links in shekyl-gbp's scalar_vector.rs and point_vector.rs name zip_exact() the function, which rustdoc read as ambiguous with its module. No code changed. The rows stay stale." },
+  { through = "998769d1b61e148020a634d8a803010b4044039e", note = "#1629, upstream monero-oxide 676a83a's port (33a0e88591): the dlog gadget's generator tables, challenge points and challenged generators, and the tape's divisor variables, move from stack GenericArrays to Box<GenericArray> (default_boxed, try_from_vec). The elements and every operation on them are unchanged; prover and verifier each make a few heap allocations of typenum-constant size per discrete-log claim where they wrote the stack. e4f9093cc9 rewrites provenance comments, 998769d1b6 renames a crate path in a test, and 5b8da3fb5f merges dev, whose commits are heard on dev's entries. Signing timed on the floor device against the round before the port (5114b9ff6c against 35b515429d, median of 5, rounds base, head, head, base; capture infrastructure/captures/first-party-round/2026-12-04-port-676a83a-pi4-ab in shekyl-dev): 1.001 to 1.014 of base over eight shapes, 8 inputs at depth 4 in 39.45 s against 38.90 s. The spend delta is not re-measured; the rows stay stale." },
+  { through = "523661c399492a06252f0da9f372fae688cf1f80", note = "The first-party round (2026-12-04): generalized-bulletproofs, its circuit abstraction, the EC gadgets, ec-divisors and fcmps leave the vendored set as shekyl-gbp, shekyl-gbp-circuit, shekyl-ec-gadgets, shekyl-ec-divisors and shekyl-fcmp-membership: moved (git mv), renamed (package, lib and import paths), provenance comments, workspace lints with two scoped allows, one doc comment, and in PL-D3 a type alias for a type it already used and two test calls; this path set's spec follows the new paths. No source the cost reads changed: Release shekyld and shekyl-cli built at dev b021af2f7f and at 81f0c5a594 (the round's code) have identical machine code in every function from the five crates (63 in shekyld, 129 in shekyl-cli; names, addresses, LLVM's per-crate anonymous symbols and alignment padding normalized; capture infrastructure/captures/first-party-round/2026-12-04-code-comparison in shekyl-dev), and the pinned proof digest is unchanged. Not re-measured." },
   { through = "2cb2c84842a6aafbe9080b507e89ea74116212c9", note = "CA-7: a layer whose capture row is absent, the newest edge, is decoded at full width from zeros as a present row is, so a spend from the newest edge pays the decode a closed chunk pays (one curve-element copy per slot). The bond, drain, release and emission-claim flows no longer clone the path batch for the failure-only fold, one stored-width copy less per spend. A group spend's leaf check walks the chunk width. The timing harnesses' schedule is balanced; no shipped cost there. Not measured on the floor device." },
   { through = "c7be98b8f277894cff7dbb851555b89d2901f0ff", note = "CA-7: the capture reader copies a row once into its walk buffer (the copy the database read already made) in place of a separate pass over the full budget, and every slot folds its checks into flags instead of branching on whether it is live. The walk itself is unchanged: one full tree of layer slots per capture read. Slightly less work per spend; not measured on the floor device." },
   { through = "95b0555c4422b3a55b0ed8d3bdc4a7013ad51c1d", note = "The leaf-meta codec refuses a row whose commitment tag is 0, one byte compare per decoded row that every stored row already passes; the codec's layout and every reader's other work are unchanged. Not measured on the floor device." },
@@ -1533,6 +1563,7 @@ forge_event = "design-load"
 id = "shard-render"
 spec = ["rust/shekyl-shard-visual/src"]
 stale_through = [
+  { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", note = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. Nothing these rows price moves." },
   { through = "fc2d5eeba15f0fb4bad7385cbe95dda623becb78", note = "SV-D (PR #1015): a doc comment on ShardAggregate::shard_hash names the view hash. No code changed on the render path." },
   { through = "ca38266f8da44606a15675ae02c62347248492b4", note = "SV-D (PR #1015): a new binary, shekyl-shard-render, behind the `cli` feature, which calls the library's render_candidate_png on a JSON view from stdin; the crate doc is rewritten. The library's render path is untouched, and the binary is not on the shipped graph of any wallet." },
   { through = "5f857fadf380a2f4ef9f3f5e244f8da69dd48a7c", note = "Doc comments in candidate.rs and params.rs, re-keyed off the Stage 5 framing. No code changed." },
@@ -1859,7 +1890,9 @@ spec = [
   "rust/shekyl-wire/src",
   "rust/shekyl-fcmp/src",
   "rust/shekyl-fcmp-proofs/src",
-  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-ec-gadgets",
+  "rust/shekyl-fcmp-membership",
+  "rust/shekyl-gbp-circuit",
   "rust/shekyl-ct-balance/src",
   "rust/shekyl-bulletproofs/src",
   "rust/shekyl-crypto-pq/src/signature.rs",
@@ -1868,8 +1901,8 @@ spec = [
   "rust/shekyl-difficulty/src",
   "rust/shekyl-helioselene/src",
   "rust/shekyl-ct-barrier/src",
-  "rust/shekyl-oxide/crypto/divisors/src",
-  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
+  "rust/shekyl-ec-divisors/src",
+  "rust/shekyl-gbp",
 ]
 
 [[gated_row]]
@@ -2080,9 +2113,11 @@ spec = [
   "rust/shekyl-verify-cost/benches",
   "rust/shekyl-helioselene/src",
   "rust/shekyl-ct-barrier/src",
-  "rust/shekyl-oxide/crypto/divisors/src",
-  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
-  "rust/shekyl-oxide/crypto/fcmps",
+  "rust/shekyl-ec-divisors/src",
+  "rust/shekyl-gbp",
+  "rust/shekyl-ec-gadgets",
+  "rust/shekyl-fcmp-membership",
+  "rust/shekyl-gbp-circuit",
   "rust/shekyl-fcmp/src",
   "rust/shekyl-fcmp-proofs/src",
   "rust/shekyl-bulletproofs/src",
@@ -2156,11 +2191,19 @@ spec = [
   "rust/shekyl-ct-balance/src",
   "rust/shekyl-helioselene/src",
   "rust/shekyl-ct-barrier/src",
-  "rust/shekyl-oxide/crypto/fcmps",
-  "rust/shekyl-oxide/crypto/divisors/src",
-  "rust/shekyl-oxide/crypto/generalized-bulletproofs",
+  "rust/shekyl-ec-gadgets",
+  "rust/shekyl-fcmp-membership",
+  "rust/shekyl-gbp-circuit",
+  "rust/shekyl-ec-divisors/src",
+  "rust/shekyl-gbp",
 ]
 stale_through = [
+  { through = "efdcb91e7202c92927095c7e7d28cd7a6a7bceff", note = "ec-divisors only: 1994028a44 moves the padding helper (pad_with_zeroes, prepend_zeroes, append_zeroes) from the middle of poly/mod.rs to its end, so no line the constant-time gate's allowlist reviewed changes position. No code changes; the helper runs only in the reference divisor construction and the tests. Nothing these rows price moves." },
+  { through = "d6e80346bd5137146eab934b72d5d45102b7154a", note = "ec-divisors only: d6e80346bd rewrites prepend_zeroes and append_zeroes, the padding under Poly's multiplication and division, without unsafe: the buffer is allocated zero-filled at its final length and the coefficients are copied in. Poly's multiplication and division run only in the reference divisor construction and the tests (mul_mod is cfg(test) or the testing feature); the production divisor is built over Evals (divisor.rs), so no priced path runs the changed code. Nothing these rows price moves." },
+  { through = "87fa25a01e1b74a670aa0b5e3423e2186f04bff9", note = "Attributes only. c1690c43b1 denies unsafe_code at the roots of the six first-party crypto crates (joined to the existing missing_docs deny in five, so no line moves) and puts a function-scoped #[allow(unsafe_code)] on shekyl-ec-divisors' prepend_zeroes and append_zeroes; 87fa25a01e does the same for every other library and binary root, with function-scoped allows on the operating-system calls, and adds the gate that holds it. A lint attribute changes no generated code. Nothing these rows price moves." },
+  { through = "3505f88b0e8d88bc6307a7fe438494f86747a13b", note = "Doc comments only: two intra-doc links in shekyl-gbp's scalar_vector.rs and point_vector.rs name zip_exact() the function, which rustdoc read as ambiguous with its module. No code changed." },
+  { through = "998769d1b61e148020a634d8a803010b4044039e", note = "#1629, upstream monero-oxide 676a83a's port (33a0e88591): the dlog gadget's generator tables, challenge points and challenged generators, and the tape's divisor variables, move from the stack to the heap; the tests and allowlists after it. Measured on the floor device (shekyl-dev capture first-party-round/2026-12-05-pi4-1632-sign-and-owner, BA-T48's two instruments at 5114b9ff6c, the round's base, and 0523fe906e, which is this PR with #1631's code-free move on top): one proof step 184.6 then 183.1 ms, the worst form check 22.47 ms both, the relayed lane's wait at three workers 2.67 then 2.64 s idle and 2.69 then 2.66 s busy. Neither the workers nor the offers per serve move." },
+  { through = "523661c399492a06252f0da9f372fae688cf1f80", note = "The first-party round (2026-12-04): generalized-bulletproofs, its circuit abstraction, the EC gadgets, ec-divisors and fcmps leave the vendored set as shekyl-gbp, shekyl-gbp-circuit, shekyl-ec-gadgets, shekyl-ec-divisors and shekyl-fcmp-membership: moved (git mv), renamed (package, lib and import paths), provenance comments, workspace lints with two scoped allows, one doc comment, and in PL-D3 a type alias for a type it already used and two test calls; this path set's spec follows the new paths. Release shekyld and shekyl-cli built at dev b021af2f7f and at 81f0c5a594 (the round's code) have identical machine code in every function from the five crates (63 in shekyld, 129 in shekyl-cli; names, addresses, LLVM's per-crate anonymous symbols and alignment padding normalized; capture infrastructure/captures/first-party-round/2026-12-04-code-comparison in shekyl-dev), and the pinned proof digest is unchanged. So the hybrid signature and proof costs these rows price do not move." },
   { through = "c75df69d16f85d20cb15ee03f04c5cbe94fd1e53", note = "CA-7 (a2020babe7, 418e6403e5 and this commit), heard when #1609 took #1613's rows: the prover's membership scan in fcmps is a constant-time fold, and shekyl-fcmp pads a leaf chunk and each branch layer to full width before decoding (fixed_width.rs, the prove side of proof.rs). The owner's proof workers verify and its thread form-checks; neither runs a prover line, so the lane's wait and a pass's form checks do not move." },
   { through = "95062abdc6c067dc86035cc662c7af47bf6aca04", note = "Sets OFFERS_PER_SERVE to eight from this capture's form-check figures. The pass bound counts offers the owner takes before it reads its inbox; the design-load lane's offers each reach a worker, which ends a pass before the bound does, so the relayed lane's wait at three workers does not move." },
   { through = "9e37a2e27942ede8cb648417aa177a6151084d3b", note = "Review fixes. The owner's run loop now takes its choice of a blocking read or a poll from what the last pass returned, in place of a separate predicate; a pass still takes at most OFFERS_PER_SERVE offers and dispatches the same work, so neither the lane's wait nor a pass's form checks move. PARSED_HELD_PER_CHARGED_BYTE goes from three to four, a memory bound checked by a test, and an unused lane method is removed; neither runs on the owner's path." },

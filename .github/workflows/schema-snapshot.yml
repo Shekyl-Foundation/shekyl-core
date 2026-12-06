@@ -63,10 +63,10 @@ on:
       # they encode *through* -- `to_raw` / `as_bytes` on the `shekyl-types`
       # and `shekyl-units` vocabulary, `RuleSetId` in `shekyl-chain-rules`,
       # `CumulativeDifficulty` in `shekyl-difficulty`, the block parse in
-      # `shekyl-wire`, and their own dependencies down to the vendored
-      # `shekyl-oxide` crates. That closure is twelve first-party crates
-      # plus vendored ones today and moves whenever a manifest does. Every
-      # first-party and vendored crate is a path dependency under `rust/`
+      # `shekyl-wire`, and their own dependencies down to the FCMP++
+      # crypto crates. That closure is a set of first-party crates that
+      # moves whenever a manifest does. Every first-party crate is a path
+      # dependency under `rust/`
       # (rule 125), so `rust/**` is the closure by construction -- there is no
       # list here to drift. `workflow_gates_this_crate` derives the closure
       # from the manifests and asserts this trigger covers each member, so

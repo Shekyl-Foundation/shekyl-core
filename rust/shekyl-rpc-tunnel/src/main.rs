@@ -5,6 +5,8 @@
 
 //! The tunnel's entry: read the options, then do what they ask.
 
+#![deny(unsafe_code)]
+
 use std::io::Write;
 use std::process::ExitCode;
 

@@ -29,7 +29,7 @@ build flag, a build variable, a feature name, a workflow variable) uses
   environment variable a contributor is tempted to match to a Monero
   convention ("`MONERO_LOGS` syntax is familiar") as much as a constant.
 - An upstream project's name is a proper noun, not a legacy identifier:
-  `UPSTREAM_MONERO_OXIDE_COMMIT` names the monero-oxide commit the vendored `shekyl-oxide` tracks (shekyl-core's
+  shekyl-core's `rust/UPSTREAM_WATCH.toml` names monero-oxide, the upstream it reads (shekyl-core's
   [`110-shekyl-first`](https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/.cursor/rules/110-shekyl-first.mdc)), and stays.
 
 ## Not governed: frozen crypto domain separators

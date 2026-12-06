@@ -83,6 +83,7 @@ impl From<SddlError> for FileCreateError {
 /// The returned [`File`] has write access only — the caller writes the seed,
 /// flushes, and closes. `sync_all` works on it (`FlushFileBuffers` needs
 /// `GENERIC_WRITE`, which this grants).
+#[allow(unsafe_code)]
 pub fn create_owner_only_file(path: &Path) -> Result<File, FileCreateError> {
     let owner = current_user_sid()?;
     let descriptor = OwnerOnlyDescriptor::private_file(&owner)?;
@@ -120,6 +121,7 @@ pub fn create_owner_only_file(path: &Path) -> Result<File, FileCreateError> {
 /// to still be readable at the next logon. `CreateDirectoryW` applies it
 /// during the create, so there is no window in which the directory exists
 /// under the default DACL.
+#[allow(unsafe_code)]
 pub fn create_owner_only_dir(path: &Path) -> Result<(), FileCreateError> {
     let owner = current_user_sid()?;
     let descriptor = OwnerOnlyDescriptor::private_file(&owner)?;
@@ -143,6 +145,7 @@ pub fn create_owner_only_dir(path: &Path) -> Result<(), FileCreateError> {
 /// Literal form via `ConvertSidToStringSidW`, never SDDL text, so it is not
 /// exposed to the well-known-SID canonicalisation P-1's first run found.
 #[cfg(feature = "test-utils")]
+#[allow(unsafe_code)]
 pub fn file_owner_for_testing(file: &File) -> Result<crate::SidString, String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
@@ -175,6 +178,7 @@ pub fn file_owner_for_testing(file: &File) -> Result<crate::SidString, String> {
 /// The owner + DACL of an open file as SDDL (P-16), for **structural**
 /// assertions only — the owner in this string may be canonicalised.
 #[cfg(feature = "test-utils")]
+#[allow(unsafe_code)]
 pub fn file_sddl_for_testing(file: &File) -> Result<String, String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};

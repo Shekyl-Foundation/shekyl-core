@@ -912,9 +912,6 @@ Default. Lands before genesis if it should exist at launch.
 - **Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LocalLedger::from_test_blocks(blocks: Vec<Block>) -> Self`](../rust/shekyl-engine-core/src/engine/local_ledger.rs)**
   - Target: pre-genesis
 
-- **Define formal escalation policy for `shekyl-oxide` divergence [`docs/CI_BASELINE.md`](./CI_BASELINE.md)**
-  - Target: pre-genesis
-
 - **`WALLET_REWRITE_PLAN.md` systemic broken relative-link sweep.**
   - Target: pre-genesis
 
@@ -1317,7 +1314,7 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`P2P_3_IMPLEMENTATION_ROUND.md`](design/P2P_3_IMPLEMENTATION_ROUND.md) — fleet reachability is the round's operational surface
 
-- **The rest of the first-party round: divisors, generalized-bulletproofs, fcmps, ec-gadgets and circuit-abstraction leave the vendored set, and an upstream watch replaces the content manifest and the fork-tip canary.** `helioselene` went first (2026-11-29, as `shekyl-helioselene`) and set the template: move, rename and edit as separate commits; workspace lints with scoped allows only; provenance stamped; minimal lockfiles. Still open for Rick's round: crate names, the upstream watch, the fork repository's fate, licence notices, the Veridise provenance labels, and CA-1's crypto-bigint 0.5 plan.
+- **Two decisions of the first-party round: the fork repository's fate (`Shekyl-Foundation/monero-oxide`, which no gate reads now), and CA-1's crypto-bigint 0.5 plan on the inventory in `CRYPTO_AUDIT.md`.** The crates themselves are first-party and an upstream watch reads upstream (2026-12-04).
   - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
   - Target: pre-genesis
 

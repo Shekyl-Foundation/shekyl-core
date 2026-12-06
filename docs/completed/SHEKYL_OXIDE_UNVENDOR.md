@@ -19,6 +19,15 @@ residual-move track is a **reversible code reorg**, not a consensus decision.
 `CONSENSUS_PORT_SEQUENCE.md`,
 [`TRACK2_REGTEST_PARITY.md`](../design/TRACK2_REGTEST_PARITY.md).
 
+> **Since 2026-12-04, nothing is vendored.** The crypto crates this plan kept vendored
+> (`divisors`, `generalized-bulletproofs`, `fcmps` with its circuit abstraction and EC gadgets,
+> and `helioselene` before them) are first-party workspace crates (`shekyl-ec-divisors`,
+> `shekyl-gbp`, `shekyl-gbp-circuit`, `shekyl-ec-gadgets`, `shekyl-fcmp-membership`,
+> `shekyl-helioselene`). The pin, the content manifest and its gate, and the staleness canary set
+> up below are deleted; an upstream watch reads upstream's changes instead. The watch also reads the
+> upstream paths the crates this plan forked out came from, so "not upstream-tracked" below no longer
+> holds for them. Current state: [`../SHEKYL_OXIDE_VENDORING.md`](../SHEKYL_OXIDE_VENDORING.md).
+
 ## 0. Posture — legibility, not ownership
 
 `shekyl-oxide` is no longer a vendored dependency in any meaningful sense; even

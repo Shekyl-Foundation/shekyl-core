@@ -217,6 +217,7 @@ impl Inherited {
 /// `true` when `signal`'s disposition is `SIG_IGN` at the time of the call.
 /// A failed read is `false`, so the signal is taken.
 #[cfg(unix)]
+#[allow(unsafe_code)]
 fn is_ignored(signal: libc::c_int) -> bool {
     // SAFETY: `sigaction` with a null new action only reads the current
     // disposition into `current`, a local of the type it writes; a zeroed
@@ -333,6 +334,7 @@ fn deliver(trigger: Trigger) {
 
 /// Ends this process now, with [`EXIT_SECOND_STOP`], running nothing: no
 /// destructor, no exit handler, no flush. Every program is safe to kill.
+#[allow(unsafe_code)]
 fn exit_at_once() -> ! {
     #[cfg(unix)]
     {

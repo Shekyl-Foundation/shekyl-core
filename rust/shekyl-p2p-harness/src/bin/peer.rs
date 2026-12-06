@@ -7,6 +7,8 @@
 //!
 //! Connect to ADDR, run SEED, write the peer transcript.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::net::SocketAddr;
 use std::path::Path;

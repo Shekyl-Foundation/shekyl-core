@@ -1,0 +1,30 @@
+[package]
+name = "shekyl-ec-gadgets"
+version = "0.1.0"
+description = "Gadgets for working with an embedded Elliptic Curve in a Generalized Bulletproofs circuit"
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+authors = ["Luke Parker <lukeparker5132@gmail.com>", "Shekyl Foundation <dev@shekyl.org>"]
+keywords = ["bulletproofs", "circuit", "divisors"]
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+std-shims = { version = "^0.1.1", default-features = false }
+
+generic-array = { version = "1", default-features = false, features = ["alloc"] }
+
+ciphersuite = { version = "0.4", default-features = false }
+
+shekyl-gbp-circuit = { path = "../shekyl-gbp-circuit", default-features = false }
+
+[features]
+std = ["std-shims/std", "ciphersuite/std", "shekyl-gbp-circuit/std"]
+default = ["std"]

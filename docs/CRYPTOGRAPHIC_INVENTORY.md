@@ -40,7 +40,7 @@ transcribed and **re-verified at source 2026-08-14** (crate manifests +
 | cSHAKE256 | `sha3 0.10` | Every domain-separated derivation/preimage (mechanism 1 of §3; 54 domains) | RustCrypto audited lineage |
 | Keccak-256 | `sha3 0.10` (`shekyl_crypto_hash::keccak256`; single implementation, empty-input KAT pins byte-identity; C ABI export keeps the `shekyl_cn_fast_hash` name) | Consensus content identity (txid / block / leaf / fingerprint) — **identity, never separation** (`keccak=identity, cSHAKE=separation`) | Same |
 | SHA-512, Blake2b512 | `sha2` / `blake2 0.10` | HKDF backbone (mech 2); Blake2b DSTs incl. `DOMAIN_PQC_LEAF` (mech 4) | Same |
-| Bulletproof+ / FCMP++ curve stack | Vendored, manifest-gated (`check_vendored_crypto_manifest.sh`, 59 files) | Range proofs; membership + SAL | **The known non-PQ surface — see §4** |
+| Bulletproof+ / FCMP++ curve stack | First-party (`shekyl-gbp`, `shekyl-gbp-circuit`, `shekyl-ec-gadgets`, `shekyl-ec-divisors`, `shekyl-fcmp-membership`, `shekyl-helioselene`); upstream changes listed by the upstream watch | Range proofs; membership + SAL | **The known non-PQ surface — see §4** |
 
 **RNG-source map (the F-8 audit, PR-SA-1).** Verdict at audit:
 **inconsistent-only** — no test-double RNG, dummy RNG, or deterministic seed

@@ -1,5 +1,5 @@
 ---
-description: "shekyl-core's part of the Rust lint checks (45): the two crates allowed unsafe_code at their root."
+description: "shekyl-core's part of the Rust lint checks (45): no crate lifts the unsafe_code deny at its root, the gate that holds it, and the kinds of code that carry unsafe."
 globs:
   - "**/*.rs"
   - "**/Cargo.toml"
@@ -9,14 +9,36 @@ scope: core
 # Rust lint checks: shekyl-core's part
 
 Estate rule [`45-rust-lint-checks`](45-rust-lint-checks.mdc) holds in every Shekyl repository.
-This rule holds the part of it that only shekyl-core has: the two crates
-allowed `unsafe_code` at their root.
+This rule holds the part of it that only shekyl-core has: the gate that holds
+the `unsafe_code` deny, and the kinds of code here that carry `unsafe`.
 
-## The two crate-level exceptions
+## No crate lifts the deny at its root
 
-**The two crate-level exceptions** are the crates that exist to bind and
-drive the vendored RandomX C reference for the differential harness, outside
-every shipped binary: `randomx-v2-sys` and `shekyl-randomx-differential`.
-Each carries `#![allow(unsafe_code)]` at its root with the reason stated
-beside it, and still a `// SAFETY:` comment on each `unsafe` block. No other
-crate joins them.
+Every library and binary root in the workspace carries
+`#![deny(unsafe_code)]`, and none weakens it again: no `allow`, `warn` or
+`expect` of `unsafe_code` at a root, bare or under a `cfg_attr`. There is no
+crate-level exception. A crate whose job is to call C or the operating system
+allows `unsafe_code` on the module or item that makes the call, as rule 45
+says for every crate.
+
+`scripts/ci/check_unsafe_code_denied.py` holds this on every pull request. It
+reads the roots `cargo metadata` names and asserts it read some (rule 47), and
+its `--selftest` plants each violation and proves it is reported.
+
+## The kinds of code that carry `unsafe`
+
+Each site is scoped to its module or item, with a `// SAFETY:` comment on each
+block. A new site is one of these kinds, or it is a design question before it
+is code:
+
+- **Calls into the operating system:** process hardening, memory locking,
+  resource limits, the platform's account, file, pipe and registry APIs, and
+  the clock.
+- **Calls into C:** the vendored RandomX reference, which `randomx-v2-sys`
+  binds and `shekyl-randomx-differential` drives, outside every shipped binary
+  (`scripts/ci/check_randomx_symbol_isolation.sh`).
+- **Machine instructions Rust reaches only through `asm!`:** the FPU rounding
+  mode RandomX specifies, and the constant-time barrier.
+- **Memory reinterpretation where no safe conversion exists:** in the RandomX
+  verifier, Argon2's blocks read as the cache's words and the scratchpad's
+  zeroed allocation.
