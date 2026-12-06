@@ -19,8 +19,9 @@ pin moved to 1.97.1, and its documented command failed cargo's MSRV check.
 
 # What is held
 
-Every tracked `rust-toolchain.toml` other than `rust/`'s names exactly one
-channel, and it is `rust/`'s channel. The pins are found from `git ls-files`,
+Every tracked `rust-toolchain.toml` other than `rust/`'s pins a channel, read as
+rustup reads it (`[toolchain] channel`, parsed as TOML), and it is `rust/`'s
+channel. The pins are found from `git ls-files`,
 not listed here, so a new workspace is held the day it lands.
 
 # Rule 47
@@ -28,8 +29,9 @@ not listed here, so a new workspace is held the day it lands.
 The check asserts its subjects: the shipped pin parses, and discovery finds the
 constant-time harness's dynamic crate (`ANCHOR`), whose pin CI builds with every
 PR, so a pattern that stopped matching is red rather than an empty pass.
-`--selftest` plants a matching pin, a drifted one, one with no channel and one
-with two, and an empty set, and proves each verdict; it then runs discovery in a
+`--selftest` plants a matching pin in each TOML spelling of it, a drifted one, one with no
+channel, one with a channel outside `[toolchain]`, one that is not TOML, and an
+empty set, and proves each verdict; it then runs discovery in a
 scratch repository, which must find a nested tracked pin, skip an untracked one
 and the shipped one, and refuse when the anchor is absent.
 
@@ -38,10 +40,10 @@ Exit status is the verdict (rule 46): 0 held, 1 a drift or a refusal.
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,7 +52,6 @@ PIN_FILE = "rust-toolchain.toml"
 # A pin discovery must find: the dynamic constant-time crate, which
 # rust-audit-test.yml builds on every PR.
 ANCHOR = "docs/formal/checkct/dynamic/rust-toolchain.toml"
-CHANNEL_RE = re.compile(r'^channel\s*=\s*"([^"]+)"\s*$', re.M)
 
 
 class Refusal(Exception):
@@ -58,13 +59,18 @@ class Refusal(Exception):
 
 
 def channel(path: Path) -> str:
-    """The one channel `path` names."""
+    """The channel `path` pins: its `[toolchain] channel`, as rustup reads it."""
     if not path.is_file():
         raise Refusal(f"{path} is missing")
-    found = CHANNEL_RE.findall(path.read_text(encoding="utf-8"))
-    if len(found) != 1:
-        raise Refusal(f"{path} must name exactly one channel, names {len(found)}")
-    return found[0]
+    try:
+        pin = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as err:
+        raise Refusal(f"{path} is not TOML: {err}") from None
+    toolchain = pin.get("toolchain")
+    named = toolchain.get("channel") if isinstance(toolchain, dict) else None
+    if not isinstance(named, str) or not named:
+        raise Refusal(f"{path} pins no [toolchain] channel")
+    return named
 
 
 def tracked_pins(root: Path) -> list[str]:
@@ -126,9 +132,14 @@ def selftest() -> int:
     on = '[toolchain]\nchannel = "1.97.1"\n'
     expect("a pin on the shipped channel is held", verdict({"a/rust-toolchain.toml": on}) == "held")
     expect("a pin on another channel drifts",
-           verdict({"a/rust-toolchain.toml": on, "b/rust-toolchain.toml": 'channel = "1.94.0"\n'}) == "drift")
+           verdict({"a/rust-toolchain.toml": on, "b/rust-toolchain.toml": '[toolchain]\nchannel = "1.94.0"\n'}) == "drift")
+    expect("each TOML spelling of the shipped channel is held",
+           verdict({"a/rust-toolchain.toml": "[toolchain]\nchannel = '1.97.1'  # the floor\n",
+                    "b/rust-toolchain.toml": 'toolchain = { channel = "1.97.1" }\n'}) == "held")
     expect("a pin with no channel is refused", verdict({"a/rust-toolchain.toml": "[toolchain]\n"}) == "refused")
-    expect("a pin with two channels is refused",
+    expect("a channel outside [toolchain] is refused",
+           verdict({"a/rust-toolchain.toml": 'channel = "1.97.1"\n'}) == "refused")
+    expect("a pin that is not TOML (a channel given twice) is refused",
            verdict({"a/rust-toolchain.toml": on + 'channel = "1.94.0"\n'}) == "refused")
     expect("no pin besides the shipped one is refused", verdict({}) == "refused")
 
