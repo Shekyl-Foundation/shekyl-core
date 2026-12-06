@@ -20,26 +20,10 @@ pub use ciphersuite::{
     Ciphersuite,
 };
 
-#[cfg(any(feature = "ristretto", feature = "ed25519"))]
+#[cfg(feature = "ed25519")]
 mod dalek;
 #[cfg(feature = "ed25519")]
 pub use dalek::{Ed25519, IetfEd25519Hram};
-#[cfg(feature = "ristretto")]
-pub use dalek::{IetfRistrettoHram, Ristretto};
-
-#[cfg(any(feature = "secp256k1", feature = "p256"))]
-mod kp256;
-#[cfg(feature = "p256")]
-pub use kp256::{IetfP256Hram, P256};
-#[cfg(feature = "secp256k1")]
-pub use kp256::{IetfSecp256k1Hram, Secp256k1};
-
-#[cfg(feature = "ed448")]
-mod ed448;
-#[cfg(all(test, feature = "ed448"))]
-pub(crate) use ed448::Ietf8032Ed448Hram;
-#[cfg(feature = "ed448")]
-pub use ed448::{Ed448, IetfEd448Hram};
 
 /// FROST Ciphersuite.
 ///

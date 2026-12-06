@@ -867,7 +867,7 @@ subtle = { opt-level = 3 }
 curve25519-dalek = { opt-level = 3 }
 ff = { opt-level = 3 }
 group = { opt-level = 3 }
-crypto-bigint = { opt-level = 3 }
+fiat-crypto = { opt-level = 3 }
 shekyl-ed25519 = { opt-level = 3 }
 shekyl-helioselene = { opt-level = 3 }
 shekyl-multiexp = { opt-level = 3 }

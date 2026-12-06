@@ -476,9 +476,9 @@ jobs:
         working-directory: rust
         run: cargo build --locked -p shekyl-fcmp
       - name: "constant-time dynamic harness: fmt, clippy, tests"
-        # docs/formal/checkct/dynamic is its own workspace (its own lockfile
-        # pins the audited crypto-bigint) on the shipped toolchain (its
-        # rust-toolchain.toml; check_checkct_toolchain.py keeps it equal to
+        # docs/formal/checkct/dynamic is its own workspace (its own lockfile,
+        # which builds the two fields from rust/) on the shipped toolchain (its
+        # rust-toolchain.toml; check_toolchain_pins.py keeps it equal to
         # rust/'s), so the workspace gates above do not see it. Its tests
         # hold the row table's invariants and check that every row name a
         # committed record under docs/formal/checkct/results cites is still

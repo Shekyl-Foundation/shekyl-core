@@ -8,9 +8,8 @@ A Schnorr algorithm is provided, of the form (R, s) where `s = r + cx`, which
 allows specifying the challenge format. This is intended to easily allow
 integrating with existing systems.
 
-This library offers ciphersuites compatible with the
-[IETF draft](https://github.com/cfrg/draft-irtf-cfrg-frost). Currently, version
-15 is supported.
+This library offers the Ed25519 ciphersuite of the
+[IETF draft](https://github.com/cfrg/draft-irtf-cfrg-frost), version 15.
 
 A variety of testing utilities are provided under the `tests` feature. These
 are provided with no guarantees and may have completely arbitrary behavior,
@@ -20,10 +19,11 @@ This library was
 [audited by Cypher Stack in March 2023](https://github.com/serai-dex/serai/raw/e1bb2c191b7123fd260d008e31656d090d559d21/audits/Cypher%20Stack%20crypto%20March%202023/Audit.pdf),
 culminating in commit
 [669d2dbffc1dafb82a09d9419ea182667115df06](https://github.com/serai-dex/serai/tree/669d2dbffc1dafb82a09d9419ea182667115df06).
-Any subsequent changes have not undergone auditing. While this audit included
-FROST's definition of Ed448, the underlying Ed448 ciphersuite (offered by the
-ciphersuite crate) was not audited, nor was the minimal-ed448 crate implementing
-the curve itself.
+Any subsequent changes have not undergone auditing.
+
+In Shekyl it offers FROST over Ed25519 only (the `ed25519` feature, through
+`shekyl-ed25519`), the curve the multisig spend signs on. serai's P-256,
+secp256k1, Ed448 and Ristretto ciphersuites are removed.
 
 ## Provenance
 
@@ -42,14 +42,19 @@ the curve itself.
 Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03-15), excluding the
 `ed448` crate, ciphersuite's `Ed448` and dleq's experimental feature: `Audit.pdf` in serai's
 [audit folder](<https://github.com/serai-dex/serai/tree/f483295da99c35267372d2d8b1c965b4e2dc81c1/audits/crypto/Cypher%20Stack%20March%202023>), with its provenance at
-<https://github.com/cypherstack/serai-audit>. Its `ed448` curve rests on ciphersuite's `Ed448`, which that audit excluded. Nothing since that commit has been audited.
+<https://github.com/cypherstack/serai-audit>. Nothing since that commit has been audited.
 
 ### Every change since the audited commit
 
 In Shekyl, newest first:
 
+- **2026-12-05, no Ristretto:** the `ristretto` feature goes, with its ciphersuite (`IetfRistrettoHram`,
+  `Ristretto` and the `FROST-RISTRETTO255-SHA512-v1` context) and its IETF vector test and file. No Shekyl
+  crate enabled it; the multisig spend signs over Ed25519. `shekyl-ed25519` keeps its Ristretto group,
+  which `shekyl-gbp`'s tests use.
 - **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
   changes.
+- **2026-12-04, Part C (CA-1):** the P-256, secp256k1 and Ed448 ciphersuites go (`src/curve/kp256.rs`, `src/curve/ed448.rs`, their literal tests and IETF vectors), with the `p256`, `secp256k1` and `ed448` features and the `minimal-ed448` dependency. The Ed25519 and Ristretto suites and every algorithm are unchanged.
 - **2026-12-04, first-party:** the package is `shekyl-frost`, and Shekyl's crates import it by that name. Each
   file gains its provenance comment, and the code is formatted with shekyl-core's rustfmt style rather
   than serai's (whitespace and import order only). The manifest names shekyl-core as its repository and

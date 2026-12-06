@@ -9,20 +9,6 @@ use crate::{
     tests::vectors::{test_with_vectors, Vectors},
 };
 
-#[cfg(feature = "ristretto")]
-#[test]
-fn ristretto_vectors() {
-    test_with_vectors::<_, curve::Ristretto, curve::IetfRistrettoHram>(
-        &mut OsRng,
-        &Vectors::from(
-            serde_json::from_str::<serde_json::Value>(include_str!(
-                "vectors/frost-ristretto255-sha512.json"
-            ))
-            .unwrap(),
-        ),
-    );
-}
-
 #[cfg(feature = "ed25519")]
 #[test]
 fn ed25519_vectors() {

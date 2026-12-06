@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn alternative_filters_keep_controls_without_admitting_other_rows() {
         let c = parse(&["100", "half:+null: helio+control:+"]).unwrap();
-        assert!(c.filter.admits("half: U256::mul_wide"));
+        assert!(c.filter.admits("half: helio wide_reduce (red512)"));
         assert!(c.filter.admits("null: helio square"));
         assert!(!c.filter.admits("null: fe25519 square"));
         assert!(c.filter.admits("control: branch on a byte"));

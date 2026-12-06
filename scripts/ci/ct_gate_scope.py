@@ -11,12 +11,12 @@ verdict without touching the field: any crate that inlines it does. The per-PR `
 when the change touches any of:
 
 - a crate in the reverse-dependency closure, over normal edges, of the subject crates
-  (shekyl-helioselene, shekyl-ct-barrier, fips203, fips204, shekyl-ec-divisors, and since CA-5 the
-  prover's shekyl-gbp, shekyl-fcmp-membership, shekyl-ec-gadgets and shekyl-gbp-circuit, and shekyl-multiexp):
-  the subjects are inlined into it;
-- a local crate in the subjects' own dependency closure, over normal edges (shekyl-ed25519,
-  shekyl-ciphersuite and shekyl-transcript among them): it is inlined into the subjects. A registry
-  dependency changes only through the lock, which is below; a local one has no lock entry to change;
+  (shekyl-helioselene, shekyl-ed25519 and fiat-crypto, shekyl-ct-barrier, fips203, fips204,
+  shekyl-ec-divisors, and since CA-5 the prover's shekyl-gbp, shekyl-fcmp-membership,
+  shekyl-ec-gadgets and shekyl-gbp-circuit, and shekyl-multiexp): the subjects are inlined into it;
+- a local crate in the subjects' own dependency closure, over normal edges (shekyl-ciphersuite and
+  shekyl-transcript among them): it is inlined into the subjects. A registry dependency changes
+  only through the lock, which is below; a local one has no lock entry to change;
 - `rust/Cargo.lock`, `rust/rust-toolchain.toml`, `rust/Cargo.toml` (the profiles), any Cargo
   config (`.cargo/config*`), `rust/xtask/matrix.toml`;
 - the gate itself: this script, `ct_branch_gate.py`, its allowlists, the Memcheck probe, the
@@ -37,6 +37,8 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SUBJECT_CRATES = (
     "shekyl-helioselene",
+    "shekyl-ed25519",
+    "fiat-crypto",
     "shekyl-ct-barrier",
     "fips203",
     "fips204",

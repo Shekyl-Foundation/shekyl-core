@@ -62,12 +62,12 @@ const MESSAGES_PER_SERVE: usize = 64;
 /// would not end the pass, and the chain's messages would wait behind every
 /// offer the lane holds, each one's form check run on this thread (§5g).
 ///
-/// Sized on the floor device (`BA-T48`, 2026-12-03,
-/// `docs/benchmarks/pool_owner_floor_pi4_20261204.md`): a pass of such
+/// Sized on the floor device (`BA-T48`, 2026-12-05,
+/// `docs/benchmarks/pool_owner_form_step_pi4_20261205.md`): a pass of such
 /// answers costs no more than one relayed proof, the wait the chain already
-/// takes. One proof step took 185 ms there and the worst form check 22.5 ms
-/// (a spend at the output cap), so eight.
-pub const OFFERS_PER_SERVE: usize = 8;
+/// takes. One proof step took 174.4 ms there and the worst form check
+/// 22.45 ms (a spend at the output cap), so seven.
+pub const OFFERS_PER_SERVE: usize = 7;
 
 /// The owner's two inboxes ([`super::doors`]). The node's own is read
 /// before the outside one, message by message: a message from the node

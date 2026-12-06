@@ -8,8 +8,8 @@
 #
 # Usage:  ./run.sh <workspace> [cargo-checkct run options]
 #   ./run.sh ctlpre                       # calibration: must report leaks
-#   ./run.sh subject --timeout 900
-#   CHECKCT_LABEL=division ./run.sh subject-noslp --checks control-flow,memory-access,dividend,divisor
+#   ./run.sh fe25519 --timeout 900
+#   CHECKCT_LABEL=division ./run.sh fe25519-noslp --checks control-flow,memory-access,dividend,divisor
 #   ./run.sh helio --timeout 3600
 #
 # The log goes to results/<UTC date>/<workspace>.log. The exit status is

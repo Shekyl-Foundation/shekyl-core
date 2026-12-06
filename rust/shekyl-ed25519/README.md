@@ -40,6 +40,21 @@ In Shekyl, newest first:
   both suites' pinned vectors pass.
 - **2026-12-05:** the crate root denies `unsafe_code` (rule 125 of shekyl-core); the crate has no `unsafe`, so no code
   changes.
+- **2026-12-04, crypto-bigint 0.5's removal (`CA-1`, the first-party round's Part C):** `FieldElement`'s
+  arithmetic is fiat-crypto 0.2.9's `curve25519_64` (formally verified), not crypto-bigint 0.5's
+  `Residue`. An element is five 51-bit limbs, `[u64; 5]`, 40 bytes where it was 32.
+  - Products are `carry_mul` and `carry_square`; `add`, `sub` and `opp` are each followed by `carry`.
+  - Every conditional select and mask goes through `shekyl-ct-barrier`: `conditional_select` builds its
+    mask with `value_barrier_u64`, and fiat's `fiat_25519_to_bytes` is copied into `src/fiat.rs` with its
+    one `cmovznz` replaced by a mask built through the barrier. fiat's `selectznz` is not called.
+  - A value has more than one limb representation, so `ct_eq`, `PartialEq`, `is_zero` and `is_odd`
+    read the canonical bytes (`to_repr`). `from_repr` refuses a non-canonical encoding as before.
+  - `wide_reduce` folds the high 256 bits as `low + 38 * high`, in place of `U512::rem`.
+  - One API change: `FieldElement::from_u256` takes the integer as 32 little-endian bytes, where it took
+    crypto-bigint's `U256`. A new `const fn from_be_hex` builds constants. Every other signature and
+    every encoding is unchanged; `tests/field-equivalence/` checks the field against 0.5.0's on a million
+    random inputs per operation and the edge values.
+
 - **2026-12-04, first-party:** the package is `shekyl-ed25519`, and Shekyl's crates import it by that name. Each
   file gains its provenance comment, and the code is formatted with shekyl-core's rustfmt style rather
   than serai's (whitespace and import order only). The manifest names shekyl-core as its repository and

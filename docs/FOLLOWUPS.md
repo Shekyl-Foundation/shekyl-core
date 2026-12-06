@@ -1320,12 +1320,8 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`P2P_3_IMPLEMENTATION_ROUND.md`](design/P2P_3_IMPLEMENTATION_ROUND.md) — fleet reachability is the round's operational surface
 
-- **One decision of the first-party round: the fork repository's fate (`Shekyl-Foundation/monero-oxide`, which no gate reads now).** The crates themselves, serai's included, are first-party and an upstream watch reads both upstreams (2026-12-04); CA-1's removal is decided (Part C, under CA-1's row).
+- **One decision of the first-party round: the fork repository's fate (`Shekyl-Foundation/monero-oxide`, which no gate reads now).** The crates themselves, serai's included, are first-party and an upstream watch reads both upstreams (2026-12-04); CA-1's removal landed with #1632 (`CRYPTO_AUDIT.md` §1.1).
   - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
-  - Target: pre-genesis
-
-- **The Ed25519 field arithmetic under FCMP++ runs on crypto-bigint 0.5.5, which RUSTSEC-2026-0387 flags for timing variability; `cargo audit` ignores it by ruling (`CA-1`).** `shekyl_helioselene::Field25519` is `shekyl_ed25519::FieldElement` (crypto-bigint `Residue` Montgomery arithmetic), and it carries the wallet-side prover's secret witness. Every consumer is first-party since 2026-12-04, so the fix is ours: CA-1's removal, Part C of the first-party round (Rick's brief of 2026-12-04; `CRYPTO_AUDIT.md` §1, "The fix", and §1.1), which takes crypto-bigint 0.5 out of every lockfile with every pinned FCMP++/curve-tree vector held byte-identical. Measured 2026-10-24 (`docs/formal/checkct`): every operation we reach with a secret is branchless on x86_64 under both toolchains run; aarch64's dynamic row and riscv64 are the open cells.
-  - Owner: `CA-1` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §1 (exposure, consumers, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
   - Target: pre-genesis
 
 - **curve25519-dalek moves to 5.x, at the end of the crypto audit (Rick, 2026-11-29); until then RUSTSEC-2026-0620 is ignored (`CA-6`).** The advisory's AVX-512 backend is compiled in only by nightly toolchains on 4.x, and nothing shipped is built on nightly. The blocker is the audit's own order: the major bump crosses `shekyl-ed25519` (serai's `dalek-ff-group`), `ed25519-dalek` and `x25519-dalek`, so it comes after the audit's open rows.

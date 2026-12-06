@@ -15,9 +15,11 @@ use zeroize::{DefaultIsZeroes, Zeroize as _};
 
 use rand_core::RngCore;
 
-use crypto_bigint::{Encoding as _, Limb, Word, U128, U256};
-
 use group::ff::{Field, FieldBits, FromUniformBytes, PrimeField, PrimeFieldBits};
+
+mod limbs;
+pub(crate) use limbs::U256;
+use limbs::{Limb, Word, U128};
 
 mod verified;
 
@@ -164,14 +166,6 @@ impl<'a> Product<&'a HelioseleneField> for HelioseleneField {
 }
 
 impl HelioseleneField {
-    /// A `const fn` to create a `HelioseleneField` element from a `U256`.
-    ///
-    /// This should only be called at time of compile as it defers to a less efficient
-    /// implementation.
-    pub(crate) const fn from_u256(value: &U256) -> Self {
-        Self(value.const_rem(&MODULUS).0)
-    }
-
     /// Perform an exponentation.
     #[allow(clippy::same_name_method)]
     #[must_use]
@@ -294,45 +288,32 @@ impl FromUniformBytes<64> for HelioseleneField {
     }
 }
 
-// The following tests assume a 64-bit host as it uses crypto-bigint's limbs directly
 #[cfg(test)]
-#[cfg(target_pointer_width = "64")]
-mod tests_assuming_64_bits {
+mod tests_wide_reduction {
     use super::*;
+    use limbs::reference::rem_wide;
 
-    #[inline(always)]
-    fn lo_hi_concat<T, S: crypto_bigint::Concat<Output = T>>(a: &S, b: &S) -> T {
-        S::concat(b, a)
-    }
-
+    /// `wide_reduce` against the reference reduction, on random and all-ones inputs.
     #[test]
     fn test_wide_reduction() {
-        use crypto_bigint::Random as _;
-        for _ in 0..1000 {
-            let to_reduce = crypto_bigint::U512::random(&mut rand_core::OsRng);
-            let reduced = to_reduce
-                .checked_rem(&lo_hi_concat(&MODULUS, &U256::ZERO))
-                .unwrap();
-            let reduced_apo = HelioseleneField::wide_reduce(to_reduce.to_le_bytes());
-            assert_eq!(
-                &reduced.as_limbs()[..4],
-                reduced_apo.0.as_limbs(),
-                "failed to reduce {:?}",
-                to_reduce.to_words(),
+        let check = |bytes: [u8; 64]| {
+            let want = rem_wide(
+                U256::from_le_slice(&bytes[..32]),
+                U256::from_le_slice(&bytes[32..]),
+                &MODULUS,
             );
+            assert_eq!(
+                HelioseleneField::wide_reduce(bytes).0,
+                want,
+                "failed to reduce {bytes:?}"
+            );
+        };
+        for _ in 0..1000 {
+            let mut bytes = [0; 64];
+            rand_core::OsRng.fill_bytes(&mut bytes);
+            check(bytes);
         }
-
-        let to_reduce = crypto_bigint::U512::MAX;
-        let reduced = to_reduce
-            .checked_rem(&lo_hi_concat(&MODULUS, &U256::ZERO))
-            .unwrap();
-        let reduced_apo = HelioseleneField::wide_reduce(to_reduce.to_le_bytes());
-        assert_eq!(
-            &reduced.as_limbs()[..4],
-            reduced_apo.0.as_limbs(),
-            "failed to reduce {:?}",
-            to_reduce.to_words(),
-        );
+        check([0xff; 64]);
     }
 }
 

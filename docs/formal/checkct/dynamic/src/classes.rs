@@ -33,9 +33,10 @@ pub const BATCH: usize = 32;
 
 /// Largest operand [`Retention::Complete`] retains.
 ///
-/// A field element is 32 bytes and a product pair is 64, which is what the
-/// recorded field runs held in full. The ML-KEM ciphertext pair is 2,176
-/// and sits above this.
+/// A `HelioseleneField` element is 32 bytes and a `Field25519` element 40,
+/// so a field operand is at most an 80-byte product pair, held in full as
+/// the recorded field runs held theirs. The ML-KEM ciphertext pair is
+/// 2,176 and sits above this.
 pub const COMPLETE_OPERAND_MAX: usize = 256;
 
 /// Bytes in the cache pad, and the operand budget of one full window.
@@ -441,8 +442,9 @@ mod tests {
         );
     }
 
-    /// A field element is 32 bytes; the mul rows time a pair of them.
-    const FIELD_PAIR_BYTES: usize = 64;
+    /// The larger field element, `Field25519`, is 40 bytes; the mul rows
+    /// time a pair of them.
+    const FIELD_PAIR_BYTES: usize = 80;
 
     #[test]
     fn operand_size_selects_retention() {

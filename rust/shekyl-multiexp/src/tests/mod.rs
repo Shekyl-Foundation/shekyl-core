@@ -13,7 +13,7 @@ use ff::{Field as _, PrimeFieldBits};
 use group::Group;
 
 use dalek_ff_group::EdwardsPoint;
-use k256::ProjectivePoint;
+use shekyl_helioselene::{HeliosPoint, SelenePoint};
 
 use crate::{multiexp, multiexp_vartime, pippenger, pippenger_vartime, straus, straus_vartime};
 
@@ -70,11 +70,20 @@ fn test_multiexp<G: Zeroize + ConditionallySelectable + Group<Scalar: Zeroize + 
     }
 }
 
+// serai tested secp256k1 (k256) here. Shekyl has no secp256k1 suite, so the second and third
+// groups are the curve cycle FCMP++ runs multiexp over.
 #[test]
-fn test_secp256k1() {
-    test_multiexp::<ProjectivePoint>();
+fn test_helios() {
+    test_multiexp::<HeliosPoint>();
     #[cfg(feature = "batch")]
-    test_batch::<ProjectivePoint>();
+    test_batch::<HeliosPoint>();
+}
+
+#[test]
+fn test_selene() {
+    test_multiexp::<SelenePoint>();
+    #[cfg(feature = "batch")]
+    test_batch::<SelenePoint>();
 }
 
 #[test]
@@ -92,7 +101,7 @@ fn benchmark() {
 
     // Attempt to activate the processor's boost clock
     for _ in 0..30 {
-        test_multiexp::<ProjectivePoint>();
+        test_multiexp::<HeliosPoint>();
     }
 
     fn benchmark_internal<
@@ -170,8 +179,8 @@ fn benchmark() {
         }
     }
 
-    benchmark_internal::<ProjectivePoint>(true);
-    benchmark_internal::<ProjectivePoint>(false);
+    benchmark_internal::<HeliosPoint>(true);
+    benchmark_internal::<HeliosPoint>(false);
 
     benchmark_internal::<EdwardsPoint>(true);
     benchmark_internal::<EdwardsPoint>(false);

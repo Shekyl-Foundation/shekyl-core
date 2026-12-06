@@ -29,8 +29,9 @@
 # Bump policy: raise `channel` here, `rust-version` in Cargo.toml, the
 # `--default-toolchain` / `dtolnay/rust-toolchain@` versions in the CI workflows,
 # AND the `--default-toolchain 1.97.1` pins in the gitian descriptors
-# (contrib/gitian/gitian-{linux,osx,win,freebsd}.yml) together, in one
-# deliberate PR; run `cargo fmt --all` in that PR so any rustfmt
+# (contrib/gitian/gitian-{linux,osx,win,freebsd}.yml) together, with every
+# other workspace's rust-toolchain.toml (scripts/ci/check_toolchain_pins.py
+# fails on one left behind), in one deliberate PR; run `cargo fmt --all` in that PR so any rustfmt
 # layout change lands as a single reviewed reflow, and re-run the
 # constant-time harness (docs/formal/checkct, CA-1): its verdicts are per
 # LLVM, and a select that is branchless under one LLVM was a branch under

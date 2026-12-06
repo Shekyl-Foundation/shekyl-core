@@ -6,9 +6,9 @@ name: ct-gate
 # themselves: a line-table twin of the four binaries the release plan builds
 # together, every conditional jump attributed to source through its inline frames
 # (scripts/ci/ct_branch_gate.py). The release set is that script's default
-# (CRYPTO_AUDIT.md §2.2): a run that names no --subject enforces it: the field, the
-# divisors, ff's batch inversion, ML-KEM, ML-DSA, the prover's own code and multiexp,
-# every line reviewed (CA-2, CA-5). The tunnel names fips203 only. Beside it, the Memcheck
+# (CRYPTO_AUDIT.md §2.2): a run that names no --subject enforces it: the two fields
+# (HelioseleneField and Field25519), the divisors, ff's batch inversion, ML-KEM,
+# ML-DSA, the prover's own code and multiexp, every line reviewed (CA-2, CA-5). The tunnel names fips203 only. Beside it, the Memcheck
 # taint probe runs the field's batch loops over operands marked undefined
 # (docs/formal/checkct/ctprobe).
 #
@@ -92,7 +92,7 @@ jobs:
       - name: the branch gate on each binary
         run: |
           set -u
-          allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv"
+          allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv --allow scripts/ci/ct-branch-gate/allowlist-field25519.tsv"
           status=0
           for bin in shekyld shekyl-cli shekyl-wallet-rpc; do
             # No --subject: the script's release set, one owner.
