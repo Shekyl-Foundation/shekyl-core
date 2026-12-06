@@ -1392,6 +1392,7 @@ spec = [
   "rust/shekyl-fcmp-proofs/src",
 ]
 stale_through = [
+  { through = "9f5b13a9052a73cd6b70fd0973aed83c195af050", note = "The leaf chunk's slots are copied from the selected slots by reference instead of copying the 38-slot array first: one 3.6 KiB copy fewer per input, a few hundred nanoseconds against the proof; the spend is otherwise unchanged" },
   { through = "3fa634e3cf3d6fee2e1346813dbbef8234053b30", note = "the curve-tree client's spend_ready refuses a resolved position whose output is no longer registered instead of dropping it, an error the wallet reads after each refresh; the spend path's assembly and the prover are unchanged" },
   { through = "9b644348cc7d3cb9f12e30efb7b4016c6eea6c11", note = "CA-7: the diagnostic calls the spend's own steps (leaf select, then a key-image walk of all 38 slots, the missing-body refusal, and each layer's source) instead of a second copy of them. The generators are the same work per slot, now their own walk after the identity select. The layer refusal is the same two checks, in take_layer beside the assembler. Not measured; the rows stay stale." },
   { through = "4e9849d6d593785c4253d5c77c5d7f3640cfccf6", note = "the curve-tree client's snapshot_span read becomes public for the wallet's spend readiness, which the engine reads after each ingest (one ring span read); the spend path's assembly and the prover are unchanged" },
