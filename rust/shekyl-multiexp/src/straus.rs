@@ -5,7 +5,7 @@
 use alloc::{vec, vec::Vec};
 
 use subtle::{ConditionallySelectable, ConstantTimeEq as _};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use ff::PrimeFieldBits;
 use group::Group;
@@ -45,11 +45,11 @@ pub(crate) fn straus<G: Zeroize + ConditionallySelectable + Group<Scalar: PrimeF
         }
 
         for s in 0..tables.len() {
-            let mut elem_to_add = G::identity();
+            let mut elem_to_add = Zeroizing::new(G::identity());
             for (i, elem) in tables[s].iter().enumerate() {
                 elem_to_add.conditional_assign(elem, i.ct_eq(&usize::from(groupings[s][b])));
             }
-            res += elem_to_add;
+            res += *elem_to_add;
         }
     }
 
