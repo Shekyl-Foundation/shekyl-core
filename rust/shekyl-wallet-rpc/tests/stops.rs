@@ -210,6 +210,7 @@ impl Server {
     /// [`Self::start`], and with `umask` the child runs under that umask;
     /// it also makes `control` with mode 0777 first, under the same umask,
     /// so the test can show the umask was live in the child.
+    #[allow(unsafe_code)]
     fn start_with(
         dir: &Path,
         socket: &Path,

@@ -943,6 +943,17 @@ overflow-checks = true
 [profile.bench]
 overflow-checks = true
 
+[workspace.lints.rust]
+# Rule 45: no crate needs `unsafe` for its logic. Each library and binary root
+# also says `#![deny(unsafe_code)]`; this entry reaches the roots that line does
+# not, every integration test, bench, example and build script of a member that
+# inherits the workspace's lints. A member that does not inherit them, and every
+# package outside the workspace, carries the same entry in its own
+# `[lints.rust]` (rule 145; scripts/ci/check_unsafe_code_denied.py holds it).
+# `deny`, not `forbid`: an item or module that calls the operating system or a
+# C library allows it, with a `// SAFETY:` comment.
+unsafe_code = "deny"
+
 [workspace.lints.clippy]
 # Belt-and-braces for the `shekyl-logging::init(...)` footgun. The primary
 # defense is `#[must_use]` on `LoggerGuard`, which fires on the common

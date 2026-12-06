@@ -317,11 +317,12 @@ fn recorded_batches(operand_bytes: usize, window_bytes: usize) -> usize {
 /// under fat LTO: the pad is not an input, so a plain store is deleted.
 /// Not inlined, so the timed loop does not see the pad's body.
 #[inline(never)]
+#[allow(unsafe_code)]
 fn touch_cache_pad(pad: &mut [u8]) {
     let mut acc = 0u8;
     for (index, line) in pad.chunks_mut(CACHE_STRIDE).enumerate() {
         let mark = line_mark(index);
-        // Safety: `chunks_mut` yields a non-empty subslice here, so the
+        // SAFETY: `chunks_mut` yields a non-empty subslice here, so the
         // first byte is inside `pad`. `u8` has alignment 1.
         unsafe {
             let ptr = line.as_mut_ptr();
