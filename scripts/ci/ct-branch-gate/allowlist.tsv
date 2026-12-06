@@ -62,6 +62,7 @@ fips203-0.5.0/src/ml_kem.rs:113	5db5e7397e47	decaps_internal: bounds check of `d
 fips203-0.5.0/src/traits.rs:325	bdfec3d1d186	DummyRng::try_fill_bytes: `copy_from_slice` length check (lengths public); seen in the aarch64 build
 54b76cf/src/high_low.rs:79	5fd083a4e3e4	the public parameter gamma2 (ML-DSA-44 against 65/87); the fork's own gate allows it
 54b76cf/src/helpers.rs:26	a01a4af62da0	is_in_range in bit_unpack: decode validity; on a secret key the outcome is constant for every valid key, otherwise public (a signature)
+54b76cf/src/helpers.rs:15	cb31fc375b13	ensure!'s error return: its tests are decode validity (sk_decode's s1/s2 range check, bit_unpack's is_in_range), constant for every valid key and otherwise public (a signature), and public lengths (the pre-hash OID and digest, ctx); seen in the GUI's MSVC build, inlined into sk_decode
 54b76cf/src/helpers.rs:85	979413317c09	bit_length on the fixed security parameters (public, documented in the source)
 fips203-0.5.0/src/byte_fns.rs:53	5eeec5ffdd56	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/helpers.rs:147	9d2938e8d4e5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
