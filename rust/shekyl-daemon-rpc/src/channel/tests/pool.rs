@@ -831,3 +831,141 @@ async fn a_stopped_pool_does_not_lend_the_session_it_holds() {
         Err(fault) => assert_eq!(fault, revoked),
     }
 }
+
+/// Fill `pool` to the cap with admitted sessions, held. The node counts
+/// them.
+async fn at_the_cap(
+    served: &Served,
+    pool: &Arc<client::Pool>,
+    fingerprint: &[u8; 32],
+) -> Vec<client::Lent> {
+    let mut held = Vec::new();
+    for _ in 0..shekyl_rpc_channel::SESSIONS_PER_CLIENT {
+        held.push(admitted_lend(Arc::clone(pool)).await);
+    }
+    open_comes_to(
+        &served.channel.sessions,
+        fingerprint,
+        shekyl_rpc_channel::SESSIONS_PER_CLIENT,
+    )
+    .await;
+    held
+}
+
+/// Fill `pool` to the cap ([`at_the_cap`]), and start a lend past it,
+/// which waits.
+async fn at_the_cap_with_a_lend_waiting(
+    served: &Served,
+    pool: &Arc<client::Pool>,
+    fingerprint: &[u8; 32],
+) -> (
+    Vec<client::Lent>,
+    tokio::task::JoinHandle<Result<client::Lent, client::ChannelFault>>,
+) {
+    let held = at_the_cap(served, pool, fingerprint).await;
+    let waiting = {
+        let pool = Arc::clone(pool);
+        tokio::spawn(async move { pool.lend().await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "a lend past the cap waits");
+    (held, waiting)
+}
+
+/// **A lend that comes later does not take a session from one that
+/// waits.** At the cap, a lend waits. A session is given back, and at once
+/// another lend looks: it finds nothing parked, because the session went
+/// to the waiting lend, which is served with it. Nothing more is dialed.
+/// Red edit: in `Pool::park`, park the session even while a lend waits
+/// (`Some(lent)` for `state.waiting.hand(lent)`): the later lend takes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_later_lend_does_not_take_a_session_from_one_that_waits() {
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::View]);
+    let pool = pool_to(&served, key, Preset::View.grants());
+    let (mut held, waiting) = at_the_cap_with_a_lend_waiting(&served, &pool, &fingerprint).await;
+    pool.give_back(held.pop().expect("held"));
+    // A zero bound polls the later lend once: it looks, and waits.
+    assert!(
+        tokio::time::timeout(Duration::ZERO, pool.lend())
+            .await
+            .is_err(),
+        "the later lend took the session the waiting lend was given"
+    );
+    let served_lend = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the waiting lend is served")
+        .expect("joined")
+        .expect("a session");
+    assert_eq!(
+        served.channel.sessions.open(&fingerprint),
+        shekyl_rpc_channel::SESSIONS_PER_CLIENT,
+        "the waiting lend was given the session back, and nothing more was dialed"
+    );
+    drop((held, served_lend));
+}
+
+/// **A stopped pool hands no session to a waiting lend.** At the cap, a
+/// lend waits; the pool stops (a revocation); a session is given back. It
+/// is dropped, not handed over: the waiting lend takes the permit its close
+/// frees, and its dial reads the stop. Red edit: in `Pool::park`, drop the
+/// stop check: the waiting lend is lent a stopped pool's session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_pool_hands_no_session_to_a_waiting_lend() {
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::View]);
+    let pool = pool_to(&served, key, Preset::View.grants());
+    let (mut held, waiting) = at_the_cap_with_a_lend_waiting(&served, &pool, &fingerprint).await;
+    let revoked = client::ChannelFault::Revoked { fingerprint };
+    pool.stop_for_test(revoked.clone());
+    pool.give_back(held.pop().expect("held"));
+    let answered = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the waiting lend is answered")
+        .expect("joined");
+    match answered {
+        Ok(_) => panic!("a stopped pool handed its session to a waiting lend"),
+        Err(fault) => assert_eq!(fault, revoked),
+    }
+    drop(held);
+}
+
+/// **A session handed to a lend that is then dropped is parked again**,
+/// not closed. At the cap, a lend is polled once, so it waits among the
+/// waiters. A session is given back, which hands it to that lend, and the
+/// lend is dropped before it runs again (its caller gave up). The session
+/// is parked, and the next lend takes it in one poll. Red edit: in
+/// `Waiting`'s drop, drop what was handed instead of parking it: the next
+/// lend finds nothing parked, and a new session cannot open in one poll.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_handed_to_a_lend_that_is_dropped_is_parked_again() {
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::View]);
+    let pool = pool_to(&served, key, Preset::View.grants());
+    let mut held = at_the_cap(&served, &pool, &fingerprint).await;
+    let mut given_up = Box::pin(pool.lend());
+    assert!(
+        tokio::time::timeout(Duration::ZERO, &mut given_up)
+            .await
+            .is_err(),
+        "a lend past the cap waits"
+    );
+    pool.give_back(held.pop().expect("held"));
+    drop(given_up);
+    let next = tokio::time::timeout(Duration::ZERO, pool.lend())
+        .await
+        .expect("the session handed to the dropped lend is parked")
+        .expect("a session");
+    assert_eq!(
+        served.channel.sessions.open(&fingerprint),
+        shekyl_rpc_channel::SESSIONS_PER_CLIENT,
+        "the session was parked again, and nothing more was dialed"
+    );
+    drop((held, next));
+}
