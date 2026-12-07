@@ -179,24 +179,39 @@ impl DaemonClient {
         let Some(expected) = self.expectation.as_ref() else {
             return Ok(());
         };
-        // A clone may have stored its verdict while this one asked; the
-        // first stored is this call's too.
-        let store = |found| match self.checked.set(found) {
-            Ok(()) => found,
-            Err(_) => self.checked.get().copied().unwrap_or(found),
+        // One conversion: a stored verdict is this call's answer.
+        let reply = |verdict: Result<(), shekyl_rpc_types::IdentityMismatch>| {
+            verdict.map_err(RpcError::IdentityMismatch)
         };
-        let verdict = match self.checked.get() {
-            Some(verdict) => *verdict,
-            None => match self.run_identity_handshake(expected).await {
-                Ok(()) => store(Ok(())),
-                Err(HandshakeFail::Mismatch(m)) => store(Err(m)),
-                // This call's ask failed, but a clone's may have settled the
-                // verdict meanwhile: a mismatch is said as one, and an
-                // accepted daemon lets the call go on to its own request.
-                Err(HandshakeFail::Transport(e)) => *self.checked.get().ok_or(e)?,
-            },
+        if let Some(stored) = self.checked.get().copied() {
+            return reply(stored);
+        }
+        let verdict = match self.run_identity_handshake(expected).await {
+            Ok(()) => Ok(()),
+            Err(HandshakeFail::Mismatch(mismatch)) => Err(mismatch),
+            // This ask failed on the transport. A clone may have stored a
+            // verdict while it ran; that verdict is this call's. Nothing
+            // stored means the failure is this call's own.
+            Err(HandshakeFail::Transport(error)) => {
+                return match self.checked.get().copied() {
+                    Some(stored) => reply(stored),
+                    None => Err(error),
+                };
+            }
         };
-        verdict.map_err(RpcError::IdentityMismatch)
+        // `set` returns the value it refused. That value is the one this
+        // call just computed, so the answer is the verdict already in the
+        // cell. A missing read would be a cell that refused a value it
+        // does not hold.
+        match self.checked.set(verdict) {
+            Ok(()) => reply(verdict),
+            Err(_) => reply(
+                self.checked
+                    .get()
+                    .copied()
+                    .expect("a failed set means a verdict is already stored"),
+            ),
+        }
     }
 
     async fn run_identity_handshake(
