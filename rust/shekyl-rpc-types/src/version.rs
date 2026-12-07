@@ -135,7 +135,7 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// `Content-Type` is not `application/json` is HTTP 415, and a request
 /// addressed by a name other than an IP literal or `localhost` is HTTP 421,
 /// each with a JSON-RPC error body whose diagnostic is
-/// `rpc.request.media_type` or `rpc.request.host`. A 4.12 client that posted
+/// `rpc.request.media-type` or `rpc.request.host`. A 4.12 client that posted
 /// another media type, or addressed the listener by a hostname, is refused
 /// there; the version read is unchanged.
 pub const CORE_RPC_VERSION_MINOR: u32 = 13;

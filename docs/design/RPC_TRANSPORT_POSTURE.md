@@ -214,7 +214,7 @@ name, so where authentication is disabled the `Host` must be an IP literal
 or `localhost` (421 otherwise); on an authenticated leg the credential is
 the gate and a hostname keeps working. Both halves are one judgment,
 `shekyl_rpc_types::endpoint::browser_boundary`, and each refusal has its
-own status and its own diagnostic code (`rpc.request.media_type`,
+own status and its own diagnostic code (`rpc.request.media-type`,
 `rpc.request.host`) in a JSON-RPC error body. Every plaintext loopback
 listener applies it before anything else reads the request: the wallet
 RPC, ahead of the body limit and the credential check; the daemon's view

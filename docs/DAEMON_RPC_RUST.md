@@ -205,7 +205,7 @@ and nothing advertises it. A page in a local browser can reach it, so it
 keeps the browser boundary (`shekyl_rpc_types::endpoint::browser_boundary`,
 RPC 4.13): a POST whose `Content-Type` is not `application/json` is HTTP 415,
 and a request addressed by a name other than an IP literal or `localhost`
-is HTTP 421, each with a JSON-RPC error body (`rpc.request.media_type`,
+is HTTP 421, each with a JSON-RPC error body (`rpc.request.media-type`,
 `rpc.request.host`). Another machine of yours reaches the node over
 the authenticated channel (`rpc-listen`), as an enrolled key.
 

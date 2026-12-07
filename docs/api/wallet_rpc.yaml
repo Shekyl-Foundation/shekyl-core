@@ -675,7 +675,7 @@ info:
   # 0.32.0 that sums the legs itself must add it. api_version stays 1.
   # 0.34.0: the browser boundary's refusals (HTTP 415 and 421) carry a
   # JSON-RPC error body, code -32600, whose data is the diagnostic
-  # rpc.request.media_type or rpc.request.host, in place of a line of text.
+  # rpc.request.media-type or rpc.request.host, in place of a line of text.
   # The daemon's view listener and the tunnel's TCP listener refuse the
   # same requests with the same bodies (shekyl_rpc_types::endpoint).
   # api_version stays 1.
@@ -819,7 +819,7 @@ paths:
           `localhost` (421 otherwise): a hostname can be rebound to the
           machine by a web page. Each refusal's body is a JSON-RPC error
           object: `id` null, `code` -32600, and `data` the diagnostic
-          `rpc.request.media_type` (415, with the parameter `accepted`,
+          `rpc.request.media-type` (415, with the parameter `accepted`,
           `application/json`) or `rpc.request.host` (421). The daemon's
           view listener and the tunnel's TCP listener keep the same
           boundary, with the same answers.

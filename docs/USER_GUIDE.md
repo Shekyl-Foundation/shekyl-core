@@ -1134,7 +1134,7 @@ page in your browser from driving the wallet on `127.0.0.1` — every real
 client sends it anyway — and, when you run without a login, it answers
 only to its IP address or `localhost`, not to a hostname a web page could
 have pointed at your machine (HTTP 421). Each refusal is a JSON-RPC error
-whose diagnostic names it: `rpc.request.media_type` or `rpc.request.host`.
+whose diagnostic names it: `rpc.request.media-type` or `rpc.request.host`.
 
 ### Method categories
 

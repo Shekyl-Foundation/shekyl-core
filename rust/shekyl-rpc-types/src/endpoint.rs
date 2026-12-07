@@ -89,7 +89,7 @@ pub const JSON_MEDIA_TYPE: &str = "application/json";
 
 /// The diagnostic code of a body-carrying request whose `Content-Type` is
 /// not [`JSON_MEDIA_TYPE`] (HTTP 415).
-pub const MEDIA_TYPE_REFUSED: &str = "rpc.request.media_type";
+pub const MEDIA_TYPE_REFUSED: &str = "rpc.request.media-type";
 
 /// The diagnostic code of a request addressed by a name DNS could re-point
 /// (HTTP 421).
@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn each_refusal_says_its_own_code() {
         for (refusal, status, code) in [
-            (BrowserRefusal::MediaType, 415, "rpc.request.media_type"),
+            (BrowserRefusal::MediaType, 415, "rpc.request.media-type"),
             (BrowserRefusal::Host, 421, "rpc.request.host"),
         ] {
             assert_eq!(refusal.status().as_u16(), status);

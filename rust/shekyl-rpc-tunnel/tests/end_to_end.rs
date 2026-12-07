@@ -405,7 +405,7 @@ fn enroll_dial_call_revoke_and_a_refused_call_after() {
     };
     let (status, body) = send("text/plain", "localhost");
     assert_eq!(status, 415, "{body}");
-    assert!(body.contains("rpc.request.media_type"), "{body}");
+    assert!(body.contains("rpc.request.media-type"), "{body}");
     let (status, body) = send("application/json", "evil.example");
     assert_eq!(status, 421, "{body}");
     assert!(body.contains("rpc.request.host"), "{body}");
