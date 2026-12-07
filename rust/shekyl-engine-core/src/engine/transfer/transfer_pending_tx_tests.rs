@@ -3854,6 +3854,17 @@ fn ends_at(ledger: &LocalLedger, row: &shekyl_engine_state::SendRecord) -> u64 {
         .to_raw()
 }
 
+/// The height the ruling names for `row`'s end under the default session,
+/// computed from the constants rather than read from `SendEndRule`, so an
+/// edit to the rule cannot move the expectation with it.
+fn the_ruled_end(row: &shekyl_engine_state::SendRecord) -> u64 {
+    row.reference_height.to_raw()
+        + shekyl_curve_tree::REFERENCE_BLOCK_MAX_AGE.to_raw()
+        + shekyl_engine_state::WalletSafetyConstants::DEFAULTS
+            .max_reorg_depth
+            .to_raw()
+}
+
 /// Whether `txid`'s send is in flight, and whether any input is locked.
 fn held_and_locked(ledger: &LocalLedger, txid: &shekyl_types::TxHash) -> (bool, bool) {
     let guard = ledger.read();
@@ -3929,11 +3940,7 @@ async fn a_send_refused_stale_ends_at_its_end_date_plus_the_reorg_depth() {
     let end = ends_at(&ledger, &row);
     assert_eq!(
         end,
-        row.reference_height.to_raw()
-            + shekyl_curve_tree::REFERENCE_BLOCK_MAX_AGE.to_raw()
-            + shekyl_engine_state::WalletSafetyConstants::DEFAULTS
-                .max_reorg_depth
-                .to_raw(),
+        the_ruled_end(&row),
         "the end is the reference's end date, final under the session's reorg depth"
     );
     merge_blocks_to(&ledger, row.dispatched_at_height.to_raw() + 51, Vec::new());
@@ -3963,14 +3970,18 @@ async fn a_send_refused_stale_ends_at_its_end_date_plus_the_reorg_depth() {
     );
 }
 
-/// A send no daemon ever answered ends at the same height: the end is read
-/// from the wallet's own chain and records, never from a verdict. Red edit:
-/// drop the end step from the merge's post-pass, so only a refusal could end
-/// a send, and this one is held for good.
+/// A send no daemon ever answered ends at the same height,
+/// `end_date(reference_height, max_age) + max_reorg_depth`: the end is read
+/// from the wallet's own chain and records, never from a verdict. The height
+/// is computed from the constants, not read from the rule. Red edits: drop
+/// the end step from the merge's post-pass, so only a refusal could end a
+/// send, and this one is held for good; drop the reorg depth from
+/// `SendEndRule::ends_at`, or key the end on the dispatch height, and it
+/// ends early or late.
 #[tokio::test]
 async fn a_send_no_daemon_answered_ends_at_the_same_height() {
     let (_pending, ledger, _tree_dir, txid, row) = an_unanswered_send().await;
-    let end = ends_at(&ledger, &row);
+    let end = the_ruled_end(&row);
 
     merge_blocks_to(&ledger, end - 1, Vec::new());
     assert_eq!(held_and_locked(&ledger, &txid), (true, true));
