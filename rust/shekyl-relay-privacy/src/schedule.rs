@@ -470,7 +470,7 @@ pub enum DelayFamily {
 /// # The shipped value, and why it is not 39 s
 ///
 /// The daemon draws from [`Self::adopted`] — **a memoryless draw of mean
-/// 194 s on clearnet, on top of a 36.5 s floor** — and
+/// 193 s on clearnet, on top of a 36.5 s floor** — and
 /// carries no embargo constant of its own (`DAEMON_RELAY_PRIVACY.md` §17). It
 /// replaced an inherited `39 s` that was wrong three ways, each of which this
 /// type is shaped to prevent recurring:
@@ -548,7 +548,7 @@ pub const PROPAGATION_FALSE_FAIL_ONE_IN: u64 = 100;
 ///
 /// Cost of the interim, stated: a clearnet send reports failure at ~39 minutes
 /// rather than ~15.
-pub const ADOPTED_PROPAGATION_TIMEOUT_SECS: u32 = 2_411;
+pub const ADOPTED_PROPAGATION_TIMEOUT_SECS: u32 = 2_409;
 
 /* `ADOPTED_FORWARD_DELAY_MEAN_SECS` and `ForwardDelay` were here, and Q12-U2
 deleted them with `relay_method::forward`.

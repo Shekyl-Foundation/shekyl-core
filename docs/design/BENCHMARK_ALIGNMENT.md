@@ -805,10 +805,11 @@ with them, through the production derivation (`DAEMON_RELAY_PRIVACY.md`
 BA-T10's floor run, which re-times the door's sequence after `PL-D3` and
 includes the depth sweep. The overdue budget for a node's own
 transaction follows the derivation; no literal holds it. **The door's
-sequence was re-timed on the floor on 2026-11-27** at every legal shape,
-depths 2 to 7 (`CEN_I4_INPUT_CAP_DERIVATION.md` §8.1): the modal cell is
-147.99 ms, the clearnet hop 199 ms, the Tor hop 1774 ms, the embargo draws'
-means unchanged, the wallet wait 2411 s. **BA-T10's block-verify depth sweep ran on
+sequence was re-timed on the floor on 2026-11-27, and again on 2026-12-07
+after #1632's Field25519,** at every legal shape, depths 2 to 7
+(`CEN_I4_INPUT_CAP_DERIVATION.md` §8.1): the modal cell is 141.67 ms, the
+clearnet hop 193 ms, the Tor hop 1768 ms, the embargo draws' means 193 s
+and 511 s, the wallet wait 2409 s. **BA-T10's block-verify depth sweep ran on
 2026-11-28** (`gap7_block_verify_pi4_rust_20261128T062911Z.txt`): every
 candidate shape at depths 2 to 14, the terms, RandomX and a zone fill at
 depths 2, 7 and 14, on which S was re-signed 2 (C2-R2 Q3). **The zone row's re-check ran on 2026-11-29**

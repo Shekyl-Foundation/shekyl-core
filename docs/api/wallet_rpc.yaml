@@ -673,7 +673,13 @@ info:
   # incoming): spendable money whose membership data the wallet is still
   # syncing, which a send leaves out (-29111 if it needs it). A client of
   # 0.32.0 that sums the legs itself must add it. api_version stays 1.
-  # 0.34.0: -29014 WALLET_CLOSE_BLOCKED's data gains unsubmitted (the built
+  # 0.34.0: the browser boundary's refusals (HTTP 415 and 421) carry a
+  # JSON-RPC error body, code -32600, whose data is the diagnostic
+  # rpc.request.media-type or rpc.request.host, in place of a line of text.
+  # The daemon's view listener and the tunnel's TCP listener refuse the
+  # same requests with the same bodies (shekyl_rpc_types::endpoint).
+  # api_version stays 1.
+  # 0.35.0: -29014 WALLET_CLOSE_BLOCKED's data gains unsubmitted (the built
   # transactions' pending_tx_ids) and submitting (submits still running),
   # and its message names what to do with each; count stays, their sum. A
   # -29107 SUBMIT_AMBIGUOUS send no longer blocks a close: the wallet holds
@@ -683,7 +689,7 @@ info:
   # tx_resend's -29106 data gains ended, which says whether the refusal
   # ended the send (alpha.12 stressnet issues 03, 3a and 04). api_version
   # stays 1.
-  version: 0.34.0
+  version: 0.35.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -821,7 +827,12 @@ paths:
           a browser send cross-origin without a preflight. Where the server
           runs without authentication, the `Host` must be an IP literal or
           `localhost` (421 otherwise): a hostname can be rebound to the
-          machine by a web page.
+          machine by a web page. Each refusal's body is a JSON-RPC error
+          object: `id` null, `code` -32600, and `data` the diagnostic
+          `rpc.request.media-type` (415, with the parameter `accepted`,
+          `application/json`) or `rpc.request.host` (421). The daemon's
+          view listener and the tunnel's TCP listener keep the same
+          boundary, with the same answers.
         content:
           application/json:
             schema:
