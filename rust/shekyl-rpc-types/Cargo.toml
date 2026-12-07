@@ -38,6 +38,11 @@ shekyl-tor-status = { path = "../shekyl-tor-status" }
 # A body's one encoding on the wire: base64, RFC 4648 §4, padded (RW-Q4,
 # IG-6 `bytes`). Already in the tree (shekyl-cli, shekyl-wallet-rpc).
 base64 = "0.22"
+# The browser boundary (`endpoint`) judges a request's method and headers
+# and names its refusal's status in the HTTP types every RPC server already
+# uses (axum and hyper both re-export them). Types only, no I/O; already in
+# the tree through hyper.
+http = "1"
 
 [build-dependencies]
 # VC-1 (CLIENT_VERSION_CONSTANTS_VALIDATION.md §3.4): `build.rs` canonicalises

@@ -673,6 +673,12 @@ info:
   # incoming): spendable money whose membership data the wallet is still
   # syncing, which a send leaves out (-29111 if it needs it). A client of
   # 0.32.0 that sums the legs itself must add it. api_version stays 1.
+  # 0.34.0: the browser boundary's refusals (HTTP 415 and 421) carry a
+  # JSON-RPC error body, code -32600, whose data is the diagnostic
+  # rpc.request.media-type or rpc.request.host, in place of a line of text.
+  # The daemon's view listener and the tunnel's TCP listener refuse the
+  # same requests with the same bodies (shekyl_rpc_types::endpoint).
+  # api_version stays 1.
   # 0.35.0 (follows 0.34.0's browser boundary): close_wallet and stake
   # refuse for two expected reasons under their own codes, where both were
   # -32603 INTERNAL_ERROR (Rick, 2026-12-07). -29020 WALLET_IN_USE: a
@@ -819,7 +825,12 @@ paths:
           a browser send cross-origin without a preflight. Where the server
           runs without authentication, the `Host` must be an IP literal or
           `localhost` (421 otherwise): a hostname can be rebound to the
-          machine by a web page.
+          machine by a web page. Each refusal's body is a JSON-RPC error
+          object: `id` null, `code` -32600, and `data` the diagnostic
+          `rpc.request.media-type` (415, with the parameter `accepted`,
+          `application/json`) or `rpc.request.host` (421). The daemon's
+          view listener and the tunnel's TCP listener keep the same
+          boundary, with the same answers.
         content:
           application/json:
             schema:
