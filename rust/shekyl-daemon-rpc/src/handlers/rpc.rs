@@ -650,4 +650,4 @@ async fn dispatch(
 
 #[cfg(test)]
 #[path = "rpc_tests.rs"]
-mod tests;
+pub(crate) mod tests;
