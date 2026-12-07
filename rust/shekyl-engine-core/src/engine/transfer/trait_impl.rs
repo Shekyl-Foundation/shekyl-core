@@ -471,10 +471,6 @@ where
         self.discard_sync(id, reason)
     }
 
-    fn signal_mempool_evicted(&self, rid: ReservationId) -> Result<(), PendingTxError> {
-        self.signal_mempool_evicted_sync(rid)
-    }
-
     fn outstanding_reservations(&self) -> OutstandingReservations {
         let state = self.state.lock().expect("pending-tx state lock poisoned");
         let mut unsubmitted: Vec<ReservationId> = state.consumer_held.keys().copied().collect();

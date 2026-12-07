@@ -13,8 +13,6 @@
 //! `discard`), pop-before-delegate semantics, drain inspector, and an
 //! `assert!` on [`Drop`] that holds in every build profile the wrapper is
 //! compiled into (it exists only under `test` or `test-helpers`).
-//! [`PendingTxEngine::signal_mempool_evicted`] delegates without a queue
-//! (V3.0 tests cover it via the inner engine).
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -175,10 +173,6 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
         self.inner.discard(id, reason)
     }
 
-    fn signal_mempool_evicted(&self, rid: ReservationId) -> Result<(), PendingTxError> {
-        self.inner.signal_mempool_evicted(rid)
-    }
-
     fn outstanding_reservations(&self) -> OutstandingReservations {
         self.inner.outstanding_reservations()
     }
@@ -252,10 +246,6 @@ mod tests {
             _reason: DiscardReason,
         ) -> Result<(), PendingTxError> {
             self.outstanding.fetch_sub(1, Ordering::SeqCst);
-            Ok(())
-        }
-
-        fn signal_mempool_evicted(&self, _rid: ReservationId) -> Result<(), PendingTxError> {
             Ok(())
         }
 

@@ -170,12 +170,11 @@ pub struct BuildRequestSummary {
 ///   budget. R8 segment-2e variant; V3.x emitter is the
 ///   `ReservationTTLActor` (no V3.0 emitter — variant pre-pinned
 ///   so the V3.x consumer-actor PR lands additively).
-/// - `MempoolEvicted` — the daemon's mempool observation surface
-///   confirmed the in-flight tx has been evicted; segment-2i G1
-///   addition. V3.0 has no in-process emitter (the V3.x
-///   `MempoolMonitorActor` consumer-actor PR introduces the
-///   emitter); pre-V3.x test fixtures exercise the call site
-///   directly.
+///
+/// No reason names a mempool eviction. One pool evicting a transaction
+/// says nothing of another pool or a miner holding the bytes, so an
+/// eviction ends no send (`V3_WALLET_DECISION_LOG.md`, "Mempool eviction
+/// ends no send").
 ///
 /// Segment-2h pinning **REMOVED**
 /// `DiscardReason::SnapshotRotationAutoDiscard`. Snapshot
@@ -204,12 +203,6 @@ pub enum DiscardReason {
     /// budget (R8 segment-2e; V3.x `ReservationTTLActor`
     /// emitter; no V3.0 in-process emitter).
     TTLAutoDiscard,
-
-    /// The daemon's mempool observation surface confirmed the
-    /// in-flight tx has been evicted (segment-2i G1; V3.x
-    /// `MempoolMonitorActor` emitter; no V3.0 in-process
-    /// emitter).
-    MempoolEvicted,
 }
 
 /// Why the §5.3 submit watchdog raised an operator alarm
@@ -328,8 +321,8 @@ pub enum WatchdogProbeOutcome {
 /// Parallel to PR 4's [`RefreshDiagnostic`](super::RefreshDiagnostic); the variant set is
 /// pinned in §5.0.2 of `STAGE_1_PR_5_PENDING_TX_ENGINE.md` per
 /// the segment-2h reshape (lazy R5 preservation + P4 collection-
-/// moves table) and the segment-2i G1 amendments (mempool
-/// eviction + `tx_hash` projection on success/pending variants).
+/// moves table) and the segment-2i G1 `tx_hash` projection on the
+/// success/pending variants.
 ///
 /// # Per-variant emission sites (segment-2h §5.6.4 P4 table)
 ///
@@ -343,7 +336,7 @@ pub enum WatchdogProbeOutcome {
 /// | `SubmitSucceeded` | C5 `LocalPendingTx::submit` happy-path exit; paired with daemon-`Accepted` outcome. |
 /// | `SubmitPendingResolution` | C5 `LocalPendingTx::submit` ambiguous-daemon-outcome exit; the send journal takes the send over and the reservation lets go. |
 /// | `SubmitSnapshotInvalidated` | C5 `LocalPendingTx::submit` lazy-R5 staleness-check exit before daemon dispatch. |
-/// | `Discarded` | C5 `LocalPendingTx::discard` exit; C5 daemon-terminal-error path; C5β `signal_mempool_evicted` (segment-2i G1). |
+/// | `Discarded` | C5 `LocalPendingTx::discard` exit; C5 daemon-terminal-error path. |
 /// | `ReservationOutstanding` | V3.x `ReservationTTLActor` emitter only; no V3.0 in-process emitter (variant pre-pinned for the V3.x consumer-actor PR). |
 ///
 /// **No `SubmitFailed` variant.** Segment-2h removed the variant —
@@ -429,11 +422,9 @@ pub enum PendingTxDiagnostic {
         /// The reservation that succeeded.
         reservation_id: ReservationId,
 
-        /// The accepted tx's hash. Segment-2i G1 projection —
-        /// required by the V3.x `MempoolMonitorActor` consumer
-        /// to correlate mempool observation results back to
-        /// rids. On-chain by construction (admissible at the
-        /// recursive-trust-boundary).
+        /// The accepted tx's hash (segment-2i G1 projection), so a
+        /// reader can tie the reservation to the transaction. On-chain
+        /// by construction (admissible at the recursive-trust-boundary).
         tx_hash: TxHash,
     },
 
@@ -448,17 +439,15 @@ pub enum PendingTxDiagnostic {
         reservation_id: ReservationId,
 
         /// The submitted tx's hash, when the engine still holds the
-        /// bytes to compute it — segment-2i G1 projection; V3.x
-        /// `MempoolMonitorActor` observes mempool-presence-disappears
-        /// as one resolution path even when the daemon's eventual
-        /// response is the other.
+        /// bytes to compute it (segment-2i G1 projection).
         ///
         /// `None` when the reservation is no longer in flight, so
         /// there is nothing to hash. Optional rather than synthesized:
         /// a manufactured value here is a *plausible, nonexistent*
-        /// txid, and the monitor above would read "never in the
-        /// mempool" as "disappeared from it" — a confident wrong
-        /// verdict, where `None` is a correct absent one. Correlate
+        /// txid, and a reader looking it up would read "never in the
+        /// pool or the chain" as a fact about a transaction that does
+        /// exist — a confident wrong answer, where `None` is a correct
+        /// absent one. Correlate
         /// through `reservation_id`, which is always present.
         tx_hash: Option<TxHash>,
 

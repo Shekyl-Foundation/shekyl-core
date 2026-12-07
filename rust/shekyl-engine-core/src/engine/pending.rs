@@ -730,8 +730,7 @@ pub struct PendingTx {
     /// [`SnapshotId`] derived at build time from the wallet's
     /// ledger snapshot — mirrors the value stored on the
     /// engine-internal `Reservation` side. Caller-visible so
-    /// diagnostics surfaces (and Stage 4's `MempoolMonitorActor`)
-    /// can correlate handle equality across the wallet/consumer
+    /// diagnostics surfaces can correlate handle equality across the wallet/consumer
     /// boundary without reaching into engine-private state. Per
     /// `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §4 Phase 0b binding
     /// form.

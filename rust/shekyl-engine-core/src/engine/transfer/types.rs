@@ -297,8 +297,7 @@ where
 ///   semantics.
 /// - `output_locks` — per-output lock map. Insert at `build` (one
 ///   entry per selected output); remove at `submit` success /
-///   `discard` / `signal_mempool_evicted` (sweep all entries for
-///   the rid). The key-by-output shape enforces the no-double-
+///   `discard` (sweep all entries for the rid). The key-by-output shape enforces the no-double-
 ///   spend P6 invariant by construction: a second `build` selecting
 ///   the same output collides at insert.
 /// - `consumer_held` — reservations the engine has built and the

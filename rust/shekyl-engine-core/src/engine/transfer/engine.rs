@@ -1435,37 +1435,6 @@ where
             state.loop_breaker.acknowledge();
         }
     }
-
-    pub(super) fn signal_mempool_evicted_sync(
-        &self,
-        rid: ReservationId,
-    ) -> Result<(), PendingTxError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| PendingTxError::ReservationNotFound {
-                reservation_id: rid,
-            })?;
-
-        if !state.in_flight.contains_key(&rid) {
-            return Err(PendingTxError::ReservationNotFound {
-                reservation_id: rid,
-            });
-        }
-
-        state.in_flight.remove(&rid);
-        release_output_locks_for(&mut state, rid);
-
-        emit_pending_tx_diagnostic(
-            self.sink.as_ref(),
-            PendingTxDiagnostic::Discarded {
-                reservation_id: rid,
-                reason: DiscardReason::MempoolEvicted,
-            },
-        );
-
-        Ok(())
-    }
     /// Construct a new [`LocalPendingTx`].
     ///
     /// **Pre-condition (Stage 1).** The constructor reads

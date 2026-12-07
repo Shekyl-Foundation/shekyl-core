@@ -3688,8 +3688,8 @@ async fn an_ambiguous_submit_hands_the_send_to_the_watchdog() {
     // exists and must be reported. The negative control is the shape of
     // the retired `phase1_tx_hash`: the ReservationId little-endian in
     // the low 8 bytes, zeroes after. A value of that shape is a
-    // plausible, NONEXISTENT txid — the thing a mempool monitor would
-    // chase.
+    // plausible, NONEXISTENT txid — a reader looking it up would find
+    // nothing and believe it.
     let hash = tx_hash.expect("bytes were in flight, so the hash is real");
     assert_eq!(hash, txid);
     let manufactured = {
@@ -3960,13 +3960,12 @@ async fn submit_daemon_unavailable_same_as_timeout() {
     );
 }
 
-// ── Phase 0m: signal_mempool_evicted (STAGE_1_PR_5 §5.6.12 C5β) ─
+// ── A submit still running ──────────────────────────────────
 
 /// A reservation whose submit is still running: moved from
 /// `consumer_held` to `in_flight` as the broadcast gate moves it, with no
 /// verdict yet. A finished submit never leaves one there (a verdict or a
-/// lost answer ends the stay), so this is the only state the eviction
-/// signal can meet.
+/// lost answer ends the stay).
 async fn build_in_flight_mid_submit(pending: &TestPendingTx) -> PendingTx {
     let built = pending
         .build(standard_request(7_000))
@@ -4073,96 +4072,6 @@ async fn outstanding_names_the_built_handles_and_counts_running_submits() {
         "a running submit is not the caller's to submit or discard"
     );
     assert_eq!(pending.outstanding(), 2);
-}
-
-#[tokio::test]
-async fn signal_mempool_evicted_on_in_flight_succeeds() {
-    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = build_in_flight_mid_submit(&pending).await;
-    pending
-        .signal_mempool_evicted(built.id)
-        .expect("in_flight eviction succeeds");
-    assert_eq!(pending.outstanding(), 0);
-}
-
-#[tokio::test]
-async fn signal_mempool_evicted_on_consumer_held_returns_not_found() {
-    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = pending
-        .build(standard_request(7_000))
-        .await
-        .expect("build ok");
-    let err = pending
-        .signal_mempool_evicted(built.id)
-        .expect_err("consumer_held is not eviction-relevant");
-    assert!(matches!(err, PendingTxError::ReservationNotFound { .. }));
-}
-
-#[tokio::test]
-async fn signal_mempool_evicted_on_never_existed_returns_not_found() {
-    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let err = pending
-        .signal_mempool_evicted(ReservationId::new(99))
-        .expect_err("unknown rid");
-    assert!(matches!(err, PendingTxError::ReservationNotFound { .. }));
-}
-
-#[tokio::test]
-async fn signal_mempool_evicted_emits_mempool_evicted_diagnostic() {
-    let sink = Arc::new(AssertionSink::new());
-    let (pending, _ledger, _tree_dir) =
-        funded_pending_tx_with_sink(Arc::clone(&sink) as Arc<dyn DiagnosticSink>).await;
-    let built = build_in_flight_mid_submit(&pending).await;
-    pending
-        .signal_mempool_evicted(built.id)
-        .expect("eviction ok");
-    let events = sink.recorded_pending();
-    assert!(
-        matches!(
-            events.last(),
-            Some(PendingTxDiagnostic::Discarded {
-                reason: DiscardReason::MempoolEvicted,
-                ..
-            })
-        ),
-        "expected MempoolEvicted diagnostic, got {events:?}"
-    );
-}
-
-#[tokio::test]
-async fn signal_mempool_evicted_releases_output_locks() {
-    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = build_in_flight_mid_submit(&pending).await;
-    pending
-        .signal_mempool_evicted(built.id)
-        .expect("eviction releases locks");
-    assert_eq!(pending.outstanding(), 0);
-    let second = pending
-        .build(standard_request(7_000))
-        .await
-        .expect("outputs released after eviction");
-    assert_eq!(second.id.raw(), 1);
-}
-
-/// F2 ownership boundary: ambiguous `in_flight` admits eviction signal;
-/// post-eviction `discard` is idempotent-not-found, not blocked.
-#[tokio::test]
-async fn signal_mempool_evicted_ownership_boundary() {
-    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = build_in_flight_mid_submit(&pending).await;
-
-    pending
-        .discard(built.id, DiscardReason::ConsumerExplicit)
-        .expect_err("consumer cannot force-discard ambiguous in_flight");
-    pending
-        .signal_mempool_evicted(built.id)
-        .expect("eviction observation succeeds");
-    assert_eq!(pending.outstanding(), 0);
-
-    let err = pending
-        .discard(built.id, DiscardReason::ConsumerExplicit)
-        .expect_err("rid gone after eviction");
-    assert!(matches!(err, PendingTxError::ReservationNotFound { .. }));
 }
 
 // ── C7 emission/return coherence ──────────────────────────────

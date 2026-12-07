@@ -13,10 +13,11 @@
 //! caller-visible `PendingTx` handle; `submit` dispatches the
 //! reservation's tx bytes to the daemon and resolves the in-flight
 //! state per the (γ) lean state shape; `discard` releases a
-//! consumer-held reservation; `signal_mempool_evicted` admits a
-//! consumer-observed mempool eviction per the F2 ownership-boundary
-//! adjudication (segment-2i G1); `outstanding_reservations` reports the
-//! reservations awaiting resolution.
+//! consumer-held reservation; `outstanding_reservations` reports the
+//! reservations awaiting resolution. No consumer signal ends a submitted
+//! send: one pool's eviction says nothing of another pool or a miner
+//! holding the bytes, so a dispatched send ends only at its end date
+//! (`V3_WALLET_DECISION_LOG.md`, "Mempool eviction ends no send").
 //!
 //! # Round 3 disposition: `&self` over `&mut self`
 //!
@@ -36,7 +37,7 @@
 //!
 //! The Stage 1 implementor handles a poisoned `Mutex<PendingTxState>`
 //! two different ways by method, and the split is intentional. The
-//! mutators (`build` / `submit` / `discard` / `signal_mempool_evicted`)
+//! mutators (`build` / `submit` / `discard`)
 //! map a poisoned lock to a domain error
 //! (`SendError::BuildInvariant`, `SubmitError::ReservationNotFound`,
 //! `PendingTxError::ReservationNotFound`) so the failure surfaces on
@@ -51,7 +52,7 @@
 //! # Concrete-typed returns (segment-2h `Self::Error` retirement)
 //!
 //! The trait does NOT declare an associated `Error` type. The
-//! `build` / `submit` / `discard` / `signal_mempool_evicted` methods
+//! `build` / `submit` / `discard` methods
 //! return concrete types directly:
 //!
 //! - `build → Result<PendingTx, SendError>` — build-time validation
@@ -69,11 +70,8 @@
 //! - `discard → Result<(), PendingTxError>` — F2 ownership-boundary
 //!   discrimination (`DiscardBlockedPendingDaemonAck` vs.
 //!   `ReservationNotFound`).
-//! - `signal_mempool_evicted → Result<(), PendingTxError>` — Phase
-//!   0m surface; emits `Discarded { reason: MempoolEvicted }` on
-//!   success.
 //!
-//! The split exists because the four vocabularies cover distinct
+//! The split exists because the three vocabularies cover distinct
 //! domains; collapsing them into a single associated type would
 //! force consumers to discriminate by variant rather than by error
 //! type (Round 2 Q9.8 closure).
@@ -346,70 +344,6 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// discipline is violated.
     fn discard(&self, id: ReservationId, reason: DiscardReason) -> Result<(), PendingTxError>;
 
-    /// Signal that a previously-submitted reservation's tx has
-    /// been observed evicted from the daemon's mempool (Phase 0m
-    /// per segment-2i G1 disposition).
-    ///
-    /// **F2 ownership-boundary adjudication (segment-2i G1 pin).**
-    /// Mempool eviction is an *observation* the consumer made
-    /// that the actor couldn't make itself (the actor has no
-    /// direct visibility into the daemon's mempool state); the
-    /// observation is *of a state already terminal at the network
-    /// level* (the tx is gone from the mempool; the daemon will
-    /// never `Accept` it). The signal admits one specific
-    /// observation under F2; it does NOT admit consumer-side
-    /// terminal *decisions* (a hypothetical
-    /// `signal_user_force_cancel` shape that F2 forbids). The
-    /// narrow-vs-wide method-shape question is adjudicated
-    /// per-method: each new "consumer signals terminal"
-    /// candidate gets its own narrow method and its own F2
-    /// adjudication entry. A wider
-    /// `signal_external_terminal(rid, reason)` shape would
-    /// silently admit decision-class signals; the narrow shape
-    /// preserves the per-method F2 adjudication grep-ability
-    /// that the wider shape forecloses.
-    ///
-    /// On success: the rid drops from `in_flight`, `output_locks`
-    /// are released for the rid, and the engine emits
-    /// `PendingTxDiagnostic::Discarded { rid, reason:
-    /// DiscardReason::MempoolEvicted }` (all within a single
-    /// P7-atomic handler step).
-    ///
-    /// # Errors
-    ///
-    /// - [`PendingTxError::ReservationNotFound`] if `rid` is not in
-    ///   `in_flight` — including rids in `consumer_held` (eviction
-    ///   is meaningful only for in-flight reservations; consumer-
-    ///   held reservations were never submitted to the daemon).
-    ///
-    /// # Cancellation
-    ///
-    /// **Not a concept** per §4: a synchronous `fn` (not `async`);
-    /// listed as `n/a` in the async-story table.
-    ///
-    /// # Idempotency
-    ///
-    /// **No** per §4: a second call for the same rid returns
-    /// [`PendingTxError::ReservationNotFound`] (the rid left
-    /// `in_flight` on the first call). The end state is unchanged
-    /// across the repeat.
-    ///
-    /// # Panics
-    ///
-    /// **Does not panic.** The Stage 1 implementor maps a poisoned
-    /// `Mutex<PendingTxState>` to
-    /// [`PendingTxError::ReservationNotFound`] and otherwise returns a
-    /// domain error for a missing rid; there is no `panic!` or
-    /// poisoning-`expect` on this path (eviction targets `in_flight`
-    /// only, so it has no at-most-one collection-move branch to
-    /// assert).
-    // STAGED: consumer of record is the Stage-4 `MempoolMonitorActor`
-    // (STAGE_1_PR_5_PENDING_TX_ENGINE.md §5.6.10 G1; FOLLOWUPS
-    // "`MempoolMonitorActor` consumer actor", pre-genesis). Not the cadence
-    // driver's job — ENGINE_CADENCE_DRIVER.md §6.
-    #[allow(dead_code)]
-    fn signal_mempool_evicted(&self, rid: ReservationId) -> Result<(), PendingTxError>;
-
     /// The in-process reservations awaiting resolution, split as
     /// [`OutstandingReservations`]: `consumer_held`'s ids (built, not
     /// submitted) and `in_flight`'s count (submits still running), per
@@ -432,8 +366,7 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// (`.expect("pending-tx state lock poisoned")`). This is the
     /// **one** method that genuinely panics on poisoning — the
     /// mutators ([`build`](Self::build), [`submit`](Self::submit),
-    /// [`discard`](Self::discard),
-    /// [`signal_mempool_evicted`](Self::signal_mempool_evicted)) map
+    /// [`discard`](Self::discard)) map
     /// poisoning to a domain error instead. The asymmetry is
     /// deliberate; see the module-level rustdoc.
     fn outstanding_reservations(&self) -> OutstandingReservations;

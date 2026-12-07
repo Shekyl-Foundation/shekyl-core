@@ -711,7 +711,7 @@ is a real caller over already-decoded blocks.
 | Field(s) | Why kept |
 |---|---|
 | `creation_anchor_hash` (`SyncStateBlock`) | named staking-canonicity "trust floor" concept + pending newtype migration |
-| `scanned_pool_txs` (`TxMetaBlock`) | provisioned for the Stage-4 `MempoolMonitorActor` |
+| `scanned_pool_txs` (`TxMetaBlock`) | provisioned for the Stage-4 `MempoolMonitorActor` — that actor is REJECTED (2026-12-07, `V3_WALLET_DECISION_LOG.md` "Mempool eviction ends no send"); the field stays because the tx-key retention check and invariant I-2 read it, though nothing writes it |
 | `change_amount` / `SendRecipient.address` / `SendInputRef.amount` (`SendRecord`) | SJ-DQ-1 full row: replay cannot recover counterparty + the split; awaiting the OUTGOING detail projection |
 | `accruals` (`PScanState`) | SP-7 `C_min` reader (`finalized_inflow`) is `#[allow(dead_code)] // transient`. The resume seam round-trips the map (`PScanAccrual::from_state` / `to_state`) — not a reader; see the correction below |
 | `PFundingOutputRecord.epoch` | kept alongside `accruals` for SP-7 per-output attribution; likewise round-tripped through the rule-118 seam, with no reader |
