@@ -63,9 +63,13 @@ use shekyl_relay_privacy::verify_cost::{
 /// [`shekyl_wire::transaction::MAX_FCMP_INPUTS`] below): the masks-and-proof
 /// term, shared layout, criterion's point estimate per count.
 ///
-/// Re-taken with the floor session (`CEN_I4_INPUT_CAP_DERIVATION.md` §8.1) at
-/// the same head, `4354a1cf1d`, on an x86-64 reference laptop (Core
-/// i9-11950H, Windows 11, MSVC toolchain, mains power, unused during the run).
+/// Taken on 2026-11-27 at `4354a1cf1d`, with that day's floor session, on an
+/// x86-64 reference laptop (Core i9-11950H, Windows 11, MSVC toolchain, mains
+/// power, unused during the run). The floor cells this file reads were
+/// re-measured on 2026-12-07 at `8dbc70aef2` (`CEN_I4_INPUT_CAP_DERIVATION.md`
+/// §8.1); this arm was not, so it times a build from before #1632's
+/// fiat-crypto field and the rustc 1.97.1 pin, and its "vs x86" column
+/// compares two builds.
 ///
 /// **Diagnostic, not spec (§84.2).** The x86 arm exists to detect a workload
 /// change. Nothing on the spec path derives from it.
