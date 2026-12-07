@@ -61,7 +61,7 @@ use rand_chacha::{
     ChaCha20Rng,
 };
 use shekyl_ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
-use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J, T};
+use shekyl_curve_generators::ed25519;
 use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_fcmp::{
     proof::{prove, ProveInput},
@@ -95,13 +95,12 @@ fn spend(rng: &mut ChaCha20Rng, fill: usize, position: usize) -> Spend {
     assert!(position < fill && fill <= SELENE_CHUNK_WIDTH);
     let x = Scalar::random(&mut *rng);
     let y = Scalar::random(&mut *rng);
-    let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+    let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
     let I = random_point(rng);
     let C = random_point(rng);
     let k = Scalar::random(&mut *rng);
     let r = Scalar::random(&mut *rng);
-    let cm =
-        (EdwardsPoint(*PQC_LEAF_COMMITMENT_G_K) * k) + (EdwardsPoint(*PQC_LEAF_COMMITMENT_J) * r);
+    let cm = (*ed25519::PQC_LEAF_COMMITMENT_G_K * k) + (*ed25519::PQC_LEAF_COMMITMENT_J * r);
     let spent = (O.to_bytes(), I.to_bytes(), C.to_bytes());
     let spent_cm_x = ed25519_point_to_selene_scalar(&cm.to_bytes()).expect("a valid point");
 
