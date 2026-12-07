@@ -1351,7 +1351,7 @@ mod tests {
     /// 0.35.0). A request holds the engine as every handler does, a clone
     /// of the tenant's engine and a read guard on it, and is still running
     /// when the close comes. The close refuses with its own code, not
-    /// `-32603`, and its remedy is to wait and close again, never to
+    /// `-32603`, and its remedy is to wait and send the close again, never to
     /// restart: the wallet stays open, and once the request ends the same
     /// close succeeds. Red edit: in `take_and_close_tenant`, refuse with
     /// `InternalError` again.
@@ -1389,8 +1389,11 @@ mod tests {
         assert_eq!(err.code() as i32, -29020);
         assert_eq!(err.code().name(), "WALLET_IN_USE");
         let said = err.message();
-        assert!(said.contains("close again"), "the remedy: {said}");
+        assert!(said.contains("send this one again"), "the remedy: {said}");
         assert!(!said.contains("restart"), "no restart: {said}");
+        // `stake` refuses with the same code before it has done anything,
+        // and its caller asked for no close.
+        assert!(!said.contains("close"), "names no close: {said}");
         assert_eq!(
             tenants.lock().await.tenant.open_name(),
             Some("busy"),
@@ -1430,6 +1433,12 @@ mod tests {
         assert_eq!(err.code(), WalletRpcErrorCode::WalletChanged, "got {err:?}");
         assert_eq!(err.code() as i32, -29021);
         assert_eq!(err.code().name(), "WALLET_CHANGED");
+        let said = err.message();
+        assert!(
+            said.contains("open the wallet you meant"),
+            "the remedy: {said}"
+        );
+        assert!(!said.contains("close"), "names no close: {said}");
         assert_eq!(
             tenants.lock().await.tenant.open_name(),
             Some("open-one"),
