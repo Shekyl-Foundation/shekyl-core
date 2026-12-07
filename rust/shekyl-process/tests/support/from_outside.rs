@@ -5,7 +5,7 @@
 
 //! Observing a running binary's process hardening (rule 35, DC-Q21) from
 //! outside it, for the binaries' own tests (`shekyl-cli`,
-//! `shekyl-wallet-rpc`; included by `#[path]`).
+//! `shekyl-wallet-rpc`, `shekyl-rpc-tunnel`; included by `#[path]`).
 //!
 //! Every child starts through [`RAISE_THEN_EXEC`]: a shell raises the soft
 //! core limit to the hard one and then becomes the program, so the program
