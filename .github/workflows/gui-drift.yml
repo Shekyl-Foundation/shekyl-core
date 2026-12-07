@@ -23,6 +23,19 @@
 # name are built against each other; a core-only branch still builds
 # wallet `dev`. The called workflow stays pinned to wallet `dev`: that
 # is where the recipe lives, not which wallet commit is compiled.
+#
+# ADVISORY UNTIL BETA (Rick, 2026-12-07). On a pull request and on a push,
+# the wallet build and the pin's three checks report and never fail: a
+# failing check warns, names itself in the job summary, and the job
+# succeeds, so it neither turns a pull request red nor holds its
+# merge-ready label. The GUI is a first-class product and the daemon's
+# primary interface, but until the daemon settles the two repositories keep
+# landing out of step, and a red here held every core merge (three
+# outages on 2026-12-06 and 12-07) without adding anything. The wallet's
+# own CI still fails on a break. The nightly (gui-pin-nightly) still fails
+# and opens its tracking issue through report-dev-red, so drift stays on
+# record without blocking anything. docs/FOLLOWUPS.md carries the
+# reversion: blocking again at beta.
 name: ci/gh-actions/gui-drift
 
 on:
@@ -129,6 +142,9 @@ jobs:
       # that head exists, otherwise wallet dev. The reusable workflow
       # on wallet `dev` already accepts this input.
       wallet_ref: ${{ needs.wallet-ref.outputs.ref }}
+      # Advisory until beta (header): a failure warns and the job
+      # succeeds. The wallet's own entry points leave this unset.
+      advisory: true
       # The MERGE ref on a pull request, not the branch head. The wallet
       # builds against core's `dev`, so testing a branch tip asks "does the
       # wallet build against this branch *as if dev did not exist*" — and any
@@ -180,7 +196,11 @@ jobs:
           repository: Shekyl-Foundation/shekyl-gui-wallet
           ref: ${{ needs.wallet-ref.outputs.ref }}
           path: gui-wallet
+      # Advisory until beta (header): each check continues on error, and
+      # the last step warns with the ones that failed.
       - name: The pin matches the GUI wallet's manifest and release
+        id: pin
+        continue-on-error: true
         run: python3 scripts/ci/check_production_graph.py --gui-wallet gui-wallet
       # Core's lock is the authority for every package the wallet shares
       # with it (ruled 2026-11-19), and the wallet lock holds the crypto
@@ -188,9 +208,38 @@ jobs:
       # Both parse lockfiles only. A wallet lock PR that pairs with this
       # branch by name is the lock read here.
       - name: The GUI wallet's shared packages are at core's versions
+        id: shared-lock
+        if: ${{ !cancelled() }}
+        continue-on-error: true
         run: python3 scripts/ci/check_gui_lock_shared.py --core rust/Cargo.lock --gui gui-wallet/src-tauri/Cargo.lock
       - name: The GUI wallet's lock holds the crypto-closure record
+        id: crypto-closure
+        if: ${{ !cancelled() }}
+        continue-on-error: true
         run: python3 scripts/ci/check_crypto_closure.py --lock gui-wallet/src-tauri/Cargo.lock
+      # `outcome` is each step's own result before continue-on-error;
+      # `conclusion` reads success for an advisory failure.
+      - name: Advisory report
+        if: ${{ !cancelled() }}
+        env:
+          PIN: ${{ steps.pin.outcome }}
+          SHARED_LOCK: ${{ steps.shared-lock.outcome }}
+          CRYPTO_CLOSURE: ${{ steps.crypto-closure.outcome }}
+          WALLET_REF: ${{ needs.wallet-ref.outputs.ref }}
+        run: |
+          failed=""
+          [ "$PIN" = "failure" ] && failed="$failed pin"
+          [ "$SHARED_LOCK" = "failure" ] && failed="$failed shared-lock"
+          [ "$CRYPTO_CLOSURE" = "failure" ] && failed="$failed crypto-closure"
+          {
+            echo "### The GUI wallet's pin (advisory until beta)"
+            echo
+            echo "- wallet: \`${WALLET_REF}\`"
+            echo "- pin: ${PIN}; shared lock: ${SHARED_LOCK}; crypto closure: ${CRYPTO_CLOSURE}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$failed" ]; then
+            echo "::warning title=GUI wallet pin (advisory until beta)::failed:$failed (see the step logs above)"
+          fi
 
   # A GUI wallet change to its shekyl-core edges reaches gui-pin only on the
   # next shekyl-core change under its paths. The nightly closes most of that
