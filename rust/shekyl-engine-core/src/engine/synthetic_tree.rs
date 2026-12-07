@@ -11,8 +11,6 @@
 //! the `local_keys` signing KATs) — the A4 reversion clause of
 //! `docs/design/CT5C_ASSEMBLER_CUTOVER.md`.
 
-use curve25519_dalek::edwards::CompressedEdwardsY;
-use curve25519_dalek::EdwardsPoint;
 use shekyl_curve_tree::{LeafSlot, WidePath};
 use shekyl_types::CurveTreeRoot;
 
@@ -32,19 +30,21 @@ pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafSlot]) -> CurveTre
     use shekyl_helioselene::Selene;
     use shekyl_multiexp::multiexp_vartime;
 
-    let leaves: Vec<(EdwardsPoint, EdwardsPoint, EdwardsPoint, [u8; 32])> = leaf_chunk
+    // Each point decodes through the group's own test: on the curve and
+    // torsion-free, as the tree's leaves are.
+    let decode = |bytes: &[u8; 32], what: &str| -> DfgEdwardsPoint {
+        Option::from(DfgEdwardsPoint::from_bytes(bytes))
+            .unwrap_or_else(|| panic!("{what} is a prime-order point"))
+    };
+    let leaves: Vec<(DfgEdwardsPoint, DfgEdwardsPoint, DfgEdwardsPoint, [u8; 32])> = leaf_chunk
         .iter()
         .map(|e| {
-            let o = CompressedEdwardsY(e.output_key)
-                .decompress()
-                .expect("output_key is on-curve");
-            let i = CompressedEdwardsY(e.key_image_gen)
-                .decompress()
-                .expect("key_image_gen is on-curve");
-            let c = CompressedEdwardsY(e.commitment)
-                .decompress()
-                .expect("commitment is on-curve");
-            (o, i, c, e.cm_x)
+            (
+                decode(&e.output_key, "output_key"),
+                decode(&e.key_image_gen, "key_image_gen"),
+                decode(&e.commitment, "commitment"),
+                e.cm_x,
+            )
         })
         .collect();
 
@@ -63,10 +63,7 @@ pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafSlot]) -> CurveTre
         Vec::with_capacity(needed);
 
     let mut g_idx = 0usize;
-    for (o, i, c, h_pqc) in &leaves {
-        let o_dfg = DfgEdwardsPoint(*o);
-        let i_dfg = DfgEdwardsPoint(*i);
-        let c_dfg = DfgEdwardsPoint(*c);
+    for (o_dfg, i_dfg, c_dfg, h_pqc) in leaves.iter().copied() {
         terms.push((
             <DfgEdwardsPoint as DivisorCurve>::to_xy(o_dfg)
                 .expect("output_key is on-curve")
@@ -89,7 +86,7 @@ pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafSlot]) -> CurveTre
         ));
         g_idx += 1;
         let h_pqc_field: <Selene as Ciphersuite>::F =
-            Option::from(<Selene as Ciphersuite>::F::from_repr(*h_pqc))
+            Option::from(<Selene as Ciphersuite>::F::from_repr(h_pqc))
                 .expect("h_pqc bytes must be canonical Selene scalar");
         terms.push((h_pqc_field, generators[g_idx]));
         g_idx += 1;

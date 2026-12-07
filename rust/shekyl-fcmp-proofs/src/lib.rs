@@ -26,17 +26,14 @@ use shekyl_ciphersuite::{
     group::{ff::PrimeField, GroupEncoding},
     Ciphersuite,
 };
-use shekyl_ed25519::{Ed25519, EdwardsPoint};
+use shekyl_ed25519::Ed25519;
 use shekyl_helioselene::{Helios, Selene};
 
 pub use fcmps;
 use fcmps::*;
 use shekyl_ec_gadgets::*;
 
-use shekyl_curve_generators::{
-    FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, HELIOS_HASH_INIT, PQC_LEAF_COMMITMENT_J, SELENE_HASH_INIT,
-    T,
-};
+use shekyl_curve_generators::{ed25519, HELIOS_HASH_INIT, SELENE_HASH_INIT};
 use shekyl_types::TxSignableHash;
 
 /// The Spend-Authorization and Linkability proof.
@@ -94,10 +91,10 @@ pub static FCMP_PARAMS: LazyLock<FcmpParams<Curves>> = LazyLock::new(|| {
         *HELIOS_HASH_INIT,
         // G, T, U, V, and the PQC leaf commitment blinding generator J (PL-D3)
         <Ed25519 as Ciphersuite>::generator(),
-        EdwardsPoint(*T),
-        EdwardsPoint(*FCMP_PLUS_PLUS_U),
-        EdwardsPoint(*FCMP_PLUS_PLUS_V),
-        EdwardsPoint(*PQC_LEAF_COMMITMENT_J),
+        *ed25519::T,
+        *ed25519::FCMP_PLUS_PLUS_U,
+        *ed25519::FCMP_PLUS_PLUS_V,
+        *ed25519::PQC_LEAF_COMMITMENT_J,
     )
     // Upstream `FcmpParams::new` is infallible (returns `Self`); it would panic
     // internally only on identity generators, which these fixed constants are not.

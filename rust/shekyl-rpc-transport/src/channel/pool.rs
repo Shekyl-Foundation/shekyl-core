@@ -24,6 +24,7 @@
 //! - **Generations.** A session is lent only in the generation it was born
 //!   in ([`Pool::renew`]). No permit moves from one session to another.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
@@ -33,7 +34,7 @@ use shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE;
 use shekyl_rpc_channel::SESSIONS_PER_CLIENT;
 use shekyl_rpc_grants::GrantSet;
 use tokio::runtime::Handle;
-use tokio::sync::{oneshot, watch, Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{oneshot, watch, OwnedSemaphorePermit, Semaphore};
 
 use super::handshake::ChannelTarget;
 use super::session::Session;
@@ -108,8 +109,82 @@ enum Look {
     Stopped(ChannelFault),
     /// A parked session of this generation.
     Lent(Lent),
-    /// Nothing: the lend waits for a session or a permit.
-    Wait,
+    /// Nothing parked: the lend has joined the waiters, and waits for a
+    /// session handed to it here or a permit, whichever comes first.
+    Wait(oneshot::Receiver<Lent>),
+}
+
+/// The lends waiting for a session, longest-waiting first. A session given
+/// back goes to the first that still waits, and is parked only when none
+/// does, so a lend that arrives later never takes a session from one that
+/// waits ([`Pool::park`], [`Pool::look`]). Not a count: nothing reads its
+/// length.
+struct Waiters<T> {
+    queue: VecDeque<oneshot::Sender<T>>,
+}
+
+impl<T> Default for Waiters<T> {
+    fn default() -> Self {
+        Self {
+            queue: VecDeque::new(),
+        }
+    }
+}
+
+impl<T> Waiters<T> {
+    /// Join at the back. Waiters that have left are cleared first, so the
+    /// queue holds no more than the lends waiting now and one per lend
+    /// that has left since the last join or hand-off.
+    fn join(&mut self) -> oneshot::Receiver<T> {
+        self.queue.retain(|waiter| !waiter.is_closed());
+        let (waiter, handed) = oneshot::channel();
+        self.queue.push_back(waiter);
+        handed
+    }
+
+    /// Hand `value` to the longest-waiting waiter still there. `Some`
+    /// gives it back when none is.
+    fn hand(&mut self, mut value: T) -> Option<T> {
+        while let Some(waiter) = self.queue.pop_front() {
+            match waiter.send(value) {
+                Ok(()) => return None,
+                Err(back) => value = back,
+            }
+        }
+        Some(value)
+    }
+}
+
+/// Leave the waiters, and take back what was handed meanwhile. After the
+/// close no hand-off can reach this waiter, so one either came before it
+/// and is read here, or goes to the next waiter.
+fn take_back<T>(handed: &mut oneshot::Receiver<T>) -> Option<T> {
+    handed.close();
+    handed.try_recv().ok()
+}
+
+/// A lend's place among the waiters ([`Waiters`]). However the lend ends
+/// its wait (a permit came first, the deadline passed, or the lend was
+/// dropped), a session handed to it in the meantime is not lost: the lend
+/// takes it ([`Self::leave`]), or the drop parks it again.
+struct Waiting<'p> {
+    pool: &'p Pool,
+    handed: oneshot::Receiver<Lent>,
+}
+
+impl Waiting<'_> {
+    /// Leave the waiters; the session handed meanwhile, if one was.
+    fn leave(&mut self) -> Option<Lent> {
+        take_back(&mut self.handed)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        if let Some(lent) = self.leave() {
+            self.pool.park(lent);
+        }
+    }
 }
 
 /// A parked session, when it was parked, and the generation it was born in.
@@ -132,8 +207,6 @@ pub struct Pool {
     /// The only count of this pool's sessions. A permit is one connection
     /// the node may count for this key, and its connection's task owns it.
     slots: Arc<Semaphore>,
-    /// Wakes a lend that waits at the cap when a session is parked.
-    parked: Notify,
     /// `true` until the upkeep task is dropped. The runtime drops that
     /// task when it shuts down. [`Self::unless_gone`] reads it.
     live: Arc<AtomicBool>,
@@ -166,6 +239,9 @@ struct PoolState {
     /// Where a pool asked to keep a session reports its stop
     /// ([`Pool::keep`]). `None` for a pool that never dials on its own.
     keeping: Option<watch::Sender<Option<ChannelFault>>>,
+    /// The lends waiting for a session. While one waits, no session this
+    /// pool would lend is parked: [`Pool::park`] hands it over instead.
+    waiting: Waiters<Lent>,
 }
 
 /// A session lent by the pool, with the generation it was born in. Given
@@ -341,7 +417,6 @@ impl Pool {
             request,
             runtime,
             slots: Arc::new(Semaphore::new(SESSIONS_PER_CLIENT)),
-            parked: Notify::new(),
             live: Arc::clone(&live),
             state: Mutex::new(PoolState::default()),
             me: me.clone(),
@@ -527,12 +602,15 @@ impl Pool {
     /// closed session (save on a transport that cannot end its writing
     /// side, `Connection::drive`).
     ///
-    /// Waiting lends are not queued for parked sessions. A session parked
-    /// wakes the longest-waiting lend, but a lend that looks before that
-    /// one runs takes the session first, and the woken lend waits on. It
-    /// keeps its place in the permits' queue for its whole wait, so it is
-    /// next for a permit; but with more callers than the cap and every
-    /// session busy, a lend can reach its deadline while others are served.
+    /// Waiting lends are served in the order they came, for sessions and
+    /// permits alike. A session given back goes to the longest-waiting lend
+    /// ([`Waiters`]), and a lend that arrives later finds nothing parked
+    /// while one waits. The lend checks a handed session again when it
+    /// takes it ([`Self::take_handed`]). Each lend asks for a permit once,
+    /// so it keeps its place in the permits' queue for its whole wait. A
+    /// lend fails
+    /// [`ChannelFault::PoolFull`] only when no session came back and no
+    /// permit came free before its deadline.
     ///
     /// # Errors
     ///
@@ -541,54 +619,77 @@ impl Pool {
     /// down; or why a new session did not open.
     async fn lend_session(&self) -> Result<Lent, ChannelFault> {
         let deadline = tokio::time::Instant::now() + HANDSHAKE_DEADLINE;
-        // One place in the permits' queue for the whole wait, so a lend
-        // woken for a session another took does not go to the back.
+        // One place in the permits' queue for the whole wait, however many
+        // times the lend looks.
         let acquiring = tokio::time::timeout_at(deadline, Arc::clone(&self.slots).acquire_owned());
         let mut acquiring = std::pin::pin!(acquiring);
-        let permit = loop {
-            let woken = self.parked.notified();
-            let mut woken = std::pin::pin!(woken);
-            match self.look(woken.as_mut()) {
+        loop {
+            let mut waiting = match self.look() {
                 Look::Stopped(stopped) => return Err(self.unless_gone(stopped)),
                 Look::Lent(lent) => return Ok(lent),
-                Look::Wait => {}
-            }
-            tokio::select! {
+                Look::Wait(handed) => Waiting { pool: self, handed },
+            };
+            let permit = tokio::select! {
                 biased;
-                () = woken => {}
-                permit = acquiring.as_mut() => {
-                    break permit
-                        .map_err(|_| ChannelFault::PoolFull)?
-                        .map_err(|_| ChannelFault::PoolFull)?;
+                Ok(lent) = &mut waiting.handed => match self.take_handed(lent)? {
+                    Some(lent) => return Ok(lent),
+                    // Renewed since the hand-off: look again.
+                    None => continue,
+                },
+                permit = acquiring.as_mut() => permit,
+            };
+            // A session handed as the permit came, or as the deadline
+            // passed, is lent if it still may be: the permit, if one came,
+            // goes back unused.
+            if let Some(lent) = waiting.leave() {
+                if let Some(lent) = self.take_handed(lent)? {
+                    return Ok(lent);
                 }
             }
-        };
-        self.open_session(permit).await
+            let permit = permit
+                .map_err(|_| ChannelFault::PoolFull)?
+                .map_err(|_| ChannelFault::PoolFull)?;
+            return self.open_session(permit).await;
+        }
     }
 
-    /// One look for a session by a lend that will wait if it finds none.
-    /// The lend is registered to be woken (`woken`, enabled here) before
-    /// it looks, so a session parked at any moment after the registration
-    /// wakes a registered lend ([`Self::wake_a_lend`]), the longest-waiting
-    /// first: each parking wakes one, and while any is registered two
-    /// parkings are not folded into one wake. With none registered, a
-    /// parking is stored for the next registration, which looks again.
-    ///
-    /// The stop and the parked session are read under one lock. A revocation
-    /// that lands between two locks would otherwise lend a session the pool
-    /// has already stopped. A dial reads the stop itself (`open_session`).
-    fn look(&self, woken: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>) -> Look {
-        woken.enable();
+    /// A session handed to this lend ([`Self::park`]), checked as a look
+    /// checks a parked one, now that the lend runs: a stop, a renewal, the
+    /// node's close or the end of the pool's runtime may have come since
+    /// the session was given back, or since it was handed. A stop is the
+    /// stop, said as a look and an open say it: [`ChannelFault::RuntimeGone`]
+    /// once the runtime has gone ([`Self::unless_gone`]). A session of an
+    /// earlier generation, or one whose connection has ended, is dropped
+    /// (`None`), and the lend looks again; it joins the waiters anew, at the
+    /// back, but keeps its place for a permit. A runtime that has gone has
+    /// ended every session's connection, so its session is dropped here,
+    /// and the lend's look or open says [`ChannelFault::RuntimeGone`].
+    fn take_handed(&self, lent: Lent) -> Result<Option<Lent>, ChannelFault> {
+        let current = {
+            let state = self.state();
+            if let Some(stopped) = state.stopped.clone() {
+                return Err(self.unless_gone(stopped));
+            }
+            state.generation
+        };
+        Ok((lent.generation == current && !lent.session.is_closed()).then_some(lent))
+    }
+
+    /// One look for a session by a lend. The stop, the parked sessions and
+    /// the waiters are read under one lock: a revocation that lands between
+    /// two locks would otherwise lend a session the pool has already
+    /// stopped, and a lend that finds nothing joins the waiters in the
+    /// same lock, so no session can be parked between its look and its
+    /// wait. A dial reads the stop itself (`open_session`).
+    fn look(&self) -> Look {
         let mut state = self.state();
         if let Some(stopped) = state.stopped.clone() {
             return Look::Stopped(stopped);
         }
-        take_idle(&mut state).map_or(Look::Wait, Look::Lent)
-    }
-
-    /// Wake one lend waiting for a session, for the session just parked.
-    fn wake_a_lend(&self) {
-        self.parked.notify_one();
+        match take_idle(&mut state) {
+            Some(lent) => Look::Lent(lent),
+            None => Look::Wait(state.waiting.join()),
+        }
     }
 
     /// `stop`, unless the pool's runtime has gone. A stop is a refusal of
@@ -672,15 +773,21 @@ impl Pool {
         self.park(lent);
     }
 
-    /// Park `lent` for the next lend, and wake a lend waiting at the cap.
-    /// One the node has closed is dropped. Its permit is its task's either
-    /// way, so nothing here counts.
+    /// Hand `lent` to the longest-waiting lend, or park it when none
+    /// waits. One the node has closed is dropped, and closes. A session
+    /// that may no longer be lent (one of an earlier generation,
+    /// [`Self::renew`], or any of a stopped pool) is dropped by whoever
+    /// takes it, under the pool's state as it is then: the waiting lend
+    /// ([`Self::take_handed`]) or a look ([`take_idle`]). Its permit is
+    /// its task's either way, so nothing here counts.
     fn park(&self, lent: Lent) {
         if lent.session.is_closed() {
             return;
         }
-        store_idle(&mut self.state(), lent);
-        self.wake_a_lend();
+        let mut state = self.state();
+        if let Some(lent) = state.waiting.hand(lent) {
+            store_idle(&mut state, lent);
+        }
     }
 
     /// A closed exchange can be the first evidence of revocation. The

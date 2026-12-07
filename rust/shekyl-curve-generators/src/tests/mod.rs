@@ -59,3 +59,39 @@ fn single_and_multithreaded_generators() {
         multi.generators.h_bold_slice()
     );
 }
+
+/// Each group generator is torsion-free (the checked constructor takes it),
+/// and it is the dalek generator it is named after: the unchecked wrap in
+/// `crate::ed25519` rests on both.
+#[test]
+fn the_group_generators_are_torsion_free() {
+    use shekyl_ed25519::EdwardsPoint;
+    let pairs: [(&str, &EdwardsPoint, &curve25519_dalek::EdwardsPoint); 5] = [
+        ("T", &crate::ed25519::T, &crate::T),
+        (
+            "FCMP_PLUS_PLUS_U",
+            &crate::ed25519::FCMP_PLUS_PLUS_U,
+            &crate::FCMP_PLUS_PLUS_U,
+        ),
+        (
+            "FCMP_PLUS_PLUS_V",
+            &crate::ed25519::FCMP_PLUS_PLUS_V,
+            &crate::FCMP_PLUS_PLUS_V,
+        ),
+        (
+            "PQC_LEAF_COMMITMENT_G_K",
+            &crate::ed25519::PQC_LEAF_COMMITMENT_G_K,
+            &crate::PQC_LEAF_COMMITMENT_G_K,
+        ),
+        (
+            "PQC_LEAF_COMMITMENT_J",
+            &crate::ed25519::PQC_LEAF_COMMITMENT_J,
+            &crate::PQC_LEAF_COMMITMENT_J,
+        ),
+    ];
+    for (name, group, dalek) in pairs {
+        assert_eq!(**group, *dalek, "{name} wraps its dalek generator");
+        let checked = Option::<EdwardsPoint>::from(EdwardsPoint::from_dalek(*dalek));
+        assert_eq!(checked, Some(*group), "{name} is torsion-free");
+    }
+}
