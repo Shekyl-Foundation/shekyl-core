@@ -332,6 +332,29 @@ impl Drop for RpcNumber {
     }
 }
 
+/// A held number is in the live list and no later draw returns it; once
+/// dropped it is gone from the list, and the other holder's stays.
+#[test]
+fn a_held_rpc_number_is_never_drawn_again_and_is_released_on_drop() {
+    let live = || {
+        LIVE_RPC_NUMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    };
+    let first = RpcNumber::draw(&[]);
+    assert!(live().contains(&first.0), "a drawn number is held");
+    let later: Vec<RpcNumber> = (0..PORT_DRAW_LIMIT).map(|_| RpcNumber::draw(&[])).collect();
+    assert!(
+        later.iter().all(|other| other.0 != first.0),
+        "a draw returned a number a live daemon holds"
+    );
+    let (released, kept) = (first.0, later[0].0);
+    drop(first);
+    assert!(!live().contains(&released), "a dropped number is released");
+    assert!(live().contains(&kept), "the other holders keep theirs");
+}
+
 /// A loopback TCP port this harness bound and never accepts.
 ///
 /// A [`Peering::Listening`] daemon's closed peer is this port, on
