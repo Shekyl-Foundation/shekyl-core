@@ -398,7 +398,11 @@ ARMED_SLOW=(
   # bundle, two daemons and two wallet servers. Every PR already runs the
   # wallet server's side against stand-in responders
   # (shekyl-wallet-rpc tests/http_daemon_identity.rs), so the real node's
-  # walk is nightly.
+  # walk is nightly. Observed red 2026-12-07 against binaries rebuilt with
+  # the pool not stopping at NotRecognised (fault.rs admission_stop):
+  # "the wallet dialled the node that did not recognise it again", 3
+  # connections for 1. Green 95 s on a build VM, debug test binary,
+  # release-profile daemons from cargo xtask build.
   engine::regtest_e2e::channel_identity::another_nodes_bundle_is_not_recognised_and_is_not_retried
 )
 
