@@ -6124,6 +6124,79 @@ the registered plateau arm against the abstract purse, so each derivation
 is marked to be repeated at the coupling half, on the production arm and
 the economy's purse.
 
+### 6.3 EUP-3 coupling, Round 0 — PROPOSED 2026-12-07, awaiting Rick's ruling
+
+The abstract purse pays 100/240 ≈ 0.42 SKL per shard per reward epoch. At the
+inherited zone the brief estimates 56, 1.25 and 0.016 SKL at years 1, 10 and
+30 respectively (A-honest, gross, as built). These are arithmetic estimates
+from the economy table. At year 10 the N = 90 estimate (0.60) is 1.44 times
+the abstract baseline, while the inherited estimate is three times baseline.
+Read the year-10 prediction separately for each zone.
+
+| Choice | Recommendation for ruling | Reason |
+| --- | --- | --- |
+| C-1 · Archive scale | **(a) Sample 240 closed shards.** Give the sample 240 times the economy's SKL per closed shard per epoch. Sample by calendar band in proportion to closed shards and retain each sampled shard's relative depth for the production reward weight. | A full-archive population would also need a defensible scaling rule for actors and their capital. Sampling preserves the purse per shard and makes the capital assumption explicit. |
+| C-2 · Time | **(a) Independent snapshots** at years 1, 2, 5, 10, 20, 30, 60, 100 and 135. Hold each year's conditions fixed while the population settles. Report seed spread and flag cells that fail to settle. | Nine snapshots locate coverage transitions. An epoch-by-epoch trajectory would then answer a specific question about the timing of a transition. |
+| C-3 · Purse source | **(b) Commit a small table and its digest.** The economics sim writes it. The staking sim reads it. Use two implementation PRs. | The writer can be checked against its fold independently. The reader can test population behavior and reproduce the pin vectors without running the economy. |
+| C-4 · Cost and capital | **Sweep both.** At each endowment, expressed in multiples of the 0.75 SKL bond, report the highest tested operating cost at which deep coverage holds and the next tested cost. Give both in SKL/shard/epoch and as fractions of that year's purse per shard. | Price and endowment are unmeasured. Report a one-sided bound when the grid finds just one side and show any disconnected covered intervals. |
+
+**Writer.** Use §5.38's gross A-honest and B, inherited zone and N = 90,
+`w_ref` 3,000, as-built and held-15% **emission** share. Nine years give
+72 keyed rows at the baseline traffic and economy seed. Convert `YearFig`'s
+per-block staker emission, fee-pool and penalty means to SKL per 10,000-block
+epoch. Their sum is the purse. Export the same fold's year-end circulating
+supply (generated less destroyed), archival bytes and bytes by age. Difference
+`burden::closed_shards` at cumulative byte boundaries to count closures in
+each band (last 10 years, preceding 30, older) and since the preceding
+**year**, including years omitted from the table. This assigns a boundary
+shard once and yields the year's mean closures per epoch.
+
+**Reader.** Print the digest, row key, three inflows, total purse, closed
+shards and scaled purse for each run. Compute R18's `emis_frac` as emission
+divided by total. Scale closures per epoch by 240/archive shards for sample
+turnover, carrying fractional arrivals across epochs. Use relative depth
+within the byte partition for reward and deep coverage. An empty calendar
+band has no holders-per-shard reading. Multiply per-byte storage and egress
+rates by `shekyl_types::SHARD_LENGTH` (3,000,000 bytes), charging L19i's
+three reads per challenged pair per epoch. Report the tested deep-coverage
+criterion (`cDeepU < 0.05`) beside the cost bracket.
+
+**Population measures.** Production is the default. Bond every held shard at
+0.75 SKL. Report holders per shard by band, a seat's annualized gross and
+net earnings per SKL of posted bond, and the archive-wide lock as a share of circulating supply
+(sum of real band counts × mean bonded holders × floor, divided by supply).
+At six holders everywhere this reproduces gate 7's lock on matching inputs. Sweep
+personas per operator and operators per provider. Measure deep under-target
+coverage, peak oldest-band undercoverage, re-replication time and recoverable
+slashes under a temporary provider outage, permanent operator exit, bad
+operator upgrade and rare small-operator hardware loss. For each snapshot
+report the §6.2 criteria and observed margins at the shipped floor, age
+weight, bond duration, failure window and release cooldown. Each L11–L19
+section will cite its replacement run and its predecessor's commit.
+
+**Before the fold, 2026-12-07.** The brief predicts exact five-seed pins,
+near-baseline year-10 coverage, slack year-1 capital, thin year-30 coverage,
+partial recovery at a held share, the oldest depth band losing coverage first,
+and a greater than 1,000-fold fall in yearly bond return (EC-1 through EC-7).
+Run both §6.1 pin tests at the reader head on the abstract purse. Two further
+predictions for matched A-honest, as-built cells: (1) at year 10 the inherited
+zone sustains a higher absolute break-even cost than N = 90 at the same
+nonbinding endowment, and (2) at year 1 in the inherited zone, the lowest
+endowment that can fund one shard will leave fewer bonded holders per shard
+than an endowment of ten floors, even at zero operating cost. Record both
+with the seed spread. The distance from a candidate zone to a ratchet edge
+(§5.39.2) remains a proposed EUP-4 measure.
+
+**Shard wording found at `4d0ad3378c`.** In
+[`STAKER_ARCHIVAL_SIM.md`](STAKER_ARCHIVAL_SIM.md), gate 7's early inputs
+equate block and shard growth, the emission-size estimate uses
+`height / 10_000`, and the L12 narrative and summary describe frontier growth
+in blocks. Gate 7's 2026-12-03 result already identifies the old block rule.
+The L19 summary and L19–L19j record use 200 storage IDs or transactions,
+including L19h's 3.92 MB cost input. The L19 opening dates that retired axis
+to `40f98fc44`. These passages identify predecessor assumptions for the
+L11–L19 report.
+
 ## 7. What this round does not decide
 
 The measurements feed one design round that is not opened here. Four open
