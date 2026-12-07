@@ -657,17 +657,18 @@ impl Pool {
     /// checks a parked one, now that the lend runs: a stop, a renewal, the
     /// node's close or the end of the pool's runtime may have come since
     /// the session was given back, or since it was handed. A stop is the
-    /// stop. A session of an earlier generation, or one whose connection
-    /// has ended, is dropped (`None`), and the lend looks again; it joins
-    /// the waiters anew, at the back, but keeps its place for a permit. A
-    /// runtime that has gone has ended every session's connection, so its
-    /// session is dropped here, and the lend's look or open says
-    /// [`ChannelFault::RuntimeGone`].
+    /// stop, said as a look and an open say it: [`ChannelFault::RuntimeGone`]
+    /// once the runtime has gone ([`Self::unless_gone`]). A session of an
+    /// earlier generation, or one whose connection has ended, is dropped
+    /// (`None`), and the lend looks again; it joins the waiters anew, at the
+    /// back, but keeps its place for a permit. A runtime that has gone has
+    /// ended every session's connection, so its session is dropped here,
+    /// and the lend's look or open says [`ChannelFault::RuntimeGone`].
     fn take_handed(&self, lent: Lent) -> Result<Option<Lent>, ChannelFault> {
         let current = {
             let state = self.state();
             if let Some(stopped) = state.stopped.clone() {
-                return Err(stopped);
+                return Err(self.unless_gone(stopped));
             }
             state.generation
         };

@@ -1066,6 +1066,51 @@ fn a_session_handed_as_the_runtime_ends_is_not_lent() {
     drop(held);
 }
 
+/// **A stopped pool whose runtime has gone tells a handed lend so.** The
+/// pool lives on its own runtime, full to the cap; a lend waits, polled on
+/// the node's runtime; a session is given back, which hands it over; the
+/// pool stops (a revocation), and then its runtime shuts down, before the
+/// waiting lend runs again. The lend is told `RuntimeGone`, whose remedy is
+/// a restart, as a look and an open would tell it, not the revocation,
+/// whose remedy (connect again) cannot help. Red edit: in
+/// `Pool::take_handed`, return the stop without `unless_gone`.
+#[test]
+fn a_stopped_pool_whose_runtime_has_gone_tells_a_handed_lend_so() {
+    let node = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("the node's runtime");
+    let home = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("the pool's runtime");
+    let served = node.block_on(Served::start(false));
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::View]);
+    let (pool, mut held) = home.block_on(async {
+        let pool = pool_to(&served, key, Preset::View.grants());
+        let held = at_the_cap(&served, &pool, &fingerprint).await;
+        (pool, held)
+    });
+    let waiting = node.block_on(a_waiting_lend(&pool));
+    pool.give_back(held.pop().expect("held"));
+    pool.stop_for_test(client::ChannelFault::Revoked { fingerprint });
+    drop(home);
+    let answered = node.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the waiting lend is answered")
+    });
+    match answered {
+        Ok(_) => panic!("a stopped pool whose runtime had gone lent a session"),
+        Err(fault) => assert_eq!(fault, client::ChannelFault::RuntimeGone),
+    }
+    drop(held);
+}
+
 /// **A session handed to a lend that is then dropped is parked again**,
 /// not closed. At the cap, a lend waits. A session is given back, which
 /// hands it to that lend, and the lend is dropped before it runs again
