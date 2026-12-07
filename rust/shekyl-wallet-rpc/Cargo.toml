@@ -78,6 +78,10 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 # The audit that holds `log-category`'s keys to what `shekyl-wallet-rpc` logs under.
 shekyl-logging = { path = "../shekyl-logging", features = ["audit"] }
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
+# The handshake's message lengths, for the responder whose proof is not the
+# node's (tests/http_daemon_identity.rs). The production edge reaches it
+# through shekyl-rpc-transport already.
+shekyl-rpc-channel = { path = "../shekyl-rpc-channel" }
 tokio = { version = "1", features = ["full", "test-util"] }
 # The receive-row projection tests build a real `TransferDetails` through
 # the scanner's `test-utils` constructor (same edge shekyl-engine-state's

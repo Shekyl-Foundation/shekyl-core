@@ -202,6 +202,25 @@ impl RegtestSchedule {
     }
 }
 
+/// A wallet binary's channel to a node: the endpoint it dials, the bundle
+/// it holds for the node, and its own key file.
+pub(super) struct ChannelClient {
+    pub(super) endpoint: std::net::SocketAddr,
+    pub(super) bundle_file: PathBuf,
+    pub(super) key_file: PathBuf,
+}
+
+impl ChannelClient {
+    /// The flags that point a wallet binary at this channel.
+    pub(super) fn configure(&self, cmd: &mut Command) {
+        cmd.args(["--daemon-endpoint", &self.endpoint.to_string()])
+            .arg("--daemon-bundle-file")
+            .arg(&self.bundle_file)
+            .arg("--rpc-key-file")
+            .arg(&self.key_file);
+    }
+}
+
 pub(super) struct RegtestDaemon {
     child: Child,
     /// The daemon's `data-dir`. The full-disk gate, Linux only, names
@@ -1624,22 +1643,31 @@ impl RegtestDaemon {
         panic!("{context}: {err}; daemon log tail:\n{}", self.log_tail());
     }
 
-    /// Create a private client identity and enroll it through this instance's owner leg.
-    fn enrolled_client(
-        &self,
-        dir: &Path,
-        ceiling: shekyl_rpc_types::wire::rpc::CeilingWord,
-    ) -> (std::net::SocketAddr, std::path::PathBuf, std::path::PathBuf) {
-        use shekyl_rpc_client::wire::{RpcBundleShow, RpcClientAdd};
-        use shekyl_rpc_transport::channel::{bundle_text, create_client_key};
-        use shekyl_rpc_types::{hash::HashHex, kinds::NoParams, wire::rpc::ClientCeiling};
-        let port = self.channel_port.expect("current daemon channel");
+    /// This node's public bundle, exported through its owner leg and written
+    /// to `daemon.bundle` in `dir`, as an operator hands it to a client.
+    pub(super) fn bundle_file(&self, dir: &Path) -> PathBuf {
+        use shekyl_rpc_client::wire::RpcBundleShow;
+        use shekyl_rpc_transport::channel::bundle_text;
         let bundle = self
             .owner
             .call::<RpcBundleShow>(&NoParams, shekyl_rpc_transport::local::CALL_WITHIN)
             .expect("owner exports the bundle");
         let bundle_file = dir.join("daemon.bundle");
         std::fs::write(&bundle_file, bundle_text(&bundle.bundle.0)).unwrap();
+        bundle_file
+    }
+
+    /// Create a private client identity and enroll it through this instance's owner leg.
+    fn enrolled_client(
+        &self,
+        dir: &Path,
+        ceiling: shekyl_rpc_types::wire::rpc::CeilingWord,
+    ) -> ChannelClient {
+        use shekyl_rpc_client::wire::RpcClientAdd;
+        use shekyl_rpc_transport::channel::create_client_key;
+        use shekyl_rpc_types::wire::rpc::ClientCeiling;
+        let port = self.channel_port.expect("current daemon channel");
+        let bundle_file = self.bundle_file(dir);
         let key_file = dir.join("client.key");
         let key = create_client_key(&key_file).unwrap();
         self.owner
@@ -1651,11 +1679,11 @@ impl RegtestDaemon {
                 shekyl_rpc_transport::local::CALL_WITHIN,
             )
             .expect("owner enrolls the subprocess");
-        (
-            std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        ChannelClient {
+            endpoint: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             bundle_file,
             key_file,
-        )
+        }
     }
 
     pub(super) fn configure_channel(
@@ -1664,12 +1692,7 @@ impl RegtestDaemon {
         dir: &Path,
         ceiling: shekyl_rpc_types::wire::rpc::CeilingWord,
     ) {
-        let (endpoint, bundle_file, key_file) = self.enrolled_client(dir, ceiling);
-        cmd.args(["--daemon-endpoint", &endpoint.to_string()])
-            .arg("--daemon-bundle-file")
-            .arg(bundle_file)
-            .arg("--rpc-key-file")
-            .arg(key_file);
+        self.enrolled_client(dir, ceiling).configure(cmd);
     }
 
     /// Run one §13 word through `shekyl-cli` against this daemon.
@@ -8152,8 +8175,11 @@ async fn handlers_apply_their_own_request_caps() {
     // The production wallet must handle a reserve larger than a single bounded
     // request. Exercise its real reader on an enrolled wallet channel.
     let dir = shekyl_os_account::test_fixture::tempdir().unwrap();
-    let (endpoint, bundle_file, key_file) =
-        daemon.enrolled_client(dir.path(), wire::rpc::CeilingWord::Wallet);
+    let ChannelClient {
+        endpoint,
+        bundle_file,
+        key_file,
+    } = daemon.enrolled_client(dir.path(), wire::rpc::CeilingWord::Wallet);
     let wallet = shekyl_rpc_transport::DaemonTarget::Channel {
         network: shekyl_network::Network::Regtest,
         node: shekyl_rpc_transport::channel::RemoteNode {
@@ -8288,6 +8314,9 @@ mod send_durable;
 
 #[path = "regtest_e2e_wallet_server.rs"]
 mod wallet_server;
+
+#[path = "regtest_e2e_channel_identity.rs"]
+mod channel_identity;
 
 #[path = "regtest_e2e_balance.rs"]
 mod balance;
