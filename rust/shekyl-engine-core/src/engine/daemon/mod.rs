@@ -296,8 +296,18 @@ impl Rpc for DaemonClient {
     }
 }
 
+impl crate::engine::prpc::WalletChainReader for DaemonClient {}
+
 impl DaemonEngine for DaemonClient {
     type Error = RpcError;
+
+    fn bounded(&self, within: std::time::Duration) -> Self {
+        Self {
+            inner: self.inner.bounded(within),
+            expectation: self.expectation.clone(),
+            checked: std::sync::Arc::clone(&self.checked),
+        }
+    }
 
     fn verify_identity(&self) -> impl Send + Future<Output = Result<(), RpcError>> {
         self.ensure_identity()
@@ -488,6 +498,45 @@ mod tests {
             RpcError::IdentityMismatch(mismatch) => *mismatch,
             other => panic!("expected an identity refusal, got {other:?}"),
         }
+    }
+
+    /// A persona read's client (RT-W12) is the wallet's client under the
+    /// read's own bound, sharing the wallet's identity verdict: a daemon the
+    /// wallet has verified is not asked again. Red edit: give `bounded` a
+    /// fresh verdict cell, and the read asks `version` a second time.
+    #[tokio::test]
+    async fn a_bounded_client_keeps_its_bound_and_the_wallets_verdict() {
+        let reply = version_reply(|_| {});
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let node = {
+            let asked = std::sync::Arc::clone(&asked);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        let client = DaemonClient::verifying(node.transport(), mainnet_expectation());
+        client.ensure_identity().await.expect("the wallet verifies");
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "the subject: one version read"
+        );
+
+        let reader = client.bounded(std::time::Duration::from_secs(60));
+        let DaemonTransport::ThisComputer(local) = &reader.inner else {
+            panic!("the owner socket's client re-bounds the owner socket");
+        };
+        assert_eq!(local.bound(), std::time::Duration::from_secs(60));
+        reader
+            .ensure_identity()
+            .await
+            .expect("the wallet's verdict");
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "the read shares the wallet's verdict and asks nothing"
+        );
     }
 
     #[tokio::test]

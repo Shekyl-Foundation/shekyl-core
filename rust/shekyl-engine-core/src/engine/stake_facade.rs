@@ -165,22 +165,20 @@ where
         Engine::drain_balance_aggregate(engine).await
     }
 
-    /// Start P-scan iff this wallet is a staker. `node` is the wallet's own
-    /// node: signing a stake at its due block fills the shards it owes from it.
+    /// Start P-scan iff this wallet is a staker. Signing a stake at its due
+    /// block fills the shards it owes from the wallet's own daemon.
     pub async fn start_pscan_if_staker(
         engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-        node: &shekyl_rpc_transport::DaemonTarget,
     ) -> Result<Option<PScanHandle>, PScanStartError> {
-        Engine::start_pscan_if_staker(engine, node).await
+        Engine::start_pscan_if_staker(engine).await
     }
 
     /// Start the serving host iff this wallet is a staker with an active persona.
     pub async fn start_serving_if_staker(
         engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-        daemon: &shekyl_rpc_transport::DaemonTarget,
         tor_file: &crate::TorFile,
     ) -> Result<Option<ServingHandle>, ServingStartError> {
-        Engine::start_serving_if_staker(engine, daemon, tor_file).await
+        Engine::start_serving_if_staker(engine, tor_file).await
     }
 }
 
@@ -193,16 +191,15 @@ where
     P: PendingTxEngine,
     Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>: Send + Sync,
 {
-    /// First-stake bond assemble (W2 resume / first call). `node` is the
-    /// wallet's daemon target: the fill reads the shards the bond owes from
-    /// it on loopback before anything is posted (`WSS-Q4`).
+    /// First-stake bond assemble (W2 resume / first call). The fill reads
+    /// the shards the bond owes from the wallet's own daemon before anything
+    /// is posted (`WSS-Q4`).
     pub async fn first_stake(
         engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
-        node: &shekyl_rpc_transport::DaemonTarget,
         slot: u32,
         posture: StakePosture,
     ) -> Result<FirstStakeOutcome, FirstStakeError> {
-        Engine::first_stake(engine, node, slot, posture).await
+        Engine::first_stake(engine, slot, posture).await
     }
 }
 

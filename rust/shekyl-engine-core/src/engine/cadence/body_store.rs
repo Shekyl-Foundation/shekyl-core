@@ -91,7 +91,6 @@ impl BodyStoreLeg {
     /// body store's (none for a wallet without one).
     pub(crate) fn new<S, D, L, E, R, P>(
         engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-        daemon: shekyl_rpc_transport::DaemonTarget,
         alarms: ShardAlarms,
     ) -> Self
     where
@@ -118,7 +117,6 @@ impl BodyStoreLeg {
         let state = Arc::new(Mutex::new(ReconcileState::default()));
         let pass = move |tip: u64, suspects: BTreeSet<ShardId>| {
             let engine = Weak::clone(&engine);
-            let daemon = daemon.clone();
             let alarms = alarms.clone();
             let state = Arc::clone(&state);
             async move {
@@ -126,9 +124,7 @@ impl BodyStoreLeg {
                     return PassEnd::EngineGone;
                 };
                 let mut state = state.lock().await;
-                match Engine::reconcile_bodies(engine, &daemon, tip, &suspects, &mut state, &alarms)
-                    .await
-                {
+                match Engine::reconcile_bodies(engine, tip, &suspects, &mut state, &alarms).await {
                     Ok(()) => PassEnd::Ran,
                     Err(e) => {
                         tracing::warn!(

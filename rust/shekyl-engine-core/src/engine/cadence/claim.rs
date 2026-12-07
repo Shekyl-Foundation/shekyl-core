@@ -40,7 +40,8 @@ use super::{CadenceLeg, WeakEngine};
 /// hour.
 pub(crate) const CLAIM_FAULT_ALARM_THRESHOLD: u32 = 3;
 
-/// Request timeout for the claim leg's loopback claim-source transport.
+/// The bound on each of the claim leg's claim-source reads, on the
+/// wallet's daemon re-bounded for them.
 const CLAIM_RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Leg 3's cross-tick state, shared between fires through an `Arc<Mutex>`
@@ -99,10 +100,10 @@ pub(crate) struct ClaimLegState {
 ///    registration.
 /// 4. **Fee + transport:** the daemon's live fee snapshot, refused by name
 ///    when unusable; the claim is priced on its own weight from it
-///    ([`Engine::submit_emission_claim`]). The claim-source fetch rides
-///    [`open_chain_reader`](super::super::prpc::open_chain_reader): this
-///    computer, or an enrolled channel. A plaintext address on another
-///    computer is a named, alarmable refusal.
+///    ([`Engine::submit_emission_claim`]). The claim-source fetch rides the
+///    wallet's own daemon, re-bounded for it
+///    ([`DaemonEngine::bounded`](super::super::traits::DaemonEngine::bounded)):
+///    this computer, or an enrolled channel (RT-W12).
 /// 5. **Dispatch** through [`Engine::submit_emission_claim`] — the CB-3
 ///    seam, persist-before-dispatch and the audited submitter choke point
 ///    included.
@@ -120,10 +121,6 @@ where
     P: PendingTxEngine,
 {
     pub(crate) engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-    /// The wallet's daemon target the claim-source fetch rides (this
-    /// computer, or a loopback address) — the same embedder-supplied target
-    /// leg 2 serves over.
-    pub(crate) daemon: shekyl_rpc_transport::DaemonTarget,
     /// The wallet's board ([`Engine::operator_alarms`](crate::engine::Engine::operator_alarms)),
     /// which the driver and every serving start share.
     pub(crate) alarms: Arc<OperatorAlarms>,
@@ -235,7 +232,6 @@ where
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
-        let target = self.daemon.clone();
         let alarms = Arc::clone(&self.alarms);
         let state = Arc::clone(&self.state);
         Box::pin(async move {
@@ -286,18 +282,7 @@ where
                 Ok(estimates) => estimates,
                 Err(e) => return claim_fault(&state, &alarms, settled, &e.into()),
             };
-            let claim_rpc =
-                match super::super::prpc::open_chain_reader(&target, CLAIM_RPC_TIMEOUT).await {
-                    Ok(rpc) => rpc,
-                    Err(error) => {
-                        tracing::warn!(
-                            error = %error,
-                            detail = error.detail(),
-                            "epoch-claim leg: the claim source could not be opened"
-                        );
-                        return claim_fault(&state, &alarms, settled, &error);
-                    }
-                };
+            let claim_rpc = daemon.bounded(CLAIM_RPC_TIMEOUT);
 
             match Engine::submit_emission_claim(
                 engine,

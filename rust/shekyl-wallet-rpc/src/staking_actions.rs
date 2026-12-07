@@ -263,15 +263,12 @@ pub(crate) async fn unstake(
 ) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "unstake")?;
 
-    // One short tenant hold for both the engine handle and the embedder's
-    // daemon endpoint (the exit's record fetch rides the ① local-posture
-    // transport built from it — the serving-start shape).
-    let (shared, daemon) = {
+    // The exit's record fetch reads the engine's own daemon (RT-W12).
+    let shared = {
         let state = tenants.lock().await;
-        let shared = state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?;
-        (shared, state.daemon.clone())
+        state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?
     };
-    let outcome = StakeFacade::unstake(shared, &daemon).await?;
+    let outcome = StakeFacade::unstake(shared).await?;
     let result = match outcome {
         UnstakeOutcome::Broadcast { tx_hash } => UnstakeResult::Broadcast {
             tx_hash: tx_hash.to_string(),

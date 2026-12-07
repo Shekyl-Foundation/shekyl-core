@@ -27,10 +27,9 @@
 //! chain up to that horizon; a market bond owes the shards it names, each of
 //! which must be final.
 //!
-//! **Where the bytes come from.** The wallet's configured node
-//! ([`open_chain_reader`]): this computer, or
-//! an enrolled channel. A plaintext address on another computer is a typed
-//! refusal. A shard the node has already discarded answers `archived`
+//! **Where the bytes come from.** The wallet's own node, through the
+//! wallet's connection re-bounded for the fill
+//! ([`DaemonEngine::bounded`]): this computer, or an enrolled channel. A shard the node has already discarded answers `archived`
 //! (`SB-Q2`), and its bodies come back only through the node's recovery
 //! fetch (§6.5.4, the `WSS-Q9` handoff), which is not built, so it is a
 //! refusal that says so.
@@ -45,13 +44,12 @@ use shekyl_archival_retention::{
 };
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_cursor::ArchivalFold;
-use shekyl_rpc_transport::DaemonTarget;
 use shekyl_types::{BlockCount, BlockHeight, ShardId};
 use tokio::sync::RwLock;
 
 use std::sync::Arc;
 
-use super::prpc::{open_chain_reader, ChainOpen};
+use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::start::load_pscan_state_for_engine;
 use super::signer::EngineSignerKind;
@@ -60,8 +58,9 @@ use super::stake_engine::fill::{fill_shard, ShardFillError};
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
 
-/// The loopback transport's per-request timeout for the fill's reads. A
-/// `tx_list` of a hundred whole bodies from the wallet's own node.
+/// The bound on each of the fill's reads, on the wallet's connection
+/// re-bounded for it ([`DaemonEngine::bounded`]): a `tx_list` of a hundred
+/// whole bodies from the wallet's own node.
 const FILL_RPC_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Holdings whose every owed shard the persona body store holds: the only
@@ -209,8 +208,8 @@ pub(crate) enum MarketFillError {
 /// scan's fold and frontier, and the finality horizon. The reconcile
 /// (`body_reconcile`) reads the same, so the two cannot disagree about what
 /// is final or where a shard's blocks are.
-pub(crate) struct FillContext {
-    rpc: shekyl_rpc_transport::DaemonTransport,
+pub(crate) struct FillContext<R> {
+    rpc: R,
     pub(crate) bodies: BodyStoreHandle,
     pub(crate) fold: ArchivalFold,
     pub(crate) scanned: BlockHeight,
@@ -218,9 +217,9 @@ pub(crate) struct FillContext {
     pub(crate) final_horizon: BlockHeight,
 }
 
-impl FillContext {
+impl<R: WalletChainReader> FillContext<R> {
     /// The daemon this fill reads.
-    pub(crate) fn rpc(&self) -> &shekyl_rpc_transport::DaemonTransport {
+    pub(crate) fn rpc(&self) -> &R {
         &self.rpc
     }
 
@@ -329,26 +328,21 @@ where
     P: PendingTxEngine,
     Self: Send + Sync,
 {
-    /// Read what a fill needs: the loopback transport to `daemon`, the
-    /// stake engine's body store, the scan's sealed fold, and the finality
-    /// horizon at the daemon's claimed tip.
+    /// Read what a fill needs: the wallet's daemon re-bounded for the fill,
+    /// the stake engine's body store, the scan's sealed fold, and the
+    /// finality horizon at the daemon's claimed tip.
     pub(crate) async fn fill_context(
         self_arc: Arc<RwLock<Self>>,
-        daemon: &DaemonTarget,
-    ) -> Result<FillContext, FillFailure> {
-        let rpc = open_chain_reader(daemon, FILL_RPC_TIMEOUT).await.map_err(
-            |ChainOpen { fault, detail }| {
-                tracing::warn!(%detail, "the fill could not open the channel");
-                FillFailure::Daemon { fault, detail }
-            },
-        )?;
-        let bodies = {
+    ) -> Result<FillContext<D>, FillFailure> {
+        let (rpc, bodies) = {
             let g = self_arc.read().await;
-            g.stake_handle()
+            let bodies = g
+                .stake_handle()
                 .map(|stake| stake.bodies.clone())
                 .ok_or_else(|| FillFailure::ScanStateUnreadable {
                     detail: "no stake engine is running".to_owned(),
-                })?
+                })?;
+            (g.daemon().bounded(FILL_RPC_TIMEOUT), bodies)
         };
         let (fold, scanned) = match load_pscan_state_for_engine(self_arc).await.map_err(|e| {
             FillFailure::ScanStateUnreadable {
@@ -387,7 +381,6 @@ where
     /// [`CompleteTreeFillError`]; nothing is posted on any of them.
     pub(crate) async fn fill_complete_tree(
         self_arc: Arc<RwLock<Self>>,
-        daemon: &DaemonTarget,
         holdings: HoldingsDescriptor,
     ) -> Result<FilledHoldings, CompleteTreeFillError> {
         assert_eq!(
@@ -395,7 +388,7 @@ where
             HoldingsKind::CompleteTree,
             "fill_complete_tree takes CompleteTree holdings"
         );
-        let ctx = Self::fill_context(self_arc, daemon).await?;
+        let ctx = Self::fill_context(self_arc).await?;
         if ctx.scanned < ctx.final_horizon {
             return Err(CompleteTreeFillError::ScanBehind {
                 scanned: ctx.scanned,
@@ -420,7 +413,6 @@ where
     /// [`MarketFillError`]; nothing is posted on any of them.
     pub(crate) async fn fill_market(
         self_arc: Arc<RwLock<Self>>,
-        daemon: &DaemonTarget,
         holdings: HoldingsDescriptor,
     ) -> Result<FilledHoldings, MarketFillError> {
         assert_eq!(
@@ -428,7 +420,7 @@ where
             HoldingsKind::ShardSetCompact,
             "fill_market takes shard-set holdings"
         );
-        let ctx = Self::fill_context(self_arc, daemon).await?;
+        let ctx = Self::fill_context(self_arc).await?;
         let shards: Vec<ShardId> = holdings
             .shard_ids
             .as_slice()
