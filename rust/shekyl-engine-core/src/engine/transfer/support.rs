@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use shekyl_curve_tree::{
     AssembleInput, ClientError, CommitmentBytes, OneTimePubkey, StoreOpenFault,
 };
-use shekyl_engine_state::TransferDetails;
+use shekyl_engine_state::{SpendHorizon, TransferDetails};
 use shekyl_tx_builder::SignFault;
 
 use super::super::curve_tree_actor::CurveTreeHandleError;
@@ -19,6 +19,7 @@ use super::super::diagnostics::{
 };
 use super::super::error::{FeeEstimatorError, SendError, SignerError};
 use super::super::pending::ReservationId;
+use super::super::spend_readiness::SpendReadiness;
 
 use super::types::{PendingTxState, ReanchorError};
 
@@ -51,37 +52,43 @@ pub(super) fn with_pending_tx_state_mut<R>(
     f(&mut state)
 }
 
-/// Spend-time gate on curve-tree membership coverage (CT-5 §3.2.1 D1/D3).
+/// Spend-time gate on curve-tree membership coverage (CT-5 §3.2.1 D1/D3, `CA-7`).
 ///
-/// The spendable set is capped at `min(synced_height, tree_cursor)` so a wallet
-/// whose ledger tip has outrun the curve tree — an adopting wallet, or any
-/// wallet whose `.curvetree` store was rebuilt — does not select outputs for
-/// which the local tree cannot yet assemble a membership path. Coverage is
-/// keyed on the output's `eligible_height` (the height at which it enters the
-/// tree and `is_spendable` already admits it), so this gate is exactly the
-/// curve-tree projection of `min(synced_height, tree_cursor)`.
-#[derive(Clone, Copy)]
+/// A wallet whose ledger tip has outrun its curve tree (an adopting wallet,
+/// or one whose `.curvetree` store was rebuilt) must not select outputs the
+/// local tree cannot yet assemble a membership path for. With a tree, an
+/// output is selected only when [`SpendReadiness::serves`] it: the tree's
+/// snapshot ring holds the spend's reference block, and the tree holds the
+/// output registered and resolved. The balance applies the same predicate. The
+/// wallet's load and every refresh register what it holds, and the spend path
+/// never registers or rebuilds (`CA-7`, Rick 2026-12-04), so an output not yet
+/// served is one the tree has not caught up to: it waits, still syncing, with
+/// the rebuild's money ([`SendError::SpendUnavailableRebuilding`]).
+#[derive(Clone)]
 pub(super) enum TreeSpendGate {
     /// No curve tree wired into this builder (direct-construction unit tests).
     /// The gate is inert; every matured output is selectable (pre-4b behavior).
     Unenforced,
-    /// Curve tree present, with the last-ingested height it reported. An output
-    /// is tree-covered iff its `eligible_height <= covered_through`;
-    /// `covered_through == None` means the tree is fresh/empty and covers
-    /// nothing (the adopting-wallet pre-backfill state).
-    Enforced {
-        covered_through: Option<shekyl_types::BlockHeight>,
-    },
+    /// Curve tree present, with what it could serve when the build read it.
+    Enforced(std::sync::Arc<SpendReadiness>),
 }
 
 impl TreeSpendGate {
-    /// Whether an output maturing at `eligible_height` is covered by the tree.
-    pub(super) fn covers(self, eligible_height: shekyl_types::BlockHeight) -> bool {
+    /// Whether the tree can anchor a spend at `height`.
+    pub(super) fn covers(&self, height: shekyl_types::BlockHeight) -> bool {
         match self {
             TreeSpendGate::Unenforced => true,
-            TreeSpendGate::Enforced { covered_through } => {
-                covered_through.is_some_and(|cap| eligible_height <= cap)
-            }
+            TreeSpendGate::Enforced(readiness) => readiness.covers(height),
+        }
+    }
+
+    /// Whether a spend at `horizon` can be served `td`'s path
+    /// ([`SpendReadiness::serves`]). The inert gate asks only that the
+    /// horizon anchors a reference.
+    pub(super) fn serves(&self, horizon: SpendHorizon, td: &TransferDetails) -> bool {
+        match self {
+            TreeSpendGate::Unenforced => horizon.reference().is_some(),
+            TreeSpendGate::Enforced(readiness) => readiness.serves(horizon, td),
         }
     }
 }
@@ -163,18 +170,20 @@ fn client_reanchor_class(err: &ClientError) -> ClientReanchorClass {
         // reconcile step, and a new outcome submit cannot honor would be a
         // remedy in name only. The reservation stays; the registrant owns
         // the reconcile.
-        // `ReferenceOutsideSnapshotRing` meets a height
-        // `two_sided_reference_height` already chose, at most `REBUILD_AT`
-        // behind the tip. The ring covers
+        // `SnapshotRingHole` and `ReferenceBelowSnapshotRing` meet a height
+        // `two_sided_reference_height` already chose from the tree's own
+        // tip, at most `REBUILD_AT` behind it. The ring covers
         // `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`. A miss inside that window is
-        // a hole, and retrying the same height does not write the row.
+        // a hole, and retrying the same height does not write the row; a
+        // ring that does not reach that far back is the same defect.
         // `ReferenceResyncing` is the actor-stopped outcome, which this is
         // not: the actor answered.
         ClientError::PathRootMismatch { .. }
         | ClientError::CaptureIdentitiesIncomplete { .. }
         | ClientError::OwnedPositionDrift { .. }
         | ClientError::CaptureMissing { .. }
-        | ClientError::ReferenceOutsideSnapshotRing { .. } => ClientReanchorClass::Terminal,
+        | ClientError::ReferenceBelowSnapshotRing { .. }
+        | ClientError::SnapshotRingHole { .. } => ClientReanchorClass::Terminal,
         // A body that does not decode is corruption: delete the store and
         // rebuild it. Io, a lock held elsewhere, and an internal fault have
         // different remedies, and they stay on the reselection arm below.
@@ -415,15 +424,21 @@ mod reanchor_classification_tests {
     /// The actor answered. The reservation stays.
     #[test]
     fn a_hole_in_the_snapshot_ring_keeps_the_reservation() {
-        let err = CurveTreeHandleError::Client(ClientError::ReferenceOutsideSnapshotRing {
-            height: shekyl_curve_tree::BlockHeight::from_raw(5),
-        });
-        match map_handle_err_to_reanchor(&err) {
-            ReanchorError::Failed(_) => {}
-            other => panic!(
-                "a missing snapshot at the fresh reference is a hole, not a \
-                 cue to pick another input or to wait for a resync; got {other:?}"
-            ),
+        let height = shekyl_curve_tree::BlockHeight::from_raw(5);
+        for missed in [
+            ClientError::SnapshotRingHole { height },
+            ClientError::ReferenceBelowSnapshotRing {
+                height,
+                oldest: shekyl_curve_tree::BlockHeight::from_raw(6),
+            },
+        ] {
+            match map_handle_err_to_reanchor(&CurveTreeHandleError::Client(missed)) {
+                ReanchorError::Failed(_) => {}
+                other => panic!(
+                    "a missing snapshot at the fresh reference is a hole, not a \
+                     cue to pick another input or to wait for a resync; got {other:?}"
+                ),
+            }
         }
     }
 

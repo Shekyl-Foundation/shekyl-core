@@ -131,7 +131,7 @@ impl Executor {
     }
 
     /// The per-block profile as of now: the sink's counters and the
-    /// hasher's derives.
+    /// hasher's reading.
     #[must_use]
     pub fn artifact(&self) -> shekyl_chain_ingest::MetricsArtifact {
         self.pow.artifact()

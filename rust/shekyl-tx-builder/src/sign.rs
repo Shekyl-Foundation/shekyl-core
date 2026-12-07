@@ -27,7 +27,7 @@ use shekyl_crypto_pq::output::spend_key_image;
 use shekyl_crypto_pq::output::EncryptedOutputField;
 use shekyl_ct_balance::{verify_ct_balance, InputTerm, OutputTerm, PseudoOutBlinds};
 use shekyl_curve_primitives::Commitment;
-use shekyl_fcmp::proof::{self, BranchLayer, ProveError, ProveInput, ProveResult};
+use shekyl_fcmp::proof::{self, ProveError, ProveInput, ProveResult};
 use shekyl_fcmp::{PqcKeyScalar, PqcLeafScalar};
 
 use crate::leaf_chunk::chunk_opening;
@@ -725,14 +725,14 @@ pub(crate) struct SpendProofInput {
 
 /// The `SpendInput → ProveInput` field conversion — one definition for the
 /// full-path signer (step 6, per-input balanced blind) and the
-/// membership-only backing leg (zero blind), so the leaf-chunk/branch-layer
-/// marshaling cannot drift between the two proving paths.
+/// membership-only backing leg (zero blind), so the path's hand-off cannot
+/// drift between the two proving paths.
 ///
 /// Re-derives the input's own PQC leaf commitment and blind (`PL-D3`) from
 /// `combined_ss` / `output_index` — the derivation that produced the
 /// output's `0x07` entry — and refuses with
 /// [`TxBuilderError::PqcLeafMismatch`] when the chain's leaf (this output's
-/// entry in `leaf_chunk`) is not that derivation: a proof over an unopenable
+/// entry in `path.leaf`) is not that derivation: a proof over an unopenable
 /// leaf would only fail later, at the verifier, with no diagnosis.
 ///
 /// The returned scalar is that same derivation's public key under
@@ -780,7 +780,7 @@ pub(crate) fn prove_input_from_spend(
     // that matches the output but not the opening does not hide a later one.
     // The walk is one full chunk (`CA-7`).
     let (saw_output, saw_openable) = chunk_opening(
-        &input.leaf_chunk,
+        &input.path.leaf,
         &input.output_key,
         &input.commitment,
         &derived_x.0,
@@ -791,28 +791,6 @@ pub(crate) fn prove_input_from_spend(
     if !saw_openable {
         return Err(TxBuilderError::PqcLeafMismatch { index });
     }
-
-    let leaf_outputs: Vec<([u8; 32], [u8; 32], [u8; 32])> = input
-        .leaf_chunk
-        .iter()
-        .map(|e| (e.output_key, e.key_image_gen, e.commitment))
-        .collect();
-    let leaf_cm_x: Vec<[u8; 32]> = input.leaf_chunk.iter().map(|e| e.cm_x).collect();
-
-    let c1_branch_layers: Vec<BranchLayer> = input
-        .c1_layers
-        .iter()
-        .map(|siblings| BranchLayer {
-            siblings: siblings.clone(),
-        })
-        .collect();
-    let c2_branch_layers: Vec<BranchLayer> = input
-        .c2_layers
-        .iter()
-        .map(|siblings| BranchLayer {
-            siblings: siblings.clone(),
-        })
-        .collect();
 
     Ok(SpendProofInput {
         for_prover: ProveInput {
@@ -825,10 +803,7 @@ pub(crate) fn prove_input_from_spend(
             spend_key_y: input.spend_key_y,
             commitment_mask: input.commitment_mask,
             pseudo_out_blind,
-            leaf_chunk_outputs: leaf_outputs,
-            leaf_chunk_cm_x: leaf_cm_x,
-            c1_branch_layers,
-            c2_branch_layers,
+            path: input.path.clone(),
         },
         pqc_key,
     })

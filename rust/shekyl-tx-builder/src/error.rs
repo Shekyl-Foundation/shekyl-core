@@ -75,10 +75,6 @@ pub enum TxBuilderError {
         required_total: u64,
     },
 
-    /// An input's leaf chunk is empty (must contain at least the input itself).
-    #[error("input {index} has empty leaf chunk")]
-    EmptyLeafChunk { index: usize },
-
     /// The input's own entry is not in its leaf chunk (matched on the
     /// `(output_key, commitment)` pair), so there is no leaf to prove against.
     #[error("input {index}: the assembled leaf chunk does not contain the spent output")]
@@ -102,14 +98,6 @@ pub enum TxBuilderError {
     /// the input's leaf blind (a ~2⁻²⁵² event per step; effectively unreachable).
     #[error("input {index}: PQC leaf blind derivation failed: {detail}")]
     PqcLeafDerivation { index: usize, detail: String },
-
-    /// An input's leaf chunk exceeds the Selene chunk width.
-    #[error("input {index} leaf chunk has {count} entries, exceeds SELENE_CHUNK_WIDTH ({max})")]
-    LeafChunkTooLarge {
-        index: usize,
-        count: usize,
-        max: usize,
-    },
 
     /// The tree depth must be at least 1.
     #[error("tree depth is 0")]
@@ -244,9 +232,7 @@ pub enum InternalSignFault {
     InputAmountOverflow,
     OutputAmountOverflow,
     InsufficientFunds,
-    EmptyLeafChunk,
     PqcLeafDerivation,
-    LeafChunkTooLarge,
     ZeroTreeDepth,
     TreeTooShallow,
     TreeDepthTooLarge,
@@ -262,7 +248,7 @@ pub enum InternalSignFault {
 
 impl InternalSignFault {
     /// Every internal fault, in declaration order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 20] = [
         Self::NoInputs,
         Self::NoOutputs,
         Self::TooFewOutputs,
@@ -271,9 +257,7 @@ impl InternalSignFault {
         Self::InputAmountOverflow,
         Self::OutputAmountOverflow,
         Self::InsufficientFunds,
-        Self::EmptyLeafChunk,
         Self::PqcLeafDerivation,
-        Self::LeafChunkTooLarge,
         Self::ZeroTreeDepth,
         Self::TreeTooShallow,
         Self::TreeDepthTooLarge,
@@ -300,9 +284,7 @@ impl InternalSignFault {
             Self::InputAmountOverflow => "input-amount-overflow",
             Self::OutputAmountOverflow => "output-amount-overflow",
             Self::InsufficientFunds => "insufficient-funds",
-            Self::EmptyLeafChunk => "empty-leaf-chunk",
             Self::PqcLeafDerivation => "pqc-leaf-derivation",
-            Self::LeafChunkTooLarge => "leaf-chunk-too-large",
             Self::ZeroTreeDepth => "zero-tree-depth",
             Self::TreeTooShallow => "tree-too-shallow",
             Self::TreeDepthTooLarge => "tree-depth-too-large",
@@ -344,9 +326,7 @@ impl TxBuilderError {
             Self::InputAmountOverflow => I::InputAmountOverflow,
             Self::OutputAmountOverflow => I::OutputAmountOverflow,
             Self::InsufficientFunds { .. } => I::InsufficientFunds,
-            Self::EmptyLeafChunk { .. } => I::EmptyLeafChunk,
             Self::PqcLeafDerivation { .. } => I::PqcLeafDerivation,
-            Self::LeafChunkTooLarge { .. } => I::LeafChunkTooLarge,
             Self::ZeroTreeDepth => I::ZeroTreeDepth,
             Self::TreeTooShallow { .. } => I::TreeTooShallow,
             Self::TreeDepthTooLarge(_) => I::TreeDepthTooLarge,

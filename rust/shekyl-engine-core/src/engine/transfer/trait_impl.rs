@@ -26,6 +26,7 @@ use super::super::pending::{
 };
 use super::super::signer::{Signer, TransferSigningContext};
 use super::super::signing_assembly::assemble_tx_to_sign;
+use super::super::spend_readiness::{unserved, Unserved};
 use super::super::submit_lifecycle::{HeldSendFact, ReleasePersistence, WatchdogHost};
 use super::super::submit_watchdog::{self, HeldSubmit};
 use super::super::traits::{LedgerEngine, PendingTxEngine};
@@ -275,23 +276,27 @@ where
         let fee_snapshot = self.fee_snapshot_source.fetch().await.map_err(|err| {
             fail_build_after_attempted(self.sink.as_ref(), map_fee_estimator_error(&err))
         })?;
-        // CT-5 §3.2.1 D1/D3 (commit 4b): read the curve-tree resume cursor
-        // *before* the synchronous selection so the spendable set is gated on
-        // `min(synced_height, tree_cursor)`. This is the only `.await` the gate
-        // needs — `build_assemble_sync` then runs entirely under the state lock
-        // with the cursor snapshot in hand. A failed read is the hard-failure
-        // path (`CurveTreeUnavailable`), distinct from the benign "tree behind"
-        // lag the gate itself surfaces (`SpendUnavailableRebuilding`).
+        // CT-5 §3.2.1 D1/D3, `CA-7`: read what the curve tree can serve,
+        // the heights its ring anchors and the outputs it holds resolved, in one actor
+        // round-trip *before* the synchronous selection. This is the only
+        // `.await` the gate needs — `build_assemble_sync` then runs entirely
+        // under the state lock with the snapshot in hand. A failed read is the
+        // hard-failure path (`CurveTreeUnavailable`), distinct from the benign
+        // "tree behind" lag the gate itself surfaces
+        // (`SpendUnavailableRebuilding`). The spend path neither registers nor
+        // rebuilds, so an output the refresh has not registered and resolved
+        // is left out of the selection and counted with the rebuild's money.
         let tree_gate = match &self.curve_tree {
             None => TreeSpendGate::Unenforced,
             Some(handle) => {
-                let covered_through = handle.ingested_tip_height().await.map_err(|err| {
+                let fail = |err: &CurveTreeHandleError| {
                     fail_build_after_attempted(
                         self.sink.as_ref(),
-                        map_curve_tree_handle_error_for_send(&err),
+                        map_curve_tree_handle_error_for_send(err),
                     )
-                })?;
-                TreeSpendGate::Enforced { covered_through }
+                };
+                let readiness = handle.spend_readiness().await.map_err(|e| fail(&e))?;
+                TreeSpendGate::Enforced(readiness)
             }
         };
         // CT-5b §3.2 / CT-5c: bind the reference block the proof anchors to and
@@ -314,12 +319,7 @@ where
         );
         let (reference, layers) = match &self.curve_tree {
             Some(handle) => match horizon.reference() {
-                Some(rh)
-                    if matches!(
-                        tree_gate,
-                        TreeSpendGate::Enforced { covered_through: Some(c) } if c >= rh
-                    ) =>
-                {
+                Some(rh) if tree_gate.covers(rh) => {
                     let (curve_tree_root, depth) =
                         handle.reference_root_and_depth(rh).await.map_err(|err| {
                             fail_build_after_attempted(
@@ -355,10 +355,11 @@ where
             assemble_inputs,
             fee_directive,
             meta,
+            funds,
         } = self.build_select_sync(
             &request,
             fee_snapshot,
-            tree_gate,
+            &tree_gate,
             horizon,
             reference,
             layers,
@@ -389,14 +390,19 @@ where
                 },
             )
         })?;
+        // The tree refusing what it cannot serve, an input or the reference,
+        // is the backstop to the selection's readiness (`CA-7`): not ready to
+        // spend yet, still syncing, never a tree fault.
         let paths = handle
             .assemble_tx(reference, assemble_inputs.clone())
             .await
             .map_err(|err| {
-                fail_build_after_attempted(
-                    self.sink.as_ref(),
-                    map_curve_tree_handle_error_for_send(&err),
-                )
+                let mapped = match unserved(&err) {
+                    Some(Unserved::Input(gindex)) => funds.not_ready(gindex),
+                    Some(Unserved::Reference) => funds.none_ready(),
+                    None => map_curve_tree_handle_error_for_send(&err),
+                };
+                fail_build_after_attempted(self.sink.as_ref(), mapped)
             })?;
         // Q1: the assembled depth must equal the depth the fee was sized against.
         // Both are read at the one reference height, so a divergence means the

@@ -30,7 +30,7 @@ use shekyl_hasher::{Class, Hasher, Lent, Loan, Ranked, Residency, Resident, Unha
 use shekyl_pow_randomx::Seedhash;
 use shekyl_types::{BlockHash, PowHash, Timestamp};
 
-use crate::metrics::{Derives, Metrics};
+use crate::metrics::{HasherReading, Metrics};
 use crate::substrate::SubstrateFault;
 
 /// What a [`Pow::run`] job hashes through.
@@ -92,9 +92,10 @@ pub trait Pow: Send + Sync + 'static {
     /// spreading over.
     fn permits(&self) -> usize;
 
-    /// The caches derived so far and the time they took: the metrics
-    /// artifact's one source for both.
-    fn derives(&self) -> Derives;
+    /// What the hasher published: the caches derived so far and the time
+    /// they took, and the jobs waiting for a cache now and at most. The
+    /// metrics artifact's one source for each.
+    fn hasher_reading(&self) -> HasherReading;
 
     /// Run `job` over the clock and no cache: a block whose hash this node
     /// already recorded is re-judged through it. A longhash that reaches
@@ -146,10 +147,10 @@ impl ProductionPow {
     }
 
     /// The artifact, as of now: this sink's counters and the hasher's
-    /// derives.
+    /// reading.
     #[must_use]
     pub fn artifact(&self) -> crate::metrics::MetricsArtifact {
-        self.metrics.snapshot(self.derives())
+        self.metrics.snapshot(self.hasher_reading())
     }
 
     /// The hasher this boundary asks.
@@ -322,12 +323,14 @@ impl Pow for ProductionPow {
         self.hasher.permits()
     }
 
-    fn derives(&self) -> Derives {
+    fn hasher_reading(&self) -> HasherReading {
         let resident = self.hasher.resident();
         let resident = resident.borrow();
-        Derives {
+        HasherReading {
             builds: resident.builds,
             build_ns: resident.build_ns,
+            waiting: resident.waiting,
+            waiting_max: resident.waiting_max,
         }
     }
 
@@ -404,8 +407,8 @@ where
         std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
     }
 
-    fn derives(&self) -> Derives {
-        Derives::default()
+    fn hasher_reading(&self) -> HasherReading {
+        HasherReading::default()
     }
 
     fn unlent<R>(&self, job: impl for<'job> FnOnce(&LendJob<'job, S::Fault>) -> R) -> R {

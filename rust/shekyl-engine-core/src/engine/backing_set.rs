@@ -38,9 +38,8 @@
 
 use std::collections::BTreeSet;
 
-use shekyl_curve_tree::in_tree_at_reference;
+use shekyl_curve_tree::{in_tree_at_reference, WidePath};
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PFundingOutputRecord};
-use shekyl_tx_builder::LeafEntry;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
 use shekyl_units::AtomicUnits;
 
@@ -457,7 +456,7 @@ impl SweptFeeInputs {
     /// records.
     pub(crate) fn with_paths(
         self,
-        mut paths: Vec<MembershipPath>,
+        mut paths: Vec<WidePath>,
     ) -> Result<ClaimOperands, ClaimFundingError> {
         let expected = 1 + self.selection.records.len();
         if paths.len() != expected {
@@ -475,12 +474,7 @@ impl SweptFeeInputs {
             .records
             .into_iter()
             .zip(fee_paths)
-            .map(|(record, path)| FundingInputContext {
-                record,
-                leaf_chunk: path.leaf_chunk,
-                c1_layers: path.c1_layers,
-                c2_layers: path.c2_layers,
-            })
+            .map(|(record, path)| FundingInputContext { record, path })
             .collect();
         Ok(ClaimOperands {
             source: self.source,
@@ -493,25 +487,6 @@ impl SweptFeeInputs {
     }
 }
 
-/// One output's curve-tree membership path — public tree data only,
-/// assembled by the Engine-side orchestrator against one reference snapshot
-/// and consumed for both the backing and the fee legs.
-///
-/// Deliberately **not** a [`FundingInputContext`]: that type carries its own
-/// record copy, and a second record here could silently disagree with the
-/// sealed witness's private records (the single source of truth for which
-/// outputs participate). Carrying the path alone keeps one record, one
-/// owner; [`SweptFeeInputs::with_paths`] pairs paths to records by the
-/// mint's own order.
-pub(crate) struct MembershipPath {
-    /// All outputs in the same Selene leaf chunk as this output.
-    pub leaf_chunk: Vec<LeafEntry>,
-    /// Selene (C1) branch layers, bottom-to-top.
-    pub c1_layers: Vec<Vec<[u8; 32]>>,
-    /// Helios (C2) branch layers, bottom-to-top.
-    pub c2_layers: Vec<Vec<[u8; 32]>>,
-}
-
 /// The complete, sealed operand set of one emission-claim assembly — the
 /// [`SweptFeeInputs`] triple with the membership paths zipped in
 /// ([`SweptFeeInputs::with_paths`], the sole constructor). The
@@ -522,7 +497,7 @@ pub(crate) struct MembershipPath {
 pub(crate) struct ClaimOperands {
     source: EmissionClaimSource,
     backing: DesignatedBacking,
-    backing_path: MembershipPath,
+    backing_path: WidePath,
     fee_funding: Vec<FundingInputContext>,
     fee: AtomicUnits,
     fee_total: AtomicUnits,
@@ -551,7 +526,7 @@ pub(crate) struct ClaimOperandParts {
     /// The designated backing (owns the backing record).
     pub backing: DesignatedBacking,
     /// The backing output's membership path.
-    pub backing_path: MembershipPath,
+    pub backing_path: WidePath,
     /// The fee funding inputs with their membership paths, in sweep order.
     /// Non-empty, backing-free, and anchored with the backing — by the mint.
     pub fee_funding: Vec<FundingInputContext>,

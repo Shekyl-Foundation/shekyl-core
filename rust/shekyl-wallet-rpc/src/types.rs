@@ -255,11 +255,15 @@ pub use shekyl_units::AtomicUnitsString;
 /// a placeholder.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GetBalanceResult {
-    /// The balance: `spendable + incoming`. The only field that is
-    /// a sum of others (A17).
+    /// The balance: `spendable + syncing + incoming`. The only field that
+    /// is a sum of others (A17).
     pub balance: AtomicUnitsString,
     /// What a send could use now.
     pub spendable: AtomicUnitsString,
+    /// Spendable by the rule and not yet: the wallet is still syncing the
+    /// output's membership data, and a send leaves it out (`CA-7`). In the
+    /// balance. Always present; `"0"` is a true zero.
+    pub syncing: AtomicUnitsString,
     /// Received and not yet spendable, plus in-flight sends' change.
     pub incoming: AtomicUnitsString,
     /// Blocks until the soonest on-chain incoming output is spendable.

@@ -68,6 +68,7 @@ use shekyl_fcmp::{
     tree::{
         ed25519_point_to_selene_scalar, hash_grow_selene, selene_hash_init, SELENE_CHUNK_WIDTH,
     },
+    wide_path::{LeafSlot, WidePath},
 };
 use shekyl_types::{CurveTreeRoot, TxSignableHash};
 
@@ -130,6 +131,18 @@ fn spend(rng: &mut ChaCha20Rng, fill: usize, position: usize) -> Spend {
         scalars.push(*cm_x);
     }
     let root = hash_grow_selene(&selene_hash_init(), 0, &[0u8; 32], &scalars).expect("hashes");
+    let leaves: Vec<LeafSlot> = outputs
+        .iter()
+        .zip(&cm_xs)
+        .map(
+            |(&(output_key, key_image_gen, commitment), &cm_x)| LeafSlot {
+                output_key,
+                key_image_gen,
+                commitment,
+                cm_x,
+            },
+        )
+        .collect();
     Spend {
         root: CurveTreeRoot::from_bytes(root),
         input: ProveInput {
@@ -142,10 +155,7 @@ fn spend(rng: &mut ChaCha20Rng, fill: usize, position: usize) -> Spend {
             spend_key_y: y.to_repr(),
             commitment_mask: Scalar::random(&mut *rng).to_repr(),
             pseudo_out_blind: Scalar::random(&mut *rng).to_repr(),
-            leaf_chunk_outputs: outputs,
-            leaf_chunk_cm_x: cm_xs,
-            c1_branch_layers: vec![],
-            c2_branch_layers: vec![],
+            path: WidePath::from_narrow(&leaves, &[], &[]).expect("a chunk's fill fits its width"),
         },
     }
 }
@@ -231,7 +241,7 @@ fn main() {
     fs::create_dir_all(&out).expect("the output directory");
 
     let mut rng = ChaCha20Rng::seed_from_u64(seed);
-    let classes = [
+    let classes = vec![
         ("A", spend(&mut rng, SELENE_CHUNK_WIDTH, 0)),
         (
             "M",

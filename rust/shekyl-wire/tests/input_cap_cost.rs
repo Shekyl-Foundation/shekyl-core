@@ -67,7 +67,7 @@ use shekyl_curve_tree::{
 use shekyl_fcmp::proof::{self, KeyImage, ShekylFcmpProof};
 use shekyl_fcmp::PqcKeyScalar;
 use shekyl_tx_builder::{
-    sign_pqc_auths, sign_transaction, tx_prefix_hash_from_parts, LeafEntry, OutputInfo, SpendInput,
+    sign_pqc_auths, sign_transaction, tx_prefix_hash_from_parts, OutputInfo, SpendInput,
     TreeContext,
 };
 use shekyl_units::AtomicUnits;
@@ -382,18 +382,7 @@ fn measure(
             commitment_mask: s.data.z,
             combined_ss: s.combined_ss.to_vec(),
             output_index: s.index,
-            leaf_chunk: path
-                .leaf_chunk()
-                .iter()
-                .map(|cl| LeafEntry {
-                    output_key: cl.output_key.to_bytes(),
-                    key_image_gen: cl.key_image_gen,
-                    commitment: cl.commitment.to_bytes(),
-                    cm_x: cl.cm_x,
-                })
-                .collect(),
-            c1_layers: path.c1_layers().to_vec(),
-            c2_layers: path.c2_layers().to_vec(),
+            path: path.wide().clone(),
         })
         .collect();
 

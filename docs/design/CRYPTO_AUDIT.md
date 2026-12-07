@@ -1406,10 +1406,10 @@ none takes an output's position, so nothing about the path crosses the network.
   the signer walked the stored leaf chunk and stopped at the first openable `(O, C, CM.x)`, the
   bond and emission funding preparation stopped at the first matching output key, and a group
   spend's derivation (`shekyl-multisig`) stopped at the leaf carrying its record's `(O, C, CM.x)`.
-  All three now walk one Selene chunk width through one function, `shekyl-tx-builder`'s
-  `chunk_holds` (an over-wide chunk, which a well-formed tree does not produce, is walked at its
-  own length), and fold the comparisons. Duplicate `(O, C)` pairs stay an OR: one openable slot is
-  enough, and an earlier output match does not hide a later opening.
+  All three now walk the whole fixed-width leaf chunk, every one of its 38 slots, through
+  `WideLeafChunk::holds` (`shekyl-tx-builder`'s `chunk_holds_output` and `chunk_opening`, and the
+  group spend's check), and fold the comparisons. Duplicate `(O, C)` pairs stay an OR: one
+  openable slot is enough, and an earlier output match does not hide a later opening.
 - **A prove that fails before self-verify still names the layer.** A path whose child is absent
   from its parent branch fails proving with an unsatisfied constraint, mapped to
   `InternalSignFault::FcmpProveError`, and never reaches membership self-verify. The failure-only
@@ -1421,17 +1421,15 @@ none takes an output's position, so nothing about the path crosses the network.
   RPC crate: a path is assembled from the wallet's own capture table, leaf rows and frontier
   snapshot.
 
-**What remains on the spend path: copies at the stored width.** A path leaves the assembler at
-the tree's stored width, short at the newest edge, and the wallet copies it at that width on the
-way to the prover: across the curve-tree to tx-builder boundary (`membership_path_from`), into
-the signer's input (`sign_bridge`), and into the prover's input (`shekyl-tx-builder` `sign.rs`; a
-group spend's `leaf_chunk` in `shekyl-multisig`). Each copy's length follows the fill of the
-path's open chunks; the prover's pad is the first step that walks the full width. A copy moves at
-most one leaf chunk and one branch per layer, far less work than the conversions the first
-session measured, and it is not yet measured. Closing it needs the path held at the circuit width
-from the assembler to the prover, which changes the stored-width shape the signer's and the
-group spend's types carry. The storage fix (below) removes the database's copy of a capture row;
-these copies are the rest.
+**The path at the circuit's width, from the assembler to the prover (#1625).** A path is one
+fixed-size value from the moment it is assembled (`shekyl_fcmp::WidePath`): a leaf chunk of 38
+slots with the count of real ones beside them, the slots past the count written with the padding
+leaf by constant-time select, and each branch at its layer's full width, zero past the real
+children. The curve-tree to tx-builder boundary, the signer's input, the prover's input and a
+group spend's input all carry that value, so no copy on the way to the prover has a length that
+follows the fill of the path's open chunks. Printing a chunk shows neither its slots nor its
+count. A leaf chunk that is empty or wider than the circuit cannot be built, so the signer's two
+refusals for those states are gone, and so is the prover's own padding.
 
 **Close criterion.**
 - The shipped-binary branch gate shows no position-dependent branch on the lines the review named
@@ -1545,7 +1543,68 @@ and the sealed store defend there. The capture table is plaintext on disk until 
   too.
 - **The timing pass lines are registered before the runs, on the floor device and the x86 host.**
 
-## 8. `CA-8` — whether an output is ours, while the wallet syncs
+**How the storage fix is built (#1625).**
+- **The held captures.** The store keeps every capture row in memory beside its table, per layer,
+  in key order, at each layer's full body width, and changes it only after each write to the
+  table commits. A spend's assembly reads it with one pass per layer for the whole batch: every
+  held body is compared with every input's key and folded into that input's result under a mask,
+  with no early exit, so the work is the held set's size times the batch's, whatever the inputs'
+  positions.
+- **The held tail.** The open leaf chunk's leaves, the ones a path at the newest edge reads, are
+  held in the curve-tree client's memory; a slot past the chunk's last leaf is a fixed padding
+  slot, never a re-read row.
+- **The sweep.** The refresh's offer holds a spent output's registration until its spend is
+  `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` deep, then stops naming it. After every whole offer, the
+  first after open included, the curve tree keeps exactly the chunks the offered and expected
+  outputs are due and deletes the rest, in one transaction, and drops the same bodies from the held
+  set. That takes a spent output's chunks; a staking persona funding output's, once the persona's
+  scan prunes its record (the scan reads only blocks `ARCHIVAL_REORG_DEPTH_BLOCKS` behind the tip,
+  the constant the margin is defined as, and a compile-time assertion holds the depth at or above
+  the margin); and whatever an earlier session left, including a persona prune the wallet closed or
+  crashed before sweeping. Nothing new is persisted. An offer with a persona seal unreadable sweeps
+  nothing, and neither does the load's while the tree has ingested past the ledger's saved height. A chunk swept wrongly is rebuilt from the stored leaves, the same bytes, when the output
+  is next offered.
+- **The spend never registers.** The wallet's outputs are registered from its persisted state when
+  it loads, on the curve-tree client before its actor exists, and again at each refresh with what
+  the refresh found (Rick, 2026-12-06: the spend-ready set is derived at load; the refresh updates
+  it and does not create it). The curve-tree actor's assembly takes inputs that are registered and
+  resolved and refuses any other
+  (`OutputNotRegistered`), so a registration's backfill, which reads leaf rows by the output's
+  position, never runs on the spend path. An output is ready to spend when the tree's snapshot ring
+  still holds the spend's reference block (assembly refuses any other) and the tree holds the
+  output registered and resolved; candidate selection and the balance decide this by one predicate.
+  Selection reads the tree's readiness for each build. The balance reads a published copy: the
+  handle publishes the load's at spawn, the refresh publishes it when its ingest is done, and every
+  handler that can change what a spend
+  can be served publishes the whole readiness it leaves, anchors and ready set together, on
+  success and on failure: an ingested block, a rollback, an in-place rebuild and the sweep.
+  A refresh that fails part-way, or runs the tree far past the
+  ledger, leaves no readiness the tree no longer serves. Selection leaves any other
+  output out and, when the send needs it, refuses `-29111 SPEND_UNAVAILABLE_REBUILDING`; the
+  actor's refusal is the backstop, read the same way. The balance shows those funds in their own
+  `syncing` leg ("not spendable yet, still syncing"), so the spendable balance never drops without
+  the amount showing elsewhere (rule 82). The staking persona's bond, release and drain paths read the refusal as "still syncing,
+  retry" (a typed `OutputNotYetRegistered`, and `-29111` for a drain); the claim tick counts it as
+  a fault and retries at the next chain advance, so a refusal that persists still raises its
+  alarm.
+- **The branch gate reads it.** The shipped-binary branch gate (§2.2) gains the `ca7-spend`
+  subject: `store/held.rs` (the pass over every held body), `client/open_tail.rs` (the open chunk's
+  slice of the held tail) and `assemble_width.rs` (each layer's fixed-width selection, the leaf
+  layer's included, moved there so the subject reads whole files). It enforces on `shekyl-cli` and
+  `shekyl-wallet-rpc`, the binaries that assemble a spend's path; a subject now names the binaries
+  that link it, so `shekyld`'s release set leaves it out rather than failing on a subject it cannot
+  carry. Its reviewed lines are `scripts/ci/ct-branch-gate/allowlist-ca7.tsv`. Every spend-path
+  branch there is a loop or bounds check on a public count (the layer's width, the batch's size,
+  the held set's size, the reference's drained count), an overflow check that is never taken, or
+  the one refusal, `CaptureMissing`, decided on the selected source after the fixed work. The
+  files' refresh-side functions (the held set's load, merge, sweep and rollback updates; the tail's
+  build, append and trim) are listed with that reason: their timing is CA-8's subject. The lines
+  were read on both wallet binaries for x86_64 and aarch64 Linux and for x86_64 and aarch64 macOS;
+  the macOS builds keep one never-taken overflow check inside the identity's select that Linux
+  inlines elsewhere.
+- **Not yet done.** The registered timing sessions on both hosts.
+
+ `CA-8` — whether an output is ours, while the wallet syncs
 
 **Registered 2026-12-03 by Rick's ruling, scoped to T8's attacker** (`THREAT_MODEL_WALLET.md` T8):
 does syncing or scanning do CPU work that depends on which outputs belong to the wallet? If it does,

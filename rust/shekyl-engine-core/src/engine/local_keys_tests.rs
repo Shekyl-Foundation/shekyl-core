@@ -132,6 +132,12 @@ fn build_paid_to_self(
 /// FCMP++ verifier no longer takes the leaf value as a public input — the
 /// circuit opens the leaf commitment to the revealed key's point — so a
 /// synthetic 4th scalar would not verify; the tests build the honest one.
+/// The depth-1 path over one leaf chunk: the chunk alone, no branches.
+fn one_chunk_path(leaf_chunk: &[shekyl_curve_tree::LeafSlot]) -> shekyl_curve_tree::WidePath {
+    shekyl_curve_tree::WidePath::from_narrow(leaf_chunk, &[], &[])
+        .expect("the chunk fits its width")
+}
+
 fn leaf_scalar_of(constructed: &shekyl_crypto_pq::output::OutputData) -> [u8; 32] {
     shekyl_fcmp::PqcLeafScalar::from_commitment_point(&constructed.pqc_leaf.point)
         .expect("constructed leaf commitment decompresses")
@@ -758,9 +764,10 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
     use shekyl_bulletproofs::{verify_batch, BatchEntry, Bulletproof};
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_curve_io::CompressedPoint;
+    use shekyl_curve_tree::LeafSlot;
     use shekyl_fcmp::proof::{verify, KeyImage, ShekylFcmpProof};
     use shekyl_fcmp::PqcKeyScalar;
-    use shekyl_tx_builder::{sign_transaction, LeafEntry, SpendInput, TreeContext};
+    use shekyl_tx_builder::{sign_transaction, SpendInput, TreeContext};
 
     let keys = LocalKeys::from_test_seed(TEST_SEED);
 
@@ -781,7 +788,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
 
         // ── Build inputs ───────────────────────────────────
         let mut input_amounts: Vec<u64> = Vec::with_capacity(n_in);
-        let mut leaf_chunk: Vec<LeafEntry> = Vec::with_capacity(n_in);
+        let mut leaf_chunk: Vec<LeafSlot> = Vec::with_capacity(n_in);
         let mut pqc_keys: Vec<PqcKeyScalar> = Vec::new();
         let mut engine_bundles: Vec<_> = Vec::with_capacity(n_in);
         let mut legacy_bundles: Vec<_> = Vec::with_capacity(n_in);
@@ -878,7 +885,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
                 shekyl_crypto_pq::derivation::derive_pqc_public_key(&combined64, output_index)
                     .expect("derive hybrid pk");
             pqc_keys.push(PqcKeyScalar::from_pqc_public_key(&hybrid_pk));
-            leaf_chunk.push(LeafEntry {
+            leaf_chunk.push(LeafSlot {
                 output_key: constructed.output_key,
                 key_image_gen: shekyl_curve_generators::biased_hash_to_point(
                     constructed.output_key,
@@ -899,6 +906,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
         }
 
         let tree_root = crate::engine::synthetic_tree::selene_single_chunk_tree_root(&leaf_chunk);
+        let path = one_chunk_path(&leaf_chunk);
         let tree = TreeContext {
             reference_block,
             tree_root,
@@ -921,9 +929,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
                 commitment_mask,
                 combined_ss,
                 output_index: i as u64,
-                leaf_chunk: leaf_chunk.clone(),
-                c1_layers: vec![],
-                c2_layers: vec![],
+                path: path.clone(),
             }
         };
 
@@ -1011,35 +1017,8 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
                 "SpendInput.output_index mismatch ({context}, input={i})"
             );
             assert_eq!(
-                e.leaf_chunk.len(),
-                l.leaf_chunk.len(),
-                "SpendInput.leaf_chunk length mismatch ({context}, input={i})"
-            );
-            for (j, (ec, lc)) in e.leaf_chunk.iter().zip(l.leaf_chunk.iter()).enumerate() {
-                assert_eq!(
-                    ec.output_key, lc.output_key,
-                    "leaf_chunk[{j}].output_key mismatch ({context}, input={i})"
-                );
-                assert_eq!(
-                    ec.key_image_gen, lc.key_image_gen,
-                    "leaf_chunk[{j}].key_image_gen mismatch ({context}, input={i})"
-                );
-                assert_eq!(
-                    ec.commitment, lc.commitment,
-                    "leaf_chunk[{j}].commitment mismatch ({context}, input={i})"
-                );
-                assert_eq!(
-                    ec.cm_x, lc.cm_x,
-                    "leaf_chunk[{j}].cm_x mismatch ({context}, input={i})"
-                );
-            }
-            assert_eq!(
-                e.c1_layers, l.c1_layers,
-                "SpendInput.c1_layers mismatch ({context}, input={i})"
-            );
-            assert_eq!(
-                e.c2_layers, l.c2_layers,
-                "SpendInput.c2_layers mismatch ({context}, input={i})"
+                e.path, l.path,
+                "SpendInput.path mismatch ({context}, input={i})"
             );
         }
 
@@ -1222,11 +1201,10 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
     // (the bond vin carries no on-chain signature; surface-A signing over the
     // tx payload is exercised in the pqc_auths tests, not here — SA-2b)
     use shekyl_curve_io::CompressedPoint;
+    use shekyl_curve_tree::LeafSlot;
     use shekyl_fcmp::proof::{verify, KeyImage, ShekylFcmpProof};
     use shekyl_fcmp::PqcKeyScalar;
-    use shekyl_tx_builder::{
-        sign_transaction_with_terms, LeafEntry, SpendInput, TreeContext, TxBuilderError,
-    };
+    use shekyl_tx_builder::{sign_transaction_with_terms, SpendInput, TreeContext, TxBuilderError};
     use shekyl_units::{AtomicUnits, NonZeroAtomicUnits};
 
     // Wallet keys fund the transaction; the bond persona `P` is a separate
@@ -1284,7 +1262,7 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
         .expect("engine derive_primary_source_secrets_bundle must succeed");
 
     let h_pqc = leaf_scalar_of(&constructed);
-    let leaf_chunk = vec![LeafEntry {
+    let leaf_chunk = vec![LeafSlot {
         output_key: constructed.output_key,
         key_image_gen: shekyl_curve_generators::biased_hash_to_point(constructed.output_key)
             .compress()
@@ -1308,9 +1286,7 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
         commitment_mask: *bundle.commitment_mask,
         combined_ss: bundle.combined_ss.to_vec(),
         output_index: input_index,
-        leaf_chunk: leaf_chunk.clone(),
-        c1_layers: vec![],
-        c2_layers: vec![],
+        path: one_chunk_path(&leaf_chunk),
     }];
 
     // ── Two change outputs: change = funding - fee - bond_credit ─────

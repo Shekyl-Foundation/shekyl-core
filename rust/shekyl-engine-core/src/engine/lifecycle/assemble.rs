@@ -251,16 +251,30 @@ impl Engine<SoloSigner> {
         // `ActorRef` does not wait for `on_stop`, and the next open would
         // then see `LockedElsewhere` for a wallet that never opened
         // (`CURVE_TREE_CLIENT.md` §11).
-        let curve_tree_client = {
+        let curve_tree_store_fault = |e: shekyl_curve_tree::ClientError| {
+            OpenError::Io(IoError::CurveTreeStore {
+                fault: e.open_fault(),
+                detail: format!("{e:?}"),
+            })
+        };
+        let mut curve_tree_client = {
             let store_path =
                 shekyl_engine_file::paths::curve_tree_store_path_from(file.base_path());
-            shekyl_curve_tree::CurveTreeClient::open(&store_path).map_err(|e| {
-                OpenError::Io(IoError::CurveTreeStore {
-                    fault: e.open_fault(),
-                    detail: format!("{e:?}"),
-                })
-            })?
+            shekyl_curve_tree::CurveTreeClient::open(&store_path).map_err(curve_tree_store_fault)?
         };
+
+        // The load step (Rick, 2026-12-06): the outputs the wallet's persisted
+        // state names are offered to the client value, so what a send can
+        // spend is derived here, on every path that loads a wallet, and not
+        // first by a refresh. On the value, before the actor exists, so a
+        // failure drops it and closes the file like the open above.
+        crate::engine::ownership::load_ownership(
+            &mut curve_tree_client,
+            &ledger,
+            &file,
+            &state_wrap_key,
+        )
+        .map_err(curve_tree_store_fault)?;
 
         // ARCHIVAL_BOND_CONSTRUCTION.md §10.2 (Model D): for a staker, derive the
         // derive-forward set from the still-borrowed `master_seed` and open the
