@@ -151,7 +151,10 @@ impl PqcKeyScalar {
         use curve25519_dalek::scalar::Scalar;
         // Canonical by the constructors' invariant; reduction is the identity.
         let k = Scalar::from_bytes_mod_order(self.0);
-        shekyl_ed25519::EdwardsPoint(&*shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K_TABLE * &k)
+        // Unchecked: a multiple of the prime-order generator `G_k`.
+        shekyl_ed25519::EdwardsPoint::from_dalek_unchecked(
+            &*shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K_TABLE * &k,
+        )
     }
 }
 

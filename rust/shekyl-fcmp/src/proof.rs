@@ -32,7 +32,7 @@ use shekyl_ec_divisors::{DivisorError, ScalarDecomposition};
 use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 use shekyl_helioselene::{Helios, Selene};
 
-use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, PQC_LEAF_COMMITMENT_J, T};
+use shekyl_curve_generators::ed25519;
 use shekyl_fcmp_proofs::{
     fcmps::{
         BranchBlind, Branches, CBlind, Fcmp, IBlind, IBlindBlind, KBlind, OBlind, OutputBlinds,
@@ -418,20 +418,20 @@ fn assemble_input_path(
     };
     let output_blind = OutputBlinds::new(
         OBlind::new(
-            EdwardsPoint(*T),
+            *ed25519::T,
             ScalarDecomposition::new(rerand.o_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
         .map_err(|cause| unusable(RerandomizationBlind::O, cause))?,
         IBlind::new(
-            EdwardsPoint(*FCMP_PLUS_PLUS_U),
-            EdwardsPoint(*FCMP_PLUS_PLUS_V),
+            *ed25519::FCMP_PLUS_PLUS_U,
+            *ed25519::FCMP_PLUS_PLUS_V,
             ScalarDecomposition::new(rerand.i_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
         .map_err(|cause| unusable(RerandomizationBlind::I, cause))?,
         IBlindBlind::new(
-            EdwardsPoint(*T),
+            *ed25519::T,
             ScalarDecomposition::new(rerand.i_blind_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
@@ -443,7 +443,7 @@ fn assemble_input_path(
         )
         .map_err(|cause| unusable(RerandomizationBlind::C, cause))?,
         KBlind::new(
-            EdwardsPoint(*PQC_LEAF_COMMITMENT_J),
+            *ed25519::PQC_LEAF_COMMITMENT_J,
             ScalarDecomposition::new(pqc_leaf_blind)
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
@@ -1239,7 +1239,9 @@ pub fn verify_membership_only(
 fn decompress_leaf_point(bytes: &[u8; 32], padding: Choice) -> Option<EdwardsPoint> {
     let point = curve25519_dalek::edwards::CompressedEdwardsY(*bytes).decompress()?;
     let torsion_free = Choice::from(u8::from(point.is_torsion_free()));
-    bool::from(torsion_free | padding).then_some(EdwardsPoint(point))
+    // Unchecked: a real slot passed the torsion test above, and a padding
+    // slot is outside the subgroup on purpose (CA-7).
+    bool::from(torsion_free | padding).then_some(EdwardsPoint::from_dalek_unchecked(point))
 }
 
 /// Decode every slot of a leaf chunk at [`crate::tree::SELENE_CHUNK_WIDTH`].
@@ -1449,12 +1451,10 @@ mod tests {
     }
 
     fn random_pqc_leaf(rng: &mut (impl RngCore + CryptoRng)) -> PqcLeaf {
-        use shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K;
         use shekyl_ec_divisors::DivisorCurve;
         let k = Scalar::random(&mut *rng);
         let r = Scalar::random(&mut *rng);
-        let cm = (EdwardsPoint(*PQC_LEAF_COMMITMENT_G_K) * k)
-            + (EdwardsPoint(*PQC_LEAF_COMMITMENT_J) * r);
+        let cm = (*ed25519::PQC_LEAF_COMMITMENT_G_K * k) + (*ed25519::PQC_LEAF_COMMITMENT_J * r);
         PqcLeaf {
             key: PqcKeyScalar::from_canonical_bytes(k.to_repr())
                 .expect("a reduced scalar's encoding is canonical"),
@@ -1514,7 +1514,7 @@ mod tests {
 
         let x = Scalar::random(&mut *rng);
         let y = Scalar::random(&mut *rng);
-        let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+        let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
         let I = EdwardsPoint::random(&mut *rng);
         let C = EdwardsPoint::random(&mut *rng);
         let L = I * x;
@@ -1769,7 +1769,7 @@ mod tests {
             "its Wei25519 x is zero"
         );
         assert!(
-            !point.0.is_torsion_free(),
+            !point.is_torsion_free(),
             "it is outside the prime-order subgroup"
         );
         assert!(
@@ -2167,7 +2167,7 @@ mod tests {
 
         let x = Scalar::random(&mut rng);
         let y = Scalar::random(&mut rng);
-        let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+        let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
         let I = EdwardsPoint::random(&mut rng);
         let C = EdwardsPoint::random(&mut rng);
         let L = I * x;
@@ -2432,7 +2432,7 @@ mod tests {
 
         let x = Scalar::random(&mut OsRng);
         let y = Scalar::random(&mut OsRng);
-        let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+        let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
         let I = EdwardsPoint::random(&mut OsRng);
         let C = EdwardsPoint::random(&mut OsRng);
         let L = I * x;
@@ -2582,7 +2582,7 @@ mod tests {
         let y = Scalar::random(&mut OsRng);
         let z = Scalar::random(&mut OsRng);
 
-        let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+        let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
         let I = EdwardsPoint::random(&mut OsRng);
         let C = EdwardsPoint::random(&mut OsRng);
         let L = I * x;

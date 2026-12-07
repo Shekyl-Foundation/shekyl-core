@@ -14,7 +14,7 @@
 use super::*;
 
 use shekyl_crypto_pq::multisig_intent::RERANDOMIZATION_SEED_LEN;
-use shekyl_curve_generators::T;
+use shekyl_curve_generators::ed25519;
 use shekyl_multiexp::BatchVerifier;
 
 const SIGNABLE: TxSignableHash = TxSignableHash::from_bytes([0x5A; 32]);
@@ -64,7 +64,7 @@ impl SpendFixture {
         let x = Scalar::random(&mut OsRng);
         let y_kem = Scalar::random(&mut OsRng);
         let y_group = decode_point(&g.split.y_group).unwrap();
-        let O = EdwardsPoint::generator() * x + y_group + EdwardsPoint(*T) * y_kem;
+        let O = EdwardsPoint::generator() * x + y_group + *ed25519::T * y_kem;
         let mut seed = [0u8; RERANDOMIZATION_SEED_LEN];
         OsRng.fill_bytes(&mut seed);
         Self {

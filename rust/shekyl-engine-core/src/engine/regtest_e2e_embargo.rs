@@ -269,7 +269,7 @@ async fn an_origin_with_no_alternate_fluffs_at_its_first_fire_and_is_mined() {
 ///
 /// **The race needs a slow walk, not a short draw.** The walk's sessions
 /// are clearnet, whose adopted embargo is a 36.5 s floor plus a memoryless
-/// draw of mean 194 s (`DAEMON_RELAY_PRIVACY.md` §100). The second embargo
+/// draw of mean 193 s (`DAEMON_RELAY_PRIVACY.md` §100). The second embargo
 /// cannot fire inside the floor, and the gap is one [`POLL`] and two
 /// loopback round trips, a second or two. So the race is open only to a
 /// walk that takes longer than the floor to send the return, on a host
@@ -280,7 +280,7 @@ async fn an_origin_with_no_alternate_fluffs_at_its_first_fire_and_is_mined() {
 /// did nothing fires again at the timer's floor plus its draw, which is
 /// later than the tolerated window ([`FLUFF_FLUSH_LIMIT`], shorter than
 /// the floor): its fluff fails the attempt at once. It survives a whole
-/// quiet wait about one time in 900 (`e^(-1316/194)`).
+/// quiet wait about one time in 900 (`e^(-1316/193)`).
 ///
 /// What it does not see: a node that sent both stems at once. The record
 /// of a zero first draw is the same.

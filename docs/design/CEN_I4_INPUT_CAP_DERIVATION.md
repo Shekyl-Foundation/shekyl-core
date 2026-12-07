@@ -404,10 +404,10 @@ slower, `ICD-F12`). Depth 7 admits at most 20 inputs, so its last row is the
 
 | inputs | depth 2, table (floor) | depth 2, §2.6 (diagnostic, not floor) | depth 3, §2.6 (diagnostic, not floor) | depth 7, table (floor, synthesized tree) |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 147.99 ms | 176.4 ms | 180.4 ms | 199.95 ms |
-| 8 | 442.55 ms | 524.9 ms | 720.7 ms | 1 133.44 ms |
-| 20 | 1 282.11 ms | — | — | 2 456.41 ms |
-| 22 | 1 332.34 ms | 1 576.2 ms | 1 650.5 ms | no legal shape |
+| 1 | 141.67 ms | 176.4 ms | 180.4 ms | 190.45 ms |
+| 8 | 422.29 ms | 524.9 ms | 720.7 ms | 1 073.04 ms |
+| 20 | 1 218.87 ms | — | — | 2 330.77 ms |
+| 22 | 1 267.36 ms | 1 576.2 ms | 1 650.5 ms | no legal shape |
 
 ### 4.2 How the relay meets it today
 
@@ -768,7 +768,7 @@ the cutover sweeps them.
 ## 8. The measurements the cutover owes
 
 - **The embargo table, every cell, on the floor device in one session
-  (`ICD-R5`). MEASURED 2026-11-27; §8.1.** `n_in = 1..=N(d)` at every depth
+  (`ICD-R5`). MEASURED 2026-11-27, re-measured 2026-12-07; §8.1.** `n_in = 1..=N(d)` at every depth
   tier the table covers, since a cell no legal transaction fills is not
   measured: 22 cells at each of depths 2, 3 and 4, 21 at depths 5 and 6, 20 at
   depth 7, so 128 cells, the existing ones remeasured beside the new ones. The
@@ -799,60 +799,64 @@ the cutover sweeps them.
   cited at the parser. At a depth where `N(d) < N`, a transaction of `N(d) + 1`
   inputs is within the cap and over the weight limit, and CEN-H3 names it.
 
-### 8.1 The floor session — measured 2026-11-27
+### 8.1 The floor session — measured 2026-12-07
 
-Shekyl-core `4354a1cf1d`, one build, on the floor device in `ICD-R5`'s
-configuration, with the node stopped and no login during the bench. The
-capture is
-[`relay_admission_verify_pi4_rust_20261127T144430Z.txt`](../benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt).
+Shekyl-core `8dbc70aef2` (#1625's merge, which carries #1632's Field25519 on
+fiat-crypto and the rustc 1.97.1 pin), one build, on the floor device in
+`ICD-R5`'s configuration, with the node stopped and no login during the
+bench. The capture is
+[`relay_admission_verify_pi4_rust_20261207T004822Z.txt`](../benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt).
 It holds all 172 cells of `relay_admission_verify` (the 128 table cells, plus
 the depth-1 and shared-layout controls) and the door's two other terms at 1
-and 22 inputs. The core stayed between 49.7 and 58.9 °C. Every cell's 95 %
-interval is within 1.25 % of its estimate.
+and 22 inputs. The core stayed between 51.1 and 57.5 °C. Every cell's 95 %
+interval is within 1.41 % of its estimate.
 
 - **The other two terms do not move with the input count.** One hybrid
-  signature verification reads 1.0121 ms at 1 input and 1.0145 ms at 22; the
-  lone range proof at 2 outputs reads 18.911 and 18.919 ms. Each cell takes
-  the larger reading, `n_in` times for the signature.
+  signature verification reads 0.99124 ms at 1 input and 0.99491 ms at 22;
+  the lone range proof at 2 outputs reads 18.971 and 18.976 ms. Each cell
+  takes the larger reading, `n_in` times for the signature.
 - **The depth-2 column is the spread layout,** the production arrangement for
-  unrelated spends. The shared-layout control reads within 0.3 % of it at
+  unrelated spends. The shared-layout control reads within 0.9 % of it at
   every count.
-- **Against the four cells the table pinned before** (2026-11-08 operands,
-  their masks-and-proof terms measured before `PL-D3`): 1 input, depth 2,
-  144.31 → 147.99 ms (+2.5 %); 8 inputs, depth 2, 425.86 → 442.55 ms (+3.9 %);
-  1 input, depth 7, 163.11 → 199.95 ms (+22.6 %); 8 inputs, depth 7, 818.56 →
-  1 133.44 ms (+38.5 %).
+- **Against the session of 2026-11-27** (`4354a1cf1d`, rustc 1.94.0,
+  [`relay_admission_verify_pi4_rust_20261127T144430Z.txt`](../benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt)):
+  every masks-and-proof cell reads 3.9 to 5.5 % lower (median 5.0 %), the
+  signature about 2 % lower, the range proof 0.3 % higher. Between the two
+  heads the field arithmetic moved to fiat-crypto (#1632) and the compiler
+  to 1.97.1 (#1628); one session cannot tell the two apart.
 - **`ICD-F21` — depth 7 is a padding step, not a continuation of depth 6.**
   At depth 7 the Selene side of the proof needs 267 rows for one input and
   pads to 512, where depth 6 fits 256; eight inputs pad to 4 096 rows where
   depth 6 fits 2 048 (`Fcmp::ipa_rows`). So the masks-and-proof term reads
-  180.02 ms at one input against depth 6's 144.03, and 1 106.4 against
-  783.93 at eight. The same steps run along the input axis wherever a row
-  count crosses a power of two (depth 2: 911.71 ms at 18 inputs, 1 221.2 at
+  170.48 ms at one input against depth 6's 137.62, and 1 046.1 against
+  746.24 at eight. The same steps run along the input axis wherever a row
+  count crosses a power of two (depth 2: 870.05 ms at 18 inputs, 1 161.3 at
   19).
-- **What moved downstream.** The adopted modal hop is 199 ms (from 195) and
-  the Tor hop 1 774 ms (from 1 770); the clearnet embargo draw's mean stays
-  194 s. Both modal hops now sit 2 ms below their next +1 s step
-  (`tests/embargo_steps.rs`). The embargo floor's hop part is 2 587 ms on
-  clearnet and 23 062 ms on Tor, one embargo fire's 1-in-10 wait over the
-  longest transit 1 234 s, and the wallet's failed-send wait 2 411 s.
+- **What the cells set downstream.** The adopted modal hop is 193 ms and the
+  Tor hop 1 768 ms; the clearnet embargo draw's mean is 193 s and the Tor
+  draw's 511 s. The clearnet modal hop sits 2 ms below its next +1 s step,
+  the Tor modal hop 8 ms (`tests/embargo_steps.rs`). The embargo floor's hop
+  part is 2 509 ms on clearnet and 22 984 ms on Tor (the Tor floor 56.75 s),
+  one embargo fire's 1-in-10 wait over the longest transit 1 233 s, and the
+  wallet's failed-send wait 2 409 s.
 - **The tail's embargo more than doubles.** At the decided spec the table
-  prices the 22-input genesis shape's embargo at 428, 434 and 443 s for 25,
-  50 and 100 ms of transit, against 246, 250 and 263 s for the 8-input tail
-  it priced before; the modal embargo stays 190, 194 and 200 s. The spread
-  a single modal embargo leaves uncovered across the legal shapes is now
-  about 240 s, against the ~56 s `DAEMON_RELAY_PRIVACY.md` §80.2 read at a
-  cap of 8 (`tests/spec_decision_matrix.rs`). Shipped timers still use the
-  modal shape, so on a slow stem a large spend's timer fires early more
-  often than the designed 1 in 10, and an early stem node broadcasts it,
-  shortening its stem: the cost falls on large consolidations. The table
-  assumes every hop is the floor device; real stems are mostly faster, so
-  the practical gap is smaller than 240 s. Whether timers follow the shape
-  is a named question of the relay lane's round (`ICD-R4`).
-- **The x86 diagnostic arm** (`F_X86_MS`, §84.2) is re-taken at the same
-  head over the same 22 counts, on an x86-64 laptop with the laptop unused
-  during the run (22.133 ms at one input, 214.06 ms at 22); it derives
-  nothing.
+  prices the 22-input genesis shape's embargo at 417, 421 and 433 s for 25,
+  50 and 100 ms of transit, against 246, 249 and 263 s for the 8-input
+  shape; the modal embargo is 190, 193 and 200 s. The spread a single modal
+  embargo leaves uncovered across the legal shapes is about 230 s, against
+  the ~56 s `DAEMON_RELAY_PRIVACY.md` §80.2 read at a cap of 8 (56, 56 and
+  63 s on these cells; `tests/spec_decision_matrix.rs`). Shipped timers
+  still use the modal shape, so on a slow stem a large spend's timer fires
+  early more often than the designed 1 in 10, and an early stem node
+  broadcasts it, shortening its stem: the cost falls on large
+  consolidations. The table assumes every hop is the floor device; real
+  stems are mostly faster, so the practical gap is smaller than 230 s.
+  Whether timers follow the shape is a named question of the relay lane's
+  round (`ICD-R4`).
+- **The x86 diagnostic arm** (`F_X86_MS`, §84.2) was taken with the
+  2026-11-27 session at `4354a1cf1d`, over the same 22 counts, on an x86-64
+  laptop with the laptop unused during the run (22.133 ms at one input,
+  214.06 ms at 22). It was not re-taken at `8dbc70aef2`; it derives nothing.
 
 ### 8.2 The block-verification sweep — measured 2026-11-28
 

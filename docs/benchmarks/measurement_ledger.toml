@@ -325,6 +325,12 @@ stale_through = [
   { through = "fef02a37d454720077b331c328f6c32992eaf7f5", note = "Test code only in shekyl-pow-randomx: the rounding oracle (fpu_rounding/oracle.rs, cfg(test)) takes a normal's unbiased exponent as Option and calls two_sum for the addend's error. No shipped code changes; the cost is unchanged. The rows stay stale." },
   { through = "985546f32bb5d4b05bf2a5d9bd124b5a1e0b68fb", note = "proofs.rs records its rows through record_proof_rows, which judge_proofs and a pass read without its claim both call. The same rows are recorded and the same proofs verified, in the same order; no verify step is added, removed or reordered. Not re-measured. The rows stay stale." },
   { through = "1bc0e8b648b17f699531a9ddb7e16cd3da1c2097", note = "Comments only in this path set: 1bc0e8b648 gives each unsafe block its own SAFETY comment and turns on clippy's undocumented_unsafe_blocks and unnecessary_safety_comment, which change no generated code (and rewords a comment in shekyl-pow-randomx's vm.rs). Nothing these rows price moves; they stay stale." },
+  { through = "e731bd121fcde2510079564c17ffaf16ecf0b472", note = "#1652 (EdwardsPoint's field private; Rick's ruling of 2026-12-06): a point is made through from_dalek or from_dalek_unchecked, the FCMP++ generators are read through shekyl_curve_generators::ed25519's LazyLock statics of the wrapper type, and shekyl-ed25519's point wrapper is written out of its one-use macro. The release binaries' machine code was compared against dev c4867437c4 at 30e9b238eb. In the serai-derived crates every function was identical except EdwardsPoint::from_bytes, whose layout had moved. e731bd121f calls its torsion test through a closure again, as the macro did, and shekyl-ed25519 compiled alone then gives a from_bytes identical to dev's. Elsewhere, assemble_input_path differed only in calling the new statics' initializer, and two std and hashbrown generic instances (an Arc drop and a hash table's rehash) were laid out differently. The rows stay stale." },
+  { through = "a4f0357972bbc6f6cfc5f7ddc6bd3110d5d18fa2", note = "Docs only in these path sets: a4f0357972 rewords EdwardsPoint::from_bytes's doc comment and shekyl-ed25519's README (the crate's rustdoc) to name the paths canonicity was traced on. No generated code changes; the rows stay stale." },
+  { through = "a816189b98bd011effa5b1511c30990df9cbea1b", note = "The merge of dev's #1625 into #1652 (a816189b98): slot_point_to_selene_scalar, new in #1625, takes its point through EdwardsPoint::from_dalek_unchecked where it named the wrapper's field; that is a const constructor of the same value, and the torsion test and the padding choice are unchanged. The rest is dev's own, heard there. The rows stay stale." },
+]
+cleared = [
+  { through = "6b08a8acea0a399e3f9874fba14136973837670c", reason = "#1652 (EdwardsPoint's field private), merged beside #1710, whose door re-measure was captured at 8dbc70aef2: #1652's dev merge 027221ae15 has 8dbc70aef2 as its first parent, so release shekyld and shekyl-cli built at the two commits (rustc 1.97.1, x86-64) isolate it on the measured tree. Every function compared, with impl-index, constant-pool and the generators' static names normalized (capture infrastructure/captures/cen-i4-floor/2026-12-07-machine-code-1652 in shekyl-dev). On the verify path the SAL verify, the vartime multiexps and EdwardsPoint::from_bytes are identical; the verifier loads the new wrapper-typed generator statics where it loaded the dalek ones. Six shekyl_gbp transcript functions (read_point, read_scalar and challenge, on Helios and Selene), instantiated in shekyl-fcmp, which #1652 edits, lose one instruction each: the sponge position's address is folded into an indexed store, with no change in calls or branch structure. first_layer differs only in a data label's name. Elsewhere: the generators' one-time LazyLock initializers, three generic instances laid out differently, and the prover's and wallet's code. One instruction beside a hash permutation does not move the door's verify cell or the hybrid-signature rows. Not re-measured." },
 ]
 
 [[constant]]
@@ -482,6 +488,12 @@ stale_through = [
   { through = "d45bb8d88dcce577a882df9de06cb9c99a8884cc", note = "#1577 (fork PRs #12 and #13) and #1582's weight-model move, merged here from dev: cb4cf8daaf and 249412e594 change the prover's divisors and its blind errors, and #1577 records that fcmps' verify, the circuit and its gadgets are unchanged and no verify step is added, removed or reordered; 455ddd9f21 is patch-identical to this branch's 7d045c4b21, which precedes the capture at 4354a1cf1d. This merge keeps both sides' additions to proof.rs. The door's verify cost does not move." },
   { through = "6de7b34624c2d462d0d7eaf688d06c9dc969244d", note = "In this path set, proofs.rs factors the class-to-proof-row mapping judge_proofs reads into proof_row, which a pass read without its claim also uses (StatelessPass::standing_under). judge_proofs records the same rows and verifies the same proofs in the same order; no verify step is added, removed or reordered. Not re-measured; nothing the capture priced has moved. The masks-and-proof term is unchanged." },
   { through = "985546f32bb5d4b05bf2a5d9bd124b5a1e0b68fb", note = "proofs.rs records its rows through record_proof_rows, which judge_proofs and a pass read without its claim both call. The same rows are recorded and the same proofs verified, in the same order. The masks-and-proof term is unchanged. The row stays stale." },
+  { through = "e731bd121fcde2510079564c17ffaf16ecf0b472", note = "#1652 (EdwardsPoint's field private; Rick's ruling of 2026-12-06): a point is made through from_dalek or from_dalek_unchecked, the FCMP++ generators are read through shekyl_curve_generators::ed25519's LazyLock statics of the wrapper type, and shekyl-ed25519's point wrapper is written out of its one-use macro. The release binaries' machine code was compared against dev c4867437c4 at 30e9b238eb. In the serai-derived crates every function was identical except EdwardsPoint::from_bytes, whose layout had moved. e731bd121f calls its torsion test through a closure again, as the macro did, and shekyl-ed25519 compiled alone then gives a from_bytes identical to dev's. Elsewhere, assemble_input_path differed only in calling the new statics' initializer, and two std and hashbrown generic instances (an Arc drop and a hash table's rehash) were laid out differently. The rows stay stale." },
+  { through = "a4f0357972bbc6f6cfc5f7ddc6bd3110d5d18fa2", note = "Docs only in these path sets: a4f0357972 rewords EdwardsPoint::from_bytes's doc comment and shekyl-ed25519's README (the crate's rustdoc) to name the paths canonicity was traced on. No generated code changes; the rows stay stale." },
+  { through = "a816189b98bd011effa5b1511c30990df9cbea1b", note = "The merge of dev's #1625 into #1652 (a816189b98): slot_point_to_selene_scalar, new in #1625, takes its point through EdwardsPoint::from_dalek_unchecked where it named the wrapper's field; that is a const constructor of the same value, and the torsion test and the padding choice are unchanged. The rest is dev's own, heard there. The rows stay stale." },
+]
+cleared = [
+  { through = "6b08a8acea0a399e3f9874fba14136973837670c", reason = "#1652 (EdwardsPoint's field private), merged beside #1710, whose door re-measure was captured at 8dbc70aef2: #1652's dev merge 027221ae15 has 8dbc70aef2 as its first parent, so release shekyld and shekyl-cli built at the two commits (rustc 1.97.1, x86-64) isolate it on the measured tree. Every function compared, with impl-index, constant-pool and the generators' static names normalized (capture infrastructure/captures/cen-i4-floor/2026-12-07-machine-code-1652 in shekyl-dev). On the verify path the SAL verify, the vartime multiexps and EdwardsPoint::from_bytes are identical; the verifier loads the new wrapper-typed generator statics where it loaded the dalek ones. Six shekyl_gbp transcript functions (read_point, read_scalar and challenge, on Helios and Selene), instantiated in shekyl-fcmp, which #1652 edits, lose one instruction each: the sponge position's address is folded into an indexed store, with no change in calls or branch structure. first_layer differs only in a data label's name. Elsewhere: the generators' one-time LazyLock initializers, three generic instances laid out differently, and the prover's and wallet's code. One instruction beside a hash permutation does not move the door's verify cell or the hybrid-signature rows. Not re-measured." },
 ]
 
 [[constant]]
@@ -489,79 +501,64 @@ name = "spec_verify_cost_modal_cell"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_MASKS_AND_PROOF_D2_MS: [f64; 22] = ["
 measured_by = ["BA-T1", "BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "e296b623c1c29167df6fc4f44f1d1004d17f14b3"
-carrier = "BA-T10. CA-2 (#1599) passes the field's nine carry and borrow masks through shekyl-ct-barrier, measured at +0.0% to +2.2% per field operation on the floor device, so the masks-and-proof term is at most 2.2% above its 4354a1cf1d capture. The cell's next floor session reads it."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
-rev_source = "capture header. The CEN-I4 floor session (ICD-R5, 2026-11-27): relay_admission_verify's masks-and-proof term at every legal shape, depths 2 to 7, in one session on one binary with the node stopped; this row is the depth-2 column, the modal cell first (128.06 ms). tests/spec_decision_matrix.rs recomputes every published cell from this capture."
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
+rev_source = "capture header. The door's floor session (ICD-R5's method, 2026-12-07, at #1625's merge with #1632's Field25519 and the rustc 1.97.1 pin): relay_admission_verify's masks-and-proof term at every legal shape, depths 2 to 7, in one session on one binary with the node stopped; this row is the depth-2 column (d2spread), the modal cell first (121.7 ms). tests/spec_decision_matrix.rs recomputes every published cell from this capture."
 path_set = "relay-verify-cell"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_hybrid_sig_1in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 1.0121;"
+needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 0.99124;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the hybrid signature verify this row prices is Rust this tree compiles, captured at rustc 1.94.0. The pin's own edit to this path set is comments only; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
-rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, in the CEN-I4 floor session (ICD-R5, 2026-11-27) with the cells it composes into."
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
+rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, in the door's floor session (2026-12-07) with the cells it composes into."
 path_set = "block-weight"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_hybrid_sig_22in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0145;"
+needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 0.99491;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the hybrid signature verify this row prices is Rust this tree compiles, captured at rustc 1.94.0. The pin's own edit to this path set is comments only; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
 rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_range_proof_lone_1in_2out_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.911;"
+needle = "pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.971;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the lone range-proof verify this row prices is Rust this tree compiles, captured at rustc 1.94.0; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
-rev_source = "capture header. bp_lone at the 1-input 2-output shape on the constant-time opening, in the CEN-I4 floor session with the cells it composes into."
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
+rev_source = "capture header. bp_lone at the 1-input 2-output shape on the constant-time opening, in the door's floor session (2026-12-07) with the cells it composes into."
 path_set = "bp-verify"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_range_proof_lone_8in_2out_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.919;"
+needle = "pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.976;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the lone range-proof verify this row prices is Rust this tree compiles, captured at rustc 1.94.0; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
 rev_source = "capture header. bp_lone at the tail shape, which at the derived cap is 22 inputs: the row's name is the 8-input cap's. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "bp-verify"
-disposition = "floor"
 
 
 [[path_set]]
@@ -571,6 +568,7 @@ cleared = [
   { through = "3c9bc3066208b842ca30d536ac6bf998b811c25a", reason = "Documentation only: #1543's review round re-points the verify cell's doc links at the door operands. No code line changed, and the rate is the device's OpenSSL; the AES throughput this row prices does not move." },
   { through = "be825c7191c60a5986d061d8b9e3f6a3ad8fb21f", reason = "#1543's review round moves the embargo rows out of verify_cost.rs into verify_cost/rows.rs. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the device's OpenSSL, which no code here changes, so the throughput this row prices does not move." },
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", reason = "rustc 1.97.1 pin (#1628): one comment in verify_cost.rs (`?` in a const fn, now naming rustc 1.97). The rate is the floor device's distribution OpenSSL, which no compiler of this tree builds, so the throughput this row prices does not move." },
+  { through = "5fc229d4a1e238b273511dd628253d639052035a", reason = "The door's floor re-measure: verify_cost.rs's doc figures and test pins restate the new cells, and node_crypto_ms's worst-fraction pin moves to 8 inputs. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the device's OpenSSL, so the throughput this row prices does not move." },
 ]
 
 [[constant]]
@@ -1596,6 +1594,9 @@ stale_through = [
   { through = "14974d84e02fc1875f584371aea5c1b6d4f5be65", note = "The merge of dev into the rustdoc PR (1c413b0dbb), whose conflicts in this path set take dev's side, and the link fixes after it (this commit): comment lines only, no code beyond dev's; nothing the measurement ran is added, removed or reordered.a5e9d05d66) change doc and plain comment lines and no code; nothing the measurement ran is added, removed or reordered. Not re-measured." },
   { through = "0c6029d37c8844e0c69213cba9a1d3f0c02e5b50", note = "Comments and doc strings only: text that described LMDB or the C++ store as live is restated for the Rust store. No code, constant or path changed, and nothing the capture priced moved." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", note = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
+  { through = "e731bd121fcde2510079564c17ffaf16ecf0b472", note = "#1652 (EdwardsPoint's field private; Rick's ruling of 2026-12-06): a point is made through from_dalek or from_dalek_unchecked, the FCMP++ generators are read through shekyl_curve_generators::ed25519's LazyLock statics of the wrapper type, and shekyl-ed25519's point wrapper is written out of its one-use macro. The release binaries' machine code was compared against dev c4867437c4 at 30e9b238eb. In the serai-derived crates every function was identical except EdwardsPoint::from_bytes, whose layout had moved. e731bd121f calls its torsion test through a closure again, as the macro did, and shekyl-ed25519 compiled alone then gives a from_bytes identical to dev's. Elsewhere, assemble_input_path differed only in calling the new statics' initializer, and two std and hashbrown generic instances (an Arc drop and a hash table's rehash) were laid out differently. The rows stay stale." },
+  { through = "a4f0357972bbc6f6cfc5f7ddc6bd3110d5d18fa2", note = "Docs only in these path sets: a4f0357972 rewords EdwardsPoint::from_bytes's doc comment and shekyl-ed25519's README (the crate's rustdoc) to name the paths canonicity was traced on. No generated code changes; the rows stay stale." },
+  { through = "a816189b98bd011effa5b1511c30990df9cbea1b", note = "The merge of dev's #1625 into #1652 (a816189b98): slot_point_to_selene_scalar, new in #1625, takes its point through EdwardsPoint::from_dalek_unchecked where it named the wrapper's field; that is a const constructor of the same value, and the torsion test and the padding choice are unchanged. The rest is dev's own, heard there. The rows stay stale." },
 ]
 
 [[constant]]
@@ -2342,6 +2343,9 @@ stale_through = [
   { through = "e7756fe1d0d4686afe8a008343de6c250a708057", note = "F-B RV-Q4 (POOL_OWNER_ROUND.md 5i): an emission claim's J25 backing proof and auths are verified at admission and their fact kept, so a reconcile and a template verify neither again while it holds. An offer is admitted by the same rows with the same proofs, one more boxed pass per admission aside; the workers and the owner's thread only do less. The row stays stale from the 1.97.1 pin." },
   { through = "985546f32bb5d4b05bf2a5d9bd124b5a1e0b68fb", note = "The reconcile's admission is door::rejudge: a standing spend still runs only the policy, and every other entry still runs the door's three steps, so the judgements do not change. The relayed lane's second reading uses standing_under, so a reference that left the window is not proved again and the lane's wait can only fall. The rows stay stale from the 1.97.1 pin." },
   { through = "faeaab32561a475faa58fe8c54476274e6fff3f7", note = "StatelessPass::holds_under and stands_on_extension answer through standing_under, which reads the reference's claim once as they did. door::rejudge no longer skips the lookup when a step 1 was staged this round; needing_step1 stages one only for an entry with no pass or one that does not stand, and stands_on_extension is false for both, so the same entries are looked up and the same go to the door. The one added cost is on the owner's thread: for an aged-out spend the lookup now builds its pass without the reference (coverage rows rewritten, no proof verified) before it answers no. The relayed lane, its offers, its form checks and its proofs are untouched, so neither the lane's wait nor a serve pass moves. The rows stay stale from the 1.97.1 pin." },
+  { through = "e731bd121fcde2510079564c17ffaf16ecf0b472", note = "#1652 (EdwardsPoint's field private; Rick's ruling of 2026-12-06): a point is made through from_dalek or from_dalek_unchecked, the FCMP++ generators are read through shekyl_curve_generators::ed25519's LazyLock statics of the wrapper type, and shekyl-ed25519's point wrapper is written out of its one-use macro. The release binaries' machine code was compared against dev c4867437c4 at 30e9b238eb. In the serai-derived crates every function was identical except EdwardsPoint::from_bytes, whose layout had moved. e731bd121f calls its torsion test through a closure again, as the macro did, and shekyl-ed25519 compiled alone then gives a from_bytes identical to dev's. Elsewhere, assemble_input_path differed only in calling the new statics' initializer, and two std and hashbrown generic instances (an Arc drop and a hash table's rehash) were laid out differently. The rows stay stale." },
+  { through = "a4f0357972bbc6f6cfc5f7ddc6bd3110d5d18fa2", note = "Docs only in these path sets: a4f0357972 rewords EdwardsPoint::from_bytes's doc comment and shekyl-ed25519's README (the crate's rustdoc) to name the paths canonicity was traced on. No generated code changes; the rows stay stale." },
+  { through = "a816189b98bd011effa5b1511c30990df9cbea1b", note = "The merge of dev's #1625 into #1652 (a816189b98): slot_point_to_selene_scalar, new in #1625, takes its point through EdwardsPoint::from_dalek_unchecked where it named the wrapper's field; that is a const constructor of the same value, and the torsion test and the padding choice are unchanged. The rest is dev's own, heard there. The rows stay stale." },
 ]
 
 [[constant]]

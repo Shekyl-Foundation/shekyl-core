@@ -596,7 +596,10 @@ fn slot_point_to_selene_scalar(compressed: &[u8; 32], padding: Choice) -> Option
     if !bool::from(torsion_free | padding) {
         return None;
     }
-    let (x, _y) = shekyl_ed25519::EdwardsPoint::to_xy(shekyl_ed25519::EdwardsPoint(point))?;
+    // Unchecked: a real slot passed the torsion test above, and a padding
+    // slot is outside the subgroup on purpose (CA-7).
+    let point = shekyl_ed25519::EdwardsPoint::from_dalek_unchecked(point);
+    let (x, _y) = shekyl_ed25519::EdwardsPoint::to_xy(point)?;
     Some(x.to_repr())
 }
 
