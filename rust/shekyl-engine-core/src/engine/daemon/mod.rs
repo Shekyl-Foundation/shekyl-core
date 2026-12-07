@@ -126,8 +126,9 @@ pub struct DaemonClient {
     /// handshake has run. `None` means the caller took responsibility for
     /// identity itself — see [`DaemonClient::new`].
     expectation: Option<DaemonExpectation>,
-    /// Handshake verdict: `Ok` / confirmed mismatch are stored; transport
-    /// failures are not (`get_or_try_init`).
+    /// Handshake verdict, shared by every clone and every re-bounded reader
+    /// ([`DaemonEngine::bounded`]): `Ok` / confirmed mismatch are stored, the
+    /// first stored is every clone's; transport failures are not stored.
     checked: std::sync::Arc<tokio::sync::OnceCell<Result<(), shekyl_rpc_types::IdentityMismatch>>>,
 }
 
@@ -160,30 +161,39 @@ impl DaemonClient {
         }
     }
 
-    /// Run the identity handshake once, then reuse a confirmed verdict (`VC-4`).
+    /// Run the identity handshake until a verdict is stored, then reuse it
+    /// (`VC-4`).
     ///
     /// Transport / method errors are **not** stored: a daemon that is down or
     /// not ready on the first request must not permanently disable the client.
     /// A parsed mismatch (including a strict shape failure, `VC-D16`) is.
+    ///
+    /// No clone waits on another's handshake. Until a verdict is stored, a
+    /// clone runs the handshake itself, on its own transport and under its
+    /// own bound, so a reader re-bounded for a short read
+    /// ([`DaemonEngine::bounded`]) is never held for the length of the
+    /// wallet's call bound (RT-W12). Clones whose first calls overlap may
+    /// each ask once; the first verdict stored is every clone's.
     async fn ensure_identity(&self) -> Result<(), RpcError> {
         let Some(expected) = self.expectation.as_ref() else {
             return Ok(());
         };
-        match self
-            .checked
-            .get_or_try_init(|| async {
-                match self.run_identity_handshake(expected).await {
-                    Ok(()) => Ok(Ok(())),
-                    Err(HandshakeFail::Mismatch(m)) => Ok(Err(m)),
-                    Err(HandshakeFail::Transport(e)) => Err(e),
+        let verdict = match self.checked.get() {
+            Some(verdict) => *verdict,
+            None => {
+                let found = match self.run_identity_handshake(expected).await {
+                    Ok(()) => Ok(()),
+                    Err(HandshakeFail::Mismatch(m)) => Err(m),
+                    Err(HandshakeFail::Transport(e)) => return Err(e),
+                };
+                // A clone may have stored its verdict while this one asked.
+                match self.checked.set(found) {
+                    Ok(()) => found,
+                    Err(_) => self.checked.get().copied().unwrap_or(found),
                 }
-            })
-            .await
-        {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(mismatch)) => Err(RpcError::IdentityMismatch(*mismatch)),
-            Err(e) => Err(e),
-        }
+            }
+        };
+        verdict.map_err(RpcError::IdentityMismatch)
     }
 
     async fn run_identity_handshake(
@@ -536,6 +546,59 @@ mod tests {
             asked.load(Ordering::SeqCst),
             1,
             "the read shares the wallet's verdict and asks nothing"
+        );
+    }
+
+    /// A persona read's client does not wait on the wallet's handshake
+    /// (RT-W12): the wallet's first `version` call is held at the node, and
+    /// a reader re-bounded to 2 s, asked meanwhile, verifies on its own call
+    /// well inside its bound. Its verdict is then the wallet's too. Red
+    /// edit: have `ensure_identity` wait on the shared cell
+    /// (`get_or_try_init`), and the reader is held for the wallet's call.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bounded_reader_does_not_wait_on_the_wallets_handshake() {
+        const HELD: std::time::Duration = std::time::Duration::from_secs(4);
+        let reply = version_reply(|_| {});
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let node = {
+            let asked = std::sync::Arc::clone(&asked);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                    std::thread::sleep(HELD);
+                }
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
+        let held = {
+            let wallet = wallet.clone();
+            tokio::spawn(async move { wallet.ensure_identity().await })
+        };
+        while asked.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let reader = wallet.bounded(std::time::Duration::from_secs(2));
+        let started = std::time::Instant::now();
+        reader
+            .ensure_identity()
+            .await
+            .expect("the reader verifies on its own call");
+        assert!(
+            started.elapsed() < HELD / 2,
+            "the reader waited {:?} on the wallet's held handshake",
+            started.elapsed()
+        );
+        assert!(!held.is_finished(), "the wallet's handshake is still held");
+        held.await
+            .expect("the wallet's handshake task")
+            .expect("the wallet verifies");
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "each asked once");
+        reader.ensure_identity().await.expect("the stored verdict");
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            2,
+            "a stored verdict asks nothing"
         );
     }
 
