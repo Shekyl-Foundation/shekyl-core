@@ -34,7 +34,7 @@
 //! ## Relationship to other crates
 //!
 //! - **shekyl-fcmp**: FCMP++ membership proofs (`proof::prove()`) and the
-//!   `ProveInput` / `BranchLayer` types.
+//!   `ProveInput` and the circuit-width `WidePath` it carries.
 //! - **shekyl-bulletproofs**: Bulletproofs+ range proofs (`Bulletproof::prove_plus()`)
 //!   over Pedersen commitments.
 //! - **shekyl-crypto-pq**: Hybrid signature construction (`SignatureScheme::sign()`).
@@ -95,7 +95,7 @@ mod tests;
 pub use assemble::open_spend_seeded;
 pub use assemble::{open_spend, AuthSlots, OpenSpend, SpendLayout};
 pub use error::{InternalSignFault, SignFault, TxBuilderError};
-pub use leaf_chunk::{chunk_holds, chunk_holds_output};
+pub use leaf_chunk::chunk_holds_output;
 pub use sign::{
     prove_backing_membership, sign_pqc_auths, sign_transaction, sign_transaction_with_terms,
     tx_signable_for, MembershipOnlyProof,
@@ -106,8 +106,8 @@ pub use sign::{
     ProofSeeds,
 };
 pub use types::{
-    LeafEntry, OutputInfo, PqcAuth, PqcScheme, SignedProofs, SpendInput, TreeContext,
-    PQC_AUTH_VERSION, SPEND_SLOT_SCHEME,
+    OutputInfo, PqcAuth, PqcScheme, SignedProofs, SpendInput, TreeContext, PQC_AUTH_VERSION,
+    SPEND_SLOT_SCHEME,
 };
 
 /// Cleartext balance terms, re-exported so `sign_transaction_with_terms`

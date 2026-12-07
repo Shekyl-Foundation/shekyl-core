@@ -65,7 +65,10 @@ Use the CLI tools when you want to:
 - **Disk:** ~50 GB for a full node (every node prunes the same way under
   archival pruning once it lands; there is no pruning flag — see
   `docs/design/ARCHIVAL_PRUNED_DAEMON_MODE.md`)
-- **RAM:** 4 GB minimum, 8 GB recommended during initial sync
+- **RAM:** 4 GB minimum, 8 GB recommended during initial sync. A wallet
+  also keeps about 4.5 KB in memory for each output it holds (the membership
+  path data it reads on every spend; a wallet with 10,000 outputs keeps about
+  45 MB)
 - **Network:** Reliable broadband; the initial sync downloads the full chain
 
 ### Shipped executables

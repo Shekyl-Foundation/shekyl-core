@@ -182,6 +182,8 @@ pub mod local_ledger_ops;
 // Mirrors `key_actor`: a `kameo` actor owns the wallet's `CurveTreeClient`
 // (redb single-writer), and `Engine` holds a `Clone` `CurveTreeHandle`.
 pub(crate) mod curve_tree_actor;
+// What a spend can be served now, and the copy the balance reads (`CA-7`).
+pub(crate) mod spend_readiness;
 // `ScannableBlock` -> per-block leaf set decode (CT-5 §3.2, R1-Q3): reproduces
 // the daemon's consensus drain order so the producer can materialize the full
 // leaf set the merge feeds to `curve_tree_actor`.

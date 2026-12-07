@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    BlockLeaves, CaptureReconciliation, ClientError, CurveTreeClient, ExpectedOutput,
+    BlockLeaves, CaptureReconciliation, CaptureSweep, ClientError, CurveTreeClient, ExpectedOutput,
     OwnedRegistration, OwnershipSync,
 };
 use crate::frontier::{FoldedChunk, Frontier};
@@ -181,10 +181,10 @@ impl CurveTreeClient {
     /// # Who calls this
     ///
     /// The batch form [`Self::sync_owned`], from the refresh (everything the
-    /// wallet holds, every pass) and from the curve-tree actor (a spend's
-    /// inputs, before it assembles them). An input reaches
-    /// [`Self::assemble_paths`] registered or not at all; there is no
-    /// unregistered route.
+    /// wallet holds, every pass). A spend never registers (`CA-7`: the
+    /// backfill below reads the store by the output's position). An input
+    /// reaches [`Self::assemble_paths`] registered or is refused; there is
+    /// no unregistered route.
     ///
     /// # Errors
     ///
@@ -280,6 +280,41 @@ impl CurveTreeClient {
         Ok(())
     }
 
+    /// Every output a spend can assemble a path for now: registered under
+    /// its key and resolved to a drained position, so every chunk over it
+    /// that has closed is captured.
+    ///
+    /// An output the wallet holds and this set lacks is not ready to spend
+    /// yet: the wallet registers what it holds when it loads and at each
+    /// refresh, an output resolves at its drain, and the spend path never
+    /// registers or rebuilds (`CA-7`, Rick 2026-12-04). The wallet reads this
+    /// from its load on and after each refresh, so its balance can show such
+    /// an output as still syncing and its selection can leave it out.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Poisoned`]: the registry may not match the store.
+    /// [`ClientError::OwnedPositionDrift`]: a resolved position names an
+    /// output the registry no longer holds. Every change that drops a
+    /// registration drops its position too (the sweep drops both; a rollback
+    /// drops a removed output's registration, and its position lies past the
+    /// surviving leaves), so this is the client's own two views
+    /// disagreeing. It is reported, never read as fewer ready outputs.
+    pub fn spend_ready(&self) -> Result<BTreeSet<(Gindex, OneTimePubkey)>, ClientError> {
+        self.ensure_live()?;
+        self.owned_positions
+            .iter()
+            .map(|(position, gindex)| {
+                self.owned_outputs
+                    .get(gindex)
+                    .map(|output_key| (*gindex, *output_key))
+                    .ok_or(ClientError::OwnedPositionDrift {
+                        position: *position,
+                    })
+            })
+            .collect()
+    }
+
     /// How many expected outputs this client has seen arrive under a
     /// different key than the wallet named (none of them registered), since
     /// it was opened.
@@ -366,9 +401,11 @@ impl CurveTreeClient {
     /// them is owed captures.
     ///
     /// This is the call the wallet makes on every refresh with everything it
-    /// holds, and the one the curve-tree actor makes with a spend's inputs
-    /// before assembling them — so the capture path is total: an input
-    /// reaches [`Self::assemble_paths`] registered, or not at all. Idempotent
+    /// holds. A spend never makes it (`CA-7`): a registration's backfill reads
+    /// the store by the output's position, so [`Self::assemble_paths`] takes
+    /// only inputs a refresh already registered and refuses any other
+    /// ([`ClientError::OutputNotRegistered`]), and the wallet's candidate
+    /// selection leaves such an output out as still syncing. Idempotent
     /// and cheap when nothing changed: a re-offer of a held, served pair is
     /// [`OwnedRegistration::AlreadyHeld`] and triggers nothing.
     ///
@@ -413,8 +450,10 @@ impl CurveTreeClient {
     /// A capture that is due and missing is a late registration, whatever
     /// made it late. Resume is the mass case: the registry does not persist,
     /// so after every resume each held output is
-    /// [`OwnedRegistration::AfterDrain`]. Late discovery — the scanner names
-    /// an output after its chunks have closed — is the other.
+    /// [`OwnedRegistration::AfterDrain`]. The wallet registers them when it
+    /// loads, and this call finds the captures the store kept and writes only
+    /// what is missing. Late discovery — the scanner names an output after
+    /// its chunks have closed — is the other.
     ///
     /// A pre-capture store cannot be opened
     /// ([`crate::store::StoreError::SchemaVersionMismatch`] is a strict
@@ -525,6 +564,103 @@ impl CurveTreeClient {
             rows_written: missing.len(),
             chunks_written,
             leaves_rebuilt,
+        })
+    }
+
+    /// Keep exactly what the wallet's outputs need: after a complete offer,
+    /// drop every registration the offer does not name and delete every
+    /// captured chunk no remaining registration is due.
+    ///
+    /// The refresh calls this after [`Self::sync_owned`] with the same
+    /// offer, so every output the wallet holds is registered, and resolved
+    /// if it has drained, when the keep set is read. `offered` is everything
+    /// the wallet holds, whole: the caller does not sweep when part of the
+    /// set could not be read, because an output missing from a short offer
+    /// is not one the wallet has finished with.
+    ///
+    /// **What stays.** A registration stays when the offer names its pair,
+    /// or when its key is one of the offer's `expected` outputs. An output
+    /// of a transaction the wallet built is registered when its block is
+    /// ingested ([`Self::set_expected_outputs`]) and named by the wallet's
+    /// records only later (a persona output when the persona's scan reaches
+    /// it, the archival reorg depth behind the tip), and its chunks close in
+    /// between. Every chunk over a remaining registration's position that
+    /// has closed, at any layer, is kept. That is the shared-chunk check: a
+    /// chunk covers many leaves, so a chunk over a departing output can be
+    /// one a remaining output's path reads.
+    ///
+    /// **What goes.** Every other captured chunk the store holds, whichever
+    /// session captured it: a spent output's, once the wallet stops offering
+    /// it (it offers a spent output until the spend is deeper than
+    /// [`crate::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`], since a reorg inside
+    /// that margin makes it spendable again); a persona funding output's,
+    /// once the persona's scan prunes its record; and whatever an earlier
+    /// session left, since the registry does not persist and the first
+    /// whole offer after open, the wallet's load, reads the whole held set. The candidates come from
+    /// the held set, so finding them reads no table. The deletes are one
+    /// transaction ([`crate::store::LeafStore::release_captured_layers`]),
+    /// and the registry follows only after it commits.
+    ///
+    /// **A chunk swept wrongly is rebuilt.** An offer that leaves out an
+    /// output the wallet still holds costs that output its registration and
+    /// its captures. The next offer that names it registers it after the
+    /// drain, and [`Self::reconcile_captures`] rebuilds every chunk it is
+    /// due from the stored leaves, the same bytes. The rebuild's work is the
+    /// whole cost.
+    ///
+    /// Cheap when nothing changed: the keep set is the registry's positions,
+    /// the candidates are in memory, and an empty difference writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Poisoned`]; [`ClientError::Store`] when the held set
+    /// cannot be read or the delete fails, and then nothing is swept, in the
+    /// store or here.
+    pub fn sweep_captures(
+        &mut self,
+        offered: &[(Gindex, OneTimePubkey)],
+        expected: &[ExpectedOutput],
+    ) -> Result<CaptureSweep, ClientError> {
+        self.ensure_live()?;
+        let offered: BTreeSet<(Gindex, OneTimePubkey)> = offered.iter().copied().collect();
+        let expected: BTreeSet<OneTimePubkey> =
+            expected.iter().map(|output| output.output_key).collect();
+        let dropped: BTreeSet<Gindex> = self
+            .owned_outputs
+            .iter()
+            .filter(|(gindex, key)| {
+                !offered.contains(&(**gindex, **key)) && !expected.contains(key)
+            })
+            .map(|(gindex, _)| *gindex)
+            .collect();
+
+        let drained_count = self.frontier.leaf_count();
+        let mut keep: BTreeSet<(u64, u8)> = BTreeSet::new();
+        for (position, gindex) in &self.owned_positions {
+            if !dropped.contains(gindex) {
+                keep.extend(closed_spans(*position, drained_count));
+            }
+        }
+        let mut delete: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+        for (end_leaf, layer) in self.store.held_capture_keys()? {
+            if !keep.contains(&(end_leaf, layer)) {
+                delete.entry(end_leaf).or_default().push(layer);
+            }
+        }
+        let rows: Vec<(TreePosition, Vec<u8>)> = delete
+            .into_iter()
+            .map(|(end_leaf, layers)| (TreePosition::from_raw(end_leaf), layers))
+            .collect();
+        let bodies_deleted = self.store.release_captured_layers(&rows)?;
+
+        // Committed: now the registry follows.
+        self.owned_outputs
+            .retain(|gindex, _| !dropped.contains(gindex));
+        self.owned_positions
+            .retain(|_, gindex| !dropped.contains(gindex));
+        Ok(CaptureSweep {
+            registrations_dropped: dropped.len(),
+            bodies_deleted,
         })
     }
 
@@ -713,4 +849,20 @@ fn chunk_holds_owned(
         .next()
         .is_some()
         || pending.iter().any(|(position, _)| span.holds(*position))
+}
+
+/// Every chunk over `position` that has closed under `drained_count`, as
+/// `(end_leaf, layer)`, from layer 0 up.
+///
+/// A chunk at one layer lies inside the chunk over the same position one
+/// layer up, so the first layer whose chunk is still open ends the list.
+fn closed_spans(position: u64, drained_count: u64) -> Vec<(u64, u8)> {
+    let mut spans = Vec::new();
+    for layer in 0..shekyl_fcmp::MAX_TREE_DEPTH {
+        match ChunkSpan::due(position, layer, drained_count) {
+            Some(span) => spans.push((span.end_leaf(), layer)),
+            None => break,
+        }
+    }
+    spans
 }

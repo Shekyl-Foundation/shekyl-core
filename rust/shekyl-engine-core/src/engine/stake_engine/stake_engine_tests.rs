@@ -1315,11 +1315,11 @@ mod emission_claim_assembly {
     use shekyl_chain_ingest::emission_assembly::{assemble_emission_claim, ClaimTerms};
     use shekyl_crypto_pq::archival_p::ArchivalPKeys;
     use shekyl_engine_state::pscan_state::{MintLineageOutput, PFundingOutputRecord};
-    use shekyl_tx_builder::{LeafEntry, SpendInput};
+    use shekyl_tx_builder::SpendInput;
     use shekyl_types::BlockHeight;
     use shekyl_wire::{Ct, Transaction};
 
-    use crate::engine::backing_set::{BackingSet, ClaimOperands, MembershipPath};
+    use crate::engine::backing_set::{BackingSet, ClaimOperands};
     use crate::engine::bond_assembly::SpentRecordsDurablyPruned;
     use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
     use crate::engine::emission_claim::test_fixtures::{snapshot, source_with};
@@ -1329,6 +1329,7 @@ mod emission_claim_assembly {
     use crate::engine::stake_engine::helpers::derive_spend_parts;
     use crate::engine::synthetic_tree::consistent_synthetic_path;
     use crate::engine::traits::FeeEstimates;
+    use shekyl_curve_tree::WidePath;
     use shekyl_rpc_client::FeeRate;
 
     /// The known-claimable source shape shared with the `emission_claim`
@@ -1351,9 +1352,7 @@ mod emission_claim_assembly {
         source: EmissionClaimSource,
         backing_record: PFundingOutputRecord,
         fee_record: PFundingOutputRecord,
-        leaf_chunk: Vec<LeafEntry>,
-        c1_layers: Vec<Vec<[u8; 32]>>,
-        c2_layers: Vec<Vec<[u8; 32]>>,
+        path: WidePath,
         tree_ctx: TreeContext,
         fee: u64,
     }
@@ -1370,15 +1369,13 @@ mod emission_claim_assembly {
             // 2`); the synthetic single-path tree is depth-consistent at any
             // depth.
             let depth = 2u8;
-            let (c1_layers, c2_layers, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
+            let (path, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
             Self {
                 keys,
                 source: claimable_source(),
                 backing_record,
                 fee_record,
-                leaf_chunk,
-                c1_layers,
-                c2_layers,
+                path,
                 tree_ctx: TreeContext {
                     reference_block: BlockHash::from_bytes([7u8; 32]),
                     tree_root,
@@ -1461,14 +1458,7 @@ mod emission_claim_assembly {
                 },
             )
             .expect("the fee sweep mints the sealed witness");
-            let paths: Vec<MembershipPath> = swept
-                .path_records()
-                .map(|_| MembershipPath {
-                    leaf_chunk: self.leaf_chunk.clone(),
-                    c1_layers: self.c1_layers.clone(),
-                    c2_layers: self.c2_layers.clone(),
-                })
-                .collect();
+            let paths: Vec<WidePath> = swept.path_records().map(|_| self.path.clone()).collect();
             swept
                 .with_paths(paths)
                 .expect("one path per witness record")
@@ -1478,14 +1468,9 @@ mod emission_claim_assembly {
         /// [`SpendInput`] over the same `derive_spend_parts` the handler
         /// runs, with the shape's one path.
         fn spend_input(&self, record: &PFundingOutputRecord) -> SpendInput {
-            derive_spend_parts(&self.keys, record, &self.leaf_chunk)
+            derive_spend_parts(&self.keys, record, &self.path.leaf)
                 .expect("the record's parts derive")
-                .into_spend_input(
-                    record,
-                    self.leaf_chunk.clone(),
-                    self.c1_layers.clone(),
-                    self.c2_layers.clone(),
-                )
+                .into_spend_input(record, self.path.clone())
         }
     }
 
@@ -1928,7 +1913,7 @@ mod drain_assembly_shape {
         );
         let leaf_chunk = vec![leaf0, leaf1];
         let depth = DRAIN_FUNDING_DEPTH;
-        let (c1_layers, c2_layers, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
+        let (path, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
         let tree_ctx = TreeContext {
             reference_block: BlockHash::from_bytes([7u8; 32]),
             tree_root,
@@ -1937,16 +1922,9 @@ mod drain_assembly_shape {
         let funding = vec![
             FundingInputContext {
                 record: rec0,
-                leaf_chunk: leaf_chunk.clone(),
-                c1_layers: c1_layers.clone(),
-                c2_layers: c2_layers.clone(),
+                path: path.clone(),
             },
-            FundingInputContext {
-                record: rec1,
-                leaf_chunk,
-                c1_layers,
-                c2_layers,
-            },
+            FundingInputContext { record: rec1, path },
         ];
         // Principal = a different persona's public keys (valid points/encap
         // key), so the payment vout is genuinely NOT a P-space output.
@@ -2340,8 +2318,7 @@ mod bond_post_weight {
             MintLineageOutput::ExternalTransfer,
         );
         let leaf_chunk = vec![leaf0, leaf1];
-        let (c1_layers, c2_layers, tree_root) =
-            consistent_synthetic_path(&leaf_chunk, BOND_FUNDING_DEPTH);
+        let (path, tree_root) = consistent_synthetic_path(&leaf_chunk, BOND_FUNDING_DEPTH);
         let tree_ctx = TreeContext {
             reference_block: BlockHash::from_bytes([7u8; 32]),
             tree_root,
@@ -2351,9 +2328,7 @@ mod bond_post_weight {
             .into_iter()
             .map(|record| FundingInputContext {
                 record,
-                leaf_chunk: leaf_chunk.clone(),
-                c1_layers: c1_layers.clone(),
-                c2_layers: c2_layers.clone(),
+                path: path.clone(),
             })
             .collect();
         (funding, tree_ctx)
