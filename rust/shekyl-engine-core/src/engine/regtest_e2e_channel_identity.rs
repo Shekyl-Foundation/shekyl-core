@@ -25,7 +25,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::wallet_server::{tail, WalletServer, PASSWORD};
-use super::{ChannelClient, RegtestDaemon};
+use super::{serial_lock, ChannelClient, RegtestDaemon, RegtestSpawn};
 
 /// The advice `-29217` carries: what to check against the node.
 const NOT_RECOGNISED: &str = "The node closed before sending its proof. Check \
@@ -64,8 +64,11 @@ async fn counted_in_front_of(node: SocketAddr) -> (SocketAddr, Arc<AtomicUsize>)
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SHEKYLD_BIN and SHEKYL_WALLET_RPC_BIN; spawns two live daemons"]
 async fn another_nodes_bundle_is_not_recognised_and_is_not_retried() {
-    let a = RegtestDaemon::start().await;
-    let b = RegtestDaemon::start().await;
+    // One serial guard for the pair, held by A: a second `start` would wait
+    // on the guard A holds for its lifetime.
+    let serial = serial_lock().lock_owned().await;
+    let a = RegtestDaemon::spawn(RegtestSpawn::new(Some(serial))).await;
+    let b = RegtestDaemon::spawn(RegtestSpawn::new(None)).await;
     let keys = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
     let enrolled = a.enrolled_client(
         keys.path(),

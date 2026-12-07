@@ -29,7 +29,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
-use shekyl_rpc_channel::handshake::{MESSAGE1_LEN, MESSAGE2_LEN};
+use shekyl_rpc_channel::handshake::{MESSAGE1_WIRE_LEN, MESSAGE2_LEN};
 use shekyl_rpc_transport::channel::{bundle_text, create_client_key, Leg, RemoteNode};
 use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
 use shekyl_rpc_types::kinds::{Height, Integer};
@@ -251,7 +251,11 @@ async fn responder(answer: Answer) -> (std::net::SocketAddr, Arc<AtomicUsize>) {
         while let Ok((mut stream, _)) = listener.accept().await {
             count.fetch_add(1, Ordering::SeqCst);
             tokio::spawn(async move {
-                let mut message1 = vec![0; MESSAGE1_LEN];
+                // The whole of message 1, its MAC included, as the node's
+                // listener reads it: a close with bytes still unread resets
+                // the connection, and the wallet would hear a reset, not a
+                // close.
+                let mut message1 = vec![0; MESSAGE1_WIRE_LEN];
                 if stream.read_exact(&mut message1).await.is_err() {
                     return;
                 }
