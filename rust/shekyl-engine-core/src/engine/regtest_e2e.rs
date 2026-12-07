@@ -312,12 +312,18 @@ struct RpcNumber(u16);
 impl RpcNumber {
     /// A free port that is none of `reserved` and no live daemon's.
     fn draw(reserved: &[u16]) -> Self {
+        Self::draw_from(reserved, RegtestDaemon::free_port)
+    }
+
+    /// The first of `probe`'s ports that is none of `reserved` and no live
+    /// daemon's.
+    fn draw_from(reserved: &[u16], probe: impl FnMut() -> u16) -> Self {
         let mut live = LIVE_RPC_NUMBERS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut taken = reserved.to_vec();
         taken.extend(live.iter().copied());
-        let port = RegtestDaemon::free_port_excluding(&taken);
+        let port = RegtestDaemon::first_excluding(&taken, probe);
         live.push(port);
         Self(port)
     }
@@ -332,8 +338,9 @@ impl Drop for RpcNumber {
     }
 }
 
-/// A held number is in the live list and no later draw returns it; once
-/// dropped it is gone from the list, and the other holder's stays.
+/// A held number is in the live list, and a draw offered it takes the next
+/// probe instead; once dropped it is gone from the list, and the other
+/// holder's stays.
 #[test]
 fn a_held_rpc_number_is_never_drawn_again_and_is_released_on_drop() {
     let live = || {
@@ -344,15 +351,17 @@ fn a_held_rpc_number_is_never_drawn_again_and_is_released_on_drop() {
     };
     let first = RpcNumber::draw(&[]);
     assert!(live().contains(&first.0), "a drawn number is held");
-    let later: Vec<RpcNumber> = (0..PORT_DRAW_LIMIT).map(|_| RpcNumber::draw(&[])).collect();
-    assert!(
-        later.iter().all(|other| other.0 != first.0),
-        "a draw returned a number a live daemon holds"
-    );
-    let (released, kept) = (first.0, later[0].0);
+    // Port 1 is privileged: no free-port probe ever returns it.
+    let mut offered = [first.0, first.0, 1].into_iter();
+    let second = RpcNumber::draw_from(&[], || offered.next().expect("a probe"));
+    assert_eq!(second.0, 1, "a draw returned a number a live daemon holds");
+    let released = first.0;
     drop(first);
     assert!(!live().contains(&released), "a dropped number is released");
-    assert!(live().contains(&kept), "the other holders keep theirs");
+    assert!(
+        live().contains(&second.0),
+        "the other holder keeps its number"
+    );
 }
 
 /// A loopback TCP port this harness bound and never accepts.
@@ -973,8 +982,13 @@ impl RegtestDaemon {
     /// daemon binding is unchanged; this only removes the self-collision,
     /// which is the part we create.)
     fn free_port_excluding(taken: &[u16]) -> u16 {
+        Self::first_excluding(taken, Self::free_port)
+    }
+
+    /// The first of `probe`'s ports that is none of `taken`.
+    fn first_excluding(taken: &[u16], mut probe: impl FnMut() -> u16) -> u16 {
         for _ in 0..PORT_DRAW_LIMIT {
-            let port = Self::free_port();
+            let port = probe();
             if !taken.contains(&port) {
                 return port;
             }
