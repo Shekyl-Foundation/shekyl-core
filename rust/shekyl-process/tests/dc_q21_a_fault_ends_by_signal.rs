@@ -4,12 +4,12 @@
 // BSD-3-Clause
 
 //! DC-Q21's acceptance on Unix (`docs/design/DAEMON_CONFIG_CUTOVER.md`
-//! §2.2 step 1, DC-F34): after `harden_process`, a real fault ends the
-//! process by its signal and writes no core, and a stack overflow prints
-//! the runtime's message and aborts. Each test re-executes this binary in
-//! a mode that calls `harden_process` first and then faults, and judges the
-//! child's wait status from outside; a process cannot report its own
-//! death.
+//! §2.2 step 1, DC-F34, DC-F46): after `harden_process`, a real fault ends
+//! the process by its signal and writes no core, and a stack overflow
+//! prints the runtime's message and aborts; after `start`, a panic writes
+//! the hook's line naming the program. Each test re-executes this binary in
+//! a mode that hardens first and then faults or panics, and judges the
+//! child's end from outside; a process cannot report its own death.
 //!
 //! A binary of its own: the parent must not be hardened, so the child
 //! inherits the runner's core limit (raised to its hard bound before the
@@ -29,6 +29,10 @@ use std::process::{Command, Output};
 use shekyl_process::harden::harden_process;
 
 const CHILD_MARKER: &str = "SHEKYL_HARDEN_CHILD";
+
+/// The program name the panic child passes to `start`; the hook's line
+/// begins with it.
+const PROGRAM: &str = "shekyl-harden-test";
 
 fn child_mode() -> Option<String> {
     std::env::var(CHILD_MARKER).ok()
@@ -118,6 +122,34 @@ fn a_fault_after_hardening_ends_by_sigsegv_and_writes_no_core() {
     assert!(
         left.is_empty(),
         "a file appeared in the working directory: {left:?}"
+    );
+}
+
+/// (c) A panic after [`shekyl_process::start`] writes the hook's line,
+/// which names the program `start` was given, on standard error. Red if
+/// `start` hardens without installing the hook: the runtime's own line
+/// ("thread '…' panicked at") names no program. A test build takes no
+/// panic strategy, so the child here ends by the harness's failure, not
+/// the abort a release build takes; what this holds is that `start`
+/// installs the hook, which the Windows file's panic child also ends under.
+#[test]
+fn a_panic_after_start_writes_the_hooks_line_naming_the_program() {
+    const NAME: &str = "a_panic_after_start_writes_the_hooks_line_naming_the_program";
+    if child_mode().as_deref() == Some("panic") {
+        shekyl_process::start(PROGRAM).expect("hardening applies to an ordinary process");
+        panic!("the panic under test");
+    }
+    let dir = tempfile::tempdir().expect("a working directory for the child");
+    let out = run_child("panic", NAME, dir.path());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "the child succeeded; stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("{PROGRAM}: panic in thread"))
+            && stderr.contains("the panic under test"),
+        "the hook's line is absent from stderr:\n{stderr}"
     );
 }
 
