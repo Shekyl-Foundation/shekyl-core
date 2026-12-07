@@ -127,6 +127,7 @@ scripts/ci/check_workflow_fetch_guard.py	grep-gates:grep-gates
 scripts/ci/check_workflows_parse.py	grep-gates:grep-gates,nightly-live-daemon-slow:plan,nightly-live-daemon-slow:report-red,nightly:plan,nightly:report-red,rust-audit-test:rust-audit-and-test
 scripts/ci/check_zeroize.sh	grep-gates:grep-gates
 scripts/ci/count_engine_pub_methods.py	grep-gates:grep-gates
+scripts/ci/ct-branch-gate/allowlist-ca7.tsv	ct-gate:gate,depends:build-cross
 scripts/ci/ct-branch-gate/allowlist-divisors.tsv	ct-gate:gate,depends:build-cross
 scripts/ci/ct-branch-gate/allowlist-field25519.tsv	ct-gate:gate,depends:build-cross
 scripts/ci/ct-branch-gate/allowlist-fips204.tsv	ct-gate:gate,depends:build-cross

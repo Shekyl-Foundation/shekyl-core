@@ -9,25 +9,13 @@
 
 use shekyl_crypto_pq::output::EncryptedOutputField;
 use shekyl_crypto_pq::output_mask::OutputMask;
+use shekyl_fcmp::wide_path::WidePath;
 use shekyl_fcmp::PqcKeyScalar;
 use shekyl_types::{BlockHash, CurveTreeRoot, KeyImage, TxSignableHash};
 use shekyl_units::AtomicUnits;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::error::TxBuilderError;
-
-#[derive(Clone, Debug)]
-pub struct LeafEntry {
-    /// Compressed Ed25519 output public key O.
-    pub output_key: [u8; 32],
-    /// Key image generator I = Hp(O).
-    pub key_image_gen: [u8; 32],
-    /// Pedersen commitment C to the output amount.
-    pub commitment: [u8; 32],
-    /// The leaf's 4th scalar for this output: `CM.x`, the Wei25519
-    /// x-coordinate of its PQC leaf commitment (`PL-D3`).
-    pub cm_x: [u8; 32],
-}
 
 /// A spendable input with its secret keys, curve tree membership proof path,
 /// and PQC authentication material.
@@ -57,7 +45,7 @@ pub struct SpendInput {
     // (`PL-D3`) are not fields: the signer re-derives both from `combined_ss`
     // and `output_index` (`shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf`) —
     // the same derivation that produced the published `0x07` entry — and
-    // checks the derived `CM.x` against this output's entry in `leaf_chunk`
+    // checks the derived `CM.x` against this output's entry in `path.leaf`
     // before proving ([`crate::error::TxBuilderError::PqcLeafMismatch`]).
     /// Combined KEM shared secret (X25519 || ML-KEM) for PQC key derivation.
     /// Zeroized on drop.
@@ -65,15 +53,11 @@ pub struct SpendInput {
     /// Output index within the transaction for PQC key derivation.
     pub output_index: u64,
 
-    /// All outputs in the same Selene leaf chunk as this input.
-    /// Each entry contains (O, I, C, CM.x). Must be non-empty and contain
-    /// at most `SELENE_CHUNK_WIDTH` entries.
-    pub leaf_chunk: Vec<LeafEntry>,
-    /// Selene (C1) branch layers, ordered bottom-to-top.
-    /// Each inner `Vec<[u8; 32]>` contains the sibling hashes at that level.
-    pub c1_layers: Vec<Vec<[u8; 32]>>,
-    /// Helios (C2) branch layers, ordered bottom-to-top.
-    pub c2_layers: Vec<Vec<[u8; 32]>>,
+    /// The input's membership path at the circuit's width (`CA-7`): its
+    /// leaf chunk (every output in the same Selene chunk, `(O, I, C, CM.x)`,
+    /// padded past the count) and the Selene (C1) and Helios (C2) branch
+    /// chunks, each ordered bottom-to-top.
+    pub path: WidePath,
 }
 
 impl Drop for SpendInput {

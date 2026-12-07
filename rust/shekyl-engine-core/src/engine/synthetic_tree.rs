@@ -11,14 +11,14 @@
 //! the `local_keys` signing KATs) — the A4 reversion clause of
 //! `docs/design/CT5C_ASSEMBLER_CUTOVER.md`.
 
-use shekyl_tx_builder::LeafEntry;
+use shekyl_curve_tree::{LeafSlot, WidePath};
 use shekyl_types::CurveTreeRoot;
 
 /// Selene single-leaf-chunk tree root for `tree_depth = 1` (M3c-via-C recipe).
 ///
 /// Root = `SELENE_HASH_INIT + multiexp(generators, [O.x, I.x, C.x, CM.x] per leaf)`.
 #[must_use]
-pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafEntry]) -> CurveTreeRoot {
+pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafSlot]) -> CurveTreeRoot {
     use shekyl_ciphersuite::{
         group::{ff::PrimeField, GroupEncoding},
         Ciphersuite,
@@ -97,11 +97,11 @@ pub(crate) fn selene_single_chunk_tree_root(leaf_chunk: &[LeafEntry]) -> CurveTr
     CurveTreeRoot::from_bytes(root_point.to_bytes())
 }
 
-/// `(c1_layers, c2_layers, tree_root)` for a depth-consistent synthetic path.
-type SyntheticPath = (Vec<Vec<[u8; 32]>>, Vec<Vec<[u8; 32]>>, CurveTreeRoot);
+/// The path and `tree_root` of a depth-consistent synthetic tree.
+type SyntheticPath = (WidePath, CurveTreeRoot);
 
 /// A depth-consistent **single-path** synthetic tree over `leaf_chunk` (PF7):
-/// the branch layers (`c1`, `c2`) and `tree_root` for a tree whose every layer
+/// the membership path (the chunk and its branch chunks) and `tree_root` for a tree whose every layer
 /// above the leaf holds exactly one node — the path node — hashed upward to the
 /// target `depth`.
 ///
@@ -111,16 +111,16 @@ type SyntheticPath = (Vec<Vec<[u8; 32]>>, Vec<Vec<[u8; 32]>>, CurveTreeRoot);
 /// at **any** depth without an astronomically large tree: the leaf chunk hashes
 /// to a Selene node (layer 0), whose x-coord is the sole child in the layer-1
 /// Helios branch, whose node's x-coord is the sole child in the layer-2 Selene
-/// branch, and so on to the root. The prover pads each branch to the layer width
+/// branch, and so on to the root. The path widens each chunk to the layer width
 /// (Selene 38 / Helios 18) exactly as for a full tree, so the measured proof
 /// size equals a real tree's at the same `(n_in, depth)`.
 ///
-/// Returns `(c1_layers, c2_layers, tree_root)`, shared by every input of the tx
+/// Returns `(path, tree_root)`, shared by every input of the tx
 /// (the inputs all sit in the one leaf chunk). Branch index 0 (tree layer 1) is
 /// C2 (Helios), alternating upward, matching `shekyl_curve_tree`'s assembler
 /// and the prover's "curve_2_layers populated before curve_1_layers".
 #[must_use]
-pub(crate) fn consistent_synthetic_path(leaf_chunk: &[LeafEntry], depth: u8) -> SyntheticPath {
+pub(crate) fn consistent_synthetic_path(leaf_chunk: &[LeafSlot], depth: u8) -> SyntheticPath {
     use shekyl_fcmp::tree::{
         hash_grow_helios, hash_grow_selene, helios_hash_init, helios_point_to_selene_scalar,
         layer_is_selene, selene_hash_init, selene_point_to_helios_scalar,
@@ -148,5 +148,7 @@ pub(crate) fn consistent_synthetic_path(leaf_chunk: &[LeafEntry], depth: u8) -> 
         }
     }
 
-    (c1_layers, c2_layers, CurveTreeRoot::from_bytes(node))
+    let path = WidePath::from_narrow(leaf_chunk, &c1_layers, &c2_layers)
+        .expect("a synthetic chunk fits its width");
+    (path, CurveTreeRoot::from_bytes(node))
 }

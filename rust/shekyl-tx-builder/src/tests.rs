@@ -15,17 +15,29 @@ use crate::validate::validate_inputs;
 use crate::{MAX_INPUTS, MAX_OUTPUTS};
 use shekyl_crypto_pq::output::EncryptedOutputField;
 use shekyl_crypto_pq::output_mask::OutputMask;
+use shekyl_fcmp::wide_path::{LeafSlot, WideBranch, WidePath};
 use shekyl_types::{BlockHash, CurveTreeRoot, PrefixHash, SigningPayloadHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::MIN_NON_COINBASE_OUTPUTS;
 
-fn dummy_leaf_entry() -> LeafEntry {
-    LeafEntry {
+fn dummy_leaf_entry() -> LeafSlot {
+    LeafSlot {
         output_key: [1u8; 32],
         key_image_gen: [2u8; 32],
         commitment: [3u8; 32],
         cm_x: [4u8; 32],
     }
+}
+
+/// A path over `leaves` with `c1` Selene and `c2` Helios branch chunks,
+/// each one sibling widened to its chunk's width.
+fn path(leaves: &[LeafSlot], c1: usize, c2: usize) -> WidePath {
+    WidePath::from_narrow(
+        leaves,
+        &vec![vec![[11u8; 32]]; c1],
+        &vec![vec![[12u8; 32]]; c2],
+    )
+    .expect("the fixture's chunks fit their widths")
 }
 
 fn dummy_spend_input(amount: u64) -> SpendInput {
@@ -39,9 +51,7 @@ fn dummy_spend_input(amount: u64) -> SpendInput {
         commitment_mask: [7u8; 32],
         combined_ss: vec![0u8; 64],
         output_index: 0,
-        leaf_chunk: vec![dummy_leaf_entry()],
-        c1_layers: vec![],
-        c2_layers: vec![vec![[12u8; 32]]],
+        path: path(&[dummy_leaf_entry()], 0, 1),
     }
 }
 
@@ -289,43 +299,6 @@ fn test_insufficient_funds_with_fee() {
 }
 
 #[test]
-fn test_empty_leaf_chunk() {
-    let mut input = dummy_spend_input(100);
-    input.leaf_chunk.clear();
-    let result = sign_transaction(
-        &shekyl_network::HARNESS_NETWORK_ID,
-        PrefixHash::from_bytes([0u8; 32]),
-        &[input],
-        &dummy_outputs(100),
-        AtomicUnits::ZERO,
-        &dummy_tree(),
-    );
-    assert!(matches!(
-        result,
-        Err(TxBuilderError::EmptyLeafChunk { index: 0 })
-    ));
-}
-
-#[test]
-fn test_leaf_chunk_too_large() {
-    let mut input = dummy_spend_input(100);
-    let width = shekyl_fcmp::SELENE_CHUNK_WIDTH;
-    input.leaf_chunk = vec![dummy_leaf_entry(); width + 1];
-    let result = sign_transaction(
-        &shekyl_network::HARNESS_NETWORK_ID,
-        PrefixHash::from_bytes([0u8; 32]),
-        &[input],
-        &dummy_outputs(100),
-        AtomicUnits::ZERO,
-        &dummy_tree(),
-    );
-    assert!(matches!(
-        result,
-        Err(TxBuilderError::LeafChunkTooLarge { index: 0, .. })
-    ));
-}
-
-#[test]
 fn test_zero_tree_depth() {
     let mut tree = dummy_tree();
     tree.tree_depth = 0;
@@ -344,8 +317,7 @@ fn test_zero_tree_depth() {
 fn test_branch_layer_mismatch() {
     let mut input = dummy_spend_input(100);
     // c1=2, c2=0 -> c1+c2+1=3, but tree_depth=2 -> mismatch
-    input.c1_layers = vec![vec![[10u8; 32]], vec![[11u8; 32]]];
-    input.c2_layers = vec![];
+    input.path = path(&[dummy_leaf_entry()], 2, 0);
     let result = sign_transaction(
         &shekyl_network::HARNESS_NETWORK_ID,
         PrefixHash::from_bytes([0u8; 32]),
@@ -464,9 +436,7 @@ fn dummy_spend_input_at_depth(depth: u8) -> SpendInput {
         commitment_mask: [7u8; 32],
         combined_ss: vec![0u8; 64],
         output_index: 0,
-        leaf_chunk: vec![dummy_leaf_entry()],
-        c1_layers: vec![vec![[11u8; 32]]; c1_count],
-        c2_layers: vec![vec![[12u8; 32]]; c2_count],
+        path: path(&[dummy_leaf_entry()], c1_count, c2_count),
     }
 }
 
@@ -556,32 +526,35 @@ fn validate_rejects_above_max_depth() {
 #[test]
 fn validate_depth_1_correct_branch_split() {
     let input = dummy_spend_input_at_depth(1);
-    assert_eq!(input.c1_layers.len(), 0, "depth=1: c1 should be 0");
-    assert_eq!(input.c2_layers.len(), 0, "depth=1: c2 should be 0");
+    assert_eq!(input.path.c1.len(), 0, "depth=1: c1 should be 0");
+    assert_eq!(input.path.c2.len(), 0, "depth=1: c2 should be 0");
 }
 
 #[test]
 fn validate_depth_2_correct_branch_split() {
     let input = dummy_spend_input_at_depth(2);
     assert_eq!(
-        input.c1_layers.len(),
+        input.path.c1.len(),
         0,
         "depth=2: c1 should be 0 (the only branch, layer 1, is C2/Helios)"
     );
-    assert_eq!(input.c2_layers.len(), 1, "depth=2: c2 should be 1");
+    assert_eq!(input.path.c2.len(), 1, "depth=2: c2 should be 1");
 }
 
 #[test]
 fn validate_depth_3_correct_branch_split() {
     let input = dummy_spend_input_at_depth(3);
-    assert_eq!(input.c1_layers.len(), 1, "depth=3: c1 should be 1");
-    assert_eq!(input.c2_layers.len(), 1, "depth=3: c2 should be 1");
+    assert_eq!(input.path.c1.len(), 1, "depth=3: c1 should be 1");
+    assert_eq!(input.path.c2.len(), 1, "depth=3: c2 should be 1");
 }
 
 #[test]
 fn validate_rejects_wrong_branch_count_for_depth() {
     let mut input = dummy_spend_input_at_depth(3);
-    input.c1_layers.push(vec![[13u8; 32]]);
+    input
+        .path
+        .c1
+        .push(WideBranch::from_prefix(&[[13u8; 32]]).expect("one sibling fits"));
     let tree = dummy_tree_at_depth(3);
     let result = validate_inputs(
         &[input],
@@ -603,10 +576,8 @@ fn validate_rejects_swapped_c1_c2_alternation() {
     // for depth=3 since both equal 1. Use depth=4 instead: expects c1=1, c2=2.
     // Provide c1=2, c2=1 (swapped) -- correct total but wrong alternation.
     let mut input = dummy_spend_input_at_depth(4);
-    let saved_c1 = input.c1_layers.clone();
-    let saved_c2 = input.c2_layers.clone();
-    input.c1_layers = vec![vec![[11u8; 32]]; saved_c2.len()]; // was 1, now 2 (wrong)
-    input.c2_layers = vec![vec![[12u8; 32]]; saved_c1.len()]; // was 2, now 1 (wrong)
+    let (c1, c2) = (input.path.c1.len(), input.path.c2.len());
+    input.path = path(&[dummy_leaf_entry()], c2, c1); // c1 was 1, now 2; c2 was 2, now 1 (wrong)
     let tree = dummy_tree_at_depth(4);
     let result = validate_inputs(
         &[input],
@@ -697,11 +668,11 @@ fn duplicate_o_c_pair_selects_the_openable_leaf() {
         .expect("derived commitment decompresses")
         .0;
 
-    let wrong_duplicate = LeafEntry {
+    let wrong_duplicate = LeafSlot {
         cm_x: [0xEE; 32],
         ..dummy_leaf_entry()
     };
-    let openable = LeafEntry {
+    let openable = LeafSlot {
         cm_x: derived_cm_x,
         ..dummy_leaf_entry()
     };
@@ -709,7 +680,7 @@ fn duplicate_o_c_pair_selects_the_openable_leaf() {
     // Wrong-CM.x duplicate FIRST: ordering is the discriminating axis — a
     // first-match lookup stops at it and refuses.
     let mut with_both = dummy_spend_input(100);
-    with_both.leaf_chunk = vec![wrong_duplicate.clone(), openable.clone()];
+    with_both.path = path(&[wrong_duplicate, openable], 0, 1);
     let prove_input = prove_input_from_spend(0, &with_both, [0u8; 32])
         .expect("the openable duplicate must be selected");
     assert_eq!(
@@ -724,7 +695,7 @@ fn duplicate_o_c_pair_selects_the_openable_leaf() {
 
     // Same (O, C) present but no entry opens: present-but-unopenable.
     let mut unopenable = dummy_spend_input(100);
-    unopenable.leaf_chunk = vec![wrong_duplicate];
+    unopenable.path = path(&[wrong_duplicate], 0, 1);
     assert!(matches!(
         prove_input_from_spend(0, &unopenable, [0u8; 32]),
         Err(TxBuilderError::PqcLeafMismatch { index: 0 })
@@ -732,10 +703,14 @@ fn duplicate_o_c_pair_selects_the_openable_leaf() {
 
     // No (O, C) match at all: absent.
     let mut absent = dummy_spend_input(100);
-    absent.leaf_chunk = vec![LeafEntry {
-        output_key: [9u8; 32],
-        ..openable
-    }];
+    absent.path = path(
+        &[LeafSlot {
+            output_key: [9u8; 32],
+            ..openable
+        }],
+        0,
+        1,
+    );
     assert!(matches!(
         prove_input_from_spend(0, &absent, [0u8; 32]),
         Err(TxBuilderError::SpentOutputNotInLeafChunk { index: 0 })
