@@ -270,8 +270,10 @@ pub(crate) struct DaemonHealth {
 /// Engine-side view of the daemon RPC surface (§2.5).
 ///
 /// Implementors carry the RPC client (today: [`DaemonClient`] wrapping
-/// `shekyl_rpc_transport::HttpRpc`; at Stage 4: an
-/// `ActorRef<DaemonActor>` per §1.4). Callers
+/// `shekyl_rpc_transport::DaemonTransport`, the owner's socket or an
+/// enrolled channel; at Stage 4: an `ActorRef<DaemonActor>` per §1.4).
+/// The plaintext view reader (`shekyl_rpc_transport::HttpRpc`) does not
+/// implement [`WalletChainReader`], so it is not an implementor. Callers
 /// ([`Engine<S>`](super::super::Engine) orchestration,
 /// `RefreshEngine::produce_scan_result`, `PendingTxEngine::submit`)
 /// bind against the trait, not the concrete type, so the Stage 4
@@ -285,8 +287,7 @@ pub(crate) struct DaemonHealth {
 ///   persona reads go through ([`Self::bounded`], RT-W12).
 /// - `Clone + Send + Sync + 'static` — the daemon handle is shared by
 ///   clone with the producer task in `run_refresh_task`'s
-///   `tokio::spawn`'d future. `DaemonClient` /
-///   `HttpRpc` already satisfy these bounds, and
+///   `tokio::spawn`'d future. [`DaemonClient`] satisfies these bounds, and
 ///   `ActorRef<DaemonActor>` will at Stage 4.
 ///
 /// [`DaemonClient`]: super::super::DaemonClient

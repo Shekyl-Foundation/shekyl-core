@@ -4,8 +4,8 @@
 // BSD-3-Clause
 
 //! The producer behind the `SF-D5` anchor gate's height (`WSS-24`): poll the
-//! configured daemon on `P`'s own transport and stamp its tip into the
-//! [`DaemonTipCache`] the serving host gates on.
+//! wallet's configured daemon (the owner's socket or an enrolled channel)
+//! and stamp its tip into the [`DaemonTipCache`] the serving host gates on.
 //!
 //! The consumer half and the freshness policy live in `shekyl-p-host`
 //! (`daemon_tip`); this module owns only the two things that are facts about

@@ -6799,7 +6799,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
 ///
 /// The walk drives the **production dispatch seam**
 /// ([`Engine::submit_release`]) — never a test shim: record fetch over the
-/// persona-isolated transport, readiness via consensus's own predicates,
+/// wallet's daemon, re-bounded for the read, readiness via consensus's own predicates,
 /// sweep-all funding, `AssembleRelease` in the actor, the `PendingRelease`
 /// persist-before-dispatch seal, and the posture→submitter choke point —
 /// against a real daemon over real RPC. Two assertions ARE the proposition:
@@ -6933,8 +6933,8 @@ async fn e2e_release_accepted_and_connected() {
     )
     .await;
 
-    // Pre-read: the daemon's bond-record row over the persona-isolated
-    // transport — the SAME fetch the seam rides. The positive balance here
+    // Pre-read: the daemon's bond-record row over that same re-bounded
+    // client — the SAME fetch the seam rides. The positive balance here
     // is what makes the post-connect zero an observed *transition* rather
     // than a state that could have held all along.
     let release_rpc = fixture
