@@ -40,7 +40,7 @@ use shekyl_standoff::draw::bounded_uniform;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
 use tokio_util::sync::CancellationToken;
 
-use crate::engine::bond_plan::{canonical_reference, FundingPlace};
+use crate::engine::bond_plan::{canonical_reference, is_due, FundingPlace};
 use crate::engine::pending_post_gate::{Coverage, PendingPostGate};
 use crate::engine::stake_timing::OsRngGapAdapter;
 
@@ -172,8 +172,9 @@ pub(crate) enum DispatchError {
 ///
 /// - [`PendingPostState::Pending`] — the first send, only while its reference
 ///   is the canonical one for `tip` (BD-Q3 Rule 1: the first send carries
-///   reference age 6); one whose reference aged is re-signed first, never
-///   sent stale;
+///   reference age 6), and only once it is due ([`is_due`]): a tip a reorg
+///   took below the due sends nothing. One whose reference aged is re-signed
+///   first, never sent stale;
 /// - [`PendingPostState::Dispatched`] — the byte-identical resubmit probe,
 ///   unless the persona is **held** (a success-equivalent verdict was
 ///   observed this session; the record is awaiting pscan confirmation and
@@ -201,7 +202,9 @@ fn select_dispatch_candidate<'a>(
         .filter(|p| p.terminal.is_none())
         .filter(|p| tip.next_height() <= end_date(p.reference_height, REFERENCE_MAX_AGE))
         .filter(|p| match p.state {
-            PendingPostState::Pending => Some(p.reference_height) == canonical,
+            PendingPostState::Pending => {
+                Some(p.reference_height) == canonical && is_due(p.due, tip)
+            }
             PendingPostState::Dispatched { .. } => !held.contains(&p.persona),
         })
         .min_by_key(|p| (p.reference_height, p.persona))

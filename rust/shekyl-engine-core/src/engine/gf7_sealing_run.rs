@@ -66,6 +66,7 @@ use shekyl_standoff::gf7::{BroadcastTimelineObserver, TimelineEvent};
 use shekyl_types::{ChainCount, PCanonicalId, PSlot};
 use tokio::sync::RwLock;
 
+use super::bond_plan::canonical_reference;
 use super::pscan::dispatch::{DispatchConfig, PendingPostStore, PendingSealStore};
 use super::pscan::start::{
     pending_post_store_for_engine, PScanHandle, SealingRunOverrides, DEFAULT_PSCAN_CADENCE,
@@ -281,23 +282,31 @@ fn synthetic_persona(arm_tag: u64, run: usize, wallet: usize, slot: usize) -> PC
     PCanonicalId::from_bytes(bytes)
 }
 
-/// One synthetic pending bond post, signed and due at count 0 so it is
-/// sent at once. The bytes are deliberately garbage: the
+/// One synthetic pending bond post, as a wallet holds it between its sign
+/// and its first send: due at `due`, the chain's count when seeded, and
+/// proved against that count's canonical reference (BD-Q2, BD-Q3 Rule 1).
+/// A dispatch tick at that count sends it; a tick past it re-signs it
+/// first, as any post never sent. The bytes are deliberately garbage: the
 /// channel under grade ends at the emit (§19.8.5 rejects the full WI-2
-/// funding path), and the daemon's terminal rejection is what retires the
-/// record for the next round's seed.
-fn synthetic_post(persona: PCanonicalId, slot: usize, round: usize) -> PendingBondPost {
+/// funding path).
+fn synthetic_post(
+    persona: PCanonicalId,
+    slot: usize,
+    round: usize,
+    due: ChainCount,
+) -> PendingBondPost {
     PendingBondPost {
         wait: None,
         p_slot: PSlot::from_raw(u32::try_from(slot).expect("slot fits u32")),
         persona,
         tx_bytes: format!("gf7-sealing-run synthetic post slot={slot} round={round}").into_bytes(),
         posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
-        due: ChainCount::from_raw(0),
+        due,
         funded_through: shekyl_types::BlockHeight::from_raw(0),
         funding_gindexes: Vec::new(),
         state: PendingPostState::Pending,
-        reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
+        reference_height: canonical_reference(due)
+            .expect("the pre-mine puts the chain past the first legal reference"),
         terminal: None,
     }
 }
@@ -343,6 +352,7 @@ struct WalletTask {
 /// accepted (refused while the previous round's record is still live — the
 /// caller retries on the next poll).
 async fn try_seed<S>(
+    daemon: &RegtestDaemon,
     store: &PendingPostStore<S>,
     arm_tag: u64,
     run: usize,
@@ -354,7 +364,11 @@ where
     S: PendingSealStore,
 {
     let persona = synthetic_persona(arm_tag, run, wallet, slot);
-    let post = synthetic_post(persona, slot, round);
+    // Signed at its due, the chain's count now, at that count's canonical
+    // reference: the post a wallet holds between its sign and its first
+    // send (BD-Q2, BD-Q3 Rule 1).
+    let due = ChainCount::from_raw(daemon.height().await);
+    let post = synthetic_post(persona, slot, round, due);
     store
         .mutate(|block| {
             // Through the shared admission, like production: the harness must
@@ -409,7 +423,7 @@ async fn one_run(
         let write_lock = arc.read().await.pending_gate.clone();
         let store = pending_post_store_for_engine(arc.clone(), write_lock);
         for slot in 0..PERSONAS_PER_WALLET {
-            let pushed = try_seed(&store, arm_tag, run, wallet, slot, 0).await;
+            let pushed = try_seed(daemon, &store, arm_tag, run, wallet, slot, 0).await;
             assert!(pushed, "round-0 seed must land on a fresh wallet");
         }
         wallets.push((arc, tmp));
@@ -487,7 +501,7 @@ async fn one_run(
                 }
                 if got == seeded && seeded < POSTS_PER_PERSONA {
                     let round = seeded;
-                    if try_seed(store, arm_tag, run, wallet, slot, round).await {
+                    if try_seed(daemon, store, arm_tag, run, wallet, slot, round).await {
                         task.seeded_rounds[slot] += 1;
                     }
                 }

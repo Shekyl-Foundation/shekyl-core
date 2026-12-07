@@ -465,6 +465,38 @@ async fn a_post_never_sent_is_re_signed_before_its_first_send() {
     assert_eq!(block.posts()[0].reference_height.to_raw(), 1_009 - 6);
 }
 
+/// A reorg that takes the chain below a never-sent post's due signs and
+/// sends nothing until the chain is back at the due (BD-Q2): the delay the
+/// plan drew is never cut short. Below the due the post's reference is not
+/// the canonical one, so without the gate the tick would re-sign it at the
+/// lower tip and send it there. Red edit: drop `is_due` from
+/// `resign_candidate`, and the tick below the due re-signs and sends.
+#[tokio::test]
+async fn a_reorg_below_the_due_signs_and_sends_nothing_until_the_due() {
+    // Signed at its due, 1 000, at that count's canonical reference.
+    let (mut driver, store, broadcast) =
+        driver_with_posts(vec![post(0xA1, 1_000, 0, &[1])], vec![]);
+    let signed_at = block_of(&store).posts()[0].reference_height;
+
+    for below in [995, 999] {
+        tick(&mut driver, below).await;
+        assert!(broadcast.sent().is_empty(), "nothing sent at {below}");
+        assert_eq!(
+            block_of(&store).posts()[0].reference_height,
+            signed_at,
+            "nothing re-signed at {below}"
+        );
+    }
+
+    tick(&mut driver, 1_000).await;
+    assert_eq!(broadcast.sent().len(), 1, "sent at its due");
+    assert_eq!(
+        block_of(&store).posts()[0].reference_height,
+        signed_at,
+        "with the reference it was signed at"
+    );
+}
+
 /// Absence from a scan that has not covered the funding's block is not a
 /// spend: after a rescan the live set is empty until the scan reaches it, and
 /// a plan must neither end nor its persona retire on that.
