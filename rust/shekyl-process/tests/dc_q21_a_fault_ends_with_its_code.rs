@@ -57,6 +57,10 @@ use windows_sys::Win32::Foundation::{
 
 const CHILD_MARKER: &str = "SHEKYL_HARDEN_CHILD";
 
+/// The program name the panic child passes to `start`; the hook's line
+/// begins with it.
+const PROGRAM: &str = "shekyl-harden-test";
+
 /// The control's test name: its child half faults with no hardening.
 const CONTROL: &str = "a_fault_without_hardening_writes_a_dump_to_the_scratch_policy";
 
@@ -381,9 +385,10 @@ fn a_stack_overflow_after_hardening_prints_the_runtimes_message_and_ends_with_it
     );
 }
 
-/// (c) A panic under the daemon's hook, after hardening, writes the
-/// hook's line and ends the child with `STATUS_STACK_BUFFER_OVERRUN`, the
-/// code `abort` reports, through `TerminateProcess` rather than `abort`'s
+/// (c) A panic after [`shekyl_process::start`], which hardens and installs
+/// the hook every program runs under, writes the hook's line naming the
+/// program and ends the child with `STATUS_STACK_BUFFER_OVERRUN`, the code
+/// `abort` reports, through `TerminateProcess` rather than `abort`'s
 /// `__fastfail`; no dump.
 #[test]
 fn a_panic_under_the_hook_after_hardening_ends_with_aborts_code_and_writes_no_dump() {
@@ -391,8 +396,7 @@ fn a_panic_under_the_hook_after_hardening_ends_with_aborts_code_and_writes_no_du
         "a_panic_under_the_hook_after_hardening_ends_with_aborts_code_and_writes_no_dump";
     if child_mode().as_deref() == Some("panic") {
         clear_inherited_error_mode();
-        harden_process().expect("hardening applies to an ordinary process");
-        shekyl_process::panic_hook::install();
+        shekyl_process::start(PROGRAM).expect("hardening applies to an ordinary process");
         panic!("the panic under test");
     }
     let policy = policy();
@@ -400,7 +404,8 @@ fn a_panic_under_the_hook_after_hardening_ends_with_aborts_code_and_writes_no_du
     let ended = run_child("panic", NAME, dir.path());
     let stderr = assert_ended_with(&policy, &ended, STATUS_STACK_BUFFER_OVERRUN, "panic");
     assert!(
-        stderr.contains("shekyld: panic in thread") && stderr.contains("the panic under test"),
+        stderr.contains(&format!("{PROGRAM}: panic in thread"))
+            && stderr.contains("the panic under test"),
         "the hook's line is absent from stderr:\n{stderr}"
     );
 }

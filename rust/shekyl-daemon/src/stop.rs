@@ -159,9 +159,6 @@ pub fn tor_ended(end: SupervisorEnd) {
     latch(StopCause::TorEnded(end));
 }
 
-/// The program's name in the lines the start says about its stops.
-const PROGRAM: &str = "shekyld";
-
 /// Said in place of the platform's line when the node was started holding
 /// an owning connection (IG-Q106): the program that started it is how it
 /// is stopped, and it has no console or window of its own to stop it from
@@ -178,7 +175,7 @@ const STARTED_BY_LINE: &str =
 /// window, and its starter is how it stops.
 #[must_use]
 pub fn notice(inherited: Inherited, started_by: bool) -> Option<String> {
-    owed(inherited.line(PROGRAM), started_by)
+    owed(inherited.line(crate::PROGRAM), started_by)
 }
 
 /// The platform's `line`, or [`STARTED_BY_LINE`] in its place when the node

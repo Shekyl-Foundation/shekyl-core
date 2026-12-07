@@ -5,7 +5,7 @@
 
 [package]
 name = "shekyl-process"
-description = "The daemon's process: hardening before an argument is read (DC-Q21), the panic hook, and the account's roots from the operating system (IG-13)"
+description = "A Shekyl program's process: hardening and the panic hook before an argument is read (DC-Q21), and the account's roots from the operating system (IG-13)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
