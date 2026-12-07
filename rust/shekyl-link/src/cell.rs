@@ -8,12 +8,13 @@
 //! | Field | Bytes | Meaning |
 //! | --- | --- | --- |
 //! | `length` | 2 | The whole cell, header included. At least 7. |
-//! | `flags` | 1 | `OPEN`, `LAST`, `REPLY`, `DUMMY`. Any other bit is refused. |
+//! | `flags` | 1 | A union of `OPEN`, `LAST` and `REPLY`, or `DUMMY` alone. Any other byte is refused. |
 //! | `id` | 4 | The message this cell belongs to. |
 //!
 //! Every field is little-endian. A cell's body is everything after its
 //! header; an opening cell's body begins with the message header
-//! ([`crate::MessageHeader`]). A `DUMMY` cell's body is never parsed.
+//! ([`crate::MessageHeader`]). A dummy cell is `DUMMY` alone with id
+//! [`MessageId::DUMMY`], and its body is never parsed.
 //!
 //! [`decode`] reads one cell from the head of a stream's bytes. It borrows
 //! the input and allocates nothing: a cell's `length` sizes no buffer
@@ -105,8 +106,9 @@ impl CellLength {
     }
 }
 
-/// A cell's flags: any union of [`Flags::OPEN`], [`Flags::LAST`],
-/// [`Flags::REPLY`] and [`Flags::DUMMY`]. No other bit can be set in one.
+/// A cell's flags: a union of [`Flags::OPEN`], [`Flags::LAST`] and
+/// [`Flags::REPLY`], or [`Flags::DUMMY`] alone. [`decode`] refuses any other
+/// byte and [`CellHeader::for_body`] any other union.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Flags(u8);
 
@@ -121,8 +123,11 @@ impl Flags {
     /// `id` names a request the receiver sent, from the receiver's counter.
     /// Without it, `id` is from the sender's counter.
     pub const REPLY: Self = Self(1 << 2);
-    /// The body is discarded and never parsed. The format allows it; whether
-    /// one is ever sent is `CBS-E3`.
+    /// A dummy cell: `DUMMY` alone, with id [`MessageId::DUMMY`]. Its body
+    /// is discarded and never parsed. Any other encoding that carries
+    /// `DUMMY` is refused, so one meaning has one encoding and no ignored
+    /// field carries what a peer likes (Rick, 2026-12-07). The format allows
+    /// a dummy; whether one is ever sent is `CBS-E3`.
     pub const DUMMY: Self = Self(1 << 3);
 
     const DEFINED: u8 = Self::OPEN.0 | Self::LAST.0 | Self::REPLY.0 | Self::DUMMY.0;
@@ -152,6 +157,17 @@ impl Flags {
         self.contains(Self::OPEN) && !self.contains(Self::DUMMY)
     }
 
+    /// The flags set beside `DUMMY`, when a dummy has any. A dummy is
+    /// `DUMMY` alone.
+    const fn beside_dummy(self) -> Option<Self> {
+        let others = self.0 & !Self::DUMMY.0;
+        if self.contains(Self::DUMMY) && others != 0 {
+            Some(Self(others))
+        } else {
+            None
+        }
+    }
+
     fn from_wire(raw: u8) -> Result<Self, CellRefusal> {
         let unknown = raw & !Self::DEFINED;
         if unknown != 0 {
@@ -176,6 +192,10 @@ impl core::ops::BitOr for Flags {
 pub struct MessageId(u32);
 
 impl MessageId {
+    /// The id a dummy cell carries, and the only one it may (Rick,
+    /// 2026-12-07).
+    pub const DUMMY: Self = Self(0);
+
     /// The id whose wire value is `raw`.
     #[must_use]
     pub const fn new(raw: u32) -> Self {
@@ -204,13 +224,22 @@ impl CellHeader {
     /// # Errors
     ///
     /// [`CellBuildError::BodyOverCell`] past [`MAX_CELL_BODY`];
+    /// [`CellBuildError::DummyWithFlags`] for `DUMMY` with another flag;
     /// [`CellBuildError::OpenWithoutMessageHeader`] for an opening cell
-    /// whose body cannot hold the message header. Both are cells a reader
-    /// would refuse.
+    /// whose body cannot hold the message header;
+    /// [`CellBuildError::DummyWithId`] for a dummy whose id is not
+    /// [`MessageId::DUMMY`]. Each is a cell a reader would refuse, checked
+    /// in the order [`decode`] checks it.
     pub fn for_body(flags: Flags, id: MessageId, body: usize) -> Result<Self, CellBuildError> {
         let length = CellLength::of_body(body)?;
+        if let Some(others) = flags.beside_dummy() {
+            return Err(CellBuildError::DummyWithFlags { others });
+        }
         if flags.opens_a_message() && body < MESSAGE_HEADER_LEN {
             return Err(CellBuildError::OpenWithoutMessageHeader { body });
+        }
+        if flags.contains(Flags::DUMMY) && id != MessageId::DUMMY {
+            return Err(CellBuildError::DummyWithId { id });
         }
         Ok(Self { length, flags, id })
     }
@@ -249,8 +278,8 @@ impl CellHeader {
 /// What a cell's body holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellBody<'a> {
-    /// A `DUMMY` cell. Its body is discarded unparsed, whatever its other
-    /// flags (the layout's transition 2).
+    /// A dummy cell: `DUMMY` alone, id [`MessageId::DUMMY`]. Its body is
+    /// discarded unparsed (the layout's transition 2).
     Dummy,
     /// A message's first cell: its header, then the start of its payload.
     Opening {
@@ -327,6 +356,12 @@ pub enum CellRefusal {
         /// The undefined bits, and only those.
         unknown: u8,
     },
+    /// A `DUMMY` cell sets another flag beside it: a dummy is `DUMMY` alone.
+    #[error("a dummy cell sets flag bits {:#04x} beside DUMMY, which stands alone", others.bits())]
+    DummyWithFlags {
+        /// The flags beside `DUMMY`, and only those.
+        others: Flags,
+    },
     /// An opening cell's body is too short to hold the message header.
     #[error(
         "an opening cell of {length} bytes has no room for the {MESSAGE_HEADER_LEN}-byte message header"
@@ -334,6 +369,12 @@ pub enum CellRefusal {
     OpenWithoutMessageHeader {
         /// The cell's whole length.
         length: u16,
+    },
+    /// A dummy cell names a message: its id is not [`MessageId::DUMMY`].
+    #[error("a dummy cell gives id {}, where a dummy's id is {}", id.get(), MessageId::DUMMY.get())]
+    DummyWithId {
+        /// The id the cell gave.
+        id: MessageId,
     },
 }
 
@@ -347,19 +388,31 @@ pub enum CellBuildError {
         /// The body's length.
         body: usize,
     },
+    /// `DUMMY` with another flag beside it: a dummy is `DUMMY` alone.
+    #[error("flag bits {:#04x} beside DUMMY, which stands alone", others.bits())]
+    DummyWithFlags {
+        /// The flags beside `DUMMY`.
+        others: Flags,
+    },
     /// An opening cell's body cannot hold the message header.
     #[error("an opening cell's body of {body} bytes cannot hold the {MESSAGE_HEADER_LEN}-byte message header")]
     OpenWithoutMessageHeader {
         /// The body's length.
         body: usize,
     },
+    /// A dummy with an id other than [`MessageId::DUMMY`].
+    #[error("a dummy with id {}, where a dummy's id is {}", id.get(), MessageId::DUMMY.get())]
+    DummyWithId {
+        /// The id asked for.
+        id: MessageId,
+    },
 }
 
 /// What an opening cell's body holds, once [`decode`] has refused a body
 /// shorter than the message header.
 ///
-/// `DUMMY` is decided first: an opening dummy carries no message header
-/// (the layout's transition 2). The prefix split is an invariant of the
+/// `DUMMY` is decided first; [`decode`] has refused a dummy with any other
+/// flag, so a dummy is never read as opening a message. The prefix split is an invariant of the
 /// check at the flags byte, so a shortfall panics instead of posing as a
 /// second peer refusal.
 fn cell_body<'a>(flags: Flags, body: &'a [u8]) -> CellBody<'a> {
@@ -383,9 +436,9 @@ fn cell_body<'a>(flags: Flags, body: &'a [u8]) -> CellBody<'a> {
 /// The header is walked in the order [`CellHeader::encode`] writes it:
 /// `length`, then `flags`, then `id`, each span `LENGTH_LEN`, `FLAGS_LEN`
 /// and `ID_LEN`. Checks run as soon as their bytes are in: `length` once
-/// its field is in, the flags and an opening cell's room for its message
-/// header once the flags byte is in. The body is the next `body_len`
-/// bytes of that same walk.
+/// its field is in; the flags, a dummy's flags and an opening cell's room
+/// for its message header once the flags byte is in; a dummy's id once the
+/// id is in. The body is the next `body_len` bytes of that same walk.
 ///
 /// # Errors
 ///
@@ -399,6 +452,9 @@ pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
         return Ok(Decoded::Incomplete);
     };
     let flags = Flags::from_wire(raw_flags)?;
+    if let Some(others) = flags.beside_dummy() {
+        return Err(CellRefusal::DummyWithFlags { others });
+    }
     if flags.opens_a_message() && length.body_len() < MESSAGE_HEADER_LEN {
         return Err(CellRefusal::OpenWithoutMessageHeader {
             length: length.get(),
@@ -407,16 +463,16 @@ pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
     let Some((id_bytes, after_header)) = after_flags.split_first_chunk::<ID_LEN>() else {
         return Ok(Decoded::Incomplete);
     };
+    let id = MessageId::new(u32::from_le_bytes(*id_bytes));
+    if flags.contains(Flags::DUMMY) && id != MessageId::DUMMY {
+        return Err(CellRefusal::DummyWithId { id });
+    }
     let body_len = length.body_len();
     let Some(wire_body) = after_header.get(..body_len) else {
         return Ok(Decoded::Incomplete);
     };
     let consumed = usize::from(length.get());
-    let header = CellHeader {
-        length,
-        flags,
-        id: MessageId::new(u32::from_le_bytes(*id_bytes)),
-    };
+    let header = CellHeader { length, flags, id };
     Ok(Decoded::Cell {
         cell: Cell {
             header,

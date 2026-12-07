@@ -96,9 +96,12 @@ fn every_length_is_refused_under_the_header_and_read_exactly_from_it() {
 }
 
 /// Every flag byte: a byte with any bit the layout does not define is
-/// refused once the flags byte is in, naming only those bits; the sixteen
-/// defined unions decode, the body read as the flags say. Red edit: widen
-/// `Flags::DEFINED` by one bit, and that bit decodes.
+/// refused once the flags byte is in, naming only those bits; so is
+/// `DUMMY` with any other flag, naming the others. The nine encodings left
+/// decode, the eight unions of `OPEN`, `LAST` and `REPLY` and `DUMMY`
+/// alone, the body read as the flags say. Red edits: widen `Flags::DEFINED`
+/// by one bit, and that bit decodes; drop the `beside_dummy` check in
+/// `decode`, and the dummy unions decode.
 #[test]
 fn every_flag_byte_decodes_only_with_defined_bits() {
     let message = MessageHeader {
@@ -106,9 +109,19 @@ fn every_flag_byte_decodes_only_with_defined_bits() {
         declared: Declared::new(2),
     };
     let body = opening_body(message, b"ab");
+    let mut decoded_encodings = 0;
     for raw in 0..=u8::MAX {
-        let mut bytes =
-            raw_header(u16::try_from(CELL_HEADER_LEN + body.len()).unwrap(), raw, 1).to_vec();
+        let id = if raw == Flags::DUMMY.bits() {
+            MessageId::DUMMY
+        } else {
+            MessageId::new(1)
+        };
+        let mut bytes = raw_header(
+            u16::try_from(CELL_HEADER_LEN + body.len()).unwrap(),
+            raw,
+            id.get(),
+        )
+        .to_vec();
         bytes.extend_from_slice(&body);
         let unknown = raw & !LAYOUT_FLAG_BITS;
         if unknown != 0 {
@@ -119,6 +132,18 @@ fn every_flag_byte_decodes_only_with_defined_bits() {
             );
             continue;
         }
+        let beside = raw & !Flags::DUMMY.bits();
+        if raw & Flags::DUMMY.bits() != 0 && beside != 0 {
+            assert!(
+                matches!(
+                    decode(&bytes[..THROUGH_FLAGS]),
+                    Err(CellRefusal::DummyWithFlags { others }) if others.bits() == beside
+                ),
+                "flags {raw:#04x}"
+            );
+            continue;
+        }
+        decoded_encodings += 1;
         let (cell, _) = decoded(&bytes);
         let flags = cell.header().flags();
         assert_eq!(flags.bits(), raw);
@@ -134,6 +159,7 @@ fn every_flag_byte_decodes_only_with_defined_bits() {
         };
         assert_eq!(cell.body(), expected, "flags {raw:#04x}");
     }
+    assert_eq!(decoded_encodings, 9);
 }
 
 /// An opening cell too short for the message header is refused once the
@@ -194,20 +220,48 @@ fn a_short_read_of_an_opening_cell_with_room_is_incomplete() {
     }
 }
 
-/// A `DUMMY` cell's body is never parsed: with `OPEN` set and no room for a
-/// message header it still decodes, as a dummy. Red edit: test `OPEN`
-/// before `DUMMY` in `Flags::opens_a_message`, and it is refused.
+/// A dummy is `DUMMY` alone with id 0 (Rick, 2026-12-07), and its body,
+/// of any length, is never parsed. `DUMMY` with another flag is refused
+/// once the flags byte is in, naming the others; a dummy with another id
+/// once the id is in, before its body. Red edits: drop the id check in
+/// `decode`, and the dummies with an id decode; drop the `DUMMY` test in
+/// `cell_body`, and a dummy's body is read as a message's.
 #[test]
-fn a_dummy_cell_is_never_parsed_whatever_its_other_flags() {
-    for flags in [
-        Flags::DUMMY,
-        Flags::DUMMY | Flags::OPEN,
-        Flags::DUMMY | Flags::OPEN | Flags::LAST | Flags::REPLY,
-    ] {
-        let bytes = cell_bytes(flags, MessageId::new(5), b"xyz");
+fn a_dummy_is_dummy_alone_with_id_zero_and_never_parsed() {
+    for body in [&b""[..], b"xyz", &[0xff; MESSAGE_HEADER_LEN + 1]] {
+        let bytes = cell_bytes(Flags::DUMMY, MessageId::DUMMY, body);
         let (cell, consumed) = decoded(&bytes);
-        assert_eq!(consumed, CELL_HEADER_LEN + 3);
-        assert_eq!(cell.body(), CellBody::Dummy, "flags {flags:?}");
+        assert_eq!(consumed, CELL_HEADER_LEN + body.len());
+        assert_eq!(cell.header().id(), MessageId::DUMMY);
+        assert_eq!(cell.body(), CellBody::Dummy, "body {body:?}");
+    }
+    let length = u16::try_from(CELL_HEADER_LEN + 3).unwrap();
+    for others in [
+        Flags::OPEN,
+        Flags::LAST,
+        Flags::REPLY,
+        Flags::OPEN | Flags::LAST | Flags::REPLY,
+    ] {
+        let header = raw_header(
+            length,
+            (Flags::DUMMY | others).bits(),
+            MessageId::DUMMY.get(),
+        );
+        assert_eq!(
+            decode(&header[..THROUGH_FLAGS]),
+            Err(CellRefusal::DummyWithFlags { others }),
+            "others {others:?}"
+        );
+    }
+    for id in [1, 2, u32::MAX] {
+        let header = raw_header(length, Flags::DUMMY.bits(), id);
+        assert_eq!(
+            decode(&header),
+            Err(CellRefusal::DummyWithId {
+                id: MessageId::new(id)
+            }),
+            "id {id}"
+        );
     }
 }
 
@@ -225,7 +279,8 @@ fn a_non_final_cell_is_under_the_floor_below_f_only() {
     };
     assert!(reading(Flags::NONE, below));
     assert!(!reading(Flags::NONE, &at));
-    assert!(reading(Flags::DUMMY, below));
+    let dummy = cell_bytes(Flags::DUMMY, MessageId::DUMMY, below);
+    assert!(decoded(&dummy).0.under_floor());
     assert!(!reading(Flags::LAST, &[]));
     assert!(!reading(Flags::LAST, below));
     // An opening cell's message header counts toward the floor.
@@ -243,9 +298,11 @@ fn a_non_final_cell_is_under_the_floor_below_f_only() {
 }
 
 /// A sender cannot build a cell a reader refuses: a body past the largest
-/// cell, or an opening cell with no room for its message header. Red edit:
-/// drop the `u16` conversion in `CellLength::of_body`, and the oversized
-/// body builds.
+/// cell, an opening cell with no room for its message header, `DUMMY` with
+/// another flag, or a dummy with another id. Red edits: drop the `u16`
+/// conversion in `CellLength::of_body`, and the oversized body builds;
+/// drop either dummy check in `CellHeader::for_body`, and that dummy
+/// builds.
 #[test]
 fn a_sender_cannot_build_a_cell_a_reader_refuses() {
     let id = MessageId::new(0);
@@ -261,7 +318,20 @@ fn a_sender_cannot_build_a_cell_a_reader_refuses() {
             CellHeader::for_body(Flags::OPEN, id, body),
             Err(CellBuildError::OpenWithoutMessageHeader { body })
         );
-        assert!(CellHeader::for_body(Flags::OPEN | Flags::DUMMY, id, body).is_ok());
+        assert_eq!(
+            CellHeader::for_body(Flags::OPEN | Flags::DUMMY, MessageId::DUMMY, body),
+            Err(CellBuildError::DummyWithFlags {
+                others: Flags::OPEN
+            })
+        );
+        assert!(CellHeader::for_body(Flags::DUMMY, MessageId::DUMMY, body).is_ok());
+    }
+    for raw in [1, u32::MAX] {
+        let id = MessageId::new(raw);
+        assert_eq!(
+            CellHeader::for_body(Flags::DUMMY, id, 0),
+            Err(CellBuildError::DummyWithId { id })
+        );
     }
 }
 
@@ -275,7 +345,7 @@ fn cells_in_a_stream_decode_one_after_another() {
     };
     let mut stream = cell_bytes(Flags::OPEN, MessageId::new(4), &opening_body(message, b"a"));
     stream.extend(cell_bytes(Flags::LAST, MessageId::new(4), b"bc"));
-    stream.extend(cell_bytes(Flags::DUMMY, MessageId::new(0), &[0xff; 4]));
+    stream.extend(cell_bytes(Flags::DUMMY, MessageId::DUMMY, &[0xff; 4]));
     let (first, used) = decoded(&stream);
     assert_eq!(
         first.body(),
@@ -352,14 +422,18 @@ fn every_command_round_trips_through_the_message_header() {
     }
 }
 
-fn defined_flags() -> impl Strategy<Value = Flags> {
-    (0u8..16).prop_map(|bits| {
-        [Flags::OPEN, Flags::LAST, Flags::REPLY, Flags::DUMMY]
+/// The nine encodings a reader accepts: a union of `OPEN`, `LAST` and
+/// `REPLY` with any id, or `DUMMY` alone with its id.
+fn accepted_flags_and_id() -> impl Strategy<Value = (Flags, MessageId)> {
+    let message = (0u8..8, bounded_u32()).prop_map(|(bits, id)| {
+        let flags = [Flags::OPEN, Flags::LAST, Flags::REPLY]
             .into_iter()
             .enumerate()
             .filter(|(i, _)| bits & (1 << i) != 0)
-            .fold(Flags::NONE, |all, (_, flag)| all | flag)
-    })
+            .fold(Flags::NONE, |all, (_, flag)| all | flag);
+        (flags, MessageId::new(id))
+    });
+    prop_oneof![8 => message, 1 => Just((Flags::DUMMY, MessageId::DUMMY))]
 }
 
 fn bounded_u32() -> impl Strategy<Value = u32> {
@@ -374,12 +448,11 @@ fn bounded_u32() -> impl Strategy<Value = u32> {
 
 proptest! {
     /// Round trip: whatever a sender builds, a reader decodes to the same
-    /// header and the same body, over every flag union, every id and
-    /// declared length, and bodies up to the largest cell.
+    /// header and the same body, over every accepted flag encoding, every
+    /// id and declared length, and bodies up to the largest cell.
     #[test]
     fn every_cell_decodes_to_what_was_encoded(
-        flags in defined_flags(),
-        id in bounded_u32(),
+        (flags, id) in accepted_flags_and_id(),
         command in any::<u16>(),
         declared in bounded_u32(),
         payload_len in prop_oneof![
@@ -391,11 +464,11 @@ proptest! {
         let payload = vec![0x5a; payload_len];
         let message = MessageHeader { command: Command::new(command), declared: Declared::new(declared) };
         let body = if flags.opens_a_message() { opening_body(message, &payload) } else { payload.clone() };
-        let bytes = cell_bytes(flags, MessageId::new(id), &body);
+        let bytes = cell_bytes(flags, id, &body);
         let (cell, consumed) = decoded(&bytes);
         prop_assert_eq!(consumed, bytes.len());
         prop_assert_eq!(cell.header().flags(), flags);
-        prop_assert_eq!(cell.header().id(), MessageId::new(id));
+        prop_assert_eq!(cell.header().id(), id);
         prop_assert_eq!(&cell.header().encode()[..], &bytes[..CELL_HEADER_LEN]);
         let expected = if flags.contains(Flags::DUMMY) {
             CellBody::Dummy
