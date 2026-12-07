@@ -3108,11 +3108,11 @@ impl From<ResendError> for WalletRpcError {
     /// A resend's refusals speak the submit's vocabulary: a daemon refusal
     /// is `-29106` with the same `data` (`verdict`, `cause`, and `row` for
     /// a consensus refusal), and no verdict is `-29107`. A resend's refusal
-    /// data also always carries `ended`: whether the refusal ended the send
-    /// and released its inputs. A terminal refusal does, and so does a stale
-    /// one of bytes past their proof life. Any other stale refusal keeps the
-    /// send held. The cause alone cannot say which: a stale cause is the
-    /// same word either way.
+    /// data also always carries `ended`: whether the send has ended and its
+    /// inputs are released. A terminal refusal ends it. A stale refusal ends
+    /// nothing; `ended` is true for one only when the send's end date is
+    /// already final on the wallet's own chain. The cause alone cannot say
+    /// which: a stale cause is the same word either way.
     fn from(err: ResendError) -> Self {
         match err {
             ResendError::NotHeld => Self::TxNotHeld,
@@ -3703,10 +3703,10 @@ mod tests {
         );
     }
 
-    /// Issue 3a's answer to the caller: a resend refused stale, once its
-    /// bytes are past their proof life, ended the send. The cause alone
-    /// reads the same as a stale refusal that keeps the send held, so the
-    /// resend's data says which in `ended`, on every refusal.
+    /// Issue 3a's answer to the caller: a resend refused stale after the
+    /// send's end date is final says the send ended. The cause alone reads
+    /// the same as a stale refusal of a send still held, so the resend's
+    /// data says which in `ended`, on every refusal.
     #[test]
     fn a_resend_refusal_says_whether_it_ended_the_send() {
         use shekyl_engine_core::engine::error::TerminalErrorKind;

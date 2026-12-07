@@ -7702,6 +7702,34 @@ decoupled (EUP-5 G, FL-R13's round), the claim rule is re-checked
 (`FOLLOWUPS.md`).
 
 
+## 2026-12-07 — A dispatched send ends at its end date
+
+**Decision** (Rick, 2026-12-07, on #1721). A dispatched send ends when its
+WR-Q3 end date, `end_date(reference_height, FCMP_REFERENCE_BLOCK_MAX_AGE)`,
+is final on the wallet's own chain: synced at or past the end date plus
+`max_reorg_depth`, the session's depth, including a session override that
+raises it. The rule is keyed on the reference height of the bytes that
+left, which the send's journal row now carries (`SendRecord::reference_height`;
+`SEND_JOURNAL_BLOCK_VERSION` 8, `WALLET_LEDGER_FORMAT_VERSION` 28). The
+merge applies it after the scan's confirm edge, so a send whose key image
+landed is spent, not ended, and the wallet applies it again when it opens.
+A daemon's stale verdict only stops the watchdog's resubmits and raises the
+alarm; it is neither a precondition for ending nor evidence for it. A send
+no daemon ever answered ends at the same height. `tx_resend`'s `ended` and
+the CLI's words read the same predicate.
+
+**Why.** The first fix for stressnet issue 3a released a send on a stale
+refusal once the wallet had synced past the dispatch height plus the proof's
+age limit and the reorg margin. That made a daemon's word the trigger and
+keyed the date on the wrong height. It also needed a guard that refused a
+dispatch whose reference was above its recorded height; that guard is
+deleted with it, since nothing else relied on the bound. The end date is the
+one height past which no block on any chain the wallet tolerates can
+include the transaction, and the wallet can read it from its own records.
+
+**Not changed here.** A terminal refusal of re-offered bytes still releases
+the send (§2.6 release path 2).
+
 ## 2026-12-07 — Mempool eviction ends no send
 
 **Decision** (Rick, 2026-12-07, on #1721). REJECTED: a signal that a

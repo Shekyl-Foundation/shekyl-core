@@ -75,8 +75,11 @@ struct HostState {
     /// Sends refresh has settled: their journal rows drop their bytes at
     /// the next prune (the state-driven rule).
     settled: HashSet<TxHash>,
-    /// Each send's dispatch height, as its journal row records it.
-    sent: HashMap<TxHash, BlockHeight>,
+    /// Sends whose end date is final on the wallet's chain, as the journal
+    /// would answer [`WatchdogHost::send_has_ended`].
+    ended: HashSet<TxHash>,
+    /// Sends whose resubmits a stale refusal stopped.
+    stopped: HashSet<TxHash>,
 }
 
 struct StubHost {
@@ -103,13 +106,13 @@ impl StubHost {
         self
     }
 
-    fn with_sent(self, tx: TxHash, height: u64) -> Self {
-        self.state
-            .lock()
-            .unwrap()
-            .sent
-            .insert(tx, BlockHeight::from_raw(height));
+    fn with_ended(self, tx: TxHash) -> Self {
+        self.state.lock().unwrap().ended.insert(tx);
         self
+    }
+
+    fn resubmits_are_stopped(&self, tx: &TxHash) -> bool {
+        self.state.lock().unwrap().stopped.contains(tx)
     }
 
     fn with_block_hash(self, height: u64, hash: [u8; 32]) -> Self {
@@ -191,8 +194,16 @@ impl WatchdogHost for StubHost {
         self.state.lock().unwrap().held_bytes.get(tx_hash).cloned()
     }
 
-    fn sent_height(&self, tx_hash: &TxHash) -> Option<BlockHeight> {
-        self.state.lock().unwrap().sent.get(tx_hash).copied()
+    fn send_has_ended(&self, tx_hash: &TxHash) -> bool {
+        self.state.lock().unwrap().ended.contains(tx_hash)
+    }
+
+    fn stop_resubmits(&self, tx_hash: TxHash) -> bool {
+        self.state.lock().unwrap().stopped.insert(tx_hash)
+    }
+
+    fn resubmits_stopped(&self, tx_hash: &TxHash) -> bool {
+        self.state.lock().unwrap().stopped.contains(tx_hash)
     }
 
     fn prune_settled_send_bytes(&self) {
@@ -216,11 +227,9 @@ impl WatchdogHost for StubHost {
     }
 
     fn release_alarms(&self, live: &HashSet<TxHash>) {
-        self.state
-            .lock()
-            .unwrap()
-            .alarms
-            .retain(|tx, _| live.contains(tx));
+        let mut s = self.state.lock().unwrap();
+        s.alarms.retain(|tx, _| live.contains(tx));
+        s.stopped.retain(|tx| live.contains(tx));
     }
 
     fn clear_alarm(&self, tx_hash: &TxHash) {
@@ -236,6 +245,7 @@ impl WatchdogHost for StubHost {
                 sent_height: BlockHeight::from_raw(held.baseline_height),
                 has_bytes: s.held_bytes.contains_key(&held.tx_hash),
                 dispatched_this_session: !s.earlier.contains(&held.tx_hash),
+                resubmits_stopped: s.stopped.contains(&held.tx_hash),
                 latched: s.alarms.get(&held.tx_hash).copied(),
             })
             .collect()
@@ -245,6 +255,7 @@ impl WatchdogHost for StubHost {
         let mut s = self.state.lock().unwrap();
         s.earlier.remove(&tx_hash);
         s.alarms.remove(&tx_hash);
+        s.stopped.remove(&tx_hash);
     }
 
     fn drain_rescan_queue(&self) -> Vec<RescanRequest> {
@@ -523,17 +534,17 @@ async fn held_overdue_alarms_once_and_does_not_probe_again() {
 #[path = "submit_lifecycle_session_tests.rs"]
 mod session_tests;
 
-/// A retryable probe rejection (stale reference) while the bytes may
-/// still be in their window is a driver-level condition the kernel cannot
-/// represent: the bytes are neither admitted nor terminally dead, and
-/// recovery needs a fresh reference (a human-authorized rebuild, §7.1).
-/// The driver alarms directly and keeps the lock.
+/// A stale probe refusal ends nothing (Rick, 2026-12-07): it only stops
+/// the watchdog's resubmits and raises the alarm. The bytes are neither
+/// admitted nor terminally dead, the kernel has no retryable arm, so the
+/// driver alarms directly, keeps the lock, and does not offer the same bytes
+/// again on the next pass: the daemon would refuse them again. Red edit:
+/// drop the stop, and the next tick resubmits.
 #[tokio::test]
-async fn retryable_rejection_alarms_needs_rebuild() {
+async fn retryable_rejection_alarms_needs_rebuild_and_stops_resubmits() {
     let tx = txid(1);
     let host = StubHost::new(1_000 + CEILING)
         .with_held(held(1, 1_000))
-        .with_sent(tx, 1_000)
         .with_bytes(tx, vec![0xAB; 8]);
     let daemon = StubDaemon::new();
     daemon.push_submit(Ok(TxSubmitOutcome::Rejected {
@@ -549,44 +560,64 @@ async fn retryable_rejection_alarms_needs_rebuild() {
     );
     assert!(host.is_held(&tx), "no release on a retryable rejection");
     assert!(host.released().is_empty());
+    assert!(host.resubmits_are_stopped(&tx));
+
+    host.set_synced(1_000 + CEILING + 1);
+    d.tick(&host, &daemon, &NoSaveCommit).await;
+    assert_eq!(
+        daemon.submit_calls(),
+        1,
+        "the stale bytes are not offered again"
+    );
+    assert!(host.is_held(&tx), "the send is still held");
 }
 
-/// The first synced height at which bytes sent at `sent` are past their
-/// proof life with the reorg margin taken off: the consensus maximum age
-/// and the wallet's reorg depth, read from their owners.
-fn first_height_past_life(sent: u64) -> u64 {
-    sent + shekyl_curve_tree::REFERENCE_BLOCK_MAX_AGE.to_raw()
-        + shekyl_engine_state::WalletSafetyConstants::DEFAULTS
-            .max_reorg_depth
-            .to_raw()
-}
-
-/// The boundary of [`bytes_past_their_life`], from the wallet's own view:
-/// one block short of the consensus maximum plus the reorg margin, the
-/// bytes may still be listable; at it, no chain the wallet tolerates can
-/// list them. Red edit: drop the reorg margin, or count from the probe's
-/// baseline instead of the dispatch height.
-#[test]
-fn bytes_are_past_their_life_only_past_the_window_and_the_reorg_margin() {
-    let sent = BlockHeight::from_raw(1_000);
-    let first = first_height_past_life(1_000);
-    assert!(!bytes_past_their_life(first - 1, sent));
-    assert!(bytes_past_their_life(first, sent));
-    assert!(!bytes_past_their_life(0, sent), "a wallet behind its send");
-}
-
-/// A stale refusal of bytes past their proof life is the confirmed-absent
-/// verdict (§2.6, §5.3): no block can list them, so the locks release and
-/// no rebuild alarm is left behind. The stressnet left such a send locked
-/// for good: refused stale after six hours unprobed, alarmed
-/// `reference-stale`, and abandoning it kept the locks. Red edit: alarm on
-/// every stale refusal.
+/// A stale refusal reports itself even when another alarm was latched first
+/// (the latch is first-write-wins): the stop carries the edge, and the
+/// user-facing attention reads the stop. Red edit: emit through the latch
+/// alone, and the stale refusal of an overdue send is never reported.
 #[tokio::test]
-async fn a_stale_refusal_past_the_bytes_life_releases_the_locks() {
+async fn a_stale_refusal_after_an_earlier_alarm_still_alarms_stale() {
     let tx = txid(1);
-    let host = StubHost::new(first_height_past_life(1_000))
+    let host = StubHost::new(1_000 + CEILING)
         .with_held(held(1, 1_000))
-        .with_sent(tx, 1_000)
+        .with_bytes(tx, vec![0xAB; 8]);
+    assert!(host.latch_alarm(tx, WatchdogAlarmReason::HeldOverdue));
+    let daemon = StubDaemon::new();
+    daemon.push_submit(Ok(TxSubmitOutcome::Rejected {
+        cause: Rejection::StaleRoot,
+    }));
+    let mut d = driver();
+
+    d.tick(&host, &daemon, &NoSaveCommit).await;
+
+    assert_eq!(
+        alarm_reasons(&host.events()),
+        vec![WatchdogAlarmReason::ReferenceStaleNeedsRebuild]
+    );
+    let fact = host.held_send_facts()[0];
+    assert_eq!(
+        held_send_attention(
+            fact.has_bytes,
+            fact.dispatched_this_session,
+            fact.resubmits_stopped,
+            fact.latched,
+        ),
+        HeldSendAttention::Ask(WatchdogAlarmReason::ReferenceStaleNeedsRebuild)
+    );
+}
+
+/// A stale refusal of a send whose end is already final on the wallet's
+/// chain is answered as the end: the locks release and no rebuild alarm is
+/// left behind. The refusal is not the evidence; the end-date predicate is
+/// ([`WatchdogHost::send_has_ended`]). Red edit: answer every stale refusal
+/// with the rebuild alarm.
+#[tokio::test]
+async fn a_stale_refusal_of_an_ended_send_releases_the_locks() {
+    let tx = txid(1);
+    let host = StubHost::new(1_000 + CEILING)
+        .with_held(held(1, 1_000))
+        .with_ended(tx)
         .with_bytes(tx, vec![0xAB; 8]);
     let daemon = StubDaemon::new();
     daemon.push_submit(Ok(TxSubmitOutcome::Rejected {
@@ -600,34 +631,7 @@ async fn a_stale_refusal_past_the_bytes_life_releases_the_locks() {
     assert!(host.released().contains(&tx), "the locks release");
     assert!(
         alarm_reasons(&host.events()).is_empty(),
-        "no rebuild alarm for bytes that can never be listed"
-    );
-}
-
-/// The same refusal one block inside the window keeps the lock and
-/// alarms: the daemon's stale answer alone does not release, because it
-/// also covers a reference a reorg took or one that moved under the
-/// submit.
-#[tokio::test]
-async fn a_stale_refusal_inside_the_window_keeps_the_locks() {
-    let tx = txid(1);
-    let host = StubHost::new(first_height_past_life(1_000) - 1)
-        .with_held(held(1, 1_000))
-        .with_sent(tx, 1_000)
-        .with_bytes(tx, vec![0xAB; 8]);
-    let daemon = StubDaemon::new();
-    daemon.push_submit(Ok(TxSubmitOutcome::Rejected {
-        cause: Rejection::StaleRoot,
-    }));
-    let mut d = driver();
-
-    d.tick(&host, &daemon, &NoSaveCommit).await;
-
-    assert!(host.released().is_empty());
-    assert!(host.is_held(&tx));
-    assert_eq!(
-        alarm_reasons(&host.events()),
-        vec![WatchdogAlarmReason::ReferenceStaleNeedsRebuild]
+        "no rebuild alarm for a send that has ended"
     );
 }
 

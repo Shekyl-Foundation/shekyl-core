@@ -483,9 +483,10 @@ pub fn cmd_tx_resend(rpc: &RpcSession, txid: &str) -> CommandResult {
     }
 }
 
-/// A resend refusal. One that ended the send (`-29106`'s `ended`) says so:
-/// a stale refusal that ended it means the transaction can never be mined,
-/// which "build it again" would not tell the user.
+/// A resend refusal. One for a send that has ended (`-29106`'s `ended`)
+/// says so: a stale refusal of a send whose end date is final means the
+/// transaction can never be mined, which "build it again" would not tell
+/// the user.
 fn report_resend_refusal(rpc: &RpcSession, e: &RpcError) -> crate::outcome::CommandFailed {
     const CONTEXT: &str = "Failed to resend the send";
     let mut reported = report_refusal(rpc, CONTEXT, e);
@@ -495,8 +496,8 @@ fn report_resend_refusal(rpc: &RpcSession, e: &RpcError) -> crate::outcome::Comm
     reported
 }
 
-/// The words for a resend refusal that ended a send whose reference went
-/// stale; `None` for any other refusal, which [`refusal_words`] words.
+/// The words for a stale resend refusal of a send that has ended; `None`
+/// for any other refusal, which [`refusal_words`] words.
 fn resend_ended_words(data: &Value) -> Option<String> {
     if data.get("ended").and_then(Value::as_bool) != Some(true) {
         return None;
@@ -581,9 +582,9 @@ mod tests {
         assert_eq!(refusal_words(&json!({"detail": "x"})), None);
     }
 
-    /// Issue 3a: a resend refused stale after the send's proof life ended
-    /// the send, and the user is told it ended and its funds are free, not
-    /// to build it again. A stale refusal that kept the send held, and any
+    /// Issue 3a: a resend refused stale after the send's end date is final,
+    /// and the user is told it ended and its funds are free, not to build it
+    /// again. A stale refusal that kept the send held, and any
     /// other refusal, keep the cause's own words.
     #[test]
     fn a_resend_that_ended_the_send_says_so() {

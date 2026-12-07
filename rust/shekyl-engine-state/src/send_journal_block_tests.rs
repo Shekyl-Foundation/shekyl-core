@@ -15,6 +15,7 @@ use crate::group_payee::tests::group;
 fn sample_record(state: SendState, lock_baseline: Option<u64>) -> SendRecord {
     SendRecord {
         dispatched_at_height: BlockHeight::from_raw(42),
+        reference_height: BlockHeight::from_raw(42),
         fee: 700,
         recipients: vec![SendRecipient {
             destination: SendDestination::Address("shekyl1example".to_owned()),
@@ -211,7 +212,10 @@ fn record_dispatched_computes_change_and_starts_unlocked() {
     let txid = [7u8; 32];
     block.record_dispatched(
         txid,
-        BlockHeight::from_raw(42),
+        crate::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(42),
+            reference: BlockHeight::from_raw(42),
+        },
         700,
         vec![SendRecipient {
             destination: SendDestination::Address("shekyl1example".to_owned()),
@@ -430,7 +434,10 @@ fn mark_terminal_rejected_keeps_the_row() {
     let txid = [8u8; 32];
     block.record_dispatched(
         txid,
-        BlockHeight::from_raw(1),
+        crate::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(1),
+            reference: BlockHeight::from_raw(1),
+        },
         0,
         Vec::new(),
         vec![SendInputRef {
@@ -453,7 +460,10 @@ fn record_dispatched_keeps_the_signed_bytes() {
     let txid = [9u8; 32];
     block.record_dispatched(
         txid,
-        BlockHeight::from_raw(3),
+        crate::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(3),
+            reference: BlockHeight::from_raw(3),
+        },
         0,
         Vec::new(),
         Vec::new(),

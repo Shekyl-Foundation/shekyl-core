@@ -75,10 +75,15 @@
 //!   they are neither admitted nor terminally dead; recovery needs a fresh
 //!   reference, which is a human-authorized rebuild (§7.1). The kernel's
 //!   [`ProbeOutcome`] has no retryable arm by construction, so the driver
-//!   alarms directly ([`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`]).
-//!   Once the wallet's own records show the bytes past their proof life
-//!   ([`bytes_past_their_life`]), the same refusal is the confirmed-absent
-//!   verdict, and the locks release (§2.6, §5.3).
+//!   alarms directly ([`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`])
+//!   and stops re-offering the bytes until the user resends them: the same
+//!   bytes would only be refused again. A stale refusal ends nothing (Rick,
+//!   2026-12-07). A send ends when its end date is final on the wallet's
+//!   own chain, read from its own records at every merge
+//!   (`WalletLedger::end_final_sends`); a daemon's stale word is neither a
+//!   precondition for that nor evidence for it. When a refusal arrives for
+//!   a send whose end is already final ([`WatchdogHost::send_has_ended`]),
+//!   the answer says the send ended and its inputs are released.
 
 use std::collections::{HashMap, HashSet};
 
@@ -111,6 +116,9 @@ pub(crate) struct HeldSendFact {
     pub has_bytes: bool,
     /// This session dispatched the send, or the user resent it.
     pub dispatched_this_session: bool,
+    /// A stale refusal stopped the watchdog's resubmits of it this session,
+    /// until the user resends it.
+    pub resubmits_stopped: bool,
     /// The alarm the watchdog has latched for it this session.
     pub latched: Option<WatchdogAlarmReason>,
 }
@@ -120,8 +128,9 @@ pub(crate) struct HeldSendFact {
 /// One order, shared by the probe and by [`HeldSends::list`](super::held_sends::HeldSends::list):
 /// a row with no bytes asks for those bytes, even when the send is also
 /// from an earlier session; an earlier-session row that has bytes asks the
-/// user; a row this session owns is the watchdog's, and the user sees it
-/// only once an alarm is latched.
+/// user; a row whose bytes were refused stale asks the user, whatever alarm
+/// was latched before; a row this session owns is the watchdog's, and the
+/// user sees it only once an alarm is latched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeldSendAttention {
     /// This session may re-offer the bytes.
@@ -137,12 +146,15 @@ pub(crate) enum HeldSendAttention {
 pub(crate) fn held_send_attention(
     has_bytes: bool,
     dispatched_this_session: bool,
+    resubmits_stopped: bool,
     latched: Option<WatchdogAlarmReason>,
 ) -> HeldSendAttention {
     if !has_bytes {
         HeldSendAttention::Ask(WatchdogAlarmReason::HeldBytesMissing)
     } else if !dispatched_this_session {
         HeldSendAttention::Ask(WatchdogAlarmReason::DispatchedBeforeThisSession)
+    } else if resubmits_stopped {
+        HeldSendAttention::Ask(WatchdogAlarmReason::ReferenceStaleNeedsRebuild)
     } else {
         HeldSendAttention::Automatic { latched }
     }
@@ -180,11 +192,23 @@ pub(crate) trait WatchdogHost: Send + Sync {
     /// saved at dispatch). `None` when the row holds none.
     fn held_bytes_for(&self, tx_hash: &TxHash) -> Option<Vec<u8>>;
 
-    /// The wallet's synced height when the held send `tx_hash` left (its
-    /// row's dispatch height), or `None` when no row holds it. The send's
-    /// reference is never above it, so it bounds the bytes' proof life from
-    /// the wallet's own records ([`bytes_past_their_life`]).
-    fn sent_height(&self, tx_hash: &TxHash) -> Option<BlockHeight>;
+    /// Whether the send `tx_hash` has ended: its end date is final on the
+    /// wallet's own chain (`SendRecord::end_is_final` at the synced height,
+    /// under the session's reorg depth) and it has not confirmed. `false`
+    /// when no row holds it. The predicate the merge's end step applies,
+    /// read here so a refusal's answer says what the record says.
+    fn send_has_ended(&self, tx_hash: &TxHash) -> bool;
+
+    /// Stop the watchdog's resubmits of `tx_hash` until the user resends it
+    /// (a stale refusal: the same bytes would be refused again). Returns
+    /// `true` the first time, the edge on which the alarm is emitted. Cleared
+    /// by [`Self::adopt_into_session`] and when the send leaves the held
+    /// projection ([`Self::release_alarms`]).
+    fn stop_resubmits(&self, tx_hash: TxHash) -> bool;
+
+    /// Whether a stale refusal stopped the watchdog's resubmits of `tx_hash`
+    /// ([`Self::stop_resubmits`]).
+    fn resubmits_stopped(&self, tx_hash: &TxHash) -> bool;
 
     /// Drop the saved bytes of every send that has settled. The rule
     /// reads each row's state, never the held projection: a send awaiting
@@ -202,8 +226,8 @@ pub(crate) trait WatchdogHost: Send + Sync {
     /// it and a resend clears it.
     fn latch_alarm(&self, tx_hash: TxHash, reason: WatchdogAlarmReason) -> bool;
 
-    /// Clear the alarm latch of every send not in `live` (it left the
-    /// held projection: confirmed, or released).
+    /// Clear the alarm latch, and the resubmit stop, of every send not in
+    /// `live` (it left the held projection: confirmed, or released).
     fn release_alarms(&self, live: &HashSet<TxHash>);
 
     /// Clear the alarm latch of `tx_hash` (its wait ended by verdict).
@@ -231,7 +255,8 @@ pub(crate) trait WatchdogHost: Send + Sync {
     fn held_send_facts(&self) -> Vec<HeldSendFact>;
 
     /// The user resent the held send `tx_hash`: this session owns it from
-    /// here (the watchdog's rung 1 applies again) and its alarm clears.
+    /// here (the watchdog's rung 1 applies again), and its alarm and its
+    /// resubmit stop clear.
     fn adopt_into_session(&self, tx_hash: TxHash);
 
     /// Emit one diagnostic event onto the wallet's sink (observability
@@ -563,11 +588,12 @@ impl SubmitLifecycleDriver {
         match held_send_attention(
             bytes.is_some(),
             host.dispatched_this_session(&held.tx_hash),
+            host.resubmits_stopped(&held.tx_hash),
             None,
         ) {
-            // No bytes, or dispatched before a restart: re-offering is not
-            // this watchdog's to do (A19). The same order the user-facing
-            // list uses.
+            // No bytes, dispatched before a restart, or refused stale:
+            // re-offering is not this watchdog's to do (A19). The same order
+            // the user-facing list uses.
             HeldSendAttention::Ask(reason) => {
                 raise_alarm(host, held.tx_hash, reason);
                 return;
@@ -596,14 +622,8 @@ impl SubmitLifecycleDriver {
             outcome: probe_trace(&verdict),
         });
 
-        match settle_past_life(host, held.tx_hash, synced, verdict) {
-            ProbeVerdict::ReferenceStale => {
-                raise_alarm(
-                    host,
-                    held.tx_hash,
-                    WatchdogAlarmReason::ReferenceStaleNeedsRebuild,
-                );
-            }
+        match settle_ended(host, held.tx_hash, verdict) {
+            ProbeVerdict::ReferenceStale => stop_resubmits(host, held.tx_hash),
             ProbeVerdict::Kernel(kernel_outcome) => {
                 self.apply_kernel_outcome(host, commit, held, kernel_outcome, synced, health);
             }
@@ -676,13 +696,9 @@ impl SubmitLifecycleDriver {
         outcome: TxSubmitOutcome,
     ) -> ReportedVerdict {
         let synced = host.synced_height().to_raw();
-        match settle_past_life(host, held.tx_hash, synced, classify_probe(outcome)) {
+        match settle_ended(host, held.tx_hash, classify_probe(outcome)) {
             ProbeVerdict::ReferenceStale => {
-                raise_alarm(
-                    host,
-                    held.tx_hash,
-                    WatchdogAlarmReason::ReferenceStaleNeedsRebuild,
-                );
+                stop_resubmits(host, held.tx_hash);
                 ReportedVerdict::ReferenceStale
             }
             ProbeVerdict::Kernel(kernel_outcome) => {
@@ -712,8 +728,23 @@ pub(crate) enum ReportedVerdict {
     /// A terminal refusal. The persistence says whether the inputs are
     /// confirmed free.
     Released(ReleasePersistence),
-    /// The bytes need a fresh reference. The alarm is latched.
+    /// The bytes need a fresh reference. The alarm is latched and the
+    /// watchdog's resubmits are stopped; the send is still held.
     ReferenceStale,
+}
+
+/// Stop the watchdog's resubmits of `tx_hash` after a stale refusal and raise
+/// the alarm (Rick, 2026-12-07: a daemon's stale verdict only stops
+/// resubmits and raises the alarm). The stop, not the first-write latch,
+/// carries the alarm's edge, so a send that was already latched for another
+/// reason (overdue, published unmined) still reports the stale refusal, and
+/// the user-facing list shows it ([`held_send_attention`]).
+fn stop_resubmits(host: &dyn WatchdogHost, tx_hash: TxHash) {
+    let reason = WatchdogAlarmReason::ReferenceStaleNeedsRebuild;
+    host.latch_alarm(tx_hash, reason);
+    if host.stop_resubmits(tx_hash) {
+        host.emit(PendingTxDiagnostic::WatchdogAlarm { tx_hash, reason });
+    }
 }
 
 /// Emit a watchdog alarm for `tx_hash`, edge-triggered on the host's latch:
@@ -766,56 +797,21 @@ fn classify_probe(outcome: TxSubmitOutcome) -> ProbeVerdict {
     }
 }
 
-/// A refusal for a stale reference, of bytes the wallet's own records show
-/// can no longer be mined, is the confirmed-absent verdict (§2.6: "ref aged
-/// past the FCMP++ max-age window → `StaleRoot`, a natural terminal for
-/// same-bytes liveness"; §5.3: `StaleRoot` resolves the wait). Any other
-/// verdict, and a stale refusal while the bytes may still be in their
-/// window, passes through unchanged: the daemon's word alone does not
-/// release, since its `StaleRoot` also covers a reference a reorg took or
-/// one that moved under the submit, either of which can come back.
-///
-/// Without this, a send refused stale stayed locked for good. The alarm
-/// asks the user to rebuild, the wallet has no rebuild, and abandoning
-/// keeps the locks until confirmed-absent evidence, which a stale refusal
-/// never wrote.
-fn settle_past_life(
-    host: &dyn WatchdogHost,
-    tx_hash: TxHash,
-    synced: u64,
-    verdict: ProbeVerdict,
-) -> ProbeVerdict {
+/// A stale refusal of a send whose end is already final on the wallet's own
+/// chain ([`WatchdogHost::send_has_ended`]) is answered as the end: the
+/// inputs are released through the confirmed-absent path (§2.6) and the
+/// answer says the send ended. The refusal is not the evidence. The record
+/// is: the merge's end step ends the same send at the same height without
+/// any daemon's word, and this only keeps a refusal that crossed that
+/// height from being answered as "rebuild" for a send that has ended. Any
+/// other verdict, and a stale refusal before the end, passes through.
+fn settle_ended(host: &dyn WatchdogHost, tx_hash: TxHash, verdict: ProbeVerdict) -> ProbeVerdict {
     match verdict {
-        ProbeVerdict::ReferenceStale
-            if host
-                .sent_height(&tx_hash)
-                .is_some_and(|sent| bytes_past_their_life(synced, sent)) =>
-        {
+        ProbeVerdict::ReferenceStale if host.send_has_ended(&tx_hash) => {
             ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal)
         }
         other => other,
     }
-}
-
-/// Whether bytes dispatched at `sent_height` are past their proof life on
-/// every chain the wallet's reorg bound allows, read from the wallet's own
-/// view and no daemon's.
-///
-/// A send's reference is never above the height it left at: it is anchored
-/// below the build's tip, and a submit re-anchors to a reference below its
-/// own tip. So once the reference's connecting age at `sent_height` passes
-/// the consensus maximum ([`shekyl_curve_tree::proof_expired`]), the real
-/// reference's has too, and no block can list the bytes (CEN-I11). The tip
-/// is taken `max_reorg_depth` below the synced height, so a reorg the wallet
-/// tolerates cannot bring the window back.
-pub(crate) fn bytes_past_their_life(synced: u64, sent_height: BlockHeight) -> bool {
-    let margin = shekyl_engine_state::WalletSafetyConstants::DEFAULTS
-        .max_reorg_depth
-        .to_raw();
-    shekyl_curve_tree::proof_expired(
-        BlockHeight::from_raw(synced.saturating_sub(margin)),
-        sent_height,
-    )
 }
 
 /// Project one classified probe onto the observability trace

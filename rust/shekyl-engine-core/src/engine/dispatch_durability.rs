@@ -483,6 +483,10 @@ pub(crate) struct DispatchRecord {
     pub inputs: Vec<SendInputRef>,
     /// Signed transaction bytes about to leave.
     pub tx_bytes: Vec<u8>,
+    /// The height of the reference block those bytes' proof is anchored
+    /// to. The send's end date is keyed on it
+    /// ([`SendRecord::reference_height`](shekyl_engine_state::SendRecord::reference_height)).
+    pub reference_height: shekyl_types::BlockHeight,
 }
 
 /// Record a plain send and save it, minting [`DurableTxBytes`] only when
@@ -512,13 +516,21 @@ pub(crate) fn commit_dispatch<C: LedgerCommit + ?Sized>(
         recipients,
         inputs,
         tx_bytes,
+        reference_height,
     } = record;
     let durability = commit_or_restore(
         wallet,
         commit,
         |wallet| {
             wallet.record_retained_tx_key(txid, retained);
-            wallet.record_dispatched_send(txid, fee, recipients, inputs, tx_bytes);
+            wallet.record_dispatched_send(
+                txid,
+                reference_height,
+                fee,
+                recipients,
+                inputs,
+                tx_bytes,
+            );
         },
         |wallet| wallet.undo_unsaved_dispatch(&txid),
     )?;
@@ -578,6 +590,7 @@ mod tests {
             recipients: Vec::new(),
             inputs: Vec::new(),
             tx_bytes: bytes,
+            reference_height: shekyl_types::BlockHeight::from_raw(0),
         }
     }
 

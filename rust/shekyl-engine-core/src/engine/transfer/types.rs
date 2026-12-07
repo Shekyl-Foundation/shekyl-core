@@ -239,6 +239,11 @@ pub(super) trait Stage1LedgerSpendableAccess: LedgerEngine {
     /// finalize paths, the watchdog release) now writes across blocks,
     /// so the narrower method lost its last caller.
     fn with_wallet_ledger_mut<R>(&self, f: impl FnOnce(&mut WalletLedger) -> R) -> R;
+
+    /// When a dispatched send ends in this session: the consensus age
+    /// limit and the session's reorg depth
+    /// ([`LedgerState::send_end`](crate::engine::local_ledger::LedgerState::send_end)).
+    fn send_end_rule(&self) -> shekyl_engine_state::SendEndRule;
 }
 
 impl Stage1LedgerSpendableAccess for LocalLedger {
@@ -256,6 +261,10 @@ impl Stage1LedgerSpendableAccess for LocalLedger {
         let mut guard = self.write();
         f(&mut guard.ledger)
     }
+
+    fn send_end_rule(&self) -> shekyl_engine_state::SendEndRule {
+        self.read().send_end
+    }
 }
 
 impl<L> Stage1LedgerSpendableAccess for Arc<L>
@@ -272,6 +281,10 @@ where
 
     fn with_wallet_ledger_mut<R>(&self, f: impl FnOnce(&mut WalletLedger) -> R) -> R {
         self.as_ref().with_wallet_ledger_mut(f)
+    }
+
+    fn send_end_rule(&self) -> shekyl_engine_state::SendEndRule {
+        self.as_ref().send_end_rule()
     }
 }
 
@@ -343,6 +356,13 @@ pub(crate) struct PendingTxState {
     /// Read by [`HeldSends::list`](crate::engine::held_sends::HeldSends::list)
     /// beside the alarm derived from the saved journal; never persisted.
     pub raised_alarms: HashMap<TxHash, crate::engine::diagnostics::WatchdogAlarmReason>,
+    /// The held sends whose resubmits a stale refusal stopped this session
+    /// (Rick, 2026-12-07: a stale verdict only stops resubmits and raises
+    /// the alarm). The watchdog does not re-offer their bytes until the user
+    /// resends them; the stop clears then, or when the send leaves the held
+    /// projection. Never persisted: a send from an earlier session is
+    /// re-offered only by the user anyway.
+    pub resubmits_stopped: HashSet<TxHash>,
     /// F40 targeted re-scan requests awaiting the driver's next tick.
     /// `submit_async` pushes here, after the verdict commit, whenever the
     /// daemon claims a confirming height at-or-below the wallet's synced

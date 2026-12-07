@@ -222,6 +222,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: shekyl_types::BlockHeight::from_raw(20),
+                reference_height: shekyl_types::BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -295,6 +296,7 @@ mod tests {
                 confirmed,
                 SendRecord {
                     dispatched_at_height: shekyl_types::BlockHeight::from_raw(20),
+                    reference_height: shekyl_types::BlockHeight::from_raw(20),
                     fee: 5,
                     recipients: Vec::new(),
                     change_amount: 0,
@@ -349,6 +351,7 @@ mod tests {
         {
             let engine = arc.write().await;
             let mut guard = engine.ledger.write();
+            let send_end = guard.send_end;
             let wallet = &mut guard.ledger;
             let mut spent = mk_row(0x10, 7);
             spent.spent = true;
@@ -360,7 +363,7 @@ mod tests {
             wallet.ledger.transfers.push(spent);
             wallet.ledger.tip.synced_height = shekyl_types::BlockHeight::from_raw(40);
 
-            wallet.reconcile_after_scan_merge(None);
+            wallet.reconcile_after_scan_merge(None, send_end);
 
             assert_eq!(
                 wallet.send_journal.rows[&txid].state,
@@ -414,13 +417,14 @@ mod tests {
         let engine = arc.write().await;
         let mut guard = engine.ledger.write();
         let state = &mut *guard;
+        let send_end = state.send_end;
         // The wipe, then replay re-creates the funding row.
         crate::engine::rescan::reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
         let wallet = &mut state.ledger;
         wallet.ledger.transfers.push(mk_row(0x11, 7));
         wallet.ledger.tip.synced_height = shekyl_types::BlockHeight::from_raw(40);
 
-        wallet.reconcile_after_scan_merge(None);
+        wallet.reconcile_after_scan_merge(None, send_end);
 
         // PR-SJ-1b: the lock is journal-derived, so it survives the wipe
         // by construction — the journal outlives the ledger reset and the

@@ -74,19 +74,19 @@ pub enum ResendError {
     },
     /// The daemon refused the bytes for a cause a fresh reference would
     /// cure: the bytes cannot be offered again as they are. The send stays
-    /// held; rebuilding is the user's decision (§7.1).
+    /// held and the watchdog stops re-offering them until the user resends;
+    /// it ends when its end date is final on the wallet's own chain.
     #[error("the daemon refused the resend: {cause:?}")]
     RejectedRetryable {
         /// The daemon's cause.
         cause: RetryableRejectCause,
     },
-    /// The daemon refused the bytes as stale, and the wallet's own records
-    /// show them past their proof life
-    /// ([`bytes_past_their_life`](super::submit_lifecycle::bytes_past_their_life)):
-    /// no block can list them, so the send has ended and its input locks
-    /// were released (§2.6, §5.3). `released` says whether that release
-    /// was saved.
-    #[error("the resend's bytes are past their proof life: {cause:?}")]
+    /// The daemon refused the bytes as stale, and the send has ended: its
+    /// end date is final on the wallet's own chain
+    /// (`SendRecord::end_is_final`, the predicate the merge's end step
+    /// applies), so no block can include it and its input locks were
+    /// released. `released` says whether that release was saved.
+    #[error("the resend's send has ended: {cause:?}")]
     Expired {
         /// The daemon's cause.
         cause: RetryableRejectCause,
@@ -160,6 +160,7 @@ impl<
                 let alarm = match held_send_attention(
                     fact.has_bytes,
                     fact.dispatched_this_session,
+                    fact.resubmits_stopped,
                     fact.latched,
                 ) {
                     HeldSendAttention::Ask(reason)
@@ -232,12 +233,11 @@ impl<
 /// The answer to a resend, from the daemon's verdict and what the submit
 /// driver recorded of it.
 ///
-/// The record decides whether a stale refusal ended the send: the driver
-/// settles one past the bytes' proof life as confirmed-absent and releases
-/// the inputs, and the answer must then say the send ended
-/// ([`ResendError::Expired`]), never ask for a rebuild of a send that is no
-/// longer held. Before, the answer was read from the verdict alone, so that
-/// release went out as [`ResendError::RejectedRetryable`].
+/// The record decides whether a stale refusal answers that the send ended:
+/// when the send's end date is final on the wallet's own chain, the driver
+/// releases its inputs and the answer says so ([`ResendError::Expired`]),
+/// never asking for a rebuild of a send that has ended. The refusal does not
+/// end the send; the end-date predicate does.
 fn resend_answer(
     tx_hash: TxHash,
     outcome: TxSubmitOutcome,
@@ -267,9 +267,9 @@ fn resend_answer(
             kind,
             released: verdict_saved,
         }),
-        // The driver settled a stale refusal past the bytes' proof life
-        // as confirmed-absent: the send ended, so the answer says so,
-        // never "rebuild" for a send that is no longer held.
+        // The send's end date is final, and the driver released its
+        // inputs: the send ended, so the answer says so, never "rebuild"
+        // for a send that has ended.
         Err(SubmitterError::RejectedRetryable { cause }) if ended => Err(ResendError::Expired {
             cause,
             released: verdict_saved,
@@ -293,10 +293,10 @@ mod tests {
         }
     }
 
-    /// Issue 3a, the resend's own answer: when the driver released a send
-    /// refused stale past its proof life, the user's resend reports the
-    /// send ended, not "rebuild". Red edit: drop the `ended` arm, and the
-    /// release goes out as a retryable refusal of a send that is gone.
+    /// The resend's own answer: when the driver released a send whose end
+    /// date is final, the user's resend reports the send ended, not
+    /// "rebuild". Red edit: drop the `ended` arm, and the release goes out as
+    /// a retryable refusal of a send that is gone.
     #[test]
     fn a_stale_refusal_the_driver_released_answers_that_the_send_ended() {
         let tx = TxHash::from_bytes([7; 32]);
@@ -310,8 +310,8 @@ mod tests {
         }
     }
 
-    /// A stale refusal inside the bytes' window keeps the send held, and
-    /// the answer stays the retryable refusal.
+    /// A stale refusal before the send's end keeps the send held, and the
+    /// answer stays the retryable refusal.
     #[test]
     fn a_stale_refusal_the_driver_kept_answers_retryable() {
         let tx = TxHash::from_bytes([7; 32]);

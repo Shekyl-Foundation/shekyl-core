@@ -684,11 +684,14 @@ info:
   # and its message names what to do with each; count stays, their sum. A
   # -29107 SUBMIT_AMBIGUOUS send no longer blocks a close: the wallet holds
   # its inputs, resubmits its bytes and alarms if they stay unanswered, and
-  # its handle is spent. A held send refused stale once the wallet has
-  # synced past the bytes' proof life ends, and its inputs are freed;
-  # tx_resend's -29106 data gains ended, which says whether the refusal
-  # ended the send (alpha.12 stressnet issues 03, 3a and 04). api_version
-  # stays 1.
+  # its handle is spent. A held send ends when its end date (its bytes'
+  # reference height plus the maximum reference age) is final on the
+  # wallet's own chain, the session's reorg depth past it, and its inputs
+  # are freed then, whether or not a daemon answered it; a stale refusal
+  # ends nothing, and only stops the wallet's resubmits and raises
+  # reference-stale. tx_resend's -29106 data gains ended, which says
+  # whether the send has ended (alpha.12 stressnet issues 03, 3a and 04).
+  # api_version stays 1.
   version: 0.35.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -2726,12 +2729,12 @@ components:
             it. published-past-lookback: published and unmined past the fee
             ladder's lookback. peerless: the daemon has no peers. offline:
             the daemon was started offline. reference-stale: the daemon
-            refused the bytes for a stale reference; they cannot be offered
-            again as built, and rebuilding is the user's decision. Once the
-            wallet has synced past the bytes' proof life (the reference's
-            maximum age plus the wallet's reorg margin from the height the
-            send left), a stale refusal of them ends the send instead: its
-            inputs are freed and it leaves this list.
+            refused the bytes for a stale reference; the wallet stops
+            offering them, and resending them again is the user's decision.
+            The refusal does not end the send: the send ends, its inputs are
+            freed and it leaves this list when its end date (its reference
+            height plus the maximum reference age) is final on the wallet's
+            own chain, the wallet's reorg depth past it.
             bytes-missing: the record holds no bytes to resend.
         sent_height:
           type: integer
@@ -3021,13 +3024,15 @@ components:
         status query. From here the session owns the send: the wallet's
         own same-bytes resubmission applies to it again. The result is
         SubmitPendingTxResult; a refusal is -29106 with the same data as
-        submit's, plus ended (boolean, always present): true when the
-        refusal ended the send and released its input locks, false when the
-        send stays held. A terminal refusal ends it, since a definite
-        refusal proves the bytes are in neither pool nor chain; so does a
-        stale refusal once the wallet has synced past the bytes' proof life
-        and the reorg margin, since no block can list them. No verdict is
-        -29107. -29121 TX_NOT_HELD, -29122 TX_BYTES_MISSING.
+        submit's, plus ended (boolean, always present): true when the send
+        has ended and its input locks are released, false when it stays
+        held. A terminal refusal ends it, since a definite refusal proves
+        the bytes are in neither pool nor chain. A stale refusal ends
+        nothing; ended is true for one only when the send's end date (its
+        reference height plus the maximum reference age) is already final
+        on the wallet's own chain, the wallet's reorg depth past it, which
+        is when the wallet ends a send whatever any daemon says. No verdict
+        is -29107. -29121 TX_NOT_HELD, -29122 TX_BYTES_MISSING.
       properties:
         id:
           $ref: "#/components/schemas/Hex32"

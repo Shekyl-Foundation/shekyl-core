@@ -1473,6 +1473,7 @@ where
             loop_breaker: SubmitLoopBreaker::default(),
             dispatched_this_session: HashSet::new(),
             raised_alarms: HashMap::new(),
+            resubmits_stopped: HashSet::new(),
             rescan_queue: Vec::new(),
         });
         Self {

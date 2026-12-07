@@ -57,7 +57,8 @@ use crate::{
     error::WalletLedgerError,
     ledger_block::LedgerBlock,
     send_journal_block::{
-        AbandonEdge, JournalRecipient, SendInputRef, SendJournalBlock, SendState,
+        AbandonEdge, DispatchHeights, JournalRecipient, SendEndRule, SendInputRef,
+        SendJournalBlock, SendState,
     },
     staking_block::StakingBlock,
     sync_state_block::SyncStateBlock,
@@ -164,7 +165,12 @@ use crate::{
 /// journal names the group and stores its address
 /// (`SEND_JOURNAL_BLOCK_VERSION` 7). A version-26 wallet file is refused
 /// and restored from its seed; pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 27;
+///
+/// `28` (2026-12-07): a send record carries the height of its bytes'
+/// reference block, on which its end date is keyed
+/// (`SEND_JOURNAL_BLOCK_VERSION` 8). A version-27 wallet file is refused and
+/// restored from its seed; pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 28;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
@@ -431,17 +437,30 @@ impl WalletLedger {
     /// [`Self::record_retained_tx_key`] — pin-1 form). A group's address
     /// rides on its [`JournalRecipient`]; the journal stores the address
     /// and writes the fingerprint ([`SendJournalBlock::record_dispatched_payees`]).
+    /// `reference_height` is the height of the block the bytes' proof is
+    /// anchored to: the send's end date is keyed on it
+    /// ([`SendRecord::end_is_final`](crate::SendRecord::end_is_final)).
     pub fn record_dispatched_send(
         &mut self,
         txid: [u8; 32],
+        reference_height: shekyl_types::BlockHeight,
         fee: u64,
         recipients: Vec<JournalRecipient>,
         inputs: Vec<SendInputRef>,
         tx_bytes: Vec<u8>,
     ) {
         let height = self.ledger.height();
-        self.send_journal
-            .record_dispatched_payees(txid, height, fee, recipients, inputs, tx_bytes);
+        self.send_journal.record_dispatched_payees(
+            txid,
+            DispatchHeights {
+                dispatched_at: height,
+                reference: reference_height,
+            },
+            fee,
+            recipients,
+            inputs,
+            tx_bytes,
+        );
     }
 
     /// Undo a dispatch whose save failed, before its bytes left: the
@@ -546,16 +565,60 @@ impl WalletLedger {
 
     /// Merge post-passes that must share the scan-merge write guard
     /// (crash-ordering: a trigger and its edges persist together):
-    /// WI-RPC-3 retention reconciliation (I-2) and the send-journal
-    /// lifecycle edges ([`Self::reconcile_send_journal`], P3-1). Called
-    /// once from the engine merge path so `merge.rs` does not grow a
-    /// second post-pass call site for every new ledger edge.
+    /// WI-RPC-3 retention reconciliation (I-2), the send-journal
+    /// lifecycle edges ([`Self::reconcile_send_journal`], P3-1), and then
+    /// the end step ([`Self::end_final_sends`]). Called once from the
+    /// engine merge path so `merge.rs` does not grow a second post-pass
+    /// call site for every new ledger edge.
+    ///
+    /// The end step runs after the lifecycle edges, so it reads the scan
+    /// first: a send whose key image the scan saw is `Confirmed` (or, spent
+    /// by another transaction, refuted) before the end step looks at it,
+    /// and a confirmed row keeps the baseline a later reorg re-locks from.
     pub fn reconcile_after_scan_merge(
         &mut self,
         reorg_fork_height: Option<shekyl_types::BlockHeight>,
+        send_end: SendEndRule,
     ) {
         self.reconcile_tx_key_retention(reorg_fork_height.is_some());
         self.reconcile_send_journal(reorg_fork_height);
+        self.end_final_sends(send_end);
+    }
+
+    /// The end step (Rick, 2026-12-07): every in-flight send whose end
+    /// date is final on the wallet's own chain ([`SendRecord::end_is_final`](crate::SendRecord::end_is_final)
+    /// at the synced height) has ended, and its inputs are released
+    /// ([`SendJournalBlock::mark_presumed_dead`]). Returns how many ended.
+    ///
+    /// Read off the wallet's own chain and records, never a daemon's: a
+    /// daemon's stale refusal is neither a precondition for ending nor
+    /// evidence for it, and a send no daemon ever answered ends at the same
+    /// height. In-flight rows only ([`SendRecord::is_in_flight`](crate::SendRecord::is_in_flight)): a
+    /// `Dispatched` or `Abandoned` row with a baseline. A `Dispatched` row
+    /// without one is a submit still running in this session, which the
+    /// submit settles.
+    ///
+    /// The scan is read first. The caller runs this after
+    /// [`Self::reconcile_send_journal`], whose confirm edge moves a send the
+    /// scan saw spent to `Confirmed`, so a spent send is spent, not ended.
+    /// That order holds: past the end date nothing can include the
+    /// transaction, and the scan has passed the end date, so any block that
+    /// spent its key images is already scanned. Idempotent; also run when
+    /// the wallet opens, since a session's reorg depth can differ from the
+    /// last one's.
+    pub fn end_final_sends(&mut self, send_end: SendEndRule) -> usize {
+        let synced = self.ledger.height();
+        let ended: Vec<[u8; 32]> = self
+            .send_journal
+            .rows
+            .iter()
+            .filter(|(_, row)| row.is_in_flight() && row.end_is_final(synced, send_end))
+            .map(|(txid, _)| *txid)
+            .collect();
+        for txid in &ended {
+            self.send_journal.mark_presumed_dead(txid);
+        }
+        ended.len()
     }
 
     /// Send-journal reconciler (`WALLET_SEND_RECORD.md` P3-1) — the
@@ -1268,6 +1331,7 @@ mod tests {
                 txid,
                 SendRecord {
                     dispatched_at_height: BlockHeight::from_raw(20),
+                    reference_height: BlockHeight::from_raw(20),
                     fee: 5,
                     recipients: Vec::new(),
                     change_amount: 0,
@@ -1306,6 +1370,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1428,6 +1493,7 @@ mod tests {
                 txid,
                 SendRecord {
                     dispatched_at_height: BlockHeight::from_raw(20),
+                    reference_height: BlockHeight::from_raw(20),
                     fee: 5,
                     recipients: Vec::new(),
                     change_amount: 0,
@@ -1494,7 +1560,14 @@ mod tests {
                 shekyl_crypto_pq::TxKey::seeded([0x5C; 32]).store(),
             ),
         );
-        w.record_dispatched_send(txid, 0, Vec::new(), Vec::new(), vec![0xAA]);
+        w.record_dispatched_send(
+            txid,
+            shekyl_types::BlockHeight::from_raw(0),
+            0,
+            Vec::new(),
+            Vec::new(),
+            vec![0xAA],
+        );
         assert!(w.send_journal.rows.contains_key(&txid));
         assert!(w.tx_meta.tx_keys.contains_key(&txid));
         assert!(w.sync_state.pending_tx_hashes.contains(&txid));
@@ -1520,6 +1593,7 @@ mod tests {
         w.ledger.tip.synced_height = shekyl_types::BlockHeight::from_raw(30);
         w.record_dispatched_send(
             txid,
+            shekyl_types::BlockHeight::from_raw(0),
             5,
             vec![JournalRecipient {
                 payee: JournalPayee::Address("shekyl1example".to_owned()),
@@ -1586,6 +1660,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1651,6 +1726,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1710,6 +1786,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1748,6 +1825,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1803,6 +1881,7 @@ mod tests {
                 txid,
                 SendRecord {
                     dispatched_at_height: BlockHeight::from_raw(20),
+                    reference_height: BlockHeight::from_raw(20),
                     fee: 5,
                     recipients: Vec::new(),
                     change_amount: 0,
@@ -1866,6 +1945,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(15),
+                reference_height: BlockHeight::from_raw(15),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1910,6 +1990,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(15),
+                reference_height: BlockHeight::from_raw(15),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,

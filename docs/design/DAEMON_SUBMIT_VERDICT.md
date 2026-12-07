@@ -376,7 +376,7 @@ privacy. Binding invariant, enforced by PR-4 and tested in §10 item 8:
    submit returns. A send whose verdict never arrived — the process ended
    between the two saves — is locked at open at its dispatch height, as an
    accept would have locked it.
-2. **Two release paths, both required.**
+2. **Three release paths, all required.**
    - *Confirmed-present:* refresh observes the tx in the chain → outputs
      transition to refresh-authoritative spent. (The path everyone
      remembers.)
@@ -385,12 +385,23 @@ privacy. Binding invariant, enforced by PR-4 and tested in §10 item 8:
      to the watchdog's probe (§5.3), not a separate timer. The status
      probe runs on the next chain advance and converts absence into a
      definite verdict (re-offered → the wait restarts on a fresh hold;
-     `Rejected{*}` → release per this table; ref aged past the FCMP++
-     max-age window → `StaleRoot`, a natural terminal for same-bytes
-     liveness). When the daemon cannot be asked, the alarm rung carries
-     the decision to the operator. No block-count timer releases by
-     itself. No path strands silently: every exit is
-     release-by-verdict, release-by-confirmation, or operator alarm.
+     a terminal `Rejected{*}` → release per this table). A `StaleRoot`
+     refusal of the re-offered bytes is not a release: it stops the
+     watchdog's resubmits of them and raises the operator alarm, and the
+     send stays held (Rick, 2026-12-07). When the daemon cannot be asked,
+     the alarm rung carries the decision to the operator.
+   - *Ended:* one height releases without any daemon's word: the send's
+     WR-Q3 end date, `end_date(reference_height,
+     FCMP_REFERENCE_BLOCK_MAX_AGE)`, final on the wallet's own chain, the
+     session's `max_reorg_depth` past it (Rick, 2026-12-07). Past it no
+     block on any chain the wallet tolerates can include the transaction.
+     The send's record carries its bytes' reference height for this
+     (`SendRecord::reference_height`), and the merge that reaches the
+     height ends the send (`WalletLedger::end_final_sends`), after the
+     scan's confirm edge, so a send whose key image landed is spent, not
+     ended. A send no daemon ever answered ends at the same height.
+     No path strands silently: every exit is release-by-verdict,
+     release-by-confirmation, release-by-end-date, or operator alarm.
 3. **Release is not rebuild authorization.** Releasing outputs makes them
    selectable; it does not authorize an automatic rebuild. For a tx that
    was ever network-exposed (`Accepted`/`AlreadyInPool` at any point), any
@@ -1023,7 +1034,8 @@ de-risking the multi-daemon reopen in advance.
   returns first). This is desirable: on-demand origin re-announcement of a
   pool-resident tx would be an origin-fingerprinting signal, the opposite of
   what a privacy coin wants. The resubmit's value is the definite verdict
-  (`AlreadyInChain` / `DoubleSpendConflict` / `StaleRoot` resolve the wait);
+  (`AlreadyInChain` / `DoubleSpendConflict` resolve the wait; `StaleRoot`
+  stops the resubmits and alarms, and the end date ends the send, §2.6);
   only when the tx is *absent* (evicted, never landed) does resubmission
   re-offer through full admission and fresh relay. Relay re-attempts for a
   pool-resident tx are wholly daemon-owned (periodic loop + embargo). The

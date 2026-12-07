@@ -11,7 +11,7 @@ use std::future::Future;
 use shekyl_curve_tree::{BlockHash, BlockHeight, CurveTreeRoot, ReferenceBlock};
 
 use super::super::curve_tree_actor::CurveTreeHandleError;
-use shekyl_engine_state::LedgerBlock;
+use shekyl_engine_state::{LedgerBlock, SendState};
 
 use super::super::diagnostics::{
     emit_pending_tx_diagnostic, DiscardReason, PendingTxDiagnostic, WatchdogAlarmReason,
@@ -86,14 +86,35 @@ where
         LocalPendingTx::held_bytes_for(self, tx_hash)
     }
 
-    fn sent_height(&self, tx_hash: &TxHash) -> Option<BlockHeight> {
+    fn send_has_ended(&self, tx_hash: &TxHash) -> bool {
+        let send_end = self.ledger.send_end_rule();
         self.ledger.with_wallet_ledger(|wallet| {
+            let synced = wallet.ledger.height();
             wallet
                 .send_journal
                 .rows
                 .get(&tx_hash.to_bytes())
-                .map(|row| row.dispatched_at_height)
+                .is_some_and(|row| {
+                    !matches!(row.state, SendState::Confirmed { .. })
+                        && row.end_is_final(synced, send_end)
+                })
         })
+    }
+
+    fn stop_resubmits(&self, tx_hash: TxHash) -> bool {
+        self.state
+            .lock()
+            .expect("pending-tx state lock poisoned")
+            .resubmits_stopped
+            .insert(tx_hash)
+    }
+
+    fn resubmits_stopped(&self, tx_hash: &TxHash) -> bool {
+        self.state
+            .lock()
+            .expect("pending-tx state lock poisoned")
+            .resubmits_stopped
+            .contains(tx_hash)
     }
 
     fn prune_settled_send_bytes(&self) {
@@ -116,11 +137,13 @@ where
     }
 
     fn release_alarms(&self, live: &HashSet<TxHash>) {
-        self.state
-            .lock()
-            .expect("pending-tx state lock poisoned")
+        let mut state = self.state.lock().expect("pending-tx state lock poisoned");
+        state
             .raised_alarms
             .retain(|tx_hash, _| live.contains(tx_hash));
+        state
+            .resubmits_stopped
+            .retain(|tx_hash| live.contains(tx_hash));
     }
 
     fn clear_alarm(&self, tx_hash: &TxHash) {
@@ -166,11 +189,12 @@ where
         // State first, then the ledger. A build holds the state lock
         // across a ledger read, so the reverse order deadlocks behind a
         // writer waiting on that read.
-        let (session, alarms) = {
+        let (session, alarms, stopped) = {
             let state = self.state.lock().expect("pending-tx state lock poisoned");
             (
                 state.dispatched_this_session.clone(),
                 state.raised_alarms.clone(),
+                state.resubmits_stopped.clone(),
             )
         };
         self.ledger.with_wallet_ledger(|wallet| {
@@ -186,6 +210,7 @@ where
                         sent_height: row.dispatched_at_height,
                         has_bytes: row.tx_bytes.is_some(),
                         dispatched_this_session: session.contains(&tx_hash),
+                        resubmits_stopped: stopped.contains(&tx_hash),
                         latched: alarms.get(&tx_hash).copied(),
                     }
                 })
@@ -196,6 +221,11 @@ where
     fn adopt_into_session(&self, tx_hash: TxHash) {
         LocalPendingTx::adopt_into_session(self, tx_hash);
         self.clear_alarm(&tx_hash);
+        self.state
+            .lock()
+            .expect("pending-tx state lock poisoned")
+            .resubmits_stopped
+            .remove(&tx_hash);
     }
 
     fn emit(&self, event: PendingTxDiagnostic) {

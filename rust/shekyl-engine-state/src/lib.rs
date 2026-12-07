@@ -90,8 +90,9 @@ pub use safety_constants::{
     ReorgDepthBelowLockWindow, ReorgDepthOverride, WalletSafetyConstants, MIN_REORG_DEPTH,
 };
 pub use send_journal_block::{
-    AbandonEdge, InFlightSpendLocks, JournalPayee, JournalRecipient, SendDestination, SendInputRef,
-    SendJournalBlock, SendRecipient, SendRecord, SendState, SEND_JOURNAL_BLOCK_VERSION,
+    AbandonEdge, DispatchHeights, InFlightSpendLocks, JournalPayee, JournalRecipient,
+    SendDestination, SendEndRule, SendInputRef, SendJournalBlock, SendRecipient, SendRecord,
+    SendState, SEND_JOURNAL_BLOCK_VERSION,
 };
 pub use staking_block::{StakingBlock, STAKING_BLOCK_VERSION};
 pub use sync_state_block::{SyncStateBlock, SYNC_STATE_BLOCK_VERSION};
