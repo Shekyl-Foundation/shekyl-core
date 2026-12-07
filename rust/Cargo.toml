@@ -572,8 +572,8 @@ members = [
     # the table, precedence, the file, the lock, the marker, the sections.
     "shekyl-daemon-config",
 
-    # The daemon's process: hardening (DC-Q21), the panic hook, the account's
-    # roots from the operating system (IG-13).
+    # A Shekyl program's process: hardening and the panic hook (DC-Q21), the
+    # account's roots from the operating system (IG-13).
     "shekyl-process",
 
     # The daemon's Rust main() and its one signal owner (DAEMON_CONFIG_CUTOVER.md
