@@ -143,12 +143,87 @@ fn a_pool_whose_runtime_is_gone_lends_nothing() {
     assert_eq!(pool.slots.available_permits(), SESSIONS_PER_CLIENT);
 }
 
+/// **One judgement says whether a session a lend found is lent**
+/// ([`may_lend`]), parked or handed: every combination of a stop, the
+/// pool's runtime, the session's generation and the node's close. A stop
+/// fails the lend whatever the session, said as the runtime once it has
+/// gone. With no stop, a session of the current generation that the node
+/// has not closed is lent, and any other is dropped. A runtime that has
+/// gone does not refuse on its own: its end closes every connection, so
+/// its sessions are dropped as closed, and one not yet seen closed is
+/// lent and its exchange says the runtime. Red edits, in `may_lend`: the
+/// stop without `unless_gone`; the stop judged after the session; no
+/// generation check; no closed check.
+#[test]
+fn one_judgement_lends_drops_or_refuses_every_session_a_lend_finds() {
+    let stop = ChannelFault::Revoked {
+        fingerprint: [3; 32],
+    };
+    let earlier = Generation::default();
+    let current = earlier.next();
+    // (stopped, live, born, closed) and the verdict.
+    let table = [
+        (false, true, current, false, MayLend::Lend),
+        (false, true, current, true, MayLend::Drop),
+        (false, true, earlier, false, MayLend::Drop),
+        (false, true, earlier, true, MayLend::Drop),
+        (false, false, current, false, MayLend::Lend),
+        (false, false, current, true, MayLend::Drop),
+        (false, false, earlier, false, MayLend::Drop),
+        (false, false, earlier, true, MayLend::Drop),
+        (true, true, current, false, MayLend::Refuse(stop.clone())),
+        (true, true, current, true, MayLend::Refuse(stop.clone())),
+        (true, true, earlier, false, MayLend::Refuse(stop.clone())),
+        (true, true, earlier, true, MayLend::Refuse(stop.clone())),
+        (
+            true,
+            false,
+            current,
+            false,
+            MayLend::Refuse(ChannelFault::RuntimeGone),
+        ),
+        (
+            true,
+            false,
+            current,
+            true,
+            MayLend::Refuse(ChannelFault::RuntimeGone),
+        ),
+        (
+            true,
+            false,
+            earlier,
+            false,
+            MayLend::Refuse(ChannelFault::RuntimeGone),
+        ),
+        (
+            true,
+            false,
+            earlier,
+            true,
+            MayLend::Refuse(ChannelFault::RuntimeGone),
+        ),
+    ];
+    let rows: std::collections::HashSet<_> = table
+        .iter()
+        .map(|(stopped, live, born, closed, _)| (*stopped, *live, born.0, *closed))
+        .collect();
+    assert_eq!(rows.len(), 16, "every combination, once");
+    for (stopped, live, born, closed, verdict) in table {
+        assert_eq!(
+            may_lend(stopped.then_some(&stop), live, current, born, closed),
+            verdict,
+            "stopped {stopped}, live {live}, born {born:?}, closed {closed}"
+        );
+    }
+}
+
 /// **A stopped pool whose runtime has gone says the runtime** (Copilot
 /// on #1642): its stop, a refusal of the key, names a remedy that
 /// cannot help once nothing can open. While the runtime lives, the stop
 /// is said as it is: a runtime alive but not being run does not hold
-/// the caller. Red edits: in `lend`, return the stop without
-/// `unless_gone`; the same in `open_session`.
+/// the caller. Red edits: in `take_idle`, the stop with nothing parked
+/// said without `unless_gone`; the same in `open_session`.
 #[test]
 fn a_stopped_pool_whose_runtime_is_gone_says_the_runtime() {
     let home = tokio::runtime::Builder::new_current_thread()

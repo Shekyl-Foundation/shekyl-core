@@ -86,9 +86,9 @@ async fn the_pool_reuses_its_sessions_and_waits_at_its_cap() {
 /// replaced by the waiting lend in turn. Every lend confirms its session,
 /// so a session the node refuses at its cap fails the test. Red edits: in
 /// `Pool::renew`, leave the generation (the idle session is lent with the
-/// old grant); in `take_idle`, mark every session current (the same); in
-/// `Pool::take_handed`, drop the generation check (the old session given
-/// back goes to the waiting lend).
+/// old grant); in `take_idle`, judge every session as current (the same);
+/// in `Pool::take_handed`, the same (the old session given back goes to
+/// the waiting lend).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_renewed_pool_lends_no_old_session_and_stays_inside_the_cap() {
     let served = Served::start(false).await;
@@ -226,9 +226,10 @@ async fn admitted_lend(pool: Arc<client::Pool>) -> client::Lent {
 /// tasks: the node closes its ends, and counts none. Asked on another
 /// runtime, the pool lends nothing, however often, and dials nothing: every
 /// lend is `RuntimeGone`, and the node still counts none. A renewal does
-/// not bring it back. Red edit: in `Pool::open_session`, spawn the
+/// not bring it back. Red edits: in `Pool::open_session`, spawn the
 /// connection with `tokio::spawn`, and the lend opens a session on the
-/// caller's runtime.
+/// caller's runtime; in `take_idle`, judge each parked session as open,
+/// and the closed one is lent.
 #[test]
 fn the_pools_runtime_is_gone_and_no_lend_succeeds() {
     let node = tokio::runtime::Builder::new_multi_thread()
@@ -814,8 +815,7 @@ async fn a_revocation_stops_the_pool_and_it_does_not_dial_again() {
 
 /// **A pool that has stopped does not lend a session it still holds.**
 /// The stop is latched while the parked session is open, so the look sees
-/// both. Red edit: in `Pool::look`, take the idle session before reading
-/// the stop.
+/// both. Red edit: in `take_idle`, judge the parked session with no stop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stopped_pool_does_not_lend_the_session_it_holds() {
     let served = Served::start(false).await;
@@ -911,7 +911,7 @@ async fn a_later_lend_does_not_take_a_session_from_one_that_waits() {
 /// waits; a session is given back, which hands it over; then the pool
 /// stops (a revocation), before the waiting lend runs again. The lend is
 /// told the stop, not lent the session. Red edit: in `Pool::take_handed`,
-/// drop the stop check.
+/// judge the session with no stop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stopped_pool_lends_no_session_it_handed() {
     let served = Served::start(false).await;
@@ -940,8 +940,8 @@ async fn a_stopped_pool_lends_no_session_it_handed() {
 /// key's ceiling and the pool is renewed ("Connect again"), before the
 /// waiting lend runs again. The lend drops the old session, waits on, and
 /// is lent a new one under the raised grant once the old one's place comes
-/// back. Red edit: in `Pool::take_handed`, drop the generation check: the
-/// lend is lent the old session, under the view grant.
+/// back. Red edit: in `Pool::take_handed`, judge the session as current:
+/// the lend is lent the old session, under the view grant.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_handed_before_a_renewal_is_not_lent() {
     let served = Served::start(false).await;
@@ -979,8 +979,8 @@ async fn a_session_handed_before_a_renewal_is_not_lent() {
 /// node closes every session of the key, the handed one too, before the
 /// waiting lend runs again. The lend drops the closed session, waits on,
 /// and is lent a new one under the lowered grant. Red edit: in
-/// `Pool::take_handed`, drop the closed check: the lend is lent the closed
-/// session, under the wallet grant.
+/// `Pool::take_handed`, judge the session as open: the lend is lent the
+/// closed session, under the wallet grant.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_the_node_closes_after_its_hand_off_is_not_lent() {
     let served = Served::start(false).await;
@@ -1029,7 +1029,7 @@ async fn a_session_the_node_closes_after_its_hand_off_is_not_lent() {
 /// pool's runtime shuts down, before the waiting lend runs again. The
 /// runtime's end has ended the session's connection, so the lend drops
 /// it and is told `RuntimeGone`, not lent a session whose task has gone.
-/// Red edit: in `Pool::take_handed`, drop the closed check.
+/// Red edit: in `Pool::take_handed`, judge the session as open.
 #[test]
 fn a_session_handed_as_the_runtime_ends_is_not_lent() {
     let node = tokio::runtime::Builder::new_multi_thread()
@@ -1073,7 +1073,7 @@ fn a_session_handed_as_the_runtime_ends_is_not_lent() {
 /// waiting lend runs again. The lend is told `RuntimeGone`, whose remedy is
 /// a restart, as a look and an open would tell it, not the revocation,
 /// whose remedy (connect again) cannot help. Red edit: in
-/// `Pool::take_handed`, return the stop without `unless_gone`.
+/// `Pool::take_handed`, judge the session as if the runtime still ran.
 #[test]
 fn a_stopped_pool_whose_runtime_has_gone_tells_a_handed_lend_so() {
     let node = tokio::runtime::Builder::new_multi_thread()
