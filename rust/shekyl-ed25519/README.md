@@ -52,8 +52,9 @@ In Shekyl, newest first:
     off the curve or torsioned. Every consensus path that reads untrusted bytes tests canonicity itself:
     `Ciphersuite::read_G` re-encodes proof points, consensus decodes output keys, key images and commitments
     through `shekyl-ct-balance`, and the PQC leaf commitment through `pqc_leaf_point_valid`. The wallet's
-    decodes of a daemon's chunk entries and of the prover's inputs do not test it; the only non-canonical
-    encodings they can take are the identity's.
+    decodes of a daemon's chunk slots and of the prover's inputs do not test it. Off the padding slots, which
+    take a point outside the subgroup on purpose (CA-7), the only non-canonical encodings they can take are
+    the identity's.
 
 - **2026-12-05:** the Ed25519 and Ristretto suites' `hash_to_F` stream the dst and the data into
   SHA-512 in place of hashing `[dst, data].concat()`. FROST's `random_nonce` hashes the secret share
