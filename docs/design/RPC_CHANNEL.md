@@ -2362,7 +2362,11 @@ A small Shekyl binary on the consumer's host:
 
 Any local user on the consumer's host can use its loopback port. Where the
 consumer can speak to a socket, the tunnel offers one (R0 §1.1's
-construction) instead of loopback TCP.
+construction) instead of loopback TCP. The loopback port keeps the browser
+boundary (`RPC_TRANSPORT_POSTURE.md` RT-2; Rick, 2026-12-06), judged before
+a request's body is read, so a web page can neither post to the node
+through it nor, by rebinding a name, read its answers; the socket, which
+no browser reaches, keeps none.
 
 **Built in RT-W11** (`shekyl-rpc-tunnel`; its names are `INPUT_GRAMMAR.md`
 Part K). The pool and the channel's client are `shekyl-rpc-transport`'s

@@ -28,7 +28,7 @@ use crate::shard_view::{ShardViewAbsent, ShardViewHandle, TorOff};
 /// The state `build_router` serves: every node handle absent (each read
 /// is `daemon.unready`), and no submit engine installed. The shard view is
 /// the same absence.
-fn state() -> Arc<AppState> {
+pub(crate) fn state() -> Arc<AppState> {
     state_with(Arc::new(ShardViewAbsent))
 }
 

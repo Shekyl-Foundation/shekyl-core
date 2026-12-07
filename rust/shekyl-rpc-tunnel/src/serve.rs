@@ -36,6 +36,7 @@ use shekyl_rpc_channel::SESSIONS_PER_CLIENT;
 use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_stream::{READ_STALL, WRITE_STALL};
 use shekyl_rpc_transport::channel::{ChannelFault, ChannelTarget, Pool};
+use shekyl_rpc_types::endpoint::{browser_boundary, BrowserRefusal, HostRule, JSON_MEDIA_TYPE};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{watch, Semaphore};
 use tokio::time::{sleep, Sleep};
@@ -112,6 +113,7 @@ pub async fn run(
             ));
             accept_loop(
                 || async { listener.accept().await.map(|(io, _)| io) },
+                Reach::Loopback,
                 &pool,
                 &local,
                 &mut stops,
@@ -126,6 +128,7 @@ pub async fn run(
             say(&format!("Listening on {}.", path.display()));
             let served = accept_loop(
                 || async { listener.accept().await.map(|(io, _)| io) },
+                Reach::ThisAccount,
                 &pool,
                 &local,
                 &mut stops,
@@ -140,8 +143,23 @@ pub async fn run(
     result
 }
 
+/// Who can reach a local listener, and so whether its requests pass the
+/// browser boundary (`shekyl_rpc_types::endpoint::browser_boundary`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    /// A loopback TCP port: every program on this computer, a browser a web
+    /// page drives among them. The tunnel has no credential on this side,
+    /// so the boundary judges the media type and the `Host`.
+    Loopback,
+    /// A socket in a directory only this account can enter: no browser
+    /// reaches it, and no boundary is kept.
+    #[cfg(unix)]
+    ThisAccount,
+}
+
 async fn accept_loop<F, Fut, S>(
     mut accept: F,
+    reach: Reach,
     pool: &Arc<Pool>,
     local: &Arc<Semaphore>,
     stops: &mut Stops,
@@ -176,16 +194,7 @@ where
                 let ended = Arc::clone(&ended_tx);
                 serving.spawn(async move {
                     let _permit = permit;
-                    let service = hyper::service::service_fn(move |request| {
-                        forward(Arc::clone(&pool), Arc::clone(&ended), request)
-                    });
-                    let io = StallWrite::new(io, WRITE_STALL);
-                    if let Err(error) = local_builder()
-                        .serve_connection(TokioIo::new(io), service)
-                        .await
-                    {
-                        tracing::debug!("a local connection ended: {error}");
-                    }
+                    serve_local(io, reach, pool, ended).await;
                 });
             }
             ended = ended_rx.wait_for(Option::is_some) => {
@@ -217,12 +226,43 @@ async fn until_stop(stops: &mut Stops) {
     }
 }
 
-/// One local request, carried whole to the node and its response back.
+/// One local connection, served until it closes.
+async fn serve_local<S>(
+    io: S,
+    reach: Reach,
+    pool: Arc<Pool>,
+    ended: Arc<watch::Sender<Option<ChannelFault>>>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let service = hyper::service::service_fn(move |request| {
+        forward(Arc::clone(&pool), Arc::clone(&ended), reach, request)
+    });
+    let io = StallWrite::new(io, WRITE_STALL);
+    if let Err(error) = local_builder()
+        .serve_connection(TokioIo::new(io), service)
+        .await
+    {
+        tracing::debug!("a local connection ended: {error}");
+    }
+}
+
+/// One local request, carried whole to the node and its response back. On
+/// a [`Reach::Loopback`] listener the browser boundary judges it first,
+/// before its body is read: a refused request never reaches the node.
 async fn forward(
     pool: Arc<Pool>,
     ended: Arc<watch::Sender<Option<ChannelFault>>>,
+    reach: Reach,
     request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, std::convert::Infallible> {
+    if reach == Reach::Loopback {
+        if let Err(refusal) =
+            browser_boundary(request.method(), request.headers(), HostRule::Unrebindable)
+        {
+            return Ok(refused(refusal));
+        }
+    }
     let (parts, body) = request.into_parts();
     let body = match tokio::time::timeout(
         READ_STALL,
@@ -264,6 +304,17 @@ async fn forward(
             Ok(answer(StatusCode::BAD_GATEWAY, &fault.to_string()))
         }
     }
+}
+
+/// The browser boundary's refusal: its status, and its JSON-RPC body.
+fn refused(refusal: BrowserRefusal) -> Response<Full<Bytes>> {
+    let mut response = Response::new(Full::new(Bytes::from(refusal.body().to_string())));
+    *response.status_mut() = refusal.status();
+    response.headers_mut().insert(
+        hyper::header::CONTENT_TYPE,
+        hyper::header::HeaderValue::from_static(JSON_MEDIA_TYPE),
+    );
+    response
 }
 
 fn answer(status: StatusCode, text: &str) -> Response<Full<Bytes>> {
@@ -491,6 +542,131 @@ mod tests {
             .await
             .expect("the serve task")
             .expect("the connection ends cleanly after its one answer");
+    }
+
+    /// A pool to a node at `at`, where nothing but a TCP port waits.
+    fn pool_at(at: std::net::SocketAddr) -> Arc<Pool> {
+        use shekyl_rpc_channel::handshake::StaticKeypair;
+        Pool::new(
+            tokio::runtime::Handle::current(),
+            ChannelTarget::new(
+                shekyl_daemon_config::Network::Regtest.network_id(),
+                StaticKeypair::generate()
+                    .expect("a node key")
+                    .public()
+                    .clone(),
+                StaticKeypair::generate().expect("a client key"),
+                shekyl_rpc_transport::channel::Leg::ip(at, None),
+            ),
+            GrantSet::EMPTY,
+        )
+    }
+
+    /// One `version` request on a local connection served as `reach` is,
+    /// sent with `content_type` and addressed to `host`: the status and
+    /// the body.
+    async fn through(
+        pool: &Arc<Pool>,
+        reach: Reach,
+        content_type: &str,
+        host: &str,
+    ) -> (u16, String) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let (mut consumer, served) = tokio::io::duplex(64 * 1024);
+        let (ended, _) = watch::channel(None::<ChannelFault>);
+        let serving = tokio::spawn(serve_local(
+            served,
+            reach,
+            Arc::clone(pool),
+            Arc::new(ended),
+        ));
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"version"}"#;
+        consumer
+            .write_all(
+                format!(
+                    "POST /json_rpc HTTP/1.1\r\nhost: {host}\r\ncontent-type: {content_type}\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("the request");
+        let mut reply = String::new();
+        consumer
+            .read_to_string(&mut reply)
+            .await
+            .expect("the reply");
+        serving.await.expect("the connection's task");
+        let status = reply
+            .split(' ')
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(0);
+        let body = reply
+            .split("\r\n\r\n")
+            .nth(1)
+            .unwrap_or_default()
+            .to_owned();
+        (status, body)
+    }
+
+    /// **The TCP listener keeps the browser boundary** (Rick, 2026-12-06):
+    /// any program on this computer, a browser a web page drives among
+    /// them, can post to it, and the tunnel has no credential on this
+    /// side. A `text/plain` POST is 415 and a request addressed by a name
+    /// DNS could re-point is 421, each with the boundary's body, and the
+    /// node sees no connection. The IP literals and `localhost` are carried
+    /// to the node (here a closed port, so the answer is the tunnel's 502).
+    /// Red edit: drop the boundary's check in `forward`.
+    #[tokio::test]
+    async fn the_tcp_listener_keeps_the_browser_boundary() {
+        let node = std::net::TcpListener::bind("127.0.0.1:0").expect("the node's port");
+        node.set_nonblocking(true).expect("non-blocking");
+        let pool = pool_at(node.local_addr().expect("its address"));
+        for (content_type, host, refusal) in [
+            ("text/plain", "127.0.0.1", BrowserRefusal::MediaType),
+            (
+                "application/json",
+                "evil.example:18029",
+                BrowserRefusal::Host,
+            ),
+        ] {
+            let (status, body) = through(&pool, Reach::Loopback, content_type, host).await;
+            assert_eq!(
+                status,
+                refusal.status().as_u16(),
+                "{content_type} {host}: {body}"
+            );
+            assert_eq!(body, refusal.body().to_string());
+        }
+        assert!(
+            matches!(node.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock),
+            "a refused request reached the node"
+        );
+
+        let nothing = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a free loopback port");
+        let pool = pool_at(nothing);
+        for host in ["127.0.0.1:18029", "[::1]:18029", "localhost:18029"] {
+            let (status, body) = through(&pool, Reach::Loopback, "application/json", host).await;
+            assert_eq!(status, StatusCode::BAD_GATEWAY.as_u16(), "{host}: {body}");
+        }
+    }
+
+    /// A socket only this account can enter keeps no boundary: no browser
+    /// reaches it, so a `text/plain` POST addressed by any name is carried
+    /// to the node.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_socket_keeps_no_browser_boundary() {
+        let nothing = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a free loopback port");
+        let pool = pool_at(nothing);
+        let (status, body) = through(&pool, Reach::ThisAccount, "text/plain", "evil.example").await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY.as_u16(), "{body}");
     }
 
     /// **The tunnel's socket is never bound in a directory others can
