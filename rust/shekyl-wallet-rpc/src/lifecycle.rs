@@ -1446,7 +1446,7 @@ mod tests {
     /// before reclaiming the engine arc. Deleting the start wiring makes the
     /// staker reopen park no handle (first assert fails); deleting the
     /// shutdown-before-`try_unwrap` wiring makes the final close fail-loud as
-    /// "still in use" (last step fails). A `pub` fn in a lib crate cannot be
+    /// `-29020 WALLET_IN_USE` (last step fails). A `pub` fn in a lib crate cannot be
     /// caught by `dead_code`, so this behavioral gate is what keeps the call
     /// site live.
     #[tokio::test(flavor = "multi_thread")]
@@ -1498,7 +1498,7 @@ mod tests {
         .await;
 
         // shutdown-before-try_unwrap: a live task's clone of the engine arc would
-        // make `Arc::try_unwrap` fail and surface as the "still in use" error.
+        // make `Arc::try_unwrap` fail and surface as `-29020 WALLET_IN_USE`.
         close_wallet(&tenants, &json!({}))
             .await
             .expect("close shuts the P-scan task down and succeeds (shutdown wiring)");

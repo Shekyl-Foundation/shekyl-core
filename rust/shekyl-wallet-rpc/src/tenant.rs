@@ -105,7 +105,7 @@ pub struct Tenant {
     /// [`OpenTasks::shutdown`] this bundle (cadence first — which stops the
     /// parked serving lifecycle — then the scan) **before** `Arc::try_unwrap`
     /// — a live scan handle otherwise blocks the unwrap and the close would
-    /// fail-loud as "still in use." The bundle is carried atomically with the
+    /// refuse as `-29020 WALLET_IN_USE`. The bundle is carried atomically with the
     /// engine through [`take_open`](Self::take_open) /
     /// [`restore_open`](Self::restore_open) so no lifecycle transition can
     /// strand one without the other.
