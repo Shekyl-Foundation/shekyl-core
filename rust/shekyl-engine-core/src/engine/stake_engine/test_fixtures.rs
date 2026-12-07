@@ -11,8 +11,8 @@ use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, ArchivalPKeys};
 use shekyl_crypto_pq::output::construct_output;
 use shekyl_curve_generators::biased_hash_to_point;
+use shekyl_curve_tree::LeafSlot;
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PFundingOutputRecord};
-use shekyl_tx_builder::LeafEntry;
 
 use super::{PSlot, StakeEngineHandle};
 use crate::engine::test_support::funding_record;
@@ -101,7 +101,7 @@ pub(crate) fn constructed_record(
     amount: u64,
     index_in_transaction: u64,
     lineage: MintLineageOutput,
-) -> (PFundingOutputRecord, LeafEntry) {
+) -> (PFundingOutputRecord, LeafSlot) {
     let (record, leaf, _entry) =
         constructed_record_with_entry(keys, gindex, height, amount, index_in_transaction, lineage);
     (record, leaf)
@@ -118,7 +118,7 @@ pub(crate) fn constructed_record_with_entry(
     amount: u64,
     index_in_transaction: u64,
     lineage: MintLineageOutput,
-) -> (PFundingOutputRecord, LeafEntry, [u8; 64]) {
+) -> (PFundingOutputRecord, LeafSlot, [u8; 64]) {
     let constructed = construct_output(
         shekyl_crypto_pq::TxKey::seeded(FIXTURE_TX_KEY)
             .output_positions(usize::try_from(index_in_transaction).unwrap() + 1)
@@ -136,7 +136,7 @@ pub(crate) fn constructed_record_with_entry(
     record.commitment = constructed.commitment;
     record.ciphertext_x25519 = constructed.kem_ciphertext_x25519;
     record.ciphertext_ml_kem = constructed.kem_ciphertext_ml_kem.clone();
-    let leaf = LeafEntry {
+    let leaf = LeafSlot {
         output_key: constructed.output_key,
         key_image_gen: biased_hash_to_point(constructed.output_key)
             .compress()

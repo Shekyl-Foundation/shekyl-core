@@ -5,10 +5,17 @@
 
 //! The balance and its legs (A17; Rick, 2026-11-15).
 //!
-//! **balance = spendable + incoming**:
+//! **balance = spendable + syncing + incoming**:
 //!
 //! - **spendable** — what a send could use at the wallet's synced tip:
-//!   the classifier's `Spendable` ([`TransferDetails::state`]).
+//!   the classifier's `Spendable` ([`TransferDetails::state`]), whose
+//!   membership path the wallet's curve tree can serve.
+//! - **syncing** — spendable by that rule, but not yet: the wallet's curve
+//!   tree has not registered the output yet (after open, before the first
+//!   refresh registers what the wallet holds, or while it catches up). A
+//!   send leaves it out (`CA-7`), so the balance shows it as not spendable
+//!   yet, still syncing, and the spendable leg never shrinks silently
+//!   (Rick, 2026-12-05; rule 82).
 //! - **incoming** — received outputs not yet spendable by that rule, plus
 //!   the change of each in-flight send of this wallet, from dispatch until
 //!   the change output is scanned; from then it is a received output,
@@ -21,9 +28,10 @@
 //! but whose leaf does not open to its keys. An in-flight send's inputs
 //! are in no leg: their value is that send's outgoing plus its change.
 //!
-//! The tree rebuild is the wallet's state, not the money's: an output
-//! spendable by the rule stays in `spendable` while the wallet's tree
-//! catches up, and a send in that window is refused with its own error.
+//! Whether the tree serves an output is the engine's to say, not the
+//! ledger's: [`BalanceSummary::compute`] takes it as a predicate, and
+//! [`BalanceSummary::compute_all_served`] is the ledger-only reading that
+//! counts every spendable output as served.
 
 use std::collections::BTreeSet;
 
@@ -39,6 +47,9 @@ use crate::transfer::TransferDetails;
 pub struct BalanceSummary {
     /// What a send could use now.
     pub spendable: AtomicUnits,
+    /// Spendable by the rule, and not yet: the wallet's curve tree cannot
+    /// serve its membership path yet. In the balance.
+    pub syncing: AtomicUnits,
     /// Received and not yet spendable, plus in-flight sends' change.
     pub incoming: AtomicUnits,
     /// Blocks until the soonest on-chain incoming output is spendable;
@@ -63,10 +74,21 @@ fn accumulate(bucket: AtomicUnits, amount: AtomicUnits) -> AtomicUnits {
 }
 
 impl BalanceSummary {
-    /// The balance: spendable + incoming.
+    /// The balance: spendable + syncing + incoming.
     #[must_use]
     pub fn balance(&self) -> AtomicUnits {
-        accumulate(self.spendable, self.incoming)
+        accumulate(accumulate(self.spendable, self.syncing), self.incoming)
+    }
+
+    /// [`Self::compute`] with every spendable output served: the ledger's
+    /// reading, for a caller with no curve tree to ask.
+    #[must_use]
+    pub fn compute_all_served(
+        transfers: &[TransferDetails],
+        horizon: SpendHorizon,
+        journal: &SendJournalBlock,
+    ) -> Self {
+        Self::compute(transfers, horizon, journal, |_, _| true)
     }
 
     /// The legs of `transfers` at `horizon`, with `journal`'s in-flight
@@ -77,10 +99,15 @@ impl BalanceSummary {
     /// receives the change, so from then the change is a row like any
     /// other.
     #[must_use]
+    ///
+    /// `served` says whether the wallet's curve tree can serve an output's
+    /// membership path for a spend at `horizon`; a spendable output it
+    /// cannot is `syncing`.
     pub fn compute(
         transfers: &[TransferDetails],
         horizon: SpendHorizon,
         journal: &SendJournalBlock,
+        served: impl Fn(SpendHorizon, &TransferDetails) -> bool,
     ) -> Self {
         let locks = journal.spend_locks();
         // The in-flight sends' inputs (the lock set's keys) that a scan has
@@ -98,8 +125,12 @@ impl BalanceSummary {
 
         // The legs are summed in locals and written once, so the loop keeps
         // them in registers (`hot_path_bench_balance_compute`).
-        let (mut spendable, mut incoming, mut unspendable) =
-            (AtomicUnits::ZERO, AtomicUnits::ZERO, AtomicUnits::ZERO);
+        let (mut spendable, mut syncing, mut incoming, mut unspendable) = (
+            AtomicUnits::ZERO,
+            AtomicUnits::ZERO,
+            AtomicUnits::ZERO,
+            AtomicUnits::ZERO,
+        );
         // The wait grows with the eligible height, so the soonest incoming
         // output's wait is the wait at the least eligible height: taken
         // once, after the walk.
@@ -115,11 +146,15 @@ impl BalanceSummary {
                         first_incoming.map_or(td.eligible_height, |h| h.min(td.eligible_height)),
                     );
                 }
-                OutputState::Spendable => spendable = accumulate(spendable, amount),
+                OutputState::Spendable if served(horizon, td) => {
+                    spendable = accumulate(spendable, amount);
+                }
+                OutputState::Spendable => syncing = accumulate(syncing, amount),
             }
         }
         let mut summary = Self {
             spendable,
+            syncing,
             incoming,
             incoming_wait: first_incoming.map(|h| horizon.wait(h)),
             outgoing: AtomicUnits::ZERO,

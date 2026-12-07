@@ -385,6 +385,16 @@ support. `README.md`, "Cross Compiling", covers `cargo xtask dist --host
 
 - RPC is operator-to-operator (a daemon you control). Restricted RPC is a
   view-only listener for *your* wallet, not a public remote node.
+- The wallet RPC, the daemon's view listener and the RPC tunnel's loopback
+  port answer only `application/json` requests addressed to an IP address
+  or `localhost`, so a web page in your browser cannot drive them or read
+  their answers.
+- Until the RPC tunnel runs as a service on Windows and macOS (RT-W14), it
+  runs as the user who starts it there. Do not run it under the same
+  account as a node: it could read that account's files, the node's
+  console key among them. On Windows its loopback port is open to every
+  program on the computer, every user's included, so enroll it for the
+  fewest grants its programs need (`docs/USER_GUIDE.md`, "RPC Tunnel").
 - On macOS, if you encounter refresh/runtime instability, try `--max-concurrency 1`.
 - Keep daemon and wallet versions from the same build.
 - Prefer explicit `--data-dir` and `--config-file` paths in service environments.

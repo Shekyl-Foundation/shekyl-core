@@ -608,13 +608,18 @@ where
             .assemble_tx(reference, assemble_inputs)
             .await
             .map_err(|e| match e {
-                // The one retryable path-assembly refusal, kept typed across
+                // The two retryable path-assembly refusals, kept typed across
                 // the boundary (same as the bond path).
                 CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
                     BondAssemblyError::OutputNotYetDrained {
                         gindex: gindex.to_raw(),
                     }
                 }
+                CurveTreeHandleError::Client(ClientError::OutputNotRegistered {
+                    gindex, ..
+                }) => BondAssemblyError::OutputNotYetRegistered {
+                    gindex: gindex.to_raw(),
+                },
                 other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
             })
             .map_err(StakeEngineError::from)?;
@@ -627,12 +632,7 @@ where
             .records
             .into_iter()
             .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
-            .map(|(record, path)| FundingInputContext {
-                record,
-                leaf_chunk: path.leaf_chunk,
-                c1_layers: path.c1_layers,
-                c2_layers: path.c2_layers,
-            })
+            .map(|(record, path)| FundingInputContext { record, path })
             .collect();
 
         // Assemble inside the actor — the reply comes back unbroadcast; the

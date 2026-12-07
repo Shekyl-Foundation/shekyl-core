@@ -161,7 +161,7 @@ fn exit_funding(slot: u32) -> (Vec<FundingInputContext>, TreeContext) {
     );
     let leaf_chunk = vec![leaf0, leaf1];
     let depth = EXIT_FUNDING_DEPTH;
-    let (c1_layers, c2_layers, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
+    let (path, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
     let tree_ctx = TreeContext {
         reference_block: BlockHash::from_bytes([7u8; 32]),
         tree_root,
@@ -170,16 +170,9 @@ fn exit_funding(slot: u32) -> (Vec<FundingInputContext>, TreeContext) {
     let funding = vec![
         FundingInputContext {
             record: rec0,
-            leaf_chunk: leaf_chunk.clone(),
-            c1_layers: c1_layers.clone(),
-            c2_layers: c2_layers.clone(),
+            path: path.clone(),
         },
-        FundingInputContext {
-            record: rec1,
-            leaf_chunk,
-            c1_layers,
-            c2_layers,
-        },
+        FundingInputContext { record: rec1, path },
     ];
     (funding, tree_ctx)
 }

@@ -61,13 +61,14 @@ use rand_chacha::{
     ChaCha20Rng,
 };
 use shekyl_ciphersuite::group::{ff::PrimeField, Group, GroupEncoding};
-use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J, T};
+use shekyl_curve_generators::ed25519;
 use shekyl_ed25519::{EdwardsPoint, Scalar};
 use shekyl_fcmp::{
     proof::{prove, ProveInput},
     tree::{
         ed25519_point_to_selene_scalar, hash_grow_selene, selene_hash_init, SELENE_CHUNK_WIDTH,
     },
+    wide_path::{LeafSlot, WidePath},
 };
 use shekyl_types::{CurveTreeRoot, TxSignableHash};
 
@@ -94,13 +95,12 @@ fn spend(rng: &mut ChaCha20Rng, fill: usize, position: usize) -> Spend {
     assert!(position < fill && fill <= SELENE_CHUNK_WIDTH);
     let x = Scalar::random(&mut *rng);
     let y = Scalar::random(&mut *rng);
-    let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+    let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
     let I = random_point(rng);
     let C = random_point(rng);
     let k = Scalar::random(&mut *rng);
     let r = Scalar::random(&mut *rng);
-    let cm =
-        (EdwardsPoint(*PQC_LEAF_COMMITMENT_G_K) * k) + (EdwardsPoint(*PQC_LEAF_COMMITMENT_J) * r);
+    let cm = (*ed25519::PQC_LEAF_COMMITMENT_G_K * k) + (*ed25519::PQC_LEAF_COMMITMENT_J * r);
     let spent = (O.to_bytes(), I.to_bytes(), C.to_bytes());
     let spent_cm_x = ed25519_point_to_selene_scalar(&cm.to_bytes()).expect("a valid point");
 
@@ -130,6 +130,18 @@ fn spend(rng: &mut ChaCha20Rng, fill: usize, position: usize) -> Spend {
         scalars.push(*cm_x);
     }
     let root = hash_grow_selene(&selene_hash_init(), 0, &[0u8; 32], &scalars).expect("hashes");
+    let leaves: Vec<LeafSlot> = outputs
+        .iter()
+        .zip(&cm_xs)
+        .map(
+            |(&(output_key, key_image_gen, commitment), &cm_x)| LeafSlot {
+                output_key,
+                key_image_gen,
+                commitment,
+                cm_x,
+            },
+        )
+        .collect();
     Spend {
         root: CurveTreeRoot::from_bytes(root),
         input: ProveInput {
@@ -142,10 +154,7 @@ fn spend(rng: &mut ChaCha20Rng, fill: usize, position: usize) -> Spend {
             spend_key_y: y.to_repr(),
             commitment_mask: Scalar::random(&mut *rng).to_repr(),
             pseudo_out_blind: Scalar::random(&mut *rng).to_repr(),
-            leaf_chunk_outputs: outputs,
-            leaf_chunk_cm_x: cm_xs,
-            c1_branch_layers: vec![],
-            c2_branch_layers: vec![],
+            path: WidePath::from_narrow(&leaves, &[], &[]).expect("a chunk's fill fits its width"),
         },
     }
 }
@@ -231,7 +240,7 @@ fn main() {
     fs::create_dir_all(&out).expect("the output directory");
 
     let mut rng = ChaCha20Rng::seed_from_u64(seed);
-    let classes = [
+    let classes = vec![
         ("A", spend(&mut rng, SELENE_CHUNK_WIDTH, 0)),
         (
             "M",

@@ -42,7 +42,7 @@ use shekyl_ciphersuite::{
 };
 use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 
-use shekyl_curve_generators::T;
+use shekyl_curve_generators::ed25519;
 use shekyl_types::TxSignableHash;
 
 use crate::{
@@ -231,7 +231,7 @@ impl MembershipSpendAuth {
         opening: &OpenedInputTuple,
     ) -> MembershipSpendAuth {
         let G = <Ed25519 as Ciphersuite>::G::generator();
-        let T_ = EdwardsPoint(*T);
+        let T_ = *ed25519::T;
 
         let index_bytes = input_index.to_le_bytes();
         let o_tilde = opening.input.O_tilde().to_bytes();
@@ -277,7 +277,7 @@ impl MembershipSpendAuth {
         input: &Input,
     ) {
         let G = <Ed25519 as Ciphersuite>::G::generator();
-        let T_ = EdwardsPoint(*T);
+        let T_ = *ed25519::T;
 
         let e = Self::challenge(signable_tx_hash, input_index, input, self.R_O);
 

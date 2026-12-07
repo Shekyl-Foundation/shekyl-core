@@ -40,6 +40,7 @@ use shekyl_curve_generators::{HELIOS_HASH_INIT, SELENE_HASH_INIT};
 use shekyl_ec_divisors::DivisorCurve;
 use shekyl_fcmp_proofs::fcmps;
 use shekyl_helioselene::{Helios, Selene};
+use subtle::Choice;
 
 /// Number of scalars per output in the leaf layer.
 /// Shekyl uses 4-scalar leaves: {O.x, I.x, C.x, CM.x} (`PL-D3`).
@@ -554,6 +555,52 @@ pub fn leaf_from_chunk_entry(
     leaf[64..96].copy_from_slice(&c_x);
     leaf[96..128].copy_from_slice(fourth_scalar);
     Some(leaf)
+}
+
+/// One leaf-chunk slot's 128-byte leaf `{O.x, I.x, C.x, CM.x}`, the padding
+/// slot included.
+///
+/// [`leaf_from_chunk_entry`] admits only prime-order points, as a real leaf's
+/// must be. A slot past a chunk's real leaves holds
+/// [`PADDING_LEAF`](crate::wide_path::PADDING_LEAF), whose point lies outside
+/// the prime-order subgroup on purpose (no output can be it) and has a zero
+/// Wei25519 `x`, so the slot flattens to the four zero scalars the circuit pads
+/// a leaf layer with. This reads a slot the way the prover's leaf decode does:
+/// every point is decompressed and torsion-tested whatever `padding` says, and
+/// a point that is not torsion-free is admitted only where `padding` is set.
+///
+/// `None` when a point is not a point at all, or a real slot's point is not
+/// torsion-free.
+#[must_use]
+pub fn leaf_from_chunk_slot(
+    slot: &crate::wide_path::LeafSlot,
+    padding: Choice,
+) -> Option<[u8; 128]> {
+    let o_x = slot_point_to_selene_scalar(&slot.output_key, padding)?;
+    let i_x = slot_point_to_selene_scalar(&slot.key_image_gen, padding)?;
+    let c_x = slot_point_to_selene_scalar(&slot.commitment, padding)?;
+    let mut leaf = [0u8; 128];
+    leaf[0..32].copy_from_slice(&o_x);
+    leaf[32..64].copy_from_slice(&i_x);
+    leaf[64..96].copy_from_slice(&c_x);
+    leaf[96..128].copy_from_slice(&slot.cm_x);
+    Some(leaf)
+}
+
+/// A leaf-chunk slot's point as a Selene scalar (its Wei25519 `x`), admitting a
+/// point outside the prime-order subgroup only on a padding slot
+/// ([`leaf_from_chunk_slot`]).
+fn slot_point_to_selene_scalar(compressed: &[u8; 32], padding: Choice) -> Option<[u8; 32]> {
+    let point = curve25519_dalek::edwards::CompressedEdwardsY(*compressed).decompress()?;
+    let torsion_free = Choice::from(u8::from(point.is_torsion_free()));
+    if !bool::from(torsion_free | padding) {
+        return None;
+    }
+    // Unchecked: a real slot passed the torsion test above, and a padding
+    // slot is outside the subgroup on purpose (CA-7).
+    let point = shekyl_ed25519::EdwardsPoint::from_dalek_unchecked(point);
+    let (x, _y) = shekyl_ed25519::EdwardsPoint::to_xy(point)?;
+    Some(x.to_repr())
 }
 
 /// Derive the compressed key-image generator `I = Hp(O)` from a compressed

@@ -73,7 +73,7 @@
 
 use std::collections::BTreeSet;
 
-use super::backing_set::{BackingSet, ClaimFundingError, InsufficientBacking, MembershipPath};
+use super::backing_set::{BackingSet, ClaimFundingError, InsufficientBacking};
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::daemon::synced_chain_facts::TimelineBreak;
@@ -96,7 +96,7 @@ use super::tx_fee_model::InputCount;
 use shekyl_curve_generators::SpendLayers;
 use shekyl_curve_tree::{
     two_sided_reference_height, AssembleInput, BlockHash, CurveTreeRoot, ReferenceBlock,
-    TwoSidedRefusal,
+    TwoSidedRefusal, WidePath,
 };
 use shekyl_engine_state::pscan_state::{BondPostRecord, PFundingOutputRecord};
 #[cfg(test)]
@@ -484,7 +484,7 @@ async fn build_claim(
     // The operands copy each path; the batch stays for
     // [`super::signing_assembly::map_path_fault`] if the sign fails, and for
     // the cause-blind backing check's log.
-    let membership_paths: Vec<MembershipPath> = paths
+    let membership_paths: Vec<WidePath> = paths
         .paths()
         .map(|(_, path)| membership_path_from(path))
         .collect();

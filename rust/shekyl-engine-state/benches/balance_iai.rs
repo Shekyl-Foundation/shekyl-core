@@ -81,7 +81,7 @@ fn hot_path_bench_balance_compute(
     // The per-row cost under measurement is the classifier (A17): the lock
     // lookup and the reference predicate at one horizon.
     let journal = shekyl_engine_state::SendJournalBlock::empty();
-    let summary = black_box(BalanceSummary::compute(
+    let summary = black_box(BalanceSummary::compute_all_served(
         &transfers,
         shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(h)),
         black_box(&journal),

@@ -17,8 +17,9 @@ use shekyl_standoff::draw::{draw_entry_gap, GapRng};
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
 use crate::engine::stake_timing::DEFAULT_ENTRY_GAP;
+use shekyl_curve_tree::{WideLeafChunk, WidePath};
 use shekyl_tx_builder::outputs::{BuiltOutput, BuiltSpend, Payee, Recipient};
-use shekyl_tx_builder::{LeafEntry, SpendInput};
+use shekyl_tx_builder::SpendInput;
 use shekyl_types::GlobalOutputIndex;
 use zeroize::Zeroizing;
 
@@ -147,7 +148,7 @@ pub(crate) struct DerivedSpendParts {
 pub(crate) fn derive_spend_parts(
     keys: &ArchivalPKeys,
     rec: &PFundingOutputRecord,
-    leaf_chunk: &[LeafEntry],
+    leaf_chunk: &WideLeafChunk,
 ) -> Result<DerivedSpendParts, BondAssemblyError> {
     let ciphertext = HybridCiphertext {
         x25519: rec.ciphertext_x25519,
@@ -179,14 +180,8 @@ pub(crate) fn derive_spend_parts(
 
 impl DerivedSpendParts {
     /// The tx-builder [`SpendInput`] over these parts, moving the
-    /// membership vecs in (never deep-copying them).
-    pub(crate) fn into_spend_input(
-        self,
-        rec: &PFundingOutputRecord,
-        leaf_chunk: Vec<LeafEntry>,
-        c1_layers: Vec<Vec<[u8; 32]>>,
-        c2_layers: Vec<Vec<[u8; 32]>>,
-    ) -> SpendInput {
+    /// membership path in (never deep-copying it).
+    pub(crate) fn into_spend_input(self, rec: &PFundingOutputRecord, path: WidePath) -> SpendInput {
         SpendInput {
             output_key: rec.output_key,
             commitment: rec.commitment,
@@ -196,9 +191,7 @@ impl DerivedSpendParts {
             commitment_mask: *self.bundle.commitment_mask,
             combined_ss: self.bundle.combined_ss.to_vec(),
             output_index: rec.index_in_transaction,
-            leaf_chunk,
-            c1_layers,
-            c2_layers,
+            path,
         }
     }
 }
@@ -209,9 +202,9 @@ impl DerivedSpendParts {
 /// re-derived from each record's `(ciphertext, index)` inside the actor,
 /// never carried in the message).
 ///
-/// Consumes `funding` by value: the curve-tree membership vecs (`leaf_chunk`,
-/// `c1_layers`, `c2_layers` — many 32-byte node vecs per tree layer) MOVE into
-/// each `SpendInput` rather than deep-copy. The returned set is sorted
+/// Consumes `funding` by value: each curve-tree membership path (a leaf chunk
+/// and a branch chunk per tree layer, all at the circuit's width) MOVES into
+/// its `SpendInput` rather than deep-copy. The returned set is sorted
 /// strictly DESCENDING by key image — the consensus order shared by the
 /// proof, the wire key-image list, and the pqc_auths slots (same rule as the
 /// transfer path).
@@ -227,7 +220,7 @@ pub(crate) fn prepare_funding_inputs(
     let mut prepared = Vec::with_capacity(funding.len());
     for ctx in funding {
         let rec = &ctx.record;
-        let mut parts = derive_spend_parts(keys, rec, &ctx.leaf_chunk)?;
+        let mut parts = derive_spend_parts(keys, rec, &ctx.path.leaf)?;
 
         // KI = x·Hp(O) — the single shared definition (see
         // `key_image_from_spend_key_x`; the watch path derives through the
@@ -239,7 +232,7 @@ pub(crate) fn prepare_funding_inputs(
         let pqc_pubkey = std::mem::take(&mut parts.pqc_pubkey);
         let gindex = rec.gindex;
         prepared.push(PreparedInput {
-            spend: parts.into_spend_input(rec, ctx.leaf_chunk, ctx.c1_layers, ctx.c2_layers),
+            spend: parts.into_spend_input(rec, ctx.path),
             key_image,
             pqc_pubkey,
             gindex,
