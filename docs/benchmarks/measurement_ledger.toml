@@ -489,79 +489,64 @@ name = "spec_verify_cost_modal_cell"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_MASKS_AND_PROOF_D2_MS: [f64; 22] = ["
 measured_by = ["BA-T1", "BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "e296b623c1c29167df6fc4f44f1d1004d17f14b3"
-carrier = "BA-T10. CA-2 (#1599) passes the field's nine carry and borrow masks through shekyl-ct-barrier, measured at +0.0% to +2.2% per field operation on the floor device, so the masks-and-proof term is at most 2.2% above its 4354a1cf1d capture. The cell's next floor session reads it."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
-rev_source = "capture header. The CEN-I4 floor session (ICD-R5, 2026-11-27): relay_admission_verify's masks-and-proof term at every legal shape, depths 2 to 7, in one session on one binary with the node stopped; this row is the depth-2 column, the modal cell first (128.06 ms). tests/spec_decision_matrix.rs recomputes every published cell from this capture."
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
+rev_source = "capture header. The door's floor session (ICD-R5's method, 2026-12-07, at #1625's merge with #1632's Field25519 and the rustc 1.97.1 pin): relay_admission_verify's masks-and-proof term at every legal shape, depths 2 to 7, in one session on one binary with the node stopped; this row is the depth-2 column (d2spread), the modal cell first (121.7 ms). tests/spec_decision_matrix.rs recomputes every published cell from this capture."
 path_set = "relay-verify-cell"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_hybrid_sig_1in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 1.0121;"
+needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 0.99124;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the hybrid signature verify this row prices is Rust this tree compiles, captured at rustc 1.94.0. The pin's own edit to this path set is comments only; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
-rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, in the CEN-I4 floor session (ICD-R5, 2026-11-27) with the cells it composes into."
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
+rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, in the door's floor session (2026-12-07) with the cells it composes into."
 path_set = "block-weight"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_hybrid_sig_22in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0145;"
+needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 0.99491;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the hybrid signature verify this row prices is Rust this tree compiles, captured at rustc 1.94.0. The pin's own edit to this path set is comments only; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
 rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_range_proof_lone_1in_2out_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.911;"
+needle = "pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.971;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the lone range-proof verify this row prices is Rust this tree compiles, captured at rustc 1.94.0; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
-rev_source = "capture header. bp_lone at the 1-input 2-output shape on the constant-time opening, in the CEN-I4 floor session with the cells it composes into."
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
+rev_source = "capture header. bp_lone at the 1-input 2-output shape on the constant-time opening, in the door's floor session (2026-12-07) with the cells it composes into."
 path_set = "bp-verify"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_range_proof_lone_8in_2out_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.919;"
+needle = "pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.976;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T10 (the door's relay_admission_verify bench). Compiler-built: the lone range-proof verify this row prices is Rust this tree compiles, captured at rustc 1.94.0; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt"
-capture_rev = "4354a1cf1d2ce74cdf6e3599aa2a8a547c9c4133"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
+capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
 rev_source = "capture header. bp_lone at the tail shape, which at the derived cap is 22 inputs: the row's name is the 8-input cap's. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "bp-verify"
-disposition = "floor"
 
 
 [[path_set]]
