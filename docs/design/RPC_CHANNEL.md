@@ -1647,13 +1647,17 @@ full-access authority.
     and then runs on the blocking pool. The permit is one because a cold
     read waits on disk. It does not pay the hash budget. The host's
     administrator does not take the permit.
-- **Header-read, idle, and a stalled response write.** The header-read
-  bound is the message-1 deadline, 4 seconds, on every listener. A
-  plaintext listener speaks HTTP/1 only and uses hyper's one timer for that bound and for idle,
-  so idle is 4 seconds there too. A channel connection does not set that
-  timer: idle is the record stream's, one hour, and a record already started still fails after 4 seconds
-  without progress. A response write that makes no progress for 4 seconds
-  closes the connection, on every listener.
+- **Header-read, one request per plaintext connection, and a stalled
+  response write.** The header-read bound is the message-1 deadline, 4
+  seconds, on every listener. A plaintext connection (the daemon's
+  plaintext listeners, the tunnel's local listener) speaks HTTP/1 only and
+  carries one request: its answer says `Connection: close`, and the
+  connection closes. None is kept idle, so no client's pool, whatever it
+  keeps, sends on one as the listener closes it and loses the request
+  unanswered, which makes a submit ambiguous. A channel connection does not set that timer: idle is the record
+  stream's, one hour, and a record already started still fails after 4
+  seconds without progress. A response write that makes no progress for
+  4 seconds closes the connection, on every listener.
 - **Sessions per client key** (RT-O37, ruled 2026-11-15). One key holds at
   most `SESSIONS_PER_CLIENT` (4, `shekyl-rpc-channel`) live channel
   sessions; the console key too. The count is read where a session joins

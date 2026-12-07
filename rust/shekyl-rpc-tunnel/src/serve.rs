@@ -302,14 +302,18 @@ fn bind_socket(path: &std::path::Path) -> Result<tokio::net::UnixListener, Strin
     }
 }
 
-/// Header-read bound for a local consumer: the channel's message-1
-/// deadline. Hyper arms it again while it waits for the next request, so
-/// a connection that sends nothing does not hold a local slot.
+/// A local consumer's connection: one request, its headers read within
+/// the channel's message-1 deadline, answered with `Connection: close`,
+/// and then closed, as the daemon's plaintext listeners do. A connection
+/// that sends nothing does not hold a local slot, and no idle connection
+/// is left for a consumer's pool to send on as the tunnel closes it (the
+/// race behind stressnet issue 02's ambiguous submits).
 fn local_builder() -> http1::Builder {
     let mut builder = http1::Builder::new();
     builder
         .timer(TokioTimer::new())
-        .header_read_timeout(Some(MESSAGE1_DEADLINE));
+        .header_read_timeout(Some(MESSAGE1_DEADLINE))
+        .keep_alive(false);
     builder
 }
 
@@ -443,6 +447,50 @@ mod tests {
         for bad in ["0.0.0.0:1", "[::]:1", "192.0.2.7:1"] {
             assert!(listen_check(bad.parse().unwrap()).is_err(), "{bad}");
         }
+    }
+
+    /// **A local connection closes once it has answered** (stressnet issue
+    /// 02). The answer says `Connection: close`, and the tunnel ends the
+    /// connection at once, well inside the header bound it would otherwise
+    /// idle to: no idle connection is left for a consumer's pool to send on
+    /// as the tunnel closes it. Red edit: in `local_builder`,
+    /// `keep_alive(true)`.
+    #[tokio::test]
+    async fn a_local_connection_closes_once_it_has_answered() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut consumer, tunnel) = tokio::io::duplex(1024);
+        let service = hyper::service::service_fn(|_request| async {
+            Ok::<_, std::convert::Infallible>(hyper::Response::new(http_body_util::Full::new(
+                hyper::body::Bytes::from_static(b"{}"),
+            )))
+        });
+        let serve = tokio::spawn(async move {
+            local_builder()
+                .serve_connection(TokioIo::new(tunnel), service)
+                .await
+        });
+        consumer
+            .write_all(b"POST /json_rpc HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .expect("the request fits the duplex");
+        let mut answer = Vec::new();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            consumer.read_to_end(&mut answer),
+        )
+        .await
+        .expect("the tunnel ends the connection at once, not at the header bound")
+        .expect("the answer, then the end of the connection");
+        let answer = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+        assert!(answer.starts_with("http/1.1 200"), "answered: {answer}");
+        assert!(
+            answer.contains("connection: close"),
+            "the answer says the connection closes: {answer}"
+        );
+        serve
+            .await
+            .expect("the serve task")
+            .expect("the connection ends cleanly after its one answer");
     }
 
     /// **The tunnel's socket is never bound in a directory others can
