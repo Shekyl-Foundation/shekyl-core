@@ -1206,6 +1206,24 @@ async fn rebindable_host_is_refused_where_auth_is_disabled() {
             "{ok:?} with auth disabled"
         );
     }
+    // The refusal's body is the shared one, with its own code.
+    let refused = build_router(test_state(AuthConfig::Disabled))
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/json_rpc")
+                .header("content-type", "application/json")
+                .header("host", "evil.example:29500")
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let refused = refused.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&refused).expect("a JSON body"),
+        shekyl_rpc_types::endpoint::BrowserRefusal::Host.body()
+    );
     let basic = AuthConfig::Basic(
         shekyl_wallet_rpc::auth::BasicCredential::new("alice", "secret").expect("valid credential"),
     );
@@ -1320,6 +1338,10 @@ async fn an_unrouted_path_is_answered_behind_the_gates() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, shekyl_rpc_types::endpoint::unrouted_path("/"));
 
-    let (status, _) = send(AuthConfig::Disabled, "POST", "/", "text/plain", None).await;
+    let (status, body) = send(AuthConfig::Disabled, "POST", "/", "text/plain", None).await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(
+        body,
+        shekyl_rpc_types::endpoint::BrowserRefusal::MediaType.body()
+    );
 }

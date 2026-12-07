@@ -2016,6 +2016,7 @@ name = "shekyl-rpc-types"
 version = "3.1.0"
 dependencies = [
  "base64",
+ "http",
  "serde",
  "serde_json",
  "sha2",
