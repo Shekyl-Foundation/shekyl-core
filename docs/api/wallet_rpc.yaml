@@ -673,7 +673,15 @@ info:
   # incoming): spendable money whose membership data the wallet is still
   # syncing, which a send leaves out (-29111 if it needs it). A client of
   # 0.32.0 that sums the legs itself must add it. api_version stays 1.
-  version: 0.33.0
+  # 0.35.0 (follows 0.34.0's browser boundary): close_wallet and stake
+  # refuse for two expected reasons under their own codes, where both were
+  # -32603 INTERNAL_ERROR (Rick, 2026-12-07). -29020 WALLET_IN_USE: a
+  # request in progress is using the wallet, so it was not closed; wait
+  # for that request to finish, then close again. -29021 WALLET_CHANGED:
+  # the open wallet changed while stake was in flight, so nothing was
+  # closed. A client that matched either text under -32603 must read the
+  # code instead. api_version stays 1.
+  version: 0.35.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -976,6 +984,8 @@ components:
         - -29017   # RANDOM_SOURCE_CHECK_FAILED
         - -29018   # DERIVATION_SELF_CHECK_FAILED
         - -29019   # SPEND_KEY_DERIVATION_FAILED
+        - -29020   # WALLET_IN_USE
+        - -29021   # WALLET_CHANGED
         - -29100   # INVALID_RECIPIENT
         - -29101   # INSUFFICIENT_FUNDS
         - -29102   # FEE_ESTIMATION_FAILED
@@ -1214,6 +1224,16 @@ components:
                                           wallet and its seed are not at
                                           fault. Install the release again;
                                           if it repeats, report it
+          -29020 WALLET_IN_USE            close_wallet, stake: a request in
+                                          progress is using the wallet, so it
+                                          was not closed and stays open.
+                                          Wait for that request to finish,
+                                          then close again. Not a fault:
+                                          nothing needs a restart
+          -29021 WALLET_CHANGED           stake: the open wallet changed
+                                          while the request was in flight, so
+                                          nothing was closed. Open the wallet
+                                          meant, then stake again
 
           -29100 INVALID_RECIPIENT        build/proofs: the address is not
                                           one this wallet can pay, including

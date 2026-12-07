@@ -185,6 +185,12 @@ wallet_rpc_error_codes! {
     /// Create, restore, open: the spend key this binary derived from the
     /// seed is not a valid key, so the wallet was not created or opened.
     SpendKeyDerivationFailed = -29019 => "SPEND_KEY_DERIVATION_FAILED",
+    /// Close, stake: a request in progress is using the open wallet, so it
+    /// was not closed; wait for that request to finish, then close again.
+    WalletInUse = -29020 => "WALLET_IN_USE",
+    /// Stake: the open wallet changed while the request was in flight, so
+    /// nothing was closed; open the wallet meant, then stake again.
+    WalletChanged = -29021 => "WALLET_CHANGED",
     /// Build: address parse / network check failed.
     InvalidRecipient = -29100 => "INVALID_RECIPIENT",
     /// Build: spendable balance too low.
@@ -721,6 +727,24 @@ pub enum WalletRpcError {
          the release again, and if this happens again, report it"
     )]
     SpendKeyDerivationFailed,
+    /// `-29020`: a close found another request still using the open wallet
+    /// (its engine still has another holder), so the wallet stays open and
+    /// nothing was saved or released. An expected refusal, not a fault: the
+    /// remedy is to wait for that request and close again, never to
+    /// restart.
+    #[error(
+        "a request in progress is using the wallet, so it was not closed — wait for that \
+         request to finish, then close again"
+    )]
+    WalletInUse,
+    /// `-29021`: a close bound to one wallet (the `stake` reopen) found
+    /// another open, because the open wallet changed while the request was
+    /// in flight. Nothing was closed.
+    #[error(
+        "the open wallet changed while this request was in flight, so nothing was closed — \
+         open the wallet you meant, then try again"
+    )]
+    WalletChanged,
     /// `-29201`: the daemon did not answer.
     #[error(
         "the daemon did not answer — check that it is running and its address is right, then retry"
@@ -1632,6 +1656,8 @@ impl WalletRpcError {
             Self::RandomSourceCheckFailed => WalletRpcErrorCode::RandomSourceCheckFailed,
             Self::DerivationSelfCheckFailed { .. } => WalletRpcErrorCode::DerivationSelfCheckFailed,
             Self::SpendKeyDerivationFailed => WalletRpcErrorCode::SpendKeyDerivationFailed,
+            Self::WalletInUse => WalletRpcErrorCode::WalletInUse,
+            Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::RefreshInProgress => WalletRpcErrorCode::RefreshInProgress,
             Self::RescanBlocked { .. } => WalletRpcErrorCode::RescanBlocked,
