@@ -102,7 +102,7 @@ pub(crate) struct ClaimLegState {
 ///    when unusable; the claim is priced on its own weight from it
 ///    ([`Engine::submit_emission_claim`]). The claim-source fetch rides the
 ///    wallet's own daemon, re-bounded for it
-///    ([`DaemonEngine::bounded`](super::super::traits::DaemonEngine::bounded)):
+///    ([`DaemonEngine::bounded`]):
 ///    this computer, or an enrolled channel (RT-W12).
 /// 5. **Dispatch** through [`Engine::submit_emission_claim`] — the CB-3
 ///    seam, persist-before-dispatch and the audited submitter choke point

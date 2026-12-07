@@ -312,7 +312,7 @@ pub(crate) trait DaemonEngine: WalletChainReader + Clone + Send + Sync + 'static
     ///
     /// This is the engine-native replacement for the legacy
     /// `shekyl_rpc_client::Rpc::get_scannable_block_by_number`. The transport is the
-    /// inherited [`Rpc`] surface (`block_show` / `tx_list` /
+    /// inherited [`Rpc`](shekyl_rpc_client::Rpc) surface (`block_show` / `tx_list` /
     /// `get_o_indexes`), but parsing is `shekyl_wire`, which reads the coinbase
     /// `Null` committed base correctly (`GENESIS_TX_WIRE_FORMAT.md` §9.6/§9.9)
     /// where the legacy parse dropped it and rejected live coinbase blocks as
