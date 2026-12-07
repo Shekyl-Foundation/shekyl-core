@@ -687,8 +687,10 @@ mod lifecycle_tests {
     /// The owner's socket is served beside the view listener, at the
     /// authority it is given and with its own router, through the one
     /// connection tracker, and stops on the same signal: a path only the
-    /// owner's router carries is absent on the view socket. Red edit: drop
-    /// the owner arm in `serve_bound` and the dial finds nothing listening.
+    /// owner's router carries is absent on the view socket. The connection
+    /// is counted while it is open and leaves the count once it has
+    /// answered its one request. Red edit: drop the owner arm in
+    /// `serve_bound` and the dial finds nothing listening.
     #[cfg(unix)]
     #[tokio::test]
     async fn the_owners_socket_is_served_at_its_authority_through_the_one_tracker() {
@@ -729,20 +731,33 @@ mod lifecycle_tests {
             tracker.clone(),
             rx,
         ));
+        let counted_at = |want: u64| {
+            let tracker = tracker.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while tracker.active_total() != want {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .is_ok()
+            }
+        };
         let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+        assert!(counted_at(1).await, "the owner's connection is counted");
         stream
             .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
             .await
             .unwrap();
-        let mut reply = vec![0u8; 512];
-        let n = stream.read(&mut reply).await.unwrap();
-        let reply = String::from_utf8_lossy(&reply[..n]).into_owned();
+        // One request per connection: the reply, then the end.
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).await.unwrap();
+        let reply = String::from_utf8_lossy(&reply).into_owned();
         assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
         assert!(reply.ends_with("host=true armed=true"), "{reply}");
-        assert_eq!(
-            tracker.active_total(),
-            1,
-            "the owner's connection is counted"
+        assert!(
+            counted_at(0).await,
+            "the owner's connection leaves the count once it has answered"
         );
         drop(stream);
         assert_eq!(status_of(view_addr, "/").await, 200);
