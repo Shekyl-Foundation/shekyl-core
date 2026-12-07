@@ -115,7 +115,7 @@ pub static PQC_LEAF_COMMITMENT_J_TABLE: LazyLock<EdwardsBasepointTable> =
 /// The generators above as elements of the prime-order group
 /// ([`shekyl_ed25519::EdwardsPoint`]), for code that works over that type: one
 /// static per generator, beside the dalek one it wraps and named as it is.
-/// Each is a [`hash_to_point`] output, which clears the cofactor, so it is in
+/// Each is a [`hash_to_point()`] output, which clears the cofactor, so it is in
 /// the prime-order subgroup by construction; `tests::the_group_generators_are_torsion_free`
 /// holds each to that and to its dalek generator.
 pub mod ed25519 {
