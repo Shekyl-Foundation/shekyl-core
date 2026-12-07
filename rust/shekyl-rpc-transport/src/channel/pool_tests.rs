@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The pool's own tests: exchange endings, the runtime, the wake, and which
+//! The pool's own tests: exchange endings, the runtime, the waiters, and which
 //! parked session the upkeep closes. A live node is
 //! `shekyl-daemon-rpc`'s channel tests.
 
@@ -226,71 +226,53 @@ fn a_lend_waiting_at_the_cap_when_the_runtime_goes_says_the_runtime() {
     assert_eq!(fault, ChannelFault::RuntimeGone);
 }
 
-/// **A lend misses no session parked between its look and its wait**
-/// (Copilot on #1642). Two lends look and find nothing; two sessions
-/// are parked before either waits; each lend is woken. The steps are
-/// taken one by one, so the interleaving is the test's, not the
-/// scheduler's. Red edit: in `look`, drop `enable`: the lends are not
-/// registered when the two parkings wake, the two wakes fold into one,
-/// and the second lend is never woken.
-#[tokio::test]
-async fn a_lend_misses_no_session_parked_between_its_look_and_its_wait() {
-    let pool = pool_to_nothing();
-    let first = pool.parked.notified();
-    let second = pool.parked.notified();
-    let mut first = std::pin::pin!(first);
-    let mut second = std::pin::pin!(second);
-    assert!(matches!(pool.look(first.as_mut()), Look::Wait));
-    assert!(matches!(pool.look(second.as_mut()), Look::Wait));
-    pool.wake_a_lend();
-    pool.wake_a_lend();
-    tokio::time::timeout(Duration::from_secs(1), first)
-        .await
-        .expect("the first lend is woken");
-    tokio::time::timeout(Duration::from_secs(1), second)
-        .await
-        .expect("the second lend is woken");
+/// **A session given back goes to the longest-waiting lend**, and the
+/// next to the next; with none waiting it is the pool's to park. Red
+/// edit: in `Waiters::hand`, take the newest waiter (`pop_back`).
+#[test]
+fn a_session_given_back_goes_to_the_longest_waiting_lend() {
+    let mut waiters = Waiters::default();
+    let mut first = waiters.join();
+    let mut second = waiters.join();
+    assert_eq!(waiters.hand(1_u8), None, "a waiter took it");
+    assert_eq!(waiters.hand(2_u8), None, "a waiter took it");
+    assert_eq!(first.try_recv(), Ok(1), "the first to wait, first");
+    assert_eq!(second.try_recv(), Ok(2));
+    assert_eq!(waiters.hand(3_u8), Some(3), "none waits: the pool parks it");
 }
 
-/// **A lend woken for a session another took keeps its place in the
-/// permits' queue** (independent review of #1642). At the cap, a lend
-/// waits, and another waiter queues for a permit behind it. The lend is
-/// woken as if a session were parked, finds none, and waits again; a
-/// permit then comes free and is the lend's, not the later waiter's.
-/// The node is a port that takes the connection and never answers, so
-/// the lend's open holds the permit for the test's length. Red edit:
-/// in `lend`, acquire anew on each wait.
-#[tokio::test]
-async fn a_woken_lend_keeps_its_place_for_a_permit() {
-    let settle = || async {
-        for _ in 0..16 {
-            tokio::task::yield_now().await;
-        }
-    };
-    let unanswering = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    let pool = pool_at(unanswering.local_addr().expect("its address"));
-    let every = u32::try_from(SESSIONS_PER_CLIENT).expect("a small cap");
-    let mut held = Arc::clone(&pool.slots)
-        .try_acquire_many_owned(every)
-        .expect("every permit");
-    let lending = tokio::spawn({
-        let pool = Arc::clone(&pool);
-        async move { pool.lend().await.map(|_| ()) }
-    });
-    settle().await;
-    let later = tokio::spawn(Arc::clone(&pool.slots).acquire_owned());
-    settle().await;
-    pool.wake_a_lend();
-    settle().await;
-    assert!(!lending.is_finished(), "the woken lend waits again");
-    drop(held.split(1).expect("one of the held permits"));
-    settle().await;
-    assert!(
-        !later.is_finished(),
-        "the freed permit went to the waiter behind the lend"
+/// **A lend that has left the waiters is passed over**: what would have
+/// been its session goes to the next. Red edit: in `Waiters::hand`, stop
+/// at the first waiter, gone or not (`waiter.send(value).err()`).
+#[test]
+fn a_lend_that_has_left_is_passed_over() {
+    let mut waiters = Waiters::default();
+    let mut gone = waiters.join();
+    let mut next = waiters.join();
+    assert_eq!(take_back(&mut gone), None, "nothing was handed yet");
+    assert_eq!(waiters.hand(7_u8), None, "the next waiter took it");
+    assert_eq!(next.try_recv(), Ok(7));
+    drop(next);
+    let left = waiters.join();
+    drop(left);
+    assert_eq!(waiters.hand(8_u8), Some(8), "no one is left to take it");
+}
+
+/// **A session handed as its lend leaves is taken back, not lost.** The
+/// hand-off lands; then the lend leaves (a permit came, its deadline
+/// passed, or it was dropped) and reads it back. Red edit: in
+/// `take_back`, close without reading (`None`).
+#[test]
+fn a_session_handed_as_its_lend_leaves_is_taken_back() {
+    let mut waiters = Waiters::default();
+    let mut leaving = waiters.join();
+    assert_eq!(waiters.hand(9_u8), None, "handed to the waiter");
+    assert_eq!(take_back(&mut leaving), Some(9), "read back as it leaves");
+    assert_eq!(
+        waiters.hand(10_u8),
+        Some(10),
+        "a waiter that left takes nothing"
     );
-    lending.abort();
-    later.abort();
 }
 
 /// The outcome of an open is the pool's only in the generation the
